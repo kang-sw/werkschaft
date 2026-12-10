@@ -220,3 +220,37 @@ func TestLockMetricsPublicHandlerLocalOnly(t *testing.T) {
 		t.Fatal("metrics became an authentication exemption")
 	}
 }
+
+func TestLockMetricsStep(t *testing.T) {
+	d, _, _ := metricsFixture(t)
+	for _, tc := range []struct {
+		window string
+		step   int64
+	}{{"15m", 5000}, {"1h", 5000}, {"6h", 30000}, {"24h", 120000}} {
+		answer := metricsAnswer(t, d, "?scope=modal&window="+tc.window)
+		if answer.StepMS != tc.step {
+			t.Fatalf("%s: step=%d", tc.window, answer.StepMS)
+		}
+	}
+}
+
+func TestLockMetricsPartialGroupGap(t *testing.T) {
+	for _, name := range []string{"6h", "24h"} {
+		t.Run(name, func(t *testing.T) {
+			d, _, c := metricsFixture(t)
+			window, _ := wsostelemetry.ParseWindow(name)
+			r := d.lockMetrics.hosts["local"].ring
+			step := r.WindowStep(c.now(), window, wsostelemetry.SeriesMaxPoints)
+			base := c.now().Add(-window).Truncate(wsostelemetry.RingBucket).Add(wsostelemetry.RingBucket).UnixMilli()
+			for ts := base; ts < base+step; ts += 5000 {
+				r.Put(wsostelemetry.SeriesPoint{TS: ts})
+			}
+			r.Put(wsostelemetry.SeriesPoint{TS: base + 2*step})
+			answer := metricsAnswer(t, d, "?scope=modal&window="+name)
+			points := answer.Hosts["local"].Series
+			if answer.StepMS != step || len(points) < 2 || points[0].GapBefore || !points[1].GapBefore || points[1].TS != base+2*step {
+				t.Fatalf("answer=%+v points=%+v", answer, points)
+			}
+		})
+	}
+}

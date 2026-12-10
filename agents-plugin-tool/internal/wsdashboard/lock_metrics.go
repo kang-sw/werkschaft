@@ -88,6 +88,7 @@ func (m *lockMetricsManager) sample(d *Daemon, scope string, window time.Duratio
 		slots, active := m.slotsLocked(d, now, history)
 		h.slots = slots
 		at := h.sampledAt
+		answer.StepMS = h.ring.WindowStep(now, window, wsostelemetry.SeriesMaxPoints)
 		series := h.ring.Window(now, window, wsostelemetry.SeriesMaxPoints)
 		for i := range series {
 			point := &series[i]

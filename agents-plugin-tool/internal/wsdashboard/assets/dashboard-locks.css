@@ -2001,7 +2001,7 @@
 .lk-host-group { --lk-cpu: var(--wb-primary); --lk-mem: var(--ring-think); --lk-io: var(--wb-warn); }
 .lk-host-graph-track { position: relative; min-width: 0; overflow: hidden; background: color-mix(in srgb, var(--wb-fg) 2%, transparent); }
 .lk-host-graph-track svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.lk-host-graph-track path { fill: none; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.lk-host-graph-track path { fill: none; stroke-linecap: round; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .lk-host-graph-track .lk-graph-area { fill: color-mix(in srgb, var(--lk-cpu) 10%, transparent); stroke: none; }
 .lk-graph-cpu { stroke: var(--lk-cpu); }
 .lk-graph-mem { stroke: var(--lk-mem); }

@@ -273,14 +273,33 @@
   }
   function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
   // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
-  var LK_SERIES_MS = 86400000, LK_GAP_MS = 20000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkSeriesSources = {}, lkCollectedMetrics = null;
+  var LK_SERIES_MS = 86400000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkSeriesSources = {}, lkCollectedMetrics = null;
+  function lkSeriesStep() {
+    var step = lkNum(lk.metrics && lk.metrics.step_ms);
+    return step > 0 ? step : lk.mWindow === "24h" ? 120000 : lk.mWindow === "6h" ? 30000 : 5000;
+  }
+  function lkSeriesGap(step) {
+    // Latest-member timestamps vary within aggregates. This distance fallback
+    // tolerates sparse adjacent groups; gap_before preserves exact raw gaps.
+    // Older daemons omit that marker, so partial-group gaps remain ambiguous.
+    return Math.max(20000, step * 2 - 5000);
+  }
+  function lkSeriesHover(series, ts) {
+    var points = lkSeriesIndexed(series).points, i = lkSeriesLower(points, ts, false);
+    var p = lkSeriesNearest(series, ts), radius = Math.max(10000, (series._lkStep || 5000) * 0.75);
+    // On either side of an indexed outage, only actual samples have coverage;
+    // coarse bucket snapping must not extend into the empty interval.
+    if (i > 0 && i < points.length && points[i]._lkSegments.cpu_pct !== points[i - 1]._lkSegments.cpu_pct) radius = 10000;
+    return p && Math.abs(p.ts - ts) <= radius ? p : null;
+  }
   function lkSeriesCollect() {
     if (!lk.open || document.hidden) return;
     var now = Date.now(), hosts = lk.metrics && lk.metrics.hosts || {};
     Object.keys(hosts).forEach(function (id) {
       var m = hosts[id], ring = lkSeries[id] || [];
       if (Array.isArray(m.series)) {
-        var source = m.series, stamp = lkSeriesSources[id];
+        var source = m.series, stamp = lkSeriesSources[id], step = lkSeriesStep();
+        if (ring._lkStep !== step) { ring = []; stamp = null; }
         var first = source.length && source[0] && source[0].ts, last = source.length && source[source.length - 1] && source[source.length - 1].ts;
         // Fresh JSON arrays contain immutable ascending samples. Compare the
         // watermark rather than copying and indexing unchanged history.
@@ -308,6 +327,7 @@
         // Reconsider that source next poll so clock catch-up can recover them.
         delete lkSeriesSources[id];
       }
+      ring._lkStep = lkSeriesStep();
       lkSeries[id] = ring;
       lkSeriesIndexed(lkSeries[id]);
     });
@@ -360,7 +380,7 @@
       var points = cached.points, prev = cached.prev;
       var q = Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0), _lkIndex: cached.offset + points.length, _lkSegments: {} });
       LK_GRAPH_KEYS.forEach(function (key) {
-        if (!prev || p.ts - prev.ts > LK_GAP_MS || lkNum(prev[key]) == null || lkNum(q[key]) == null) cached.segments[key]++;
+        if (!prev || p.gap_before || p.ts - prev.ts > lkSeriesGap(series._lkStep || 5000) || lkNum(prev[key]) == null || lkNum(q[key]) == null) cached.segments[key]++;
         q._lkSegments[key] = cached.segments[key];
       });
       var before = points[points.length - 1], edges = cached.edges;
@@ -431,14 +451,14 @@
     return i === 0 ? points[0] : i === points.length || ts - points[i - 1].ts <= points[i].ts - ts ? points[i - 1] : points[i];
   }
   function lkSeriesPath(series, key, b, ceiling, area, edges) {
-    var out = "", prev = null, open = false, lastX = 0;
-    function close() { if (open && area) out += " L" + lastX + ",100 Z"; open = false; }
+    var out = "", prev = null, open = false, lastX = 0, lastY = 0, count = 0;
+    function close() { if (open && !area && count === 1) out += " L" + (Number(lastX) + 0.5).toFixed(2) + "," + lastY; if (open && area) out += " L" + lastX + ",100 Z"; open = false; count = 0; }
     series.forEach(function (p) {
       if (!p || !edges && (p.ts < b.viewStart || p.ts > b.viewEnd) || lkNum(p[key]) == null) { close(); prev = null; return; }
-      if (prev && (p._lkSegments && prev._lkSegments ? p._lkSegments[key] !== prev._lkSegments[key] : p.ts - prev.ts > LK_GAP_MS)) close();
+      if (prev && (p.gap_before || (p._lkSegments && prev._lkSegments ? p._lkSegments[key] !== prev._lkSegments[key] : p.ts - prev.ts > lkSeriesGap(series._lkStep || 5000)))) close();
       var x = ((p.ts - b.viewStart) / b.total * 1000).toFixed(2), y = (96 - Math.max(0, Math.min(1, p[key] / ceiling)) * 90).toFixed(2);
       out += open ? " L" + x + "," + y : (area ? " M" + x + ",100 L" : " M") + x + "," + y;
-      open = true; lastX = x; prev = p;
+      open = true; count++; lastX = x; lastY = y; prev = p;
     });
     close(); return out;
   }
