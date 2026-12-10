@@ -37,7 +37,7 @@ func TestTransitionNudge(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(out.Info, "topic Work: moved to "+tc.want+" with no open ask — if the work is finished, close it (wb:close)") {
+			if !strings.Contains(out.Info, "topic Work: moved to "+tc.want+" with no open ask — if feature/fix work merged, post a check (awaiting-confirmation) and close only after user confirmation; close directly only if cancelled, folded, or a one-off report.") {
 				t.Fatalf("missing nudge: %q", out.Info)
 			}
 		})
