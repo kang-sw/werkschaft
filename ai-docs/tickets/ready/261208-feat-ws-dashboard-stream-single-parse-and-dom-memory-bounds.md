@@ -333,6 +333,62 @@ Acceptance: one full region per frame costs one parse; a full region plus a
 same-frame delta for that region costs one parse and no reconnect;
 companion rail observation costs no full-rail parse per `rail-rows` delta.
 
+### Result (1916a53af8) - 2026-12-10
+
+Landed in `bae082304b` (rail) and `1916a53af8` (regions).
+
+- **Rail:** `rowInputFull` / `rowInputPatch` now record non-canonical per-row
+  `meta`, a pristine `bare` hover-stripped serialization, and a single-use
+  parsed `node`. Parent context is stored per shell slot, so reorder deltas
+  resolve it by order index. `WsRail.rowInputSignals(input)` feeds
+  `WsCompanion.observeRail` and `railAttention.observe` with structured rows.
+  As a result, a visible `rail-rows` delta with a mounted companion observer
+  costs 0 full-rail parses. `mergeRows` uses the cached `bare` and `node`
+  values, consumes a node when it is inserted, and falls back to
+  `rowNode(html)` once the node is gone. `rowInputHTML`, the full-swap clone
+  and server shapes are unchanged.
+- **Regions:** a new `assets/dashboard-stream-input.js` (3,654 B) holds the
+  module-scope `streamBaselines`, a hash-tagged lazy holder per region.
+  `onRegion` stores raw payloads, and the keyed input is built at most once,
+  by whichever reader comes first: a `*-rows` / `board-topics` delta, the rAF
+  apply, the hidden-tab `tlHold` count (on a scratch clone) or a
+  `companionRelay` scan. Tree, entries and panels install whole regions by
+  filling the parsed shell's slots with the parsed row nodes. Consumed nodes
+  are cleared and later rebuilt from the canonical strings. There is no
+  `*InputHTML` re-serialize/re-parse round trip. Board keeps its established
+  node-canonical staging representation, made lazy and parsed once.
+  `dashboard-stream.js` shrank by 39 B net.
+- **Decisions:**
+  - Hidden-page notification scans (`apScan` -> `apRows`, `railNotices.read`)
+    of a rail delta keep one parse. They need approval args, workspace labels
+    and previews from the DOM, and they are not the companion path.
+  - Hidden readers may trigger the lazy build. The invariant is at most one
+    parse, not which reader triggers it, so hidden-tab title timing is
+    unchanged.
+  - Board was not converted to string-canonical form; doing so would reach
+    into the drag/editing staging invariants.
+- **Verification** (local Home Mac; env stripped of `WS_*` / `WERKSCHAFT_*`,
+  with `WS_TEST_EMBEDDED_PACKAGES=1`):
+  - `go test ./internal/wsdashboard/ -run 'Rows|Keyed|Stream|Visibility|Board|Conversation|Entries|Panel|Tree'`:
+    380 passed, 59 opt-in skips, 0 failed.
+  - `-run 'Rail|Companion|KeyedRows|Stream'`: 656 passed.
+  - New parse-count tests: `TestStreamKeyedRegionSingleParse` (18 subtests)
+    and `frontend-rail-row-signals.test.js`, plus Node rail/companion tests
+    60/60 and companion/viewport tests 48/48.
+  - Chromium (`WS_PLAYWRIGHT_MODULE`): `TestRail` 137 passed with 7 failures,
+    and the region selectors 83 passed with 5 failures. Every one of those 12
+    failures also fails, with identical assertions, when the tests are re-run
+    against the starting commit `f867e57e95`'s assets through a Go overlay:
+    - `TestRail{FolderDrop,LifecycleDrag,Navigation,RowMeta,SessionRow,WorktreeFold,WsbarGearLayout}Browser`
+    - `TestConversationRowGrammarBrowser`, `TestConversationScrollBrowser`,
+      `TestEntryRowsMissingBaselineBrowser`, `TestPanelRowsBrowser`
+      (retired `#drsheet`), `TestConversationLiveCallGraftBrowser`
+  - The full-package baseline at `f867e57e95` takes about 720 s. Its only
+    failure is `TestCommandModalFileOpBudget` (embedded package
+    inventory missing, an environment issue).
+  - Review (lite): `code-review-lite` and `code-review-performance:medium`
+    were both clean.
+
 ### Phase 2: Reconnect hash match and incremental keyed-row deltas (Go + JS, T0, P1)
 
 Implements Decision (2917). Depends on Phase 1: the new delta events are
