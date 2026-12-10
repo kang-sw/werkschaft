@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -359,9 +360,9 @@ func TestWhiteboardReferencedTextHandlerFormatsAndLimits(t *testing.T) {
 }
 
 func TestWhiteboardReferencedCanonicalRootsAndSecretAliases(t *testing.T) {
-	root := t.TempDir()
+	root := wstestutil.CanonicalTempDir(t)
 	mustWrite(t, root, "source.txt", "safe")
-	outside := t.TempDir()
+	outside := wstestutil.CanonicalTempDir(t)
 	// An absolute alias may start outside the lexical root, but its canonical
 	// destination must remain within an allowed root.
 	alias := filepath.Join(outside, "alias.txt")
