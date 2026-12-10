@@ -558,6 +558,9 @@
         }
       }
     },
+    "261210-feat-exec-locks-7d-history-and-retired-slot-fold": {
+      "registered_at": "2026-12-10T06:26:26Z"
+    },
     "261210-feat-file-preview-card-editing-and-save": {
       "registered_at": "2026-12-10T01:54:42Z",
       "lease": {
