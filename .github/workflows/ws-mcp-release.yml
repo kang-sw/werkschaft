@@ -84,39 +84,24 @@ jobs:
             echo "tauri_version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           fi
 
-      # The release does not re-run `go test`: ws-mcp CI already ran the selected
-      # ubuntu + windows groups on this exact commit (the ship flow waits for it
-      # before tagging). A tag whose
-      # commit has no green ws-mcp CI run publishes nothing. A branch push
-      # starts no ws-mcp CI run, so the ship flow dispatches one on the
-      # release branch head it tags. Every job must succeed, except the two
-      # opt-in long legs and conditionally omitted desktop legs may be skipped. Ship enforces success for those too
-      # when the owner requests long tests.
+      # The release does not re-run `go test`: ws-mcp CI already ran the full
+      # ubuntu + windows matrix on this exact commit (the ship flow waits for it
+      # before tagging). A tag whose commit has no green ws-mcp CI run publishes
+      # nothing. A branch push starts no ws-mcp CI run, so the ship flow
+      # dispatches one on the release branch head it tags. The run's
+      # `ws-mcp CI verdict` job decides: it passes only when the run selected the
+      # full matrix and every required job succeeded, with the desktop and
+      # opt-in long legs allowed to skip only when not requested. Ship enforces
+      # success for the long legs when the owner requests long tests.
       - name: Require green ws-mcp CI on the tagged commit
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Keep required shard names in sync with the CI full_matrix.
+          # The verdict job is the CI run's only gate; shard names never appear here.
           predicate='
-            .jobs as $jobs |
-            def success($name): any($jobs[]; .name == $name and .conclusion == "success");
-            def desktop_name: . == "desktop tests" or . == ("desktop tests (" + "$" + "{{ matrix.os }}" + ")") or
-              . == "desktop tests (macos-15-intel)" or . == "desktop tests (macos-latest)" or
-              . == "desktop tests (windows-latest)" or . == "desktop tests (ubuntu-latest)";
-            (["select test matrix", "desktop change detection", "go test (ubuntu-latest, lite)"] +
-              (["mcp","ws-mcp","wsagent","wsdashboard-0","wsdashboard-1","rest-0","rest-1","rest-2"] | map("go test (ubuntu-latest, " + . + ")")) +
-              (["mcp-0","mcp-1","mcp-2","mcp-3","ws-mcp-0","ws-mcp-1","wsagent-0","wsagent-1","wsdashboard-0","wsdashboard-1","wsdashboard-2","wsdashboard-3","rest-0","rest-1","rest-2"] | map("go test (windows-latest, " + . + ")"))
-            ) as $required |
-            all($required[]; success(.)) and
-            ((all(["windows-latest","ubuntu-latest"][]; success("desktop tests (" + . + ")")) and
-              (success("desktop tests (macos-15-intel)") or success("desktop tests (macos-latest)"))) or
-              (any($jobs[]; (.name | desktop_name) and .conclusion == "skipped") and
-               all($jobs[] | select(.name | desktop_name); .conclusion == "skipped"))) and
-            all($jobs[]; .conclusion == "success" or
-              (.conclusion == "skipped" and
-                (.name == "go test (ubuntu-latest, long)" or .name == "go test (windows-latest, long)" or
-                  ((.name | desktop_name) and success("desktop change detection")))))
+            any(.jobs[]; .name == "ws-mcp CI verdict" and .conclusion == "success") and
+            all(.jobs[]; .conclusion == "success" or .conclusion == "skipped")
           '
           green=0
           for id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ws-mcp-ci.yml/runs?head_sha=${GITHUB_SHA}&status=success" --jq '.workflow_runs[].id'); do
@@ -173,11 +158,69 @@ jobs:
           path: agents-plugin-tool/dist/*
           if-no-files-found: error
 
+  windows-smoke:
+    name: Windows ws-mcp smoke
+    needs: build
+    runs-on: windows-latest
+    # Smoke-runs the Windows executable from build's ws-mcp-assets artifact,
+    # the exact binary the release publishes; nothing is rebuilt here. The
+    # Windows `go test` suite runs in ws-mcp CI (see the build job's CI gate).
+    # Normal duration about a minute; the cap turns a hang into a fast,
+    # legible failure.
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agents-plugin-tool
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Download release assets
+        uses: actions/download-artifact@v5
+        with:
+          name: ws-mcp-assets
+          path: agents-plugin-tool/dist
+
+      - name: Verify release asset checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+
+      - name: Run Windows executable smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Resolve-Path ".\dist\ws-mcp-windows-amd64.exe"
+          $root = Resolve-Path ".."
+          & $exe smoke --root $root
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # Publishes the native assets once the Windows smoke passed on the same
+  # artifact. Exact stable tags publish through tauri-desktop instead, which
+  # includes the native assets.
+  publish:
+    name: Publish ws-mcp release assets
+    needs: [build, windows-smoke]
+    if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (needs.build.outputs.tauri_version == '' || contains(needs.build.outputs.tauri_version, '-canary.'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v5
+        with:
+          name: ws-mcp-assets
+          path: dist
+
+      - name: Verify release asset checksums
+        run: |
+          cd dist
+          shasum -a 256 -c SHA256SUMS
+
       - name: Publish GitHub release assets
-        # The Electron publisher handles exact stable tags and includes the native assets.
-        if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (steps.route.outputs.tauri_version == '' || contains(steps.route.outputs.tauri_version, '-canary.'))
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           notes="Automated ws-mcp release assets for ${GITHUB_REF_NAME}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
           release_flags=()
@@ -188,88 +231,10 @@ jobs:
             gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes "$notes" "${release_flags[@]}"
           gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
 
-  windows-smoke:
-    name: Windows ws-mcp smoke
-    runs-on: windows-latest
-    # Builds and smoke-runs the native Windows executable only; the Windows
-    # `go test` suite runs in ws-mcp CI (see the build job's CI gate). Normal
-    # duration a few minutes; the cap turns a hang into a fast, legible failure.
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: agents-plugin-tool
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: agents-plugin-tool/go.mod
-          cache-dependency-path: agents-plugin-tool/go.sum
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-
-      - name: Build Windows executable
-        shell: pwsh
-        env:
-          DISPATCH_VERSION: ${{ inputs.version }}
-          WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $versionInput = ""
-          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
-            $versionInput = $env:DISPATCH_VERSION
-          } elseif ($env:GITHUB_REF -like "refs/tags/*") {
-            $versionInput = $env:GITHUB_REF_NAME
-          }
-          $buildVersion = node scripts/resolve-release-version.cjs "$versionInput"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($buildVersion -notmatch '^[0-9A-Za-z._+-]+$') {
-            throw "Invalid build version: $buildVersion"
-          }
-          $sourceCommit = (git rev-parse --short=12 HEAD 2>$null)
-          if (-not $sourceCommit) { $sourceCommit = "unknown" }
-          New-Item -ItemType Directory -Force dist | Out-Null
-          node frontend/build.mjs --install
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path internal/wsdashboard/assets/generated/format-bytes.mjs) -or (Get-Item internal/wsdashboard/assets/generated/format-bytes.mjs).Length -eq 0) { throw "frontend build produced no format-bytes.mjs" }
-          if (-not (Test-Path internal/wsdashboard/assets/generated/companion-stage-window.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-stage-window.mjs).Length -eq 0) { throw "frontend build produced no companion-stage-window.mjs" }
-          if (-not (Test-Path internal/wsdashboard/assets/generated/companion-scene-engine.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-scene-engine.mjs).Length -eq 0) { throw "frontend build produced no companion-scene-engine.mjs" }
-          if (-not (Test-Path internal/wsdashboard/assets/generated/companion-scene-colosseum.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-scene-colosseum.mjs).Length -eq 0) { throw "frontend build produced no companion-scene-colosseum.mjs" }
-          if (-not (Test-Path internal/wsdashboard/assets/generated/companion-scene-moraine.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-scene-moraine.mjs).Length -eq 0) { throw "frontend build produced no companion-scene-moraine.mjs" }
-          if (-not (Test-Path internal/wsdashboard/assets/generated/ws-view.mjs) -or (Get-Item internal/wsdashboard/assets/generated/ws-view.mjs).Length -eq 0) { throw "frontend build produced no ws-view.mjs" }
-          if (-not (Test-Path internal/wsdashboard/assets/generated/ws-view-classic.mjs) -or (Get-Item internal/wsdashboard/assets/generated/ws-view-classic.mjs).Length -eq 0) { throw "frontend build produced no ws-view-classic.mjs" }
-          python scripts/generate-package-assets.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $ldflags = "-s -w -X main.version=$buildVersion -X main.sourceCommit=$sourceCommit"
-          if ($env:WS_RUNTIME_DEFAULT_PUBKEY) {
-            if ($env:WS_RUNTIME_DEFAULT_PUBKEY -notmatch '^[A-Za-z0-9+/=]+$') { throw "WS_RUNTIME_DEFAULT_PUBKEY must be a base64 minisign public key" }
-            $ldflags += " -X github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey=$($env:WS_RUNTIME_DEFAULT_PUBKEY)"
-          }
-          go build -trimpath -ldflags $ldflags -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node desktop/scripts/windows-version-info.cjs dist/ws-mcp-windows-amd64.exe "$buildVersion" daemon
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/write-runtime-metadata.py dist/ws-mcp-windows-amd64.exe --version "$buildVersion" --source-commit "$sourceCommit"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Run Windows executable smoke
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $exe = Resolve-Path ".\dist\ws-mcp-windows-amd64.exe"
-          $root = Resolve-Path ".."
-          & $exe smoke --root $root
-
   tauri-desktop:
     name: Electron desktop
-    needs: build
+    # windows-smoke gates this publisher too.
+    needs: [build, windows-smoke]
     if: needs.build.outputs.tauri_version != ''
     uses: ./.github/workflows/werkschaft-tauri-build.yml
     with:

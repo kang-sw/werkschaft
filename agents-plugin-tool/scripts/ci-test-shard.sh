@@ -34,17 +34,29 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Synced checkouts can retain stale gitignored assets from earlier runs.
-# Generate on the test host before Go embeds them; unchanged assets write nothing.
-if [[ -z "${PYTHON_BIN:-}" ]]; then
-  if command -v python3 >/dev/null 2>&1; then
-    PYTHON_BIN=python3
-  else
-    PYTHON_BIN=python
+# Synced checkouts can retain stale gitignored assets from earlier runs, so a
+# standalone run generates them on the test host before Go embeds them;
+# unchanged assets write nothing. CI shards that downloaded the assets the
+# workflow's prep job built and checked set CI_TEST_SHARD_PREPARED_ASSETS=1 to
+# skip that refresh; the shard then only confirms the download landed.
+if [[ "${CI_TEST_SHARD_PREPARED_ASSETS:-}" == 1 ]]; then
+  for prepared in internal/wspackage/generated/wsflow/runtime.json internal/wsdashboard/assets/generated/ws-view.mjs; do
+    if [[ ! -s "$prepared" ]]; then
+      echo "CI_TEST_SHARD_PREPARED_ASSETS=1 but prepared asset $prepared is missing" >&2
+      exit 1
+    fi
+  done
+else
+  if [[ -z "${PYTHON_BIN:-}" ]]; then
+    if command -v python3 >/dev/null 2>&1; then
+      PYTHON_BIN=python3
+    else
+      PYTHON_BIN=python
+    fi
   fi
+  "$PYTHON_BIN" scripts/generate-package-assets.py
+  "$PYTHON_BIN" scripts/generate-package-assets.py --check
 fi
-"$PYTHON_BIN" scripts/generate-package-assets.py
-"$PYTHON_BIN" scripts/generate-package-assets.py --check
 
 # Keep this script compatible with macOS /bin/bash 3.2 for ship pre-flight
 # (no associative arrays, no mapfile/readarray).
