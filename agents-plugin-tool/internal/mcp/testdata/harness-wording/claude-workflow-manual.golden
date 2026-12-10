@@ -50,7 +50,7 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 - When code and docs disagree or intent is unclear, ask a read-only `explore` subagent (`ws/agent.spawn_playbook`) to investigate, trace rationale via `ws/rationale.query` (`ws/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
 - Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement.
 - **Blocker check:** when the user asks whether the discussion is blocked, separate user-blocking design questions from autonomous work (code hygiene, implementation-detail cleanup) and ticket-capture gaps using only the conversation and already-loaded context; report the blocking questions, the autonomous work, any capture gaps, and the best next workflow step without editing files or starting new investigation.
-- Propose `/lead-mockup` for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
+- Propose `/lead-mockup` (`ws/playbook.read(name: "lead-mockup")`) for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.
 
 ### Explanations and writing
 
@@ -65,8 +65,6 @@ For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view
 - Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout.
 - **Bundled launch** means calling advertised `ws/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", ...)`: pass `authority` for writes, `worktree` for acquired checkouts, and an explicit `:<size>` for tier-less playbooks, using the configured role route.
 - Fall back to explicit render and `ws/agent.spawn` **only** on discovery omission, `unknown tool: agent.spawn_playbook`, or `agent.spawn_playbook: unsupported operation on the current daemon` (keep inputs, default authority `read-only`, and acquired `root_override` plus `worktree`; surface other errors without retrying).
-- Launch independent children via advertised `ws/agent.spawn_batch`; use `any_mail` or a timeout for first-turn asks. Collected mail must use the spawn key—a second render key bypasses collection.
-- Fall back from `agent.spawn_batch` only on discovery omission, `unknown tool: agent.spawn_batch`, or `agent.spawn_batch: unsupported operation on the current daemon`, via individual routes while keeping successful siblings and reconciling lost responses before retrying.
 - For explicit render (native **Bundled launch**, excluded playbooks, or fallback), call `ws/playbook.render` with your lead key; give the subagent the returned path and spawn it with the
   tier and bindings the render returns.
   Select the checkout at render time.
@@ -100,7 +98,7 @@ Inspect Tier-2 tools below via `ws/doc`:
 - `ws/path.generate`: reserve a writable worktree path for large artifacts and relay it with a summary.
 - `ws/api.list`: look up cached API docs under `ai-docs/.deps`. For external API questions, check official documentation for the exact library and version and cite it.
 - `ws/runtime.read`: check runtime or harness capabilities only when a step needs one.
-- Workflow knobs, delegation posture, or standing preferences → `/lead-tune`.
+- Workflow knobs, delegation posture, or standing preferences → `/lead-tune` (`ws/playbook.read(name: "lead-tune")`).
 - Look up unknown tickets via `tickets.query` before searching files.
 
 ### Notes and agenda
@@ -326,7 +324,7 @@ Relay findings and outcome in the user's language; on `ask-user`, ask and resume
 - **`fix`:** ask whether to fix locally or pass to the contributor. Local repairs go to Delegate with findings path and target (`/lead-ticket` and `/lead-run` **only when Delegate's Gate requires a ticket**); contributor findings use Comment Method or hand over the path.
 - **Re-review:** pass the prior findings artifact **and prior reviewed SHA on every retry**, keeping the original base while extending head through repairs.
 - **`judgment`:** discuss ordinary reviews under `### Discussion`; return unresolved release-gate decisions to Ship.
-- **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `/lead-ship` with reviewed SHA, eligible cut SHA or `none`, and open finding IDs.
+- **Release gate (`yes` only):** allow one repair and re-review round; stop on repeated root cause, second failed repair, or scope growth, leaving blockers open. Return one terminal result to `/lead-ship` (`ws/playbook.read(name: "lead-ship")`) with reviewed SHA, eligible cut SHA or `none`, and open finding IDs.
 
 ### Stops and output
 
