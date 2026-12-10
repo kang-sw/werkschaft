@@ -45,7 +45,18 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 		"cat README.md | grep -n x | cut -d: -f1",
 		"git log --no-textconv -1",
 		"git log --no-ext-diff -1",
+		"git log --oneline -n 6 -SshouldAutoInjectJSONFormat -- README.md",
+		"git log -GFOO -- README.md",
+		"git diff -SshouldAutoInjectJSONFormat -- README.md",
 		"jq . file.json",
+		"sha256sum README.md",
+		"sha256sum -b README.md | cut -d' ' -f1",
+		"sha512sum README.md",
+		"sha1sum README.md",
+		"md5sum README.md",
+		"b2sum README.md",
+		"cksum README.md",
+		"shasum README.md",
 	} {
 		// The matrix does not depend on installed tools: a line whose
 		// program is absent from this host's PATH is skipped.
@@ -82,6 +93,7 @@ func TestReadOnlyShellLineRefused(t *testing.T) {
 		"git merge-tree", "git merge-tree HEAD~1 HEAD", "git merge-tree --write-tree HEAD~1 HEAD",
 		"git -c core.pager=x log", "git -C other status", "git --version log", "git --config-env=a=b log", "git commit -m x", "git push", "git checkout x", "git config x y", "git status --output=x",
 		"git log --output=x", "git diff --output x", "git diff --ext-diff", "git diff --ext", "git log -Ofile", "git grep --open-files-in-pager=x y", "git grep -O y",
+		"git log -O orderfile", "git log -Oorderfile", "git diff -Oorderfile", "git log -pOorderfile", "git grep -GFOO",
 		"git show --textconv HEAD:x", "git cat-file --filters HEAD:x", "git cat-file --textconv HEAD:x", "git log --textconv", "git diff --out=x", "git log --o=x",
 		"find . -exec rm {} +", "find . -execdir x", "find . -ok x", "find . -okdir x", "find . -delete", "find . -fprint x", "find . -fprintf x y", "find . -fls x",
 		"sort -o x y", "sort --output=x", "sort -ro x", "sort --compress-program=sh", "sort --compress=sh", "uniq a b", "uniq -c a b", "sed -i s/a/b/ f", "sed -n -i p f",
@@ -165,6 +177,14 @@ func TestReadOnlyExternalHelperOptions(t *testing.T) {
 		{[]string{"rg", "--search-zip", "pattern"}, true},
 		{[]string{"rg", "--search-zip=true", "pattern"}, true},
 		{[]string{"rg", "--no-config", "--no-pre", "--no-search-zip", "-n", "pattern"}, false},
+		{[]string{"sha256sum", "README.md"}, false},
+		{[]string{"sha256sum", "-b", "README.md"}, false},
+		{[]string{"sha512sum", "-t", "README.md"}, false},
+		{[]string{"sha1sum", "--tag", "README.md"}, false},
+		{[]string{"md5sum", "-z", "README.md"}, false},
+		{[]string{"b2sum", "-b", "README.md"}, false},
+		{[]string{"cksum", "-a", "256", "README.md"}, false},
+		{[]string{"shasum", "--tag", "README.md"}, false},
 		{[]string{"diff", "-l", "old", "new"}, true},
 		{[]string{"diff", "-ul", "old", "new"}, true},
 		{[]string{"diff", "--paginate", "old", "new"}, true},
@@ -437,6 +457,47 @@ func TestReadOnlyGitAllowlistAndGuidance(t *testing.T) {
 	}
 	if strings.Contains(msg, "such as -c") {
 		t.Errorf("git -C refusal message %q still contains misleading guidance", msg)
+	}
+}
+
+func TestReadOnlyChecksumPrograms(t *testing.T) {
+	for _, argv := range [][]string{
+		{"sha256sum", "README.md"},
+		{"sha512sum", "-b", "README.md"},
+		{"sha1sum", "-t", "README.md"},
+		{"md5sum", "--tag", "README.md"},
+		{"b2sum", "-z", "README.md"},
+		{"cksum", "-a", "256", "README.md"},
+		{"shasum", "-c", "CHECKSUM"},
+	} {
+		if err := checkReadOnlyArgv(argv); err != nil {
+			t.Errorf("%q refused: %v", argv, err)
+		}
+	}
+}
+
+func TestReadOnlyGitPickaxeAttachedValues(t *testing.T) {
+	for _, argv := range [][]string{
+		{"git", "log", "--oneline", "-n", "6", "-SshouldAutoInjectJSONFormat", "--", "README.md"},
+		{"git", "log", "-GFOO", "--", "README.md"},
+		{"git", "diff", "-SshouldAutoInjectJSONFormat", "--", "README.md"},
+		{"git", "show", "-GFOO", "HEAD"},
+	} {
+		if err := checkReadOnlyArgv(argv); err != nil {
+			t.Errorf("%q refused: %v", argv, err)
+		}
+	}
+	for _, argv := range [][]string{
+		{"git", "log", "-O", "orderfile"},
+		{"git", "log", "-Oorderfile"},
+		{"git", "diff", "-Oorderfile"},
+		{"git", "log", "-pOorderfile"},
+		{"git", "grep", "-GFOO"},
+	} {
+		err := checkReadOnlyArgv(argv)
+		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
+			t.Errorf("%q: got %v, want a read-only refusal", argv, err)
+		}
 	}
 }
 

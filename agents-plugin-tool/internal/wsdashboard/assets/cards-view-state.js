@@ -1,4 +1,5 @@
   // Shell-made tables contain JSON only; no outgoing frame objects escape.
+  var viewTearingDown = false;
   var viewScrollPending = new Map(), viewZoomKeys = new Set();
   function viewTable(global) {
     var m = galleryShellMemo(global ? "ws.gallery.global-view" : "ws.gallery.view", global ? 1 : 64, 0);
@@ -24,7 +25,7 @@
     if (c.k.restoreView) c.k.restoreView(c, viewRead(viewTable(false), "c:" + c.id));
   }
   function viewSnapshot() {
-    if (!opt) return;
+    if (!opt || viewTearingDown) return;
     var table = viewTable(false);
     cards.forEach(function (c) { if (c.k.viewState) viewWrite(table, "c:" + c.id, c.k.viewState(c)); });
     Object.keys(topics).forEach(function (key) {
@@ -37,14 +38,16 @@
     wheelRawByKey.forEach(function (_, key) { keys.add(key); });
     keys.forEach(function (key) { viewWrite(table, "z:" + key, { zoom: getMockupZoom(key), zoomRaw: wheelRawByKey.get(key) || getMockupZoom(key) }); });
   }
-  function viewSave() {
+  function viewSave(teardown) {
     viewSnapshot();
     Object.keys(globalMounts).forEach(function (id) {
       var m = globalMounts[id];
       if (m.handle && !m.unavail && m.kind === "preview") viewWrite(viewTable(true), "c:" + id, window.WsPreview.viewState(m.card));
     });
+    if (teardown === true) viewTearingDown = true;
   }
   function viewMount() {
+    viewTearingDown = false;
     viewScrollPending.clear(); viewZoomKeys.clear();
     importViewState(scrollDoc());
     var table = viewTable(false);

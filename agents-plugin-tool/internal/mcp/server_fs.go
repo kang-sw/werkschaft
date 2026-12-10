@@ -545,6 +545,9 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 	walk := &fsWalkOptions{respectIgnore: true, protection: protection}
 	stop := ""
 	searchFile := func(file string, size int64) error {
+		if walk.checkTime(file) {
+			return fs.SkipAll
+		}
 		if size > fsGrepFileBytes {
 			skippedLarge++
 			return nil
@@ -588,6 +591,9 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		name := fsDisplayPath(root, file)
 		lineNo := 0
 		for {
+			if walk.checkTime(file) {
+				return fs.SkipAll
+			}
 			line, err := reader.ReadString('\n')
 			if err != nil && limited.N == 0 && fsMoreToRead(f) {
 				// Cut at the scan budget: a partial last line is not
@@ -715,7 +721,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 	queue := []directory{{root, rules}}
 	stop := func() error { capped(); return fs.SkipAll }
 	for len(queue) > 0 {
-		if o.stop != "" {
+		if o.checkTime(queue[0].path) {
 			return stop()
 		}
 		current := queue[0]
@@ -747,9 +753,17 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 			}
 		}
 		for {
+			if o.checkTime(dir) {
+				f.Close()
+				return stop()
+			}
 			entries, err := f.ReadDir(min(fsWalkBatch, max(1, fsGrepScanEntries-o.entries+1)))
 			sort.Slice(entries, func(a, b int) bool { return entries[a].Name() < entries[b].Name() })
 			for _, e := range entries {
+				if o.checkTime(filepath.Join(dir, e.Name())) {
+					f.Close()
+					return stop()
+				}
 				o.entries++
 				if o.entries > fsGrepScanEntries {
 					f.Close()
@@ -1014,11 +1028,21 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 	start := min(offset, len(entries))
 	end := start + min(limit, len(entries)-start)
 	result := struct {
-		Root       string        `json:"root"`
-		Entries    []fsGlobEntry `json:"entries"`
-		Truncated  bool          `json:"truncated"`
-		NextOffset *int          `json:"next_offset,omitempty"`
+		Root         string           `json:"root"`
+		Entries      []fsGlobEntry    `json:"entries"`
+		Truncated    bool             `json:"truncated"`
+		NextOffset   *int             `json:"next_offset,omitempty"`
+		ScanStopped  bool             `json:"scan_stopped,omitempty"`
+		ScanFrontier string           `json:"scan_frontier,omitempty"`
+		ScanStats    *fsGrepScanStats `json:"scan_stats,omitempty"`
+		Notes        []string         `json:"notes,omitempty"`
 	}{Root: path, Entries: entries[start:end], Truncated: capped || end < len(entries)}
+	if walk.stop != "" {
+		result.ScanStopped = true
+		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
+		result.ScanStats = &fsGrepScanStats{walk.bytes, walk.files, walk.entries, walk.reason}
+		result.Notes = []string{walk.grepNotice(path, respectIgnore)}
+	}
 	if end < len(entries) {
 		next := end
 		result.NextOffset = &next
@@ -1046,7 +1070,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		fmt.Fprintf(&out.b, "[truncated: continue with offset=%d]\n", start+shown)
 	}
 	if capped {
-		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.stop)
+		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.grepNotice(path, respectIgnore))
 	}
 	return out.b.String(), nil
 }
@@ -1153,6 +1177,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		return text[:end] + fmt.Sprintf(" …[line cut at %d of %d bytes]", end, len(text))
 	}
 	search := func(file string, size int64) error {
+		if walk.checkTime(file) {
+			return fs.SkipAll
+		}
 		if size > fsGrepFileBytes {
 			skippedLarge++
 			return nil
@@ -1192,6 +1219,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		history := []fsGrepLine{}
 		firstMatch := len(matches)
 		for {
+			if walk.checkTime(file) {
+				break
+			}
 			line, readErr := reader.ReadString('\n')
 			if readErr != nil && limited.N == 0 && fsMoreToRead(f) {
 				walk.halt("bytes", file)

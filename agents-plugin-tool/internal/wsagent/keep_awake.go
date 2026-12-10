@@ -48,6 +48,7 @@ func (r *Runner) ReloadGlobalConfig() {
 }
 
 func (r *Runner) reloadProviderConfig() {
+	defer r.invalidateColdApprovalParents()
 	if load := r.opts.LoadProviderConfig; load != nil {
 		if err := load(r.opts.Config); err != nil {
 			fmt.Fprintf(r.opts.Log, "providers: load endpoint settings: %v\n", err)

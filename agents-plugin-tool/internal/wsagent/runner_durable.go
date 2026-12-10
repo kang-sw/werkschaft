@@ -66,6 +66,7 @@ func (r *Runner) openDurableAgentRecords() map[string]Record {
 }
 
 func (r *Runner) persistAgentRecord(dir string, rec Record) error {
+	defer r.forgetColdApprovalParent(rec.ReplyID)
 	if !r.durableProcess(rec.Backend) {
 		if r.meta != nil {
 			return r.persistSQLiteRecord(dir, rec)

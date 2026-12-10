@@ -8,31 +8,31 @@ Write a ship config for a project that has none.
 
 1. Ask the user, in one response: sub-project, public or private target,
    version strategy (manual semver, auto-increment patch, date-based,
-   `git describe`, or another explicit rule), build and publish commands,
-   tag format and whether the tag is pushed, post-ship steps, and whether
-   releases ship a cut point through a release branch.
+   `git describe`, or another explicit rule), build and publish commands, tag
+   format and whether the tag is pushed, post-ship steps, and whether releases
+   ship a cut point through a release branch.
 2. Write the config from the template below to `ai-docs/ship/<proj>.md`
    (public) or `ai-docs/ship/<proj>.local.md` (private), and confirm it with
-   the user before the release continues.
+   the user before continuing.
 
 ## Template
+
+`ship-handler` executes non-publish sections in canonical release order:
+Pre-flight → Version derivation → Release Branch Cut/Merge → Version bump commit
+→ Tag → Build, running each section's commands as written. `Publish` and
+`Post-ship` are lead-owned.
 
 ```markdown
 # Ship: <proj>
 
-## Version Strategy
-<how the version is derived or bumped - be specific enough that no judgment is needed at ship time>
-
 ## Pre-flight
 - <check command>
 
-## Build
-- <build or package command>
+## Version Strategy
+<how the version is derived or bumped - specific enough that no judgment is needed at ship time>
 
-## Publish
-- <publish command and target>
-
-## Release Branch                      ← optional; makes every gated release a cut-point release
+## Release Branch
+<!-- optional; makes every gated release a cut-point release -->
 - Cut: <create the release branch at the cut point, and where it is checked out>
 - Merge release target: <merge the release target into the release branch>
 - Promote: <publish step: fast-forward the release target to the release branch head>
@@ -41,6 +41,12 @@ Write a ship config for a project that has none.
 ## Tag
 Format: `<prefix><version>` (e.g. `v1.2.3` or `proj-2024.04.19`)
 Push: yes
+
+## Build
+- <build or package command>
+
+## Publish
+- <publish command and target>
 
 ## Post-ship
 - <optional post-ship steps>

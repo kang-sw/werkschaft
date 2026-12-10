@@ -166,6 +166,7 @@ declare namespace ws {
   namespace session {
     /**
      * List this hosted lead's registered command cards, including agent and user sources, in the current worktree. Hosted leads only. Oversized JSON lists return an object with commands, truncated, total_count and returned_count; cards retain their order and the first command line may be a clipped preview.
+     * @returnShape ({ id: string; label: string; description?: string; line: string; prompt?: string; cwd?: string; source: string; revision: number; })[] | { commands: ({ id: string; label: string; description?: string; line: string; prompt?: string; cwd?: string; source: string; revision: number; })[]; truncated: boolean; total_count: number; returned_count: number }
      * @tier 2
      * @brief List the hosted lead's command cards.
      */
@@ -174,6 +175,6 @@ declare namespace ws {
       session_key: string;
       /** json for structured output; compact text otherwise. */
       format?: "json" | "text";
-    }): Record<string, unknown>[] | { commands: Record<string, unknown>[]; truncated: boolean; total_count: number; returned_count: number };
+    }): Record<string, unknown>[] | Record<string, unknown>;
   }
 }
