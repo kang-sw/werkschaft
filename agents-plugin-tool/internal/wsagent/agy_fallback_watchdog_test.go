@@ -11,6 +11,7 @@ import (
 )
 
 func TestAgyFallbackCoversGapsInShortCutoff(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"post-tool", "model content", "unknown log"} {
 		t.Run(name, func(t *testing.T) {
 			r := newStallRig(t, 600, 1, nil)
@@ -41,6 +42,7 @@ func TestAgyFallbackCoversGapsInShortCutoff(t *testing.T) {
 }
 
 func TestAgyFallbackRenewsOnPulseAndSteer(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 1, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
 	r.advanceSilence(10*time.Minute, 0)
 	var previous <-chan time.Time
@@ -63,6 +65,7 @@ func TestAgyFallbackRenewsOnPulseAndSteer(t *testing.T) {
 }
 
 func TestAgyFallbackPausesForToolsApprovalsAndOwnedExec(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 1, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
 	jobs := newFakeExecJobs()
 	r.h.runner.BindExecJobs(jobs)
@@ -130,6 +133,7 @@ func TestAgyWorkerFallbackUsesBackoffAndReportsExhaustion(t *testing.T) {
 }
 
 func TestAgyFallbackExternalSteersKeepOriginalDeadline(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"mail", "companion"} {
 		t.Run(mode, func(t *testing.T) {
 			r := newStallRig(t, 45, 1, nil)
@@ -175,6 +179,7 @@ func TestAgyFallbackExternalSteersKeepOriginalDeadline(t *testing.T) {
 }
 
 func TestAgyFallbackFreshMailWakeStartsNewDeadline(t *testing.T) {
+	t.Parallel()
 	r := newStallRig(t, 45, 1, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
 	r.advanceSilence(10*time.Minute, 0)
 	c := r.conv()

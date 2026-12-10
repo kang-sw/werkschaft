@@ -12,6 +12,7 @@ import (
 )
 
 func TestClaudePermissionDeniedFixtures(t *testing.T) {
+	t.Parallel()
 	for _, classifier := range []bool{false, true} {
 		name := "claude-2.1.332-permission-denied.jsonl"
 		if classifier {
@@ -60,6 +61,7 @@ func TestClaudePermissionDeniedFixtures(t *testing.T) {
 }
 
 func TestClaudePermissionDeniedResultAndSummaries(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(leadSpec())
 	m.toolInputs = map[string]json.RawMessage{"one": json.RawMessage(`{"cmd":"cached"}`)}
 	line := []byte(`{"type":"result","subtype":"success","permission_denials":[{"tool_name":"Bash","tool_use_id":"one","tool_input":{"command":"explicit"}}]}`)
@@ -100,6 +102,7 @@ func TestClaudePermissionDeniedResultAndSummaries(t *testing.T) {
 }
 
 func TestPermissionDenialRunner(t *testing.T) {
+	t.Parallel()
 	var entries []wslive.RingEntry
 	c := &conv{r: &Runner{}, live: &liveWriter{dir: t.TempDir(), st: wslive.NewState("alpha-bravo-charlie"), now: time.Now, log: io.Discard, writeSnapshotFile: os.WriteFile, appendRing: func(_ string, es []wslive.RingEntry) error { entries = append(entries, es...); return nil }}}
 	d := &wslive.PermissionDenial{Tool: "Bash", Command: "publish", ChildID: "child", ChildLabel: "worker"}

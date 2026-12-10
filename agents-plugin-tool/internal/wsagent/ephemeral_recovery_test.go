@@ -12,6 +12,7 @@ import (
 )
 
 func TestEphemeralPoolReclaimsWarmTurn(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []AcquireMode{PureOneShot, BoundedRotation} {
 		for _, timeout := range []bool{false, true} {
 			name := "cancel"
@@ -111,6 +112,7 @@ func TestEphemeralPoolReclaimsWarmTurn(t *testing.T) {
 }
 
 func TestEphemeralPoolRecoveryFallback(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"interrupt-error", "interrupt-timeout", "reset-error", "reset-timeout", "reset-exit", "exit", "shutdown"} {
 		t.Run(failure, func(t *testing.T) {
 			sent, closed, controlDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -174,6 +176,7 @@ func TestEphemeralPoolRecoveryFallback(t *testing.T) {
 }
 
 func TestEphemeralPoolStartupBudgetBoundsHungStart(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	backend := &fakeEphemeralBackend{}
@@ -213,6 +216,7 @@ func TestEphemeralPoolStartupBudgetBoundsHungStart(t *testing.T) {
 }
 
 func TestEphemeralPoolShutdownJoinsRecoveryAndWaiter(t *testing.T) {
+	t.Parallel()
 	sent, resetEntered := make(chan struct{}), make(chan struct{})
 	backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
 		p := newFakeEphemeralProcess(idx, true)

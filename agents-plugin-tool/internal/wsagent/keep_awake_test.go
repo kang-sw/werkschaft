@@ -107,6 +107,7 @@ func awaitAwake(t *testing.T, r *Runner, fake *fakeAwake, members int, held bool
 }
 
 func TestKeepAwakeFollowsWorkerTurns(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	fake := awakeHarness(t, h)
 	a, b := h.create("chat").ID, h.create("chat").ID
@@ -205,6 +206,7 @@ func TestKeepAwakeSpawnedWorkerAndNestedChild(t *testing.T) {
 // a member while its send is still in the transport, and a send that fails
 // (and its one automatic retry) leaves no membership behind.
 func TestKeepAwakeSendHasMembershipAndFailedSendRollsBack(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	fake := awakeHarness(t, h)
 	id := h.create("chat").ID
@@ -226,6 +228,7 @@ func TestKeepAwakeSendHasMembershipAndFailedSendRollsBack(t *testing.T) {
 // restore) is a member during its send; a failed one is rolled back at the
 // end of the loop step, and a successful one carries into its turn.
 func TestKeepAwakeStandaloneSend(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	fake := awakeHarness(t, h)
 	id := h.create("chat").ID
@@ -270,6 +273,7 @@ func TestKeepAwakeStandaloneSend(t *testing.T) {
 // native compaction counts until its command lifecycle settles, with no
 // separate prompt turn event.
 func TestKeepAwakeCompactCommands(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	fake := awakeHarness(t, h)
 	id := h.create("chat").ID
@@ -314,6 +318,7 @@ func TestKeepAwakeCompactCommands(t *testing.T) {
 }
 
 func TestKeepAwakeCloseAndShutdown(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	fake := awakeHarness(t, h)
 	a, b := h.create("chat").ID, h.create("chat").ID
@@ -347,6 +352,7 @@ func TestKeepAwakeCloseAndShutdown(t *testing.T) {
 // newest committed value, and a failed acquisition leaves turns usable and
 // is retried at the next activation.
 func TestKeepAwakeSettingChangesApplyToLiveTurns(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	fake := awakeHarness(t, h)
 	setKeepAwake(t, h.config.Config, "false")
@@ -422,6 +428,7 @@ func TestKeepAwakeSettingChangesApplyToLiveTurns(t *testing.T) {
 // while no daemon could be notified is what the next start reads, and a
 // sibling key written afterwards keeps the stored value.
 func TestKeepAwakeStartupReadsTheCommittedValue(t *testing.T) {
+	t.Parallel()
 	opts := testConfig(t)
 	setKeepAwake(t, opts, "true")
 	r := NewRunner(Options{Config: opts, keepAwake: &fakeAwake{}})
@@ -466,6 +473,7 @@ func TestKeepAwakeStartupReadsTheCommittedValue(t *testing.T) {
 // finished during the downtime, and duplicate or late end lines after the
 // rejoin, leave the count at zero.
 func TestKeepAwakeLeadTurnsAndRejoin(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	fake := &fakeAwake{}
 	h.opts.keepAwake = fake
@@ -542,6 +550,7 @@ func awakeWorkerHarness(t *testing.T) (*leadHarness, *fakeAwake, func()) {
 // harness ends it, a turn that finished during the downtime drops out once
 // the replay settles it.
 func TestKeepAwakeWorkerHolderRejoin(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"running", "finished during downtime"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, fake, start := awakeWorkerHarness(t)
@@ -599,6 +608,7 @@ func (b attachFails) Start(ctx context.Context, spec StartSpec) (Process, error)
 // replay could settle that turn, so it drops out of the keep-awake count
 // instead of holding the assertion for good.
 func TestKeepAwakeFailedWorkerRejoin(t *testing.T) {
+	t.Parallel()
 	h, fake, start := awakeWorkerHarness(t)
 	worker, _ := spawnRecoveryWorker(t, h)
 	awaitAwake(t, h.runner, fake, 1, true)

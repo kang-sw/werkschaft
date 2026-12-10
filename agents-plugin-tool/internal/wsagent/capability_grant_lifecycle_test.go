@@ -43,6 +43,7 @@ func waitCapabilityDrop(t *testing.T, h *harness, id, grant, reason string) {
 }
 
 func TestCapabilityGrantPendingAppliesAtTurnEnd(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 	c := h.runner.conv(id)
@@ -76,6 +77,7 @@ func TestCapabilityGrantPendingAppliesAtTurnEnd(t *testing.T) {
 }
 
 func TestCapabilityGrantIdleApplyAndWorkingHolds(t *testing.T) {
+	t.Parallel()
 	for _, hold := range []string{"idle", "background", "exec", "held"} {
 		t.Run(hold, func(t *testing.T) {
 			h, _ := agentHarness(t, nil)
@@ -132,6 +134,7 @@ func TestCapabilityGrantIdleApplyAndWorkingHolds(t *testing.T) {
 }
 
 func TestCapabilityGrantPendingRestartBeforeLaunch(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		t.Run(fmt.Sprint(sqlite), func(t *testing.T) {
 			h, _ := agentHarness(t, nil)
@@ -187,6 +190,7 @@ func TestCapabilityGrantPendingRestartBeforeLaunch(t *testing.T) {
 }
 
 func TestCapabilityGrantApplyRechecksBounds(t *testing.T) {
+	t.Parallel()
 	for _, parentBound := range []bool{false, true} {
 		t.Run(fmt.Sprint(parentBound), func(t *testing.T) {
 			h, _ := agentHarness(t, nil)
@@ -219,6 +223,7 @@ func TestCapabilityGrantApplyRechecksBounds(t *testing.T) {
 }
 
 func TestCapabilityGrantReconcileLevelWrites(t *testing.T) {
+	t.Parallel()
 	for _, next := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
 		t.Run(string(next), func(t *testing.T) {
 			h, _ := agentHarness(t, nil)
@@ -249,6 +254,7 @@ func TestCapabilityGrantReconcileLevelWrites(t *testing.T) {
 }
 
 func TestCapabilityGrantReconcileStoredLevel(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		for _, stored := range []PermissionLevel{PermissionReadOnly, PermissionFull} {
 			t.Run(fmt.Sprintf("%v/%s", sqlite, stored), func(t *testing.T) {
@@ -295,6 +301,7 @@ func TestCapabilityGrantReconcileStoredLevel(t *testing.T) {
 }
 
 func TestCapabilityGrantCascade(t *testing.T) {
+	t.Parallel()
 	for _, trigger := range []string{"lower", "revoke", "close", "parent"} {
 		t.Run(trigger, func(t *testing.T) {
 			h, _ := agentHarness(t, nil)
@@ -344,6 +351,7 @@ func TestCapabilityGrantCascade(t *testing.T) {
 }
 
 func TestCapabilityGrantConcurrentGrantRevokeAndLower(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	granter, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "granter", Tier: "medium", Authority: "workdir-write"})
 	target, _ := h.agentRunning(h.holderOf(granter), AgentSpawnRequest{Prompt: "target", Tier: "small", Authority: "read-only"})
@@ -382,6 +390,7 @@ func TestCapabilityGrantConcurrentGrantRevokeAndLower(t *testing.T) {
 }
 
 func TestCapabilityGrantCascadeAppliedNarrowing(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	id, p := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "target", Tier: "small", Authority: "read-only"})
@@ -412,6 +421,7 @@ func TestCapabilityGrantCascadeAppliedNarrowing(t *testing.T) {
 }
 
 func TestCapabilityGrantCascadeRecursiveWriteReach(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	// Model separate acquired checkouts through each spawn caller's root,
 	// keeping the conversation's immutable canonical root intact.
@@ -434,6 +444,7 @@ func TestCapabilityGrantCascadeRecursiveWriteReach(t *testing.T) {
 }
 
 func TestCapabilityGrantNativeAndLeadWritesRebase(t *testing.T) {
+	t.Parallel()
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprint(native), func(t *testing.T) {
 			h := permissionHarness(t).start()
@@ -460,6 +471,7 @@ func TestCapabilityGrantNativeAndLeadWritesRebase(t *testing.T) {
 }
 
 func TestCapabilityGrantHolderReattachRearms(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
 	res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: "claude.medium", Authority: "read-only"})

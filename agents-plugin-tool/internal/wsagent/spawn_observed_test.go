@@ -11,6 +11,7 @@ import (
 // Hold the actual parent loop so its one-slot wake channel necessarily
 // coalesces A/B/C; a latest-only projection loses A/B on this path.
 func TestHostedObservedCoalescedChildHistorySurvivesRestart(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	lead := h.lead(BackendClaude, LeadOptions{})
 	spawn := func(parent ParentRef) (State, string) {

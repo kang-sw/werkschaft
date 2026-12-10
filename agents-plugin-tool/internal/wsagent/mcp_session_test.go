@@ -147,6 +147,7 @@ func TestMCPTokenIssueReissueAndVoid(t *testing.T) {
 // TestMCPTokenVoidEndsAWaitingResolution: a token voided while a
 // resolution waits for its start fails that resolution at once.
 func TestMCPTokenVoidEndsAWaitingResolution(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	h.runner.SetEndpoint("http://127.0.0.1:7")
 	s := h.runner.attachMCP("c1", "", nil, "/w", 0, BackendAgy)
@@ -172,6 +173,7 @@ func TestMCPTokenVoidEndsAWaitingResolution(t *testing.T) {
 // environment under the entry's, the harness PID, the runtime binary, and
 // the project root and harness the entry names.
 func TestMCPHelloIsTheLaunchersHello(t *testing.T) {
+	t.Parallel()
 	harness := []string{"PATH=/bin", "SHARED=harness", "WS_MCP_PROJECT_ROOT=/inherited", "NOEQUALS",
 		EnvMCPSessionURL + "=http://x" + wsdashboard.ProxyHTTPPath, EnvMCPSessionToken + "=secret"}
 	entry := map[string]string{"SHARED": "entry", "WS_MCP_PROJECT_ROOT": "/project", "WS_MCP_HARNESS": "claude", "BLANK": ""}
@@ -196,6 +198,7 @@ func TestMCPHelloIsTheLaunchersHello(t *testing.T) {
 // TestMCPSessionEnv: a harness with a session gets its credentials; one
 // without gets them blank, so none a parent left behind is inherited.
 func TestMCPSessionEnv(t *testing.T) {
+	t.Parallel()
 	parent := []string{"PATH=/bin", EnvMCPSessionURL + "=http://parent", EnvMCPSessionToken + "=parent-token"}
 	got := mcpSessionEnv(parent, &MCPSession{URL: "http://x/mcp/session", Token: "mine"})
 	slices.Sort(got)
@@ -214,6 +217,7 @@ func TestMCPSessionEnv(t *testing.T) {
 // environment; the token is in neither its arguments nor its config, and
 // the backend reports the started process to the session.
 func TestClaudeWorkerMCPOverHTTP(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -296,6 +300,7 @@ func TestClaudeWorkerMCPOverHTTP(t *testing.T) {
 // worker's ws-mcp over the HTTP route; its token resolves to the worker's
 // allowlist and working directory, and its process's end voids it.
 func TestClaudeWorkerRunsOverHTTP(t *testing.T) {
+	t.Parallel()
 	if suiteBackend != BackendClaude {
 		t.Skip("the HTTP session is Claude's")
 	}
@@ -779,6 +784,7 @@ func (p *recordingMCPProcess) recordExecLaunch(context.Context, execjob.ModelLau
 }
 
 func TestDurableMCPExecBindingTracksAuthorityAndRevocation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	r := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{
 		"fixture": {ProcessKind: ProcessDurable},
@@ -843,6 +849,7 @@ func TestDurableMCPExecBindingTracksAuthorityAndRevocation(t *testing.T) {
 }
 
 func TestDurableMCPFileBindingTracksLiveAuthorityAndRevocation(t *testing.T) {
+	t.Parallel()
 	root, cwd := t.TempDir(), t.TempDir()
 	r := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{
 		"fixture": {ProcessKind: ProcessDurable, ProviderCredentials: true, Lifecycle: LifecyclePolicy{FileWriteTools: true}},
@@ -913,6 +920,7 @@ func (b durableStartFixture) startLoop(ctx context.Context, spec StartSpec) (Pro
 }
 
 func TestDurableWorkerStartsWithAuthenticatedMCPAndNoChild(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": `{"backend":"claude","ws_tools":["tickets.query"]}`})
 	h.runner.Close()
 	reg := h.config.Backends[suiteBackend]
@@ -942,6 +950,7 @@ func TestDurableWorkerStartsWithAuthenticatedMCPAndNoChild(t *testing.T) {
 }
 
 func TestDurableLeadStartsWithAuthenticatedMCPAndNoChild(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	backend := &fakeBackend{}
 	reg := h.opts.Backends[BackendClaude]
@@ -1256,6 +1265,7 @@ func TestDaemonSwapPendingRecoveryReadiness(t *testing.T) {
 }
 
 func TestExternalLeadMCPAuthorityBinding(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{"", companionRoleRigStudio} {
 		t.Run("role="+role, func(t *testing.T) {
 			root := t.TempDir()
@@ -1311,6 +1321,7 @@ func TestExternalLeadMCPAuthorityBinding(t *testing.T) {
 }
 
 func TestCodexFileWritesPreapprovedAtWriteAuthority(t *testing.T) {
+	t.Parallel()
 	for _, lead := range []bool{false, true} {
 		for _, level := range LeadPermissionLevels() {
 			spec := StartSpec{PermissionLevel: level, MCPSession: &MCPSession{URL: "http://127.0.0.1:1"}, Profile: builtinProfile(t, AgentWorkerProfile(BackendCodex))}
@@ -1337,6 +1348,7 @@ func TestCodexFileWritesPreapprovedAtWriteAuthority(t *testing.T) {
 }
 
 func TestExternalLeadFileWriteAdmissionOrdersPermissionLowering(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite})
@@ -1392,6 +1404,7 @@ func TestExternalLeadFileWriteAdmissionOrdersPermissionLowering(t *testing.T) {
 }
 
 func TestExternalWorkerMCPWriteAuthorityIsLaunchSnapshot(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Dir: t.TempDir()})
 	r.SetEndpoint("http://127.0.0.1:1")
 	rec := Record{ReplyID: "worker", Root: t.TempDir(), Backend: BackendClaude}

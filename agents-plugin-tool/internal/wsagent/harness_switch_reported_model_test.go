@@ -8,6 +8,7 @@ import (
 // A committed harness switch clears the source harness's ACP reported model
 // from the published Host, even when no other retired host state was set.
 func TestSwitchHarnessClearsReportedModel(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{Model: "claude-opus-4-6", Effort: "high"})
 	env.sendAndSettle(st.ID, "hello", env.claude, "claude-sid-1")

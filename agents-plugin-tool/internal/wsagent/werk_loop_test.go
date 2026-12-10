@@ -104,6 +104,7 @@ func nextWerkLoopEvent(t *testing.T, loop Process, match func(Event) bool) Event
 }
 
 func TestWerkLoopUsesDaemonToolsAndMapsTheTurn(t *testing.T) {
+	t.Parallel()
 	called := make(chan string, 1)
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(_ context.Context, req werk.Request) (*werk.Response, error) {
@@ -166,6 +167,7 @@ func TestWerkLoopUsesDaemonToolsAndMapsTheTurn(t *testing.T) {
 }
 
 func TestWerkLoopIsolatesTurnPanicAndInterruptsAnotherSession(t *testing.T) {
+	t.Parallel()
 	panicking := startTestWerkLoop(t, t.TempDir(), "", &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(context.Context, werk.Request) (*werk.Response, error) {
 			panic("sensitive panic detail")
@@ -211,6 +213,7 @@ func TestWerkLoopIsolatesTurnPanicAndInterruptsAnotherSession(t *testing.T) {
 }
 
 func TestWerkLoopKeepsSourcedAuditAcrossOpenings(t *testing.T) {
+	t.Parallel()
 	dir, session := t.TempDir(), werk.NewSessionID()
 	sink := openStoreSink(t, t.TempDir())
 	run := func(text string) {
@@ -251,6 +254,7 @@ func TestWerkLoopKeepsSourcedAuditAcrossOpenings(t *testing.T) {
 }
 
 func TestWerkLoopCloseWaitsForAuditDrain(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{block: make(chan struct{})}
 	var unblock sync.Once
 	release := func() { unblock.Do(func() { close(sink.block) }) }
@@ -295,6 +299,7 @@ func (s testCredentialSource) Credential(ctx context.Context, req wscred.Request
 }
 
 func TestWerkLoopReadsProviderCredentialsInProcessForEachRequest(t *testing.T) {
+	t.Parallel()
 	refusal := errors.New("credential withdrawn")
 	keys := []string{"sk-or-v1-fixture-first", "sk-or-v1-fixture-second"}
 	calls := 0

@@ -14,6 +14,7 @@ import (
 )
 
 func TestWerkEffortRuntimeLearningAndPrestartNormalization(t *testing.T) {
+	t.Parallel()
 	type request struct {
 		Model     string
 		Reasoning struct{ Effort string }
@@ -99,6 +100,7 @@ data: {"type":"response.completed","response":{"id":"r","output":[{"type":"messa
 }
 
 func TestWerkModelsOptionalEffortMetadata(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		fields string
 		known  bool
@@ -149,6 +151,7 @@ func (s *changingEffortProviders) Credential(context.Context, wscred.Request) (w
 	return wscred.Credential{}, wscred.ErrNotConfigured
 }
 func TestWerkEffortMetadataPinsEndpointDuringRegistryChange(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }

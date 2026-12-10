@@ -17,6 +17,7 @@ import (
 // process is gone, so clearing the record would interrupt its turn and launch
 // a second process beside it. Only a complete census settles the absence.
 func TestWorkerRejoinWaitsForCompleteHolderAbsence(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendCodex, BackendClaude} {
 		t.Run(backend, func(t *testing.T) {
 			h, got := workerRecoveryHarness(t, backend)
@@ -65,6 +66,7 @@ func TestWorkerRejoinWaitsForCompleteHolderAbsence(t *testing.T) {
 // opens, as a lead's does: a daemon that stops during open() must find the
 // holder to rejoin or retire it rather than leaving the process orphaned.
 func TestWorkerHolderRecordedBeforeOpen(t *testing.T) {
+	t.Parallel()
 	h, _ := workerRecoveryHarness(t, BackendCodex)
 	var first, recorded atomic.Bool
 	h.holders.set(func() {
@@ -92,6 +94,7 @@ func TestWorkerHolderRecordedBeforeOpen(t *testing.T) {
 // census covers the worker's own holder group, ignores provably dead records
 // and unrelated stale Core generations, and bounds waits with a deadline.
 func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
+	t.Parallel()
 	t.Run("census_scope_rules", func(t *testing.T) {
 		aliveAll := func(int) bool { return true }
 		deadAll := func(int) bool { return false }
@@ -455,6 +458,7 @@ func (h *hideHolderListing) List() wsholder.Listing {
 // the backend's open() handshake and startBackend subsequently fails, the
 // runner rolls back every persisted holder/MCP field and revokes the token.
 func TestWorkerHolderRolledBackWhenStartBackendFails(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendCodex)
 
 	var (

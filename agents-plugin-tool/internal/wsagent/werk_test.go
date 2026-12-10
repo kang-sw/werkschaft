@@ -253,6 +253,7 @@ func assertWerkRequestInstructions(t *testing.T, model *werkModel, rec Record) {
 }
 
 func TestWerkWorkerRunsATurnAndReportsItThroughTheRunner(t *testing.T) {
+	t.Parallel()
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(context.Context, werk.Request) (*werk.Response, error) {
 			item := werkCall("call_1", "git_status", `{}`)
@@ -290,6 +291,7 @@ func TestWerkWorkerRunsATurnAndReportsItThroughTheRunner(t *testing.T) {
 }
 
 func TestWerkReadOnlyWorkerIsOfferedTheReadingTools(t *testing.T) {
+	t.Parallel()
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("looked")}}
 	h, fleet, got := werkHarness(t, model)
 	id := spawnWerk(t, h, "read-only")
@@ -315,6 +317,7 @@ func TestWerkReadOnlyWorkerIsOfferedTheReadingTools(t *testing.T) {
 }
 
 func TestWerkResumesActiveTurnAcrossRunnerReplacement(t *testing.T) {
+	t.Parallel()
 	first := make(chan struct{}, 1)
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
@@ -358,6 +361,7 @@ func TestWerkResumesActiveTurnAcrossRunnerReplacement(t *testing.T) {
 }
 
 func TestWerkCloseDuringRequestAllowsNewTurnInSameConversation(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
@@ -402,6 +406,7 @@ func TestWerkCloseDuringRequestAllowsNewTurnInSameConversation(t *testing.T) {
 }
 
 func TestWerkCloseReopenDiscardsInterruptedInboxClaim(t *testing.T) {
+	t.Parallel()
 	for _, interruptedCleanup := range []bool{false, true} {
 		t.Run(fmt.Sprintf("interrupted cleanup %t", interruptedCleanup), func(t *testing.T) {
 			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("fresh answer")}}
@@ -456,6 +461,7 @@ func TestWerkCloseReopenDiscardsInterruptedInboxClaim(t *testing.T) {
 }
 
 func TestWerkCostAccumulatesAcrossIdleWakeAndRunnerReplacement(t *testing.T) {
+	t.Parallel()
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		werkMessage("first"), werkMessage("second"), werkMessage("third"),
 	}}
@@ -490,6 +496,7 @@ func TestWerkCostAccumulatesAcrossIdleWakeAndRunnerReplacement(t *testing.T) {
 }
 
 func TestWerkResumesPendingSteerOnTheOriginalTurn(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
@@ -576,6 +583,7 @@ func TestWerkResumesPendingSteerOnTheOriginalTurn(t *testing.T) {
 }
 
 func TestWerkInterruptAbortsTheTurnAndTheSessionStays(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{}, 1)
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
@@ -608,6 +616,7 @@ func TestWerkInterruptAbortsTheTurnAndTheSessionStays(t *testing.T) {
 }
 
 func TestWerkRefusesAWorkerWithoutAModelOrAuthority(t *testing.T) {
+	t.Parallel()
 	mk := func(level PermissionLevel, model string) StartSpec {
 		return StartSpec{
 			Root: t.TempDir(), Dir: t.TempDir(), Model: model, PermissionLevel: level,
@@ -629,6 +638,7 @@ func TestWerkRefusesAWorkerWithoutAModelOrAuthority(t *testing.T) {
 }
 
 func TestWerkRefusesToStartWhenItsInstructionsCannotBeRead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	spec := StartSpec{
 		Dir: dir, Root: dir, Model: "fixture-model", PermissionLevel: PermissionReadOnly,
@@ -647,6 +657,7 @@ func TestWerkRefusesToStartWhenItsInstructionsCannotBeRead(t *testing.T) {
 // Availability: no OpenRouter key is a reason in agent.tiers and the
 // dashboard's check; no tier model is another; with both, werk lists tiers.
 func TestWerkAvailabilityNamesWhatIsMissing(t *testing.T) {
+	t.Parallel()
 	configured := false
 	h := newLeadHarness(t)
 	_, reg := WerkBackend{credentialStatus: func(string) (bool, error) { return configured, nil }}.registration()
@@ -706,6 +717,7 @@ func TestWerkAvailabilityNamesWhatIsMissing(t *testing.T) {
 }
 
 func TestWerkShipsNoDefaultTierModel(t *testing.T) {
+	t.Parallel()
 	tiers, err := wsconfig.HarnessTiers(wsconfig.Options{CacheHome: t.TempDir()}, BackendWerk)
 	if err != nil {
 		t.Fatal(err)
@@ -716,6 +728,7 @@ func TestWerkShipsNoDefaultTierModel(t *testing.T) {
 }
 
 func TestWerkCredentialStatusFailureIsReported(t *testing.T) {
+	t.Parallel()
 	b := WerkBackend{credentialStatus: func(string) (bool, error) { return false, errors.New("the credential file is not valid") }}
 	if gap := b.workerCredentialGap(); !strings.Contains(gap, "could not be read") || !strings.Contains(gap, "not valid") {
 		t.Errorf("gap = %q", gap)
@@ -728,6 +741,7 @@ func TestWerkCredentialStatusFailureIsReported(t *testing.T) {
 // The catalog states every item for both roles, with no transitional
 // fallback.
 func TestWerkCatalogGradesEveryItemForBothRoles(t *testing.T) {
+	t.Parallel()
 	cat := WerkCatalog()
 	if cat.Oldest != werk.ProtocolVersion || cat.Newest != werk.ProtocolVersion {
 		t.Errorf("range = %s..%s", cat.Oldest, cat.Newest)
@@ -771,6 +785,7 @@ func TestWerkCatalogGradesEveryItemForBothRoles(t *testing.T) {
 
 // Mapper fixtures: one line per kind of the loop's protocol.
 func TestWerkMapperMapsEveryLineKind(t *testing.T) {
+	t.Parallel()
 	m := newWerkMapper("")
 
 	if evs := m.mapEvent(werk.Line{T: werk.LineInit, Session: "abc123", Version: werk.ProtocolVersion}); len(evs) != 2 || evs[0].SessionID != "abc123" || evs[1].Harness == nil || evs[1].Harness.Version != werk.ProtocolVersion {
@@ -839,6 +854,7 @@ func TestWerkMapperMapsEveryLineKind(t *testing.T) {
 }
 
 func TestWerkWakeResumesTheConversationFromItsLog(t *testing.T) {
+	t.Parallel()
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		werkMessage("first answer"),
 		werkMessage("second answer"),
@@ -873,6 +889,7 @@ func TestWerkWakeResumesTheConversationFromItsLog(t *testing.T) {
 }
 
 func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		beforeCommit, held bool

@@ -517,6 +517,7 @@ func TestSupportChoicesListingOutlivesACanceledRequest(t *testing.T) {
 }
 
 func TestModelPatternAcceptsTilde(t *testing.T) {
+	t.Parallel()
 	for _, ok := range []string{"openrouter/~anthropic/claude-fable-latest", "opus", "anthropic/claude-x:high", "m[1m]"} {
 		if !modelPattern.MatchString(ok) {
 			t.Errorf("modelPattern refuses %q", ok)

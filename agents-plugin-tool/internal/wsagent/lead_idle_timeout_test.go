@@ -17,6 +17,7 @@ func (k leadIdleKeys) GetOverride(session, key string) (string, bool) {
 }
 
 func TestLeadIdleTimeoutResolution(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject, wsconfig.ScopeRepo, wsconfig.ScopeSession} {
 		t.Run(string(scope), func(t *testing.T) {
 			cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}
@@ -54,6 +55,7 @@ func TestLeadIdleTimeoutResolution(t *testing.T) {
 }
 
 func TestLeadIdleTimeoutWaitsForDaemonChild(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	lead, _ := h.settledLead()
 	child, err := h.runner.Spawn(SpawnSpec{

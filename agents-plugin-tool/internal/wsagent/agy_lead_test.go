@@ -52,6 +52,7 @@ func newAgyLeadHarness(t *testing.T) (*leadHarness, *agyFake) {
 }
 
 func TestAgyActivityCallbackOnSettledHostedLeadTurn(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	var calls atomic.Int64
 	h.opts.AgyActivity = func() { calls.Add(1) }
@@ -167,6 +168,7 @@ func agyPromptIDs(h *leadHarness, holder string) []string {
 // turn at the prompt's answer; a later daemon rejoins the process without
 // a new handshake and its next turn goes to the same session.
 func TestAgyLeadOverACP(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	const endpoint = "http://127.0.0.1:1"
 	h.startAt(endpoint)
@@ -329,6 +331,7 @@ func TestAgyLeadOverACP(t *testing.T) {
 // not run that process on without ws tools: it restarts it with a new
 // token before it takes input.
 func TestAgyLeadRejoinOfAnUnfinishedStartRestarts(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	const endpoint = "http://127.0.0.1:1"
 	h.startAt(endpoint)
@@ -367,6 +370,7 @@ func TestAgyLeadRejoinOfAnUnfinishedStartRestarts(t *testing.T) {
 // replay completion as a fresh process that opens with session/resume on the
 // recorded session ID and a new token for the new route.
 func TestAgyLeadRejoinOfMovedRouteRestartsWithSessionResume(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	const (
 		endpoint1 = "http://127.0.0.1:1"
@@ -458,6 +462,7 @@ func TestAgyLeadRejoinOfMovedRouteRestartsWithSessionResume(t *testing.T) {
 // then appends the exec instruction; one outside it (the rollout switch
 // off, an unverified version) relies on native reactive wakeup.
 func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		manual  *leadManualRender
 		cutover bool
@@ -572,6 +577,7 @@ func TestAgyLeadRefusesAStartWithoutWSTools(t *testing.T) {
 // TestAgyWorkerProfile keeps the default agent, adds ws's common worker
 // tools and child-work instructions, and refuses a launch without HTTP MCP.
 func TestAgyWorkerProfile(t *testing.T) {
+	t.Parallel()
 	if LeadProfileFor(BackendAgy) != LeadProfileAgy {
 		t.Fatalf("lead profile %q", LeadProfileFor(BackendAgy))
 	}
@@ -775,6 +781,7 @@ func TestAgyLeadIdleRestartUnsolicitedWakeupCloses(t *testing.T) {
 // rejoin must not cause P2's chunks to be dropped; P2 opens, streams its reply,
 // and closes on P2's prompt response.
 func TestAgyLeadSteeredPromptAcrossReplace(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	const endpoint = "http://127.0.0.1:1"
 	h.startAt(endpoint)
@@ -969,6 +976,7 @@ func rejoinAgyWorker(t *testing.T, h *leadHarness, id string) {
 // to a prompt that never reached the harness. A daemon that dies right after
 // the holder took it leaves no input to submit again.
 func TestAgyWorkerPromptRecordedOnlyOnceAccepted(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	atSend := observeAgyWorkerPromptStarts(h)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
@@ -1101,6 +1109,7 @@ func TestAgyWorkerCompactionPromptSurvivesReattach(t *testing.T) {
 }
 
 func TestAgyWorkerReattachInterceptsNativeFailureOnce(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	// Replace before the open prompt produces any content.
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
@@ -1147,6 +1156,7 @@ func TestAgyWorkerReattachInterceptsNativeFailureOnce(t *testing.T) {
 }
 
 func TestAgyWorkerReattachDoesNotArmCompletedTurn(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	completeRecoveryWorker(t, h, BackendAgy, holder)
@@ -1191,6 +1201,7 @@ func TestAgyWorkerReattachDoesNotArmCompletedTurn(t *testing.T) {
 }
 
 func TestAgyWorkerReattachSuspendsNativeFailureForPendingToolOrApproval(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, line string
 		tools      int
@@ -1255,6 +1266,7 @@ func TestAgyWorkerReattachSuspendsNativeFailureForPendingToolOrApproval(t *testi
 // mailbox.recv: a fan-out copy's group marker tells its recipient to call it,
 // and a hosted agy lead lists only these tools directly.
 func TestAgyDirectToolsListTheMailboxToolsAGroupMarkerPointsAt(t *testing.T) {
+	t.Parallel()
 	_, reg := (AgyBackend{}).registration()
 	for _, name := range []string{"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.recipients"} {
 		if n := slices.Index(reg.DirectTools, name); n < 0 {
@@ -1269,6 +1281,7 @@ func TestAgyDirectToolsListTheMailboxToolsAGroupMarkerPointsAt(t *testing.T) {
 // compact once so hosted agy leads see compact (and lead_summary in ws mode)
 // directly in tools/list instead of routing through ws/call.
 func TestAgyDirectToolsListCompact(t *testing.T) {
+	t.Parallel()
 	_, reg := (AgyBackend{}).registration()
 	n := slices.Index(reg.DirectTools, "compact")
 	if n < 0 {

@@ -20,6 +20,7 @@ import (
 )
 
 func TestDurableRunnerLoadsPrivateStateAcrossAnOlderScheduler(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	opts := h.opts
 	opts.Holders = nil
@@ -99,6 +100,7 @@ func TestDurableRunnerLoadsPrivateStateAcrossAnOlderScheduler(t *testing.T) {
 }
 
 func TestRunnerWithExternalBackendsDoesNotOpenPrivateStore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := NewRunner(Options{Dir: dir})
 	r.Start(nil)
@@ -109,6 +111,7 @@ func TestRunnerWithExternalBackendsDoesNotOpenPrivateStore(t *testing.T) {
 }
 
 func TestForgetClosedKeepsPrivateRecordWhileSpawnIsPending(t *testing.T) {
+	t.Parallel()
 	const backend = "fixture"
 	r := NewRunner(Options{
 		Dir:      t.TempDir(),
@@ -162,6 +165,7 @@ func TestForgetClosedKeepsPrivateRecordWhileSpawnIsPending(t *testing.T) {
 }
 
 func TestDurableSettlementCommitsBeforeWaitAndReport(t *testing.T) {
+	t.Parallel()
 	for _, held := range []bool{false, true} {
 		name := "immediate"
 		if held {
@@ -325,6 +329,7 @@ func nextDurableInput(t *testing.T, submitted <-chan durableTurnInput) durableTu
 }
 
 func TestDurableRunnerResumesOriginalTurnAfterExecBinding(t *testing.T) {
+	t.Parallel()
 	h, got, submitted := durableTurnHarness(t, nil)
 	idle := h.create("chat")
 	child := h.spawn("first input", leadParent)
@@ -389,6 +394,7 @@ func TestDurableRunnerResumesOriginalTurnAfterExecBinding(t *testing.T) {
 }
 
 func TestDurableRunnerRecoversInboxClaimsAcrossCommit(t *testing.T) {
+	t.Parallel()
 	for _, committed := range []bool{false, true} {
 		name := "before commit"
 		if committed {
@@ -436,6 +442,7 @@ func TestDurableRunnerRecoversInboxClaimsAcrossCommit(t *testing.T) {
 }
 
 func TestDurableRunnerRetriesWithSameIdentity(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"submit", "process exit", "settlement", "repeated submit"} {
 		t.Run(failure, func(t *testing.T) {
 			var refused atomic.Bool
@@ -513,6 +520,7 @@ func TestDurableRunnerRetriesWithSameIdentity(t *testing.T) {
 }
 
 func TestClosedDurableRecordPointLookup(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	opts := h.opts
 	reg := opts.Backends[BackendClaude]

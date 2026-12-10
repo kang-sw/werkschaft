@@ -7,6 +7,7 @@ import (
 )
 
 func TestCompactionNativeHostedRoles(t *testing.T) {
+	t.Parallel()
 	for _, role := range []struct {
 		backend string
 		lead    bool

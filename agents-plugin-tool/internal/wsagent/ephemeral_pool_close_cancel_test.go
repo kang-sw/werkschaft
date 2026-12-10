@@ -28,6 +28,7 @@ func waitForMarkerFile(t *testing.T, path string) {
 // even when AgyBackend.Start or CodexBackend.Start is stalled in handshake or
 // control RPC calls (initialize, thread/start, session/set_config_option).
 func TestEphemeralPoolCloseReturnsPromptlyOnHangingStart(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fake CLI")
 	}

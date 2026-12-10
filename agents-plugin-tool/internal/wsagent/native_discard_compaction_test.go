@@ -201,6 +201,7 @@ func TestCompactionNativeDiscardPooledCompletion(t *testing.T) {
 }
 
 func TestCompactionNativeDiscardKeepsWerkschaftData(t *testing.T) {
+	t.Parallel()
 	// Isolate the discard after commit: ordinary compaction may append to the
 	// ring and update its agent record, but the discard itself must change neither.
 	for _, sqlite := range []bool{false, true} {
@@ -263,6 +264,7 @@ func snapshotDiscardSession(t *testing.T, dir string) map[string]string {
 }
 
 func TestCompactionNativeDiscardShutdownAndCapabilityGuards(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"closing", "unsupported", "no managed root"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, path := lifecycleFixture(t)

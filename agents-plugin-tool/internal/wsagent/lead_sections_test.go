@@ -10,6 +10,7 @@ import (
 )
 
 func TestHostedCoreCommandInstalledSections(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"installed", "missing section", "render failed", "no renderer", "custom override"} {
 		t.Run(state, func(t *testing.T) {
 			h := newLeadHarness(t)

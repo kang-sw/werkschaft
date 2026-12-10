@@ -18,6 +18,7 @@ import (
 // TestClaudeLeadArgsStreamPartialMessages: a hosted lead asks for partial
 // messages, so its reply can stream; a worker's command line does not.
 func TestClaudeLeadArgsStreamPartialMessages(t *testing.T) {
+	t.Parallel()
 	lead, err := claudeLeadArgs(claudePluginLeadSpec(t))
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +84,7 @@ func replayPartial(t *testing.T, step int64) (st *wslive.State, drafts []string,
 // block's whole assistant line finishes it as one ring reply: no duplicate,
 // no streaming reply left behind.
 func TestClaudeMapperStreamsPartialReply(t *testing.T) {
+	t.Parallel()
 	st, drafts, ring, _ := replayPartial(t, 200)
 	var replies []string
 	for _, e := range ring {
@@ -116,6 +118,7 @@ func TestClaudeMapperStreamsPartialReply(t *testing.T) {
 // claudePartialEvery send the reply so far once; the final line still
 // carries the whole text.
 func TestClaudeMapperThrottlesPartialReply(t *testing.T) {
+	t.Parallel()
 	_, _, ring, events := replayPartial(t, 0)
 	partials := 0
 	for _, ev := range events {
@@ -140,6 +143,7 @@ func TestClaudeMapperThrottlesPartialReply(t *testing.T) {
 // TestClaudeMapperInterruptedStreamKeepsItsText: a stream cut short (no
 // whole assistant line) is finished by the turn's end with the text so far.
 func TestClaudeMapperInterruptedStreamKeepsItsText(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(StartSpec{Lead: &LeadSpec{}})
 	st := wslive.NewState("test-key")
 	var ring []wslive.RingEntry
@@ -187,6 +191,7 @@ func claudeFixtureLines(t *testing.T, name string) [][]byte {
 // matches exactly the recorded tool input, thinking, and signature deltas,
 // never a text delta, a block or message boundary, or any other line.
 func TestClaudeRingSkipMatchesTheDroppedDeltas(t *testing.T) {
+	t.Parallel()
 	skip := regexp.MustCompile(claudeRingSkip)
 	matched := map[string]int{}
 	for _, name := range []string{"claude-lead-partial-messages.jsonl", "claude-lead-partial-tool-input.jsonl"} {
@@ -224,6 +229,7 @@ func TestClaudeRingSkipMatchesTheDroppedDeltas(t *testing.T) {
 // TestClaudeMapperIgnoresRingSkippedLines: the lines a lead's holder keeps
 // out of its ring change nothing the mapper makes of a recording.
 func TestClaudeMapperIgnoresRingSkippedLines(t *testing.T) {
+	t.Parallel()
 	skip := regexp.MustCompile(claudeRingSkip)
 	mapAll := func(keep func([]byte) bool) []Event {
 		m := newClaudeMapper(StartSpec{Lead: &LeadSpec{}})
@@ -248,6 +254,7 @@ func TestClaudeMapperIgnoresRingSkippedLines(t *testing.T) {
 // TestClaudeLeadHolderSkipsDroppedDeltas: a hosted Claude lead's holder is
 // launched with the skip pattern.
 func TestClaudeLeadHolderSkipsDroppedDeltas(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	_, holder := h.runLead("one")
 	if got := h.holders.launchSkip(holder); got != claudeRingSkip {

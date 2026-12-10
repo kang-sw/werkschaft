@@ -37,6 +37,7 @@ func (b *isolationBackend) next(t *testing.T) StartSpec {
 }
 
 func TestLeadIsolationRequestAndRelaunch(t *testing.T) {
+	t.Parallel()
 	for _, harness := range []string{BackendClaude} {
 		for _, isolation := range []string{"", "default", "isolated"} {
 			t.Run(harness+"/"+isolation, func(t *testing.T) {
@@ -91,6 +92,7 @@ func TestLeadIsolationRequestAndRelaunch(t *testing.T) {
 }
 
 func TestLeadIsolationRejectsUnknownValue(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	response := h.route(localBrowser, http.MethodPost, "/agents/leads", map[string]any{
 		"root": h.root, "harness": BackendClaude, "plugin_isolation": "all",
@@ -101,6 +103,7 @@ func TestLeadIsolationRejectsUnknownValue(t *testing.T) {
 }
 
 func TestLegacyLeadIsolationDefaultsAtLaunch(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	backend := &isolationBackend{starts: make(chan StartSpec, 1)}
 	h.opts.Backends[BackendClaude] = BackendRegistration{Backend: backend, Permission: builtinPermission(BackendClaude), Lifecycle: builtinLifecycle(BackendClaude), LeadProfile: LeadProfileClaude, PermissionModes: LeadPermissionModes}

@@ -109,7 +109,7 @@ func (r *Runner) companionHarnessGap(harness string) string {
 	if LeadProfileFor(harness, r.opts.Backends) == "" {
 		return fmt.Sprintf("harness %q cannot host a lead session", harness)
 	}
-	return workerRoleGap(harness, reg)
+	return r.workerRoleGap(harness, reg)
 }
 
 // ResolveCompanionTier resolves a companion role's configured tier with cfg

@@ -92,6 +92,7 @@ func (f *fakeExecJobs) log() []string {
 // process merely waits for its own idle stop, does not. idleNow and
 // awakeLocked agree on it.
 func TestExecSleepPredicateCountsLiveExecJobs(t *testing.T) {
+	t.Parallel()
 	jobs := newFakeExecJobs()
 	r := &Runner{convs: map[string]*conv{}}
 	r.BindExecJobs(jobs)
@@ -138,6 +139,7 @@ func TestExecSleepPredicateCountsLiveExecJobs(t *testing.T) {
 // counts every conversation as owning a live job: nothing a predecessor
 // left running is missed by a held report or the idle timer.
 func TestExecJobsDeferredUntilBound(t *testing.T) {
+	t.Parallel()
 	r := &Runner{convs: map[string]*conv{}}
 	if r.execLive("x") != 0 {
 		t.Fatal("a runner that expects no jobs counts one")
@@ -159,6 +161,7 @@ func TestExecJobsDeferredUntilBound(t *testing.T) {
 // Binding reads the counts before they replace the unbound hold: while
 // the read runs, every conversation still counts a live job.
 func TestExecBindKeepsTheHoldWhileItReads(t *testing.T) {
+	t.Parallel()
 	r := &Runner{convs: map[string]*conv{}}
 	r.ExpectExecJobs()
 	jobs := newFakeExecJobs()
@@ -187,6 +190,7 @@ func TestExecBindKeepsTheHoldWhileItReads(t *testing.T) {
 // A worker whose session owns a live exec job holds its done report until
 // the job ends; then the report goes to its parent.
 func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	jobs := newFakeExecJobs()
 	h.runner.BindExecJobs(jobs)
@@ -236,6 +240,7 @@ func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
 // it binds them; binding still has every conversation the unbound hold kept
 // reconsider it, so a held report with no live job goes out.
 func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	h.runner.ExpectExecJobs()
 	worker, holder := spawnRecoveryWorker(t, h)
@@ -273,6 +278,7 @@ func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
 // An explicit close refuses new exec jobs of the whole tree first, then
 // ends each conversation's jobs before it closes, deepest first.
 func TestExecCloseFencesThenStopsDeepestFirst(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	jobs := newFakeExecJobs()
 	h.runner.BindExecJobs(jobs)
@@ -300,6 +306,7 @@ func TestExecCloseFencesThenStopsDeepestFirst(t *testing.T) {
 // A job that does not stop keeps its conversation, and every conversation
 // above it, open and unfenced; the close says why.
 func TestExecCloseKeepsTheTreeOpenWhenAJobDoesNotStop(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	jobs := newFakeExecJobs()
 	jobs.stopErr = map[string]error{}
@@ -375,6 +382,7 @@ func TestExecCloseWaitsForTheJobsToBind(t *testing.T) {
 // owns, and refuses the close while one does not stop, instead of
 // reporting the conversation closed over a job that may still run.
 func TestExecCloseWithoutOpenJobsStopsTheConversationsHolders(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.start()
 	h.runner.ExpectExecJobs()
@@ -456,6 +464,7 @@ func TestExecCloseWithoutOpenJobsWaitsForTheFirstHolderScan(t *testing.T) {
 // holder of the closing conversation may run unlisted, so a listing with no
 // match does not prove its jobs ended.
 func TestExecCloseWithoutOpenJobsRefusesOverAnIncompleteHolderScan(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.start()
 	h.runner.ExpectExecJobs()
@@ -484,6 +493,7 @@ func TestExecCloseWithoutOpenJobsRefusesOverAnIncompleteHolderScan(t *testing.T)
 // by the successor, which reports later, not published at the successor's
 // send.
 func TestAgyHeldWorkerKeepsItsReportForALiveExecJobAtAChildReport(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	jobs := newFakeExecJobs()
 	h.runner.BindExecJobs(jobs)
@@ -544,6 +554,7 @@ func (f *fakeAgentExecJobs) setUserOnly(owner string, n int) {
 // TestExecSubtreeAndCycleSafety pins recursive 3-level subtree traversal
 // (Lead -> Child -> Grandchild), depth/path calculation, and cycle safety.
 func TestExecSubtreeAndCycleSafety(t *testing.T) {
+	t.Parallel()
 	r := &Runner{convs: map[string]*conv{}}
 	lead := &conv{r: r, rec: Record{ReplyID: "leadA", Label: "lead-a", Lead: true}}
 	child := &conv{r: r, rec: Record{ReplyID: "childA1", Label: "quota-p1-p2", Parent: &ParentRef{Kind: ParentLead, ReplyID: "leadA"}}}
@@ -586,6 +597,7 @@ func TestExecSubtreeAndCycleSafety(t *testing.T) {
 // chain and updates the root lead's live Host bg_exec_* counts immediately,
 // while user-origin jobs do not affect bg_exec_*.
 func TestExecGrandchildUpdatesRootLeadHostCountsInRealTime(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	jobs := &fakeAgentExecJobs{fakeExecJobs: newFakeExecJobs(), agentCounts: map[string]int{}}
 	h.runner.BindExecJobs(jobs)

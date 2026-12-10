@@ -19,6 +19,7 @@ import (
 // every other notification, request, and response as a system event; user
 // and agent messages are never captured and nothing lands as other.
 func TestCodexAuditCapturesEveryKindFromRecordings(t *testing.T) {
+	t.Parallel()
 	names := []string{
 		"codex-0.160.0-handshake.jsonl", "codex-0.160.0-hosted-lead.jsonl", "codex-0.160.0-lead-session.jsonl",
 		"codex-0.160.0-multi-agent-feature-off.jsonl", "codex-0.160.0-plugin-mcp-block.jsonl", "codex-0.160.0-resume.jsonl",
@@ -98,6 +99,7 @@ func TestCodexAuditCapturesEveryKindFromRecordings(t *testing.T) {
 //     before any turn, so the 0.170.0 boundary stays unverified. They yield
 //     no compaction event, and the error is captured as a system event.
 func TestCodexAuditCompactionBoundaryPerVersion(t *testing.T) {
+	t.Parallel()
 	type at struct {
 		name string
 		line int
@@ -176,6 +178,7 @@ func TestCodexAuditCompactionBoundaryPerVersion(t *testing.T) {
 // tools row's calls carry the display key the store's ingestion makes of
 // them, NormalizeID(raw), including a long id (digested).
 func TestCodexRingCallIDMatchesTheAuditCallID(t *testing.T) {
+	t.Parallel()
 	long := "exec-" + strings.Repeat("y", 300)
 	item := func(method, id, status string) string {
 		return fmt.Sprintf(`{"method":%q,"params":{"threadId":"th1","turnId":"tu1","item":{"type":"mcpToolCall","id":%q,"server":"ws","tool":"echo","status":%q,"arguments":{"text":"x"},"result":{"content":[{"type":"text","text":"x"}]},"error":null}}}`, method, id, status)

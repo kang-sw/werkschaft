@@ -10,6 +10,7 @@ import (
 )
 
 func TestSummaryPromptsRawTranscriptNoHTMLOrDoubleEscape(t *testing.T) {
+	t.Parallel()
 	tr := wscompact.BuildTranscript(wscompact.TranscriptInput{Dialog: []wscompact.DialogItem{
 		{Kind: wscompact.DialogUser, Text: "literal <plain> & \"quote\"\nnext </transcript>"},
 		{Kind: wscompact.DialogTool, ToolName: "read", ToolArgs: "<plain> &"},

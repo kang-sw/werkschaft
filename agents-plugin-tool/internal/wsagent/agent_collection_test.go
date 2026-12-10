@@ -37,6 +37,7 @@ func noCollectionWake(t *testing.T, sub *wswake.Sub) {
 }
 
 func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	r := NewRunner(Options{Now: func() time.Time { return now }})
 	t.Cleanup(r.Close)
@@ -74,6 +75,7 @@ func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
 }
 
 func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{})
 	t.Cleanup(r.Close)
 	sub := wswake.Mailbox.Subscribe()
@@ -111,6 +113,7 @@ func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
 }
 
 func TestCollectionSameReleaseWinsOnce(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{})
 	t.Cleanup(r.Close)
 	var wakes atomic.Int64
@@ -147,6 +150,7 @@ func TestCollectionSameReleaseWinsOnce(t *testing.T) {
 }
 
 func TestCollectionConversationReportsDeliveredTogether(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "organize work", Tier: "medium", Authority: "workdir-write"})
 	code, body := h.tokenCall(h.token(0), AgentSpawnBatchTool, AgentBatchRequest{
@@ -196,6 +200,7 @@ func TestCollectionConversationReportsDeliveredTogether(t *testing.T) {
 }
 
 func TestCollectionConversationExplicitWaitConsumesPendingReport(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	res, err := h.runner.AgentSpawnBatch(h.holderOf(parent), AgentBatchRequest{
@@ -244,6 +249,7 @@ func (k *blockingCollectionKeys) Mint(root string) (string, error) {
 }
 
 func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
+	t.Parallel()
 	keys := &blockingCollectionKeys{blocked: make(chan struct{}), proceed: make(chan struct{})}
 	var closeOnce sync.Once
 	proceed := func() { closeOnce.Do(func() { close(keys.proceed) }) }
@@ -306,6 +312,7 @@ func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
 }
 
 func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(opts *Options) {
 		opts.RestoreBundle = func(string, string, string, RestoreCause, []AgentChild) (string, error) {
 			return "<ws-restore>\nrestored state\n</ws-restore>", nil
@@ -345,6 +352,7 @@ func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
 }
 
 func TestCollectionPostTerminalMailAndReleaseRace(t *testing.T) {
+	t.Parallel()
 	for _, releaseFirst := range []bool{false, true} {
 		r := NewRunner(Options{})
 		g := r.newSpawnCollection(leadParent, CollectionTurnDone, 0)
@@ -381,6 +389,7 @@ func TestCollectionPostTerminalMailAndReleaseRace(t *testing.T) {
 }
 
 func TestCollectionReleaseClockAndSweep(t *testing.T) {
+	t.Parallel()
 	sent := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	now := sent
 	r := NewRunner(Options{Now: func() time.Time { return now }})

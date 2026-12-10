@@ -10,6 +10,7 @@ import (
 )
 
 func TestReplayCompactionOnlyRestoresCrossingFrontier(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendClaude: {NativeCompaction: fixtureCompaction()}}})
 	c := &conv{r: r, rec: Record{Backend: BackendClaude, WSKey: "key"}}
 	start := wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}
@@ -32,6 +33,7 @@ func TestReplayCompactionOnlyRestoresCrossingFrontier(t *testing.T) {
 }
 
 func TestClaudeRecoveryUsageRequiresRealTokens(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(StartSpec{Lead: &LeadSpec{}})
 	line := func(body string) []Event {
 		var l claudeLine
@@ -50,6 +52,7 @@ func TestClaudeRecoveryUsageRequiresRealTokens(t *testing.T) {
 }
 
 func TestGracefulDrainCompletesDispatchedCompaction(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	probe := &restoreProbe{state: "fresh"}
 	h.runner.opts.RestoreBundle = probe.render
@@ -74,6 +77,7 @@ func TestGracefulDrainCompletesDispatchedCompaction(t *testing.T) {
 }
 
 func TestRejoinCompactionSpanningSwap(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	probe := &restoreProbe{state: "fresh"}
 	h.runner.opts.RestoreBundle = probe.render
@@ -111,6 +115,7 @@ func TestRejoinCompactionSpanningSwap(t *testing.T) {
 }
 
 func TestRejoinQueriesClaudeUsage(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	h.holders.set(func() {
 		h.holders.bodies["get_context_usage"] = `{"totalTokens":72000,"rawMaxTokens":100000}`
@@ -139,6 +144,7 @@ func TestRejoinQueriesClaudeUsage(t *testing.T) {
 }
 
 func TestWorkerResumeCompactionSurvivesDaemonRestart(t *testing.T) {
+	t.Parallel()
 	setupWorker := func(t *testing.T, probe *restoreProbe) (*leadHarness, *reports, State, string) {
 		t.Helper()
 		h, got := configureHeldWorkerHarness(t)

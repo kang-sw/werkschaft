@@ -7,6 +7,7 @@ import (
 )
 
 func TestClaudeChildNativeAutoBoundedArgs(t *testing.T) {
+	t.Parallel()
 	for _, tools := range []string{`["Read","Edit"]`, `[]`} {
 		spec := claudeSpec(t, `{"backend":"claude","tools":`+tools+`,"ws_tools":["todo.list","exec.shell"]}`)
 		spec.ApprovalStrategy = ApprovalStrategyNativeAuto
@@ -40,6 +41,7 @@ func TestClaudeChildNativeAutoBoundedArgs(t *testing.T) {
 }
 
 func TestClaudeChildNativeAutoRejectsUnsafeProfiles(t *testing.T) {
+	t.Parallel()
 	for _, token := range []string{"Bash(git status)", "Bash(*)", "*", "Read Write", "Read\t", "", "Read,Write", "default"} {
 		spec := claudeSpec(t, `{"backend":"claude","tools":["Read"]}`)
 		spec.Profile.Tools = []string{token}
@@ -76,6 +78,7 @@ func TestClaudeChildNativeAutoRejectsUnsafeProfiles(t *testing.T) {
 }
 
 func TestClaudeChildNativeAutoInitMode(t *testing.T) {
+	t.Parallel()
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Read"]}`)
 	init := claudeInit{Tools: []string{"Read"}, PermissionMode: "auto"}
 	if err := checkClaudeInit(init, spec); err == nil {
@@ -101,6 +104,7 @@ func TestClaudeChildNativeAutoInitMode(t *testing.T) {
 const childAutoControlFixture = `{"type":"control_request","request_id":"classifier-1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tool-1","input":{"command":"echo check"},"decision_reason_type":"classifier","decision_reason":"requires confirmation"}}`
 
 func TestClaudeChildNativeAutoMapperControls(t *testing.T) {
+	t.Parallel()
 	for _, replay := range []bool{false, true} {
 		spec := claudeSpec(t, `{"backend":"claude","tools":["Read"]}`)
 		if !replay {

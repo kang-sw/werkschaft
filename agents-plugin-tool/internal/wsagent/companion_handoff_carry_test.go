@@ -59,6 +59,7 @@ func chatRecords(t *testing.T, dir string) []wslive.RingRecord {
 // and reply rows, the newest contiguous run under both caps, oldest first,
 // original names kept, and only display fields (no reply Source).
 func TestCompanionCarryHistoryBounds(t *testing.T) {
+	t.Parallel()
 	r := carryRunner(t)
 	dir := carryRing(r, "a")
 	chat(t, dir, "a", 10)
@@ -104,6 +105,7 @@ func TestCompanionCarryHistoryBounds(t *testing.T) {
 // keeps its name so it is never written twice, and a repeated seed is a
 // no-op. C's checkpoint (built from B's ring) stays bounded.
 func TestCompanionHandoffCarryChainIsBoundedAndDuplicateFree(t *testing.T) {
+	t.Parallel()
 	r := carryRunner(t, "a", "b", "c")
 	chat(t, carryRing(r, "a"), "a", 100)
 
@@ -177,6 +179,7 @@ func TestCompanionHandoffCarryChainIsBoundedAndDuplicateFree(t *testing.T) {
 // TestCompanionHandoffCarryMissingRing: a predecessor that never wrote a ring
 // still yields a checkpoint, an empty carry, and a seed that touches nothing.
 func TestCompanionHandoffCarryMissingRing(t *testing.T) {
+	t.Parallel()
 	r := carryRunner(t, "a", "b")
 	cp, carry, err := r.CompanionHandoffCarry("a", "")
 	if err != nil || cp == "" || len(carry) != 0 || strings.Contains(cp, "<transcript") || strings.Contains(cp, "<failed-tools>") {

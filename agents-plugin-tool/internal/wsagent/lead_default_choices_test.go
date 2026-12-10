@@ -7,6 +7,7 @@ import (
 )
 
 func TestChoicesAdvertisesLeadProfileDefault(t *testing.T) {
+	t.Parallel()
 	s := registrationChoicesSupport(t, map[string]BackendRegistration{
 		"fixture": {Backend: &fakeBackend{}, LeadProfile: "fixture-lead", PermissionModes: []string{"review", "run"}, Profiles: []BuiltinProfileRegistration{leadBuiltinProfile("fixture-lead", "fixture", "run")}},
 	})

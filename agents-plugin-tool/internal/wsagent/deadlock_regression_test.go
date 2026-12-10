@@ -24,6 +24,7 @@ func (s *boardIncarnationPageSessions) LockBoardIncarnation(_ wsdashboard.Regist
 }
 
 func TestPageInputCallbackCallsOwnsLiveAndDashboardSessionNoDeadlock(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	h.runner = NewRunner(h.opts)
 	sessions := &boardIncarnationPageSessions{}
@@ -110,6 +111,7 @@ func TestPageInputCallbackCallsOwnsLiveAndDashboardSessionNoDeadlock(t *testing.
 }
 
 func TestOwnsLiveLockFreeAndTransitionContinuity(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, func(o *Options) { o.ParkIdleChildren = true })
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 	c := h.runner.conv(a)
@@ -222,6 +224,7 @@ func TestOwnsLiveLockFreeAndTransitionContinuity(t *testing.T) {
 }
 
 func TestRMuReadersAndReserveSpawnWidthDoNotBlockOnContendedConvMu(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	leadParent := h.leadCaller().Parent
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})

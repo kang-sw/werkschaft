@@ -10,6 +10,7 @@ import (
 // an earlier holder) or that would keep an outdated Rig Studio tool list
 // restarts the process with a fresh token instead of leaving it with no tools.
 func TestAgyLeadRejoinRecyclesStaleMCPBinding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		opts LeadOptions

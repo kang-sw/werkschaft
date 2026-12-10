@@ -54,17 +54,21 @@ func setLookPath(t *testing.T, f func(string) (string, error)) {
 	old := lookPath
 	oldResolver := harnessBinaryResolver
 	lookPath = f
+	harnessBinaryResolver = stubHarnessResolver(f)
+	t.Cleanup(func() { lookPath = old; harnessBinaryResolver = oldResolver })
+}
+
+func stubHarnessResolver(f func(string) (string, error)) *wsexec.HarnessResolver {
 	goos := "linux"
 	if hostWindows {
 		goos = "windows"
 	}
-	harnessBinaryResolver = wsexec.NewHarnessResolver(wsexec.HarnessResolverConfig{
+	return wsexec.NewHarnessResolver(wsexec.HarnessResolverConfig{
 		GOOS: goos, Lookup: func(command string, _ []string) (string, error) { return f(command) },
 		// Keep host installations out of a lookup stub's fixture.
 		Stat:             func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
 		ReadRegistryPath: func() ([]string, error) { return nil, nil },
 	})
-	t.Cleanup(func() { lookPath = old; harnessBinaryResolver = oldResolver })
 }
 
 // setHostWindows replaces hostWindows for the test.

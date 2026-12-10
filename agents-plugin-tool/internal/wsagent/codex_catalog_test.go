@@ -9,6 +9,7 @@ import (
 )
 
 func TestCodexCatalog(t *testing.T) {
+	t.Parallel()
 	p := CodexCatalog()
 	want := map[CapabilityItem]CapabilityGrade{
 		ItemSkillList: GradeUnsupported, ItemSkillInjection: GradeNative,
@@ -71,6 +72,7 @@ func TestCodexCatalog(t *testing.T) {
 }
 
 func TestCodexStandaloneLeadProfileAndModes(t *testing.T) {
+	t.Parallel()
 	if BackendCodex != "codex" || LeadProfileCodex != "lead-codex" || LeadProfileFor(BackendCodex) != LeadProfileCodex {
 		t.Fatal("Codex lead identity or fallback missing")
 	}

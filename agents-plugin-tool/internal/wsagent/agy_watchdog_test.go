@@ -91,6 +91,7 @@ func TestAgyActivityCallbackSkipsCompactCommandTurn(t *testing.T) {
 }
 
 func TestAgyActivityCallbackSkipsNonAgyTurn(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int64
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	h.runner.Close()
@@ -473,6 +474,7 @@ func TestAgyModelWaitWatchdogPublishesExhaustionToHostedLeadConversation(t *test
 // automatic continue: the drain cancels the prompt, and the cancelled
 // prompt's answer sends continue on the same session.
 func TestAgyModelWaitInBandFailureContinuesHostedLeadTurn(t *testing.T) {
+	t.Parallel()
 	if agySilenceWatchdogEnabled {
 		t.Fatal("silence watchdog must be off by default")
 	}
@@ -509,6 +511,7 @@ func TestAgyModelWaitInBandFailureContinuesHostedLeadTurn(t *testing.T) {
 }
 
 func TestAgyQuotaFailureSettlesWithoutPromptResponse(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	timers := &leverTimers{}
 	h.opts.Timer = timers.start
@@ -881,6 +884,7 @@ func TestAgyHostedThoughtPulseKeepsModelWaitAlive(t *testing.T) {
 // (e): the reply-tail matcher joins split chunks, requires an anchored attempt
 // line, and clears a candidate when later model output proves recovery.
 func TestAgyModelWaitWatchdogMatchesAnchoredReplyTailAcrossChunks(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	rr := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	m.promptSent("ws-p-api-1")
@@ -1130,6 +1134,7 @@ func TestAgyModelWaitWatchdogAPIErrorUsesSharedRetry(t *testing.T) {
 }
 
 func TestAgyModelFailureClassifiesKnownInBandErrors(t *testing.T) {
+	t.Parallel()
 	for failure, want := range map[string]string{
 		"⚠ API error (attempt 1): 503 UNAVAILABLE: No capacity": "no capacity (503/UNAVAILABLE)",
 		"⚠ API error (attempt 1): unexpected EOF":               "unexpected EOF",

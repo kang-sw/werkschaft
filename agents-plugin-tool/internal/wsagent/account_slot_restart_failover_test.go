@@ -2040,6 +2040,7 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 // Finding 6 regression: Pi RPC slot auth preflight must reject metadata-only
 // auth.json entries (email/projectId without actual key/access/refresh).
 func TestReviewFinding6_PiRPCAuthPreflightRejectsMetadataOnlyEntries(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		body     string

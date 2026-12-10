@@ -16,6 +16,7 @@ import (
 )
 
 func TestWerkLoopSearchUsageCostReachesLiveStatus(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mcpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var call struct {
@@ -77,6 +78,7 @@ func TestWerkLoopSearchUsageCostReachesLiveStatus(t *testing.T) {
 }
 
 func TestConvResolveWerkWebSearchLayeredAndFixedProfile(t *testing.T) {
+	t.Parallel()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	repoRoot := t.TempDir()
 	r := wsconfig.NewResolver(wsconfig.Options{CacheHome: cfg.CacheHome, ConfigHome: cfg.ConfigHome, RepoRoot: repoRoot}, wsconfig.WerkWebSearchDefaults(), nil, nil)

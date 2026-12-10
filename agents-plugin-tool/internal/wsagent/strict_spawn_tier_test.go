@@ -41,6 +41,7 @@ func setStrictSpawnTier(t *testing.T, cfg wsconfig.Options, scope wsconfig.Scope
 }
 
 func TestStrictSpawnTierScopesAndBareRouting(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject, wsconfig.ScopeRepo, wsconfig.ScopeSession} {
 		for _, routed := range []bool{false, true} {
 			name := string(scope)
@@ -105,6 +106,7 @@ func TestStrictSpawnTierScopesAndBareRouting(t *testing.T) {
 }
 
 func TestStrictSpawnTierBooleanAndInheritance(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	keys := &strictTierKeys{webResearchKeys: webResearchKeys{h.keys}, values: map[string]string{}}
 	h.runner.opts.Keys = keys
@@ -143,6 +145,7 @@ func TestStrictSpawnTierBooleanAndInheritance(t *testing.T) {
 }
 
 func TestStrictSpawnTierPlaybookAndMixedBatch(t *testing.T) {
+	t.Parallel()
 	for _, strict := range []bool{false, true} {
 		t.Run(map[bool]string{false: "off", true: "on"}[strict], func(t *testing.T) {
 			h, _ := agentHarness(t, nil)
@@ -195,6 +198,7 @@ func TestStrictSpawnTierPlaybookAndMixedBatch(t *testing.T) {
 }
 
 func TestDirectLeadTierSpawnAndAncestry(t *testing.T) {
+	t.Parallel()
 	h := rootRoutingHarness(t, BackendClaude)
 	caller := h.leadCaller()
 	for _, size := range wsconfig.TierSizes {

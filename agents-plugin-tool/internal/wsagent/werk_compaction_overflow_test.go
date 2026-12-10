@@ -30,6 +30,7 @@ func werkLadderFixture(pool SupervisorPool) *conv {
 }
 
 func TestWerkCompactionOverflowLadderContext(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"exhaust", "identical", "success", "nonoverflow"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests []EphemeralRequest
@@ -99,6 +100,7 @@ func TestWerkCompactionOverflowLadderContext(t *testing.T) {
 }
 
 func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
+	t.Parallel()
 	for stage := 1; stage <= 7; stage++ {
 		t.Run(fmt.Sprint(stage), func(t *testing.T) {
 			base, cancel := context.WithCancel(context.Background())

@@ -275,9 +275,31 @@ var (
 	}
 )
 
+// possibleHarnessName rejects only ASCII strings missing every regex alternative.
+// ASCII case folding preserves all alternatives; non-ASCII input goes to the
+// original regexes so Unicode simple-fold equivalents (for example Kelvin K)
+// remain covered. Boundaries and alternations are still decided by the regexes.
+func possibleHarnessName(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if v[i] >= 0x80 {
+			return true
+		}
+	}
+	lower := strings.ToLower(v)
+	for _, name := range []string{"claude", "codex", "agy", "antigravity", "pi", "werk"} {
+		if strings.Contains(lower, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // gatedLiteral reports whether a string literal names a harness as a name: a
 // short or token-shaped literal, or an alternation of names.
 func gatedLiteral(v string) bool {
+	if !possibleHarnessName(v) {
+		return false
+	}
 	if harnessAlt.MatchString(v) {
 		return true
 	}
@@ -293,7 +315,7 @@ func gatedLiteral(v string) bool {
 // name compared against a client string is a name branch. Diagnostic and format
 // strings are not operands and stay allowed.
 func gatedOperand(v string, operand bool) bool {
-	return gatedLiteral(v) || (operand && harnessWord.MatchString(v))
+	return gatedLiteral(v) || (operand && possibleHarnessName(v) && harnessWord.MatchString(v))
 }
 
 // harnessAliases is the set of constant names whose value is a harness name,
@@ -394,7 +416,9 @@ type scanResult struct {
 func scanSource(rel string, src []byte, aliases map[string]bool) (scanResult, error) {
 	res := scanResult{found: map[foundSite]int{}, unmarked: map[foundSite]int{}}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
+	// Only syntax nodes and positions are inspected; ast.Ident.Obj and scopes
+	// are never read, so resolving objects cannot change the findings.
+	f, err := parser.ParseFile(fset, rel, src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return res, err
 	}
@@ -440,7 +464,17 @@ func scanSource(rel string, src []byte, aliases map[string]bool) (scanResult, er
 			raw.WriteString(c.Text)
 			raw.WriteByte('\n')
 		}
-		if siteCommentRe.MatchString(raw.String()) {
+		text := raw.String()
+		// Every marker alternative contains "retained" or "1881". Non-ASCII
+		// comments bypass this ASCII prefilter to preserve Unicode case folding.
+		ascii := true
+		for i := 0; i < len(text); i++ {
+			if text[i] >= 0x80 {
+				ascii = false
+				break
+			}
+		}
+		if (!ascii || strings.Contains(strings.ToLower(text), "retained") || strings.Contains(text, "1881")) && siteCommentRe.MatchString(text) {
 			markers = append(markers, g)
 		}
 	}
@@ -480,7 +514,8 @@ func scanSource(rel string, src []byte, aliases map[string]bool) (scanResult, er
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.Ident:
-			if backendIdent.MatchString(x.Name) || aliases[x.Name] {
+			// The anchored identifier regex cannot match without this exact prefix.
+			if (strings.HasPrefix(x.Name, "Backend") && backendIdent.MatchString(x.Name)) || aliases[x.Name] {
 				record(x.Name, x.Pos())
 			}
 		case *ast.BasicLit:
@@ -550,6 +585,7 @@ func scanHarnessNames(t *testing.T) scanResult {
 }
 
 func TestCommonCodeHasNoHarnessNameBranch(t *testing.T) {
+	t.Parallel()
 	res := scanHarnessNames(t)
 	found := res.found
 	fixtures := testFunctionIndex(t)
@@ -598,8 +634,6 @@ func TestCommonCodeHasNoHarnessNameBranch(t *testing.T) {
 	}
 }
 
-var testFuncRe = regexp.MustCompile(`(?m)^func (Test\w+)\(`)
-
 // testFunctionIndex is the set of test functions declared in the scanned
 // packages' test files, built from one read of each file.
 func testFunctionIndex(t *testing.T) map[string]bool {
@@ -618,8 +652,25 @@ func testFunctionIndex(t *testing.T) map[string]bool {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, m := range testFuncRe.FindAllSubmatch(raw, -1) {
-				out[string(m[1])] = true
+			// Equivalent to (?m)^func (Test\w+)\(: newline starts a line,
+			// Go regexp's \w is exactly ASCII letters, digits and underscore,
+			// and at least one such byte must follow Test immediately before '('.
+			for _, line := range strings.Split(string(raw), "\n") {
+				name, ok := strings.CutPrefix(line, "func ")
+				if !ok || !strings.HasPrefix(name, "Test") {
+					continue
+				}
+				end := 4
+				for end < len(name) {
+					c := name[end]
+					if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+						break
+					}
+					end++
+				}
+				if end > 4 && end < len(name) && name[end] == '(' {
+					out[name[:end]] = true
+				}
 			}
 		}
 	}
@@ -631,6 +682,7 @@ func testFunctionIndex(t *testing.T) map[string]bool {
 // long product name in a comparison is gated, and prose and unrelated words are
 // not.
 func TestHarnessNameScanDetectsAnOffender(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"claude", "Pi", "agy", "codex", "pi.", "lead-pi", "via Codex CLI", "claude.exec_cutover_enabled", "CODEX_HOME", "(?:claude|codex|pi)", "<wait|codex-stop-hook>"} {
 		if !gatedLiteral(v) {
 			t.Errorf("%q is not gated", v)
@@ -660,6 +712,7 @@ func scanOffender(t *testing.T, src string) scanResult {
 // name is the same branch as the literal, so a use of it is gated. The aliases
 // come from the constants' own declarations, not from a list kept here.
 func TestHarnessNameScanFindsConstantAliases(t *testing.T) {
+	t.Parallel()
 	aliases := harnessAliases(t)
 	for _, name := range []string{"BackendClaude", "BackendCodex", "BackendAgy", "BackendPi", "AgentKindPi"} {
 		if !aliases[name] {
@@ -687,6 +740,7 @@ func branch(h string) bool {
 // against a client string is a branch, while the same words in a diagnostic are
 // prose.
 func TestHarnessNameScanGatesLongProductNameOperands(t *testing.T) {
+	t.Parallel()
 	res := scanOffender(t, `package mcp
 
 import "strings"
@@ -722,6 +776,7 @@ func message() string {
 // TestHarnessNameScanMarksSitesIndividually: a site comment justifies the
 // declaration it sits in, not the file.
 func TestHarnessNameScanMarksSitesIndividually(t *testing.T) {
+	t.Parallel()
 	res := scanOffender(t, `package mcp
 
 // Retained name check: the stored key.

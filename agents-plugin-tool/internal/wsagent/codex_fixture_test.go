@@ -79,6 +79,7 @@ func responseTo(t *testing.T, msgs []codexMsg, id string) codexMsg {
 var codexFixtureLeak = regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.]+|"balance":"[0-9]`)
 
 func TestCodexFixturesScrubbed(t *testing.T) {
+	t.Parallel()
 	names, err := filepath.Glob("testdata/codex-*.jsonl")
 	if err != nil || len(names) == 0 {
 		t.Fatalf("no codex fixtures: %v", err)
@@ -98,6 +99,7 @@ func TestCodexFixturesScrubbed(t *testing.T) {
 }
 
 func TestCodexHandshakeFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-handshake.jsonl")
 	if r := responseTo(t, msgs, "1"); r.Error == nil || r.Error.Message != "Not initialized" {
 		t.Fatalf("request before initialize: %+v", r.Error)
@@ -114,6 +116,7 @@ func TestCodexHandshakeFixture(t *testing.T) {
 // started gets no item/completed inside it; the item completes later, during
 // the next turn, still naming the interrupted turn.
 func TestCodexInterruptLeavesItemOpenFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-lead-session.jsonl")
 	interrupted, item, endAt := "", "", -1
 	for i, m := range msgs {
@@ -153,6 +156,7 @@ func TestCodexInterruptLeavesItemOpenFixture(t *testing.T) {
 // turn/steer needs the active turn id, answers with it, starts no new turn,
 // and the steered text arrives as a userMessage item inside the same turn.
 func TestCodexSteerFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-lead-session.jsonl")
 	var steerIDs []string
 	for _, m := range msgs {
@@ -196,6 +200,7 @@ func TestCodexSteerFixture(t *testing.T) {
 // A command approval runs item/started, the server request, the client's
 // answer, serverRequest/resolved, then item/completed with the outcome.
 func TestCodexCommandApprovalFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-lead-session.jsonl")
 	var order []string
 	item := ""
@@ -228,6 +233,7 @@ func TestCodexCommandApprovalFixture(t *testing.T) {
 // resolved request: the probe saw no reply and no file written, which the
 // recording itself cannot show, so this pins only the order up to them.
 func TestCodexStaleApprovalFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-stale-approval.jsonl")
 	ended, resolved, answers := -1, -1, 0
 	for i, m := range msgs {
@@ -246,6 +252,7 @@ func TestCodexStaleApprovalFixture(t *testing.T) {
 }
 
 func TestCodexResumeAndAdmissionFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-resume.jsonl")
 	if r := responseTo(t, msgs, "2"); r.Error == nil || !strings.Contains(r.Error.Message, "no rollout found") {
 		t.Fatalf("resume of a missing thread: %+v", r.Error)
@@ -325,6 +332,7 @@ func finalText(msgs []codexMsg) string {
 // spawns one on the baseline. features.multi_agent=false does not remove it:
 // on a resumed thread a subagent still ran.
 func TestCodexSubagentRemovalFixture(t *testing.T) {
+	t.Parallel()
 	base := readCodexFixture(t, "codex-0.160.0-subagent-baseline.jsonl")
 	removed := readCodexFixture(t, "codex-0.160.0-subagent-removed.jsonl")
 	if subagentItems(base) == 0 {
@@ -396,6 +404,7 @@ func jsonEqual(a, b any) bool {
 
 // Stream facts the catalog grades and the mapper rely on.
 func TestCodexStreamFactsFixture(t *testing.T) {
+	t.Parallel()
 	lead := readCodexFixture(t, "codex-0.160.0-lead-session.jsonl")
 	usage, waiting := false, false
 	for _, m := range lead {
@@ -437,6 +446,7 @@ func TestCodexStreamFactsFixture(t *testing.T) {
 }
 
 func TestCodexPermissionSettingsFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-hosted-lead.jsonl")
 	open, update := "", ""
 	for _, m := range msgs {

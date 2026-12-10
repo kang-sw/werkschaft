@@ -16,6 +16,7 @@ import (
 )
 
 func TestClaudeWebResearchArgs(t *testing.T) {
+	t.Parallel()
 	for _, ephemeral := range []bool{false, true} {
 		spec := StartSpec{WebResearchOnly: true, Ephemeral: ephemeral, SessionID: "resume-me", Model: "research", Effort: "low", Instructions: "instructions.md", SystemPrompt: "web only"}
 		args, err := claudeArgs(spec)
@@ -53,6 +54,7 @@ func TestClaudeWebResearchArgs(t *testing.T) {
 }
 
 func TestCodexWebResearchConfig(t *testing.T) {
+	t.Parallel()
 	for _, ephemeral := range []bool{false, true} {
 		cfg := codexThreadConfigWithDisabledMCP(StartSpec{WebResearchOnly: true, Ephemeral: ephemeral}, []string{"user", "dotted.server"})
 		if cfg["web_search"] != "live" || cfg["agents"].(map[string]any)["enabled"] != false {
@@ -75,6 +77,7 @@ func TestCodexWebResearchConfig(t *testing.T) {
 }
 
 func TestACPWebResearchPermissionAllowlist(t *testing.T) {
+	t.Parallel()
 	for _, ephemeral := range []bool{false, true} {
 		for _, tc := range []struct {
 			name, kind, title string
@@ -129,6 +132,7 @@ func TestACPWebResearchPermissionAllowlist(t *testing.T) {
 }
 
 func TestWerkWebResearchSearchAndIsolation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, provider      string
 		ephemeral, web, rig bool
@@ -259,6 +263,7 @@ func webResearchHarness(t *testing.T) *harness {
 }
 
 func TestPlaybookWebResearchDirectSandboxAndRestart(t *testing.T) {
+	t.Parallel()
 	h := webResearchHarness(t)
 	render := func(_ AgentCaller, ref AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
 		tier := WebResearchTierRole + ":small"
@@ -323,6 +328,7 @@ func TestPlaybookWebResearchDirectSandboxAndRestart(t *testing.T) {
 }
 
 func TestWebResearchScratchAndInstructions(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	a, err := PrepareWebResearchScratchDir(base, "helper")
 	if err != nil {
