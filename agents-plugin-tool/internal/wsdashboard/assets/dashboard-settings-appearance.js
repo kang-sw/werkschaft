@@ -236,6 +236,15 @@
     flush();
   }
 
+  // Mirrors lib/user-alert-sound-pref.ts (the alert controller and the alert
+  // history popover read the same key and listen for the same window event).
+  var SOUND_PREF_KEY = "ws.userAlert.soundEnabled";
+  var SOUND_PREF_EVENT = "ws-user-alert-sound-pref";
+
+  function readSoundEnabled() {
+    try { return window.localStorage.getItem(SOUND_PREF_KEY) !== "0"; } catch (_) { return true; }
+  }
+
   function searchEntries(tr) {
     var entries = [{
       kind: "static",
@@ -245,6 +254,14 @@
       label: tr("js.settings.appearance.theme.label"),
       description: tr("js.settings.appearance.theme.description"),
       keywords: tr("js.settings.appearance.search.theme")
+    }, {
+      kind: "static",
+      key: SOUND_PREF_KEY,
+      target: "appearance-alert-sound",
+      section: "appearance",
+      label: tr("js.settings.alertsound.label"),
+      description: tr("js.settings.alertsound.description"),
+      keywords: "alert sound mute volume alarm chime audio"
     }];
     AREA_ORDER.forEach(function (area) {
       var spec = AREA_SPECS[area];
@@ -917,7 +934,36 @@
       fontCards.append(buildFontCard(area));
     });
 
-    localSection.append(secHead, themeGroup, fontCards);
+    // Browser-local alert sound toggle (default ON); mirrors the alert popover.
+    var soundGroup = el("div", "sgroup ap-sound-group");
+    soundGroup.dataset.settingsSearchTarget = "appearance-alert-sound";
+    soundGroup.tabIndex = -1;
+    var soundRow = el("div", "srow ap-sound-row");
+    var soundMeta = el("div", "kmeta");
+    var soundLabelLine = el("div", "klabel-line");
+    soundLabelLine.append(
+      el("span", "klabel", tr("js.settings.alertsound.label")),
+      el("code", "skey", SOUND_PREF_KEY)
+    );
+    soundMeta.append(soundLabelLine, el("p", "kdesc", tr("js.settings.alertsound.description")));
+    var soundRail = el("div", "sctl-rail");
+    var soundCheck = el("input");
+    soundCheck.type = "checkbox";
+    soundCheck.dataset.appearanceAlertSound = "1";
+    soundCheck.setAttribute("aria-label", tr("js.settings.alertsound.label"));
+    soundCheck.addEventListener("change", function () {
+      try { window.localStorage.setItem(SOUND_PREF_KEY, soundCheck.checked ? "1" : "0"); } catch (_) { /* the event still updates this tab */ }
+      try {
+        window.dispatchEvent(new CustomEvent(SOUND_PREF_EVENT, { detail: { enabled: soundCheck.checked } }));
+      } catch (_) { /* CustomEvent unavailable */ }
+    });
+    soundRail.append(soundCheck);
+    soundRow.append(soundMeta, soundRail);
+    soundGroup.append(soundRow);
+    function syncSound() { soundCheck.checked = readSoundEnabled(); }
+    syncSound();
+
+    localSection.append(secHead, themeGroup, soundGroup, fontCards);
 
     // Companion messenger theme preset gallery below font cards.
     var messengerSlot = el("div", "ap-messenger-slot");
@@ -945,7 +991,10 @@
       if (ev.key === "ws_dashboard_fonts" || ev.key === null) {
         syncFonts();
       }
+      if (ev.key === SOUND_PREF_KEY || ev.key === null) syncSound();
     }
+    function onSoundPref() { syncSound(); }
+    window.addEventListener(SOUND_PREF_EVENT, onSoundPref);
 
     document.addEventListener("mousedown", onDocumentPointerDown);
     window.addEventListener("storage", onStorage);
@@ -966,6 +1015,7 @@
 
     function sync() {
       syncTheme();
+      syncSound();
       syncFonts();
       syncLocalAvailability();
       if (messengerGallery && typeof messengerGallery.sync === "function") {
@@ -978,6 +1028,7 @@
       closeDropdowns();
       document.removeEventListener("mousedown", onDocumentPointerDown);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SOUND_PREF_EVENT, onSoundPref);
       if (themeObserver) {
         themeObserver.disconnect();
         themeObserver = null;
