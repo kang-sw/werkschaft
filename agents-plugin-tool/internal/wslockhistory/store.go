@@ -24,8 +24,8 @@ import (
 
 const (
 	StoreName  = "exec-lock-history.db"
-	MaxEntries = 2000
-	Retention  = 48 * time.Hour
+	MaxEntries = 10000
+	Retention  = 7 * 24 * time.Hour
 )
 
 var ErrStoreClosed = errors.New("execution history store is closed")
@@ -490,7 +490,9 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 		return next[i].AttemptID < next[j].AttemptID
 	})
 	next, dropped := prune(next, s.clock())
-	if len(next) == 0 && len(s.entries) == 0 || reflect.DeepEqual(next, s.entries) {
+	// Only a newly inserted row pruned by itself can leave the store unchanged.
+	// Updating an existing row that is then pruned must commit its deletion.
+	if found < 0 && len(dropped) == 1 && dropped[0].AttemptID == e.AttemptID {
 		return clone(e), false, nil
 	}
 	raw, err := json.Marshal(e)
@@ -529,27 +531,6 @@ func deleteEntries(tx *sql.Tx, dropped []Entry) error {
 		}
 	}
 	return nil
-}
-func (s *Store) Clear() (int, error) {
-	s.mu.Lock()
-	changed := false
-	defer func() { s.finish(changed) }()
-	if s.closed {
-		return 0, ErrStoreClosed
-	}
-	n := len(s.entries)
-	if n == 0 {
-		return 0, nil
-	}
-	if err := s.transaction(func(tx *sql.Tx) error { _, err := tx.Exec("DELETE FROM lock_history"); return err }); err != nil {
-		return 0, err
-	}
-	s.entries = nil
-	s.revision++
-	s.ops.Add(1)
-	s.publish()
-	changed = true
-	return n, nil
 }
 func (s *Store) Close() error {
 	s.mu.Lock()

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -41,12 +42,15 @@ func TestLockMetricsHistoryCapacityCacheRevisionAndIsolation(t *testing.T) {
 		view.Active[0].Slot != active[0].Slot || active[0].Capacity != 3 {
 		t.Fatal("local historical capacity placement mismatch", view.Active, active)
 	}
-	if _, err := history.Clear(); err != nil {
+	fresh, err := wslockhistory.Open(filepath.Join(t.TempDir(), wslockhistory.StoreName))
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer fresh.Close()
+	d.SetLockHistory(fresh)
 	empty := d.lockHistoryLaneCapacities()
 	if len(empty) != 0 || second["local"]["parallel"] != 3 {
-		t.Fatal("clear retained capacity or mutated earlier metadata", empty, second)
+		t.Fatal("fresh store retained capacity or mutated earlier metadata", empty, second)
 	}
 	d.SetLockHistory(nil)
 	if got := d.lockHistoryLaneCapacities(); got != nil {

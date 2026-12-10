@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,6 +70,10 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	get := r.URL.Path == "/api/locks"
+	if !get && r.URL.Path != "/api/locks/fence" && r.URL.Path != "/api/locks/cancel" {
+		http.NotFound(w, r)
+		return
+	}
 	if !get && r.Method == http.MethodPost && !sameOrigin(r) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
@@ -99,27 +102,15 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 	}()
 	if get {
 		state, err := p.State()
-		d.drainExternalGone(p)
-		writeJSON(w, http.StatusOK, d.locksView(state, err))
-		return
-	}
-	if r.URL.Path == "/api/locks/history/clear" {
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
-		var body map[string]json.RawMessage
-		if err != nil || len(bytes.TrimSpace(raw)) > 0 && (json.Unmarshal(raw, &body) != nil || body == nil || len(body) != 0) {
-			lockError(w, 400, "bad_request", "")
-			return
+		includeHistory := r.URL.Query().Get("history") != "0"
+		// The pill omits history-expanded capacities/keys as well as history-only
+		// hosts/lanes. Current-source active/queued metadata and revision stay shared.
+		// Keep observed completions queued until history has opened; afterwards the
+		// pill drains normally to avoid overflowing the projector's bounded queue.
+		if includeHistory || d.lockHistory.Load() != nil {
+			d.drainExternalGone(p)
 		}
-		h := d.lockHistory.Load()
-		if h == nil {
-			lockError(w, 503, "unavailable", "")
-			return
-		}
-		if _, err = h.Clear(); err != nil {
-			lockError(w, 500, "clear_failed", "")
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
+		writeJSON(w, http.StatusOK, d.locksViewWithHistory(state, err, includeHistory))
 		return
 	}
 	body, err := readLockAction(w, r)

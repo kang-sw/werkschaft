@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
@@ -136,6 +137,7 @@ type LockHistoryFields struct {
 	FetchStatus *wslock.FetchStatus `json:"fetch_status"`
 	Reason      string              `json:"reason,omitempty"`
 }
+
 // lockSlotView.Retired (additive, omitempty) marks a history-only slot row
 // against the per-host retirement baseline (3329): a local lane absent from
 // sys_lock_profile.json and not live, a slot index at or above the larger of
@@ -215,6 +217,10 @@ func (d *Daemon) lockSessionAddress(owner string) string {
 	return address
 }
 func (d *Daemon) locksView(s wslockview.State, err error) locksView {
+	return d.locksViewWithHistory(s, err, true)
+}
+
+func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHistory bool) locksView {
 	// The revision is sampled before history, so a concurrent commit can only
 	// yield newer data with an older token (a wake refetches it), never the reverse.
 	v := locksView{Revision: s.Revision, CanFence: true, Hosts: []lockHostView{}, Active: []lockTimelineItem{}, Queued: []lockTimelineItem{}, History: []lockTimelineItem{}}
@@ -222,7 +228,11 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 		v.Error = err.Error()
 	}
 	hosts := map[string]*lockHostView{}
-	history, historyCapacities := d.lockHistorySnapshot()
+	var history wslockhistory.Snapshot
+	var historyCapacities map[string]map[string]int
+	if includeHistory {
+		history, historyCapacities = d.lockHistorySnapshot()
+	}
 	layout, _ := activeLockSlotLayout(s, d.configuredLocalLanes(), historyCapacities)
 	laneCap := layout.capacities
 	// Historical base metadata is a fallback; live snapshots and local config win.
@@ -276,9 +286,12 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 		return p
 	}
 	host("local")
-	if names := d.lockProfiles.Load(); names != nil {
+	profileNames := d.lockProfiles.Load()
+	currentHosts := map[string]bool{}
+	if names := profileNames; names != nil {
 		for _, name := range *names {
 			host(name)
+			currentHosts[name] = true
 		}
 	}
 	var projector *wslockview.Projector
@@ -383,6 +396,9 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 	}
 	for _, g := range s.Remote {
 		h := host(g.Profile)
+		if len(g.Attempts) > 0 {
+			currentHosts[h.ID] = true
+		}
 		if g.Connected {
 			h.Status = "connected"
 		}
@@ -469,12 +485,10 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			continue
 		}
 		idx := 0
-		if h.Exclusive {
-			idx = 0
-			if len(h.Slots) == 0 {
-				h.Slots = lockSlotRange(cap)
-			}
-		} else if h.SlotIndex != nil && *h.SlotIndex >= 0 && *h.SlotIndex < cap {
+		if h.Exclusive && len(h.Slots) == 0 {
+			h.Slots = lockSlotRange(cap)
+		}
+		if h.SlotIndex != nil && *h.SlotIndex >= 0 && *h.SlotIndex < cap {
 			idx = *h.SlotIndex
 		} else if len(h.Slots) > 0 && h.Slots[0] >= 0 && h.Slots[0] < cap {
 			idx = h.Slots[0]
@@ -492,6 +506,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 	ids = append([]string{"local"}, ids...)
 	for _, id := range ids {
 		h := hosts[id]
+		h.Retired = id != lockMetricsLocalHost && profileNames != nil && !currentHosts[id]
 		names := make([]string, 0, len(laneCap[id]))
 		for name := range laneCap[id] {
 			names = append(names, name)
@@ -500,12 +515,12 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 		for _, name := range names {
 			cap := max(1, laneCap[id][name])
 			if cap <= 1 {
-				h.Slots = append(h.Slots, lockSlotView{Key: name, Lane: name, Capacity: 1})
+				h.Slots = append(h.Slots, lockSlotView{Key: name, Lane: name, Capacity: 1, Retired: h.Retired || id == lockMetricsLocalHost && layout.localBaseline(name) == 0})
 				continue
 			}
 			for i := 0; i < cap; i++ {
 				idx := i
-				h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, i), Lane: name, SlotIndex: &idx, Capacity: cap, BaseCapacity: bases[id][name]})
+				h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, i), Lane: name, SlotIndex: &idx, Capacity: cap, BaseCapacity: bases[id][name], Retired: h.Retired || id == lockMetricsLocalHost && i >= layout.localBaseline(name)})
 			}
 		}
 		v.Hosts = append(v.Hosts, *h)
