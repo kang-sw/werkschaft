@@ -96,7 +96,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     const ref2 = await ctx2.newPage();
     await ref2.goto(pathToFileURL(path.resolve(mockup)).href);
 
-    // 2a. 8-state meter gallery + .ctx-tip hover
+    // 2a. 8-state meter gallery; hover never pops a tooltip (decision 2698)
     const states = [
       ['Normal', { cur: 51293, soft: 110000, hard: 180000, native: 1000000 }, '', null],
       ['Soft Crossed', { cur: 118800, soft: 110000, hard: 180000, native: 1000000 }, 'warn', '#l-info'],
@@ -132,7 +132,8 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     }
     assert.equal(await gPage.locator('.shp .sb-native').evaluate(e => getComputedStyle(e).display), 'none', 'narrow context container hides native');
     await gPage.locator('.srow').first().locator('.sb-ctx').hover();
-    assert.equal(await gPage.locator('.srow').first().locator('.ctx-tip').evaluate(e => getComputedStyle(e).visibility), 'visible', 'hover reveals .ctx-tip');
+    assert.equal(await gPage.locator('.ctx-tip').count(), 0, 'the retired .ctx-tip is gone');
+    assert.equal(await gPage.locator('.srow').first().locator('.sb-sheet').evaluate(e => getComputedStyle(e).pointerEvents), 'none', 'the reveal never takes the pointer');
     await gPage.mouse.move(0, 0);
     await gPage.locator('.shp').screenshot({ path: path.join(output, 'impl-rail-hover-dark.png') });
     const gImpl = await gPage.locator('.glist').screenshot({ path: path.join(output, 'impl-gallery-states-dark.png') });
