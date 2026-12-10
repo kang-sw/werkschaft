@@ -665,7 +665,7 @@
       top.appendChild(lkEl("span", dotCls));
       top.appendChild(lkEl("span", "lk-slot-name", lkSlotLabel(sl)));
       var sub = top.appendChild(lkEl("span", "lk-slot-sub", lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
-      if (multi && isHead) sub.appendChild(lkEl("span", "lk-slot-cap", lkT("js.lk.slot.cap", sl.capacity)));
+      if (multi && isHead) sub.appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl)));
       if (lead) {
         var sm = y.appendChild(lkEl("div", "lk-slot-m"));
         sm.hidden = true;
@@ -853,6 +853,18 @@
   }
   // Only a dashboard-launched holder owns a session page to open.
   function lkCanJump(it) { return !!(it && it.owner && !it.external); }
+  // --- lk elastic helpers
+  function lkSlotCapText(sl, t) {
+    var tr = t || (typeof lkT === "function" ? lkT : function (k) { return k; });
+    var cap = Number(sl && sl.capacity) || 0;
+    var base = Number(sl && sl.base_capacity) || 0;
+    if (base > 0 && base < cap) return tr("js.lk.slot.cap_elastic", base, cap);
+    return tr("js.lk.slot.cap", cap);
+  }
+  function lkIsElasticTier(it) {
+    return !!(it && it.tier === "elastic");
+  }
+  // --- end lk elastic helpers
   // --- end lk view pure helpers
 
   // The vertical session tree (tooltip and inspector): one icon-prefixed row
@@ -899,8 +911,14 @@
       bb.setAttribute("data-lk-badge", "breakaway");
       added++;
     }
+    if (lkIsElasticTier(it)) {
+      var elb = parent.appendChild(lkEl("span", "lk-badge is-elastic", lkT("js.lk.badge.elastic")));
+      elb.setAttribute("data-lk-badge", "elastic");
+      added++;
+    }
     return added;
   }
+  // --- end lk badges
 
   function lkExclSpan(tr, kind, it, h, b) {
     var left, width;
@@ -1037,7 +1055,7 @@
     var hd = T.appendChild(lkEl("div", "lk-tip-hd"));
     hd.appendChild(lkEl("span", null, lkItemPlace(it, h.name)));
     hd.appendChild(lkEl("span", "lk-st " + lkStatusCls(kind, it), lkStatusText(kind, it)));
-    if (it.priority === "user" || it.exclusive || it.job_breakaway) {
+    if (it.priority === "user" || it.exclusive || it.job_breakaway || lkIsElasticTier(it)) {
       var tb = T.appendChild(lkEl("div", "lk-tip-badges"));
       lkAppendBadges(tb, it, false);
     }
