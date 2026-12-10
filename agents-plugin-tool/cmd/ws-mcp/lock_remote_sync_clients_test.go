@@ -84,7 +84,9 @@ func TestLockRemoteSftpAutoAndExplicit(t *testing.T) {
 			if mode == "sftp" {
 				driver = wslockremote.SyncDriverSftp
 			}
-			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: driver, KeepaliveSec: 5}})
+			// Exercise the rsync/sftp fallback ladder explicitly. Compression
+			// auto with a capable worker now prefers mux tar instead.
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: driver, KeepaliveSec: 5, Compression: wslockremote.CompressionOff}})
 			controllerPut(t, filepath.Join(f.work, "tree/input"), "from out-of-band sftp")
 			opts := f.opts
 			opts.Remote.Sync = []string{"tree"}

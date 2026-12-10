@@ -9,6 +9,7 @@ import (
 // transferPortableKeys is deliberately explicit. A registry or manifest addition
 // needs its own portability decision rather than inheriting a namespace grant.
 var transferPortableKeys = map[string]string{
+	"git.commit_provenance":                       "workflow",
 	"review.watermark_mode":                       "workflow",
 	"review.watermark_merges":                     "workflow",
 	"review.watermark_lines":                      "workflow",

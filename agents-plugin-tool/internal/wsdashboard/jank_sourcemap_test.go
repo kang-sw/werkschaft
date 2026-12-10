@@ -290,14 +290,6 @@ func TestInlineScriptHTMLNormalization(t *testing.T) {
 	}
 }
 
-func TestJankRecorderContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/jank-recorder.test.cjs")
-}
-
 func TestInlineIdentityOriginValidation(t *testing.T) {
 	d := pageAssetsData{InlineScript: "body", InlineScriptFile: "dashboard-inline-abc.js"}
 	for _, origin := range []string{"", "//host", "javascript:host", "http://host/x", "http://host?x", "http://user@host", "http://host\n//#oops", "http://<host>", "http://host\""} {

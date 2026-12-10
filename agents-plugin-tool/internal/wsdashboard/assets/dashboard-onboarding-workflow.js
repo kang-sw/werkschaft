@@ -1,8 +1,7 @@
 // --- Home tutorial hub Chapter 2: Workflow & Whiteboard ---------------------
 // Explains the ticket-driven workflow, subagents, and interactive Whiteboard,
 // and exposes live global controls for workflow.lang (populated from live
-// wsi18n.Languages()), workflow.prefer_subagent, and
-// workflow.whiteboard_enabled (selectors: { harness: "*" }). Also provides the
+// wsi18n.Languages()) and workflow.prefer_subagent. Also provides the
 // one-time browser-locale auto-seed for workflow.lang gated on
 // dashboard.lang_seeded === false without touching the dashboard UI language
 // cookie.
@@ -12,7 +11,6 @@
   var LANG_KEY = "workflow.lang";
   var SEEDED_KEY = "dashboard.lang_seeded";
   var SUBAGENT_KEY = "workflow.prefer_subagent";
-  var WHITEBOARD_KEY = "workflow.whiteboard_enabled";
 
   function normTag(tag) {
     return String(tag || "").trim().replace(/_/g, "-").toLowerCase();
@@ -375,13 +373,6 @@
         key: SUBAGENT_KEY,
         label: "js.onboarding.workflow.subagent.label",
         desc: "js.onboarding.workflow.subagent.desc",
-        fallback: true
-      }));
-      list.appendChild(buildToggleRow({
-        key: WHITEBOARD_KEY,
-        harness: "*",
-        label: "js.onboarding.workflow.whiteboard.label",
-        desc: "js.onboarding.workflow.whiteboard.desc",
         fallback: true
       }));
       controls.appendChild(list);

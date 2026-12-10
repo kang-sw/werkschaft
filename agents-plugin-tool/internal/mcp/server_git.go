@@ -8,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
@@ -17,9 +18,31 @@ import (
 type gitStatusResult struct {
 	wsgit.StatusResult
 	ImplTicket *implTicketStatus `json:"impl_ticket,omitempty"`
+	// Nudge carries the same prescriptive guidance as text output for a
+	// name-rooted implementation branch without one or multiple active tickets.
+	Nudge string `json:"nudge,omitempty"`
 	// Leases lists the tickets the ticket index shows leased to this
 	// worktree's owner triple; absent when the project has no index.
 	Leases []string `json:"leases,omitempty"`
+}
+
+const (
+	implTicketMissingNudge   = "current branch is impl/* but no active ticket matches; inspect before selecting another ticket"
+	implTicketAmbiguousNudge = "current branch is impl/* but multiple active tickets match; inspect before selecting another ticket"
+)
+
+func implTicketNudge(implTicket *implTicketStatus) string {
+	if implTicket == nil {
+		return ""
+	}
+	switch implTicket.State {
+	case "missing":
+		return implTicketMissingNudge
+	case "ambiguous":
+		return implTicketAmbiguousNudge
+	default:
+		return ""
+	}
 }
 
 type implTicketStatus struct {
@@ -77,11 +100,10 @@ func formatGitStatusWithImplTicket(result wsgit.StatusResult, implTicket *implTi
 	switch implTicket.State {
 	case "active":
 		return text + fmt.Sprintf("active ticket: %s (%s)\n", implTicket.Stem, implTicket.Status)
-	case "missing":
-		return text + "nudge: current branch is impl/* but no active ticket matches; inspect before selecting another ticket\n"
-	case "ambiguous":
-		return text + "nudge: current branch is impl/* but multiple active tickets match; inspect before selecting another ticket\n"
 	default:
+		if nudge := implTicketNudge(implTicket); nudge != "" {
+			return text + "nudge: " + nudge + "\n"
+		}
 		return text
 	}
 }
@@ -162,6 +184,9 @@ func formatGitLog(result wsgit.LogResult) string {
 		}
 		if commit.Date != "" {
 			fmt.Fprintf(&b, "date: %s\n", commit.Date)
+		}
+		if commit.Provenance != nil {
+			fmt.Fprintf(&b, "provenance: %s\n", wsrationale.CompactProvenance(*commit.Provenance))
 		}
 		if strings.TrimSpace(commit.Body) != "" {
 			b.WriteString("\n")

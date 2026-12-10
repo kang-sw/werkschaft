@@ -482,8 +482,11 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 			Current:        currentWorkflowPreference(resolver, sessionKey, entry.Key),
 		})
 	}
-	for _, k := range append(gitMergeSizeKeys, reviewWatermarkKeys...) {
+	for _, k := range append(append([]declaredConfigKey{commitProvenanceKey}, gitMergeSizeKeys...), reviewWatermarkKeys...) {
 		kind := "git_merge_size"
+		if k.Key == wsconfig.ItemGitCommitProvenance {
+			kind = "git_commit_provenance"
+		}
 		if strings.HasPrefix(k.Key, "review.") {
 			kind = "review_watermark"
 		}

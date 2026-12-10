@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>외부 CLI 하네스 계정 — 로그인·슬롯 UX 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mockup-shell">
+    <header class="mockup-top" aria-label="목업 비교 도구 막대">
+      <div class="mockup-top-id">
+        <span class="mockup-route">설정</span>
+        <span class="mockup-sep" aria-hidden="true">/</span>
+        <span class="mockup-title">계정 · 외부 CLI 하네스 계정</span>
+      </div>
+      <div class="mockup-top-ctl">
+        <div class="seg" role="group" aria-label="UX 모드 전환">
+          <button type="button" id="mode-proposed" aria-pressed="true">제안 UX (기본)</button>
+          <button type="button" id="mode-legacy" aria-pressed="false">기존 UX 비교</button>
+        </div>
+        <button type="button" class="acc-ab" id="mock-reset-btn" title="샘플 슬롯과 상태를 초기 상태로 되돌립니다.">초기화</button>
+      </div>
+    </header>
+
+    <main class="mockup-stage">
+      <div id="mode-callout" class="mode-callout" hidden></div>
+      <div id="account-mount" class="account-panel"></div>
+    </main>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

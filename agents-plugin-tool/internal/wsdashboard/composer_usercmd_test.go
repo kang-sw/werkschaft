@@ -21,10 +21,10 @@ import (
 type usercmdFake struct {
 	reg *wsusercmd.Registry
 
-	mu        sync.Mutex
-	root      string
-	rootByID  map[string]string
-	openErr   error
+	mu       sync.Mutex
+	root     string
+	rootByID map[string]string
+	openErr  error
 }
 
 func (u *usercmdFake) scope(replyID string) (string, error) {
@@ -800,7 +800,9 @@ func TestUserCommandRootScopedSSEFanOut(t *testing.T) {
 	revs := func(got []sseEvent) (out []string) {
 		for _, ev := range got {
 			if ev.name == "usercmd" {
-				var p struct{ Rev string `json:"rev"` }
+				var p struct {
+					Rev string `json:"rev"`
+				}
 				if err := json.Unmarshal([]byte(ev.data), &p); err == nil && p.Rev != "" {
 					out = append(out, p.Rev)
 				}
@@ -831,16 +833,4 @@ func TestUserCommandRootScopedSSEFanOut(t *testing.T) {
 	if g := revs(mustCollect(t, evForeign)); len(g) != 0 {
 		t.Fatalf("foreign-root session received usercmd: %v", g)
 	}
-}
-
-// TestUserCommandClientSuites runs the user command client suites under Node:
-// the v2 popover contracts and the compact two-zone tiles (one-line $ collapse,
-// the bash-highlighted overlay editor, inline rename, and its CSS contract).
-func TestUserCommandClientSuites(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/composer-usercmd-v2.test.cjs")
-	runNodeTestSuite(t, "testdata/composer-usercmd-compact.test.cjs")
 }

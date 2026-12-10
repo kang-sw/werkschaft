@@ -347,6 +347,21 @@
     return p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1) || p;
   }
   function glWt(el) { var w = mk("span", "wt"); w.appendChild(gIcon("folder")); el.appendChild(w); }
+  // glProv draws a commit's harness/model provenance chip, or null when the
+  // commit has none or neither field is set. The title lists the other
+  // non-empty fields; all text goes through textContent / title.
+  function glProv(c) {
+    var p = c.provenance;
+    if (!p) return null;
+    var label = [p.harness, p.model].filter(Boolean).join(" \u00b7 ");
+    if (!label) return null;
+    var el = mk("span", "gl-prov", label);
+    el.title = ["tier", "effort", "playbook", "wt", "kind", "branch"].filter(function (k) { return p[k]; })
+      .map(function (k) { return k + ": " + p[k]; }).join("\n");
+    if (!el.title) el.removeAttribute("title");
+    return el;
+  }
+
   // glPills draws a commit's ref labels: a local branch in its lane's colour
   // with its upstream folded in when that is on the same commit, an upstream
   // of its own otherwise, and a detached worktree HEAD.
@@ -462,6 +477,8 @@
         sub.appendChild(fb);
       }
       glPills(c).forEach(function (p) { sub.appendChild(p); });
+      var pv = glProv(c);
+      if (pv) sub.appendChild(pv);
       sub.appendChild(mk("span", "glsub", c.subject));
       row.appendChild(sub);
       row.appendChild(mk("span", "gla", c.author));

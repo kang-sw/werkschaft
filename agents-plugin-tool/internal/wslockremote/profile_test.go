@@ -71,6 +71,56 @@ func TestProfilesForwardCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileCompression(t *testing.T) {
+	for _, value := range []string{"", CompressionAuto, CompressionFastest, CompressionDefault, CompressionBetter, CompressionOff} {
+		raw := wave2bProfileJSON(map[string]any{"compression": value})
+		profiles, err := ParseProfiles(raw)
+		if err != nil {
+			t.Fatalf("lenient read rejected compression %q: %v", value, err)
+		}
+		if got := profiles["build"].EffectiveCompression(); got != CompressionAuto {
+			if value == "" {
+				t.Fatalf("omitted-equivalent compression %q effective as %q", value, got)
+			}
+		}
+		if value != "" && profiles["build"].EffectiveCompression() != value {
+			t.Fatalf("compression %q effective as %q", value, profiles["build"].EffectiveCompression())
+		}
+		if err := ValidateProfilesJSON(raw); err != nil {
+			t.Fatalf("strict write rejected compression %q: %v", value, err)
+		}
+	}
+
+	omitted, err := ParseProfiles(wave2bProfileJSON(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := omitted["build"].EffectiveCompression(); got != CompressionAuto {
+		t.Fatalf("omitted compression effective as %q", got)
+	}
+
+	unknown := wave2bProfileJSON(map[string]any{"compression": "future"})
+	if err := ValidateProfilesJSON(unknown); err == nil || !strings.Contains(err.Error(), "compression must be auto, fastest, default, better, or off") {
+		t.Fatalf("strict write accepted or misreported unknown compression: %v", err)
+	}
+	profiles, err := ParseProfiles(unknown)
+	if err != nil {
+		t.Fatalf("lenient read rejected unknown compression: %v", err)
+	}
+	if got := profiles["build"].EffectiveCompression(); got != CompressionAuto {
+		t.Fatalf("unknown compression normalized to %q", got)
+	}
+
+	null := wave2bProfileJSON(map[string]any{"compression": nil})
+	if _, err := ParseProfiles(null); err == nil || !strings.Contains(err.Error(), "compression must not be null") {
+		t.Fatalf("lenient read accepted or misreported null compression: %v", err)
+	}
+	if err := ValidateProfilesJSON(null); err == nil || !strings.Contains(err.Error(), "compression must not be null") {
+		t.Fatalf("strict write accepted or misreported null compression: %v", err)
+	}
+}
+
 func TestSSHArgs(t *testing.T) {
 	p := Profile{Host: "build-host", Port: 22, User: "builder", IdentityFile: "/keys/id", KeepaliveSec: 60}
 	want := []string{"-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "-p", "22", "-i", "/keys/id", "-l", "builder", "--", "build-host", "ws-mcp", "lock"}

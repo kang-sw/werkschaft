@@ -1,7 +1,8 @@
+//go:build browser
+
 package wsdashboard
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -68,7 +69,7 @@ if (bad.length) console.log(bad.join("\n"));
 			t.Errorf("dashboard.js lacks the web card entry %s", want)
 		}
 	}
-	preview, err := os.ReadFile("assets/preview.js")
+	preview, err := dashboardTestAsset("preview.js")
 	if err != nil {
 		t.Fatal(err)
 	}

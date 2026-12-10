@@ -19,10 +19,10 @@ type stubAgentMetaHost struct {
 	onLookup func(replyID string)
 }
 
-func (s *stubAgentMetaHost) Handler() http.Handler                   { return http.NotFoundHandler() }
-func (s *stubAgentMetaHost) Start(func(replyID, project string))     {}
-func (s *stubAgentMetaHost) InboxChanged(string)                     {}
-func (s *stubAgentMetaHost) Close()                                  {}
+func (s *stubAgentMetaHost) Handler() http.Handler               { return http.NotFoundHandler() }
+func (s *stubAgentMetaHost) Start(func(replyID, project string)) {}
+func (s *stubAgentMetaHost) InboxChanged(string)                 {}
+func (s *stubAgentMetaHost) Close()                              {}
 func (s *stubAgentMetaHost) AgentRecord(replyID string) (AgentRecordSnapshot, bool) {
 	s.mu.RLock()
 	fn := s.onLookup

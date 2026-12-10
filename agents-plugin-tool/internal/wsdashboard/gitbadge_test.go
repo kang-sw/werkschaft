@@ -411,7 +411,7 @@ func TestGitPageMarkup(t *testing.T) {
 	if root < 0 || data < root || strip < data || acts < strip || pill < acts || btn < pill || pop < btn || glog < pop || empty < glog {
 		t.Fatalf("git page order: root %d, data %d, strip %d, actions %d, pill %d, worktrees button %d, popover %d, graph %d, empty %d", root, data, strip, acts, pill, btn, pop, glog, empty)
 	}
-	acts0 := page[acts:strings.Index(page[acts:], `</span>`)+acts]
+	acts0 := page[acts : strings.Index(page[acts:], `</span>`)+acts]
 	if strings.Contains(page[root:empty], `data-tab=`) {
 		t.Error("the git page carries a tab state")
 	}

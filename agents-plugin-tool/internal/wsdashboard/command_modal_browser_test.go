@@ -1,3 +1,5 @@
+//go:build browser
+
 package wsdashboard_test
 
 import (
@@ -26,7 +28,7 @@ func TestCommandModalBrowser(t *testing.T) {
 		"base": f.base, "ctrl": f.ctrl, "cookie": f.cookie,
 		"leadA": f.leadA, "leadB": f.leadB,
 		"miniA": f.miniA, "miniB": f.miniB,
-		"mockup": filepath.Join(repo, "ai-docs/assets/mockups/261206/ctrl-k-command-chat"),
+		"mockup":    filepath.Join(repo, "ai-docs/assets/mockups/261206/ctrl-k-command-chat"),
 		"visualDir": os.Getenv("WS_COMMAND_MODAL_VISUAL_DIR"),
 	})
 	if err != nil {

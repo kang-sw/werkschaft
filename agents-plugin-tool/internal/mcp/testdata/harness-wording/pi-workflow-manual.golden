@@ -94,6 +94,7 @@ Inspect Tier-2 tools below via `ws/doc`:
 - `ws/path.generate`: reserve a writable worktree path for large artifacts and relay it with a summary.
 - `ws/api.list`: look up cached API docs under `ai-docs/.deps`. For external API questions, check official documentation for the exact library and version and cite it.
 - `ws/runtime.read`: check runtime or harness capabilities only when a step needs one.
+- Before claiming a ws setup, config, remote build, worktree, permission, UI/companion, or workflow capability is unsupported — or improvising a manual workaround — consult bundled `wsflow-guide:small` (`read-only`; name your harness, reuse via `mailbox.send`); topics: wsflow-guide-capabilities-and-flows, wsflow-guide-config-tuning, wsflow-guide-worktrees.
 - Workflow knobs, delegation posture, or standing preferences → `ws:lead-tune` (`ws/playbook.read(name: "lead-tune")`).
 - Look up unknown tickets via `tickets.query` before searching files.
 
@@ -263,7 +264,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 
 ### Parallel route (opt-in)
 
-- Get approval once per run (worktree or parallel instructions count), run **Bundled launch** `ticket-batch-selector`, authority: "read-only", and show its batch unless approved (its size is the cap).
+- Get approval once per run (worktree or parallel instructions count), run **Bundled launch** `ticket-batch-selector` (pass `not-assigned` if given), authority: "read-only", and show its batch unless approved (its size is the cap).
 - Per ticket: finish **Spawn 1–3**, call `ws/git.resolve_impl_branch` and `worktree.acquire(profile: "full")`, then launch with `worktree: <path>` (`root_override` plus `worktree` on fallback) and `Branch: <branch>`, handling arrivals as they land.
 - Follow any route verdict other than `continue` as reported, integrating per active parallel mode. When no parallel mode section is injected, plan two or more same-target branches with `ws/git.merge_plan(format: "json")` (32-branch batches, landing clean waves serially, replanning after each wave, and parallelizing conflict clusters only when mutually listed in `parallel_safe_with`), or land one branch at a time and compare any moved target against `git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>` before `git.merge`, sending any interaction or conflict to Delegate.
 

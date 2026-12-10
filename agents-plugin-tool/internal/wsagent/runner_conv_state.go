@@ -191,6 +191,7 @@ func (c *conv) update(fn func(rec *Record)) error {
 	c.syncStateLocked()
 	c.mu.Unlock()
 	if c.deferRecordPersist {
+		c.recordDirty = true
 		return nil
 	}
 	return c.persistRecord()
@@ -533,6 +534,15 @@ func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd bool) {
 	}
 	if c.stageAgyNativeReplay(ev, quiet) {
 		return
+	}
+	if ev.Kind == wslive.KindCompact && ev.Phase == wslive.CompactEnd {
+		c.pendingCompactionBytes, c.deliveredCompactionBytes = 0, 0
+	}
+	// All prompt paths converge here after acceptance. Historical turn starts
+	// must neither emit nor consume the next live turn's delivery sample.
+	if ev.Kind == wslive.KindTurnStart && !quiet && !c.replaying && c.deliveredCompactionBytes > 0 {
+		ev.CompactionBytes = c.deliveredCompactionBytes
+		c.deliveredCompactionBytes = 0
 	}
 	if ev.Kind == wslive.KindCompact && !quiet && c.compactOrigin != "" {
 		// A compaction ws requested is recorded as that request's origin, not

@@ -102,7 +102,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
-		if _, err := fsBasenamePattern(glob); err != nil {
+		if _, err := compileFSBasenameMatcher(glob); err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: bad glob %q: %v", name, glob, err))
 		}
 	}
@@ -447,6 +447,107 @@ func fsReadJSON(path string, offset, byteOffset, limit, maxBytes int) (string, e
 	return string(encoded), err
 }
 
+// fsBasenameMatcher includes positive alternatives and rejects every exclusion.
+type fsBasenameMatcher struct {
+	includes []*regexp.Regexp
+	excludes []*regexp.Regexp
+}
+
+func (m *fsBasenameMatcher) MatchString(name string) bool {
+	included := len(m.includes) == 0
+	for _, re := range m.includes {
+		if re.MatchString(name) {
+			included = true
+			break
+		}
+	}
+	if !included {
+		return false
+	}
+	for _, re := range m.excludes {
+		if re.MatchString(name) {
+			return false
+		}
+	}
+	return true
+}
+
+// compileFSBasenameMatcher splits unescaped top-level commas. Class escapes
+// retain the platform-specific filepath.Match convention of fsBasenamePattern.
+func compileFSBasenameMatcher(glob string) (*fsBasenameMatcher, error) {
+	m := &fsBasenameMatcher{}
+	if glob == "" {
+		return m, nil
+	}
+	add := func(clause string, afterComma, beforeComma bool) error {
+		if afterComma {
+			clause = strings.TrimLeft(clause, " ")
+		}
+		// Only separator padding is optional. A space escaped by an odd
+		// backslash run belongs to the filename, even immediately before a comma.
+		for beforeComma && strings.HasSuffix(clause, " ") {
+			slashes := 0
+			for i := len(clause) - 2; i >= 0 && clause[i] == '\\'; i-- {
+				slashes++
+			}
+			if slashes%2 != 0 {
+				break
+			}
+			clause = clause[:len(clause)-1]
+		}
+		exclude := strings.HasPrefix(clause, "!")
+		if exclude {
+			clause = clause[1:]
+		}
+		if strings.Trim(clause, " ") == "" && (exclude || afterComma || beforeComma) {
+			return fmt.Errorf("bad glob %q: empty clause", glob)
+		}
+		re, err := fsBasenamePattern(clause)
+		if err != nil {
+			return err
+		}
+		if exclude {
+			m.excludes = append(m.excludes, re)
+		} else {
+			m.includes = append(m.includes, re)
+		}
+		return nil
+	}
+	start, depth := 0, 0
+	inClass := false
+	for i := 0; i < len(glob); i++ {
+		if glob[i] == '\\' && (!inClass || filepath.Separator != '\\') && i+1 < len(glob) {
+			i++
+			continue
+		}
+		if inClass {
+			if glob[i] == ']' {
+				inClass = false
+			}
+			continue
+		}
+		switch glob[i] {
+		case '[':
+			inClass = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				if err := add(glob[start:i], start > 0, true); err != nil {
+					return nil, err
+				}
+				start = i + 1
+			}
+		}
+	}
+	if err := add(glob[start:], start > 0, false); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 // fsBasenamePattern compiles once per scan; an empty glob passes every name.
 func fsBasenamePattern(glob string) (*regexp.Regexp, error) {
 	if glob == "" {
@@ -520,7 +621,7 @@ func fsDisplayPath(root, path string) string {
 // skips .git directories, symlinked directories and binary files, and
 // stops at the scan caps: entries visited, files opened, bytes read.
 func fsGrep(root, path, pattern, glob string) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -545,6 +646,9 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 	walk := &fsWalkOptions{respectIgnore: true, protection: protection}
 	stop := ""
 	searchFile := func(file string, size int64) error {
+		if walk.checkTime(file) {
+			return fs.SkipAll
+		}
 		if size > fsGrepFileBytes {
 			skippedLarge++
 			return nil
@@ -588,6 +692,9 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		name := fsDisplayPath(root, file)
 		lineNo := 0
 		for {
+			if walk.checkTime(file) {
+				return fs.SkipAll
+			}
 			line, err := reader.ReadString('\n')
 			if err != nil && limited.N == 0 && fsMoreToRead(f) {
 				// Cut at the scan budget: a partial last line is not
@@ -715,7 +822,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 	queue := []directory{{root, rules}}
 	stop := func() error { capped(); return fs.SkipAll }
 	for len(queue) > 0 {
-		if o.stop != "" {
+		if o.checkTime(queue[0].path) {
 			return stop()
 		}
 		current := queue[0]
@@ -747,9 +854,17 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 			}
 		}
 		for {
+			if o.checkTime(dir) {
+				f.Close()
+				return stop()
+			}
 			entries, err := f.ReadDir(min(fsWalkBatch, max(1, fsGrepScanEntries-o.entries+1)))
 			sort.Slice(entries, func(a, b int) bool { return entries[a].Name() < entries[b].Name() })
 			for _, e := range entries {
+				if o.checkTime(filepath.Join(dir, e.Name())) {
+					f.Close()
+					return stop()
+				}
 				o.entries++
 				if o.entries > fsGrepScanEntries {
 					f.Close()
@@ -789,7 +904,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 // fsList lists directory path's entries whose name passes glob, sorted,
 // with a trailing slash on directories.
 func fsList(path, glob string) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -864,7 +979,7 @@ func fsList(path, glob string) (string, error) {
 // fsListJSON uses the text listing's filters and scan cap. DirEntry.Info
 // supplies Lstat metadata, so a symlink's size and mtime describe the link itself.
 func fsListJSON(path, glob string) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -1014,11 +1129,21 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 	start := min(offset, len(entries))
 	end := start + min(limit, len(entries)-start)
 	result := struct {
-		Root       string        `json:"root"`
-		Entries    []fsGlobEntry `json:"entries"`
-		Truncated  bool          `json:"truncated"`
-		NextOffset *int          `json:"next_offset,omitempty"`
+		Root         string           `json:"root"`
+		Entries      []fsGlobEntry    `json:"entries"`
+		Truncated    bool             `json:"truncated"`
+		NextOffset   *int             `json:"next_offset,omitempty"`
+		ScanStopped  bool             `json:"scan_stopped,omitempty"`
+		ScanFrontier string           `json:"scan_frontier,omitempty"`
+		ScanStats    *fsGrepScanStats `json:"scan_stats,omitempty"`
+		Notes        []string         `json:"notes,omitempty"`
 	}{Root: path, Entries: entries[start:end], Truncated: capped || end < len(entries)}
+	if walk.stop != "" {
+		result.ScanStopped = true
+		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
+		result.ScanStats = &fsGrepScanStats{walk.bytes, walk.files, walk.entries, walk.reason}
+		result.Notes = []string{walk.grepNotice(path, respectIgnore)}
+	}
 	if end < len(entries) {
 		next := end
 		result.NextOffset = &next
@@ -1046,7 +1171,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		fmt.Fprintf(&out.b, "[truncated: continue with offset=%d]\n", start+shown)
 	}
 	if capped {
-		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.stop)
+		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.grepNotice(path, respectIgnore))
 	}
 	return out.b.String(), nil
 }
@@ -1085,7 +1210,7 @@ type fsGrepResult struct {
 }
 
 func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (string, error) {
-	matcher, globErr := fsBasenamePattern(glob)
+	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -1153,6 +1278,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		return text[:end] + fmt.Sprintf(" …[line cut at %d of %d bytes]", end, len(text))
 	}
 	search := func(file string, size int64) error {
+		if walk.checkTime(file) {
+			return fs.SkipAll
+		}
 		if size > fsGrepFileBytes {
 			skippedLarge++
 			return nil
@@ -1192,6 +1320,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		history := []fsGrepLine{}
 		firstMatch := len(matches)
 		for {
+			if walk.checkTime(file) {
+				break
+			}
 			line, readErr := reader.ReadString('\n')
 			if readErr != nil && limited.N == 0 && fsMoreToRead(f) {
 				walk.halt("bytes", file)

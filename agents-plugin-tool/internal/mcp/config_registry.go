@@ -627,7 +627,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		Key:                   wslockremote.ProfilesConfigKey,
 		WriterTool:            "config.tune",
 		ResetTool:             "config.tune",
-		ValueFields:           []tuningField{{Name: "value", Description: "Global-only JSON object mapping profile names to host and remote_root; optional user, port, identity_file, remote_bin_path, os_hint, sync_driver, sync_excludes, and remote_env. Host pool sizing: ~/.werkschaft/sys_lock_profile.json lanes.default.max_concurrent and optional elastic. See ws/infra.read(name: \"exec-locked-setup\")."}},
+		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, optional connection/sync/prune/probe settings, default_timeout_sec (0..604800; 0 means none; invocation timeout overrides), and optional runtime fields (control_transport, remote_links, remote_env, max_cpu_count, guard_processes, guard_override_file, fetch_excludes, fetch_includes, compression (auto default | fastest | default | better | off; zstd for tar_push sync_dirs and tar_pull fetch_paths); Windows profiles with explicit remote_bin_path should set os_hint:\"windows\" or control_transport:\"tunnel\"). Global-only. Host pool: ~/.werkschaft/sys_lock_profile.json lanes.default.max_concurrent and optional elastic. See ws/infra.read(name: \"exec-locked-setup\")."}},
 		NoAgentVisible:        true,
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,

@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -499,6 +501,268 @@ func TestFSBasenameEscapedClasses(t *testing.T) {
 				if failed || !strings.Contains(text, want) || strings.Contains(text, " space.go") {
 					t.Fatalf("%s %q: %v %s", tool, glob, failed, text)
 				}
+			}
+		}
+	}
+}
+
+func TestFSBasenameClauses(t *testing.T) {
+	names := []string{"a.go", "b.go", "main_test.go", "app.ts", "README.md", "notes.txt", "!.go", "a,b.go", "my file.txt"}
+	cases := []struct{ glob, want string }{
+		{"", "a.go b.go main_test.go app.ts README.md notes.txt !.go a,b.go my file.txt"},
+		{"!*_test.go", "a.go b.go app.ts README.md notes.txt !.go a,b.go my file.txt"},
+		{"*.go,!*_test.go", "a.go b.go !.go a,b.go"},
+		{"!*_test.go,*.go", "a.go b.go !.go a,b.go"},
+		{"*.go, !*_test.go", "a.go b.go !.go a,b.go"},
+		{"*.go,*.ts", "a.go b.go main_test.go app.ts !.go a,b.go"},
+		{"{a.go,b.go},!b.go", "a.go"},
+		{"!*.md,!*.txt", "a.go b.go main_test.go app.ts !.go a,b.go"},
+		{`\!.go`, "!.go"}, {`a\,b.go`, "a,b.go"}, {"[,a].go", "a.go"}, {"my file.txt", "my file.txt"},
+	}
+	fx := newFSFixture(t, "codex")
+	for _, name := range names {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, tc := range cases {
+		t.Run(tc.glob, func(t *testing.T) {
+			matcher, err := compileFSBasenameMatcher(tc.glob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				want := strings.Contains(" "+tc.want+" ", " "+name+" ")
+				if got := matcher.MatchString(name); got != want {
+					t.Fatalf("%q matching %q = %v, want %v", tc.glob, name, got, want)
+				}
+			}
+			for _, tool := range []string{"fs.grep", "fs.list"} {
+				for _, advanced := range []bool{false, true} {
+					args := map[string]any{"path": ".", "glob": tc.glob}
+					if tool == "fs.grep" {
+						args["pattern"] = "needle"
+						if advanced {
+							args["mode"] = "files"
+							args["format"] = "json"
+						}
+					} else if advanced {
+						args["format"] = "json"
+					}
+					text, failed := fx.call(tool, args)
+					if failed {
+						t.Fatalf("%s: %s", tool, text)
+					}
+					for _, name := range names {
+						want := strings.Contains(" "+tc.want+" ", " "+name+" ")
+						needle := "\n" + name + "\n"
+						if advanced {
+							needle = `"` + name + `"`
+						} else if tool == "fs.grep" {
+							needle = "\n" + name + ":1:"
+						}
+						if got := strings.Contains("\n"+text, needle); got != want {
+							t.Fatalf("%s advanced=%v glob=%q name=%q want=%v: %s", tool, advanced, tc.glob, name, want, text)
+						}
+					}
+				}
+			}
+		})
+	}
+	for _, glob := range []string{"!", "! ", ",*.go", "*.go,", "*.go,,*.ts", "*.go,   ,*.md", "*.go,   ", "   ,*.go", "*.go, ,*.md", "*.go,[bad", "{one}", "{a,{b,c}}", "{a,b", "["} {
+		if _, err := compileFSBasenameMatcher(glob); err == nil || !strings.Contains(err.Error(), "bad glob") {
+			t.Fatalf("%q: %v", glob, err)
+		}
+		for _, tool := range []string{"fs.grep", "fs.list"} {
+			args := map[string]any{"path": ".", "glob": glob}
+			if tool == "fs.grep" {
+				args["pattern"] = "needle"
+			}
+			text, failed := fx.call(tool, args)
+			if !failed || !strings.Contains(text, "bad glob") {
+				t.Fatalf("%s %q: %v %s", tool, glob, failed, text)
+			}
+		}
+	}
+}
+
+func TestFSBasenameClauseSpaces(t *testing.T) {
+	names := []string{" space.go", "space.go", "main.go", "main_test.go", "other.tmp"}
+	cases := []struct {
+		glob string
+		want []string
+	}{
+		{" space.go", []string{" space.go"}},
+		{" space.go, !*.tmp", []string{" space.go"}},
+		{"*.go, !*_test.go", []string{" space.go", "main.go", "space.go"}},
+		{"*.go , !*_test.go", []string{" space.go", "main.go", "space.go"}},
+	}
+	if filepath.Separator != 92 {
+		names = append(names, "name ", "name", "last ")
+		cases = append(cases,
+			struct {
+				glob string
+				want []string
+			}{`name\ `, []string{"name "}},
+			struct {
+				glob string
+				want []string
+			}{`name\ , !*.tmp`, []string{"name "}},
+			struct {
+				glob string
+				want []string
+			}{`name\  , !*.tmp`, []string{"name "}},
+			struct {
+				glob string
+				want []string
+			}{"name ", []string{"name "}},
+			struct {
+				glob string
+				want []string
+			}{"missing, last ", []string{"last "}},
+		)
+	}
+	fx := newFSFixture(t, "codex")
+	for _, name := range names {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, tc := range cases {
+		t.Run(tc.glob, func(t *testing.T) {
+			matcher, err := compileFSBasenameMatcher(tc.glob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				if got, want := matcher.MatchString(name), slices.Contains(tc.want, name); got != want {
+					t.Fatalf("match %q = %v, want %v", name, got, want)
+				}
+			}
+			for _, tool := range []string{"fs.list", "fs.grep"} {
+				for _, format := range []string{"text", "json"} {
+					args := map[string]any{"path": ".", "glob": tc.glob}
+					if tool == "fs.grep" {
+						args["pattern"] = "needle"
+					}
+					if format == "json" {
+						args["format"] = format
+						if tool == "fs.grep" {
+							args["mode"] = "files"
+						}
+					}
+					text, failed := fx.call(tool, args)
+					if failed {
+						t.Fatalf("%s %s: %s", tool, format, text)
+					}
+					if format == "text" {
+						var want strings.Builder
+						for _, name := range tc.want {
+							want.WriteString(name)
+							if tool == "fs.grep" {
+								want.WriteString(":1:needle")
+							}
+							want.WriteByte(10)
+						}
+						if text != want.String() {
+							t.Fatalf("%s: got %q, want %q", tool, text, want.String())
+						}
+					} else {
+						var result struct {
+							Entries []struct{ Name string }
+							Files   []struct{ Path string }
+						}
+						if err := json.Unmarshal([]byte(text), &result); err != nil {
+							t.Fatal(err)
+						}
+						got := []string{}
+						for _, entry := range result.Entries {
+							got = append(got, entry.Name)
+						}
+						for _, file := range result.Files {
+							got = append(got, file.Path)
+						}
+						if !slices.Equal(got, tc.want) {
+							t.Fatalf("%s: got %q, want %q", tool, got, tc.want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestFSBasenameLiteralSpaces(t *testing.T) {
+	for _, glob := range []string{" ", "   "} {
+		matcher, err := compileFSBasenameMatcher(glob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{" ", "   ", "main.go"} {
+			if got := matcher.MatchString(name); got != (name == glob) {
+				t.Fatalf("glob %q matching %q = %v", glob, name, got)
+			}
+		}
+	}
+	// A negation with no non-space pattern remains invalid; literal excluded
+	// spaces can be expressed with escapes rather than an ambiguous bare !.
+	for _, glob := range []string{"!", "! ", "!   ", "*.go,   ", "   ,*.go", "*.go, ,*.md"} {
+		if _, err := compileFSBasenameMatcher(glob); err == nil || !strings.Contains(err.Error(), "bad glob") {
+			t.Fatalf("glob %q: %v", glob, err)
+		}
+	}
+}
+
+func TestFSBasenameLiteralSpacesPOSIX(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot create a filename consisting of spaces")
+	}
+	fx := newFSFixture(t, "codex")
+	for _, name := range []string{" ", "   ", "main.go"} {
+		mustWrite(t, fx.root, name, "needle\n")
+	}
+	for _, glob := range []string{" ", "   "} {
+		for _, tool := range []string{"fs.list", "fs.grep"} {
+			for _, format := range []string{"text", "json"} {
+				t.Run(fmt.Sprintf("%q/%s/%s", glob, tool, format), func(t *testing.T) {
+					args := map[string]any{"path": ".", "glob": glob}
+					if tool == "fs.grep" {
+						args["pattern"] = "needle"
+					}
+					if format == "json" {
+						args["format"] = format
+						if tool == "fs.grep" {
+							args["mode"] = "files"
+						}
+					}
+					text, failed := fx.call(tool, args)
+					if failed {
+						t.Fatalf("%s", text)
+					}
+					if format == "text" {
+						want := glob + "\n"
+						if tool == "fs.grep" {
+							want = glob + ":1:needle\n"
+						}
+						if text != want {
+							t.Fatalf("got %q, want %q", text, want)
+						}
+					} else {
+						var result struct {
+							Entries []struct{ Name string }
+							Files   []struct{ Path string }
+						}
+						if err := json.Unmarshal([]byte(text), &result); err != nil {
+							t.Fatal(err)
+						}
+						got := []string{}
+						for _, entry := range result.Entries {
+							got = append(got, entry.Name)
+						}
+						for _, file := range result.Files {
+							got = append(got, file.Path)
+						}
+						if !slices.Equal(got, []string{glob}) {
+							t.Fatalf("got %q, want %q", got, []string{glob})
+						}
+					}
+				})
 			}
 		}
 	}

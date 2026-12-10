@@ -452,6 +452,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	coldApproval coldApprovalParents
 	// Test seam after the post-submit root observation.
 	afterFoldRootLookup      func()
 	escalations              *RootEscalationBroker

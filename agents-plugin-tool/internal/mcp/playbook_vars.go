@@ -222,6 +222,7 @@ func undeclaredContextHint(declared []string) string {
 //  2. Tool-injected terminology vars overwrite caller context for reserved names.
 //  3. Tool-injected RoleModel var (tier-derived) overwrites caller context for reserved names.
 //  4. Tool-injected namespace vars overwrite caller context for reserved names.
+//     Guide vars follow the namespace layer and likewise overwrite caller context.
 //  5. Tool-injected fixed-tier model and reasoning-effort vars are available to all playbooks
 //     unconditionally, same as namespace vars — see resolveTierModelVars.
 //  6. Only keys present in declared, plus namespace reserved vars, are included
@@ -237,7 +238,7 @@ func undeclaredContextHint(declared []string) string {
 // RoleModel resolution. configOpts is forwarded unchanged to both
 // resolveRoleModelVar (RoleModel) and resolveTierModelVars (the fixed-tier vars).
 // workflowLang is the resolved workflow.lang value; it drives WorkflowLang injection.
-func buildPlaybookVars(declared []string, callerContext map[string]string, harness string, terminology map[string]string, tier string, configOpts wsconfig.Options, workflowLang, namespace string) (map[string]string, error) {
+func buildPlaybookVars(declared []string, callerContext map[string]string, harness string, terminology map[string]string, tier string, configOpts wsconfig.Options, workflowLang, namespace string, guideVars map[string]string) (map[string]string, error) {
 	declaredSet := make(map[string]bool, len(declared))
 	for _, v := range declared {
 		declaredSet[v] = true
@@ -275,6 +276,10 @@ func buildPlaybookVars(declared []string, callerContext map[string]string, harne
 	// Layer 4: namespace vars are available to all playbooks and override caller
 	// context so display namespace cannot be spoofed through render context.
 	for k, v := range resolveNamespaceVars(namespace) {
+		merged[k] = v
+	}
+
+	for k, v := range guideVars {
 		merged[k] = v
 	}
 

@@ -601,12 +601,12 @@ func roleAllowsTool(role toolRole, name string) bool {
 		if strings.HasPrefix(name, "session.") {
 			return false
 		}
-		// config.get is a read-only single-key read; a child must reach it to
+		// config.get/config.list are read-only reads; a child must reach them to
 		// inherit its lead's session-scope values. config.resolve_agent is a
 		// read-only tier resolution a worker playbook runs before each spawn.
-		return name == "config.get" || name == "config.resolve_agent" || !strings.HasPrefix(name, "config.")
+		return name == "config.get" || name == "config.list" || name == "config.resolve_agent" || !strings.HasPrefix(name, "config.")
 	case roleLeaf:
-		if name == "config.get" {
+		if name == "config.get" || name == "config.list" {
 			return true
 		}
 		// A leaf never leases a pooled worktree: acquire resets and provisions

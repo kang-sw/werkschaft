@@ -12,7 +12,7 @@ import (
 // playbook role points to by default; the internal supervisor and compaction
 // stages point to none.
 var packagedTierGroupMapping = map[string][]string{
-	"explore":     {"playbook-explore", "reference-discovery"},
+	"explore":     {"playbook-explore", "reference-discovery", "wsflow-guide"},
 	"triage":      {"ticket-selector", "ticket-batch-selector", "ticket-classifier"},
 	"implement":   {"implementer", "delegate-implementer", "ticket-worker"},
 	"orchestrate": {"ticket-worker-elevated", "ticket-handler", "ship-handler", "review-handler"},
@@ -47,8 +47,8 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 			}
 		}
 	}
-	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 26 {
-		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 26", len(packagedTierGroupMapping), routed)
+	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 27 {
+		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 27", len(packagedTierGroupMapping), routed)
 	}
 	for name, parent := range parents {
 		if parent == "" {

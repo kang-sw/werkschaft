@@ -71,3 +71,38 @@ func TestUnknownNonDottedToolGetsNoHint(t *testing.T) {
 		t.Errorf("text = %q, want the exact bare error without a hint", out.Text)
 	}
 }
+
+func TestUnknownCatalogToolSpellings(t *testing.T) {
+	catalog := `<tool-catalog hash="test">
+declare namespace ws {
+ namespace todo {
+ function add(args: {}): string;
+ }
+}
+ws.tickets.query — query
+</tool-catalog>`
+	for _, name := range []string{"todo_add", "todo.add", "tickets_query", "tickets.query", "bogus_tool", "todo_remove"} {
+		t.Run(name, func(t *testing.T) {
+			a := newDispatchTestAgent(t)
+			a.cfg.Instructions = catalog
+			out, failed := a.invoke(context.Background(), map[string]toolEntry{"ws_do": {ws: "do"}}, functionCall{Name: name})
+			base := "Error: unknown tool " + name
+			if !failed || !strings.HasPrefix(out.Text, base) {
+				t.Fatal(out.Text)
+			}
+			if name == "bogus_tool" || name == "todo_remove" {
+				if out.Text != base {
+					t.Fatal(out.Text)
+				}
+			} else if !strings.Contains(out.Text, "inside the ws_do tool's code parameter") {
+				t.Fatal(out.Text)
+			}
+			if got := unknownToolError(map[string]toolEntry{"do": {ws: "do"}}, functionCall{Name: name}, ""); got != base {
+				t.Fatal(got)
+			}
+			if got := unknownToolError(nil, functionCall{Name: name}, catalog); got != base {
+				t.Fatal(got)
+			}
+		})
+	}
+}

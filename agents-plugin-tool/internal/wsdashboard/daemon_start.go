@@ -208,6 +208,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		leadNudges:                 opts.LeadNudges,
 		beforeUnlock:               opts.BeforeUnlock,
 		mailWake:                   opts.MailWake,
+		commitProvenance:           opts.CommitProvenance,
 		tracker:                    opts.Tracker,
 		broker:                     newBroker(stats),
 		stats:                      stats,

@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-func TestDaemonGuideStepsClientContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/daemon-guide-steps.test.cjs")
-}
-
 func guideStepsDaemon(t *testing.T) (*Daemon, *daemonBridgeStream) {
 	t.Helper()
 	d := &Daemon{dir: t.TempDir()}

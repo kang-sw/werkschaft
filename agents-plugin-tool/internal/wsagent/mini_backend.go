@@ -28,10 +28,26 @@ func (r *Runner) SwitchMiniBackend(ctx context.Context, id string, spec HarnessS
 		if rec.Backend == target.backend && rec.Provider == target.provider && rec.Model == target.model && rec.Effort == target.effort {
 			return nil
 		}
+		if r.durableProcess(rec.Backend) || r.durableProcess(target.backend) {
+			if r.meta == nil {
+				return ErrHarnessUnsupported
+			}
+			release, err := r.admitDurableTransition()
+			if err != nil {
+				return err
+			}
+			defer release()
+			if r.durableProcess(rec.Backend) {
+				if err := c.ackInboxClaims(); err != nil {
+					return err
+				}
+			}
+		}
 		c.stopProcess("")
 		if c.proc != nil || c.record().HolderID != "" {
 			return errHolderNotEnded
 		}
+		r.revokeToken(rec.ReplyID)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -55,7 +71,7 @@ func (r *Runner) SwitchMiniBackend(ctx context.Context, id string, spec HarnessS
 		c.harnessSlotCursor = saved.targetSlotCursor
 		c.syncStateLocked()
 		c.mu.Unlock()
-		err = c.persistRecord()
+		err = c.persistHarnessSwitch(saved.prevRec.Backend)
 		c.wmu.Unlock()
 		if err != nil {
 			c.rollbackHarnessSwitch(saved, previousNote)

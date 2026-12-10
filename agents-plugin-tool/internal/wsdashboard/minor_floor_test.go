@@ -218,10 +218,10 @@ func TestMinorFloorAdvancesOnlyUpwardAfterInitBeforePublish(t *testing.T) {
 func TestMinorFloorRefusedCandidateNeverDrainsLiveDaemon(t *testing.T) {
 	for _, spawnBefore := range []bool{false, true} {
 		for _, tc := range []struct {
-			name      string
-			liveVer   string
-			candVer   string
-			replace   bool
+			name    string
+			liveVer string
+			candVer string
+			replace bool
 		}{
 			{"raced older daemon under higher floor (upgrade intent)", "0.50.0", "0.51.0", false},
 			{"equal-core explicit replace under higher floor (replace intent)", "0.51.0", "0.51.0", true},

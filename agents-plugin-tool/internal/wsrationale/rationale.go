@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 )
 
 const (
@@ -43,17 +44,19 @@ type Options struct {
 // Record is one bullet or paragraph of rationale with a pointer back to its
 // source.
 type Record struct {
-	Kind    string   `json:"kind"`
-	Hash    string   `json:"-"`
-	Stem    string   `json:"-"`
-	Section string   `json:"-"`
-	Status  string   `json:"-"`
-	Date    string   `json:"date"`
-	Subject string   `json:"subject,omitempty"`
-	Text    string   `json:"text"`
-	Paths   []string `json:"paths,omitempty"`
-	Stems   []string `json:"stems,omitempty"`
-	Score   float64  `json:"score"`
+	// Provenance is filled by the caller for commit records only.
+	Provenance *wsprovenance.Provenance `json:"provenance,omitempty"`
+	Kind       string                   `json:"kind"`
+	Hash       string                   `json:"-"`
+	Stem       string                   `json:"-"`
+	Section    string                   `json:"-"`
+	Status     string                   `json:"-"`
+	Date       string                   `json:"date"`
+	Subject    string                   `json:"subject,omitempty"`
+	Text       string                   `json:"text"`
+	Paths      []string                 `json:"paths,omitempty"`
+	Stems      []string                 `json:"stems,omitempty"`
+	Score      float64                  `json:"score"`
 }
 
 // Pointer returns the record's addressable pointer: the full hash for a commit,
