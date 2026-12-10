@@ -508,7 +508,14 @@
       "registered_at": "2026-12-10T10:46:12Z"
     },
     "261210-feat-context-bar-morph-and-scoped-telemetry": {
-      "registered_at": "2026-12-10T14:35:01Z"
+      "registered_at": "2026-12-10T14:35:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T17:44:02Z"
+      }
     },
     "261210-feat-deterministic-tickets-select-and-route-facts-schema": {
       "registered_at": "2026-12-10T10:46:16Z"
