@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -104,6 +106,23 @@ func restartSwitchRunner(t *testing.T, env *switchTestEnv, store *wsmeta.Store) 
 
 func TestSwitchHarnessDurableAuthorityRoundTrip(t *testing.T) {
 	env, store, backend := newDurableSwitchEnv(t)
+	launches := 0
+	reg := env.runner.opts.Backends[BackendWerk]
+	reg.Backend = &switchDurableHookBackend{switchDurableBackend: backend, hook: func(spec StartSpec) error {
+		// Use the real Werk journal reader at its native launch boundary.
+		// Each switch into Werk must see an empty journal in this same directory.
+		journal, items, err := werk.OpenStore(spec.Dir, spec.SessionID, nil)
+		if err != nil {
+			return err
+		}
+		defer journal.Close()
+		if len(items) != 0 {
+			return errors.New("switch replayed the retired Werk journal")
+		}
+		launches++
+		return journal.Append(json.RawMessage(`{"role":"user","content":"first Werk context sentinel"}`))
+	}}
+	env.runner.opts.Backends[BackendWerk] = reg
 	st := env.createLead(BackendClaude, LeadOptions{})
 	c := env.runner.conv(st.ID)
 	c.do(func() {
@@ -170,8 +189,24 @@ func TestSwitchHarnessDurableAuthorityRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, proc := backend.last(t)
-	if second.SessionID == spec.SessionID || second.SessionID == "" {
+	if second.SessionID == spec.SessionID || second.SessionID == "" || launches != 2 {
 		t.Fatal("round trip reused the previous Werk journal")
+	}
+	final := c.record()
+	if final.OpenGen != before.OpenGen || final.WSKey != before.WSKey || final.ReplyID != before.ReplyID || second.Dir != spec.Dir {
+		t.Fatal("round trip changed stable identity or journal directory")
+	}
+	// Prove the old journal still contains context; an empty second replay
+	// must come from a fresh generation, not from deleting the old history.
+	oldJournal, oldItems, err := werk.OpenStore(spec.Dir, spec.SessionID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := oldJournal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(oldItems) != 1 {
+		t.Fatalf("old journal fixture lost: %s", oldItems)
 	}
 	// No standalone Send is allowed during switch. The next user input enters
 	// through durable admission and carries the persisted checkpoint.
@@ -183,7 +218,7 @@ func TestSwitchHarnessDurableAuthorityRoundTrip(t *testing.T) {
 	if _, err := env.runner.Send(st.ID, "continue after durable handoff"); err != nil {
 		t.Fatal(err)
 	}
-	sent := proc.nextSend(t)
+	sent := nextSwitchDurableSend(t, proc)
 	if sent.TurnID == "" || !strings.Contains(sent.Text, "continue after durable handoff") || !strings.Contains(sent.Text, "<ws-restore") {
 		t.Fatalf("durable handoff was not admitted with checkpoint: %+v", sent)
 	}
@@ -204,6 +239,8 @@ func TestSwitchHarnessDurableStartFailureRevokesRetiredToken(t *testing.T) {
 	if !ok {
 		t.Fatal("source token is not live")
 	}
+	commonBefore := switchCommonRecord(t, store, st.ID)
+	sourceMCP := env.runner.opts.WSMCP
 	// Refuse before the target can attach MCP. Retirement itself must revoke
 	// the source credential, independently of attachMCP's replacement logic.
 	env.runner.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{}, errors.New("target environment unavailable") }
@@ -223,8 +260,15 @@ func TestSwitchHarnessDurableStartFailureRevokesRetiredToken(t *testing.T) {
 	if _, ok := switchPrivateRecord(t, store, st.ID); ok {
 		t.Fatal("failed start published a durable authority")
 	}
-	if got := switchCommonRecord(t, store, st.ID); got.Backend != before.Backend || got.handedOff() {
+	if got := switchCommonRecord(t, store, st.ID); !reflect.DeepEqual(switchAuthorityWithoutProcess(got), switchAuthorityWithoutProcess(commonBefore)) {
 		t.Fatal("failed start changed the persisted authority")
+	}
+	assertSwitchProcessless(t, c)
+	env.runner.opts.WSMCP = sourceMCP
+	env.sendAndSettle(st.ID, "lazy recovery after refused Werk launch", env.claude, before.SessionID)
+	resumed, _, _ := env.claude.snapshot()
+	if len(resumed) != len(starts)+1 || resumed[len(resumed)-1].SessionID != before.SessionID {
+		t.Fatal("failed launch did not lazily recover the source")
 	}
 }
 
