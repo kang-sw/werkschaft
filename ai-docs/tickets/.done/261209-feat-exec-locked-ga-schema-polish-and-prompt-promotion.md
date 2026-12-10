@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 52fbfda245be190d
 sage-review-design-reviewed: 52fbfda245be190d
+completed: 2026-12-11
 ---
 
 # ws/exec.locked GA Graduation, Schema Polish, and Cutover/Worker Prompt Promotion
@@ -102,13 +103,90 @@ Settled owner decisions: `(3120)=b`, `(3142)=a`.
 3. Remove `FetchStatus.Error` -> `LockNotice` clobbering in `agents-plugin-tool/internal/execjob/hosted_lock.go:276-278` and emit additive `fetch_error:` in `formatHostedLock` (`internal/mcp/server_exec_locked.go:185-228`), keeping `doc_return_shape_test.go` and `testdata/return-shapes/baseline.json` clean (`exec.locked` returns plain text `string` like `exec.shell`/`exec.run`).
 4. Flip dev-only visibility assertions (`server_exec_probe_test.go`), rebuild `TestDevOnlyDiscovery` (`tool_visibility_test.go:25-57`) around a synthetic `@dev_only` catalog entry to preserve gating coverage (matching `TestDevOnlyCoreCatalog`), and update output/contract tests across `server_exec_locked_test.go`, `hosted_lock_remote_timeout_test.go`, and `agents-plugin-wsflow/tests/test_wsflow_runtime_contract.py`.
 
+### Result (d5149c3290) - 2026-12-11
+
+Landed in `dfabf2657f` (GA and schema) and `d5149c3290` (output contract).
+
+- **GA:** removed `@dev_only` from `exec.locked` in `toolsot/02_execution.d.ts` and regenerated `tools_generated.go`, `testdata/tools_golden.json`, and `testdata/return-shapes/baseline.json`.
+- **Visibility tests:** `TestDevOnlyDiscovery` now uses a synthetic `@dev_only` catalog entry (registered temporarily and restored with `t.Cleanup`). For the versions `dev`, `0.55.4-dev`, `0.55.4`, and `test`, it checks two things: `exec.locked` is always visible, and the synthetic entry's schema and brief visibility follow `isDevBuild`. It also keeps the per-tool byte-cap loop. `server_exec_probe_test.go` now asserts that `exec.locked` is graduated.
+- **No-agent mode:** `test_wsflow_runtime_contract.py` adds `exec.locked` to `HIDDEN_TOOLS`, because no-agent mode hides every `exec.*` tool.
+- **Schema:** `max_bytes` and `timeout_sec` are now `int` (`"type":"integer"`). Runtime `intFromArgument` is unchanged (T0, per (3143)).
+- **Description:** the compact description now covers:
+  - `cmd` (Bash on any host OS) XOR `exe`+`args`
+  - fields that require `profile`
+  - `hold` restrictions
+  - `fetch_dest` requires `fetch_paths`, and paths (including `fetch_dest`) must be root-relative
+  - `eta` as a Go duration
+  - `timeout_sec` range `0..604800` (`0` disables)
+  - `max_bytes` default 4096 and max 65536
+  - what `exclusive`, `priority`, and `job_breakaway` mean
+- **`lane`:** no `lane` parameter (retired by `261210-feat-exec-locked-adaptive-elastic-pool`).
+- **`exec.shell` / `exec.run`:** their descriptions now say that with `profile`, a relative `cwd` resolves to the existing remote workspace without syncing.
+- **Wire sizes (cap 1450 B):** `exec_locked` 1434 B, `exec_shell` 1435 B, `exec_run` 1328 B.
+- **Output contract:** `Hosted.lockView` (`execjob/hosted_lock.go`) no longer copies `FetchStatus.Error` into `LockNotice`. `formatHostedLock` now emits a separate T0 additive `fetch_error:` line right after `fetch_status:` (ended jobs only), and `lock_notice:` keeps its own text. Tests:
+  - `hosted_lock_remote_timeout_test.go` checks that a stored lock notice survives a fetch failure.
+  - `server_exec_locked_test.go` covers the `fetch_error`/`lock_notice` lines and the integer schema types.
+
+Decisions:
+- The proposed `sync_*/fetch_*` wording contained a literal `*/`, which ends a JSDoc comment early. The separators were changed to commas; the meaning is unchanged.
+- Office PC Main's coordination facts (root-relative `fetch_dest`, relative `cwd` with `profile` on `exec.shell`/`exec.run` resolving to the existing remote workspace without sync, `cmd` runs Bash) were folded into the descriptions without raising the 1450 B cap.
+
+Verification (run locally with `WS_*`/`WERKSCHAFT_*` stripped):
+- `go -C agents-plugin-tool generate ./internal/mcp && git diff --exit-code internal/mcp/tools_generated.go`: clean.
+- `go vet` for mcp, execjob, wsagent, and werk on native, `GOOS=linux`, and `GOOS=windows`: pass.
+- `python3 -m unittest agents-plugin-wsflow/tests/test_wsflow_runtime_contract.py`: 3 tests OK.
+- `go test -count=1 -timeout 30m ./internal/mcp` (non-race, full package): ok (1242s).
+- `go test -short -race -count=1 ./internal/execjob`: ok (58s).
+- `go test -short -race -count=1 -timeout 50m ./internal/mcp` on the final head: ok (1626s).
+- Full `./internal/mcp` runs need the gitignored embedded workflow assets, generated with `python3 agents-plugin-tool/scripts/generate-package-assets.py`. Some tests clear `WS_RSRC_DEV_CHECKOUT` (`compaction_summary_test.go:18`), so a dev-checkout override does not replace generating them.
+
 ### Phase 2: Shipped Cutover & Worker Prompt Promotion and Documentation
 
 1. Promote `exec_locked` alongside `exec_shell`/`exec_run` (using generic `exec.lock_profiles` / `config.list` references with zero repo-local host/profile names) in `agyExecCutoverInstruction`, `execCutoverContinuation`, `werk/agent.go` (both full and read-only worker branches, never the no-shell read-only lead branch), and `agent-worker-werk.md`.
 2. Update `ai-docs/manuals/ws-mcp.md` (`:28-30`, `:2869-2911`) with GA status and the `formatHostedLock` output contract.
 3. Update golden/wording tests (`wsagent/agy_cutover_test.go`, `wsagent/agy_lead_test.go`, `wsagent/agy_worker_test.go`, `werk/agent_test.go`, `wsagent/exec_cutover_test.go`, `wsagent/backend_policy_test.go`, and `mcp/playbook_harness_golden_test.go` if `rsrc` is touched).
 
+### Result (35d276b105) - 2026-12-11
+
+Landed in `c8f3d643a4` (prompt promotion), `f55922b00f` (continuation coverage), and `35d276b105` (manual).
+
+**Prompt promotion.** `exec_locked` now appears next to `exec_shell`/`exec_run` in:
+- `agyExecCutoverInstruction` (`wsagent/agy.go`): heavy builds, tests, and installs, with an optional `profile` from configured `exec.lock_profiles` for remote offload.
+- `execCutoverContinuation` (`wsagent/exec_cutover.go`).
+- The full/workdir-write worker sentence in `werk/agent.go` `instructions()`.
+- The read-only worker sentence in `werk/agent.go`: "use exec_locked only with allowlisted read-only payloads", per the `2ac4cf447` parity rule.
+- `instructions/agent-worker-werk.md`.
+
+The no-shell read-only lead branch and the RigStudio branch are unchanged. No shipped text names a repo-local host, profile, or repo, and none mentions `lane`.
+
+**Tests.**
+- `werk/agent_test.go` adds `exec.locked` to the fixture, plus the read-only policy assertions.
+- `wsagent/agy_cutover_test.go` and `wsagent/exec_cutover_test.go` check that `exec_locked` is present and that `lane`, repo-local host/profile names, and the repo name are absent.
+- `agy_lead_test.go`, `agy_worker_test.go`, and `backend_policy_test.go` needed no change: they keep passing because they don't pin the edited sentences.
+- `rsrc` is untouched, so `playbook_harness_golden_test.go` doesn't apply.
+
+**Manual (`ai-docs/manuals/ws-mcp.md`).**
+- The `@dev_only` paragraph now notes the GA graduation.
+- The Locked Execution intro now says it is a single adaptive elastic pool with no `lane`.
+- A new `### exec.locked Arguments and Output Contract` subsection covers the argument rules and the ordered `formatHostedLock` reply lines, including the T0 additive `fetch_error:`.
+
+**Review (lite).**
+- `code-review-lite`: clean, no Critical or Important findings.
+- `code-review-performance:medium`: clean.
+
+**Verification (run locally with `WS_*`/`WERKSCHAFT_*` stripped).**
+- Non-race wsagent (335s) and werk: ok.
+- `go test -short -race -count=1 ./internal/werk`: ok (36s).
+- `git diff --check b30bfca530..HEAD`: clean.
+- `go test -short -race -count=1 ./internal/wsagent`: FAIL in two full-package runs. Each run failed different tests, and none of them involve this branch's wsagent diff (two prompt constants plus their tests):
+  - `TestWebResearchCancellationLifecycle/interrupt` and `TestHostedPageInputDoesNotWaitForLoop/visible`: fixture setup error `git rev-parse --show-toplevel: not a git repository`.
+  - `TestSwitchHarnessDurableRollbackMatrix/*/transfer`: DATA RACE. The test writes `env.runner.opts.Backends[target]` (`harness_switch_durable_matrix_test.go:297-301`) while the runner loop reads it (`backend_policy.go:404`, `runner_durable.go:15`).
+  - All three pass in isolation with `-short -race -count=2` or `-count=3`.
+  - These are recorded as pre-existing load-dependent flakes outside this ticket's scope.
+
 ## Verification
+
+> Note (2026-12-11): `261210-feat-exec-locked-adaptive-elastic-pool` retired the `lane` argument (single adaptive elastic pool), so the `lane:` lines below are historical and must not be passed. The configured remote host was unreachable during implementation, so the equivalent commands ran locally (`WS_*`/`WERKSCHAFT_*` stripped; heavy `-race` runs through `ws/exec.locked` without `lane`). Each phase `### Result` records the actual evidence.
 
 Run verification on `w5090` via `ws/exec.locked` (never local `go test`):
 

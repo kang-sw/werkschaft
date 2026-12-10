@@ -49,10 +49,10 @@
   }
 
   // rowTitle reads a rail row's human label (a renamed session's label span,
-  // else its reply id); a row without one names the reply id.
+  // else its reply id), or the raw label text from a structured rail snapshot.
   function rowTitle(row, rid) {
     const node = row?.querySelector?.(".rl .rid") || row?.querySelector?.(".rid");
-    return cleanTitle(node?.textContent, rid, TOOLTIP_MAX);
+    return cleanTitle(typeof row === "string" ? row : node?.textContent, rid, TOOLTIP_MAX);
   }
 
   function reasonLabel(reason) {

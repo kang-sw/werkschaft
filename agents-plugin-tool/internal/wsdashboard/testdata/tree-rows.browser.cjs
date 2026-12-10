@@ -13,7 +13,7 @@ const base = process.env.TREE_ROWS_BASE;
     page.on('pageerror', e => errors.push(e.message));
     page.on('websocket', socket => {
       if (!socket.url().includes('/s/livesession/events')) return;
-      assert(socket.url().includes('treerows=1'), 'session opts into tree rows');
+      assert(socket.url().includes('treerows=1') && socket.url().includes('rowdelta=2'), 'session opts into tree rows');
       socket.on('framereceived', ({ payload }) => {
         const e = JSON.parse(payload.toString());
         if (e.event === 'tree-rows' || (e.event === 'region' && e.data?.name === 'tree')) events.push(e);
@@ -188,12 +188,13 @@ const base = process.env.TREE_ROWS_BASE;
     await frame.waitForFunction(() => !/^\(\d+\) /.test(document.title));
     assert.equal(await treePerms(), 0);
 
-    // Shell change deliberately takes the old full-swap path and must retain
+    // A shell delta takes the node-filling install path and must retain
     // open/full state, pin and pane scroll just as the row delta path does.
     await frame.click('#agpin');
     const scroll = await frame.evaluate(() => { window.pinNode = document.getElementById('agpin'); const el = document.getElementById('r-tree'); el.scrollTop = 80; return el.scrollTop; });
     const fallback = await update('shell', 'fallback-five');
-    assert.equal(fallback.length, 1); assert.equal(fallback[0].event, 'region');
+    assert.equal(fallback.length, 1); assert.equal(fallback[0].event, 'tree-rows');
+    assert(Array.isArray(fallback[0].data.shell) && Array.isArray(fallback[0].data.parents), 'shell delta carries topology');
     await waitText('fallback-five');
     assert.deepEqual(await expanded(), { open: true, full: true, batches: 7 }, 'full shell fallback preserves disclosures');
     assert.equal(await frame.locator('#agpin').getAttribute('aria-pressed'), 'true');

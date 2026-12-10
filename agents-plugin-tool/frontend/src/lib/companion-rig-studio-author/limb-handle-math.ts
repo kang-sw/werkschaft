@@ -1,6 +1,6 @@
 import { add, multiply, normalize, rotate, scale, sub } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
-import { axisAngle, cross, dot, length, perpendicular, swing, unit } from "./ik-geometry.ts";
+import { axisAngle, cross, dot, length, perpendicular, unit } from "./ik-geometry.ts";
 import type { LimbState } from "./limb-transaction.ts";
 import type { Side } from "./fk-baseline.ts";
 
@@ -58,9 +58,20 @@ export function rayPlane(ray: Ray, point: Vec3, normal: Vec3, minCos = 1e-6): Ve
   return finite(hit) ? hit : undefined;
 }
 
-/** Signed angle of the pointer around a ring; an edge-on ring falls back to the camera plane. */
-export function ringAngle(basis: SwivelBasis, ray: Ray, forward: Vec3): number | undefined {
-  const hit = rayPlane(ray, basis.center, basis.axis, .05) ?? rayPlane(ray, basis.center, unit(forward, [0, 0, -1]));
+/** Projection for one ring gesture, chosen once at press: the ring plane seen from the side
+ * the press ray faced, or the screen plane when the press was near grazing. */
+export type RingMode = { readonly plane: "ring"; readonly facing: 1 | -1 } | { readonly plane: "screen" };
+export function ringMode(basis: SwivelBasis, ray: Ray): RingMode {
+  const facing = dot(unit(ray.direction), basis.axis);
+  return Math.abs(facing) >= .05 ? { plane: "ring", facing: facing > 0 ? 1 : -1 } : { plane: "screen" };
+}
+
+/** Signed pointer angle in a fixed projection; never switch planes during a gesture. */
+export function ringAngle(basis: SwivelBasis, ray: Ray, forward: Vec3, mode: RingMode = ringMode(basis, ray)): number | undefined {
+  // A ray past grazing incidence meets the ring plane from the other side, where the hit
+  // jumps through infinity and the angle flips by pi; skipping it holds the last angle.
+  if (mode.plane === "ring" && dot(unit(ray.direction), basis.axis) * mode.facing <= 0) return;
+  const hit = rayPlane(ray, basis.center, mode.plane === "ring" ? basis.axis : unit(forward, [0, 0, -1]));
   if (!hit) return;
   const rel = sub(hit, basis.center), flat = sub(rel, scale(basis.axis, dot(rel, basis.axis)));
   if (length(flat) < 1e-9) return;
@@ -142,10 +153,21 @@ export function limbDisclosure(state: Pick<LimbState, "focus" | "handFocus" | "f
 export function palmStem(rotation: Quat): Vec3 { return rotate([0, 1, 0], rotation); }
 export function palmCrossbar(rotation: Quat): Vec3 { return rotate([0, 0, 1], rotation); }
 
-/** Tilt: swing the stem from its pressed direction onto the dragged knob, applied in world space. */
-export function palmTilt(start: Quat, pivot: Vec3, knobStart: Vec3, knobNow: Vec3): Quat {
-  const q = normalize(multiply(swing(sub(knobStart, pivot), sub(knobNow, pivot)), start));
+/** Camera-plane trackball displacement, premultiplied in world space. */
+export function palmTilt(start: Quat, delta: Vec3, forward: Vec3, radius: number): Quat {
+  if (!finite(delta) || !Number.isFinite(radius) || radius <= 0) return start;
+  const f = unit(forward, [0, 0, -1]), screen = sub(delta, scale(f, dot(delta, f))), distance = length(screen);
+  if (distance === 0) return start;
+  const q = normalize(multiply(axisAngle(unit(cross(screen, f)), Math.min(Math.PI, distance / radius)), start));
   return finite(q) ? q : start;
+}
+
+/** Forearm direction, falling back through the hand direction to its stem. */
+export function rollAxis(wrist: Vec3, elbow: Vec3 | undefined, palm: Vec3, stem: Vec3): Vec3 {
+  const forearm = elbow && sub(wrist, elbow);
+  if (forearm && length(forearm) >= 1e-9) return unit(forearm);
+  const hand = sub(palm, wrist);
+  return length(hand) >= 1e-9 ? unit(hand) : unit(stem);
 }
 
 /** Roll: twist the hand about the forearm axis by the ring angle swept by the roll knob. */

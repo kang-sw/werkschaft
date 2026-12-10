@@ -1,4 +1,5 @@
-import { clamp, eulerXYZ, inverse, multiply, normalize } from "../companion-clip-v2/math.ts";
+import { quaternionEulerXYZ } from "./bone-gizmo.ts";
+import { eulerXYZ, inverse, multiply, normalize } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoSlot } from "./gizmo.ts";
@@ -13,14 +14,7 @@ function checked(q: Quat): Quat {
 
 /** math.ts composes Rx * Ry * Rz. Extract XYZ from that rotation matrix. */
 export function quatToEulerXYZ(q: Quat): Vec3 {
-  const [x, y, z, w] = checked(q);
-  const m13 = clamp(2 * (x * z + w * y), -1, 1);
-  const pitch = Math.asin(m13);
-  const regular = Math.abs(m13) < 1 - 1e-12;
-  const roll = regular ? Math.atan2(2 * (w * x - y * z), 1 - 2 * (x * x + y * y))
-    : Math.atan2(2 * (y * z + w * x), 1 - 2 * (x * x + z * z));
-  const yaw = regular ? Math.atan2(2 * (w * z - x * y), 1 - 2 * (y * y + z * z)) : 0;
-  return [roll * 180 / Math.PI, pitch * 180 / Math.PI, yaw * 180 / Math.PI];
+  return quaternionEulerXYZ(checked(q));
 }
 
 function literal(value: unknown): value is Vec3 {

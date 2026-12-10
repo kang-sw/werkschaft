@@ -20,7 +20,7 @@ var changed={name:"agenda"};
 function region(){return el;}
 function scrollState(){log.push("scroll-capture");return "panes";}
 function panelReaderState(n){check("capture region",n===el,true);log.push("reader-capture");return "reader";}
-function panelInputFull(html){log.push("full");return {value:html};}
+function panelInputFull(html){log.push("full");return {value:html,rows:{}};}
 function panelInputHTML(input){return input.value;}
 function mergePanelRows(n,previous,next){check("canonical previous",previous,panelRendered);log.push("merge");return merge?[changed]:null;}
 function restoreOpen(n){log.push("open:"+n.name);}
@@ -33,13 +33,16 @@ function wpSync(){log.push("workpanel-sync");}
 // #r-panels lives in the Workpanel: a panels swap must not light the drawer dot.
 function drawerSwapped(){log.push("drawer-swapped");}
 `+src+`
-swap("panels","delta",{value:"next"});
+function panelRowNode() {}
+function keyedInputNodes(input) { return {childNodes:[]}; }
+el.replaceChildren=function(){log.push("replace");};
+swap("panels","delta",{value:"next",rows:{}});
 check("changed cards lifecycle",log,["scroll-capture","reader-capture","merge","open:agenda","times:agenda","images:agenda","hash","workpanel-sync","reader-restore","scroll-restore"]);
 check("delta canonical remembered",panelRendered.value,"next");
 log=[];merge=false;swap("panels","full","legacy");
 check("full fallback lifecycle",log,["scroll-capture","reader-capture","full","merge","replace","open:panels","times:panels","images:panels","hash","workpanel-sync","reader-restore","scroll-restore"]);
 check("old daemon canonical remembered",panelRendered.value,"legacy");
-log=[];swap("panels","old",{value:"first-full-current"});
+log=[];swap("panels","old",{value:"first-full-current",rows:{}});
 check("same hash initializes without remount",[log,panelRendered.value],[[],"first-full-current"]);
 process.stdout.write(bad.join("\\n"));
 `)
@@ -64,7 +67,7 @@ function panelInputFull(html){return html==="invalid-full"?null:{value:html};}
 function panelInputPatch(base,ev){bases.push(base&&base.value);return base&&ev&&ev.valid?{value:base.value+ev.add}:null;}
 `+src+`
 connect();var s=sockets[0];
-check("session opts in",s.url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1");
+check("session opts in",s.url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&rowdelta=2&display=1");
 s.msg("region",{name:"panels",hash:"old",html:"A"});
 check("first full reaches same-hash owner",applied,[["panels","old","A"]]);
 doc.hidden=true;
@@ -95,13 +98,13 @@ check("closed socket cannot contaminate hidden input",hiddenRegions.panels.html.
 doc.hidden=false;showRegions();
 check("show applies recovered latest",applied[4],["panels","reconnected-delta","GH"]);
 framed=true;connect();
-check("frame opts in without rail",sockets[4].url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&display=1");
+check("frame opts in without rail",sockets[4].url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&rowdelta=2&display=1");
 shell=true;connect();
-check("shell excludes panels",sockets[5].url,"ws://localhost:1234/rail/events?h="+encodeURIComponent("panels.old,head.kept")+"&frame=1&railrows=1&display=1");
+check("shell excludes panels",sockets[5].url,"ws://localhost:1234/rail/events?h="+encodeURIComponent("panels.old,head.kept")+"&frame=1&railrows=1&rowdelta=2&display=1");
 shell=false;framed=false;mode="index";connect();
-check("index excludes panels",sockets[6].url,"ws://localhost:1234/events?h="+encodeURIComponent("panels.old,head.kept")+"&display=1");
+check("index excludes panels",sockets[6].url,"ws://localhost:1234/events?h="+encodeURIComponent("panels.old,head.kept")+"&rowdelta=2&display=1");
 mode="session";worktree="/fixture";connect();
-check("worktree excludes panels",sockets[7].url,"ws://localhost:1234/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&itemstates=1&railrows=1&display=1");
+check("worktree excludes panels",sockets[7].url,"ws://localhost:1234/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&itemstates=1&railrows=1&rowdelta=2&display=1");
 process.stdout.write(bad.join("\n"));
 `)
 }

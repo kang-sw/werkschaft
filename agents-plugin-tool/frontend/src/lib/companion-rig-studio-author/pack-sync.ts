@@ -66,6 +66,8 @@ export interface ReconcileContext {
   api: StudioClipAPI;
   packURL: () => string;
   getGeneration: () => number;
+  /** Verified boot snapshot; only the first stream open may reuse it. */
+  initialRevision?: string;
   applyEvent: (data: Record<string, unknown>, invalid?: boolean, asset?: StudioAsset) => Promise<void>;
   refresh: () => void;
   onReload?: (key: string) => void;
@@ -86,6 +88,9 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
   if (!valid()) return;
   const packs = catalog.packs as { id: string; rev: string }[];
   const foundPack = packs.find(p => p.id === state.packInfo?.id);
+  // The boot manifest already describes this content-addressed revision.
+  // Avoid background closure reads racing edits after the workspace is ready.
+  if (ctx.initialRevision && foundPack?.rev === ctx.initialRevision && revision === ctx.initialRevision) return;
   if (foundPack?.rev) { state.rev = revision = foundPack.rev; state.revEpoch = ++epoch; }
   const manifest = await jsonRequest(ctx.packURL() + "/pack.json?rev=" + encodeURIComponent(state.rev));
   if (!valid()) return;

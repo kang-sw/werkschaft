@@ -6,400 +6,161 @@
   "fade": [0.24, 0.28],
   "loop": true,
   "steps": [
-    ["at", 0],
-    ["blend", "std:fx/breath-calm", {"mode": "add", "w": 0.35}],
-    ["blend", "std:hand/open", {"w": 0.85}],
-    ["pose", {
-      "spine": [3.4, -0.2, 0.1],
-      "chest": [2.3, -0.1, 0.1],
-      "leftShoulder": [0, 0, -1.5],
-      "rightShoulder": [0, 0, 1.15],
-      "neck": [3.5, -0.3, 0.3],
-      "head": [6.4, -1.0, 0.9],
-      "leftLowerArm": [147.23657084837998, -82.30267074426366, 127.09858269929217],
-      "rightLowerArm": [156.47633898937605, 84.23061485546029, -140.62526934124656],
-      "leftHand": [50.8419, 6.3751, 0.9788],
-      "rightHand": [55.0, 17.3, -3.255],
-      "leftThumbDistal": [4.036330936589334, -0.0013960323473568498, 6.702279390828783],
-      "leftIndexProximal": [0, -3.4, -5.0],
-      "leftIndexIntermediate": [0, 0, -7.5],
-      "leftMiddleProximal": [0, 0, -5.5],
-      "leftMiddleIntermediate": [0, 0, -8.0],
-      "leftRingProximal": [0, 2.5, -7.5],
-      "rightIndexProximal": [0, 3.4, 9.5],
-      "rightIndexIntermediate": [0, 0, 11.5],
-      "rightMiddleProximal": [0, 0, 6.5],
-      "rightMiddleIntermediate": [0, 0, 9.0],
-      "rightRingProximal": [0, -2.5, 8.0]
-    }],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.0375, 0.02], {"tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["look", ["rel", "laptop#keyboard", -0.018, 0.138, 0.025], {"w": 0.45}],
-    ["expr", "relaxed", 0.15],
-    ["reflex", "blink", "auto"],
-    ["reflex", "saccade", "auto"],
-
-    ["at", 0.1],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.65],
-      "rightHand": [57.2, 18.0, -3.255],
-      "rightIndexProximal": [0, 3.4, 4.2],
-      "rightIndexIntermediate": [0, 0, 6.8],
-      "rightMiddleProximal": [0, 0, 5.2],
-      "rightMiddleIntermediate": [0, 0, 7.8]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.1],
-      "leftHand": [48.8, 5.9, 0.9788],
-      "leftIndexProximal": [0, -3.4, -10.5],
-      "leftIndexIntermediate": [0, 0, -12.0],
-      "leftMiddleProximal": [0, 0, -7.5],
-      "leftMiddleIntermediate": [0, 0, -10.0]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.077, 0.038, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 0.32],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.65],
-      "leftHand": [51.4, 6.6, 0.9788],
-      "leftIndexProximal": [0, -3.4, -4.2],
-      "leftIndexIntermediate": [0, 0, -6.8],
-      "leftMiddleProximal": [0, 0, -5.2],
-      "leftMiddleIntermediate": [0, 0, -7.8]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.05],
-      "rightHand": [54.6, 17.1, -3.255],
-      "rightIndexProximal": [0, 3.4, 8.5],
-      "rightIndexIntermediate": [0, 0, 10.5],
-      "rightMiddleProximal": [0, 0, 11.0],
-      "rightMiddleIntermediate": [0, 0, 12.5]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.077, 0.0385, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 0.56],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.65],
-      "rightHand": [57.2, 18.0, -3.255],
-      "rightIndexProximal": [0, 3.4, 4.5],
-      "rightIndexIntermediate": [0, 0, 7.0],
-      "rightMiddleProximal": [0, 0, 4.2],
-      "rightMiddleIntermediate": [0, 0, 6.8]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.15],
-      "leftHand": [49.0, 6.0, 0.9788],
-      "leftMiddleProximal": [0, 0, -10.5],
-      "leftMiddleIntermediate": [0, 0, -12.0],
-      "leftRingProximal": [0, 2.5, -10.0]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.073, 0.0375, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 0.8],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.65],
-      "leftHand": [51.4, 6.6, 0.9788],
-      "leftMiddleProximal": [0, 0, -4.5],
-      "leftMiddleIntermediate": [0, 0, -7.0],
-      "leftRingProximal": [0, 2.5, -7.0]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.074, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.3],
-      "rightHand": [55.8, 17.6, -3.255]
-    }, {"dur": 0.15, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.0355, 0.02], {"dur": 0.15, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 0.98],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.15],
-      "leftHand": [49.0, 6.0, 0.9788],
-      "leftIndexProximal": [0, -3.4, -10.0],
-      "leftIndexIntermediate": [0, 0, -11.5]
-    }, {"dur": 0.15, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.076, 0.0375, 0.02], {"dur": 0.15, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 1.1],
-    ["pose", {
-      "spine": [3.5, 0.1, -0.1],
-      "chest": [2.4, 0.1, -0.1],
-      "neck": [3.6, 0.3, -0.2],
-      "head": [6.8, 0.8, -0.6]
-    }, {"dur": 0.95, "ease": "ease_in_out"}],
-    ["look", ["rel", "laptop#keyboard", 0.015, 0.138, 0.025], {"dur": 0.95, "ease": "ease_in_out", "w": 0.45}],
-
-    ["at", 1.18],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.65],
-      "leftHand": [51.3, 6.5, 0.9788],
-      "leftIndexProximal": [0, -3.4, -4.5],
-      "leftIndexIntermediate": [0, 0, -7.0]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.0],
-      "rightHand": [54.4, 17.0, -3.255],
-      "rightIndexProximal": [0, 3.4, 10.5],
-      "rightIndexIntermediate": [0, 0, 12.0],
-      "rightRingProximal": [0, -2.5, 10.5]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.078, 0.039, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 1.42],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.65],
-      "rightHand": [57.2, 18.0, -3.255],
-      "rightIndexProximal": [0, 3.4, 4.2],
-      "rightIndexIntermediate": [0, 0, 6.8],
-      "rightRingProximal": [0, -2.5, 7.0]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.076, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.5],
-      "leftHand": [50.8419, 6.3751, 0.9788]
-    }, {"dur": 0.2, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.2, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 1.6],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.1],
-      "rightHand": [54.8, 17.2, -3.255],
-      "rightMiddleProximal": [0, 0, 10.0],
-      "rightMiddleIntermediate": [0, 0, 11.8]
-    }, {"dur": 0.15, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.074, 0.038, 0.02], {"dur": 0.15, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 1.8],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.6],
-      "rightHand": [57.1, 18.0, -3.255],
-      "rightMiddleProximal": [0, 0, 5.0],
-      "rightMiddleIntermediate": [0, 0, 7.5]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 1.94],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.35],
-      "rightHand": [56.1, 17.7, -3.255]
-    }, {"dur": 0.1, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.0345, 0.02], {"dur": 0.1, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 2.05],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.5],
-      "rightShoulder": [0, 0, 1.5],
-      "neck": [3.2, 0.4, -0.3],
-      "head": [5.4, 1.0, -0.8],
-      "leftHand": [50.8419, 6.3751, 0.9788],
-      "rightHand": [56.7189, 17.8775, -3.255],
-      "leftIndexProximal": [0, -3.4, -4.5],
-      "leftIndexIntermediate": [0, 0, -7.0],
-      "leftMiddleProximal": [0, 0, -5.2],
-      "leftMiddleIntermediate": [0, 0, -7.8],
-      "leftRingProximal": [0, 2.5, -7.5],
-      "rightIndexProximal": [0, 3.4, 4.5],
-      "rightIndexIntermediate": [0, 0, 7.0],
-      "rightMiddleProximal": [0, 0, 5.2],
-      "rightMiddleIntermediate": [0, 0, 7.8],
-      "rightRingProximal": [0, -2.5, 7.5]
-    }, {"dur": 0.28, "ease": "ease_in_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.25, "ease": "ease_in_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.25, "ease": "ease_in_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["look", ["rel", "laptop#keyboard", 0.022, 0.148, 0.025], {"dur": 0.45, "ease": "ease_in_out", "w": 0.45}],
-
-    ["at", 2.55],
-    ["pose", {
-      "chest": [2.8, 0.1, -0.1],
-      "neck": [4.6, 0.3, -0.2],
-      "head": [9.8, 0.6, -0.5]
-    }, {"dur": 0.38, "ease": "ease_out"}],
-
-    ["at", 2.98],
-    ["pose", {
-      "chest": [2.4, 0.0, 0.0],
-      "neck": [3.6, 0.1, -0.1],
-      "head": [6.5, 0.2, -0.2]
-    }, {"dur": 0.42, "ease": "ease_in_out"}],
-    ["look", ["rel", "laptop#keyboard", 0.005, 0.138, 0.025], {"dur": 0.42, "ease": "ease_in_out", "w": 0.45}],
-
-    ["at", 3.22],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.05],
-      "leftHand": [48.6, 5.8, 0.9788],
-      "leftIndexProximal": [0, -3.4, -10.5],
-      "leftIndexIntermediate": [0, 0, -12.0],
-      "leftMiddleProximal": [0, 0, -8.0],
-      "leftMiddleIntermediate": [0, 0, -10.0]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.077, 0.0385, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 3.44],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.65],
-      "leftHand": [51.4, 6.6, 0.9788],
-      "leftIndexProximal": [0, -3.4, -4.2],
-      "leftIndexIntermediate": [0, 0, -6.8]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.1],
-      "rightHand": [54.8, 17.2, -3.255],
-      "rightIndexProximal": [0, 3.4, 10.0],
-      "rightIndexIntermediate": [0, 0, 11.5]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.073, 0.038, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 3.68],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.65],
-      "rightHand": [57.2, 18.0, -3.255],
-      "rightIndexProximal": [0, 3.4, 4.2],
-      "rightIndexIntermediate": [0, 0, 6.8]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.1],
-      "leftHand": [48.8, 5.9, 0.9788],
-      "leftMiddleProximal": [0, 0, -10.5],
-      "leftMiddleIntermediate": [0, 0, -12.0],
-      "leftRingProximal": [0, 2.5, -10.0]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.073, 0.038, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 3.92],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.65],
-      "leftHand": [51.4, 6.6, 0.9788],
-      "leftMiddleProximal": [0, 0, -4.8],
-      "leftMiddleIntermediate": [0, 0, -7.2],
-      "leftRingProximal": [0, 2.5, -7.0]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.05],
-      "rightHand": [54.6, 17.1, -3.255],
-      "rightMiddleProximal": [0, 0, 10.5],
-      "rightMiddleIntermediate": [0, 0, 12.0]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.077, 0.0385, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 4.1],
-    ["pose", {
-      "spine": [3.3, -0.2, 0.1],
-      "chest": [2.2, -0.1, 0.1],
-      "neck": [3.4, -0.3, 0.2],
-      "head": [6.2, -0.9, 0.7]
-    }, {"dur": 0.85, "ease": "ease_in_out"}],
-    ["look", ["rel", "laptop#keyboard", -0.015, 0.136, 0.025], {"dur": 0.85, "ease": "ease_in_out", "w": 0.45}],
-
-    ["at", 4.16],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.65],
-      "rightHand": [57.2, 18.0, -3.255],
-      "rightMiddleProximal": [0, 0, 4.8],
-      "rightMiddleIntermediate": [0, 0, 7.2]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.15],
-      "leftHand": [49.0, 6.0, 0.9788],
-      "leftIndexProximal": [0, -3.4, -10.0],
-      "leftIndexIntermediate": [0, 0, -11.5]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.076, 0.0375, 0.02], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 4.38],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.6],
-      "leftHand": [51.2, 6.5, 0.9788],
-      "leftIndexProximal": [0, -3.4, -4.5],
-      "leftIndexIntermediate": [0, 0, -7.0]
-    }, {"dur": 0.12, "ease": "ease_in"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.12, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.5],
-      "rightHand": [56.7189, 17.8775, -3.255]
-    }, {"dur": 0.18, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.18, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 4.54],
-    ["pose", {
-      "leftShoulder": [0, 0, -1.5],
-      "leftHand": [50.8419, 6.3751, 0.9788]
-    }, {"dur": 0.14, "ease": "ease_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.14, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-
-    ["at", 4.74],
-    ["pose", {
-      "rightShoulder": [0, 0, 0.85],
-      "rightHand": [54.0, 16.8, -3.255],
-      "rightIndexProximal": [0, 3.4, 11.5],
-      "rightRingProximal": [0, -2.5, 12.0]
-    }, {"dur": 0.16, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.079, 0.041, 0.019], {"dur": 0.16, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 4.94],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.7],
-      "rightHand": [57.3, 18.1, -3.255],
-      "rightIndexProximal": [0, 3.4, 4.0],
-      "rightIndexIntermediate": [0, 0, 6.5],
-      "rightRingProximal": [0, -2.5, 6.5]
-    }, {"dur": 0.11, "ease": "ease_in"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.078, 0.032, 0.02], {"dur": 0.11, "ease": "ease_in", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 5.07],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.3],
-      "rightHand": [55.8, 17.5, -3.255],
-      "rightIndexProximal": [0, 3.4, 6.5],
-      "rightRingProximal": [0, -2.5, 8.5]
-    }, {"dur": 0.11, "ease": "ease_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.076, 0.0355, 0.02], {"dur": 0.11, "ease": "ease_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 5.08],
-    ["pose", {
-      "head": [5.9, -1.0, 0.8]
-    }, {"dur": 0.32, "ease": "ease_in_out"}],
-    ["look", ["rel", "laptop#keyboard", -0.018, 0.144, 0.025], {"dur": 0.32, "ease": "ease_in_out", "w": 0.45}],
-
-    ["at", 5.2],
-    ["pose", {
-      "rightShoulder": [0, 0, 1.5],
-      "rightHand": [56.7189, 17.8775, -3.255],
-      "rightIndexProximal": [0, 3.4, 4.5],
-      "rightIndexIntermediate": [0, 0, 7.0],
-      "rightRingProximal": [0, -2.5, 7.5]
-    }, {"dur": 0.18, "ease": "ease_in_out"}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {"dur": 0.18, "ease": "ease_in_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-
-    ["at", 5.55],
-    ["pose", {
-      "spine": [3.4, -0.2, 0.1],
-      "chest": [2.3, -0.1, 0.1],
-      "leftShoulder": [0, 0, -1.5],
-      "rightShoulder": [0, 0, 1.15],
-      "neck": [3.5, -0.3, 0.3],
-      "head": [6.4, -1.0, 0.9],
-      "leftHand": [50.8419, 6.3751, 0.9788],
-      "rightHand": [55.0, 17.3, -3.255],
-      "leftIndexProximal": [0, -3.4, -5.0],
-      "leftIndexIntermediate": [0, 0, -7.5],
-      "leftMiddleProximal": [0, 0, -5.5],
-      "leftMiddleIntermediate": [0, 0, -8.0],
-      "leftRingProximal": [0, 2.5, -7.5],
-      "rightIndexProximal": [0, 3.4, 9.5],
-      "rightIndexIntermediate": [0, 0, 11.5],
-      "rightMiddleProximal": [0, 0, 6.5],
-      "rightMiddleIntermediate": [0, 0, 9.0],
-      "rightRingProximal": [0, -2.5, 8.0]
-    }, {"dur": 0.45, "ease": "ease_in_out"}],
-    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {"dur": 0.45, "ease": "ease_in_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-28.064, 3.192, 4.861], "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]}],
-    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.0375, 0.02], {"dur": 0.45, "ease": "ease_in_out", "tip": "index", "solver": "desk_reach", "rot_of": "laptop#keyboard", "rot": [-18, -8, 6], "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]}],
-    ["look", ["rel", "laptop#keyboard", -0.018, 0.138, 0.025], {"dur": 0.45, "ease": "ease_in_out", "w": 0.45}]
+    ["at",0],
+    ["blend","std:fx/breath-calm",{"mode":"add","w":0.35}],
+    ["blend","std:hand/open",{"w":0.85}],
+    ["pose",{"spine":[3.4,-0.2,0.1],"chest":[2.3,-0.1,0.1],"neck":[3.5,-0.3,0.3],"head":[6.4,-1,0.9],"leftShoulder":[0,0,-1.5],"rightShoulder":[0,0,1.15],"leftHand":[50.8419,6.3751,0.9788],"rightHand":[55,17.3,-3.255],"leftLowerArm":[147.23657084837998,-82.30267074426366,127.09858269929217],"rightLowerArm":[156.47633898937605,84.23061485546029,-140.62526934124656],"leftThumbDistal":[4.036330936589334,-0.0013960323473568498,6.702279390828783],"leftIndexProximal":[0,-3.4,-5],"leftIndexIntermediate":[0,0,-7.5],"leftMiddleProximal":[0,0,-5.5],"leftMiddleIntermediate":[0,0,-8],"leftRingProximal":[0,2.5,-7.5],"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5],"rightMiddleProximal":[0,0,6.5],"rightMiddleIntermediate":[0,0,9],"rightRingProximal":[0,-2.5,8]}],
+    ["look",["rel","laptop#keyboard",-0.018,0.138,0.025],{"w":0.45}],
+    ["expr","relaxed",0.15],
+    ["reflex","blink","auto"],
+    ["reflex","saccade","auto"],
+    ["ik","hand_l",["rel","laptop#keyboard",0.276,0.078,-0.329],{"solver":"two_bone","pole":["add",["pos_of","shoulder_l"],["local","chest",0.14,-0.25,-0.07]]}],
+    ["ik","hand_r",["rel","laptop#keyboard",-0.335,0.078,-0.311],{"solver":"two_bone","pole":["add",["pos_of","shoulder_r"],["local","chest",-0.14,-0.25,-0.07]]}],
+    ["at",0.08],
+    ["pose",{"leftHand":[51.5,4.9,0.9788],"rightHand":[55.7,18.7,-3.255],"leftShoulder":[0,0,-1.62],"rightShoulder":[0,0,1.28]},{"dur":0.42,"ease":"ease_in_out"}],
+    ["at",0.18],
+    ["pose",{"leftMiddleProximal":[0,0,-20.5],"leftMiddleIntermediate":[0,0,-17]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",0.24],
+    ["pose",{"leftMiddleProximal":[0,0,-5.5],"leftMiddleIntermediate":[0,0,-8]},{"dur":0.13,"ease":"ease_out"}],
+    ["at",0.31],
+    ["pose",{"rightIndexProximal":[0,3.4,23],"rightIndexIntermediate":[0,0,19.6]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",0.37],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.128,"ease":"ease_out"}],
+    ["at",0.44],
+    ["pose",{"rightMiddleProximal":[0,0,23],"rightMiddleIntermediate":[0,0,18.9]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",0.5],
+    ["pose",{"rightMiddleProximal":[0,0,6.5],"rightMiddleIntermediate":[0,0,9]},{"dur":0.132,"ease":"ease_out"}],
+    ["at",0.6],
+    ["pose",{"leftIndexProximal":[0,-3.4,-17.75],"leftIndexIntermediate":[0,0,-15.15]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",0.66],
+    ["pose",{"leftIndexProximal":[0,-3.4,-5],"leftIndexIntermediate":[0,0,-7.5]},{"dur":0.127,"ease":"ease_out"}],
+    ["at",0.71],
+    ["pose",{"leftRingProximal":[0,2.5,-19.2]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",0.77],
+    ["pose",{"leftRingProximal":[0,2.5,-7.5]},{"dur":0.128,"ease":"ease_out"}],
+    ["at",0.86],
+    ["pose",{"rightIndexProximal":[0,3.4,26.75],"rightIndexIntermediate":[0,0,21.85]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",0.92],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.133,"ease":"ease_out"}],
+    ["at",0.95],
+    ["ik","hand_l",["rel","laptop#keyboard",0.248,0.078,-0.35],{"solver":"two_bone","pole":["add",["pos_of","shoulder_l"],["local","chest",0.14,-0.25,-0.07]],"dur":0.45,"ease":"ease_in_out"}],
+    ["at",1.06],
+    ["pose",{"leftHand":[50.3,7.6,0.9788],"rightHand":[54.5,16.1,-3.255],"leftShoulder":[0,0,-1.38],"rightShoulder":[0,0,1.02]},{"dur":0.4,"ease":"ease_in_out"}],
+    ["at",1.1],
+    ["pose",{"spine":[3.5,0.1,-0.1],"chest":[2.4,0.1,-0.1],"neck":[3.6,0.3,-0.2],"head":[6.8,0.8,-0.6]},{"dur":0.95,"ease":"ease_in_out"}],
+    ["look",["rel","laptop#keyboard",0.015,0.138,0.025],{"dur":0.95,"ease":"ease_in_out","w":0.45}],
+    ["at",1.2],
+    ["pose",{"rightMiddleProximal":[0,0,20.75],"rightMiddleIntermediate":[0,0,17.55]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",1.26],
+    ["pose",{"rightMiddleProximal":[0,0,6.5],"rightMiddleIntermediate":[0,0,9]},{"dur":0.129,"ease":"ease_out"}],
+    ["at",1.33],
+    ["pose",{"leftIndexProximal":[0,-3.4,-20],"leftIndexIntermediate":[0,0,-16.5]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",1.39],
+    ["pose",{"leftIndexProximal":[0,-3.4,-5],"leftIndexIntermediate":[0,0,-7.5]},{"dur":0.13,"ease":"ease_out"}],
+    ["at",1.47],
+    ["pose",{"rightIndexProximal":[0,3.4,23],"rightIndexIntermediate":[0,0,19.6]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",1.53],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.128,"ease":"ease_out"}],
+    ["at",1.59],
+    ["pose",{"rightRingProximal":[0,-2.5,21.65]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",1.65],
+    ["pose",{"rightRingProximal":[0,-2.5,8]},{"dur":0.131,"ease":"ease_out"}],
+    ["at",1.75],
+    ["pose",{"leftMiddleProximal":[0,0,-19],"leftMiddleIntermediate":[0,0,-16.1]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",1.81],
+    ["pose",{"leftMiddleProximal":[0,0,-5.5],"leftMiddleIntermediate":[0,0,-8]},{"dur":0.128,"ease":"ease_out"}],
+    ["at",1.89],
+    ["pose",{"rightIndexProximal":[0,3.4,27.5],"rightIndexIntermediate":[0,0,22.3]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",1.95],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.134,"ease":"ease_out"}],
+    ["at",2.05],
+    ["pose",{"neck":[3.2,0.4,-0.3],"head":[5.4,1,-0.8]},{"dur":0.28,"ease":"ease_in_out"}],
+    ["look",["rel","laptop#keyboard",0.022,0.148,0.025],{"dur":0.45,"ease":"ease_in_out","w":0.45}],
+    ["at",2.06],
+    ["pose",{"leftHand":[49.9,6.6,0.9788],"rightHand":[54.3,17.4,-3.255],"leftShoulder":[0,0,-1.5],"rightShoulder":[0,0,1.12]},{"dur":0.55,"ease":"ease_in_out"}],
+    ["at",2.22],
+    ["pose",{"rightRingProximal":[0,-2.5,24.9]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",2.28],
+    ["pose",{"rightRingProximal":[0,-2.5,8]},{"dur":0.136,"ease":"ease_out"}],
+    ["at",2.35],
+    ["ik","hand_r",["rel","laptop#keyboard",-0.359,0.078,-0.293],{"solver":"two_bone","pole":["add",["pos_of","shoulder_r"],["local","chest",-0.14,-0.25,-0.07]],"dur":0.45,"ease":"ease_in_out"}],
+    ["at",2.55],
+    ["pose",{"chest":[2.8,0.1,-0.1],"neck":[4.6,0.3,-0.2],"head":[9.8,0.6,-0.5]},{"dur":0.38,"ease":"ease_out"}],
+    ["at",2.98],
+    ["pose",{"chest":[2.4,0,0],"neck":[3.6,0.1,-0.1],"head":[6.5,0.2,-0.2]},{"dur":0.42,"ease":"ease_in_out"}],
+    ["look",["rel","laptop#keyboard",0.005,0.138,0.025],{"dur":0.42,"ease":"ease_in_out","w":0.45}],
+    ["at",3.1],
+    ["pose",{"leftHand":[51.7,5.3,0.9788],"rightHand":[55.9,18.5,-3.255],"leftShoulder":[0,0,-1.68],"rightShoulder":[0,0,1.32]},{"dur":0.42,"ease":"ease_in_out"}],
+    ["at",3.28],
+    ["pose",{"leftIndexProximal":[0,-3.4,-20],"leftIndexIntermediate":[0,0,-16.5]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",3.34],
+    ["pose",{"leftIndexProximal":[0,-3.4,-5],"leftIndexIntermediate":[0,0,-7.5]},{"dur":0.13,"ease":"ease_out"}],
+    ["at",3.4],
+    ["pose",{"leftMiddleProximal":[0,0,-19],"leftMiddleIntermediate":[0,0,-16.1]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",3.46],
+    ["pose",{"leftMiddleProximal":[0,0,-5.5],"leftMiddleIntermediate":[0,0,-8]},{"dur":0.128,"ease":"ease_out"}],
+    ["at",3.55],
+    ["pose",{"rightIndexProximal":[0,3.4,25.25],"rightIndexIntermediate":[0,0,20.95]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",3.61],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.131,"ease":"ease_out"}],
+    ["at",3.7],
+    ["pose",{"leftRingProximal":[0,2.5,-18.55]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",3.75],
+    ["ik","hand_r",["rel","laptop#keyboard",-0.323,0.078,-0.32],{"solver":"two_bone","pole":["add",["pos_of","shoulder_r"],["local","chest",-0.14,-0.25,-0.07]],"dur":0.45,"ease":"ease_in_out"}],
+    ["at",3.76],
+    ["pose",{"leftRingProximal":[0,2.5,-7.5]},{"dur":0.127,"ease":"ease_out"}],
+    ["at",3.82],
+    ["pose",{"rightMiddleProximal":[0,0,21.5],"rightMiddleIntermediate":[0,0,18]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",3.88],
+    ["pose",{"rightMiddleProximal":[0,0,6.5],"rightMiddleIntermediate":[0,0,9]},{"dur":0.13,"ease":"ease_out"}],
+    ["at",3.97],
+    ["pose",{"rightIndexProximal":[0,3.4,26.75],"rightIndexIntermediate":[0,0,21.85]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",4.03],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.133,"ease":"ease_out"}],
+    ["at",4.1],
+    ["pose",{"spine":[3.3,-0.2,0.1],"chest":[2.2,-0.1,0.1],"neck":[3.4,-0.3,0.2],"head":[6.2,-0.9,0.7]},{"dur":0.85,"ease":"ease_in_out"}],
+    ["look",["rel","laptop#keyboard",-0.015,0.136,0.025],{"dur":0.85,"ease":"ease_in_out","w":0.45}],
+    ["at",4.12],
+    ["pose",{"leftHand":[50.5,7.3,0.9788],"rightHand":[55.1,15.9,-3.255],"leftShoulder":[0,0,-1.4],"rightShoulder":[0,0,1]},{"dur":0.42,"ease":"ease_in_out"}],
+    ["at",4.26],
+    ["pose",{"rightIndexProximal":[0,3.4,23.75],"rightIndexIntermediate":[0,0,20.05]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",4.32],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.129,"ease":"ease_out"}],
+    ["at",4.39],
+    ["pose",{"leftMiddleProximal":[0,0,-21.25],"leftMiddleIntermediate":[0,0,-17.45]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",4.45],
+    ["pose",{"leftMiddleProximal":[0,0,-5.5],"leftMiddleIntermediate":[0,0,-8]},{"dur":0.131,"ease":"ease_out"}],
+    ["at",4.53],
+    ["pose",{"rightRingProximal":[0,-2.5,19.7]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",4.59],
+    ["pose",{"rightRingProximal":[0,-2.5,8]},{"dur":0.128,"ease":"ease_out"}],
+    ["at",4.65],
+    ["ik","hand_l",["rel","laptop#keyboard",0.276,0.078,-0.329],{"solver":"two_bone","pole":["add",["pos_of","shoulder_l"],["local","chest",0.14,-0.25,-0.07]],"dur":0.45,"ease":"ease_in_out"}],
+    ["at",4.67],
+    ["pose",{"leftIndexProximal":[0,-3.4,-20],"leftIndexIntermediate":[0,0,-16.5]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",4.73],
+    ["pose",{"leftIndexProximal":[0,-3.4,-5],"leftIndexIntermediate":[0,0,-7.5]},{"dur":0.13,"ease":"ease_out"}],
+    ["at",4.81],
+    ["pose",{"rightMiddleProximal":[0,0,23],"rightMiddleIntermediate":[0,0,18.9]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",4.87],
+    ["pose",{"rightMiddleProximal":[0,0,6.5],"rightMiddleIntermediate":[0,0,9]},{"dur":0.132,"ease":"ease_out"}],
+    ["at",5.04],
+    ["pose",{"rightIndexProximal":[0,3.4,23],"rightIndexIntermediate":[0,0,19.6]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",5.08],
+    ["pose",{"head":[5.9,-1,0.8]},{"dur":0.32,"ease":"ease_in_out"}],
+    ["look",["rel","laptop#keyboard",-0.018,0.144,0.025],{"dur":0.32,"ease":"ease_in_out","w":0.45}],
+    ["at",5.1],
+    ["pose",{"rightIndexProximal":[0,3.4,9.5],"rightIndexIntermediate":[0,0,11.5]},{"dur":0.128,"ease":"ease_out"}],
+    ["at",5.19],
+    ["pose",{"rightMiddleProximal":[0,0,19.25],"rightMiddleIntermediate":[0,0,16.65]},{"dur":0.05,"ease":"ease_in"}],
+    ["at",5.25],
+    ["pose",{"rightMiddleProximal":[0,0,6.5],"rightMiddleIntermediate":[0,0,9]},{"dur":0.127,"ease":"ease_out"}],
+    ["at",5.35],
+    ["ik","hand_r",["rel","laptop#keyboard",-0.335,0.078,-0.311],{"solver":"two_bone","pole":["add",["pos_of","shoulder_r"],["local","chest",-0.14,-0.25,-0.07]],"dur":0.45,"ease":"ease_in_out"}],
+    ["at",5.45],
+    ["pose",{"leftHand":[50.8419,6.3751,0.9788],"rightHand":[55,17.3,-3.255],"leftShoulder":[0,0,-1.5],"rightShoulder":[0,0,1.15]},{"dur":0.5,"ease":"ease_in_out"}],
+    ["at",5.55],
+    ["pose",{"spine":[3.4,-0.2,0.1],"chest":[2.3,-0.1,0.1],"neck":[3.5,-0.3,0.3],"head":[6.4,-1,0.9]},{"dur":0.45,"ease":"ease_in_out"}],
+    ["look",["rel","laptop#keyboard",-0.018,0.138,0.025],{"dur":0.45,"ease":"ease_in_out","w":0.45}]
   ]
 }

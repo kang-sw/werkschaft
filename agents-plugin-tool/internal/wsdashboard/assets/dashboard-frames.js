@@ -12,6 +12,7 @@
       var f = entry.target;
       if (!f.isConnected) { mockupObserver.unobserve(f); return; }
       f.wbMockupVisible = entry.isIntersecting;
+      frameCapVisible(f, entry.isIntersecting);
       if (!entry.isIntersecting && f.tagName === "IFRAME" && !f.wbNext && !f.wbOut) unmountFrame(f);
       else if (entry.isIntersecting && f.tagName !== "IFRAME" && frameShown(f) && !doc.hidden && !shHidden) mountFrame(f);
     });
@@ -83,7 +84,7 @@
   // for comparisons.
   var mountTimer = 0, mountGen = 0;
   function mountFrame(p) {
-    if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged)) return p;
+    if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged) || !frameCapCanMount(p)) return p;
     if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) {
       if (p.isConnected) {
         if (p.wbMockupDetached) {
@@ -129,6 +130,7 @@
         frameWins.set(f.contentWindow, f);
         if (typeof virtualStats !== "undefined") virtualStats.frameIndexes++;
       }
+      frameCapMount(f);
       return f;
     } finally {
       if (jTok) WsJank.end(jTok);
@@ -192,10 +194,7 @@
   // --- viewport bands: open frames mount near the view, unmount far ----------
   // Where the view kit has scroll margins (wbHistory.bands), each board
   // topic is watched in two bands (bandTopic): NEAR, a viewport above and
-  // below the view, and FAR, eight (four before ticket 261123 Phase 3: each
-  // frame's mount costs native renderer memory the browser returns late, so
-  // a scroll back and forth over a board of ordinary length reloads none). A
-  // topic entering NEAR mounts its shown
+  // below the view, and FAR, three viewports. A topic entering NEAR mounts its shown
   // placeholders, paced; one leaving FAR turns its frames back into
   // placeholders that keep their height (unmountFrames), so nothing moves.
   // Between the two a topic keeps what it has, so scrolling back and forth
@@ -299,6 +298,7 @@
           && !(window.WsBoardAnchor && window.WsBoardAnchor.keepFrame && window.WsBoardAnchor.keepFrame(t))) unmountFrames(t);
       return;
     }
+    frameCapBand(t, r.visible, t.wbNear);
     t.wbNear = r.visible;
     topicNear[t.getAttribute("data-topic")] = r.visible;
     if (r.visible) wakeFrames(t);
@@ -388,6 +388,7 @@
     if (f.contentWindow) frameWins.delete(f.contentWindow);
     if (f.parentNode) f.parentNode.replaceChild(p, f);
     convoFrameSwap(f, p);
+    frameCapUnmount(f, p);
     if (p.hasAttribute("data-mockup-src")) trackMockup(p);
     if (tok) ConvoScroll.restoreAnchor(tok, true);
     if (kept) kept.apply();
@@ -508,8 +509,11 @@
       if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts, attempt); }); return true; }
       if (!target) target = $(id) || (alternate !== id && $(alternate));
       // A target in a stub's body jumps once the stubs fill.
-      var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
-      if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts, attempt); }); return true; }
+      var stubs = !target && typeof boardStubWait === "function" && boardStubWait(attempt);
+      if (stubs) { stubs.then(function (n) {
+        try { if (n) boardJump(id, opts, attempt); }
+        finally { if (attempt.stubPending) attempt.stubPending--; if (typeof virtualReclaim === "function") virtualReclaim(); }
+      }); return true; }
       if (!target && !isTopic) {
         var more = boardQ("button.closed-more[data-closed-next]")[0];
         // A cancelled loader still owns its disabled cursor until fetch/batch

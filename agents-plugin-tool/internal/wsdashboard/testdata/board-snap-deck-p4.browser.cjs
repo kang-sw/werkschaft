@@ -240,13 +240,14 @@ function buildBootstrapScript(opts = {}) {
   const overviewJs = readAsset(WSD, 'overview.js');
   const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
-  const framesJs = readAsset(WSD, 'dashboard-frames.js');
+  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAsset(WSD, 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
     'dashboard-board-staging.js',
     'dashboard-board-sheetkeep.js',
+    'dashboard-stream-input.js',
   ].map(f => readAsset(WSD, f)).join('');
 
   const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
@@ -259,6 +260,7 @@ function buildBootstrapScript(opts = {}) {
     cardsJs,
     overviewJs,
     `(function () {
+      function onSessionReset() {}
       var doc = document, root = doc.documentElement, rid = "p4test", mode = "live", live = true, worktree = "", layoutMode = "", framed = false;
       var shHidden = false, sseOn = true, cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
       var filesSheet = null, filesTab = null, fpane = null, chead = null, convo = $("convo"), grid = $("grid");

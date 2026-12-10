@@ -47,7 +47,7 @@ function harness(box) {
     entriesBox: () => box,
     entryKeys: b => Object.fromEntries(b.kids.map(c => [c.getAttribute('data-entry'), c])),
     entryRowNode: (html, key) => row(key),
-    entryInputHTML: () => 'full',
+    keyedInputNodes(input) { return ctx.frag(input); },
     frag() { return { querySelector: s => (s === '.centries' ? ctx.nbox : null) }; },
     // mergeEntries records the rows it is asked to merge, then merges them
     // in key order as the production merge does.
@@ -66,7 +66,7 @@ function harness(box) {
     },
     sweepOutImgs() {}, mermaid() {}, math() {}, evictEntries: () => false, histReset() {}, emitAuditEvent() {},
   });
-  vm.runInContext(['keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  vm.runInContext(['keyedRowTake', 'keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'gappedKey', 'lastEntryEl', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
 }
 
@@ -194,7 +194,7 @@ function realHarness(box) {
     entryRowNode: (html, key) => { const n = parse(html); return n.getAttribute('data-entry') === key ? n : null; },
     // The full path renders the input and parses it back: here the input
     // stands for its own markup, and frag parses its rows into the new box.
-    entryInputHTML: input => input,
+    keyedInputNodes(input) { return ctx.frag(input); },
     frag(input) {
       const nbox = new Node('div', { class: 'centries' });
       input.order.forEach(key => nbox.appendChild(parse(input.rows[key].html)));
@@ -204,7 +204,7 @@ function realHarness(box) {
   });
   const merge = dashboard.slice(dashboard.indexOf('\n  function entryKeys(box) {'), dashboard.indexOf('\n  // gapped reports'));
   assert.ok(merge.includes('function mergeEntries(') && merge.includes('function underFloor('), 'production merge slice');
-  vm.runInContext(merge + ['keyedSame', 'gapped', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  vm.runInContext(merge + ['keyedRowTake', 'keyedSame', 'gapped', 'gappedKey', 'lastEntryEl', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
 }
 // The page opened while a turn ran from r020: the frame drew r026..r049
@@ -265,4 +265,44 @@ test('underFloor: a row under the floor stays out unless its turn closes at or a
   assert.equal(ctx.underFloor(k(5), summary(k(5), k(10)), k(26)), true, 'closing under the floor');
   assert.equal(ctx.underFloor(k(20), parse(summary(k(20), k(40))), k(26)), false, 'a node reads its attribute');
   assert.equal(ctx.underFloor(k(3), '<div data-entry="r003"><i data-turn-key="r040"></i></div>', k(26)), true, 'only the row\'s own tag counts');
+});
+
+test('entry soft cap reclaims synchronously on user re-pin, then stays bounded', () => {
+  const { createHarness } = require('./convo-scroll-harness.cjs');
+  const box = new Node('div', { class: 'centries' });
+  range(0, 160).forEach(key => box.appendChild(parse(plain(key))));
+  const ctx = realHarness(box);
+  let resets = 0;
+  ctx.histReset = () => { resets++; };
+  vm.runInContext('var ENTRY_CAP = 150;' + func('evictEntries'), ctx);
+  // Use the actual page wiring, not a test approximation of its callback.
+  const wiring = dashboard.match(/var ConvoScroll = createConvoScroll\((function \(\) \{[\s\S]*?\n  \})\);/);
+  assert.ok(wiring);
+  const reclaim = vm.runInContext('(' + wiring[1] + ')', ctx);
+  const h = createHarness({ rows: 160, onFollow: reclaim });
+  h.entries.height = () => box.children.length * 60;
+  h.wheel(-600); h.frame();
+  assert.equal(h.cs.following(), false);
+  const top = h.top, key = h.viewportKey(), offset = h.topOf(key);
+  const writes = h.L.controllerWrites;
+  const base = rowsInput(range(0, 160), plain);
+  ctx.mergeEntriesRegion({ querySelector: () => null }, rowsInput(range(0, 161), plain), false, base);
+  h.frame();
+  assert.equal(box.children.length, 161);
+  assert.equal(resets, 0);
+  assert.equal(h.top, top);
+  assert.equal(h.topOf(key), offset);
+  assert.equal(h.L.controllerWrites, writes);
+  h.drag(h.max);
+  h.convo.dispatch('scroll');
+  assert.equal(h.cs.following(), true);
+  assert.equal(box.children.length, 150, 'reclaimed before another entry or frame');
+  assert.equal(box.children[0].getAttribute('data-entry'), k(11), 'oldest first');
+  assert.equal(resets, 1);
+  assert.equal(h.gap, 0, 'controller pins against the trimmed height');
+  h.cs.follow();
+  assert.equal(resets, 1, 'already-following is idempotent');
+  ctx.mergeEntriesRegion({ querySelector: () => null }, rowsInput(range(1, 162), plain), true, rowsInput(range(0, 161), plain));
+  assert.equal(box.children.length, 150);
+  assert.equal(resets, 2);
 });

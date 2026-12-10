@@ -29,6 +29,7 @@ import {
   queryTrackerAndAudit,
   createMiniChatClient,
   type BoardIndexRow,
+  type BoardPaletteBridge,
   type CommandResultItem,
   type CoreActionItem,
   type MiniChatState,
@@ -789,12 +790,20 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function executeBoardPick(row: BoardIndexRow): void {
+    // Keep detached hits until pick synchronously hydrates its target. Closing
+    // first still restores modal focus before the landing takes focus.
+    const searchBridge = paletteSearchBridge;
+    paletteSearchBridge = null;
     close();
-    if (row.kind === "session" && row.href) {
-      navigateTo(row.href);
-      return;
+    try {
+      if (row.kind === "session" && row.href) {
+        navigateTo(row.href);
+        return;
+      }
+      activeSessionWin?.WsBoardPaletteBridge?.pick(row, { keep: false });
+    } finally {
+      searchBridge?.endSearch?.();
     }
-    activeSessionWin?.WsBoardPaletteBridge?.pick(row, { keep: false });
   }
 
   function navigateTo(href: string, entryId?: string): void {
@@ -1263,6 +1272,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
   }
 
+  let paletteSearchBridge: BoardPaletteBridge | null = null;
+
   function syncLeadContext(): void {
     const resolved = resolveLeadFromDOM(win);
     const changed = resolved.rid !== activeLeadRid;
@@ -1325,6 +1336,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     // lead/epoch, updating quick matches / @ / : as older pages finish loading.
     if (activeLeadRid && activeSessionWin?.WsBoardPaletteBridge) {
       const lead = activeLeadRid;
+      paletteSearchBridge = activeSessionWin.WsBoardPaletteBridge;
+      paletteSearchBridge.beginSearch?.();
       void boardCache.ensureHydrated(lead, activeSessionWin.WsBoardPaletteBridge, () => {
         if (openState && lead === activeLeadRid) handleInputChange();
       });
@@ -1347,6 +1360,9 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     composing = false;
     miniStateGen++;
     openState = false;
+    paletteSearchBridge?.endSearch?.();
+    paletteSearchBridge = null;
+    boardCache.invalidate();
     bridgeHold.clear();
     closePicker();
     closeDigestPreview();

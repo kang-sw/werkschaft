@@ -53,7 +53,7 @@ function probe() {
       const response = await route.fetch();
       let body = await response.text();
       body = body.replace('  function fetchHistoryPage(opts) {',
-        '  window.__phase2 = {history:fetchHistoryPage, stubs:boardStubs, canonical:function () {return boardRendered;}};\n  function fetchHistoryPage(opts) {');
+        '  window.__phase2 = {history:fetchHistoryPage, stubs:function () {return boardStubs().filter(s => !virtualEvictedMeta.has(topicKey(s)));}, evicted:function () {return Array.from(virtualEvictedMeta.keys());}, canonical:function () {return boardRendered;}};\n  function fetchHistoryPage(opts) {');
       body = body.replace('  function reconcile() {\n    var seq = ++listSeq',
         '  window.__terminalReconcile = reconcile;\n  function reconcile() {\n    var seq = ++listSeq');
       await route.fulfill({response, body});
@@ -133,6 +133,7 @@ function probe() {
 
     // A real stub response supplies every far topic. Dock one before its fill.
     await swap('livepeer');
+    // Evicted bodies are demand-only; first-fill completion excludes them.
     await f.waitForFunction(() => !__phase2.stubs().length);
     await hold('board');
     await swap('liveother');
@@ -222,6 +223,25 @@ function probe() {
     const terminalIds=await f.evaluate(() => WsCards.list('terminal').map(c => c.data.tid));
     assert.ok(terminalIds.every(id => id.startsWith('livesession-term-')));
     assert.equal(new Set(terminalIds).size,4);
+    // Completion still requires every canonical body, while the retained DOM
+    // stays bounded and an evicted topic can be fetched through a real jump.
+    await f.waitForFunction(() => !__phase2.stubs().length);
+    const eviction=await f.evaluate(() => ({retained:WsBoardVirtual.collapsedCount(),keys:__phase2.evicted()}));
+    assert.ok(eviction.retained<=20, JSON.stringify(eviction));
+    assert.ok(eviction.keys.length>0, 'the fixture exceeds the retained-topic cap');
+    const reentry=await f.evaluate(key => {
+      const section=[...document.querySelectorAll('section.topic[data-topic]')].find(s => s.dataset.topic===key);
+      const id=section.id;
+      wbBoardJump(id);
+      return {id,key};
+    },eviction.keys[0]);
+    await f.waitForFunction(({id,key}) => {
+      const section=document.getElementById(id);
+      return section && !section.hasAttribute('data-wb-stub') && !section.hasAttribute('data-wb-virtual') &&
+        section.querySelector('.wb-entry.panel') && !__phase2.evicted().includes(key);
+    },reentry);
+    assert.equal(await f.evaluate(id => document.getElementById(id).querySelectorAll('.wb-entry.panel').length,reentry.id),1);
+    assert.ok(await f.evaluate(() => WsBoardVirtual.collapsedCount()<=20));
     await frames();
     const traceDone=new Promise(resolve => cdp.once('Tracing.tracingComplete',resolve));
     await cdp.send('Tracing.end'); await traceDone;

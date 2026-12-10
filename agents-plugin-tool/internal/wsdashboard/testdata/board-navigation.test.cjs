@@ -39,6 +39,7 @@ function environment(pending) {
     grid: null, live: false, tkApi: null, effectJumpEpoch: 0,
     boardPending: pending ? { T: [{}] } : {}, boardTopHeld: pending ? { T: {} } : {},
     boardChanges: pending ? [{ names: ['T'] }] : [], boardReleaseFrame: 0, boardRelease: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, boardAfterApply: [],
+    cancelBoardJump() {},
     boardLatest: { hash: 'latest', html: {} }, boardHome() {}, boardFlash() {},
     swap() {
       assert.equal(context.boardRelease, true, 'navigation uses explicit badge apply');
@@ -303,4 +304,27 @@ test('boardJump accepts any positive decimal item/check id', () => {
     assert.ok(context.boardJump(id), id + ' is navigable');
     assert.ok(events.includes('scroll:' + id));
   }
+});
+
+for (const outcome of ['found', 'missing', 'superseded']) test('effect jump waits for evicted body: ' + outcome, async () => {
+  const { context, nodes, events } = environment(false);
+  const target = nodes.p33;
+  delete nodes.p33;
+  const topic = nodes['topic-aa'];
+  let loading = true, finish;
+  topic.hasAttribute = key => key === 'data-topic' || (key === 'data-wb-stub' && loading);
+  const pending = new Promise(resolve => { finish = resolve; });
+  context.window.WsBoardAnchor = { hydrate() {} };
+  context.boardStubWait = () => pending;
+  const results = [];
+  context.effectJump('topic-aa', 'p33', (found, exact) => results.push([found, exact]));
+  assert.deepEqual(results, [], 'no premature missing result');
+  assert.ok(!events.includes('focus:topic-aa'));
+  if (outcome === 'superseded') context.effectJump('topic-aa', 'item-44');
+  loading = false;
+  if (outcome !== 'missing') nodes.p33 = target;
+  finish(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(results, outcome === 'superseded' ? [] : [[true, outcome === 'found']]);
+  assert.equal(events.includes('focus:p33'), outcome === 'found');
 });

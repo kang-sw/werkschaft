@@ -66,7 +66,7 @@ function harness({standalone = false, frames = false} = {}) {
       inBoard: f => f.scope === 'board',
       q: selector => selector === 'iframe.doc-frame' ? [frame] : [],
     });
-    vm.runInContext(read('dashboard-conversation-frames.js') + '\n' + read('dashboard-frames.js'), context);
+    vm.runInContext(read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + '\n' + read('dashboard-frames.js'), context);
   }
   const relay = (overrides = {}, envelope = {}) => {
     // Structured cloning creates recipient-realm plain objects in a browser.

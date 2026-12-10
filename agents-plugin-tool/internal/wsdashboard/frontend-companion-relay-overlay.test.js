@@ -87,7 +87,7 @@ function dispatch(target, type, init = {}) {
 // page: a main board, a right column with a card, a drawer, and a companion
 // overlay with a dock. framed puts the relay in an iframe whose parent page
 // reports the overlay under the pointer or a data-hover marker.
-function relayHarness({ framed = false } = {}) {
+function relayHarness({ framed = false, sessionId = "" } = {}) {
   const doc = new FakeNode("#document", null);
   const html = new FakeNode("html", doc), body = new FakeNode("body", html);
   doc.documentElement = html;
@@ -116,7 +116,7 @@ function relayHarness({ framed = false } = {}) {
   let now = 10000, timerId = 0;
   const ctx = vm.createContext({
     window: win, doc, $: id => byId[id] || null,
-    rid: "", lead: {}, boardLatest: null, TL_ASK: "ask", boardQ: () => [], q: () => [],
+    rid: sessionId, companionStreamReady: true, lead: {}, boardLatest: null, TL_ASK: "ask", boardQ: () => [], q: () => [],
     region: () => null, hudReadData: () => ({ roots: [], completed: 0 }), entriesBox: () => null,
     pageHidden: () => false, showRegions() {},
     shPost(kind, payload) { state.rightCol = payload.rightColActive; posts.push(payload); },
@@ -138,6 +138,20 @@ function relayHarness({ framed = false } = {}) {
   flush();
   return { page, parentState, posts, flush, relay: ctx.relay, rightCol: () => state.rightCol, dispatch };
 }
+
+test("board observation resolves its transport input once in the scheduled scan", () => {
+  const w = relayHarness({ sessionId: "session" });
+  let builds = 0;
+  w.relay.board("raw transport markup", () => {
+    builds++;
+    return { before: [], order: [], topics: {}, after: [] };
+  });
+  assert.equal(builds, 0, "receiving a board does not resolve it eagerly");
+  w.flush();
+  assert.equal(builds, 1);
+  w.flush();
+  assert.equal(builds, 1, "subsequent notification scans reuse the resolved input");
+});
 
 test("pointer over the right column raises hover; overlay pointers leave the hover state alone", () => {
   const h = relayHarness();

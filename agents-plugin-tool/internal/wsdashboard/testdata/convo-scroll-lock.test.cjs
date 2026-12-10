@@ -682,7 +682,7 @@ test("the resize observer watches the boxes inside the display:contents regions 
 
 test("#convo is out of scrollState/restoreScroll: its position has one owner", () => {
   assert.match(dashSrc, /id !== "convo" && el && !el\.wbScrollOwner/);
-  assert.match(dashSrc, /var ConvoScroll = createConvoScroll\(\);/);
+  assert.match(dashSrc, /var ConvoScroll = createConvoScroll\(function/);
   const restore = dashSrc.slice(dashSrc.indexOf("function restoreScroll("), dashSrc.indexOf('["wheel", "touchstart"'));
   assert.doesNotMatch(restore, /convo|stick|pinConvo/, "restoreScroll never special-cases #convo");
   assert.doesNotMatch(dashSrc, /pinConvoProgrammatic|setConvoScrollTop/);

@@ -66,8 +66,8 @@ func TestExecProbeSchemaAndVisibility(t *testing.T) {
 		}
 	}
 	locked, ok := ToolCatalogMetadata("exec.locked")
-	if !ok || !locked.DevOnly {
-		t.Fatal("locked must remain dev_only")
+	if !ok || locked.DevOnly {
+		t.Fatal("locked must be graduated")
 	}
 
 }

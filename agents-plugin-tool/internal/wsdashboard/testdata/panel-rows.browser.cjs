@@ -85,7 +85,7 @@ for (const address of [base, updates]) {
       doc.createElement = function(name, ...args) { if (name === 'div') parses++; return create.call(doc, name, ...args); };
       try {
         const inserted = api.mergePanelRows(root, base, one);
-        ok(parses === 1 && inserted.length === 1, 'parse changed card only');
+        ok(parses === 0 && inserted.length === 1, 'consume cached changed card without parsing');
         ok(root.children[1] === sibling && sibling.querySelector('p') === descendant && sibling.open, 'unchanged card and descendants retained');
         ok(!api.panelInputHTML(one).includes('client formatting'), 'DOM is not canonical');
         // Bypass the event parser to prove the merger itself validates every

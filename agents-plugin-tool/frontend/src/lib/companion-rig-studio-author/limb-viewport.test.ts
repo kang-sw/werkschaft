@@ -4,7 +4,7 @@ import { rotate } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import { FINGERS } from "./fk-baseline.ts";
 import type { Side } from "./fk-baseline.ts";
-import { extensionHandle, worldPerPixel } from "./limb-handle-math.ts";
+import { palmTilt, palmRoll, rollAxis, extensionHandle, worldPerPixel } from "./limb-handle-math.ts";
 import type { LimbHandle, LimbHandleId, LimbState, LimbTarget, LimbTransactionController } from "./limb-transaction.ts";
 import { createLimbViewport } from "./limb-viewport.ts";
 import type { LimbPick, LimbViewportOptions } from "./limb-viewport.ts";
@@ -76,13 +76,13 @@ function arm(s: Side): LimbHandle[] {
     ...FINGERS.map((finger, i): LimbHandle => ({ ...base, id: `tip:${s}:${finger}`, kind: "fingertip", finger, position: [x(.8), 1.2 + i * .05, 0] })),
   ];
 }
-function fakeLimbs() {
+function fakeLimbs(owner: "transient" | "cue" = "transient", offset = false) {
   const calls: unknown[][] = [], listeners = new Set<() => void>();
   let focus: Side | null = null, handFocus: Side | null = null, fingers = false;
   const notify = () => { for (const l of listeners) l(); };
   const limbs: LimbTransactionController = {
     state: (): LimbState => ({ focus, handFocus, fingers, autoClavicle: false, autoClavicleApplicable: false,
-      handles: [...arm("left"), ...arm("right")], suspendedBones: new Set() }),
+      handles: [...arm("left"), ...arm("right")].map(h => ({ ...h, position: offset && h.kind === "palm" ? [h.position[0], h.position[1] + .1, h.position[2] + .1] as Vec3 : h.position, owner })), suspendedBones: new Set() }),
     focus(s) { calls.push(["focus", s]); focus = s; notify(); },
     handFocus(s) { calls.push(["handFocus", s]); handFocus = s; notify(); },
     setFingers(on) { fingers = on; notify(); },
@@ -100,8 +100,8 @@ function fakeHost() {
   const chip = { className: "", hidden: false, title: "", textContent: "", attrs, setAttribute(k: string, v: string) { attrs[k] = v; }, remove() {} };
   return { chip, host: { ownerDocument: { createElement: () => chip }, append() {} } };
 }
-function setup(threeOverride: Partial<typeof fakeThree> = {}) {
-  const fake = fakeLimbs(), group = new Obj(), dom = fakeHost();
+function setup(threeOverride: Partial<typeof fakeThree> = {}, owner: "transient" | "cue" = "transient", offset = false) {
+  const fake = fakeLimbs(owner, offset), group = new Obj(), dom = fakeHost();
   const options = {
     THREE: { ...fakeThree, ...threeOverride }, group, disposables: [], limbs: () => fake.limbs, visible: () => true,
     requestRender() {}, host: () => dom.host,
@@ -201,7 +201,7 @@ test("palm handlebar: the knob tilts and the crossbar rolls the hand rotation", 
   view!.press(tilt, front([.7, 2.4, 0]), camera([0, 0, -1]));
   view!.drag(front([1.7, 1.4, 0]), view!.lock(null, false), 10);
   view!.release(true);
-  near(rotate([0, 1, 0], moves(calls)[0]!.rotation as Quat), [1, 0, 0]);
+  near(moves(calls)[0]!.rotation!, palmTilt([0, 0, 0, 1], [1, -1, 0], [0, 0, -1], 1));
 
   calls.length = 0;
   const roll = view!.pick(side([.7, 2.4, .5]))!;
@@ -234,4 +234,98 @@ test("handles are screen-constant for the camera about to render", () => {
   near([at(.45, 1.4, -.05)!.scale.x], [30 * worldPerPixel(cam, 5.05, 600)], 1e-12);
   view!.setRenderCamera(cam as never, 300);
   near([at(.7, 1.4, 0)!.scale.x], [16 * worldPerPixel(cam, 5, 300)], 1e-12);
+});
+
+for (const owner of ["transient", "cue"] as const) for (const hand of ["left", "right"] as const) {
+  test("head-on viewport trackball returns to press: " + hand + owner, () => {
+    const { view, calls, set } = setup({}, owner);
+    set(hand, hand, false);
+    view!.refresh();
+    const x = hand === "left" ? .7 : -.7;
+    const press = side([x, 2.4, 0]);
+    view!.press(pickOf(`palm:${hand}`, "tilt", hand), press, camera([-1, 0, 0]));
+    for (const p of [[x, 2.4, .2], [x, 2.6, 0], [x, 2.4, 0]] as Vec3[]) view!.drag(side(p), view!.lock(null, false), 10);
+    const rotations = moves(calls).map(m => m.rotation!);
+    near(rotations[0]!, palmTilt([0, 0, 0, 1], [0, 0, .2], [-1, 0, 0], 1));
+    near(rotations[1]!, palmTilt([0, 0, 0, 1], [0, .2, 0], [-1, 0, 0], 1));
+    assert.deepEqual(rotations[2], [0, 0, 0, 1]);
+    for (let i = 0; i <= 400; i++) view!.drag(side([x, 2.4 - i / 100, 0]), view!.lock(null, false), 10);
+    const crossing = moves(calls).slice(3).map(m => m.rotation!);
+    for (let i = 1; i < crossing.length; i++) {
+      const q = crossing[i]!, previous = crossing[i - 1]!;
+      const cosine = Math.min(1, Math.abs(q.reduce((sum, v, j) => sum + v * previous[j]!, 0)));
+      assert.ok(2 * Math.acos(cosine) <= .010001);
+      assert.ok(q[3] >= -1e-12, "trackball sweep stays at most pi");
+    }
+  });
+  for (const part of ["roll", "swivel"] as const) test("undefined ring press defers reference: " + hand + part + owner, () => {
+    const { view, calls, set } = setup({}, owner);
+    set(hand, hand, false);
+    view!.refresh();
+    const x = (hand === "left" ? 1 : -1) * (part === "roll" ? .7 : .45);
+    const z = part === "roll" ? 0 : -.05;
+    const id = `${part === "roll" ? "palm" : "swivel"}:${hand}` as LimbHandleId;
+    view!.press(pickOf(id, part, hand), side([x, 1.4, z]), camera([-1, 0, 0]));
+    view!.drag(side([x, 1.5, z]), view!.lock(null, false), 10);
+    view!.drag(side([x, 1.5, z + .1]), view!.lock(null, false), 10);
+    const targets = moves(calls);
+    if (part === "roll") near(targets[0]!.rotation!, [0, 0, 0, 1]);
+    else assert.equal(targets[0]!.angle, 0);
+    if (part === "roll") near(targets[1]!.rotation!, palmRoll([0, 0, 0, 1], [hand === "left" ? 1 : -1, 0, 0], hand === "left" ? Math.PI / 4 : -Math.PI / 4));
+    else near([targets[1]!.angle!], [hand === "left" ? Math.PI / 4 : -Math.PI / 4]);
+    assert.equal(targets.length, 2);
+  });
+}
+
+for (const hand of ["left", "right"] as const) for (const part of ["roll", "swivel"] as const) {
+  for (const initial of [.08, .02]) test("ring projection remains fixed across grazing threshold " + hand + part + initial, () => {
+    const { view, calls, set } = setup();
+    set(hand, hand, false); view!.refresh();
+    const x = (hand === "left" ? 1 : -1) * (part === "roll" ? .7 : .45);
+    const z = part === "roll" ? 0 : -.05;
+    const ray = (cos: number) => raycaster([x, 1.6, z + .1], [cos, 0, -Math.sqrt(1 - cos * cos)]);
+    const id = `${part === "roll" ? "palm" : "swivel"}:${hand}` as LimbHandleId;
+    view!.press(pickOf(id, part, hand), ray(initial), camera([0, 0, -1]));
+    for (let i = 0; i <= 60; i++) view!.drag(ray(initial === .08 ? .08 - i * .001 : .02 + i * .001), view!.lock(null, false), 10);
+    const targets = moves(calls);
+    assert.equal(targets.length, 61);
+    for (let i = 1; i < targets.length; i++) {
+      if (part === "swivel") assert.ok(Math.abs(targets[i]!.angle! - targets[i - 1]!.angle!) < .01);
+      else near(targets[i]!.rotation!, targets[i - 1]!.rotation!, .01);
+    }
+  });
+  test("locked ring projection holds through exact grazing incidence " + hand + part, () => {
+    const { view, calls, set } = setup();
+    set(hand, hand, false); view!.refresh();
+    const x = (hand === "left" ? 1 : -1) * (part === "roll" ? .7 : .45);
+    const z = part === "roll" ? 0 : -.05;
+    // The origin sits off the ring plane, so rays past grazing would hit it from the far side.
+    const ray = (cos: number) => raycaster([x * 1.4, 1.6, z + .1], [cos, 0, -Math.sqrt(1 - cos * cos)]);
+    const id = `${part === "roll" ? "palm" : "swivel"}:${hand}` as LimbHandleId;
+    const start = hand === "left" ? .3 : -.3;
+    view!.press(pickOf(id, part, hand), ray(start), camera([0, 0, -1]));
+    // Sweep through ray.axis = 0 (cos ~ 0 for swivel, ~ +-.196 for the tilted roll axis) and back,
+    // so both crossing directions are chained in one gesture.
+    const step = Math.sign(start) * .0005;
+    const sweep = [...Array.from({ length: 1201 }, (_, i) => start - i * step), ...Array.from({ length: 1200 }, (_, i) => -start + (i + 1) * step)];
+    for (const cos of sweep) view!.drag(ray(cos), view!.lock(null, false), 10);
+    const targets = moves(calls);
+    assert.ok(targets.length > 20 && targets.length < sweep.length, "rays past grazing are held, not projected through infinity");
+    for (let i = 1; i < targets.length; i++) {
+      if (part === "swivel") assert.ok(Math.abs(targets[i]!.angle! - targets[i - 1]!.angle!) < .1, String(i));
+      else near(targets[i]!.rotation!, targets[i - 1]!.rotation!, .1);
+    }
+  });
+}
+
+for (const hand of ["left", "right"] as const) test("roll uses wrist minus elbow with an offset MCP " + hand, () => {
+  const { view, calls, set, limbs } = setup({}, "cue", true);
+  set(hand, hand, false); view!.refresh();
+  const palm = limbs.state().handles.find(h => h.id === `palm:${hand}`)!;
+  const wrist = limbs.state().handles.find(h => h.id === `wrist:${hand}`)!;
+  const axis = rollAxis(wrist.position, palm.elbow, palm.position, [0, 1, 0]);
+  const [x, y, z] = palm.position;
+  view!.press(pickOf(palm.id, "roll", hand), side([x, y + 1, z]), camera([-1, 0, 0]));
+  view!.drag(side([x, y + Math.cos(.3), z + Math.sin(.3)]), view!.lock(null, false), 10);
+  near(moves(calls)[0]!.rotation!, palmRoll(palm.rotation!, axis, hand === "left" ? .3 : -.3));
 });

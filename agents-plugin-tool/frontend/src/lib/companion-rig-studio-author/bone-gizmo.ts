@@ -80,9 +80,14 @@ export function normalizedBoneRotation(quaternion: readonly number[], vrm0 = fal
   const length = Math.hypot(x, y, z, w);
   if (!Number.isFinite(length) || length < 1e-12) return [0, 0, 0];
   x = x * sign / length; y /= length; z = z * sign / length; w /= length;
-  const m13 = 2 * (x * z + w * y);
+  return quaternionEulerXYZ([x, y, z, w]);
+}
+
+/** XYZ extraction for normalized quaternions, shared by both serializers. */
+export function quaternionEulerXYZ([x, y, z, w]: Quat): BoneRotation {
+  const m13 = Math.max(-1, Math.min(1, 2 * (x * z + w * y)));
   const pitch = Math.asin(Math.max(-1, Math.min(1, m13)));
-  const locked = Math.abs(m13) >= 0.9999999;
+  const locked = Math.abs(m13) >= 1 - 1e-12;
   const roll = locked ? Math.atan2(2 * (y * z + w * x), 1 - 2 * (x * x + z * z))
     : Math.atan2(2 * (w * x - y * z), 1 - 2 * (x * x + y * y));
   const yaw = locked ? 0 : Math.atan2(2 * (w * z - x * y), 1 - 2 * (y * y + z * z));

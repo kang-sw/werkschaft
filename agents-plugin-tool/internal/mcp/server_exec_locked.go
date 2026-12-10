@@ -220,6 +220,9 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 		if v.FetchStatus != nil {
 			raw, _ := json.Marshal(v.FetchStatus)
 			fmt.Fprintf(b, "fetch_status: %s\n", raw)
+			if v.FetchStatus.Error != "" {
+				fmt.Fprintf(b, "fetch_error: %s\n", v.FetchStatus.Error)
+			}
 		}
 	}
 	if v.LockNotice != "" {

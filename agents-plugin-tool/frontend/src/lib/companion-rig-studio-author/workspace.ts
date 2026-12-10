@@ -492,9 +492,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     try { const channel = new BroadcastChannel("ws-companion-packs"); channel.postMessage({ type: "companion-packs-changed", pack: state.packInfo!.id, rev: state.rev }); channel.close(); } catch { /* unavailable embed */ }
   }
 
-  const reconcile = async () => {
+  const reconcile = async (initialRevision?: string) => {
     await reconcilePackManifest({
-      S, api, packURL, getGeneration: () => packGeneration, applyEvent, refresh,
+      S, api, packURL, getGeneration: () => packGeneration, initialRevision, applyEvent, refresh,
       onReload: key => loops.forget(key),
       onDelete: key => { loops.forget(key); errors.delete(key); },
     });
@@ -519,7 +519,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     release();
   }
 
-  async function pack() {
+  async function pack(initialRevision?: string) {
     authoring.clear("pack");
     chip.reset();
     simulator.stop(); mixerDriver.invalidatePack();
@@ -564,16 +564,21 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
     if (!editable()) return;
     const id = state.packInfo!.id;
-    openEvents(id, gen);
+    openEvents(id, gen, initialRevision);
     await startSession(id, gen);
   }
 
-  function openEvents(id: string, gen: number) {
+  function openEvents(id: string, gen: number, initialRevision?: string) {
     events?.close();
     const live = () => gen === packGeneration;
     events = openStudioEvents(id, {
       attach: source => captures.listen(source, () => live() && state.packInfo?.id === id),
-      live, reconcile, clip: applyEvent,
+      live, clip: applyEvent,
+      reconcile() {
+        const revision = initialRevision;
+        initialRevision = undefined;
+        return reconcile(revision);
+      },
       queue: work => { eventWork = eventWork.then(async () => { if (live()) await work(); }).catch(showError); },
       revision: tag => { state.rev = etag(tag); state.revEpoch = (state.revEpoch ?? 0) + 1; },
       stateMachine(data, failed) {

@@ -214,7 +214,8 @@ export interface StudioWorkspace {
   readonly selected_key_id?: string | null;
   setAutoKey?(on: boolean): void;
   commitDraftPose?(): void;
-  pack(): Promise<void>;
+  /** A freshly loaded manifest may reuse its revision on the first stream open. */
+  pack(initialRevision?: string): Promise<void>;
   selection(): void;
   time(): void;
   pose(): void;
