@@ -1,5 +1,5 @@
   // Shell-made tables contain JSON only; no outgoing frame objects escape.
-  var viewSnapped = false, viewScrollPending = new Map(), viewZoomKeys = new Set();
+  var viewScrollPending = new Map(), viewZoomKeys = new Set();
   function viewTable(global) {
     var m = galleryShellMemo(global ? "ws.gallery.global-view" : "ws.gallery.view", global ? 1 : 64, 0);
     return m ? m.table(global ? "panels" : opt.key.slice("ws.dashboard.cards.".length)) : null;
@@ -24,8 +24,7 @@
     if (c.k.restoreView) c.k.restoreView(c, viewRead(viewTable(false), "c:" + c.id));
   }
   function viewSnapshot() {
-    if (!opt || viewSnapped) return;
-    viewSnapped = true;
+    if (!opt) return;
     var table = viewTable(false);
     cards.forEach(function (c) { if (c.k.viewState) viewWrite(table, "c:" + c.id, c.k.viewState(c)); });
     Object.keys(topics).forEach(function (key) {
@@ -46,7 +45,7 @@
     });
   }
   function viewMount() {
-    viewSnapped = false; viewScrollPending.clear(); viewZoomKeys.clear();
+    viewScrollPending.clear(); viewZoomKeys.clear();
     importViewState(scrollDoc());
     var table = viewTable(false);
     if (table) table.forEach(function (text, key) {

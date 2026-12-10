@@ -28,8 +28,13 @@
     sessionDispose();
     sessionRun(sessionResetHooks);
     if (window.WsOverview && window.WsOverview.reset) window.WsOverview.reset();
-    resetSessionDoc();
+    // Release native frame owners while their windows still exist, then let
+    // cards snapshot live geometry before document teardown collapses it.
+    q("iframe.doc-frame").forEach(function (f) {
+      try { if (window.WsNativeBrowser && window.WsNativeBrowser.release) window.WsNativeBrowser.release(f.contentWindow); } catch (e) { /* unloading */ }
+    });
     if (typeof resetBoardCards === "function") resetBoardCards();
+    resetSessionDoc();
     BoardViewport.reset();
     resetSessionComposer();
     resetSessionCommands();
@@ -78,10 +83,7 @@
   function resetSessionDoc() {
     if (typeof convoFramesReset === "function") convoFramesReset();
     if (typeof pauseDocFrames === "function") pauseDocFrames(true);
-    q("iframe.doc-frame").forEach(function (f) {
-      try { if (window.WsNativeBrowser && window.WsNativeBrowser.release) window.WsNativeBrowser.release(f.contentWindow); } catch (e) { /* unloading */ }
-      f.remove();
-    });
+    q("iframe.doc-frame").forEach(function (f) { f.remove(); });
     if (typeof topicRO !== "undefined" && topicRO) topicRO.disconnect();
     if (typeof cvRO !== "undefined" && cvRO) cvRO.disconnect();
     if (typeof cvPending !== "undefined") cvPending = [];

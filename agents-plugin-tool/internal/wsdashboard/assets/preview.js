@@ -721,12 +721,13 @@
           if (!sessionActive || destroyed) return;
           if (panes.indexOf(pane) < 0) panes.push(pane);
           view._previewClosed = false;
+          var carried = current && current.path === p && !o?.line && previewKeyNoLine(view.data) === previewKeyNoLine({path:p, root:o && o.root}) ? viewState(view) : null;
           current = { path: p, options: o || {} };
           resetPreviewScroll(view, { path: p, root: o && o.root });
           view.data = { path: p };
           if (o && o.root) view.data.root = o.root;
           if (o && o.line) view.data.line = o.line;
-          restoreView(view, o && o.scrollTop != null ? o : null);
+          restoreView(view, o && o.scrollTop != null ? o : carried);
           if (o && o.zoom > 0) {
             view._previewZoomKey = previewKey(view.data);
             view._previewZoom = normPreviewZoom(o.zoom);

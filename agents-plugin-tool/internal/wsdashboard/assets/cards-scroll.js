@@ -14,14 +14,16 @@
       cleanups.push(function () { body.removeEventListener(type, fn, true); });
     }
     listen("scroll", function () {
-      if (!c._scrollFillReset && !c._scrollHidden && !c._scrollRestoring)
+      // Native skip clamps can precede contentvisibilityautostatechange.
+      if (!c._scrollFillReset && !c._scrollHidden && !c._scrollRestoring && viewLive(body))
         c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
     });
     listen("contentvisibilityautostatechange", function (e) {
       scrollHide(c, e.skipped); if (!e.skipped) viewResume(c);
     });
     ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
-      listen(type, function () {
+      listen(type, function (e) {
+        if (type === "keydown" && (e.ctrlKey || e.metaKey || e.altKey || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"].indexOf(e.key) < 0)) return;
         c[scrollSlot(c)] = null; c._scrollRestoring = false;
         c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
       });
