@@ -104,3 +104,24 @@ The missing invalidation and joins are confirmed statically against current sour
    - `go test -race -count=1 ./internal/wsconfig ./internal/execjob` and `go test -count=1 ./internal/wstestutil` (`TestTestwaitRatchet`) — PASS.
    - `go vet` (Linux and `GOOS=windows`) and `go build` for whichever daemon package (likely `./cmd/ws-mcp`) receives the (3290)/(3291) drain calls — exit 0.
    - `go test -race -count=1 -timeout 30m ./internal/mcp` and `go test -race -count=1 -timeout 30m ./internal/wsagent` (full packages, since the new joins sit on shared teardown paths) — PASS.
+
+### Result (be8906ebc) - 2026-12-10
+
+Landed on `impl/develop/had-cod-dimly` (`a4aa285ed..be8906ebc`, T0, test plus in-memory teardown only):
+
+- `b9db79a0a`: `compaction_summary_compat_test.go` calls `wsconfig.InvalidatePath` after the downgrade rewrite. New `internal/mcp/background_drain.go` adds a ctx-bounded `inflight` counter and `DrainBackground(ctx) (sweeps, renders int)`. Whiteboard retirement sweeps count on the instance (`whiteboardRetirement.wait`) and keep their dedup maps (3290). Hosted render `release` counts on the package tracker `hostedRenderReleases` (3291).
+- `44682930f`: `execjob.Hosted` admits background stop/retire/reconcile/retry goroutines through `goBackground`, which refuses work once `closed` and calls `Add` under `h.mu`. `Close` (now `closeOnce`) closes `quit`, marks itself closed, stops the retry timer, waits for admitted goroutines, then closes Locks and Store. Surviving holders are never stopped (3293). `hosted_launch.go` retire/stop launches use the same admission. Tests: `TestHostedCloseJoinsHolderStop`, `TestHostedCloseJoinsRetireRetry`.
+- `ccfb30f33`: `localWindowCache` owns `ctx`/`cancel`/`closed`. Probes parent their timeout on the cache context. `close()` fences new rounds, cancels, and waits outside the lock on admitted rounds. `Runner.Close` calls it next to `b.efforts.close()` (3289). Test: `TestWerkLocalWindowCloseDrains/{cache,runner}`.
+- `b040ae211`: the daemon (`cmd/ws-mcp/dashboard.go`) runs `mcp.DrainBackground` after `closePool()` with a 10s budget and logs `sweeps=/renders=` on expiry. The `internal/mcp` TestMain fails the run on a nonzero drain. Per-test `t.Cleanup` drains, registered after `TempDir`, cover every render call site and the shared whiteboard/page-source fixtures. Tests: `TestInflightDrainOrdering`, `TestHostedRenderReleaseDrainOrdering`, `TestWhiteboardRetirementDrainOrderingAndDedup`.
+- `c6b2c0b11`: `WatchParked` gives each watch a `firing` fence. `stop` waits for an in-flight `changed()` unless it is called on the scan goroutine (goroutine id taken from the `runtime.Stack` header, recorded by `parkedLoop`), so a stop re-entered from `changed()` never blocks (3292). Tests: `TestWatchParkedStopWaitsForFire`, `TestWatchParkedStopReentrant`, `TestWatchParkedStopDuringPeekPreventsFire`. The parked-exit test moved to `wstestutil`, and its testwait baseline row was removed.
+- `be8906ebc`: corrected the daemon drain comment (`WaitProxy` bounds proxy callers; `host.wait` joins replacement work). Comment only.
+
+Verification (w5090, from `agents-plugin-tool/`):
+- `go vet` for the five packages plus `./cmd/ws-mcp`, Linux and `GOOS=windows`: exit 0. `go build ./cmd/ws-mcp`: exit 0. 0 warning lines.
+- `-race -count=5`: `TestCompactionSummaryDowngradeRewriteAndReopen`, the execjob, mcp (`TestInflightDrainOrdering|TestHostedRenderReleaseDrainOrdering|TestWhiteboardRetirementDrainOrderingAndDedup|TestWatchParked`) and wsagent (`TestWerkLocalWindowCloseDrains|LocalWindow`) targets: PASS.
+- `-race -count=1 ./internal/wsconfig ./internal/execjob`: PASS. `-count=1 ./internal/wstestutil` (with `AGENTS.md` and `ai-docs` synced; includes `TestTestwaitRatchet`): PASS.
+- Full `-race ./internal/wsagent`: PASS (282.7s).
+- Full `-race ./internal/mcp`: 2 failures that also fail identically at base `a4aa285ed`, found by A/B on w5090 with this branch's diff reverse-applied: `TestSpawnIdiomSitesListIsComplete` (`lead-coauthor-paged-document` is missing from `spawnIdiomSites`) and `TestDevOnlyDiscovery/{dev,0.55.4-dev}` (`exec_locked` schema is 1665 B, over the 1450 B limit). Neither touches a file in this diff. A base fixture gap (`lifecycleProcess` lacks the `HolderKilled` method that `574997562` added) also breaks `TestMiniAssistantPureLookupHasNoOwnerMailOrHolds` and `TestCompactionConfigTune*`. `develop` fixes it in `fa6ab95c8`. With that one-line fixture applied to the remote copy only, these pass at both head and base.
+- Full `-race ./cmd/ws-mcp` (same fixture overlay): head PASS (1089.7s, 0 warnings). Base fails `TestCompanionBrainPersona*` and `TestHostedRemoteLockedWakeLifecycle` (too many open files) in the same run, so those intermittent failures predate this branch.
+
+Review (lite): `code-review-lite` and `code-review-performance:medium` both returned 0 Critical, 0 Important, 0 Minor. Both noted the overstated drain comment, fixed in `be8906ebc`.
