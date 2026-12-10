@@ -82,6 +82,7 @@ func appendEvidence(t *testing.T, s *wsauditstore.Store, ev wsaudit.Envelope) {
 }
 
 func TestCompactionEvidenceHarnessCapture(t *testing.T) {
+	t.Parallel()
 	_, agy := (agyDialect{}).newAudit("s1")
 	for _, tc := range []struct {
 		name    string
@@ -135,6 +136,7 @@ func TestCompactionEvidenceHarnessCapture(t *testing.T) {
 }
 
 func TestCompactionEvidenceCurrentWindowAndMetadata(t *testing.T) {
+	t.Parallel()
 	s := openStoreSink(t, filepath.Join(t.TempDir(), "audit"))
 	at := time.Unix(200, 0)
 	seq := uint64(0)
@@ -167,6 +169,7 @@ func TestCompactionEvidenceCurrentWindowAndMetadata(t *testing.T) {
 }
 
 func TestCompactionEvidenceFailureMetadata(t *testing.T) {
+	t.Parallel()
 	for _, meta := range []map[string]any{
 		{"is_error": true}, {"status": "failed"}, {"exit_code": float64(2)}, {"exit_code": -1}, {"exit_code": json.Number("3")}, {"error": map[string]any{"message": "oops"}}, {"failed": true}, {"ok": false},
 	} {
@@ -182,6 +185,7 @@ func TestCompactionEvidenceFailureMetadata(t *testing.T) {
 }
 
 func TestCompactionEvidenceUnavailableAndLimits(t *testing.T) {
+	t.Parallel()
 	r := &Runner{}
 	set := r.compactionToolEvidence(context.Background(), "s1")
 	if set.Status != wscompact.EvidenceUnavailable || set.Reason != "audit-disabled" {
@@ -275,6 +279,7 @@ func TestCompactionEvidencePromptImmutableAndNoIO(t *testing.T) {
 }
 
 func TestCompactionEvidenceCheckpointSelectionPreservesSummary(t *testing.T) {
+	t.Parallel()
 	tools := wscompact.ToolEvidenceSet{Records: []wscompact.ToolEvidence{
 		{Kind: wscompact.ToolEvidenceResult, Failed: true, Body: "failure"},
 		{Kind: wscompact.ToolEvidenceResult, Body: "passing"},

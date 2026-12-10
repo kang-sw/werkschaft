@@ -84,6 +84,7 @@ func BenchmarkSeedSpawnRowsRetain(b *testing.B) {
 // evidence after each pass, over a roster that overflows both retention caps
 // and changes between passes (statuses flip, rows nest, native rows run).
 func TestApplyQuietBatchMatchesApplyQuiet(t *testing.T) {
+	t.Parallel()
 	clock := time.UnixMilli(1_000_000)
 	now := func() time.Time { return clock }
 	seqDir, batDir := t.TempDir(), t.TempDir()
@@ -124,6 +125,7 @@ func TestApplyQuietBatchMatchesApplyQuiet(t *testing.T) {
 // the slot's dedupe: an unchanged beat still serves the new updatedAt and
 // writes no file, and a change after it is served as a change.
 func TestFlushSnapshotIdleHeartbeatPublishes(t *testing.T) {
+	t.Parallel()
 	clock := time.UnixMilli(1_000_000)
 	dir := t.TempDir()
 	w := newLiveWriter(dir, "lead-key", "pi", func() time.Time { return clock }, io.Discard)

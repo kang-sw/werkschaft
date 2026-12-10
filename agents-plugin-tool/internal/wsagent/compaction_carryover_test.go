@@ -624,6 +624,7 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 }
 
 func TestCompanionHandoffCarryPreservesPriorSummaryAndRollingDialog(t *testing.T) {
+	t.Parallel()
 	auditRoot := filepath.Join(t.TempDir(), "audit")
 	store, err := wsauditstore.Open(wsauditstore.Options{Root: auditRoot, SweepInterval: -1})
 	if err != nil {
@@ -696,6 +697,7 @@ func TestCompanionHandoffCarryPreservesPriorSummaryAndRollingDialog(t *testing.T
 }
 
 func TestCompactionLegacyAndOversizedEnvelopeOutFallbackAndEviction(t *testing.T) {
+	t.Parallel()
 	auditRoot := filepath.Join(t.TempDir(), "audit")
 	store, err := wsauditstore.Open(wsauditstore.Options{Root: auditRoot, SweepInterval: -1})
 	if err != nil {

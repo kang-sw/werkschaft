@@ -77,6 +77,7 @@ func rangesOverlap(aSince, aUntil, bSince, bUntil string) bool {
 }
 
 func TestParseHarnessVersion(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		in   string
 		want []int
@@ -111,6 +112,7 @@ func TestParseHarnessVersion(t *testing.T) {
 }
 
 func TestVersionInRange(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		version, since, until string
 		want                  bool
@@ -148,6 +150,7 @@ func fixtureCatalog() *HarnessProfile {
 }
 
 func TestResolveVersionRanges(t *testing.T) {
+	t.Parallel()
 	p := fixtureCatalog()
 	if err := validateCatalog(p); err != nil {
 		t.Fatal(err)
@@ -188,6 +191,7 @@ func TestResolveVersionRanges(t *testing.T) {
 }
 
 func TestResolveFillsEveryItem(t *testing.T) {
+	t.Parallel()
 	caps := fixtureCatalog().Resolve(RoleWorker, "1.3.0")
 	if len(caps.Items) != len(CatalogItems) {
 		t.Fatalf("resolved %d items, want all %d", len(caps.Items), len(CatalogItems))
@@ -206,6 +210,7 @@ func TestResolveFillsEveryItem(t *testing.T) {
 // TestResolveCopiesValues: one profile is shared by every reader through
 // its registration, so a resolved value range must not alias its entries.
 func TestResolveCopiesValues(t *testing.T) {
+	t.Parallel()
 	p := fixtureCatalog()
 	caps := p.Resolve(RoleWorker, "1.3.0")
 	caps.Items[ItemToolRemoval].Values[0] = "edited"
@@ -218,6 +223,7 @@ func TestResolveCopiesValues(t *testing.T) {
 }
 
 func TestValidateCatalogRejectsOverlap(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		entries []CapabilityEntry
@@ -260,6 +266,7 @@ func TestValidateCatalogRejectsOverlap(t *testing.T) {
 // TestClaudeCatalogValues pins the reference profile: each grade is what
 // the ws adapter delivers today, per role.
 func TestClaudeCatalogValues(t *testing.T) {
+	t.Parallel()
 	p := ClaudeCatalog()
 	if err := validateCatalog(p); err != nil {
 		t.Fatal(err)

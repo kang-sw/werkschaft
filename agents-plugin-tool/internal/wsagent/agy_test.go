@@ -100,6 +100,7 @@ func (r *agyRun) harness() []HarnessReport {
 }
 
 func TestAgyMapperTracksSteerBeforeFirstProviderUpdate(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	replies := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	m.promptSentText("ws-p-e-1", "initial work")
@@ -184,6 +185,7 @@ func finalReplies(evs []Event) []string {
 // settled, the cancelled turn aborted, the session id, mode changes, the
 // harness version with nothing demoted, and usage.
 func TestAgyMapperLeadSession(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-lead-session.jsonl")
 	r := feedAgyFixture(t, "agy-1.5.9-lead-session.jsonl")
 
@@ -284,6 +286,7 @@ func TestAgyMapperLeadSession(t *testing.T) {
 // model switch to Claude, gpt-oss and back with an effort, accept-edits and
 // back, /compact, an agy skill and ws tool calls.
 func TestAgyMapperHostedLead(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.10-hosted-lead.jsonl")
 	r := feedAgyFixture(t, "agy-1.5.10-hosted-lead.jsonl")
 	for _, rep := range r.harness() {
@@ -365,6 +368,7 @@ func TestAgyMapperHostedLead(t *testing.T) {
 // unanswered and nothing withdraws it; the prompt's cancelled answer ends
 // the turn aborted, the request settled with it.
 func TestAgyMapperStaleApproval(t *testing.T) {
+	t.Parallel()
 	r := feedAgyFixture(t, "agy-1.5.9-stale-approval.jsonl")
 	turns := r.turns()
 	if len(turns) != 3 {
@@ -397,6 +401,7 @@ func TestAgyMapperStaleApproval(t *testing.T) {
 // a resumed session reports its id; a control ws does not read is
 // answered all the same.
 func TestAgyMapperResume(t *testing.T) {
+	t.Parallel()
 	r := feedAgyFixture(t, "agy-1.5.9-resume.jsonl")
 	var failed, ok int
 	for id, a := range r.answers {
@@ -428,6 +433,7 @@ func TestAgyMapperResume(t *testing.T) {
 // TestAgyAnswerApprovalByKind: the answer echoes the request's raw id and
 // picks the option of the asked kind, never a fixed option id.
 func TestAgyAnswerApprovalByKind(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	rr := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	m.mapLine([]byte(`{"jsonrpc":"2.0","method":"session/request_permission","params":{"toolCall":{"toolCallId":"c1","name":"x"},"options":[{"optionId":"no","kind":"reject_once"},{"optionId":"yes","kind":"allow_once"}]},"id":"1"}`), rr)
@@ -454,6 +460,7 @@ func TestAgyAnswerApprovalByKind(t *testing.T) {
 // TestAgyMapperAnswersUnknownRequests: an agent request ws does not serve
 // gets an error answer at once, so agy never waits on it.
 func TestAgyMapperAnswersUnknownRequests(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	rr := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	evs := m.mapLine([]byte(`{"jsonrpc":"2.0","method":"fs/read_text_file","params":{},"id":"9"}`), rr)
@@ -470,6 +477,7 @@ func TestAgyMapperAnswersUnknownRequests(t *testing.T) {
 // an init without resume, and a command list without compact demote
 // their items; a model without a thought level demotes nothing.
 func TestAgyMapperShapeDemotes(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("")
 	rr := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	last := func(evs []Event) HarnessReport {
@@ -520,6 +528,7 @@ func TestAgyMapperShapeDemotes(t *testing.T) {
 // tracker write under the current sanitized name and the legacy dotted name;
 // a failed call does not.
 func TestAgyMapperTrackerWrite(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	rr := &agyRun{m: m, answers: map[string]controlAnswer{}}
 	var evs []Event
@@ -544,6 +553,7 @@ func TestAgyMapperTrackerWrite(t *testing.T) {
 // TestAgyRingSkipMatchesThoughts: the holder's ring skip drops agy's
 // thought chunks and keeps every other line.
 func TestAgyRingSkipMatchesThoughts(t *testing.T) {
+	t.Parallel()
 	skip := regexp.MustCompile(agyRingSkip)
 	thoughts, kept := 0, 0
 	for _, line := range readLeadFixture(t, "agy-1.5.9-lead-session.jsonl") {
@@ -570,6 +580,7 @@ func TestAgyRingSkipMatchesThoughts(t *testing.T) {
 // of versions the recorded sessions report (agentInfo.version), whatever
 // a fixture's name says.
 func TestAgyFixtureVersions(t *testing.T) {
+	t.Parallel()
 	names, err := filepath.Glob("testdata/agy-*.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -601,6 +612,7 @@ func TestAgyFixtureVersions(t *testing.T) {
 // TestAgyCatalogValues pins the agy lead profile: what the adapter
 // delivers for a hosted agy lead at each guaranteed version.
 func TestAgyCatalogValues(t *testing.T) {
+	t.Parallel()
 	p := AgyCatalog()
 	if err := validateCatalog(p); err != nil {
 		t.Fatal(err)
@@ -773,6 +785,7 @@ func TestAgyMapperUnsolicitedAndRejoinTurnsAlwaysClose(t *testing.T) {
 }
 
 func TestAgyReattachedTrackedPromptEndsOnFinalResponse(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("s")
 	start := uint64(2)
 	m.reattachedPromptAfter = &start

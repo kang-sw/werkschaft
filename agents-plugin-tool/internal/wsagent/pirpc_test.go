@@ -245,6 +245,7 @@ func pirpcStandin(logPath string) {
 }
 
 func TestPiRPCLaunchArgsEnvAndUninstalledFailClosed(t *testing.T) {
+	t.Parallel()
 	// 1. Uninstalled runtime fails closed without touching HTTP or downloading.
 	var httpHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -392,6 +393,7 @@ func TestPiRPCLaunchArgsEnvAndUninstalledFailClosed(t *testing.T) {
 }
 
 func TestPiRPCProtocolRoundTripAndControls(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
@@ -605,6 +607,7 @@ func TestPiRPCProtocolRoundTripAndControls(t *testing.T) {
 }
 
 func TestPiRPCFollowUpAndAbortDuringActiveTurn(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
@@ -926,6 +929,7 @@ func (c *captureLineReplies) send(v any) {
 }
 
 func TestPiRPCMapperFinalUsageCorrelatedToSettlementID(t *testing.T) {
+	t.Parallel()
 	m := newPiRPCMapper("sess-1", "", false)
 	replies := &captureLineReplies{}
 
@@ -1167,6 +1171,7 @@ func TestPiRPCChoicesProbeUsesNoBuiltinToolsAndCancelsCleanly(t *testing.T) {
 }
 
 func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
+	t.Parallel()
 	// 1. Mapper unit checks: get_state syncs m.inTurn + emits initEvents once;
 	//    unwrapped vs wrapped replay preserves reply deduplication and avoids Source collisions.
 	m := newPiRPCMapper("pi-s1", "", false)

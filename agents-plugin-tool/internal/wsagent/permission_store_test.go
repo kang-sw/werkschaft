@@ -5,14 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +15,7 @@ import (
 )
 
 func TestPermissionStoreOmitted(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "absent")
 	level, explicit, err := readPermissionSelection(dir)
 	if err != nil || explicit || level != "" {
@@ -31,6 +27,7 @@ func TestPermissionStoreOmitted(t *testing.T) {
 }
 
 func TestPermissionStoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, level := range []PermissionLevel{PermissionFull, PermissionWorkdirWrite, PermissionReadOnly} {
 		if err := writePermissionSelection(dir, level); err != nil {
@@ -112,6 +109,7 @@ func TestPermissionStoreRoundTrip(t *testing.T) {
 }
 
 func TestPermissionDelegatedSelectionRoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := writeDelegatedPermissionSelection(dir, PermissionFull); err != nil {
 		t.Fatal(err)
@@ -165,6 +163,7 @@ func TestPermissionDelegatedSelectionRoundTrip(t *testing.T) {
 }
 
 func TestPermissionStoreCorruption(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"", "{", "null", "[]", "1", `"read-only"`, `{}`, `{"permission_level":null}`, `{"permission_level":false}`, `{"permission_level":1}`, `{"permission_level":""}`, `{"permission_level":"unknown"}`, `{"permission_level":"read-only"} trailing`} {
 		t.Run(raw, func(t *testing.T) {
 			dir := t.TempDir()
@@ -197,6 +196,7 @@ func TestPermissionStoreCorruption(t *testing.T) {
 }
 
 func TestPermissionStoreReadError(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"directory", "dangling-link", "private"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
@@ -264,115 +264,19 @@ func assertPermissionSelection(t *testing.T, dir string, want PermissionLevel, u
 
 const permissionLegacyCommit = "90eacda7e4956aded76cfc092d20c41e76d2cc1a"
 
-// Pinned source files remain inert testdata. Extracted declarations are always
-// compiled and executed; byte comparison requires the historical Git object.
-func permissionLegacyDeclarations(t *testing.T, path string, names ...string) string {
-	t.Helper()
-	fixture, err := os.ReadFile(filepath.Join("testdata", "permission-legacy", strings.ReplaceAll(path, "/", "-")+".txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	extract := func(raw []byte) map[string]string {
-		fs := token.NewFileSet()
-		file, err := parser.ParseFile(fs, path, raw, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := make(map[string]string)
-		for _, decl := range file.Decls {
-			key := ""
-			switch d := decl.(type) {
-			case *ast.FuncDecl:
-				key = d.Name.Name
-			case *ast.GenDecl:
-				if len(d.Specs) == 1 {
-					if typ, ok := d.Specs[0].(*ast.TypeSpec); ok {
-						key = typ.Name.Name
-					}
-				}
-			}
-			if key != "" {
-				out[key] = string(raw[fs.Position(decl.Pos()).Offset:fs.Position(decl.End()).Offset])
-			}
-		}
-		return out
-	}
-	copied := extract(fixture)
-	var pinned map[string]string
-	if output, err := exec.Command("git", "cat-file", "-e", permissionLegacyCommit+"^{commit}").CombinedOutput(); err != nil {
-		t.Logf("pinned Git object unavailable; skipping byte comparison only: %v\n%s", err, output)
-	} else {
-		original, err := exec.Command("git", "show", permissionLegacyCommit+":agents-plugin-tool/internal/"+path).CombinedOutput()
-		if err != nil {
-			t.Fatalf("read pinned source: %v\n%s", err, original)
-		}
-		pinned = extract(original)
-	}
-	var result strings.Builder
-	for _, name := range names {
-		body := copied[name]
-		if body == "" || (pinned != nil && body != pinned[name]) {
-			t.Fatalf("fixture %s %s differs from %s", path, name, permissionLegacyCommit)
-		}
-		fmt.Fprintf(&result, "\n// Source: agents-plugin-tool/internal/%s @ %s\n%s\n", path, permissionLegacyCommit, body)
-	}
-	return result.String()
-}
-
-// Give generated packages their own module outside the checkout, retaining the
-// module-path prefix needed for internal imports and the current dependency pins.
-func permissionLegacyPackage(t *testing.T, source string) string {
-	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	mod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mod = bytes.Replace(mod, []byte("module github.com/kang-sw/devenv"), []byte("module github.com/kang-sw/devenv/permissionlegacy"), 1)
-	mod = append(mod, []byte(fmt.Sprintf("\nrequire github.com/kang-sw/devenv v0.0.0\nreplace github.com/kang-sw/devenv => %q\n", root))...)
-	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string][]byte{"go.mod": mod, "go.sum": sum, "legacy_test.go": []byte(source)} {
-		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return dir
-}
-
-// Keep the pinned platform helpers in separate, build-constrained files. The
-// declaration extractor intentionally omits file-level build tags, so putting
-// the Unix declarations into legacy_test.go would run the wrong code on Windows.
-// A separate wsstate package also preserves its private retry helpers' namespace.
-func permissionLegacyWriterPackage(t *testing.T, source string) string {
-	t.Helper()
-	dir := permissionLegacyPackage(t, source)
+func writerLegacyFiles() (map[string]string, error) {
+	var b legacySourceBuilder
 	files := map[string]string{
 		"replace_other_test.go": "//go:build !windows\n\npackage permissionlegacy\nimport \"os\"\n" +
-			permissionLegacyDeclarations(t, "wsagent/replace_file_other.go", "replaceFile"),
+			b.permissionLegacyDeclarations("wsagent/replace_file_other.go", "replaceFile"),
 		"replace_windows_test.go": "//go:build windows\n\npackage permissionlegacy\nimport (\"errors\"; \"os\"; \"syscall\"; \"time\"; \"golang.org/x/sys/windows\")\n" +
-			permissionLegacyDeclarations(t, "wsagent/replace_file_windows.go", "replaceFile", "isTransientReplaceError"),
+			b.permissionLegacyDeclarations("wsagent/replace_file_windows.go", "replaceFile", "isTransientReplaceError"),
 		"legacyatomic/replace_other.go": "//go:build !windows\n\npackage legacyatomic\nimport \"os\"\n" +
-			permissionLegacyDeclarations(t, "wsstate/replace_file_unix.go", "AtomicReplaceFile"),
+			b.permissionLegacyDeclarations("wsstate/replace_file_unix.go", "AtomicReplaceFile"),
 		"legacyatomic/replace_windows.go": "//go:build windows\n\npackage legacyatomic\nimport (\"errors\"; \"time\"; \"golang.org/x/sys/windows\")\n" +
-			permissionLegacyDeclarations(t, "wsstate/replace_file_windows.go", "AtomicReplaceFile", "retryTransient", "isTransientReplaceError"),
+			b.permissionLegacyDeclarations("wsstate/replace_file_windows.go", "AtomicReplaceFile", "retryTransient", "isTransientReplaceError"),
 	}
-	for name, content := range files {
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return dir
+	return files, b.err
 }
 
 func TestPermissionSidecarOldWriteNewReopen(t *testing.T) {
@@ -380,48 +284,7 @@ func TestPermissionSidecarOldWriteNewReopen(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	source := `package permissionlegacy
-import (
- "bytes"
- "encoding/json"
- "errors"
- "fmt"
- "io/fs"
- "os"
- "path/filepath"
- "reflect"
- "regexp"
- "strings"
- "testing"
- "time"
- current "github.com/kang-sw/devenv/internal/wsagent"
- "github.com/kang-sw/devenv/internal/wsinbox"
- wsstate "github.com/kang-sw/devenv/permissionlegacy/legacyatomic"
-)
-// Optional capability and turn payloads are not exercised by this writer fixture.
-type Profile = current.Profile
-type TurnResult = current.TurnResult
-const (
- recordFileName = "agent.json"
- recordSchemaVersion = 1
- sessionsDirName = "sessions"
- registrationFileName = "registration.json"
- registrationSchemaVersion = 1
- AgentRecordFileName = "agent.json"
- labelFileName = "label.json"
-)
-var replyIDPattern = regexp.MustCompile("^[a-z0-9]{1,64}$")
-var errRegistrationMismatch = errors.New("registration identity mismatch")
-`
-	source += permissionLegacyDeclarations(t, "wsagent/record.go", "Record", "UnmarshalJSON", "MarshalJSON", "PendingReport", "ParentRef", "QueuedInput", "recordPath", "readRecord", "writeRecord", "writeFileAtomic")
-	source += permissionLegacyDeclarations(t, "wsagent/children.go", "steeredReport")
-	source += permissionLegacyDeclarations(t, "wsdashboard/registry.go", "Registration", "ValidReplyID", "SessionDir", "ReadRegistration", "WriteRegistration", "RemoveRegistration", "PruneRegistrations", "LastSeen", "agentRecordEnd", "terminalConversation", "retired", "readAgentRecordEnd")
-	source += permissionLegacyDeclarations(t, "wsdashboard/label_route.go", "labelRecord", "writeSessionLabel")
-	source += permissionLegacyDeclarations(t, "wsdashboard/endpoint.go", "writePrivateFile")
-	source += permissionLegacyHarness
-	// Only the isolated fixture package is compiled; no dashboard test package,
-	// provider, server or harness is started.
-	harness := permissionLegacyWriterPackage(t, source)
+	cmd := legacyHarnessCommand(t, "writer", "TestPermissionPinnedWriters")
 	root := t.TempDir()
 	cases := []string{"record", "registration", "remove", "labelset", "labelclear", "hosted", "expired", "deleted"}
 	seed := []byte("{\n  \"permission_level\": \"read-only\", \"delegated_authority\": true, \"future\": {\"keep\":[1,true,\"x\"]}\n}\n")
@@ -445,12 +308,10 @@ var errRegistrationMismatch = errors.New("registration identity mismatch")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "test", "-mod=readonly", "-v", ".", "-count=1", "-run", "^TestPermissionPinnedWriters$")
-	cmd.Dir = harness
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "PERMISSION_FIXTURE_ROOT="+absRoot)
 	output, err := cmd.CombinedOutput()
 	t.Logf("pinned writer fixture output:\n%s", output)
-	if err != nil || !bytes.Contains(output, []byte("--- PASS: TestPermissionPinnedWriters")) {
+	if err != nil || bytes.Contains(output, []byte("no tests to run")) || !bytes.Contains(output, []byte("--- PASS: TestPermissionPinnedWriters")) {
 		t.Fatalf("pinned fixture failed or selector empty: %v", err)
 	}
 	checkpoints, err := os.ReadDir(filepath.Join(root, "checkpoints"))
@@ -543,6 +404,7 @@ func TestPermissionPinnedWriters(t *testing.T) {
 `
 
 func TestResidentPermissionSelection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "permission.json")
 	if err := os.WriteFile(path, []byte(`{"permission_level":"full"}`), 0600); err != nil {
@@ -593,4 +455,50 @@ func TestResidentPermissionSelection(t *testing.T) {
 			t.Fatalf("loaded SQLite = %q %v %v", level, explicit, err)
 		}
 	}
+}
+
+func writerLegacySource() (string, error) {
+	var b legacySourceBuilder
+	source := `package permissionlegacy
+import (
+ "bytes"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io/fs"
+ "os"
+ "path/filepath"
+ "reflect"
+ "regexp"
+ "strings"
+ "testing"
+ "time"
+ current "github.com/kang-sw/devenv/internal/wsagent"
+ "github.com/kang-sw/devenv/internal/wsinbox"
+ wsstate "github.com/kang-sw/devenv/permissionlegacy/legacyatomic"
+)
+// Optional capability and turn payloads are not exercised by this writer fixture.
+type Profile = current.Profile
+type TurnResult = current.TurnResult
+const (
+ recordFileName = "agent.json"
+ recordSchemaVersion = 1
+ sessionsDirName = "sessions"
+ registrationFileName = "registration.json"
+ registrationSchemaVersion = 1
+ AgentRecordFileName = "agent.json"
+ labelFileName = "label.json"
+)
+var replyIDPattern = regexp.MustCompile("^[a-z0-9]{1,64}$")
+var errRegistrationMismatch = errors.New("registration identity mismatch")
+`
+	source += b.permissionLegacyDeclarations("wsagent/record.go", "Record", "UnmarshalJSON", "MarshalJSON", "PendingReport", "ParentRef", "QueuedInput", "recordPath", "readRecord", "writeRecord", "writeFileAtomic")
+	source += b.permissionLegacyDeclarations("wsagent/children.go", "steeredReport")
+	source += b.permissionLegacyDeclarations("wsdashboard/registry.go", "Registration", "ValidReplyID", "SessionDir", "ReadRegistration", "WriteRegistration", "RemoveRegistration", "PruneRegistrations", "LastSeen", "agentRecordEnd", "terminalConversation", "retired", "readAgentRecordEnd")
+	source += b.permissionLegacyDeclarations("wsdashboard/label_route.go", "labelRecord", "writeSessionLabel")
+	source += b.permissionLegacyDeclarations("wsdashboard/endpoint.go", "writePrivateFile")
+	source += permissionLegacyHarness
+	// Only the isolated fixture package is compiled; no dashboard test package,
+	// provider, server or harness is started.
+	return source, b.err
 }

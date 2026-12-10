@@ -14,6 +14,7 @@ import (
 )
 
 func TestWerkLocalWindowTransport(t *testing.T) {
+	t.Parallel()
 	var forwarded, requests atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		forwarded.Add(1)
@@ -42,6 +43,7 @@ func TestWerkLocalWindowTransport(t *testing.T) {
 }
 
 func TestWerkLocalWindowProbeCancellation(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	canceled := make(chan struct{})
 	var requests atomic.Int32
@@ -88,6 +90,7 @@ type localWindowRoundTripper func(*http.Request) (*http.Response, error)
 func (f localWindowRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestWerkLocalWindowBodyBound(t *testing.T) {
+	t.Parallel()
 	reader := &localWindowLargeReader{remaining: int64(maxModelList) * 2}
 	b := WerkBackend{httpClient: &http.Client{Transport: localWindowRoundTripper(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(reader), Header: make(http.Header)}, nil
@@ -102,6 +105,7 @@ func TestWerkLocalWindowBodyBound(t *testing.T) {
 }
 
 func TestWerkLocalWindowProviderIsolation(t *testing.T) {
+	t.Parallel()
 	b, p := localWindowBackend(t, "vllm", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/new/") {
 			io.WriteString(w, `{"data":[{"id":"m","context_length":8192}]}`)

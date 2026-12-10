@@ -84,6 +84,8 @@ for line in sys.stdin:
 	basePath := "/test/swap-bin"
 	// Explicit fixture commands prepend their executable directory at launch.
 	wantPath := filepath.Dir(fakeHarness(BackendClaude)) + string(os.PathListSeparator) + basePath
+	// Keep the explicit package override for the daemon replacement scenario.
+	h.opts.environ = nil
 	prevEnviron := environ
 	environ = func() []string { return []string{"PATH=" + basePath, "HOME=" + home, "USERPROFILE=" + home} }
 	t.Cleanup(func() { environ = prevEnviron })

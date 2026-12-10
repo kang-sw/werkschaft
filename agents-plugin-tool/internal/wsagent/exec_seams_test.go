@@ -59,6 +59,7 @@ func takeExecResult(t *testing.T, ch <-chan execApprovalResult) execApprovalResu
 // names the call and is answered once, a denial carries the user's
 // message, and the end of the call withdraws its prompt.
 func TestExecApprovalPromptsALeadOutsideFullAndBindsTheCall(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{PermissionMode: "acceptEdits"}).ID
 	if ok, err := h.runner.ExecImmediate(id); err != nil || ok {
@@ -115,6 +116,7 @@ func TestExecApprovalPromptsALeadOutsideFullAndBindsTheCall(t *testing.T) {
 // the program that starts, the call's env overlay and its stdin, and only
 // the owning conversation answers it.
 func TestExecApprovalShowsWhatRunsAndStaysWithItsSession(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{PermissionMode: "acceptEdits"}).ID
 	other := h.lead(BackendClaude, LeadOptions{PermissionMode: "acceptEdits"}).ID
@@ -167,6 +169,7 @@ func TestExecApprovalShowsWhatRunsAndStaysWithItsSession(t *testing.T) {
 // without a prompt settles a waiting one, a change between two prompting
 // modes keeps it waiting, and a lead in full runs at once.
 func TestExecApprovalFollowsTheLiveMode(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{PermissionMode: "acceptEdits"}).ID
 	res := askExec(context.Background(), h, id, "go test ./...")
@@ -246,6 +249,7 @@ func TestExecImmediatePosture(t *testing.T) {
 // TestExecApprovalNonLeadRunsAtOnce: a spawned or profile conversation never
 // waits on a prompt nobody's page shows.
 func TestExecApprovalNonLeadRunsAtOnce(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	grant, err := h.runner.ApproveExec(context.Background(), id, ExecApproval{Tool: "exec.shell", Command: "ls"})
@@ -264,6 +268,7 @@ func TestExecApprovalNonLeadRunsAtOnce(t *testing.T) {
 // a crash that lost its record write is found in the inbox; an idle session
 // starts a turn with the next notice.
 func TestAdmitCompletionOnceAcrossRestartDrainAndCrash(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), toolUseLine("u1", "toolu_1"))
@@ -330,6 +335,7 @@ func TestAdmitCompletionOnceAcrossRestartDrainAndCrash(t *testing.T) {
 // event id: it steers a running turn, starts a turn on an idle session,
 // deduplicates a Retry, and a closed or reopened conversation drops it.
 func TestUserStopNoticeSteersARunningTurnWakesAnIdleOneAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), toolUseLine("u1", "toolu_1"))
@@ -388,6 +394,7 @@ func TestUserStopNoticeSteersARunningTurnWakesAnIdleOneAndDeduplicates(t *testin
 // TestAdmitCompletionFencedByClose: a close suppresses the notice, and a
 // revival does not bring back a notice admitted before it.
 func TestAdmitCompletionFencedByClose(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
@@ -431,6 +438,7 @@ func TestAdmitCompletionFencedByClose(t *testing.T) {
 // flight. The call's cancellation releases it once; a late result after the
 // cancellation steers nothing more. The user's own steer is not held.
 func TestAgyNoticeWaitsOutTheInFlightMCPCall(t *testing.T) {
+	t.Parallel()
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{}).ID
@@ -494,6 +502,7 @@ func TestAgyNoticeWaitsOutTheInFlightMCPCall(t *testing.T) {
 // in every permission mode, so Claude never raises can_use_tool for a ws
 // exec call and the daemon's exec approval is the only prompt.
 func TestClaudeLeadAllowsTheWholeWSServerInEveryMode(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"plan", "default", "acceptEdits", "bypassPermissions"} {
 		spec := leadSpec()
 		spec.Root = t.TempDir()
@@ -518,6 +527,7 @@ func TestClaudeLeadAllowsTheWholeWSServerInEveryMode(t *testing.T) {
 // running turn takes no steered message keeps the notice until the turn
 // ends, then sends it as the next turn.
 func TestAdmitCompletionWaitsForTheNextTurnWithoutASteer(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	id := h.create("chat").ID
 	if _, err := h.runner.Send(id, "first"); err != nil {

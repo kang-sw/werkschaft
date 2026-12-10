@@ -28,6 +28,7 @@ func (n *nudgeCalls) nudge(wsKey, replyID string) string {
 }
 
 func TestReportTextAppendsTheWorktreeNudge(t *testing.T) {
+	t.Parallel()
 	rep := TurnReport{Result: TurnResult{ID: "childone", Status: TurnDone, Message: "done"}}
 	plain := ReportText(rep)
 	rep.WorktreeNudge = testNudge
@@ -43,6 +44,7 @@ func TestReportTextAppendsTheWorktreeNudge(t *testing.T) {
 // A lead-parented child's turn-done report carries the block only when the
 // child still holds a lease; nothing else about the report changes.
 func TestLeadReportCarriesTheWorktreeNudge(t *testing.T) {
+	t.Parallel()
 	h, got := spawnHarness(t)
 	calls := &nudgeCalls{want: map[string]bool{}}
 	h.config.WorktreeNudge = calls.nudge
@@ -96,6 +98,7 @@ func TestDeliveredChildReportCarriesTheWorktreeNudge(t *testing.T) {
 }
 
 func TestAgentWSToolsCarryTheLeaseToolsChildSafeDoesNot(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"worktree.acquire", "worktree.release"} {
 		if !slices.Contains(AgentWSTools, tool) || slices.Contains(ChildSafeWSTools, tool) {
 			t.Errorf("%s: AgentWSTools %v ChildSafeWSTools %v, want true false", tool, slices.Contains(AgentWSTools, tool), slices.Contains(ChildSafeWSTools, tool))

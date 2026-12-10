@@ -10,6 +10,7 @@ import (
 )
 
 func TestPermissionHTTPRawBodiesZeroWrites(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	// This test compares the entire file tree, including atomic-write temp
 	// files. The harness's 50ms heartbeat writes snapshot.json independently

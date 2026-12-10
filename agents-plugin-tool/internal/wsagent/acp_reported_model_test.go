@@ -20,6 +20,7 @@ func reportedModels(evs []Event) []string {
 // model: once per change, never blanked by an empty config value, and never
 // carried as an observation or a token-attribution change.
 func TestACPReportedModelIsDisplayOnly(t *testing.T) {
+	t.Parallel()
 	m := newAgyMapper("")
 	evs := m.opened(json.RawMessage(`{"sessionId":"sid-1","models":{"currentModelId":"gemini-3.8-flash","availableModels":[{"modelId":"gemini-3.8-flash"},{"modelId":"gemini-3.9-pro"}]}}`))
 	if got := reportedModels(evs); !reflect.DeepEqual(got, []string{"gemini-3.8-flash"}) {
@@ -47,6 +48,7 @@ func TestACPReportedModelIsDisplayOnly(t *testing.T) {
 // The runner publishes the reported model on its Host and leaves the lead's
 // observed model (output identity) exactly as it was.
 func TestRunnerReportedModelNeverBecomesObserved(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	h.send(id, "warm")

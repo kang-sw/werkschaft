@@ -18,6 +18,7 @@ import (
 )
 
 func TestPhase3ClaudeSlotEnvIsolationAndLeadPlugins(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	workDir := t.TempDir()
 	defaultClaudeDir := filepath.Join(home, ".claude")
@@ -98,6 +99,7 @@ func TestPhase3ClaudeSlotEnvIsolationAndLeadPlugins(t *testing.T) {
 }
 
 func TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection(t *testing.T) {
+	t.Parallel()
 	srcDir := t.TempDir()
 	dstDir := t.TempDir()
 

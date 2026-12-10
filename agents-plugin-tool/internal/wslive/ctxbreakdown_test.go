@@ -145,21 +145,21 @@ func TestCtxBreakdownCalibratesToTurnAddedTokens(t *testing.T) {
 }
 
 // The first turn after a compaction is prompted with <ws-restore>, which the
-// ring never records: its tokens land in the turn's added_tokens against the
-// few entries before it. They must stay in Base, not inflate those entries.
+// ring records separately from category bytes. Unattributed excess stays in
+// Base while carryover fills Compaction without inflating other entries.
 func TestCtxBreakdownRestoreTurnExcessStaysInBase(t *testing.T) {
 	a := &ctxAcc{}
 	a.apply([]RingRecord{
 		ctxRec(1, RingEntry{Kind: RingCompact}),
 		ctxRec(2, toolsEntry(ToolCallArgs{Name: "mcp__ws__whiteboard_update", InBytes: 8000, OutBytes: 400})), // 2.1K est
 		ctxRec(3, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "p", BodyBytes: 12_000}),               // 3K est
-		ctxRec(4, RingEntry{Kind: RingTurn, AddedTokens: 71_608}),
+		ctxRec(4, RingEntry{Kind: RingTurn, AddedTokens: 71_608, CompactionBytes: 40_000}),
 	}, nil)
 	b := a.breakdown(120_000)
 	if b.WS != 2100 || b.Mailbox != 3000 {
 		t.Fatalf("restore turn inflated the entries: %+v, want ws 2100 mailbox 3000", b)
 	}
-	if b.Base != 120_000-2100-3000 {
+	if b.Compaction != 10_000 || b.Base != 120_000-2100-3000-10_000 {
 		t.Fatalf("excess left Base: %+v", b)
 	}
 }
@@ -417,5 +417,71 @@ func TestContextBreakdownForFollowsThePinnedRing(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCtxCompactionCarryLifecycle(t *testing.T) {
+	a := &ctxAcc{}
+	records := []RingRecord{}
+	fold := func(n int, e RingEntry, want int64) {
+		t.Helper()
+		r := ctxRec(n, e)
+		records = append(records, r)
+		a.apply([]RingRecord{r}, nil)
+		b := a.breakdown(0)
+		if b.Compaction != want || b.HasData != (want > 0) || b.Agent+b.File+b.Exec+b.WS+b.Mailbox+b.Other != 0 {
+			t.Fatalf("entry %d: %+v, want compaction %d", n, b, want)
+		}
+	}
+	fold(1, RingEntry{Kind: RingCompact, CompactionBytes: 400}, 100)
+	fold(2, RingEntry{Kind: RingTurn, CompactionBytes: 4000}, 1000)
+	fold(3, RingEntry{Kind: RingTurn, CompactionBytes: 1000}, 250)
+	a.apply([]RingRecord{records[1]}, nil)
+	if b := a.breakdown(0); b.Compaction != 250 {
+		t.Fatalf("duplicate rolled back: %+v", b)
+	}
+	fold(4, RingEntry{Kind: RingCompact, CompactFailed: true, CompactionBytes: 9000}, 250)
+	fold(5, RingEntry{Kind: RingCard, CompactionBytes: 800}, 200)
+	dir := t.TempDir()
+	seeded := seedCtxBreakdown(dir, records)
+	defer dropCtxBreakdown(dir, seeded)
+	if got, want := *seeded.breakdown(2000), *a.breakdown(2000); got != want {
+		t.Fatalf("seed %+v != incremental %+v", got, want)
+	}
+	a.apply(nil, []string{"0001", "0002", "0003", "0005"})
+	if b := a.breakdown(0); b.Compaction != 200 {
+		t.Fatalf("eviction lost carry: %+v", b)
+	}
+	fold(6, RingEntry{Kind: RingCompact}, 0)
+	fold(7, RingEntry{Kind: RingCompact, CompactionBytes: -4}, 0)
+	a.apply([]RingRecord{ctxRec(5, RingEntry{Kind: RingTurn, CompactionBytes: 9999})}, nil)
+	if b := a.breakdown(0); b.HasData {
+		t.Fatalf("pre-floor entry counted: %+v", b)
+	}
+}
+
+func TestCtxCompactionCalibrationAndCap(t *testing.T) {
+	for _, added := range []int64{200, 10000} {
+		plain, carry := &ctxAcc{}, &ctxAcc{}
+		for _, a := range []*ctxAcc{plain, carry} {
+			e := RingEntry{Kind: RingTurn, AddedTokens: added}
+			if a == carry {
+				e.CompactionBytes = 4000
+			}
+			a.apply([]RingRecord{ctxRec(1, RingEntry{Kind: RingUser, BodyBytes: 400}), ctxRec(2, e)}, nil)
+		}
+		for _, total := range []int64{0, 50, 250, 5000} {
+			p, b := plain.breakdown(total), carry.breakdown(total)
+			if p.Agent != b.Agent || p.WS != b.WS || p.File != b.File || p.Exec != b.Exec || p.Mailbox != b.Mailbox || p.Other != b.Other {
+				t.Fatalf("calibration changed: %+v vs %+v", p, b)
+			}
+			want := int64(1000)
+			if total > 0 {
+				want = min(want, max(total-b.Agent, 0))
+			}
+			if b.Compaction != want || b.Base < 0 || (total > 0 && b.Base != max(total-b.Agent-want, 0)) {
+				t.Fatalf("total %d: %+v", total, b)
+			}
+		}
 	}
 }

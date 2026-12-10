@@ -67,12 +67,14 @@ func assertNativeFallbackDeferred(t *testing.T, b *wsCompactBackend, c *conv, p 
 
 // Pin the language boundary independently of the production prompt builder.
 func TestStage1CompactionPromptRequiresEnglish(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(stage1CompactionPrompt(), "Write the summary in English regardless of the transcript language.") {
 		t.Fatal("Stage 1 must request an English summary even for a non-English transcript")
 	}
 }
 
 func TestNativeFallbackThresholdPoint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		hard    wsconfig.Threshold
@@ -307,6 +309,7 @@ func TestNativeFallbackThreeBoundariesReinduceStage1Once(t *testing.T) {
 }
 
 func TestNativeFallbackForcedAtCeilingUsesNativeThenRotation(t *testing.T) {
+	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)

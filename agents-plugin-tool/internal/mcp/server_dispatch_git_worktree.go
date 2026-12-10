@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsreview"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -78,6 +79,19 @@ func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) res
 	rangeValue, _ := args["range"].(string)
 	includeBody, _ := args["include_body"].(bool)
 	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody})
+	if err == nil {
+		shas := make([]string, 0, len(result.Commits))
+		for _, c := range result.Commits {
+			shas = append(shas, c.Hash)
+		}
+		rows := s.lookupCommitProvenance(context.Background(), root, shas)
+		for i := range result.Commits {
+			if p, ok := rows[result.Commits[i].Hash]; ok {
+				result.Commits[i].Provenance = &p
+			}
+		}
+	}
+
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
@@ -123,6 +137,28 @@ func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	var shas []string
+	seen := map[string]bool{}
+	for _, th := range result.Threads {
+		for _, r := range th.Records {
+			if r.Kind == "commit" && !seen[r.Hash] {
+				seen[r.Hash] = true
+				shas = append(shas, r.Hash)
+			}
+		}
+	}
+	rows := s.lookupCommitProvenance(context.Background(), root, shas)
+	for ti := range result.Threads {
+		for ri := range result.Threads[ti].Records {
+			r := &result.Threads[ti].Records[ri]
+			if r.Kind == "commit" {
+				if p, ok := rows[r.Hash]; ok {
+					r.Provenance = &p
+				}
+			}
+		}
+	}
+
 	if wantsJSON(args) {
 		return toolTextResponse(id, wsrationale.FormatJSONBounded(result, 32767)+"\n", nil)
 	}
@@ -191,9 +227,23 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 			mergePoolRoots = ownedPoolRoots(poolRV.Value, entries[0].Path)
 		}
 	}
+	key := strings.TrimSpace(optString(args["session_key"]))
+	p := s.assembleCommitProvenance(key, root)
+	var trailers []string
+	if s.commitProvenanceMode(key) == commitProvenanceAll {
+		if trailer := p.Trailer(); trailer != "" {
+			trailers = []string{trailer}
+		}
+	}
 	result, err := mergeImplBranch(ctx, root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
+		Trailers: trailers,
 	}, implMergeAcknowledgement{Strategy: strategy, ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
+	if err == nil && result.Status == "merged" && result.Commit != "" {
+		p.Branch = result.Target
+		p.Kind = wsprovenance.KindMerge
+		s.recordCommitProvenance(root, result.Commit, p)
+	}
 	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, err)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
@@ -494,6 +544,14 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 		resolveWarnings = warnings
 	}
 	updatedTickets := stringList(args["updated_tickets"])
+	key := strings.TrimSpace(optString(args["session_key"]))
+	p := s.assembleCommitProvenance(key, root)
+	var trailers []string
+	if mode := s.commitProvenanceMode(key); mode == commitProvenanceCommit || mode == commitProvenanceAll {
+		if trailer := p.Trailer(); trailer != "" {
+			trailers = []string{trailer}
+		}
+	}
 	result, err := wsgit.Client{Runner: s.gitRunner(), Verifier: s.verifyAdapter}.Commit(ctx, root, wsgit.CommitOptions{
 		Paths:                         stringList(args["paths"]),
 		Title:                         title,
@@ -503,9 +561,15 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 		SuppressInferredTicketUpdates: updatedTickets != nil && len(updatedTickets) == 0,
 		Followups:                     followups,
 		Resolves:                      resolves,
+		Trailers:                      trailers,
 		ExpectedBranch:                expectedBranch,
 		SparseScopeActive:             wsdoc.SparseCheckoutActiveEnv(root, s.environ()),
 	})
+	if err == nil && result.Hash != "" {
+		p.Branch = strings.TrimSpace(expectedBranch)
+		p.Kind = wsprovenance.KindCommit
+		s.recordCommitProvenance(root, result.Hash, p)
+	}
 	if err == nil {
 		result.Warnings = append(result.Warnings, resolveWarnings...)
 	}

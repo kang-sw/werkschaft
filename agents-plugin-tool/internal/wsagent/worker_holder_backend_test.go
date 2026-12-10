@@ -10,6 +10,7 @@ import (
 // Backend attach adopts an existing worker process. It must not reconstruct
 // launch-only settings, mint an MCP session, or send a new handshake.
 func TestWorkerBackendsAttachToExistingHolder(t *testing.T) {
+	t.Parallel()
 	command, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

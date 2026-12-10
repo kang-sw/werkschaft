@@ -17,6 +17,7 @@ var acpHarnessIdent = regexp.MustCompile(`(?i)agy|antigravity|gemini|copilot`)
 // neutral: harness policy reaches it only through acpDialect, so no
 // identifier in a non-test acp_*.go file may name a concrete harness.
 func TestACPCoreHasNoHarnessIdentifiers(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("acp_*.go")
 	if err != nil {
 		t.Fatal(err)

@@ -142,6 +142,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 }
 
 func TestWerkPooledSummaryEphemeralGuard(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	spec := StartSpec{Ephemeral: true, PermissionLevel: PermissionReadOnly, Model: "fixture", summarizeCompaction: func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error) {
 		calls.Add(1)
@@ -271,6 +272,7 @@ func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
 }
 
 func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{})
 	var seenPrompt string
 	var reply string

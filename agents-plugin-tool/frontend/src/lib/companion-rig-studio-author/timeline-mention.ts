@@ -1,5 +1,5 @@
 import type { StudioBridge } from "./bridge.ts";
-import { studioChatAvailable } from "./capture-controller.ts";
+import { studioChatAvailable, postStudioInsertText, copyStudioText } from "./capture-controller.ts";
 import { studioText } from "./inspector.ts";
 import { canUseStudioShortcut } from "./shortcuts.ts";
 
@@ -17,13 +17,6 @@ function mentionText(): string | undefined {
   return `[t ${seconds.toFixed(2)}s]`;
 }
 
-function copyMention(text: string): void {
-  try {
-    const writeText = globalThis.navigator?.clipboard?.writeText;
-    if (typeof writeText === "function") void writeText.call(globalThis.navigator.clipboard, text).catch(() => {});
-  } catch { /* Clipboard access is optional in restricted or insecure contexts. */ }
-}
-
 /** Handles the viewport-only C shortcut without ever moving focus into chat. */
 export function createTimelineMentionHandler(S: StudioBridge, doc: Document = document) {
   return (event: KeyboardEvent): void => {
@@ -33,11 +26,11 @@ export function createTimelineMentionHandler(S: StudioBridge, doc: Document = do
     event.preventDefault();
     const frame = studioChatAvailable(doc, "rig-studio");
     if (frame) {
-      frame.contentWindow!.postMessage({ wsCompanionCompact: "studio-insert-text", text, focus: false }, location.origin);
+      postStudioInsertText(frame, text);
       S.showToast(text);
       return;
     }
-    copyMention(text);
+    copyStudioText(text);
     S.showToast(studioText("js.toast.copied", text));
   };
 }

@@ -23,6 +23,7 @@ func setProjectTierRouting(t *testing.T, cfg wsconfig.Options, raw string) {
 // agent.tiers run: the routes it defines apply, the global pointers it does
 // not repeat do not, and removing it restores the global graph.
 func TestAgentSpawnAndTiersUseProjectTierRoutingOverGlobal(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	h.config.Config.RepoRoot = h.root
 	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"codex.*"}}}`)
@@ -85,6 +86,7 @@ func TestAgentSpawnAndTiersUseProjectTierRoutingOverGlobal(t *testing.T) {
 // <harness>.<size> stays untouched and removing the project value restores the
 // caller-harness behaviour.
 func TestAgentSpawnAndTiersUseProjectBareRouting(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	h.config.Config.RepoRoot = h.root
 	pi := LeadCaller(leadParent.ReplyID, h.root, BackendWerk, h.config.Config)
@@ -140,6 +142,7 @@ func TestAgentSpawnAndTiersUseProjectBareRouting(t *testing.T) {
 // claude), and a legacy slot whose stored backend names another harness still
 // reports its own.
 func TestHarnessSlotNamesTheHarnessSpawnLaunches(t *testing.T) {
+	t.Parallel()
 	h := routingHarness(t)
 	h.config.Config.RepoRoot = h.root
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.config.Config, "small", "", "anthropic/claude-haiku-4.5", BackendWerk, "low"); err != nil {

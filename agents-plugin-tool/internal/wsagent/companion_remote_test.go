@@ -18,6 +18,7 @@ func (*remoteBrainGate) EndTurn(string) error                     { return nil }
 func (g *remoteBrainGate) CompanionRemoteEligible(id string) bool { return g.enabled && id == g.active }
 
 func TestRemoteBrainGateAndChildren(t *testing.T) {
+	t.Parallel()
 	gate := &remoteBrainGate{enabled: true, active: "brain"}
 	r := NewRunner(Options{Dir: t.TempDir(), Log: io.Discard, RemoteMail: gate})
 	for _, tc := range []struct {
@@ -53,6 +54,7 @@ func TestRemoteBrainGateAndChildren(t *testing.T) {
 // Drive the production idle-stop handler directly and deliver real remote
 // ingress through the watched mailbox to a real lead backend and fake holder.
 func TestRemoteBrainMailWakesIdleTimeoutAndResumes(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{"", "companion-work"} {
 		t.Run("role="+role, func(t *testing.T) {
 			gate := &remoteBrainGate{enabled: true}

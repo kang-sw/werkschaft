@@ -128,6 +128,7 @@ func noTurnSent(t *testing.T, p *fakeProc, what string) {
 // turn, live process or not; a child bound after the release launches
 // normally.
 func TestCheckoutReleaseEndsEarlierBindings(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	lead := h.leadCaller()
 	spawn := func(prompt string) (string, *fakeProc) {
@@ -251,6 +252,7 @@ func TestCheckoutReleaseBackgroundWorkKeepsBindingLive(t *testing.T) {
 // A release tells each held sender once. A prior wake-refusal notice owns
 // its message even when another message from the same sender remains queued.
 func TestCheckoutReleaseRefusesMailboxMail(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, tells := releaseHarness(t)
 	mail := newFakeMail()
 	h.config.Mail = mail
@@ -283,6 +285,7 @@ func TestCheckoutReleaseRefusesMailboxMail(t *testing.T) {
 }
 
 func TestCheckoutReleaseDirectDeliveryNoticesSkipCancelledInboxEntry(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, tells := releaseHarness(t)
 	child, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "running", Tier: "medium", Authority: "workdir-write", Worktree: wt})
 	for _, sender := range []string{"first", "cancelled", "last"} {
@@ -316,6 +319,7 @@ func TestCheckoutReleaseDirectDeliveryNoticesSkipCancelledInboxEntry(t *testing.
 // Startup recognizes release by either root or CWD, preserving a sibling
 // whose binding still admits a wake.
 func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	sub := filepath.Join(wt, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -354,6 +358,7 @@ func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
 // conversations' bindings; the notice and the occupancy flag leave a
 // conversation without a parent alone.
 func TestCheckoutReleaseKeepsLeadBindings(t *testing.T) {
+	t.Parallel()
 	rec := Record{Root: "/x", CreatedAt: "2026-11-22T10:00:00Z"}
 	if releaseBound(rec) {
 		t.Fatal("a conversation nobody spawned keeps its binding")
@@ -373,6 +378,7 @@ func TestCheckoutReleaseKeepsLeadBindings(t *testing.T) {
 // the release's own second predates it (nanosecond precision), so its wake
 // is refused; one made at the release instant stays current.
 func TestCheckoutReleaseEndsSameSecondEarlierBinding(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	lead := h.leadCaller()
 	second := time.Date(2026, 11, 22, 10, 0, 5, 0, time.UTC)
@@ -407,6 +413,7 @@ func TestCheckoutReleaseEndsSameSecondEarlierBinding(t *testing.T) {
 // conversation closed before it stops the process; occupancy still lists it,
 // live, while the runner holds that process.
 func TestCheckoutReleaseOccupancyCountsClosedLiveProcess(t *testing.T) {
+	t.Parallel()
 	h, _, wt, _ := releaseHarness(t)
 	child, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write", Worktree: wt})
 	// Hold the close inside its process stop: the conversation is already
@@ -436,6 +443,7 @@ func TestCheckoutReleaseOccupancyCountsClosedLiveProcess(t *testing.T) {
 // agent.spawn(worktree) does, so a release or an acquisition holding it
 // refuses the spawn and no child binds.
 func TestCheckoutReleaseSpawnByCwdTakesTheReservation(t *testing.T) {
+	t.Parallel()
 	h, _, wt, _ := releaseHarness(t)
 	sub := filepath.Join(wt, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -468,6 +476,7 @@ func TestCheckoutReleaseSpawnByCwdTakesTheReservation(t *testing.T) {
 // its backend start finishes, a waking conversation counts as live, so an
 // acquisition never reuses its checkout under a start still under way.
 func TestCheckoutReleaseStartingConversationIsLive(t *testing.T) {
+	t.Parallel()
 	h, _, wt, _ := releaseHarness(t)
 	child, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write", Worktree: wt})
 	proc.reply("done")
@@ -498,6 +507,7 @@ func TestCheckoutReleaseStartingConversationIsLive(t *testing.T) {
 // cancel is answered cancel_refused, and the running turn is not
 // interrupted.
 func TestCheckoutReleaseTokenRouteCancelsOnlyForRootLead(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	lead := h.leadCaller()
 	victim, victimProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "running", Tier: "medium", Authority: "workdir-write", Worktree: wt})
@@ -542,6 +552,7 @@ func TestCheckoutReleaseTokenRouteCancelsOnlyForRootLead(t *testing.T) {
 // that outlived its checkout's release gets no compaction continuation and
 // no compaction nudge.
 func TestCheckoutReleaseSendsNoContinuationToReleasedBinding(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	child, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write", Worktree: wt})
 	proc.reply("done")
@@ -562,6 +573,7 @@ func TestCheckoutReleaseSendsNoContinuationToReleasedBinding(t *testing.T) {
 // settled when it is loaded, not at a rejoin. The scan's deferred kick then
 // tells no one twice and starts nothing.
 func TestCheckoutReleaseTellsMailClaimedBeforeHolderScan(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, tells := releaseHarness(t)
 	mail := newFakeMail()
 	h.config.Mail = mail
@@ -610,6 +622,7 @@ func TestCheckoutReleaseTellsMailClaimedBeforeHolderScan(t *testing.T) {
 // is refused after a restart. The refusal is served from memory: the marker
 // read when the conversation loaded, even once the file is gone.
 func TestCheckoutReleaseReachesSubmoduleCwdAndServesFromMemory(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	module := filepath.Join(wt, "vendor", "mod")
 	if err := os.MkdirAll(filepath.Join(module, "src"), 0o755); err != nil {
@@ -666,6 +679,7 @@ func wsgitAdminDir(t *testing.T, wt string) string {
 // afterwards, waits with its sender kept beside it; the refusal the scan's
 // deferred kick finds still reaches that sender, once.
 func TestCheckoutReleaseTellsSendersOfMailHeldBeforeTheRelease(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, tells := releaseHarness(t)
 	mail := newFakeMail()
 	h.config.Mail = mail
@@ -717,6 +731,7 @@ func TestCheckoutReleaseTellsSendersOfMailHeldBeforeTheRelease(t *testing.T) {
 // instant, and every binding stays current; one naming an instant other than
 // the marker's is refused too. The true notice then ends the binding.
 func TestCheckoutReleaseTokenRouteRefusesForgedNotice(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	lead := h.leadCaller()
 	victim, victimProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "running", Tier: "medium", Authority: "workdir-write", Worktree: wt})
@@ -771,6 +786,7 @@ func TestCheckoutReleaseTokenRouteRefusesForgedNotice(t *testing.T) {
 // the latest release it knows of; an older notice or an older marker read
 // never moves it back.
 func TestCheckoutReleaseMemoryOnlyMovesLater(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	target := canonicalWorktreePath(wt)
 	earlier := clk.Now()
@@ -798,6 +814,7 @@ func TestCheckoutReleaseMemoryOnlyMovesLater(t *testing.T) {
 // its own runner, since any marker read puts the release in that runner's
 // memory for every later check.
 func TestCheckoutReleaseLostNoticeStillRefusesTheWake(t *testing.T) {
+	t.Parallel()
 	for _, by := range []string{"deliver", "mail"} {
 		t.Run(by, func(t *testing.T) {
 			h, clk, wt, tells := releaseHarness(t)
@@ -840,6 +857,7 @@ func TestCheckoutReleaseLostNoticeStillRefusesTheWake(t *testing.T) {
 // The turn is never sent: the last check, right before the send, sees the
 // release. The input stays queued and the refusal shows.
 func TestCheckoutReleaseNoticeDuringAStartRefusesItsTurn(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	child, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write", Worktree: wt})
 	proc.reply("done")
@@ -880,6 +898,7 @@ func TestCheckoutReleaseNoticeDuringAStartRefusesItsTurn(t *testing.T) {
 // sent, no compaction starts, the nudge is not counted as issued, no error
 // is recorded and the process keeps running.
 func TestCheckoutReleaseCrossingAutomaticCompactionInput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		stage func(c *conv) *compactRequest
@@ -945,6 +964,7 @@ func TestCheckoutReleaseCrossingAutomaticCompactionInput(t *testing.T) {
 // of a released worktree, such a child is bound to that worktree by the rule
 // occupancy uses, so its wake after a restart is refused naming it.
 func TestCheckoutReleaseReachesALegacyRecordWithoutCwd(t *testing.T) {
+	t.Parallel()
 	h, clk, wt, _ := releaseHarness(t)
 	nested := filepath.Join(wt, "nested")
 	if err := os.MkdirAll(nested, 0o755); err != nil {

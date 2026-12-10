@@ -10,6 +10,7 @@ import (
 )
 
 func TestTierBundleRestoredFromDurableRecord(t *testing.T) {
+	t.Parallel()
 	h, _ := newHeldWorkerHarness(t)
 	lead := h.lead(BackendClaude, LeadOptions{})
 	h.send(lead.ID, "work")

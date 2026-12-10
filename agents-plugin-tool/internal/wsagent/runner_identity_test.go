@@ -110,6 +110,7 @@ func TestAgentRecordIdentityAuthorityPrecedence(t *testing.T) {
 }
 
 func TestAgentRecordIdentityResidentClosedState(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Dir: t.TempDir()}, closed: map[string]Record{"parked": {ReplyID: "parked"}}, closedRows: map[string]State{"parked": {PermissionLevel: PermissionWorkdirWrite}}}
 	if snap, ok := r.AgentRecord("parked"); !ok || snap.Authority != "workdir-write" {
 		t.Fatalf("resident closed state = %+v, found=%v", snap, ok)
@@ -117,6 +118,7 @@ func TestAgentRecordIdentityResidentClosedState(t *testing.T) {
 }
 
 func TestAgentRecordIdentityNativeModePolicy(t *testing.T) {
+	t.Parallel()
 	for backend, policy := range map[string]PermissionPolicy{BackendClaude: claudePermissionPolicy(), BackendCodex: codexPermissionPolicy()} {
 		for mode, level := range policy.LegacyModes {
 			r := &Runner{opts: Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{backend: {Permission: policy}}}, closed: map[string]Record{"worker": {ReplyID: "worker", Backend: backend, PermissionMode: mode}}}

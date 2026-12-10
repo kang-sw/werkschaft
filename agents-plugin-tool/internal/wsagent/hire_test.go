@@ -11,6 +11,7 @@ import (
 )
 
 func TestHiringCancellationOnlyRollsBackItsCorrelatedCreation(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	ownerSession := h.lead("claude", LeadOptions{})
 	provisional, err := h.runner.CreateHireLead("unfinished", h.root, wsdashboard.HireLaunch{Harness: "claude"})
@@ -34,6 +35,7 @@ func TestHiringCancellationOnlyRollsBackItsCorrelatedCreation(t *testing.T) {
 }
 
 func TestHiringCreationUsesOwnerLeadAndSurvivesRetry(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	requester := h.lead("claude", LeadOptions{})
 	launch := wsdashboard.HireLaunch{Harness: "claude", Model: "owner-model", Effort: "high", Label: "hired peer"}
@@ -113,6 +115,7 @@ func TestHiringCreationUsesOwnerLeadAndSurvivesRetry(t *testing.T) {
 }
 
 func TestHiringCreationPersistsSelectedWerkProvider(t *testing.T) {
+	t.Parallel()
 	h, _, _ := werkHarness(t, &werkModel{})
 	id, err := h.runner.CreateHireLead("werk-provider", h.root, wsdashboard.HireLaunch{
 		Harness: BackendWerk, Model: "test-model", Provider: "openai",

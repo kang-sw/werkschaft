@@ -62,6 +62,7 @@ func sweepClaudeFile(r *Runner, id string) string {
 }
 
 func TestSweepClosedNativeDiscardsGraceRetryAndRAMSkip(t *testing.T) {
+	t.Parallel()
 	r, b := newNativeSweepRunner(t)
 	recent := nativeSweepRecord(r, "lead-recent", true, 23*time.Hour)
 	old := nativeSweepRecord(r, "lead-old", true, 24*time.Hour)
@@ -109,6 +110,7 @@ func TestSweepClosedNativeDiscardsGraceRetryAndRAMSkip(t *testing.T) {
 }
 
 func TestSweepClosedNativeDiscardsFrozenRegistrationAndColdSQLite(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		for _, cold := range []bool{false, true} {
 			t.Run(fmt.Sprintf("sqlite=%v/cold=%v", sqlite, cold), func(t *testing.T) {
@@ -170,6 +172,7 @@ func TestSweepClosedNativeDiscardsFrozenRegistrationAndColdSQLite(t *testing.T) 
 }
 
 func TestSweepClosedNativeDiscardsReopenRecovery(t *testing.T) {
+	t.Parallel()
 	for _, age := range []time.Duration{23 * time.Hour, 24 * time.Hour} {
 		t.Run(age.String(), func(t *testing.T) {
 			h := newLeadHarness(t)
@@ -236,6 +239,7 @@ func (b *gatedSweepDiscardBackend) DiscardNativeSession(ctx context.Context, spe
 }
 
 func TestSweepClosedNativeDiscardsReopenRace(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	b := &gatedSweepDiscardBackend{
@@ -344,6 +348,7 @@ func TestSweepClosedNativeDiscardsReopenRace(t *testing.T) {
 }
 
 func TestSweepClosedNativeDiscardsSkipUnsupportedAndDraining(t *testing.T) {
+	t.Parallel()
 	r, _ := newNativeSweepRunner(t)
 	for _, backend := range []string{BackendPi, BackendWerk} {
 		rec := nativeSweepRecord(r, "unsupported-"+backend, true, 48*time.Hour)
@@ -371,6 +376,7 @@ func TestSweepClosedNativeDiscardsSkipUnsupportedAndDraining(t *testing.T) {
 }
 
 func TestOrphanCensusFailsClosedAndWarns(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"not started", "startup pending", "meta closed", "durable closed", "meta decode", "durable decode", "sessions unreadable", "registration corrupt", "agent corrupt", "cold unresolved"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := newNativeSweepRunner(t)
@@ -445,6 +451,7 @@ func TestOrphanCensusFailsClosedAndWarns(t *testing.T) {
 }
 
 func TestOrphanCensusAuthoritativelyEmpty(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		t.Run(fmt.Sprint(sqlite), func(t *testing.T) {
 			r, _ := newNativeSweepRunner(t)
@@ -470,6 +477,7 @@ func TestOrphanCensusAuthoritativelyEmpty(t *testing.T) {
 }
 
 func TestOrphanCensusProtectsAllSourcesAndHarnesses(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendAgy, BackendClaude, BackendCodex} {
 		t.Run(backend, func(t *testing.T) {
 			r, _ := newNativeSweepRunner(t)
@@ -611,6 +619,7 @@ func TestOrphanCensusSkipsRecordMissRetries(t *testing.T) {
 }
 
 func TestNativeDiscardCensusProtectsDiskOnlyHostedLead(t *testing.T) {
+	t.Parallel()
 	r, _ := newNativeSweepRunner(t)
 	rec := nativeSweepRecord(r, "legacyhosted", true, time.Hour)
 	rec.ClosedAt = ""

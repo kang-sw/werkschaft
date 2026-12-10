@@ -13,6 +13,7 @@ import (
 )
 
 func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
+	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(harness, func(t *testing.T) {
 			var active atomic.Value
@@ -130,6 +131,7 @@ func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 // A slot directory reaches the harness env trimmed and filepath.Clean-ed, so
 // the value is the native spelling on every OS.
 func TestAccountConfigDirEnvIsNativeClean(t *testing.T) {
+	t.Parallel()
 	raw := filepath.Join(t.TempDir(), "slots") + "/./a/"
 	want := []string{filepath.Clean(raw)}
 	if got := envValues(claudeApplyAccountConfigDir(nil, " "+raw+" "), "CLAUDE_CONFIG_DIR", false); !slices.Equal(got, want) {
@@ -143,6 +145,7 @@ func TestAccountConfigDirEnvIsNativeClean(t *testing.T) {
 // This pool integration uses the real AgyBackend.Start and a synthetic ACP
 // executable that refuses session/new unless the isolated token and env arrive.
 func TestEphemeralPoolAgyNamedSlotAuthAndCleanup(t *testing.T) {
+	t.Parallel()
 	home, files := agySlotFixture(t)
 	script := writeFakeCLIScript(t, `
 if [ "$1" != "acp" ] || [ "$2" != "--gemini-dir" ] || [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" != "1" ]; then exit 41; fi
@@ -211,6 +214,7 @@ done
 }
 
 func TestEphemeralPoolAgyNamedSlotAuthFailureCleanup(t *testing.T) {
+	t.Parallel()
 	scratch := t.TempDir()
 	pool := NewEphemeralPool(EphemeralPoolOptions{
 		Backends:    map[string]Backend{BackendAgy: AgyBackend{}},

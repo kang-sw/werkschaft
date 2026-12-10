@@ -39,6 +39,7 @@ func capabilityRevoke(t *testing.T, h *harness, caller AgentCaller, id, grant st
 }
 
 func TestCapabilityGrantOwnership(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	a, _ := h.agentRunning(lead, AgentSpawnRequest{Prompt: "a", Tier: "medium", Authority: "workdir-write"})
@@ -78,6 +79,7 @@ func TestCapabilityGrantOwnership(t *testing.T) {
 }
 
 func TestCapabilityGrantTokenRoutesRefuseReadOnlyCaller(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "a", Tier: "medium", Authority: "workdir-write"})
 	b, _ := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "b", Tier: "small", Authority: "read-only"})
@@ -106,6 +108,7 @@ func TestCapabilityGrantTokenRoutesRefuseReadOnlyCaller(t *testing.T) {
 }
 
 func TestCapabilityGrantSubset(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	ro, _ := h.agentRunning(lead, AgentSpawnRequest{Prompt: "ro", Tier: "small", Authority: "read-only"})
@@ -179,6 +182,7 @@ func TestCapabilityGrantSubset(t *testing.T) {
 }
 
 func TestCapabilityGrantAuthorityBoundsAndProvenance(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	a, _ := h.agentRunning(lead, AgentSpawnRequest{Prompt: "a", Tier: "medium", Authority: "workdir-write"})
@@ -232,6 +236,7 @@ func TestCapabilityGrantAuthorityBoundsAndProvenance(t *testing.T) {
 }
 
 func TestCapabilityGrantTransitiveWriteReach(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	lead := h.leadCaller()
 	childRoot := t.TempDir()
@@ -257,6 +262,7 @@ func TestCapabilityGrantTransitiveWriteReach(t *testing.T) {
 }
 
 func TestCapabilityGrantNoticeAndExposure(t *testing.T) {
+	t.Parallel()
 	audit := &logBuffer{}
 	h, _ := agentHarness(t, func(opts *Options) { opts.Log = audit })
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "a", Tier: "medium", Authority: "workdir-write"})
@@ -299,6 +305,7 @@ func TestCapabilityGrantNoticeAndExposure(t *testing.T) {
 }
 
 func TestCapabilityGrantPersistence(t *testing.T) {
+	t.Parallel()
 	for _, sqlite := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sqlite=%v", sqlite), func(t *testing.T) {
 			dir := t.TempDir()
@@ -392,6 +399,7 @@ func TestCapabilityGrantPersistence(t *testing.T) {
 }
 
 func TestCapabilityGrantLegacyRunnerReopen(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	id, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "read-only"})
 	result := mustCapabilityGrant(t, h, h.leadCaller(), id, AgentGrantRequest{ExtraCommands: []string{"make"}})
@@ -463,6 +471,7 @@ func TestCapabilityGrantLayer1AndNativeState(t *testing.T) {
 }
 
 func TestCapabilityGrantCapsAndMonotonicIDs(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	id, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "read-only"})
 	paths := make([]GrantPath, 16)
@@ -496,6 +505,7 @@ func TestCapabilityGrantCapsAndMonotonicIDs(t *testing.T) {
 }
 
 func TestCapabilityGrantSQLiteRunnerReopen(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	h.runner.Close()
 	store, snap := openCutoverTestMeta(t, h.dir)
@@ -527,6 +537,7 @@ func TestCapabilityGrantSQLiteRunnerReopen(t *testing.T) {
 }
 
 func TestCapabilityGrantAppliedRevokeNarrowsImmediately(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	id, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
 	dir := wsdashboard.SessionDir(h.dir, id)
@@ -553,6 +564,7 @@ func TestCapabilityGrantAppliedRevokeNarrowsImmediately(t *testing.T) {
 }
 
 func TestCapabilityGrantSubtreeRowCap(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	a, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	b, _ := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "read-only"})

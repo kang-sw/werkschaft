@@ -13,6 +13,7 @@ import (
 )
 
 func TestHostedPageInputDoesNotWaitForLoop(t *testing.T) {
+	t.Parallel()
 	for _, hidden := range []bool{false, true} {
 		name := "visible"
 		if hidden {
@@ -75,6 +76,7 @@ func TestHostedPageInputDoesNotWaitForLoop(t *testing.T) {
 }
 
 func TestHostedPageInputEndedRefusesBeforeWrite(t *testing.T) {
+	t.Parallel()
 	for _, closed := range []bool{false, true} {
 		name := "loop ended"
 		if closed {

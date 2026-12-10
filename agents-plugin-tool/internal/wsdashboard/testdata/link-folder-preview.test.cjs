@@ -8,7 +8,8 @@ const vm = require('node:vm');
 
 const assetsDir = path.join(__dirname, '..', 'assets');
 const actionsSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-actions.js'), 'utf8');
-const previewSrc = fs.readFileSync(path.join(assetsDir, 'preview.js'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const previewSrc = readAssetSource('wsdashboard', 'preview.js');
 
 function extractSlice(src, startMarker, endMarker) {
   const start = src.indexOf(startMarker);

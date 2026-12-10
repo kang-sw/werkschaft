@@ -24,6 +24,7 @@ func threshold(t *testing.T, value string) wsconfig.Threshold {
 // TestClaudeAutoCompactEnv pins the variables a Claude worker launches with
 // for its worker_advisory and worker_hard thresholds.
 func TestClaudeAutoCompactEnv(t *testing.T) {
+	t.Parallel()
 	w, p := claudeAutoCompactWindowEnv, claudeAutoCompactPctEnv
 	for _, tc := range []struct {
 		advisory, hard string
@@ -63,6 +64,7 @@ func TestClaudeAutoCompactEnv(t *testing.T) {
 // Claude's trigger, simulated as the 2.1.332 binary computes it, stays at or
 // below the hard point.
 func TestClaudeAutoCompactEnvKeepsThresholds(t *testing.T) {
+	t.Parallel()
 	configs := [][2]string{
 		{"50%|160k", "80%|200k"}, {"50%", "80%"}, {"50%", "200k"}, {"50%", "80%|200k"},
 		{"150k", "200k"}, {"50%|160k", "50k"}, {"30%", "90%|1.5m"}, {"60%|300k", "70%|250k"},
@@ -111,6 +113,7 @@ func TestClaudeAutoCompactEnvKeepsThresholds(t *testing.T) {
 // a status at once. Once the answer is in, every status carries the window:
 // the meter never reads "342,724 / ?" for the rest of the turn.
 func TestClaudeWorkerInitAsksContextUsage(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(fixtureWorkerSpec(t))
 	replies := &recordedReplies{}
 	feed := func(line string) []Event { return m.mapLine([]byte(line), replies) }
@@ -164,6 +167,7 @@ func TestClaudeWorkerInitAsksContextUsage(t *testing.T) {
 // --disable-slash-commands, under which /compact does not run, and still
 // demotes it.
 func TestClaudeWorkerInitKeepsCompaction(t *testing.T) {
+	t.Parallel()
 	init := fixtureInit(t, "claude-worker-turn-2.1.326.jsonl")
 	init["slash_commands"] = []string{"agents", "autocompact", "clear", "compact", "context", "model"}
 	caps := resolveFixture(t, fixtureWorkerSpec(t), init)
@@ -185,6 +189,7 @@ func TestClaudeWorkerInitKeepsCompaction(t *testing.T) {
 // in the turn (a Claude worker gets no steer) and runs /compact at idle,
 // not "the session catalog reports compaction unsupported".
 func TestClaudeWorkerHardCompactionEndToEnd(t *testing.T) {
+	t.Parallel()
 	h, _ := newCodexLeadHarness(t)
 	claude := h.opts.Backends[BackendClaude]
 	claude.Catalog = ClaudeCatalog()

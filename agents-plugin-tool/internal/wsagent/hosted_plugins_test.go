@@ -34,6 +34,7 @@ func setHostedPackage(t *testing.T, value string) {
 }
 
 func TestHostedWorkerMCPWarningPersists(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"chat": `{"backend":"claude","ws_tools":["tickets.query"]}`})
 	h.runner.Close()
 	const warning = "invalid hosted package; using wsflow."

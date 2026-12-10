@@ -19,6 +19,7 @@ func agyAuditLine(update string) string {
 }
 
 func TestAgyAuditUpdates(t *testing.T) {
+	t.Parallel()
 	_, adapter := newAgyMapper("acp-id").newAudit("audit-id")
 	at := time.Now()
 	ev := func(kind wsaudit.Kind, subkind string) wsaudit.Envelope {
@@ -77,6 +78,7 @@ func TestAgyAuditUpdates(t *testing.T) {
 }
 
 func TestAgyAuditToolIdentityOnReplay(t *testing.T) {
+	t.Parallel()
 	_, live := newAgyMapper("acp-id").newAudit("audit-id")
 	_, replay := newAgyMapper("acp-id").newAudit("audit-id")
 	at := time.Now()
@@ -104,6 +106,7 @@ func TestAgyAuditToolIdentityOnReplay(t *testing.T) {
 }
 
 func TestAgyAuditCapture(t *testing.T) {
+	t.Parallel()
 	thought := agyAuditLine(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private reasoning"}}`)
 	user := agyAuditLine(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"visible user text"}}`)
 	reply := agyAuditLine(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"visible reply text"}}`)
@@ -168,6 +171,7 @@ func TestAgyAuditCapture(t *testing.T) {
 }
 
 func TestAgyAuditThoughtAssemblyLossAndFlush(t *testing.T) {
+	t.Parallel()
 	_, adapter := newAgyMapper("acp-id").newAudit("audit-id")
 	t0 := time.Date(2026, 11, 24, 1, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Second)
@@ -237,6 +241,7 @@ func TestAgyAuditThoughtAssemblyLossAndFlush(t *testing.T) {
 }
 
 func TestAgyAuditThoughtCaptureCap(t *testing.T) {
+	t.Parallel()
 	thought := func(text string) string {
 		return agyAuditLine(fmt.Sprintf(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":%q}}`, text))
 	}
@@ -304,6 +309,7 @@ func TestAgyAuditThoughtCaptureCap(t *testing.T) {
 }
 
 func TestAgyAuditCapturesEveryKindFromRecordings(t *testing.T) {
+	t.Parallel()
 	names := []string{
 		"agy-1.5.10-hosted-lead.jsonl",
 		"agy-1.5.12-compaction-probe-1.jsonl",
@@ -400,6 +406,7 @@ func TestAgyAuditCapturesEveryKindFromRecordings(t *testing.T) {
 // the ring tools row carries wsaudit.NormalizeID(raw), covering a long >256B
 // ID (digested), a short literal ID, and a digest-shaped literal ID.
 func TestAgyRingCallIDMatchesTheAuditCallID(t *testing.T) {
+	t.Parallel()
 	long := "agy-call-" + strings.Repeat("x", 300)
 	short := "agy-short"
 	prefixed := wsaudit.DigestPrefix + "literal-id"
@@ -479,6 +486,7 @@ func TestAgyRingCallIDMatchesTheAuditCallID(t *testing.T) {
 // /compact) write a KindCompaction envelope with meta.estimated=true so
 // ApplyModelSeenCut marks Cut.Estimated=true and earlier events unseen.
 func TestAgyInferredCompactionCut(t *testing.T) {
+	t.Parallel()
 	thoughtLine := func(text string) string {
 		return agyAuditLine(fmt.Sprintf(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":%q}}`, text))
 	}

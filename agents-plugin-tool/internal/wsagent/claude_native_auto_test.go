@@ -15,6 +15,7 @@ import (
 var nativeAutoTestRules = []string{"mcp__ws__do", "mcp__ws__call", "mcp__ws__exec_list", "mcp__ws__exec_tail", "mcp__ws__exec_stop", "mcp__ws__todo_list"}
 
 func TestClaudeNativeAutoArgs(t *testing.T) {
+	t.Parallel()
 	spec := claudePluginLeadSpec(t)
 	spec.ApprovalStrategy = ApprovalStrategyNativeAuto
 	spec.Lead.PermissionMode = "auto"
@@ -73,6 +74,7 @@ func nativeAutoLeadHarness(t *testing.T) *leadHarness {
 	return h
 }
 func TestNativeAutoFreshLeadLaunchAndLegacyRejoin(t *testing.T) {
+	t.Parallel()
 	h := nativeAutoLeadHarness(t).start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	h.send(st.ID, "running")
@@ -113,6 +115,7 @@ func nativeAutoAssertExecModal(t *testing.T, h *leadHarness, id string) {
 	}
 }
 func TestNativeAutoLiveSelectionAndTrustedHello(t *testing.T) {
+	t.Parallel()
 	h := nativeAutoLeadHarness(t).start()
 	h.runner.SetEndpoint("http://127.0.0.1:1")
 	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite, permissionUser: true})
@@ -163,6 +166,7 @@ func TestNativeAutoLiveSelectionAndTrustedHello(t *testing.T) {
 	}
 }
 func TestNativeAutoLaunchFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"unwired", "empty", "error", "backend-failure"} {
 		t.Run(tc, func(t *testing.T) {
 			h := nativeAutoLeadHarness(t)
@@ -213,6 +217,7 @@ func (p *nativeAutoRecordingProc) recordExecLaunch(_ context.Context, call execj
 	return false, nil
 }
 func TestNativeAutoRecordExecLaunchRequiresLaunchProof(t *testing.T) {
+	t.Parallel()
 	r, dir, _, _ := approvalStrategyStore(t, false, `{"permission_level":"workdir-write","approval_strategy":"native_auto"}`)
 	r.opts.Backends = BuiltinBackendRegistrations()
 	r.SetEndpoint("http://127.0.0.1:1")
@@ -245,6 +250,7 @@ func TestNativeAutoRecordExecLaunchRequiresLaunchProof(t *testing.T) {
 }
 
 func TestNativeAutoKeepsOtherLeadRolesManual(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{companionRoleWork, companionRoleRigStudio, "child"} {
 		t.Run(role, func(t *testing.T) {
 			h := nativeAutoLeadHarness(t)
@@ -277,6 +283,7 @@ func TestNativeAutoKeepsOtherLeadRolesManual(t *testing.T) {
 	}
 }
 func TestNativeAutoLegacyBareAllowlistRejoinStaysManual(t *testing.T) {
+	t.Parallel()
 	h := nativeAutoLeadHarness(t)
 	callback := h.opts.LeadNativeAutoAllowedTools
 	h.opts.LeadNativeAutoAllowedTools = nil
@@ -301,6 +308,7 @@ func TestNativeAutoLegacyBareAllowlistRejoinStaysManual(t *testing.T) {
 // Ineligible children retain the manual worker launch policy; eligible children
 // inherit native auto under the Phase 2 child-strategy tests.
 func TestNativeAutoLeadDoesNotChangeWorkerPolicy(t *testing.T) {
+	t.Parallel()
 	h := nativeAutoLeadHarness(t)
 	before := h.opts.Backends[BackendClaude].WorkerAutoApprove
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {

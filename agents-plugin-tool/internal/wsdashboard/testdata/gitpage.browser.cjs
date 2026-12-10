@@ -201,6 +201,13 @@ async function gitSession(browser, theme, galW, base, project) {
   });
   assert.deepEqual([lay.gone, lay.tab, lay.fill], [[], false, true], `${tag}: one full-width panel ${JSON.stringify(lay)}`);
   assert.ok(lay.sub >= lay.ch20, `${tag}: the subject column measures at least 20ch ${JSON.stringify(lay)}`);
+  const chips = fr.locator('#glrows .gl-prov');
+  await chips.first().waitFor({ state: 'visible' });
+  assert.equal(await chips.count(), 1, tag + ': only one provenance chip');
+  assert.equal(await chips.textContent(), 'claude · opus');
+  assert.equal(await chips.getAttribute('title'), 'tier: large\nplaybook: delegate-implementer');
+  assert.equal(await fr.locator('#glrows .glr[data-i="0"] .gl-prov').count(), 1);
+  await shot(fr, 'git-provenance-badge-' + theme + '-' + view);
   await noOverflow(fr, `${tag} graph`);
 
   // 4. The dirty fixture's UNSTAGED row: right above HEAD, dashed into it,

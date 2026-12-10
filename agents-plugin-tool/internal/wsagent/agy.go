@@ -285,7 +285,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if err := agySeedEphemeralSlotAuth(spec); err != nil {
 		return nil, err
 	}
-	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "agy")
+	command, pre, resolvedBinary, err := registeredHarnessCommandFor(b.Command, "agy", spec.lookPath, spec.binaryResolver)
 	if err != nil {
 		return nil, fmt.Errorf("agy backend: %w", err)
 	}
@@ -298,7 +298,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	// attaches to the running process; startChild ignores cmd.
 	cmd := exec.Command(command, args...)
 	cmd.Dir = spec.workDir()
-	cmd.Env = harnessBinaryEnvironment(agyEnv(spec), resolvedBinary)
+	cmd.Env = harnessBinaryEnvironmentFor(agyEnv(spec), resolvedBinary, spec.binaryResolver)
 	if spec.Holder != nil {
 		spec.Holder.ringSkip = agyRingSkip
 		spec.Holder.ringPulse = agyRingPulse

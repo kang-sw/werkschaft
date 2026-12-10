@@ -16,6 +16,7 @@ import (
 )
 
 func TestQuotaContinuationHTTPAuthAndLifecycle(t *testing.T) {
+	t.Parallel()
 	env := newQuotaEnv(t, nil, 0)
 	id := env.createLead(BackendClaude)
 	handler := env.runner.Handler()
@@ -99,6 +100,7 @@ func TestQuotaContinuationHTTPAuthAndLifecycle(t *testing.T) {
 }
 
 func TestQuotaContinuationInputRaceDuringFire(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"Runner.Send", "Runner.PageInput", "PageInputAfterFenceBeforeMu"} {
 		t.Run(kind, func(t *testing.T) {
 			env := newQuotaEnv(t, map[string]string{
@@ -174,6 +176,7 @@ func TestQuotaContinuationInputRaceDuringFire(t *testing.T) {
 }
 
 func TestQuotaContinuationMailChangedAutoCancelAndDelivery(t *testing.T) {
+	t.Parallel()
 	env := newQuotaEnv(t, map[string]string{
 		wsconfig.ItemAgentQuotaContinuation + ".claude": "auto",
 	}, 0)
@@ -220,6 +223,7 @@ func TestQuotaContinuationMailChangedAutoCancelAndDelivery(t *testing.T) {
 }
 
 func TestQuotaContinuationHasPendingKickForStartForPublication(t *testing.T) {
+	t.Parallel()
 	env := newQuotaEnv(t, map[string]string{
 		wsconfig.ItemAgentQuotaContinuation + ".claude": "auto",
 	}, 0)

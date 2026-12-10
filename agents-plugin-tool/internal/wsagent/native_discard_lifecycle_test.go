@@ -65,6 +65,7 @@ func lifecyclePersisted(t *testing.T, r *Runner, id string, want bool) Record {
 }
 
 func TestNativeDiscardLifecycleHelperGuards(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"nil runner", "nil record", "lead", "holder", "stamped", "unsupported", "empty session", "empty root", "draining"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, p := lifecycleFixture(t)
@@ -106,6 +107,7 @@ func TestNativeDiscardLifecycleHelperGuards(t *testing.T) {
 }
 
 func TestNativeDiscardLifecycleStartupPaths(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"closeAtStart", "expiry", "dead"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, p := lifecycleFixture(t)
@@ -138,6 +140,7 @@ func TestNativeDiscardLifecycleStartupPaths(t *testing.T) {
 }
 
 func TestNativeDiscardLifecycleDeferredStartupHolder(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"success", "failure", "incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, p := lifecycleFixture(t)
@@ -199,11 +202,13 @@ func (p *lifecycleHeldProcess) Close() error {
 	return p.err
 }
 func (p *lifecycleHeldProcess) HolderInfo() (string, int, bool) { return "holder", 123, true }
+func (p *lifecycleHeldProcess) HolderKilled() bool              { return false }
 func (p *lifecycleHeldProcess) ReplayUntil(uint64, uint64)      {}
 func (p *lifecycleHeldProcess) StopError() error                { return p.err }
 func (p *lifecycleHeldProcess) Detach() bool                    { return false }
 
 func TestNativeDiscardLifecycleStopDeadHolder(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			r, b, rec, path := lifecycleFixture(t)
@@ -242,6 +247,7 @@ func TestNativeDiscardLifecycleStopDeadHolder(t *testing.T) {
 }
 
 func TestNativeDiscardLifecycleFinalizeDeadHolders(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"present", "absent", "failed"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, path := lifecycleFixture(t)
@@ -292,6 +298,7 @@ func TestNativeDiscardLifecycleFinalizeDeadHolders(t *testing.T) {
 }
 
 func TestNativeDiscardLifecycleUnattachedDeadHolder(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"success", "failure", "unknown before scan", "unknown after scan", "no manager"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, path := lifecycleFixture(t)
@@ -327,6 +334,7 @@ func TestNativeDiscardLifecycleUnattachedDeadHolder(t *testing.T) {
 }
 
 func TestNativeDiscardLifecycleDrainClosedProcess(t *testing.T) {
+	t.Parallel()
 	r, b, rec, path := lifecycleFixture(t)
 	closeDeadRecord(&rec, r.opts.Now(), deadCheckoutRefusal(rec.Root))
 	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
@@ -389,6 +397,7 @@ func TestNativeDiscardLifecycleDrainClosedProcess(t *testing.T) {
 }
 
 func TestNativeDiscardLifecycleHeldChildClose(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"closeOne", "closeCascade", "dead binding", "holderless dead binding", "transient", "failed holder stop"} {
 		t.Run(mode, func(t *testing.T) {
 			h, _ := configureHeldWorkerHarness(t)
@@ -490,6 +499,7 @@ func (b lifecycleDirectBackend) DiscardNativeSession(ctx context.Context, spec D
 }
 
 func TestNativeDiscardLifecycleRuntimeSubtree(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"expiry", "closeCascade"} {
 		t.Run(mode, func(t *testing.T) {
 			clk := newTestClock()
@@ -532,6 +542,7 @@ func TestNativeDiscardLifecycleRuntimeSubtree(t *testing.T) {
 }
 
 func TestNativeDiscardLifecycleSharedReferences(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"open other slot", "parked", "holder", "cold grace lead", "startup inventory", "expired lead", "own record", "other backend", "other session"} {
 		t.Run(mode, func(t *testing.T) {
 			r, b, rec, path := lifecycleFixture(t)
