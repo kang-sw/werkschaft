@@ -571,6 +571,7 @@ type pageAssetsData struct {
 	RemoteChatFile     string
 	UserAlertFile      string
 	AlarmCommandFile   string
+	PreviewRegionFile  string
 	AlertHistoryFile   string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
@@ -751,6 +752,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	remoteChatName, _ := asset(remoteChatAssetFor(snap))
 	userAlertName, _ := asset(userAlertAssetFor(snap))
 	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
+	previewRegionName, _ := asset(previewRegionAssetFor(snap))
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
@@ -890,6 +892,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			RemoteChatFile:      remoteChatName,
 			UserAlertFile:       userAlertName,
 			AlarmCommandFile:    alarmCommandName,
+			PreviewRegionFile:   previewRegionName,
 			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
