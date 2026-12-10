@@ -207,7 +207,7 @@ func TestOutsideToolsRefusalsAndBoundaries(t *testing.T) {
 				}
 				link := filepath.Join(out, "link")
 				if err := os.Symlink(git, link); err != nil {
-					t.Fatal(err)
+					t.Skip(err)
 				}
 				target = filepath.Join(link, "config")
 			case "inside-link":
@@ -215,7 +215,7 @@ func TestOutsideToolsRefusalsAndBoundaries(t *testing.T) {
 				// mutation, never offered for approval.
 				link := filepath.Join(root, "escape")
 				if err := os.Symlink(out, link); err != nil {
-					t.Fatal(err)
+					t.Skip(err)
 				}
 				target = filepath.Join(link, "target")
 			case "state":

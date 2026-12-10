@@ -204,17 +204,26 @@
   function regionCaptureRect(s, host, pageRect) {
     return regionProjectRect(s, pageRect, host);
   }
-  async function regionLiveCapture(s, job, host, rect) {
+  async function regionLiveCapture(s, job, host, expected) {
     // Keep the real IPC promise on the card even after a UI timeout/exit.
     // Releasing the UI wait must never allow overlapping native captures.
     while (s.card._pvCaptureFlight && job.active()) await job.wait(s.card._pvCaptureFlight);
     if (!job.active()) return null;
-    var delay = 40;
+    var delay = 40, rect;
     try {
       if (!await job.wait(regionChromeHide(s)) || !job.active()) return null;
       while (job.active()) {
         var flight = Promise.resolve().then(function () {
           if (!job.active()) return null;
+          // Every wait (prior IPC, chrome hide, busy retry) can move or clip
+          // the selection. Re-read immediately before IPC; preserve the
+          // content rect shared with lineage, or omit the raster.
+          var page = s.rect(), visible = regionVisibleRect(s);
+          page = page && visible && s.mod.intersectRect(page, visible);
+          var projection = page && regionCaptureRect(s, host, page);
+          var measured = projection && s.spec.measure(s, projection.pageRect);
+          if (!measured || ["x", "y", "width", "height"].some(function (key) { return measured[key] !== expected[key]; })) return null;
+          rect = projection.rect;
           return host.wsDaemonNativeCapture.capture({ rect: rect });
         }).catch(function () { return null; });
         s.card._pvCaptureFlight = flight;
@@ -250,7 +259,7 @@
     pageRect = pageRect && visible && s.mod.intersectRect(pageRect, visible);
     var host = regionCaptureHost(), projection = host && pageRect && regionCaptureRect(s, host, pageRect);
     if (host) pageRect = projection && projection.pageRect;
-    var rect = pageRect && s.spec.measure(s, pageRect), captureRect = projection && projection.rect;
+    var rect = pageRect && s.spec.measure(s, pageRect);
     if (!rect) return Promise.resolve(null);
     var job = regionWork(s);
     var out = { rect: rect, image: null, raster: host ? "capture-failed" : "browser-fallback", rasterPending: !!host, lineage: null, lineageState: "unavailable", lineagePending: true };
@@ -263,7 +272,7 @@
       out.lineageState = value ? "ok" : "unavailable";
       publish();
     });
-    var raster = host ? regionLiveCapture(s, job, host, captureRect).then(function (value) {
+    var raster = host ? regionLiveCapture(s, job, host, rect).then(function (value) {
       out.rasterPending = false;
       if (value) { out.image = value.image; out.density = value.density; out.raster = "ok"; }
       publish();

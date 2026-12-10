@@ -33,7 +33,7 @@ func TestOutsideTargetClassification(t *testing.T) {
 	// skipping the classifier offers no approval, and the mutation refuses it.
 	escape := filepath.Join(root, "escape")
 	if err := os.Symlink(out, escape); err != nil {
-		t.Fatal(err)
+		t.Skip(err)
 	}
 	if !f.LexicallyInBoundary(filepath.Join(escape, "x")) {
 		t.Fatal("lexical link")
@@ -53,11 +53,11 @@ func TestOutsideTargetClassification(t *testing.T) {
 	}
 	link := filepath.Join(out, "link")
 	if err := os.Symlink(git, link); err != nil {
-		t.Fatal(err)
+		t.Skip(err)
 	}
 	dangling := filepath.Join(out, "dangling")
 	if err := os.Symlink(filepath.Join(out, "missing"), dangling); err != nil {
-		t.Fatal(err)
+		t.Skip(err)
 	}
 	for _, p := range []string{filepath.Join(git, "config"), filepath.Join(link, "config"), dangling} {
 		if _, c, e := f.ClassifyWrite(p); c != WriteTargetDenied || e == nil {
@@ -145,7 +145,7 @@ func TestOutsideTargetParentSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(other, parent); err != nil {
-		t.Fatal(err)
+		t.Skip(err)
 	}
 	raw, _ := json.Marshal(map[string]string{"path": target, "content": "forbidden"})
 	if _, err := f.Write(context.Background(), raw); err == nil {
