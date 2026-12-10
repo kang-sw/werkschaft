@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // renderPendingNote resolves the marker at the last possible point before a
@@ -55,6 +56,12 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 	}
 	if cause == RestoreCompaction && c.installedCatalogHash != "" {
 		bundle = wscompact.DedupToolCatalog(bundle, c.installedCatalogHash)
+	}
+	if cause == RestoreCompaction && c.scratchWrites {
+		scratch := c.r.scratchBinding(rec)
+		if n, ok := wsstate.ScratchOccupancy(scratch.RootReplyID); scratch.Enabled() && ok && n > wsstate.ScratchWarnBytes {
+			bundle = insertBeforeRestoreClose(bundle, fmt.Sprintf("Scratchpad `%s` uses approximately %.1f GiB; remove files no longer needed.", scratch.SessionDir(), float64(n)/(1<<30)))
+		}
 	}
 	bundle = insertBeforeRestoreClose(bundle, c.r.CollectionRestoreState(rec.ReplyID))
 	if c.installedWhiteboardGuidance {

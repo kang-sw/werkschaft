@@ -105,8 +105,6 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if !durable {
 		holder = &holderChild{host: c.r.opts.Holders, table: &c.r.holders, session: holderSession{Kind: holderKindLead, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir(), Label: rec.Profile}}
 	}
-	instructions := ""
-	instrBytes := 0
 	if attach {
 		holder.id, holder.skipTo = rec.HolderID, rec.HolderSeq
 	} else {
@@ -122,19 +120,6 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		// A resume, compaction rotation, or harness switch never launches a
 		// Brain on a persona head older than the active companion persona.
 		rec = c.refreshCompanionPrompt(rec)
-		if life.ComposedLeadInstructions {
-			// Written on every launch, --resume included, so each process
-			// carries the key and the manual in its prompt. Pi leads get
-			// them from their extension, or from its bridge fallback
-			// (writePiLeadBridge, LeadSpec.Manual).
-			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
-				if instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec); err != nil {
-					return err
-				}
-			} else if instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands); err != nil {
-				return err
-			}
-		}
 		// One step with the check that the session is still the daemon's:
 		// the row written here names no process and is not stopped, so a
 		// terminal login is refused from now until the process it gets has
@@ -157,22 +142,20 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var injectedBytes int
 	var hasInjectedBytes bool
 	spec := StartSpec{
-		lookPath:          c.r.lookPathFn(),
-		binaryResolver:    c.r.harnessResolver(),
-		Root:              rec.Root,
-		Dir:               c.dir,
-		Profile:           def,
-		Model:             rec.Model,
-		Provider:          rec.Provider,
-		Effort:            rec.Effort,
-		AccountSlotID:     c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir:  c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
-		SessionID:         rec.SessionID,
-		Cwd:               rec.Cwd,
-		SessionFile:       rec.SessionFile,
-		Instructions:      instructions,
-		instructionsBytes: instrBytes,
-		Holder:            holder,
+		lookPath:         c.r.lookPathFn(),
+		binaryResolver:   c.r.harnessResolver(),
+		Root:             rec.Root,
+		Dir:              c.dir,
+		Profile:          def,
+		Model:            rec.Model,
+		Provider:         rec.Provider,
+		Effort:           rec.Effort,
+		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		SessionID:        rec.SessionID,
+		Cwd:              rec.Cwd,
+		SessionFile:      rec.SessionFile,
+		Holder:           holder,
 		// A hosted lead delegates through agent.spawn only. A rejoin builds
 		// no command line; the replayed init's shape shows whether the
 		// running process was started without the tool.
@@ -329,6 +312,8 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if spec.MCPSession != nil {
 		if !durable {
 			c.bindExternalLeadMCP(spec.MCPSession, rec)
+		} else {
+			c.bindMCPFileWrites(spec.MCPSession, rec, level)
 		}
 		c.r.markMCPDashboardControl(rec.ReplyID, dashboardControlEffective)
 	}
@@ -394,6 +379,29 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	if !attach {
 		c.decideFSCutover(rec, def, &spec, level)
+	}
+	c.decideScratchWrites(rec, def, &spec, level)
+	if !attach {
+		if life.ComposedLeadInstructions {
+			instructions := ""
+			instrBytes := 0
+			// Written on every launch, --resume included, so each process
+			// carries the key and the manual in its prompt. Pi leads get
+			// them from their extension, or from its bridge fallback
+			// (writePiLeadBridge, LeadSpec.Manual).
+			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
+				instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec)
+			} else {
+				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites))
+			}
+			if err != nil {
+				c.r.revokeToken(rec.ReplyID)
+				c.spawning = false
+				c.writeRegistration()
+				return err
+			}
+			spec.Instructions, spec.instructionsBytes = instructions, instrBytes
+		}
 	}
 	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
 	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && c.r.opts.LeadNativeAutoAllowedTools != nil {

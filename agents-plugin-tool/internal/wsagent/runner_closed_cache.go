@@ -302,6 +302,7 @@ func (r *Runner) removeClosedLocked(id string) {
 	if rec, ok := r.closedRecordLocked(id); ok {
 		r.unindexChildLocked(rec)
 	}
+	delete(r.scratchRoots, id)
 	delete(r.closed, id)
 	delete(r.closedRows, id)
 	delete(r.closedIndex, id)

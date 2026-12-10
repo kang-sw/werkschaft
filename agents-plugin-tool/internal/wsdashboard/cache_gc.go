@@ -63,6 +63,7 @@ type CacheGCConfig struct {
 	BinKeep        int
 	BinMaxAge      time.Duration
 
+	ScratchTTL      time.Duration
 	ProjTTL         time.Duration
 	SharedDocsTTL   time.Duration
 	ProjMaxBytes    int64
@@ -80,6 +81,7 @@ func DefaultCacheGCConfig() CacheGCConfig {
 		RollbackMaxAge:  cacheGCRollbackMaxAge,
 		BinKeep:         cacheGCBinKeep,
 		BinMaxAge:       cacheGCBinMaxAge,
+		ScratchTTL:      wsstate.ScratchIdleTTL,
 		ProjTTL:         wsstate.GCProjTTL,
 		SharedDocsTTL:   wsstate.GCSharedDocsTTL,
 		ProjMaxBytes:    wsstate.GCMaxBytes,
@@ -439,7 +441,7 @@ func cacheRootOf(dir string) (string, bool) {
 }
 
 // runCacheGC runs one pass over the cache root's large areas. It reads a
-// session registration only for a dead-worktree candidate.
+// session registry at most once, shared by project and scratch protection.
 func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if !cfg.Enabled {
 		return
@@ -470,6 +472,16 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	removed += binRemoved
 	var registered []Registration
 	var registeredRead, registeredUncertain bool
+	// One registry read per pass serves both the dead-worktree guard and the
+	// scratch liveness set.
+	loadRegistered := func() {
+		if !registeredRead {
+			var err error
+			registered, err = readRegistrations(d.dir, func(string, error) { registeredUncertain = true })
+			registeredUncertain = registeredUncertain || err != nil
+			registeredRead = true
+		}
+	}
 	res := wsstate.GCProjects(root, wsstate.GCOptions{
 		Now:             cfg.now,
 		Grace:           cfg.grace(),
@@ -479,12 +491,7 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 		DeadWorktreeAge: cfg.DeadWorktreeAge,
 		Stop:            stopped,
 		SessionActive: func(worktreePath string) bool {
-			if !registeredRead {
-				var err error
-				registered, err = readRegistrations(d.dir, func(string, error) { registeredUncertain = true })
-				registeredUncertain = registeredUncertain || err != nil
-				registeredRead = true
-			}
+			loadRegistered()
 			// A registry that cannot be read in full cannot prove a worktree
 			// unreferenced: keep the directory (fail closed).
 			if registeredUncertain {
@@ -500,6 +507,33 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	})
 	if d.log != nil && (removed > 0 || res.Entries > 0) {
 		fmt.Fprintf(d.log, "dashboard: cache gc removed %d staged/rollback entries, %d proj entries (%d bytes, %d dead worktrees)\n", removed, res.Entries, res.Bytes, res.DeadWorktrees)
+	}
+	if stopped() {
+		return
+	}
+	// Scratch liveness is the daemon's registry rule (regLive: live heartbeat
+	// or runner-owned live); stopped and ended sessions follow the idle TTL. An
+	// unreadable registry makes GCScratch delete nothing (fail closed).
+	loadRegistered()
+	live := map[string]bool{}
+	now := cfg.now()
+	for _, reg := range registered {
+		if d.regLive(reg, now) {
+			live[reg.ReplyID] = true
+		}
+	}
+	scratch := wsstate.GCScratch(root, wsstate.ScratchGCOptions{
+		Now:           cfg.now,
+		Grace:         cfg.grace(),
+		TTL:           cfg.ScratchTTL,
+		Stop:          stopped,
+		LiveUncertain: registeredUncertain,
+		Live: func(id string) bool {
+			return live[id] || (d.index != nil && d.index.opts.OwnedLive != nil && d.index.opts.OwnedLive(id))
+		},
+	})
+	if d.log != nil && scratch.Entries > 0 {
+		fmt.Fprintf(d.log, "dashboard: cache gc removed %d scratch entries (%d bytes)\n", scratch.Entries, scratch.Bytes)
 	}
 	if d.onCacheGC == nil || stopped() {
 		return

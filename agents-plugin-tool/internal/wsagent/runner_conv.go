@@ -163,6 +163,7 @@ type conv struct {
 	actionNeeded string
 	// Worker permission projection is transient. Explicit selection lives in
 	// permission.json; a legacy-derived value is recomputed at each launch.
+	scratchWrites          bool // loop-owned, in-memory effective launch surface
 	workerForwards         bool
 	workerAllowedTools     []string
 	workerPermissionLevel  PermissionLevel
