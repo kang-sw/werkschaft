@@ -225,10 +225,13 @@ func TestGitCommitMergeRefusalPreservesContent(t *testing.T) {
 			if !failed || !strings.Contains(text, want) {
 				t.Fatalf("want %s refusal, got %s", want, text)
 			}
-			if kind != "unresolved" && kind != "branch mismatch" && !strings.Contains(text, "existing paths grant") && !strings.Contains(text, "adding them to paths") {
+			if kind != "unresolved" && kind != "branch mismatch" && kind != "missing merge state" && !strings.Contains(text, "existing paths grant") && !strings.Contains(text, "adding them to paths") {
 				t.Fatalf("missing explicit-grant recovery: %s", text)
 			}
 			if kind == "missing merge state" {
+				if !strings.Contains(text, "unstage the unrelated path") || strings.Contains(text, "MERGE_HEAD") || strings.Contains(text, "automatic merge admission") {
+					t.Fatalf("missing merge state kept merge machinery wording: %s", text)
+				}
 				if head := strings.TrimSpace(string(runGitOutput(t, f.root, "rev-parse", "HEAD"))); head != f.ours {
 					t.Fatal("HEAD moved")
 				}
@@ -239,6 +242,51 @@ func TestGitCommitMergeRefusalPreservesContent(t *testing.T) {
 				t.Fatal("refusal changed staged bytes/modes")
 			}
 		})
+	}
+}
+
+// TestGitCommitUnrelatedStagedPathOmitsMergeWording pins the non-merge refusal:
+// on an ordinary branch an unrelated staged path must be resolved by unstaging
+// it or naming it in paths, without MERGE_HEAD or merge-admission jargon the
+// checkout never entered.
+func TestGitCommitUnrelatedStagedPathOmitsMergeWording(t *testing.T) {
+	useLeadProfile(t)
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
+	root := t.TempDir()
+	initGit(t, root)
+	runGit(t, root, "config", "commit.gpgsign", "false")
+	mustWrite(t, root, "keep.txt", "keep\n")
+	mustWrite(t, root, "offtopic.txt", "off topic\n")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "base")
+	mustWrite(t, root, "keep.txt", "keep edited\n")
+	mustWrite(t, root, "offtopic.txt", "staged off topic\n")
+	runGit(t, root, "add", "offtopic.txt")
+	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
+	request := map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "git.commit", "arguments": map[string]any{
+			"paths": []string{"keep.txt"}, "expected_branch": headBranch(t, root), "format": "text",
+			"title": "feat: scoped", "ai_context": []string{"Commit only the named path."},
+		}},
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := serveStdioWithSession(t, server, root, string(raw)+"\n", &out); err != nil {
+		t.Fatal(err)
+	}
+	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
+	text, failed := toolText(t, byID["1"]), toolIsError(t, byID["1"])
+	if !failed || !strings.Contains(text, "refusing to commit unrelated staged path") ||
+		!strings.Contains(text, "unstage the unrelated path or include it in paths") ||
+		strings.Contains(text, "MERGE_HEAD") || strings.Contains(text, "automatic merge admission") {
+		t.Fatalf("refusal = %s (isError=%v)", text, failed)
 	}
 }
 

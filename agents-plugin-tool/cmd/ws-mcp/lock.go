@@ -48,7 +48,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts := lockControllerOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr}
 	opts.Remote.Probe = probe
 	fs.StringVar(&opts.Remote.Profile, "profile", "", "global remote SSH profile")
-	fs.StringVar(&opts.Remote.Project, "project", "", "remote project name")
+	fs.StringVar(&opts.Remote.Project, "project", "", "remote project name (default: repository or worktree name)")
 	fs.StringVar(&opts.Remote.Worktree, "worktree", "", "source worktree (default current directory)")
 	fs.StringVar(&opts.Cwd, "cwd", "", "relative remote working directory")
 	fs.StringVar(&opts.Remote.SSHProgram, "ssh-program", "", "")
@@ -321,7 +321,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	if opts.ETA != "" {
 		if _, err = time.ParseDuration(opts.ETA); err != nil {
-			return fail(2, fmt.Errorf("invalid eta: %w", err))
+			return fail(2, fmt.Errorf("invalid eta %q: expected a Go duration like \"15m\" or \"1h30m\" (%w)", opts.ETA, err))
 		}
 	}
 	if opts.LockRoot == "" {

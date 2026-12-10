@@ -69,6 +69,7 @@ func TestExecLockedValidation(t *testing.T) {
 		{"shell args", map[string]any{"cmd": "echo", "args": []any{}}, "args requires exe"},
 		{"lane", map[string]any{"exe": "echo", "lane": "../lane"}, "invalid lane"},
 		{"eta", map[string]any{"exe": "echo", "eta": "soon"}, "invalid eta"},
+		{"eta hint", map[string]any{"exe": "echo", "eta": "5-15 minutes"}, "expected a Go duration"},
 		{"empty eta", map[string]any{"exe": "echo", "eta": ""}, "invalid eta"},
 		{"profile", map[string]any{"exe": "echo", "profile": "builder"}, "exec.locked: unknown remote profile"},
 		{"sync", map[string]any{"exe": "echo", "sync_dirs": []any{"src"}}, "sync_dirs requires a remote profile"},

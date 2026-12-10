@@ -30,6 +30,10 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 	}{
 		{"dest local", map[string]any{"exe": "remote", "fetch_dest": "copies"}, "requires"},
 		{"dest no fetch", map[string]any{"exe": "remote", "profile": "builder", "fetch_dest": "copies"}, "requires"},
+		{"dest dot no fetch", map[string]any{"exe": "remote", "profile": "builder", "fetch_dest": "."}, "requires"},
+		{"dest dotdot", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": ".."}, "relative"},
+		{"dest dot parent", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": "a/.."}, "relative"},
+		{"dest slash dot", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": "/."}, "relative"},
 		{"dest traversal", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": "../bad"}, "relative"},
 		{"dest absolute", map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": "/bad"}, "relative"},
 		{"dest hold", map[string]any{"exe": "remote", "mode": "hold", "profile": "builder", "fetch_dest": "copies"}, "hold"},
@@ -56,6 +60,12 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 	spec, err := lockedLaunchSpec(map[string]any{"exe": "target-only", "profile": "builder", "sync_dirs": []any{"src"}, "fetch_dest": "copies", "fetch_paths": []string{"out/bin"}, "sync_excludes": []any{"cache/"}})
 	if err != nil || spec.FetchDest != "copies" || spec.Profile != "builder" || len(spec.Sync) != 1 || len(spec.Fetch) != 1 || len(spec.SyncExcludes) != 1 || spec.SyncExcludes[0] != "cache/" {
 		t.Fatalf("%+v %v", spec, err)
+	}
+	for _, dest := range []string{".", "./"} {
+		rooted, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "builder", "fetch_paths": []string{"out"}, "fetch_dest": dest})
+		if err != nil || rooted.FetchDest != "" {
+			t.Fatalf("fetch_dest %q: %+v %v", dest, rooted, err)
+		}
 	}
 	typed, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "builder", "sync_excludes": []string{"cache/"}})
 	if err != nil || len(typed.SyncExcludes) != 1 {

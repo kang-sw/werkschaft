@@ -133,6 +133,9 @@ func (c Client) Commit(ctx context.Context, root string, opts CommitOptions) (Co
 			if errors.As(err, &grantErr) {
 				return CommitResult{}, fmt.Errorf("merge commit refused: %w", grantErr)
 			}
+			if errors.Is(err, errNoMergeInProgress) {
+				return CommitResult{}, fmt.Errorf("%w; unstage the unrelated path or include it in paths", statusErr)
+			}
 			return CommitResult{}, fmt.Errorf("%w; automatic merge admission unavailable: %v; include the intended staged paths in the existing paths grant explicitly", statusErr, err)
 		}
 		opts.Paths = append(opts.Paths, admitted...)

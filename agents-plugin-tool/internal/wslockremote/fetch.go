@@ -46,6 +46,7 @@ func FetchPathsStatusWithFilters(ctx context.Context, op Opener, localRoot strin
 // FetchPathsStatusToWithFilters combines a confined destination prefix with
 // server-side Includes/Excludes filters applied before packing files.
 func FetchPathsStatusToWithFilters(ctx context.Context, op Opener, localRoot string, paths []string, dest string, filters FetchFilters) wslock.FetchStatus {
+	dest = NormalizeFetchDest(dest)
 	status := wslock.FetchStatus{Dest: dest, State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
 	if err := filters.Validate(); err != nil {
 		status.State, status.Error = wslock.FetchFailed, err.Error()
@@ -181,6 +182,8 @@ func serveTarPull(ctx context.Context, ch *Channel, root, name string, filters F
 }
 
 // ValidateFetchDest keeps destination prefixes local to remote fetch requests.
+// The root-naming forms "." and "./" pass like the empty prefix, but a caller
+// that named any destination still needs the profile and fetch paths.
 func ValidateFetchDest(profile string, paths []string, dest string) error {
 	if dest == "" {
 		return nil
@@ -188,8 +191,22 @@ func ValidateFetchDest(profile string, paths []string, dest string) error {
 	if profile == "" || len(paths) == 0 {
 		return fmt.Errorf("fetch_dest requires a remote profile and fetch_paths")
 	}
+	if NormalizeFetchDest(dest) == "" {
+		return nil
+	}
 	if _, err := ValidateRelPath(dest); err != nil {
 		return fmt.Errorf("fetch_dest: %w", err)
 	}
 	return nil
+}
+
+// NormalizeFetchDest maps the root-naming fetch destinations "." and "./" to
+// the empty worktree-root prefix. Every other value is returned unchanged for
+// ValidateFetchDest to accept or refuse; traversal, absolute and backslash
+// forms never normalize.
+func NormalizeFetchDest(dest string) string {
+	if dest == "." || dest == "./" {
+		return ""
+	}
+	return dest
 }

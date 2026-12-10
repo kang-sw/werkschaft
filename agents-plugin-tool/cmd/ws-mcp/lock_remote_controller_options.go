@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 type lockRemoteOptions struct {
@@ -60,6 +61,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if err := wslockremote.ValidateFetchDest(opts.Remote.Profile, opts.Remote.Fetch, opts.Remote.FetchDest); err != nil {
 		return wslockremote.Profile{}, s, err
 	}
+	opts.Remote.FetchDest = wslockremote.NormalizeFetchDest(opts.Remote.FetchDest)
 	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
 	if !ok {
 		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
@@ -99,7 +101,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if _, err = resolveLockRemoteBinary(p); err != nil {
 		return p, s, err
 	}
-	if opts.Remote.Probe && opts.Remote.Project == "" {
+	if strings.TrimSpace(opts.Remote.Project) == "" {
 		worktree := opts.Remote.Worktree
 		if worktree == "" {
 			worktree = "."
@@ -108,7 +110,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		if e != nil {
 			return p, s, e
 		}
-		opts.Remote.Project = filepath.Base(abs)
+		opts.Remote.Project = defaultLockRemoteProject(abs)
 	}
 	project := wslockremote.SafeSegment(opts.Remote.Project)
 	if project == "" {
@@ -149,7 +151,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	}
 	if opts.ETA != "" {
 		if _, err = time.ParseDuration(opts.ETA); err != nil {
-			return p, s, fmt.Errorf("invalid eta: %w", err)
+			return p, s, fmt.Errorf("invalid eta %q: expected a Go duration like \"15m\" or \"1h30m\" (%w)", opts.ETA, err)
 		}
 	}
 	if len(opts.Payload) == 0 || opts.Payload[0] == "" {
@@ -302,6 +304,17 @@ func validateLockRemoteStartFrame(s wslockremote.Control) error {
 		return fmt.Errorf("remote start payload (%d bytes) exceeds max frame size (%d bytes)", len(raw), wslockremote.MaxFramePayload)
 	}
 	return nil
+}
+
+// defaultLockRemoteProject derives the implicit remote project the same way
+// ws/exec.locked does: the git common-root basename, so linked worktrees of a
+// repository share its remote cache. A folder Git does not recognize as a
+// repository falls back to the worktree's own basename.
+func defaultLockRemoteProject(absWorktree string) string {
+	if _, project, _, err := wsstate.NewManager(wsstate.Options{}).Resolve(absWorktree); err == nil && project.RepoBasename != "" {
+		return project.RepoBasename
+	}
+	return filepath.Base(absWorktree)
 }
 
 func parseLockRemoteEnv(envJSON string, base map[string]string) (map[string]string, error) {
