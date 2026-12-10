@@ -164,7 +164,14 @@
       "registered_at": "2026-11-14T11:13:55Z"
     },
     "261114-feat-ws-live-reasoning-summary": {
-      "registered_at": "2026-11-14T11:47:01Z"
+      "registered_at": "2026-11-14T11:47:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-10T10:31:45Z"
+      }
     },
     "261114-feat-ws-prompt-refusal-conversation-notice": {
       "registered_at": "2026-11-14T12:34:19Z"
