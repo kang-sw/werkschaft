@@ -144,6 +144,7 @@ func TestSettingsTierRoutingBundleRenameReferences(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"structured_overrides":{"agent.tier_routing":`+project+`}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
+		wsconfig.InvalidatePath(path)
 		_, revision, err := wsconfig.LoadTierRoutingRevision(opts)
 		if err != nil {
 			t.Fatal(err)
