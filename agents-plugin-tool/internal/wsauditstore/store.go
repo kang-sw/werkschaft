@@ -230,20 +230,21 @@ type Store struct {
 	pins     map[string]int            // refcounted active captures, by dir name
 	total    int64
 
-	archiveTemps     map[string]int64 // failed private-temp cleanup, writer owned
-	archiveDeleted   map[string]bool  // explicit deletions fence in-flight archive scans
-	segments         *segmentInventory
-	retentionStarted bool            // registry startup gate, writer owned
-	retentionPending bool            // coalesced byte-pressure work, writer owned
-	retentionStall   *retentionStall // writer-owned no-progress RAW backoff
-	retentionPasses  uint64          // writer-owned diagnostic count
-	rawCapReported   bool            // writer owned; current RAW cap episode logged
-	inventoryReady   bool            // writer owned
-	sweepDeferred    bool            // writer owned
-	scanCancel       context.CancelFunc
-	scanDone         chan struct{}
-	scanWG           sync.WaitGroup
-	scanErrors       atomic.Uint64
+	archiveTemps         map[string]int64 // failed private-temp cleanup, writer owned
+	archiveDeleted       map[string]bool  // explicit deletions fence in-flight archive scans
+	segments             *segmentInventory
+	retentionStarted     bool            // registry startup gate, writer owned
+	retentionPending     bool            // coalesced byte-pressure work, writer owned
+	retentionStall       *retentionStall // writer-owned no-progress RAW backoff
+	retentionPasses      uint64          // writer-owned diagnostic count
+	retentionFastLatches uint64          // writer-owned diagnostic count
+	rawCapReported       bool            // writer owned; current RAW cap episode logged
+	inventoryReady       bool            // writer owned
+	sweepDeferred        bool            // writer owned
+	scanCancel           context.CancelFunc
+	scanDone             chan struct{}
+	scanWG               sync.WaitGroup
+	scanErrors           atomic.Uint64
 
 	idx        *indexLog                 // writer goroutine only
 	dirty      map[*sessionInfo]struct{} // rings with pending control lines; writer only

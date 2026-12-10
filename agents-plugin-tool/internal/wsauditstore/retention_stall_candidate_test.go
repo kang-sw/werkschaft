@@ -53,6 +53,192 @@ func countStallProbes(t *testing.T, s *Store) (*stallProbeCounts, func()) {
 	return counts, restore
 }
 
+func TestRetentionStallFastRelatchWithoutCandidates(t *testing.T) {
+	s, clock, _ := retentionFixture(t)
+	for seq := uint64(1); seq <= 14; seq++ {
+		retentionPayload(t, s, "parked", seq, false)
+	}
+	mustAppend(t, s, sourced("delete", 1, wsaudit.KindToolResult))
+	flush(t, s)
+	retentionRun(t, s)
+	var before retentionStall
+	var fast uint64
+	windowWriter(t, s, func() error {
+		if s.retentionStall == nil || s.segments.freezableCandidates() != 0 {
+			return fmt.Errorf("fixture needs a zero-candidate stall")
+		}
+		before, fast = *s.retentionStall, s.retentionFastLatches
+		return nil
+	})
+	start := retentionPassCount(t, s)
+	probes, restore := countStallProbes(t, s)
+	clock.Advance(10 * time.Second)
+	beforeIO := wsstate.FileIOCounters()
+	if err := s.DeleteSession(context.Background(), "delete"); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, s)
+	assertRetentionPassDelta(t, s, start, 0)
+	windowWriter(t, s, func() error {
+		stall := s.retentionStall
+		if stall == nil || !stall.ageDue.Equal(before.ageDue) || !stall.recheck.Equal(before.recheck) || s.retentionFastLatches != fast+1 {
+			return fmt.Errorf("delete failed to fast re-latch with original deadlines")
+		}
+		if s.segments.rawSize() <= s.limits.EffectiveRawBytes() || s.segments.freezableCandidates() != 0 {
+			return fmt.Errorf("delete fixture lost protected soft excess")
+		}
+		return nil
+	})
+	diff := diffIOCounters(beforeIO, wsstate.FileIOCounters())
+	// Only the append/read handle closes and RAW/archive directory deletions.
+	if diff["file_io_total"] != 4 || diff["file_io_close"] != 2 || diff["file_io_remove_all"] != 2 {
+		t.Fatalf("delete I/O=%v, want two closes + two remove_all operations", diff)
+	}
+	if probes.head.Load() != 0 || probes.dir.Load() != 0 || probes.file.Load() != 0 {
+		t.Fatalf("fast re-latch probed disk: head=%d dir=%d file=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load())
+	}
+	restore()
+	clock.Advance(before.recheck.Sub(clock.Now()))
+	flush(t, s) // the original deadline, rather than a minute after deletion
+	assertRetentionPassDelta(t, s, start, 1)
+	retentionAccounting(t, s)
+}
+
+func TestRetentionStallNewLiveSessionsFastRelatch(t *testing.T) {
+	s, clock, _ := retentionFixture(t)
+	for _, session := range []string{"parked-a", "parked-b"} {
+		for seq := uint64(1); seq <= 8; seq++ {
+			retentionPayload(t, s, session, seq, false)
+		}
+	}
+	flush(t, s)
+	retentionRun(t, s)
+	var before retentionStall
+	var fast uint64
+	windowWriter(t, s, func() error {
+		if s.retentionStall == nil || s.segments.freezableCandidates() != 0 {
+			return fmt.Errorf("fixture needs a zero-candidate stall")
+		}
+		before, fast = *s.retentionStall, s.retentionFastLatches
+		return nil
+	})
+	start := retentionPassCount(t, s)
+	probes, restore := countStallProbes(t, s)
+	for n := 0; n < 4; n++ {
+		clock.Advance(time.Second)
+		mustAppend(t, s, sourced(fmt.Sprintf("new-%d", n), 1, wsaudit.KindToolResult))
+		flush(t, s)
+		windowWriter(t, s, func() error {
+			stall := s.retentionStall
+			if stall == nil || !stall.ageDue.Equal(before.ageDue) || !stall.recheck.Equal(before.recheck) || s.retentionFastLatches <= fast {
+				return fmt.Errorf("new session failed to fast re-latch with original deadlines")
+			}
+			fast = s.retentionFastLatches
+			entries, _ := s.segments.snapshot(fmt.Sprintf("new-%d", n))
+			if len(entries) != 1 || entries[0].sealed || s.segments.freezableCandidates() != 0 {
+				return fmt.Errorf("new session must have only an unsealed tail")
+			}
+			return nil
+		})
+	}
+	assertRetentionPassDelta(t, s, start, 0)
+	if probes.head.Load() != 0 {
+		t.Fatalf("new unsealed sessions caused %d header probes", probes.head.Load())
+	}
+	// Their first rotation may conservatively cost a pass: no cached alive
+	// metadata yet exists, so their floor is still MaxUint64.
+	restore()
+	retentionAccounting(t, s)
+}
+
+func TestRetentionStallFastRelatchCarriesArchiveAgeDue(t *testing.T) {
+	s, clock, _ := retentionFixture(t)
+	windowWriter(t, s, func() error {
+		s.limits.Retention = 30 * time.Second
+		s.opts.IsAlive = func(session string) bool { return session != "closed" }
+		return nil
+	})
+	retentionPayload(t, s, "closed", 1, false)
+	retentionPayload(t, s, "closed", 2, true)
+	for seq := uint64(1); seq <= 14; seq++ {
+		retentionPayload(t, s, "parked", seq, false)
+	}
+	mustAppend(t, s, sourced("delete", 1, wsaudit.KindToolResult))
+	flush(t, s)
+	retentionRun(t, s)
+	retentionRun(t, s)
+	var before retentionStall
+	var fast uint64
+	windowWriter(t, s, func() error {
+		if s.retentionStall == nil || s.retentionStall.ageDue.IsZero() || !s.retentionStall.ageDue.Before(s.retentionStall.recheck) {
+			return fmt.Errorf("fixture needs archive ageDue before backoff")
+		}
+		before, fast = *s.retentionStall, s.retentionFastLatches
+		return nil
+	})
+	start := retentionPassCount(t, s)
+	clock.Advance(10 * time.Second)
+	if err := s.DeleteSession(context.Background(), "delete"); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, s)
+	assertRetentionPassDelta(t, s, start, 0)
+	windowWriter(t, s, func() error {
+		if s.retentionStall == nil || !s.retentionStall.ageDue.Equal(before.ageDue) || !s.retentionStall.recheck.Equal(before.recheck) || s.retentionFastLatches != fast+1 {
+			return fmt.Errorf("fast re-latch lost the archive deadline or backoff")
+		}
+		return nil
+	})
+	if raw, archive := retentionHasSeq(s, "closed", 1); raw || !archive {
+		t.Fatalf("pre-deadline archive: RAW=%v archive=%v", raw, archive)
+	}
+	clock.Advance(before.ageDue.Sub(clock.Now()))
+	flush(t, s)
+	assertRetentionPassDelta(t, s, start, 1)
+	if raw, archive := retentionHasSeq(s, "closed", 1); raw || archive {
+		t.Fatalf("carried ageDue did not evict archive: RAW=%v archive=%v", raw, archive)
+	}
+	retentionAccounting(t, s)
+}
+
+func TestRawCapDeleteSamplesEpisodeBeforeNextAppend(t *testing.T) {
+	s, _, log := stalledRetentionFixture(t)
+	if n := strings.Count(log.String(), "RAW cap:"); n != 1 {
+		t.Fatalf("initial reports=%d, want 1", n)
+	}
+	// Both jobs run inside one writer callback, so no batch-end retention can
+	// sample RAW <= target between deletion and the append crossing the cap.
+	windowWriter(t, s, func() error {
+		start := s.retentionPasses
+		reply := make(chan jobResult, 1)
+		s.handle(job{kind: jobDelete, session: "parked", reply: reply})
+		if err := (<-reply).err; err != nil {
+			return err
+		}
+		if s.rawCapReported || s.segments.rawSize() > s.limits.EffectiveRawBytes() {
+			return fmt.Errorf("delete job did not end the RAW cap episode")
+		}
+		it := sourced("replacement", 1, wsaudit.KindToolResult)
+		it.Out = strings.Repeat("x", 250*1024)
+		for seq := uint64(1); seq <= 14; seq++ {
+			it.Seq = seq
+			it.ID = fmt.Sprintf("replacement-%d", seq)
+			if err := s.appendEvent(it.Envelope, nil, wsaudit.SourceID{}, false); err != nil {
+				return err
+			}
+		}
+		if s.segments.rawSize() <= s.limits.EffectiveRawBytes() || s.retentionPasses != start {
+			return fmt.Errorf("fixture must cross RAW target before the next pass")
+		}
+		return nil
+	})
+	flush(t, s)
+	if n := strings.Count(log.String(), "RAW cap:"); n != 2 {
+		t.Fatalf("delete/reappend reports=%d, want 2: %s", n, log.String())
+	}
+	retentionAccounting(t, s)
+}
+
 func TestRetentionStallProtectedRotationsPreserveLatch(t *testing.T) {
 	s, _, log := retentionFixture(t)
 	sessions := []string{"live-a", "live-b", "live-c"}
@@ -64,7 +250,7 @@ func TestRetentionStallProtectedRotationsPreserveLatch(t *testing.T) {
 	flush(t, s)
 	retentionRun(t, s)
 	var latch *retentionStall
-	var revision, candidates uint64
+	var revision, candidates, fastLatches uint64
 	beforeSegments := make(map[string]int)
 	rawCount := func(session string) int {
 		entries, _ := s.segments.snapshot(session)
@@ -82,6 +268,7 @@ func TestRetentionStallProtectedRotationsPreserveLatch(t *testing.T) {
 			return fmt.Errorf("fixture needs latched soft RAW excess")
 		}
 		revision, candidates = s.segments.revision, s.segments.candidateRevision
+		fastLatches = s.retentionFastLatches
 		for _, session := range sessions {
 			beforeSegments[session] = rawCount(session)
 		}
@@ -148,6 +335,9 @@ func TestRetentionStallProtectedRotationsPreserveLatch(t *testing.T) {
 		t.Fatalf("compaction did not freeze old segment: RAW=%v archive=%v", raw, archive)
 	}
 	windowWriter(t, s, func() error {
+		if s.retentionFastLatches != fastLatches {
+			return fmt.Errorf("candidate-producing compaction used fast re-latch")
+		}
 		if s.retentionStall == latch {
 			return fmt.Errorf("compaction left the old stall latched")
 		}

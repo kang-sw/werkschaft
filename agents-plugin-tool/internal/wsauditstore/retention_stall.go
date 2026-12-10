@@ -81,21 +81,40 @@ func (s *Store) candidateFloor(info *sessionInfo) uint64 {
 	return start
 }
 
-// retentionStalled is the O(1) no-candidate fast path: while it holds, neither
-// scheduling nor the writer's boundaries snapshot, sort, walk sessions or read
-// headers. Live rotations inside protected windows leave it latched.
+func (s *Store) refreshCandidateFloor(info *sessionInfo) {
+	s.segments.setCandidateFloor(info.dir, s.candidateFloor(info))
+}
+
+// retentionStalled keeps an unchanged latch or re-latches candidate events
+// with zero freezable candidates in O(1), without snapshots, sorting, session
+// walks or header reads. Backoff expiry bypasses both fast paths.
 func (s *Store) retentionStalled() bool {
 	stall := s.retentionStall
 	if stall == nil {
 		return false
 	}
 	now := s.opts.Now()
-	if stall.limits != s.limits || stall.candidates != s.segments.candidateRevision ||
+	if stall.limits != s.limits ||
 		s.overTotal() || (!stall.ageDue.IsZero() && !now.Before(stall.ageDue)) || !now.Before(stall.recheck) {
 		s.retentionStall = nil
 		return false
 	}
+	if stall.candidates != s.segments.candidateRevision {
+		if s.segments.freezableCandidates() > 0 {
+			s.retentionStall = nil
+			return false
+		}
+		stall.candidates = s.segments.candidateRevision
+		s.retentionFastLatches++ // preserve ageDue and the last full pass's recheck
+	}
 	return true
+}
+
+func (s *Store) candidateRearm() {
+	s.segments.mu.Lock()
+	s.segments.candidateRevision++
+	s.segments.mu.Unlock()
+	s.scheduleRetention()
 }
 
 func (s *Store) rearmRetention() {
@@ -109,6 +128,7 @@ func (s *Store) rearmRetention() {
 func (s *Store) observeRetentionLifecycle(info *sessionInfo) {
 	if cached := info.retentionMetadata; cached != nil && cached.key.alive != s.alive(info) {
 		info.retentionMetadata = nil
+		s.refreshCandidateFloor(info)
 		s.rearmRetention()
 	}
 }

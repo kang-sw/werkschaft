@@ -149,6 +149,9 @@ func (s *Store) retentionPass() {
 	s.mu.Lock()
 	total := s.total
 	s.mu.Unlock()
+	for _, info := range infos {
+		s.refreshCandidateFloor(info)
+	}
 	if !progress && total <= s.limits.TotalBytes && s.segments.rawSize() > s.limits.EffectiveRawBytes() {
 		s.stallRetention(states)
 	}

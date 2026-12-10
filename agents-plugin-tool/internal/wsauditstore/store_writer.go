@@ -132,6 +132,7 @@ func (s *Store) handle(j job) {
 		s.touch(j.session, j.at)
 	case jobDelete:
 		res.err = s.deleteSession(j.session)
+		s.scheduleRetention() // Decision (3383): sample the episode at the RAW-decrease boundary.
 	case jobLoad:
 		var info *sessionInfo
 		info, res.err = s.info(wsaudit.NormalizeID(j.session), false)
@@ -221,10 +222,12 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.tailWritten = time.Time{} // recovered tail age comes from its listed mtime
 	info.history.Store(r.historySnapshot())
 	info.historyKnown.Store(true)
-	if seq, known := info.window(); !known || seq != r.windowSeq {
-		s.rearmRetention()
-	}
+	seq, known := info.window()
 	info.setWindow(r.windowSeq)
+	s.refreshCandidateFloor(info)
+	if !known || seq != r.windowSeq {
+		s.candidateRearm()
+	}
 	info.view.Store(r)
 	info.session = session
 	info.mu.Unlock()

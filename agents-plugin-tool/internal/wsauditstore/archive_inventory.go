@@ -52,10 +52,14 @@ type segmentInventory struct {
 	candidateRevision uint64
 	sessionRevisions  map[string]uint64
 	rawBytes          int64
+	floors            map[string]uint64
+	sessionCandidates map[string]int
+	candidateCount    int
 }
 
 func newSegmentInventory() *segmentInventory {
-	return &segmentInventory{sessionRevisions: map[string]uint64{}, entries: map[segmentIdentity]retainedSegment{}, raw: map[string]map[uint64]segmentIdentity{}}
+	return &segmentInventory{sessionRevisions: map[string]uint64{}, entries: map[segmentIdentity]retainedSegment{},
+		raw: map[string]map[uint64]segmentIdentity{}, floors: map[string]uint64{}, sessionCandidates: map[string]int{}}
 }
 
 func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
@@ -143,6 +147,7 @@ func (i *segmentInventory) syncRawFloor(dir, session string, segs []segment, flo
 	all := floor == math.MaxUint64
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.floors[dir] = floor
 	old := i.raw[dir]
 	for _, id := range old {
 		if seg := i.entries[id]; seg.raw {
@@ -187,6 +192,7 @@ func (i *segmentInventory) syncRawFloor(dir, session string, segs []segment, flo
 	} else {
 		i.raw[dir] = next
 	}
+	i.recountCandidates(dir)
 }
 
 func (i *segmentInventory) addArchive(seg retainedSegment) bool {
@@ -226,6 +232,9 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 		}
 	}
 	delete(i.raw, dir)
+	i.candidateCount -= i.sessionCandidates[dir]
+	delete(i.sessionCandidates, dir)
+	delete(i.floors, dir)
 	i.revision++
 	i.candidateRevision++ // an explicit deletion rearms a stall
 	delete(i.sessionRevisions, dir)
@@ -253,3 +262,50 @@ func protectedSegment(seg retainedSegment, info *sessionInfo, alive bool) bool {
 }
 
 func (seg retainedSegment) sealTime() time.Time { return time.Unix(0, seg.id.seal) }
+
+// recountCandidates holds i.mu and counts a superset of freeze candidates:
+// keepRAW <= max RAW seq, alive windows protect seq >= floor, and failed
+// sessions have floor zero. Overcounts only cost a pass; stale undercounts
+// (such as callback-only closes) are bounded by the one-minute backoff.
+func (i *segmentInventory) recountCandidates(dir string) {
+	floor, known := i.floors[dir]
+	if !known {
+		floor = math.MaxUint64
+	}
+	var maxSeq uint64
+	for seq := range i.raw[dir] {
+		maxSeq = max(maxSeq, seq)
+	}
+	n := 0
+	for _, id := range i.raw[dir] {
+		seg := i.entries[id]
+		if seg.raw && seg.sealed && id.seq < floor && id.seq < maxSeq {
+			n++
+		}
+	}
+	i.candidateCount += n - i.sessionCandidates[dir]
+	if n == 0 && len(i.raw[dir]) == 0 {
+		delete(i.sessionCandidates, dir)
+	} else {
+		i.sessionCandidates[dir] = n
+	}
+}
+
+func (i *segmentInventory) setCandidateFloor(dir string, floor uint64) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	current, known := i.floors[dir]
+	if !known {
+		current = math.MaxUint64
+	}
+	if current != floor {
+		i.floors[dir] = floor
+		i.recountCandidates(dir)
+	}
+}
+
+func (i *segmentInventory) freezableCandidates() int {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.candidateCount
+}

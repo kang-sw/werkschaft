@@ -158,9 +158,8 @@ func TestRetentionStallConfigAndDeleteRearm(t *testing.T) {
 				windowWriter(t, s, func() error { s.limits.Retention += time.Hour; return nil })
 				flush(t, s)
 			} else {
-				// A new session has no cached metadata, so its first inventory
-				// change may create candidates. DeleteSession then rearms through
-				// removeSession/forgetRing.
+				// An unsealed-only new session and its deletion both have zero
+				// freeze candidates, so each can re-latch without a full pass.
 				mustAppend(t, s, sourced("other", 1, wsaudit.KindToolResult))
 				flush(t, s)
 				start = retentionPassCount(t, s)
@@ -169,7 +168,11 @@ func TestRetentionStallConfigAndDeleteRearm(t *testing.T) {
 				}
 				flush(t, s)
 			}
-			assertRetentionPassDelta(t, s, start, 1)
+			want := uint64(1)
+			if trigger == "delete" {
+				want = 0
+			}
+			assertRetentionPassDelta(t, s, start, want)
 		})
 	}
 }
@@ -226,7 +229,8 @@ func TestRetentionStallLateClosedAppendRearms(t *testing.T) {
 		return nil
 	})
 	mustAppend(t, s, sourced("closed", 1, wsaudit.KindToolResult))
-	flush(t, s) // inventory change seals and freezes closed's data
+	flush(t, s)
+	retentionRun(t, s) // discover closed lifecycle; an unsealed-only addition can fast re-latch
 	mustAppend(t, s, sourced("parked", 15, wsaudit.KindToolResult))
 	flush(t, s) // latch the remaining protected excess
 	start := retentionPassCount(t, s)
@@ -252,6 +256,7 @@ func TestRetentionStallAppendsDoNotProbeColdSessions(t *testing.T) {
 	for n := 0; n < 3; n++ {
 		mustAppend(t, s, sourced(fmt.Sprintf("closed-%d", n), 1, wsaudit.KindToolResult))
 		flush(t, s)
+		retentionRun(t, s) // discover each closed session before testing cached cold metadata
 	}
 	mustAppend(t, s, sourced("parked", 15, wsaudit.KindToolResult))
 	flush(t, s) // cache the final inventory after the last freeze, then stall
