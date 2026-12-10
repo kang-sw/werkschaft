@@ -373,6 +373,7 @@ func (d *Daemon) Close() {
 		phaseStart := closeStart
 		close(d.stop)
 		d.tierBadges.close()
+		d.hudTiers.close()
 		d.closeMeetings()
 		d.cancelCompanionStudioStops()
 		d.boardAudits.close()

@@ -108,7 +108,10 @@ func TestHUDTierCacheProjection(t *testing.T) {
 	now = now.Add(31 * time.Second)
 	project()
 	wstestutil.WaitSignal(t, "refresh entered", entered)
-	wstestutil.Wait(t, "refresh published", func() (bool, string) { return c.revision() == 2, "waiting for refresh" })
+	c.loads.Wait()
+	if c.revision() != 1 {
+		t.Fatal("unchanged refresh advanced revision")
+	}
 	if calls.Load() != 2 {
 		t.Fatal("bounded refresh missing")
 	}

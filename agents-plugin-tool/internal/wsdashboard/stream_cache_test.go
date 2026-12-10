@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bufio"
+	"fmt"
 	"html/template"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // settle is longer than sseMinInterval plus a render: a stream a wake
@@ -488,15 +490,26 @@ func TestRefreshTickFollowsAWatchedProcess(t *testing.T) {
 	t.Cleanup(func() { processAlive = prev })
 
 	f := startPageFixture(t, withRefresh)
+	// This fixture measures process liveness, independent of display cache loads.
+	f.d.hudTiers.close()
+	f.d.tierBadges.close()
 	f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "waiting"), WatchPIDs: []int{4242}})
 	f.d.index.Nudge("boardsession", f.project)
 	f.d.index.Settle()
 	events := openStream(t, f.base+"/s/boardsession/events")
 	waitRegionHolding(t, events, regionBoard, "waiting")
 
-	f.waitSkipping(t)
+	waitSkips := func() {
+		t.Helper()
+		skips := f.d.stats.RefreshSkips.Load()
+		wstestutil.Wait(t, "process refresh skips", func() (bool, string) {
+			got := f.d.stats.RefreshSkips.Load()
+			return got >= skips+2, fmt.Sprintf("skips=%d want >=%d", got, skips+2)
+		})
+	}
+	waitSkips()
 	reads := f.src.readCount("boardsession")
-	time.Sleep(4 * 300 * time.Millisecond)
+	waitSkips()
 	if got := f.src.readCount("boardsession"); got != reads {
 		t.Fatalf("ticks over a live process read the page %d times, want none", got-reads)
 	}

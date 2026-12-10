@@ -135,3 +135,42 @@ func TestHUDTierCacheConcurrentBlockedLoad(t *testing.T) {
 		})
 	}
 }
+
+// A loader blocked in config resolution must be joined before shutdown returns.
+func TestHUDTierCacheCloseJoinsAndRejectsLoads(t *testing.T) {
+	entered, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	var calls atomic.Int32
+	c := &hudTierCache{load: func(wsconfig.Options) hudTierConfig {
+		calls.Add(1)
+		close(entered)
+		<-release
+		return hudTierConfig{tiers: map[string]map[string]wsconfig.AgentTier{"codex": {"small": {Model: "mini"}}}}
+	}}
+	t.Cleanup(func() { unblock(); c.close() })
+	c.get("/a", wsconfig.Options{}, testNow)
+	wstestutil.WaitSignal(t, "HUD loader entered", entered)
+	go func() { c.close(); close(closed) }()
+	t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "HUD close joined", closed) })
+	wstestutil.Wait(t, "HUD close fenced admission", func() (bool, string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.closed, "waiting for closed guard"
+	})
+	c.get("/b", wsconfig.Options{}, testNow)
+	select {
+	case <-closed:
+		t.Fatal("close returned while loader blocked")
+	default:
+	}
+	if calls.Load() != 1 {
+		t.Fatal("closed cache admitted another load")
+	}
+	unblock()
+	wstestutil.WaitSignal(t, "HUD close completed", closed)
+	if c.revision() != 0 {
+		t.Fatal("closed cache published late config")
+	}
+	c.close()
+}

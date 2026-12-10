@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -162,6 +163,8 @@ type hudTierEntry struct {
 // the bounded refresh. Only one loader per root can run at a time.
 type hudTierCache struct {
 	mu        sync.Mutex
+	loads     sync.WaitGroup
+	closed    bool
 	entries   map[string]*hudTierEntry
 	rev       uint64
 	load      func(wsconfig.Options) hudTierConfig
@@ -180,7 +183,7 @@ func (c *hudTierCache) get(root string, opts wsconfig.Options, now time.Time) hu
 		e = &hudTierEntry{}
 		c.entries[root] = e
 	}
-	if !e.loading && !now.Before(e.next) {
+	if !c.closed && !e.loading && !now.Before(e.next) {
 		e.loading = true
 		opts.ProjectRoot = root
 		opts.RepoRoot = root
@@ -189,14 +192,23 @@ func (c *hudTierCache) get(root string, opts wsconfig.Options, now time.Time) hu
 			set := c.harnesses
 			load = func(opts wsconfig.Options) hudTierConfig { return loadHUDTierConfig(opts, set) }
 		}
+		c.loads.Add(1)
 		go func() {
+			defer c.loads.Done()
 			cfg := load(opts)
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			e.cfg = cfg
 			e.loading = false
+			if c.closed {
+				return
+			}
 			e.next = now.Add(30 * time.Second)
-			c.rev++
+			// Harness policies are immutable daemon metadata. Compare the resolved
+			// config, excluding policy callbacks which DeepEqual cannot compare.
+			if !reflect.DeepEqual(e.cfg.tiers, cfg.tiers) || !reflect.DeepEqual(e.cfg.routing, cfg.routing) {
+				c.rev++
+			}
+			e.cfg = cfg
 		}()
 	}
 	return e.cfg
@@ -219,4 +231,12 @@ func (c *hudTierCache) configure(set HarnessTraitSet) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.harnesses = set
+}
+
+// close fences new loads and joins readers before config watchers are closed.
+func (c *hudTierCache) close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.loads.Wait()
 }
