@@ -32,6 +32,11 @@ func init() {
 	}
 	switch os.Args[1] {
 	case "lock-remote-prune":
+		// Incidental detached pruners must not race TempDir cleanup. Tests
+		// opting in must own and join the subprocess before removing its stores.
+		if os.Getenv("WS_TEST_ALLOW_LOCK_REMOTE_PRUNE") != "1" {
+			os.Exit(0)
+		}
 		os.Exit(lockRemotePruneMain(os.Args[2:]))
 	case "lock-remote-telemetry":
 		os.Exit(telemetryCommandFixtureMain(os.Args[2:]))
