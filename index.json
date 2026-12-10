@@ -607,17 +607,7 @@
       "registered_at": "2026-12-10T06:26:26Z"
     },
     "261210-feat-file-preview-card-editing-and-save": {
-      "registered_at": "2026-12-10T01:54:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T06:00:14Z",
-        "impl": {
-          "branch": "impl/develop/koala-lure-grip"
-        }
-      }
+      "registered_at": "2026-12-10T01:54:42Z"
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
       "registered_at": "2026-12-10T11:01:20Z"
