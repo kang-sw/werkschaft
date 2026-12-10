@@ -66,4 +66,5 @@ func (r *OpenRouter) SendControl(m Control) error { return r.conn.SendControl(m)
 var (
 	_ ControlTransport = (*OpenRouter)(nil)
 	_ ControlOpener    = (*OpenRouter)(nil)
+	_ ReplyOpener      = (*OpenRouter)(nil)
 )
