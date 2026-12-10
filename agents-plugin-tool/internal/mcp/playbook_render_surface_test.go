@@ -648,7 +648,7 @@ func TestRenderGoldenShippedReviewArtifactsAreReviewerOwned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderPlaybookBody(review-handler): %v", err)
 	}
-	for _, want := range []string{"reviewers' complete", "handler's own graded artifact", "path.write", "reviewer to write the handler's path"} {
+	for _, want := range []string{"read and grade only its latest artifact", "complete severity-graded findings and `Omitted:` record", "handler's own graded artifact", "path.write", "reviewer to write the handler's path"} {
 		if !strings.Contains(handler, want) {
 			t.Errorf("review-handler render missing artifact handoff contract %q", want)
 		}
