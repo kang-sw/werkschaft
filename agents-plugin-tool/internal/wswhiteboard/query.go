@@ -82,6 +82,14 @@ type QueryResult struct {
 	// Matches names, per item a text filter matched, the fields it matched
 	// in; nil without a text filter.
 	Matches map[int][]string
+	// Offset and Limit are the item page an item query selected (Limit 0:
+	// unpaginated). Total counts every matching item across the listed
+	// topics after status filtering and closed-topic folding; Topics' Items
+	// hold only the page, a globally ID-ascending slice of those items.
+	Offset, Limit, Total int
+	// MaxBytes caps the formatted non-direct output, footer lines included;
+	// 0 means DefaultQueryMaxBytes. Direct panel/entry output is never capped.
+	MaxBytes int
 }
 
 // queryFilter is a validated query payload with its defaults applied.
@@ -307,9 +315,11 @@ func (f queryFilter) matches(item Item) ([]string, bool) {
 // explicit content and owner quotes stay exact.
 // Direct retrieval emits one header followed by the untouched payload bytes.
 func FormatQuery(r QueryResult) string {
-	if r.Mode != "" {
-		return formatEntryQuery(r)
-	}
+	return FormatQueryOutput(r).Text
+}
+
+// formatItemQuery renders the explicit item/content tree uncapped.
+func formatItemQuery(r QueryResult) string {
 	var sb strings.Builder
 	if len(r.Topics) == 0 {
 		sb.WriteString("no matching items\n")
