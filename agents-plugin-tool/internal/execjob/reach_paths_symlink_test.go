@@ -28,7 +28,7 @@ func TestWorkingDirCanonicalAliases(t *testing.T) {
 			if wd == "sub" || wd == filepath.Join(alias, "sub") {
 				want = filepath.Join(root, "sub")
 			}
-			for _, resolve := range []func(string, string) (string, error){ResolveWorkingDir, func(r, w string) (string, error) { return ResolveWorkingDirRoots(r, []string{grant}, w) }} {
+			for _, resolve := range []func(string, string) (string, error){ResolveWorkingDir, func(r, w string) (string, error) { return ResolveWorkingDirRoots(r, []string{extra}, w) }} {
 				got, err := resolve(r, wd)
 				if err != nil || got != want {
 					t.Errorf("resolve(%q,%q) = %q, %v; want %q", r, wd, got, err, want)
@@ -37,7 +37,7 @@ func TestWorkingDirCanonicalAliases(t *testing.T) {
 		}
 	}
 	for _, wd := range []string{extra, grant, filepath.Join(extra, "sub"), filepath.Join(grant, "sub")} {
-		got, err := ResolveWorkingDirRoots(root, []string{grant}, wd)
+		got, err := ResolveWorkingDirRoots(root, []string{extra}, wd)
 		want, _ := filepath.EvalSymlinks(wd)
 		if err != nil || got != want {
 			t.Errorf("grant %q = %q, %v; want %q", wd, got, err, want)
@@ -47,7 +47,7 @@ func TestWorkingDirCanonicalAliases(t *testing.T) {
 		if got, err := ResolveWorkingDir(root, wd); err == nil {
 			t.Errorf("accepted outside %q as %q", wd, got)
 		}
-		if got, err := ResolveWorkingDirRoots(root, []string{grant}, wd); err == nil {
+		if got, err := ResolveWorkingDirRoots(root, []string{extra}, wd); err == nil {
 			t.Errorf("accepted outside grant %q as %q", wd, got)
 		}
 	}
@@ -99,5 +99,59 @@ func TestRemoteWorkingDirCanonicalAliases(t *testing.T) {
 		if _, err := ResolveWorkingDirRoots(alias, []string{root}, cwd); err == nil {
 			t.Fatalf("grant accepted %q", cwd)
 		}
+	}
+}
+
+func TestGrantedWorkingDirBoundarySurvivesRedirect(t *testing.T) {
+	for _, ancestor := range []bool{false, true} {
+		t.Run(map[bool]string{false: "root", true: "ancestor"}[ancestor], func(t *testing.T) {
+			base := wstestutil.CanonicalTempDir(t)
+			root, parent, outside := filepath.Join(base, "workspace"), filepath.Join(base, "parent"), filepath.Join(base, "outside")
+			grant := filepath.Join(parent, "grant")
+			for _, path := range []string{root, grant, filepath.Join(outside, "grant")} {
+				if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// This is the canonical boundary captured when the grant is issued.
+			fixed, err := filepath.EvalSymlinks(grant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed, target := grant, outside
+			if ancestor {
+				changed = parent
+			}
+			if err := os.Rename(changed, changed+"-saved"); err != nil {
+				t.Fatal(err)
+			}
+			pointAlias(t, changed, target)
+			if got, err := ResolveWorkingDirRoots(root, []string{fixed}, grant); err == nil {
+				t.Fatalf("redirect admitted: %s", got)
+			}
+			resolved, err := filepath.EvalSymlinks(grant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if withinLaunchRoots(root, resolved, []string{fixed}) {
+				t.Fatal("hosted recheck admitted redirect")
+			}
+		})
+	}
+}
+
+func TestGrantedWorkingDirOSAlias(t *testing.T) {
+	raw := t.TempDir()
+	fixed, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := wstestutil.CanonicalTempDir(t)
+	got, err := ResolveWorkingDirRoots(root, []string{fixed}, raw)
+	if err != nil || got != fixed {
+		t.Fatalf("OS alias: %q %v; want %q", got, err, fixed)
+	}
+	if !withinLaunchRoots(root, got, []string{fixed}) {
+		t.Fatal("hosted recheck rejected OS alias")
 	}
 }

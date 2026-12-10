@@ -192,6 +192,7 @@ func (r *Runner) evictClosedColdLocked() {
 		if r.closedPinnedLocked(id, r.closedIndex[id]) {
 			continue
 		}
+		delete(r.scratchRoots, id)
 		delete(r.closed, id)
 		delete(r.closedRows, id)
 		r.queueClosedBasePruneLocked(id)

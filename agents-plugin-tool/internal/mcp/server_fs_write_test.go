@@ -577,7 +577,7 @@ func TestScratchFileWriteSurfaceAndBoundaries(t *testing.T) {
 	s := newCallTestServer(t.TempDir())
 	defer s.Close()
 	s.conversation, s.execCutover = "child", "codex"
-	scratch := wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "scratchtest", ReplyID: "own"}
+	scratch := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "scratchtest", ReplyID: "own"}
 	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly, Scratch: scratch}
 	wsstate.ForgetScratchOccupancy("scratchtest")
 	t.Cleanup(func() { wsstate.ForgetScratchOccupancy("scratchtest") })
@@ -649,7 +649,7 @@ func TestScratchFileWriteSurfaceAndBoundaries(t *testing.T) {
 func TestScratchFileWriteLowering(t *testing.T) {
 	setupMailboxTestEnv(t)
 	level := wsfs.AuthorityWorkdirWrite
-	scratch := wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "loweringtest", ReplyID: "own"}
+	scratch := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "loweringtest", ReplyID: "own"}
 	t.Cleanup(func() { wsstate.ForgetScratchOccupancy("loweringtest") })
 	root := t.TempDir()
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: []string{}, Conversation: "child", ExecCutover: wsagent.BackendWerk, FileWrites: &FileWriteSession{Root: root, Authority: level, LiveAuthority: true, CurrentAuthority: func() wsfs.Authority { return level }, Scratch: scratch}})
@@ -678,7 +678,7 @@ func TestScratchFileWriteNarrowedSurface(t *testing.T) {
 	s := newCallTestServer(t.TempDir())
 	defer s.Close()
 	s.conversation, s.execCutover = "child", "codex"
-	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly, Scratch: wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "narrowtest", ReplyID: "own"}}
+	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly, Scratch: wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "narrowtest", ReplyID: "own"}}
 	key, err := s.sessions.mint(s.root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)
@@ -706,7 +706,7 @@ func TestScratchNoReadOnlyLeadWrites(t *testing.T) {
 	s := newCallTestServer(t.TempDir())
 	defer s.Close()
 	s.conversation, s.execCutover = "lead", "codex"
-	b := wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "excludedlead", ReplyID: "own", NoReadOnlyWrites: true}
+	b := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "excludedlead", ReplyID: "own", NoReadOnlyWrites: true}
 	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly, Scratch: b}
 	t.Cleanup(func() { wsstate.ForgetScratchOccupancy("excludedlead") })
 	key, err := s.sessions.mint(s.root, roleDelegate, "")
