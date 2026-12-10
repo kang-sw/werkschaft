@@ -641,7 +641,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T11:10:56Z"
+        "touched_at": "2026-12-10T11:12:29Z",
+        "impl": {
+          "branch": "impl/develop/jimmy-purge-filth"
+        }
       }
     },
     "261210-feat-ws-whiteboard-explore-subagent-tool": {
