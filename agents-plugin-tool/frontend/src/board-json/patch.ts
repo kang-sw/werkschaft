@@ -987,8 +987,8 @@ export function patchTopicDOM(
   }
 
   // Phase 2: Execute minimal in-place mutations.
-  const rich = richInsertion(prev, located.nodes, dict);
   const dropped: Element[] = [];
+  const rich = richInsertion(prev, located.nodes, dict, dropped);
   const ctx: MorphContext = {
     dict,
     insertionDict: rich.dict,

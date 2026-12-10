@@ -8,23 +8,40 @@ const [base, controls] = process.argv.slice(2);
     const errors = [], consoleErrors = [];
     tab.on('pageerror', e => { errors.push(e.stack || e.message); console.error('pageerror',e.stack || e.message); });
     tab.on('console', m => { if (m.type() === 'error') { consoleErrors.push({text:m.text(),location:m.location()}); console.error('console error',m.text(),m.location()); } });
+    await tab.addInitScript(() => {
+      const Native = window.WebSocket;
+      window.__richQueries = []; window.__richMessages = [];
+      window.WebSocket = class extends Native {
+        constructor(url, protocols) {
+          super(url, protocols);
+          window.__richQueries.push(String(url));
+          this.addEventListener('message', ev => {
+            try { const m = JSON.parse(ev.data); window.__richMessages.push({event:m.event,rev:m.data?.rev}); } catch (_) {}
+          });
+        }
+      };
+    });
     const update = async op => assert.equal((await fetch(controls+'?op='+op)).status, 204);
     let page;
     async function open(op) {
       if (op) await update(op);
+      try {
       await tab.goto(base+'/s/boardsession');
       const host = tab.locator('iframe.sframe.on');
       await host.waitFor();
       page = await (await host.elementHandle()).contentFrame();
       await page.waitForFunction(() => window.__wsBoardJsonStats?.snapshots === 1);
-      await page.waitForFunction(() => window.WsBoardAnchor?.select).catch(async error => {
+      await page.waitForFunction(() => window.WsBoardAnchor?.select);
+      await page.locator('section.topic[data-topic="alpha"]').evaluate(el => window.WsBoardAnchor.select(el,{smooth:false}));
+      } catch (error) {
         console.error('setup diagnostics', await page.evaluate(() => ({
           bcol:!!document.getElementById('bcol'), board:!!document.querySelector('[data-region=board],#board,#r-board'),
-          anchor:!!window.WsBoardAnchor,stats:window.__wsBoardJsonStats,href:location.href
+          anchor:!!window.WsBoardAnchor,stats:window.__wsBoardJsonStats,href:location.href,
+          module:document.documentElement.dataset.boardJsonModule,optOut:localStorage.getItem('ws.boardJson'),
+          queries:window.__richQueries,messages:window.__richMessages,body:document.body.textContent.slice(-800)
         })),{errors,consoleErrors});
         throw error;
-      });
-      await page.locator('section.topic[data-topic="alpha"]').evaluate(el => window.WsBoardAnchor.select(el,{smooth:false}));
+      }
     }
     async function delta(op) {
       const before = await page.evaluate(() => window.__wsBoardJsonStats.deltas);
@@ -37,8 +54,38 @@ const [base, controls] = process.argv.slice(2);
       return ids.filter((id,i) => ids.indexOf(id) !== i);
     }), [], 'entry and panel anchors are unique');
 
-    await open();
+    // Version skew and initialization failures must preserve the legacy stream.
+    for (const moduleBody of [
+      'export {};',
+      'export function createCompositionTracker(){return {isComposing:()=>false,dispose(){}}} export function createBoardJson(){throw Error("skew")}',
+      'export function createCompositionTracker(){throw Error("skew")} export function createBoardJson(){}'
+    ]) {
+      await update('reset');
+      await tab.route('**/board-json*.mjs', route => route.fulfill({contentType:'text/javascript',body:moduleBody}));
+      await tab.goto(base+'/s/boardsession');
+      const host = tab.locator('iframe.sframe.on'); await host.waitFor();
+      page = await (await host.elementHandle()).contentFrame();
+      await page.waitForFunction(() => window.__richQueries?.length > 0);
+      assert.equal(await page.evaluate(() => __richQueries.some(q => q.includes('board_json_v1'))), false);
+      await page.waitForFunction(() => window.WsBoardAnchor?.select);
+      await page.locator('section.topic[data-topic="alpha"]').evaluate(el => WsBoardAnchor.select(el,{smooth:false}));
+      await update('append');
+      try { await page.locator('.wb-entry').filter({hasText:'Append'}).waitFor(); }
+      catch (error) {
+        console.error('legacy diagnostics',await page.evaluate(() => ({queries:__richQueries,messages:__richMessages,
+          stats:__wsBoardJsonStats,body:document.querySelector('#r-board')?.textContent})));
+        throw error;
+      }
+      assert.equal(await page.evaluate(() => __wsBoardJsonStats.snapshots), 0);
+      await tab.unroute('**/board-json*.mjs');
+    }
+    console.log('module skew: empty and throwing modules keep legacy updates streaming');
+    await open('reset');
     await page.evaluate(() => window.replyBody = document.querySelector('#e1 strong'));
+    await delta('repeat');
+    assert.equal(await page.evaluate(() => replyBody === document.querySelector('#e1 strong')),true,
+      'deduplicated body fragments never steal a surviving entry body');
+    assert.equal(await page.locator('.wb-entry.agent strong').count(),2);
     await delta('pair');
     await page.locator('.wb-pair-reply').waitFor();
     assert.equal(await page.evaluate(() => window.replyBody === document.querySelector('.wb-pair-reply strong')), true, 'pair reuses reply body');
@@ -92,7 +139,14 @@ const [base, controls] = process.argv.slice(2);
       revealGate.callbacks.splice(0).forEach(fn => fn());
     });
     await page.waitForFunction(() => !sheet.frame.isConnected && !document.querySelector('#p1 .doc-frame-next'));
-    console.log('sheet append: keyed identity/dimensions; version: explicit panelVersion fallback and double buffer');
+    await page.evaluate(() => { location.hash = '#e1'; });
+    await page.locator('#e1').waitFor({state:'attached'});
+    assert.equal(await page.locator('#e1').evaluate(el => {
+      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open) return false;
+      return true;
+    }), true, 'historical version deep link opens its disclosure ancestors');
+    await unique();
+    console.log('sheet append: keyed identity/dimensions; version: explicit panelVersion fallback and double buffer; historical eN link');
 
     await open('reset');
     await delta('rich');
@@ -108,22 +162,91 @@ const [base, controls] = process.argv.slice(2);
     assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow),0);
     console.log('Mermaid/math: hydrate new roots once; unchanged nodes untouched');
 
+    await open('reset');
+    let relays = 0;
+    tab.on('request', req => { if (req.url().includes('/image?') && req.url().includes('relay.png')) relays++; });
+    await delta('relay');
+    const imageHost = page.locator('#p1 iframe.doc-frame');
+    await imageHost.waitFor();
+    const imageFrame = await (await imageHost.elementHandle()).contentFrame();
+    await imageFrame.waitForFunction(() => [...document.images].some(i => i.naturalWidth === 160 && i.complete));
+    assert((await imageHost.getAttribute('data-relay')).includes('/s/boardsession/image?'));
+    assert.equal(await imageFrame.locator('img').evaluate(i => i.src.startsWith('data:image/png;base64,')), true);
+    assert.equal(relays, 1, 'one same-origin image relay request');
+    await page.evaluate(() => window.relayFrame = document.querySelector('#p1 iframe'));
+    await delta('append');
+    assert.equal(await page.evaluate(() => relayFrame === document.querySelector('#p1 iframe')), true);
+    assert.equal(relays, 1, 'reusing an image frame does not relay twice');
+    assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow), 0);
+    console.log('data-relay: inserted frame decodes image once; append preserves iframe');
+
     await open('history');
-    await page.evaluate(() => window.wbHistory.loadTarget(document,'e1'));
+    assert.equal(await page.locator('#e1').count(), 0, 'old history starts deferred');
+    await page.evaluate(() => { location.hash = '#e1'; });
     await page.locator('#e1').waitFor({state:'attached'});
+    assert.equal(await page.locator('#e1').evaluate(el => {
+      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open) return false;
+      const fold=el.closest('.wb-lfold');
+      return !fold || fold.getAttribute('data-sys') !== '0';
+    }), true, 'deep link unfolds the deferred system event');
     await unique();
+    await page.evaluate(() => {
+      window.historyNode = document.querySelector('#e1');
+      window.historyBefore = {entries:document.querySelectorAll('.wb-history .wb-entry').length,
+        gaps:document.querySelectorAll('.wb-history .history-gap').length,
+        slow:__wsBoardJsonStats.slow,patched:__wsBoardJsonStats.patched,reads:0};
+      const original = Element.prototype.getBoundingClientRect;
+      window.historyRect = original;
+      Element.prototype.getBoundingClientRect = function() {
+        if (this.id === 'bcol' || this.id === 'r-board') historyBefore.reads++;
+        return original.call(this);
+      };
+    });
+    await delta('metadata');
+    assert.deepEqual(await page.evaluate(() => {
+      Element.prototype.getBoundingClientRect = historyRect;
+      return [historyNode === document.querySelector('#e1'),
+        document.querySelectorAll('.wb-history .wb-entry').length === historyBefore.entries,
+        document.querySelectorAll('.wb-history .history-gap').length === historyBefore.gaps,
+        __wsBoardJsonStats.slow - historyBefore.slow,
+        __wsBoardJsonStats.patched > historyBefore.patched,historyBefore.reads];
+    }),[true,true,true,0,true,0], 'metadata skips hydrated history and all board layout reads');
     await delta('append');
     await page.evaluate(() => window.wbHistory.loadTarget(document,'e1'));
     await page.locator('#e1').waitFor({state:'attached'});
-    assert(await page.evaluate(() => window.__wsBoardJsonStats.patched+window.__wsBoardJsonStats.slow>0));
+    assert.equal(await page.evaluate(() => {
+      const s = __wsBoardJsonStats;
+      return s.patched > 0 && (s.slow === 0 || s.slowReasons.history > 0);
+    }), true, 'history uses keyed patches or an explicitly counted history fallback');
     console.log('history target: lazy hydration survives JSON delta');
 
+    await open('reset');
+    await delta('items');
+    for (const target of ['item-1','check-2']) {
+      await page.evaluate(id => { location.hash = '#'+id; },target);
+      const resolved = target === 'check-2' ? 'item-2' : target;
+      await page.locator('#'+resolved).waitFor({state:'attached'});
+      assert.equal(await page.evaluate(id => location.hash === '#'+id,target), true);
+    }
+    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slow),0,'item/check navigation stays on keyed projection');
     await open('closed');
-    await page.locator('button.closed-more').first().evaluate(el => el.click());
+    await page.locator('button.closed-more').first().evaluate(el => { el.click(); return el.wbClosedLoad; });
     await page.locator('.closed-page').waitFor({state:'attached'});
     const names = await page.locator('.closed-page section.topic').evaluateAll(ns => ns.map(n=>n.dataset.topic));
     await delta('append');
     assert.deepEqual(await page.locator('.closed-page section.topic').evaluateAll(ns=>ns.map(n=>n.dataset.topic)), names);
+    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slow === 0 ||
+      Object.values(__wsBoardJsonStats.slowReasons).some(n => n > 0)), true);
+    await open('churn');
+    await page.waitForFunction(() => document.querySelectorAll('section.topic[data-wb-stub]').length > 0);
+    const churn = await page.evaluate(() => ({
+      stored:WsBoardVirtual.collapsedCount(),stubs:document.querySelectorAll('section.topic[data-wb-stub]').length,
+      cache:__wsBoardJsonStats.cache()
+    }));
+    assert(churn.stored <= 20 && churn.stubs >= 20, JSON.stringify(churn));
+    assert(churn.cache.appliedCount < churn.cache.topicCount, 'virtual eviction releases applied projections');
+    for (let i=0;i<3;i++) await delta('metadata');
+    assert.equal(await page.evaluate(() => WsBoardVirtual.collapsedCount() <= 20), true);
     const cache = await page.evaluate(() => window.__wsBoardJsonStats.cache());
     assert(cache.unprotectedEntries <= 512 && cache.unprotectedBytes <= 4*1024*1024);
     assert.deepEqual(errors,[]);

@@ -3,16 +3,16 @@ import type { FragmentLookup } from "./state.ts";
 import type { TopicProjection } from "./types.ts";
 
 /** A patch-local pool: never retain detached bodies beyond this synchronous patch. */
-export function richInsertion(prev: TopicProjection, located: ReadonlyMap<string, Element>, dict: FragmentLookup): {
+export function richInsertion(prev: TopicProjection, located: ReadonlyMap<string, Element>, dict: FragmentLookup, retiring: readonly Element[]): {
   dict: FragmentLookup; prepare: PrepareFn;
 } {
-  const retained = new Map<string, Node[][]>();
+  const retained = new Map<string, Array<{ owner: Element; nodes: Node[] }>>();
   function collect(source: Element, live: Element): void {
     const marker = source.children.length === 1 ? source.firstElementChild : null;
     if (marker?.localName === "wb-frag") {
       const ref = marker.getAttribute("data-ref")!;
       const pool = retained.get(ref) ?? [];
-      pool.push(Array.from(live.childNodes));
+      pool.push({ owner: live, nodes: Array.from(live.childNodes) });
       retained.set(ref, pool);
       return;
     }
@@ -40,13 +40,19 @@ export function richInsertion(prev: TopicProjection, located: ReadonlyMap<string
       const fragment = dict.get(ref);
       return fragment && slots.has(ref) ? { ...fragment, html: '<wb-frag data-ref="' + ref.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;") + '"></wb-frag>' } : fragment;
     } },
-    prepare(roots) {
+    prepare(roots, replacing) {
       for (const root of roots) {
         const markers = root.matches("wb-frag") ? [root] : Array.from(root.querySelectorAll("wb-frag"));
         for (const marker of markers) {
           const ref = marker.getAttribute("data-ref")!;
-          const nodes = retained.get(ref)?.shift();
-          if (nodes) {
+          const pool = retained.get(ref);
+          // Equal HTML may be shared by surviving and newly inserted entries.
+          // Only transfer a body whose old shell this patch actually retires.
+          const index = pool?.findIndex(body => replacing?.contains(body.owner) ||
+            retiring.some(shell => shell.contains(body.owner))) ?? -1;
+          const body = index >= 0 ? pool!.splice(index, 1)[0] : undefined;
+          if (body) {
+            const nodes = body.nodes;
             const parent = marker.parentElement!;
             for (const node of nodes) {
               // moveBefore preserves a connected iframe's browsing context.

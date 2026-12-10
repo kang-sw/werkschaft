@@ -242,6 +242,11 @@ Trailing beat text stays visible.
 			_, _ = w.Write(data)
 			return
 		}
+		if name, data := boardJSONAsset(); name != "" && base == name {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = w.Write(data)
+			return
+		}
 		if strings.HasSuffix(base, ".mjs") {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			fmt.Fprint(w, "export {};")

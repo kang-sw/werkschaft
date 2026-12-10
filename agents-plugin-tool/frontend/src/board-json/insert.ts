@@ -3,7 +3,7 @@
 // or calls insertAdjacentHTML.
 
 export type HydrateFn = (root: Element) => void;
-export type PrepareFn = (roots: Element[]) => void;
+export type PrepareFn = (roots: Element[], replacing?: ChildNode) => void;
 
 /** Parse Go-sanitized HTML via a detached <template> element. */
 export function parseSanitizedHTML(doc: Document, html: string): DocumentFragment {
@@ -57,7 +57,7 @@ export function replaceNodeHTML(target: ChildNode, html: string, hydrate?: Hydra
   const roots = Array.from(frag.children);
   if (prepare && target.parentNode) {
     target.parentNode.insertBefore(frag, target);
-    prepare(roots);
+    prepare(roots, target);
     target.remove();
   } else target.replaceWith(frag);
   hydrateRoots(roots, hydrate);

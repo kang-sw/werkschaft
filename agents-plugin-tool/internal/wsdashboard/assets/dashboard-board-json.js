@@ -42,7 +42,16 @@
       function finish(mod) {
         if (settled) return;
         settled = true; clearTimeout(timer);
-        if (mod) { boardJsonModule = mod; boardJsonComposition = mod.createCompositionTracker(doc); boardJsonCreate(); }
+        if (mod && typeof mod.createBoardJson === "function" && typeof mod.createCompositionTracker === "function") {
+          try {
+            boardJsonModule = mod;
+            boardJsonComposition = mod.createCompositionTracker(doc);
+            boardJsonCreate();
+          } catch (_) {
+            try { if (boardJsonComposition && typeof boardJsonComposition.dispose === "function") boardJsonComposition.dispose(); } catch (_) {}
+            boardJsonModule = boardJsonComposition = boardJsonCtrl = null;
+          }
+        }
         boardJsonReady = true; done();
       }
       var timer = setTimeout(function () { finish(null); }, 1500);

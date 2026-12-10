@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -25,11 +27,17 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 		t.Skip("requires Chromium and full-page fixture")
 	}
 	node, err := exec.LookPath("node")
-	if err != nil { t.Fatal(err) }
-	f := startPageFixture(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Sessions = &boardJSONPageFake{pageFake: o.Sessions.(*pageFake)}
+	})
+	writeTestPNG(t, filepath.Join(f.project, "relay.png"), color.RGBA{R: 40, G: 140, B: 220, A: 255})
 	var mu sync.Mutex
 	st := &wswhiteboard.State{}
 	tick := 0
+	history := false
 	apply := func(xml string) {
 		tick++
 		if _, problems := wswhiteboard.Apply(st, xml, wswhiteboard.Env{Now: time.Date(2026, 12, 1, 0, tick, 0, 0, time.UTC)}); len(problems) > 0 {
@@ -39,7 +47,23 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 	publish := func(op string) {
 		mu.Lock()
 		defer mu.Unlock()
+		if op == "reset" || op == "sheet" || op == "closed" || op == "churn" {
+			history = false
+		}
 		switch op {
+		case "metadata":
+			st.Seq++
+			st.Topics[0].Recap = "Metadata changed"
+		case "items":
+			apply("<wb:topic name=\"alpha\"><wb:add class=\"policy\"><wb:title>Choose</wb:title><wb:option>A</wb:option></wb:add><wb:add class=\"check\"><wb:title>Verify</wb:title></wb:add></wb:topic>")
+		case "relay":
+			apply("<wb:topic name=\"alpha\"><wb:panel name=\"image\" recap=\"Relayed image\">![Relay](relay.png)</wb:panel></wb:topic>")
+		case "churn":
+			st = &wswhiteboard.State{}
+			for i := 0; i < 45; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"churn-%d\"><wb:panel name=\"doc\" recap=\"Document\">Churn body %d.</wb:panel></wb:topic>", i, i))
+			}
+			apply("<wb:topic name=\"alpha\"><wb:log>Selected topic</wb:log></wb:topic>")
 		case "reset":
 			st = &wswhiteboard.State{}
 			apply("<wb:topic name=\"alpha\"><wb:reply panel=\"report\">Stable **reply**</wb:reply><wb:log>Initial log</wb:log></wb:topic>")
@@ -53,9 +77,12 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report\">Version one.\n\n" + strings.Repeat("Sheet content.\n\n", 15) + "</wb:panel></wb:topic>")
 		case "version":
 			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report updated\">Version two.\n\n" + strings.Repeat("Updated sheet content.\n\n", 15) + "</wb:panel></wb:topic>")
+		case "repeat":
+			apply("<wb:topic name=\"alpha\"><wb:reply>Stable **reply**</wb:reply></wb:topic>")
 		case "rich":
 			apply("<wb:topic name=\"alpha\"><wb:reply>Rich marker\n\n```mermaid\ngraph LR; A-->B\n```\n\n$x^2$</wb:reply></wb:topic>")
 		case "history":
+			history = true
 			st = &wswhiteboard.State{}
 			for i := 0; i < 35; i++ {
 				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>History %d</wb:log></wb:topic>", i))
@@ -68,19 +95,31 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 		}
 		// Pairing and sheet scenarios hold membership steady; history deliberately
 		// keeps separate batches so deferred history and folds remain real.
-		if op != "history" {
+		if !history && op != "metadata" {
 			for i := range st.Topics {
-				for j := range st.Topics[i].Entries { st.Topics[i].Entries[j].Seq = st.Seq }
+				for j := range st.Topics[i].Entries {
+					st.Topics[i].Entries[j].Seq = st.Seq
+				}
 			}
 		}
-		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "boardsession", Location: time.UTC, LazyHistory: true})
+		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{
+			Layout: wswhiteboard.LayoutFull, ReplyID: "boardsession", Location: time.UTC, LazyHistory: true,
+			FileText:    func(p string) string { return p },
+			ImageSrc:    func(p string) string { return ImageSrc(f.project, "boardsession", p) },
+			DocImageSrc: func(string) string { return "" },
+		})
 		view.Lang = "en"
 		regions, projection, err := wswhiteboard.ProjectBoard(view, wswhiteboard.BoardJSONReuse{})
-		if err != nil { t.Errorf("project: %v", err); return }
+		if err != nil {
+			t.Errorf("project: %v", err)
+			return
+		}
 		regions.Board = template.HTML(projection.AssembleBoardHTML())
 		raw, _ := json.Marshal(st)
 		var frozen wswhiteboard.State
-		if err := json.Unmarshal(raw, &frozen); err != nil { t.Errorf("freeze: %v", err) }
+		if err := json.Unmarshal(raw, &frozen); err != nil {
+			t.Errorf("freeze: %v", err)
+		}
 		f.src.mu.Lock()
 		f.src.boards["boardsession"] = &frozen
 		f.src.mu.Unlock()
@@ -98,5 +137,7 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/board-json-rich.browser.cjs", f.base, controls.URL).CombinedOutput()
 	t.Log(string(out))
-	if err != nil { t.Fatalf("rich board JSON: %v", err) }
+	if err != nil {
+		t.Fatalf("rich board JSON: %v", err)
+	}
 }
