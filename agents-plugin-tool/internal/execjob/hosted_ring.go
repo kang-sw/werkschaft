@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -701,6 +703,211 @@ func (j *JobOutput) Grep(s Stream, pattern string, before, after, max int, regex
 		return textreader.GrepResult{}, err
 	}
 	return textreader.GrepLines("", lines, int(evictedLines)+1, pattern, before, after, max, regex)
+}
+
+// SearchMaxContextLines caps the context lines a retained-buffer search may
+// surround each match with.
+const SearchMaxContextLines = 20
+
+// SearchLine is one retained line a Search shows. Line is its 1-based
+// absolute line number (newlines evicted before the retained window still
+// count, as Grep's do), Start and End its raw byte offsets in the stream
+// (End excludes the line's newline), Hunk the ordinal of the run of shown
+// lines it belongs to, and Match reports whether the line matched itself.
+type SearchLine struct {
+	Line  int
+	Text  string
+	Match bool
+	Start int64
+	End   int64
+	Hunk  int
+}
+
+// SearchResult is one retained-buffer search. MatchesTotal counts every
+// match in the scanned range; MatchesShown counts the shown ones (a match
+// the byte budget cannot hold whole is shown truncated). Start and End bound
+// the scanned range. When Truncated, NextFromByte is the raw offset of the
+// first unshown line, so a follow-up search taking it as from_byte continues
+// exactly where this one stopped; otherwise it is Written.
+type SearchResult struct {
+	Lines        []SearchLine
+	MatchesShown int
+	MatchesTotal int
+	Truncated    bool
+	NextFromByte int64
+	Start        int64
+	End          int64
+	Written      int64
+	Evicted      int64
+	InvalidUTF8  bool
+}
+
+// Search scans the retained bytes of s for matches of re and returns the
+// matching lines with contextLines lines of context around each, merged into
+// hunks. A negative fromByte starts at the earliest retained byte; any other
+// value clamps to max(fromByte, Evicted), and the scan runs to Written. The
+// shown text stays within maxBytes (<= 0 means InlineBudget; above
+// textreader.MaxReadLimit clamps to it): when a line does not fit, Truncated
+// is set and NextFromByte marks where a follow-up search continues. Progress
+// is guaranteed even on a single over-long matching line, which is shown
+// truncated rather than blocking the cursor. Invalid UTF-8 decodes as
+// U+FFFD (InvalidUTF8 reports it); the raw bytes stay untouched in the ring.
+func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextLines, maxBytes int) SearchResult {
+	if !s.valid() || re == nil {
+		return SearchResult{}
+	}
+	if maxBytes <= 0 {
+		maxBytes = InlineBudget
+	} else if maxBytes > textreader.MaxReadLimit {
+		maxBytes = textreader.MaxReadLimit
+	}
+	contextLines = min(max(contextLines, 0), SearchMaxContextLines)
+
+	j.rings.mu.Lock()
+	written, evicted, evictedLines := j.written[s], j.evicted[s], j.evictedLines[s]
+	start := evicted
+	if fromByte >= 0 {
+		start = max(fromByte, evicted)
+	}
+	if start > written {
+		start = written
+	}
+	// One copy of the whole retained window (at most the job's ring) keeps
+	// the scan off the lock; the stored records are never mutated in place.
+	data := j.copyRange(s, evicted, written)
+	j.rings.mu.Unlock()
+
+	res := SearchResult{Start: start, End: written, Written: written, Evicted: evicted, NextFromByte: written}
+	scan := int(start - evicted)
+	if scan >= len(data) {
+		return res
+	}
+	// The first scanned line is the one holding byte start, even mid-line;
+	// evicted newlines still count, so its number stays absolute.
+	lineNum := int(evictedLines) + 1 + bytes.Count(data[:scan], newline)
+
+	// Pass 1: record the window-line index of every match, in order.
+	var matches []int
+	for idx, win := scan, 0; idx < len(data); win++ {
+		nl := bytes.IndexByte(data[idx:], '\n')
+		textEnd := len(data)
+		if nl >= 0 {
+			textEnd = idx + nl
+		}
+		if re.Match(data[idx:textEnd]) {
+			matches = append(matches, win)
+		}
+		if nl < 0 {
+			break
+		}
+		idx = textEnd + 1
+	}
+	res.MatchesTotal = len(matches)
+	if len(matches) == 0 {
+		return res
+	}
+
+	// Pass 2: merge each match with its context into hunks. Context reaches
+	// no line before the scan start; hunks touching or adjacent to the
+	// previous one merge, the rest keep their own ordinal.
+	type hunkRange struct{ from, to int }
+	var hunks []hunkRange
+	for _, m := range matches {
+		from, to := max(m-contextLines, 0), m+contextLines
+		if n := len(hunks); n > 0 && from <= hunks[n-1].to+1 {
+			hunks[n-1].to = max(hunks[n-1].to, to)
+			continue
+		}
+		hunks = append(hunks, hunkRange{from, to})
+	}
+
+	// Pass 3: emit the hunk lines in order while they fit the byte budget.
+	used, hp, mi := 0, 0, 0
+	for idx, win := scan, 0; idx < len(data); win++ {
+		nl := bytes.IndexByte(data[idx:], '\n')
+		textEnd := len(data)
+		if nl >= 0 {
+			textEnd = idx + nl
+		}
+		for hp < len(hunks) && win > hunks[hp].to {
+			hp++
+		}
+		if hp < len(hunks) && win >= hunks[hp].from {
+			match := mi < len(matches) && matches[mi] == win
+			if match {
+				mi++
+			}
+			rawStart, rawEnd := evicted+int64(idx), evicted+int64(textEnd)
+			text, replaced := DecodeText(data[idx:textEnd])
+			if replaced {
+				res.InvalidUTF8 = true
+			}
+			prefix := len(strconv.Itoa(lineNum)) + 2 // ": " or "- "
+			cost := prefix + len(text) + 1
+			if hp > 0 && win == hunks[hp].from {
+				cost += 3 // the "--" separator line before this hunk
+			}
+			if used+cost <= maxBytes {
+				res.Lines = append(res.Lines, SearchLine{Line: lineNum, Text: text, Match: match, Start: rawStart, End: rawEnd, Hunk: hp})
+				used += cost
+				if match {
+					res.MatchesShown++
+				}
+			} else {
+				res.Truncated = true
+				// Where a follow-up search continues past this line: one byte
+				// beyond its newline delimiter (a preceding \r belongs to the
+				// line text, so LF and CRLF alike), or the line's own end at
+				// EOF. Landing on the delimiter itself would begin the next
+				// page with a spurious empty line - a fabricated match for
+				// empty regexes ("" and x*) and corrupted boundary context.
+				lineEnd := rawEnd
+				if nl >= 0 {
+					lineEnd = min(evicted+int64(textEnd+1), written)
+				}
+				if match && used == 0 && maxBytes-prefix-1 > 0 {
+					// An over-long matching line with nothing shown yet:
+					// show as much as fits on a rune boundary and step
+					// past it, so pagination cannot stall on it.
+					res.Lines = append(res.Lines, SearchLine{Line: lineNum, Text: runeSafeCut(text, maxBytes-prefix-1), Match: true, Start: rawStart, End: rawEnd, Hunk: hp})
+					res.MatchesShown++
+					res.NextFromByte = lineEnd
+				} else {
+					res.NextFromByte = rawStart
+					if res.NextFromByte <= evicted+int64(scan) {
+						// The first scanned line cannot move the cursor past
+						// itself: step past its delimiter, never onto it.
+						// lineEnd always lands beyond the scan start, so no
+						// further fallback can be needed.
+						res.NextFromByte = lineEnd
+					}
+				}
+				return res
+			}
+		}
+		if nl < 0 {
+			break
+		}
+		idx = textEnd + 1
+		lineNum++
+	}
+	return res
+}
+
+// runeSafeCut returns the longest prefix of s of at most budget bytes that
+// ends on a rune boundary.
+func runeSafeCut(s string, budget int) string {
+	if budget <= 0 {
+		return ""
+	}
+	if len(s) <= budget {
+		return s
+	}
+	cut := budget
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // partsReader reads a sequence of byte slices as one stream.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +86,251 @@ func TestHostedExecTailFromByte(t *testing.T) {
 			t.Fatalf("direct dispatch from_byte %v = %s, %v", tc.value, raw, err)
 		}
 	}
+}
+
+func TestHostedExecTailPatternSearch(t *testing.T) {
+	fx := newHostedExecFixture(t, 10*time.Second)
+	data := "l1\nl2\nneedle a\nl4\nl5\nl6\nneedle b\nl8\n"
+	text, isErr := fx.call("exec.run", map[string]any{"exe": "cat", "stdin": data})
+	if isErr || !strings.Contains(text, "status: exited 0") {
+		t.Fatalf("launch = %v %s", isErr, text)
+	}
+	id := lineValue(t, execIDLine, text)
+
+	t.Run("match", func(t *testing.T) {
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": "needle"})
+		if isErr {
+			t.Fatal(got)
+		}
+		for _, want := range []string{
+			"filter_pattern: needle\n",
+			"matches: 2 of 2\n",
+			fmt.Sprintf("========== matches [0, %d) ==========\n", len(data)),
+			"3: needle a\n",
+			"7: needle b\n",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "context_lines:") {
+			t.Fatalf("unexpected context_lines line:\n%s", got)
+		}
+	})
+
+	t.Run("miss", func(t *testing.T) {
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": "zzz-no-such"})
+		if isErr {
+			t.Fatal(got)
+		}
+		if !strings.Contains(got, "matches: 0\n") || !strings.Contains(got, "(no matches)\n") {
+			t.Fatalf("miss reply =\n%s", got)
+		}
+	})
+
+	t.Run("context hunks and gap", func(t *testing.T) {
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": "needle", "context_lines": 1})
+		if isErr {
+			t.Fatal(got)
+		}
+		for _, want := range []string{
+			"context_lines: 1\n",
+			"2- l2\n",
+			"3: needle a\n",
+			"4- l4\n",
+			"--\n",
+			"6- l6\n",
+			"7: needle b\n",
+			"8- l8\n",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
+			}
+		}
+		for _, unwanted := range []string{"1- l1\n", "5- l5\n"} {
+			if strings.Contains(got, unwanted) {
+				t.Fatalf("unexpected %q in:\n%s", unwanted, got)
+			}
+		}
+	})
+
+	t.Run("context hunks merge", func(t *testing.T) {
+		mergeData := "x\nneedle a\nneedle b\ny\n"
+		text, isErr := fx.call("exec.run", map[string]any{"exe": "cat", "stdin": mergeData})
+		if isErr || !strings.Contains(text, "status: exited 0") {
+			t.Fatalf("launch = %v %s", isErr, text)
+		}
+		mergeID := lineValue(t, execIDLine, text)
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": mergeID, "pattern": "needle", "context_lines": 1})
+		if isErr {
+			t.Fatal(got)
+		}
+		for _, want := range []string{"1- x\n", "2: needle a\n", "3: needle b\n", "4- y\n"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "--\n") {
+			t.Fatalf("overlapping hunks must merge without a separator:\n%s", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"invalid regex", map[string]any{"pattern": "["}, "bad pattern"},
+		{"context without pattern", map[string]any{"context_lines": 1}, "context_lines requires pattern"},
+		{"zero context without pattern", map[string]any{"context_lines": 0}, "context_lines requires pattern"},
+		{"negative context", map[string]any{"pattern": "needle", "context_lines": -1}, "context_lines must be 0..20"},
+		{"context over cap", map[string]any{"pattern": "needle", "context_lines": 21}, "context_lines must be 0..20"},
+		{"non-integer context", map[string]any{"pattern": "needle", "context_lines": "1"}, "context_lines must be an integer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.args["exec_id"] = id
+			got, isErr := fx.call("exec.tail", tc.args)
+			if !isErr || !strings.Contains(got, tc.want) {
+				t.Fatalf("%v %s; want %q", isErr, got, tc.want)
+			}
+			// Also cover dispatch validation directly, without the schema precheck.
+			resp := fx.s.callHostedExec(context.Background(), json.RawMessage(`1`), "exec.tail", tc.args, nil)
+			raw, err := json.Marshal(resp)
+			if err != nil || !strings.Contains(string(raw), `"isError":true`) || !strings.Contains(toolText(t, string(raw)), tc.want) {
+				t.Fatalf("direct dispatch %v = %s, %v", tc.args, raw, err)
+			}
+		})
+	}
+
+	t.Run("legacy paths unchanged", func(t *testing.T) {
+		// Only an omitted pattern stays on the legacy tail path; an explicit
+		// zero context without one is refused, not silently legacy.
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": id})
+		if isErr || !strings.Contains(got, "========== output [") {
+			t.Fatalf("omitted pattern = %v %s", isErr, got)
+		}
+		got, isErr = fx.call("exec.tail", map[string]any{"exec_id": id, "context_lines": 0})
+		if !isErr || !strings.Contains(got, "context_lines requires pattern") {
+			t.Fatalf("context_lines 0 without pattern = %v %s", isErr, got)
+		}
+		// Direct dispatch sees the same argument presence.
+		resp := fx.s.callHostedExec(context.Background(), json.RawMessage(`1`), "exec.tail", map[string]any{"exec_id": id, "context_lines": 0}, nil)
+		raw, err := json.Marshal(resp)
+		if err != nil || !strings.Contains(string(raw), `"isError":true`) || !strings.Contains(toolText(t, string(raw)), "context_lines requires pattern") {
+			t.Fatalf("direct dispatch = %s, %v", raw, err)
+		}
+	})
+
+	t.Run("explicit empty pattern searches", func(t *testing.T) {
+		// pattern "" is present, so the RE2 search path runs and matches every
+		// line instead of falling back to the raw tail.
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": ""})
+		if isErr {
+			t.Fatal(got)
+		}
+		if strings.Contains(got, "========== output [") {
+			t.Fatalf("empty pattern must not take the legacy tail path:\n%s", got)
+		}
+		for _, want := range []string{"matches: 8 of 8\n", "1: l1\n", "3: needle a\n", "8: l8\n"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
+			}
+		}
+		got, isErr = fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": "", "context_lines": 0})
+		if isErr || !strings.Contains(got, "matches: 8 of 8\n") {
+			t.Fatalf("empty pattern with zero context = %v %s", isErr, got)
+		}
+		// An explicit empty pattern satisfies context_lines requires pattern.
+		got, isErr = fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": "", "context_lines": 2})
+		if isErr || !strings.Contains(got, "context_lines: 2\n") || !strings.Contains(got, "matches: 8 of 8\n") {
+			t.Fatalf("empty pattern with context = %v %s", isErr, got)
+		}
+		// Direct dispatch preserves the explicit empty pattern.
+		resp := fx.s.callHostedExec(context.Background(), json.RawMessage(`1`), "exec.tail", map[string]any{"exec_id": id, "pattern": ""}, nil)
+		raw, err := json.Marshal(resp)
+		if err != nil || strings.Contains(string(raw), `"isError":true`) || !strings.Contains(toolText(t, string(raw)), "matches: 8 of 8") {
+			t.Fatalf("direct dispatch = %s, %v", raw, err)
+		}
+		// And so does the ws/do bridge.
+		resp = runDo(t, fx.s, fx.key, `return await ws.exec.tail({exec_id: "`+id+`", pattern: "", context_lines: 0});`)
+		if responseIsError(resp) {
+			t.Fatal(doResponseText(resp))
+		}
+		if text := doResponseText(resp); !strings.Contains(text, "matches: 8 of 8") || !strings.Contains(text, "8: l8") {
+			t.Fatalf("do result missing empty-pattern search:\n%s", text)
+		}
+		// A zero context_lines without a pattern is refused through ws/do too.
+		resp = runDo(t, fx.s, fx.key, `return await ws.exec.tail({exec_id: "`+id+`", context_lines: 0});`)
+		if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "context_lines requires pattern") {
+			t.Fatalf("do context_lines 0 = %v", doResponseText(resp))
+		}
+	})
+
+	t.Run("pagination", func(t *testing.T) {
+		var sb strings.Builder
+		for i := 1; i <= 50; i++ {
+			fmt.Fprintf(&sb, "needle %02d\n", i)
+		}
+		pdata := sb.String()
+		text, isErr := fx.call("exec.run", map[string]any{"exe": "cat", "stdin": pdata})
+		if isErr || !strings.Contains(text, "status: exited 0") {
+			t.Fatalf("launch = %v %s", isErr, text)
+		}
+		pid := lineValue(t, execIDLine, text)
+		nextRe := regexp.MustCompile(`from_byte: (\d+)`)
+		lineRe := regexp.MustCompile(`(?m)^(\d+): (needle \d+)$`)
+		seen := map[int]bool{}
+		from, pages := 0, 0
+		for {
+			got, isErr := fx.call("exec.tail", map[string]any{"exec_id": pid, "pattern": "needle", "from_byte": from, "bytes": 60})
+			if isErr {
+				t.Fatal(got)
+			}
+			for _, lm := range lineRe.FindAllStringSubmatch(got, -1) {
+				n, _ := strconv.Atoi(lm[1])
+				if seen[n] {
+					t.Fatalf("line %d emitted twice (page %d, from %d)", n, pages, from)
+				}
+				seen[n] = true
+			}
+			pages++
+			hint := nextRe.FindStringSubmatch(got)
+			if hint == nil {
+				break
+			}
+			next, err := strconv.Atoi(hint[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next <= from {
+				t.Fatalf("no progress: from %d to %d (page %d)", from, next, pages)
+			}
+			from = next
+			if pages > 100 {
+				t.Fatal("runaway pagination")
+			}
+		}
+		if len(seen) != 50 {
+			t.Fatalf("walked %d of 50 matches in %d pages", len(seen), pages)
+		}
+		if pages < 2 {
+			t.Fatalf("expected truncation across pages, got %d page(s)", pages)
+		}
+	})
+
+	t.Run("do end to end", func(t *testing.T) {
+		resp := runDo(t, fx.s, fx.key, `return await ws.exec.tail({exec_id: "`+id+`", pattern: "needle"});`)
+		if responseIsError(resp) {
+			t.Fatal(doResponseText(resp))
+		}
+		text := doResponseText(resp)
+		if !strings.Contains(text, "needle a") || !strings.Contains(text, "matches: 2 of 2") {
+			t.Fatalf("do result missing search output:\n%s", text)
+		}
+		if len(text) >= 49152 {
+			t.Fatalf("do result too large: %d bytes", len(text))
+		}
+	})
 }
 
 func TestHostedExecLaunchMaxBytes(t *testing.T) {

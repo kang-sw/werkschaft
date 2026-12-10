@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -298,6 +299,24 @@ func (h *Hosted) ReadSlice(owner, id string, offset int64, max int) (HostedView,
 		max = textreader.MaxReadLimit
 	}
 	return h.view(j, 0), j.out.Read(StreamCombined, offset, int64(max)), nil
+}
+
+// Search scans owner's job id's whole retained combined output for re and
+// returns the matching lines with their context: the search counterpart of
+// Tail's trailing bytes. A negative fromByte starts at the earliest retained
+// byte; contextLines clamps to SearchMaxContextLines and maxBytes follows
+// Tail's bounds.
+func (h *Hosted) Search(owner, id string, re *regexp.Regexp, fromByte int64, contextLines, maxBytes int) (HostedView, SearchResult, error) {
+	j, err := h.owned(owner, id)
+	if err != nil {
+		return HostedView{}, SearchResult{}, err
+	}
+	if maxBytes <= 0 {
+		maxBytes = HostedPreviewBytes
+	} else if maxBytes > textreader.MaxReadLimit {
+		maxBytes = textreader.MaxReadLimit
+	}
+	return h.view(j, 0), j.out.Search(StreamCombined, re, fromByte, contextLines, maxBytes), nil
 }
 
 // RecoverModelJob reads an associated job from the same owner generation.

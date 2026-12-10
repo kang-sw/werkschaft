@@ -191,6 +191,14 @@ declare namespace ws {
        * Optional 0-based absolute byte offset (>= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.
        */
       from_byte?: int;
+      /**
+       * Optional RE2 regex to search retained output lines (full retained buffer, or forward from from_byte). Omit for raw tail/slice.
+       */
+      pattern?: string;
+      /**
+       * Optional context lines before/after each match (0..20, default 0; requires pattern).
+       */
+      context_lines?: int;
     }): string;
   }
 }
