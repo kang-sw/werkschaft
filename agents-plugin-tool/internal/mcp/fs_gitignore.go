@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
@@ -219,6 +220,8 @@ func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 // Counters are shared with grep's content reads. Ignore inputs are type-5
 // project files, read at most once per visited scope during an action.
 type fsWalkOptions struct {
+	deadline                   time.Time
+	now                        func() time.Time
 	respectIgnore, directories bool
 	files                      int
 	bytes                      int64
@@ -234,7 +237,7 @@ func (o *fsWalkOptions) readIgnore(path string) []fsIgnoreRule {
 }
 
 func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
-	if o.stop != "" || o.protection.DeniesName(path) {
+	if o.checkTime(path) || o.protection.DeniesName(path) {
 		return nil
 	}
 	if o.files >= fsGrepMaxFiles {
@@ -279,6 +282,9 @@ func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
 func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
 	repo := ""
 	for dir := base; ; dir = filepath.Dir(dir) {
+		if o.checkTime(dir) {
+			return nil, false
+		}
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 			repo = dir
 			break
