@@ -1233,6 +1233,7 @@
     saved.forEach(function (src) {
       if (src.classList.contains(cls) && !src.parentNode) owner.appendChild(src);
     });
+    hoverSources.set(owner, saved.filter(function (src) { return !src.parentNode; }));
   }
   function hoverRows(root) {
     var rows = Array.prototype.slice.call(root.querySelectorAll(".rs[data-rid]"));
@@ -1364,7 +1365,7 @@
       var bRact = b.querySelector(".s1 > .drtail > .ract"), oldRact = live[id].querySelector(".s1 > .drtail > .ract");
       var ractOk = !bRact || (oldRact && oldRact.className === bRact.className && bRact.children.length === 0 && oldRact.children.length === 0 && ractAttrsOk(oldRact) && ractAttrsOk(bRact));
       if (source && ractOk && old.bare === value.bare) {
-        updates.push({ hover: live[id], old: oldSource, node: source, record: value });
+        if (!oldSource || oldSource.outerHTML !== source.outerHTML) updates.push({ hover: live[id], old: oldSource, node: source, record: value });
         if (bRact) updates.push({ ract: oldRact, act: bRact.getAttribute("data-act"), text: bRact.textContent });
       } else {
         updates.push({ old: live[id], node: b, id: id, record: value });
@@ -1383,9 +1384,8 @@
       }
       u.record.node = null;
       if (u.hover) {
-        hoverSources.set(u.hover, [u.node]);
-        if (u.old) u.old.replaceWith(u.node);
-        else u.node.remove();
+        if (u.old) { hoverSources.delete(u.hover); u.old.replaceWith(u.node); }
+        else { u.node.remove(); hoverSources.set(u.hover, [u.node]); }
         return;
       }
       hoverStrip(u.node);
@@ -1439,9 +1439,9 @@
       if (Object.keys(sources).length !== next.sources.length || next.sources.some(function (s) { return !sources[s.rid]; })) return false;
       next.sources.forEach(function (s) {
         var entry = sources[s.rid], old = entry.src;
-        hoverSources.set(entry.row, [s.node]);
-        if (old.parentNode) old.parentNode.replaceChild(s.node, old);
-        else s.node.remove();
+        if (old.outerHTML === s.node.outerHTML) return;
+        if (old.parentNode) { hoverSources.delete(entry.row); old.parentNode.replaceChild(s.node, old); }
+        else { s.node.remove(); hoverSources.set(entry.row, [s.node]); }
       });
       return true;
     };
