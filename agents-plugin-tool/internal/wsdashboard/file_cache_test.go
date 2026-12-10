@@ -501,6 +501,8 @@ func TestSessionStampFoldsTheMailPrint(t *testing.T) {
 	f := startPageFixture(t, func(o *DaemonOptions) { o.MailWake = hub })
 	src := &mailFake{pageFake: f.src, print: "unread 0"}
 	r := f.d.pages()
+	// Mail folding is independent of asynchronous display metadata.
+	r.tiers, r.badges = nil, nil
 	r.source = agentSessions{inner: src, dir: f.dir, now: time.Now}
 	in := refreshInputs{ids: []string{"boardsession"}}
 	first, ok := r.sessionStamp("boardsession", in)

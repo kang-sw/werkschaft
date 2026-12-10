@@ -387,7 +387,15 @@ func TestMiniChatRoutesAuthorizationDigestAndUnavailable(t *testing.T) {
 
 func TestMiniColdSnapshotPrivacyWithoutHostedRunner(t *testing.T) {
 	d, _ := miniRouteFixture(t)
-	probe := &Daemon{index: d.index, convIdx: d.convIdx}
+	probe := &Daemon{index: d.index, convIdx: d.convIdx,
+		convBackfillInFlight: map[string]struct{}{}, convNonHostedReconciled: map[string]bool{}}
+	// Join probe work before the fixture closes the shared indexes.
+	t.Cleanup(func() {
+		probe.convBackfillMu.Lock()
+		probe.convBackfillClosed = true
+		probe.convBackfillMu.Unlock()
+		probe.convBackfillWG.Wait()
+	})
 	probe.seedMiniPrivacy(&wsmeta.Snapshot{
 		MiniAssistants: map[string]wsmeta.MiniAssistantRecord{miniLeadA: {LeadReplyID: miniLeadA, MiniReplyID: miniA}},
 		Records:        map[string]wsmeta.AgentRecord{miniB: {JSON: json.RawMessage(`{"companion_role":"mini-assistant","closed_at":"2026-12-01T00:00:00Z"}`)}},

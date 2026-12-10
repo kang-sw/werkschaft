@@ -489,11 +489,15 @@ func TestLeadDelegationEpochAtomicityBoundsAndZeroIO(t *testing.T) {
 
 func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 	f, _ := newLeadGateFixture(t)
+	// Join watchers holding fixture-write events; arm fresh watches after all writes.
+	wsconfig.CloseWatchers()
+	t.Cleanup(wsconfig.CloseWatchers)
 	// Warm the same global-only resolver path used by the gate.
 	resolver := wsconfig.NewResolver(f.s.configOptions(), builtinConfigDefaults(), nil, nil)
 	if _, err := resolver.Get("", wsconfig.ItemWorkflowPreferSubagent); err != nil {
 		t.Fatal(err)
 	}
+	sites := wsstate.FileIOCounters()
 	before := wsstate.FileIOCounters()["file_io_total"]
 	for range 1000 {
 		if enabled, err := workflowPreferSubagentEnabled(f.s.configOptions()); err != nil || !enabled {
@@ -501,6 +505,12 @@ func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 		}
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		after := wsstate.FileIOCounters()
+		for site, count := range after {
+			if diff := count - sites[site]; diff != 0 {
+				t.Logf("%s: %+d", site, diff)
+			}
+		}
 		t.Fatalf("preference: %d file ops", delta)
 	}
 	assertLeadNudge(t, f)
@@ -509,6 +519,7 @@ func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 		t.Fatal("hot path read session")
 		return nil, nil, os.ErrNotExist
 	}
+	sites = wsstate.FileIOCounters()
 	before = wsstate.FileIOCounters()["file_io_total"]
 	for range 1000 {
 		if text := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, "src/foo.go"), nil); text != "" {
@@ -516,6 +527,12 @@ func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 		}
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		after := wsstate.FileIOCounters()
+		for site, count := range after {
+			if diff := count - sites[site]; diff != 0 {
+				t.Logf("%s: %+d", site, diff)
+			}
+		}
 		t.Fatalf("consumed path: %d file ops", delta)
 	}
 }

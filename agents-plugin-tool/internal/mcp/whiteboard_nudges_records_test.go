@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -149,11 +150,27 @@ func TestWhiteboardNudgeSharedDiscoveryInstallOrdering(t *testing.T) {
 				}
 				return
 			}
+			if entry == nil || entry.missing {
+				t.Fatalf("missing cache entry: %+v", entry)
+			}
+			expected := newer
+			if action == "install" {
+				expected, err = os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Equal(entry.data, expected) {
+				t.Fatalf("cached bytes=%q want=%q", entry.data, expected)
+			}
+			reads := 0
+			c.readFile = func(p string) ([]byte, error) { reads++; return wsstate.ReadFile(p) }
 			before := wsstate.FileIOCounters()
 			got := recordCacheRead(t, c, path)
-			if recordIODelta(before, "") != 0 {
-				t.Fatal("discovery failed to install into RAM")
+			if reads != 0 {
+				t.Fatalf("read-through calls=%d; sites before=%v after=%v", reads, before, wsstate.FileIOCounters())
 			}
+
 			if action == "install" && got.Scope != string(roleLead) || action == "write-through" && got.Note != "newer" {
 				t.Fatalf("discovery overwrote newer evidence: %+v", got)
 			}

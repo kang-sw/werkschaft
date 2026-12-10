@@ -131,5 +131,4 @@ internal/wsdashboard/stream_cache_test.go	TestStreamsOfOnePageShareOneRender	tim
 internal/wsdashboard/stream_cache_test.go	TestRefreshTickSkipsUntilAKeyPartChanges	time.Sleep(4 * 300 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsdashboard/stream_cache_test.go	TestRefreshTickRereadsContactLiveness	time.Sleep(4 * 300 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsdashboard/stream_cache_test.go	TestIndexReadsNoSessionPage	time.Sleep(settle)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsdashboard/stream_cache_test.go	TestRefreshTickFollowsAWatchedProcess	time.Sleep(4 * 300 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsdashboard/stream_ws_test.go	collect	time.After(settle)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
