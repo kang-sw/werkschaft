@@ -232,7 +232,12 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 		return nil
 	})
 	if werr != nil {
-		return mailboxDelivery{}, werr
+		if addr.Kind != wsmailbox.RemotePeer {
+			return mailboxDelivery{}, werr
+		}
+		// Remote acceptance is irreversible: retrying would duplicate delivery.
+		s.debugEvent("mailbox.history_write_error", map[string]any{"error": werr.Error(), "remote_accepted": true})
+		historyNames = nil
 	}
 	if addr.Kind == wsmailbox.AddressReplyID {
 		if runner, ok := s.agents.(interface{ DrainDeadBindingMail(string) }); ok {
