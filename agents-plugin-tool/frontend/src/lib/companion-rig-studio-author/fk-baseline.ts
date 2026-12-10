@@ -1,3 +1,4 @@
+import { cross, dot } from "./ik-geometry.ts";
 import { HUMANOID_BONES } from "./bone-gizmo.ts";
 import { add, inverse, normalize, rotate, scale, sub } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
@@ -66,6 +67,34 @@ const captureNames = HUMANOID_BONES.filter(name =>
 const frozenVector = (v: Vec3): Vec3 => Object.freeze([...v]) as Vec3;
 const frozenQuaternion = (q: Quat): Quat => Object.freeze(normalize([...q] as unknown as Quat));
 
+/** Construct the same anatomical frame for adapter caches and world capture. */
+export function deriveHandRest(side: Side, knuckles: readonly Vec3[], fingers: HandRest["fingers"]): HandRest | undefined {
+  if (knuckles.length < 2) return;
+  const unit = (v: Vec3): Vec3 | undefined => {
+    const n = Math.hypot(...v);
+    return Number.isFinite(n) && n > 1e-12 ? scale(v, 1 / n) : undefined;
+  };
+  const first = knuckles[0]!, last = knuckles[knuckles.length - 1]!;
+  const across = unit(sub(last, first)), direction = unit(add(first, last));
+  if (!across || !direction) return;
+  const normal = unit(cross(direction, across));
+  if (!normal) return;
+  const handedness = side === "left" ? 1 : -1;
+  const palmNormal = scale(normal, -handedness);
+  const transverse = unit(sub(across, scale(palmNormal, dot(across, palmNormal))));
+  if (!transverse) return;
+  return freezeRest({ handedness, palmNormal, across: transverse, fingers });
+}
+function freezeRest(rest: HandRest): HandRest {
+  const fingers: Partial<Record<Finger, FingerRest>> = {};
+  for (const finger of FINGERS) {
+    const value = rest.fingers[finger];
+    if (value) fingers[finger] = Object.freeze({ segments: Object.freeze(value.segments.map(frozenVector)) as unknown as FingerRest["segments"] });
+  }
+  return Object.freeze({ handedness: rest.handedness, palmNormal: frozenVector(rest.palmNormal),
+    across: frozenVector(rest.across), fingers: Object.freeze(fingers) });
+}
+
 /** Detached, deeply frozen transaction state; missing normalized nodes stay absent. */
 export function captureBaseline(source: BaselineSource): BaselineSnapshot {
   const bones: Record<string, BaselineBone> = Object.create(null);
@@ -90,7 +119,23 @@ export function captureBaseline(source: BaselineSource): BaselineSnapshot {
       tipOffsets[distalName] = frozenVector(rotate(sub(tip, distal.worldPosition), inverse(distal.worldRotation)));
     }
   }
-  // Spine placeholder: rest passthrough only; derivation from the posed skeleton lands next.
-  const hands = Object.freeze({ ...source.rest });
+  const hands: Partial<Record<Side, HandRest>> = {};
+  for (const side of ["left", "right"] as const) {
+    if (source.rest?.[side]) { hands[side] = freezeRest(source.rest[side]!); continue; }
+    const hand = bones[side + "Hand"];
+    if (!hand) continue;
+    const knuckles: Vec3[] = [], fingers: Partial<Record<Finger, FingerRest>> = {};
+    for (const finger of FINGERS) {
+      const [a, b, c] = fingerBones(side, finger);
+      const root = bones[a], middle = bones[b], distal = bones[c], tip = tipOffsets[c];
+      if (root && finger !== "thumb") knuckles.push(rotate(sub(root.worldPosition, hand.worldPosition), inverse(hand.worldRotation)));
+      if (root && middle && distal && tip) fingers[finger] = { segments: [
+        rotate(sub(middle.worldPosition, root.worldPosition), inverse(root.worldRotation)),
+        rotate(sub(distal.worldPosition, middle.worldPosition), inverse(middle.worldRotation)), tip] };
+    }
+    const value = deriveHandRest(side, knuckles, fingers);
+    if (value) hands[side] = value;
+  }
+  Object.freeze(hands);
   return Object.freeze({ bones: Object.freeze(bones), tipOffsets: Object.freeze(tipOffsets), hands, vrm0: source.vrm0 === true });
 }
