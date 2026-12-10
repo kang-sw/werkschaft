@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -73,45 +72,11 @@ func TestTierBundleSerialization(t *testing.T) {
 }
 
 func TestTierBundlePinnedLegacyRecordRoundTrip(t *testing.T) {
-	source := `package permissionlegacy
-import (
- "encoding/json"
- "reflect"
- "strings"
- "testing"
- current "github.com/kang-sw/devenv/internal/wsagent"
- "github.com/kang-sw/devenv/internal/wsinbox"
-)
-type Profile = current.Profile
-type TurnResult = current.TurnResult
-type steeredReport struct{}
-`
-	source += permissionLegacyDeclarations(t, "wsagent/record.go", "Record", "ParentRef", "PendingReport", "QueuedInput", "UnmarshalJSON", "MarshalJSON")
-	source += `
-func TestTierBundlePinnedLegacy(t *testing.T) {
- seed:=current.Record{ReplyID:"legacy",Tier:"medium",TierBundle:"budget"}
- raw,err:=json.Marshal(seed);if err!=nil {t.Fatal(err)}
- var old Record
- if err:=json.Unmarshal(raw,&old);err!=nil {t.Fatal(err)}
- if old.Tier!="medium" {t.Fatalf("legacy decode changed tier: %+v",old)}
- old.Model="changed-by-old"
- raw,err=json.Marshal(old);if err!=nil {t.Fatal(err)}
- var reopened current.Record
- if err:=json.Unmarshal(raw,&reopened);err!=nil {t.Fatal(err)}
- if reopened.TierBundle!="budget" || reopened.Model!="changed-by-old" {t.Fatalf("legacy rewrite lost field: %+v",reopened)}
- old=Record{ReplyID:"older",Tier:"small"}
- raw,err=json.Marshal(old);if err!=nil {t.Fatal(err)}
- if err:=json.Unmarshal(raw,&reopened);err!=nil {t.Fatal(err)}
- if reopened.TierBundle!="" || reopened.Tier!="small" {t.Fatalf("older-record decode: %+v",reopened)}
-}
-`
-	dir := permissionLegacyPackage(t, source)
-	cmd := exec.Command("go", "test", "-mod=readonly", "-v", ".", "-count=1", "-run", "^TestTierBundlePinnedLegacy$")
-	cmd.Dir = dir
+	cmd := legacyHarnessCommand(t, "tierbundle", "TestTierBundlePinnedLegacy")
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off")
 	output, err := cmd.CombinedOutput()
 	t.Logf("pinned legacy fixture:\n%s", output)
-	if err != nil || !bytes.Contains(output, []byte("--- PASS: TestTierBundlePinnedLegacy")) {
+	if err != nil || bytes.Contains(output, []byte("no tests to run")) || !bytes.Contains(output, []byte("--- PASS: TestTierBundlePinnedLegacy")) {
 		t.Fatalf("legacy fixture failed: %v", err)
 	}
 }
@@ -278,4 +243,41 @@ func TestTierBundleSwitchHarness(t *testing.T) {
 			}
 		})
 	}
+}
+
+func tierBundleLegacySource() (string, error) {
+	var b legacySourceBuilder
+	source := `package permissionlegacy
+import (
+ "encoding/json"
+ "reflect"
+ "strings"
+ "testing"
+ current "github.com/kang-sw/devenv/internal/wsagent"
+ "github.com/kang-sw/devenv/internal/wsinbox"
+)
+type Profile = current.Profile
+type TurnResult = current.TurnResult
+type steeredReport struct{}
+`
+	source += b.permissionLegacyDeclarations("wsagent/record.go", "Record", "ParentRef", "PendingReport", "QueuedInput", "UnmarshalJSON", "MarshalJSON")
+	source += `
+func TestTierBundlePinnedLegacy(t *testing.T) {
+ seed:=current.Record{ReplyID:"legacy",Tier:"medium",TierBundle:"budget"}
+ raw,err:=json.Marshal(seed);if err!=nil {t.Fatal(err)}
+ var old Record
+ if err:=json.Unmarshal(raw,&old);err!=nil {t.Fatal(err)}
+ if old.Tier!="medium" {t.Fatalf("legacy decode changed tier: %+v",old)}
+ old.Model="changed-by-old"
+ raw,err=json.Marshal(old);if err!=nil {t.Fatal(err)}
+ var reopened current.Record
+ if err:=json.Unmarshal(raw,&reopened);err!=nil {t.Fatal(err)}
+ if reopened.TierBundle!="budget" || reopened.Model!="changed-by-old" {t.Fatalf("legacy rewrite lost field: %+v",reopened)}
+ old=Record{ReplyID:"older",Tier:"small"}
+ raw,err=json.Marshal(old);if err!=nil {t.Fatal(err)}
+ if err:=json.Unmarshal(raw,&reopened);err!=nil {t.Fatal(err)}
+ if reopened.TierBundle!="" || reopened.Tier!="small" {t.Fatalf("older-record decode: %+v",reopened)}
+}
+`
+	return source, b.err
 }

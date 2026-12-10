@@ -1,11 +1,11 @@
 package wsagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -303,6 +303,17 @@ func TestPermissionPinnedRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exact fixture declarations always compile; compare with Git when available.
+	cmd := legacyHarnessCommand(t, "router", "TestPinned")
+	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "PERMISSION_PREFLIGHT="+string(preflight))
+	output, err := cmd.CombinedOutput()
+	t.Logf("pinned router:\n%s", output)
+	if err != nil || bytes.Contains(output, []byte("no tests to run")) || !bytes.Contains(output, []byte("--- PASS: TestPinned")) {
+		t.Fatalf("pinned router: %v\n%s", err, output)
+	}
+}
+
+func routerLegacySource() (string, error) {
+	var b legacySourceBuilder
 	source := `package permissionlegacy
 import (
  "encoding/json"
@@ -337,7 +348,7 @@ func(r *Runner) Create(string,string)(State,error){r.creates++;return State{},ni
 func(r *Runner) SetSettings(string,*string,*string)(State,error){r.settings++;return State{},nil}
 func(r *Runner) serveToken(http.ResponseWriter,*http.Request,string){panic("unexpected token")}
 `
-	source += permissionLegacyDeclarations(t, "wsagent/http.go", "createRequest", "sendRequest", "settingsRequest", "leadRequest", "approvalRequest", "interruptAnswer", "serve", "leadControl", "leadMove", "writeAllowed", "decode", "writeAnswer")
+	source += b.permissionLegacyDeclarations("wsagent/http.go", "createRequest", "sendRequest", "settingsRequest", "leadRequest", "approvalRequest", "interruptAnswer", "serve", "leadControl", "leadMove", "writeAllowed", "decode", "writeAnswer")
 	source += `func TestPinned(t *testing.T){
  r:=&Runner{}
  r.opts.Trusted=func(*http.Request)(bool,bool){return true,true}
@@ -373,13 +384,5 @@ func(r *Runner) serveToken(http.ResponseWriter,*http.Request,string){panic("unex
  entries,err:=os.ReadDir(dir);if err!=nil||len(entries)!=0 {t.Fatalf("files: %v %v",entries,err)}
 }
 `
-	dir := permissionLegacyPackage(t, source)
-	cmd := exec.Command("go", "test", "-mod=readonly", ".", "-v", "-count=1", "-run", "^TestPinned$")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "PERMISSION_PREFLIGHT="+string(preflight))
-	output, err := cmd.CombinedOutput()
-	t.Logf("pinned router:\n%s", output)
-	if err != nil {
-		t.Fatalf("pinned router: %v", err)
-	}
+	return source, b.err
 }
