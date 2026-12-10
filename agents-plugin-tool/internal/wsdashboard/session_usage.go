@@ -45,6 +45,7 @@ type sessionUsageCache struct {
 	recentOrder [][32]byte
 	recentNext  int
 	clock       uint64
+	rewarmAfter map[string]int64
 }
 
 func sessionTurnBucket(t wsmeta.SessionTokenUsageTurn) wsmeta.HarnessTokenUsageBucket {
@@ -242,7 +243,7 @@ func (s *planUsageStore) sessionSelfUsage(replyID string, nowMs int64) (sessionS
 		e.warm = true
 	}
 	if !e.warm {
-		if !e.warming && !s.closed {
+		if !e.warming && !s.closed && s.sessionUsage.allowWarm(replyID, nowMs) {
 			// Refuse new pinned loads at the hard entry budget.
 			s.sessionUsage.bound(nowMs, replyID)
 			if len(s.sessionUsage.entries) <= sessionUsageEntryCap {
@@ -303,6 +304,9 @@ func (s *planUsageStore) warmSessionUsage(id string, e *sessionUsageEntry) {
 		e.warm = true
 	}
 	e.warming = false
+	if err != nil {
+		delete(s.sessionUsage.rewarmAfter, id)
+	}
 	hook := s.sessionWarmHook
 	s.sessionUsage.bound(s.nowTime().UnixMilli(), "")
 	s.mu.Unlock()

@@ -41,6 +41,10 @@ func (b BandView) Empty() bool {
 // ContextBar is the context usage bar, scaled to ws compaction hard point when
 // available or the native context window otherwise.
 type ContextBar struct {
+	// Self-only telemetry; nil until the session hot cache is warm.
+	SelfCumulative    *tokenMatrixTotals
+	SelfRolling5h     *tokenMatrixTotals
+	SelfRolling5hBins []int64
 	// Known reports a known current token count; without one the bar shows "?".
 	Known bool
 	// Percent is the rounded unclamped percent; Fill is clamped 0..100 for
@@ -85,13 +89,13 @@ type ContextBar struct {
 
 // LimitChip is retained for compatibility with BandView callers.
 type LimitChip struct {
-	Kind, Name string
-	Percent    int
-	Level      string
-	ResetsAt   int64
+	Kind, Name             string
+	Percent                int
+	Level                  string
+	ResetsAt               int64
 	ResetFormat, ResetText string
-	WindowSec  int64
-	Both, Hi   bool
+	WindowSec              int64
+	Both, Hi               bool
 }
 
 // bandView builds the band from a snapshot.
