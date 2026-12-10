@@ -452,6 +452,76 @@ Out of scope: `convlive` wire changes. Its identical-hash skip already
 exists on both ends; an append-only `convlive` delta for streaming ticks is
 not part of this ticket.
 
+### Result (30558e59f9) - 2026-12-10
+
+Landed in `2d8998d6b3` (server), `81e314a4bc` (client) and `30558e59f9`
+(review repair).
+
+- **Server** (`keyed_rows.go`, `sse.go`): `rowdelta=2` turns on membership
+  deltas for tree and entries. `rowresume=<regions>` is honored per region
+  only when that region's `*rows=1` opt-in is active. While a state is
+  uninitialized and its held hash matches, the full region is skipped and
+  `previous = next` is adopted. After the initial main and side pass the
+  server emits one `resumed {"regions":[...]}` in send order, and only when
+  `rowresume` was sent. Membership deltas keep the event names
+  `tree-rows` / `entry-rows` and carry `{hash, order, rows: new or changed
+  rows only, shell?: only when changed, parents: always for tree}`. Tree
+  `parents` is an optional slice pointer, so an empty tree encodes `[]`.
+  Legacy-eligible updates keep exactly `{hash, order, rows}`. A nil baseline
+  sends a full region. Connections without the params are byte-identical to
+  before. A T0 scenario row was added to
+  `ai-docs/manuals/release-compatibility.md`.
+- **Client** (`dashboard-stream.js`, `dashboard-stream-input.js`,
+  `dashboard-conversation.js`):
+  - `rowdelta=2` is sent on every connect.
+  - On a reconnect, `rowresume` lists only regions whose retained canonical
+    baseline hash equals `held()`. A failed patch, or a hidden input that
+    disagrees with its baseline, removes that region from resume
+    eligibility.
+  - `resumed` settles the listed regions with no parse or rebuild; for
+    `panels` it calls `companionSettled`.
+  - Tree membership deltas validate slot topology and reconnect on any
+    inconsistency. When the structure changes, they fall back to Phase 1's
+    node-filling install.
+  - Entries membership deltas merge only new or changed rows and keep
+    loaded history. A window disjoint from the displayed one (the same key
+    rule as `gapped`) resets the box and the history cursor and installs
+    the newest window from cached rows, with no full-region parse
+    (`30558e59f9`).
+- **Decisions:**
+  - **`.thead` counters:** commit `99f70c0f12` (2026-12-05) made the
+    r-entries `.thead` static (no counters), so the planned decoupling was
+    already satisfied and no thead wire field was added.
+  - **Tree reinstall cost (accepted, per the performance review):** a tree
+    delta that changes structure still installs the whole tree from the
+    new input and may re-parse unchanged rows whose cached nodes were
+    already consumed. The wire saving does not extend to a changed-rows-only
+    DOM install for topology changes.
+- **Verification** (local Home Mac; env stripped; `w5090` skipped because it
+  is unreachable from this host):
+  - Server:
+    - Focused `TestKeyedRowsDelta2|TestRowResume|TestEntryRowsShellInvariant`:
+      6 top-level tests (25 including subtests) passed.
+    - `-run 'Rows|Keyed|Stream|SSE|Resume'`: 147 passed.
+    - `go vet ./internal/wsdashboard/`: clean.
+    - Local Mac `go test -race ... -run 'Rows|Keyed|Stream|Resume'`: 125
+      passed, no races.
+  - Client: `-run 'Rows|Keyed|Stream|Visibility|Resume|Conversation|Entries|Panel|Tree|Rail|Companion'`:
+    1,897 passed, 89 skipped, 0 failed.
+  - Chromium `TestTreeRowsBrowser|TestEntryRows|TestPanelRows|TestConversation|TestRail`:
+    414 passed; the 12 failures are the pre-existing set from Phase 1.
+  - Repair (`30558e59f9`):
+    - `-run 'TestEntryRows|TestRowResumeClient|TestStreamKeyedRegionSingleParse|Entries'`:
+      58 passed.
+    - Chromium `TestEntryRows|TestConversation`: 152 passed, 4 pre-existing
+      failures. `TestEntryRowsBrowser` proves that all 55 appended entries
+      are reachable and that Older paging is restored.
+  - Review (lite):
+    - `code-review-performance:medium` was clean.
+    - `code-review-lite` had one Important finding: the disjoint entries
+      membership delta bypassed gap recovery, and the browser test had been
+      weakened. Both were fixed in `30558e59f9` (lite allows no re-review).
+
 ### Phase 3: Bound retained DOM and frames (JS only, P1)
 
 Implements Decision (2918). Independent of Phase 2's server changes; lands
