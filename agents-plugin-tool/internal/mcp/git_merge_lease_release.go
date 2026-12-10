@@ -2,6 +2,10 @@ package mcp
 
 import (
 	"context"
+	"fmt"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsindex"
 )
 
 // Diagnostic codes git.merge adds after a landed impl/* merge releases the
@@ -44,7 +48,69 @@ const (
 //     lease_release_failed line. WriteResult.Reports: one
 //     ticket_index_report line each.
 func (s *Server) releaseMergedImplLeases(ctx context.Context, root string, result implMergeResult, mergeErr error) []implMergeDiagnostic {
-	// Spine stub: the branch-guarded release lands in the implementation leaf.
-	_, _, _, _ = ctx, root, result, mergeErr
-	return nil
+	if mergeErr != nil || result.Status != "merged" || !strings.HasPrefix(result.Branch, "impl/") {
+		return nil
+	}
+	cl := s.openTicketIndex(root)
+	if cl == nil {
+		return nil
+	}
+	caller := resolveIndexCaller(ctx, s.gitRunner(), root, "")
+	now := s.indexNow()
+	sub := &wsindex.Submission{
+		Entry:   wsindex.PendingEntry{Op: wsindex.OpRelease, Owner: caller.owner, Worktree: root, RecordedAt: now},
+		Applier: &wsindex.Applier{Now: now},
+	}
+	var released []string
+	type retainedLease struct{ stem, holder string }
+	var retained []retainedLease
+	res, err := cl.Write(ctx, wsindex.WriteOp{
+		Subject:  "ticket-index: release leases of merged " + result.Branch,
+		Prepare:  func(ctx context.Context) error { return cl.LoadContext(ctx, sub, true, false) },
+		Replay:   sub.Applier.Replay,
+		Maintain: sub.Applier.Maintain,
+		Mutate: func(idx *wsindex.Index) ([]string, error) {
+			// Only report the winning attempt: Write retries against a fresh tip.
+			released, retained = nil, nil
+			var audit []string
+			for _, stem := range idx.Stems() {
+				lease := idx.Registrations[stem].Lease
+				if lease == nil || lease.Phase != wsindex.PhaseActive || lease.Impl == nil || lease.Impl.Branch != result.Branch {
+					continue
+				}
+				entry := sub.Entry
+				entry.Stem = stem
+				out := sub.Applier.Live(idx, entry)
+				if out.Refusal != nil {
+					// A refusal must not abort releases of the caller's other leases.
+					retained = append(retained, retainedLease{stem, lease.Owner().String()})
+				} else if out.Effect == wsindex.EffectReleased {
+					released = append(released, stem)
+					audit = append(audit, out.Audit...)
+				}
+			}
+			return audit, nil
+		},
+	})
+	var diagnostics []implMergeDiagnostic
+	add := func(code, reason, resolution string) {
+		diagnostics = append(diagnostics, implMergeDiagnostic{Code: code, Classification: "advisory", Reason: reason, Resolution: resolution})
+	}
+	for _, report := range res.Reports {
+		add(mergeLeaseIndexReport, indexReportLine(report), "Review the ticket-index report; the merge stands.")
+	}
+	switch {
+	case res.Status == wsindex.WriteUnreachable:
+		add(mergeLeaseReleaseSkipped, "Origin is unreachable; leases recorded on the merged branch were not released, and nothing was recorded for later replay.", "The merge stands. Release with tickets.release once origin is reachable.")
+	case err != nil:
+		add(mergeLeaseReleaseFailed, fmt.Sprintf("Post-merge lease release failed: %v", err), "The merge stands. Release with tickets.release after resolving the index error.")
+	case res.Status != wsindex.WriteAbsent:
+		for _, stem := range released {
+			add(mergeLeaseReleased, fmt.Sprintf("Released the lease of %s recorded on merged branch %s.", stem, result.Branch), "No action needed.")
+		}
+		for _, lease := range retained {
+			add(mergeLeaseRetained, fmt.Sprintf("Retained the lease of %s held by %s.", lease.stem, lease.holder), "Its holder releases it with tickets.release; the merge does not override another owner's lease.")
+		}
+	}
+	return diagnostics
 }
