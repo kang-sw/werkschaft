@@ -309,7 +309,7 @@ test("the open dialog follows the framed section tab and keeps it across layer s
   open("/settings?scope=project&target=pa&section=prompts");
   assert.equal(frames[0].replaced.length, 2);
   assert.deepEqual(shown(), {path: "/settings", query: "scope=project&target=pa&section=prompts&frame=1&modal=1"});
-  ctx.shSettingsSection("workflow");
+  ctx.shSettingsSection("account");
   assert.equal(ctx.shSettingsEntry.href, "/settings?scope=project&target=pa");
 });
 
