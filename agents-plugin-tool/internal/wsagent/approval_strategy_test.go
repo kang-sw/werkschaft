@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -636,5 +637,127 @@ func TestApprovalStrategyReattachRequiresRelaunch(t *testing.T) {
 				t.Errorf("reattached: %+v", got)
 			}
 		})
+	}
+}
+
+func TestApprovalStrategyColdParentChain(t *testing.T) {
+	for _, kind := range []string{"lead", "multi-hop", "manual", "missing", "cycle", "readonly", "scoped", "closed"} {
+		t.Run(kind, func(t *testing.T) {
+			def := Profile{Backend: BackendClaude, Tools: []string{"Read"}}
+			r := &Runner{opts: Options{Dir: t.TempDir(), Backends: BuiltinBackendRegistrations()}, fixedProfile: &ResolvedProfile{Name: "worker", Definition: def}}
+			lead := approvalStrategyRecord()
+			lead.Root = t.TempDir()
+			lead.WSKey = "test-key"
+			if kind == "manual" {
+				lead.PermissionMode = "acceptEdits"
+			}
+			if kind == "closed" {
+				lead.ClosedAt = "2026-12-10T00:00:00Z"
+			}
+			persist := func(rec Record, level PermissionLevel) {
+				t.Helper()
+				dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+				if err := writeRecord(dir, rec); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.writePermissionSelection(rec.ReplyID, dir, level); err != nil {
+					t.Fatal(err)
+				}
+			}
+			level := PermissionWorkdirWrite
+			if kind == "readonly" {
+				level = PermissionReadOnly
+			}
+			persist(lead, level)
+			child := Record{WSKey: "test-key", ReplyID: "child", Backend: BackendClaude, Profile: "worker", Root: lead.Root, Parent: &ParentRef{ReplyID: lead.ReplyID}}
+			if kind == "multi-hop" || kind == "cycle" || kind == "scoped" {
+				middle := child
+				middle.ReplyID = "middle"
+				if kind == "cycle" {
+					middle.Parent = &ParentRef{ReplyID: child.ReplyID}
+				}
+				persist(middle, PermissionWorkdirWrite)
+				child.Parent = &ParentRef{ReplyID: middle.ReplyID}
+				if kind == "scoped" {
+					r.fixedProfile.Definition.Tools = []string{"Bash(git status)"}
+				}
+			}
+			if kind == "missing" {
+				child.Parent = &ParentRef{ReplyID: "missing"}
+			}
+			want := ApprovalStrategyManual
+			if kind == "lead" || kind == "multi-hop" {
+				want = ApprovalStrategyNativeAuto
+			}
+			for _, refresh := range []bool{true, false} {
+				got := r.derivedChildApprovalStrategyWithProfiles(child, def, PermissionWorkdirWrite, refresh, map[string]bool{})
+				if got != want {
+					t.Fatalf("refresh %v: got %s want %s", refresh, got, want)
+				}
+			}
+			if r.resident(lead.ReplyID) != nil {
+				t.Fatal("cold lookup installed a conversation")
+			}
+		})
+	}
+}
+
+func TestClaudeChildNativeAutoColdParentMCPRestart(t *testing.T) {
+	h := nativeAutoLeadHarness(t)
+	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
+	reg := h.opts.Backends[BackendClaude]
+	reg.WorkerCapable, reg.WorkerHTTPMCP, reg.WorkerAutoApprove = true, true, true
+	reg.WorkerProfile = AgentWorkerProfile(BackendClaude)
+	h.opts.Backends[BackendClaude] = reg
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {
+		t.Fatal(err)
+	}
+	h.startAt("http://127.0.0.1:1")
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+	parent := Record{ReplyID: "coldlead", WSKey: "test-key", Root: h.root, Backend: BackendClaude, Lead: true, PermissionMode: "auto"}
+	dir := wsdashboard.SessionDir(h.dir, parent.ReplyID)
+	if err := writeRecord(dir, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.runner.writePermissionSelection(parent.ReplyID, dir, PermissionWorkdirWrite); err != nil {
+		t.Fatal(err)
+	}
+	h.runner.loadClosed(parent)
+	completeRecoveryWorker(t, h, BackendClaude, holder)
+	h.idle(id)
+	c := h.runner.conv(id)
+	c.do(func() {
+		c.update(func(rec *Record) { rec.Parent = &ParentRef{ReplyID: parent.ReplyID} })
+		c.setStatus(func() { c.reattachedNativeAuto = true; c.launchedNativeAuto = true; c.activeMode = "auto" })
+		if c.heldNativeAutoNeedsRelaunch() {
+			t.Error("cold parent caused eligibility relaunch")
+		}
+		c.mcpStale = true
+		if !c.restartIfDue() {
+			t.Error("stale MCP restart failed")
+		}
+	})
+	second := h.holder(id)
+	if second == holder {
+		t.Fatal("holder was not replaced")
+	}
+	h.holders.mu.Lock()
+	args := slices.Clone(h.holders.holders[second].spec.Argv)
+	h.holders.mu.Unlock()
+	if mode, _ := flagValue(args, "--permission-mode"); mode != "auto" {
+		t.Fatalf("restart args: %v", args)
+	}
+	if session, _ := flagValue(args, "--resume"); session != "claude-s1" {
+		t.Fatalf("resume args: %v", args)
+	}
+	h.holders.out(second, initLine("claude-s1", "auto"))
+	h.sync(id, second)
+	c.do(func() {
+		if c.proc == nil || !c.launchedNativeAuto || c.activeMode != "auto" {
+			t.Error("auto init rejected on restart")
+		}
+	})
+	if h.runner.resident(parent.ReplyID) != nil {
+		t.Fatal("parent became resident")
 	}
 }

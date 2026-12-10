@@ -1,5 +1,7 @@
 package wsagent
 
+import "github.com/kang-sw/devenv/internal/wsdashboard"
+
 // ApprovalStrategy selects who classifies operations within the authority ceiling.
 type ApprovalStrategy string
 
@@ -105,13 +107,29 @@ func (r *Runner) derivedChildApprovalStrategyWithProfiles(rec Record, def Profil
 	}
 	seen[rec.ReplyID] = true
 	parent := r.resident(rec.Parent.ReplyID)
-	if parent == nil {
-		return ApprovalStrategyManual
+	var parentRec Record
+	var parentDef *Profile
+	var dir string
+	cold := parent == nil
+	if cold {
+		// Startup may restart a child before its parent has been hydrated.
+		// Read only that parent's durable body; never install a conversation.
+		var ok bool
+		parentRec, ok = r.readClosedRecordFromStore(rec.Parent.ReplyID, closedSummary{state: State{Backend: rec.Backend}})
+		if !ok {
+			return ApprovalStrategyManual
+		}
+		dir = wsdashboard.SessionDir(r.opts.Dir, parentRec.ReplyID)
+	} else {
+		parent.mu.Lock()
+		parentRec, parentDef, dir = parent.rec, parent.workerApprovalProfile, parent.dir
+		closed := parent.closed
+		parent.mu.Unlock()
+		if closed {
+			return ApprovalStrategyManual
+		}
 	}
-	parent.mu.Lock()
-	parentRec, parentDef, dir, closed := parent.rec, parent.workerApprovalProfile, parent.dir, parent.closed
-	parent.mu.Unlock()
-	if closed || seen[parentRec.ReplyID] {
+	if parentRec.ClosedAt != "" || parentRec.HandedOffAt != "" || seen[parentRec.ReplyID] {
 		return ApprovalStrategyManual
 	}
 	if parentRec.Parent == nil {
@@ -120,7 +138,7 @@ func (r *Runner) derivedChildApprovalStrategyWithProfiles(rec Record, def Profil
 		}
 		return r.configuredLeadApprovalStrategy(parentRec, dir)
 	}
-	if refresh {
+	if refresh || cold {
 		rp, err := r.resolve(parentRec.Profile, parentRec.Root)
 		if err != nil || rp.Definition.Backend != parentRec.Backend {
 			return ApprovalStrategyManual
