@@ -20,8 +20,10 @@ omitted for detached HEAD. A plain directory uses `dir`, its folder name,
 and omits `branch`. `mailbox` is `id:<ReplyID>` and is omitted if no Reply ID
 is available. `label` is optional and omitted when empty or whitespace-only.
 Attribute values escape XML characters; legacy double quotes are stripped.
-The address is emitted once per compaction window and again when it changes;
-failed delivery leaves it eligible for retry.
+The address is emitted on the first turn or steer of each compaction window,
+and on the next turn or steer after a repo, directory, branch, or label change.
+Identity changes neither wake idle sessions nor inject interrupting steers into
+running turns. Failed delivery leaves the address eligible for retry.
 
 **Session Label** is an editable display name. Labels cannot contain double
 quotes. A label does not replace the session's mailbox identity.

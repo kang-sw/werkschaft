@@ -30,6 +30,9 @@ func SessionAddress(repo, dir, branch, replyID, label string) string {
 	return result + attr("label", label) + "/>"
 }
 
+// sessionAddressDirective is evaluated on normal turn and mail-steer admission.
+// Identity changes ride the next turn or steer; they neither wake idle sessions
+// nor synthesize an interrupt while a turn is running.
 func (c *conv) sessionAddressDirective() string {
 	if c.r == nil || c.r.opts.SessionAddressContext == nil {
 		return ""

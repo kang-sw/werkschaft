@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,4 +47,36 @@ func TestSessionLabelRejectsQuotes(t *testing.T) {
 	if got, err := NewSessionLabel("a & <b>"); err != nil || got != "a & <b>" {
 		t.Fatalf("%q %v", got, err)
 	}
+}
+
+func TestSessionLabelLegacyQuotedReload(t *testing.T) {
+	const label = `Lead "A" & <B>`
+	t.Run("file", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := writeSessionLabel(dir, label); err != nil {
+			t.Fatal(err)
+		}
+		if got := readSessionLabel(dir); got != label {
+			t.Fatalf("legacy display label lost: %q", got)
+		}
+	})
+	t.Run("sqlite", func(t *testing.T) {
+		store, _ := openTestMetaStore(t, t.TempDir())
+		if err := store.SetLabel(context.Background(), "legacy", label); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := store.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := &Daemon{meta: store}
+		d.loadLabelsFromMeta(snap)
+		if got := d.sessionLabel("legacy"); got != label {
+			t.Fatalf("legacy display label lost: %q", got)
+		}
+		_, _, got := d.SessionAddressContext("legacy", "/plain", "")
+		if got != label {
+			t.Fatalf("legacy serializer input lost: %q", got)
+		}
+	})
 }

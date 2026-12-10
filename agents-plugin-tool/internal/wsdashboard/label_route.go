@@ -59,9 +59,6 @@ var (
 // result means no label.
 func cleanLabel(raw string) (string, error) {
 	label := strings.TrimSpace(raw)
-	if strings.ContainsRune(label, '"') {
-		return "", errors.New("a session label cannot contain double quotes")
-	}
 	if !utf8.ValidString(label) {
 		return "", errLabelControl
 	}
@@ -197,7 +194,7 @@ func (d *Daemon) handleSessionLabel(w http.ResponseWriter, r *http.Request, repl
 		http.Error(w, "malformed request body", http.StatusBadRequest)
 		return
 	}
-	label, err := cleanLabel(req.Label)
+	label, err := NewSessionLabel(req.Label)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

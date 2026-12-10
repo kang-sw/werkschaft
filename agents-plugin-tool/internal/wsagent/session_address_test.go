@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -65,4 +66,37 @@ func TestSessionAddressAmbientDelivery(t *testing.T) {
 			c.dropAmbientSteer("unconfirmed")
 		}
 	}
+}
+
+// These are the retained file/SQLite label values covered by the dashboard
+// reload regression; serialization must keep their display-only legacy input safe.
+func TestSessionAddressLegacyQuotedLabel(t *testing.T) {
+	got := SessionAddress("", "/plain", "", "legacy", `Lead "A" & <B>`)
+	want := `<ws:session-address dir="plain" mailbox="id:legacy" label="Lead A &amp; &lt;B&gt;"/>`
+	if got != want {
+		t.Fatalf("unsafe legacy address: %s", got)
+	}
+}
+
+func TestSessionAddressWorkerMailSteerLiveChange(t *testing.T) {
+	var mu sync.RWMutex
+	branch := "develop"
+	h, mail := mailHarness(t, func(o *Options) {
+		o.SessionAddressContext = func(string, string, string) (string, string, string) {
+			mu.RLock()
+			defer mu.RUnlock()
+			return "/repo", branch, "worker"
+		}
+	})
+	id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "workdir-write"})
+	key := h.keyOf(id)
+	eventually(t, "worker mailbox watched", func() bool { return mail.watched(key) })
+	mu.Lock()
+	branch = "renamed-branch"
+	mu.Unlock()
+	mail.deliver(key, "mail after branch change")
+	eventually(t, "changed identity in worker mail steer", func() bool {
+		got, _ := p.steered()
+		return len(got) == 1 && strings.Contains(got[0], `branch="renamed-branch"`)
+	})
 }
