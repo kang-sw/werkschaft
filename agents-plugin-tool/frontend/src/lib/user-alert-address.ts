@@ -29,6 +29,11 @@ export function alertNotificationBody(a: AlertAddress & { message: string }): st
   return [formatAlertAddress(a), a.message].filter(Boolean).join("\n");
 }
 
+export function alertLocale(doc: Document): string {
+  return doc.documentElement?.lang || doc.documentElement?.getAttribute("data-lang") ||
+    doc.body?.getAttribute("data-lang") || "en";
+}
+
 export function relativeAlertTime(createdAt: string, locale: string, now = Date.now()): string {
   const elapsed = Math.min(0, Math.round((Date.parse(createdAt) - now) / 1000));
   if (!Number.isFinite(elapsed)) return "";
@@ -108,7 +113,7 @@ export function buildAlertItem(
     time.className = "d-ualert-time";
     time.setAttribute("datetime", alert.created_at);
     time.title = new Date(alert.created_at).toLocaleString();
-    time.textContent = relativeAlertTime(alert.created_at, doc.documentElement?.lang || "en");
+    time.textContent = relativeAlertTime(alert.created_at, alertLocale(doc));
     meta.appendChild(time);
   }
   header.appendChild(meta);

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsalarm"
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
@@ -590,5 +591,29 @@ func TestAlertHistorySessionRemovalWithoutArmedAlarms(t *testing.T) {
 	after := historyRequest(f.d, "GET", "/api/alerts/history", "")
 	if !strings.Contains(after.Body.String(), `"session_available":false`) || !strings.Contains(after.Body.String(), `"alert_id":"retained"`) {
 		t.Fatal(after.Body)
+	}
+}
+
+func TestDispatchedAlertHistoryCreatedAt(t *testing.T) {
+	for _, supplied := range []bool{false, true} {
+		t.Run(fmt.Sprint(supplied), func(t *testing.T) {
+			d, h := historyTestDaemon(t)
+			stamp := ""
+			if supplied {
+				stamp = time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+			}
+			d.recordDispatchedAlert(UserAlert{ReplyID: "live", CreatedAt: stamp},
+				AlertDispatchResult{AlertID: "timestamp", Urgency: "normal"}, "")
+			entries := h.Snapshot().Entries
+			if len(entries) != 1 {
+				t.Fatalf("entries = %+v", entries)
+			}
+			if supplied && entries[0].CreatedAt != stamp {
+				t.Fatalf("created_at = %q, want %q", entries[0].CreatedAt, stamp)
+			}
+			if _, err := time.Parse(time.RFC3339Nano, entries[0].CreatedAt); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
