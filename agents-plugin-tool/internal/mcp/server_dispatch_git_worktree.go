@@ -192,9 +192,17 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 			mergePoolRoots = ownedPoolRoots(poolRV.Value, entries[0].Path)
 		}
 	}
-	p := s.assembleCommitProvenance(strings.TrimSpace(optString(args["session_key"])), root)
+	key := strings.TrimSpace(optString(args["session_key"]))
+	p := s.assembleCommitProvenance(key, root)
+	var trailers []string
+	if s.commitProvenanceMode(key) == commitProvenanceAll {
+		if trailer := p.Trailer(); trailer != "" {
+			trailers = []string{trailer}
+		}
+	}
 	result, err := mergeImplBranch(ctx, root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
+		Trailers: trailers,
 	}, implMergeAcknowledgement{Strategy: strategy, ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
 	if err == nil && result.Status == "merged" && result.Commit != "" {
 		p.Branch = result.Target
@@ -500,7 +508,14 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 		resolveWarnings = warnings
 	}
 	updatedTickets := stringList(args["updated_tickets"])
-	p := s.assembleCommitProvenance(strings.TrimSpace(optString(args["session_key"])), root)
+	key := strings.TrimSpace(optString(args["session_key"]))
+	p := s.assembleCommitProvenance(key, root)
+	var trailers []string
+	if mode := s.commitProvenanceMode(key); mode == commitProvenanceCommit || mode == commitProvenanceAll {
+		if trailer := p.Trailer(); trailer != "" {
+			trailers = []string{trailer}
+		}
+	}
 	result, err := wsgit.Client{Runner: s.gitRunner(), Verifier: s.verifyAdapter}.Commit(ctx, root, wsgit.CommitOptions{
 		Paths:                         stringList(args["paths"]),
 		Title:                         title,
@@ -510,6 +525,7 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 		SuppressInferredTicketUpdates: updatedTickets != nil && len(updatedTickets) == 0,
 		Followups:                     followups,
 		Resolves:                      resolves,
+		Trailers:                      trailers,
 		ExpectedBranch:                expectedBranch,
 		SparseScopeActive:             wsdoc.SparseCheckoutActiveEnv(root, s.environ()),
 	})

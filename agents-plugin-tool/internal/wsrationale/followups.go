@@ -52,6 +52,7 @@ func parseFollowupLine(text string) (wsgit.Followup, bool) {
 // commitFollowups extracts a commit body's follow-ups and resolved ids through
 // the shared section parser.
 func commitFollowups(body string) (followups []wsgit.Followup, resolves []string) {
+	body = stripTrailerBlock(body)
 	for _, block := range collectSections(body, exactOrPrefixHeading(wsgit.FollowupsHeading), "## ") {
 		for _, text := range splitRecords(block.lines) {
 			if f, ok := parseFollowupLine(text); ok {

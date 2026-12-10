@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -94,9 +95,7 @@ func (f *commitProvenanceFixture) commit(t *testing.T, branch, path, format stri
 	if !reflect.DeepEqual(resp, expected) {
 		t.Fatalf("provenance changed the commit response:\ngot %+v\nwant %+v", resp, expected)
 	}
-	if message := string(runGitOutput(t, f.root, "show", "-s", "--format=%B", sha)); strings.Contains(message, "WS-Agent:") {
-		t.Fatalf("unexpected trailer with config unset: %s", message)
-	}
+	f.requireTrailer(t, f.s.commitProvenanceMode(f.key) != commitProvenanceOff)
 	return sha
 }
 
@@ -362,27 +361,32 @@ func TestCommitProvenanceBoundedWriteAndFirstOpen(t *testing.T) {
 }
 
 func TestCommitProvenanceConflictResolution(t *testing.T) {
-	root, branch := mergeFixture(t, "develop")
-	runGit(t, root, "switch", "develop")
-	mustWrite(t, root, "shared.txt", "conflicting target\n")
-	runGit(t, root, "commit", "-am", "target conflict")
-	f := newCommitProvenanceFixture(t, root)
-	// Hold the store so row absence checks do not create it.
-	if _, err := f.s.doStateStores().GetOrOpenBounded(context.Background(), f.dir); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"off", "commit", "all"} {
+		t.Run(mode, func(t *testing.T) {
+			root, branch := mergeFixture(t, "develop")
+			runGit(t, root, "switch", "develop")
+			mustWrite(t, root, "shared.txt", "conflicting target\n")
+			runGit(t, root, "commit", "-am", "target conflict")
+			f := newCommitProvenanceFixture(t, root)
+			f.setMode(t, mode)
+			// Hold the store so row absence checks do not create it.
+			if _, err := f.s.doStateStores().GetOrOpenBounded(context.Background(), f.dir); err != nil {
+				t.Fatal(err)
+			}
+			result := f.merge(t, branch, "merge", "json")
+			if result.Status != "conflict" || result.Commit != "" {
+				t.Fatalf("merge=%+v", result)
+			}
+			var n int
+			if err := provenanceTestDB(t, f.dir).QueryRow("SELECT count(*) FROM commit_provenance").Scan(&n); err != nil || n != 0 {
+				t.Fatalf("conflict recorded %d rows: %v", n, err)
+			}
+			mustWrite(t, root, "shared.txt", "resolved\n")
+			sha := f.commit(t, "develop", "shared.txt", "json")
+			f.requireRow(t, sha, "develop", wsprovenance.KindCommit, 1)
+			f.requireWarnings(t, 0)
+		})
 	}
-	result := f.merge(t, branch, "merge", "json")
-	if result.Status != "conflict" || result.Commit != "" {
-		t.Fatalf("merge=%+v", result)
-	}
-	var n int
-	if err := provenanceTestDB(t, f.dir).QueryRow("SELECT count(*) FROM commit_provenance").Scan(&n); err != nil || n != 0 {
-		t.Fatalf("conflict recorded %d rows: %v", n, err)
-	}
-	mustWrite(t, root, "shared.txt", "resolved\n")
-	sha := f.commit(t, "develop", "shared.txt", "json")
-	f.requireRow(t, sha, "develop", wsprovenance.KindCommit, 1)
-	f.requireWarnings(t, 0)
 }
 
 func TestCommitProvenanceUnknownRecord(t *testing.T) {
@@ -415,4 +419,61 @@ func TestCommitProvenanceGitFailureSkipsStore(t *testing.T) {
 		t.Fatal("Git refusal opened the provenance registry")
 	}
 	f.requireWarnings(t, 0)
+}
+
+// setMode uses the real resolver's project config, including its scoped read path.
+func (f *commitProvenanceFixture) setMode(t *testing.T, mode string) {
+	t.Helper()
+	resolver := f.s.sessionResolver(f.key, builtinConfigDefaults())
+	if err := resolver.Set(wsconfig.ItemGitCommitProvenance, mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.s.commitProvenanceMode(f.key); got != mode {
+		t.Fatalf("configured mode = %q, want %q", got, mode)
+	}
+}
+
+func (f *commitProvenanceFixture) requireTrailer(t *testing.T, emitted bool) {
+	t.Helper()
+	message := string(runGitOutput(t, f.root, "log", "-1", "--format=%B"))
+	if strings.Contains(message, f.want.ReplyID) {
+		t.Fatalf("reply id leaked into Git message: %s", message)
+	}
+	want := f.want.Trailer()
+	if emitted {
+		if strings.Count(message, "WS-Agent:") != 1 || !strings.HasSuffix(strings.TrimRight(message, "\n"), "\n\n"+want) {
+			t.Fatalf("missing or misplaced provenance trailer %q: %s", want, message)
+		}
+	} else if strings.Contains(message, "WS-Agent:") {
+		t.Fatalf("unexpected provenance trailer: %s", message)
+	}
+}
+
+func TestCommitProvenanceTrailerModes(t *testing.T) {
+	for _, mode := range []string{"off", "commit", "all"} {
+		t.Run(mode+"/commit", func(t *testing.T) {
+			root, branch := mergeFixture(t, "develop")
+			f := newCommitProvenanceFixture(t, root)
+			f.setMode(t, mode)
+			mustWrite(t, root, "shared.txt", "configured commit\n")
+			sha := f.commit(t, branch, "shared.txt", "json")
+			f.requireRow(t, sha, branch, wsprovenance.KindCommit, 1)
+			f.requireWarnings(t, 0)
+		})
+		for _, strategy := range []string{"merge", "linear_docs"} {
+			t.Run(mode+"/"+strategy, func(t *testing.T) {
+				root, branch := linearDocsFixture(t)
+				docsCommit(t, root, "ai-docs/a.md", "configured merge\n")
+				f := newCommitProvenanceFixture(t, root)
+				f.setMode(t, mode)
+				result := f.merge(t, branch, strategy, "json")
+				if result.Status != "merged" || result.Commit == "" {
+					t.Fatalf("merge=%+v", result)
+				}
+				f.requireTrailer(t, mode == "all")
+				f.requireRow(t, result.Commit, "develop", wsprovenance.KindMerge, 1)
+				f.requireWarnings(t, 0)
+			})
+		}
+	}
 }
