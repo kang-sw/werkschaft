@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 51ec7a1381545584
 sage-review-completeness-reviewed: 51ec7a1381545584
+completed: 2026-12-10
 ---
 
 # Context Bar Compaction Segment
