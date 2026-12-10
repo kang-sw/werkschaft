@@ -1,0 +1,94 @@
+package wsagent
+
+import (
+	"strings"
+	"testing"
+)
+
+func workerMCPInit(status string) string {
+	return jsonLine(map[string]any{"type": "system", "subtype": "init", "session_id": "claude-s1", "permissionMode": "dontAsk", "mcp_servers": []map[string]any{{"name": "ws", "status": status}}})
+}
+
+func workerMCPFailure(h *leadHarness, holder string) {
+	h.holders.out(holder,
+		`{"type":"assistant","uuid":"mcp-failure","message":{"id":"mcp-msg","content":[{"type":"tool_use","id":"mcp-call","name":"mcp__ws__exec_shell","input":{}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"mcp-call","is_error":true,"content":"Connection closed"}]}}`)
+}
+
+func TestWorkerMCPRecovery(t *testing.T) {
+	for _, recover := range []bool{true, false} {
+		name := "restart"
+		if recover {
+			name = "in stream"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, _ := workerRecoveryHarness(t, BackendClaude)
+			id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+			h.holders.out(holder, workerMCPInit(MCPConnected))
+			status := `{"mcpServers":[{"name":"ws","status":"failed"}]}`
+			h.holders.setControl("mcp_status", "", status)
+			h.holders.setControl("mcp_reconnect", "refused", "")
+			if recover {
+				// A successful reconnect is confirmed by the next status request.
+				h.holders.setControl("mcp_reconnect", "", "")
+				h.holders.setControl("mcp_status", "", `{"mcpServers":[{"name":"ws","status":"connected"}]}`)
+				// Explicit failed init selects the reconnect without a status probe.
+				h.holders.out(holder, workerMCPInit(MCPFailed))
+			} else {
+				workerMCPFailure(h, holder)
+			}
+			c := h.runner.conv(id)
+			eventually(t, "MCP check completed", func() bool {
+				ready := false
+				c.do(func() { ready = !c.mcpChecking && (recover && c.mcpSeen["ws"] || !recover && len(c.mcpBroken) > 0) })
+				return ready && strings.Contains(strings.Join(h.controlSubtypes(holder), ","), "mcp_reconnect")
+			})
+			if h.holders.opCount("stop") != 0 {
+				t.Fatal("worker restarted during its turn")
+			}
+			completeRecoveryWorker(t, h, BackendClaude, holder)
+			if recover {
+				h.idle(id)
+				h.quiesce(id)
+				if h.holders.opCount("stop") != 0 {
+					t.Fatal("successful reconnect restarted")
+				}
+				return
+			}
+			eventually(t, "worker restarted", func() bool { return h.holders.opCount("launch") == 2 && h.holder(id) != holder })
+			second := h.holder(id)
+			h.send(id, "continue")
+			h.holders.out(second, stateLine(HarnessRunning), workerMCPInit(MCPFailed))
+			eventually(t, "second failure settled", func() bool {
+				ready := false
+				c.do(func() { ready = len(c.mcpBroken) > 0 && !c.mcpChecking })
+				return ready
+			})
+			completeRecoveryWorker(t, h, BackendClaude, second)
+			h.idle(id)
+			h.quiesce(id)
+			if h.holders.opCount("launch") != 2 {
+				t.Fatal("worker entered restart loop")
+			}
+			if len(h.state(id).MCPBroken) != 0 {
+				t.Fatal("worker exposed MCP failure")
+			}
+		})
+	}
+}
+
+func TestWorkerMCPQuietReplay(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendClaude)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+	c := h.runner.conv(id)
+	c.do(func() {
+		c.mcpReported([]MCPServer{{Name: "ws", Status: MCPFailed}}, true)
+		c.handle(Event{MCPCheck: true, Replay: true})
+	})
+	h.quiesce(id)
+	for _, s := range h.controlSubtypes(holder) {
+		if s == "mcp_status" || s == "mcp_reconnect" {
+			t.Fatalf("replay sent %s", s)
+		}
+	}
+}

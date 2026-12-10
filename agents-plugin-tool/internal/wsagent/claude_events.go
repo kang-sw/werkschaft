@@ -113,6 +113,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				m.askContextUsage(replies)
 			}
 			out := []Event{m.harnessReport(init)}
+			out = append(out, claudeMCPEvents(init)...)
 			if init.PermissionMode != "" {
 				out = append(out, Event{PermissionMode: init.PermissionMode})
 			}
@@ -395,13 +396,7 @@ func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies) []Event {
 	if init.PermissionMode != "" {
 		out = append(out, Event{PermissionMode: init.PermissionMode})
 	}
-	if len(init.MCPServers) > 0 {
-		servers := make([]MCPServer, 0, len(init.MCPServers))
-		for _, s := range init.MCPServers {
-			servers = append(servers, MCPServer{Name: s.Name, Status: s.Status})
-		}
-		out = append(out, Event{MCPServers: servers})
-	}
+	out = append(out, claudeMCPEvents(init)...)
 	if init.SlashCommands != nil {
 		list := make([]wslive.SlashCommand, 0, len(*init.SlashCommands))
 		for _, name := range *init.SlashCommands {
@@ -410,4 +405,15 @@ func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies) []Event {
 		out = append(out, Event{Live: &wslive.Event{Kind: wslive.KindCommands, Commands: list}})
 	}
 	return out
+}
+
+func claudeMCPEvents(init claudeInit) []Event {
+	if len(init.MCPServers) > 0 {
+		servers := make([]MCPServer, 0, len(init.MCPServers))
+		for _, s := range init.MCPServers {
+			servers = append(servers, MCPServer{Name: s.Name, Status: s.Status})
+		}
+		return []Event{{MCPServers: servers}}
+	}
+	return nil
 }

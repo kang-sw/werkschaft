@@ -36,15 +36,31 @@ func (p claudeProcess) injectedPromptBytes() int { return p.promptBytes }
 
 func (p claudeProcess) processControls() processControls {
 	c := processControls{Process: p, steer: p}
-	// Worker launches use dontAsk and have no in-stream permission-mode
-	// or MCP recovery controls, despite sharing the lead's method set.
+	// Workers keep permission controls disabled but recover MCP in-stream,
+	// preserving their running turn and background work.
 	if p.lead {
-		c.approval, c.mode, c.mcp = p, p, p
+		c.approval, c.mode = p, p
+	}
+	if p.supportsMCPRecovery() {
+		c.mcp = p
 	}
 	if p.ephemeral {
 		c.reset = p
 	}
 	return c
+}
+
+// supportsMCPRecovery excludes launches that deliberately have no MCP.
+func (p claudeProcess) supportsMCPRecovery() bool {
+	if p.ephemeral {
+		return false
+	}
+	if p.streamProcess != nil {
+		if m, ok := p.mapper.(*claudeMapper); ok && m.spec.WebResearchOnly {
+			return false
+		}
+	}
+	return true
 }
 
 // Reset clears conversation context in-stream via Claude's local /clear slash
@@ -152,10 +168,10 @@ func (p claudeProcess) SetPermissionMode(mode string) error {
 // comes once the server has started again.
 var mcpReconnectTimeout = time.Minute
 
-// MCPStatus asks a lead's harness for its MCP servers and their status
+// MCPStatus asks the harness for its MCP servers and their status
 // (Claude Code's mcp_status control).
 func (p claudeProcess) MCPStatus() ([]MCPServer, error) {
-	if !p.lead {
+	if !p.supportsMCPRecovery() {
 		return nil, ErrUnsupported
 	}
 	body, err := p.requestBody("mcp_status", map[string]any{"subtype": "mcp_status"}, controlTimeout)
@@ -171,12 +187,12 @@ func (p claudeProcess) MCPStatus() ([]MCPServer, error) {
 	return d.MCPServers, nil
 }
 
-// ReconnectMCP reconnects one of a lead's MCP servers in-stream (Claude
+// ReconnectMCP reconnects one of the process's MCP servers in-stream (Claude
 // Code's mcp_reconnect control, which answers once the server is back or
 // failed again). The /mcp reconnect command is refused under print mode;
 // the control is not.
 func (p claudeProcess) ReconnectMCP(server string) error {
-	if !p.lead {
+	if !p.supportsMCPRecovery() {
 		return ErrUnsupported
 	}
 	_, err := p.requestBody("mcp_reconnect", map[string]any{"subtype": "mcp_reconnect", "serverName": server}, mcpReconnectTimeout)
