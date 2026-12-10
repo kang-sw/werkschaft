@@ -58,5 +58,8 @@ test("untrusted lineage envelope and caps",()=>{
  assert.ok(v.text.startsWith("a b"));
  assert.equal(v.target,"svg#icon.a.b.c");
  assert.equal(m.sanitizeLineage({target:"div\n\x00 hi"})!.target,"div hi");
+ const classes=m.sanitizeLineage({target:"button#go.a.b.c.d.e",chain:["main.x.y.z.w","","\n"]})!;
+ assert.equal(classes.target,"button#go.a.b.c");
+ assert.deepEqual(classes.chain,["main.x.y.z"]);
  assert.equal(m.parseLineageResponse({wsPreviewLineage:{id:1,ok:true,target:"div"}})!.ok,true);
 });

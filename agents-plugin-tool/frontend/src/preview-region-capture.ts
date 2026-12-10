@@ -72,12 +72,19 @@ function object(raw: unknown): raw is Record<string,unknown> {
 function compact(raw: string, cap: number): string {
   return raw.replace(/[\s\x00-\x1f\x7f-\x9f]+/g," ").trim().slice(0,cap);
 }
+// segment re-applies the frame-side caps: whitespace/control collapse, at most
+// LINEAGE_MAX_CLASSES ".class" parts after "tag#id", then the length cap. A dot
+// inside an id counts as a class boundary, which only ever drops more classes.
+function segment(raw: string): string {
+  const parts=compact(raw,Infinity).split(".");
+  return parts.slice(0,1+LINEAGE_MAX_CLASSES).join(".").slice(0,LINEAGE_SEGMENT_MAX);
+}
 export function sanitizeLineage(raw: unknown): Lineage | null {
   if(!object(raw) || typeof raw.target !== "string") return null;
-  const target=compact(raw.target,LINEAGE_SEGMENT_MAX);
+  const target=segment(raw.target);
   if(!target) return null;
-  return {target,chain:Array.isArray(raw.chain)?raw.chain.filter((v):v is string=>typeof v==="string").slice(-LINEAGE_MAX_SEGMENTS).map(v=>compact(v,LINEAGE_SEGMENT_MAX)):[],
-    text:typeof raw.text==="string"?compact(raw.text,LINEAGE_TEXT_MAX):""};
+  const chain=Array.isArray(raw.chain)?raw.chain.filter((v):v is string=>typeof v==="string").map(segment).filter(Boolean).slice(-LINEAGE_MAX_SEGMENTS):[];
+  return {target,chain,text:typeof raw.text==="string"?compact(raw.text,LINEAGE_TEXT_MAX):""};
 }
 export function parseLineageResponse(data: unknown): {id:number;ok:boolean;lineage:Lineage|null} | null {
   if(!object(data) || !object(data.wsPreviewLineage)) return null;
