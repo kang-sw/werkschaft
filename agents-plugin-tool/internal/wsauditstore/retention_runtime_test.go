@@ -32,7 +32,7 @@ func TestRetentionRuntimeWriterCoalescesPressure(t *testing.T) {
 		defer close(done)
 		_, heldErr = s.call(context.Background(), job{kind: jobBarrier, fn: func() {
 			s.limits.RawBytes = 1 // deliberate soft excess for every queued write
-			start = s.retentionPasses
+			start = s.retentionPasses.Load()
 			close(entered)
 			<-release
 		}})
@@ -48,7 +48,7 @@ func TestRetentionRuntimeWriterCoalescesPressure(t *testing.T) {
 		t.Fatal(heldErr)
 	}
 	windowWriter(t, s, func() error {
-		if passes := s.retentionPasses - start; passes != 1 {
+		if passes := s.retentionPasses.Load() - start; passes != 1 {
 			return fmt.Errorf("100 cap-crossing appends ran %d passes, want 1", passes)
 		}
 		return nil
@@ -286,8 +286,8 @@ func TestRetentionRuntimeStartupRunsOnePassAfterRegistryGate(t *testing.T) {
 				if deferred {
 					want = 0
 				}
-				if s.retentionPasses != want {
-					return fmt.Errorf("startup passes=%d want=%d", s.retentionPasses, want)
+				if passes := s.retentionPasses.Load(); passes != want {
+					return fmt.Errorf("startup passes=%d want=%d", passes, want)
 				}
 				return nil
 			})
@@ -299,8 +299,8 @@ func TestRetentionRuntimeStartupRunsOnePassAfterRegistryGate(t *testing.T) {
 					t.Fatal(err)
 				}
 				windowWriter(t, s, func() error {
-					if s.retentionPasses != 1 {
-						return fmt.Errorf("first registry refresh ran %d passes", s.retentionPasses)
+					if passes := s.retentionPasses.Load(); passes != 1 {
+						return fmt.Errorf("first registry refresh ran %d passes", passes)
 					}
 					return nil
 				})
@@ -346,7 +346,7 @@ func TestRetentionRuntimeSweepWaitsForDeferredInventoryPass(t *testing.T) {
 		var deferred bool
 		windowWriter(t, s, func() error {
 			deferred = s.sweepDeferred && s.retentionStarted && !s.inventoryReady
-			if s.retentionPasses != 0 {
+			if s.retentionPasses.Load() != 0 {
 				return fmt.Errorf("pass ran before inventory readiness")
 			}
 			return nil
@@ -364,8 +364,8 @@ func TestRetentionRuntimeSweepWaitsForDeferredInventoryPass(t *testing.T) {
 		t.Fatal(sweepErr)
 	}
 	windowWriter(t, s, func() error {
-		if !s.inventoryReady || s.sweepDeferred || s.retentionPasses != 1 {
-			return fmt.Errorf("Sweep acknowledgment: ready=%v deferred=%v passes=%d", s.inventoryReady, s.sweepDeferred, s.retentionPasses)
+		if passes := s.retentionPasses.Load(); !s.inventoryReady || s.sweepDeferred || passes != 1 {
+			return fmt.Errorf("Sweep acknowledgment: ready=%v deferred=%v passes=%d", s.inventoryReady, s.sweepDeferred, passes)
 		}
 		return nil
 	})
