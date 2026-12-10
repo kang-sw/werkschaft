@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 )
@@ -57,9 +58,12 @@ func (d *Daemon) defaultLoginProviders(providers []harnessAuthProvider) []harnes
 }
 
 // defaultLoginEnv targets the D10 default home even while a managed slot is
-// active. Leaving the config key unset at the CLI's built-in home preserves
-// its native credential-store identity.
+// active. Claude inherits its config key verbatim when no explicit home is
+// configured, matching default sessions and their Keychain service identity.
 func defaultLoginEnv(harness, explicitHome string, base []string, getenv func(string) string, userHome func() (string, error)) []string {
+	if harness == "claude" && strings.TrimSpace(explicitHome) == "" {
+		return slices.Clone(base)
+	}
 	envKey := wscred.SlotConfigEnvKey(harness)
 	resolved := wscred.ResolveHarnessHome(wscred.HarnessHomeOptions{
 		Harness: harness, ExplicitHome: explicitHome, Getenv: getenv, UserHomeDir: userHome,

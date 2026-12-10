@@ -35,13 +35,14 @@ func TestHarnessAuthDefaultLoginEnv(t *testing.T) {
 			}{
 				{name: "unset"},
 				{name: "inherited_builtin", inherited: builtin},
+				{name: "inherited_literal", inherited: builtin + string(filepath.Separator) + "."},
 				{name: "inherited_other", inherited: filepath.Join(home, "other"), want: filepath.Join(home, "other")},
 				{name: "explicit", inherited: filepath.Join(home, "ignored"), explicit: filepath.Join(home, "daemon"),
 					want: filepath.Join(home, "daemon", filepath.Base(builtin))},
 				{name: "explicit_builtin", inherited: filepath.Join(home, "ignored"), explicit: home},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					base := []string{"KEEP=value", key + "=stale", key + "=duplicate"}
+					base := []string{"KEEP=value", key + "=" + tc.inherited}
 					if tc.inherited == "" {
 						base = base[:1]
 					}
@@ -55,6 +56,9 @@ func TestHarnessAuthDefaultLoginEnv(t *testing.T) {
 					want := []string{"KEEP=value"}
 					if tc.want != "" {
 						want = append(want, key+"="+tc.want)
+					}
+					if harness == "claude" && tc.explicit == "" {
+						want = original
 					}
 					if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(base, original) {
 						t.Fatalf("env=%v want=%v; base mutated=%v", got, want, !reflect.DeepEqual(base, original))
@@ -70,14 +74,22 @@ func TestHarnessAuthDefaultLoginEnv(t *testing.T) {
 					t.Skipf("symlinks unavailable: %v", err)
 				}
 				got := defaultLoginEnv(harness, "", []string{key + "=" + link}, func(string) string { return link }, userHome)
-				if len(got) != 0 {
-					t.Fatalf("built-in alias was not stripped: %v", got)
+				want := []string{}
+				if harness == "claude" {
+					want = []string{key + "=" + link}
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("alias env=%v want=%v", got, want)
 				}
 			})
 			t.Run("unresolved", func(t *testing.T) {
 				got := defaultLoginEnv(harness, "", []string{key + "=stale"}, func(string) string { return "" },
 					func() (string, error) { return "", errors.New("no user home") })
-				if len(got) != 0 {
+				if harness == "claude" {
+					if !reflect.DeepEqual(got, []string{key + "=stale"}) {
+						t.Fatalf("inherited env was changed: %v", got)
+					}
+				} else if len(got) != 0 {
 					t.Fatalf("unresolved home was not stripped: %v", got)
 				}
 			})
