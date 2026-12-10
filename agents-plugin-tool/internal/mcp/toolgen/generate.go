@@ -68,7 +68,12 @@ func GenerateDir(dir string) (out []byte, err error) {
 		if e != nil {
 			return nil, e
 		}
-		p := parser{src: string(b)}
+		// Normalize line endings before parsing: typeText copies raw source
+		// spans, so a CRLF working tree would otherwise leak \r\n into
+		// generated TSType/ReturnType literals and break byte-exact freshness
+		// checks on every platform.
+		src := strings.ReplaceAll(strings.ReplaceAll(string(b), "\r\n", "\n"), "\r", "\n")
+		p := parser{src: src}
 		parseDeclarations(&p, entry.Name())
 		tools = append(tools, p.tools...)
 	}
