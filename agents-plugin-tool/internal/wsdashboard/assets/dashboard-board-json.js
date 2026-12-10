@@ -4,10 +4,11 @@
   var boardJsonActive = false, boardJsonReady = false, boardJsonBoot = null;
   var boardJsonRetryPending = false, boardJsonLegacyApply = false, boardJsonFramePending = Object.create(null);
   var boardJsonSlow = true, boardJsonShell = "", boardJsonShellRef = null;
-  var boardJsonStats = window.__wsBoardJsonStats = { snapshots: 0, deltas: 0, patched: 0, deferred: 0, fallback: 0, slow: 0, rejections: 0, downgrades: 0, inserted: 0, mutations: 0, retries: 0, adopted: 0, slowReasons: { overview: 0, coalesced: 0, missing: 0, virtual: 0, framePending: 0, shell: 0, order: 0, removed: 0 } };
+  var boardJsonStats = window.__wsBoardJsonStats = { snapshots: 0, deltas: 0, patched: 0, deferred: 0, fallback: 0, slow: 0, rejections: 0, downgrades: 0, inserted: 0, mutations: 0, retries: 0, adopted: 0, slowReasons: { overview: 0, coalesced: 0, missing: 0, virtual: 0, framePending: 0, shell: 0, order: 0, removed: 0, panelVersion: 0, history: 0, projection: 0 } };
   function boardJsonHydrate(n) {
     mermaid([n]); math([n]);
     restoreOpen(n); fmtTimes(n); sweepOutImgs(n); watchBoard(n);
+    if (window.wbHistory) window.wbHistory.init(n);
     mountFrames(n);
   }
   function boardJsonCreate() {
@@ -15,7 +16,7 @@
       wsT: wsT, hydrate: boardJsonHydrate,
       composing: boardJsonComposition.isComposing,
       replaceSlot: function (host, fragment, previous, replace) {
-        if (fragment.kind !== "framed_doc") return replace();
+        if (!(fragment.html || "").includes("doc-frame")) return replace();
         var incoming = doc.createElement("div");
         boardJsonModule.appendHTML(incoming, fragment.html || "");
         var old = host.querySelector(".doc-frame:not(.doc-frame-next)");
@@ -117,6 +118,7 @@
     return boardJsonCtrl.adopt(section);
   }
   function boardJsonForget(name) { if (boardJsonCtrl) boardJsonCtrl.forgetApplied(name); }
+  boardJsonStats.cache = function () { return boardJsonCtrl && boardJsonCtrl.stats(); };
   function boardJsonAdoptAll() {
     if (!boardJsonActive) return;
     q("section.topic[data-topic]", region("board")).forEach(boardJsonAdopt);
@@ -134,6 +136,21 @@
     });
     if (input.initial && allMatch) { boardJsonSlow = false; boardJsonAdoptAll(); }
     if (overview) { boardJsonStats.slowReasons.overview++; boardJsonStats.slow++; return null; }
+    // A new panel entry changes the sheet's shell key and historical placement.
+    // Reuse the established connected-sheet graft until those keys are shared.
+    var panelVersion = input.order.some(function (name) {
+      var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
+      if (!before || !after || before.th === after.th) return false;
+      return Object.keys(after.entries).some(function (key) {
+        var entry = after.entries[key];
+        return entry.panel && !entry.historical && !before.entries[key] &&
+          Object.keys(before.entries).some(function (old) {
+            var previous = before.entries[old];
+            return previous.panel === entry.panel && !previous.historical;
+          });
+      });
+    });
+    if (panelVersion) { boardJsonStats.slowReasons.panelVersion++; boardJsonStats.slow++; return null; }
     var needsShellApply = boardJsonSlow;
     return function () {
       if (boardJsonRetryPending) {
@@ -152,7 +169,10 @@
         if (boardJsonAdopt(section)) { boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return; }
         var result = boardJsonCtrl.patchTopic(section, name);
         boardJsonCount(result);
-        if (result.status === "fallback") { fallback = true; return; }
+        if (result.status === "fallback") {
+          boardJsonStats.slowReasons[section.querySelector(".wb-history") ? "history" : "projection"]++;
+          fallback = true; return;
+        }
         boardSeen["t:" + name] = section.getAttribute("data-th");
         if (result.status === "deferred") boardPending[name] = [section];
         else delete boardPending[name];

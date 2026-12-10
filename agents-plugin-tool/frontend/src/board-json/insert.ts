@@ -3,6 +3,7 @@
 // or calls insertAdjacentHTML.
 
 export type HydrateFn = (root: Element) => void;
+export type PrepareFn = (roots: Element[]) => void;
 
 /** Parse Go-sanitized HTML via a detached <template> element. */
 export function parseSanitizedHTML(doc: Document, html: string): DocumentFragment {
@@ -33,26 +34,32 @@ export function insertBeforeHTML(
   refNode: Node | null,
   html: string,
   hydrate?: HydrateFn,
+  prepare?: PrepareFn,
 ): Element[] {
   const frag = parseSanitizedHTML(parent.ownerDocument, html);
   const roots = Array.from(frag.children);
   parent.insertBefore(frag, refNode);
+  prepare?.(roots);
   hydrateRoots(roots, hydrate);
   return roots;
 }
 
 /** Append parsed sanitized HTML to parent and hydrate newly inserted roots. */
-export function appendHTML(parent: Element, html: string, hydrate?: HydrateFn): Element[] {
-  return insertBeforeHTML(parent, null, html, hydrate);
+export function appendHTML(parent: Element, html: string, hydrate?: HydrateFn, prepare?: PrepareFn): Element[] {
+  return insertBeforeHTML(parent, null, html, hydrate, prepare);
 }
 
 /** Replace a single existing child node with parsed sanitized HTML and hydrate newly inserted roots. */
-export function replaceNodeHTML(target: ChildNode, html: string, hydrate?: HydrateFn): Element[] {
+export function replaceNodeHTML(target: ChildNode, html: string, hydrate?: HydrateFn, prepare?: PrepareFn): Element[] {
   const doc = target.ownerDocument;
   if (!doc) return [];
   const frag = parseSanitizedHTML(doc, html);
   const roots = Array.from(frag.children);
-  target.replaceWith(frag);
+  if (prepare && target.parentNode) {
+    target.parentNode.insertBefore(frag, target);
+    prepare(roots);
+    target.remove();
+  } else target.replaceWith(frag);
   hydrateRoots(roots, hydrate);
   return roots;
 }

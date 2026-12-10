@@ -1,0 +1,102 @@
+//go:build browser
+
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+// Uses the real page, projection, stream, history routes and frame lifecycle.
+func TestBoardJSONRichBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("requires Chromium and full-page fixture")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil { t.Fatal(err) }
+	f := startPageFixture(t)
+	var mu sync.Mutex
+	st := &wswhiteboard.State{}
+	tick := 0
+	apply := func(xml string) {
+		tick++
+		if _, problems := wswhiteboard.Apply(st, xml, wswhiteboard.Env{Now: time.Date(2026, 12, 1, 0, tick, 0, 0, time.UTC)}); len(problems) > 0 {
+			t.Errorf("apply: %v", problems)
+		}
+	}
+	publish := func(op string) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch op {
+		case "reset":
+			st = &wswhiteboard.State{}
+			apply("<wb:topic name=\"alpha\"><wb:reply panel=\"report\">Stable **reply**</wb:reply><wb:log>Initial log</wb:log></wb:topic>")
+		case "pair":
+			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report\">Stable panel</wb:panel></wb:topic>")
+		case "unpair":
+			st.Topics[0].Entries[0].ForPanel = ""
+			st.Seq++
+		case "sheet":
+			st = &wswhiteboard.State{}
+			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report\">Version one.\n\n" + strings.Repeat("Sheet content.\n\n", 15) + "</wb:panel></wb:topic>")
+		case "version":
+			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report updated\">Version two.\n\n" + strings.Repeat("Updated sheet content.\n\n", 15) + "</wb:panel></wb:topic>")
+		case "rich":
+			apply("<wb:topic name=\"alpha\"><wb:reply>Rich marker\n\n```mermaid\ngraph LR; A-->B\n```\n\n$x^2$</wb:reply></wb:topic>")
+		case "history":
+			st = &wswhiteboard.State{}
+			for i := 0; i < 35; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>History %d</wb:log></wb:topic>", i))
+			}
+		case "closed":
+			st = closedTopicsBoard(2*wswhiteboard.ClosedCap + 3)
+			apply("<wb:topic name=\"alpha\"><wb:log>Open topic</wb:log></wb:topic>")
+		default:
+			apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>Append %d</wb:log></wb:topic>", tick))
+		}
+		// Pairing and sheet scenarios hold membership steady; history deliberately
+		// keeps separate batches so deferred history and folds remain real.
+		if op != "history" {
+			for i := range st.Topics {
+				for j := range st.Topics[i].Entries { st.Topics[i].Entries[j].Seq = st.Seq }
+			}
+		}
+		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "boardsession", Location: time.UTC, LazyHistory: true})
+		view.Lang = "en"
+		regions, projection, err := wswhiteboard.ProjectBoard(view, wswhiteboard.BoardJSONReuse{})
+		if err != nil { t.Errorf("project: %v", err); return }
+		regions.Board = template.HTML(projection.AssembleBoardHTML())
+		raw, _ := json.Marshal(st)
+		var frozen wswhiteboard.State
+		if err := json.Unmarshal(raw, &frozen); err != nil { t.Errorf("freeze: %v", err) }
+		f.src.mu.Lock()
+		f.src.boards["boardsession"] = &frozen
+		f.src.mu.Unlock()
+		f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: st.Seq, Board: regions, BoardProjection: projection})
+		f.d.index.Nudge("boardsession", f.project)
+		f.d.index.Settle()
+	}
+	publish("reset")
+	controls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		publish(r.URL.Query().Get("op"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer controls.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "testdata/board-json-rich.browser.cjs", f.base, controls.URL).CombinedOutput()
+	t.Log(string(out))
+	if err != nil { t.Fatalf("rich board JSON: %v", err) }
+}

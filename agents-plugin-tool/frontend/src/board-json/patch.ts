@@ -22,6 +22,9 @@ import {
   type TranslateFn,
 } from "./protect.ts";
 import type { FragmentLookup } from "./state.ts";
+import { richInsertion } from "./rich.ts";
+import { unchangedBranches } from "./unchanged.ts";
+import type { PrepareFn } from "./insert.ts";
 
 export type ReplaceSlotFn = (
   host: Element,
@@ -190,6 +193,7 @@ function locatePrevTree(
   section: Element,
   prev: TopicProjection,
   dict: FragmentLookup,
+  unchanged: ReadonlySet<string>,
 ): { nodes: Map<string, Element>; shells: Map<string, LocatedShell> } | null {
   const doc = section.ownerDocument;
   const rootNode = prev.nodes[prev.root];
@@ -203,7 +207,7 @@ function locatePrevTree(
     const node = prev.nodes[key];
     if (!node) return false;
     nodes.set(key, liveEl);
-    if (!isShellKind(node.kind)) return true;
+    if (!isShellKind(node.kind) || unchanged.has(key)) return true;
 
     const frag = dict.get(node.ref);
     if (!frag) return false;
@@ -583,6 +587,8 @@ function childIdentityKey(node: Node, ordinalBySig: Map<string, number>): string
 
 interface MorphContext {
   readonly dict: FragmentLookup;
+  readonly insertionDict: FragmentLookup;
+  readonly prepare: PrepareFn;
   readonly hydrate?: HydrateFn;
   readonly isProtected: IsProtectedFn;
   readonly replaceSlot?: ReplaceSlotFn;
@@ -693,8 +699,8 @@ function morphChildList3Way(
     const matched = oldByKey.get(key);
     if (!matched) {
       if (newNode.nodeType === 1) {
-        const html = serializedNodeWithSlots(newNode, ctx.dict);
-        const roots = insertBeforeHTML(liveParent, anchor, html, ctx.hydrate);
+        const html = serializedNodeWithSlots(newNode, ctx.insertionDict);
+        const roots = insertBeforeHTML(liveParent, anchor, html, ctx.hydrate, ctx.prepare);
         ctx.inserted.push(...roots);
         ctx.mutations++;
         if (roots[0]) anchor = roots[0];
@@ -737,8 +743,8 @@ function morphChildList3Way(
           anchor = liveEl;
           continue;
         }
-        const html = serializedNodeWithSlots(newEl, ctx.dict);
-        const roots = replaceNodeHTML(liveEl, html, ctx.hydrate);
+        const html = serializedNodeWithSlots(newEl, ctx.insertionDict);
+        const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
         ctx.inserted.push(...roots);
         ctx.mutations++;
         if (roots[0]) {
@@ -955,7 +961,8 @@ export function patchTopicDOM(
   }
 
   // Phase 1: Pure read-only pre-flight locate pass.
-  const located = locatePrevTree(section, prev, dict);
+  const unchanged = unchangedBranches(prev, next);
+  const located = locatePrevTree(section, prev, dict, unchanged);
   if (!located) {
     return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
   }
@@ -980,8 +987,12 @@ export function patchTopicDOM(
   }
 
   // Phase 2: Execute minimal in-place mutations.
+  const rich = richInsertion(prev, located.nodes, dict);
+  const dropped: Element[] = [];
   const ctx: MorphContext = {
     dict,
+    insertionDict: rich.dict,
+    prepare: rich.prepare,
     hydrate: options.hydrate,
     isProtected: options.isProtected,
     replaceSlot: options.replaceSlot,
@@ -1026,7 +1037,7 @@ export function patchTopicDOM(
   const handleDroppedSubtree = (key: string, liveEl: Element): boolean => {
     const prevNode = prev.nodes[key];
     if (!prevNode) {
-      liveEl.remove();
+      dropped.push(liveEl);
       ctx.mutations++;
       return false;
     }
@@ -1034,7 +1045,7 @@ export function patchTopicDOM(
     if (!isShellKind(prevNode.kind)) {
       if (!checkProtected(key, liveEl)) {
         removeConflictIndicator(liveEl);
-        liveEl.remove();
+        dropped.push(liveEl);
         ctx.mutations++;
         return false;
       }
@@ -1067,7 +1078,7 @@ export function patchTopicDOM(
       }
     }
     if (keptChildren.length === 0 && !checkProtected(key, liveEl)) {
-      liveEl.remove();
+      dropped.push(liveEl);
       ctx.mutations++;
       return false;
     }
@@ -1084,6 +1095,7 @@ export function patchTopicDOM(
   };
 
   const patchShellNode = (key: string, liveEl: Element, isRoot: boolean): boolean => {
+    if (unchanged.has(key)) return true;
     const prevNode = prev.nodes[key]!;
     const nextNode = next.nodes[key]!;
     const loc = located.shells.get(key);
@@ -1166,8 +1178,8 @@ export function patchTopicDOM(
           deferredKeys.push(item.key);
           cloneNodeSubtreeInto(prev, appliedNodes, item.key);
         } else {
-          const html = assembleNode(next, dict, item.key);
-          const roots = replaceNodeHTML(childEl, html, ctx.hydrate);
+          const html = assembleNode(next, ctx.insertionDict, item.key);
+          const roots = replaceNodeHTML(childEl, html, ctx.hydrate, ctx.prepare);
           ctx.inserted.push(...roots);
           ctx.mutations++;
           if (roots[0]) loc.childElements.set(item.key, roots[0]);
@@ -1181,10 +1193,10 @@ export function patchTopicDOM(
     for (let i = nextKeys.length - 1; i >= 0; i--) {
       const nk = nextKeys[i]!;
       if (!prevKeySet.has(nk)) {
-        const html = assembleNode(next, dict, nk);
+        const html = assembleNode(next, ctx.insertionDict, nk);
         const roots: Element[] = anchor
-          ? insertBeforeHTML(loc.host, anchor, html, ctx.hydrate)
-          : appendHTML(loc.host, html, ctx.hydrate);
+          ? insertBeforeHTML(loc.host, anchor, html, ctx.hydrate, ctx.prepare)
+          : appendHTML(loc.host, html, ctx.hydrate, ctx.prepare);
         ctx.inserted.push(...roots);
         ctx.mutations++;
         if (roots[0]) {
@@ -1270,8 +1282,8 @@ export function patchTopicDOM(
     const oldFrag = dict.get(prevNode.ref);
     const newFrag = dict.get(nextNode.ref);
     if (!oldFrag || !newFrag) {
-      const html = assembleNode(next, dict, key);
-      const roots = replaceNodeHTML(liveEl, html, ctx.hydrate);
+      const html = assembleNode(next, ctx.insertionDict, key);
+      const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
       ctx.inserted.push(...roots);
       ctx.mutations++;
       return;
@@ -1304,13 +1316,14 @@ export function patchTopicDOM(
     }
 
     // Structure diverged beyond safe pairwise walk: replace leaf via insert helper.
-    const html = assembleNode(next, dict, key);
-    const roots = replaceNodeHTML(liveEl, html, ctx.hydrate);
+    const html = assembleNode(next, ctx.insertionDict, key);
+    const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
     ctx.inserted.push(...roots);
     ctx.mutations++;
   };
 
   const ok = patchShellNode(prev.root, section, true);
+  for (const element of dropped) element.remove();
   if (!ok) {
     return {
       status: "fallback",
