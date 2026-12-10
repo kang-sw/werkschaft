@@ -40,8 +40,12 @@ type syncMessage struct {
 	// worker's Stage reply when honored. Only an acknowledged request adds the
 	// candidate hash round-trip; older peers omit or ignore the field.
 	LazyHash bool `json:"lazy_hash,omitempty"`
+	// Racy marks a tar_push manifest entry whose wire mtime was racy-bumped.
+	// The worker must hash same-size candidates instead of taking the equal
+	// size+mtime shortcut. Sent only with FeatureTarLazyHash.
+	Racy bool `json:"racy,omitempty"`
 	// BulkWindow (tar_push header, T0 FeatureBulkMuxWindow): the controller's
-	// offered receive window in bytes; a capable worker clamps it and grants
+	// offered worker receive window in bytes; a capable worker clamps it and grants
 	// the extra credit with a FrameCredit. Older workers ignore it.
 	BulkWindow int `json:"bulk_window,omitempty"`
 	// Codec / CodecLevel (tar_push, T0 FeatureTransferZstd): on the header,
