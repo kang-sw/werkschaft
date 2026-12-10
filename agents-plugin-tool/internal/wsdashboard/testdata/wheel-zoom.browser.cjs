@@ -57,7 +57,7 @@ const server = http.createServer((req, res) => {
     '/dashboard.css': read('dashboard.css'), '/page.css': readAssetSource('wswhiteboard', 'page.css')
   };
   if (assets[u.pathname]) { res.setHeader('Content-Type', u.pathname.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(assets[u.pathname]); return; }
-  if (u.pathname === '/frame') { res.setHeader('Content-Type', 'text/html'); res.end(`<!doctype html><html><body><div class="doc">sandboxed preview frame</div>${bridgeScript}</body></html>`); return; }
+  if (u.pathname === '/frame') { res.setHeader('Content-Type', 'text/html'); res.end(`<!doctype html><html><body><div class="doc" style="width:3000px;height:3000px">sandboxed preview frame</div>${bridgeScript}</body></html>`); return; }
   res.writeHead(404); res.end();
 });
 
@@ -153,6 +153,68 @@ async function getPreviewFrame(page) {
   });
   await waitStageZoom(page, '125');
   ok(true, 'iframe bridge notch posts to parent and steps 100% -> 125%');
+
+  // Native iframe zoom fills the wrapper and enlarges the opaque child viewport.
+  await page.evaluate(() => window.activeCard.el.querySelector('.pv-cap .d-zoom-pct').click());
+  await waitStageZoom(page, '100');
+  await page.evaluate(() => {
+    const wrap = document.createElement('div');
+    wrap.className = 'mockup-wrap';
+    wrap.id = 'native-mockup';
+    wrap.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:400px;min-height:0;border:0';
+    // Match panelcard.js: mockup-frame selects the production 100% height rule.
+    wrap.innerHTML = '<iframe class="doc-frame mockup-frame" sandbox="allow-scripts" src="/frame?mockup"></iframe>';
+    document.body.appendChild(wrap);
+    const ordinary = document.createElement('iframe');
+    ordinary.id = 'ordinary-view';
+    ordinary.className = 'doc-frame';
+    ordinary.style.cssText = 'width:300px;height:200px;border:0';
+    ordinary.srcdoc = '<p>ordinary ws:view</p>';
+    document.body.appendChild(ordinary);
+  });
+  const ordinary = await (await page.locator('#ordinary-view').elementHandle()).contentFrame();
+  await ordinary.waitForLoadState();
+  const ordinaryWidth = await ordinary.evaluate(() => innerWidth);
+  for (const selector of ['.pv-sand-stage', '#native-mockup']) {
+    const iframe = page.locator(selector + ' > iframe');
+    const child = await (await iframe.elementHandle()).contentFrame();
+    await child.waitForLoadState();
+    const baseline = await child.evaluate(() => ({width: innerWidth, height: innerHeight}));
+    if (selector === '.pv-sand-stage') {
+      await page.evaluate(() => window.activeCard.el.querySelector('.pv-cap .d-zoom-out').click());
+      await waitStageZoom(page, '90');
+    } else {
+      await page.evaluate(() => WsCards.applyZoomTarget(document.querySelector('#native-mockup'), .9));
+    }
+    const measure = await iframe.evaluate(e => {
+      const r = e.getBoundingClientRect(), w = e.parentElement.getBoundingClientRect(), c = getComputedStyle(e);
+      return {zoom: Number(c.zoom), transform: c.transform, width: r.width, height: r.height,
+        wrapperWidth: w.width, wrapperHeight: w.height, x: r.x - w.x, y: r.y - w.y};
+    });
+    ok(measure.transform === 'none', selector + ' has no transform');
+    ok(Math.abs(measure.zoom - .9) < .01, selector + ' uses .9 native zoom');
+    ok(Math.abs(measure.width - measure.wrapperWidth) <= 1.5 && Math.abs(measure.height - measure.wrapperHeight) <= 1.5 && Math.abs(measure.x) <= 1.5 && Math.abs(measure.y) <= 1.5, selector + ' fills wrapper exactly: ' + JSON.stringify(measure));
+    const inner = await child.evaluate(() => {
+      let blocked = false;
+      try { void parent.document.body; } catch (_) { blocked = true; }
+      return {width: innerWidth, height: innerHeight, blocked};
+    });
+    ok(Math.abs(inner.width - baseline.width / .9) <= 2 && Math.abs(inner.height - baseline.height / .9) <= 2, selector + ' scales opaque child layout');
+    ok(inner.blocked && await iframe.getAttribute('sandbox') === 'allow-scripts', selector + ' retains sandbox isolation');
+    await child.evaluate(() => scrollTo(120, 180));
+    await child.waitForFunction(() => scrollX === 120 && scrollY === 180);
+    ok(await child.evaluate(() => scrollX === 120 && scrollY === 180), selector + ' scroll persists on re-check');
+    console.log('Native zoom ' + selector + ': ' + JSON.stringify({measure, baseline, inner}));
+    if (selector === '.pv-sand-stage') {
+      await page.evaluate(() => window.activeCard.el.querySelector('.pv-cap .d-zoom-pct').click());
+      await waitStageZoom(page, '100');
+    } else {
+      await page.evaluate(() => WsCards.applyZoomTarget(document.querySelector('#native-mockup'), 1));
+    }
+    ok(await iframe.evaluate(e => !e.parentElement.hasAttribute('data-zoom') && !e.parentElement.style.getPropertyValue('--wb-zoom') && Number(getComputedStyle(e).zoom) === 1), selector + ' resets zoom state');
+    ok(await child.evaluate(() => innerWidth) === baseline.width, selector + ' restores child viewport');
+    ok(await ordinary.evaluate(() => innerWidth) === ordinaryWidth && await page.locator('#ordinary-view').evaluate(e => Number(getComputedStyle(e).zoom) === 1), 'ordinary srcdoc frame unaffected');
+  }
 
   ok(errors.length === 0, 'no uncaught page errors: ' + errors.join('; '));
   console.log(`PASS: ${assertions} wheel-zoom browser assertions, 0 skipped`);
