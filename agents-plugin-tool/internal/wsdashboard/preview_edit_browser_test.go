@@ -42,7 +42,7 @@ func TestPreviewEditBrowser(t *testing.T) {
 		"locked_feedback", "explicit_save_revert_cache", "markdown_draft",
 		"conflict_actions", "deleted_recreation", "eye_reload_close_guards",
 		"slot_same_file_guards", "promote_global_guards", "global_sse",
-		"session_leave", "explorer_pane", "outside_readonly",
+		"beforeunload", "unlock_fresh_source", "promote_pending_draft", "session_leave", "explorer_pane", "outside_readonly",
 		"old_daemon", "narrow_scroll", "reload_intervening_200", "reload_intervening_500",
 		"cached_preview_intervening", "close_conflict_retry_keep", "close_conflict_retry_save",
 		"close_save_intervening", "close_save_error", "demote_same_file_guard",
@@ -528,6 +528,43 @@ const tests = {
     await globalAPI({ action: 'remove', id: next.id });
     await chooseGuard(next.c, 'discard'); await next.c.waitFor({ state: 'detached' });
     await clearGlobals();
+  },
+  async promote_pending_draft() {
+    await clearGlobals();
+    const c = await open(textName, { keep: true }); await unlock(c);
+    await holdJSON('/api/gallery/global-panels');
+    await promote(c); await heldReady();
+    await dirty(c, 'typed during promotion\n');
+    await releaseJSON();
+    await chooseGuard(c, 'cancel'); await value(c, 'typed during promotion\n');
+    await hasClass(c, 'pv-is-dirty');
+  },
+  async unlock_fresh_source() {
+    const c = await open(mdName);
+    write(mdName, '# External document\n');
+    await unlock(c); await value(c, '# External document\n');
+    await c.locator('[data-pv-md-mode="preview"]').click();
+    await c.locator('article.pv-md h1').filter({ hasText: 'External document' }).waitFor();
+    await eye(c).click(); await hasClass(c, 'pv-is-view-only');
+    await c.locator('article.pv-md h1').filter({ hasText: 'External document' }).waitFor();
+  },
+  async beforeunload() {
+    for (const global of [false, true]) {
+      const c = global ? (await globalCard(textName)).c : await open();
+      await unlock(c); await dirty(c, 'native leave draft\n');
+      await editor(c).click();
+      const prompt = tab.waitForEvent('dialog');
+      await tab.close({ runBeforeUnload: true });
+      const dialog = await prompt;
+      assert.equal(dialog.type(), 'beforeunload');
+      await value(c, 'native leave draft\n');
+      assert.equal(tab.isClosed(), false);
+      assert.match(dialogs.pop(), /^beforeunload:/);
+      await c.locator('[data-pv-act="revert"]').click(); await clean(c);
+      await close(c);
+    }
+    await tab.close({ runBeforeUnload: true });
+    await wait(() => tab.isClosed(), 'clean navigation closes without native prompt');
   },
   async session_leave() {
     const c = await open(); await unlock(c); await dirty(c, 'session A dirty\n');
