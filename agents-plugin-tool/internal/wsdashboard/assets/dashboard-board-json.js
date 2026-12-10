@@ -1,0 +1,193 @@
+  // Classic integration only: the module owns projection validation and DOM patches;
+  // transport, visibility and coalescing remain with the region scheduler.
+  var boardJsonModule = null, boardJsonCtrl = null, boardJsonInput = null;
+  var boardJsonActive = false, boardJsonReady = false, boardJsonBoot = null;
+  var boardJsonRetryPending = false, boardJsonLegacyApply = false, boardJsonFramePending = Object.create(null);
+  var boardJsonSlow = true, boardJsonShell = "", boardJsonShellRef = null;
+  var boardJsonStats = window.__wsBoardJsonStats = { snapshots: 0, deltas: 0, patched: 0, deferred: 0, fallback: 0, slow: 0, rejections: 0, downgrades: 0, inserted: 0, mutations: 0, retries: 0, adopted: 0, slowReasons: { overview: 0, coalesced: 0, missing: 0, virtual: 0, framePending: 0, shell: 0, order: 0, removed: 0 } };
+  function boardJsonHydrate(n) {
+    mermaid([n]); math([n]);
+    restoreOpen(n); fmtTimes(n); sweepOutImgs(n); watchBoard(n);
+    mountFrames(n);
+  }
+  function boardJsonCreate() {
+    boardJsonCtrl = boardJsonModule.createBoardJson({
+      wsT: wsT, hydrate: boardJsonHydrate,
+      composing: boardJsonComposition.isComposing,
+      replaceSlot: function (host, fragment, previous, replace) {
+        if (fragment.kind !== "framed_doc") return replace();
+        var incoming = doc.createElement("div");
+        boardJsonModule.appendHTML(incoming, fragment.html || "");
+        var old = host.querySelector(".doc-frame:not(.doc-frame-next)");
+        var next = incoming.querySelector(".doc-frame");
+        if (!old || !next) return replace();
+        // The frame lifecycle owns mounting, paint promotion and sheet geometry.
+        // A changed document must not block unrelated item-conflict patches.
+        boardSheetFrame(old, next, old.closest(".entry-panel[data-max]"));
+        var pending = host.querySelector(".doc-frame-next");
+        return pending ? [pending] : [];
+      },
+      onConflictDismissed: function (_, __, result) { boardJsonCount(result); boardJsonRetry(); }
+    });
+  }
+  var boardJsonComposition = null;
+  function boardJsonStart() {
+    if (boardJsonBoot) return boardJsonBoot;
+    var url = root.dataset.boardJsonModule, off = false;
+    try { off = localStorage.getItem("ws.boardJson") === "0"; } catch (_) {}
+    if (!url || off) { boardJsonReady = true; return boardJsonBoot = Promise.resolve(); }
+    boardJsonBoot = new Promise(function (done) {
+      var settled = false;
+      function finish(mod) {
+        if (settled) return;
+        settled = true; clearTimeout(timer);
+        if (mod) { boardJsonModule = mod; boardJsonComposition = mod.createCompositionTracker(doc); boardJsonCreate(); }
+        boardJsonReady = true; done();
+      }
+      var timer = setTimeout(function () { finish(null); }, 1500);
+      import(url).then(finish, function () { finish(null); });
+    });
+    return boardJsonBoot;
+  }
+  function boardJsonQuery(withoutBoard) {
+    if (!boardJsonCtrl || shell || worktree || mode === "index") return "";
+    return "&board_json_v1=1" + (!withoutBoard && boardJsonCtrl.rev() ? "&board_json_rev=" + encodeURIComponent(boardJsonCtrl.rev()) : "");
+  }
+  function boardJsonDowngrade() {
+    if (boardJsonActive) boardJsonStats.downgrades++;
+    boardJsonActive = false; boardJsonInput = null; boardJsonSlow = true; boardJsonRetryPending = false;
+    boardJsonShellRef = null; boardJsonFramePending = Object.create(null);
+    if (boardJsonModule) boardJsonCreate();
+  }
+  function boardJsonReject() {
+    boardJsonStats.rejections++;
+    boardJsonDowngrade();
+    delete streamBaselines.board;
+  }
+  function boardJsonReceive(ev, snapshot) {
+    if (!boardJsonCtrl) return null;
+    var result = snapshot ? boardJsonCtrl.applySnapshot(ev) : boardJsonCtrl.applyDelta(ev);
+    if (!result.ok) return null;
+    boardJsonActive = true;
+    boardJsonStats[snapshot ? "snapshots" : "deltas"]++;
+    var sh = boardJsonCtrl.shell(), old = boardJsonInput;
+    var shellChanged = sh.ref !== boardJsonShellRef;
+    if (shellChanged) { boardJsonShell = boardJsonCtrl.assembleShell(); boardJsonShellRef = sh.ref; }
+    var frameChanged = !snapshot && Object.keys(ev.content_dict || {}).some(function (key) { return ev.content_dict[key].kind === "framed_doc"; });
+    if (shellChanged) boardJsonStats.slowReasons.shell++;
+    if (!snapshot && result.orderChanged) boardJsonStats.slowReasons.order++;
+    if (!snapshot && result.removedTopics.length) boardJsonStats.slowReasons.removed++;
+    boardJsonSlow = boardJsonSlow || shellChanged || (!snapshot && (result.orderChanged || result.removedTopics.length > 0));
+    var topics = Object.create(null), order = boardJsonCtrl.order().slice(), afterHTML = "";
+    order.forEach(function (name) {
+      var t = boardJsonCtrl.topic(name), prev = old && old.topics;
+      var applied = boardJsonCtrl.applied(name);
+      if (frameChanged && applied && Object.keys(t.nodes).some(function (key) {
+        var before = applied.nodes[key], prior = before && before.slots || [];
+        return (t.nodes[key].slots || []).some(function (ref) {
+          return prior.indexOf(ref) < 0 && ev.content_dict[ref] && ev.content_dict[ref].kind === "framed_doc";
+        });
+      })) boardJsonFramePending[name] = true;
+      var descriptor = prev && Object.getOwnPropertyDescriptor(prev, name);
+      if (descriptor && old.hashes[name] === t.th) Object.defineProperty(topics, name, descriptor);
+      else {
+        // Retain immutable canonical bytes, never formatted live DOM. Parsing is
+        // deferred until a legacy reader (staging, restore, relay) needs this topic.
+        var render = boardJsonCtrl.captureTopic(name), node = null;
+        Object.defineProperty(topics, name, { enumerable: true, configurable: true,
+          get: function () { if (!node) node = frag(render()).firstElementChild; return node; },
+          set: function (n) { node = n; } });
+      }
+      afterHTML += t.after;
+    });
+    var after = null, tail = afterHTML + boardJsonShell;
+    var input = { boardJson: true, topics: topics, order: order, before: [], hashes: Object.create(null), rev: boardJsonCtrl.rev(), initial: snapshot && !old };
+    order.forEach(function (name) { input.hashes[name] = boardJsonCtrl.topic(name).th; });
+    Object.defineProperty(input, "after", { get: function () { if (!after) after = Array.from(frag(tail).childNodes); return after; } });
+    boardJsonInput = input;
+    return input;
+  }
+  function boardJsonCount(result) {
+    boardJsonStats[result.status === "patched" ? "patched" : result.status === "deferred" ? "deferred" : "fallback"]++;
+    boardJsonStats.inserted += result.inserted.length;
+    boardJsonStats.mutations += result.mutations;
+  }
+  function boardJsonAdopt(section) {
+    if (!boardJsonActive || !boardJsonCtrl || !section || section.hasAttribute("data-wb-virtual")) return false;
+    return boardJsonCtrl.adopt(section);
+  }
+  function boardJsonForget(name) { if (boardJsonCtrl) boardJsonCtrl.forgetApplied(name); }
+  function boardJsonAdoptAll() {
+    if (!boardJsonActive) return;
+    q("section.topic[data-topic]", region("board")).forEach(boardJsonAdopt);
+    if (window.WsCards) window.WsCards.docked().forEach(boardJsonAdopt);
+  }
+  function boardJsonPrepare(hash, input) {
+    if (boardJsonLegacyApply || !boardJsonActive || !input || !input.boardJson) return null;
+    if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return null; }
+    var el = region("board"), fallback = false;
+    var overview = window.WsOverview && window.WsOverview.holding();
+    // A matching first snapshot adopts SSR without parsing or patching any topic.
+    var allMatch = input.order.every(function (name) {
+      var section = anchorNode("t:" + name);
+      return section && section.getAttribute("data-th") === input.hashes[name];
+    });
+    if (input.initial && allMatch) { boardJsonSlow = false; boardJsonAdoptAll(); }
+    if (overview) { boardJsonStats.slowReasons.overview++; boardJsonStats.slow++; return null; }
+    var needsShellApply = boardJsonSlow;
+    return function () {
+      if (boardJsonRetryPending) {
+        boardJsonRetryPending = false;
+        var retried = boardJsonCtrl.retryDeferred();
+        boardJsonStats.retries++;
+        Object.keys(retried).forEach(function (name) { boardJsonCount(retried[name]); });
+      }
+      var previous = boardRendered;
+      boardLatest = { hash: hash, html: input };
+      input.order.forEach(function (name) {
+        var section = anchorNode("t:" + name);
+        if (!section) { boardJsonStats.slowReasons.missing++; fallback = true; return; }
+        if (section.hasAttribute("data-wb-virtual")) { boardJsonStats.slowReasons.virtual++; fallback = true; return; }
+        if (boardJsonFramePending[name]) boardJsonStats.slowReasons.framePending++;
+        if (boardJsonAdopt(section)) { boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return; }
+        var result = boardJsonCtrl.patchTopic(section, name);
+        boardJsonCount(result);
+        if (result.status === "fallback") { fallback = true; return; }
+        boardSeen["t:" + name] = section.getAttribute("data-th");
+        if (result.status === "deferred") boardPending[name] = [section];
+        else delete boardPending[name];
+      });
+      if (fallback || needsShellApply) {
+        boardJsonStats.slow++;
+        boardJsonLegacyApply = true;
+        try { swap("board", hash, input, true); }
+        finally { boardJsonLegacyApply = false; }
+        return;
+      }
+      boardRendered = input;
+      if (Object.keys(boardPending).length && previous) {
+        var displayed = Object.create(input), topics = Object.create(null);
+        input.order.forEach(function (name) { Object.defineProperty(topics, name, Object.getOwnPropertyDescriptor(boardPending[name] ? previous.topics : input.topics, name)); });
+        displayed.topics = topics; boardRendered = displayed;
+      }
+      el.setAttribute("data-h", hash);
+      indexFrames();
+      if (window.wbForm) window.wbForm();
+      bindCapsuleNotes(); applySent(true); syncChips();
+      if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+      boardPendingBadge(); boardHoldIndicators(); boardApplied();
+    };
+  }
+  function boardJsonApplied(input) {
+    if (!boardJsonActive || !input || !input.boardJson) return;
+    boardJsonSlow = false; boardJsonFramePending = Object.create(null); boardJsonAdoptAll();
+  }
+  function boardJsonRetry() {
+    if (!boardJsonActive || !boardJsonInput || pageHidden()) return;
+    boardJsonRetryPending = true;
+    queueRegionApply({ name: "board", hash: boardJsonInput.rev, html: boardJsonInput });
+  }
+  doc.addEventListener("focusout", boardJsonRetry);
+  doc.addEventListener("compositionend", boardJsonRetry);
+  doc.addEventListener("wb:note-change", boardJsonRetry);
+  onSessionReset(function () { boardJsonDowngrade(); });

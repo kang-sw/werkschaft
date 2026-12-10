@@ -868,6 +868,7 @@
     doc.addEventListener("ws-daemon-native-capture-ready", function () { sendDaemonHeartbeat(); });
   }
   function connect(withoutBoard) {
+    if (typeof boardJsonStart === "function" && !boardJsonReady) { boardJsonStart().then(function () { connect(withoutBoard); }); return; }
     flushRegionApplies();
     if (!window.WebSocket || shHidden) return;
     if (framed && rid) companionStream(false);
@@ -882,7 +883,7 @@
     // held() advertises a hidden update first, otherwise the applied region.
     // Use its immutable canonical input, never the mounted/staged/pinned DOM.
     var boardHeld = hiddenRegions.board || boardLatest;
-    var heldHashes = held(withoutBoard), rowNames = [];
+    var heldHashes = held(withoutBoard || (typeof boardJsonActive !== "undefined" && boardJsonActive)), rowNames = [];
     if (shell || (!framed && mode !== "index")) rowNames.push("rail");
     if (!shell && !worktree && mode !== "index") rowNames.push("tree", "entries", "panels");
     var resume = streamInputReconnect(heldHashes, rowNames);
@@ -891,7 +892,7 @@
     // The shell streams the rail alone; a framed session page streams its
     // session without the rail.
     var path = shell ? "/rail/events" : mode === "index" || worktree ? "/events" : "/s/" + rid + "/events";
-    var st = openStream(path + "?h=" + encodeURIComponent(heldHashes) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + "&rowdelta=2" + (resume.length ? "&rowresume=" + resume.join(",") : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
+    var st = openStream(path + "?h=" + encodeURIComponent(heldHashes) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (typeof boardJsonQuery === "function" ? boardJsonQuery(withoutBoard) : "") + "&rowdelta=2" + (resume.length ? "&rowresume=" + resume.join(",") : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
       open: function () {
         connected(true);
         if (daemonBridgeEnabled) {
@@ -912,7 +913,7 @@
         trackerLost();
         retry(connect, 3000);
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, resumed: onResumed, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, resumed: onResumed, "board-topics": onBoardTopics, "board-json-snapshot": function (ev) { onBoardJSON(ev, true); }, "board-json-delta": function (ev) { onBoardJSON(ev, false); }, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -1044,6 +1045,7 @@
         syncBadge();
         return;
       }
+      if (ev.name === "board" && typeof boardJsonDowngrade === "function") boardJsonDowngrade();
       if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
       if (ev.name === "rail" && WsRail) {
         var railInput = WsRail.rowInputFull(ev.html, doc);
@@ -1111,8 +1113,20 @@
       streamInputRecord("rail", ev.hash, next, true);
       receiveRegion({ name: "rail", hash: ev.hash, html: next });
     }
+    function onBoardJSON(ev, snapshot) {
+      if (!current() || assetsSkewed) return;
+      var input = boardJsonReceive(ev, snapshot);
+      if (!input) {
+        boardJsonReject(); railNoteDisconnect(); st.close(); connected(false);
+        retry(function () { connect(true); }, 0);
+        return;
+      }
+      streamInputRecord("board", input.rev, input, true);
+      receiveRegion({ name: "board", hash: input.rev, html: input });
+    }
     function onBoardTopics(ev) {
       if (!current() || assetsSkewed) return;
+      if (typeof boardJsonDowngrade === "function") boardJsonDowngrade();
       var next = boardInputPatch(streamInputGet("board"), ev);
       if (!next) {
         // This connection's baseline cannot be trusted. Close it before

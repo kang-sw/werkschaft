@@ -133,6 +133,7 @@
       } catch (_) {}
       virtualEvictedMeta.set(key, { hash: sec.getAttribute("data-th"), scrollTop: r.scrollTop,
         answers: r.answers, openDetails: r.openDetails, frameH: r.frameH, history: history });
+      if (typeof boardJsonForget === "function") boardJsonForget(key);
       virtualStore.delete(key);
       r.children = r.stashed = null;
       var head = sec.querySelector(":scope > .tophead");
@@ -176,6 +177,7 @@
     virtualStorePut(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
     vpInvVirtual(k);
     virtualHoldHeight(s);
+    if (typeof boardJsonForget === "function") boardJsonForget(k);
     s.setAttribute("data-wb-virtual", "1");
     s.removeAttribute("data-wb-pending-frame");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
@@ -319,6 +321,7 @@
       if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
       virtualSyncPendingFrame(s);
       if (rec.scrollTop) s.scrollTop = rec.scrollTop;
+      if (typeof boardJsonAdopt === "function") boardJsonAdopt(s);
       if (upd) BoardScroll.applyGeometryDelta("hydrate");
       return true;
     } finally { try { if (upd) BoardScroll.commitUpdate(upd); } finally { virtualHydrating = prevHydrating; } }

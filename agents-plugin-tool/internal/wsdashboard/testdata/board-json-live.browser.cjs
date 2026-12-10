@@ -1,0 +1,200 @@
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base, controls, transport, unsupportedBase] = process.argv.slice(2);
+
+// The product uses WebSocket. The fixture also exercises its decoded handlers
+// through the real SSE endpoint without adding another production transport.
+function transportProbe(kind) {
+  const Native = window.WebSocket;
+  window.__streams = [];
+  window.__messages = [];
+  window.__queries = [];
+  window.__tamper = null;
+  function deliver(socket, raw) {
+    const m = JSON.parse(raw);
+    window.__messages.push(m);
+    if (m.event === 'board-json-delta' && window.__tamper) {
+      if (window.__tamper === 'base') m.data.base_rev = 'bj1:stale';
+      if (window.__tamper === 'fragment') {
+        const t = Object.values(m.data.topic_upserts)[0];
+        t.nodes[t.root].ref = 'missing-fragment';
+      }
+      window.__tamper = null;
+      window.__rejectedSection = document.querySelector('section.topic[data-topic="alpha"]');
+      window.__rejectedHTML = window.__rejectedSection.outerHTML;
+    }
+    if (m.event === 'board-json-snapshot' && window.__rejectedSection) {
+      window.__atomicPreserved = window.__rejectedSection === document.querySelector('section.topic[data-topic="alpha"]') &&
+        window.__rejectedHTML === window.__rejectedSection.outerHTML;
+    }
+    socket.onmessage?.({ data: JSON.stringify(m) });
+  }
+  class Probe {
+    static OPEN = 1; static CLOSED = 3;
+    readyState = 0;
+    constructor(url) {
+      if (window.__mismatchNext) {
+        const parsed = new URL(url); parsed.searchParams.set('board_json_rev', 'bj1:mismatch');
+        url = parsed.href; window.__mismatchNext = false;
+      }
+      window.__queries.push(url);
+      window.__streams.push(this);
+      if (kind === 'sse') {
+        this.native = new EventSource(url.replace(/^ws/, 'http'));
+        for (const event of ['region','resumed','board-topics','board-json-snapshot','board-json-delta','rail-rows','tree-rows','entry-rows','panel-rows','tracker','wb-items','companion']) {
+          this.native.addEventListener(event, ev => deliver(this, JSON.stringify({event, data: JSON.parse(ev.data)})));
+        }
+        this.native.onopen = () => { this.readyState = 1; this.onopen?.(); };
+        this.native.onerror = () => this.onerror?.();
+      } else {
+        this.native = new Native(url);
+        this.native.onopen = () => { this.readyState = 1; this.onopen?.(); };
+        this.native.onmessage = ev => deliver(this, ev.data);
+        this.native.onclose = () => { this.readyState = 3; this.onclose?.(); };
+        this.native.onerror = () => this.onerror?.();
+      }
+    }
+    send(raw) { if (kind === 'ws' && this.native.readyState === 1) this.native.send(raw); }
+    close() { this.readyState = 3; this.native.close(); }
+    drop() { this.close(); this.onclose?.(); }
+  }
+  window.WebSocket = Probe;
+}
+
+(async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
+    await context.addInitScript(transportProbe, transport);
+    const tab = await context.newPage(), errors=[];
+    tab.on('pageerror', e=>errors.push(e.message));
+    async function open(tab, origin=base) {
+      await tab.goto(origin+'/s/boardsession');
+      const host=tab.locator('iframe.sframe.on'); await host.waitFor({state:'visible'});
+      return (await host.elementHandle()).contentFrame();
+    }
+    async function draft(page) {
+      await page.locator('section.topic[data-topic="alpha"] iframe.doc-frame').first().waitFor({state:'attached'});
+      await page.evaluate(()=>{
+        const section=document.querySelector('section.topic[data-topic="alpha"]');
+        const card=section.querySelector('.card.policy');
+        card.querySelector('.note-toggle').click();
+        const popup=window.BoardPopupComposer.shared(), input=popup.getEditorElement();
+        input.focus();
+        if (input.tagName === 'TEXTAREA') input.value='unsent IME draft';
+        else input.textContent='unsent IME draft';
+        input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'unsent IME draft'}));
+        if (input.tagName === 'TEXTAREA') input.setSelectionRange(2,8);
+        else {
+          const node=input.firstChild, range=document.createRange();
+          range.setStart(node,2);range.setEnd(node,8);
+          const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+        }
+        input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'draft'}));
+        input.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:'draft'}));
+        const option=card.querySelector('.opt[data-opt="a"]'); option.setAttribute('aria-pressed','true');
+        window.__identity={section,card,input,option,frame:section.querySelector('iframe.doc-frame')};
+      });
+    }
+    const page=await open(tab);
+    await page.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
+    await draft(page);
+    const update=async op=>{ const res=await fetch(controls+'?op='+op); assert.equal(res.status,204); };
+    for(let i=1;i<=3;i++) {
+      await update('append');
+      await page.waitForFunction(n=>window.__wsBoardJsonStats.deltas>=n,i);
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      assert.deepEqual(await page.evaluate(()=>{
+        const x=window.__identity;
+        return [x.section===document.querySelector('section.topic[data-topic="alpha"]'),x.card===document.getElementById(x.card.id),
+          x.input===window.BoardPopupComposer.shared().getEditorElement(),x.frame===x.section.querySelector('iframe.doc-frame'),document.activeElement===x.input,
+          window.BoardPopupComposer.shared().getValue(),x.input.selectionStart??getSelection().anchorOffset,
+          x.input.selectionEnd??getSelection().focusOffset,x.option.getAttribute('aria-pressed')];
+      }),[true,true,true,true,true,'unsent IME draft',2,8,'true']);
+    }
+    const probe=await (await fetch(controls+'?op=probe')).json(); assert.equal(probe['render/topic-html']||0,0);
+    assert.equal(await page.evaluate(()=>window.__wsBoardJsonStats.slow),0,'equal SSR snapshot adopts without DOM work');
+    assert(await page.evaluate(()=>window.__wsBoardJsonStats.patched>0),'gate reached fast patching');
+
+    await update('settle');
+    await page.locator('.wb-csr-conflict').waitFor({state:'attached'});
+    assert.equal(await page.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
+    // Blur/compositionend retries must preserve a remaining pressed draft.
+    const retries=await page.evaluate(()=>window.__wsBoardJsonStats.retries);
+    await page.evaluate(()=>{
+      window.__identity.input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+      window.__identity.input.blur();
+    });
+    await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,retries);
+    assert.equal(await page.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
+    await page.locator('.wb-csr-conflict-dismiss').click();
+    await page.waitForFunction(()=>!document.querySelector('.wb-csr-conflict'));
+
+    for(const tamper of ['base','fragment']) {
+      const before=await page.evaluate(()=>window.__wsBoardJsonStats.snapshots);
+      await page.evaluate(mode=>window.__tamper=mode,tamper);
+      await update('append');
+      await page.waitForFunction(n=>window.__wsBoardJsonStats.snapshots>n,before);
+      assert.equal(await page.evaluate(()=>window.__atomicPreserved),true,'rejection leaves DOM untouched until snapshot');
+      assert.equal(await page.evaluate(()=>new URL(window.__queries.at(-1)).searchParams.has('board_json_rev')),false,'recovery requests full snapshot');
+    }
+    await page.evaluate(()=>{window.__messages.length=0;window.__streams.at(-1).drop();});
+    await page.waitForFunction(()=>window.__messages.some(m=>m.event==='resumed'&&m.data.regions.includes('board-json')));
+    assert.equal(await page.evaluate(()=>window.__messages.some(m=>m.event==='board-json-snapshot')),false);
+    assert.equal(await page.evaluate(()=>new URL(window.__queries.at(-1)).searchParams.get('h').split(',').some(v=>v.startsWith('board.'))),false);
+    const snapshots=await page.evaluate(()=>window.__wsBoardJsonStats.snapshots);
+    await page.evaluate(()=>{window.__mismatchNext=true;window.__streams.at(-1).drop();});
+    await page.waitForFunction(n=>window.__wsBoardJsonStats.snapshots>n,snapshots);
+
+    await update('fail');
+    await page.waitForFunction(()=>window.__wsBoardJsonStats.downgrades>0);
+    await update('reset');
+    await page.waitForFunction(()=>document.querySelector('.card.policy'));
+    await tab.close();
+
+    const deletionTab=await context.newPage();
+    const deletion=await open(deletionTab);
+    await deletion.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
+    await draft(deletion);
+    await update('delete');
+    await deletion.locator('.wb-csr-conflict').waitFor({state:'attached'}).catch(async error=>{
+      console.error('deletion diagnostics',await deletion.evaluate(()=>({
+        stats:window.__wsBoardJsonStats, messages:window.__messages.slice(-6),
+        card:document.getElementById(window.__identity.card.id)?.outerHTML
+      })));
+      throw error;
+    });
+    assert.equal(await deletion.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
+    await deletion.locator('.wb-csr-conflict-dismiss').click();
+    await deletion.waitForFunction(()=>!document.getElementById(window.__identity.card.id));
+    await deletionTab.close();
+
+    await update('reset');
+    const old=await context.newPage(); await old.addInitScript(()=>localStorage.setItem('ws.boardJson','0'));
+    const oldPage=await open(old);
+    await oldPage.waitForFunction(()=>window.__messages.some(m=>m.event==='region'&&m.data.name==='panels'));
+    await update('append');
+    await oldPage.waitForFunction(()=>window.__messages.some(m=>m.event==='board-topics'));
+    assert.equal(await oldPage.evaluate(()=>window.__queries.filter(v=>v.includes('/s/boardsession/events')).every(v=>!new URL(v).searchParams.has('board_json_v1'))),true);
+    assert.equal(await oldPage.evaluate(()=>window.__messages.some(m=>m.event.startsWith('board-json-'))),false);
+    await old.close();
+
+    const unsupportedTab=await context.newPage();
+    const unsupported=await open(unsupportedTab,unsupportedBase);
+    await unsupported.waitForFunction(()=>window.__messages.some(m=>m.event==='region'&&m.data.name==='panels'));
+    await update('legacy');
+    await unsupported.waitForFunction(()=>window.__messages.some(m=>m.event==='board-topics'||m.event==='region'&&m.data.name==='board'));
+    await unsupported.waitForFunction(()=>{
+      if (document.querySelector('section.topic[data-topic="alpha"] .tname')?.textContent.includes('Alpha ')) return true;
+      return Array.from(document.querySelectorAll('.wb-oq-top .oq-updates')).some(el=>el.getClientRects().length>0);
+    });
+    const release=unsupported.locator('.wb-oq-top .oq-updates');
+    if (await release.isVisible()) await release.click();
+    await unsupported.waitForFunction(()=>document.querySelector('section.topic[data-topic="alpha"] .tname')?.textContent.includes('Alpha '));
+    assert.equal(await unsupported.evaluate(()=>window.__queries.some(v=>new URL(v).searchParams.has('board_json_v1'))),true);
+    assert.equal(await unsupported.evaluate(()=>window.__messages.some(m=>m.event==='board-topics'||m.event==='region'&&m.data.name==='board')),true);
+    assert.equal(await unsupported.evaluate(()=>window.__wsBoardJsonStats.snapshots),0);
+    assert.deepEqual(errors,[]);
+    console.log(transport+': live input/IME/frame identities; settle/delete conflicts; deferred retry; atomic recovery; matching/mismatched resume; legacy downgrade, opt-out, unsupported source passed');
+  } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exit(1);});

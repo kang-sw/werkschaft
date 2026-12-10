@@ -278,6 +278,7 @@
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = []; composerVoiceInput = voiceInputDismissed = voiceInput = false;
     notes.forEach(function (n) { clearTopicNote(n.key || n.topic); });
     closeTopicNotes();
+    if (typeof boardJsonRetry === "function") boardJsonRetry();
     clearTrash();
     renderChips();
     renderImgs();

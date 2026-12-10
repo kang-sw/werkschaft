@@ -55,6 +55,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-frontend-dump.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
+	"dashboard-board-json.js",
 	"dashboard-board-mount.js",
 	"dashboard-board-export.js",
 	"dashboard-board-staging.js",

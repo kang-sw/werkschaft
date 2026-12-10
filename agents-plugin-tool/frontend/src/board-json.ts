@@ -98,6 +98,8 @@ export interface BoardJsonController {
   topic(name: string): TopicProjection | undefined;
   applied(name: string): TopicProjection | undefined;
   assembleBoard(): string;
+  assembleShell(): string;
+  captureTopic(name: string): (() => string) | null;
   assembleTopic(name: string): string | null;
   adopt(section: Element): boolean;
   patchTopic(section: Element, name: string): PatchResult;
@@ -184,6 +186,31 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
         { order: state.order(), topics: state.topics(), shell: sh },
         state.dict(),
       );
+    },
+
+    assembleShell(): string {
+      const shell = state.shell();
+      return shell ? state.dict().get(shell.ref)?.html ?? "" : "";
+    },
+
+    // A canonical transport input can outlive subsequent deltas and dictionary
+    // eviction. Retain only this topic's immutable active references, and defer
+    // string assembly until a legacy staging/restore reader requests the bytes.
+    captureTopic(name: string): (() => string) | null {
+      const topic = state.topic(name);
+      if (!topic) return null;
+      const refs = new Map<string, import("./board-json/types.ts").RenderedFragment>();
+      for (const node of Object.values(topic.nodes)) {
+        for (const ref of [node.ref, ...(node.slots ?? [])]) {
+          const fragment = state.dict().get(ref);
+          if (fragment) refs.set(ref, fragment);
+        }
+      }
+      let html: string | undefined;
+      return () => {
+        if (html === undefined) { html = assembleTopicHTML(topic, refs); refs.clear(); }
+        return html;
+      };
     },
 
     assembleTopic(name: string): string | null {

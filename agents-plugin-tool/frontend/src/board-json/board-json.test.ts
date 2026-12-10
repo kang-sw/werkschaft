@@ -630,3 +630,29 @@ test("Go-generated golden replay achieves byte-identical board and topic HTML at
     }
   }
 });
+
+
+test("lazy transport captures keep immutable topic bytes after canonical replacement", async () => {
+  const { createBoardJson } = await import("../board-json.ts");
+  const ctrl = createBoardJson({ wsT: (key) => key, caps: { maxUnprotectedBytes: 0, maxUnprotectedEntries: 0 } });
+  const first = makeBaselineSnapshot();
+  assert.equal(ctrl.applySnapshot(first).ok, true);
+  const render = ctrl.captureTopic("alpha");
+  const html = ctrl.assembleTopic("alpha");
+  assert.ok(first.content_dict.f_shell0);
+  assert.equal(ctrl.assembleShell(), first.content_dict.f_shell0.html);
+  const next = makeBaselineSnapshot();
+  next.rev = "bj1:next";
+  const alpha = next.topics.alpha;
+  assert.ok(alpha);
+  const head = alpha.nodes.head;
+  assert.ok(head);
+  alpha.th = "fedcba9876543210";
+  head.ref = "f_new_head";
+  delete next.content_dict.f_head_a0;
+  next.content_dict.f_new_head = frag("f_new_head", '<header class="tophead">Updated</header>');
+  assert.equal(ctrl.applySnapshot(next).ok, true);
+  assert.equal(render?.(), html);
+  assert.equal(render?.(), html);
+  assert.notEqual(ctrl.assembleTopic("alpha"), html);
+});
