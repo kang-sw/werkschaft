@@ -594,7 +594,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T06:44:34Z"
+        "touched_at": "2026-12-10T06:46:01Z",
+        "impl": {
+          "branch": "impl/develop/jiffy-vibes-rack"
+        }
       }
     },
     "261210-feat-ws-cross-harness-werk-durable-switch": {
