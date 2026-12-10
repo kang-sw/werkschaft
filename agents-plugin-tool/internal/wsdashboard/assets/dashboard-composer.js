@@ -229,6 +229,10 @@
     syncingInline = true;
     try {
       (e.detail.removed || []).forEach(function (r) {
+        if (r.kind === "capture" && !restoringInlineBack && r.payload && r.payload.capture) {
+          var n = r.payload.capture.image, image = imgs.find(function (it) { return it.n === n; }) || imgTrash[n];
+          if (image) unattach(image);
+        }
         if (r.kind === "answer") { var remItem = setItem(r.key, null); dropChip(r.key, true, false, remItem); }
         if (r.kind === "topic-note") clearTopicNote(capsuleNoteRef(r));
         if (r.kind === "mention" && r.payload && r.payload.selectionKey) {

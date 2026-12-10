@@ -74,10 +74,9 @@ func TestSessionPageFollowsTheLanguageChoice(t *testing.T) {
 		if strings.Contains(body, c.hasNot) {
 			t.Errorf("%s: page holds %q", c.name, c.hasNot)
 		}
-		// 261030: the pages carry no lang attribute; the language travels in
-		// data-lang only.
-		if strings.Contains(body, "<html lang=") || strings.Contains(body, " lang=\"") {
-			t.Errorf("%s: the page sets a lang attribute", c.name)
+		// The document language and client lookup language agree.
+		if !strings.Contains(body, " lang=\""+c.lang+"\"") {
+			t.Errorf("%s: the page lacks its document language %q", c.name, c.lang)
 		}
 		// The shell around the page takes the same choice.
 		_, shell := getLang(t, f.base+"/s/livesession", c.cookie, c.accept)
