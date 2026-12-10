@@ -1,17 +1,4 @@
-  var cardScrollKey = "ws.dashboard.card-scroll.v1";
   function scrollSessionKey() { return opt && opt.key.slice("ws.dashboard.cards.".length); }
-  function scrollDoc() {
-    try {
-      var raw = window.sessionStorage.getItem(cardScrollKey), d = raw && JSON.parse(raw);
-      if (!d) return { v: 1, global: { ts: 0, cards: {} }, sessions: {} };
-      if (d.v !== 1 || !d.sessions || typeof d.sessions !== "object" || Array.isArray(d.sessions) || !d.global || !d.global.cards) throw new Error("invalid card view");
-      Object.keys(d.sessions).forEach(function (key) { var r = d.sessions[key]; if (!r || typeof r !== "object" || !r.cards || typeof r.cards !== "object" || Array.isArray(r.cards)) delete d.sessions[key]; });
-      return d;
-    } catch (e) {
-      try { window.sessionStorage.removeItem(cardScrollKey); } catch (_) {}
-      return { v: 1, global: { ts: 0, cards: {} }, sessions: {} };
-    }
-  }
   function scrollEncode(s) {
     if (!s || typeof s !== "object") return null;
     var r = { x: Number.isFinite(s.scrollLeft) ? Math.max(0, s.scrollLeft) : 0, y: Number.isFinite(s.scrollTop) ? Math.max(0, s.scrollTop) : 0 };
@@ -30,33 +17,31 @@
       zoom: Number.isFinite(s.zoom) && s.zoom > 0 ? s.zoom : 1, zoomRaw: Number.isFinite(s.zoomRaw) && s.zoomRaw > 0 ? s.zoomRaw : 1 };
   }
   function scrollExportTable(table) {
-    var out = {};
-    if (table) table.forEach(function (text, key) {
-      var s = scrollEncode(viewRead(table, key)); if (s) out[key] = s;
+    var out = {}, store = viewStore();
+    if (table && store) store.keys(table.prefix).forEach(function (fullKey) {
+      var key = fullKey.slice(table.prefix.length), state = viewRead(table, key), enc = scrollEncode(state);
+      if (!enc) return;
+      try { var raw = JSON.parse(store.get(fullKey)); if (raw.k != null) enc.k = raw.k; } catch (e) {}
+      out[key] = enc;
     });
-    // viewWrite moves a changed card to the end of its table, giving stable update order.
-    Object.keys(out).slice(0, Math.max(0, Object.keys(out).length - 32)).forEach(function (key) { delete out[key]; });
     return out;
   }
   function exportViewState() {
-    var d = scrollDoc(), key = scrollSessionKey(), now = Date.now(), current = scrollExportTable(viewTable(false));
-    if (key) { if (Object.keys(current).length) d.sessions[key] = { ts: now, cards: current }; else delete d.sessions[key]; }
-    d.global = { ts: now, cards: scrollExportTable(viewTable(true)) };
-    var keys = Object.keys(d.sessions).sort(function (a, b) { return (d.sessions[a].ts || 0) - (d.sessions[b].ts || 0); });
-    while (keys.length > 50) delete d.sessions[keys.shift()];
-    var json = JSON.stringify(d);
-    while (new TextEncoder().encode(json).length > 262144) {
-      if (keys.length) delete d.sessions[keys.shift()];
-      else { var globals = Object.keys(d.global.cards); if (!globals.length) break; delete d.global.cards[globals[0]]; }
-      json = JSON.stringify(d);
-    }
+    var key = scrollSessionKey(), now = Date.now(), current = scrollExportTable(viewTable(false));
+    var d = { v: 1, global: { ts: now, cards: scrollExportTable(viewTable(true)) }, sessions: {} };
+    if (key && Object.keys(current).length) d.sessions[key] = { ts: now, cards: current };
     return d;
   }
   function importViewState(d) {
     if (!d || d.v !== 1 || !d.sessions || !d.global) return;
     function hydrate(table, row) {
-      if (!table || table.size || !row || !row.cards || typeof row.cards !== "object" || Array.isArray(row.cards)) return;
-      Object.keys(row.cards).slice(-32).forEach(function (key) { var state = scrollDecode(row.cards[key]); if (state) viewWrite(table, key, state); });
+      var store = viewStore();
+      if (!table || !store || !row || !row.cards || typeof row.cards !== "object" || Array.isArray(row.cards)) return;
+      Object.keys(row.cards).forEach(function (key) {
+        if (store.has(table.prefix + key)) return;
+        var enc = row.cards[key], state = scrollDecode(enc);
+        if (state) viewWrite(table, key, state, enc.k);
+      });
     }
     hydrate(viewTable(false), d.sessions[scrollSessionKey()]); hydrate(viewTable(true), d.global);
   }

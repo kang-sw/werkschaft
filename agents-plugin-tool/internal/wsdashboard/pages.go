@@ -583,6 +583,10 @@ type pageAssetsData struct {
 	PreviewScript  template.JS
 	PanelScript    template.JS
 	FilesScript    template.JS
+
+	// CardScrollStoreScript installs the owner in the shell head before frames.
+	CardScrollStoreScript template.JS
+
 	// TerminalScript is the terminal card kind (terminal.js,
 	// window.WsTerm), which only a page that offers terminals carries
 	// (sessionPageData.Terminal).
@@ -678,7 +682,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -802,9 +806,16 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if uErr != nil {
 		return nil, uErr
 	}
-	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
+	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{cardScrollStoreModule, "gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
 	if cErr != nil {
 		return nil, cErr
+	}
+	var cardScrollStoreScript string
+	for _, part := range cardsLeadParts {
+		if part.file == cardScrollStoreModule {
+			cardScrollStoreScript = part.content
+			break
+		}
 	}
 	cardsFragParts, cardsFragJoined, cfErr := readNamedScriptParts(read, cardsScriptFiles, "")
 	if cfErr != nil {
@@ -846,6 +857,8 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		tierRoutingCSS:    get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
 		tierRoutingScript: string(badgeJS) + "\n;\n" + get("dashboard-settings-tiers-badges.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js"),
 		data: pageAssetsData{
+			CardScrollStoreScript: template.JS(cardScrollStoreScript),
+
 			CSS:                 template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 			Script:              template.JS(script),
 			InlineScript:        template.JS(normalizeInlineScript(script)),

@@ -406,10 +406,12 @@
   }
   function previewKeyNoLine(d) { return previewKey(Object.assign({}, d, { line: 0 })); }
   function resetPreviewScroll(card, d) {
-    if (!d.line && (!card.data || previewKeyNoLine(card.data) === previewKeyNoLine(d))) return;
+    if (!d.line && card.data && previewKeyNoLine(card.data) === previewKeyNoLine(d)) return;
+    var seed = cards && cards.viewRetarget ? cards.viewRetarget(card, d) : null;
     card._previewScroll = card._previewFramePending = card._previewFrameScroll = card._lastScroll = null;
     card._previewFilled = false; card._previewShownKey = null;
     if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
+    return seed;
   }
   function carryPreviewScroll(card, d, reload) {
     if (!d.line && (reload === true || card._previewShownKey === previewKeyNoLine(d))) {
@@ -534,10 +536,12 @@
         applyPreviewZoomGroup(zoomGrp, curZ);
       }
       card._previewZoomStep = function (dir) {
+        card._viewInput = (card._viewInput || 0) + 1;
         setFrameZoom(stepPreviewZoomVal(curZ, dir));
         persistZoom(card, false);
       };
       card._previewZoomWheel = function (deltaY, deltaMode) {
+        card._viewInput = (card._viewInput || 0) + 1;
         var rawNext = wheelPreviewZoomVal(curRaw, deltaY, deltaMode);
         setFrameZoom(Math.round(rawNext * 100) / 100, rawNext);
         persistZoom(card, true);
