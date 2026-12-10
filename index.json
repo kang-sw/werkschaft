@@ -594,6 +594,9 @@
         }
       }
     },
+    "261210-feat-electron-ctrl-r-card-routing": {
+      "registered_at": "2026-12-10T09:34:18Z"
+    },
     "261210-feat-exec-locked-adaptive-elastic-pool": {
       "registered_at": "2026-12-10T04:50:27Z",
       "lease": {
