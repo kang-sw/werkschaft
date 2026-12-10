@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,6 +25,8 @@ type whiteboardRetirement struct {
 	now func() time.Time
 	// logf receives artifact retention failures; nil drops them.
 	logf func(format string, args ...any)
+	// running counts the launched sweeps until they return (wait).
+	running inflight
 }
 
 var retiredWhiteboardPages whiteboardRetirement
@@ -43,7 +46,9 @@ func (r *whiteboardRetirement) afterOpen(boardsDir, root, cacheRoot string, live
 	}
 	if boardsDir != "" {
 		if _, loaded := r.cacheRoots.LoadOrStore(filepath.Clean(boardsDir), true); !loaded {
+			r.running.add()
 			go func() {
+				defer r.running.done()
 				if r.sweep != nil {
 					r.sweep(boardsDir, live)
 					return
@@ -59,7 +64,9 @@ func (r *whiteboardRetirement) afterOpen(boardsDir, root, cacheRoot string, live
 	if _, loaded := r.legacyRoots.LoadOrStore(key, true); !loaded {
 		legacyDir := filepath.Join(root, filepath.FromSlash(legacyWhiteboardDirRel))
 		if _, err := os.Stat(legacyDir); err == nil {
+			r.running.add()
 			go func() {
+				defer r.running.done()
 				if r.sweep != nil {
 					r.sweep(legacyDir, live)
 					return
@@ -69,6 +76,13 @@ func (r *whiteboardRetirement) afterOpen(boardsDir, root, cacheRoot string, live
 			}()
 		}
 	}
+}
+
+// wait blocks until the sweeps launched before the call return or ctx ends,
+// and returns how many were still running when ctx ended. The dedup state
+// stays, so a later open of a swept root starts no second sweep.
+func (r *whiteboardRetirement) wait(ctx context.Context) int {
+	return r.running.wait(ctx)
 }
 
 // sweepWhiteboardArtifacts applies the age and count retention of migrated

@@ -78,6 +78,9 @@ func TestCompactionSummaryDowngradeRewriteAndReopen(t *testing.T) {
 			if err := os.WriteFile(path, rewritten, 0600); err != nil {
 				t.Fatal(err)
 			}
+			// Emulate the old writer's publication: the process-wide snapshot of
+			// path otherwise keeps the pre-rewrite bytes until the watcher fires.
+			InvalidatePath(path)
 			reopened := NewResolver(opts, nil, nil, nil)
 			mode, _, err := reopened.Compaction("", ItemCompactionSummaryMode, "codex", "")
 			if err != nil || mode.Value != CompactionSummaryPooled || mode.Scope != scope {
