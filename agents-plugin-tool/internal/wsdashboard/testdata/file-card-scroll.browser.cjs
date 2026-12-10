@@ -29,18 +29,26 @@ async function hasPos(f,id,y=180,x=30){await f.waitForFunction(({id,y,x})=>{cons
 async function child(f,id){const h=await f.locator('.bcard[data-card="'+id+'"] iframe').elementHandle();assert.ok(h);const fr=await h.contentFrame();await fr.waitForFunction(()=>document.readyState==='complete');return fr;}
 async function setFrame(fr){await fr.evaluate(()=>{window.scrollTo(70,420);document.querySelectorAll('.inner').forEach((el,i)=>{el.scrollTop=100+i;el.scrollLeft=20+i;el.dispatchEvent(new Event('scroll',{bubbles:false}));});});}
 async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2&&Math.abs(scrollX-70)<2&&document.querySelectorAll('.inner')[9].scrollTop===109);}
+// Page.evaluate has no default timeout for returned promises. Bound asynchronous
+// store probes so callback failures cannot consume the whole Go fixture budget.
+async function bounded(promise,label){
+  let timer;
+  try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label+' exceeded 20s')),20000);})]);}
+  finally{clearTimeout(timer);}
+}
 // Diagnostic connections bypass the owner-open counter and close after reading.
-async function persisted(tab){return tab.evaluate(async()=>{
-  await WsCardScrollStore.ready;await WsCardScrollStore.flush();
+async function persisted(tab){return bounded(tab.evaluate(async()=>{
+  await WsCardScrollStore.ready();await WsCardScrollStore.flush();
   return new Promise((resolve,reject)=>{
     const req=__scrollNativeOpen('ws.dashboard.card-scroll',1);
+    req.onblocked=()=>reject(new Error('card scroll IDB inspection blocked'));
     req.onerror=()=>reject(req.error);req.onsuccess=()=>{
       const db=req.result,tx=db.transaction('entries','readonly'),all=tx.objectStore('entries').getAll();
-      tx.oncomplete=()=>{db.close();resolve(Object.fromEntries(all.result.map(r=>[r.key,JSON.parse(r.v)])));};
+      tx.oncomplete=()=>{try{resolve(Object.fromEntries(all.result.map(r=>[r.key,r.v])));}catch(e){reject(e);}finally{db.close();}};
       tx.onerror=()=>{db.close();reject(tx.error);};
     };
   });
-});}
+}),'card scroll IDB inspection');}
 async function cardKeys(f,id){return f.evaluate(id=>{
   const c=WsCards.list().find(c=>c.id===id),prefix=WsCardScrollStore.scope('livesession');
   return {card:prefix+'c:'+id,file:prefix+'f:'+WsPreview.targetKey(c.data)};
@@ -278,7 +286,7 @@ async function openFile(f,path,options={}){
   });
   let disk=await persisted(tab);for(const [i,key] of seeded.entries())assert.equal(disk[key].y,200+i);
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
-  await tab.evaluate(()=>WsCardScrollStore.ready);
+  await bounded(tab.evaluate(()=>WsCardScrollStore.ready()),'card scroll hydration');
   assert.deepEqual(await f.evaluate(keys=>keys.map(k=>JSON.parse(WsCardScrollStore.get(k)).y),seeded),seeded.map((_,i)=>200+i));
   checks++;console.log('PASS (1) 48 card entries persist through IndexedDB and F5');
 
