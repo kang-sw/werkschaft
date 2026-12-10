@@ -42,6 +42,9 @@ type conv struct {
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
 	done   chan struct{}
+	// owned is bound on the loop before the initial spawn send.
+	owned          *OwnedTurn
+	ephemeralClose sync.Once
 
 	// closedOrParked and awakeMirror mirror lock-guarded lifecycle/awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,

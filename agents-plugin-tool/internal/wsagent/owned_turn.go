@@ -1,6 +1,9 @@
 package wsagent
 
-import "sync/atomic"
+import (
+	"fmt"
+	"sync/atomic"
+)
 
 // PlaybookBoardExplorerMarker narrows a playbook child to the board-explorer
 // surface that whiteboard.explore launches: exactly BoardExplorerWSTools as
@@ -66,13 +69,19 @@ func (t *OwnedTurn) Detach() bool {
 // the settle already claimed inline is closed all the same; its result is
 // dropped.
 func (t *OwnedTurn) Cancel() {
-	t.state.CompareAndSwap(ownedWaiting, ownedCancelled)
-	if t.state.Load() == ownedInline {
-		// The inline result stays in done; nobody reads it.
-		t.state.Store(ownedCancelled)
-	}
+	// A detached turn can still be cancelled before settlement. An inline
+	// result stays in done; the cancelled caller drops it.
+	t.state.Swap(ownedCancelled)
 	if f := t.cancel.Load(); f != nil {
 		(*f)()
+	}
+}
+
+// bind also honors cancellation that raced child admission.
+func (t *OwnedTurn) bind(cancel func()) {
+	t.cancel.Store(&cancel)
+	if t.state.Load() == ownedCancelled {
+		cancel()
 	}
 }
 
@@ -85,4 +94,16 @@ func (t *OwnedTurn) claim(res TurnResult) int32 {
 		return ownedInline
 	}
 	return t.state.Load()
+}
+
+// closeAfterReportLater must never wait for CloseConversation on the child's
+// loop (including Options.Report). The runner tracks this work through shutdown.
+func (c *conv) closeAfterReportLater() {
+	c.ephemeralClose.Do(func() {
+		c.r.grantWorkLater(func() {
+			if _, err := c.r.CloseConversation(c.id); err != nil {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: ephemeral close: %v\n", c.id, err)
+			}
+		})
+	})
 }

@@ -166,7 +166,14 @@ func playbookProfile(p Profile, system string) Profile {
 			return strings.HasPrefix(name, "mailbox.")
 		})
 	}
+	if boardExplorerPrompt(system) {
+		p.WSTools = slices.Clone(BoardExplorerWSTools)
+	}
 	return p
+}
+
+func boardExplorerPrompt(system string) bool {
+	return slices.Contains(strings.Split(system, "\n"), PlaybookBoardExplorerMarker)
 }
 
 // AgentPlaybookRenderer resolves the route from playbook metadata, then renders
@@ -187,6 +194,7 @@ func (r *Runner) ensureWorkerKey(rec Record) error {
 type agentPlaybookLaunch struct {
 	ref    AgentPlaybookRef
 	render AgentPlaybookRenderer
+	owned  *OwnedTurn
 }
 
 // AgentSpawnPlaybook starts a child using the same admission and launch as plain spawn.
@@ -207,5 +215,5 @@ func (r *Runner) agentSpawnPlaybook(caller AgentCaller, req AgentPlaybookSpawnRe
 	}
 	return r.agentSpawn(caller, AgentSpawnRequest{
 		Prompt: req.Prompt, Authority: req.Authority, Cwd: req.Cwd, Worktree: req.Worktree, Label: req.Label,
-	}, &agentPlaybookLaunch{ref: ref, render: render}, member)
+	}, &agentPlaybookLaunch{ref: ref, render: render, owned: req.Owned}, member)
 }

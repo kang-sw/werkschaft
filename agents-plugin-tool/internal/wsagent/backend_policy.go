@@ -591,3 +591,14 @@ func grantNativeState(rec Record, g capabilityGrant, current, bound PermissionLe
 	}
 	return grantNativeDaemonOnly(rec.Backend)
 }
+
+// removesNativeToolsAtLaunch distinguishes launch removal from prompt-level
+// refusal and backends that have no native tools. Minimal registrations retain
+// the built-in adapter's capability, independent of the parent's cutover state.
+func (r *Runner) removesNativeToolsAtLaunch(backend string) bool {
+	support := r.opts.Backends[backend].ExecCutover
+	if support == nil {
+		support = builtinRegistration(backend).ExecCutover
+	}
+	return support != nil && !support.NoNativeTools && len(support.RejectTools) == 0
+}

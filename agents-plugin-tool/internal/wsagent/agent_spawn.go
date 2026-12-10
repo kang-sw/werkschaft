@@ -196,7 +196,12 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		return AgentSpawnResult{}, err
 	}
 	defer releaseWidth()
+	var owned *OwnedTurn
+	if playbook != nil {
+		owned = playbook.owned
+	}
 	st, err := r.Spawn(SpawnSpec{
+		owned:              owned,
 		WebResearchOnly:    webResearch,
 		Profile:            r.opts.Backends[harness].WorkerProfile,
 		Root:               root,
