@@ -244,6 +244,7 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		p.Kind = wsprovenance.KindMerge
 		s.recordCommitProvenance(root, result.Commit, p)
 	}
+	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, err)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
