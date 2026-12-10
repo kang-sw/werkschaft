@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -136,6 +138,65 @@ func (p Profile) EffectiveLane(lane string) (cfg EffectiveConfig, notice string)
 			notices = append(notices, fmt.Sprintf("wslock: lane %q max_concurrent=%d exceeds cap %d; clamping to %d", normalized, entry.MaxConcurrent, MaxLaneSlots, MaxLaneSlots))
 		case entry.MaxConcurrent > 0:
 			cfg.MaxConcurrent = entry.MaxConcurrent
+		}
+
+		cfg.Elastic = nil
+		if e := entry.Elastic; e != nil {
+			clampInt := func(field string, value, low, high int) int {
+				if value < low {
+					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.%s=%d is below %d; clamping to %d", normalized, field, value, low, low))
+					return low
+				}
+				if value > high {
+					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.%s=%d exceeds %d; clamping to %d", normalized, field, value, high, high))
+					return high
+				}
+				return value
+			}
+			intValue := func(field string, ptr *int, fallback, low, high int) int {
+				if ptr == nil {
+					return fallback
+				}
+				return clampInt(field, *ptr, low, high)
+			}
+			floatValue := func(field string, ptr *float64, fallback, low, high float64) float64 {
+				if ptr == nil {
+					return fallback
+				}
+				value := *ptr
+				if value < low {
+					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.%s=%g is below %g; clamping to %g", normalized, field, value, low, low))
+					return low
+				}
+				if value > high {
+					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.%s=%g exceeds %g; clamping to %g", normalized, field, value, high, high))
+					return high
+				}
+				return value
+			}
+			window := DefaultElasticSampleWindowSec
+			if e.SampleWindowSec != nil {
+				window = *e.SampleWindowSec
+				if window <= 0 {
+					notices = append(notices, fmt.Sprintf("wslock: lane %q elastic.sample_window_sec=%g is invalid; clamping to %g", normalized, window, DefaultElasticSampleWindowSec))
+					window = DefaultElasticSampleWindowSec
+				}
+			}
+			elastic := &EffectiveElastic{
+				MaxSlots:            clampInt("max_slots", e.MaxSlots, cfg.MaxConcurrent, MaxLaneSlots),
+				MinFreeCPUPct:       floatValue("min_free_cpu_pct", e.MinFreeCPUPct, DefaultElasticMinFreeCPUPct, 0, 100),
+				MinFreeRAMGB:        floatValue("min_free_ram_gb", e.MinFreeRAMGB, DefaultElasticMinFreeRAMGB, 0, math.Inf(1)),
+				SampleWindow:        time.Duration(window * float64(time.Second)),
+				Cooldown:            time.Duration(floatValue("cooldown_sec", e.CooldownSec, DefaultElasticCooldownSec, 0, math.Inf(1)) * float64(time.Second)),
+				NiceStep:            intValue("nice_step", e.NiceStep, DefaultElasticNiceStep, 0, 19),
+				WinBaseCPUWeight:    intValue("win_base_cpu_weight", e.WinBaseCPUWeight, DefaultElasticWinBaseCPUWeight, 1, 9),
+				WinElasticCPUWeight: intValue("win_elastic_cpu_weight", e.WinElasticCPUWeight, DefaultElasticWinElasticCPUWeight, 1, 9),
+				WinBurstCPUPct:      floatValue("win_burst_cpu_pct", e.WinBurstCPUPct, DefaultElasticWinBurstCPUPct, 1, 100),
+				WinBurstHardCapPct:  intValue("win_burst_hard_cap_pct", e.WinBurstHardCapPct, DefaultElasticWinBurstHardCapPct, 1, 100),
+			}
+			if elastic.MaxSlots > cfg.MaxConcurrent {
+				cfg.Elastic = elastic
+			}
 		}
 
 		if entry.CPUAffinity != "" {
