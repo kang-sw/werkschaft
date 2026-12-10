@@ -1,5 +1,5 @@
   // Only encoded strings cross to the shell-owned store; no frame objects escape.
-  var viewTearingDown = false;
+  var viewTearingDown = false, viewMountGen = 0;
   var viewScrollPending = new Map(), viewZoomKeys = new Set();
   function viewStore() { return window.WsCardScrollStore || null; }
   function viewTable(global) {
@@ -52,12 +52,15 @@
       c.k.restoreView(c, state);
       if (late) viewResume(c);
     }
+    // A cold lookup can finish after the iframe's last ready message. Send
+    // this accepted generation now; otherwise it can remain pending forever.
+    if (late) scrollFrames.forEach(function (item) { if (item.card === c) frameReplay(item); });
   }
   function viewLate(c, table, pk, gen, pathOnly) {
-    var store = viewStore();
+    var store = viewStore(), input = c._viewInput || 0;
     if (!store || !table) return;
     function valid(state) {
-      if (c.disposed || c._previewClosed || c._viewGen !== gen || viewTarget(c) !== pk ||
+      if (c.disposed || c._previewClosed || c._viewGen !== gen || (c._viewInput || 0) !== input || viewTarget(c) !== pk ||
           (c.data && c.data.line) || c._lastScroll != null || c._previewScroll != null) return false;
       var current = c.inlinePreview && c.inlinePreview.current && c.inlinePreview.current();
       return !current || !state.inlinePreview || current.path === state.inlinePreview.path;
@@ -119,7 +122,14 @@
     cards.forEach(function (c) { if (c.k.viewState) viewBoundary(c, table, c.k.viewState(c)); });
     Object.keys(topics).forEach(function (key) {
       var sec = topics[key].el, body = sec && child(sec, "gal-pbody");
-      if (viewLive(body) && !viewScrollPending.has(body)) viewWrite(table, "p:t:" + key, { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft });
+      if (!viewLive(body) || viewScrollPending.has(body)) return;
+      if (body.scrollTop || body.scrollLeft) {
+        viewWrite(table, "p:t:" + key, { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft });
+        body._galleryViewSeen = true;
+      } else if (body._galleryViewSeen && body._galleryViewInput) {
+        // A default mount/snapshot must not shadow an as-yet unhydrated key.
+        viewDelete(table, "p:t:" + key); body._galleryViewSeen = false;
+      }
     });
     // Both live maps belong only to this mount. Include raw-only wheel zooms.
     var keys = viewZoomKeys;
@@ -138,15 +148,23 @@
   function viewMount() {
     viewTearingDown = false;
     viewScrollPending.clear(); viewZoomKeys.clear();
-    var table = viewTable(false);
-    if (table) viewStore().keys(table.prefix + "z:").forEach(function (fullKey) {
-      var key = fullKey.slice(table.prefix.length);
-      var state = viewRead(table, key), id = key.slice(2);
-      if (!state) return;
-      viewZoomKeys.add(id);
-      if (state.zoom !== 1) zoomByKey.set(id, normZoom(state.zoom));
-      if (state.zoomRaw !== 1) wheelRawByKey.set(id, state.zoomRaw || state.zoom);
-    });
+    var table = viewTable(false), store = viewStore(), owner = opt, gen = ++viewMountGen;
+    function restoreZoom(late) {
+      if (!table || viewTearingDown || opt !== owner || gen !== viewMountGen) return;
+      store.keys(table.prefix + "z:").forEach(function (fullKey) {
+        var key = fullKey.slice(table.prefix.length), id = key.slice(2);
+        // applyMockupZoom tracks all input, including an explicit reset to 1.
+        if (viewZoomKeys.has(id) || zoomByKey.has(id) || wheelRawByKey.has(id)) return;
+        var state = viewRead(table, key);
+        if (!state) return;
+        viewZoomKeys.add(id);
+        if (state.zoomRaw !== 1) wheelRawByKey.set(id, state.zoomRaw || state.zoom);
+        if (late) applyMockupZoom(id, normZoom(state.zoom));
+        else if (state.zoom !== 1) zoomByKey.set(id, normZoom(state.zoom));
+      });
+    }
+    restoreZoom(false);
+    if (store && !store.hydrated()) store.ready().then(function () { restoreZoom(true); });
   }
   function viewTryBody(body, final) {
     var state = viewScrollPending.get(body), sec = body.parentNode;
@@ -155,22 +173,40 @@
     if (!final && ((state.scrollTop || 0) > body.scrollHeight - body.clientHeight ||
         (state.scrollLeft || 0) > body.scrollWidth - body.clientWidth)) return;
     body.scrollTop = state.scrollTop || 0; body.scrollLeft = state.scrollLeft || 0;
+    if (body.scrollTop || body.scrollLeft) body._galleryViewSeen = true;
     viewScrollPending.delete(body);
   }
   function viewCancel(target) {
     var body = target && target.closest && target.closest(".gal-pbody");
-    if (body) viewScrollPending.delete(body);
+    if (body) {
+      body._galleryViewInput = (body._galleryViewInput || 0) + 1;
+      if (body.scrollTop || body.scrollLeft) body._galleryViewSeen = true;
+      viewScrollPending.delete(body);
+    }
   }
+  // Delegated input capture is installed once, outside the reading hooks.
+  ["pointerdown", "touchstart"].forEach(function (type) {
+    window.addEventListener(type, function (e) { viewCancel(e.target); }, { capture: true, passive: true });
+  });
   function viewFinish(root) {
     var body = root && root.closest && root.closest(".gal-pbody");
     if (body && root._wbFillPending === false && !root._wbHistoryFilling && !(root._wbHistoryPending || []).length && !root.querySelector(".history-gap[data-lazy]")) viewTryBody(body, true);
   }
   function viewRestoreBody(body, ref) {
     if (!body) return;
-    if (!body._galleryViewRead) {
-      body._galleryViewRead = true;
-      var state = viewRead(viewTable(false), "p:" + ref);
+    if (!body._galleryViewRead || body._galleryViewRead.ref !== ref || body._galleryViewRead.gen !== viewMountGen) {
+      var read = body._galleryViewRead = { ref: ref, gen: viewMountGen };
+      var table = viewTable(false), store = viewStore(), owner = opt;
+      var input = body._galleryViewInput || 0;
+      var state = viewRead(table, "p:" + ref);
       if (state) viewScrollPending.set(body, state);
+      else if (store && table && !input && !store.hydrated()) store.ready().then(function () {
+        if (viewTearingDown || owner !== opt || read.gen !== viewMountGen || body._galleryViewRead !== read ||
+            body.isConnected === false || (body._galleryViewInput || 0) !== input ||
+            body._galleryViewSeen || body.scrollTop || body.scrollLeft || viewScrollPending.has(body)) return;
+        var saved = viewRead(table, "p:" + ref);
+        if (saved) { viewScrollPending.set(body, saved); viewTryBody(body); }
+      });
     }
     // Docked stubs replace their body, then decorate/wrap it after hydration.
     viewTryBody(body);

@@ -262,7 +262,13 @@ async function openFile(f,path,options={}){
    if(isFrame){
     const doc=await child(f,id);
     await doc.evaluate(()=>{dispatchEvent(new WheelEvent('wheel'));scrollTo(0,0);document.querySelectorAll('.inner').forEach(el=>{el.scrollTop=0;el.scrollLeft=0;el.dispatchEvent(new Event('scroll'));});dispatchEvent(new Event('scroll'));});
-    await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id),s=c._previewFrameScroll||c._panelFrameScroll;return s&&s.x===0&&s.y===0&&!s.targets.length;},id);
+    try {
+     await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id),s=c._previewFrameScroll||c._panelFrameScroll;return s&&s.x===0&&s.y===0&&!s.targets.length;},id);
+    } catch(error) {
+     console.error('FRAME RESET '+JSON.stringify(await f.evaluate(id=>{const c=WsCards.list().find(c=>c.id===id);return {id,kind:c.kind,input:c._viewInput,preview:c._previewFrameScroll,panel:c._panelFrameScroll,previewPending:c._previewFramePending,panelPending:c._panelFramePending};},id)));
+     console.error('FRAME POSITION '+JSON.stringify(await doc.evaluate(()=>({x:scrollX,y:scrollY,targets:[...document.querySelectorAll('.inner')].map(el=>[el.scrollLeft,el.scrollTop])}))));
+     throw error;
+    }
    }
    await hasPos(f,id,0,0);
   }

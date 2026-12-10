@@ -44,8 +44,8 @@
 // down to `maxEntries`, without scanning the whole store.
 //
 // Hydration: the owner opens IndexedDB at creation and bulk-loads records in
-// ascending `ts` order without blocking callers; keys set or deleted locally
-// before hydration completes win over hydrated records. `getAsync(key)` serves
+// newest-first `ts` order (at most maxEntries) without blocking callers; keys
+// set or deleted locally before hydration completes win over hydrated records. `getAsync(key)` serves
 // a single key from RAM or one IndexedDB `get` (inserting a hit into RAM) and
 // never rejects. If IndexedDB opens cleanly and is empty, the legacy
 // `sessionStorage` doc `ws.dashboard.card-scroll.v1` (`{v:1, global:{ts,
@@ -202,7 +202,8 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
   let tombstones = new Set<string>();
   const local = new Set<string>();
   const reads = new Map<string, Set<() => void>>();
-  const persisted = new Set<string>();
+  // Only in-flight keys need supersession tracking, including across overlapping flushes.
+  const writing = new Map<string, Set<() => void>>();
   let db: IDBDatabase | undefined;
   let mode: StoreMode = "pending";
   let hydrated = false;
@@ -289,24 +290,28 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
     try { env.sessionStorage?.setItem(LEGACY_SESSION_KEY, JSON.stringify(doc)); } catch { /* Quota/privacy mode. */ }
   }
 
-  function prune(): Promise<void> {
-    const excess = persisted.size - maxEntries;
-    if (!db || persisted.size <= maxEntries + slack) return Promise.resolve();
+  const PRUNE_BATCH = 256;
+  function prune(draining = false): Promise<void> {
+    if (!db) return Promise.resolve();
     return new Promise((resolve) => {
       try {
         const tx = db!.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
-        const request = store.index(TS_INDEX).getAllKeys(null, excess);
-        let removed: string[] = [];
-        tx.oncomplete = () => {
-          for (const key of removed) { persisted.delete(key); ram.delete(key); }
-          resolve();
-        };
+        // Each window shares this store, so only a count in the serialized
+        // transaction can decide retention. Never retain a full-history key set.
+        const count = store.count();
+        let more = false;
+        tx.oncomplete = () => { if (more) void prune(true).then(resolve); else resolve(); };
         tx.onabort = tx.onerror = () => resolve();
-        request.onsuccess = () => {
-          removed = request.result as string[];
-          for (const key of removed) store.delete(key);
-          tx.commit?.();
+        count.onsuccess = () => {
+          const excess = count.result - maxEntries;
+          if (count.result <= maxEntries + (draining ? 0 : slack)) { tx.commit?.(); return; }
+          const request = store.index(TS_INDEX).getAllKeys(null, Math.min(excess, PRUNE_BATCH));
+          request.onsuccess = () => {
+            for (const key of request.result) store.delete(key);
+            more = request.result.length > 0 && excess > request.result.length;
+            tx.commit?.();
+          };
         };
       } catch { resolve(); }
     });
@@ -321,34 +326,60 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
       return Promise.resolve();
     }
     return new Promise((resolve) => {
-      try {
-        const tx = db!.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        const puts = dirty, deletes = tombstones, touches = touched;
-        dirty = new Map(); tombstones = new Set(); touched = new Set();
-        const seeded = seedPending;
-        seedPending = false;
-        const written: string[] = [];
-        tx.oncomplete = () => {
-          for (const key of written) persisted.add(key);
-          for (const key of deletes) persisted.delete(key);
+      const puts = dirty, deletes = tombstones, touches = touched, seeded = seedPending;
+      dirty = new Map(); tombstones = new Set(); touched = new Set(); seedPending = false;
+      const superseded = new Set<string>(), watchers = new Map<string, () => void>();
+      for (const key of new Set([...puts.keys(), ...deletes, ...touches])) {
+        const invalidate = (): void => { superseded.add(key); };
+        const pending = writing.get(key) ?? new Set<() => void>();
+        writing.set(key, pending); pending.add(invalidate); watchers.set(key, invalidate);
+      }
+      let settled = false;
+      function finish(failed: boolean): void {
+        if (settled) return;
+        settled = true;
+        for (const [key, invalidate] of watchers) {
+          const pending = writing.get(key)!;
+          pending.delete(invalidate);
+          if (!pending.size) writing.delete(key);
+        }
+        if (failed) {
+          // A newer set/delete wins even if another flush already consumed it.
+          // Untouched failures retry only at the next caller's boundary flush.
+          for (const [key, text] of puts) if (!superseded.has(key) && !dirty.has(key) && !tombstones.has(key)) dirty.set(key, ram.get(key) ?? text);
+          for (const key of deletes) if (!superseded.has(key) && !dirty.has(key) && !tombstones.has(key)) tombstones.add(key);
+          for (const key of touches) if (!superseded.has(key) && !tombstones.has(key)) touched.add(key);
+          seedPending ||= seeded;
+          resolve();
+        } else {
           if (seeded) {
             try { env.sessionStorage?.removeItem(LEGACY_SESSION_KEY); } catch { /* Best effort migration. */ }
           }
           if (final) resolve();
           else void prune().then(resolve);
-        };
-        tx.onabort = tx.onerror = () => resolve();
+        }
+      }
+      let tx: IDBTransaction | undefined;
+      try {
+        tx = db!.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        tx.oncomplete = () => finish(false);
+        // onerror can precede abort; finish is deliberately idempotent.
+        tx.onabort = tx.onerror = () => finish(true);
         for (const key of touches) if (!puts.has(key) && ram.has(key)) puts.set(key, ram.get(key)!);
         for (const [key, text] of puts) {
           let v: EncodedEntry;
           try { v = JSON.parse(text) as EncodedEntry; } catch { continue; }
           store.put({ key, v, ts: timestamp() } satisfies StoredRecord);
-          written.push(key);
         }
         for (const key of deletes) store.delete(key);
         tx.commit?.();
-      } catch { resolve(); }
+      } catch {
+        // Request issuance may throw after some requests were queued: prevent
+        // a partial commit before returning the entire batch to pending state.
+        try { tx?.abort(); } catch { /* Already inactive. */ }
+        finish(true);
+      }
     });
   }
 
@@ -364,12 +395,14 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
       if (typeof key !== "string" || typeof text !== "string") return;
       invalidateRead(key);
       if (!hydrated) local.add(key);
-      if (ram.get(key) !== text || tombstones.has(key)) dirty.set(key, text);
+      if (ram.get(key) !== text || tombstones.has(key) || writing.has(key)) dirty.set(key, text);
+      writing.get(key)?.forEach((invalidate) => invalidate());
       tombstones.delete(key);
       insert(key, text);
     },
     delete(key) {
       invalidateRead(key);
+      writing.get(key)?.forEach((invalidate) => invalidate());
       if (!hydrated) local.add(key);
       ram.delete(key); dirty.delete(key); touched.delete(key); tombstones.add(key);
     },
@@ -428,19 +461,18 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
         db.onversionchange = () => degrade(true);
         try {
           const tx = db.transaction(STORE_NAME, "readonly");
-          const all = tx.objectStore(STORE_NAME).index(TS_INDEX).getAll();
+          const entriesStore = tx.objectStore(STORE_NAME);
+          const count = entriesStore.count();
           tx.onabort = tx.onerror = () => { if (!hydrated) degrade(); };
-          all.onerror = () => { if (!hydrated) degrade(); };
-          all.onsuccess = () => {
+          const records: StoredRecord[] = [];
+          function load(): void {
             if (mode !== "pending") return;
-            const records = all.result as StoredRecord[];
             const entries = new Map<string, string>();
-            for (const record of records) {
-              persisted.add(record.key);
+            for (const record of records.reverse()) {
               lastTs = Math.max(lastTs, record.ts);
               entries.set(record.key, JSON.stringify(record.v));
             }
-            if (!records.length) {
+            if (!count.result) {
               for (const [key, text] of legacyEntries(env.sessionStorage)) {
                 if (!local.has(key)) { entries.set(key, text); dirty.set(key, text); seedPending = true; }
               }
@@ -449,6 +481,15 @@ export function createCardScrollStore(env: StoreEnv, opts?: StoreOptions): CardS
             mode = "idb";
             finish();
             if (seedPending) void flush();
+          }
+          count.onsuccess = () => {
+            if (!count.result || !maxEntries) { load(); return; }
+            const cursor = entriesStore.index(TS_INDEX).openCursor(null, "prev");
+            cursor.onsuccess = () => {
+              if (cursor.result) records.push(cursor.result.value as StoredRecord);
+              if (cursor.result && records.length < maxEntries) cursor.result.continue();
+              else load();
+            };
           };
         } catch { degrade(); }
       };

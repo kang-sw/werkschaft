@@ -16,6 +16,7 @@
     listen("scroll", function () {
       // Native skip clamps can precede contentvisibilityautostatechange.
       if (!c._scrollFillReset && !c._scrollHidden && !c._scrollRestoring && viewLive(body)) {
+        c._viewInput = (c._viewInput || 0) + 1;
         c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
         if (body.scrollTop || body.scrollLeft) c._viewSeen = true;
       }
@@ -27,6 +28,7 @@
       listen(type, function (e) {
         if (type === "keydown" && (e.ctrlKey || e.metaKey || e.altKey || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"].indexOf(e.key) < 0)) return;
         c[scrollSlot(c)] = null; c._scrollRestoring = false;
+        c._viewInput = (c._viewInput || 0) + 1;
         c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
       });
     });
@@ -113,9 +115,12 @@
         frameReplay(item);
       }
       var s = m.wsPreviewScroll;
-      if (s && !s.clamped && s.docPath === item.docPath && (!pending || pending.cancelled)) c[p + "Scroll"] = cleanFrame(s);
+      if (s && !s.clamped && s.docPath === item.docPath) {
+        c._viewInput = (c._viewInput || 0) + 1;
+        if (!pending || pending.cancelled) c[p + "Scroll"] = cleanFrame(s);
+      }
       if (pending && pending.gen === m.gen && pending.docPath === m.docPath) {
-        if (m.wsPreviewRestoreCancel) { pending.cancelled = true; }
+        if (m.wsPreviewRestoreCancel) { pending.cancelled = true; c._viewInput = (c._viewInput || 0) + 1; }
         if (m.wsPreviewRestoreDone && !pending.cancelled) {
           c[p + "Scroll"] = cleanFrame(m.state || pending); c[p + "Pending"] = null;
         }

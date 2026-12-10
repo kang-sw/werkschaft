@@ -33,7 +33,8 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
   const puts: StoredRecord[] = [], deletes: string[] = [], pruneCounts: number[] = [];
   const transactions: string[] = [];
   let opens = 0, commits = 0, closes = 0, active = 0, exists = initial.length > 0;
-  let nextWriteFailure: "abort" | "error" | undefined;
+  let nextWriteFailure: "abort" | "error" | "throw-put" | "throw-delete" | undefined;
+  let hydratedRecords = 0;
   let releaseHydration = (): void => {};
   let releaseOpen = (): void => {};
   const idleWaiters: (() => void)[] = [];
@@ -74,7 +75,7 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
       }
       function settle(): void {
         const at = ++version;
-        queueMicrotask(() => { if (!pending && at === version) end(failure); });
+        queueMicrotask(() => { if (!pending && at === version) end(failure === "abort" || failure === "error" ? failure : undefined); });
       }
       function request<T>(read: () => T, held = false): Request<T> {
         const req: Request<T> = {};
@@ -94,20 +95,38 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
         index(name: string) {
           assert.equal(name, TS_INDEX);
           return {
-            getAll: () => request(() => structuredClone(sorted()), options.heldHydration),
+            openCursor(query: null, direction: string) {
+              assert.equal(query, null); assert.equal(direction, "prev");
+              const rows = sorted().reverse();
+              const cursor: Request<{ value: StoredRecord; continue(): void } | null> = {};
+              let at = 0;
+              function next(): void {
+                const read = request(() => {
+                  const value = rows[at++];
+                  if (!value) return null;
+                  hydratedRecords++;
+                  return { value: structuredClone(value), continue: next };
+                });
+                read.onsuccess = () => { cursor.result = read.result; cursor.onsuccess?.(); };
+              }
+              next();
+              return cursor;
+            },
             getAllKeys: (query: null, count: number) => {
               assert.equal(query, null); pruneCounts.push(count);
               return request(() => sorted().slice(0, count).map((r) => r.key));
             },
           };
         },
+        count: () => request(() => records.size, mode === "readonly" && options.heldHydration),
         get: (key: string) => request(() => structuredClone(records.get(key))),
         put(record: StoredRecord) {
+          if (failure === "throw-put") throw new Error("put request failed");
           puts.push(structuredClone(record));
           ops.push(() => records.set(record.key, structuredClone(record)));
           return request(() => record.key);
         },
-        delete(key: string) { deletes.push(key); ops.push(() => { records.delete(key); }); return request(() => undefined); },
+        delete(key: string) { if (failure === "throw-delete") throw new Error("delete request failed"); deletes.push(key); ops.push(() => { records.delete(key); }); return request(() => undefined); },
       };
       settle();
       return tx;
@@ -132,9 +151,9 @@ function indexedDBMock(initial: StoredRecord[] = [], options: { heldOpen?: boole
   } as unknown as IDBFactory;
   return {
     factory, records, puts, deletes, pruneCounts, transactions, db,
-    get opens() { return opens; }, get commits() { return commits; }, get closes() { return closes; },
+    get opens() { return opens; }, get commits() { return commits; }, get closes() { return closes; }, get hydratedRecords() { return hydratedRecords; },
     releaseOpen: () => releaseOpen(), releaseHydration: () => releaseHydration(),
-    failNextWrite: (outcome: "abort" | "error") => { nextWriteFailure = outcome; },
+    failNextWrite: (outcome: "abort" | "error" | "throw-put" | "throw-delete") => { nextWriteFailure = outcome; },
     idle: () => active ? new Promise<void>((resolve) => idleWaiters.push(resolve)) : Promise.resolve(),
   };
 }
@@ -208,9 +227,9 @@ test("hysteresis uses a separate bounded index prune; final flush commits and sk
   s.get("b"); s.set("d", value()); await s.flush();
   assert.equal(m.records.size, 2); assert.deepEqual(m.pruneCounts, [2]);
   assert.deepEqual(Array.from(m.records.keys()).sort(), ["b", "d"]);
-  assert.deepEqual(m.transactions, ["readonly", "readwrite", "readwrite", "readwrite"]);
+  assert.deepEqual(m.transactions, ["readonly", "readwrite", "readwrite", "readwrite", "readwrite"]);
   s.set("e", value()); s.set("f", value()); await s.flush(true);
-  assert.equal(m.records.size, 4); assert.deepEqual(m.pruneCounts, [2]); assert.equal(m.commits, 4);
+  assert.equal(m.records.size, 4); assert.deepEqual(m.pruneCounts, [2]); assert.equal(m.commits, 5);
 });
 
 for (const failure of ["missing", "error", "blocked", "throw"] as const) {
@@ -275,15 +294,81 @@ test("getAsync single-key hit/miss/tombstone and concurrent local edits", async 
   assert.equal(await changed, value(9), "local set wins over an in-flight persisted miss");
 });
 
-test("aborted/error transactions resolve without replay; absent commit auto-completes", async () => {
-  const m = indexedDBMock([], { noCommit: true });
+for (const failure of ["abort", "error", "throw-put", "throw-delete"] as const) {
+  test("failed puts, deletes and touches retry only on the next boundary: " + failure, async () => {
+    const m = indexedDBMock([row("delete", 1), row("touch", 2)], { noCommit: true });
+    const s = createCardScrollStore({ indexedDB: m.factory, now: () => 10 }); await s.ready();
+    s.set("put", value(3)); s.delete("delete"); s.get("touch");
+    m.failNextWrite(failure); await s.flush(); await m.idle();
+    assert.equal(m.records.has("put"), false);
+    assert.equal(m.records.has("delete"), true);
+    assert.equal(m.records.get("touch")?.ts, 2);
+    const txs = m.transactions.length; await Promise.resolve();
+    assert.equal(m.transactions.length, txs, "no immediate retry");
+    await s.flush();
+    assert.equal(m.records.get("put")?.v.y, 3);
+    assert.equal(m.records.has("delete"), false);
+    assert.ok(m.records.get("touch")!.ts > 2);
+    assert.equal(m.commits, 0, "absent commit auto-completes");
+  });
+}
+
+test("failed batch never overwrites newer puts/deletes, even after an overlapping flush", async () => {
+  const m = indexedDBMock([row("replaced-delete", 1)]);
   const s = createCardScrollStore({ indexedDB: m.factory }); await s.ready();
-  for (const failure of ["abort", "error"] as const) {
-    m.failNextWrite(failure); s.set("a", value(failure === "abort" ? 1 : 2)); await s.flush();
-    assert.equal(m.records.size, 0);
-    const txs = m.transactions.length; await s.flush(); assert.equal(m.transactions.length, txs);
-  }
-  s.set("b", value()); await s.flush(); assert.equal(m.records.size, 1); assert.equal(m.commits, 0);
+  s.set("replaced-put", value(2)); s.delete("replaced-delete"); s.set("same-put", value(4));
+  m.failNextWrite("abort"); const failed = s.flush();
+  s.delete("replaced-put"); s.set("replaced-delete", value(3)); s.set("same-put", value(4));
+  const newer = s.flush(true);
+  await Promise.all([failed, newer]);
+  const txs = m.transactions.length; await s.flush();
+  assert.equal(m.transactions.length, txs, "superseded failed operations stay consumed");
+  assert.equal(m.records.has("replaced-put"), false);
+  assert.equal(m.records.get("replaced-delete")?.v.y, 3);
+  assert.equal(m.records.get("same-put")?.v.y, 4);
+});
+
+test("failed puts survive RAM eviction", async () => {
+  const m = indexedDBMock(), s = createCardScrollStore({ indexedDB: m.factory }, { maxEntries: 1 });
+  await s.ready(); s.set("evicted", value(1)); s.set("current", value(2));
+  m.failNextWrite("abort"); await s.flush();
+  await s.flush(true);
+  assert.equal(m.records.get("evicted")?.v.y, 1);
+  assert.equal(m.records.get("current")?.v.y, 2);
+});
+
+test("failed put re-merge uses the current RAM value from a concurrent cold read", async () => {
+  const m = indexedDBMock([row("cold", 10)]);
+  const s = createCardScrollStore({ indexedDB: m.factory }, { maxEntries: 1 });
+  await s.ready(); s.set("cold", value(1)); s.set("other", value(2));
+  m.failNextWrite("abort"); const failed = s.flush();
+  assert.equal(await s.getAsync("cold"), value(10)); await failed;
+  await s.flush(true);
+  assert.equal(m.records.get("cold")?.v.y, 10, "re-merge takes the present RAM value instead of the captured put");
+  assert.equal(m.records.get("other")?.v.y, 2, "an evicted put keeps its captured value");
+});
+
+test("independent windows prune shared durable count oldest first in bounded batches", async () => {
+  const m = indexedDBMock();
+  const a = createCardScrollStore({ indexedDB: m.factory, now: () => 1 }, { maxEntries: 2, slack: 1 });
+  const b = createCardScrollStore({ indexedDB: m.factory, now: () => 100 }, { maxEntries: 2, slack: 1 });
+  await Promise.all([a.ready(), b.ready()]);
+  a.set("a1", value(1)); a.set("a2", value(2)); await a.flush();
+  b.set("b1", value(3)); b.set("b2", value(4)); await b.flush();
+  assert.equal(m.records.size, 2);
+  assert.deepEqual([...m.records.keys()], ["b1", "b2"]);
+  // A final flush may leave a large backlog; reopening materializes only the newest RAM cap.
+  for (let i = 0; i < 600; i++) b.set("new" + i, value(i));
+  await b.flush(true); assert.equal(m.records.size, 602);
+  const before = m.hydratedRecords;
+  const reopened = createCardScrollStore({ indexedDB: m.factory }, { maxEntries: 2, slack: 1 });
+  await reopened.ready();
+  assert.equal(m.hydratedRecords - before, 2);
+  assert.deepEqual(reopened.keys(""), ["new598", "new599"]);
+  reopened.get("new599"); await reopened.flush();
+  assert.equal(m.records.size, 2);
+  assert.deepEqual([...m.records.keys()].sort(), ["new598", "new599"]);
+  assert.deepEqual(m.pruneCounts, [2, 256, 256, 88]);
 });
 
 test("versionchange closes and preserves RAM; owner lifecycle flushes only hidden visibility", async () => {

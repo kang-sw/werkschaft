@@ -536,10 +536,12 @@
         applyPreviewZoomGroup(zoomGrp, curZ);
       }
       card._previewZoomStep = function (dir) {
+        card._viewInput = (card._viewInput || 0) + 1;
         setFrameZoom(stepPreviewZoomVal(curZ, dir));
         persistZoom(card, false);
       };
       card._previewZoomWheel = function (deltaY, deltaMode) {
+        card._viewInput = (card._viewInput || 0) + 1;
         var rawNext = wheelPreviewZoomVal(curRaw, deltaY, deltaMode);
         setFrameZoom(Math.round(rawNext * 100) / 100, rawNext);
         persistZoom(card, true);

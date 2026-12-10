@@ -242,3 +242,55 @@ test('late explorer restoration only applies to an empty pane or matching path',
     await settle();assert.equal(card._inlineView?.path,open==='B.txt'?undefined:'A.txt');assert.equal(resumes,open==='B.txt'?0:1);
   }
 });
+
+test('late lookup never overrides iframe scroll or restore cancellation, but ignores clamps and foreign sources',async()=>{
+  for(const interaction of ['scroll','cancel','clamp','foreign']) {
+    const r=previewRuntime(),{c,pv,store,listeners}=r,card=previewCard(r),pending=[];
+    store.getAsync=key=>new Promise(resolve=>pending.push({key,resolve}));
+    c.viewRestoreCard(card);card._previewFilled=true;
+    const frame={contentWindow:{postMessage:()=>{}}};c.frameBind(card,frame);
+    const send=(data,source=frame.contentWindow)=>listeners.message({data,source});
+    send({wsPreviewReady:1,docPath:'index.html'});
+    if(interaction==='cancel') {
+      c.frameRestore(card,{docPath:'index.html',y:90,targets:[]});
+      send({wsPreviewRestoreCancel:true,docPath:'index.html',gen:card._previewFramePending.gen});
+      assert.equal(card._previewFramePending.cancelled,true);
+    } else send({wsPreviewScroll:{docPath:'index.html',y:90,targets:[],clamped:interaction==='clamp'}},interaction==='foreign'?{}:frame.contentWindow);
+    pending.shift().resolve(JSON.stringify({x:0,y:175,k:pv.targetKey(card.data),frame:{docPath:'index.html',y:500,targets:[]}}));
+    await settle();
+    const user=interaction==='scroll'||interaction==='cancel';
+    assert.equal(card.body.scrollTop,user?0:175,interaction);
+    if(interaction==='scroll')assert.equal(c.frameState(card).y,90);
+    if(interaction==='cancel')assert.equal(card._previewFramePending.cancelled,true,'late lookup preserves cancellation');
+  }
+});
+test('preview zoom step and wheel input invalidate a pending view lookup, including reset',async()=>{
+  const {makeDomEnv}=require('./html-preview-zoom-dom.cjs'),{win}=makeDomEnv();
+  const card=win.WsPreview.open('zoom.html',{keep:true,answer:{kind:'frame',frame:'/frame'}});
+  await settle();
+  for(const input of [()=>card._previewZoomStep(1),()=>card._previewZoomStep(0),()=>card._previewZoomWheel(-2,0)]) {
+    const r=previewRuntime(),pending=[],before=card._viewInput||0;
+    // Start the real late-lookup guard against this real preview's card.
+    card._lastScroll=null;card._previewScroll=null;
+    r.store.getAsync=key=>new Promise(resolve=>pending.push({key,resolve}));
+    r.c.viewLate(card,r.c.viewTable(false),r.pv.targetKey(card.data),card._viewGen,false);
+    input();assert.ok(card._viewInput>before);
+    pending.shift().resolve(JSON.stringify({x:0,y:175,k:r.pv.targetKey(card.data)}));await settle();
+    assert.equal(card.body.scrollTop,0,'zoom input must survive the old lookup');
+  }
+});
+
+test('accepted late frame lookup replays after ready without waiting for another ready message',async()=>{
+  const r=previewRuntime(),{c,pv,store,listeners}=r,card=previewCard(r),pending=[],posts=[];
+  store.getAsync=key=>new Promise(resolve=>pending.push({key,resolve}));
+  c.viewRestoreCard(card);card._previewFilled=true;
+  const frame={contentWindow:{postMessage:m=>posts.push(m)}};c.frameBind(card,frame);
+  const send=data=>listeners.message({data,source:frame.contentWindow});
+  send({wsPreviewReady:1,docPath:'index.html'});assert.equal(posts.length,0);
+  pending.shift().resolve(JSON.stringify({x:0,y:175,k:pv.targetKey(card.data),frame:{docPath:'index.html',y:500,targets:[]}}));
+  await settle();assert.equal(posts.length,1);assert.equal(posts[0].wsPreviewRestoreScroll.y,500);
+  send({wsPreviewRestoreCancel:true,docPath:'index.html',gen:posts[0].wsPreviewRestoreScroll.gen});
+  send({wsPreviewScroll:{docPath:'index.html',y:0,targets:[]}});
+  assert.equal(c.frameState(card).y,0,'the sent generation can be cancelled by real iframe input');
+  send({wsPreviewReady:1,docPath:'index.html'});assert.equal(posts.length,1,'cancelled generations stay cancelled');
+});
