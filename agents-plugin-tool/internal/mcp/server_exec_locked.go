@@ -195,7 +195,6 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	if v.LockMode == wslockremote.ModeHold {
 		b.WriteString("mode: hold\n")
 	}
-	fmt.Fprintf(b, "lane: %s\n", v.LockLane)
 	if v.LockProfile != "" {
 		fmt.Fprintf(b, "profile: %s\n", v.LockProfile)
 	}

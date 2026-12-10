@@ -180,7 +180,7 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 			} {
 				tc.args["timeout_sec"] = 604800
 				out, bad := call("exec.locked", tc.args)
-				if bad || !strings.Contains(out, "lock_state: done") || !strings.Contains(out, "lane: default") || !strings.Contains(out, "status: exited 0") {
+				if bad || !strings.Contains(out, "lock_state: done") || strings.Contains(out, "lane:") || !strings.Contains(out, "status: exited 0") {
 					t.Fatalf("allowed payload = %v %s", bad, out)
 				}
 				id := lineValue(t, execIDLine, out)
@@ -230,7 +230,7 @@ func TestExecLockedFormattingPreservesUnlockedBytes(t *testing.T) {
 	}
 	v.LockDomain, v.LockLane, v.LockProfile, v.LockETA, v.LockNotice = "domain", "build", "remote", "15m", "clamped"
 	v.LockState, v.QueuePosition = "queued", 1
-	lines := "lock_state: queued\nqueue_position: 1\nlane: build\nprofile: remote\neta: 15m\nlock_notice: clamped\n"
+	lines := "lock_state: queued\nqueue_position: 1\nprofile: remote\neta: 15m\nlock_notice: clamped\n"
 	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
 		if !strings.Contains(out, lines) {
 			t.Fatalf("missing lock metadata: %s", out)
@@ -314,7 +314,7 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 		}
 	}
 	v.LockPriority, v.LockExclusive, v.LockJobBreakaway = wslock.PriorityUser, true, true
-	want := "lane: build\npriority: user\nexclusive: true\njob_breakaway: true\n"
+	want := "priority: user\nexclusive: true\njob_breakaway: true\n"
 	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing wave2a formatting: %s", out)
@@ -363,7 +363,7 @@ func TestExecLockedLegacyLaneTolerance(t *testing.T) {
 			t.Fatalf("lane %v: %+v %v", lane, spec, err)
 		}
 		out, bad := fx.call("exec.locked", args)
-		if bad || !strings.Contains(out, "lane: default") || !strings.Contains(out, "status: exited 0") {
+		if bad || strings.Contains(out, "lane:") || !strings.Contains(out, "status: exited 0") {
 			t.Fatalf("direct lane %v: %v %s", lane, bad, out)
 		}
 		raw, err := json.Marshal(args)
@@ -372,7 +372,7 @@ func TestExecLockedLegacyLaneTolerance(t *testing.T) {
 		}
 		resp := runDo(t, fx.s, fx.key, "return ws.exec.locked("+string(raw)+");")
 		out = doResponseText(resp)
-		if responseIsError(resp) || !strings.Contains(out, "lane: default") || !strings.Contains(out, "status: exited 0") {
+		if responseIsError(resp) || strings.Contains(out, "lane:") || !strings.Contains(out, "status: exited 0") {
 			t.Fatalf("do lane %v: %s", lane, out)
 		}
 	}
