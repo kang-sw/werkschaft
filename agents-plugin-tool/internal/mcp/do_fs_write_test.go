@@ -290,7 +290,7 @@ func TestDoFileWriteApprovalTimerAndReacquire(t *testing.T) {
 			}}
 			for i := 0; i < 2; i++ {
 				call := &FileWriteCall{}
-				release, err := admitFileWrite(context.Background(), binding, call, opts)
+				release, _, err := admitFileWrite(context.Background(), binding, call, opts, nil)
 				if outcome == "refused" {
 					if err != refusal || release != nil {
 						t.Fatalf("refusal = %v", err)

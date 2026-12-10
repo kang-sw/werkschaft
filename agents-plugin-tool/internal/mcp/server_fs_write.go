@@ -83,6 +83,17 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		files.Root, files.Cwd, files.Authority = entry.root, entry.root, wsfs.AuthorityWorkdirWrite
 	} else {
 		binding := s.fileWrites
+		boundary := func(level wsfs.Authority) wsfs.Files {
+			b := wsfs.Files{Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() }, Root: binding.Root, Cwd: binding.Cwd, Authority: level, ExtraWriteRoots: binding.CurrentGrants().WriteRoots}
+			if rigStudio {
+				b.Root, b.Cwd = entry.root, entry.root
+			} else {
+				b.ScratchWriteRoot = binding.Scratch.WriteRoot(level)
+				b.ScratchBase = binding.Scratch.CacheRoot
+			}
+			return b
+		}
+
 		callID, _ := meta[mcpframe.ToolCallIDMeta].(string)
 		if strings.TrimSpace(callID) == "" {
 			if binding.Record != nil {
@@ -99,16 +110,18 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 			call.ID = fmt.Sprintf("%s#%d", opts.doCall.id, opts.inner.Step)
 			call.Outer = &wsfs.FileCallOuter{ID: opts.doCall.id, Seq: opts.inner.Step, Script: opts.doCall.script}
 		}
-		release, err := admitFileWrite(ctx, binding, &call, opts)
+		rawPath, _ := args["path"].(string)
+		release, approvedOutside, err := admitFileWrite(ctx, binding, &call, opts, func(level wsfs.Authority) (string, wsfs.WriteTargetClass, error) {
+			b := boundary(level)
+			return b.ClassifyWrite(rawPath)
+		})
 		if err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 		}
 		defer release()
-		files.Root, files.Cwd, files.Authority = binding.Root, binding.Cwd, call.Authority
-		files.ExtraWriteRoots = binding.CurrentGrants().WriteRoots
+		files = boundary(call.Authority)
+		files.ApprovedOutsideTarget = approvedOutside
 		if !rigStudio {
-			files.ScratchWriteRoot = binding.Scratch.WriteRoot(call.Authority)
-			files.ScratchBase = binding.Scratch.CacheRoot
 			if binding.Scratch.Enabled() {
 				files.Written = func(target string, delta int64) {
 					if root, ok := wsstate.ScratchRootReplyIDOf(binding.Scratch.CacheRoot, target); ok {
@@ -139,7 +152,7 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 	return toolTextResponse(id, text, nil)
 }
 
-func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWriteCall, opts dispatchOptions) (func(), error) {
+func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWriteCall, opts dispatchOptions, classify func(wsfs.Authority) (string, wsfs.WriteTargetClass, error)) (func(), string, error) {
 	acquire := func() func() {
 		if binding.HoldAuthority == nil && binding.CurrentAuthority == nil && binding.PerCallAuthority != nil {
 			level, release := binding.PerCallAuthority(true)
@@ -154,9 +167,55 @@ func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWr
 		return release
 	}
 	release := acquire()
+	if binding.ApproveOutside != nil && classify != nil && call.Authority == wsfs.AuthorityWorkdirWrite {
+		target, class, err := classify(call.Authority)
+		switch class {
+		case wsfs.WriteTargetDenied:
+			release()
+			return nil, "", err
+		case wsfs.WriteTargetOutside:
+			// Outside approval is per target and never consumes the script's mutation cache.
+			release()
+			err := func() error {
+				if opts.inner != nil {
+					opts.inner.PauseTimer()
+					defer opts.inner.ResumeTimer()
+				}
+				return binding.ApproveOutside(ctx, *call, target)
+			}()
+			if err != nil {
+				return nil, "", err
+			}
+			release = acquire()
+			if err := ctx.Err(); err != nil {
+				release()
+				return nil, "", err
+			}
+			if call.Authority == wsfs.AuthorityFull {
+				return release, "", nil
+			}
+			if call.Authority != wsfs.AuthorityWorkdirWrite {
+				release()
+				return nil, "", fmt.Errorf("the session's authority changed while the write waited for approval; nothing was written")
+			}
+			current, class, err := classify(call.Authority)
+			if class == wsfs.WriteTargetDenied {
+				release()
+				return nil, "", err
+			}
+			if class == wsfs.WriteTargetInBoundary {
+				return release, "", nil
+			}
+			if current != target {
+				release()
+				return nil, "", fmt.Errorf("the write's target changed while it waited for approval; nothing was written")
+			}
+			return release, target, nil
+		}
+	}
 	if opts.doCall != nil && opts.doCall.refusal != nil {
 		release()
-		return nil, opts.doCall.refusal
+		return nil, "", opts.doCall.refusal
 	}
 	if call.Authority == wsfs.AuthorityWorkdirWrite && binding.Approve != nil &&
 		(opts.doCall == nil || !opts.doCall.approved) {
@@ -173,13 +232,13 @@ func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWr
 			opts.doCall.approved, opts.doCall.refusal = err == nil, err
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		release = acquire()
 	}
 	if err := ctx.Err(); err != nil {
 		release()
-		return nil, err
+		return nil, "", err
 	}
-	return release, nil
+	return release, "", nil
 }
