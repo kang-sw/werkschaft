@@ -571,19 +571,6 @@
         }
       }
     },
-    "261210-feat-exec-locked-remote-transfer-compression-and-mux-window": {
-      "registered_at": "2026-12-10T00:41:22Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T05:59:26Z",
-        "impl": {
-          "branch": "impl/develop/gully-sugar-whiny"
-        }
-      }
-    },
     "261210-feat-exec-locks-7d-history-and-retired-slot-fold": {
       "registered_at": "2026-12-10T06:26:26Z"
     },
@@ -605,6 +592,9 @@
     },
     "261210-feat-preview-card-region-capture-and-dom-lineage": {
       "registered_at": "2026-12-10T06:27:58Z"
+    },
+    "261210-feat-session-shared-scratchpad-dir": {
+      "registered_at": "2026-12-10T08:05:13Z"
     },
     "261210-feat-whiteboard-query-open-default-pagination-and-cap": {
       "registered_at": "2026-12-10T05:50:31Z",
