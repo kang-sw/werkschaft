@@ -225,56 +225,55 @@ func companionDirectorClipLine(c companionDirectorClip, descriptions bool) strin
 	return b.String() + "\n"
 }
 
-func companionDirectorClipBlock(clips []companionDirectorClip) string {
-	lines := make([]string, len(clips))
-	total := 0
+// Truncation runs only when building the cached pack revision.
+func renderCompanionDirectorCatalog(c *companionDirectorCatalog) string {
+	var pops strings.Builder
+	if len(c.Stickers) > 0 {
+		pops.WriteString("Pack pops: " + companionQuote(strings.Join(c.Stickers, ", ")) + "\n")
+	}
+	pops.WriteString("Cue pops: " + strings.Join(companionPopCuePresets, ", ") + ". These already fire automatically on mail and agent events; do not repeat them for those events.\n")
+	pops.WriteString("Accent pops: " + strings.Join(companionPopAccentPresets, ", ") + "\n")
+	pops.WriteString("Pop anchors: " + strings.Join(companionPopAnchors, ", ") + "\n")
+	clips, legacy := make([]string, len(c.Clips)), []string{}
 	render := func(descriptions bool) {
-		total = 0
-		for i, c := range clips {
-			lines[i] = companionDirectorClipLine(c, descriptions)
-			total += utf8.RuneCountInString(lines[i])
+		for i, clip := range c.Clips {
+			clips[i] = companionDirectorClipLine(clip, descriptions)
 		}
+		legacy = nil
+		if c.Legacy != nil {
+			for _, e := range c.Legacy.Actions {
+				line := "- " + companionQuote(e.Key)
+				if desc := companionCut(companionQuote(e.Description), 80); descriptions && desc != "" {
+					line += ": " + desc
+				}
+				legacy = append(legacy, line+"\n")
+			}
+		}
+	}
+	block := func(lines []string, keep int) string {
+		text := strings.Join(lines[:keep], "")
+		if keep < len(lines) {
+			text += fmt.Sprintf("(+%d more)\n", len(lines)-keep)
+		}
+		return text
 	}
 	render(true)
-	if total > companionDirectorCatalogRunes {
+	nc, nl := len(clips), len(legacy)
+	text := func() string {
+		out := "Clips:\n" + block(clips, nc)
+		if len(legacy) > 0 {
+			out += "Legacy gestures:\n" + block(legacy, nl)
+		}
+		return out + pops.String()
+	}
+	if utf8.RuneCountInString(text()) > companionDirectorCatalogRunes {
 		render(false)
 	}
-	keep := len(lines)
-	if total > companionDirectorCatalogRunes {
-		for keep > 0 {
-			keep--
-			total -= utf8.RuneCountInString(lines[keep])
-			if total+utf8.RuneCountInString(fmt.Sprintf("(+%d more)\n", len(lines)-keep)) <= companionDirectorCatalogRunes {
-				break
-			}
-		}
+	for nc > 0 && utf8.RuneCountInString(text()) > companionDirectorCatalogRunes {
+		nc--
 	}
-	block := strings.Join(lines[:keep], "")
-	if keep < len(lines) {
-		block += fmt.Sprintf("(+%d more)\n", len(lines)-keep)
+	for nl > 0 && utf8.RuneCountInString(text()) > companionDirectorCatalogRunes {
+		nl--
 	}
-	return block
-}
-
-func renderCompanionDirectorCatalog(c *companionDirectorCatalog) string {
-	var b strings.Builder
-	b.WriteString("Clips:\n")
-	b.WriteString(companionDirectorClipBlock(c.Clips))
-	if c.Legacy != nil && len(c.Legacy.Actions) > 0 {
-		b.WriteString("Legacy gestures:\n")
-		for _, e := range c.Legacy.Actions {
-			fmt.Fprintf(&b, "- %s", companionQuote(e.Key))
-			if desc := companionCut(companionQuote(e.Description), 80); desc != "" {
-				b.WriteString(": " + desc)
-			}
-			b.WriteByte('\n')
-		}
-	}
-	if len(c.Stickers) > 0 {
-		b.WriteString("Pack pops: " + companionQuote(strings.Join(c.Stickers, ", ")) + "\n")
-	}
-	b.WriteString("Cue pops: " + strings.Join(companionPopCuePresets, ", ") + ". These already fire automatically on mail and agent events; do not repeat them for those events.\n")
-	b.WriteString("Accent pops: " + strings.Join(companionPopAccentPresets, ", ") + "\n")
-	b.WriteString("Pop anchors: " + strings.Join(companionPopAnchors, ", ") + "\n")
-	return b.String()
+	return text()
 }

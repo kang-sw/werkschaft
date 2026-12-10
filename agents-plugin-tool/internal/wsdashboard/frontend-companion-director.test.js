@@ -95,7 +95,8 @@ test("pop-only stage commands bypass body admission and respect speech visibilit
 
 async function clipHost(t, scriptState) {
   const engine = await import(pathToFileURL(path.join(__dirname, "assets/generated/companion-clip-v2.mjs")).href);
-  const requests = [], states = [], diagnostics = [];
+  const requests = [], states = [], diagnostics = [], rawStates = [];
+  let resolutions = 0;
   let releaseAccent;
   const accentReady = new Promise(resolve => { releaseAccent = resolve; });
   const { C, context } = companion({ fetch: async url => {
@@ -107,9 +108,12 @@ async function clipHost(t, scriptState) {
       steps: [["mark", "entry"], ["bone", "head", 5, 0, 0]] };
     return { ok: true, status: 200, text: async () => JSON.stringify(doc) };
   } });
-  C.loadClipEngine = async () => ({ ...engine, createLayeredClipMixer(...args) {
+  C.loadClipEngine = async () => ({ ...engine, liveBeatActionKey(beat) {
+    if (beat?.clip === "wave") resolutions++;
+    return engine.liveBeatActionKey(beat);
+  }, createLayeredClipMixer(...args) {
     const mixer = engine.createLayeredClipMixer(...args);
-    return { ...mixer, setState(state, opts) { states.push(plain(state)); mixer.setState(state, opts); } };
+    return { ...mixer, setState(state, opts) { rawStates.push(state); states.push(plain(state)); mixer.setState(state, opts); } };
   } });
   const rt = C.clipV2.createRuntime(pack, undefined, { onDiagnostic: d => diagnostics.push(d) });
   t.after(() => { releaseAccent(); rt.dispose(); });
@@ -120,7 +124,7 @@ async function clipHost(t, scriptState) {
     rt.sync(action, sentinel, undefined, 1, false, { directedBeat: beat });
     rt.frame(0.1, { anchor() {} });
   }
-  return { C, context, rt, states, requests, diagnostics, sync, releaseAccent };
+  return { C, context, rt, states, rawStates, requests, diagnostics, sync, releaseAccent, resolutions: () => resolutions };
 }
 
 for (const scripted of [false, true]) {
@@ -204,3 +208,27 @@ test("overlay-only direction retains passive sentinels or an explicitly empty sc
     assert.ok(!f.states.at(-1).overlays?.length);
   }
 });
+
+for (const sentinel of ["", "idle"]) {
+ test(`classic frames reuse overlays with sentinel ${sentinel || "none"}`, async t => {
+  const f = await clipHost(t);
+  f.sync(null, sentinel ? "" : "script", sentinel);
+  await flush();
+  for (let i = 0; i < 10; i++) f.sync(null, sentinel ? "" : "script", sentinel);
+  assert.ok(f.rawStates.length);
+  for (const state of f.rawStates) assert.equal(state.overlays, undefined);
+  const beat = { overlay: "wave", overlaySeq: 8 };
+  f.sync(beat, sentinel ? "" : "script", sentinel);
+  const overlays = f.rawStates.at(-1).overlays;
+  assert.ok(overlays);
+  const resolutions = f.resolutions();
+  assert.equal(resolutions, 1);
+  for (let i = 0; i < 10; i++) {
+   f.sync(beat, sentinel ? "" : "script", sentinel);
+   assert.equal(f.rawStates.at(-1).overlays, overlays);
+  }
+  assert.equal(f.resolutions(), resolutions);
+  f.sync({ ...beat, overlaySeq: 9 }, sentinel ? "" : "script", sentinel);
+  assert.notEqual(f.rawStates.at(-1).overlays, overlays);
+ });
+}

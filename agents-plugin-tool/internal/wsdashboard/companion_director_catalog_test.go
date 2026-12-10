@@ -100,7 +100,7 @@ func TestCompanionDirectorCatalogBudget(t *testing.T) {
 	for i := range clips {
 		clips[i] = companionDirectorClip{Key: fmt.Sprintf("wave_%02d", i), Mask: "upper", DurationMs: 1800, Loop: true, Tags: []string{"greet", "happy"}, Description: strings.Repeat("界", 60)}
 	}
-	block := companionDirectorClipBlock(clips)
+	block := renderCompanionDirectorCatalog(&companionDirectorCatalog{Clips: clips})
 	if strings.Contains(block, "界") || strings.Contains(block, "more)") || !strings.Contains(block, "#greet,happy") || !strings.Contains(block, "[upper 1.8s loop]") {
 		t.Fatal(block)
 	}
@@ -109,16 +109,51 @@ func TestCompanionDirectorCatalogBudget(t *testing.T) {
 			clips[i].Sections = append(clips[i].Sections, companionDirectorSection{Name: strings.Repeat("s", 64)})
 		}
 	}
-	block = companionDirectorClipBlock(clips)
+	block = renderCompanionDirectorCatalog(&companionDirectorCatalog{Clips: clips})
 	if utf8.RuneCountInString(block) > 6000 || !strings.Contains(block, "more)") || strings.Contains(block, "wave_63") {
 		t.Fatal(block)
 	}
 	c := &companionDirectorCatalog{Clips: clips, Stickers: []string{"pack_sticker"}}
+	c.Legacy = &CompanionActionCatalog{}
+	for i := 0; i < 7; i++ {
+		c.Legacy.Actions = append(c.Legacy.Actions, CompanionAction{Key: fmt.Sprintf("legacy_%d", i), Description: strings.Repeat("界", 80)})
+	}
 	c.Text = renderCompanionDirectorCatalog(c)
+	if utf8.RuneCountInString(c.Text) > 6000 || strings.Contains(c.Text, "界") {
+		t.Fatal(c.Text)
+	}
+	kept := strings.Count(c.Text, "- wave_")
+	if !strings.Contains(c.Text, fmt.Sprintf("(+%d more)\n", len(clips)-kept)) {
+		t.Fatal(c.Text)
+	}
+	for _, prefix := range []string{"Pack pops:", "Cue pops:", "Accent pops:", "Pop anchors:"} {
+		for _, line := range strings.Split(renderCompanionDirectorCatalog(&companionDirectorCatalog{Stickers: c.Stickers}), "\n") {
+			if strings.HasPrefix(line, prefix) && !strings.Contains(c.Text, line+"\n") {
+				t.Fatal(line)
+			}
+		}
+	}
 	for _, id := range append(append(slices.Clone(companionPopCuePresets), companionPopAccentPresets...), "pack_sticker") {
 		if !strings.Contains(c.Text, id) || !c.popAllowed(id) {
 			t.Fatal(id)
 		}
+	}
+	// The next clip cannot fit even after all descriptions were removed.
+	if kept < len(clips) {
+		next := utf8.RuneCountInString(companionDirectorClipLine(clips[kept], false))
+		if utf8.RuneCountInString(c.Text)+next < 6000 {
+			t.Fatal("cut too many clips")
+		}
+	}
+	// Once no clip lines remain, legacy lines yield last and report their own count.
+	for i := 0; i < 600; i++ {
+		c.Legacy.Actions = append(c.Legacy.Actions, CompanionAction{Key: fmt.Sprintf("legacy_extra_%03d", i)})
+	}
+	c.Text = renderCompanionDirectorCatalog(c)
+	legacyKept := strings.Count(c.Text, "- legacy_")
+	if utf8.RuneCountInString(c.Text) > 6000 || strings.Contains(c.Text, "- wave_") ||
+		!strings.Contains(c.Text, fmt.Sprintf("(+%d more)\n", len(c.Legacy.Actions)-legacyKept)) {
+		t.Fatal(c.Text)
 	}
 	var absent *companionDirectorCatalog
 	if absent.popAllowed("unknown") || c.popAllowed("unknown") || !absent.popAllowed("sparkle") {

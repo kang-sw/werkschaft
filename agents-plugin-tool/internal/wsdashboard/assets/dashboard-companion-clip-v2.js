@@ -224,6 +224,9 @@
     let mixerState = null, suspended = false, suspendedEntry = "";
     let scriptStateDirty = false, lastScriptSyncResult = null, transientCount = 0;
     let directedOverlayBeat = null;
+    let overlayResolution, mergedOverlay;
+    let normalizedInput, normalizedResult;
+
     let markCallback = null, frameOnMark = null, frameToken = 0, spawnSink = null;
     const frameHooks = { scrub: false, legacy: undefined };
 
@@ -401,24 +404,38 @@
 
     function normalizeOverlays(overlays) {
       if (!Array.isArray(overlays) || !overlays.length) return undefined;
+      if (overlays === normalizedInput) return normalizedResult;
       const out = [];
       for (const layer of overlays) {
         if (layer?.id === engine.DIRECTED_OVERLAY_ID) continue;
         const next = normalizeLayer(layer);
         if (next) out.push(next);
       }
-      return out.length ? out : undefined;
+      normalizedInput = overlays;
+      return normalizedResult = out.length ? out : undefined;
     }
 
     function resolveOverlay(key) {
+      if (overlayResolution?.key === key && overlayResolution.pack === pack && overlayResolution.rev === pack?.rev) return overlayResolution.ref;
       const entry = resolveDirectedClip(pack, entries, { clip: key }, engine);
-      if (!entry) return null;
-      if (engine && !removed) preload(entry.ref, entry.kind);
-      return entry.ref;
+      if (entry && engine && !removed) preload(entry.ref, entry.kind);
+      overlayResolution = { key, pack, rev: pack?.rev, ref: entry?.ref || null };
+      return overlayResolution.ref;
     }
 
-    function mergeOverlays(overlays, adapted) {
-      return [...(overlays || []).filter(layer => layer.id !== engine.DIRECTED_OVERLAY_ID), ...(adapted.overlays || [])];
+    function mergeOverlays(overlays) {
+      const key = directedOverlayBeat?.overlay;
+      if (!key) return overlays;
+      const ref = resolveOverlay(key);
+      if (!ref) return overlays;
+      const seq = directedOverlayBeat.overlaySeq;
+      if (mergedOverlay && mergedOverlay.scripts === overlays && mergedOverlay.key === key &&
+          Object.is(mergedOverlay.seq, seq) && mergedOverlay.ref === ref) return mergedOverlay.result;
+      // The mixer reads this array and retains layer values without mutating them.
+      const directed = engine.adaptLegacyBeat(directedOverlayBeat, () => null, { resolveOverlay }).overlays;
+      const result = overlays ? [...overlays, ...directed] : directed;
+      mergedOverlay = { scripts: overlays, key, seq, ref, result };
+      return result;
     }
 
     function demandRetryScriptLayers() {
@@ -442,8 +459,7 @@
         if (transientCount > 0) demandRetryScriptLayers();
         return lastScriptSyncResult;
       }
-      const adapted = engine.adaptLegacyBeat(directedOverlayBeat, () => null, { resolveOverlay });
-      const overlays = mergeOverlays(normalizeOverlays(mixerState.overlays), adapted);
+      const overlays = mergeOverlays(normalizeOverlays(mixerState.overlays));
       const spawns = mixerState.spawns;
       const baseLayer = mixerState.base === null ? null : normalizeLayer(mixerState.base);
       chosen = null;
@@ -494,6 +510,7 @@
     }
 
     function setMixerState(nextState) {
+      normalizedInput = normalizedResult = undefined;
       mixerState = nextState && typeof nextState === "object" ? nextState : null;
       scriptStateDirty = true;
       if (!mixerState) { lastScriptSyncResult = null; mixer?.resetSpawnDedupe(); }
@@ -530,10 +547,10 @@
       const adapted = engine.adaptLegacyBeat(
         beat || (isSentinel ? null : entry ? { gesture: entry.key } : null),
         () => (isSentinel ? null : entry?.ref),
-        { seq: classicSeq, passiveClip: isSentinel ? entry?.ref : null, resolveOverlay }
+        { seq: classicSeq, passiveClip: isSentinel ? entry?.ref : null }
       );
-      overlays = mergeOverlays(overlays, adapted);
-      hasOverlays = !!(hasOverlays || overlays.length);
+      overlays = mergeOverlays(overlays);
+      hasOverlays = !!(hasOverlays || overlays?.length);
       const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
       if (!entry) {
         clearPendingLegacy();
