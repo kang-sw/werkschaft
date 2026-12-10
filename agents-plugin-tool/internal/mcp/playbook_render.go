@@ -234,7 +234,15 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		}
 	}
 
-	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace())
+	var guideVars map[string]string
+	if strings.Contains(pb.Body, "{{.GuideTopics}}") || strings.Contains(pb.Body, "{{.GuideIndex}}") {
+		topics, err := wsrsrc.GuideTopics(rsrcRoot)
+		if err != nil {
+			return "", "", err
+		}
+		guideVars = wsrsrc.GuideVars(topics)
+	}
+	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace(), guideVars)
 	if err != nil {
 		return "", "", err
 	}

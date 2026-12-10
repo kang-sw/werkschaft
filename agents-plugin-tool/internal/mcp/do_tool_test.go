@@ -485,7 +485,7 @@ func TestDoRoleParityAndPreflightHooks(t *testing.T) {
 		role toolRole
 		tool string
 	}{
-		{roleDelegate, "workflow_manual"}, {roleDelegate, "config.list"},
+		{roleDelegate, "workflow_manual"}, {roleDelegate, "config.tune"},
 		{roleLeaf, "git.commit"}, {roleLeaf, "worktree.acquire"},
 	} {
 		key, err := s.sessions.mint(s.root, tc.role, lead)

@@ -27,9 +27,9 @@
     "lead-run/lead-run.md": "fdacbdbdeedcdbd3515418b7194015bda2c42ca52ad8d39db1bcbced96332a10",
     "lead-ship/lead-ship.md": "b5ff11d4adb64dda6cd4023741255d089ffea72110e0b69aa53ee4a0c0a7a7f4",
     "lead-ticket/lead-ticket.md": "33412af31e0f3bac3dd681b206bd4fc0ed28d7cd36277c6e8f4115e2683f289e",
-    "lead-tune/lead-tune.md": "07b097b678c86e44637d1eb85ceb85f94a4b083e5d69ede9f0b775f7ad69905b",
+    "lead-tune/lead-tune.md": "50cdeebb63eca2bf2f87c39e37c90db2957b01cde4f784a1e7eb2b960f44d784",
     "lead-workflow-manual/command-syntax.md": "239ee8e5e0f396070f1edc0022be27d2bbe720bb5ddee67b69924d1c188e6ff5",
-    "lead-workflow-manual/lead-workflow-manual.md": "3b8c622ebb109f3244c552009daef3eeda012377ddc2071042e2ddaedc9e4029",
+    "lead-workflow-manual/lead-workflow-manual.md": "79a6d791477a66ba470cdd5f4d5ccee1e3b2700134899edb74dfd8d3a9ea098e",
     "lead-workflow-manual/native-spawn-binding.claude.md": "fc7258226abd15ad2baef2ef8a361f6777d8390868a595853f61812def0cf310",
     "lead-workflow-manual/native-spawn-binding.codex.md": "ea1977984de016a95df292c3384e93982aa67b12bbd5e8850c7ed792acbdf284",
     "lead-workflow-manual/native-spawn-binding.md": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -67,6 +67,10 @@
     "whiteboard/whiteboard.md": "03140ffe7f955179c22a67747e515fde43d11685c2c11353e4a0cbc2eb5e741d",
     "worker-stop-protocol.md": "b436be3895f3c3fa676fcf20a6a82ad0b482bc44dca27e34d69f9908307a2e20",
     "worker-supervisor-alert/worker-supervisor-alert.md": "9501b29beee827596176fce2801a162e763f97f6fc319a983d3f417b8d4086c4",
-    "worker-supervisor-triage/worker-supervisor-triage.md": "bd0aadbfb4011728533601bac5f4118d95e4de5989cfe78adaade70a5215f7c6"
+    "worker-supervisor-triage/worker-supervisor-triage.md": "bd0aadbfb4011728533601bac5f4118d95e4de5989cfe78adaade70a5215f7c6",
+    "wsflow-guide-capabilities-and-flows.md": "2727ffac7aa7548a8854eb6ced141230a90fa5624adc4f9b551f81ab6825d9f0",
+    "wsflow-guide-config-tuning.md": "fed7a6ba21b49099ee53c07afb9d1e30569c236dd5c42e91819aadab70e1bce6",
+    "wsflow-guide-worktrees.md": "84d2ace222aed37baec62ff50fea858aa14ff25927241f10628308fd58da1b87",
+    "wsflow-guide/wsflow-guide.md": "ba56c22a5832eb7b41a2db8fc276386bc5a8bec3b529a7018d0b3ffeed9399b9"
   }
 }
