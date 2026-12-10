@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -75,8 +75,13 @@ func (f *elasticFixture) fields(id, phase string) map[string]json.RawMessage {
 	}
 	for _, e := range entries {
 		if e.id == id && e.phase == phase {
-			b, err := os.ReadFile(filepath.Join(f.l.dir, e.name))
+			reader, err := openReadFile(filepath.Join(f.l.dir, e.name))
 			if err != nil {
+				f.t.Fatal(err)
+			}
+			b, readErr := io.ReadAll(reader)
+			closeErr := reader.Close()
+			if err = errors.Join(readErr, closeErr); err != nil {
 				f.t.Fatal(err)
 			}
 			var fields map[string]json.RawMessage
