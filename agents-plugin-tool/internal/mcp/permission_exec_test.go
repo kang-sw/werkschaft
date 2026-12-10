@@ -3,9 +3,12 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -180,6 +183,25 @@ func TestReadOnlyLegacyShellParity(t *testing.T) {
 			t.Errorf("policy parity %q: current %v %q, legacy %v %q", line, currentFailed, current, legacyFailed, legacy)
 		}
 	}
+	// The trusted recorder compares against the active model call exactly.
+	activeArgs := map[string]any{"command": "git ls-files README.md", "working_dir": ".", "session_key": w.key}
+	recorded := false
+	w.worker.recordExecLaunch = func(_ context.Context, call execjob.ModelLaunch) (bool, error) {
+		var actual map[string]any
+		if err := json.Unmarshal(call.Arguments, &actual); err != nil {
+			return false, err
+		}
+		if !reflect.DeepEqual(activeArgs, actual) {
+			return false, fmt.Errorf("model arguments changed: got %v, want %v", actual, activeArgs)
+		}
+		recorded = true
+		return false, nil
+	}
+	text, failed := rawCorrelatedToolCall(t, w.worker, "exec.shell", "legacy-call", activeArgs)
+	if failed || !recorded || !strings.Contains(text, "README.md") {
+		t.Fatalf("legacy model-call binding: failed=%v recorded=%v output=%s", failed, recorded, text)
+	}
+	w.worker.recordExecLaunch = nil
 	outside := t.TempDir()
 	for _, args := range []map[string]any{
 		{"command": "git status", "working_dir": outside},

@@ -55,20 +55,7 @@ func (s *Server) callExec(ctx context.Context, id json.RawMessage, name string, 
 			if readOnlyRefusedExecForm(name, args) {
 				return toolTextResponse(id, "", errors.New("exec.shell: permission denied: mixed forms or custom shell"))
 			}
-			if family, _ := execShellFamily(args); family.legacy {
-				// Normalize only read-only legacy calls: never execute their
-				// unchecked legacy shell path, even on non-hosted connections.
-				normalized := make(map[string]any, len(args))
-				for key, value := range args {
-					normalized[key] = value
-				}
-				normalized["cmd"] = args["command"]
-				normalized["cwd"] = args["working_dir"]
-				delete(normalized, "command")
-				delete(normalized, "working_dir")
-				delete(normalized, "shell")
-				args = normalized
-			}
+
 			return s.callHostedExec(ctx, id, name, args, meta)
 		}
 		if family, _ := execShellFamily(args); !family.legacy {
@@ -204,6 +191,11 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	cwdArg, _ := args["cwd"].(string)
 	overlay := stringMapArgument(args["env"])
 	readOnly := s.readOnlyAuthority()
+	family, _ := execShellFamily(args)
+	legacyReadOnlyShell := name == "exec.shell" && readOnly && family.legacy
+	if legacyReadOnlyShell {
+		cwdArg, _ = args["working_dir"].(string)
+	}
 	grants := s.fileWrites.CurrentGrants()
 	reach := execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
 	var req execjob.HostedLaunch
@@ -245,6 +237,11 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	} else {
 		// The dashboard composer prepares its launch the same way.
 		line, _ := args["cmd"].(string)
+		if legacyReadOnlyShell {
+			// Normalize execution inputs only. Model-call binding below must
+			// receive the caller's exact original argument map.
+			line, _ = args["command"].(string)
+		}
 		if readOnly {
 			req, err = execjob.ReadOnlyShellLaunchReach(owner, name, root, cwdArg, line, s.environ(), overlay, reach)
 			var refusal *execjob.ErrReadOnlyLaunch
