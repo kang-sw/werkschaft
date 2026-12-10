@@ -1,5 +1,6 @@
 ---
 title: "리뷰 스윕 #127 Important 지적 5건(S127-I1~I5) 수정"
+completed: 2026-12-11
 ---
 
 # Fix Review Sweep #127 Important Findings (S127-I1..I5)
@@ -24,3 +25,8 @@ Review Sweep #127 (`1f28ad9786f6f62ce6ab2c98bd68adfe38269920..88ca1040a3731e3237
 ### Phase 1: Fix S127-I1 through S127-I5 and re-verify
 
 Fix all 5 Important findings on `develop`, add focused regression tests for S127-I3, S127-I4, and S127-I5, run `-race` verification across `./internal/wsagent`, `./internal/wsdashboard`, and `./internal/mcp`, and re-run Review Sweep #127 retry to clear the range.
+
+
+## Resolution (2026-12-11)
+
+All 5 Important findings (S127-I1..I5) fixed in 6381e13f09 and merged into develop at 6352264793; Sweep #127 retry queued.
