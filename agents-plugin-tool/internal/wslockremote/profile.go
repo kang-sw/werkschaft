@@ -56,7 +56,7 @@ type Profile struct {
 	PruneGocacheMaxBytes     int64 `json:"prune_gocache_max_bytes,omitempty"`
 	PruneGocacheProtectHours int   `json:"prune_gocache_protect_hours,omitempty"`
 
-	// Transfer compression override (T0 additive; lenient reads ignore).
+	// Transfer compression override (T0 additive; lenient reads normalize unknown values to auto).
 	// Empty is CompressionAuto.
 	Compression string `json:"compression,omitempty"`
 }
@@ -205,7 +205,7 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 			switch field {
 			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
 				"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec",
-				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours":
+				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression":
 				if string(bytes.TrimSpace(value)) == "null" {
 					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
 				}
@@ -223,6 +223,9 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 		}
 		if err := dec.Decode(&p); err != nil {
 			return nil, fmt.Errorf("profile %q: %w", name, err)
+		}
+		if !strict && !validCompression(p.Compression) {
+			p.Compression = ""
 		}
 		if err := p.validate(); err != nil {
 			return nil, fmt.Errorf("profile %q: %w", name, err)
@@ -309,6 +312,9 @@ func (p Profile) validate() error {
 	default:
 		return fmt.Errorf("sync_driver must be auto, rsync, sftp, tar, none, or external")
 	}
+	if !validCompression(p.Compression) {
+		return fmt.Errorf("compression must be auto, fastest, default, better, or off")
+	}
 	if p.SyncDriver == SyncDriverExternal {
 		if p.SyncExternalCmd == "" || len(p.SyncExternalCmd) > 4096 || strings.ContainsAny(p.SyncExternalCmd, "\r\n\x00") {
 			return fmt.Errorf("sync_external_cmd must be 1..4096 bytes without newline or NUL when sync_driver is external")
@@ -364,6 +370,15 @@ func (p Profile) validate() error {
 		return err
 	}
 	return nil
+}
+
+func validCompression(value string) bool {
+	switch value {
+	case "", CompressionAuto, CompressionFastest, CompressionDefault, CompressionBetter, CompressionOff:
+		return true
+	default:
+		return false
+	}
 }
 
 const (
