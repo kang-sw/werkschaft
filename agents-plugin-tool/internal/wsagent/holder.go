@@ -215,6 +215,8 @@ type holderChild struct {
 	// daemon let go.
 	wrapped bool
 	stopErr error
+	// killed records this daemon's kill request under mu, before Stop runs.
+	killed bool
 }
 
 // start makes h the child of p: it attaches to the holder h.id names, or
@@ -327,7 +329,12 @@ func (h *holderChild) noteCapture(text string) error {
 
 // kill may run on the holder's reader goroutine, which a stop's answer
 // arrives on, so it does not wait.
-func (h *holderChild) kill() { go func() { _ = h.host.Stop(h.id) }() }
+func (h *holderChild) kill() {
+	h.mu.Lock()
+	h.killed = true
+	h.mu.Unlock()
+	go func() { _ = h.host.Stop(h.id) }()
+}
 
 // stop closes the child's input, waits closeGrace for it to exit on its
 // own, then ends the holder, which terminates and finally kills the child.
@@ -469,6 +476,16 @@ func (p *streamProcess) HolderInfo() (id string, pid int, ok bool) {
 	return p.holder.id, p.holder.pid, true
 }
 
+// HolderKilled reports whether this daemon requested the holder's stop via kill.
+func (p *streamProcess) HolderKilled() bool {
+	if p.holder == nil {
+		return false
+	}
+	p.holder.mu.Lock()
+	defer p.holder.mu.Unlock()
+	return p.holder.killed
+}
+
 // ReplayUntil is holderChild.replayUntil for a process under a holder.
 func (p *streamProcess) ReplayUntil(first, target uint64) {
 	if p.holder != nil {
@@ -491,6 +508,7 @@ func (p *streamProcess) StopError() error {
 // claudeProcess and piProcess have it through their streamProcess.
 type holderProcess interface {
 	HolderInfo() (id string, pid int, ok bool)
+	HolderKilled() bool
 	ReplayUntil(first, target uint64)
 	StopError() error
 	Detach() bool

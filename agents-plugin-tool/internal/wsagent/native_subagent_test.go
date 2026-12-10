@@ -1207,6 +1207,7 @@ func (*countingSlot) Close()                         {}
 type releasedHolderProc struct{ Process }
 
 func (releasedHolderProc) HolderInfo() (string, int, bool) { return "", 0, false }
+func (releasedHolderProc) HolderKilled() bool              { return false }
 func (releasedHolderProc) ReplayUntil(uint64, uint64)      {}
 func (releasedHolderProc) StopError() error                { return nil }
 func (releasedHolderProc) Detach() bool                    { return true }

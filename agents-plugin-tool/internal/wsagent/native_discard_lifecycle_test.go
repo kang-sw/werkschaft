@@ -199,6 +199,7 @@ func (p *lifecycleHeldProcess) Close() error {
 	return p.err
 }
 func (p *lifecycleHeldProcess) HolderInfo() (string, int, bool) { return "holder", 123, true }
+func (p *lifecycleHeldProcess) HolderKilled() bool              { return false }
 func (p *lifecycleHeldProcess) ReplayUntil(uint64, uint64)      {}
 func (p *lifecycleHeldProcess) StopError() error                { return p.err }
 func (p *lifecycleHeldProcess) Detach() bool                    { return false }
