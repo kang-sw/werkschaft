@@ -174,10 +174,12 @@ func TestRigStudioCodeModeCatalogRenders(t *testing.T) {
 			entry, found := s.lookupSession(key)
 			block, _, _ := s.codeModeCatalog(key, entry, found)
 			render := HostedRender{Harness: harness, ToolNameScheme: wsagent.ToolNameSchemeSanitize}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			initial, err := RenderWorkerToolCatalog(s.environ(), s.root, render, key)
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { drainMCPBackground(t) })
 			restore, err := RenderHostedRestoreBundle(s.environ(), s.root, render, key, "restart", nil)
 			if err != nil {
 				t.Fatal(err)

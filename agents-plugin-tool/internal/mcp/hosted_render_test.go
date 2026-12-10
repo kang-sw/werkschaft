@@ -31,6 +31,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 	foreign := regexp.MustCompile(`\bwsflow[/:]|\bws:lead-`)
 	for _, harness := range []string{"claude", "codex", "pi", "agy"} {
 		render := HostedRender{Harness: harness, PlaybookCommands: true}
+		t.Cleanup(func() { drainMCPBackground(t) })
 		manual, err := RenderLeadManual(os.Environ(), root, render, key)
 		if err != nil {
 			t.Fatalf("%s manual: %v", harness, err)
@@ -49,6 +50,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 			}
 		}
 
+		t.Cleanup(func() { drainMCPBackground(t) })
 		body, err := RenderLeadPlaybook(os.Environ(), root, render, key, "lead-workflow-manual")
 		if err != nil {
 			t.Fatalf("%s playbook: %v", harness, err)
@@ -64,6 +66,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 		}
 	}
 
+	t.Cleanup(func() { drainMCPBackground(t) })
 	plain, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "claude"}, key)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +75,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 		t.Fatalf("a lead without PlaybookCommands renders under the package namespace with its native overlay:\n%s", plain)
 	}
 
+	t.Cleanup(func() { drainMCPBackground(t) })
 	if _, err := RenderLeadPlaybook(os.Environ(), root, HostedRender{Harness: "claude", PlaybookCommands: true}, "never-minted-key", "lead-run"); err == nil || !strings.Contains(err.Error(), "has no record") {
 		t.Fatalf("an unknown key must fail the playbook render: %v", err)
 	}
@@ -92,6 +96,7 @@ func TestHostedPlaybookCommandReadMatchesTheConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(envHostedSession, "")
+	t.Cleanup(func() { drainMCPBackground(t) })
 	rendered, err := RenderLeadPlaybook(os.Environ(), f.root, HostedRender{Harness: "claude", PlaybookCommands: true}, f.hosted, "lead-run")
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +149,7 @@ func TestStage1ManualMeasurement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	manual, err := RenderLeadManual(os.Environ(), root, HostedRender{Harness: "codex", PlaybookCommands: true}, key)
 	if err != nil {
 		t.Fatal(err)
