@@ -1761,3 +1761,24 @@ test('coarse telemetry connects buckets, preserves outages, hover and isolated s
     assert.equal(env.lkSeriesStep(),step,'old daemon fallback uses requested window');
   }
 });
+
+test('partial aggregates retain exact outage boundaries and restrict hover on gap sides', () => {
+  const { env } = telemetryEnv();
+  env.lk.open = true;
+  for (const step of [30000,120000]) {
+    const base = NOW - 4*step;
+    const p = (ts,gap) => ({ts,cpu_pct:25,mem_pct:50,gap_before:gap});
+    env.lk.metrics = {step_ms:step,hosts:{local:{series:[p(base+step-5000,false),p(base+2*step,true)]}}};
+    env.lkSeriesCollect();
+    const ring=env.lkSeries.local, b={viewStart:base,viewEnd:NOW,total:4*step};
+    const line=env.lkSeriesPath(env.lkSeriesWindow(ring,b,1000),'cpu_pct',b,100,false,true);
+    assert.equal((line.match(/M/g)||[]).length,2);
+    for (const ts of [base+step+10000,base+step+15000]) assert.equal(env.lkSeriesHover(ring,ts),null);
+    assert.ok(env.lkSeriesHover(ring,base+step-5000));
+    env.lk.metrics.hosts.local.series=[p(base+step-5000,false),p(base+2*step-5000,false)];
+    env.lkSeriesCollect();
+    const continuous=env.lkSeries.local;
+    assert.equal((env.lkSeriesPath(env.lkSeriesWindow(continuous,b,1000),'cpu_pct',b,100,false,true).match(/M/g)||[]).length,1);
+    assert.ok(env.lkSeriesHover(continuous,base+1.5*step-5000));
+  }
+});

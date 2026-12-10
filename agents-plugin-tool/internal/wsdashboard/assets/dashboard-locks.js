@@ -279,13 +279,18 @@
     return step > 0 ? step : lk.mWindow === "24h" ? 120000 : lk.mWindow === "6h" ? 30000 : 5000;
   }
   function lkSeriesGap(step) {
-    // Latest-member timestamps of sparse adjacent groups can differ by
-    // 2*step-5s; a full missing bucket jumps 2*step. No I/O or gap filling.
+    // Latest-member timestamps vary within aggregates. This distance fallback
+    // tolerates sparse adjacent groups; gap_before preserves exact raw gaps.
+    // Older daemons omit that marker, so partial-group gaps remain ambiguous.
     return Math.max(20000, step * 2 - 5000);
   }
   function lkSeriesHover(series, ts) {
-    var p = lkSeriesNearest(series, ts);
-    return p && Math.abs(p.ts - ts) <= Math.max(10000, (series._lkStep || 5000) * 0.75) ? p : null;
+    var points = lkSeriesIndexed(series).points, i = lkSeriesLower(points, ts, false);
+    var p = lkSeriesNearest(series, ts), radius = Math.max(10000, (series._lkStep || 5000) * 0.75);
+    // On either side of an indexed outage, only actual samples have coverage;
+    // coarse bucket snapping must not extend into the empty interval.
+    if (i > 0 && i < points.length && points[i]._lkSegments.cpu_pct !== points[i - 1]._lkSegments.cpu_pct) radius = 10000;
+    return p && Math.abs(p.ts - ts) <= radius ? p : null;
   }
   function lkSeriesCollect() {
     if (!lk.open || document.hidden) return;
@@ -375,7 +380,7 @@
       var points = cached.points, prev = cached.prev;
       var q = Object.assign({}, p, { io: (p.disk_read_bps || 0) + (p.disk_write_bps || 0), _lkIndex: cached.offset + points.length, _lkSegments: {} });
       LK_GRAPH_KEYS.forEach(function (key) {
-        if (!prev || p.ts - prev.ts > lkSeriesGap(series._lkStep || 5000) || lkNum(prev[key]) == null || lkNum(q[key]) == null) cached.segments[key]++;
+        if (!prev || p.gap_before || p.ts - prev.ts > lkSeriesGap(series._lkStep || 5000) || lkNum(prev[key]) == null || lkNum(q[key]) == null) cached.segments[key]++;
         q._lkSegments[key] = cached.segments[key];
       });
       var before = points[points.length - 1], edges = cached.edges;
@@ -450,7 +455,7 @@
     function close() { if (open && !area && count === 1) out += " L" + (Number(lastX) + 0.5).toFixed(2) + "," + lastY; if (open && area) out += " L" + lastX + ",100 Z"; open = false; count = 0; }
     series.forEach(function (p) {
       if (!p || !edges && (p.ts < b.viewStart || p.ts > b.viewEnd) || lkNum(p[key]) == null) { close(); prev = null; return; }
-      if (prev && (p._lkSegments && prev._lkSegments ? p._lkSegments[key] !== prev._lkSegments[key] : p.ts - prev.ts > lkSeriesGap(series._lkStep || 5000))) close();
+      if (prev && (p.gap_before || (p._lkSegments && prev._lkSegments ? p._lkSegments[key] !== prev._lkSegments[key] : p.ts - prev.ts > lkSeriesGap(series._lkStep || 5000)))) close();
       var x = ((p.ts - b.viewStart) / b.total * 1000).toFixed(2), y = (96 - Math.max(0, Math.min(1, p[key] / ceiling)) * 90).toFixed(2);
       out += open ? " L" + x + "," + y : (area ? " M" + x + ",100 L" : " M") + x + "," + y;
       open = true; count++; lastX = x; lastY = y; prev = p;

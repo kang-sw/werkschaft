@@ -68,7 +68,7 @@ func (r *Ring) Put(p SeriesPoint) {
 	}
 }
 func (r *Ring) point(e ringEntry) SeriesPoint {
-	return SeriesPoint{e.idx * r.bucketMS, float64(e.cpu), float64(e.mem), float64(e.read), float64(e.write)}
+	return SeriesPoint{TS: e.idx * r.bucketMS, CPUPct: float64(e.cpu), MemPct: float64(e.mem), DiskReadBps: float64(e.read), DiskWriteBps: float64(e.write)}
 }
 
 // WindowStep returns the resolution used by Window, including empty rings.
@@ -115,6 +115,8 @@ func (r *Ring) Window(now time.Time, window time.Duration, maxPoints int) []Seri
 	var sum SeriesPoint
 	var count int64
 	var current int64 = -1
+	var previousWritten int64
+	havePrevious := false
 	flush := func() {
 		if count == 0 {
 			return
@@ -137,6 +139,10 @@ func (r *Ring) Window(now time.Time, window time.Duration, maxPoints int) []Seri
 		if e.idx != idx {
 			continue
 		}
+		if count == 0 && havePrevious {
+			sum.GapBefore = (idx-previousWritten)*r.bucketMS > (20 * time.Second).Milliseconds()
+		}
+		previousWritten, havePrevious = idx, true
 		sum.TS = idx * r.bucketMS
 		sum.CPUPct += float64(e.cpu)
 		sum.MemPct += float64(e.mem)

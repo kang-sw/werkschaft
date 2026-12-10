@@ -193,3 +193,29 @@ func TestWindowStep(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowPartialGroupGap(t *testing.T) {
+	for _, window := range []time.Duration{6 * time.Hour, 24 * time.Hour} {
+		now := time.Unix(1700000000, 0)
+		r := NewRing(RingBucket, RingCapacity)
+		step := r.WindowStep(now, window, SeriesMaxPoints)
+		base := now.Add(-window).Truncate(RingBucket).Add(RingBucket).UnixMilli()
+		// Continuous first group, empty second group, one member in third group.
+		for ts := base; ts < base+step; ts += RingBucket.Milliseconds() {
+			r.Put(SeriesPoint{TS: ts})
+		}
+		r.Put(SeriesPoint{TS: base + 2*step})
+		points := r.Window(now, window, SeriesMaxPoints)
+		if len(points) != 2 || points[0].GapBefore || !points[1].GapBefore || points[1].TS != base+2*step {
+			t.Fatalf("step=%d points=%+v", step, points)
+		}
+		for ts := base + step; ts < base+2*step; ts += RingBucket.Milliseconds() {
+			r.Put(SeriesPoint{TS: ts})
+		}
+		for _, p := range r.Window(now, window, SeriesMaxPoints) {
+			if p.GapBefore {
+				t.Fatalf("continuous bucket marked gap: %+v", p)
+			}
+		}
+	}
+}

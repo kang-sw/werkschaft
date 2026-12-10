@@ -233,3 +233,24 @@ func TestLockMetricsStep(t *testing.T) {
 		}
 	}
 }
+
+func TestLockMetricsPartialGroupGap(t *testing.T) {
+	for _, name := range []string{"6h", "24h"} {
+		t.Run(name, func(t *testing.T) {
+			d, _, c := metricsFixture(t)
+			window, _ := wsostelemetry.ParseWindow(name)
+			r := d.lockMetrics.hosts["local"].ring
+			step := r.WindowStep(c.now(), window, wsostelemetry.SeriesMaxPoints)
+			base := c.now().Add(-window).Truncate(wsostelemetry.RingBucket).Add(wsostelemetry.RingBucket).UnixMilli()
+			for ts := base; ts < base+step; ts += 5000 {
+				r.Put(wsostelemetry.SeriesPoint{TS: ts})
+			}
+			r.Put(wsostelemetry.SeriesPoint{TS: base + 2*step})
+			answer := metricsAnswer(t, d, "?scope=modal&window="+name)
+			points := answer.Hosts["local"].Series
+			if answer.StepMS != step || len(points) < 2 || points[0].GapBefore || !points[1].GapBefore || points[1].TS != base+2*step {
+				t.Fatalf("answer=%+v points=%+v", answer, points)
+			}
+		})
+	}
+}

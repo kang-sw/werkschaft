@@ -49,6 +49,8 @@ type Sampler interface {
 // SeriesPoint is one ring entry in the locked metrics JSON shape. TS is the
 // sample time in Unix epoch milliseconds.
 type SeriesPoint struct {
+	// GapBefore marks a >20s raw-sample gap before this aggregate's first member.
+	GapBefore    bool    `json:"gap_before,omitempty"`
 	TS           int64   `json:"ts"`
 	CPUPct       float64 `json:"cpu_pct"`
 	MemPct       float64 `json:"mem_pct"`
