@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3fff261484d0ece7
 sage-review-completeness-reviewed: 3fff261484d0ece7
+completed: 2026-12-11
 ---
 
 # Dashboard Stream Single Parse and DOM/Native Memory Bounds
@@ -791,3 +792,8 @@ review repairs and the fixture repairs listed below.
   and scroll stability across entry paging, topic re-hydration, and frame
   remounts. Re-run the frame scroll tests of
   `261208-feat-ws-dashboard-file-card-scroll-preservation` if it has landed.
+
+
+## Resolution (2026-12-11)
+
+All three phases landed on impl/develop/avoid-diner-crave: single-parse rail/regions, rowresume/rowdelta=2 reconnect deltas, and bounded virtualStore/doc-frame/rail-source/entry-window retention.
