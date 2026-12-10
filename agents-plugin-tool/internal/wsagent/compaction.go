@@ -1351,11 +1351,13 @@ postCompact:
 		if c.r.durableProcess(c.rec.Backend) {
 			return c.compactDurableContinue()
 		}
-		note := strings.TrimSpace(c.renderPendingNote(c.compactNote))
+		note := c.renderPendingNote(c.compactNote)
 		if held := formatHeldMailRestore(c.record().Mail); held != "" {
 			note = insertBeforeRestoreClose(note, held)
 		}
-		text := note + "\n\nContinue the work that was pending."
+		note = new(wscompact.MailProjection).Project(note)
+		c.measurePendingCompactionNote(c.compactNote, note)
+		text := strings.TrimSpace(note) + "\n\nContinue the work that was pending."
 		if c.rec.Lead {
 			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
 		}
@@ -1823,7 +1825,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		c.compactRotated = true
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: trigger})
 		c.compactRotated = false
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: trigger})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: trigger, CompactionBytes: int64(len(checkpoint))})
 		// The replacement session starts with a clean immediate hard-cap slate;
 		// if its first fresh usage sample is still >= hard, observeCompaction
 		// restores the no-shrink count from compactPostRotationNoShrink. A
@@ -2471,7 +2473,8 @@ func (c *conv) appendRestoreInstructions() {
 	if c.rec.Lead {
 		// startLead embeds static instructions; the restore bundle carries context.
 		if !c.compactRotated || !c.r.lifecycle(c.rec.Backend).ComposedLeadInstructions {
-			c.compactNote += c.leadManual(c.record())
+			c.compactNoteStatic = c.leadManual(c.record())
+			c.compactNote += c.compactNoteStatic
 		}
 		return
 	}
@@ -2481,7 +2484,8 @@ func (c *conv) appendRestoreInstructions() {
 		}
 	}
 	if c.systemPrompt != "" {
-		c.compactNote += c.systemPrompt + "\n"
+		c.compactNoteStatic = c.systemPrompt + "\n"
+		c.compactNote += c.compactNoteStatic
 	}
 }
 
@@ -2574,6 +2578,8 @@ func (c *conv) compactionFallbackRestoreNote() string {
 }
 
 func (c *conv) queueRestore(cause RestoreCause) {
+	c.compactNoteStatic = ""
+	c.pendingCompactionBytes, c.deliveredCompactionBytes = 0, 0
 	marker := compactionRestoreMarker
 	if cause == RestoreRestart {
 		marker = restartRestoreMarker
