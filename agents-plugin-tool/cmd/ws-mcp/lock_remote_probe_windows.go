@@ -40,5 +40,5 @@ func startRemoteProbeTree(cmd *exec.Cmd, id string, maxCPUCount int, notice func
 		defer cancel()
 		return domain.Fence(ctx)
 	}
-	return &remoteProbeTree{sampler: sampler, stop: stop, close: domain.Close}, nil
+	return &remoteProbeTree{selfPIDs: guardDomainDeps(remoteGuardDeps{}, domain).SelfPIDs, sampler: sampler, stop: stop, close: domain.Close}, nil
 }

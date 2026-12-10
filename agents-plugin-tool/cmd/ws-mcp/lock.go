@@ -273,7 +273,7 @@ type lockControllerHooks struct {
 	Waiting           func(context.Context, *wslock.Lock) func()
 	BeforeRun         func(context.Context) error
 	AfterFence        func(context.Context, int, string) error
-	StartGuard        func(context.Context) (<-chan string, func())
+	StartGuard        func(context.Context, wslock.Domain) (<-chan string, func())
 	OnGuardTerminated func(string)
 	PayloadStop       <-chan struct{}
 	// Result replaces the final diagnostic trailer for framed remote workers.
@@ -512,7 +512,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			var guardCh <-chan string
 			stopGuard := func() {}
 			if hooks.StartGuard != nil {
-				guardCh, stopGuard = hooks.StartGuard(ctx)
+				guardCh, stopGuard = hooks.StartGuard(ctx, d)
 			}
 			var timer *time.Timer
 			var deadline <-chan time.Time

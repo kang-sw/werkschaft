@@ -29,9 +29,10 @@ type remoteProbeDeps struct {
 }
 
 type remoteProbeTree struct {
-	sampler cpubudget.Sampler
-	stop    func() error
-	close   func() error
+	selfPIDs func() ([]uint32, error)
+	sampler  cpubudget.Sampler
+	stop     func() error
+	close    func() error
 }
 
 func probeSamplerSupported(goos string) error {
@@ -224,7 +225,9 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 	if err == nil {
 		err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running", WorkDir: work})
 	}
-	guardCh, stopGuard := startRemoteGuardWatcher(ctx, s.RemoteRoot, s.GuardProcesses, s.GuardOverrideFile, deps.Guard, sendNotice)
+	watchGuard := deps.Guard
+	watchGuard.SelfPIDs = tree.selfPIDs
+	guardCh, stopGuard := startRemoteGuardWatcher(ctx, s.RemoteRoot, s.GuardProcesses, s.GuardOverrideFile, watchGuard, sendNotice)
 	var waitErr error
 	ended := false
 	if err == nil {

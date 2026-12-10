@@ -4,6 +4,7 @@ package wslock
 
 import (
 	"errors"
+	"os"
 	"sync"
 	"time"
 	"unsafe"
@@ -130,4 +131,38 @@ func usageWorkingSet(pid uint32) uint64 {
 		return 0
 	}
 	return uint64(counters.WorkingSet)
+}
+
+// JobProcessIDs queries membership while holding the handle's lifecycle lock.
+func (d *windowsDomain) JobProcessIDs() ([]uint32, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed || d.jobGone {
+		return nil, os.ErrClosed
+	}
+	if d.job == 0 {
+		if d.jobErr != nil {
+			return nil, d.jobErr
+		}
+		return nil, os.ErrClosed
+	}
+	buf := make([]uintptr, 64)
+	for retry := 0; retry < 8; retry++ {
+		err := windows.QueryInformationJobObject(d.job, 3, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf)*int(unsafe.Sizeof(buf[0]))), nil)
+		header := (*struct{ Assigned, Listed uint32 })(unsafe.Pointer(&buf[0]))
+		if errors.Is(err, windows.ERROR_MORE_DATA) {
+			buf = make([]uintptr, jobPIDBufferWords(len(buf), int(header.Assigned), int(unsafe.Sizeof(buf[0]))))
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		offset := 8 / int(unsafe.Sizeof(buf[0]))
+		ids := make([]uint32, min(int(header.Listed), len(buf)-offset))
+		for i := range ids {
+			ids[i] = uint32(buf[offset+i])
+		}
+		return ids, nil
+	}
+	return nil, windows.ERROR_MORE_DATA
 }

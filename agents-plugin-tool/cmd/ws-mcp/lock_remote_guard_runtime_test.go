@@ -200,7 +200,7 @@ func TestRemoteGuardOutcomeOutranksCancellation(t *testing.T) {
 	notified := false
 	opts := lockControllerOptions{Domain: "cbda489f-53f0-4c99-9948-e8058f5f1509", Lane: "lane", LockRoot: root, ProfileFile: filepath.Join(root, "missing"), Executable: self, Env: os.Environ(), Payload: []string{self, "remote-fixture", "hold", "0"}, Stdout: io.Discard, Stderr: &diagnostic}
 	code := runLockControllerCore(ctx, opts, nil, lockControllerHooks{
-		StartGuard: func(context.Context) (<-chan string, func()) { return triggered, cancel },
+		StartGuard: func(context.Context, wslock.Domain) (<-chan string, func()) { return triggered, cancel },
 		OnGuardTerminated: func(proc string) {
 			if proc != "app.exe" {
 				t.Error(proc)
