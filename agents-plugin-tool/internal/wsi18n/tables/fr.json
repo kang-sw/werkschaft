@@ -7753,5 +7753,5 @@
   "js.alert.command.exit": "Code de sortie {0}",
   "js.alerthist.open": "Ouvrir",
   "js.settings.key.exec.lock_sync_excludes.label": "Exclusions de synchronisation distante",
-  "js.settings.key.exec.lock_sync_excludes.description": "Tableau JSON de chaînes de motifs à exclure. Les motifs globaux, du dépôt, du projet et du profil sont combinés ; un tableau vide conserve les exclusions héritées."
+  "js.settings.key.exec.lock_sync_excludes.description": "Tableau JSON de chaînes de motifs à exclure. Les motifs globaux, du dépôt, du projet et du profil sont combinés ; un tableau vide conserve les exclusions héritées. Union avec sync_excludes de chaque appel. Voir: ws/infra.read(name: \"exec-locked-setup\")."
 }

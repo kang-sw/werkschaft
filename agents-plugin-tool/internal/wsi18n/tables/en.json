@@ -7753,5 +7753,5 @@
   "js.alert.command.exit": "Exit {0}",
   "js.alerthist.open": "Open",
   "js.settings.key.exec.lock_sync_excludes.label": "Remote sync exclusions",
-  "js.settings.key.exec.lock_sync_excludes.description": "JSON string array of remote sync exclude patterns. Global, repository, project, and profile patterns are combined; empty arrays retain inherited exclusions."
+  "js.settings.key.exec.lock_sync_excludes.description": "JSON string array of remote sync exclude patterns. Global, repository, project, and profile patterns are combined; empty arrays retain inherited exclusions. Union with per-call sync_excludes. See: ws/infra.read(name: \"exec-locked-setup\")."
 }

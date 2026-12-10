@@ -7753,5 +7753,5 @@
   "js.alert.command.exit": "結束代碼 {0}",
   "js.alerthist.open": "開啟",
   "js.settings.key.exec.lock_sync_excludes.label": "遠端同步排除項",
-  "js.settings.key.exec.lock_sync_excludes.description": "遠端同步排除模式的 JSON 字串陣列。合併全域、儲存庫、專案和設定中的模式；空陣列保留繼承的排除項。"
+  "js.settings.key.exec.lock_sync_excludes.description": "遠端同步排除模式的 JSON 字串陣列。合併全域、儲存庫、專案和設定中的模式；空陣列保留繼承的排除項。 與每次呼叫的 sync_excludes 合併. 參見: ws/infra.read(name: \"exec-locked-setup\")."
 }

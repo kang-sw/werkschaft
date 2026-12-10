@@ -7753,5 +7753,5 @@
   "js.alert.command.exit": "Exitcode {0}",
   "js.alerthist.open": "Öffnen",
   "js.settings.key.exec.lock_sync_excludes.label": "Ausschlüsse für Remote-Synchronisierung",
-  "js.settings.key.exec.lock_sync_excludes.description": "JSON-Array von Zeichenfolgen mit Ausschlussmustern. Globale, Repository-, Projekt- und Profilmuster werden kombiniert; leere Arrays behalten geerbte Ausschlüsse bei."
+  "js.settings.key.exec.lock_sync_excludes.description": "JSON-Array von Zeichenfolgen mit Ausschlussmustern. Globale, Repository-, Projekt- und Profilmuster werden kombiniert; leere Arrays behalten geerbte Ausschlüsse bei. Vereinigung mit sync_excludes pro Aufruf. Siehe: ws/infra.read(name: \"exec-locked-setup\")."
 }
