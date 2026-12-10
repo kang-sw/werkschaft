@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8380713a7f5a61b6
 sage-review-completeness-reviewed: 8380713a7f5a61b6
+completed: 2026-12-10
 ---
 
 # Wake Lead with One-Turn Nudge on `call_user.command` Execution
@@ -159,3 +160,39 @@ Standing `session.register_user_command` cards must retain their existing no-wak
     - Conversion race: a converted `call_user.command` job that ends immediately after conversion still gets the enriched notice (mapping published from `OnConvert` before `Notify`, per `(3421)`).
   - `≤10s` deferred admission: a `CompletionDeferred` outcome is retried from the settle loop and delivers exactly one wake once the record opens; suppressed after a close; no `PassiveHand` fallback call.
   - Shipped surface & tool-catalog verification: `go vet` (Linux + `GOOS=windows`), `internal/mcp` schema/catalog/golden tests, and `agents-plugin-wsflow` packaging/mirror checks.
+
+### Result (95b1fdb961) - 2026-12-10
+
+Landed on `impl/develop/anew-malt-name` (`cc5fd0e348..95b1fdb961`):
+
+- **Durable snapshot:** `wsalerthistory` adds T1 columns `dispatched_daemon_epoch` (TEXT, default `''`) and `dispatched_compaction_count` (INTEGER, default `-1`) through `ensureExtensions`. `schemaVersion` stays 1 and the wire is unchanged (`json:"-"`). `Record` stores an empty epoch as count `-1`. `Lookup(alertID)` and `CommandByExec(execID)` read the RAM snapshot only.
+- **Stamping and window:** `prepareAlertCommand` stamps only command alerts, with the composer daemon epoch and the lead's `CompactionCount` from the optional `ComposerCompactionReader`. The count is `-1` when unavailable. Command-less alerts keep zero values, matching `OpenGen` and `WorktreeRoot`. `alertSameWindow` evaluates at delivery and fails open.
+- **Nudge text:** `alertCommandNudge` writes a downstream-neutral header. Outside the window it repeats the original title (cut to 512 B) and message (cut to 4096 B). `AlertExecNotice(replyID, execID, text)` checks the owner.
+- **Runs of 10s or less:** `composerFinalize` admits one wake through the optional `ComposerWaker`, using `exec:<execID>:alert-exit` and the alert's `OpenGen`, and skips `PassiveHand`.
+  - Deferred or failed admissions are owed. Only `composerSettle` retries them, outside `sub.mu`.
+  - Suppressed and Duplicate outcomes settle without a hand.
+  - Standing cards (`alertID == ""`) are unchanged.
+- **Runs over 10s:** the new `ComposerLaunch.OnConvert` hook publishes `cmd_exec_id` in RAM before `PassiveHand`. It skips republishing when the conversion is already published.
+  - `execSessions.Notify` enriches `exec:<id>:exit` and `exec:<id>:stopped-by-user` notices through `hostedExecLink.notice = daemon.AlertExecNotice`.
+  - Ordinary exec jobs and restart-lost rows pass through untouched (3420).
+  - `internal/execjob` has zero changes.
+- **`cmd/ws-mcp` adapter:** `composerExec.CompactionCount`, and `composerExec.Wake` mapped onto `Runner.AdmitCompletion` (an error is treated as owed).
+- **Shipped text:** updated the lead-workflow-manual sentence under "User alerts and alarms" and the `13_session.d.ts` `command` description. Regenerated `tools_generated.go`, the harness-wording, tool and return-shape goldens, and the wsflow manifest hash. The tool catalog is 29,929 B before and after (budget delta 0).
+
+Verification ran locally on the Mac with `WS_*` and `WERKSCHAFT_*` stripped. `w5090` was not used, per the lead's handoff.
+
+- `go build ./...` passes. `go vet` passes natively and with `GOOS=windows`, 0 warnings.
+- `go test ./internal/wsalerthistory` passes (15).
+- `go test -race ./internal/wsdashboard -run 'TestUserAlert|TestAlert|TestComposer'` passes: 71 top-level, 1 skip, no races.
+- Full `go test ./internal/wsdashboard`: 3041 pass, 30 skip, 1 failure.
+  - The failure is `TestDevLiveRigStudioErrors/generated/companion-rig-studio-author.mjs`. That file is gitignored frontend build output and is absent from this worktree. The change does not touch it.
+  - The terminal reap/stop failures and the 10m timeout seen under load in an earlier full run pass in isolation and in this run.
+- Full `go test ./cmd/ws-mcp` passes (1127 including subtests). The targeted `-race` run passes (66), and the targeted rerun after `95b1fdb961` passes (63).
+- Full `go test ./internal/mcp ./cmd/ws-toolgen` passes, including `TestToolCatalogTiersAndBudget` and `TestDocReturnShapeBindings`, with 0 warnings. The generator drift check passes. wsflow tests pass (210, 3 skips).
+- Reviews: `code-review-lite` and `code-review-performance:medium` are both clean.
+
+Decisions:
+
+- The optional interface seams (`ComposerWaker`, `ComposerCompactionReader`, `ComposerLaunch.OnConvert`) leave existing composer fakes and other services on the passive path.
+- Command-less alerts keep zero-valued dispatch fields so their RAM and wire envelopes stay equal (`95b1fdb961`).
+- `AlertExecNotice` loads the history store on each call, because hosted exec opens before alert history.
