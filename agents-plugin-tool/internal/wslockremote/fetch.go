@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
 )
@@ -46,7 +47,20 @@ func FetchPathsStatusWithFilters(ctx context.Context, op Opener, localRoot strin
 // FetchPathsStatusToWithFilters combines a confined destination prefix with
 // server-side Includes/Excludes filters applied before packing files.
 func FetchPathsStatusToWithFilters(ctx context.Context, op Opener, localRoot string, paths []string, dest string, filters FetchFilters) wslock.FetchStatus {
-	dest = NormalizeFetchDest(dest)
+	return FetchPathsStatusWithOptions(ctx, op, localRoot, paths, FetchOptions{Dest: dest, Filters: filters})
+}
+
+// FetchOptions controls destination, selection, and feature-gated transfer tuning.
+type FetchOptions struct {
+	Dest     string
+	Filters  FetchFilters
+	Tuner    TransferTuner
+	Features []string
+}
+
+// FetchPathsStatusWithOptions fetches paths using capabilities advertised by the worker.
+func FetchPathsStatusWithOptions(ctx context.Context, op Opener, localRoot string, paths []string, opts FetchOptions) wslock.FetchStatus {
+	dest, filters := NormalizeFetchDest(opts.Dest), opts.Filters
 	status := wslock.FetchStatus{Dest: dest, State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
 	if err := filters.Validate(); err != nil {
 		status.State, status.Error = wslock.FetchFailed, err.Error()
@@ -82,7 +96,7 @@ func FetchPathsStatusToWithFilters(ctx context.Context, op Opener, localRoot str
 	for _, name := range paths {
 		name, err := ValidateRelPath(name)
 		if err == nil {
-			err = fetchPath(ctx, op, root, name, filters)
+			err = fetchPath(ctx, op, root, name, opts)
 		}
 		switch {
 		case errors.Is(err, ErrFetchMissing):
@@ -102,12 +116,40 @@ func FetchPathsStatusToWithFilters(ctx context.Context, op Opener, localRoot str
 	return status
 }
 
-func fetchPath(ctx context.Context, op Opener, root, name string, filters FetchFilters) (err error) {
+func fetchPath(ctx context.Context, op Opener, root, name string, opts FetchOptions) (err error) {
 	if _, err := checkedPath(root, name, true); err != nil {
 		return err
 	}
+	filters := opts.Filters
+	tuner := opts.Tuner
+	if tuner == nil {
+		tuner = TunerFor(CompressionAuto, nil)
+	}
+	var opened *Opened
 	var ch *Channel
-	if !filters.Empty() {
+	if ro, ok := op.(ReplyOpener); ok && (HasFeature(opts.Features, FeatureTransferZstd) || HasFeature(opts.Features, FeatureBulkMuxWindow)) {
+		req := Control{Type: ControlOpen, Kind: "tar_pull", Path: name, Includes: filters.Includes, Excludes: filters.Excludes}
+		oo := OpenOptions{}
+		if HasFeature(opts.Features, FeatureBulkMuxWindow) {
+			req.BulkWindow = DefaultBulkWindow
+			oo.RecvWindow = clampBulkWindow(DefaultBulkWindow)
+		}
+		if HasFeature(opts.Features, FeatureTransferZstd) {
+			tier := tuner.Tier(DirectionDownload)
+			req.Codec = CodecNone
+			if tier > TierOff {
+				req.Codec = CodecZstd
+				req.CodecLevel = tier.Level()
+			}
+			req.WantStats = true
+			oo.Stats = true
+		}
+		opened, err = ro.OpenControlWithReply(ctx, req, oo)
+		if err == nil {
+			ch = opened.Channel
+			defer opened.Release()
+		}
+	} else if !filters.Empty() {
 		ch, err = op.(ControlOpener).OpenControl(ctx, Control{
 			Type:     ControlOpen,
 			Kind:     "tar_pull",
@@ -130,55 +172,109 @@ func fetchPath(ctx context.Context, op Opener, root, name string, filters FetchF
 	if err := ch.CloseWrite(); err != nil {
 		return err
 	}
-	if err := applyTar(ctx, root, ch, name, nil, nil); err != nil {
+	codec := ""
+	if opened != nil {
+		codec = opened.Reply.Codec
+	}
+	receiver, err := newTransferReceiver(ch, codec)
+	if err != nil {
+		return err
+	}
+	defer receiver.Release()
+	if err := applyTar(ctx, root, receiver, name, nil, nil); err != nil {
+		return err
+	}
+	if err := receiver.Finish(); err != nil {
 		return err
 	}
 	_, err = io.Copy(io.Discard, ch)
+	if err == nil && opened != nil && opened.Stats != nil {
+		if stats, ok := awaitFetchStats(ctx, ch, opened.Stats); ok {
+			tuner.Observe(DirectionDownload, stats, opened.Reply.Codec == CodecZstd)
+		}
+	}
 	return err
 }
 
-func serveTarPull(ctx context.Context, ch *Channel, root, name string, filters FetchFilters) error {
+func scanTarPullEntries(ctx context.Context, root, name string, filters FetchFilters) ([]entry, error) {
 	if err := filters.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	p, i, err := safeInfo(root, name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var entries []entry
 	if i.IsDir() {
 		entries, err = scanTree(ctx, p, nil, true)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for j := range entries {
 			entries[j].Path = path.Join(name, entries[j].Path)
 		}
 		e, err := describe(root, name, i)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		entries = append([]entry{e}, entries...)
 		if !filters.Empty() {
 			entries = filterTarPullEntries(name, entries, filters)
 		}
 	} else if !i.Mode().IsRegular() {
-		return fmt.Errorf("fetch path %q must be a regular file or directory", name)
+		return nil, fmt.Errorf("fetch path %q must be a regular file or directory", name)
 	} else if filters.Empty() || filters.Match(name, name) {
 		e, err := describe(root, name, i)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		entries = []entry{e}
 	}
-	// The subtree pre-scan above enforces the narrower fetch boundary and filter
-	// selection before writeTar opens any regular file; writer validation is
-	// repeated inline to catch source changes during streaming.
-	if err := writeTar(ctx, ch, root, entries, nil); err != nil {
+	return entries, nil
+}
+
+func serveTarPull(ctx context.Context, ch *Channel, root string, entries []entry, codec string, tier CompressionTier, wantStats bool) error {
+	sender, err := newTransferSender(ch, codec, tier, nil)
+	if err != nil {
 		return err
+	}
+	defer sender.Abort()
+	if err := writeTar(ctx, sender, root, entries, nil); err != nil {
+		return err
+	}
+	stats, err := sender.Finish()
+	if err != nil {
+		return err
+	}
+	// Old controllers reject unknown control types, so telemetry is explicitly opt-in.
+	if wantStats {
+		if err := ch.conn.SendControl(Control{Type: ControlTransferStats, Channel: ch.id, Stats: &stats}); err != nil {
+			return err
+		}
 	}
 	_, err = io.Copy(io.Discard, ch)
 	return err
+}
+
+const fetchStatsWait = 2 * time.Second
+
+func awaitFetchStats(ctx context.Context, ch *Channel, samples <-chan TransferStats) (TransferStats, bool) {
+	// Prefer an already queued sample even when EOF coincides with connection shutdown.
+	select {
+	case s := <-samples:
+		return s, true
+	default:
+	}
+	timer := time.NewTimer(fetchStatsWait)
+	defer timer.Stop()
+	select {
+	case s := <-samples:
+		return s, true
+	case <-ctx.Done():
+	case <-ch.conn.Done():
+	case <-timer.C:
+	}
+	return TransferStats{}, false
 }
 
 // ValidateFetchDest keeps destination prefixes local to remote fetch requests.

@@ -3,6 +3,7 @@ title: "Go 테스트 스루풋 개선 — 230개 브라우저 테스트 opt-in �
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: d372935584de76b6
+completed: 2026-12-10
 ---
 
 # Go Test Throughput Refactor — Opt-In Browser Test Tagging and Fake-Git Split for TestImplMerge
@@ -81,3 +82,40 @@ Note: Immediate fixture network/env isolation (`wspricingcache` outbound `models
    - Measure and verify `go test -race -run 'TestImplMerge' ./internal/mcp` (confirming dramatic wall-time reduction from ~6m43s while keeping full refusal + real-Git integration coverage).
    - Prove selection parity (2666): the test-name list from `go test -list . ./internal/wsdashboard` on the pre-change base equals the list from the post-change build with the browser tag (plus whatever tags each CI shard selector passes), and each changed CI/pre-CI selector passes the browser tag. Record the before/after wall times of both measured commands in the Result, since the Background timings are audit-reported and not re-measured.
    - Run `go vet ./internal/wsdashboard ./internal/mcp` and `go vet -tags browser ./internal/wsdashboard`.
+
+### Result (b23a308257) - 2026-12-10
+
+Landed on `impl/develop/mom-quilt-dash` (`f867e57e95..b23a308257`):
+
+- `7c4f35ff3d`: new opt-in `browser` build tag in `internal/wsdashboard`. 350 files are tagged in place: all 233 `*_browser_test.go` files, plus 117 files whose tests all spawn Node. Existing OS constraints are conjoined, for example `browser && (linux || darwin)`. 70 mixed files were split, and their Node-spawning tests and private helpers moved into `<stem>_browser_test.go`. In total 666 tests are gated on every OS. `trackerBlock` and `dashboardJSBlock` moved into untagged fixture files because tests that stay in the default build still use them. The new `TestBrowserTagGuard` (`browser_tag_guard_test.go`) fails when a `*_browser_test.go` file lacks the tag, or when a default-buildable file calls `exec.LookPath("node")` or `exec.Command*` with node. A file is default-buildable when it builds on darwin, linux or windows with only platform tags set; custom tags such as `heavy`, `timing` and `browser` count as unset. Heavy- and timing-tagged files are unchanged. The two `TestDaemonScreenshotTier{B,C}*` tests reach Node through the production Playwright render path, so they moved as well. No production code changed.
+- `4ba13181ab`: `scripts/ci-test-shard.sh` now uses `-tags=heavy,browser` for full selectors and `-tags=browser -short` for lite. The tags apply to discovery, `-list`, execution, batches and both `verify` lanes. `internal/wsrsrc/ci_contract_test.go` pins both lanes. `ai-docs/manuals/testing.md` (new "Browser tests" section and the lane-tag paragraph) and `ai-docs/manuals/ws-mcp.md` are updated. The workflow file needs no change, because every CI Go test entry point goes through the script. The lite job's direct race step targets tests that stay in the default build.
+- `b23a308257`: `internal/mcp/git_merge_fake_git_test.go` adds a strict in-memory `wsgit.Runner`. It matches exact argv, records every call, supports occurrence hooks, and fails on any unscripted command. The pure refusal and policy cells now run on it: OverrideScope, Refusals, ReleaseCollectsSafetyFindings, ReleaseContainmentAndRefs, ReleaseRawDiagnosticAndFinalRecheck, ReleaseRejectsChangedTipsAndMissingOIDs, and the refusal half of ReleaseAcknowledgement. Real Git still covers merges and merge-commit parents (all four Acknowledgement cells), the review ledger (ReleaseReviewEvidence), MCPRoundTrip, all 6 tag-shadow cells, NoFF/Cleanup, conflict, tolerant-worktree, held-elsewhere, dispatch, and the occupied-root and worktree-advisory tests. No test was removed and no assertion was weakened.
+
+Verification ran locally on the Home Mac with `WS_*`/`WERKSCHAFT_*` stripped. w5090 was skipped because it is unreachable from the Home Mac. Timings come from compiled `-race` test binaries, compile excluded, on `exec.locked` lane default. The after-runs overlapped other helper jobs.
+
+| Check | Base | After |
+|---|---|---|
+| default `go test -race ./internal/wsdashboard` | 1487s, rc 0, 6716 RUN, 318 SKIP | 1409s, rc 0, 6028 RUN, 7 SKIP, **0 Node invocations** (PATH `node` shim) |
+| `go test -race -run TestImplMerge ./internal/mcp` | 12s, 100 RUN | 10s, 100 RUN (`go test` package time 11.4s); converted cells went from 0.4–2.1s to ≤0.02s each |
+
+- Selection parity (2666) held in two forms:
+  - Static per-GOOS inventories for darwin, linux and windows: `-tags browser` equals base default, and `-tags heavy,browser` equals base `heavy`, apart from the additive `TestBrowserTagGuard`.
+  - Real darwin `go test -list`: 3731/3740 original names match.
+  - The mcp inventories are unchanged: darwin/linux 2459, windows 2458.
+- `go vet ./internal/wsdashboard ./internal/mcp` and `go vet -tags browser ./internal/wsdashboard`: rc 0, 0 warnings. The leaf vet matrix also passed: 12 combinations across darwin/linux/windows and none/browser/heavy/heavy,browser/timing/timing,browser.
+- Browser smoke, `-tags browser -run 'TestAuditRowsClient|TestSettingsCombobox'`, passed. TestAuditRowsClient passed (24 JS cases). TestSettingsComboboxBrowser skipped because `WS_PLAYWRIGHT_MODULE` was unset; that guard is unchanged. TestBrowserTagGuard passed, and a negative mutation made it fail as expected.
+- `bash scripts/ci-test-shard.sh verify` reported OK for full and lite (97 packages, no gaps or duplicates). `TestCI` and the full `internal/wsrsrc` suite passed. Removing `browser` from either lane fails the contract test.
+- `go test ./internal/wstestutil` (testwait ratchet) passed with 0 baseline rows changed. The broader `-run 'Merge|OccupiedRoot|Watermark' ./internal/mcp` passed.
+- Lite review (code-review-lite plus code-review-performance:medium) reported no Critical, Important or Minor findings.
+
+Findings and residuals:
+
+- On this host the 666 gated tests cost only 76.5s of the base run, because 306 of them skip when Playwright is not provisioned. Tests common to both runs took 1406s before and 1404s after. Default wall time is therefore dominated by Go-only tests, for example TestAuditCaptureKeepsUpDuringALongSearch at 77s, TestAuditLiveRingCutAndStaleCursors at 45s and TestBandRegionsSitAroundTheMessageBox at 35s. The change achieves the structural goal of zero Node/Chromium spawns in the default build. It does not meet the "well under 1 minute" target, which needs a separate follow-up on slow Go-only dashboard tests. The saving is larger on hosts where Playwright is provisioned.
+- The audit's 6m43s TestImplMerge figure did not reproduce here; the base was already 12s.
+- One after-timing attempt of TestImplMerge hit a 180s outer job timeout inside unchanged real-Git cells while the full dashboard `-race` run loaded the machine. The retry passed without code changes.
+- The production files `pageview_band.go` and `plan_usage_history.go` had pre-existing `gofmt -l` drift. They were left untouched as out of scope.
+
+
+## Resolution (2026-12-10)
+
+browser build tag gates 666 Node/Playwright wsdashboard tests (default build spawns no Node); CI shard lanes pass heavy,browser / browser with parity; TestImplMerge refusal matrix runs on a strict fake wsgit.Runner with a real-Git subset retained. Residual: default wsdashboard runtime is dominated by Go-only tests (follow-up).

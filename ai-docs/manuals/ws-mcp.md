@@ -1562,18 +1562,30 @@ Differences from a support conversation:
   selection, Claude `plan` derives `read-only`, `bypassPermissions` derives
   `full`, and its other admitted modes derive `workdir-write`
   (`internal/wsagent/permission.go:53-75,98-109`).
-- **Recovery and failures.** A Claude lead's init line lists its MCP
-  servers. A server reported `failed`, a failed `mcp__*` tool call, or the
-  lead's call of a `*__request_mcp_reconnect` tool makes the runner ask the
+- **Recovery and failures.** A hosted Claude lead or worker's init line lists
+  its MCP servers. A server reported `failed`, a failed `mcp__*` tool call, or the
+  process's call of a `*__request_mcp_reconnect` tool makes the runner ask the
   harness in-stream, off the loop: `mcp_status` for the failed servers
   when none is named, then `mcp_reconnect {serverName}` and `mcp_status`
-  for each. A server back as `connected` restarts nothing. One that is not
-  is listed in the state's `mcp_broken` (and the snapshot's
-  `host.mcpBroken`), and the process restarts on the same backend session
+  for each. Previously seen servers absent from status or reported
+  non-connected also reconnect. A missing-tool result or explicit reconnect
+  lever targets its server even when status says connected. A repeated
+  missing-tool result after an in-stream reconnect requires an idle restart.
+  The tool-table restart bound survives replacement processes: transport
+  `connected` alone never releases it. A successful MCP tool result from
+  the current process (excluding the reconnect lever) restores eligibility;
+  replayed historical successes do not.
+  Ordinary tool errors on connected servers trigger only a status check.
+  A server back as `connected` restarts nothing. One that is not
+  is tracked internally as broken (leads also expose the state's
+  `mcp_broken` and snapshot's `host.mcpBroken`), and the process restarts
+  on the same backend session
   at the first idle point with no background task (`stop` then a
   `--resume` start). A server an automatic restart was for that fails again
   without having connected restarts nothing more until it connects (no
-  restart loop). `POST /agents/<id>/restart` restarts by hand. A typed failure on an
+  restart loop). Worker recovery is silent; ephemeral and web-research-only
+  launches do not expose MCP recovery controls. `POST /agents/<id>/restart`
+  restarts by hand. A typed failure on an
   assistant line (`error`: `authentication_failed`, `model_not_found`,
   `rate_limit`; `api_error: usage_limit_reached`, with the reset time from
   the refusal's or the last rejected `rate_limit_event`'s `resetsAt`) is a
@@ -2698,29 +2710,49 @@ The local build script is:
 agents-plugin-tool/scripts/build-release-assets.sh [version]
 ```
 
-CI runs `desktop change detection`, an Ubuntu lite job, an Ubuntu/Windows heavy
-matrix, and optional desktop shell legs (`desktop tests (*)`).
-`windows_shard` selects one heavy Windows leg for debugging. Release
-requires the full matrix, `desktop change detection`, and lite. Set
-`long_tests` to add both long jobs, and `run_desktop_tests=true` on manual
-dispatch to force `desktop tests (*)` even when there is no desktop or
-workflow diff against `origin/main`.
+CI runs `desktop change detection`, an Ubuntu lite job, an Ubuntu/Windows
+heavy matrix, and optional desktop shell legs (`desktop tests (*)`). A
+`prepare generated assets` (`prep`) job on Ubuntu builds and verifies the
+TypeScript frontend, generates and `--check`s the embedded workflow packages,
+runs the generator unittest, and uploads the generated files as artifact
+`ws-mcp-ci-generated-assets`. Every Go test job (Ubuntu/Windows heavy matrix,
+Ubuntu lite, opt-in long jobs) downloads that artifact and sets
+`CI_TEST_SHARD_PREPARED_ASSETS=1`, which makes `ci-test-shard.sh` skip its own
+asset refresh; a standalone run without the flag still regenerates and checks
+assets first. `windows_shard` selects one heavy Windows leg for debugging.
+The `ws-mcp CI verdict` job (`if: always()`, needs every other job) is the
+run's single gate: it fails when the run did not select the full matrix (a
+`windows_shard` debug dispatch), when any job failed or was cancelled, or when
+a required job was skipped. It accepts skipped `desktop tests (*)` legs only
+when `desktop change detection` reported no desktop change, and skipped long
+jobs only when `long_tests` was not requested. Set `long_tests` to add both
+long jobs, and `run_desktop_tests=true` on manual dispatch to force
+`desktop tests (*)` even when there is no desktop or workflow diff against
+`origin/main`.
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
-the default group with `-short`. Bare selectors add `-tags=heavy`.
-`mcp`, `wsdashboard`, and `rest` partition the default group. Run `long`
-separately when requested. `verify` checks both inventories.
+the default group with `-tags=browser -short`. Bare selectors add
+`-tags=heavy,browser`. The heavy matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
+one joined `go test` invocation, whole `ws-mcp`, and `wsdashboard` 2-way;
+Windows runs `mcp` and `wsdashboard` 4-way, and `ws-mcp`, `wsagent`, and
+`rest` 2-way. A joined selector (`A+B...` of the whole selectors `mcp`,
+`wsdashboard`, `ws-mcp`, `wsagent`, `rest`) runs their packages in one
+`go test` invocation. Run `long` separately when requested. `verify` checks
+full and lite partition coverage.
 
-Workflow `.github/workflows/ws-mcp-release.yml` requires a successful CI run
-on the tagged commit, allowing only the two named long jobs (and all three
-`desktop tests (*)` legs when `desktop change detection` succeeded with no
-desktop changes) to be skipped.
-It cross-compiles assets, uploads workflow artifacts, and publishes GitHub
-release assets for pushed `v*` tags (passing the resolved build version to
-both the native build and `windows-smoke`). Pull requests touching workflow or
-plugin/runtime paths run checks without publishing. This project's
-`ai-docs/ship/ws.md` records the owner's long-test choice and requires those
-jobs to succeed when requested.
+Workflow `.github/workflows/ws-mcp-release.yml` requires a CI run on the
+tagged commit whose `ws-mcp CI verdict` job succeeded and whose every job
+succeeded or was skipped; no shard names are listed. Its `build` job
+cross-compiles assets and uploads the `ws-mcp-assets` workflow artifact
+without publishing. `windows-smoke` downloads that artifact, verifies
+`SHA256SUMS`, and smoke-runs the built `ws-mcp-windows-amd64.exe` (no
+rebuild). A separate `publish` job (needs `build` and `windows-smoke`)
+publishes the GitHub release assets for pushed `v*` tags, so a failed smoke
+blocks publication; `tauri-desktop` also waits for `windows-smoke`. Pull
+requests touching workflow or plugin/runtime paths run checks without
+publishing. This project's `ai-docs/ship/ws.md` records the owner's
+long-test choice and requires both long legs to succeed when long tests are
+requested.
 
 Workflow `.github/workflows/ws-canary.yml` provides a one-click
 `workflow_dispatch` canary build directly from `develop` without merging to
@@ -2898,7 +2930,7 @@ By contrast, the `exec.lock_profiles` config setting only configures SSH remote 
 
 Windows drive-letter `remote_root` paths accept both `/` and `\` separators; the worker canonicalizes separators before validation. Trailing separators (except the drive root), repeated separators, and `.` or `..` components remain invalid. Detached pruning receives this canonical root; direct prune CLI calls require native clean spelling.
 
-In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_profiles` supports eight optional additive fields (`agents-plugin-tool/internal/wslockremote/profile.go`):
+In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_profiles` supports nine optional additive fields (`agents-plugin-tool/internal/wslockremote/profile.go`):
 
 - `control_transport`: `""` (auto-selects `"tunnel"` when the target OS is Windows via `os_hint: "windows"` or cached platform detection, else `"stdio"`), `"stdio"`, or `"tunnel"`. Windows profiles that specify an explicit `remote_bin_path` must set `os_hint: "windows"` or `control_transport: "tunnel"` so initial runs (before the platform cache file exists) do not default to `stdio`.
 - `remote_links`: map of workdir-relative link paths (validated via `ValidateRelPath`, rejecting absolute paths and `..`) to existing host absolute target directories (created as NTFS Directory Junctions on Windows, POSIX symlinks on Unix). Declared roots are automatically added to sync excludes and protected from `sftp_push` delete-diffs; `lock-remote-prune` unlinks junctions/symlinks without traversing or deleting target contents.
@@ -2908,6 +2940,7 @@ In addition to base SSH/sync/prune/probe settings, each profile in `exec.lock_pr
 - `guard_override_file`: absolute or `remote_root`-relative regular file path (checked link-free via `Lstat`, rejecting symlinks/reparse points and symlinked ancestors inside `remote_root`) that bypasses `guard_processes` when present.
 - `fetch_excludes`: server-side `tar_pull` exclude globs evaluated before opening or packing files so excluded artifacts are never read.
 - `fetch_includes`: optional server-side `tar_pull` include globs (applied before `fetch_excludes`). Local extraction preserves atomic non-destructive per-file replacement.
+- `compression`: `auto` (default, adaptive) | `fastest` | `default` | `better` | `off`; zstd stream compression for mux `tar_push` (`sync_dirs`) and `tar_pull` (`fetch_paths`); strict writes (`ValidateProfilesJSON`) reject other values and `null`, while lenient reads (`ParseProfiles`) treat an unknown value as `auto` so an older binary keeps loading a profile written by a newer one.
 
 **Transport, Windows dual-shell bootstrap, and SFTP path normalization:**
 
@@ -2940,7 +2973,23 @@ In `sftp_push` incremental mode, a file whose size and whole-second mtime match 
 
 - **Same size, different mtime:** compared by SHA-256; matching content updates only mtime/mode, while differing content is uploaded. With a worker advertising `sync_lazy_hash`, the remote hashes only the candidate paths named by the controller instead of every file up front (older workers still hash everything up front, which remains accurate but slower).
 - **Racy guard (stateless):** no index file is kept. A local file modified within ~2 s of scan start is always re-checked (hashed when sizes match, uploaded otherwise) and written to the remote with `mtime = local mtime + 1 s` so the next sync re-checks it; a later non-racy sync with matching content restores the exact local mtime.
-- **Accepted blind spot:** an edit outside the racy window that preserves both size and whole-second mtime (for example, a tool that restores mtimes) is not detected by `sftp_push`; use `sync_mode: "ephemeral"` or touch the file to force a re-check. Mux `tar_push` with content checks (`sync_v2` peers and the tar fallback after an `sftp_push` failure) still compares content for equal-size/equal-mtime files.
+- **Accepted blind spot:** an edit outside the racy window that preserves both size and whole-second mtime (for example, a tool that restores mtimes) is not detected by `sftp_push` or `tar_push` against `tar_lazy_hash` workers; use `sync_mode: "ephemeral"` or touch the file to force a re-check. Full content checks for equal-size/equal-mtime files remain only for `sync_v2` workers lacking `tar_lazy_hash` and for the tar fallback after an `sftp_push` failure.
+
+### Remote Transfer Compression and Bulk Mux Window
+
+- **Scope:** in-memory streaming zstd (`github.com/klauspost/compress`) on mux `tar_push` (`sync_dirs`) and `tar_pull` (`fetch_paths`); no temporary archive files are created on either host.
+- **Negotiation (T0):** the remote worker advertises `transfer_zstd`, `bulk_mux_window`, and `tar_lazy_hash` in its hello features; each is gated independently. Older workers or controllers keep uncompressed tar and the 256 KiB channel window with no wire errors; a worker sends `transfer_stats` telemetry only when the controller opts in (`want_stats`).
+- **Bulk window:** transfer channels negotiate a 2 MiB per-channel credit window (4 MiB cap) reserved before the open request; control and stdio channels stay at 256 KiB.
+- **Bypass:** the stream is sent uncompressed when the content to transfer is under 64 KiB or at least 80% of its bytes are already-compressed formats (`.zip`, `.gz`, `.tgz`, `.zst`, `.7z`, `.xz`, `.bz2`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.whl`, `.jar`, `.mp4`, `.mkv`, `.woff2`, `.pdf`, `.br`). `tar_pull` decides on the filtered entry set before replying; `tar_push` decides on the post-delta files that actually carry content (metadata-only updates excluded).
+- **Levels:** `fastest` (~zstd L1), `default` (~L3), `better` (~L6–7), `off` (never compress). Encoders use a 2 MiB window, single-threaded, and pooled.
+- **`auto` (adaptive):** starts at `fastest`; the sender measures wire bytes, raw bytes, wire I/O time, and stream time per transfer (only transfers with >= 256 KiB on the wire count) and keeps an EWMA (`alpha = 0.3`) per profile and direction (upload = `tar_push`, download = `tar_pull`). At most one tier step occurs per qualifying transfer:
+  - `fastest` -> `off` after 2 consecutive samples above 200 MB/s with wire-wait ratio < 0.25; `off` -> `fastest` below 120 MB/s.
+  - `fastest` -> `default` below 25 MB/s with wire-wait ratio > 0.60 and compressed ratio < 0.90; back to `fastest` above 45 MB/s or wait < 0.35.
+  - `default` -> `better` below 5 MB/s with wait > 0.70 and ratio < 0.85; back to `default` above 10 MB/s or wait < 0.45.
+  - After 15 minutes without a qualifying transfer, a direction resets to `fastest`.
+  - State lives only in the Werkschaft daemon's memory (bounded, no disk I/O); if the daemon is unreachable, each exec call starts at `fastest`.
+- **`sync_driver: auto`:** when the worker advertises all three features and `compression` is not `off`, `sync_dirs` uses compressed in-memory `tar_push` instead of direct rsync/sftp (staying on `tar_push` even when adaptive picks `off` so measurements continue). Explicit `rsync`/`sftp`/`tar` choices and older workers keep their previous behavior.
+- **`tar_push` lazy hash:** with `tar_lazy_hash`, `tar_push` uses the same quick-check as `sftp_push` — equal size and whole-second mtime skips without hashing either side; same size with different mtime compares SHA-256 on demand; files modified within ~2 s of scan start are sent with `mtime + 1 s` and flagged so the worker always re-checks them. The `sftp_push` -> tar fallback and `sync_v2` workers without `tar_lazy_hash` keep full content checks.
 
 ### Shared Remote Go Build Cache and Hourly Pruning
 

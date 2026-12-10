@@ -36,6 +36,7 @@ var readOnlyPrograms = map[string]bool{
 	"cut": true, "tr": true, "nl": true, "diff": true, "cmp": true, "comm": true, "stat": true, "file": true,
 	"pwd": true, "echo": true, "basename": true, "dirname": true, "realpath": true, "du": true, "tree": true,
 	"which": true, "jq": true, "find": true, "sort": true, "uniq": true, "sed": true,
+	"sha256sum": true, "sha512sum": true, "sha1sum": true, "md5sum": true, "b2sum": true, "cksum": true, "shasum": true,
 }
 
 // ReadOnlyProgramAllowed reports whether a bare name already has read-only
@@ -232,6 +233,29 @@ func shortHas(a, letters string) bool {
 	return len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], letters)
 }
 
+// gitShortHasO reports whether a short-option cluster names git's -O. In the
+// diff-producing subcommands, -S and -G take the rest of the cluster as their
+// value, so characters inside that value are data rather than options.
+// Other subcommands keep the conservative whole-cluster scan: git grep's -G
+// is boolean, so its following letters are ordinary option flags.
+func gitShortHasO(sub, a string) bool {
+	if len(a) < 2 || a[0] != '-' || a[1] == '-' {
+		return false
+	}
+	pickaxe := sub == "log" || sub == "show" || sub == "diff"
+	for i := 1; i < len(a); i++ {
+		switch a[i] {
+		case 'O':
+			return true
+		case 'S', 'G':
+			if pickaxe {
+				return false
+			}
+		}
+	}
+	return false
+}
+
 // longName is the option name of a long option argument ("--out=x" ->
 // "out"), "" when a is not one.
 func longName(a string) string {
@@ -360,9 +384,9 @@ func checkGit(args []string) error {
 		}
 	}
 	for j, a := range rest {
-		// O (git grep's pager, git diff's order file) anywhere in a short
-		// cluster is refused: a cluster's later letters may be its value.
-		if shortHas(a, "O") || longMatches(a, gitRefusedOptions...) || longMatches(a, "remerge-diff") {
+		// O (git grep's pager, git diff's order file) is refused unless it is
+		// inside the attached value of a value-taking -S/-G pickaxe option.
+		if gitShortHasO(sub, a) || longMatches(a, gitRefusedOptions...) || longMatches(a, "remerge-diff") {
 			return refuse("git %s %s writes a file or runs a program", sub, a)
 		}
 		if sub == "describe" && longMatches(a, "dirty", "broken") {

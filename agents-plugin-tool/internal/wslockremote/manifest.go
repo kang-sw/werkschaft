@@ -40,6 +40,20 @@ type syncMessage struct {
 	// worker's Stage reply when honored. Only an acknowledged request adds the
 	// candidate hash round-trip; older peers omit or ignore the field.
 	LazyHash bool `json:"lazy_hash,omitempty"`
+	// Racy marks a tar_push manifest entry whose wire mtime was racy-bumped.
+	// The worker must hash same-size candidates instead of taking the equal
+	// size+mtime shortcut. Sent only with FeatureTarLazyHash.
+	Racy bool `json:"racy,omitempty"`
+	// BulkWindow (tar_push header, T0 FeatureBulkMuxWindow): the controller's
+	// offered worker receive window in bytes; a capable worker clamps it and grants
+	// the extra credit with a FrameCredit. Older workers ignore it.
+	BulkWindow int `json:"bulk_window,omitempty"`
+	// Codec / CodecLevel (tar_push, T0 FeatureTransferZstd): on the header,
+	// Codec=CodecZstd announces that exactly one post-delta codec message
+	// follows the worker's delta Done; on that codec message, Codec is the
+	// resolved stream codec (CodecNone or CodecZstd) for the tar that follows.
+	Codec      string `json:"codec,omitempty"`
+	CodecLevel string `json:"codec_level,omitempty"`
 }
 
 // fileHashObserver is a test seam observing every content hash; nil in

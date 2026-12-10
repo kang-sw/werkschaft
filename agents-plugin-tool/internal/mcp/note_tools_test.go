@@ -225,6 +225,98 @@ func TestNoteWriteFullOverwriteUpdatesPriority(t *testing.T) {
 	}
 }
 
+// TestNoteWriteRejectsMissingNonStringValueAndUnknownFields verifies the
+// T0 data-loss guard: a note item must carry a string value and may not carry
+// fields outside the documented note shape. Every rejected form must leave an
+// existing stored record untouched.
+func TestNoteWriteRejectsMissingNonStringValueAndUnknownFields(t *testing.T) {
+	setupNoteTestEnv(t)
+	s := NewServer(t.TempDir(), "test")
+	_, key := mintRootKey(t, s, 1)
+
+	const noteKey = "validation.target"
+	if resp := callToolWithKey(t, s, 2, key, "note.write", map[string]any{
+		"layer": "worktree",
+		"notes": []any{map[string]any{"key": noteKey, "value": "stored value", "priority": 4}},
+	}); !strings.HasPrefix(resp, "wrote 1 note") {
+		t.Fatalf("initial note.write = %q, want success", resp)
+	}
+	before := searchSingleNoteRecord(t, s, 3, key, "worktree", noteKey)
+
+	cases := []struct {
+		name  string
+		notes []any
+		want  []string
+	}{
+		{
+			name:  "missing value",
+			notes: []any{map[string]any{"key": noteKey}},
+			want:  []string{"notes[0]", noteKey, "value is required"},
+		},
+		{
+			name:  "unknown body without value",
+			notes: []any{map[string]any{"key": noteKey, "body": "replacement"}},
+			want:  []string{"notes[0]", noteKey, `"body"`, "allowed: key, value, priority, expose_to_workers"},
+		},
+		{
+			name:  "unknown text with value",
+			notes: []any{map[string]any{"key": noteKey, "value": "replacement", "text": "replacement"}},
+			want:  []string{"notes[0]", noteKey, `"text"`, "allowed: key, value, priority, expose_to_workers"},
+		},
+		{
+			name:  "number value",
+			notes: []any{map[string]any{"key": noteKey, "value": 42}},
+			want:  []string{"notes[0]", noteKey, "value must be a string, got number"},
+		},
+		{
+			name:  "object value",
+			notes: []any{map[string]any{"key": noteKey, "value": map[string]any{"nested": true}}},
+			want:  []string{"notes[0]", noteKey, "value must be a string, got object"},
+		},
+	}
+	id := 4
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := callToolWithKey(t, s, id, key, "note.write", map[string]any{
+				"layer": "worktree",
+				"notes": tc.notes,
+			})
+			for _, want := range tc.want {
+				if !strings.Contains(resp, want) {
+					t.Fatalf("note.write(%s) = %q, want it to contain %q", tc.name, resp, want)
+				}
+			}
+			if strings.Contains(resp, "wrote ") {
+				t.Fatalf("note.write(%s) reported a write: %q", tc.name, resp)
+			}
+
+			after := searchSingleNoteRecord(t, s, id+1, key, "worktree", noteKey)
+			id += 2
+			if after.Value != before.Value || after.Priority != before.Priority || after.WrittenAt != before.WrittenAt {
+				t.Fatalf("note.write(%s) changed the stored record: before=%+v after=%+v", tc.name, before, after)
+			}
+		})
+	}
+
+	// An explicit empty string is valid, and all four allowed fields are accepted.
+	resp := callToolWithKey(t, s, id, key, "note.write", map[string]any{
+		"layer": "worktree",
+		"notes": []any{map[string]any{
+			"key":               "validation.full",
+			"value":             "",
+			"priority":          7,
+			"expose_to_workers": true,
+		}},
+	})
+	if !strings.HasPrefix(resp, "wrote 1 note") {
+		t.Fatalf("valid all-fields note.write = %q, want success", resp)
+	}
+	afterValid := searchSingleNoteRecord(t, s, id+1, key, "worktree", "validation.full")
+	if afterValid.Value != "" || afterValid.Priority != 7 || !afterValid.ExposeToWorkers {
+		t.Fatalf("valid all-fields record = %+v, want empty value, priority 7, expose_to_workers true", afterValid)
+	}
+}
+
 // TestNoteWorktreeLayerIsolatedAcrossWorktrees verifies the ticket's
 // headline cross-worktree isolation requirement AT WORKTREE GRANULARITY: a
 // worktree-layer note written under one linked worktree's session key is

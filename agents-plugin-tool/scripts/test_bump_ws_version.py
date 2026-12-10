@@ -60,7 +60,8 @@ class BumpVersionTest(unittest.TestCase):
             self.assertEqual(selected.stdout.strip(), "9.8.7-dev")
             workflow = (fixture / ".github/workflows/ws-mcp-release.yml").read_text()
             self.assertIn('scripts/build-release-assets.sh "$DISPATCH_VERSION"', workflow)
-            self.assertIn('node scripts/resolve-release-version.cjs "$versionInput"', workflow)
+            # Windows smoke runs the built asset; only the build script resolves versions.
+            self.assertNotIn("resolve-release-version.cjs", workflow)
             for package in ("agents-plugin-wsflow",):
                 for manifest in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json"):
                     self.assertEqual(json.loads((fixture / package / manifest).read_text())["version"], "9.8.7")

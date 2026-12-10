@@ -181,7 +181,9 @@ class SkillDispatchContractsTest(unittest.TestCase):
         ship = body("lead-ship")
         self.assertLess(ship.index("Lead steps: <step names> | none."),
                         ship.index("and return the result to resume the handler."))
-        self.assertNotIn("Lead steps", body("ship-handler"))
+        self.assertIn("Lead steps:", body("ship-handler"))
+        self.assertIn("Lead handoff", body("ship-handler"))
+        self.assertIn("stop (`blocked`)", body("ship-handler"))
         self.assertIn("delegates: false", body("ship-handler").split("---", 2)[1])
 
     def test_command_delegation_routes_before_hand_edits_with_write_authority(self):

@@ -24,7 +24,7 @@ const (
 		"  compaction. When a ticket queue you have read has a last-ID line above the\n" +
 		"  store's highest ID, send it as `<wb:floor id=\"...\"/>`."
 
-	lineTicketQueueBoard = "- Whiteboard mode: query queue IDs via `{{ns}}/whiteboard.query`; in one `{{ns}}/whiteboard.update`, `wb:add` missing open items with ticket IDs and `wb:floor` at last-ID.\n" +
+	lineTicketQueueBoard = "- Whiteboard mode: query queue IDs via `{{ns}}/whiteboard.query`, following `next: offset` until no `next:` remains; in one `{{ns}}/whiteboard.update`, `wb:add` missing open items with ticket IDs and `wb:floor` at last-ID.\n" +
 		"  Mirror settled answers via `wb:answer` and ticket; omit standalone chat ODQ response block."
 
 	whiteboardManualMandate = "### Whiteboard\n\n" +

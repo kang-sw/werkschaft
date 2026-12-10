@@ -317,9 +317,15 @@ func (r *Runner) loadClosedRecord(id string) (Record, bool) {
 }
 
 func (r *Runner) readClosedRecordFromStore(id string, s closedSummary) (Record, bool) {
+	return r.readAgentRecordFromStore(id, s.state.Backend)
+}
+
+// An unknown backend probes the durable store first, then the shared metadata
+// or legacy file store; a child backend does not determine its parent store.
+func (r *Runner) readAgentRecordFromStore(id, backend string) (Record, bool) {
 	var rec Record
 	var err error
-	if r.durableProcess(s.state.Backend) && r.durableRecords != nil {
+	if (backend == "" || r.durableProcess(backend)) && r.durableRecords != nil {
 		row, found, readErr := r.durableRecords.DurableAgentRecord(context.Background(), id)
 		err = readErr
 		if found && err == nil {

@@ -101,7 +101,7 @@ func NewConn(r io.Reader, w io.Writer, nonce Nonce, opts ConnOptions) *Conn {
 		opts.Keepalive = 60 * time.Second
 	}
 	if opts.Window <= 0 {
-		opts.Window = 256 << 10
+		opts.Window = DefaultWindow
 	}
 	if opts.Clock == nil {
 		opts.Clock = realClock{}
@@ -196,7 +196,7 @@ func (c *Conn) channelLocked(id uint32) *Channel {
 	if ch := c.channels[id]; ch != nil {
 		return ch
 	}
-	ch := &Channel{conn: c, id: id, credit: c.opts.Window, allowance: c.opts.Window}
+	ch := &Channel{conn: c, id: id, credit: c.opts.Window, allowance: c.opts.Window, maxCredit: c.opts.Window, maxAllowance: c.opts.Window}
 	ch.changed = sync.NewCond(&ch.mu)
 	c.channels[id] = ch
 	return ch
@@ -302,15 +302,82 @@ func (c *Conn) watch(ctx context.Context, ticker Ticker) {
 }
 
 type Channel struct {
-	conn              *Conn
-	id                uint32
-	mu                sync.Mutex
-	changed           *sync.Cond
-	writeMu           sync.Mutex
-	buf               []byte
-	credit, allowance int
-	eof, writeClosed  bool
-	reset             error
+	conn                    *Conn
+	id                      uint32
+	mu                      sync.Mutex
+	changed                 *sync.Cond
+	writeMu                 sync.Mutex
+	buf                     []byte
+	credit, allowance       int
+	maxCredit, maxAllowance int
+	eof, writeClosed        bool
+	reset                   error
+}
+
+// For each direction, sender credit + bytes in flight + receiver buffered
+// equals the negotiated window. Read returns exactly consumed bytes as credit,
+// so caps are never exceeded and RAM per channel is bounded by MaxBulkWindow.
+func clampBulkWindow(offer int) int {
+	if offer <= 0 {
+		return 0
+	}
+	return min(max(offer, DefaultWindow), MaxBulkWindow)
+}
+
+// reserveRecvWindow reserves allowance before the peer raises its send window.
+func (ch *Channel) reserveRecvWindow(w int) {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	w = min(w, MaxBulkWindow)
+	if w <= ch.maxAllowance {
+		return
+	}
+	ch.allowance += w - ch.maxAllowance
+	ch.maxAllowance = w
+	ch.changed.Broadcast()
+}
+
+// raiseSendCap permits a subsequent peer credit grant without minting credit.
+func (ch *Channel) raiseSendCap(w int) {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	w = min(w, MaxBulkWindow)
+	if w <= ch.maxCredit {
+		return
+	}
+	ch.maxCredit = w
+	ch.changed.Broadcast()
+}
+
+func (ch *Channel) grantRecvWindow(w int) error {
+	ch.mu.Lock()
+	w = min(w, MaxBulkWindow)
+	if w <= ch.maxAllowance {
+		ch.mu.Unlock()
+		return nil
+	}
+	delta := w - ch.maxAllowance
+	ch.allowance += delta
+	ch.maxAllowance = w
+	ch.changed.Broadcast()
+	ch.mu.Unlock()
+	// Publish allowance before the grant can let the peer send more data.
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], uint32(delta))
+	return ch.conn.send(frame{kind: FrameCredit, channel: ch.id, payload: b[:]})
+}
+
+// raiseSendWindow is valid only after the peer has reserved this window.
+func (ch *Channel) raiseSendWindow(w int) {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	w = min(w, MaxBulkWindow)
+	if w <= ch.maxCredit {
+		return
+	}
+	ch.credit += w - ch.maxCredit
+	ch.maxCredit = w
+	ch.changed.Broadcast()
 }
 
 func (ch *Channel) receive(f frame) error {
@@ -330,7 +397,7 @@ func (ch *Channel) receive(f frame) error {
 		ch.buf = append(ch.buf, f.payload...)
 	case FrameCredit:
 		n := uint64(binary.BigEndian.Uint32(f.payload))
-		if n > uint64(ch.conn.opts.Window-ch.credit) {
+		if n > uint64(ch.maxCredit-ch.credit) {
 			return errors.New("channel excess credit")
 		}
 		ch.credit += int(n)

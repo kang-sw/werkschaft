@@ -128,7 +128,35 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 			return err
 		}
 	}
-	if err := ch.conn.SendControl(Control{Type: ControlOpened, Channel: ch.id}); err != nil {
+	reply := Control{Type: ControlOpened, Channel: ch.id}
+	var fetchEntries []entry
+	codec, tier := "", TierOff
+	if req.Kind == "tar_pull" {
+		fetchEntries, err = scanTarPullEntries(ctx, root, rel, fetchFilters)
+		if err != nil {
+			return err
+		}
+		if req.Codec == CodecZstd {
+			tier = TierForLevel(req.CodecLevel)
+			if tier == TierOff {
+				tier = TierFastest
+			}
+			content, pre := classifyContent(fetchEntries, nil)
+			codec = chooseCodec(tier, content, pre)
+			reply.Codec = codec
+			if codec == CodecZstd {
+				reply.CodecLevel = tier.Level()
+			}
+		} else if req.Codec != "" {
+			codec = CodecNone
+			reply.Codec = CodecNone
+		}
+		if w := clampBulkWindow(req.BulkWindow); w > 0 {
+			ch.raiseSendWindow(w)
+			reply.BulkWindow = w
+		}
+	}
+	if err := ch.conn.SendControl(reply); err != nil {
 		return err
 	}
 	switch req.Kind {
@@ -141,7 +169,7 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	case "rsync_prepare":
 		return serveRsyncPrepare(ctx, ch, target, rel, workerExcludes, policy)
 	case "tar_pull":
-		return serveTarPull(ctx, ch, root, rel, fetchFilters)
+		return serveTarPull(ctx, ch, root, fetchEntries, codec, tier, req.WantStats)
 	}
 	return nil
 }

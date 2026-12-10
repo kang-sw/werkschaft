@@ -56,7 +56,7 @@ func TestCheckClassTakesAckAnswers(t *testing.T) {
 
 func TestQueryListsACheckLikeAnyItem(t *testing.T) {
 	st := checkBoard(t)
-	text := queryText(t, st, `{"topic":"t","depth":"summary"}`)
+	text := queryText(t, st, `{"topic":"t","depth":"summary","status":["open","answered","assumed","withdrawn","superseded","commented"]}`)
 	wantText(t, "check items", text, []string{
 		"(03) [open] [check] look at the draft",
 		"(04) [answered] [check] release notes",

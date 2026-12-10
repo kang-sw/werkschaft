@@ -106,7 +106,7 @@ type TicketInfo struct {
 	Skeletons          []string          `json:"skeletons,omitempty"`
 	Completed          string            `json:"completed,omitempty"`
 	Dropped            string            `json:"dropped,omitempty"`
-	ResultPresent     bool              `json:"result_present"`
+	ResultPresent      bool              `json:"result_present"`
 	UnresolvedPhases   []string          `json:"unresolved_phases,omitempty"`
 	Phases             []TicketPhase     `json:"phases,omitempty"`
 	MatchingSnippets   []string          `json:"matching_snippets,omitempty"`

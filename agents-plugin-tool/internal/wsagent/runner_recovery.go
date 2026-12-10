@@ -113,8 +113,10 @@ func (c *conv) mcpReported(servers []MCPServer, quiet bool) {
 		switch s.Status {
 		case MCPConnected:
 			c.mcpConnected(s.Name)
-		case MCPFailed:
-			failed = append(failed, s.Name)
+		default:
+			if s.Status == MCPFailed || c.mcpSeen[s.Name] {
+				failed = append(failed, s.Name)
+			}
 		}
 	}
 	c.syncHost(quiet)
@@ -128,6 +130,7 @@ func (c *conv) mcpReported(servers []MCPServer, quiet bool) {
 func (c *conv) clearProcessMCP() {
 	c.setStatus(func() { c.mcpBroken = nil })
 	c.mcpSeen, c.mcpChecking, c.mcpAgain, c.mcpAgainNames = nil, false, false, nil
+	c.mcpReconnectAttempted, c.mcpAgainRefresh = nil, nil
 }
 
 // mcpConnected marks server connected in this process.
@@ -144,15 +147,28 @@ func (c *conv) mcpConnected(server string) {
 
 // checkMCP reconnects the process's failed MCP servers in-stream, off the
 // loop, since a reconnect answers only once the server has started again:
-// failed when named, else those the harness's status report calls failed.
+// named by a failure or forced tool-table refresh, else non-connected
+// servers and previously seen servers absent from the status report.
 // A check already running takes the names into one more after it.
-func (c *conv) checkMCP(failed []string) {
+func (c *conv) checkMCP(failed []string, refresh ...string) {
+	refresh = slices.DeleteFunc(slices.Clone(refresh), func(s string) bool { return s == "" })
 	mc := controlsFor(c.proc).mcp
 	if mc == nil || c.closed {
 		return
 	}
+	for _, name := range refresh {
+		if c.mcpToolBroken == nil {
+			c.mcpToolBroken = map[string]bool{}
+		}
+		c.mcpToolBroken[name] = true
+	}
 	if c.mcpChecking {
 		c.mcpAgain = true
+		for _, name := range refresh {
+			if !slices.Contains(c.mcpAgainRefresh, name) {
+				c.mcpAgainRefresh = append(c.mcpAgainRefresh, name)
+			}
+		}
 		for _, name := range failed {
 			if !slices.Contains(c.mcpAgainNames, name) {
 				c.mcpAgainNames = append(c.mcpAgainNames, name)
@@ -162,9 +178,19 @@ func (c *conv) checkMCP(failed []string) {
 	}
 	c.mcpChecking = true
 	proc := c.proc
+	// Snapshot loop-owned state before the asynchronous status request.
+	var seen []string
+	for name := range c.mcpSeen {
+		seen = append(seen, name)
+	}
 	go func() {
 		var status []MCPServer
-		names := failed
+		names := slices.Clone(failed)
+		for _, name := range refresh {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
 		if len(names) == 0 {
 			st, err := mc.MCPStatus()
 			if err != nil {
@@ -173,13 +199,38 @@ func (c *conv) checkMCP(failed []string) {
 			}
 			status = st
 			for _, s := range st {
-				if s.Status == MCPFailed {
+				if s.Status != MCPConnected {
 					names = append(names, s.Name)
+				}
+			}
+			for _, name := range seen {
+				if mcpStatusOf(st, name) != MCPConnected && !slices.Contains(names, name) {
+					names = append(names, name)
 				}
 			}
 		}
 		recovered := map[string]bool{}
 		for _, name := range names {
+			// A repeated missing-tool report proves that reconnect did not
+			// restore this process's tools. Fall back to the bounded restart.
+			attempt := false
+			c.do(func() {
+				if c.proc != proc {
+					return
+				}
+				if slices.Contains(refresh, name) && c.mcpReconnectAttempted[name] {
+					return
+				}
+				if c.mcpReconnectAttempted == nil {
+					c.mcpReconnectAttempted = map[string]bool{}
+				}
+				c.mcpReconnectAttempted[name] = true
+				attempt = true
+			})
+			if !attempt {
+				recovered[name] = false
+				continue
+			}
 			err := mc.ReconnectMCP(name)
 			if err == nil {
 				// The reconnect answered; the status report says whether
@@ -226,9 +277,9 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 	c.syncHost(false)
 	c.changed(false)
 	if c.mcpAgain {
-		names := c.mcpAgainNames
-		c.mcpAgain, c.mcpAgainNames = false, nil
-		c.checkMCP(names)
+		names, refresh := c.mcpAgainNames, c.mcpAgainRefresh
+		c.mcpAgain, c.mcpAgainNames, c.mcpAgainRefresh = false, nil, nil
+		c.checkMCP(names, refresh...)
 	}
 	if !c.turn {
 		c.restartIfDue()
@@ -251,6 +302,10 @@ func mcpStatusOf(status []MCPServer, server string) string {
 // (mcpConnected) asks for none.
 func (c *conv) mcpRestartDue() bool {
 	for _, name := range c.mcpBroken {
+		// Transport-connected cannot prove an evicted tool table recovered.
+		if c.mcpToolRestarted[name] {
+			continue
+		}
 		if c.mcpSeen[name] || !c.mcpRestarted[name] {
 			return true
 		}
@@ -289,6 +344,12 @@ func (c *conv) restartIfDue() bool {
 	}
 	for _, name := range c.mcpBroken {
 		c.mcpRestarted[name] = true
+		if c.mcpToolBroken[name] {
+			if c.mcpToolRestarted == nil {
+				c.mcpToolRestarted = map[string]bool{}
+			}
+			c.mcpToolRestarted[name] = true
+		}
 	}
 	if err := c.restartProcess(); err != nil {
 		if rotationPending(err) != nil {

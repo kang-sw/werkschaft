@@ -17,7 +17,9 @@ func TestProcessControlsMatchTheLaunchedProcess(t *testing.T) {
 		proc Process
 		want []string
 	}{
-		{"claude worker", claudeProcess{}, []string{"steer"}},
+		{"claude worker", claudeProcess{}, []string{"mcp", "steer"}},
+		{"claude ephemeral", claudeProcess{ephemeral: true}, []string{"steer"}},
+		{"claude research", claudeProcess{streamProcess: newStreamProcess(newClaudeMapper(StartSpec{WebResearchOnly: true}), claudeProtocol{})}, []string{"steer"}},
 		{"claude lead", claudeProcess{lead: true}, []string{"approval", "mode", "mcp", "steer"}},
 		{"minimal process", &fakeProc{}, nil},
 		{"optional fake", fakeSteerProc{&fakeProc{}}, []string{"steer", "reports"}},
@@ -85,5 +87,15 @@ func TestProcessControlsKeepCommandAndModeFallbacks(t *testing.T) {
 	claude := controlsFor(claudeProcess{lead: true})
 	if err := claude.setPermissionMode(""); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("Claude empty mode = %v", err)
+	}
+}
+
+func TestClaudeEphemeralMCPUnsupported(t *testing.T) {
+	p := claudeProcess{ephemeral: true}
+	if _, err := p.MCPStatus(); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("MCPStatus: %v", err)
+	}
+	if err := p.ReconnectMCP("ws"); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("ReconnectMCP: %v", err)
 	}
 }

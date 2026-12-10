@@ -89,7 +89,7 @@ var ChildSafeWSTools = []string{
 	"tickets.template",
 	"tickets.checklist",
 	"tickets.verify",
-	"config.resolve_agent",
+	"config.resolve_agent", "config.get", "config.list",
 	"infra.read",
 	"convention.read",
 	"playbook.read",

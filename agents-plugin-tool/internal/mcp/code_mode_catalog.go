@@ -277,7 +277,23 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 				guidance = "Write plain ES6+ JS; use ws/do to batch pack-confined reads, edits, previews and captures. Destructive studio.file_delete must be called directly, outside ws/do."
 				signatures = s.renderRigStudioCodeCatalog(visible)
 			}
-			body := guidance + "\n" + codeModeStateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + s.renderTier2BriefIndex(visible, ck.CompanionRole)
+			stateGuidance := codeModeStateGuidance
+			stateCaller := entry
+			if !found {
+				stateCaller = sessionEntry{scope: roleLeaf}
+			}
+			auth := s.doStateAuthority(stateCaller)
+			if !auth.GlobalWrite {
+				stateGuidance = strings.Replace(stateGuidance, "get,getWithRev,set,del,update,keys", "get,getWithRev,keys", 1)
+				stateGuidance = strings.Replace(stateGuidance, "project-scoped, CAS via `expectedRev` or `update`", "project-scoped, read-only", 1)
+			}
+			if !auth.LocalWrite {
+				stateGuidance = strings.Replace(stateGuidance, "get,set,del,keys,clear", "get,keys", 1)
+			}
+			if !auth.GlobalRead && !auth.LocalRead {
+				stateGuidance = "Persistent JSON state is unavailable for this role."
+			}
+			body := guidance + "\n" + stateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + s.renderTier2BriefIndex(visible, ck.CompanionRole)
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {

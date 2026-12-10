@@ -1699,6 +1699,21 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	started := false
 	var old Record
 	err = c.sendStandalonePrompt(false, func() error {
+		if req.target != nil && (c.r.durableProcess(rec.Backend) || c.r.durableProcess(req.target.backend)) {
+			// This callback also runs after asynchronous pooled summaries. Hold
+			// one admission across retirement, direct startLead and authority
+			// transfer; nested durable admissions would deadlock Full Quit.
+			release, err := c.r.admitDurableTransition()
+			if err != nil {
+				return err
+			}
+			defer release()
+		}
+		if req.target != nil && c.r.durableProcess(rec.Backend) {
+			if err := c.ackInboxClaims(); err != nil {
+				return fmt.Errorf("acknowledge switched session input: %w", err)
+			}
+		}
 		started = true
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: trigger})
@@ -1709,15 +1724,19 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			return fmt.Errorf("retire session holder: %w", err)
 		}
 
+		if req.target != nil {
+			c.r.revokeToken(rec.ReplyID)
+		}
+
 		noteBefore := c.compactNote
 		var switchState *harnessSwitchState
 		if req.target != nil {
 			switchState = c.beginHarnessSwitch(req.target)
 		}
 
-		// Launch with an empty native binding and keep the prior on-disk
-		// SessionID/SessionFile intact until both startLead and
-		// commitAuditCheckpoint succeed, so a failed rotation rolls back cleanly.
+		// Durable targets use the staged journal ID; external targets launch
+		// with an empty native binding. The source stays authoritative on disk
+		// until launch and checkpoint commit both succeed.
 		// Rotation may spend time retiring the holder. Refresh a global
 		// pending choice immediately before consuming it; explicit SwitchNow
 		// keeps its admission cursor and commits that choice only on success.
@@ -1725,7 +1744,10 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			c.reconcileAdoptedAccountSlot()
 		}
 		fresh := c.record()
-		fresh.SessionID, fresh.SessionFile = "", ""
+		if req.target == nil || !c.r.durableProcess(req.target.backend) {
+			fresh.SessionID = ""
+		}
+		fresh.SessionFile = ""
 		pendingSlot := ""
 		if req.target == nil {
 			if req.targetSlotID != "" {
@@ -1750,6 +1772,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			start = c.startWorker
 		}
 		if err := start(fresh, rp.Definition, false); err != nil {
+			if req.target != nil {
+				c.r.revokeToken(rec.ReplyID)
+			}
 			c.rollbackHarnessSwitch(switchState, noteBefore)
 			return fmt.Errorf("start fresh session: %w", err)
 		}
@@ -1759,6 +1784,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			if err := committer.commitAuditCheckpoint(context.Background(), id, cut); err != nil {
 				c.compactNote = noteBefore
 				retireErr := c.retireCompactionProcess()
+				if req.target != nil {
+					c.r.revokeToken(rec.ReplyID)
+				}
 				c.rollbackHarnessSwitch(switchState, noteBefore)
 				return errors.Join(fmt.Errorf("commit compaction audit checkpoint: %w", err), retireErr)
 			}
@@ -1780,6 +1808,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			// publishing a falsely completed compaction.
 			if err := c.commitHarnessSwitch(switchState, req.target, pending); err != nil {
 				retireErr := c.retireCompactionProcess()
+				if req.target != nil {
+					c.r.revokeToken(rec.ReplyID)
+				}
 				c.rollbackHarnessSwitch(switchState, noteBefore)
 				return errors.Join(fmt.Errorf("persist switched record: %w", err), retireErr)
 			}
@@ -1863,6 +1894,8 @@ func (c *conv) retireCompactionProcess() error {
 	c.clearProcessMCP()
 	c.clearWorkerRejoin()
 	if proc != nil {
+		// Werk Close joins the loop (including its callbacks) before switch
+		// staging can mutate c.rec. Actor-owned events cannot run in this call.
 		_ = proc.Close()
 		if audited, ok := proc.(interface{ waitForAudit() }); ok {
 			audited.waitForAudit()

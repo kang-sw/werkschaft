@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -145,15 +146,22 @@ func TestHostedLeadInstalledCatalogCompactionAndRestart(t *testing.T) {
 		return ready
 	})
 	c = h.runner.conv(id)
-	if hash, known := h.runner.InstalledCatalogHash(id); known || hash != "" {
+	if hash, known := h.runner.InstalledCatalogHash(id); !known || hash != "abcdef012345" {
 		t.Fatalf("installed catalog reader after attach = %q, %v", hash, known)
 	}
 	c.doT(t, func(failf func(string, ...any)) {
-		if c.installedCatalogHash != "" {
-			failf("attach retained unknown launch hash")
+		if c.installedCatalogHash != "abcdef012345" {
+			failf("attach did not recover launch hash")
 		}
 		if got := c.renderPendingNote(compactionRestoreMarker); !strings.Contains(got, changed) {
 			failf("attach: %s", got)
+		}
+		bundle = full
+		if got := c.renderPendingNote(compactionRestoreMarker); !strings.Contains(got, "status=\"current\"") || strings.Contains(got, "launch catalog") {
+			failf("attach matching: %s", got)
+		}
+		if got := c.renderPendingNote(restartRestoreMarker); !strings.Contains(got, full) {
+			failf("attach restart: %s", got)
 		}
 	})
 }
@@ -261,5 +269,27 @@ func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
 	}
 	if got[2].permission != PermissionReadOnly || got[2].hasSpawnPB {
 		t.Errorf("delegates:false worker call = %+v, want read-only without agent.spawn_playbook", got[2])
+	}
+}
+
+func TestToolCatalogReadInstalledInstructions(t *testing.T) {
+	for _, tt := range []struct{ name, text, want string }{
+		{"missing", "", ""},
+		{"untagged", "manual", ""},
+		{"tagged", `<tool-catalog hash="abcdef012345">
+catalog
+</tool-catalog>`, "abcdef012345"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.name != "missing" {
+				if err := os.WriteFile(filepath.Join(dir, "instructions.md"), []byte(tt.text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := readInstalledCatalogHash(dir); got != tt.want {
+				t.Fatalf("hash=%q, want %q", got, tt.want)
+			}
+		})
 	}
 }

@@ -1060,7 +1060,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.",
+    "description": "Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file, 25 seconds). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1084,7 +1084,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Basename glob; supports single-level {a,b} alternation.",
+          "description": "Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go).",
           "type": "string"
         },
         "limit": {
@@ -1135,7 +1135,7 @@
     "name": "fs.grep"
   },
   {
-    "description": "Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 100000 entries; ignore reads also consume the file/byte caps, and unreadable or \u003e1 MiB ignore files are skipped.",
+    "description": "Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 25 seconds or 100000 entries; ignore reads also consume the file/byte caps, and unreadable or \u003e1 MiB ignore files are skipped.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1192,7 +1192,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Optional basename glob; supports single-level {a,b} alternation.",
+          "description": "Optional basename glob; supports {a,b}, comma lists, and !negation.",
           "type": "string"
         },
         "path": {
@@ -2858,6 +2858,18 @@
         "last": {
           "type": "integer"
         },
+        "limit": {
+          "description": "Default 20, max 100.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Default 16384 (1024..65536); panel/entry uncapped.",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Item page start; default 0.",
+          "type": "integer"
+        },
         "panel": {
           "type": "string"
         },
@@ -2883,7 +2895,8 @@
               },
               "type": "array"
             }
-          ]
+          ],
+          "description": "Topic items default open."
         },
         "text": {
           "type": "string"
@@ -5747,7 +5760,7 @@
           "type": "string"
         },
         "payload": {
-          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview.",
+          "description": "Optional whiteboard.query payload (topic, ids, status, text, depth, offset, limit, max_bytes); omit for the overview.",
           "type": "object"
         },
         "session_id": {

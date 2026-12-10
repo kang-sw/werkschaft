@@ -40,7 +40,7 @@ declare namespace ws {
     /**
      * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * @brief Run Bash via cmd. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
     function shell(args: {
       /** Session key. */
@@ -80,7 +80,7 @@ declare namespace ws {
     /**
      * Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * @brief Run exe and args. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
     function run(args: {
       /** Program on PATH or path. */
@@ -290,7 +290,7 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
+     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file, 25 seconds). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
      * @tier 2
      * @brief Search text files with optional context, file/count modes, and structured paging.
      */
@@ -301,7 +301,7 @@ declare namespace ws {
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** Basename glob; supports single-level {a,b} alternation. */
+      /** Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go). */
       glob?: string;
       /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
       mode?: "content" | "files" | "count";
@@ -329,7 +329,7 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped.
+     * Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 25 seconds or 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped.
      * @tier 2
      * @brief Find paths recursively with glob patterns, Git ignore rules and sorted paging.
      */
@@ -370,7 +370,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Optional basename glob; supports single-level {a,b} alternation.
+       * Optional basename glob; supports {a,b}, comma lists, and !negation.
        */
       glob?: string;
       /**
@@ -455,7 +455,7 @@ declare namespace ws {
     /**
      * Fetch one public HTTP or HTTPS URL and return bounded readable text (HTML reduced to text, private and loopback addresses refused, no cookies or credentials sent).
      * @tier 2
-     * @brief Fetch one public HTTP or HTTPS URL and return bounded readable text (HTML reduced to text, private and loopback addresses refused, no cookies or credentials sent).
+     * @brief Fetch one public HTTP or HTTPS URL and return bounded readable text.
      */
     function fetch(args: {
       /**

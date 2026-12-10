@@ -52,7 +52,7 @@ func TestWave2dFeatureGates(t *testing.T) {
 		if slices.Contains(features, wslockremote.FeatureMaxCPU) != (goos == "windows") {
 			t.Fatal(goos, features)
 		}
-		for _, token := range []string{wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureFetchFilter} {
+		for _, token := range []string{wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureFetchFilter, wslockremote.FeatureTransferZstd, wslockremote.FeatureBulkMuxWindow, wslockremote.FeatureTarLazyHash} {
 			if !slices.Contains(features, token) {
 				t.Fatal(goos, token)
 			}

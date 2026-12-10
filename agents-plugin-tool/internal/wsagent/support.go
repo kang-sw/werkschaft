@@ -380,7 +380,7 @@ func (s *Support) harnesses() []SupportHarness {
 		reg := s.opts.Runner.opts.Backends[h.Harness]
 		h.Lead = reg.LeadProfile != ""
 		h.DashboardControl = h.Lead
-		h.HarnessSwitch = h.Lead && !s.opts.Runner.durableProcess(h.Harness)
+		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)
 		h.ApprovalCapabilities = reg.ApprovalCapabilities
 		h.PermissionModes = append([]string(nil), reg.PermissionModes...)
 		h.PermissionLevels = s.leadPermissionLevels(h.Harness)
@@ -684,7 +684,7 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 	sort.Strings(names)
 	for _, name := range names {
 		reg := s.opts.Runner.opts.Backends[name]
-		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, HarnessSwitch: !s.opts.Runner.durableProcess(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
+		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
 		h.PermissionLevels = s.leadPermissionLevels(name)
 		h.Available, h.Error = supportBackendAvailability(name, reg.Backend)
 		hs = append(hs, h)
@@ -1037,4 +1037,10 @@ func (s *Support) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	default:
 		http.Error(w, "unknown support route", http.StatusNotFound)
 	}
+}
+
+// harnessSwitchSupported mirrors durable switch admission: a daemon metadata
+// store is required to transfer runnable authority between record tables.
+func (r *Runner) harnessSwitchSupported(backend string) bool {
+	return r != nil && (!r.durableProcess(backend) || r.meta != nil)
 }

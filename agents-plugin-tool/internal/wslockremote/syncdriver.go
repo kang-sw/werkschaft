@@ -28,6 +28,7 @@ type SyncPlan struct {
 	LocalRsync                         string
 	Hello                              Control
 	Transport                          ControlTransport
+	Tuner                              TransferTuner
 	now                                func() time.Time // nil uses time.Now
 	forceContentCheck                  bool
 }
@@ -102,7 +103,9 @@ func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 	return PushSync(ctx, p.Transport, SyncOptions{LocalRoot: p.LocalRoot, Dirs: p.Dirs,
 		Excludes: p.Excludes, RemoteLinkRoots: linkRoots, Transport: d.Name(), BridgeExe: p.BridgeExe,
 		Rsync: p.LocalRsync, SymlinkPolicy: p.SymlinkPolicy,
-		ContentCheck: p.forceContentCheck || HasFeature(p.Hello.Features, FeatureSyncV2)})
+		ContentCheck: p.forceContentCheck || (HasFeature(p.Hello.Features, FeatureSyncV2) && !HasFeature(p.Hello.Features, FeatureTarLazyHash)),
+		LazyHash:     !p.forceContentCheck && HasFeature(p.Hello.Features, FeatureTarLazyHash),
+		Features:     p.Hello.Features, Tuner: p.Tuner, now: p.now})
 }
 
 type noneSyncDriver struct{}
@@ -120,12 +123,23 @@ var syncDriverRegistry = map[string]SyncDriver{
 	SyncDriverExternal: externalSyncDriver{},
 }
 
-// SelectSyncDriver returns ordered candidates. Peers without both sync features
-// retain Wave 1's mux choice; capable peers prefer direct rsync, then sftp,
-// falling back to tar only on safe pre-mutation sftp failures.
+// SelectSyncDriver returns ordered candidates using configured auto compression.
 func SelectSyncDriver(profileDriver string, hello Control, localRsync string) ([]SyncDriver, error) {
+	return SelectSyncDriverWithCompression(profileDriver, hello, localRsync, CompressionAuto)
+}
+
+// SelectSyncDriverWithCompression prefers tar for auto selection when the peer
+// supports sync v2, zstd, bulk windows and tar lazy hashing and configured
+// compression is enabled. Adaptive TierOff retains this route to keep sampling.
+// Otherwise auto keeps the legacy mux choice or direct rsync, sftp, tar order.
+// Explicit driver preferences are unchanged.
+func SelectSyncDriverWithCompression(profileDriver string, hello Control, localRsync, compression string) ([]SyncDriver, error) {
 	v2 := HasFeature(hello.Features, FeatureSyncV2) && HasFeature(hello.Features, FeatureSyncSftp)
 	if profileDriver == "" || profileDriver == SyncDriverAuto {
+		if v2 && compression != CompressionOff && HasFeature(hello.Features, FeatureTransferZstd) &&
+			HasFeature(hello.Features, FeatureBulkMuxWindow) && HasFeature(hello.Features, FeatureTarLazyHash) {
+			return []SyncDriver{muxSyncDriver(SyncDriverTar)}, nil
+		}
 		if !v2 {
 			return []SyncDriver{muxSyncDriver(ChooseTransport(localRsync, hello.HasRsync))}, nil
 		}

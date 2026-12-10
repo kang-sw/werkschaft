@@ -51,9 +51,9 @@ func TestDesktopPackagingMatrixAndLaunchContract(t *testing.T) {
 }
 
 func TestWindowsReleaseResourcesPrecedeMetadataHash(t *testing.T) {
+	// Release builds Windows executables only through build-release-assets.sh, where ordering is checked.
 	for _, file := range []string{
 		filepath.Join("scripts", "build-release-assets.sh"),
-		filepath.Join("..", ".github", "workflows", "ws-mcp-release.yml"),
 		filepath.Join("..", ".github", "workflows", "ws-canary.yml"),
 	} {
 		data, err := os.ReadFile(filepath.Join("..", "..", file))
