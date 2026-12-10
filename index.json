@@ -598,7 +598,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-10T13:05:09Z"
+        "touched_at": "2026-12-10T13:05:27Z",
+        "impl": {
+          "branch": "impl/develop/mango-sedan-trump"
+        }
       }
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
