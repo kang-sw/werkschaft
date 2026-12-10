@@ -407,3 +407,60 @@ func (w *jobEcoQoSWatcher) stop() error {
 	})
 	return closeErr
 }
+
+// x/sys/windows v0.30.0 defines the information class but not its payload.
+// Value is the union's Weight (1..9) or CpuRate (percent * 100).
+type jobObjectCPURateControlInformation struct {
+	ControlFlags uint32
+	Value        uint32
+}
+
+// Query before changing the class so containment, breakaway, affinity and every
+// other existing limit survive. Each control is attempted independently.
+func applyElasticJobQoS(
+	plan elasticQoSPlan,
+	query func(*windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error,
+	setLimits func(windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error,
+	setRate func(jobObjectCPURateControlInformation) error,
+) error {
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	priorityErr := query(&limits)
+	if priorityErr == nil {
+		limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS
+		limits.BasicLimitInformation.PriorityClass = plan.priorityClass
+		priorityErr = setLimits(limits)
+	}
+	if priorityErr != nil {
+		priorityErr = fmt.Errorf("job priority class: %w", priorityErr)
+	}
+	rateErr := setRate(jobObjectCPURateControlInformation{plan.rateFlags, plan.rateValue})
+	if rateErr != nil {
+		rateErr = fmt.Errorf("job CPU rate: %w", rateErr)
+	}
+	return errors.Join(priorityErr, rateErr)
+}
+
+func (d *windowsDomain) applyElasticQoS(plan elasticQoSPlan) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// Close may run before the holder monitor joins. Never use a stale handle:
+	// Windows can reuse its numeric value for an unrelated object immediately.
+	if d.closed || d.job == 0 {
+		return nil
+	}
+	return applyElasticJobQoS(plan,
+		func(limits *windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+			return windows.QueryInformationJobObject(d.job, windows.JobObjectExtendedLimitInformation,
+				uintptr(unsafe.Pointer(limits)), uint32(unsafe.Sizeof(*limits)), nil)
+		},
+		func(limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+			_, err := windows.SetInformationJobObject(d.job, windows.JobObjectExtendedLimitInformation,
+				uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+			return err
+		},
+		func(rate jobObjectCPURateControlInformation) error {
+			_, err := windows.SetInformationJobObject(d.job, windows.JobObjectCpuRateControlInformation,
+				uintptr(unsafe.Pointer(&rate)), uint32(unsafe.Sizeof(rate)))
+			return err
+		})
+}

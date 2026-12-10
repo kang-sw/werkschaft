@@ -1,7 +1,6 @@
 package wslock
 
 import (
-	"runtime"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsostelemetry"
@@ -90,7 +89,8 @@ func (a *Lease) cooldownConflict(o laneOccupancy) bool {
 }
 
 func keepSamplerWhileHeld(l *Lease) bool {
-	return runtime.GOOS == "windows" && l.elastic != nil
+	_, ok := l.domain.(elasticQoSDomain)
+	return l.elastic != nil && ok
 }
 
 func (a *Lease) closeSampler() {

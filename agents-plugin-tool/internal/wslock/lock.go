@@ -67,7 +67,8 @@ type Options struct {
 	Clock func() time.Time
 	// HostSampler opens the elastic admission sampler, lazily and at most once
 	// per attempt (3293); nil selects wsostelemetry.NewHostSampler.
-	HostSampler func() wsostelemetry.Sampler
+	HostSampler     func() wsostelemetry.Sampler
+	elasticQoSTicks elasticQoSTicks
 }
 type Event struct {
 	Kind, Attempt string
@@ -500,7 +501,9 @@ type Lease struct {
 	elastic    *EffectiveElastic
 	guardPath  bool
 	// Reused by the Windows held QoS monitor after admission.
-	sampler wsostelemetry.Sampler
+	sampler          wsostelemetry.Sampler
+	qosStop, qosDone chan struct{}
+	qosStopOnce      sync.Once
 }
 
 func (a *Lease) publish(phase string) error {
@@ -814,6 +817,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 					return nil, err
 				}
 				l.event("Acquired", a.entry.id, identity)
+				a.startElasticQoS(ctx)
 				return a, nil
 			}
 		}
@@ -857,6 +861,8 @@ func (a *Lease) finish() error {
 	return nil
 }
 func (a *Lease) Release() error {
+	// Join before Empty/finish: the monitor owns the sampler and touches the domain.
+	a.stopElasticQoS()
 	if a.released {
 		return nil
 	}

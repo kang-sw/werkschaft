@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 	"time"
 
@@ -199,11 +198,8 @@ func TestElasticGuardAdmissionAndRejections(t *testing.T) {
 			if f.opens != 1 {
 				t.Fatal("sampler opens", f.opens)
 			}
-			wantClose := 1
-			if kind == "pass" && runtime.GOOS == "windows" {
-				wantClose = 0
-			}
-			if f.sampler.closes != wantClose {
+			// fakeDomain has no held QoS capability, including on Windows.
+			if f.sampler.closes != 1 {
 				t.Fatal("sampler closes", f.sampler.closes)
 			}
 			if a != nil {
