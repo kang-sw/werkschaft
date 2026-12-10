@@ -349,7 +349,14 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     assert.equal(await page.locator('.rsa-range:visible').count(),0);
     const idleCount=capturePosts();
     await page.keyboard.press('1');
-    await page.keyboard.press('Meta+s'); await page.keyboard.press('Control+s');
+    // Test range modifier guards without persisting this deliberately dirty
+    // fixture through the independent global Save shortcut.
+    const saveDisabled = await page.locator('#btnSave').evaluate(button=>{const disabled=button.disabled;button.disabled=true;return disabled;});
+    try {
+      await page.keyboard.press('Meta+s'); await page.keyboard.press('Control+s');
+    } finally {
+      await page.locator('#btnSave').evaluate((button,disabled)=>{button.disabled=disabled;},saveDisabled);
+    }
     // A subsequent handled marker is an event-order barrier for the idle keys.
     assert.equal(await page.locator('.rsa-range:visible').count(),0);
     await page.keyboard.press('s');
