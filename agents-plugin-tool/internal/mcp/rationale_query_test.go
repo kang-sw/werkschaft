@@ -353,8 +353,30 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 			if !json.Valid([]byte(text)) || !strings.Contains(text, `"truncated":true`) || !strings.Contains(text, "record entries omitted") {
 				t.Fatalf("JSON shape: %s", text)
 			}
-		} else if !strings.Contains(text, "record entries omitted") || !strings.HasSuffix(text, "duplicates)\n") {
-			t.Fatalf("text footer: %s", text)
+			var got struct {
+				Threads []struct {
+					Records []struct {
+						Text string `json:"text"`
+					} `json:"records"`
+				} `json:"threads"`
+			}
+			if err := json.Unmarshal([]byte(text), &got); err != nil {
+				t.Fatalf("JSON decode: %v", err)
+			}
+			kept := 0
+			for _, th := range got.Threads {
+				kept += len(th.Records)
+			}
+			if kept == 0 {
+				t.Fatal("JSON budget retained no rationale records; want at least one record beyond the footer")
+			}
+		} else {
+			if !strings.Contains(text, "record entries omitted") || !strings.HasSuffix(text, "duplicates)\n") {
+				t.Fatalf("text footer: %s", text)
+			}
+			if !strings.Contains(text, "thread: 260701-feat-budget-") {
+				t.Fatalf("text budget retained no rationale records: %s", text)
+			}
 		}
 	}
 }
