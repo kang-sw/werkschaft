@@ -191,6 +191,7 @@ func (c *conv) update(fn func(rec *Record)) error {
 	c.syncStateLocked()
 	c.mu.Unlock()
 	if c.deferRecordPersist {
+		c.recordDirty = true
 		return nil
 	}
 	return c.persistRecord()

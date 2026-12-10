@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -517,8 +518,11 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.syncStateLocked()
 	c.mu.Unlock()
 	c.deferRecordPersist = false
-	externallyDirtied := !s.prevRecordDirty && c.recordDirty
-	if externallyDirtied {
+	// Retiring the source holder can also leave recordDirty set before the
+	// target launch. Flush that source-side state together with any record
+	// update deferred while the switch window was open; otherwise a rollback
+	// can restore memory while losing the source authority's latest fields.
+	if c.recordDirty {
 		_ = c.persistRecord()
 	}
 	c.wmu.Unlock()
@@ -729,7 +733,17 @@ func (c *conv) persistHarnessSwitch(sourceBackend string) error {
 	if c.r.durableProcess(sourceBackend) == c.r.durableProcess(c.record().Backend) {
 		return c.persistRecord()
 	}
-	err := c.r.transferAgentRecord(c.dir, c.record())
+	rec := c.record()
+	if c.onPersistRecord != nil {
+		if err := c.onPersistRecord(rec); err != nil {
+			if c.r != nil && c.r.opts.Log != nil {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
+			}
+			c.recordDirty = true
+			return err
+		}
+	}
+	err := c.r.transferAgentRecord(c.dir, rec)
 	c.recordDirty = err != nil
 	return err
 }
