@@ -93,6 +93,7 @@ type companionClipEntry struct {
 	Kind        string
 	File        string
 	Description string
+	Tags        []string
 	Expression  string
 	Prop        string
 	Expose      bool
