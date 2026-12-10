@@ -126,7 +126,6 @@ func TestQueryPageContractOversizedParts(t *testing.T) {
 	for _, title := range []bool{false, true} {
 		st := pageContractBoard(2, false, strings.Repeat("界\n", 2000))
 		field := "rationale"
-		part := "    rationale: " + strings.ReplaceAll(st.Items[0].Rationale, "\n", "\n    ") + "\n"
 		if title {
 			st.Items[0].Title = st.Items[0].Rationale
 			field = "title"
@@ -144,15 +143,23 @@ func TestQueryPageContractOversizedParts(t *testing.T) {
 			if !reflect.DeepEqual(out.PrintedIDs, []int{1}) {
 				t.Fatal(out.PrintedIDs)
 			}
-			wantText(t, "detail hint", out.Text, []string{`fields: ["rationale"]`, fmt.Sprintf("(%d bytes)", len(part))}, nil)
+			wantText(t, "detail hint", out.Text, []string{`fields: ["rationale"]`, "(8000 bytes)"}, nil)
 		}
 	}
 	st := pageContractBoard(1, false, strings.Repeat("x", 70000))
 	text := queryText(t, st, `{"id":1,"fields":["rationale"],"max_bytes":65536}`)
-	wantText(t, "over maximum", text, []string{"(70016 bytes)", `fields: ["rationale"]`}, nil)
+	wantText(t, "over maximum", text, []string{"(70000 bytes)", `fields: ["rationale"]`}, nil)
 	if len(text) > 65536 {
 		t.Fatal(len(text))
 	}
+	st = pageContractBoard(1, false, "")
+	st.Items[0].AnswerQuote = strings.Repeat("\"界\n", 2000)
+	text = queryText(t, st, `{"id":1,"fields":["answer_quote"],"max_bytes":1024}`)
+	wantText(t, "quote stored bytes", text, []string{"cut inside answer_quote (10000 bytes)"}, nil)
+	if len(text) > 1024 || !utf8.ValidString(text) {
+		t.Fatal("invalid capped quote")
+	}
+
 }
 
 func TestQueryPageContractZeroMatchHeaderPriority(t *testing.T) {
@@ -238,5 +245,55 @@ func TestQueryPageContractDefaults(t *testing.T) {
 	}
 	for _, raw := range []string{`{"id":2}`, `{"ids":[2]}`, `{"text":"settled","depth":"items"}`, `{"topic":"a","text":"settled","status":"answered"}`} {
 		wantText(t, raw, queryText(t, st, raw), []string{"(02) [answered]"}, nil)
+	}
+}
+
+// Compare against the original greedy renderer, including the exact changing
+// footer and fresh item quote dedupe on each candidate.
+func TestQueryPageZeroHeadersMatchGreedyRenderer(t *testing.T) {
+	r := QueryResult{Depth: DepthFull, Limit: 20, Total: 2}
+	for i := 0; i < 12; i++ {
+		r.Topics = append(r.Topics, QueryTopic{Label: fmt.Sprintf("zero-%d", i), Body: strings.Repeat("界", 10+i*7)})
+		if i == 4 || i == 8 {
+			r.Topics = append(r.Topics, QueryTopic{Label: "items", Items: []Item{{ID: i, Status: StatusOpen, Title: "title", AnswerQuote: "shared quote"}}})
+		}
+	}
+	notice := func(cut int) string {
+		if cut == 0 {
+			return ""
+		}
+		return plural(cut, "topic") + ` without matching items cut, listed by depth: "topics"`
+	}
+	render := func(zeros map[int]bool, cut int) QueryOutput {
+		parts := itemQueryParts(r, nil, zeros)
+		text := queryPartsText(parts) + queryFooter(r, 2, notice(cut))
+		return QueryOutput{Text: text, PrintedIDs: queryPrintedIDs(parts, len(text))}
+	}
+	for budget := 1024; budget <= 5000; budget++ {
+		r.MaxBytes = budget
+		want := render(nil, 0)
+		if len(want.Text) > budget {
+			zeros := map[int]bool{}
+			cut := 12
+			if len(render(zeros, cut).Text) > budget {
+				t.Fatal("fixture item page does not fit")
+			}
+			for i, topic := range r.Topics {
+				if len(topic.Items) > 0 {
+					continue
+				}
+				zeros[i] = true
+				if len(render(zeros, cut-1).Text) <= budget {
+					cut--
+				} else {
+					delete(zeros, i)
+				}
+			}
+			want = render(zeros, cut)
+		}
+		got := FormatQueryOutput(r)
+		if !reflect.DeepEqual(got, want) || len(got.Text) > budget || !utf8.ValidString(got.Text) {
+			t.Fatalf("budget %d: got %#v want %#v", budget, got, want)
+		}
 	}
 }

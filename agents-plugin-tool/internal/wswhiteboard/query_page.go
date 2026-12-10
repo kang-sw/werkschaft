@@ -46,8 +46,10 @@ func FormatQueryOutput(r QueryResult) QueryOutput {
 		text += queryFooter(r, consumed, notice)
 		return QueryOutput{Text: text, PrintedIDs: queryPrintedIDs(parts, len(text))}, len(text) <= budget
 	}
-	if out, ok := render(nil, nil, len(page), ""); ok {
-		return out
+	allParts := itemQueryParts(r, nil, nil)
+	allText := queryPartsText(allParts) + queryFooter(r, len(page), "")
+	if len(allText) <= budget {
+		return QueryOutput{Text: allText, PrintedIDs: queryPrintedIDs(allParts, len(allText))}
 	}
 	if len(page) == 0 {
 		return formatCappedHeaders(r)
@@ -66,21 +68,36 @@ func FormatQueryOutput(r QueryResult) QueryOutput {
 		return plural(cut, "topic") + ` without matching items cut, listed by depth: "topics"`
 	}
 	// Keep every page item before spending spare bytes on zero-match headers.
-	if _, ok := render(nil, zeros, len(page), zeroNotice(zeroCount)); ok {
+	headerBytes := make([]int, len(r.Topics))
+	fixedBytes := 0
+	for _, p := range allParts {
+		if p.zeroTopic > 0 {
+			headerBytes[p.zeroTopic-1] += len(p.text)
+		} else {
+			fixedBytes += len(p.text)
+		}
+	}
+	if fixedBytes+len(queryFooter(r, len(page), zeroNotice(zeroCount))) <= budget {
 		for i, t := range r.Topics {
 			if len(t.Items) > 0 {
 				continue
 			}
-			zeros[i] = true
-			if _, ok := render(nil, zeros, len(page), zeroNotice(zeroCount-1)); ok {
+			if fixedBytes+headerBytes[i]+len(queryFooter(r, len(page), zeroNotice(zeroCount-1))) <= budget {
+				zeros[i] = true
+				fixedBytes += headerBytes[i]
 				zeroCount--
-			} else {
-				delete(zeros, i)
 			}
 		}
-		out, _ := render(nil, zeros, len(page), zeroNotice(zeroCount))
-		return out
+		kept := make([]queryPart, 0, len(allParts))
+		for _, p := range allParts {
+			if p.zeroTopic == 0 || zeros[p.zeroTopic-1] {
+				kept = append(kept, p)
+			}
+		}
+		text := queryPartsText(kept) + queryFooter(r, len(page), zeroNotice(zeroCount))
+		return QueryOutput{Text: text, PrintedIDs: queryPrintedIDs(kept, len(text))}
 	}
+
 	prefix := func(k int) map[int]bool {
 		selected := make(map[int]bool, k)
 		for _, id := range page[:k] {
@@ -109,12 +126,14 @@ func FormatQueryOutput(r QueryResult) QueryOutput {
 	parts := itemQueryParts(r, prefix(1), zeros)
 	return queryAntiStall(r, parts, 1, func(p queryPart) string {
 		hint := fmt.Sprintf("; re-query ids: [%d]", page[0])
+		partBytes := len(p.text)
 		if slices.Contains(detailFieldValues, p.name) {
+			partBytes = p.storedBytes
 			hint += fmt.Sprintf(" with fields: [%q] and a larger max_bytes (up to 65536)", p.name)
 		} else {
 			hint += " with a larger max_bytes (up to 65536)"
 		}
-		return joinQueryNotices(zeroNotice(zeroCount), fmt.Sprintf("%s alone exceeds max_bytes=%d, cut inside %s (%d bytes)", FormatID(page[0]), budget, p.name, len(p.text))+hint)
+		return joinQueryNotices(zeroNotice(zeroCount), fmt.Sprintf("%s alone exceeds max_bytes=%d, cut inside %s (%d bytes)", FormatID(page[0]), budget, p.name, partBytes)+hint)
 	})
 }
 

@@ -11,8 +11,10 @@ import (
 // A part keeps the complete printed value, including indentation and all
 // continuation lines. Only a complete title part makes an item seen.
 type queryPart struct {
-	name, text string
-	titleID    int
+	name, text  string
+	titleID     int
+	storedBytes int // Stored detail bytes before display formatting.
+	zeroTopic   int // One-based topic index of a zero-match header.
 }
 
 func queryPartsText(parts []queryPart) string {
@@ -57,7 +59,13 @@ func itemQueryParts(r QueryResult, selected map[int]bool, zeroHeaders map[int]bo
 		if len(t.Items) == 0 && zeroHeaders != nil && !zeroHeaders[i] {
 			continue
 		}
-		parts = append(parts, queryHeaderParts(r, t, true)...)
+		headers := queryHeaderParts(r, t, true)
+		if len(t.Items) == 0 {
+			for j := range headers {
+				headers[j].zeroTopic = i + 1
+			}
+		}
+		parts = append(parts, headers...)
 		for _, item := range items {
 			held := ""
 			if item.Status == StatusOpen && r.Held[item.ID] {
@@ -79,7 +87,7 @@ func itemQueryParts(r QueryResult, selected map[int]bool, zeroHeaders map[int]bo
 					sb.Reset()
 					writeDetails(&sb, item, []string{field}, quoted, r.references)
 					if sb.Len() > 0 {
-						parts = append(parts, queryPart{name: field, text: sb.String()})
+						parts = append(parts, queryPart{name: field, text: sb.String(), storedBytes: queryDetailBytes(item, field)})
 					}
 				}
 			} else if r.Depth == DepthSummary {
@@ -90,7 +98,7 @@ func itemQueryParts(r QueryResult, selected map[int]bool, zeroHeaders map[int]bo
 					field = "answer_quote"
 				}
 				if sb.Len() > 0 {
-					parts = append(parts, queryPart{name: field, text: sb.String()})
+					parts = append(parts, queryPart{name: field, text: sb.String(), storedBytes: queryDetailBytes(item, field)})
 				}
 			}
 		}
@@ -99,6 +107,34 @@ func itemQueryParts(r QueryResult, selected map[int]bool, zeroHeaders map[int]bo
 		parts = append(parts, queryPart{text: "no matching items\n"})
 	}
 	return parts
+}
+
+func queryDetailBytes(item Item, field string) int {
+	switch field {
+	case "recommendation":
+		return len(item.Recommendation)
+	case "rationale":
+		return len(item.Rationale)
+	case "answer":
+		return len(item.Answer)
+	case "answer_quote":
+		return len(item.AnswerQuote)
+	case "answered_at":
+		return len(item.AnsweredAt)
+	case "options":
+		n := 0
+		for _, value := range item.Options {
+			n += len(value)
+		}
+		return n
+	case "links":
+		n := max(0, len(item.Links)-1) * 2
+		for _, value := range item.Links {
+			n += len(value)
+		}
+		return n
+	}
+	return 0
 }
 
 func queryPrintedIDs(parts []queryPart, through int) []int {
