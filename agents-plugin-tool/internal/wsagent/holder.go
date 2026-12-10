@@ -331,14 +331,18 @@ func (h *holderChild) kill() { go func() { _ = h.host.Stop(h.id) }() }
 
 // stop closes the child's input, waits closeGrace for it to exit on its
 // own, then ends the holder, which terminates and finally kills the child.
+// An input the holder refuses (it is gone, as after kill, or detached)
+// never reaches the child, so no exit of its own can follow: the holder is
+// ended at once rather than after a grace nothing can use.
 func (h *holderChild) stop(exited <-chan struct{}) {
 	select {
 	case <-exited:
 	default:
-		_ = h.host.Input(h.id, nil, true)
-		select {
-		case <-exited:
-		case <-time.After(closeGrace):
+		if err := h.host.Input(h.id, nil, true); err == nil {
+			select {
+			case <-exited:
+			case <-time.After(closeGrace):
+			}
 		}
 	}
 	if err := h.host.Stop(h.id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {

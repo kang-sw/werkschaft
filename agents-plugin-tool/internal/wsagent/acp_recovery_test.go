@@ -535,6 +535,69 @@ func TestACPDeadSessionWhileDaemonAbsentRecoversAcceptedInput(t *testing.T) {
 	finishDeadACPTurn(t, h, id, fresh, 0)
 }
 
+// TestACPDeadSessionCloseDuringAcceptedPromptWrite forces the daemon-absent
+// test's first window: Close begins while the loop is still inside the
+// accepted prompt's holder write, so the rest of that send step (the record
+// and the transcript ring) runs against a closing runner. The prompt the
+// holder took must still reach the fresh session after the restart.
+func TestACPDeadSessionCloseDuringAcceptedPromptWrite(t *testing.T) {
+	h, f := deadACPFixture(t)
+	id, old := startDeadACPLead(t, h, f)
+	finishDeadACPTurn(t, h, id, old, 0)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.holders.mu.Lock()
+	h.holders.onInput = func(holder string, data []byte, _ bool) {
+		if holder == old && strings.Contains(string(data), `"session/prompt"`) {
+			once.Do(func() { close(entered); <-release })
+		}
+	}
+	h.holders.mu.Unlock()
+	// Not h.send: its quiesce would wait on the loop this test holds.
+	if _, err := h.runner.Send(id, "second accepted task with no model output yet"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	wait(t, "the loop to write the accepted prompt", entered)
+	closed := make(chan struct{})
+	go func() {
+		h.runner.Close()
+		close(closed)
+	}()
+	wstestutil.WaitFor(t, 0, "Close to begin", func() (bool, string) {
+		h.runner.mu.Lock()
+		defer h.runner.mu.Unlock()
+		return h.runner.closing, "the runner is not closing yet"
+	})
+	close(release)
+	wait(t, "Close to return", closed)
+	h.holders.mu.Lock()
+	h.holders.onInput = nil
+	h.holders.mu.Unlock()
+	prompts := agyPromptIDs(h, old)
+	if len(prompts) != 2 {
+		t.Fatalf("prompts before the restart = %v, want the finished and the accepted one", prompts)
+	}
+	// Close returned: the accepted input's ring entry is already on disk,
+	// not left to a later flush.
+	durable := false
+	for _, record := range readConvRing(t, h.dir, id) {
+		if record.Kind == wslive.RingUser && strings.Contains(record.Text, "second accepted task with no model output yet") {
+			durable = true
+		}
+	}
+	if !durable {
+		t.Fatal("Close returned before the accepted input's ring entry was written")
+	}
+	h.holders.restart()
+	h.holders.out(old, acpFailureLine(prompts[1], -32602, "Session not found: "+old))
+	h.startAt("http://127.0.0.1:1")
+	fresh := waitDeadACPReplacement(t, h, id, old)
+	if wire := string(h.holders.acpInputs(fresh, "session/prompt")[0]); !strings.Contains(wire, "second accepted task with no model output yet") {
+		t.Fatalf("reattached prompt lost the input accepted while Close began: %s", wire)
+	}
+	finishDeadACPTurn(t, h, id, fresh, 0)
+}
+
 func TestACPDeadRPCReplayReconstructsCommittedEnd(t *testing.T) {
 	m := newAgyMapper("dead")
 	m.promptSentText("ws-p-e-1", "already settled by an older daemon")
