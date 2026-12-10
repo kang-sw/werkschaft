@@ -98,6 +98,11 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 		granted = granted || program == name
 	}
 	if !readOnlyPrograms[name] && !granted {
+		// cd is the one refusal a caller can fix with a tool argument: the
+		// working directory travels in cwd, not on the command line.
+		if name == "cd" {
+			return refuse("program %q is not an allowed read command; pass the working directory via the cwd parameter instead", name)
+		}
 		return refuse("program %q is not an allowed read command", name)
 	}
 	// A granted alias of an allowlisted program keeps that program's checks.

@@ -540,3 +540,30 @@ func TestReadOnlyControlOperatorHints(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyCdCwdHint(t *testing.T) {
+	for _, line := range []string{"cd subdir", "cd subdir && git log"} {
+		_, err := readOnlyLine(t, line)
+		if err == nil {
+			t.Fatalf("%q passed", line)
+		}
+		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
+			t.Fatalf("%q: error %T %v, want a read-only refusal", line, err, err)
+		}
+		for _, want := range []string{`program "cd" is not an allowed read command`, "cwd"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%q refusal message %q missing %q", line, err, want)
+			}
+		}
+	}
+	_, err := readOnlyLine(t, "touch x")
+	if err == nil {
+		t.Fatal("touch x passed")
+	}
+	if _, ok := err.(*ErrReadOnlyLaunch); !ok {
+		t.Fatalf("touch x: error %T %v, want a read-only refusal", err, err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, `program "touch" is not an allowed read command`) || strings.Contains(msg, "cwd") {
+		t.Errorf("touch refusal message %q lacks the standard message or carries the cd hint", msg)
+	}
+}
