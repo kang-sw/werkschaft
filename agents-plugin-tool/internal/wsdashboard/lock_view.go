@@ -136,19 +136,34 @@ type LockHistoryFields struct {
 	FetchStatus *wslock.FetchStatus `json:"fetch_status"`
 	Reason      string              `json:"reason,omitempty"`
 }
+// lockSlotView.Retired (additive, omitempty) marks a history-only slot row
+// against the per-host retirement baseline (3329): a local lane absent from
+// sys_lock_profile.json and not live, a slot index at or above the larger of
+// configured and live capacity, or any row of a retired host. Remote lanes and
+// slots never retire on their own until a relayed DeclaredLanes baseline exists.
+// Capacity keeps the history-expanded layout capacity so slot keys ("lane" or
+// "lane#N") stay identical to the metrics layout; only the browser's lane-head
+// capacity label counts non-retired rows.
 type lockSlotView struct {
 	Key          string `json:"key"`
 	Lane         string `json:"lane"`
 	SlotIndex    *int   `json:"slot_index,omitempty"`
 	BaseCapacity int    `json:"base_capacity,omitempty"`
 	Capacity     int    `json:"capacity,omitempty"`
+	Retired      bool   `json:"retired,omitempty"`
 }
+
+// lockHostView.Retired (additive, omitempty) marks a remote host derived only
+// from history: the configured profile list is known (non-nil), omits it, and
+// the host has no active or queued attempt. Every slot row of a retired host is
+// retired too. Local never retires.
 type lockHostView struct {
-	ID     string         `json:"id"`
-	Name   string         `json:"name"`
-	Domain string         `json:"domain"`
-	Status string         `json:"status"`
-	Slots  []lockSlotView `json:"slots"`
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	Domain  string         `json:"domain"`
+	Status  string         `json:"status"`
+	Retired bool           `json:"retired,omitempty"`
+	Slots   []lockSlotView `json:"slots"`
 }
 type lockSummaryView struct {
 	Active       int  `json:"active"`
