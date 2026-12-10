@@ -46,12 +46,14 @@ async function openSession(browser, theme) {
   return { ctx, tab, frame, errors };
 }
 
-// Hovers one HUD node and waits for its agent card.
-async function hoverCard(tab, frame, id, label) {
+// Hovers one HUD node and waits for its agent card; timeout bounds both
+// waits (Playwright's default when omitted).
+async function hoverCard(tab, frame, id, label, timeout) {
+  const opts = timeout ? { timeout } : {};
   await tab.mouse.move(2, 400);
-  await frame.locator(`#agcompact .hud-node[data-id="${id}"]`).hover();
+  await frame.locator(`#agcompact .hud-node[data-id="${id}"]`).hover(opts);
   const card = frame.locator('#hud-tooltip[data-card="agent"]:not([hidden])');
-  await card.locator('.v-title', { hasText: label }).waitFor();
+  await card.locator('.v-title', { hasText: label }).waitFor(opts);
   return card;
 }
 
@@ -64,17 +66,27 @@ async function project(frame, lead, node) {
   }, { lead, node });
 }
 
-// Projects one row, hovers it and reads its card with fn; a live refresh
-// that re-projects the daemon's rows before fn returns retries the step.
+// Projects one row, hovers it and reads its card with fn. A live refresh
+// re-projects the daemon's rows: one that lands before fn returns, or that
+// drops the projected row while the hover still waits on it, retries the
+// step. A hover failure with the row still present is a real failure.
 async function onCard(tab, frame, lead, node, fn) {
   for (let attempt = 1; ; attempt++) {
     await project(frame, lead, node);
-    const out = await fn(await hoverCard(tab, frame, node.id, node.label));
-    const shown = await frame.evaluate(() => {
-      const tt = document.getElementById('hud-tooltip');
-      return !tt.hidden && tt.getAttribute('data-card') === 'agent' ? tt.querySelector('.v-title').title : '';
-    });
-    if (shown === node.label) return out;
+    let card = null;
+    try {
+      card = await hoverCard(tab, frame, node.id, node.label, 5000);
+    } catch (e) {
+      if (await frame.locator(`#agcompact .hud-node[data-id="${node.id}"]`).count()) throw e;
+    }
+    if (card) {
+      const out = await fn(card);
+      const shown = await frame.evaluate(() => {
+        const tt = document.getElementById('hud-tooltip');
+        return !tt.hidden && tt.getAttribute('data-card') === 'agent' ? tt.querySelector('.v-title').title : '';
+      });
+      if (shown === node.label) return out;
+    }
     if (attempt === 3) throw new Error(`card ${node.id} replaced by a live refresh three times`);
   }
 }
