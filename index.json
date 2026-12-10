@@ -215,13 +215,10 @@
       "registered_at": "2026-11-15T07:40:45Z",
       "lease": {
         "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
+        "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-11-21T02:06:29Z",
-        "impl": {
-          "branch": "impl/develop/permission-p3-codex"
-        }
+        "touched_at": "2026-12-10T10:35:40Z"
       }
     },
     "261115-feat-ws-revive-topic-state-summaries": {
