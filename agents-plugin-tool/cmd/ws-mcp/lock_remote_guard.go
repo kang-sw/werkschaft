@@ -21,9 +21,23 @@ type osProcessLister struct{}
 
 func (osProcessLister) ListProcesses() ([]string, error) { return listHostProcesses() }
 
+type guardProcess struct {
+	PID, ParentPID uint32
+	Name           string
+}
+
+func guardDomainDeps(deps remoteGuardDeps, domain any) remoteGuardDeps {
+	if d, ok := domain.(interface{ JobProcessIDs() ([]uint32, error) }); ok {
+		deps.SelfPIDs = d.JobProcessIDs
+	}
+	return deps
+}
+
 type remoteGuardDeps struct {
-	Lister ProcessLister
-	Clock  wslockremote.Clock
+	SelfPIDs func() ([]uint32, error)
+	Snapshot func() ([]guardProcess, error)
+	Lister   ProcessLister
+	Clock    wslockremote.Clock
 }
 type remoteGuardBlockedError struct{ process string }
 
@@ -115,6 +129,10 @@ func checkRemoteGuard(remoteRoot string, procs []string, overrideFile string, de
 	if active {
 		return "", "", nil
 	}
+	if deps.SelfPIDs != nil {
+		matched, err := checkGuardSnapshot(procs, deps)
+		return matched, notice, err
+	}
 	lister := deps.Lister
 	if lister == nil {
 		lister = osProcessLister{}
@@ -178,4 +196,65 @@ func sendGuardBlocked(c *wslockremote.Conn, r *remoteRun, process string) {
 	}
 	result.GuardReason, result.GuardProcess = wslock.GuardReasonBlocked, process
 	_ = c.SendControl(result)
+}
+
+// Bracket the host snapshot with job membership queries. A stable job parent
+// covers children that exit before the second query without trusting stale PIDs.
+func checkGuardSnapshot(procs []string, deps remoteGuardDeps) (string, error) {
+	pre, err := deps.SelfPIDs()
+	if errors.Is(err, os.ErrClosed) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	snapshot := deps.Snapshot
+	if snapshot == nil {
+		snapshot = listHostProcessSnapshot
+		if deps.Lister != nil {
+			snapshot = func() ([]guardProcess, error) {
+				names, err := deps.Lister.ListProcesses()
+				entries := make([]guardProcess, 0, len(names))
+				for _, name := range names {
+					entries = append(entries, guardProcess{Name: name})
+				}
+				return entries, err
+			}
+		}
+	}
+	entries, err := snapshot()
+	if err != nil {
+		return "", err
+	}
+	contains := func(ids []uint32, pid uint32) bool {
+		for _, id := range ids {
+			if id == pid {
+				return true
+			}
+		}
+		return false
+	}
+	var candidates []guardProcess
+	for _, entry := range entries {
+		if !contains(pre, entry.PID) && matchGuardProcess(procs, []string{entry.Name}) != "" {
+			candidates = append(candidates, entry)
+		}
+	}
+	if len(candidates) == 0 {
+		return "", nil
+	}
+	post, err := deps.SelfPIDs()
+	if errors.Is(err, os.ErrClosed) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range candidates {
+		if contains(post, entry.PID) || (entry.ParentPID != 0 && contains(pre, entry.ParentPID) && contains(post, entry.ParentPID)) {
+			continue
+		}
+		return matchGuardProcess(procs, []string{entry.Name}), nil
+	}
+	return "", nil
 }

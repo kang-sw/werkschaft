@@ -60,3 +60,12 @@ func listHostProcesses() ([]string, error) {
 	}
 	return names, nil
 }
+
+func listHostProcessSnapshot() ([]guardProcess, error) {
+	names, err := listHostProcesses()
+	entries := make([]guardProcess, 0, len(names))
+	for _, name := range names {
+		entries = append(entries, guardProcess{Name: name})
+	}
+	return entries, err
+}

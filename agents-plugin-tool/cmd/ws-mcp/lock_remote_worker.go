@@ -316,8 +316,8 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	}
 	hooks.Diagnostic = stderr
 	if len(start.GuardProcesses) > 0 {
-		hooks.StartGuard = func(watchCtx context.Context) (<-chan string, func()) {
-			return startRemoteGuardWatcher(watchCtx, start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guard, sendNotice)
+		hooks.StartGuard = func(watchCtx context.Context, domain wslock.Domain) (<-chan string, func()) {
+			return startRemoteGuardWatcher(watchCtx, start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guardDomainDeps(guard, domain), sendNotice)
 		}
 		hooks.OnGuardTerminated = func(proc string) {
 			guardTripped.Store(true)
