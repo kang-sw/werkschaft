@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c41c71e90d7b5af2
 sage-review-completeness-reviewed: c41c71e90d7b5af2
+completed: 2026-12-10
 ---
 
 # In-Memory zstd Streaming Compression, Bulk Mux Window, and Adaptive EWMA Control for exec.locked Remote Transfers
@@ -170,3 +171,32 @@ Implement bidirectional in-memory `zstd` streaming compression, per-channel bulk
 - End-to-end compressed `tar_push` & `tar_pull` round-trip integrity tests.
 - Config registry / `Profile` validation / 11-locale `exec_lock_profiles.json` i18n parity tests.
 - `go vet` and `go test -race` passing on `w5090` via `ws/exec.locked`.
+
+### Result (1ed8fa3b74) - 2026-12-10
+
+Landed on `impl/develop/gully-sugar-whiny` (`bac9b03526..1ed8fa3b74`, 8 commits):
+
+- **Spine (`efd74dcb32`):** `github.com/klauspost/compress v1.18.4` (newest release keeping `go 1.23`); feature tokens `transfer_zstd` / `bulk_mux_window` / `tar_lazy_hash`, `ControlTransferStats`, `TransferStats`, additive omitempty `Control` (`codec`, `codec_level`, `bulk_window`, `want_stats`, `stats`) and `syncMessage` (`bulk_window`, `codec`, `codec_level`) fields, `Profile.Compression`, `OpenOptions` / `Opened` / `ReplyOpener`, and `transfer_tune.go` (tiers, sizing constants, `TransferTuner`, `StaticTuner`, `TunerFor`).
+- **Mux (`8491ad9cae`):** per-channel `maxCredit` / `maxAllowance` (excess-credit check uses the channel cap), `reserveRecvWindow` / `raiseSendCap` before `ControlOpen`, worker `grantRecvWindow` / `raiseSendWindow`, `clampBulkWindow` (256 KiB..4 MiB); `OpenRouter.OpenControlWithReply` installs bounds and a one-sample stats slot before sending `ControlOpen`; `Route` claims `ControlTransferStats` unconditionally.
+- **Codec + adaptive (`e6729d92b9`):** pooled single-threaded zstd encoders (2 MiB window) per tier and decoders (4 MiB max window, never `Close`d while pooled), sender-side `timedWireWriter` beneath the encoder, `<64 KiB` / `>=80%` pre-compressed bypass; `AdaptiveController` 4-tier EWMA ladder (alpha 0.3, per profile and direction, one step per qualifying sample, 2-sample `off` entry, ratio guard only on 1->2 / 2->3, 15 min idle reset, 64-profile LRU bound).
+- **tar_pull (`ea176f6f2d`):** worker scans and filters before `ControlOpened`, replies with the resolved codec and bulk window, and emits `transfer_stats` only on `want_stats`; the controller decodes by the reply codec and awaits stats with a bounded, non-fatal 2 s select. New `FetchOptions` / `FetchPathsStatusWithOptions`; legacy entrypoints delegate.
+- **tar_push (`0c84472e05`):** header `bulk_window` only after the controller raised its send cap; worker grants credit once; one post-delta codec message classified over needed content (metadata-only excluded); `(3233)` lazy hash: `ContentCheck` cleared only for `tar_lazy_hash` peers without `forceContentCheck`, racy files bumped `+1 s` on the wire and flagged with a new per-entry `racy` field so the worker skips the equality shortcut; `SelectSyncDriverWithCompression` prefers `tar` in `auto` when all three tokens are advertised and configured compression is not `off`.
+- **Profile (`a9d2f349c6`):** `compression` null-rejection and enum validation on strict writes; lenient reads normalize unknown values to `auto`; config registry summary.
+- **Docs/i18n (`df4358b7f6`):** `exec_lock_profiles.json` description in all 11 locales (new `sync_driver: auto` preference and `compression`), `ai-docs/manuals/ws-mcp.md` field list, "Remote Transfer Compression and Bulk Mux Window" section, and the updated blind-spot note.
+- **Wiring (`1ed8fa3b74`):** `cmd/ws-mcp` controller passes `profile.EffectiveCompression()` to driver selection and a tuner to `SyncPlan` and fetch; the worker advertises the three tokens; daemon RAM bridge `POST /locks/transfer-tune` (machine bearer, loopback, configured-profile gate, 4 KiB body cap, one daemon-owned `AdaptiveController`) with a lock-subprocess tuner that falls back permanently to an in-process cold controller on discovery failure, 404, or error.
+
+Decisions:
+
+- The controller runs in the per-call `ws-mcp lock` subprocess, so the "daemon RAM" EWMA state is held by the Werkschaft daemon behind `POST /locks/transfer-tune` (mirroring `/locks/telemetry`); fixed levels and `off` never contact the daemon.
+- The racy-bump port needed a per-entry `racy` flag: a second push inside the racy window re-sends the same bumped mtime the remote already holds, so the worker's equality shortcut would otherwise miss a same-size edit (sftp avoids it via `!bumped`).
+- Explicit `sync_driver: "tar"` keeps its selector and still negotiates compression per feature token; two `cmd/ws-mcp` tests that expected the old auto order now expect `tar`, and sftp-fallback fixtures pin `compression: off` to keep that coverage.
+
+Verification (Home Mac, local; `w5090` skipped because it is unreachable from this host; `WS_*` / `WERKSCHAFT_*` stripped):
+
+- `gofmt -l` on changed Go files: clean; `go build ./...`: pass; `go vet ./internal/wslockremote/ ./cmd/ws-mcp/ ./internal/wsdashboard/ ./internal/mcp/ ./internal/wsi18n/`: pass, 0 warnings.
+- `go test -race ./internal/wslockremote/`: pass (last run at `a9d2f349c6`; inputs unchanged since).
+- `go test -race -timeout 60m ./cmd/ws-mcp/`: pass (974.6 s).
+- `go test -race ./internal/wsdashboard/` targeted transfer-tune, daemon-curl, and localhost-auth tests: pass. The full-package run showed four failures from missing unbuilt frontend bundles and the pre-existing flaky `TestSessionStampFoldsContactLapseFromMemory` (fails 12/20 at HEAD and 10/20 with the dashboard source overlaid to `bac9b03526`); no data races.
+- `go test -race -timeout 30m ./internal/mcp/`: only `TestToolCatalogTiersAndBudget` fails ("full lead catalog 30025 bytes exceeds 30000"), identically with `config_registry.go` overlaid to `bac9b03526`, so it is pre-existing; no data races.
+- `go test ./internal/wsi18n/...`: pass.
+- Lite review (`code-review-lite`, `code-review-performance:medium`, fresh read-only, `bac9b03526..1ed8fa3b74`): clean, no findings.
