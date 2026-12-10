@@ -722,11 +722,12 @@ func TestNewRefusesAWorkerWithNoAuthority(t *testing.T) {
 
 // A read-only lead is offered no exec launch tool, and a forced call to one
 // is refused without reaching the daemon. A read-only worker gets allowlist
-// exec parity (exec_shell and exec_run stay offered; exec_spawn stays refused
-// and hidden). Workdir-write and full keep the shell.
+// exec parity (exec_shell, exec_run, and exec_locked stay offered; exec_spawn
+// stays refused and hidden). Workdir-write and full keep the shell and locked
+// execution.
 func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 	tools := []MCPTool{
-		{Name: "exec.shell"}, {Name: "exec.run"}, {Name: "exec.spawn"}, {Name: "exec.write"},
+		{Name: "exec.shell"}, {Name: "exec.run"}, {Name: "exec.locked"}, {Name: "exec.spawn"}, {Name: "exec.write"},
 		{Name: "exec.list"}, {Name: "exec.tail"}, {Name: "git.status"},
 		{Name: "fs.read"}, {Name: "fs.grep"}, {Name: "fs.list"},
 	}
@@ -759,7 +760,7 @@ func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 		r.waitTurnEnd(1)
 		reqs := model.requests()
 		got := offered(reqs[0])
-		for _, n := range []string{"exec_shell", "exec_run", "exec_spawn", "exec_write"} {
+		for _, n := range []string{"exec_shell", "exec_run", "exec_locked", "exec_spawn", "exec_write"} {
 			if got[n] {
 				t.Errorf("a read-only lead is offered %s", n)
 			}
@@ -769,7 +770,7 @@ func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 				t.Errorf("a read-only lead lost %s", n)
 			}
 		}
-		if strings.Contains(reqs[0].Instructions, "exec_shell") {
+		if strings.Contains(reqs[0].Instructions, "exec_shell") || strings.Contains(reqs[0].Instructions, "exec_locked") {
 			t.Errorf("the instructions send a read-only lead to a shell it lacks: %q", reqs[0].Instructions)
 		}
 		if calls := ws.callNames(); len(calls) != 0 {
@@ -797,7 +798,7 @@ func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 		r.waitTurnEnd(1)
 		reqs := model.requests()
 		got := offered(reqs[0])
-		for _, n := range []string{"exec_shell", "exec_run", "fs_read", "fs_grep", "fs_list", "git_status", "exec_list", "exec_tail"} {
+		for _, n := range []string{"exec_shell", "exec_run", "exec_locked", "fs_read", "fs_grep", "fs_list", "git_status", "exec_list", "exec_tail"} {
 			if !got[n] {
 				t.Errorf("a read-only worker lost %s", n)
 			}
@@ -805,7 +806,7 @@ func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 		if got["exec_spawn"] {
 			t.Errorf("a read-only worker is offered exec_spawn")
 		}
-		if !strings.Contains(reqs[0].Instructions, "allowlisted read-only shell commands") || !strings.Contains(reqs[0].Instructions, "exec_shell, exec_run") {
+		if !strings.Contains(reqs[0].Instructions, "allowlisted read-only shell commands") || !strings.Contains(reqs[0].Instructions, "exec_shell, exec_run") || !strings.Contains(reqs[0].Instructions, "exec_locked only with allowlisted read-only payloads") {
 			t.Errorf("read-only worker instructions lack allowlisted exec guidance: %q", reqs[0].Instructions)
 		}
 		calls := ws.callNames()
@@ -822,8 +823,11 @@ func TestReadOnlyExecLaunchToolPolicy(t *testing.T) {
 		rr := newRig(t, Config{Endpoint: m, WS: &fakeWS{tools: tools}, Authority: auth})
 		rr.user("go")
 		rr.waitTurnEnd(1)
-		if got := offered(m.requests()[0]); !got["exec_shell"] || !got["exec_run"] {
+		if got := offered(m.requests()[0]); !got["exec_shell"] || !got["exec_run"] || !got["exec_locked"] {
 			t.Errorf("%s lost the shell: %v", auth, got)
+		}
+		if !strings.Contains(m.requests()[0].Instructions, "exec_locked") {
+			t.Errorf("%s instructions omit exec_locked: %q", auth, m.requests()[0].Instructions)
 		}
 	}
 }

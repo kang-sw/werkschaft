@@ -19,6 +19,27 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+func TestExecCutoverPromptWordingPromotesLockedWithoutLocalNames(t *testing.T) {
+	for name, prompt := range map[string]string{
+		"agy instruction": agyExecCutoverInstruction,
+		"continuation":    execCutoverContinuation,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(prompt, "exec_locked") {
+				t.Fatalf("prompt lacks exec_locked: %q", prompt)
+			}
+			for _, forbidden := range []string{"lane", "w5090", "libhbs", "devenv"} {
+				if strings.Contains(prompt, forbidden) {
+					t.Fatalf("prompt contains forbidden %q: %q", forbidden, prompt)
+				}
+			}
+		})
+	}
+	if !strings.Contains(agyExecCutoverInstruction, "exec.lock_profiles") {
+		t.Fatalf("agy instruction lacks configured exec.lock_profiles guidance: %q", agyExecCutoverInstruction)
+	}
+}
+
 // claudeFixtureInits reads the trimmed system/init lines of a fixture,
 // skipping its comment lines.
 func claudeFixtureInits(t *testing.T, name string) []claudeInit {
