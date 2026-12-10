@@ -34,13 +34,15 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
       data: {scope: 'global', key: 'compaction.lead_hard', selectors: {harness: '*'}, value: '77%|250k'}
     });
     assert.equal(seed.status(), 200);
+    await page.goto(origin + '/settings');
+    await nav(enabled === 'true' ? 'account' : 'tiers').and(frame().locator('[aria-current=true]')).waitFor();
     await open('workflow');
     await shot('live-1440-workflow.png');
-    const sections = ['workflow','execution','compaction','review','prompts','appearance','scenery','tiers','tier_routing','agents','account','voice','companion','companion_avatars','companion_soul','hosted','adapters','extensions'];
+    const sections = ['account','voice','tiers','tier_routing','agents','workflow','execution','compaction','review','prompts','appearance','scenery','companion','companion_avatars','companion_soul','hosted','adapters','extensions'];
     const present = enabled === 'true' ? sections : sections.filter(s => s !== 'account' && s !== 'voice');
     assert.deepEqual(await frame().locator('[data-settings-section]').evaluateAll(ns => ns.map(n => n.dataset.settingsSection)), present);
     assert.equal(await frame().locator('.snav-group-lbl').count(), enabled === 'true' ? 6 : 5);
-    assert.deepEqual(await frame().locator('[data-settings-nav-group]').evaluateAll(ns => ns.map(n => n.dataset.settingsNavGroup).slice(0, 3)), ['workflow', 'appearance', 'agents-models']);
+    assert.deepEqual(await frame().locator('[data-settings-nav-group]').evaluateAll(ns => ns.map(n => n.dataset.settingsNavGroup).slice(0, 3)), enabled === 'true' ? ['account-auth', 'agents-models', 'workflow'] : ['agents-models', 'workflow', 'appearance']);
     await open('appearance');
     await nav('appearance').and(frame().locator('[aria-current=true]')).waitFor();
     assert.equal(await frame().locator('.sec-head h2').textContent(), 'Appearance');

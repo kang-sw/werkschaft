@@ -1445,6 +1445,7 @@ test("modal settings iframe owns navigation, close, and Escape precedence", () =
     };
     const location = new URL(origin + "/settings?frame=1" + (modal ? "&modal=1" : "") + "#project=iframe");
     let source = read("dashboard-settings.js").split("  function scopeName(name)")[0];
+    source += read("dashboard-settings.js").match(/  function sectionVisible\(name\) \{[\s\S]*?\n  \}/)[0];
     source += "window.testScopeHref = scopeHref; window.testNavigate = navigate; })();";
     vm.runInNewContext(source, {window: win, document: doc, location, URLSearchParams, Map, Set,
       Event: class {constructor(type) { this.type = type; }}});
@@ -1651,7 +1652,7 @@ test("tier routing is its own settings page with the graph editor above the expo
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = read("dashboard-settings.js");
-  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery", "tiers", "tier_routing", "agents", "account",/);
+  assert.match(source, /var sections = \["account", "voice", "tiers", "tier_routing", "agents", "workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",
