@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 635ef4103deb5bdb
 sage-review-completeness-reviewed: 635ef4103deb5bdb
+completed: 2026-12-11
 ---
 
 # Fix wsauditstore 1 GiB RAW Cap Stall-Invalidation Storm, ReadPage Retention Coupling, and Ring Reload Thrash
@@ -174,3 +175,8 @@ Commits `f19d03a4d8`, `1d35b1d513`, `0e2b016acd`, `e49d6621b7` on `impl/develop/
     - `TestDevLiveRigStudioErrors` and `TestCommandModalFileOpBudget` fail because generated assets are missing from this worktree.
 - **Reviews:** the lite and performance reviews each raised one Important finding: the zero-candidate fast re-latch was missing. Lite also raised a Minor: the episode was not sampled after DeleteSession. Both were fixed in `e49d6621b7`, and a fresh review of that commit was clean.
 - **Follow-up candidates (out of scope):** `currentWindow` (`window_read.go`) and `compactionBaseline` (`compaction_baseline.go`) still use `Flush` and so still wait for retention. A new session's first rotation can still cost one full pass until its liveness is cached.
+
+
+## Resolution (2026-12-11)
+
+Phase 1 landed: candidate-aware soft-excess stall with O(1) zero-candidate re-latch and 1-minute backoff, read-only ReadPage barrier, newest-first recovery header probe, 128-ring ceiling, once-per-episode RAW cap log.
