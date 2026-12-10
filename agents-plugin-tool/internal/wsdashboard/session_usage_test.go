@@ -274,6 +274,10 @@ func TestSessionUsageRollingTreeBoundsAndDistinctCounts(t *testing.T) {
 	if hourlyInput != 80 {
 		t.Fatalf("hourly includes carry/future: %+v", tm.Hourly)
 	}
+	// The modal bins hourly offsets against hourlyStart + hourlyCount hours.
+	if tm.HourlyCount != tokenMatrixHourlyCount || tm.HourlyStart+int64(tm.HourlyCount)*hour != wsmeta.FloorHarnessBucketStart(now)+hour {
+		t.Fatalf("hourly grid: start %d count %d", tm.HourlyStart, tm.HourlyCount)
+	}
 }
 
 func TestSessionUsageEndpointRecursiveRetainedDescendantsAndStatuses(t *testing.T) {

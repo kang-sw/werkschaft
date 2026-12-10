@@ -29,6 +29,7 @@ type sessionUsageMatrix struct {
 	ActiveSessionsAll     int                            `json:"activeSessionsAll"`
 	ActiveSessionsRolling map[string]int                 `json:"activeSessionsRolling"`
 	HourlyStart           int64                          `json:"hourlyStart"`
+	HourlyCount           int                            `json:"hourlyCount,omitempty"`
 	Hourly                []tokenMatrixHourlyRow         `json:"hourly"`
 	Harnesses             map[string]sessionUsageHarness `json:"harnesses"`
 }
@@ -258,8 +259,8 @@ func buildSessionUsagePayload(id string, rows []wsmeta.SessionTokenUsageTurn, de
 	out := sessionUsagePayload{SchemaVersion: 1, Scope: "session_tree", RootReplyID: id, DescendantCount: descendants}
 	end := wsmeta.FloorHarnessBucketStart(now) + wsmeta.HarnessUsageBucketMs
 	out.TreeMatrix = sessionUsageMatrix{SchemaVersion: 1, Scope: "session_tree", Pricing: catalog.Metadata(),
-		HourlyStart: end - tokenMatrixHourlyCount*wsmeta.HarnessUsageBucketMs,
-		Hourly:      []tokenMatrixHourlyRow{}, Harnesses: map[string]sessionUsageHarness{}, ActiveSessionsRolling: map[string]int{}}
+		HourlyStart: end - tokenMatrixHourlyCount*wsmeta.HarnessUsageBucketMs, HourlyCount: tokenMatrixHourlyCount,
+		Hourly: []tokenMatrixHourlyRow{}, Harnesses: map[string]sessionUsageHarness{}, ActiveSessionsRolling: map[string]int{}}
 	selfAll, selfRolling := newTokenMatrixModelAgg(catalog), newTokenMatrixModelAgg(catalog)
 	byHarness := map[string][]wsmeta.SessionTokenUsageTurn{}
 	allSessions := map[string]bool{}
