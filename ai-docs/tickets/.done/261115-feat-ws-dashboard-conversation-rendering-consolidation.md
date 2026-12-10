@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 42eff2aed293f527
 sage-review-completeness-reviewed: 42eff2aed293f527
+completed: 2026-12-10
 ---
 
 # Consolidate conversation mail delivery and report presentation
@@ -41,6 +42,7 @@ claim that the approved mockup has shipped.
 11. **Keep panels out of the chat body — (828)=ok.** Show only the panel's one-line recap and board link such as `#pN`; no in-place panel expansion or panel HTML belongs in chat. Preserve the separate committed-effects constraint from `261115-feat-ws-whiteboard-committed-effects-in-conversation`. Translating the board's existing English labels is a separate item, not part of this capture.
 12. **Navigate update cards to the board — owner requirement relayed with (826)–(828).** Clicking a whiteboard-update card must navigate to that topic's card on the board. This is a required behavior, not merely a decorative link. Preserve independent disclosure and existing scroll/board ownership rather than turning content expansion into an unintended navigation action.
 13. **Evaluate exact-element navigation on a best-effort basis — same owner requirement.** Clicking an individual log line, panel or item should reach that exact board element where feasible, rather than stopping at its topic card. Inspect existing immutable-entry, stable-panel and item anchors, then record the selected implementation approach and its tested limits in this ticket before claiming element-level support. No new anchor/wire/store mechanism is settled by this requirement, and unavailable, removed or unresolvable elements must not be reported as successfully reached. Exact-element coverage is best-effort; the required topic-card navigation remains independently verifiable.
+14. **Accept Phase 1 and drop optional Phase 2 — owner decision (3466)=a (2026-12-10).** Phase 1 (`e9054573f`, merged in `develop`) is accepted via daily use, and optional deferred Phase 2 is dropped per owner triage `(3466)=a`.
 
 ## Constraints
 
@@ -163,3 +165,12 @@ Verification must cover:
 ### Phase 2: Optional delivery identity and typed reports — deferred
 
 This phase depends on Phase 1's landed Result and a later explicit settlement through MAIN. It is not executable under this capture. Before any implementation, settle the exact optional delivery-ID and typed-report scope, the data/protocol/producer contract, old-record and mixed-version behavior, the compatibility tier and the verification plan. No proposed mechanism or new decision ID is recorded here. If this phase is not pursued, leave it deferred rather than treating its absence as Phase 1 failure.
+
+### Result (dropped) - 2026-12-10
+
+- Optional deferred Phase 2 dropped per owner decision `(3466)=a`; Phase 1 (`e9054573f`) is accepted in daily use.
+
+
+## Resolution (2026-12-10)
+
+Phase 1 merged (e9054573f) and accepted in daily use; optional deferred Phase 2 dropped per owner decision (3466)=a.
