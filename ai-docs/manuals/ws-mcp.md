@@ -2723,15 +2723,16 @@ the default group with `-short`. Bare selectors add `-tags=heavy`. The heavy
 matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
 one joined `go test` invocation, whole `ws-mcp`, and `wsdashboard` 2-way;
 Windows runs `mcp` and `wsdashboard` 4-way, and `ws-mcp`, `wsagent`, and
-`rest` 2-way. Joined selectors (`A+B...` of the whole selectors `mcp`,
-`wsdashboard`, `ws-mcp`, `wsagent`, `rest`) are new. Run `long` separately
-when requested. `verify` checks full and lite partition coverage.
+`rest` 2-way. A joined selector (`A+B...` of the whole selectors `mcp`,
+`wsdashboard`, `ws-mcp`, `wsagent`, `rest`) runs their packages in one
+`go test` invocation. Run `long` separately when requested. `verify` checks
+full and lite partition coverage.
 
 Workflow `.github/workflows/ws-mcp-release.yml` requires a CI run on the
 tagged commit whose `ws-mcp CI verdict` job succeeded and whose every job
 succeeded or was skipped; no shard names are listed. Its `build` job
-cross-compiles assets and uploads the `ws-mcp-assets` workflow artifact but
-no longer publishes. `windows-smoke` downloads that artifact, verifies
+cross-compiles assets and uploads the `ws-mcp-assets` workflow artifact
+without publishing. `windows-smoke` downloads that artifact, verifies
 `SHA256SUMS`, and smoke-runs the built `ws-mcp-windows-amd64.exe` (no
 rebuild). A separate `publish` job (needs `build` and `windows-smoke`)
 publishes the GitHub release assets for pushed `v*` tags, so a failed smoke
