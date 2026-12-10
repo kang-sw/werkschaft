@@ -13,6 +13,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: eebeb2b4ee2903e9
 sage-review-completeness-reviewed: eebeb2b4ee2903e9
+completed: 2026-12-10
 ---
 
 # Companion Body Asset Director: Clip V2 catalog, first-class JSON `pop`, and `noop`-first direction
