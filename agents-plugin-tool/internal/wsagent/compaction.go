@@ -134,6 +134,16 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	} else {
 		c.compactNote = pc.Note
 	}
+	// Persistence trims the combined note; reconstruct only an exclusion span
+	// actually retained in this compaction handoff. This is a cold restore read.
+	c.compactNoteStatic = ""
+	if strings.HasPrefix(c.compactNote, compactionRestoreMarker) ||
+		strings.HasPrefix(c.compactNote, "<ws-restore cause=\"compaction\"") {
+		static := c.restoreInstructionsText()
+		if span := strings.TrimSpace(static); span != "" && strings.Contains(c.compactNote, span) {
+			c.compactNoteStatic = static
+		}
+	}
 	c.compactResume = pc.Resume
 	c.compactResumeInternal = pc.Resume && pc.ResumeInternal
 	if pc.Origin != "" {
@@ -2467,16 +2477,22 @@ func (c *conv) compactEvent(ev wslive.Event) {
 }
 
 func (c *conv) appendRestoreInstructions() {
+	if static := c.restoreInstructionsText(); static != "" {
+		c.compactNoteStatic = static
+		c.compactNote += static
+	}
+}
+
+func (c *conv) restoreInstructionsText() string {
 	if c.r.opts.Backends[c.rec.Backend].CompactionProtocol().PromptPersists {
-		return
+		return ""
 	}
 	if c.rec.Lead {
 		// startLead embeds static instructions; the restore bundle carries context.
 		if !c.compactRotated || !c.r.lifecycle(c.rec.Backend).ComposedLeadInstructions {
-			c.compactNoteStatic = c.leadManual(c.record())
-			c.compactNote += c.compactNoteStatic
+			return c.leadManual(c.record())
 		}
-		return
+		return ""
 	}
 	if c.systemPrompt == "" && c.rec.SystemPrompt && c.dir != "" {
 		if raw, err := os.ReadFile(filepath.Join(c.dir, systemPromptFile)); err == nil {
@@ -2484,9 +2500,9 @@ func (c *conv) appendRestoreInstructions() {
 		}
 	}
 	if c.systemPrompt != "" {
-		c.compactNoteStatic = c.systemPrompt + "\n"
-		c.compactNote += c.compactNoteStatic
+		return c.systemPrompt + "\n"
 	}
+	return ""
 }
 
 func (c *conv) reconcileWorkerCompactionReplay() {

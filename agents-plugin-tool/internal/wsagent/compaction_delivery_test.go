@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -282,7 +283,7 @@ func TestCompactionDeliveryDurableContinuationStartsOnce(t *testing.T) {
 			if c.summaryTurnEpoch != 1 {
 				t.Fatalf("continuation emitted %d TurnStarts", c.summaryTurnEpoch)
 			}
-			c.handle(Event{TurnStart: true})
+			c.handle(Event{TurnStart: true, TurnID: c.rec.DurableTurn.ID})
 			if c.summaryTurnEpoch != 1 {
 				t.Fatalf("late backend event duplicated TurnStart: %d", c.summaryTurnEpoch)
 			}
@@ -367,5 +368,59 @@ func TestCompactionDeliveryWorkerStaticAndFallback(t *testing.T) {
 				t.Fatalf("worker ring = %+v; want %d", records, want)
 			}
 		})
+	}
+}
+
+func TestCompactionDeliveryPendingRestoreStatic(t *testing.T) {
+	for _, lead := range []bool{true, false} {
+		for _, fallback := range []bool{false, true} {
+			t.Run(fmt.Sprintf("lead=%t/fallback=%t", lead, fallback), func(t *testing.T) {
+				c, _ := compactionDeliveryDurableConv(t)
+				c.rec.Lead = lead
+				const static = "STATIC LAUNCH INSTRUCTIONS"
+				c.r.opts.LeadManual = func(_, _, _ string) (string, error) { return "\n" + static + "\n", nil }
+				c.rec.SystemPrompt = !lead
+				c.systemPrompt = static
+				if !lead {
+					if err := os.WriteFile(filepath.Join(c.dir, systemPromptFile), []byte(static), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if fallback {
+					c.r.opts.RestoreBundle = nil
+				}
+				c.queueRestore(RestoreCompaction)
+				c.appendRestoreInstructions()
+				c.rec.PendingCompaction = pendingCompactionFromState(c.compactNote, true, false, "")
+				if err := writeRecord(c.dir, c.rec); err != nil {
+					t.Fatal(err)
+				}
+				rec, err := readRecord(c.dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fresh, fp := compactionDeliveryDurableConv(t)
+				fresh.rec = rec
+				if !lead {
+					if err := os.WriteFile(filepath.Join(fresh.dir, systemPromptFile), []byte(static), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				fresh.r.opts.RestoreBundle = c.r.opts.RestoreBundle
+				fresh.r.opts.LeadManual = c.r.opts.LeadManual
+				fresh.restorePendingCompaction(rec.PendingCompaction)
+				if fresh.compactNoteStatic == "" {
+					t.Fatal("static exclusion not restored")
+				}
+				fresh.compactDurableContinue()
+				prompt := fp.nextSend(t).Text
+				want := deliveredCarryover(t, prompt, "\n\nContinue the work that was pending.", static)
+				fresh.apply(wslive.Event{Kind: wslive.KindTurnEnd})
+				records := deliveryRing(t, fresh)
+				if len(records) != 1 || records[0].CompactionBytes != want {
+					t.Fatalf("restored delivery = %+v; want bytes %d", records, want)
+				}
+			})
+		}
 	}
 }
