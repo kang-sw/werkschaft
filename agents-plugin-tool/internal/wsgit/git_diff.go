@@ -4,6 +4,7 @@ package wsgit
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -20,6 +21,136 @@ type DiffResult struct {
 	Range  string   `json:"range,omitempty"`
 	Paths  []string `json:"paths,omitempty"`
 	Output string   `json:"output"`
+	// Truncated and OutputBytes report a bounded Output: ws/do byte-slices
+	// its formatted response, so the tool surface caps the diff before
+	// encoding and tells the caller how to narrow the request. Both are
+	// additive (T0): absent unless the output was truncated.
+	Truncated   bool `json:"truncated,omitempty"`
+	OutputBytes int  `json:"output_bytes,omitempty"`
+}
+
+// DiffOutputByteLimit caps the raw diff text served through the tool surface.
+// Normal diffs keep the full cap; escape-heavy diffs are bounded further by
+// DiffJSONByteLimit in TruncateDiffResult.
+const DiffOutputByteLimit = 32768
+
+// DiffJSONByteLimit caps the compact JSON encoding of a served DiffResult,
+// safely below ws/do's 49152-byte MaxReturnBytes. JSON escaping inflates
+// quotes and backslashes (2 bytes each) and control bytes (6 bytes each as
+// \u00XX), so dense-escape diffs shrink below the raw cap until the whole
+// encoded result fits; the ws/do reply then stays parseable instead of being
+// byte-sliced mid-JSON.
+const DiffJSONByteLimit = 40960
+
+// TruncateDiffOutput caps output at DiffOutputByteLimit bytes, the appended
+// notice included. It clips on a UTF-8 rune boundary, preferring a nearby
+// line boundary, and reports whether it truncated along with the original
+// byte length. Output at or below the limit is returned unchanged with a
+// zero length.
+func TruncateDiffOutput(output string) (string, bool, int) {
+	return truncateDiffToLimit(output, DiffOutputByteLimit)
+}
+
+// TruncateDiffResult bounds a result for JSON transport: first the raw
+// DiffOutputByteLimit cap, then - when escape inflation still pushes the
+// compact encoding past DiffJSONByteLimit - the largest raw prefix whose
+// whole encoding fits. Truncated/OutputBytes always describe the original
+// output; a result within both bounds is returned unchanged.
+func TruncateDiffResult(result DiffResult) DiffResult {
+	original := result.Output
+	if len(original) > DiffOutputByteLimit {
+		result.Output, result.Truncated, result.OutputBytes = TruncateDiffOutput(original)
+	}
+	if encodedDiffSize(result) <= DiffJSONByteLimit {
+		return result
+	}
+	// Binary search the largest raw budget whose full encoding fits; the
+	// encoded size grows monotonically with the budget. The probe must
+	// mirror the returned shape: this branch always reports truncation
+	// with the original byte count, and those fields add bytes to the
+	// encoding the search has to account for.
+	fits := func(budget int) bool {
+		probe := result
+		probe.Output, _, _ = truncateDiffToLimit(original, budget)
+		probe.Truncated = true
+		probe.OutputBytes = len(original)
+		return encodedDiffSize(probe) <= DiffJSONByteLimit
+	}
+	lo, hi := 0, min(DiffOutputByteLimit, len(original))
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if fits(mid) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	clipped, _, total := truncateDiffToLimit(original, lo)
+	result.Output, result.Truncated, result.OutputBytes = clipped, true, total
+	return result
+}
+
+// encodedDiffSize mirrors the ws/do success path: a compact JSON encoding
+// with HTML escaping disabled, the exact byte range ws/do slices at
+// MaxReturnBytes. DiffResult holds only JSON-native fields, so encoding
+// cannot fail.
+func encodedDiffSize(result DiffResult) int {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(result); err != nil {
+		return -1
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, b.Bytes()); err != nil {
+		return -1
+	}
+	return compact.Len()
+}
+
+func truncateDiffToLimit(output string, limit int) (string, bool, int) {
+	total := len(output)
+	if total <= limit {
+		return output, false, 0
+	}
+	// Reserve the notice at its widest plausible digit counts so the final
+	// clip plus notice always fits the limit.
+	reserved := truncationNotice(total, total)
+	budget := limit - len(reserved) - 1
+	if budget < 0 {
+		budget = 0
+	}
+	shown := output[:clipDiffBoundary(output, budget)]
+	clipped := shown + truncationNotice(len(shown), total)
+	if strings.HasSuffix(shown, "\n") {
+		// The clip already ends on a line boundary; skip the blank line.
+		clipped = shown + strings.TrimPrefix(truncationNotice(len(shown), total), "\n")
+	}
+	return clipped, true, total
+}
+
+func truncationNotice(shown, total int) string {
+	return fmt.Sprintf("\n... [truncated: showing %d of %d bytes; narrow with paths or mode=\"stat\"]", shown, total)
+}
+
+// clipDiffBoundary returns the largest cut at or below budget that ends on a
+// UTF-8 rune boundary, preferring the last line break within the final 128
+// bytes so a complete line survives when one is close.
+func clipDiffBoundary(output string, budget int) int {
+	if budget >= len(output) {
+		return len(output)
+	}
+	if budget <= 0 {
+		return 0
+	}
+	cut := budget
+	if i := strings.LastIndexByte(output[:cut], '\n'); i >= 0 && cut-i-1 <= 128 {
+		cut = i + 1
+	}
+	for cut > 0 && output[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return cut
 }
 
 func (c Client) Diff(ctx context.Context, root string, opts DiffOptions) (DiffResult, error) {

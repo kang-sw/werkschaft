@@ -52,6 +52,18 @@ func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) re
 	rangeValue, _ := args["range"].(string)
 	mode, _ := args["mode"].(string)
 	result, err := s.gitClient().Diff(context.Background(), root, wsgit.DiffOptions{Range: rangeValue, Mode: mode, Paths: stringList(args["paths"])})
+	if err == nil {
+		// Bound the output before encoding: ws/do JSON-encodes every
+		// returned value - the text branch's bare Output string included -
+		// and byte-slices the formatted response at MaxReturnBytes, so a
+		// sliced result is unparseable. TruncateDiffResult applies the raw
+		// cap, then shrinks escape-heavy diffs (quotes, backslashes and
+		// control bytes inflate up to 6x when encoded) until the compact
+		// result encoding fits; a JSON string is strictly smaller than that
+		// encoding, so the text branch is bounded by the same call. The
+		// truncated fields point the caller at paths or mode="stat".
+		result = wsgit.TruncateDiffResult(result)
+	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
