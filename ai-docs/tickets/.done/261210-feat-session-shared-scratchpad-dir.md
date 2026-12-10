@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b9edd600cb19e65c
 sage-review-completeness-reviewed: b9edd600cb19e65c
+completed: 2026-12-10
 ---
 
 # Session-Shared Scratchpad Directory and Isolated Read-Only Child Writes
@@ -171,3 +172,70 @@ We need a minimal, zero-new-tool session scratchpad rooted at `<cacheRoot>/scrat
     - Incremental RAM delta from `callFSWrite` advances cached occupancy past `1 GiB` without running GC.
   - Regression: existing `ws/path.generate` / `ws/path.write` / `GCProjects` / `capability_grant` / `tools_golden` tests pass unchanged (`(3397)=a`).
   - Final gate on `w5090` (`lane: "parallel"`): Linux + Windows `go vet ./...` for touched packages and `go test -race -timeout 30m` across touched packages (`./internal/wsstate`, `./internal/wsfs`, `./internal/mcp`, `./internal/wsagent`, `./internal/wsdashboard`).
+
+### Result (0fbe82d08) - 2026-12-10
+
+Landed on `impl/develop/user-finch-cling`, `56804d5c7..0fbe82d08`:
+
+- **Spine (`9bee0085a`):**
+  - `internal/wsstate/scratch.go` holds the scratch constants, the `ValidScratchSegment` check, the path helpers (`ScratchRootDir` / `SessionScratchDir` / `ChildScratchDir`) and a process-global RAM occupancy tracker.
+  - `wsfs.FileWriteSession.Scratch` (`ScratchBinding{NoReadOnlyWrites, CacheRoot, RootReplyID, ReplyID}`) provides `WriteRoot(level)`: read-only maps to the child dir, and `workdir-write` or `full` maps to the session dir.
+- **wsfs carve-out (`d8a01037e`):**
+  - `Files.writable` admits a read-only call only strictly inside a validated scratch write root, after `checkScratchBoundary`. That check refuses symlinks, junctions and reparse points on every existing boundary component below `cacheRoot`.
+  - `workdir-write` also admits its scratch root.
+  - Write and Edit report byte deltas to the RAM occupancy tracker.
+- **GC (`1c7579cb4`):**
+  - `wsstate.GCScratch` is called from `wsdashboard.runCacheGC`, which reads the registry once per pass and shares the result.
+  - Deletion uses a 7-day idle TTL and a 24h grace period. Liveness is `regLive` plus the `OwnedLive` superset, so a live `agents/<child>` keeps its root.
+  - An uncertain registry read deletes nothing (fail-closed).
+  - Size walks do not follow links.
+- **mcp gating (`639bdbe1b`):** `scratchWritesAdmitted()` lists and admits `fs.write`/`fs.edit` only for hosted callers that satisfy all of these:
+  - They have a daemon file-write binding.
+  - Their per-call authority is read-only.
+  - Their binding has a non-empty read-only write root.
+
+  `WS_MCP_ALLOWED_TOOLS` and the marker filters still apply. Unhosted callers and Rig Studio are unchanged and get no scratch root.
+- **wsagent (`ea148e38b`):**
+  - The runner resolves the root lineage from in-memory records: depth 16, cycle guard, memoized, and reply IDs only. A `ParentLead` hop with no record is the root. A `ParentConversation` hop with no record gets no scratch.
+  - All three MCP binding paths install the scratch binding.
+  - The Claude and Codex composers get one static guidance line with no byte counts.
+  - Codex read-only workers get `fs.write`/`fs.edit` preapproval.
+  - The `>1 GiB` warning is read from RAM only, and only inside `<ws-restore cause="compaction">` (`compaction_restore.go` `renderPendingNote`).
+- **Review repairs (`d9ee9cdd1`, `f8eefe5ee`):**
+  - Non-`full` writes always publish a replacement inode, so a hard link cannot carry a scratch write into the repo.
+  - GC refuses to delete through a linked or non-directory `scratch/` root, and rechecks before each removal.
+  - Codex read-only leads (`Lifecycle.ReadOnlyLeadWriteApproval`) get `NoReadOnlyWrites`, so they have no scratch writes and no guidance line.
+  - An absent scratch area clears the cached occupancy.
+- **Test expectations (`0fbe82d08`):** the cmd/ws-mcp external lead and worker tests now assert that read-only sessions list `fs.write`/`fs.edit` confined to their own child dir. Worktree writes and session-dir sibling writes stay refused.
+
+Verification (w5090, `go test` never run locally):
+
+- At `f8eefe5ee`, full `-race` gate over wsstate, wsfs, mcp, wsagent, werk, wsdashboard and cmd/ws-mcp:
+  - Linux and Windows `go vet` returned 0.
+  - wsstate, wsfs and werk passed.
+  - The cmd/ws-mcp external lead and worker failures were expectations made stale by this change; `0fbe82d08` fixed them. The focused rerun `-race -run '^(TestExternalLeadFS|TestExternalWorker)' ./cmd/ws-mcp` passed, and gofmt and Linux/Windows vet were clean.
+- These failures were classified as unrelated to this change:
+  - The exec.locked schema baselines (`TestDocReturnShapePreservesExistingSurfaces`, `TestDevOnlyDiscovery`: exec_locked is 1665 B against a 1450 B budget) and the playbook site inventory (`TestSpawnIdiomSitesListIsComplete`). This range touches neither.
+  - `TestRsyncBridgeSpike` (w5090 rsync is missing `libpopt`) and `TestSmokeCommandRunsExecutableChecksInOneProcess` (`AGENTS.md` is not in `sync_dirs`).
+  - `TestCodexModelProbeHandshakeAndWireContract`, `TestBootstrapStaleAlarmOff` (a data race between a test write and `reloadAgentGlobalConfig`; both files untouched), `TestDaemonCloseUnregistersNotifySuppressionAndClosesWatchers`, `TestTransientReadRegistrationRetainedButMismatchRemoved` and `TestCompanionBrainPersonaDriftPropagatesWithoutHandoff`. Each passed `-race -count=3` in isolation at HEAD, so these were load flakes.
+- Per-leaf runs:
+  - wsfs and wsstate: 208 pass.
+  - wsagent and werk at `ea148e38b`: 5226 pass, 0 fail.
+  - After the repair:
+    - wsfs: 85 pass.
+    - wsstate: 144 pass.
+    - Selected wsagent tests: 693 pass.
+    - Selected mcp tests: 321 pass.
+  - 0 warnings were introduced by this change.
+- Reviews (lite):
+  - Performance review: clean.
+  - Correctness review: 3 Important findings (the hard-link in-place write, the GC scratch-root link, and the binding for read-only Codex leads), all fixed in `d9ee9cdd1` and `f8eefe5ee`.
+  - Per the lite policy, there was no re-review.
+- Windows junction behavior was checked only by vet, since the runtime tests run on Linux.
+
+Decisions:
+
+- The compaction warning lives in the wsagent restore renderer, which owns the binding, rather than in the mcp restore bundle.
+- A lowered, non-live durable binding fails closed: `AuthorityForCall` returns empty.
+- WebResearchOnly, ephemeral and dashboard-runner synthetic bindings get no scratch.
+- A regression specific to the explorer ticket (`261210-feat-ws-whiteboard-explore-subagent-tool`) is deferred to whichever ticket lands second.
