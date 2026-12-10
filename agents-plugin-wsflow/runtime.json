@@ -19,6 +19,7 @@
     "session.request_hire": ">=0.55.5-dev <0.56.0",
     "session.call_user": ">=0.55.5-dev <0.56.0",
     "session.roster": ">=0.55.5-dev <0.56.0",
+    "session.list_user_commands": ">=0.55.6-dev <0.56.0",
     "session.register_user_command": ">=0.55.5-dev <0.56.0",
     "session.unregister_user_command": ">=0.55.5-dev <0.56.0",
     "mailbox.send": ">=0.55.5-dev <0.56.0",
