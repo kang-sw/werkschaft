@@ -29,7 +29,7 @@ func (s *Server) handleGitStatus(id json.RawMessage, args, meta map[string]any) 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	status := gitStatusResult{StatusResult: result, ImplTicket: implTicket}
+	status := gitStatusResult{StatusResult: result, ImplTicket: implTicket, Nudge: implTicketNudge(implTicket)}
 	// The ticket index is read from the local cache only: git.status never
 	// pays a network round trip for ownership.
 	if view := s.loadOwnershipView(root, true); view != nil && view.overlay != nil {
