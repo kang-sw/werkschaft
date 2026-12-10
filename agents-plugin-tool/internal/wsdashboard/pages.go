@@ -104,6 +104,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-ticketmap-graph.js",
 	"dashboard-workpanel.js",
 	"dashboard-frame-inline.js",
+	"dashboard-frame-cap.js",
 	"dashboard-frames.js",
 	"dashboard-conversation-frames.js",
 	"dashboard-git.js",

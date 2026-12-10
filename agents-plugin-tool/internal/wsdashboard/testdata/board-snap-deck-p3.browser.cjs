@@ -215,7 +215,7 @@ function buildBootstrapScript(opts = {}) {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
   const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
-  const framesJs = readAsset(WSD, 'dashboard-frames.js');
+  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAsset(WSD, 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
     'dashboard-board-mount.js',

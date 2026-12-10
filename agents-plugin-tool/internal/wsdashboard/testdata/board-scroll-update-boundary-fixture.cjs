@@ -178,6 +178,8 @@ function boundarySource(opts = {}) {
     ${read(WSD,'dashboard-board-staging.js')}
     ${read(WSD,'dashboard-board-sheetkeep.js')}
     ${read(WSD,'dashboard-board-stub.js')}
+    function onSessionBoot(fn){window.addEventListener("load",fn);}
+    ${read(WSD,'dashboard-frame-cap.js')}
     ${read(WSD,'dashboard-frames.js')}
     boardBoxes=function(){return [region('board')];};
     kit.keep=keep;

@@ -145,6 +145,12 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   // lifecycle hooks and verify the replacement frame inherits its reading state.
   await f.evaluate(()=>{
    window.scrollBindings=new Map();
+   window.ordinaryCapTrace=[];
+   const lifecycle=WsPanelCard.frameLifecycle;
+   WsPanelCard.frameLifecycle=(frame,unmount)=>{
+    if(frame.closest('#ordinary-scroll'))ordinaryCapTrace.push({unmount,eviction:!!frame.wbCapEvicting,mounted:document.querySelectorAll('iframe.doc-frame').length});
+    return lifecycle(frame,unmount);
+   };
    const bind=WsCards.frameBind,unbind=WsCards.frameUnbind;
    WsCards.frameBind=(c,f)=>{for(const [old,owner] of scrollBindings)if(owner===c)scrollBindings.delete(old);scrollBindings.set(f,c);return bind(c,f);};
    WsCards.frameUnbind=(c,f)=>{for(const [old,owner] of scrollBindings)if(owner===c&&(!f||old===f))scrollBindings.delete(old);return unbind(c,f);};
@@ -165,7 +171,9 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await f.locator('#ordinary-scroll div.mockup-frame').waitFor({state:'attached'});
   await f.locator('#ordinary-scroll details').evaluate(el=>el.open=true);
   await f.locator('#ordinary-scroll iframe').waitFor({state:'attached'});
-  ordinary=await (await f.locator('#ordinary-scroll iframe').elementHandle()).contentFrame();await hasFrame(ordinary);
+  ordinary=await (await f.locator('#ordinary-scroll iframe').elementHandle()).contentFrame();
+  console.log('ORDINARY CAP TRACE',JSON.stringify(await f.evaluate(()=>ordinaryCapTrace)));
+  await hasFrame(ordinary);
   await f.locator('#ordinary-scroll').evaluate(el=>{el.parentNode.moveBefore(el,el.parentNode.firstElementChild);});
   await hasFrame(ordinary);
   for(let i=0;i<4;i++){
@@ -174,7 +182,9 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   }
   await f.locator('#ordinary-scroll').evaluate(el=>el.remove());
   await f.waitForFunction(()=>[...scrollBindings.keys()].every(f=>f.isConnected));checks++;
-  console.log('PASS ordinary unpinned mockup fold/unmount/remount');
+  const capTrace=await f.evaluate(()=>ordinaryCapTrace);
+  assert.equal(capTrace.filter(x=>x.eviction).length,0,'ordinary mockup restoration has no cap eviction');
+  console.log('PASS ordinary unpinned mockup fold/unmount/remount; cap evictions=0, peak mounted='+Math.max(...capTrace.map(x=>x.mounted)));
   let panelRev=1;
   await ctx.route('**/topic?*',r=>r.fulfill({json:{topics:[{name:'scroll-test',html:'<section class="topic" data-topic="scroll-test">'+article(true,panelRev)+article(false,panelRev)+'</section>'}]}}));
   await f.evaluate(html=>{const box=document.createElement('section');box.className='topic';box.dataset.topic='scroll-test';box.innerHTML=html;document.querySelector('#r-board').append(box);for(const a of box.querySelectorAll('article'))WsPanelCard.toggle(a.dataset.panel,'scroll-test',a);},article(true,1)+article(false,1));
