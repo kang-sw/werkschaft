@@ -58,11 +58,7 @@ type exploreTestFixture struct {
 func newExploreTestFixture(t *testing.T) *exploreTestFixture {
 	t.Helper()
 	f := &exploreTestFixture{piFixture: agentLeadFixture(t, wsManifests(), nil)}
-	// The packaged explorer prompt/tier is a separate leaf. Exercise its exact
-	// handler contract with a synthetic leaf playbook until that leaf lands.
-	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
-		"whiteboard-explore/whiteboard-explore.md": "---\nrole: leaf\ntier: small\ntier-role: explore\nno-repo-context: true\ndelegates: false\nmailbox: false\n---\nExplore the board.\n",
-	}))
+	useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	f.backend = &mcpResearchBackend{started: make(chan mcpResearchStart, 8)}
 	f.clock = &mcpResearchClock{registered: make(chan *mcpResearchTimer, 8)}
 	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
@@ -75,8 +71,15 @@ func newExploreTestFixture(t *testing.T) *exploreTestFixture {
 	report := AgentTurnReporter(io.Discard)
 	runner := wsagent.NewRunner(wsagent.Options{
 		Dir: t.TempDir(), ExplicitHome: t.TempDir(), Keys: keys,
-		Backends:          map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
-		Config:            wsconfig.Options{RepoRoot: f.root},
+		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
+		Config:   wsconfig.Options{RepoRoot: f.root},
+		TierRoles: func() ([]wsconfig.TierRole, error) {
+			root, err := f.server.rsrcRoot()
+			if err != nil {
+				return nil, err
+			}
+			return packagedTierRoles(root)
+		},
 		SlotAuthPreflight: func(string, string) error { return nil },
 		WSMCP:             func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
 		Report: func(rep wsagent.TurnReport) {

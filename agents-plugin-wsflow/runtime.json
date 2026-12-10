@@ -50,6 +50,8 @@
     "note.query": ">=0.55.5-dev <0.56.0",
     "whiteboard.update": ">=0.55.5-dev <0.56.0",
     "whiteboard.query": ">=0.55.5-dev <0.56.0",
+    "whiteboard.explore": ">=0.55.6-dev <0.56.0",
+    "whiteboard.read_referenced": ">=0.55.6-dev <0.56.0",
     "whiteboard.load": ">=0.55.5-dev <0.56.0",
     "tracker.update": ">=0.55.5-dev <0.56.0",
     "tracker.query": ">=0.55.5-dev <0.56.0",
