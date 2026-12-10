@@ -1764,11 +1764,17 @@ test("Default login refresh routes through harness-auth on every harness, with f
   assert.equal(card("agy").querySelector("[data-slot-add-new]").disabled, true);
   assert.equal(card("claude").querySelector("[data-slot-add-existing]").disabled, true);
   // Paste draft and drawer placement survive an SSE re-render.
-  card("claude").querySelector("[data-harness-auth-paste]").value = "partial-code";
+  const oldDrawer = drawer;
+  const oldPaste = card("claude").querySelector("[data-harness-auth-paste]");
+  oldPaste.value = "partial-code";
+  authOf("claude").sign_in.authorize_url = "https://auth.example/claude-refresh";
   await controller.refreshStatus();
   drawer = card("claude").querySelector('[data-sign-in-drawer="default"]');
+  const newPaste = card("claude").querySelector("[data-harness-auth-paste]");
+  assert.notEqual(drawer, oldDrawer, "drawer is replaced by the SSE re-render");
+  assert.notEqual(newPaste, oldPaste, "paste input is replaced by the SSE re-render");
   assert.equal(nextOf(row("claude", "default")), drawer, "drawer stays anchored after re-render");
-  assert.equal(card("claude").querySelector("[data-harness-auth-paste]").value, "partial-code");
+  assert.equal(newPaste.value, "partial-code");
   drawer.querySelector('[data-sign-in-cancel="default"]').click();
   await tick();
   const cancel = env.fetchCalls.filter(c => c.url === "/api/account/harness-auth/cancel").at(-1);
