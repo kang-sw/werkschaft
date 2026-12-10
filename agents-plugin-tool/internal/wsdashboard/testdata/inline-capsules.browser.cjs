@@ -16,7 +16,8 @@ const [url, shotsDir] = process.argv.slice(2);
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
-      await page.goto(url, { waitUntil: 'networkidle' });
+      // Live streams keep the dashboard network busy; capsule visibility below is readiness.
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
 
       const frameEl = page.locator('iframe.sframe.on');
       await frameEl.waitFor({ state: 'visible' });

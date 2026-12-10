@@ -39,7 +39,10 @@ test('a PNG within the cap is encoded; oversized or non-PNG bytes are refused', 
 test('one capture at a time; a failed or empty capture is unavailable', async () => {
   const capturer = createCapturer();
   let release;
-  const contents = { capturePage: (rect) => new Promise((resolve) => { contents.rect = rect; release = () => resolve(image(png())); }) };
+  const contents = {
+    getZoomFactor: () => 1,
+    capturePage: (rect) => new Promise((resolve) => { contents.rect = rect; release = () => resolve(image(png())); }),
+  };
   const first = capturer.capture(contents, { rect: { x: 1, y: 2, width: 3, height: 4 } });
   assert.equal(capturer.busy(), true);
   assert.deepEqual(await capturer.capture(contents, {}), { ok: false, error: 'busy' });
@@ -52,4 +55,32 @@ test('one capture at a time; a failed or empty capture is unavailable', async ()
   assert.deepEqual(await capturer.capture(null), { ok: false, error: 'screenshot_unavailable' });
   assert.deepEqual(await capturer.capture({ capturePage: async () => image(png()) }, { id: -3 }), { ok: false, error: 'bad_request' });
   assert.equal(capturer.busy(), false);
+});
+
+test('full-page capture omits the capturePage argument', async () => {
+  let argumentsSeen;
+  const result = await createCapturer().capture({
+    capturePage: async function () {
+      argumentsSeen = [...arguments];
+      return image(png());
+    },
+  }, {});
+  assert.equal(result.ok, true);
+  assert.deepEqual(argumentsSeen, []);
+});
+
+test('rect capture scales page CSS px outward to view DIP at shell zoom', async () => {
+  for (const [zoom, input, expected] of [
+    [1, { x: 1, y: 2, width: 3, height: 4 }, { x: 1, y: 2, width: 3, height: 4 }],
+    [1.25, { x: 1, y: 2, width: 3, height: 4 }, { x: 1, y: 2, width: 4, height: 6 }],
+    [0.9, { x: 1, y: 2, width: 3, height: 4 }, { x: 0, y: 1, width: 4, height: 5 }],
+  ]) {
+    let actual;
+    const result = await createCapturer().capture({
+      getZoomFactor: () => zoom,
+      capturePage: async (rect) => { actual = rect; return image(png()); },
+    }, { rect: input });
+    assert.equal(result.ok, true);
+    assert.deepEqual(actual, expected, `zoom ${zoom}`);
+  }
 });

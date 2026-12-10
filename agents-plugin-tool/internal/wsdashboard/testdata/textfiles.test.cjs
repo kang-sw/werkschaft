@@ -144,6 +144,8 @@ test('(1966)=a send-cap promotion promotes largest inline paste first, respects 
   for (let i = 0; i < 8; i++) {
     f4.ctx.imgs.push({ n: i + 1, name: `i${i}.png`, ref: `0123456789abcdef-${i + 1}.png`, url: `/a/${i}` });
   }
+  // Seed the real marker ownership as well as the image objects.
+  f4.ctx.insertMarkers(f4.ctx.imgs.map(p => p.n));
   f4.pastePlain(p1, false);
   f4.pastePlain(p2, false);
   f4.ctx.textRefs[0].body = 'a'.repeat(40 * 1024);

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/xml"
 	"io"
 	"net/http"
 	"net/url"
@@ -373,6 +374,100 @@ func (d *Daemon) handleFSCapability(w http.ResponseWriter, r *http.Request, repl
 	d.serveCapabilityFile(w, r, f, rel, info, "http://"+r.Host+"/s/"+replyID+part+capability+"/", view)
 }
 
+const previewLineageResponder = `(function(){try{
+function compact(v, cap) { return String(v || "").replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim().slice(0, cap); }
+function segment(el) {
+ var v = el.localName.toLowerCase(), id = el.getAttribute("id");
+ if (id) v += "#" + id;
+ (el.getAttribute("class") || "").trim().split(/\s+/).filter(Boolean).slice(0, 3).forEach(function(c) { v += "." + c; });
+ return compact(v, 120);
+}
+window.addEventListener("message", function(e) { try {
+ if (e.source !== window.parent) return;
+ var m = e.data && e.data.wsPreviewLineage, r = m && m.rect;
+ if (!m || !Number.isSafeInteger(m.id) || m.id <= 0 || !r ||
+ ![r.x,r.y,r.width,r.height].every(function(v) { return typeof v === "number" && Number.isFinite(v); })) return;
+ var el = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2), chain = [];
+ if (el) {
+ var a = el.parentElement;
+ while (a && chain.length < 12) { chain.unshift(segment(a)); a = a.parentElement; }
+ }
+ parent.postMessage({wsPreviewLineage:{id:m.id,ok:!!el,chain:chain,target:el ? segment(el) : "",text:el ? compact(el.textContent, 200) : ""}}, "*");
+} catch (_) {} });
+} catch (_) {}})();`
+
+const previewLineageBridgeScript = "<script>" + previewLineageResponder + "</script>"
+
+// svgRootClose validates complete XML and locates the root's explicit closing tag.
+// Self-closing roots and malformed or multi-root documents stay intact.
+func svgRootClose(data []byte) (int, bool) {
+	d := xml.NewDecoder(bytes.NewReader(data))
+	depth, roots, closeAt := 0, 0, -1
+	for {
+		offset := int(d.InputOffset())
+		token, err := d.Token()
+		if err == io.EOF {
+			return closeAt, depth == 0 && roots == 1 && closeAt >= 0
+		}
+		if err != nil {
+			return 0, false
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				roots++
+				if t.Name.Local != "svg" || (t.Name.Space != "" && t.Name.Space != "http://www.w3.org/2000/svg") {
+					return 0, false
+				}
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+			if depth == 0 && bytes.HasPrefix(data[offset:], []byte("</")) {
+				closeAt = offset
+			}
+		case xml.CharData:
+			if depth == 0 && len(bytes.TrimSpace(t)) != 0 {
+				return 0, false
+			}
+		}
+	}
+}
+
+func injectPreviewSVGLineage(data []byte, body string) []byte {
+	if strings.Contains(body, "]]>") {
+		return data
+	}
+	idx, ok := svgRootClose(data)
+	if !ok {
+		return data
+	}
+	script := "<script xmlns=\"http://www.w3.org/2000/svg\"><![CDATA[" + body + "]]></script>"
+	out := make([]byte, 0, len(data)+len(script))
+	out = append(out, data[:idx]...)
+	out = append(out, script...)
+	out = append(out, data[idx:]...)
+	if _, ok := svgRootClose(out); !ok {
+		return data
+	}
+	return out
+}
+
+func injectPreviewHTMLLineage(data []byte) []byte {
+	idx := lastASCIIFoldIndex(data, "</body>")
+	if idx < 0 {
+		idx = lastASCIIFoldIndex(data, "</html>")
+	}
+	if idx < 0 {
+		idx = len(data)
+	}
+	out := make([]byte, 0, len(data)+len(previewLineageBridgeScript))
+	out = append(out, data[:idx]...)
+	out = append(out, previewLineageBridgeScript...)
+	out = append(out, data[idx:]...)
+	return injectPreviewZoomBridge(out)
+}
+
 const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener("wheel",function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();if(e.deltaY)parent.postMessage({wsPreviewZoom:e.deltaY<0?1:-1,deltaY:e.deltaY,deltaMode:e.deltaMode},"*");}},{passive:false,capture:true});window.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="0"||e.code==="Digit0")&&!e.altKey){e.preventDefault();parent.postMessage({wsPreviewZoom:0},"*");}},{capture:true});}catch(_){}})();</script><script>(function () {
   var query = new URLSearchParams(location.search);
   ["ws_preview", "_", "t", "v", "cb", "ts"].forEach(function (key) { query.delete(key); });
@@ -577,9 +672,13 @@ func (d *Daemon) serveCapabilityFile(w http.ResponseWriter, r *http.Request, f i
 			fsNotFound(w)
 			return
 		}
-	} else if isHTMLCapExt(ext) && wantsPreviewZoomBridge(r) {
+	} else if (isHTMLCapExt(ext) || ext == ".svg") && wantsPreviewZoomBridge(r) {
 		if data, ok := readViewable(f, info); ok {
-			content = bytes.NewReader(injectPreviewZoomBridge(data))
+			if ext == ".svg" {
+				content = bytes.NewReader(injectPreviewSVGLineage(data, previewLineageResponder))
+			} else {
+				content = bytes.NewReader(injectPreviewHTMLLineage(data))
+			}
 		} else if _, err := f.Seek(0, io.SeekStart); err != nil {
 			fsNotFound(w)
 			return

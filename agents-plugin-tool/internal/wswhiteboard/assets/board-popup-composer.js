@@ -24,6 +24,7 @@
     "js.bpc.badge.assumed": "Override",
     "js.bpc.badge.check": "Check",
     "js.bpc.badge.note": "Note",
+    "js.bpc.badge.capture": "Capture",
     "js.bpc.badge.policy": "Policy",
     "js.bpc.badge.reject": "Reject",
     "js.bpc.badge.selection": "Selection",
@@ -49,7 +50,8 @@
     check: "js.bpc.badge.check",
     reject: "js.bpc.badge.reject",
     assumed: "js.bpc.badge.assumed",
-    selection: "js.bpc.badge.selection"
+    selection: "js.bpc.badge.selection",
+    "capture-note": "js.bpc.badge.capture"
   };
 
   function hasOwn(obj, key) {
@@ -1223,6 +1225,18 @@
       this._quoteWrapEl.hidden = true;
     }
 
+    // No slot is created for legacy targets; their child order stays identical.
+    if (this._contentSlot) {
+      this._contentSlot.remove();
+      this._contentSlot = null;
+    }
+    if (target.content && typeof target.content.nodeType === "number") {
+      this._contentSlot = this._doc.createElement("div");
+      this._contentSlot.className = "bpc-content";
+      this._contentSlot.appendChild(target.content);
+      this._el.insertBefore(this._contentSlot, this._el.querySelector(".bpc-body"));
+    }
+
     var placeholder = target.placeholder != null ? String(target.placeholder) : this._t("js.bpc.placeholder");
     this._textarea.setAttribute("placeholder", placeholder);
     var applyText = target.applyLabel || target.stageLabel || this._t("js.bpc.apply");
@@ -1493,6 +1507,7 @@
   };
 
   BoardPopupComposer.prototype.reset = function () {
+    if (this._target && this._target.kind === "capture-note") this.close("reset");
     this.cancelVoice({ discardLast: true });
     this._voiceInput = false;
     this._pendingVoiceCommit = false;

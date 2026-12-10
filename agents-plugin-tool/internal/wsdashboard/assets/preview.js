@@ -190,6 +190,8 @@
     var st = !card._isPane && card._pvEdit;
     if (st && st.showEye && st.eyeBtn) a.push(st.eyeBtn);
     a.push(trackAction(card));
+    var cam = regionAction(card);
+    if (cam) a.push(cam);
     return a;
   }
   function openWeb(card) {
@@ -205,6 +207,7 @@
     if (typeof card.actions === "function") card.actions(actions(card));
   }
   function fill(card, node) {
+    regionTeardown(card, "redraw");
     card._scrollFillReset = true;
     card._previewShownKey = previewKeyNoLine(card.data);
     card.body.textContent = "";
@@ -473,6 +476,7 @@
 
   function draw(card, v) {
     var d = card.data, box;
+    card._previewAbs = v && v.abs || "";
     trackSeen(card, v, false);
     clearPreviewFrame(card);
     if (typeof cards !== "undefined" && cards && cards.frameUnbind) cards.frameUnbind(card);
@@ -610,6 +614,7 @@
     });
   }
   function load(card, reload) {
+    regionTeardown(card, "retarget");
     if (!isActive(card)) return;
     resetEditState(card);
     var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;

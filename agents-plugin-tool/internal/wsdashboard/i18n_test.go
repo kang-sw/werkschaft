@@ -78,7 +78,7 @@ func TestSessionPageFollowsTheLanguageChoice(t *testing.T) {
 		// The rendered root carries the selected language in both lang and
 		// data-lang so native accessibility and dashboard code see the same choice.
 		if !regexp.MustCompile(`<html\b[^>]*\slang="` + regexp.QuoteMeta(c.lang) + `"`).MatchString(body) {
-			t.Errorf("%s: page lacks lang=%q", c.name, c.lang)
+			t.Errorf("%s: the page lacks its document language %q", c.name, c.lang)
 		}
 		// The shell around the page takes the same choice.
 		_, shell := getLang(t, f.base+"/s/livesession", c.cookie, c.accept)
