@@ -170,7 +170,20 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 				second := h.holder(id)
 				h.holders.setControl("mcp_reconnect", "replacement still unavailable", "")
 				h.send(id, "continue")
-				h.holders.out(second, stateLine(HarnessRunning), workerMCPInit(MCPFailed))
+				if tc.name == "connected missing tool" {
+					holder = second
+					h.holders.setControl("mcp_reconnect", "", "")
+					h.holders.out(second, stateLine(HarnessRunning), workerMCPInit(MCPConnected))
+					failure("replacement-first")
+					eventually(t, "replacement reconnect complete", func() bool {
+						done := false
+						c.do(func() { done = c.mcpReconnectAttempted["ws"] && !c.mcpChecking })
+						return done
+					})
+					failure("replacement-second")
+				} else {
+					h.holders.out(second, stateLine(HarnessRunning), workerMCPInit(MCPFailed))
+				}
 				eventually(t, "replacement check complete", func() bool {
 					done := false
 					c.do(func() { done = !c.mcpChecking && len(c.mcpBroken) > 0 })
@@ -181,6 +194,24 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 				h.quiesce(id)
 				if h.holders.opCount("launch") != 2 {
 					t.Fatal("restart loop")
+				}
+				if tc.name == "connected missing tool" {
+					// A real successful tool result releases the tool-table bound.
+					h.send(id, "tools restored")
+					h.holders.out(second, stateLine(HarnessRunning),
+						`{"type":"assistant","uuid":"success","message":{"id":"success","content":[{"type":"tool_use","id":"success","name":"mcp__ws__exec_shell","input":{}}]}}`,
+						`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"success","content":"ok"}]}}`)
+					eventually(t, "successful tool releases restart bound", func() bool {
+						released := false
+						c.do(func() { released = !c.mcpToolRestarted["ws"] && !c.mcpToolBroken["ws"] && len(c.mcpBroken) == 0 })
+						return released
+					})
+					failure("after-success")
+					eventually(t, "tools can request recovery again", func() bool {
+						due := false
+						c.do(func() { due = c.mcpRestartDue() })
+						return due
+					})
 				}
 			}
 		})

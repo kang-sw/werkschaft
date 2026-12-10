@@ -482,8 +482,11 @@ type conv struct {
 	// it, for mcpAgainNames.
 	mcpSeen               map[string]bool
 	mcpReconnectAttempted map[string]bool
-	mcpAgainRefresh       []string
-	mcpRestarted          map[string]bool
+	// Tool-table failure bounds survive transport reconnects and process replacement.
+	mcpToolBroken    map[string]bool
+	mcpToolRestarted map[string]bool
+	mcpAgainRefresh  []string
+	mcpRestarted     map[string]bool
 	// mcpStale is a rejoined process whose ws-mcp route (Record.MCPURL)
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool

@@ -116,6 +116,9 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 				}
 				out = append(out, Event{MCPCheck: true, MCPRefresh: refresh})
 			}
+			if !b.IsError && strings.HasPrefix(name, "mcp__") && !strings.HasSuffix(name, claudeReconnectLever) {
+				out = append(out, Event{MCPToolsAvailable: claudeMCPServer(name)})
+			}
 			if m.levers[b.ToolUseID] {
 				delete(m.levers, b.ToolUseID)
 				m.lever = m.lever || !b.IsError

@@ -1571,6 +1571,10 @@ Differences from a support conversation:
   non-connected also reconnect. A missing-tool result or explicit reconnect
   lever targets its server even when status says connected. A repeated
   missing-tool result after an in-stream reconnect requires an idle restart.
+  The tool-table restart bound survives replacement processes: transport
+  `connected` alone never releases it. A successful MCP tool result from
+  the current process (excluding the reconnect lever) restores eligibility;
+  replayed historical successes do not.
   Ordinary tool errors on connected servers trigger only a status check.
   A server back as `connected` restarts nothing. One that is not
   is tracked internally as broken (leads also expose the state's

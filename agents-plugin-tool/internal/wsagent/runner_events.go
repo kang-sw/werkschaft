@@ -418,6 +418,15 @@ func (c *conv) handle(ev Event) {
 		c.syncHost(quiet)
 	case ev.MCPServers != nil:
 		c.mcpReported(ev.MCPServers, quiet)
+	case ev.MCPToolsAvailable != "":
+		// Historical successes cannot prove this process has its tools.
+		if quiet {
+			break
+		}
+		delete(c.mcpToolBroken, ev.MCPToolsAvailable)
+		delete(c.mcpToolRestarted, ev.MCPToolsAvailable)
+		c.mcpConnected(ev.MCPToolsAvailable)
+		c.syncHost(quiet)
 	case ev.MCPCheck:
 		if !quiet {
 			c.checkMCP(nil, ev.MCPRefresh)

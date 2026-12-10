@@ -156,6 +156,12 @@ func (c *conv) checkMCP(failed []string, refresh ...string) {
 	if mc == nil || c.closed {
 		return
 	}
+	for _, name := range refresh {
+		if c.mcpToolBroken == nil {
+			c.mcpToolBroken = map[string]bool{}
+		}
+		c.mcpToolBroken[name] = true
+	}
 	if c.mcpChecking {
 		c.mcpAgain = true
 		for _, name := range refresh {
@@ -296,6 +302,10 @@ func mcpStatusOf(status []MCPServer, server string) string {
 // (mcpConnected) asks for none.
 func (c *conv) mcpRestartDue() bool {
 	for _, name := range c.mcpBroken {
+		// Transport-connected cannot prove an evicted tool table recovered.
+		if c.mcpToolRestarted[name] {
+			continue
+		}
 		if c.mcpSeen[name] || !c.mcpRestarted[name] {
 			return true
 		}
@@ -334,6 +344,12 @@ func (c *conv) restartIfDue() bool {
 	}
 	for _, name := range c.mcpBroken {
 		c.mcpRestarted[name] = true
+		if c.mcpToolBroken[name] {
+			if c.mcpToolRestarted == nil {
+				c.mcpToolRestarted = map[string]bool{}
+			}
+			c.mcpToolRestarted[name] = true
+		}
 	}
 	if err := c.restartProcess(); err != nil {
 		if rotationPending(err) != nil {
