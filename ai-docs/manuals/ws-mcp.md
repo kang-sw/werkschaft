@@ -1562,18 +1562,30 @@ Differences from a support conversation:
   selection, Claude `plan` derives `read-only`, `bypassPermissions` derives
   `full`, and its other admitted modes derive `workdir-write`
   (`internal/wsagent/permission.go:53-75,98-109`).
-- **Recovery and failures.** A Claude lead's init line lists its MCP
-  servers. A server reported `failed`, a failed `mcp__*` tool call, or the
-  lead's call of a `*__request_mcp_reconnect` tool makes the runner ask the
+- **Recovery and failures.** A hosted Claude lead or worker's init line lists
+  its MCP servers. A server reported `failed`, a failed `mcp__*` tool call, or the
+  process's call of a `*__request_mcp_reconnect` tool makes the runner ask the
   harness in-stream, off the loop: `mcp_status` for the failed servers
   when none is named, then `mcp_reconnect {serverName}` and `mcp_status`
-  for each. A server back as `connected` restarts nothing. One that is not
-  is listed in the state's `mcp_broken` (and the snapshot's
-  `host.mcpBroken`), and the process restarts on the same backend session
+  for each. Previously seen servers absent from status or reported
+  non-connected also reconnect. A missing-tool result or explicit reconnect
+  lever targets its server even when status says connected. A repeated
+  missing-tool result after an in-stream reconnect requires an idle restart.
+  The tool-table restart bound survives replacement processes: transport
+  `connected` alone never releases it. A successful MCP tool result from
+  the current process (excluding the reconnect lever) restores eligibility;
+  replayed historical successes do not.
+  Ordinary tool errors on connected servers trigger only a status check.
+  A server back as `connected` restarts nothing. One that is not
+  is tracked internally as broken (leads also expose the state's
+  `mcp_broken` and snapshot's `host.mcpBroken`), and the process restarts
+  on the same backend session
   at the first idle point with no background task (`stop` then a
   `--resume` start). A server an automatic restart was for that fails again
   without having connected restarts nothing more until it connects (no
-  restart loop). `POST /agents/<id>/restart` restarts by hand. A typed failure on an
+  restart loop). Worker recovery is silent; ephemeral and web-research-only
+  launches do not expose MCP recovery controls. `POST /agents/<id>/restart`
+  restarts by hand. A typed failure on an
   assistant line (`error`: `authentication_failed`, `model_not_found`,
   `rate_limit`; `api_error: usage_limit_reached`, with the reset time from
   the refusal's or the last rejected `rate_limit_event`'s `resetsAt`) is a

@@ -289,3 +289,45 @@ func TestClaudeLeadSubagentTelemetry(t *testing.T) {
 		t.Fatal("an unprefixed effort carrier names its effort")
 	}
 }
+func TestClaudeWorkerMCPSignals(t *testing.T) {
+	spec := claudeSpec(t, `{"backend":"claude"}`)
+	spec.WSMCP = &MCPCommand{}
+	m := newClaudeMapper(spec)
+	init := jsonLine(map[string]any{"type": "system", "subtype": "init", "session_id": "s", "permissionMode": "dontAsk",
+		"mcp_servers": []map[string]any{{"name": "ws", "status": "connected", "source": "plugin"}}})
+	var servers []MCPServer
+	for _, ev := range m.mapLine([]byte(init), nopReplies{}) {
+		if ev.MCPServers != nil {
+			servers = ev.MCPServers
+		}
+	}
+	if !reflect.DeepEqual(servers, []MCPServer{{Name: "ws", Status: MCPConnected}}) {
+		t.Fatalf("servers = %+v", servers)
+	}
+	call := func(uuid, toolUse, name string) string {
+		return jsonLine(map[string]any{"type": "assistant", "uuid": uuid, "message": map[string]any{"id": "msg-" + uuid, "content": []map[string]any{{"type": "tool_use", "id": toolUse, "name": name, "input": map[string]any{}}}}})
+	}
+	failedResult := func(toolUse string) string {
+		return jsonLine(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": toolUse, "is_error": true, "content": "MCP error -32000: Connection closed"}}}})
+	}
+	checks := func(lines ...string) int {
+		n := 0
+		for _, l := range lines {
+			n += countEvents(m.mapLine([]byte(l), nopReplies{}), func(ev Event) bool { return ev.MCPCheck })
+		}
+		return n
+	}
+	if n := checks(call("u1", "t1", "mcp__ws__request_mcp_reconnect")); n != 1 {
+		t.Fatalf("the lever's call asks for %d checks, want 1", n)
+	}
+	if n := checks(call("u2", "t2", "mcp__plugin_ws_ws__tickets_query"), failedResult("t2")); n != 1 {
+		t.Fatalf("a failed MCP call asks for %d checks, want 1", n)
+	}
+	if n := checks(call("u3", "t3", "Bash"), failedResult("t3"), call("u4", "t4", "mcp__plugin_ws_ws__tickets_query"), toolResultLine("t4")); n != 0 {
+		t.Fatalf("a failed Bash call or a good MCP call asks for %d checks, want 0", n)
+	}
+	checks(call("u5", "t5", "Agent"), call("u6", "t6", "mcp__ws__request_compaction"))
+	if len(m.spawns) != 0 || len(m.levers) != 0 {
+		t.Fatalf("worker tracked lead levers: %v %v", m.spawns, m.levers)
+	}
+}

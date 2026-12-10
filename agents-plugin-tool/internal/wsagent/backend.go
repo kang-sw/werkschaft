@@ -558,6 +558,12 @@ type Event struct {
 	// failed MCP tool call, the lead asking for a reconnect), so the runner
 	// asks the harness for its servers' status.
 	MCPCheck bool
+	// MCPRefresh targets a server whose tool table must be refreshed even
+	// when the transport still reports connected. Internal stream intent only.
+	MCPRefresh string
+	// MCPToolsAvailable reports a successful tool invocation, independently
+	// of transport status, to release the tool-table restart bound.
+	MCPToolsAvailable string
 
 	// Live is a content event for the conversation's wslive state: a reply,
 	// the lead's tool batches, or usage figures. The runner applies turn
