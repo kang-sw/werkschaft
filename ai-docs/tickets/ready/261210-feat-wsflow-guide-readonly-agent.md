@@ -158,3 +158,22 @@ tier-parent: explore:*
    - Run Go tests (`-race`) on w5090 across `./internal/mcp/...`, `./internal/wsagent/...`, `./internal/wsrsrc/...`, and `./internal/wsdoc/...` (including `TestShippedManifestUpToDate`, `TestLeadTune*`, tier-role tests, and child permission tests).
    - Run Python skill-bundle contract tests (`pytest agents-plugin-wsflow/tests/test_wsflow_skill_bundle.py agents-plugin-wsflow/tests/test_skill_dispatch_contracts.py`).
    - Run `GOOS=windows go vet ./...` and verify package asset generation (`agents-plugin-tool/scripts/generate-package-assets.py`) stays clean.
+
+### Result (e1bf38c7bf) - 2026-12-10
+
+Landed on `impl/develop/lard-fable-aloe` (`bac9b03526..e1bf38c7bf`):
+
+- `9d44b58419` — child roles (`delegate`, `leaf`) may call `config.get` and `config.list` directly and through `ws/do` (`ChildSafeWSTools`); `config.tune` stays lead-only. `TestChildConfigReads` pins direct + code-mode reads and child `config.tune` rejection (direct dispatch returns JSON-RPC `-32601`). `TestChildConfigCredentialKeyAudit` scans built-in keys and shipped config-manifest knobs for credential-shaped ids against an explained, stale-checked allowlist.
+- `5a6c953008` — `wsrsrc.GuideTopics`/`GuideVars` build `{{.GuideTopics}}` (comma list) and `{{.GuideIndex}}` (``- `<stem>`: <summary>`` lines) from root-level rsrc `*.md` docs with `guide_summary:` frontmatter; both names joined `ImplicitVariableNames`. `buildPlaybookVars` takes the guide map as a layer; `renderPlaybookBodyGrouped` computes it lazily (only when the body references either placeholder) from the same rsrc root. `infra.read` stays substitution-free.
+- `4f9aca8fbe` — `rsrc/wsflow-guide/wsflow-guide.md` (frontmatter per Decision 1 plus a `description:` line), corpus docs `wsflow-guide-config-tuning`, `wsflow-guide-worktrees`, `wsflow-guide-capabilities-and-flows`; `lead-tune.md` compacted to a 32-line dispatcher (write gate, test-pinned adapter phrases, guide hand-off naming the lead's harness, own-catalog check, direct fallback); the `(3295)` items moved to `wsflow-guide-config-tuning` with bare tool names; one-line `{{.GuideTopics}}` trigger in `lead-workflow-manual.md` `### Lookups and artifacts`; `ai-docs/manuals/wsflow-mirroring.md` now names `WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc -count=1 -run TestRegenerateShippedManifest`.
+- `e1bf38c7bf` — regenerated `rsrc/manifest.json` and three `harness-wording/*-workflow-manual.golden` files (diff is only the trigger line); tier-role inventories gain `wsflow-guide` → `explore:*`; contract tests `TestGuideRenderContracts`, `TestGuideSurfacesFollowManifest`, `TestShippedGuideDocumentsLoadWithoutVars`, `TestGuideTuningProposalContracts` plus lead-tune hand-off/own-catalog assertions.
+
+Verification (Home Mac, local; remote `w5090` skipped — unreachable from this host):
+
+- `go build ./...`, `go vet` (mcp, wsrsrc, wsdoc, wsagent), `GOOS=windows go vet ./...`: pass, 0 warnings.
+- `go test -count=1` wsrsrc/wsdoc/wsagent: 5,634 pass, 0 fail, 7 skip. Full `./internal/mcp/...`: all pass except pre-existing `TestToolCatalogTiersAndBudget` (full lead catalog 30,025 > 30,000; reproduced at base `bac9b03526` with original production files; budget untouched).
+- `go test -race -count=1` wsagent/wsrsrc/wsdoc: ok. Full `-race ./internal/mcp/...` hit the 60m timeout (git-heavy merge/worktree tests parked 38m under load) plus a `WaitDelay expired` git-reset flake in `TestProvisionWorktreeHiddenTicketBoardFails`; targeted `-race` over every test in the 8 changed mcp test files plus `TestLeadTune*|TestPlaybook*|TestHarnessWording*|TestWorkflowManual*` and that worktree test: 196 top-level / 350 total pass, 0 fail, no data race.
+- Python skill-bundle, dispatch-contract, and downstream-neutral surface tests: 36 pass. `generate-package-assets.py` drift check clean.
+- Review (lite): `code-review-lite` and `code-review-performance:medium` both clean.
+
+Decisions: added a `description:` frontmatter line to `wsflow-guide.md` (sibling playbooks and tier-role listings carry one; additive to the exact Decision 1 block). Guide index scans root-level base docs only (no variants, no playbook directories).
