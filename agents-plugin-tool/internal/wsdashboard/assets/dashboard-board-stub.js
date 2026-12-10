@@ -326,11 +326,15 @@
   }
   // boardStubWait is the pending fill a jump to id waits for, the paced queue
   // flushed on arrival, or null when no stub is left to hold it.
-  function boardStubWait() {
-    if (!boardStubs().length) return null;
+  function boardStubWait(attempt) {
+    // A jump retries after loading. LRU stubs may remain forever, so try those
+    // once per jump before falling through to closed-page/history loading.
+    var includeEvicted = !attempt || !attempt.stubEvictedWaited;
+    if (!boardStubs().some(function (s) { return includeEvicted || !virtualEvictedMeta.has(topicKey(s)); })) return null;
+    if (attempt) attempt.stubEvictedWaited = true;
     var st = stubSession();
     if (st.wait) return st.wait;
-    var pending = st.wait = boardStubLoadAll(true).then(function (n) {
+    var pending = st.wait = boardStubLoadAll(includeEvicted).then(function (n) {
       return stubCurrent(st, st.gen) ? (n || 0) + stubFlush() : 0;
     });
     pending.then(function () { if (st.wait === pending) st.wait = null; });

@@ -508,7 +508,7 @@
       if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts, attempt); }); return true; }
       if (!target) target = $(id) || (alternate !== id && $(alternate));
       // A target in a stub's body jumps once the stubs fill.
-      var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
+      var stubs = !target && typeof boardStubWait === "function" && boardStubWait(attempt);
       if (stubs) { stubs.then(function (n) { if (n) boardJump(id, opts, attempt); }); return true; }
       if (!target && !isTopic) {
         var more = boardQ("button.closed-more[data-closed-next]")[0];

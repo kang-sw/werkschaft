@@ -828,3 +828,15 @@ test('evicted metadata survives the real topics fetch and install; idle loading 
   assert.deepEqual(heights, meta.frameH);
   assert.equal(stub(w.nodes[9]), false, 'far topic may collapse again after restoring');
 });
+
+test('a jump waits for evicted stubs once then permits closed-page fallback', () => {
+  const w = world(names, 8);
+  for (const n of w.nodes.slice(8)) w.ctx.virtualEvictedMeta.set(n.getAttribute('data-topic'), {hash:'v1'});
+  const attempt = {stubEvictedWaited:true};
+  assert.equal(w.ctx.boardStubWait(attempt), null);
+  assert.equal(w.calls.fetches.length, 0);
+  // Original server stubs still have to load, even on the same retry.
+  w.ctx.virtualEvictedMeta.delete('t8');
+  assert.ok(w.ctx.boardStubWait(attempt));
+  assert.equal(w.calls.fetches.length, 1);
+});
