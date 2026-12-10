@@ -1,3 +1,4 @@
+import { TIMELINE_RANGE_MAX_SPLITS } from "./timeline-range.ts";
 import { mountStudioBackdrop } from "./backdrop.ts";
 import type { StudioBridge } from "./bridge.ts";
 import { captureSequence } from "./sequence-capture.ts";
@@ -98,6 +99,17 @@ export function createCaptureCommandGuard() {
   };
 }
 
+export function copyStudioText(text: string): void {
+  try {
+    const writeText = globalThis.navigator?.clipboard?.writeText;
+    if (typeof writeText === "function") void writeText.call(globalThis.navigator.clipboard, text).catch(() => {});
+  } catch { /* Clipboard access is optional in restricted or insecure contexts. */ }
+}
+
+export function postStudioInsertText(frame: HTMLIFrameElement, text: string): void {
+  frame.contentWindow!.postMessage({ wsCompanionCompact: "studio-insert-text", text, focus: false }, location.origin);
+}
+
 export function studioChatAvailable(doc: Document, replyId: string): HTMLIFrameElement | undefined {
   const frame = doc.getElementById("studioChat") as HTMLIFrameElement | null;
   const status = doc.getElementById("studioAgentStatus")?.dataset.state;
@@ -151,6 +163,15 @@ export function showCapturePreview(result: QuadCaptureResult, doc: Document = do
   return { dialog, dispose };
 }
 
+/** Timeline range capture: `splits` equal sub-intervals of [startSec, endSec] traced as one
+ * front_side skeletal_trace contact sheet; `mention` is the composer citation staged with it. */
+export interface StudioRangeCaptureRequest { startSec: number; endSec: number; splits: number; mention: string }
+/** staged: uploaded, attach-ref then studio-insert-text posted to #studioChat.
+ * preview: chat unavailable or upload failed; preview dialog shown and mention copied to the clipboard.
+ * failed: capture threw (reported through the controller's error callback).
+ * cancelled: pack/reply changed mid-capture; nothing staged or shown. */
+export type StudioRangeCaptureOutcome = "staged" | "preview" | "failed" | "cancelled";
+
 /** Shared manual/SSE transport. Capture and attachment staging never dispatch a chat turn. */
 export function mountStudioCapture(S: StudioBridge, options: {
   replyId(): string;
@@ -198,14 +219,14 @@ export function mountStudioCapture(S: StudioBridge, options: {
     return task.finally(() => { pending--; syncButtons(); });
   };
   const captureLabels = () => [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top, CAPTURE_TEXT.no_props].map(key => studioText(key)) as [string, string, string, string, string];
-  const stageAttachment = async (result: QuadCaptureResult & Partial<SequenceResult>, packId: string, replyId: string, valid: () => boolean, captureId?: string) => {
+  const stageAttachment = async (result: QuadCaptureResult & Partial<SequenceResult>, packId: string, replyId: string, valid: () => boolean, captureId?: string, inserted?: (frame: HTMLIFrameElement) => void) => {
     const metadata = await uploadStudioCapture(result, packId, replyId, captureId);
     if (!valid()) return false;
     options.captured(metadata);
     if (captureId) return true;
     const frame = studioChatAvailable(doc, replyId);
     const views = (result.mode ?? "single") === "single" && (result.view ?? "quad") === "quad" ? captureLabels().slice(0, 4) : undefined;
-    if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url, views }, location.origin); return true; }
+    if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url, views }, location.origin); inserted?.(frame); return frame; }
     return false;
   };
   const markup = mountStudioMarkup({
@@ -270,6 +291,38 @@ export function mountStudioCapture(S: StudioBridge, options: {
     };
     return serial(run);
   };
+  const busy = () => markupActive || pending > 0;
+  const range = (request: StudioRangeCaptureRequest): Promise<StudioRangeCaptureOutcome> | undefined => {
+    if (busy() || !Number.isInteger(request.splits) || request.splits < 1 || request.splits > TIMELINE_RANGE_MAX_SPLITS ||
+      !Number.isFinite(request.startSec) || !Number.isFinite(request.endSec) || request.endSec <= request.startSec) return;
+    const packId = S.state.packInfo?.id, replyId = options.replyId();
+    const selectedKey = S.state.selectedKey;
+    const valid = () => S.state.packInfo?.id === packId && options.replyId() === replyId && S.state.selectedKey === selectedKey;
+    return serial(async (): Promise<StudioRangeCaptureOutcome> => {
+      if (!packId || !valid()) return "cancelled";
+      try {
+        await options.prepare();
+        if (!valid()) return "cancelled";
+        const input = S.stage?.getCaptureInputs?.();
+        if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
+        const result = await captureSequence(input, { frames: request.splits, startSec: request.startSec, endSec: request.endSec,
+          view: "front_side", overlay: "skeletal_trace", traceBones: traceMode === "full" ? "full" : "key", maxFrames: 9,
+          evaluator: options.evaluator?.(), packId, hideProps: false, document: doc, background: backdrop.get(),
+          clipKey: S.getSelectedItem()?.clip?.key, playheadS: S.state.playTime, labels: captureLabels() });
+        if (!valid()) return "cancelled";
+        if (studioChatAvailable(doc, replyId)) {
+          try {
+            const frame = await stageAttachment(result, packId, replyId, valid, undefined, frame => postStudioInsertText(frame, request.mention));
+            if (!valid()) return "cancelled";
+            if (frame) return "staged";
+          } catch (error) { if (!valid()) return "cancelled"; options.error(error); }
+        }
+        showCapturePreview(result, doc);
+        copyStudioText(request.mention);
+        return "preview";
+      } catch (error) { if (!valid()) return "cancelled"; options.error(error); return "failed"; }
+    });
+  };
   const traceOptions = (): Pick<SequenceRequest, "overlay" | "traceBones"> =>
     traceMode === "off" ? {} : { overlay: "skeletal_trace", traceBones: traceMode };
   const manual = (hideProps = false) => { hideMenu(); if (markupActive) return Promise.resolve(); return enqueue({ captureId: "", hideProps, ...traceOptions() }); };
@@ -295,6 +348,8 @@ export function mountStudioCapture(S: StudioBridge, options: {
       });
     },
     manual,
+    busy,
+    range,
     traceMode: () => traceMode,
     markup,
   };
