@@ -194,6 +194,7 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 	result, err := mergeImplBranch(ctx, root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
 	}, implMergeAcknowledgement{Strategy: strategy, ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
+	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, err)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
