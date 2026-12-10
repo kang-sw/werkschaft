@@ -110,7 +110,8 @@
     virtualReclaim();
   }
   function virtualReclaim() {
-    if (virtualSearchActive || virtualStore.size <= 20) return;
+    // Keep demand-loaded bodies searchable through the synchronous jump retry.
+    if (virtualSearchActive || (typeof boardJump === "function" && boardJump.attempt && boardJump.attempt.stubPending) || virtualStore.size <= 20) return;
     for (var pair of virtualStore) {
       if (virtualStore.size <= 20) break;
       var key = pair[0], r = pair[1], sec = virtualFindTopic(key);

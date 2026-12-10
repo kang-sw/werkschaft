@@ -123,7 +123,7 @@
   // stops until the stream opens again (boardStubStreamOpen). A stub whose
   // body already waits in the paced queue is not fetched again.
   // Evicted bodies are demand-only; idle prefetch would churn the LRU forever.
-  function boardStubLoadAll(includeEvicted) {
+  function boardStubLoadAll(includeEvicted, tried) {
     var st = stubSession();
     if (st.load) return st.load;
     if (st.fails >= STUB_FAILS) {
@@ -133,10 +133,11 @@
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
-      if (k !== null && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
+      if (k !== null && (!tried || !tried.has(k)) && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
+    if (tried) names.forEach(function (k) { tried.add(k); });
     var vpGen = BoardViewport.generation();
     var url = "/s/" + rid + "/board/topics?" + names.map(function (n) { return "name=" + encodeURIComponent(n); }).join("&");
     st.load = fetch(url, { credentials: "same-origin" }).then(function (r) {
@@ -327,15 +328,14 @@
   // boardStubWait is the pending fill a jump to id waits for, the paced queue
   // flushed on arrival, or null when no stub is left to hold it.
   function boardStubWait(attempt) {
-    // A jump retries after loading. LRU stubs may remain forever, so try those
-    // once per jump before falling through to closed-page/history loading.
-    var includeEvicted = !attempt || !attempt.stubEvictedWaited;
-    if (!boardStubs().some(function (s) { return includeEvicted || !virtualEvictedMeta.has(topicKey(s)); })) return null;
-    if (attempt) attempt.stubEvictedWaited = true;
+    var tried = attempt && (attempt.stubTried || (attempt.stubTried = new Set()));
+    if (!boardStubs().some(function (s) { return !tried || !tried.has(topicKey(s)); })) return null;
+    if (attempt) attempt.stubPending = (attempt.stubPending || 0) + 1;
     var st = stubSession();
     if (st.wait) return st.wait;
-    var pending = st.wait = boardStubLoadAll(includeEvicted).then(function (n) {
-      return stubCurrent(st, st.gen) ? (n || 0) + stubFlush() : 0;
+    var triedBefore = tried ? tried.size : 0;
+    var pending = st.wait = boardStubLoadAll(true, tried).then(function (n) {
+      return stubCurrent(st, st.gen) ? ((n || 0) + stubFlush() || (tried && tried.size > triedBefore ? 1 : 0)) : 0;
     });
     pending.then(function () { if (st.wait === pending) st.wait = null; });
     return pending;

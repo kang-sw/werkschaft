@@ -133,6 +133,10 @@ async function flush() {
 // as stubs; the fetch answers each stub's full section from `server`.
 function world(names, whole, opts = {}) {
   function paletteTerms(n) {
+    if (opts.entryIds) {
+      const item = n.querySelector('#item-' + n.getAttribute('data-topic'));
+      if (item) item.id = 'e' + (Number(n.getAttribute('data-topic')) + 1);
+    }
     if (!opts.paletteTerms) return n;
     const name = n.getAttribute('data-topic'), doc = n.querySelector('.tdoc');
     if (doc) {
@@ -854,16 +858,37 @@ test('evicted metadata survives the real topics fetch and install; idle loading 
   assert.equal(stub(w.nodes[9]), false, 'far topic may collapse again after restoring');
 });
 
-test('a jump waits for evicted stubs once then permits closed-page fallback', () => {
-  const w = world(names, 8);
-  for (const n of w.nodes.slice(8)) w.ctx.virtualEvictedMeta.set(n.getAttribute('data-topic'), {hash:'v1'});
-  const attempt = {stubEvictedWaited:true};
-  assert.equal(w.ctx.boardStubWait(attempt), null);
-  assert.equal(w.calls.fetches.length, 0);
-  // Original server stubs still have to load, even on the same retry.
-  w.ctx.virtualEvictedMeta.delete('t8');
-  assert.ok(w.ctx.boardStubWait(attempt));
-  assert.equal(w.calls.fetches.length, 1);
+for (const [destination, entryIds] of [[0,false], [64,false], [64,true], [999,false]]) test('chained jump searches distinct evicted batches: ' + destination + '/' + entryIds, async () => {
+  const all = Array.from({length:65}, (_, i) => String(i));
+  const w = world(all, 0, {entryIds}), c = w.ctx;
+  for (const n of w.nodes) c.virtualEvictedMeta.set(c.topicKey(n), {hash:'v1'});
+  let landed = null, fallback = 0;
+  c.doc.body = {classList:{contains:() => false}};
+  c.grid = null; c.tkApi = null;
+  c.boardBoxes = () => [w.board];
+  c.boardQ = () => [{disabled:false}];
+  c.loadClosed = () => { fallback++; return null; };
+  c.inBoard = n => !!n && w.board.contains(n);
+  c.WsBoardScroll = null;
+  c.WsCards.unfoldTopic = target => { landed = target.id; };
+  c.wbHistory.loadTarget = (owner, id) => {
+    const target = owner.querySelector('#' + id);
+    if (target) target.scrollIntoView = () => { landed = id; };
+    return target;
+  };
+  // Use the real jump, stub fetch, paced install, target hydration and LRU.
+  const source = readAssetSource('wsdashboard', 'dashboard.js');
+  vm.runInContext(func(source, 'cancelBoardJump') + func(source, 'boardJump'), c);
+  const id = entryIds ? 'e' + (destination + 1) : 'item-' + destination;
+  c.boardJump(id);
+  await flush();
+  assert.equal(landed, destination === 999 ? null : id);
+  assert.equal(fallback, destination === 999 ? 1 : 0);
+  const requested = w.calls.fetches.flatMap(url => new URL(url, 'http://x').searchParams.getAll('name'));
+  assert.equal(new Set(requested).size, requested.length, 'no candidate fetched twice');
+  assert.equal(requested.length, destination === 0 ? 64 : 65);
+  assert.ok(c.virtualStore.size <= 20, 'reclaim after landing or exhaustion');
+  assert.equal(c.boardJump.attempt.stubPending, 0);
 });
 
 test('palette hydration keeps body and entry rows for more than twenty collapsed topics', async () => {
