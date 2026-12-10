@@ -5,8 +5,9 @@ const [base, controls] = process.argv.slice(2);
   const browser = await chromium.launch({headless: true});
   try {
     const tab = await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
-    const errors = [];
-    tab.on('pageerror', e => errors.push(e.message));
+    const errors = [], consoleErrors = [];
+    tab.on('pageerror', e => { errors.push(e.stack || e.message); console.error('pageerror',e.stack || e.message); });
+    tab.on('console', m => { if (m.type() === 'error') { consoleErrors.push({text:m.text(),location:m.location()}); console.error('console error',m.text(),m.location()); } });
     const update = async op => assert.equal((await fetch(controls+'?op='+op)).status, 204);
     let page;
     async function open(op) {
@@ -16,7 +17,13 @@ const [base, controls] = process.argv.slice(2);
       await host.waitFor();
       page = await (await host.elementHandle()).contentFrame();
       await page.waitForFunction(() => window.__wsBoardJsonStats?.snapshots === 1);
-      await page.waitForFunction(() => window.WsBoardAnchor?.select);
+      await page.waitForFunction(() => window.WsBoardAnchor?.select).catch(async error => {
+        console.error('setup diagnostics', await page.evaluate(() => ({
+          bcol:!!document.getElementById('bcol'), board:!!document.querySelector('[data-region=board],#board,#r-board'),
+          anchor:!!window.WsBoardAnchor,stats:window.__wsBoardJsonStats,href:location.href
+        })),{errors,consoleErrors});
+        throw error;
+      });
       await page.locator('section.topic[data-topic="alpha"]').evaluate(el => window.WsBoardAnchor.select(el,{smooth:false}));
     }
     async function delta(op) {
