@@ -690,14 +690,14 @@ func LegacyShellArgv(shell, command string) []string {
 }
 
 func resolveWorkingDir(root, wd string) (string, error) {
-	root = filepath.Clean(root)
+	root = canonicalWorkingPath(root)
 	if strings.TrimSpace(wd) == "" {
 		return root, nil
 	}
 	if !filepath.IsAbs(wd) {
 		wd = filepath.Join(root, wd)
 	}
-	wd = filepath.Clean(wd)
+	wd = canonicalWorkingPath(wd)
 	rel, err := filepath.Rel(root, wd)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("working_dir %q must resolve inside ws worktree root %q", wd, root)

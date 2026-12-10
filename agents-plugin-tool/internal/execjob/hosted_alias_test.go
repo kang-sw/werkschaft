@@ -66,9 +66,11 @@ func TestReadOnlyHostedLaunchChecksResolvedCwd(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			outsideReq, err := build(outsideLink)
-			if err != nil {
-				t.Fatal(err)
+			if err == nil {
+				t.Fatalf("outside cwd accepted by resolver: %+v", outsideReq)
 			}
+			// Exercise the admission fence independently of the early resolver.
+			outsideReq = HostedLaunch{Owner: "lead", Root: root, Cwd: outsideLink, ReadOnly: true}
 			v, err := fx.launch(context.Background(), nil, outsideReq)
 			var refusal *ErrReadOnlyLaunch
 			if !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, "outside the worktree root") || v.ID != "" {
@@ -143,7 +145,11 @@ func TestHostedSpawnsInAdmittedPlaceAfterAliasRepointed(t *testing.T) {
 func TestLegacySpawnsInAdmittedPlaceAfterAliasRepointed(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	root := gitRoot(t)
-	plain, wt, alias := aliasPlaces(t, root)
+	_, wt, alias := aliasPlaces(t, root)
+	plain := filepath.Join(canonicalWorkingPath(root), "plain")
+	if err := os.Mkdir(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	pointAlias(t, alias, plain)
 	var unfence func()
 	afterLegacyAdmission = func() {

@@ -125,6 +125,12 @@ func TestReadOnlyResolveWorkingDirRootsHosted(t *testing.T) {
 	pointAlias(t, link, outside)
 	for _, cwd := range []string{extra, link} {
 		req, err := ReadOnlyArgvLaunchReach("lead", "exec.run", root, cwd, []string{"git", "status"}, os.Environ(), nil, Reach{Roots: []string{extra}})
+		if cwd == link {
+			if err == nil {
+				t.Fatal("symlink escape accepted by resolver")
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
