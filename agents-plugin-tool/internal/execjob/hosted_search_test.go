@@ -212,15 +212,112 @@ func TestJobOutputSearchOverLongLineProgress(t *testing.T) {
 	if !strings.HasPrefix("needle "+long, line.Text) {
 		t.Fatalf("truncated text is not a prefix of the line")
 	}
-	rawEnd := int64(len("before\n") + len("needle "+long))
-	if res.NextFromByte != rawEnd {
-		t.Fatalf("NextFromByte = %d, want the line end %d", res.NextFromByte, rawEnd)
+	// The cursor steps past the long line's newline delimiter, so the next
+	// page starts on the following line instead of on the delimiter.
+	lineEnd := int64(len("before\n") + len("needle "+long) + 1)
+	if res.NextFromByte != lineEnd {
+		t.Fatalf("NextFromByte = %d, want %d past the delimiter", res.NextFromByte, lineEnd)
 	}
 
-	// The follow-up search resumes past the long line and finds nothing more.
+	// The follow-up search resumes on the line after the long one and finds
+	// nothing more.
 	res = j.Search(StreamCombined, re, res.NextFromByte, 0, 100)
 	if res.MatchesTotal != 0 || res.Truncated || len(res.Lines) != 0 {
 		t.Fatalf("follow-up = %+v", res)
+	}
+}
+
+// An over-long matching line under an empty-matching pattern paginates without
+// fabricating a spurious empty line at the page boundary: the cursor steps past
+// the truncated line's newline, so the next page starts on the following line.
+// Covers "" and x*, LF and CRLF, and both cursor paths (the truncated-match
+// step under a roomy budget and the first-line stall guard under a tiny one).
+func TestJobOutputSearchOverLongEmptyMatchPagination(t *testing.T) {
+	for _, eol := range []struct{ name, nl string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
+		for _, pat := range []string{"", "x*"} {
+			t.Run(eol.name+"/pattern "+pat, func(t *testing.T) {
+				long := strings.Repeat("y", 5000)
+				data := long + eol.nl + "middle" + eol.nl + "end" + eol.nl
+				written := int64(len(data))
+				// Raw start offsets of the three lines.
+				starts := []int64{0, int64(len(long) + len(eol.nl)), int64(len(long) + 2*len(eol.nl) + len("middle"))}
+				j := searchRing(t, 0, data)
+				re := regexp.MustCompile(pat)
+
+				for _, budget := range []int{100, 3} {
+					from, pages := int64(-1), 0
+					seen := map[int64]bool{}
+					for ; pages < 50; pages++ {
+						res := j.Search(StreamCombined, re, from, 0, budget)
+						for _, line := range res.Lines {
+							if seen[line.Start] {
+								t.Fatalf("line at %d shown twice (budget %d, page %d)", line.Start, budget, pages)
+							}
+							seen[line.Start] = true
+							if line.Text == "" {
+								t.Fatalf("spurious empty line at %d (budget %d, page %d)", line.Start, budget, pages)
+							}
+						}
+						if !res.Truncated {
+							if res.NextFromByte != written {
+								t.Fatalf("final NextFromByte = %d, want %d (budget %d)", res.NextFromByte, written, budget)
+							}
+							break
+						}
+						if res.NextFromByte <= from {
+							t.Fatalf("no progress: %d <= %d (budget %d, page %d)", res.NextFromByte, from, budget, pages)
+						}
+						// The cursor lands on a line start (or the end), never
+						// on a newline delimiter that would fabricate an empty
+						// first line on the next page.
+						atLineStart := res.NextFromByte == written
+						for _, s := range starts {
+							atLineStart = atLineStart || res.NextFromByte == s
+						}
+						if !atLineStart {
+							t.Fatalf("NextFromByte = %d, want a line start %v or %d (budget %d, page %d)", res.NextFromByte, starts, written, budget, pages)
+						}
+						from = res.NextFromByte
+					}
+					if pages >= 50 {
+						t.Fatalf("budget %d walk did not terminate", budget)
+					}
+				}
+
+				// The roomy budget shows the over-long line truncated on page
+				// one, then continues exactly on the following line.
+				res := j.Search(StreamCombined, re, -1, 0, 100)
+				if !res.Truncated || res.MatchesTotal != 3 || res.MatchesShown != 1 || len(res.Lines) != 1 {
+					t.Fatalf("first page = %+v", res)
+				}
+				line := res.Lines[0]
+				if !line.Match || line.Line != 1 || line.Start != 0 || line.End != int64(len(long)+len(eol.nl)-1) {
+					t.Fatalf("truncated line = %+v", line)
+				}
+				if len(line.Text) > 96 || !strings.HasPrefix(long, line.Text) {
+					t.Fatalf("truncated text = %d bytes, want a prefix of at most 96", len(line.Text))
+				}
+				if res.NextFromByte != starts[1] {
+					t.Fatalf("NextFromByte = %d, want the next line start %d", res.NextFromByte, starts[1])
+				}
+				res = j.Search(StreamCombined, re, res.NextFromByte, 0, 100)
+				if res.Truncated || res.MatchesTotal != 2 || len(res.Lines) != 2 ||
+					res.Lines[0].Line != 2 || res.Lines[1].Line != 3 ||
+					res.Lines[0].Start != starts[1] || res.Lines[1].Start != starts[2] {
+					t.Fatalf("second page = %+v", res)
+				}
+				// A CRLF line's \r belongs to its text; LF lines carry none.
+				if got := strings.TrimSuffix(res.Lines[0].Text, "\r"); got != "middle" {
+					t.Fatalf("second page line = %q", got)
+				}
+				if got := strings.TrimSuffix(res.Lines[1].Text, "\r"); got != "end" {
+					t.Fatalf("second page line = %q", got)
+				}
+				if res.NextFromByte != written {
+					t.Fatalf("final NextFromByte = %d, want %d", res.NextFromByte, written)
+				}
+			})
+		}
 	}
 }
 

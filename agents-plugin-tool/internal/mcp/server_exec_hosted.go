@@ -79,9 +79,15 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	case "exec.tail":
 		execID, _ := args["exec_id"].(string)
 		bytes := intFromArgument(args["bytes"], 0)
+		// Route on key presence, not value: an explicitly empty pattern is a
+		// valid RE2 matching every line, while only an omitted pattern keeps
+		// the legacy raw-tail path. Both dispatches (MCP tools/call and ws/do)
+		// deliver the caller's JSON keys verbatim, so presence is exact.
+		_, hasPattern := args["pattern"]
 		pattern, _ := args["pattern"].(string)
-		contextLines := 0
+		contextLines, hasContextLines := 0, false
 		if _, present := args["context_lines"]; present {
+			hasContextLines = true
 			n, parseErr := exactIntegerArgument(args, "context_lines", 0)
 			if parseErr != nil {
 				return toolTextResponse(id, "", parseErr)
@@ -91,11 +97,11 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			}
 			contextLines = n
 		}
-		if contextLines > 0 && pattern == "" {
+		if hasContextLines && !hasPattern {
 			return toolTextResponse(id, "", errors.New("context_lines requires pattern"))
 		}
 		var re *regexp.Regexp
-		if pattern != "" {
+		if hasPattern {
 			var compileErr error
 			re, compileErr = regexp.Compile(pattern)
 			if compileErr != nil {
@@ -113,7 +119,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			}
 			from = int64(n)
 		}
-		if pattern != "" {
+		if hasPattern {
 			v, res, err := jobs.Search(owner, execID, re, from, contextLines, bytes)
 			if err != nil {
 				return toolTextResponse(id, "", hostedExecError(err))

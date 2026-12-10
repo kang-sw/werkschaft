@@ -182,6 +182,7 @@ func TestHostedExecTailPatternSearch(t *testing.T) {
 	}{
 		{"invalid regex", map[string]any{"pattern": "["}, "bad pattern"},
 		{"context without pattern", map[string]any{"context_lines": 1}, "context_lines requires pattern"},
+		{"zero context without pattern", map[string]any{"context_lines": 0}, "context_lines requires pattern"},
 		{"negative context", map[string]any{"pattern": "needle", "context_lines": -1}, "context_lines must be 0..20"},
 		{"context over cap", map[string]any{"pattern": "needle", "context_lines": 21}, "context_lines must be 0..20"},
 		{"non-integer context", map[string]any{"pattern": "needle", "context_lines": "1"}, "context_lines must be an integer"},
@@ -202,15 +203,66 @@ func TestHostedExecTailPatternSearch(t *testing.T) {
 	}
 
 	t.Run("legacy paths unchanged", func(t *testing.T) {
-		// context_lines 0 and an empty pattern both stay on the legacy tail path.
-		for _, args := range []map[string]any{
-			{"exec_id": id, "context_lines": 0},
-			{"exec_id": id, "pattern": ""},
-		} {
-			got, isErr := fx.call("exec.tail", args)
-			if isErr || !strings.Contains(got, "========== output [") {
-				t.Fatalf("%v = %v %s", args, isErr, got)
+		// Only an omitted pattern stays on the legacy tail path; an explicit
+		// zero context without one is refused, not silently legacy.
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": id})
+		if isErr || !strings.Contains(got, "========== output [") {
+			t.Fatalf("omitted pattern = %v %s", isErr, got)
+		}
+		got, isErr = fx.call("exec.tail", map[string]any{"exec_id": id, "context_lines": 0})
+		if !isErr || !strings.Contains(got, "context_lines requires pattern") {
+			t.Fatalf("context_lines 0 without pattern = %v %s", isErr, got)
+		}
+		// Direct dispatch sees the same argument presence.
+		resp := fx.s.callHostedExec(context.Background(), json.RawMessage(`1`), "exec.tail", map[string]any{"exec_id": id, "context_lines": 0}, nil)
+		raw, err := json.Marshal(resp)
+		if err != nil || !strings.Contains(string(raw), `"isError":true`) || !strings.Contains(toolText(t, string(raw)), "context_lines requires pattern") {
+			t.Fatalf("direct dispatch = %s, %v", raw, err)
+		}
+	})
+
+	t.Run("explicit empty pattern searches", func(t *testing.T) {
+		// pattern "" is present, so the RE2 search path runs and matches every
+		// line instead of falling back to the raw tail.
+		got, isErr := fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": ""})
+		if isErr {
+			t.Fatal(got)
+		}
+		if strings.Contains(got, "========== output [") {
+			t.Fatalf("empty pattern must not take the legacy tail path:\n%s", got)
+		}
+		for _, want := range []string{"matches: 8 of 8\n", "1: l1\n", "3: needle a\n", "8: l8\n"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in:\n%s", want, got)
 			}
+		}
+		got, isErr = fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": "", "context_lines": 0})
+		if isErr || !strings.Contains(got, "matches: 8 of 8\n") {
+			t.Fatalf("empty pattern with zero context = %v %s", isErr, got)
+		}
+		// An explicit empty pattern satisfies context_lines requires pattern.
+		got, isErr = fx.call("exec.tail", map[string]any{"exec_id": id, "pattern": "", "context_lines": 2})
+		if isErr || !strings.Contains(got, "context_lines: 2\n") || !strings.Contains(got, "matches: 8 of 8\n") {
+			t.Fatalf("empty pattern with context = %v %s", isErr, got)
+		}
+		// Direct dispatch preserves the explicit empty pattern.
+		resp := fx.s.callHostedExec(context.Background(), json.RawMessage(`1`), "exec.tail", map[string]any{"exec_id": id, "pattern": ""}, nil)
+		raw, err := json.Marshal(resp)
+		if err != nil || strings.Contains(string(raw), `"isError":true`) || !strings.Contains(toolText(t, string(raw)), "matches: 8 of 8") {
+			t.Fatalf("direct dispatch = %s, %v", raw, err)
+		}
+		// And so does the ws/do bridge.
+		resp = runDo(t, fx.s, fx.key, `return await ws.exec.tail({exec_id: "`+id+`", pattern: "", context_lines: 0});`)
+		if responseIsError(resp) {
+			t.Fatal(doResponseText(resp))
+		}
+		if text := doResponseText(resp); !strings.Contains(text, "matches: 8 of 8") || !strings.Contains(text, "8: l8") {
+			t.Fatalf("do result missing empty-pattern search:\n%s", text)
+		}
+		// A zero context_lines without a pattern is refused through ws/do too.
+		resp = runDo(t, fx.s, fx.key, `return await ws.exec.tail({exec_id: "`+id+`", context_lines: 0});`)
+		if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "context_lines requires pattern") {
+			t.Fatalf("do context_lines 0 = %v", doResponseText(resp))
 		}
 	})
 

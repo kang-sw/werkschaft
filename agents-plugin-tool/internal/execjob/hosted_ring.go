@@ -855,23 +855,31 @@ func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextL
 				}
 			} else {
 				res.Truncated = true
+				// Where a follow-up search continues past this line: one byte
+				// beyond its newline delimiter (a preceding \r belongs to the
+				// line text, so LF and CRLF alike), or the line's own end at
+				// EOF. Landing on the delimiter itself would begin the next
+				// page with a spurious empty line - a fabricated match for
+				// empty regexes ("" and x*) and corrupted boundary context.
+				lineEnd := rawEnd
+				if nl >= 0 {
+					lineEnd = min(evicted+int64(textEnd+1), written)
+				}
 				if match && used == 0 && maxBytes-prefix-1 > 0 {
 					// An over-long matching line with nothing shown yet:
 					// show as much as fits on a rune boundary and step
 					// past it, so pagination cannot stall on it.
 					res.Lines = append(res.Lines, SearchLine{Line: lineNum, Text: runeSafeCut(text, maxBytes-prefix-1), Match: true, Start: rawStart, End: rawEnd, Hunk: hp})
 					res.MatchesShown++
-					res.NextFromByte = rawEnd
+					res.NextFromByte = lineEnd
 				} else {
 					res.NextFromByte = rawStart
 					if res.NextFromByte <= evicted+int64(scan) {
-						// The first scanned line cannot move the cursor
-						// past itself: step to its end, or one byte past
-						// an empty one.
-						res.NextFromByte = rawEnd
-						if res.NextFromByte <= evicted+int64(scan) {
-							res.NextFromByte = evicted + int64(scan) + 1
-						}
+						// The first scanned line cannot move the cursor past
+						// itself: step past its delimiter, never onto it.
+						// lineEnd always lands beyond the scan start, so no
+						// further fallback can be needed.
+						res.NextFromByte = lineEnd
 					}
 				}
 				return res
