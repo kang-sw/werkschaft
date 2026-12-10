@@ -118,13 +118,47 @@ func Open(path string, opts ...Option) (*Store, error) {
 	}
 	if version == 0 {
 		if err = s.transaction(func(tx *sql.Tx) error {
-			_, e := tx.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL); PRAGMA user_version=1")
+			_, e := tx.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL, tier TEXT NOT NULL DEFAULT '', base_capacity INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=1")
 			return e
 		}); err != nil {
 			return fail(err)
 		}
 	}
-	rows, err := db.Query("SELECT entry,release_timing FROM lock_history ORDER BY finished_at,attempt_id")
+	// Keep schema 1: older writers name their columns and preserve these additions.
+	if err = s.transaction(func(tx *sql.Tx) error {
+		rows, err := tx.Query("PRAGMA table_info(lock_history)")
+		if err != nil {
+			return err
+		}
+		columns := make(map[string]bool)
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, kind string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			columns[name] = true
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, column := range []struct{ name, definition string }{
+			{"tier", "TEXT NOT NULL DEFAULT ''"},
+			{"base_capacity", "INTEGER NOT NULL DEFAULT 0"},
+		} {
+			if !columns[column.name] {
+				if _, err := tx.Exec("ALTER TABLE lock_history ADD COLUMN " + column.name + " " + column.definition); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	rows, err := db.Query("SELECT entry,release_timing,tier,base_capacity FROM lock_history ORDER BY finished_at,attempt_id")
 	if err != nil {
 		return fail(err)
 	}
@@ -132,12 +166,20 @@ func Open(path string, opts ...Option) (*Store, error) {
 		var raw string
 		var e Entry
 		var release bool
-		if err = rows.Scan(&raw, &release); err == nil {
+		var tier string
+		var baseCapacity int
+		if err = rows.Scan(&raw, &release, &tier, &baseCapacity); err == nil {
 			err = json.Unmarshal([]byte(raw), &e)
 		}
 		if err != nil {
 			_ = rows.Close()
 			return fail(err)
+		}
+		if tier != "" {
+			e.Tier = tier
+		}
+		if baseCapacity > 0 {
+			e.BaseCapacity = baseCapacity
 		}
 		e.ReleaseTiming = release
 		s.entries = append(s.entries, e)
@@ -456,7 +498,7 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 		return e, false, err
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry) VALUES(?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET finished_at=excluded.finished_at,release_timing=excluded.release_timing,entry=excluded.entry", e.AttemptID, e.FinishedAt, e.ReleaseTiming, string(raw)); err != nil {
+		if _, err := tx.Exec("INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry,tier,base_capacity) VALUES(?,?,?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET finished_at=excluded.finished_at,release_timing=excluded.release_timing,entry=excluded.entry,tier=excluded.tier,base_capacity=excluded.base_capacity", e.AttemptID, e.FinishedAt, e.ReleaseTiming, string(raw), e.Tier, e.BaseCapacity); err != nil {
 			return err
 		}
 		return deleteEntries(tx, dropped)
