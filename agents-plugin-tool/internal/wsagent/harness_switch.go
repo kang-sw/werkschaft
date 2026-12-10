@@ -73,7 +73,7 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 	if c.isForeign() {
 		return errHandedOff
 	}
-	if !rec.Lead || c.r.durableProcess(rec.Backend) {
+	if !rec.Lead {
 		return ErrHarnessUnsupported
 	}
 	if c.switchBusy(rec) {
@@ -84,8 +84,16 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 	if targetBackend == rec.Backend {
 		return ErrHarnessUnchanged
 	}
-	if targetBackend == "" || c.r.durableProcess(targetBackend) {
+	if targetBackend == "" {
 		return ErrHarnessUnsupported
+	}
+	if c.r.durableProcess(rec.Backend) || c.r.durableProcess(targetBackend) {
+		if c.r.meta == nil {
+			return ErrHarnessUnsupported
+		}
+		if c.r.durableStopping.Load() {
+			return errDurableStopping
+		}
 	}
 	targetProfile := LeadProfileFor(targetBackend, c.r.opts.Backends)
 	if targetProfile == "" {
@@ -98,7 +106,7 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 		}
 		return err
 	}
-	if rp.Definition.Backend != targetBackend || !rp.Definition.Lead || c.r.durableProcess(rp.Definition.Backend) {
+	if rp.Definition.Backend != targetBackend || !rp.Definition.Lead {
 		return ErrHarnessUnsupported
 	}
 	if rec.CompanionRole != "" {
@@ -239,9 +247,12 @@ type harnessSwitchState struct {
 	hadQuotaContinuation    bool
 	hadRetiredHostState     bool
 	hadHostAlert            bool
+	prevCheckedOrphanClaims bool
 	prevRecordDirty         bool
 	prevFailure             *wslive.Notice
 	prevMCPBroken           []string
+	prevHeldRes             *TurnResult
+	prevHolding             bool
 	prevCaps                *Capabilities
 	prevCommands            []wslive.SlashCommand
 	prevActiveMode          string
@@ -309,12 +320,15 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	hadRetiredHostState := c.bgTasks != 0 || c.background != nil || c.monitors != nil || c.retry != nil || c.alerted || c.reportedModel != ""
 	s := &harnessSwitchState{
 		prevRec:                 prevRec,
+		prevCheckedOrphanClaims: c.checkedOrphanClaims,
 		hadQuotaContinuation:    prevRec.QuotaContinuation != nil,
 		hadRetiredHostState:     hadRetiredHostState,
 		hadHostAlert:            prevRec.QuotaContinuation != nil || c.failure != nil || len(c.mcpBroken) > 0 || hadRetiredHostState,
 		prevRecordDirty:         c.recordDirty,
 		prevFailure:             prevFailure,
 		prevMCPBroken:           slices.Clone(c.mcpBroken),
+		prevHeldRes:             c.heldRes,
+		prevHolding:             c.holding,
 		prevCaps:                c.caps,
 		prevCommands:            c.commands,
 		prevActiveMode:          c.activeMode,
@@ -365,6 +379,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.compactModeMu.Unlock()
 
 	c.setStatus(func() {
+		c.heldRes, c.holding = nil, false
 		c.caps = nil
 		c.commands = nil
 		c.failure = nil
@@ -407,7 +422,15 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.rec.Effort = target.effort
 	c.rec.Provider = target.provider
 	c.rec.SessionID = ""
+	if c.r.durableProcess(target.backend) {
+		// The durable loop opens its journal during startLoop, before init events
+		// can publish an ID. Stage it here without writing target authority.
+		c.rec.SessionID = newReportID()
+		c.rec.NativeDiscardedAt = ""
+	}
 	c.rec.SessionFile = ""
+	resetHarnessDurableFields(&c.rec)
+	c.checkedOrphanClaims = false
 	c.rec.PermissionMode = ""
 	if c.rec.CompanionRole == companionRoleRigStudio {
 		c.rec.PermissionMode = c.r.permissionPolicy(target.backend).RigStudioMode
@@ -431,6 +454,17 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	return s
 }
 
+// Context-bound durable state never crosses native journal generations.
+// OpenGen fences explicit closes, so switching deliberately preserves it.
+func resetHarnessDurableFields(rec *Record) {
+	rec.DurableClosedTurnID = ""
+	rec.DurableTurn = nil
+	rec.DurableSteers = nil
+	rec.DurableInboxClaims = nil
+	rec.DurableHeldReportID = ""
+	rec.HeldTurn = nil
+}
+
 func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.Profile = prev.Profile
 	c.rec.Backend = prev.Backend
@@ -439,6 +473,13 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.Provider = prev.Provider
 	c.rec.SessionID = prev.SessionID
 	c.rec.SessionFile = prev.SessionFile
+	c.rec.NativeDiscardedAt = prev.NativeDiscardedAt
+	c.rec.DurableClosedTurnID = prev.DurableClosedTurnID
+	c.rec.DurableTurn = prev.DurableTurn
+	c.rec.DurableSteers = prev.DurableSteers
+	c.rec.DurableInboxClaims = prev.DurableInboxClaims
+	c.rec.DurableHeldReportID = prev.DurableHeldReportID
+	c.rec.HeldTurn = prev.HeldTurn
 	c.rec.PermissionMode = prev.PermissionMode
 	c.rec.AccountSlotID = prev.AccountSlotID
 	c.rec.PendingAccountSlotID = prev.PendingAccountSlotID
@@ -461,6 +502,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 		return
 	}
 	c.compactNote = noteBefore
+	c.checkedOrphanClaims = s.prevCheckedOrphanClaims
 
 	c.wmu.Lock()
 	c.mu.Lock()
@@ -496,6 +538,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.agyFrameTrace = ""
 
 	c.setStatus(func() {
+		c.heldRes, c.holding = s.prevHeldRes, s.prevHolding
 		c.caps = s.prevCaps
 		c.commands = s.prevCommands
 		c.failure = s.prevFailure
@@ -554,8 +597,13 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.rec.Model = target.model
 	c.rec.Effort = target.effort
 	c.rec.Provider = target.provider
-	c.rec.SessionID = ""
+	if !c.r.durableProcess(target.backend) {
+		c.rec.SessionID = ""
+	} else {
+		c.rec.NativeDiscardedAt = ""
+	}
 	c.rec.SessionFile = ""
+	resetHarnessDurableFields(&c.rec)
 	c.rec.PermissionMode = ""
 	if c.rec.CompanionRole == companionRoleRigStudio {
 		c.rec.PermissionMode = c.r.permissionPolicy(target.backend).RigStudioMode
@@ -575,7 +623,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.rec.PendingCompaction = saved
 	c.syncStateLocked()
 	c.mu.Unlock()
-	err := c.persistRecord()
+	err := c.persistHarnessSwitch(s.prevRec.Backend)
 	if err != nil {
 		// Restore deferred persistence and source harness fields under wmu before
 		// returning so retireCompactionProcess() -> releaseHolder() cannot persist
@@ -672,4 +720,16 @@ func (r *Runner) replyIDByWSKey(wsKey string) (string, bool) {
 		return closedID, true
 	}
 	return "", false
+}
+
+// persistHarnessSwitch runs under wmu with persistence enabled. A change of
+// process kind transfers both tables atomically; ordinary switches retain the
+// normal delta writer and its recordDirty contract.
+func (c *conv) persistHarnessSwitch(sourceBackend string) error {
+	if c.r.durableProcess(sourceBackend) == c.r.durableProcess(c.record().Backend) {
+		return c.persistRecord()
+	}
+	err := c.r.transferAgentRecord(c.dir, c.record())
+	c.recordDirty = err != nil
+	return err
 }
