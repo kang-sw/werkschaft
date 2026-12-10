@@ -135,6 +135,9 @@ type fsPreviewAnswer struct {
 	ReasonCode string `json:"reason_code,omitempty"`
 	// HighlightedLines is optional, bounded by highlightLines' 256 KiB cap.
 	HighlightedLines [][]GitPiece `json:"highlighted_lines,omitempty"`
+	// Watchable marks a target the watch route would admit for this viewer
+	// (fs_watch.go); absent on older daemons, so a client stays click-only.
+	Watchable bool `json:"watchable,omitempty"`
 }
 
 // videoTypes are the video containers the raw route streams, by extension.
