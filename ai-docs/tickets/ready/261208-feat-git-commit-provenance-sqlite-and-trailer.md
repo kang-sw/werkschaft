@@ -367,6 +367,40 @@ provenance row locally, regardless of any config.
 
 Deferred: trailer emission (Phase 2); any read surface (Phase 3).
 
+### Result (196f90600c) - 2026-12-10
+
+- Landed `f104ed602f..196f90600c`: dependency-free `internal/wsprovenance`
+  (`Commit` value, `KindCommit`/`KindMerge`, `Trailer()` renderer used by
+  Phase 2); `wsdostate` additive `commit_provenance` table (no
+  `SchemaVersion` bump), single-attempt `RecordCommitProvenance` on a pinned
+  connection with `CommitProvenanceBusyTimeout` (100 ms) restored to 5000 ms
+  in a deferred Background-context exec, `GetOrOpenBounded`, batched
+  `LookupCommitProvenance`, and the non-creating `ReadCommitProvenance`;
+  `wsstate.WorktreeHash` (memoized `wt`); `playbook.json` sidecar marker for
+  non-sub-lead render mints with memoized `playbookMarkerOf` and
+  `callerPlaybookStem` (record > `playbook.json` > `sublead.json`);
+  `AgentRecordSnapshot.Provider` and `recordFromSnapshot` copying
+  `Provider`/`Playbook`/`Role`; `assembleCommitProvenance` /
+  `recordCommitProvenance` (300 ms deadline, one warning via diag + debug
+  event, result untouched) hooked into `ws/git.commit` (kind `commit`,
+  branch = verified `expected_branch`) and `ws/git.merge` (kind `merge`,
+  branch = target, both `--no-ff` and `linear_docs`; conflict records nothing).
+- Decisions: reused the existing `wsagent.Record.Playbook` (bare stem, T0,
+  set by both `agent.spawn_playbook` and `agent.spawn`) instead of adding
+  `PlaybookStem`; the ticket's resolution order applies with that field
+  first. Skipped a `key.json` harness fallback (would add per-commit file
+  I/O). Review fix `196f90600c`: the do-state registry mutex now covers only
+  map operations with per-project in-flight open coordination, so a slow
+  ordinary cold open can no longer stall the bounded provenance path or other
+  projects.
+- Verification (Home Mac, local; w5090 unreachable; `WS_*`/`WERKSCHAFT_*`
+  stripped): `go vet` over wsdostate/wsprovenance/wsstate/mcp/wsagent/
+  wsdashboard pass; `go test -count=1` wsdostate, wsprovenance, wsstate pass;
+  `go test -count=1 -run 'Provenance|PlaybookMarker|Sublead|PolicyParent|PlaybookRender|GitCommit|GitMerge|ImplMerge|AgentRecord|DoState'`
+  mcp/wsagent/wsdashboard pass; `go test -race -count=1 ./internal/wsdostate/`
+  and `-race -run Provenance ./internal/mcp/` pass (leaf runs). Warnings: 0.
+  Review (lite + performance): one Important (registry mutex) fixed.
+
 ### Phase 2: `git.commit_provenance` config, `WS-Agent:` trailer, and trailer-aware rationale parsing
 
 Depends on Phase 1 (provenance assembly helper).
