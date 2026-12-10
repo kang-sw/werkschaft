@@ -1056,6 +1056,7 @@
   // header f's group rendered in its active rows box, or null when it has none.
   function foldSource(f, k) {
     var box = activeRowsBox(f);
+    if (box) hoverRestore(box, "rended");
     var sibs = box ? Array.prototype.slice.call(box.children) : [];
     for (var i = 0; i < sibs.length; i++) if (sibs[i].classList.contains("rended") && sibs[i].getAttribute("data-k") === k) return sibs[i];
     return null;
@@ -1216,6 +1217,29 @@
   // optimistic layout and time formatting never become the delta baseline).
   // The server sends a full region whenever these inter-row slots change.
   var ROW_SLOT = "<!--ws-rail-row-->";
+  // Owner-scoped sources disappear with their rail; no global row-id cache.
+  var hoverSources = new WeakMap();
+  function hoverStrip(root) {
+    Array.prototype.forEach.call(root.querySelectorAll(".shp-source, .rended"), function (src) {
+      var owner = src.parentNode, saved = hoverSources.get(owner) || [];
+      saved.push(src); hoverSources.set(owner, saved); src.remove();
+    });
+  }
+  function hoverRestore(owner, cls) {
+    var saved = hoverSources.get(owner) || [];
+    saved.forEach(function (src) {
+      if (src.classList.contains(cls) && !src.parentNode) owner.appendChild(src);
+    });
+  }
+  function hoverRows(root) {
+    var rows = Array.prototype.slice.call(root.querySelectorAll(".rs[data-rid]"));
+    Array.prototype.forEach.call(root.querySelectorAll(".rsessions"), function (box) {
+      (hoverSources.get(box) || []).forEach(function (src) {
+        if (!src.parentNode && src.classList.contains("rended")) rows = rows.concat(hoverRows(src));
+      });
+    });
+    return rows;
+  }
   function withoutHover(n) {
     n = n.cloneNode(true);
     var src = n.querySelector(":scope > template.shp-source");
@@ -1316,7 +1340,7 @@
   function mergeRows(root, previous, next) {
     if (!previous || !next || previous.shell.length !== next.shell.length || previous.shell.some(function (s, i) { return s !== next.shell[i]; })) return null;
     var live = Object.create(null), updates = [], doc = root.ownerDocument;
-    Array.prototype.forEach.call(root.querySelectorAll(".rs[data-rid]"), function (n) { live[n.getAttribute("data-rid")] = n; });
+    Array.prototype.forEach.call(hoverRows(root), function (n) { live[n.getAttribute("data-rid")] = n; });
     if (Object.keys(live).length !== previous.order.length || previous.order.some(function (id) { return !live[id]; })) return null;
     var reordered = previous.order.some(function (id, i) { return id !== next.order[i]; }), visible = reordered;
     function ractAttrsOk(el) {
@@ -1332,11 +1356,12 @@
       if (old.html === value.html) return false;
       var b = value.node || rowNode(value.html, id, doc);
       if (!b) return true;
+      hoverRestore(b, "shp-source");
       var source = b.querySelector(":scope > template.shp-source"), oldSource = live[id].querySelector(":scope > template.shp-source");
       var bRact = b.querySelector(".s1 > .drtail > .ract"), oldRact = live[id].querySelector(".s1 > .drtail > .ract");
       var ractOk = !bRact || (oldRact && oldRact.className === bRact.className && bRact.children.length === 0 && oldRact.children.length === 0 && ractAttrsOk(oldRact) && ractAttrsOk(bRact));
-      if (source && oldSource && ractOk && old.bare === value.bare) {
-        if (oldSource.outerHTML !== source.outerHTML) updates.push({ old: oldSource, node: source, record: value });
+      if (source && ractOk && old.bare === value.bare) {
+        updates.push({ hover: live[id], old: oldSource, node: source, record: value });
         if (bRact) updates.push({ ract: oldRact, act: bRact.getAttribute("data-act"), text: bRact.textContent });
       } else {
         updates.push({ old: live[id], node: b, id: id, record: value });
@@ -1354,6 +1379,13 @@
         return;
       }
       u.record.node = null;
+      if (u.hover) {
+        hoverSources.set(u.hover, [u.node]);
+        if (u.old) u.old.replaceWith(u.node);
+        else u.node.remove();
+        return;
+      }
+      hoverStrip(u.node);
       u.old.replaceWith(u.node);
       if (u.id) live[u.id] = u.node;
     });
@@ -1387,6 +1419,7 @@
       return { markup: box.innerHTML, sources: sources };
     }
     var seen = read(root.cloneNode(true)).markup;
+    hoverStrip(root);
     return function (html) {
       var box = root.ownerDocument.createElement("div");
       box.innerHTML = html;
@@ -1394,15 +1427,18 @@
       seen = next.markup;
       if (!same) return false;
       var sources = Object.create(null);
-      Array.prototype.forEach.call(root.querySelectorAll(".rs > template.shp-source"), function (src) {
-        sources[src.parentNode.getAttribute("data-rid")] = src;
+      hoverRows(root).forEach(function (row) {
+        var src = row.querySelector(":scope > template.shp-source") || (hoverSources.get(row) || [])[0];
+        if (src) sources[row.getAttribute("data-rid")] = { row: row, src: src };
       });
       // Validate all keys before changing anything; a locally missing source
       // falls back to the normal swap rather than leaving stale evidence.
       if (Object.keys(sources).length !== next.sources.length || next.sources.some(function (s) { return !sources[s.rid]; })) return false;
       next.sources.forEach(function (s) {
-        var old = sources[s.rid];
-        if (old.outerHTML !== s.node.outerHTML) old.parentNode.replaceChild(s.node, old);
+        var entry = sources[s.rid], old = entry.src;
+        hoverSources.set(entry.row, [s.node]);
+        if (old.parentNode) old.parentNode.replaceChild(s.node, old);
+        else s.node.remove();
       });
       return true;
     };
@@ -1441,6 +1477,7 @@
     function source(n) {
       var owner = hasClass(n, "rs") ? n : n.closest(".agent");
       if (!owner) return null;
+      hoverRestore(owner, "shp-source");
       for (var i = 0; i < owner.children.length; i++) {
         var c = owner.children[i];
         if (c.tagName === "TEMPLATE" && hasClass(c, "shp-source")) return c;

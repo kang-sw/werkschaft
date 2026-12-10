@@ -172,3 +172,72 @@ test("invalid merges leave cached rows pristine and replacement inputs retain no
   assert.equal(replacement.parsed, undefined);
   assert.equal(Object.values(replacement).includes(base), false, "inputs do not link previous record sets");
 });
+
+test("rail sources stay lazy through installs and hover-only deltas", () => {
+  const { doc, parses, R } = world();
+  const raw = wrap(row("a") + row("b"));
+  const base = R.rowInputFull(raw, doc), root = parse(doc, raw);
+  const legacy = R.hoverUpdates(root);
+  assert.equal(root.querySelector(".shp-source"), null);
+  const next = patch(R, doc, base, ["a", "b"], [["a", row("a").replace(">hover<", ">latest<")]]);
+  parses.length = 0;
+  assert.equal(R.mergeRows(root, base, next), false);
+  assert.equal(parses.length, 0);
+  assert.equal(root.querySelector(".shp-source"), null);
+  assert.equal(next.rows.a.node, null);
+  assert.ok(next.rows.a.html.includes("latest"));
+  assert.equal(next.rows.a.bare, base.rows.a.bare);
+  assert.equal(legacy(raw), true);
+  assert.equal(root.querySelector(".shp-source"), null);
+});
+
+test("pointer and keyboard demand restore current sources and preserve lazy siblings", () => {
+  const { doc, R } = world(), events = {};
+  const raw = wrap(row("a") + row("b")), base = R.rowInputFull(raw, doc), root = parse(doc, raw);
+  R.hoverUpdates(root);
+  const a = root.querySelector('[data-rid="a"]'), b = root.querySelector('[data-rid="b"]');
+  const create = doc.createElement;
+  doc.createElement = tag => { const n = create(tag); n.style = {}; return n; };
+  doc.body = root; doc.documentElement = root;
+  doc.addEventListener = (name, fn) => { events[name] = fn; };
+  doc.elementFromPoint = () => a;
+  for (const n of [a, b]) {
+    const matches = n.matches.bind(n);
+    n.matches = sel => sel === ":hover" || sel === ":focus-visible" || matches(sel);
+    n.isConnected = true;
+    n.getClientRects = () => [1];
+    n.getBoundingClientRect = () => ({top: 0, right: 10, left: 0});
+  }
+  const win = {innerWidth: 1000, innerHeight: 800, addEventListener() {},
+    MutationObserver: class { observe() {} }};
+  R.hover(doc, win);
+  events.mouseover({target: a, clientX: 0, clientY: 0});
+  assert.equal(a.querySelector(".shp-source").innerHTML, "hover");
+  assert.equal(b.querySelector(".shp-source"), null);
+  const next = patch(R, doc, base, ["a", "b"], [["a", row("a").replace(">hover<", ">updated<")],
+    ["b", row("b").replace(">hover<", ">keyboard<")]]);
+  assert.equal(R.mergeRows(root, base, next), false);
+  assert.equal(a.querySelector(".shp-source").innerHTML, "updated");
+  assert.equal(b.querySelector(".shp-source"), null);
+  events.keydown({key: "Tab"});
+  doc.activeElement = b;
+  events.focusin({target: b});
+  assert.equal(b.querySelector(".shp-source").innerHTML, "keyboard");
+});
+
+test("fold demand restores ended rows and keyed deltas can update detached fold rows", () => {
+  const { doc, R } = world();
+  const raw = '<div class="rws"><div class="wsbody"><div class="rsessions">' +
+    row("a") + '<div class="rended" data-k="del"><div class="rsessions">' +
+    row("b", "", "", "B", "ended") + '</div></div></div></div></div>';
+  const base = R.rowInputFull(raw, doc), root = parse(doc, raw);
+  R.hoverUpdates(root);
+  assert.equal(root.querySelector(".rended"), null);
+  const next = patch(R, doc, base, ["a", "b"], [["b", row("b", "", "", "New B", "ended")]]);
+  assert.equal(R.mergeRows(root, base, next), true);
+  assert.equal(root.querySelector(".rended"), null);
+  const fold = R.foldSource(root.querySelector(".wsbody"), "del");
+  assert.ok(fold);
+  assert.equal(fold.querySelector(".rid").textContent, "New B");
+  assert.equal(fold.querySelector(".shp-source"), null);
+});

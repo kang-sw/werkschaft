@@ -20,6 +20,7 @@ function makeMiniDOM(onParse = () => {}) {
       c.remove(); c.parentNode = this; this.childNodes.push(c); return c;
     }
     replaceChildren(...nodes) { for (const c of [...this.childNodes]) c.remove(); for (const n of nodes) this.appendChild(n); }
+    removeChild(n) { n.remove(); return n; }
     replaceChild(n, old) { old.replaceWith(n); return old; }
     replaceWith(n) {
       const p = this.parentNode;
