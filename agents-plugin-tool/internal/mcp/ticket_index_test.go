@@ -232,6 +232,7 @@ func (r *ixRunner) reset() {
 func (e *ixEnv) login(root string) *ixCheckout {
 	e.t.Helper()
 	s := NewServer(root, "test")
+	e.t.Cleanup(s.Close)
 	runner := &ixRunner{counts: map[string]int{}}
 	s.indexOpts = wsindex.Options{Runner: runner, Now: e.clock.Now, WriteTimeout: 10 * time.Second}
 	key, _ := parseLoginResponse(e.t, callLogin(e.t, s, int(ixCallID.Add(1)), root, nil))

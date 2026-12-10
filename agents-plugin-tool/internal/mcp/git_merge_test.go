@@ -409,6 +409,7 @@ func TestImplMergeReleaseMCPRoundTrip(t *testing.T) {
 			root, branch := mergeFixture(t, "main")
 			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 			s := NewServer(root, "test")
+			t.Cleanup(s.Close)
 			ordinaryToolInventory(t, s)
 			props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
 			for _, field := range []string{"release_target_override", "expected_source_oid", "expected_target_oid"} {
@@ -1006,6 +1007,7 @@ func TestImplMergeMCPAuthorityAndSchema(t *testing.T) {
 	root, branch := mergeFixture(t, "develop")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
 	ordinaryToolInventory(t, s)
 	props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
 	if props["session_key"] == nil || props["branch"] == nil {
@@ -1157,6 +1159,7 @@ func TestGenericMergeReleaseMCP(t *testing.T) {
 				runGit(t, root, "branch", "-m", old, branch)
 				t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 				s := NewServer(root, "test")
+				t.Cleanup(s.Close)
 				key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 				if err != nil {
 					t.Fatal(err)

@@ -257,6 +257,7 @@ func TestGitMergeSizeConfigKeys(t *testing.T) {
 	root = canonicalRootForTest(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
