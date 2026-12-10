@@ -71,12 +71,13 @@ Resource manifests and effort agents still have generation and drift checks.
 Run these from `agents-plugin-tool/` when their source inputs change:
 
 ```bash
-WSRSRC_REGEN=1 go test ./internal/wsrsrc -count=1 -run TestGenerateRealManifest
+WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc -count=1 -run TestRegenerateShippedManifest
 WS_REGEN_CLAUDE_AGENTS=1 go test ./internal/claudeagents -count=1 -run TestRegenerateClaudeAgents
 ```
 
 Use `-count=1` because the env-gated generators write files and must bypass the
-Go test cache. Effort-agent manifests stay curated. The desktop staging script
+Go test cache (`WSRSRC_REGEN=1 go test ./internal/wsrsrc -count=1 -run TestGenerateRealManifest`
+is equivalent). Effort-agent manifests stay curated. The desktop staging script
 generates `skills/manifest.json` for its staged inputs with normalized line
 endings; that file is not tracked in the plugin source.
 

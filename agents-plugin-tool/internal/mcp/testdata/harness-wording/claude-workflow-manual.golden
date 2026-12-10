@@ -98,6 +98,7 @@ Inspect Tier-2 tools below via `ws/doc`:
 - `ws/path.generate`: reserve a writable worktree path for large artifacts and relay it with a summary.
 - `ws/api.list`: look up cached API docs under `ai-docs/.deps`. For external API questions, check official documentation for the exact library and version and cite it.
 - `ws/runtime.read`: check runtime or harness capabilities only when a step needs one.
+- Before claiming a ws setup, config, remote build, worktree, permission, UI/companion, or workflow capability is unsupported — or improvising a manual workaround — consult bundled `wsflow-guide:small` (`read-only`; name your harness, reuse via `mailbox.send`); topics: wsflow-guide-capabilities-and-flows, wsflow-guide-config-tuning, wsflow-guide-worktrees.
 - Workflow knobs, delegation posture, or standing preferences → `/lead-tune` (`ws/playbook.read(name: "lead-tune")`).
 - Look up unknown tickets via `tickets.query` before searching files.
 

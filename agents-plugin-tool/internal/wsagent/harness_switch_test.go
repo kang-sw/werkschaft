@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 type switchTestBackend struct {
@@ -118,6 +119,11 @@ type switchTestEnv struct {
 
 func newSwitchTestEnv(t *testing.T, customize func(regs map[string]BackendRegistration)) *switchTestEnv {
 	t.Helper()
+	return newSwitchTestEnvWithStore(t, customize, nil)
+}
+
+func newSwitchTestEnvWithStore(t *testing.T, customize func(map[string]BackendRegistration), store *wsmeta.Store) *switchTestEnv {
+	t.Helper()
 	dir := t.TempDir()
 	root := t.TempDir()
 	cfgOpts := wsconfig.Options{RepoRoot: root, CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
@@ -188,6 +194,13 @@ func newSwitchTestEnv(t *testing.T, customize func(regs map[string]BackendRegist
 		},
 		Backends: regs,
 	})
+	if store != nil {
+		snap, err := store.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.runner.SetMeta(store, snap)
+	}
 	env.runner.Start(nil)
 	t.Cleanup(env.runner.Close)
 	return env
@@ -250,6 +263,9 @@ func (e *switchTestEnv) sendAndSettle(id, text string, b *switchTestBackend, sid
 
 func (e *switchTestEnv) diskRecord(id string) Record {
 	e.t.Helper()
+	if e.runner.meta != nil {
+		return switchCommonRecord(e.t, e.runner.meta, id)
+	}
 	rec, err := readRecord(wsdashboard.SessionDir(e.dir, id))
 	if err != nil {
 		e.t.Fatalf("readRecord(%s): %v", id, err)
@@ -929,11 +945,11 @@ func TestSwitchHarnessValidationAndDefaults(t *testing.T) {
 	if err := env.runner.SwitchHarness(context.Background(), workerSt.ID, HarnessSwitchSpec{Backend: BackendCodex}); !errors.Is(err, ErrHarnessUnsupported) {
 		t.Fatalf("worker switch err = %v, want ErrHarnessUnsupported", err)
 	}
-	// From werk -> 400 harness_unsupported.
+	// Without daemon metadata, durable source switching is unsupported.
 	if err := env.runner.SwitchHarness(context.Background(), werkSt.ID, HarnessSwitchSpec{Backend: BackendCodex}); !errors.Is(err, ErrHarnessUnsupported) {
 		t.Fatalf("from-werk switch err = %v, want ErrHarnessUnsupported", err)
 	}
-	// To werk -> 400 harness_unsupported.
+	// Without daemon metadata, durable target switching is unsupported.
 	if err := env.runner.SwitchHarness(context.Background(), claudeSt.ID, HarnessSwitchSpec{Backend: BackendWerk}); !errors.Is(err, ErrHarnessUnsupported) {
 		t.Fatalf("to-werk switch err = %v, want ErrHarnessUnsupported", err)
 	}

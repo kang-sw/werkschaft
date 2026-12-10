@@ -221,14 +221,14 @@ func noteSearchLayersArg(toolName string, args map[string]any) (layers []wsnote.
 var noteNow = func() time.Time { return time.Now().UTC() }
 
 // noteRecordsArg parses the "notes" argument into []wsnote.Record. Each item
-// must be a {"key", "value", "priority"} object (the wire shape is
-// array-of-objects, not positional array-of-tuples — the universal MCP
-// tool-arg convention in this codebase). WrittenAt is stamped here at write
-// time, not supplied by the caller.
+// must be an object whose only allowed fields are key, value, priority, and
+// expose_to_workers (the wire shape is array-of-objects, not positional
+// array-of-tuples — the universal MCP tool-arg convention in this codebase).
+// WrittenAt is stamped here at write time, not supplied by the caller.
 func noteRecordsArg(toolName string, args map[string]any) ([]wsnote.Record, error) {
 	raw, ok := args["notes"].([]any)
 	if !ok {
-		return nil, fmt.Errorf(`%s: notes must be an array of {"key","value","priority"} objects`, toolName)
+		return nil, fmt.Errorf(`%s: notes must be an array of {"key","value","priority","expose_to_workers"} objects`, toolName)
 	}
 	now := noteNow().Format(time.RFC3339)
 	out := make([]wsnote.Record, 0, len(raw))
@@ -242,7 +242,25 @@ func noteRecordsArg(toolName string, args map[string]any) ([]wsnote.Record, erro
 		if key == "" {
 			return nil, fmt.Errorf("%s: notes[%d].key is required", toolName, i)
 		}
-		value, _ := obj["value"].(string)
+		var unknown []string
+		for _, field := range sortedKeys(obj) {
+			switch field {
+			case "key", "value", "priority", "expose_to_workers":
+			default:
+				unknown = append(unknown, strconv.Quote(field))
+			}
+		}
+		if len(unknown) > 0 {
+			return nil, fmt.Errorf("%s: notes[%d] (key %q) has unknown field(s) %s (allowed: key, value, priority, expose_to_workers)", toolName, i, key, strings.Join(unknown, ", "))
+		}
+		rawVal, valuePresent := obj["value"]
+		if !valuePresent {
+			return nil, fmt.Errorf("%s: notes[%d] (key %q): value is required", toolName, i, key)
+		}
+		value, valueIsString := rawVal.(string)
+		if !valueIsString {
+			return nil, fmt.Errorf("%s: notes[%d] (key %q): value must be a string, got %s", toolName, i, key, jsonValueTypeName(rawVal))
+		}
 		priority, err := notePriorityValue(obj["priority"])
 		if err != nil {
 			return nil, fmt.Errorf("%s: notes[%d].%s", toolName, i, err.Error())

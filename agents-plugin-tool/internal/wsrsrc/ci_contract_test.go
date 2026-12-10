@@ -742,6 +742,132 @@ func TestCIVerdict(t *testing.T) {
 	})
 }
 
+func TestCISelectorVerdictReleaseGate(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("jq unavailable")
+	}
+	readWorkflow := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	jobs := ciWorkflowJobs(t, readWorkflow("ws-mcp-ci.yml"))
+	for _, want := range []string{"id: select", "full: ${{ steps.select.outputs.full }}", "value: ${{ steps.select.outputs.value }}", "EVENT: ${{ github.event_name }}", "WIN_SHARD: ${{ inputs.windows_shard }}"} {
+		if !strings.Contains(jobs["test-matrix"], want) {
+			t.Fatalf("selector wiring missing %q", want)
+		}
+	}
+	if !strings.Contains(jobs["verdict"], "FULL_MATRIX: ${{ needs.test-matrix.outputs.full }}") {
+		t.Fatal("verdict must consume selector full output")
+	}
+	selector := ciStepScript(t, jobs["test-matrix"], "Select matrix entries")
+	verdict := ciStepScript(t, jobs["verdict"], "Require every job of a full run")
+	release := readWorkflow("ws-mcp-release.yml")
+	_, tail, ok := strings.Cut(release, "          predicate='\n")
+	if !ok {
+		t.Fatal("release predicate missing")
+	}
+	predicate, _, ok := strings.Cut(tail, "\n          '")
+	if !ok {
+		t.Fatal("release predicate unterminated")
+	}
+	for _, tt := range []struct {
+		name, event, shard string
+		full               bool
+	}{
+		{"partial dispatch", "workflow_dispatch", "mcp-0", false},
+		{"all dispatch", "workflow_dispatch", "all", true},
+		{"empty dispatch", "workflow_dispatch", "", true},
+		{"push", "push", "mcp-0", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			cmd := exec.Command(bash, "-e", "-o", "pipefail", "-c", selector)
+			cmd.Env = append(os.Environ(), "EVENT="+tt.event, "WIN_SHARD="+tt.shard, "GITHUB_OUTPUT="+output)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("selector: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outputs := map[string]string{}
+			// Native Windows jq emits CRLF; GITHUB_OUTPUT values are line oriented.
+			for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n") {
+				if key, value, ok := strings.Cut(line, "="); ok {
+					outputs[key] = value
+				}
+			}
+			if outputs["full"] != "true" && outputs["full"] != "false" {
+				t.Fatalf("invalid full output: %q", outputs["full"])
+			}
+			if (outputs["full"] == "true") != tt.full {
+				t.Fatalf("selector full=%q, want %t", outputs["full"], tt.full)
+			}
+			var matrix struct {
+				Include []struct{ OS, Shard, Args string }
+			}
+			if err := json.Unmarshal([]byte(outputs["value"]), &matrix); err != nil {
+				t.Fatal(err)
+			}
+			if tt.full {
+				platforms := map[string]bool{}
+				for _, entry := range matrix.Include {
+					platforms[entry.OS] = true
+				}
+				if !platforms["ubuntu-latest"] || !platforms["windows-latest"] {
+					t.Fatalf("full matrix missing platforms: %+v", matrix)
+				}
+			} else if len(matrix.Include) != 1 || matrix.Include[0].OS != "windows-latest" || matrix.Include[0].Shard != tt.shard {
+				t.Fatalf("partial matrix = %+v", matrix)
+			}
+			needs := map[string]map[string]string{}
+			for _, id := range ciJobNeeds(t, jobs["verdict"]) {
+				needs[id] = map[string]string{"result": "success"}
+			}
+			input, err := json.Marshal(needs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd = exec.Command(bash, "-e", "-o", "pipefail", "-c", verdict)
+			cmd.Env = append(os.Environ(), "NEEDS="+string(input), "FULL_MATRIX="+outputs["full"], "DESKTOP_REQUESTED=true", "LONG_REQUESTED=true")
+			out, verdictErr := cmd.CombinedOutput()
+			if (verdictErr == nil) != tt.full {
+				t.Fatalf("verdict: %v\n%s", verdictErr, out)
+			}
+			conclusion := "success"
+			if verdictErr != nil {
+				if _, ok := verdictErr.(*exec.ExitError); !ok {
+					t.Fatal(verdictErr)
+				}
+				conclusion = "failure"
+			}
+			input, err = json.Marshal(map[string]any{"jobs": []map[string]string{{"name": "ws-mcp CI verdict", "conclusion": conclusion}, {"name": "selected shards", "conclusion": "success"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd = exec.Command(jq, "-r", predicate)
+			cmd.Stdin = strings.NewReader(string(input))
+			out, err = cmd.CombinedOutput()
+			want := "false"
+			if tt.full {
+				want = "true"
+			}
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Fatalf("release gate=%s (%v), want %s", out, err, want)
+			}
+		})
+	}
+}
+
 func TestCIReleaseLongSkipGate(t *testing.T) {
 	jq, err := exec.LookPath("jq")
 	if err != nil {
