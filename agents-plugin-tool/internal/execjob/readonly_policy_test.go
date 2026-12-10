@@ -651,6 +651,23 @@ func TestReadOnlySedScriptHint(t *testing.T) {
 	}
 }
 
+const wantReadOnlyProgramsHint = "b2sum, basename, cat, cksum, cmp, comm, cut, diff, dirname, du, echo, file, find, git, grep, head, jq, ls, md5sum, nl, pwd, realpath, rg, sed, sha1sum, sha256sum, sha512sum, shasum, sort, stat, tail, tr, tree, uniq, wc, which"
+
+func TestReadOnlyDisallowedProgramAllowlistHint(t *testing.T) {
+	err := checkReadOnlyArgv([]string{"awk", "{print}"})
+	if err == nil {
+		t.Fatal("awk passed")
+	}
+	for _, want := range []string{
+		`program "awk" is not an allowed read command`,
+		"(allowed: " + wantReadOnlyProgramsHint + ")",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("awk refusal %q missing %q", err, want)
+		}
+	}
+}
+
 func TestReadOnlyCdCwdHint(t *testing.T) {
 	for _, line := range []string{"cd subdir", "cd subdir && git log"} {
 		_, err := readOnlyLine(t, line)
@@ -660,7 +677,7 @@ func TestReadOnlyCdCwdHint(t *testing.T) {
 		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
 			t.Fatalf("%q: error %T %v, want a read-only refusal", line, err, err)
 		}
-		for _, want := range []string{`program "cd" is not an allowed read command`, "cwd"} {
+		for _, want := range []string{`program "cd" is not an allowed read command`, "(allowed: " + wantReadOnlyProgramsHint + ")", "cwd"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%q refusal message %q missing %q", line, err, want)
 			}

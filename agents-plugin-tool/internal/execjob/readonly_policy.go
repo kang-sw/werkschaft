@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	goruntime "runtime"
@@ -37,6 +38,19 @@ var readOnlyPrograms = map[string]bool{
 	"pwd": true, "echo": true, "basename": true, "dirname": true, "realpath": true, "du": true, "tree": true,
 	"which": true, "jq": true, "find": true, "sort": true, "uniq": true, "sed": true,
 	"sha256sum": true, "sha512sum": true, "sha1sum": true, "md5sum": true, "b2sum": true, "cksum": true, "shasum": true,
+}
+
+// readOnlyProgramsHint is derived from readOnlyPrograms once so a refusal can
+// teach the actual allowlist without per-call allocation or sorting.
+var readOnlyProgramsHint string
+
+func init() {
+	names := make([]string, 0, len(readOnlyPrograms))
+	for name := range readOnlyPrograms {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	readOnlyProgramsHint = strings.Join(names, ", ")
 }
 
 // ReadOnlyProgramAllowed reports whether a bare name already has read-only
@@ -102,9 +116,9 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 		// cd is the one refusal a caller can fix with a tool argument: the
 		// working directory travels in cwd, not on the command line.
 		if name == "cd" {
-			return refuse("program %q is not an allowed read command; pass the working directory via the cwd parameter instead", name)
+			return refuse("program %q is not an allowed read command (allowed: %s); pass the working directory via the cwd parameter instead", name, readOnlyProgramsHint)
 		}
-		return refuse("program %q is not an allowed read command", name)
+		return refuse("program %q is not an allowed read command (allowed: %s)", name, readOnlyProgramsHint)
 	}
 	// A granted alias of an allowlisted program keeps that program's checks.
 	identity := ReadOnlyProgramIdentity(name)
