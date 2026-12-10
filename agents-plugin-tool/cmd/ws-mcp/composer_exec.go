@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -14,8 +15,9 @@ import (
 // the lead's exec tools use. Owner, generation, bound worktree and
 // environment come from the runner, never from the browser.
 type composerExec struct {
-	hosted *execjob.Hosted
-	runner composerRunner
+	executable func() (string, error)
+	hosted     *execjob.Hosted
+	runner     composerRunner
 }
 
 // composerRunner is the runner side the composer launch reads: the open
@@ -48,7 +50,15 @@ func (c composerExec) Launch(ctx context.Context, drain <-chan struct{}, req wsd
 	if req.Root != "" && !sameRoot(req.Root, target.Root) {
 		return wsdashboard.ComposerJob{}, errors.New("the lead's worktree changed since this command was read")
 	}
-	launch, err := execjob.ShellLaunch(target.Owner.ID, "exec.shell", target.Root, req.Cwd, req.Line, target.Environ, nil)
+	resolve := c.executable
+	if resolve == nil {
+		resolve = os.Executable
+	}
+	var overlay map[string]string
+	if executable, err := resolve(); err == nil && executable != "" {
+		overlay = map[string]string{"WS_MCP_BIN": executable}
+	}
+	launch, err := execjob.ShellLaunch(target.Owner.ID, "exec.shell", target.Root, req.Cwd, req.Line, target.Environ, overlay)
 	if err != nil {
 		return wsdashboard.ComposerJob{}, err
 	}

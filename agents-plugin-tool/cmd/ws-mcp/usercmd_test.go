@@ -300,6 +300,10 @@ func TestUserCommandsV2CreatePatchCwdAndRootRevision(t *testing.T) {
 	if err != nil || len(cmds2) != 2 || cmds2[1].ID != "user-test" || rev2After == rev2Before || u.Revision("lead2") != rev2After {
 		t.Fatalf("lead2 after root create: cmds=%+v rev=%q (was %q) revFn=%q err=%v", cmds2, rev2After, rev2Before, u.Revision("lead2"), err)
 	}
+	merged, err := u.Commands("lead2")
+	if err != nil || len(merged) != 2 || merged[0].Source != wsusercmd.SourceAgent || merged[1].Source != wsusercmd.SourceUser {
+		t.Fatalf("Commands merged: %+v %v", merged, err)
+	}
 	if u.Revision("other") != revOtherBefore {
 		t.Fatalf("wt2 revision moved: %q -> %q", revOtherBefore, u.Revision("other"))
 	}

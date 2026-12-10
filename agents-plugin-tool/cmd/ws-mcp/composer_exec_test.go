@@ -459,3 +459,22 @@ func firstN(b []byte, n int) []byte {
 	}
 	return b
 }
+
+func TestComposerExecutableEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		err        error
+	}{
+		{"resolved", "/active/ws-mcp", nil}, {"empty", "", nil}, {"error", "", errors.New("unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, runner, _, _, _, _ := openComposerFixture(t, 1)
+			runner.target.Environ = append(runner.target.Environ, "COMPOSER_KEEP=preserved")
+			c.executable = func() (string, error) { return tc.path, tc.err }
+			job, err := c.Launch(context.Background(), make(chan struct{}), wsdashboard.ComposerLaunch{ReplyID: "lead", Gen: 1, Line: `printf '%s|%s' "$WS_MCP_BIN" "$COMPOSER_KEEP"`, Window: 20 * time.Second})
+			if err != nil || string(job.Output) != tc.path+"|preserved" {
+				t.Fatalf("output %q, err %v", job.Output, err)
+			}
+		})
+	}
+}

@@ -20,6 +20,10 @@ type userCommandTestHost struct {
 	leads map[string]bool
 }
 
+func (h *userCommandTestHost) Commands(conversation string) ([]wsusercmd.Command, error) {
+	return h.reg.List(conversation, h.root), nil
+}
+
 func (h *userCommandTestHost) Lead(conversation string) error {
 	if !h.leads[conversation] {
 		return errors.New("not an open hosted lead")
@@ -170,7 +174,7 @@ func TestUserCommandToolsRefuseOverLimitsClearly(t *testing.T) {
 // a supplied key or reply ID never selects the owner.
 func TestUserCommandToolsAreListedOnlyToAHostedLead(t *testing.T) {
 	f := newUserCommandFixture(t)
-	for _, name := range []string{"session.register_user_command", "session.unregister_user_command"} {
+	for _, name := range []string{"session.list_user_commands", "session.register_user_command", "session.unregister_user_command"} {
 		if !f.listed(name) {
 			t.Fatalf("%s is not listed to a hosted lead", name)
 		}
@@ -229,7 +233,7 @@ func TestUserCommandToolsAreLeadOnlyForKeys(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text, isErr := callExecTool(t, f.s, key, "session.register_user_command", map[string]any{"id": "x", "label": "x", "command": "true"})
+		text, isErr := callExecTool(t, f.s, key, "session.list_user_commands", nil)
 		if !isErr {
 			t.Fatalf("%s key admitted: %q", role, text)
 		}
@@ -249,6 +253,56 @@ func TestUserCommandToolDescriptionsAreShippedText(t *testing.T) {
 		}
 		if regexp.MustCompile(`\b26\d{4}-|\b[0-9a-f]{7,40}\b`).MatchString(description) {
 			t.Errorf("%v description cites a ticket stem or commit", tool["name"])
+		}
+	}
+}
+
+func TestUserCommandListAndSchemaBudget(t *testing.T) {
+	f := newUserCommandFixture(t)
+	for _, tool := range userCommandTools() {
+		raw, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s schema bytes: %d", tool["name"], len(raw))
+		if len(raw) > 1450 {
+			t.Errorf("%s schema exceeds cap: %d", tool["name"], len(raw))
+		}
+	}
+	text, bad := f.call(listUserCommandsTool, map[string]any{"format": "json"})
+	if bad || strings.TrimSpace(text) != "[]" {
+		t.Fatalf("empty JSON: %q %v", text, bad)
+	}
+	text, bad = f.call(listUserCommandsTool, nil)
+	if bad || text != "(no user commands registered)" {
+		t.Fatalf("empty text: %q %v", text, bad)
+	}
+	_, bad = f.call(registerUserCommandTool, map[string]any{"id": "build", "label": "Build", "command": "make", "prompt": "fix", "cwd": "pkg"})
+	if bad {
+		t.Fatal("register failed")
+	}
+	text, bad = f.call(listUserCommandsTool, map[string]any{"format": "json"})
+	var commands []wsusercmd.Command
+	if bad || json.Unmarshal([]byte(text), &commands) != nil || len(commands) != 1 || commands[0].ID != "build" {
+		t.Fatalf("list: %q %v", text, bad)
+	}
+	text, bad = f.call(listUserCommandsTool, nil)
+	for _, want := range []string{"id: build", "source: agent", "label: Build", "line: make", "prompt: fix", "cwd: pkg", "revision:"} {
+		if bad || !strings.Contains(text, want) {
+			t.Fatalf("text missing %q: %q %v", want, text, bad)
+		}
+	}
+	if _, err := f.host.reg.CreateUser(f.host.root, wsusercmd.Input{ID: "mine", Label: "Mine", Line: "echo mine"}); err != nil {
+		t.Fatal(err)
+	}
+	text, bad = f.call(listUserCommandsTool, map[string]any{"format": "json"})
+	if bad || json.Unmarshal([]byte(text), &commands) != nil || len(commands) != 2 || commands[1].Source != wsusercmd.SourceUser {
+		t.Fatalf("merged list: %q %v", text, bad)
+	}
+	for _, conversation := range []string{"worker", ""} {
+		f.s.conversation = conversation
+		if text, bad := f.call(listUserCommandsTool, nil); !bad {
+			t.Fatalf("unauthorized list: %q", text)
 		}
 	}
 }

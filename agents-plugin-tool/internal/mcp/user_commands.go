@@ -12,23 +12,26 @@ import (
 // The user commands are bash lines an open hosted lead registers so the user
 // can run them with a click in that lead's dashboard chat. The registry and
 // the runner's authority live in the daemon (UserCommandHost); this file is the
-// two tools, session.register_user_command and session.unregister_user_command.
+// registration, listing, and withdrawal tools.
 // Their owner is always the connection's trusted conversation binding
 // (Server.conversation), never a supplied session_key or reply ID.
 
 const (
+	listUserCommandsTool      = "session.list_user_commands"
 	registerUserCommandTool   = "session.register_user_command"
 	unregisterUserCommandTool = "session.unregister_user_command"
 )
 
 func userCommandTool(name string) bool {
-	return name == registerUserCommandTool || name == unregisterUserCommandTool
+	return name == listUserCommandsTool || name == registerUserCommandTool || name == unregisterUserCommandTool
 }
 
 // UserCommandHost is the daemon's user commands as the tools see them, bound by
 // the command layer (ServerOptions.UserCommands). Every method names the hosted
 // conversation the connection's trusted binding resolved.
 type UserCommandHost interface {
+	// Commands reads the merged cards in the conversation's current worktree.
+	Commands(conversation string) ([]wsusercmd.Command, error)
 	// Lead refuses a conversation that is not an open hosted lead.
 	Lead(conversation string) error
 	// Register adds or replaces a command of the lead's bound worktree.
@@ -90,6 +93,26 @@ func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map
 	if err := host.Lead(s.conversation); err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w (%v)", name, errUserCommandLeadOnly, err))
 	}
+	if name == listUserCommandsTool {
+		commands, err := host.Commands(s.conversation)
+		if err != nil {
+			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
+		}
+		if commands == nil {
+			commands = []wsusercmd.Command{}
+		}
+		if wantsJSON(args) {
+			return toolJSONResponse(id, commands, nil)
+		}
+		if len(commands) == 0 {
+			return toolTextResponse(id, "(no user commands registered)", nil)
+		}
+		var out strings.Builder
+		for _, cmd := range commands {
+			fmt.Fprintf(&out, "id: %s\nsource: %s\nlabel: %s\ncwd: %s\nline: %s\nprompt: %s\nrevision: %d\n\n", cmd.ID, cmd.Source, cmd.Label, cmd.Cwd, cmd.Line, cmd.Prompt, cmd.Revision)
+		}
+		return toolTextResponse(id, out.String(), nil)
+	}
 	text := func(key string) (string, error) {
 		raw, present := args[key]
 		if !present || raw == nil {
@@ -138,5 +161,5 @@ func (s *Server) handleUserCommandTool(id json.RawMessage, name string, args map
 }
 
 func userCommandTools() []map[string]any {
-	return generatedToolDefsByNames("session.register_user_command", "session.unregister_user_command")
+	return generatedToolDefsByNames(listUserCommandsTool, "session.register_user_command", "session.unregister_user_command")
 }

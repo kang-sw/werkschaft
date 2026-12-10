@@ -4356,7 +4356,7 @@
     "name": "session.roster"
   },
   {
-    "description": "Register a bash command line as a reusable command card in this session's dashboard chat, so the user can run it directly or ask the agent to run it with an optional prompt. Hosted lead sessions only. Upserts by id (a stable id you choose: letters, digits, '.', '_', '-', at most 64) and returns the stored revision; registering the same definition again changes nothing. Running executes the displayed line in your worktree root (or optional subdirectory cwd inside the worktree) as the user's own one-use approval; its result reaches your next turn as a receipt without starting or steering one, and a command still running after 10 s continues as an ordinary exec job. The line is shown to the user as written: keep it self-explanatory. Limits: 32 commands per worktree, label at most 64 characters, description at most 256 characters, command and prompt at most 4 KiB each, cwd at most 512 bytes inside the worktree root; the commands are kept for this session and worktree across restarts.",
+    "description": "Register a persistent bash card; hosted leads only. Stable ids upsert. The user approves runs in the worktree or cwd; results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use \"$WS_MCP_BIN\" lock [--lane \u003clane\u003e] [--profile \u003cname\u003e] -- \u003ccmd\u003e; -- is required, and run is an optional subcommand. Inspect cards with session.list_user_commands.",
     "inputSchema": {
       "properties": {
         "command": {
@@ -4368,7 +4368,7 @@
           "type": "string"
         },
         "description": {
-          "description": "Optional one-line user-facing explanation for the command, written in the user's language (workflow.lang when set).",
+          "description": "Optional explanation in the user's language.",
           "type": "string"
         },
         "format": {
@@ -4380,7 +4380,7 @@
           "type": "string"
         },
         "label": {
-          "description": "User-facing button label (required), written in the user's language (workflow.lang when set).",
+          "description": "Button label in the user's language (required).",
           "type": "string"
         },
         "prompt": {
@@ -4426,6 +4426,30 @@
       "type": "object"
     },
     "name": "session.unregister_user_command"
+  },
+  {
+    "description": "List this hosted lead's registered command cards, including agent and user sources, in the current worktree. Hosted leads only.",
+    "inputSchema": {
+      "properties": {
+        "format": {
+          "description": "json for structured output; compact text otherwise.",
+          "enum": [
+            "json",
+            "text"
+          ],
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller's lead session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "session.list_user_commands"
   },
   {
     "description": "Show a short floating speech quip on the Werkschaft companion stage.",

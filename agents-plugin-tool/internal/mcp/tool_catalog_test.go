@@ -126,7 +126,7 @@ const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.m
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 170 || len(entries) != len(defs) {
+	if len(defs) != 171 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -255,9 +255,9 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			max     int
 		}{
 			{"standard lead", lead, nil, 28000},
-			// The two on-demand grant tools add signatures to the full catalog;
+			// On-demand grant tools and the command-card listing add full-catalog signatures;
 			// core catalog budgets stay unchanged.
-			{"full lead", fullLead, nil, 29800},
+			{"full lead", fullLead, nil, 30000},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 12000},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 7000},
 		} {
@@ -306,7 +306,7 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 }
 
 func TestToolCatalogJSONReturnContracts(t *testing.T) {
-	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction")
+	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.list_user_commands session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction")
 	for _, name := range structured {
 		entry, ok := ToolCatalogMetadata(name)
 		if !ok || entry.ReturnType == "string" {
