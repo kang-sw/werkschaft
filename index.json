@@ -524,19 +524,6 @@
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
       "registered_at": "2026-12-09T07:33:33Z"
     },
-    "261209-feat-rig-studio-range-skeleton-trace": {
-      "registered_at": "2026-12-09T13:18:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-10T09:42:58Z",
-        "impl": {
-          "branch": "impl/develop/tug-oaf-traps"
-        }
-      }
-    },
     "261210-bug-audit-raw-cap-stall-storm-and-ring-thrash": {
       "registered_at": "2026-12-10T07:27:24Z"
     },
