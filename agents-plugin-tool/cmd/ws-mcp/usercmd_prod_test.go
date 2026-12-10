@@ -244,15 +244,23 @@ func TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone(t *testing.T) {
 	close(ready)
 	select {
 	case l := <-first:
-		if l.err != nil || !slices.Contains(l.names, "session.register_user_command") {
+		if l.err != nil || (!slices.Contains(l.names, "session.register_user_command") || !slices.Contains(l.names, "session.list_user_commands")) {
 			t.Fatalf("the first lead's list after the settle: %+v", l)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the first lead's tool list never resumed")
 	}
+	listedCommands, listErr := callParams("tok-lead1", "tools/call", `{"name":"session.list_user_commands","arguments":{"format":"json"}}`)
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	listResult, _ := listedCommands["result"].(map[string]any)
+	if listResult == nil || listResult["isError"] == true {
+		t.Fatalf("list commands: %v", listedCommands)
+	}
 	// The worker never lists them.
 	r, err := call("tok-worker", "tools/list")
-	if err != nil || slices.Contains(names(r), "session.register_user_command") {
+	if err != nil || (slices.Contains(names(r), "session.register_user_command") || slices.Contains(names(r), "session.list_user_commands")) {
 		t.Fatalf("the worker's list: %v %v", names(r), err)
 	}
 }

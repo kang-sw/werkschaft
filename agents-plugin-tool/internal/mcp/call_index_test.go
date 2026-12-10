@@ -16,7 +16,8 @@ import (
 // hosted lead's connection does.
 type leadOnlyUserCommands struct{}
 
-func (leadOnlyUserCommands) Lead(string) error { return nil }
+func (leadOnlyUserCommands) Commands(string) ([]wsusercmd.Command, error) { return nil, nil }
+func (leadOnlyUserCommands) Lead(string) error                            { return nil }
 func (leadOnlyUserCommands) Register(string, wsusercmd.Input) (wsusercmd.Command, wsusercmd.Outcome, error) {
 	return wsusercmd.Command{}, 0, nil
 }
@@ -271,7 +272,7 @@ func TestHostedRenderLeadManualListsUserCommandTools(t *testing.T) {
 	if !ok {
 		t.Fatalf("no callable index:\n%.400s", text)
 	}
-	for _, name := range []string{registerUserCommandTool, unregisterUserCommandTool} {
+	for _, name := range []string{listUserCommandsTool, registerUserCommandTool, unregisterUserCommandTool} {
 		line := ""
 		for _, l := range strings.Split(index, "\n") {
 			if strings.HasPrefix(l, name+" - ") {

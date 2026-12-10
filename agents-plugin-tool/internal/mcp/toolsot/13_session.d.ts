@@ -96,7 +96,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Register a bash command line as a reusable command card in this session's dashboard chat, so the user can run it directly or ask the agent to run it with an optional prompt. Hosted lead sessions only. Upserts by id (a stable id you choose: letters, digits, '.', '_', '-', at most 64) and returns the stored revision; registering the same definition again changes nothing. Running executes the displayed line in your worktree root (or optional subdirectory cwd inside the worktree) as the user's own one-use approval; its result reaches your next turn as a receipt without starting or steering one, and a command still running after 10 s continues as an ordinary exec job. The line is shown to the user as written: keep it self-explanatory. Limits: ${wsusercmd.MaxPerScope} commands per worktree, label at most ${wsusercmd.MaxLabel} characters, description at most ${wsusercmd.MaxDescription} characters, command and prompt at most 4 KiB each, cwd at most ${wsusercmd.MaxCwd} bytes inside the worktree root; the commands are kept for this session and worktree across restarts.
+     * Register a persistent bash card; hosted leads only. Stable ids upsert. The user approves runs in the worktree or cwd; results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use "$WS_MCP_BIN" lock [--lane <lane>] [--profile <name>] -- <cmd>; -- is required, and run is an optional subcommand. Inspect cards with session.list_user_commands.
      * @tier 2
      * @brief Register a reusable command card for a hosted lead's dashboard. Stable ids upsert; the user approves each execution.
      */
@@ -110,7 +110,7 @@ declare namespace ws {
        */
       id: string;
       /**
-       * User-facing button label (required), written in the user's language (workflow.lang when set).
+       * Button label in the user's language (required).
        */
       label: string;
       /**
@@ -122,7 +122,7 @@ declare namespace ws {
        */
       cwd?: string;
       /**
-       * Optional one-line user-facing explanation for the command, written in the user's language (workflow.lang when set).
+       * Optional explanation in the user's language.
        */
       description?: string;
       /**
@@ -161,3 +161,20 @@ declare namespace ws {
   }
 }
 
+
+declare namespace ws {
+  namespace session {
+    /**
+     * List this hosted lead's registered command cards, including agent and user sources, in the current worktree. Hosted leads only.
+     * @returnsGo wsusercmd.Command[]
+     * @tier 2
+     * @brief List the hosted lead's command cards.
+     */
+    function list_user_commands(args: {
+      /** Caller's lead session key. */
+      session_key: string;
+      /** json for structured output; compact text otherwise. */
+      format?: "json" | "text";
+    }): Record<string, unknown>[];
+  }
+}
