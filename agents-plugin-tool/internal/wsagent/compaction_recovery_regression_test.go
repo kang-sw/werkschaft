@@ -55,7 +55,6 @@ func awaitRecoveryContinuation(t *testing.T, h *leadHarness, id, previous string
 }
 
 func TestCompactionNativeRecoveryHoldsParentReport(t *testing.T) {
-	t.Parallel()
 	for _, failure := range []string{"timeout", "clean_eof", "fatal_holder_exit"} {
 		t.Run(failure, func(t *testing.T) {
 			h, got := configureHeldWorkerHarness(t)
@@ -114,7 +113,6 @@ func TestCompactionNativeRecoveryHoldsParentReport(t *testing.T) {
 }
 
 func TestCompactionNativeNoShrinkPreservesDialogAndMetadata(t *testing.T) {
-	t.Parallel()
 	for _, role := range []string{"lead", "worker"} {
 		t.Run(role, func(t *testing.T) {
 			var h *leadHarness
@@ -193,7 +191,6 @@ func TestCompactionNativeNoShrinkPreservesDialogAndMetadata(t *testing.T) {
 }
 
 func TestCompactionNativeDuplicateSummaryPreservesRecovery(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	forceNativeRecoveryCompact(t, h, id, holder)
 	c := h.runner.conv(id)
@@ -215,7 +212,6 @@ func TestCompactionNativeDuplicateSummaryPreservesRecovery(t *testing.T) {
 }
 
 func TestCompactionNativeNaturalEndThenNewTask(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -265,7 +261,6 @@ func TestCompactionNativeNaturalEndThenNewTask(t *testing.T) {
 }
 
 func TestCompactionNativeResetClearsFallback(t *testing.T) {
-	t.Parallel()
 	h, id, _ := wsWorkerHarness(t)
 	c := h.runner.conv(id)
 	c.doT(t, func(failf func(string, ...any)) {
@@ -283,7 +278,6 @@ func TestCompactionNativeResetClearsFallback(t *testing.T) {
 }
 
 func TestCompactionNativeRecoveryCompanionCrashNotification(t *testing.T) {
-	t.Parallel()
 	for _, failure := range []string{"clean_eof", "fatal_holder_exit"} {
 		for _, abandon := range []bool{false, true} {
 			name := failure + "/resumed"
@@ -337,7 +331,6 @@ func TestCompactionNativeRecoveryCompanionCrashNotification(t *testing.T) {
 }
 
 func TestPooledSummaryNativeRecoveryBoundary(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"timeout", "no-shrink"} {
 		t.Run(kind, func(t *testing.T) {
 			h := compactionHarness(t)

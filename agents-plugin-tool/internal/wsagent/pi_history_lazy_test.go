@@ -14,7 +14,6 @@ import (
 )
 
 func TestRetiredPiStartupPublicationClosesUnclosedRecords(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	store, _ := openCutoverTestMeta(t, dir)
 	holders := newFakeHolders(t)
@@ -131,7 +130,6 @@ func TestRetiredPiTranscriptReadsGenericRingLazilyAfterRestart(t *testing.T) {
 }
 
 func TestRetiredPiStartupIgnoresGarbageArchiveRoot(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	root := filepath.Join(dir, retiredPiHistoryDir)
 	const raw = "inert archive root"

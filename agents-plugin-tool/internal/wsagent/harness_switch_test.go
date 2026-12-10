@@ -1390,7 +1390,6 @@ func TestHTTPHarnessSwitchRoute(t *testing.T) {
 }
 
 func TestPooledSummaryHarnessSwitchDestinationAndSourceCeiling(t *testing.T) {
-	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	pool := newControlledSummaryPool()
 	installPooledSummary(t, env.runner, pool)

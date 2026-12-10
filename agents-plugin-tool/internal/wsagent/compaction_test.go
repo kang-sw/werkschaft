@@ -1471,7 +1471,6 @@ func TestCompactionLiveReloadAndSteadyStateMemoryOnly(t *testing.T) {
 }
 
 func TestCompactionLiveReloadProjectShadowsGlobal(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: root}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
@@ -1514,7 +1513,6 @@ func TestCompactionLiveReloadProjectShadowsGlobal(t *testing.T) {
 }
 
 func TestCompactionMilestonesAndUsageContext(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: root}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)

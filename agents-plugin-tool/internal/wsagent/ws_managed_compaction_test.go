@@ -237,7 +237,6 @@ func testLeadSummary(paths ...string) *wscompact.LeadDraft {
 // A lead's own multi-KB Korean prose must reach the replacement session whole:
 // the checkpoint builder must not re-truncate it to the old 2 KiB field cap.
 func TestCompactLargeKoreanLeadSummaryCarriedWhole(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	restoreFn := func(_, _, wsKey string, cause RestoreCause, _ []AgentChild) (string, error) {
 		return fmt.Sprintf("## Hosted Session Restore\nkey=%s cause=%s\n", wsKey, cause), nil
@@ -287,7 +286,6 @@ func TestCompactLargeKoreanLeadSummaryCarriedWhole(t *testing.T) {
 }
 
 func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
-	t.Parallel()
 	for _, backendName := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(backendName, func(t *testing.T) {
 			root := t.TempDir()
@@ -414,7 +412,6 @@ func TestWSManagedLeadRotationAuditOrderAndChildDedup(t *testing.T) {
 }
 
 func TestWSManagedRotationFailurePreservesSessionIdentity(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	runner, b, id := newWSCompactTestRunner(t, root, BackendClaude, wsconfig.CompactionModeWS, nil)
 	if _, err := runner.Send(id, "hi"); err != nil {
@@ -486,7 +483,6 @@ func TestWSManagedRotationFailurePreservesSessionIdentity(t *testing.T) {
 }
 
 func TestDirectNoArgCompactBypassesStage1Steer(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	runner, b, id := newWSCompactTestRunner(t, root, BackendClaude, wsconfig.CompactionModeWS, nil)
 	if _, err := runner.Send(id, "work"); err != nil {
@@ -519,7 +515,6 @@ func TestDirectNoArgCompactBypassesStage1Steer(t *testing.T) {
 }
 
 func TestTwoStageFallbackHardThresholdAndUsageLimitSuppression(t *testing.T) {
-	t.Parallel()
 	t.Run("lead_answers_with_summary", func(t *testing.T) {
 		root := t.TempDir()
 		runner, b, id := newWSCompactTestRunner(t, root, BackendClaude, wsconfig.CompactionModeWS, nil)
@@ -800,7 +795,6 @@ func TestTwoStageFallbackHardThresholdAndUsageLimitSuppression(t *testing.T) {
 }
 
 func TestDashboardCompactFailureDeliversQueuedPrompt(t *testing.T) {
-	t.Parallel()
 	runner, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
 	if _, err := runner.Send(id, "work"); err != nil {
 		t.Fatal(err)
@@ -836,7 +830,6 @@ func TestDashboardCompactFailureDeliversQueuedPrompt(t *testing.T) {
 }
 
 func TestHostedLeadModeCacheAndStage1AfterToggle(t *testing.T) {
-	t.Parallel()
 	runner, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeNative, nil)
 	setPooledSummaryMode(t, runner)
 	if mode := runner.LeadCompactionMode(id); mode != wsconfig.CompactionModeNative {
@@ -902,7 +895,6 @@ func TestHostedLeadModeCacheAndStage1AfterToggle(t *testing.T) {
 }
 
 func TestRotationResetsInFlightMCPCheck(t *testing.T) {
-	t.Parallel()
 	runner, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
 	if _, err := runner.Send(id, "work"); err != nil {
 		t.Fatal(err)
@@ -962,7 +954,6 @@ func TestRotationResetsInFlightMCPCheck(t *testing.T) {
 }
 
 func TestMCPRecoveryWaitsForAcceptedCompaction(t *testing.T) {
-	t.Parallel()
 	for _, withSummary := range []bool{false, true} {
 		t.Run(fmt.Sprintf("summary=%t", withSummary), func(t *testing.T) {
 			runner, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
@@ -1013,7 +1004,6 @@ func TestMCPRecoveryWaitsForAcceptedCompaction(t *testing.T) {
 }
 
 func TestStage1NativeCutSatisfiesDashboardCompact(t *testing.T) {
-	t.Parallel()
 	runner, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
 	setPooledSummaryMode(t, runner)
 	if _, err := runner.Send(id, "work"); err != nil {
@@ -1057,7 +1047,6 @@ func TestStage1NativeCutSatisfiesDashboardCompact(t *testing.T) {
 }
 
 func TestTwoStageFallbackDashboardSlashCompact(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	runner, b, id := newWSCompactTestRunner(t, root, BackendClaude, wsconfig.CompactionModeWS, nil)
 	if _, err := runner.Send(id, "work"); err != nil {
@@ -1154,7 +1143,6 @@ func TestPendingCompactionT0RecordUnknownFieldRoundTrip(t *testing.T) {
 }
 
 func TestWSManagedLeadRotationRealProtocolRestartAndAuditStore(t *testing.T) {
-	t.Parallel()
 	newFixture := func(t *testing.T) (*leadHarness, *wsauditstore.Store) {
 		t.Helper()
 		h := newLeadHarness(t)
@@ -1393,7 +1381,6 @@ func TestWSManagedLeadRotationRealProtocolRestartAndAuditStore(t *testing.T) {
 }
 
 func TestWSManagedLeadRotationReplacementHolderDiesBeforeFirstPrompt(t *testing.T) {
-	t.Parallel()
 	newFixture := func(t *testing.T) *leadHarness {
 		t.Helper()
 		h := newLeadHarness(t)
@@ -1572,7 +1559,6 @@ func TestWSManagedLeadRotationReplacementHolderDiesBeforeFirstPrompt(t *testing.
 }
 
 func TestPendingCompactionDowngradeReopenDropsStaleHandoff(t *testing.T) {
-	t.Parallel()
 	newFixture := func(t *testing.T) *leadHarness {
 		t.Helper()
 		h := newLeadHarness(t)
@@ -1852,7 +1838,6 @@ func awaitSummaryRequest(t *testing.T, p *controlledSummaryPool) EphemeralReques
 }
 
 func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"success", "malformed", "failure", "timeout"} {
 		t.Run(kind, func(t *testing.T) {
 			pool := newControlledSummaryPool()
@@ -1934,7 +1919,6 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 }
 
 func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"stop", "close", "quit", "turn", "superseded"} {
 		t.Run(kind, func(t *testing.T) {
 			pool := newControlledSummaryPool()
@@ -1993,7 +1977,6 @@ func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
 }
 
 func TestPooledSummaryExplicitAndUnsupported(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"explicit", "unsupported", "self"} {
 		t.Run(kind, func(t *testing.T) {
 			pool := newControlledSummaryPool()
@@ -2031,7 +2014,6 @@ func TestPooledSummaryExplicitAndUnsupported(t *testing.T) {
 }
 
 func TestPooledSummaryStageOneSkipAndNativeFirst(t *testing.T) {
-	t.Parallel()
 	for _, auto := range []bool{false, true} {
 		t.Run(fmt.Sprintf("auto=%v", auto), func(t *testing.T) {
 			pool := newControlledSummaryPool()
@@ -2063,7 +2045,6 @@ func TestPooledSummaryStageOneSkipAndNativeFirst(t *testing.T) {
 }
 
 func TestPooledSummaryNoResumeHoldsNewInput(t *testing.T) {
-	t.Parallel()
 	pool := newControlledSummaryPool()
 	r, b, id, c := pooledTestRunner(t, pool)
 	resume := false

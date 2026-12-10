@@ -134,7 +134,6 @@ func TestCompactionEvidenceBarrierPendingFenceAndSaturation(t *testing.T) {
 }
 
 func TestCompactionEvidenceExternalMechanicalAndExplicit(t *testing.T) {
-	t.Parallel()
 	for _, explicit := range []bool{false, true} {
 		name := "mechanical"
 		if explicit {

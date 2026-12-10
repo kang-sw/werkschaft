@@ -215,7 +215,6 @@ func TestIdleCompactionNudgeParkedAndManualSleepWakeOnce(t *testing.T) {
 }
 
 func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
-	t.Parallel()
 	t.Run("below threshold", func(t *testing.T) {
 		f := newIdleNudgeRig(t)
 		f.end(99_000)
@@ -776,7 +775,6 @@ func (b *idleNudgeSlot2aBackend) migrateSlotSession(_, _, _ string) error { retu
 func (b *idleNudgeSlot2aBackend) isSlot2aTurnRejection(error) bool        { return false }
 
 func TestIdleCompactionNudgeQuotaFailoverPreservesInternalLatch(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"2a-claude", "2b-agy"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()

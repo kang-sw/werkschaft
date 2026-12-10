@@ -187,7 +187,6 @@ func (f *nativeDiscardMigrationFixture) assertSourceAndTarget(t *testing.T, sour
 }
 
 func TestNativeDiscardMigrationCommitted2aDeletesSourceKeepsTarget(t *testing.T) {
-	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		t.Run(harness, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, harness)
@@ -206,7 +205,6 @@ func TestNativeDiscardMigrationCommitted2aDeletesSourceKeepsTarget(t *testing.T)
 }
 
 func TestNativeDiscardMigrationFailedResumeAndPersistRetainCopies(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(*nativeDiscardMigrationFixture)
@@ -237,7 +235,6 @@ func TestNativeDiscardMigrationFailedResumeAndPersistRetainCopies(t *testing.T) 
 }
 
 func TestNativeDiscardMigrationFailed2aResumeRetainsSource(t *testing.T) {
-	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		t.Run(harness, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, harness)
@@ -255,7 +252,6 @@ func TestNativeDiscardMigrationFailed2aResumeRetainsSource(t *testing.T) {
 }
 
 func TestNativeDiscardMigration2bDeletesCopiesOnlyAfterSuccessfulRotation(t *testing.T) {
-	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		for _, harness := range []string{BackendClaude, BackendCodex} {
 			name := "success"
@@ -285,7 +281,6 @@ func TestNativeDiscardMigration2bDeletesCopiesOnlyAfterSuccessfulRotation(t *tes
 }
 
 func TestNativeDiscardMigrationPendingStart2bCleansCopies(t *testing.T) {
-	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		t.Run(harness, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, harness)
@@ -314,7 +309,6 @@ func TestNativeDiscardMigrationPendingStart2bCleansCopies(t *testing.T) {
 }
 
 func TestNativeDiscardMigrationFallbackSlot2aTo2bCallbackCleansTargetCopy(t *testing.T) {
-	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		t.Run(harness, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, harness)
@@ -339,7 +333,6 @@ func TestNativeDiscardMigrationFallbackSlot2aTo2bCallbackCleansTargetCopy(t *tes
 }
 
 func TestNativeDiscardMigrationSharedSourcePreserved(t *testing.T) {
-	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		for _, mode := range []string{"open", "parked", "closed lead", "failed-stop child", "draining child"} {
 			t.Run(harness+"/"+mode, func(t *testing.T) {
@@ -384,7 +377,6 @@ func TestNativeDiscardMigrationSharedSourcePreserved(t *testing.T) {
 }
 
 func TestNativeDiscardMigrationUnmanagedSourcePreserved(t *testing.T) {
-	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		t.Run(harness, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, harness)
@@ -411,7 +403,6 @@ func TestNativeDiscardMigrationUnmanagedSourcePreserved(t *testing.T) {
 }
 
 func TestNativeDiscardMigrationDiscardWarningDoesNotFailSwitch(t *testing.T) {
-	t.Parallel()
 	for _, harness := range []string{BackendClaude, BackendCodex} {
 		t.Run(harness, func(t *testing.T) {
 			f := newNativeDiscardMigrationFixture(t, harness)

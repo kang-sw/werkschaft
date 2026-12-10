@@ -14,7 +14,6 @@ import (
 )
 
 func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
-	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -580,7 +579,6 @@ func (f acpTestBackend) Start(ctx context.Context, spec StartSpec) (Process, err
 // or latching compactWorkerBand, while normal in-flight ToolBoundary steers
 // still fire cleanly while m.outstanding is active.
 func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) {
-	t.Parallel()
 	h := newLeadHarness(t)
 	var (
 		mu       sync.Mutex

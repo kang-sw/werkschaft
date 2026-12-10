@@ -20,7 +20,6 @@ func waitSlotFailover(t *testing.T, desc string, cond func() bool) {
 }
 
 func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"2a-claude", "2b-agy"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()

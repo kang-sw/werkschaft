@@ -74,7 +74,6 @@ func waitFirstInput(t *testing.T, h *leadHarness, holder string) string {
 }
 
 func TestCompactionCarryoverRollingDialogAcrossThreeRapidCompactions(t *testing.T) {
-	t.Parallel()
 	h, store := newCarryoverWSFixture(t, "")
 	id, h1 := h.runLead("turn-1: establish API boundary")
 	h.holders.out(h1,
@@ -160,7 +159,6 @@ func TestCompactionCarryoverRollingDialogAcrossThreeRapidCompactions(t *testing.
 }
 
 func TestCompactionCarryoverZeroDeltaSurvivesColdDiskAuditReload(t *testing.T) {
-	t.Parallel()
 	auditRoot := filepath.Join(t.TempDir(), "audit")
 	h, store := newCarryoverWSFixture(t, auditRoot)
 	if err := os.WriteFile(filepath.Join(h.root, "carry.txt"), []byte("carry-file-body\n"), 0o644); err != nil {
@@ -239,7 +237,6 @@ func TestCompactionCarryoverZeroDeltaSurvivesColdDiskAuditReload(t *testing.T) {
 }
 
 func TestCompactionZeroDeltaSuppressionAndIdleNudgeLatch(t *testing.T) {
-	t.Parallel()
 	t.Run("queued_auto_non_crossing_suppressed", func(t *testing.T) {
 		h, store := newCarryoverWSFixture(t, "")
 		id, h1 := h.runLead("work before first cut")
@@ -352,7 +349,6 @@ func TestCompactionZeroDeltaSuppressionAndIdleNudgeLatch(t *testing.T) {
 }
 
 func TestCompactionPartialLeadDraftOverlayAndRereadLifetime(t *testing.T) {
-	t.Parallel()
 	h, store := newCarryoverWSFixture(t, "")
 	if err := os.WriteFile(filepath.Join(h.root, "sticky.txt"), []byte("sticky-reread-content\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -434,7 +430,6 @@ func TestCompactionPartialLeadDraftOverlayAndRereadLifetime(t *testing.T) {
 }
 
 func TestCompactionZeroDeltaManualSlashCompactBypassesStage1WithoutPool(t *testing.T) {
-	t.Parallel()
 	h, store := newCarryoverWSFixture(t, "")
 	id, h1 := h.runLead("initial work")
 	h.holders.out(h1, stateLine(HarnessRunning), initLine("sid-1", "auto"), replyLine("u1", "reply"), resultLine(), stateLine(HarnessIdle))
@@ -481,7 +476,6 @@ func TestCompactionZeroDeltaManualSlashCompactBypassesStage1WithoutPool(t *testi
 }
 
 func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch(t *testing.T) {
-	t.Parallel()
 	h := newLeadHarness(t)
 	builtin := BuiltinBackendRegistrations()[BackendClaude]
 	reg := h.opts.Backends[BackendClaude]

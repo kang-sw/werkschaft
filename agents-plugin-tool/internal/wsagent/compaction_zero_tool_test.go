@@ -227,7 +227,6 @@ func TestZeroToolResendGuards(t *testing.T) {
 }
 
 func TestZeroToolAgySingleHardSteerAndCustomCeiling(t *testing.T) {
-	t.Parallel()
 	r := newStallRig(t, 45, 1, nil)
 	c := r.conv()
 	c.do(func() {
@@ -263,7 +262,6 @@ func TestZeroToolAgySingleHardSteerAndCustomCeiling(t *testing.T) {
 }
 
 func TestZeroToolJumpFromBelowHard(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noSteerWorker)
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -280,7 +278,6 @@ func TestZeroToolJumpFromBelowHard(t *testing.T) {
 }
 
 func TestZeroToolUnsupportedCompactionDoesNotResumeLoop(t *testing.T) {
-	t.Parallel()
 	h := compactionHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.NativeCompaction = &CompactionProtocol{}

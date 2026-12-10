@@ -68,7 +68,6 @@ func TestAccountSlotRevisionHarnessRollbackRestoresFailoverState(t *testing.T) {
 }
 
 func TestAccountSlotRevisionFreshQuotaFailoverPreservesExhaustedPending(t *testing.T) {
-	t.Parallel()
 	root, home := t.TempDir(), t.TempDir()
 	now := time.Now()
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
@@ -127,7 +126,6 @@ func TestAccountSlotRevisionFreshQuotaFailoverPreservesExhaustedPending(t *testi
 }
 
 func TestAccountSlotRevisionReconcileAuthAndCancellation(t *testing.T) {
-	t.Parallel()
 	for _, native := range []bool{false, true} {
 		name := "processless"
 		if native {
@@ -188,7 +186,6 @@ func TestAccountSlotRevisionReconcileAuthAndCancellation(t *testing.T) {
 }
 
 func TestAccountSlotRevisionProcesslessStartCommitsPendingStamp(t *testing.T) {
-	t.Parallel()
 	root, home, dir := t.TempDir(), t.TempDir(), t.TempDir()
 	writeTestCodexAuth(t, dir, "tok-b")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))

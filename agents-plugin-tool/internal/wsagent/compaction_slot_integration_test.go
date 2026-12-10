@@ -75,7 +75,6 @@ func queueCompactionSlot(t *testing.T, runner *Runner, reg *wscred.AccountSlotRe
 }
 
 func TestCompactionSlotWSWorkerNativeFirstBoundary(t *testing.T) {
-	t.Parallel()
 	for _, pending := range []bool{false, true} {
 		name := "ordinary_native_first"
 		if pending {
@@ -125,7 +124,6 @@ func TestCompactionSlotWSWorkerNativeFirstBoundary(t *testing.T) {
 }
 
 func TestCompactionSlotNativeFailureConsumesLatePending(t *testing.T) {
-	t.Parallel()
 	for _, authenticated := range []bool{true, false} {
 		name := "authenticated"
 		if !authenticated {
@@ -201,7 +199,6 @@ type compactionSlotSummaryProc struct {
 }
 
 func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
-	t.Parallel()
 	reg, slotDir := compactionSlotRegistry(t, BackendClaude)
 	h, id, holder := compactionSlotWorker(t, reg)
 	var original *fakeHolder
@@ -255,7 +252,6 @@ func (p *compactionSlotSummaryProc) compactWithSummary(*wscompact.LeadDraft) err
 }
 
 func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		target string
@@ -333,7 +329,6 @@ func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
 }
 
 func TestPooledSummarySlotNowWaitsOutsideLoop(t *testing.T) {
-	t.Parallel()
 	reg, _ := compactionSlotRegistry(t, BackendCodex)
 	backend := &slotTestBackend{}
 	r, id := newSlotTestRunner(t, t.TempDir(), wsconfig.CompactionModeWS, reg, t.TempDir(), backend)
@@ -401,7 +396,6 @@ func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
 }
 
 func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"success", "failure", "self_success", "interrupt", "threshold_interrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)
@@ -540,7 +534,6 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 }
 
 func TestPooledSummaryProcesslessPendingSlot(t *testing.T) {
-	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("explicit-restart=%v", restart), func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)

@@ -26,7 +26,6 @@ func toolBoundary(c *conv, bt *batchTracker, id string, seq int64) {
 }
 
 func TestHardCapStage1LeavesTurnRunningStage2OnlyAtBoundary(t *testing.T) {
-	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -105,7 +104,6 @@ func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 }
 
 func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, func(reg *BackendRegistration) {
 		reg.Lifecycle.NoWorkerCompactionSteer = true
 		noNativeWorkerCompaction(reg)
@@ -160,7 +158,6 @@ func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T
 }
 
 func TestHardCapNoShrinkLatchIsBoundedAndResets(t *testing.T) {
-	t.Parallel()
 	h := compactionHarness(t)
 	id, _ := h.runLead("work")
 	c := h.runner.conv(id)
@@ -234,7 +231,6 @@ func TestHardCapStage2IgnoresQueuedPreSteerBoundaries(t *testing.T) {
 }
 
 func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
-	t.Parallel()
 	t.Run("worker_aborts_and_reports_failed_turn", func(t *testing.T) {
 		h, id, _ := wsWorkerHarness(t)
 		c := h.runner.conv(id)
@@ -291,7 +287,6 @@ func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
 }
 
 func TestHardCapNoShrinkSurvivesExternalRotation(t *testing.T) {
-	t.Parallel()
 	h := compactionHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.NativeCompaction = &CompactionProtocol{LeadCommand: false, WorkerCommand: true, Lifecycle: true, PromptPersists: true}

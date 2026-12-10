@@ -17,7 +17,6 @@ import (
 )
 
 func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.T) {
-	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h, _ := workerRecoveryHarness(t, BackendClaude)

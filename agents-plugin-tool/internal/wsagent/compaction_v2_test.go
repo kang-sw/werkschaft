@@ -18,7 +18,6 @@ import (
 )
 
 func TestNativeFirstFallbackPreservesSessionOnShrink(t *testing.T) {
-	t.Parallel()
 	t.Run("forced_stage2_interrupt_preserves_session_and_resumes", func(t *testing.T) {
 		h, id, holder := wsWorkerHarness(t)
 		c := h.runner.conv(id)
@@ -98,7 +97,6 @@ func TestNativeFirstFallbackPreservesSessionOnShrink(t *testing.T) {
 }
 
 func TestNativeFirstFallbackEscalatesOnErrorToWorkerFallbackRotation(t *testing.T) {
-	t.Parallel()
 	t.Run("async_compact_failed_escalates_with_worker_fallback_summary", func(t *testing.T) {
 		h, id, holder := wsWorkerHarness(t)
 		editedPath := filepath.Join(h.root, "edited.go")
@@ -186,7 +184,6 @@ func TestNativeFirstFallbackEscalatesOnErrorToWorkerFallbackRotation(t *testing.
 }
 
 func TestNativeFirstFallbackEscalatesOnNoShrinkToWorkerFallbackRotation(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	editedPath := filepath.Join(h.root, "noshrink.go")
 	if err := os.WriteFile(editedPath, []byte("package demo\n// preserved across no-shrink escalation\n"), 0o644); err != nil {
@@ -280,7 +277,6 @@ func TestNativeFirstFallbackEscalatesOnNoShrinkToWorkerFallbackRotation(t *testi
 }
 
 func TestNativeFirstFallbackPendingAccountSlotBypassesNativeCompact(t *testing.T) {
-	t.Parallel()
 	reg, _ := compactionSlotRegistry(t, BackendClaude)
 	h, id, holder := compactionSlotWorker(t, reg)
 	c := h.runner.conv(id)
@@ -302,7 +298,6 @@ func TestNativeFirstFallbackPendingAccountSlotBypassesNativeCompact(t *testing.T
 }
 
 func TestNativeFirstFallbackVoluntarySummaryStillRotatesDirectly(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	key := h.record(id).WSKey
 	prose := make([]string, len(wscompact.ProseFields()))
@@ -356,7 +351,6 @@ func TestNativeFirstFallbackLeadStage2AndFailureEscalation(t *testing.T) {
 }
 
 func TestClaudeWorkerCompactionSteerDecoupledFromItemSteer(t *testing.T) {
-	t.Parallel()
 	// 1. Catalog ItemSteer for Claude workers MUST remain GradeUnsupported.
 	workerCaps := ClaudeCatalog().Resolve(RoleWorker, "2.1.327")
 	if workerCaps.Grade(ItemSteer) != GradeUnsupported {

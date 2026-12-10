@@ -564,7 +564,6 @@ func TestHeldWorkerChildLoadsBeforeLowerCeilingParent(t *testing.T) {
 // open turn, and a restart from the record as it stood right after that
 // write reports both turns, the successor exactly once.
 func TestAgyHeldFinalAndSuccessorPersistTogether(t *testing.T) {
-	t.Parallel()
 	for _, viaReport := range []bool{true, false} {
 		t.Run(fmt.Sprintf("report=%v", viaReport), func(t *testing.T) { agyHeldFinalAndSuccessor(t, viaReport) })
 	}
@@ -670,7 +669,6 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 // that keeps the input recoverable, then the one write once the holder
 // accepted the prompt. Nothing rewrites the same fields after it.
 func TestAgyHeldTurnStartWritesTheRecordTwice(t *testing.T) {
-	t.Parallel()
 	h, _ := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	completeRecoveryWorker(t, h, BackendAgy, holder)

@@ -61,7 +61,6 @@ func (l *cronRemovals) got() []string {
 // running turn immediately, and reported to the removal observer; a prompt
 // that arrives while idle starts the next turn through the normal drain path.
 func TestDeliverCronSteersMidTurnAndDrainsWhenIdle(t *testing.T) {
-	t.Parallel()
 	var removals cronRemovals
 	stop := wsinbox.ObserveCronRemoval(removals.add)
 	defer stop()
@@ -358,7 +357,6 @@ func TestWerkCronQueuedWithOperatorGetsSeparateConsentRefusal(t *testing.T) {
 // the running prompt, a scheduled prompt waits while a ws MCP call is in
 // flight and steers as soon as that call ends.
 func TestDeliverCronWaitsOutInFlightMCPCallOnAgy(t *testing.T) {
-	t.Parallel()
 	var removals cronRemovals
 	stop := wsinbox.ObserveCronRemoval(removals.add)
 	defer stop()
@@ -403,7 +401,6 @@ func TestDeliverCronWaitsOutInFlightMCPCallOnAgy(t *testing.T) {
 // TestDeliverCronRefusedForClosedUnknownAndNonLead: nothing is written and
 // the outcome is "not accepted"; a close drops a held entry and reports it.
 func TestDeliverCronRefusedForClosedUnknownAndNonLead(t *testing.T) {
-	t.Parallel()
 	var removals cronRemovals
 	stop := wsinbox.ObserveCronRemoval(removals.add)
 	defer stop()

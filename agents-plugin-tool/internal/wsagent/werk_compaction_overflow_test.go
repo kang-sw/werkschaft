@@ -132,7 +132,6 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 }
 
 func TestWerkCompactionOverflowOffLoopSnapshot(t *testing.T) {
-	t.Parallel()
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("settled")}}
 	h, _, _ := werkHarness(t, model)
 	installWerkSummary(t, h.runner, werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) { return "", overflowFixtureError() }})
@@ -165,7 +164,6 @@ func TestWerkCompactionOverflowOffLoopSnapshot(t *testing.T) {
 }
 
 func TestWerkCompactionOverflowReturnsToPrimary(t *testing.T) {
-	t.Parallel()
 	var pooled []EphemeralRequest
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		werkMessage("original answer"), werkMessage(fixtureWorkerSummary),

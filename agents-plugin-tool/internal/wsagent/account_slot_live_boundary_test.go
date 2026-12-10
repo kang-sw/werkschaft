@@ -15,7 +15,6 @@ import (
 // without delivering B's callback. A must skip the remaining conversation, and
 // the earlier pending A must be refreshed before any live account boundary.
 func TestQueueHarnessAccountSlotMidFanoutLiveBoundary(t *testing.T) {
-	t.Parallel()
 	for _, boundary := range []string{"clear", "compact", "cold_restart", "retire"} {
 		t.Run(boundary, func(t *testing.T) {
 			root, home := t.TempDir(), t.TempDir()
@@ -169,7 +168,6 @@ func TestQueueHarnessAccountSlotMidFanoutLiveBoundary(t *testing.T) {
 // A /clear already consumed for a pending switch still has to clear the native
 // session when a newer global choice cancels that switch during persistence.
 func TestAccountSlotCancelledSwitchPreservesConsumedBoundary(t *testing.T) {
-	t.Parallel()
 	for _, boundary := range []string{"clear", "compact", "cold_restart", "retire"} {
 		t.Run(boundary, func(t *testing.T) {
 			runner, backend, id, _, _ := setupSlotRegressionLead(t)

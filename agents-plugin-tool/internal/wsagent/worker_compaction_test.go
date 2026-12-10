@@ -14,7 +14,6 @@ import (
 )
 
 func TestWorkerCompactionModeResolution(t *testing.T) {
-	t.Parallel()
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}
 	r := NewRunner(Options{Config: cfg, Backends: BuiltinBackendRegistrations()})
 	c := &conv{r: r, rec: Record{Root: cfg.RepoRoot, WSKey: "key", Backend: BackendClaude}}
@@ -110,7 +109,6 @@ func noNativeWorkerCompaction(reg *BackendRegistration) {
 }
 
 func TestWSModeWorkerDirectCompactRotatesWithoutSummary(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	key := h.record(id).WSKey
 	// Queued mid-turn like the native worker path: it runs at the idle boundary.
@@ -136,7 +134,6 @@ func TestWSModeWorkerDirectCompactRotatesWithoutSummary(t *testing.T) {
 }
 
 func TestWSModeWorkerHardCompactionRotates(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	h.holders.out(holder, `{"type":"system","subtype":"init","session_id":"worker","model":"claude-opus-5-5","permissionMode":"dontAsk","claude_code_version":"2.1.332","slash_commands":["clear","compact","context"]}`)
 	h.holders.out(holder, string(usageLine(342_724, "")))
@@ -156,7 +153,6 @@ func TestWSModeWorkerHardCompactionRotates(t *testing.T) {
 }
 
 func TestWSModeWorkerCheckpointPreservesTaskAcrossMultipleRotations(t *testing.T) {
-	t.Parallel()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()
@@ -240,7 +236,6 @@ func TestWSModeWorkerCheckpointPreservesTaskAcrossMultipleRotations(t *testing.T
 }
 
 func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	key := h.record(id).WSKey
 	notePath := filepath.Join(h.root, "notes.txt")
@@ -283,7 +278,6 @@ func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
 }
 
 func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	editedPath := filepath.Join(h.root, "edited.go")
 	readPath := filepath.Join(h.root, "inspected.go")

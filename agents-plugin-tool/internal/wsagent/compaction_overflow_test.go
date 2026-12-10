@@ -281,7 +281,6 @@ func TestCompactionLadderPayloadIdentity(t *testing.T) {
 }
 
 func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
-	t.Parallel()
 	pool := newControlledSummaryPool()
 	pool.err = overflowFixtureError()
 	r, b, id, c := pooledTestRunner(t, pool)

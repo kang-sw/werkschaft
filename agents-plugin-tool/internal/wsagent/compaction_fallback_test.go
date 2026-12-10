@@ -121,7 +121,6 @@ func TestNativeFallbackThresholdPoint(t *testing.T) {
 }
 
 func TestNativeFallbackMissedStage1DefersUntilConfiguredPoint(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		percent string
@@ -175,7 +174,6 @@ func TestNativeFallbackMissedStage1DefersUntilConfiguredPoint(t *testing.T) {
 }
 
 func TestNativeFallbackLiveReloadAtHardStaging(t *testing.T) {
-	t.Parallel()
 	_, b, c, p := newNativeFallbackLead(t)
 	resolver := wsconfig.NewResolver(c.r.opts.Config, nil, nil, nil)
 	setPercent := func(value string) {
@@ -209,7 +207,6 @@ func TestNativeFallbackLiveReloadAtHardStaging(t *testing.T) {
 }
 
 func TestNativeFallbackDeferredLeadInterruptsWithoutAnotherSteer(t *testing.T) {
-	t.Parallel()
 	r, _, c, p := newNativeFallbackLead(t)
 	endNativeFallbackTurn(c, 260_000)
 	endNativeFallbackTurn(c, 275_000)
@@ -243,7 +240,6 @@ func TestNativeFallbackDeferredLeadInterruptsWithoutAnotherSteer(t *testing.T) {
 }
 
 func TestNativeFallbackThreeBoundariesReinduceStage1Once(t *testing.T) {
-	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -354,7 +350,6 @@ func TestNativeFallbackForcedAtCeilingUsesNativeThenRotation(t *testing.T) {
 }
 
 func TestNativeFallbackExplicitNoArgDuringAutomaticStage1(t *testing.T) {
-	t.Parallel()
 	r, b, c, p := newNativeFallbackLead(t)
 	endNativeFallbackTurn(c, 275_000)
 	var key string
@@ -377,7 +372,6 @@ func TestNativeFallbackExplicitNoArgDuringAutomaticStage1(t *testing.T) {
 }
 
 func TestNativeFallbackManualDashboardStage1StillFallsBack(t *testing.T) {
-	t.Parallel()
 	_, _, c, p := newNativeFallbackLead(t)
 	endNativeFallbackTurn(c, 100_000)
 	if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: "compact"}}, c.r.opts.Now()); err != nil {
@@ -396,7 +390,6 @@ func TestNativeFallbackManualDashboardStage1StillFallsBack(t *testing.T) {
 }
 
 func TestNativeFallbackPreservesQueuedStructuredCompact(t *testing.T) {
-	t.Parallel()
 	for _, tokens := range []int64{262_500, 300_000} {
 		t.Run(compactTokenCount(float64(tokens)), func(t *testing.T) {
 			r, b, c, p := newNativeFallbackLead(t)
@@ -460,7 +453,6 @@ func TestNativeFallbackPreservesQueuedStructuredCompact(t *testing.T) {
 }
 
 func TestNativeFallbackDoesNotPreemptInFlightCompact(t *testing.T) {
-	t.Parallel()
 	for _, command := range []bool{false, true} {
 		name := "compacting"
 		if command {
@@ -491,7 +483,6 @@ func TestNativeFallbackDoesNotPreemptInFlightCompact(t *testing.T) {
 }
 
 func TestNativeFallbackWorkerStillCompactsAtHard(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarness(t)
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -511,7 +502,6 @@ func TestNativeFallbackWorkerStillCompactsAtHard(t *testing.T) {
 }
 
 func TestNativeFallbackStage1SendErrorDefersAndRecovers(t *testing.T) {
-	t.Parallel()
 	_, b, c, p := newNativeFallbackLead(t)
 	p.mu.Lock()
 	p.failSend = true
@@ -545,7 +535,6 @@ func TestNativeFallbackStage1SendErrorDefersAndRecovers(t *testing.T) {
 }
 
 func TestNativeFallbackScopeAndSendErrorExceptions(t *testing.T) {
-	t.Parallel()
 	_, _, c, _ := newNativeFallbackLead(t)
 	c.do(func() {
 		c.compactUsageFresh, c.compactTokens, c.compactWindow = true, 275_000, 1_000_000
@@ -602,7 +591,6 @@ func TestNativeFallbackScopeAndSendErrorExceptions(t *testing.T) {
 }
 
 func TestNativeFallbackStateResetsAtUsageDropAndLifecycle(t *testing.T) {
-	t.Parallel()
 	_, _, c, _ := newNativeFallbackLead(t)
 	c.do(func() {
 		arm := func() { c.compactStage1Reinduced, c.compactNativeFallbackDeferred = true, true }
@@ -624,7 +612,6 @@ func TestNativeFallbackStateResetsAtUsageDropAndLifecycle(t *testing.T) {
 }
 
 func TestNativeFallbackInvalidConfigUsesDefault(t *testing.T) {
-	t.Parallel()
 	r, _, c, _ := newNativeFallbackLead(t)
 	resolver := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
 	// Resolver.Set stores string overrides; parsing belongs to the reader.

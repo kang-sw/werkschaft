@@ -205,7 +205,6 @@ func TestWorktreeReservationFailureRefusesTheCreate(t *testing.T) {
 // registered (release counts it) the spawn's first send no longer holds the
 // lock, so it cannot use up release's wait.
 func TestWorktreeSpawnReservationSpansRegistrationOnly(t *testing.T) {
-	t.Parallel()
 	var (
 		mu       sync.Mutex
 		wt       string

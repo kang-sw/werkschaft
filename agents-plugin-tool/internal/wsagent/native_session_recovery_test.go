@@ -34,7 +34,6 @@ func (b *missingResumeBackend) Start(ctx context.Context, spec StartSpec) (Proce
 }
 
 func TestMissingNativeSessionSyncFallback(t *testing.T) {
-	t.Parallel()
 	for _, backend := range []string{BackendCodex, BackendAgy, BackendPiRPC} {
 		t.Run(backend, func(t *testing.T) {
 			restore := func(_, _, key string, cause RestoreCause, _ []AgentChild) (string, error) {
@@ -100,7 +99,6 @@ func TestMissingNativeSessionSyncFallback(t *testing.T) {
 }
 
 func TestMissingNativeSessionAsyncClaudeReplaysInput(t *testing.T) {
-	t.Parallel()
 	for _, fatal := range []bool{false, true} {
 		t.Run(fmt.Sprint(fatal), func(t *testing.T) {
 			h, id, old := wsWorkerHarness(t)
@@ -135,7 +133,6 @@ func TestMissingNativeSessionAsyncClaudeReplaysInput(t *testing.T) {
 }
 
 func TestMissingNativeSessionStillRefusesReleasedCheckout(t *testing.T) {
-	t.Parallel()
 	r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
 	c := r.conv(id)
 	c.do(func() {
@@ -218,7 +215,6 @@ func TestMissingNativeSessionClassifiers(t *testing.T) {
 }
 
 func TestMissingNativeSessionAsyncFailureSettlesTurn(t *testing.T) {
-	t.Parallel()
 	for _, released := range []bool{false, true} {
 		t.Run(fmt.Sprint(released), func(t *testing.T) {
 			r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
@@ -256,7 +252,6 @@ func TestMissingNativeSessionAsyncFailureSettlesTurn(t *testing.T) {
 }
 
 func TestMissingNativeSessionLargeMailHistory(t *testing.T) {
-	t.Parallel()
 	paths := wsmailbox.Paths{Config: wsconfig.Options{ConfigHome: t.TempDir()}, State: wsstate.Options{CacheHome: t.TempDir()}}
 	persistent, err := wsmailbox.OpenPersistent(paths)
 	if err != nil {

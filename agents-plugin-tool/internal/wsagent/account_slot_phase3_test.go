@@ -273,7 +273,6 @@ func newClaudeSlotTestRunner(t *testing.T, root, leadMode string, regSlots *wscr
 }
 
 func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
-	t.Parallel()
 	seedSession := func(t *testing.T, leadMode string, slotBValidCreds bool) (*Runner, *claudeSlotTestBackend, string, string, string) {
 		t.Helper()
 		root := t.TempDir()

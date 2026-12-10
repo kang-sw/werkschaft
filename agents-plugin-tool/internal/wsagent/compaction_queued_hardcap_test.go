@@ -41,7 +41,6 @@ func TestQueuedCompactReasonTellsCallerToWaitForToolBatch(t *testing.T) {
 }
 
 func TestQueuedCompactSteerCapableWorkerSteersThenInterruptsThenCompactsOnce(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, steerCapableWorker)
 	c := h.runner.conv(id)
 	key := h.record(id).WSKey
@@ -128,7 +127,6 @@ func TestQueuedCompactSteerCapableWorkerSteersThenInterruptsThenCompactsOnce(t *
 }
 
 func TestQueuedCompactNoSteerWorkerInterruptsAtCeilingAndCompacts(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, noSteerWorker)
 	c := h.runner.conv(id)
 	if res := h.runner.Compact(h.record(id).WSKey, "", nil); res.Status != "queued" {
@@ -188,7 +186,6 @@ func TestQueuedCompactNoSteerWorkerInterruptsAtCeilingAndCompacts(t *testing.T) 
 }
 
 func TestQueuedCompactPromptTurnEndNeitherSteersNorInterrupts(t *testing.T) {
-	t.Parallel()
 	h, id, holder := wsWorkerHarnessWith(t, steerCapableWorker)
 	c := h.runner.conv(id)
 	if res := h.runner.Compact(h.record(id).WSKey, "", nil); res.Status != "queued" {
@@ -227,7 +224,6 @@ func TestQueuedCompactPromptTurnEndNeitherSteersNorInterrupts(t *testing.T) {
 }
 
 func TestQueuedCompactRestoredAfterRestartStillEnforcesHardCap(t *testing.T) {
-	t.Parallel()
 	probe := &restoreProbe{state: "queued-hard"}
 	h, got := configureHeldWorkerHarness(t)
 	reg := h.opts.Backends[BackendClaude]

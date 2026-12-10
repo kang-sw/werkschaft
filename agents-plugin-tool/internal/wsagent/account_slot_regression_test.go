@@ -87,7 +87,6 @@ func countRingCompactEntries(t *testing.T, dir string) (succeeded, failed int) {
 // c.compacting/c.compactOrigin/c.cmpActive are unwound cleanly via
 // CompactFailed so subsequent slot switches and turns are never wedged.
 func TestAccountSlotPath2bStartFailureUnwindsCompacting(t *testing.T) {
-	t.Parallel()
 	runner, b, id, _, slotBDir := setupSlotRegressionLead(t)
 
 	// Fail the first Path 2b start (no auth in slotBDir so 2a preflight fails
@@ -165,7 +164,6 @@ func TestAccountSlotPath2bStartFailureUnwindsCompacting(t *testing.T) {
 // fallbackSlot2aTo2b path: a start error during 2a->2b fallback unwinds
 // c.compacting and allows a subsequent slot switch and turn to succeed.
 func TestFallbackSlot2aTo2bFailureUnwindsCompacting(t *testing.T) {
-	t.Parallel()
 	runner, b, id, defaultCodex, slotBDir := setupSlotRegressionLead(t)
 
 	// Prepare valid auth and rollout so initial SwitchConversationAccountSlotNow
@@ -257,7 +255,6 @@ func TestFallbackSlot2aTo2bFailureUnwindsCompacting(t *testing.T) {
 // preserves its failure semantics without double-emitting CompactFailed when
 // rotateExternalSession fails after emitting CompactStart.
 func TestCompactIdleRotateFailureEmitsSingleCompactFailed(t *testing.T) {
-	t.Parallel()
 	runner, b, id, _, _ := setupSlotRegressionLead(t)
 
 	var failOnce atomic.Bool
@@ -1525,7 +1522,6 @@ func TestFailedArchiveAndSwitchHarnessSlotReconciliation(t *testing.T) {
 // c.harnessSlotCursor, so the earlier in-flight broadcast callback is still
 // applied instead of silently dropped.
 func TestFailedSwitchNowDoesNotSuppressInFlightBroadcast(t *testing.T) {
-	t.Parallel()
 	runner, b, id, _, _ := setupSlotRegressionLead(t)
 	slotADir := filepath.Join(t.TempDir(), "codex-slot-a")
 	_ = os.MkdirAll(slotADir, 0o700)

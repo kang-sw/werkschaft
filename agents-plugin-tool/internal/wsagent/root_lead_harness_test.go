@@ -253,7 +253,6 @@ func TestTierRoutingRootLeadHarnessBareTargets(t *testing.T) {
 }
 
 func TestTierRoutingPooledCompactionRootLeadHarness(t *testing.T) {
-	t.Parallel()
 	h := rootRoutingHarness(t, BackendAgy)
 	installPooledSummary(t, h.runner, newControlledSummaryPool())
 	setTierRouting(t, h.config.Config, `{"nodes":{"compaction-summary":{"*":"@lead.medium"}}}`)

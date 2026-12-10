@@ -222,7 +222,6 @@ func stopConvProcess(t *testing.T, runner *Runner, id string) {
 }
 
 func TestProcessRestartAutoAppliesPendingAccountSlot(t *testing.T) {
-	t.Parallel()
 	t.Run("codex_2a_on_proc_nil_wake", func(t *testing.T) {
 		root := t.TempDir()
 		home := t.TempDir()
@@ -632,7 +631,6 @@ func TestProcessRestartAutoAppliesPendingAccountSlot(t *testing.T) {
 }
 
 func TestCompactionTimingCommitsPendingAccountSlotAllHarnesses(t *testing.T) {
-	t.Parallel()
 	t.Run("agy_stage1_usage_limit_fallback_commits_pending_slot", func(t *testing.T) {
 		root := t.TempDir()
 		home := t.TempDir()
@@ -791,7 +789,6 @@ func TestCompactionTimingCommitsPendingAccountSlotAllHarnesses(t *testing.T) {
 }
 
 func TestUsageLimitAutoFailoverAndPingPongGuard(t *testing.T) {
-	t.Parallel()
 	t.Run("agy_lead_429_fails_over_2b_skips_unauth_and_exhausted_and_continues", func(t *testing.T) {
 		root := t.TempDir()
 		home := t.TempDir()
@@ -1217,7 +1214,6 @@ func (b *failSendBackend) Start(ctx context.Context, spec StartSpec) (Process, e
 // restored continuation. An unrelated authenticated-but-exhausted pending slot
 // must neither override the healthy failover target nor be consumed.
 func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                                       string
 		worker, queued, syncReject, localExhausted bool
@@ -1479,7 +1475,6 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 // and direct fresh failover (SessionID == "") must preserve the interrupted
 // task via <ws-restore> + <compaction-checkpoint>.
 func TestReviewFinding2_FailoverContinuationSendErrorAndFreshTaskPreservation(t *testing.T) {
-	t.Parallel()
 	t.Run("lead_continuation_send_failure_preserves_failure_and_schedules_recovery", func(t *testing.T) {
 		root := t.TempDir()
 		home := t.TempDir()
@@ -1682,7 +1677,6 @@ func TestReviewFinding2_FailoverContinuationSendErrorAndFreshTaskPreservation(t 
 // and cleared on SwitchHarness so exhausting agy/default never suppresses
 // healthy codex/default after switching harnesses.
 func TestReviewFinding3_SlotExhaustedUntilScopedByHarnessAndClearedOnSwitch(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	home := t.TempDir()
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
@@ -1791,7 +1785,6 @@ func TestReviewFinding3_SlotExhaustedUntilScopedByHarnessAndClearedOnSwitch(t *t
 // & authenticated) or preserved as PendingAccountSlotID (when failover must use
 // healthy B instead of unauthenticated C).
 func TestReviewFinding4_QueuedSlotAfterFailoverStagingPreferredOrPreserved(t *testing.T) {
-	t.Parallel()
 	t.Run("healthy_queued_slot_C_overrides_staged_slot_B", func(t *testing.T) {
 		root := t.TempDir()
 		home := t.TempDir()

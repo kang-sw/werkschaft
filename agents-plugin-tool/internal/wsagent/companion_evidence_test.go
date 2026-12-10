@@ -136,7 +136,6 @@ func TestCompanionHandoffDrainsLiveCapture(t *testing.T) {
 }
 
 func TestCompanionForcedRotationIncludesAuditEvidence(t *testing.T) {
-	t.Parallel()
 	for _, role := range []string{companionRoleWork, companionRoleBody} {
 		t.Run(role, func(t *testing.T) { testCompanionForcedRotationEvidence(t, role) })
 	}
