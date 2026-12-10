@@ -71,6 +71,19 @@ func (r *Ring) point(e ringEntry) SeriesPoint {
 	return SeriesPoint{e.idx * r.bucketMS, float64(e.cpu), float64(e.mem), float64(e.read), float64(e.write)}
 }
 
+// WindowStep returns the resolution used by Window, including empty rings.
+// It uses only bucket arithmetic and performs no I/O.
+func (r *Ring) WindowStep(now time.Time, window time.Duration, maxPoints int) int64 {
+	if maxPoints <= 0 {
+		maxPoints = SeriesMaxPoints
+	}
+	n := floorDiv(now.UnixMilli(), r.bucketMS) - floorDiv(now.Add(-window).UnixMilli(), r.bucketMS)
+	if n <= 0 {
+		return r.bucketMS
+	}
+	return ((n + int64(maxPoints) - 1) / int64(maxPoints)) * r.bucketMS
+}
+
 // Window returns bucket starts in (now-window, now]. Downsampling groups
 // consecutive buckets, averaging only written members, and uses the latest
 // member's bucket start as TS. Empty groups produce no points; no gaps are filled.
@@ -91,7 +104,7 @@ func (r *Ring) Window(now time.Time, window time.Duration, maxPoints int) []Seri
 	if n <= 0 {
 		return out
 	}
-	group := (n + int64(maxPoints) - 1) / int64(maxPoints)
+	group := r.WindowStep(now, window, maxPoints) / r.bucketMS
 	start := first
 	if oldest := r.newest - int64(len(r.entries)) + 1; start < oldest {
 		start = oldest

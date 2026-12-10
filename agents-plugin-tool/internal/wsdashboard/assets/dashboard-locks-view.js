@@ -606,9 +606,9 @@
     cross.hidden = tip.hidden = true;
     track.addEventListener("pointermove", function (e) {
       var rect = track.getBoundingClientRect(), frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      var ts = b.viewStart + frac * b.total, nearest = lkSeriesNearest(lkSeries[h.id] || [], ts);
+      var ts = b.viewStart + frac * b.total, nearest = lkSeriesHover(lkSeries[h.id] || [], ts);
       cross.hidden = tip.hidden = false; cross.style.left = frac * 100 + "%";
-      lkSetText(tip, lkClock(ts, true) + " · " + (nearest && Math.abs(nearest.ts - ts) <= LK_GAP_MS / 2 ? lkT("js.lk.tele.hover", nearest.cpu_pct.toFixed(1), nearest.mem_pct == null ? "—" : nearest.mem_pct.toFixed(1), lkIoPair(nearest.disk_read_bps, nearest.disk_write_bps)) : lkT("js.lk.tele.disconnected")));
+      lkSetText(tip, lkClock(ts, true) + " · " + (nearest ? lkT("js.lk.tele.hover", nearest.cpu_pct.toFixed(1), nearest.mem_pct == null ? "—" : nearest.mem_pct.toFixed(1), lkIoPair(nearest.disk_read_bps, nearest.disk_write_bps)) : lkT("js.lk.tele.disconnected")));
     });
     track.addEventListener("pointerleave", function () { cross.hidden = tip.hidden = true; });
   }

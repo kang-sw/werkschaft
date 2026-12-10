@@ -1739,3 +1739,25 @@ test('detached bar substitutes executing worktree and retains secondary context'
   it.session_path.detached = false;
   assert.equal(v.lkBarParts(it).branch, '');
 });
+
+test('coarse telemetry connects buckets, preserves outages, hover and isolated samples', () => {
+  const { env } = telemetryEnv();
+  env.lk.open = true;
+  for (const [preset, step] of [['1h',5000], ['6h',30000], ['24h',120000], ['6h',30000]]) {
+    env.lk.mWindow = preset;
+    const p = ts => ({ts, cpu_pct: 25, mem_pct: 50});
+    env.lk.metrics = {step_ms:step, hosts:{local:{series:[p(NOW-8*step),p(NOW-7*step),p(NOW-2*step),p(NOW-step)]}}};
+    env.lkSeriesCollect();
+    const ring = env.lkSeries.local;
+    const b = {viewStart:NOW-10*step, viewEnd:NOW, total:10*step};
+    const selected = env.lkSeriesWindow(ring,b,1000);
+    const line = env.lkSeriesPath(selected,'cpu_pct',b,100,false,true);
+    assert.equal((line.match(/M/g)||[]).length,2);
+    assert.equal((line.match(/L/g)||[]).length,2);
+    assert.ok(env.lkSeriesHover(ring,NOW-7.5*step));
+    assert.equal(env.lkSeriesHover(ring,NOW-4.5*step),null);
+    assert.match(env.lkSeriesPath([p(NOW-step)],'cpu_pct',b,100,false),/M.*L/);
+    delete env.lk.metrics.step_ms;
+    assert.equal(env.lkSeriesStep(),step,'old daemon fallback uses requested window');
+  }
+});

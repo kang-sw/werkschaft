@@ -35,6 +35,7 @@ const (
 // lockMetricsResponse is the GET /api/locks/metrics answer. Hosts is omitted
 // for scope=pill.
 type lockMetricsResponse struct {
+	StepMS      int64                       `json:"step_ms,omitempty"`
 	CollectedAt time.Time                   `json:"collected_at"`
 	Scope       string                      `json:"scope"`
 	Local       lockMetricsLocal            `json:"local"`

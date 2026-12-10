@@ -180,3 +180,16 @@ func TestParseWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowStep(t *testing.T) {
+	r := NewRing(RingBucket, RingCapacity)
+	now := time.Unix(1700000000, 0)
+	for _, tc := range []struct {
+		window time.Duration
+		step   int64
+	}{{15 * time.Minute, 5000}, {time.Hour, 5000}, {6 * time.Hour, 30000}, {24 * time.Hour, 120000}} {
+		if got := r.WindowStep(now, tc.window, SeriesMaxPoints); got != tc.step {
+			t.Fatalf("%v: step=%d want %d", tc.window, got, tc.step)
+		}
+	}
+}

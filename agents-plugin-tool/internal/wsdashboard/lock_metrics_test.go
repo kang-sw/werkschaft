@@ -220,3 +220,16 @@ func TestLockMetricsPublicHandlerLocalOnly(t *testing.T) {
 		t.Fatal("metrics became an authentication exemption")
 	}
 }
+
+func TestLockMetricsStep(t *testing.T) {
+	d, _, _ := metricsFixture(t)
+	for _, tc := range []struct {
+		window string
+		step   int64
+	}{{"15m", 5000}, {"1h", 5000}, {"6h", 30000}, {"24h", 120000}} {
+		answer := metricsAnswer(t, d, "?scope=modal&window="+tc.window)
+		if answer.StepMS != tc.step {
+			t.Fatalf("%s: step=%d", tc.window, answer.StepMS)
+		}
+	}
+}
