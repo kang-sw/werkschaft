@@ -504,7 +504,7 @@ func TestFSCapabilityPreviewZoomBridgeInjection(t *testing.T) {
 
 	// Sec-Fetch-Dest: iframe injects bridge script and preserves strict sandbox CSP.
 	rec := serveHdr(lan, frame, map[string]string{"Sec-Fetch-Dest": "iframe"})
-	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>HTML-INSIDE</h1>"+previewZoomBridgeScript {
+	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>HTML-INSIDE</h1>"+previewLineageBridgeScript+previewZoomBridgeScript {
 		t.Fatalf("iframe cap GET = %d %q", rec.Code, rec.Body.String())
 	}
 	csp := rec.Header().Get("Content-Security-Policy")
@@ -514,27 +514,27 @@ func TestFSCapabilityPreviewZoomBridgeInjection(t *testing.T) {
 
 	// ws_preview=1 injects even without Sec-Fetch-Dest.
 	rec = serveHdr(lan, frame+"?ws_preview=1", nil)
-	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>HTML-INSIDE</h1>"+previewZoomBridgeScript {
+	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>HTML-INSIDE</h1>"+previewLineageBridgeScript+previewZoomBridgeScript {
 		t.Fatalf("ws_preview=1 cap GET = %d %q", rec.Code, rec.Body.String())
 	}
 
 	// .htm with multi-byte UTF-8 and uppercase </BODY> injects at exact byte offset before </BODY>.
 	uniFrame := prefix + "docs/uni.htm"
 	rec = serveHdr(lan, uniFrame, map[string]string{"Sec-Fetch-Dest": "iframe"})
-	wantUni := "<!DOCTYPE html><html><head><title>İK한글</title></head><body><h1>UNI</h1>" + previewZoomBridgeScript + "</BODY></HTML>"
+	wantUni := "<!DOCTYPE html><html><head><title>İK한글</title></head><body><h1>UNI</h1>" + previewLineageBridgeScript + previewZoomBridgeScript + "</BODY></HTML>"
 	if rec.Code != http.StatusOK || rec.Body.String() != wantUni {
 		t.Fatalf("unicode .htm iframe GET = %d %q, want %q", rec.Code, rec.Body.String(), wantUni)
 	}
 
 	// Fragment without closing tags appends bridge script cleanly.
 	rec = serveHdr(lan, prefix+"docs/frag.html", map[string]string{"Sec-Fetch-Dest": "iframe"})
-	if rec.Code != http.StatusOK || rec.Body.String() != "<p>frag</p>"+previewZoomBridgeScript {
+	if rec.Code != http.StatusOK || rec.Body.String() != "<p>frag</p>"+previewLineageBridgeScript+previewZoomBridgeScript {
 		t.Fatalf("fragment cap GET = %d %q", rec.Code, rec.Body.String())
 	}
 
-	// Non-HTML capability assets (SVG, JS) never inject bridge script even with iframe + ws_preview=1.
+	// SVG receives only lineage; JS remains byte-exact with iframe + ws_preview=1.
 	for rel, want := range map[string]string{
-		"art.svg":      "<svg><script>1</script></svg>",
+		"art.svg":      string(injectPreviewSVGLineage([]byte("<svg><script>1</script></svg>"), previewLineageResponder)),
 		"docs/app.mjs": "export default 1",
 	} {
 		rec = serveHdr(lan, prefix+rel+"?ws_preview=1", map[string]string{"Sec-Fetch-Dest": "iframe"})
