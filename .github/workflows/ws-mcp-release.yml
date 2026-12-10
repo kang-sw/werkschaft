@@ -93,7 +93,8 @@ jobs:
       # opt-in long legs and conditionally omitted desktop legs may be skipped. Ship enforces success for those too
       # when the owner requests long tests.
       - name: Require green ws-mcp CI on the tagged commit
-        if: startsWith(github.ref, 'refs/tags/')
+        # v0.55.5 owner-authorized one-time CI gate bypass; do NOT carry to develop on merge-back.
+        if: false && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
