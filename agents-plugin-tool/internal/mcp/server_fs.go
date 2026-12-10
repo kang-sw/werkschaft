@@ -499,7 +499,7 @@ func compileFSBasenameMatcher(glob string) (*fsBasenameMatcher, error) {
 		if exclude {
 			clause = clause[1:]
 		}
-		if strings.Trim(clause, " ") == "" {
+		if strings.Trim(clause, " ") == "" && (exclude || afterComma || beforeComma) {
 			return fmt.Errorf("bad glob %q: empty clause", glob)
 		}
 		re, err := fsBasenamePattern(clause)
