@@ -45,6 +45,7 @@ type activeMutationCall struct {
 	recorded, reask, approving, explicit, execAdmitted bool
 	// On do calls, explicit holds the operator grant for the whole script.
 	innerRecorded map[string]bool
+	innerApproved map[string]bool
 }
 
 func (a *Agent) beginMutationCall(ctx context.Context, id, tool string, raw json.RawMessage, reask, explicit bool) (func(), error) {
@@ -126,6 +127,75 @@ func (a *Agent) ApproveFileCall(ctx context.Context, call wsfs.FileCall) error {
 	return nil
 }
 
+// ApproveOutsideFileCall obtains one-shot operator approval through ask for
+// the active direct or inner file call outside every write root. Prior grants
+// never skip this prompt; an inner grant approves only that inner call.
+func (a *Agent) ApproveOutsideFileCall(ctx context.Context, call wsfs.FileCall, ask func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if ask == nil || a.cfg.Approve == nil {
+		return errors.New("outside file approval requires a live operator approval broker")
+	}
+	var args map[string]any
+	if json.Unmarshal(call.Arguments, &args) != nil {
+		return errors.New("invalid mutation arguments")
+	}
+	a.mutationMu.Lock()
+	active := a.mutationCall
+	matches := active.matchesInnerFileCall(call.ID, call.Tool, call.Outer)
+	if call.Outer == nil {
+		matches = active != nil && active.id == call.ID && active.tool == call.Tool && reflect.DeepEqual(active.args, args) &&
+			!active.recorded && !active.approving && active.ctx.Err() == nil
+	}
+	if !matches {
+		a.mutationMu.Unlock()
+		return errors.New("no matching file call is waiting for approval")
+	}
+	active.approving = true
+	// A pre-dispatch reask retains its pending marker only until permitMutation
+	// writes dispatch and returns explicit=true. After that, the outside prompt
+	// needs its own pending marker so a restart while waiting re-asks the call.
+	// Inner calls are never replayed, even when the outer script was a reask.
+	reask := call.Outer == nil && active.reask && !active.explicit
+	a.mutationMu.Unlock()
+	defer func() { a.mutationMu.Lock(); active.approving = false; a.mutationMu.Unlock() }()
+	if a.Authority() == AuthorityReadOnly {
+		return errors.New("this read-only lead cannot approve an outside file call")
+	}
+	if !reask {
+		if err := a.writeApproval("approval_pending", call.ID); err != nil {
+			return err
+		}
+	}
+	if err := ask(ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if a.Authority() == AuthorityReadOnly {
+		return errors.New("the lead became read-only while the file call was waiting")
+	}
+	if err := a.writeApproval("approval_dispatch", call.ID); err != nil {
+		return err
+	}
+	a.mutationMu.Lock()
+	defer a.mutationMu.Unlock()
+	if a.mutationCall != active || active.ctx.Err() != nil || ctx.Err() != nil {
+		return errors.New("the file call is no longer active")
+	}
+	if call.Outer == nil {
+		active.explicit = true
+	} else {
+		if active.innerApproved == nil {
+			active.innerApproved = make(map[string]bool)
+		}
+		active.innerApproved[call.ID] = true
+	}
+	return nil
+}
+
 // RecordFileCall is called from the authenticated MCP handler while it
 // holds the target. It accepts one intent per direct or inner file call.
 func (a *Agent) RecordFileCall(ctx context.Context, call wsfs.FileCall) error {
@@ -162,7 +232,7 @@ func (a *Agent) recordMutation(ctx context.Context, id, tool string, raw json.Ra
 		a.mutationMu.Unlock()
 		return err
 	}
-	if a.cfg.Approve != nil && !active.explicit && fileAuthority == wsfs.AuthorityWorkdirWrite {
+	if a.cfg.Approve != nil && !(active.explicit || (outer != nil && active.innerApproved[id])) && fileAuthority == wsfs.AuthorityWorkdirWrite {
 		a.mutationMu.Unlock()
 		return errors.New("the scoped file call needs operator approval")
 	}
