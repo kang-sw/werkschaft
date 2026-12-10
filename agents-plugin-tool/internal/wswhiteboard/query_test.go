@@ -73,7 +73,7 @@ current e7 2026-11-04T09:00:00Z: Current content
 topic "d" [open] items: none; body: 8 chars; ` + changedAt + `
   state: discussing; entry: e13
 current e11 2026-11-04T09:00:00Z: Current content
-omitted: 2 items not open (answered 1, assumed 1), shown by status, topic, or ids; 1 closed topic with 1 item, listed by closed: true or topic
+omitted: 2 items not open (answered 1, assumed 1), shown by status or ids; 1 closed topic with 1 item, listed by closed: true or topic
 `
 	if text != want {
 		t.Fatalf("unfiltered query:\n%s\nwant:\n%s", text, want)
@@ -156,7 +156,10 @@ func TestQueryTopic(t *testing.T) {
 	if !strings.HasPrefix(text, `topic "b" [open] items: open 1; body: 10 chars; `+changedAt+"\n  state: discussing; entry: e6\ncurrent e7 2026-11-04T09:00:00Z: Current content\ntopic body:\n<<<\nnotes on b\n>>>\n  (04) [open] [technical] open b\n") {
 		t.Fatalf("topic query:\n%s", text)
 	}
-	text = queryText(t, st, `{"topic":["a","c"],"depth":"summary"}`)
+	wantText(t, "topic open default", queryText(t, st, `{"topic":"a","depth":"summary"}`),
+		[]string{"(01) [open]", "items: open 1, answered 1, assumed 1", "omitted: 2 items not open (answered 1, assumed 1), shown by status or ids"},
+		[]string{"(02)", "(03)"})
+	text = queryText(t, st, `{"topic":["a","c"],"depth":"summary","status":["open","answered","assumed","withdrawn","superseded","commented"]}`)
 	wantText(t, "topic list", text,
 		[]string{"(01) [open]", "    a) optx first", "(02) [answered]", "(03) [assumed]", `topic "c" [closed] items: withdrawn 1; ` + changedAt + "\ncurrent e17 2026-11-04T09:00:00Z: done c\n  (05) [withdrawn] [technical] close me"},
 		[]string{`topic "b"`, "omitted:"})
@@ -186,7 +189,7 @@ func TestQueryText(t *testing.T) {
 	wantText(t, "text over title in a closed topic", queryText(t, st, `{"text":"close me","depth":"items"}`), []string{`topic "c" [closed]`, "(05) [withdrawn]"}, []string{`topic "a"`, "omitted:"})
 	wantText(t, "text over answer", queryText(t, st, `{"text":"OK","depth":"items"}`), []string{"(02)", "(03)"}, []string{"(01)", "(04)"})
 	// topic with text takes the topic defaults with text ANDed in.
-	wantText(t, "topic and text", queryText(t, st, `{"topic":"a","text":"zeta","depth":"summary"}`), []string{"(02) [answered] [technical] settled q [match: rationale]\n    answer: ok\n"}, []string{"(01)", "(03)"})
+	wantText(t, "topic and text", queryText(t, st, `{"topic":"a","text":"zeta","depth":"summary"}`), []string{"no matching items\n", "omitted: 1 item not open (answered 1), shown by status or ids\n"}, []string{"(01)", "(02)", "(03)"})
 	if text := queryText(t, st, `{"topic":"b","text":"zeta","depth":"summary"}`); text != "no matching items\n" {
 		t.Fatalf("topic and text with no match: %q", text)
 	}
@@ -213,7 +216,7 @@ func TestQueryClosedAndOverrides(t *testing.T) {
 	st := queryBoard(t)
 	text := queryText(t, st, `{"closed":true,"depth":"items"}`)
 	wantText(t, "closed true", text, []string{`topic "c" [closed] items: withdrawn 1; ` + changedAt + "\n"}, []string{"(05)", "closed topic with", "result: done c"})
-	if lastLine(text) != "omitted: 3 items not open (answered 1, assumed 1, withdrawn 1), shown by status, topic, or ids" {
+	if lastLine(text) != "omitted: 3 items not open (answered 1, assumed 1, withdrawn 1), shown by status or ids" {
 		t.Fatalf("closed true omission line: %q", lastLine(text))
 	}
 	if text := queryText(t, st, `{"topic":"c","closed":false,"depth":"items"}`); text != "no matching items\nomitted: 1 closed topic with 1 item, listed by closed: true or topic\n" {
@@ -291,7 +294,7 @@ second</wb:why><wb:link>https://example.com</wb:link></wb:add>
 // open item as depth full does.
 func TestQuerySummary(t *testing.T) {
 	st := summaryBoard(t)
-	text := queryText(t, st, `{"topic":"s","depth":"summary","body":true}`)
+	text := queryText(t, st, `{"topic":"s","depth":"summary","body":true,"status":["open","answered","assumed","withdrawn","superseded","commented"]}`)
 	want := `topic "s" [open] items: open 1, answered 5, assumed 1, withdrawn 1; body: 35 chars; ` + changedAt + `
   state: discussing; entry: e3
 current e1 2026-11-04T09:00:00Z: Current content
@@ -323,8 +326,8 @@ body <code>kept</code> <b>as is</b>
 	if text != want {
 		t.Fatalf("summary:\n%s\nwant:\n%s", text, want)
 	}
-	if got := queryText(t, st, `{"topic":"s","depth":"summary","body":true}`); got != text {
-		t.Fatalf("explicit summary differs from the topic default:\n%s", got)
+	if got := queryText(t, st, `{"topic":"s","depth":"summary","body":true,"status":["open","answered","assumed","withdrawn","superseded","commented"]}`); got != text {
+		t.Fatalf("explicit summary differs from the repeated query:\n%s", got)
 	}
 	// An open item at summary prints exactly as at full.
 	if summary, full := queryText(t, st, `{"id":2}`), queryText(t, st, `{"id":2,"depth":"full"}`); summary != full {
@@ -338,7 +341,7 @@ body <code>kept</code> <b>as is</b>
 // the answer quote.
 func TestQueryFullOutputShape(t *testing.T) {
 	st := summaryBoard(t)
-	text := queryText(t, st, `{"topic":"s","depth":"full","body":true}`)
+	text := queryText(t, st, `{"topic":"s","depth":"full","body":true,"status":["open","answered","assumed","withdrawn","superseded","commented"]}`)
 	wantText(t, "full", text, []string{
 		"  (01) [answered] [policy] Order `parse` or emit?\n    a) Emitter first\n    b) Parser first\n    recommendation: b\n    rationale: line one\n    line two\n    answer: b, note text\n    answer_quote: \"b <code>please</code>\"\n",
 		"topic body:\n<<<\nbody <code>kept</code> <b>as is</b>\n>>>\n",
@@ -438,5 +441,53 @@ func TestQueryWithHoldsModes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(st, before) {
 		t.Fatal("query mutated state")
+	}
+}
+
+// A cap may stop inside a multi-line title or its details; only the latter
+// makes the item seen, while either cut advances past the oversized item.
+func TestQueryCapTitleVisibilityAndProgress(t *testing.T) {
+	for _, inTitle := range []bool{false, true} {
+		first := Item{ID: 1, Topic: "a", Status: StatusOpen, Class: ClassTechnical, Title: "whole title", Rationale: strings.Repeat("한글", 1000)}
+		if inTitle {
+			first.Title = "first line\n" + first.Rationale
+			first.Rationale = ""
+		}
+		st := &State{Items: []Item{first, {ID: 2, Topic: "a", Status: StatusOpen, Class: ClassTechnical, Title: "next"}}}
+		r, problems := Query(st, queryPayload(t, `{"depth":"full","max_bytes":1024}`))
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		out := FormatQueryOutput(r)
+		if len(out.Text) > 1024 || !strings.Contains(out.Text, "showing 1-1 of 2; next: offset=1\n") || !strings.Contains(out.Text, " [cut]\n") {
+			t.Fatalf("cut did not advance within budget: %d bytes: %s", len(out.Text), out.Text)
+		}
+		if inTitle && len(out.PrintedIDs) != 0 || !inTitle && !reflect.DeepEqual(out.PrintedIDs, []int{1}) {
+			t.Fatalf("title visibility: %v (inTitle=%v)", out.PrintedIDs, inTitle)
+		}
+		field := "rationale"
+		if inTitle {
+			field = "title"
+		}
+		if !strings.Contains(out.Text, "cut inside "+field) {
+			t.Fatal(out.Text)
+		}
+	}
+}
+
+func TestQueryPageUsesGlobalIDsBeforeTopicGroups(t *testing.T) {
+	st := &State{Items: []Item{
+		{ID: 1, Topic: "a", Status: StatusOpen, Title: "a1"},
+		{ID: 2, Topic: "b", Status: StatusOpen, Title: "b2"},
+		{ID: 3, Topic: "a", Status: StatusOpen, Title: "a3"},
+		{ID: 4, Topic: "b", Status: StatusOpen, Title: "b4"},
+	}}
+	r, problems := Query(st, queryPayload(t, `{"offset":1,"limit":2}`))
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	out := FormatQueryOutput(r)
+	if r.Total != 4 || !reflect.DeepEqual(out.PrintedIDs, []int{2, 3}) || strings.Index(out.Text, "(03)") > strings.Index(out.Text, "(02)") || !strings.Contains(out.Text, "showing 2-3 of 4; next: offset=3\n") {
+		t.Fatalf("global slice/grouped rendering: total=%d ids=%v text=%s", r.Total, out.PrintedIDs, out.Text)
 	}
 }
