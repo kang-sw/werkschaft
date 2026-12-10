@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 20c40f580b49534d
 sage-review-design-reviewed: 20c40f580b49534d
+completed: 2026-12-10
 ---
 
 # Bounded 10,000-Entry O(1) Card Scroll LRU, Path-Keyed Fallback, and IndexedDB Delta Persistence
@@ -123,3 +124,43 @@ Dashboard file and HTML preview cards currently lose scroll positions across rou
   - `TestFileCardScrollBrowser` also covers (7) a framed session page using the shell-held `WsCardScrollStore` (one IDB connection, including in a `.SysOpen` shell that evaluates the bundle twice; state survives the frame's eviction) and (8) an untouched second card of the same file at the top leaving the `f:` entry a closed sibling saved intact.
   - `TestGalleryViewStateBrowser` (`testdata/gallery-view-state.browser.cjs`) passes, including test (g) with `__readingCost` `{scroll:0, storage:0, timers:0}`.
   - `TestDashboardDraftRecoveryBrowser` (`testdata/draft-recovery.browser.cjs`; agents-plugin-tool/internal/wsdashboard/draft_recovery_browser_test.go#L49) passes unchanged, confirming `ws.dashboard.recovery` v1 isolation.
+
+### Result (687bea26d) - 2026-12-10
+
+Landed on `impl/develop/green-doozy-taste` (`a4aa285ed..687bea26d`):
+
+- **Store (`e7cef24d4`, `42b151aab`):** `frontend/src/card-scroll-store.ts` is the strict-TS two-tier store, built as the classic `card-scroll-store-classic.mjs` bundle (`build.mjs`). It provides:
+  - a 10,000-entry O(1) `Map` LRU;
+  - the IndexedDB `ws.dashboard.card-scroll` v1 store (`entries` / `by_ts`, record `{key, v, ts}`), written by coalesced delta flushes;
+  - a final flush that calls `tx.commit()`;
+  - a one-time legacy `sessionStorage` seed, and degraded `session`/`memory` modes.
+  
+  Installation is idempotent and self-installing (`window.WsCardScrollStore`). Frames adopt the same-origin top instance, so only the shell opens IDB. The bundle is inlined in the shell `<head>` (`CardScrollStoreScript`) and prepended to the cards fragments, so it also rides `CardsScript` and `FrameScriptFile` (`pages.go`, `card_scroll_store_asset.go`).
+- **Classic wiring (`4566b001f`):** `viewRead`/`viewWrite`/`viewDelete` and the path helpers now go through the store with `s:<rid>:` / `g:` scopes. The synchronous 256 KiB whole-doc rewrite is gone from the IDB path. `c:` entries carry `k` (`previewKeyNoLine`). Other behaviour:
+  - Restore order is `c:`, then the `f:` fallback; `#L` line anchors override it.
+  - `Card.close` saves `f:` and deletes `c:`.
+  - Slot retargeting (`WsPreview.open`, `updateGlobal`, explorer `pane.open`) saves the outgoing target to `f:`, deletes `c:`, and seeds the new target from `f:`.
+  - Only a `_viewSeen` explicit reset deletes `c:` and `f:`.
+  - Late `getAsync` results are applied only when guarded.
+  - `saveSessionView`, `pagehide` and `visibilitychange`→hidden trigger flushes.
+- **Review repair (`687bea26d`):** the lite review found 0 Critical and 4 Important issues, all fixed once:
+  1. Aborted or failed flush batches are merged back so they retry at the next boundary; newer operations win.
+  2. Retention prunes from a shared IDB `count()` in batches of at most 256 by `by_ts`, so several shell windows cannot exceed the cap. Hydration reads only the newest `maxEntries`.
+  3. Panel `p:` scroll and mockup `z:` zoom restore after hydration completes, behind mount, target and input guards. A default-position snapshot no longer deletes the stored entry.
+  4. An input token stops late lookups from overriding iframe or zoom interaction.
+- **Tests (`6c5d4c545`, `b866df5fa`, `935934a21`):** `file-card-scroll.browser.cjs` covers acceptance checks (1)–(8). IDB inspection uses diagnostic connections that bypass the owner-open counter, with probes bounded to 20 s. The `gallery-view-state.browser.cjs` harness now gives the deep topic stream a real height. Its line-68 timeout was pre-existing at `a4aa285ed`: the fixture logs fold into one system-run row, leaving zero scroll range.
+
+Verification on w5090 at `687bea26d`:
+
+- frontend build and package assets: passed, 0 warnings.
+- `go vet ./internal/wsdashboard` on Linux and `GOOS=windows`: passed.
+- `go test -race -count=1 ./internal/wsdashboard -run 'TestCardScrollHelpers|TestGalleryViewStateHelpers|TestDashboardAssetSourceAssembly|TestGeneratedAsset'`: passed.
+- `go test -tags browser -race -count=1` with the same helper selector: 18 card-scroll and 16 gallery helper tests passed.
+- `npm run verify`: 2,924 passed, 0 failed, 0 skipped.
+- `go test -tags browser -count=1 -run 'TestFileCardScrollBrowser|TestGalleryViewStateBrowser|TestDashboardDraftRecoveryBrowser'`: all passed. FileCardScroll ran 55 checks; gallery test (g) kept `__readingCost {scroll:0,storage:0,timers:0}`; draft recovery is unchanged.
+
+Decisions:
+
+- `resetPreviewScroll` returns early only when the card already holds data for the same target, so a first-open explorer pane can use the `f:` fallback.
+- The helper wrappers `TestCardScrollHelpers` and `TestGalleryViewStateHelpers` only build with `-tags browser`. The race command above without the tag runs only the asset tests, so the tagged helper run was added.
+- No daemon Go API, SQLite, or `ws.dashboard.recovery` changes. Generated assets are not committed.
