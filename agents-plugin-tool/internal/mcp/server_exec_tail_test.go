@@ -439,3 +439,30 @@ func TestExecEmptyOutputWording(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedExecSearchContinueContextBraces(t *testing.T) {
+	for _, contextLines := range []int{0, 2} {
+		got := formatHostedSearch(execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec-test"}}, execjob.SearchResult{Truncated: true, NextFromByte: 123}, "needle", contextLines)
+		want := `continue: exec.tail {exec_id: "exec-test", from_byte: 123, pattern: "needle"`
+		if contextLines > 0 {
+			want += ", context_lines: 2"
+		}
+		want += "}\n"
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
+	}
+}
+
+func TestHostedExecSearchContextOnlyPage(t *testing.T) {
+	res := execjob.SearchResult{Lines: []execjob.SearchLine{{Line: 3, Text: "trailing"}}, Truncated: true, NextFromByte: 42}
+	got := formatHostedSearch(execjob.HostedView{}, res, "needle", 3)
+	for _, want := range []string{"matches: 0\n", "========== matches", "3- trailing\n", "from_byte: 42"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "(no matches)") {
+		t.Fatal(got)
+	}
+}
