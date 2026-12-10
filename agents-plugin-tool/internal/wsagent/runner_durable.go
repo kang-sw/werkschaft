@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -143,6 +144,51 @@ func (r *Runner) publishDurableProjection(dir string, projection Record) {
 func projectionDigest(rec Record) [sha256.Size]byte {
 	raw, _ := json.Marshal(rec)
 	return sha256.Sum256(raw)
+}
+
+// transferAgentRecord commits rec as its conversation's only runnable
+// authority when a harness switch crosses process kinds. A durable rec
+// becomes the private row beside its handed-off common projection; an
+// external rec replaces the common snapshot and deletes the private row, so
+// startup (which prefers a private row) cannot restore the retired source.
+// Both writes share one SQLite transaction, and the delta base is refreshed
+// only after it commits. Without a bound metadata store there is no
+// transaction spanning both tables, so the move is refused.
+func (r *Runner) transferAgentRecord(dir string, rec Record) error {
+	defer r.forgetColdApprovalParent(rec.ReplyID)
+	if r.meta == nil {
+		return ErrHarnessUnsupported
+	}
+	if rec.SchemaVersion == 0 {
+		rec.SchemaVersion = recordSchemaVersion
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	transfer := wsmeta.AgentRecordTransfer{ReplyID: rec.ReplyID, Common: raw}
+	if r.durableProcess(rec.Backend) {
+		if transfer.Common, err = json.Marshal(durableHistoryProjection(rec)); err != nil {
+			return err
+		}
+		transfer.Durable = &wsmeta.DurableAgentRecord{ReplyID: rec.ReplyID, Backend: rec.Backend, JSON: raw}
+	}
+	if err := r.meta.TransferAgentRecord(context.Background(), transfer); err != nil {
+		return err
+	}
+	r.recordBaseMu.Lock()
+	if r.recordBase == nil {
+		r.recordBase = map[string][]byte{}
+	}
+	r.recordBase[rec.ReplyID] = bytes.Clone(transfer.Common)
+	r.recordBaseMu.Unlock()
+	r.durableProjections.Delete(rec.ReplyID)
+	if transfer.Durable == nil {
+		if observe := recordWritten.Load(); observe != nil {
+			(*observe)(dir, rec)
+		}
+	}
+	return nil
 }
 
 func (r *Runner) deleteDurableRecord(rec Record) {
