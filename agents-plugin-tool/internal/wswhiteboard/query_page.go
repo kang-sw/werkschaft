@@ -191,14 +191,6 @@ func queryPageIDs(r QueryResult) []int {
 	return ids
 }
 
-func pageItemCount(r QueryResult) int {
-	n := 0
-	for _, t := range r.Topics {
-		n += len(t.Items)
-	}
-	return n
-}
-
 func applyQueryPage(r *QueryResult) {
 	if r.Depth == DepthTopics {
 		r.Limit = 0

@@ -323,11 +323,6 @@ func FormatQuery(r QueryResult) string {
 	return FormatQueryOutput(r).Text
 }
 
-// formatItemQuery renders the explicit item/content tree uncapped.
-func formatItemQuery(r QueryResult) string {
-	return queryPartsText(itemQueryParts(r, nil, nil)) + queryFooter(r, pageItemCount(r), "")
-}
-
 func writeQueryState(sb *strings.Builder, t QueryTopic) {
 	if t.State != nil {
 		s := t.State
