@@ -65,6 +65,79 @@ declare namespace ws {
 declare namespace ws {
   namespace whiteboard {
     /**
+     * Top-level lead only. A small read-only explorer reads your board (and files it cites) and answers with an English Summary, exact whiteboard.query commands, and Gaps. Prefer it over whiteboard.query for broad or open-ended sweeps; call whiteboard.query directly for known panel/entry/id fetches. Waits up to wait_sec for the answer, then returns status async with agent_id and the report arrives by mail. A synchronous call blocks a ws/do script; call it directly or pass async: true when batching.
+     * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
+     * @tier 2
+     * @brief Sweep the board with a small read-only explorer; prefer over whiteboard.query for broad searches.
+     */
+    function explore(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * What to find or reconstruct on the board.
+       */
+      prompt: string;
+      /**
+       * Optional topic hint.
+       */
+      topic?: string;
+      /**
+       * Seconds to wait for an inline answer, 0..60; default 30. 0 acts as async: true.
+       */
+      wait_sec?: int;
+      /**
+       * Return status async at once; the report arrives by mail.
+       */
+      async?: boolean;
+      /**
+       * "json" for the structured result; text when omitted.
+       */
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace whiteboard {
+    /**
+     * Board explorer only. Reads a file whose path your lead's board cites verbatim (topics, panels, log, items, linked tickets) or a file under a cited mockup index.html's directory. Images return image content; other files return UTF-8 text.
+     * @tier 1
+     * @brief Read a file the lead's board cites; board explorer only.
+     */
+    function read_referenced(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * The path as the board cites it; relative paths resolve against the lead's worktree root.
+       */
+      path: string;
+      /**
+       * Lines to skip; default 0. Resume with next_offset.
+       */
+      offset?: int;
+      /**
+       * Byte position within line offset; resume with next_byte_offset.
+       */
+      byte_offset?: int;
+      /**
+       * Text bytes per call; default 16384, max 65536 (2000 lines max).
+       */
+      max_bytes?: int;
+      /**
+       * "json" for content plus cursor fields; text when omitted.
+       */
+      format?: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace whiteboard {
+    /**
      * Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.
      * @tier 2
      * @brief Load saved board content from an allowed path into the lead session's whiteboard; use whiteboard.query to inspect it.

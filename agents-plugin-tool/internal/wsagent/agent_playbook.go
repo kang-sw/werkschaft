@@ -16,6 +16,10 @@ type AgentPlaybookSpawnRequest struct {
 	Cwd       string `json:"cwd,omitempty"`
 	Worktree  string `json:"worktree,omitempty"`
 	Label     string `json:"label,omitempty"`
+	// Owned, when set, makes the child's first turn an owned turn: the
+	// in-process caller (whiteboard.explore) races its settle against a wait,
+	// and the runner closes the child after it. Never forwarded or persisted.
+	Owned *OwnedTurn `json:"-"`
 }
 
 // AgentPlaybookRef is a bare resource stem with an optional tier group and size.
