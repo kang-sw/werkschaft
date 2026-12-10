@@ -231,7 +231,7 @@
   // input open. An unchanged value just closes it.
   function labelSave(ed, inp) {
     if (inp.saving) return;
-    if (inp.value.indexOf('"') !== -1) { toast("A session label cannot contain double quotes."); return; }
+    if (inp.value.indexOf('"') !== -1) { toast(wsT("js.session.label.no_double_quotes")); return; }
     var v = labelClean(inp.value, inp.maxLength);
     if (v === ed.label) { labelEnd(ed); return; }
     inp.saving = true;
