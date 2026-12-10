@@ -84,8 +84,8 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 		case "history":
 			history = true
 			st = &wswhiteboard.State{}
-			for i := 0; i < 35; i++ {
-				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>History %d</wb:log></wb:topic>", i))
+			for i := 0; i < 160; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>History %d. %s</wb:log></wb:topic>", i, strings.Repeat("Deferred log content wraps across the board. ", 8)))
 			}
 		case "closed":
 			st = closedTopicsBoard(2*wswhiteboard.ClosedCap + 3)
@@ -109,6 +109,9 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 			DocImageSrc: func(string) string { return "" },
 		})
 		view.Lang = "en"
+		if op == "metadata" {
+			view.Topics[0].Label = fmt.Sprintf("Metadata %d", st.Seq)
+		}
 		regions, projection, err := wswhiteboard.ProjectBoard(view, wswhiteboard.BoardJSONReuse{})
 		if err != nil {
 			t.Errorf("project: %v", err)
@@ -120,7 +123,16 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 		if err := json.Unmarshal(raw, &frozen); err != nil {
 			t.Errorf("freeze: %v", err)
 		}
+		// The real bounded range/entry routes need their board DB, not only the
+		// full-topic fallback snapshot. Keep each published DB alive for readers.
+		db, err := wswhiteboard.CreateBoardDB(t.TempDir(), &frozen, wswhiteboard.BoardDBOptions{})
+		if err != nil {
+			t.Errorf("history DB: %v", err)
+			return
+		}
+		t.Cleanup(func() { db.Close() })
 		f.src.mu.Lock()
+		f.src.ranges = map[string]*wswhiteboard.BoardDB{"boardsession": db}
 		f.src.boards["boardsession"] = &frozen
 		f.src.mu.Unlock()
 		f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: st.Seq, Board: regions, BoardProjection: projection})

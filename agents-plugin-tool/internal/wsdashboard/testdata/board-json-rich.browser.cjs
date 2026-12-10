@@ -165,6 +165,7 @@ const [base, controls] = process.argv.slice(2);
     await page.waitForFunction(() => !sheet.frame.isConnected && !document.querySelector('#p1 .doc-frame-next'));
     await page.evaluate(() => { location.hash = '#e1'; });
     await page.locator('#e1').waitFor({state:'attached'});
+    await page.locator('#e1 .entry-body iframe').waitFor({state:'attached'});
     assert.equal(await page.locator('#e1').evaluate(el => {
       for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open) return false;
       return true;
@@ -246,6 +247,7 @@ const [base, controls] = process.argv.slice(2);
 
     await open('reset');
     await delta('items');
+    console.log('item diagnostics', await page.evaluate(() => ({stats:__wsBoardJsonStats, ids:Array.from(document.querySelectorAll('[id^="item-"],[data-item]')).map(n=>({id:n.id,item:n.dataset.item})), body:document.getElementById('bcol').textContent.slice(-2500)})));
     for (const target of ['item-1','check-2']) {
       await page.evaluate(id => { location.hash = '#'+id; },target);
       const resolved = target === 'check-2' ? 'item-2' : target;

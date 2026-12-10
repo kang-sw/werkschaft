@@ -494,6 +494,33 @@ test("protected vs unprotected LRU caps, markApplied/forgetApplied, and content_
   assert.equal(state.dict().has("f_shell0"), true);
 });
 
+test("default cache stays bounded through entry and byte churn with virtual forgetApplied", () => {
+  for (const size of [32, 12_000]) {
+    const state = createBoardJsonState();
+    assert.equal(state.applySnapshot(makeBaselineSnapshot()).ok, true);
+    let previous = state.rev()!;
+    for (let i = 0; i < 650; i++) {
+      state.markApplied("alpha", state.topic("alpha")!);
+      const ref = "churn_" + i;
+      const next = "bj1:churn" + i;
+      assert.equal(state.applyDelta({
+        base_rev: previous, rev: next,
+        topic_upserts: { alpha: makeTopic("alpha", "aaaaaaaaaaaaaaaa", "f_topic_a", ref) },
+        content_dict: { [ref]: frag(ref, '<header class="tophead">' + "x".repeat(size) + "</header>") },
+      }).ok, true);
+      // A virtual topic's applied refs are released at every eviction.
+      assert.equal(state.forgetApplied("alpha"), true);
+      const stats = state.stats();
+      assert.equal(stats.appliedCount, 0);
+      assert(stats.unprotectedEntries <= 512);
+      assert(stats.unprotectedBytes <= 4 * 1024 * 1024);
+      assert(stats.dictEntries <= stats.protectedEntries + 512);
+      previous = next;
+    }
+    assert(state.stats().evictions > 0, "churn reaches the configured cap");
+  }
+});
+
 test("byte cap evicts oversized unprotected fragments while never evicting protected refs", () => {
   const state = createBoardJsonState({
     maxUnprotectedEntries: 100,
