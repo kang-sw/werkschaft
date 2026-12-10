@@ -177,7 +177,12 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 		case submitted == nil && !loaded:
 			return nil, companionClipRefuse(http.StatusBadRequest, "clip is required: this key has no loaded v2 clip")
 		}
-		updated, err := companionSetEntry(v2, key, entryRaw)
+		// Studio sends known editable fields only; retain authored tags when omitted.
+		preservedEntry, err := companionClipV2KeepTags(v2, key, entryRaw)
+		if err != nil {
+			return nil, err
+		}
+		updated, err := companionSetEntry(v2, key, preservedEntry)
 		if err != nil {
 			return nil, err
 		}
@@ -362,4 +367,25 @@ func checkCompanionClipV2Rebuild(old, next *companionPack, edit *companionClipV2
 		}
 	}
 	return nil
+}
+
+// Explicit tags (including []) replace the old value; omission preserves it.
+func companionClipV2KeepTags(obj *companionOrderedObject, key string, raw []byte) ([]byte, error) {
+	fields, err := parseCompanionOrderedObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	if _, present := fields.values["tags"]; present {
+		return raw, nil
+	}
+	previous, err := companionExistingEntry(obj, key)
+	if err != nil {
+		return nil, err
+	}
+	old, _ := parseCompanionObject(previous)
+	if tags, present := old["tags"]; present {
+		fields.set("tags", tags)
+		return fields.encode(""), nil
+	}
+	return raw, nil
 }

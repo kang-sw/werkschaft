@@ -199,6 +199,7 @@ type companionDirector struct {
 	now func() time.Time
 	// idleAfter replaces companionIdleAfter in tests; zero is the default.
 	idleAfter time.Duration
+	catalog   companionDirectorCatalogCache
 	// coalesceWindow replaces companionBrainCoalesceWindow in tests; zero is 250ms.
 	coalesceWindow time.Duration
 
