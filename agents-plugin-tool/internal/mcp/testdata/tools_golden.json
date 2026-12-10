@@ -4248,7 +4248,7 @@
           "type": "string"
         },
         "command": {
-          "description": "One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once.",
+          "description": "One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result.",
           "properties": {
             "cwd": {
               "type": "string"

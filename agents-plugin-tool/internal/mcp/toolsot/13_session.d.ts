@@ -19,7 +19,7 @@ declare namespace ws {
       topic?: string;
       /** Optional alarm to disarm after successful dispatch. */
       alarm_id?: string;
-      /** One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. */
+      /** One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result. */
       command?: { label: string; line: string; cwd?: string; description?: string };
       /** Compact text by default; json for structured output. */
       format?: "text" | "json";

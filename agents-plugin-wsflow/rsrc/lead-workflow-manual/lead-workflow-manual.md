@@ -127,7 +127,7 @@ Inspect Tier-2 tools below via `{{.McpNamespace}}/doc`:
 
 ### User alerts and alarms
 
-Call `{{.McpNamespace}}/session.call_user` (`{{.McpNamespace}}/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`. On `<ws:alarm-check>`, verify against the full conversation and workspace state; on a false positive, reply briefly or stay quiet without `call_user`. Do not wait for `call_user.command`: runs finishing within 10s return a receipt next turn without waking; longer runs become exec jobs that wake on completion.
+Call `{{.McpNamespace}}/session.call_user` (`{{.McpNamespace}}/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`. On `<ws:alarm-check>`, verify against the full conversation and workspace state; on a false positive, reply briefly or stay quiet without `call_user`. Do not wait for `call_user.command`: when the user runs it, its completion wakes you once with the result (repeating your original request if your context may have changed since); `register_user_command` runs still arrive as next-turn receipts.
 
 ### Peer leads
 
