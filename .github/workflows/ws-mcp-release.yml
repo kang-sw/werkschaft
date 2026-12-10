@@ -102,13 +102,15 @@ jobs:
             .jobs as $jobs |
             def success($name): any($jobs[]; .name == $name and .conclusion == "success");
             def desktop_name: . == "desktop tests" or . == ("desktop tests (" + "$" + "{{ matrix.os }}" + ")") or
-              . == "desktop tests (macos-latest)" or . == "desktop tests (windows-latest)" or . == "desktop tests (ubuntu-latest)";
+              . == "desktop tests (macos-15-intel)" or . == "desktop tests (macos-latest)" or
+              . == "desktop tests (windows-latest)" or . == "desktop tests (ubuntu-latest)";
             (["select test matrix", "desktop change detection", "go test (ubuntu-latest, lite)"] +
               (["mcp","ws-mcp","wsagent","wsdashboard-0","wsdashboard-1","rest-0","rest-1","rest-2"] | map("go test (ubuntu-latest, " + . + ")")) +
               (["mcp-0","mcp-1","mcp-2","mcp-3","ws-mcp-0","ws-mcp-1","wsagent-0","wsagent-1","wsdashboard-0","wsdashboard-1","wsdashboard-2","wsdashboard-3","rest-0","rest-1","rest-2"] | map("go test (windows-latest, " + . + ")"))
             ) as $required |
             all($required[]; success(.)) and
-            ((all(["macos-latest","windows-latest","ubuntu-latest"][]; success("desktop tests (" + . + ")"))) or
+            ((all(["windows-latest","ubuntu-latest"][]; success("desktop tests (" + . + ")")) and
+              (success("desktop tests (macos-15-intel)") or success("desktop tests (macos-latest)"))) or
               (any($jobs[]; (.name | desktop_name) and .conclusion == "skipped") and
                all($jobs[] | select(.name | desktop_name); .conclusion == "skipped"))) and
             all($jobs[]; .conclusion == "success" or
