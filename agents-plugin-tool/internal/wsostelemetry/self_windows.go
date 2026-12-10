@@ -4,6 +4,7 @@ package wsostelemetry
 
 import (
 	"os"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -11,9 +12,8 @@ import (
 )
 
 var (
-	selfKernel               = windows.NewLazySystemDLL("kernel32.dll")
-	selfGetProcessIOCounters = selfKernel.NewProc("GetProcessIoCounters")
-	selfGetProcessMemoryInfo = selfKernel.NewProc("K32GetProcessMemoryInfo")
+	selfGetProcessIOCounters = hostKernel.NewProc("GetProcessIoCounters")
+	selfGetProcessMemoryInfo = hostKernel.NewProc("K32GetProcessMemoryInfo")
 )
 
 // PROCESS_MEMORY_COUNTERS uses pointer-sized SIZE_T fields on both Windows ABIs.
@@ -29,14 +29,19 @@ type windowsSelfCollector struct {
 	process windows.Handle
 	caps    SelfCapabilities
 	closed  bool
+	// Read is serialized by SelfSampler. Retain syscall output buffers here
+	// because syscall pointer arguments can escape to the heap. Use SyscallN
+	// directly below to avoid LazyProc.Call also escaping its variadic slice.
+	creation, exit, kernel, user windows.Filetime
+	counters                     windows.IO_COUNTERS
+	mem                          selfProcessMemoryCounters
 }
 
 // NewSelfCollector uses the pseudo-handle and resolves every lazy binding here,
 // including the x/sys GetProcessTimes wrapper via its first invocation.
 func NewSelfCollector() SelfCollector {
 	s := &windowsSelfCollector{process: windows.CurrentProcess()}
-	var creation, exit, kernel, user windows.Filetime
-	s.caps.OSCPU = windows.GetProcessTimes(s.process, &creation, &exit, &kernel, &user) == nil
+	s.caps.OSCPU = windows.GetProcessTimes(s.process, &s.creation, &s.exit, &s.kernel, &s.user) == nil
 	if selfGetProcessIOCounters.Find() == nil {
 		s.caps.OSIOOps, s.caps.OSIOOther, s.caps.OSIOBytes = true, true, true
 		s.caps.IOBytesKind = IOBytesTransfer
@@ -53,29 +58,26 @@ func (s *windowsSelfCollector) Read() (SelfReading, error) {
 	}
 	var r SelfReading
 	if s.caps.OSCPU {
-		var creation, exit, kernel, user windows.Filetime
-		if err := windows.GetProcessTimes(s.process, &creation, &exit, &kernel, &user); err != nil {
+		if err := windows.GetProcessTimes(s.process, &s.creation, &s.exit, &s.kernel, &s.user); err != nil {
 			return SelfReading{}, err
 		}
-		r.CPU = time.Duration(filetimeTicks(kernel)+filetimeTicks(user)) * 100
+		r.CPU = time.Duration(filetimeTicks(s.kernel)+filetimeTicks(s.user)) * 100
 	}
 	if s.caps.OSIOOps {
-		var counters windows.IO_COUNTERS
-		ok, _, err := selfGetProcessIOCounters.Call(uintptr(s.process), uintptr(unsafe.Pointer(&counters)))
+		ok, _, err := syscall.SyscallN(selfGetProcessIOCounters.Addr(), uintptr(s.process), uintptr(unsafe.Pointer(&s.counters)))
 		if ok == 0 {
 			return SelfReading{}, err
 		}
-		r.ReadOps, r.WriteOps, r.OtherOps = counters.ReadOperationCount, counters.WriteOperationCount, counters.OtherOperationCount
-		r.ReadBytes, r.WriteBytes, r.OtherBytes = counters.ReadTransferCount, counters.WriteTransferCount, counters.OtherTransferCount
+		r.ReadOps, r.WriteOps, r.OtherOps = s.counters.ReadOperationCount, s.counters.WriteOperationCount, s.counters.OtherOperationCount
+		r.ReadBytes, r.WriteBytes, r.OtherBytes = s.counters.ReadTransferCount, s.counters.WriteTransferCount, s.counters.OtherTransferCount
 	}
 	if s.caps.RSS {
-		var mem selfProcessMemoryCounters
-		mem.CB = uint32(unsafe.Sizeof(mem))
-		ok, _, err := selfGetProcessMemoryInfo.Call(uintptr(s.process), uintptr(unsafe.Pointer(&mem)), uintptr(mem.CB))
+		s.mem.CB = uint32(unsafe.Sizeof(s.mem))
+		ok, _, err := syscall.SyscallN(selfGetProcessMemoryInfo.Addr(), uintptr(s.process), uintptr(unsafe.Pointer(&s.mem)), uintptr(s.mem.CB))
 		if ok == 0 {
 			return SelfReading{}, err
 		}
-		r.RSSBytes = uint64(mem.WorkingSetSize)
+		r.RSSBytes = uint64(s.mem.WorkingSetSize)
 	}
 	return r, nil
 }
