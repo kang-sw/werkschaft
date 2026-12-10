@@ -269,6 +269,12 @@
       if (id) patch[field] = id;
     }
     if (C.timingId(command.pose)) patch.pose = command.pose;
+    for (const field of ["clip", "overlay"]) {
+      const key = command[field];
+      if (typeof key === "string" && C.clipV2?.hasDirectedClip?.(pack, { clip: key })) patch[field] = key;
+    }
+    if (patch.clip && C.timingId(command.section)) patch.section = command.section;
+    if (patch.overlay && Number.isSafeInteger(command.seq) && command.seq >= 0) patch.overlaySeq = command.seq;
     if (C.timingId(command.gaze) || typeof command.gaze === "string" &&
         command.gaze.startsWith("prop:") && C.timingId(command.gaze.slice(5))) patch.gaze = command.gaze;
     const quip = commandQuip(command.quip);
@@ -282,11 +288,14 @@
       if (breakoutTarget) patch.breakoutTarget = breakoutTarget;
     }
     const scenario = C.timingId(command.scenario) && runner?.scenario ? runner.scenario(command.scenario) : null;
+    const pop = C.record(command.pop) && C.timingId(command.pop.id)
+      ? { id: command.pop.id, ...(C.timingId(command.pop.at) ? { at: command.pop.at } : {}) }
+      : scenario?.pop;
     const visual = scenario || Object.keys(patch).length;
-    if (!visual && !quip) return null;
+    if (!visual && !quip && !pop) return null;
     const ttl = C.clamp(Number.isFinite(command.ttl_ms) ? command.ttl_ms : 0, directedTTL.min, directedTTL.max);
     const beats = scenario && (scenario.body || Object.keys(patch).length) ? scenario.beats.map(step => ({ ...step, ...patch })) : Object.keys(patch).length ? [patch] : [];
-    return { id: scenario?.id || "directed", ttl, quip, breakout, breakoutTarget, beats, pop: scenario?.pop, partial: !scenario };
+    return { id: scenario?.id || "directed", ttl, quip, breakout, breakoutTarget, beats, pop, partial: !scenario };
   }
 
   function disabledNotificationCues(table) {

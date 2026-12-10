@@ -29,6 +29,9 @@ func TestReadOnlyShellLineAllowed(t *testing.T) {
 		"git log -n 3 2>&1",
 		"git diff --stat HEAD~1 | head -n 20",
 		"git ls-files '*.go' | wc -l",
+		"git check-ignore -v README.md",
+		"git check-ignore -z --stdin",
+		"git check-ignore --no-index foo",
 		"find . -name '*.go' -type f | sort | uniq -c",
 		"rg -g '*.go' 'func main' 2>/dev/null",
 		"sed -n '10,40p' README.md",
@@ -429,6 +432,16 @@ func TestReadOnlyGitAllowlistAndGuidance(t *testing.T) {
 	}
 
 	for _, argv := range [][]string{
+		{"git", "check-ignore", "-v", "README.md"},
+		{"git", "check-ignore", "-z", "--stdin"},
+		{"git", "check-ignore", "--no-index", "foo"},
+	} {
+		if err := checkReadOnlyArgv(argv); err != nil {
+			t.Errorf("%q refused: %v", argv, err)
+		}
+	}
+
+	for _, argv := range [][]string{
 		{"git", "merge-tree"},
 		{"git", "merge-tree", "HEAD~1", "HEAD"},
 		{"git", "merge-tree", "--write-tree", "HEAD~1", "HEAD"},
@@ -438,6 +451,7 @@ func TestReadOnlyGitAllowlistAndGuidance(t *testing.T) {
 		{"git", "--version", "--build-options"},
 		{"git", "--no-pager", "--version"},
 		{"git", "merge-tree", "--output=out.txt", "HEAD~1", "HEAD"},
+		{"git", "check-ignore", "--output=x", "foo"},
 	} {
 		err := checkReadOnlyArgv(argv)
 		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
@@ -511,6 +525,7 @@ func TestReadOnlyInspectionPolicy(t *testing.T) {
 		"git branch --abbrev=8 --color=never --column=never --omit-empty",
 		"git worktree list", "git worktree list --porcelain -z",
 		"git worktree list -v --verbose", "git show-ref", "git show-ref --verify refs/heads/main",
+		"git check-ignore -v README.md", "git check-ignore --no-index foo",
 		"sed -n '1p;2p' f", "sed -n '265,360p;595,645p' f", "sed -n '1p ; $p' f",
 	} {
 		if err := inspectionPolicy(line); err != nil {
@@ -527,6 +542,7 @@ func TestReadOnlyInspectionPolicy(t *testing.T) {
 		"git branch --list x > out", "git branch --list --format", "git branch --sort",
 		"git worktree", "git worktree list unexpected", "git worktree list --expire now",
 		"git worktree list --output=x", "git worktree list --porcelain=x",
+		"git check-ignore --output=x foo",
 		"sed -n '1p;' f", "sed -n ';1p' f", "sed -n '1p;;2p' f",
 		"sed -n '1p;w /tmp/out' f", "sed -n '1p;e id' f",
 		"sed -n '1p;2s/a/b/p' f", "sed -n '1p;2d' f",
@@ -651,6 +667,23 @@ func TestReadOnlySedScriptHint(t *testing.T) {
 	}
 }
 
+const wantReadOnlyProgramsHint = "b2sum, basename, cat, cksum, cmp, comm, cut, diff, dirname, du, echo, file, find, git, grep, head, jq, ls, md5sum, nl, pwd, realpath, rg, sed, sha1sum, sha256sum, sha512sum, shasum, sort, stat, tail, tr, tree, uniq, wc, which"
+
+func TestReadOnlyDisallowedProgramAllowlistHint(t *testing.T) {
+	err := checkReadOnlyArgv([]string{"awk", "{print}"})
+	if err == nil {
+		t.Fatal("awk passed")
+	}
+	for _, want := range []string{
+		`program "awk" is not an allowed read command`,
+		"(allowed: " + wantReadOnlyProgramsHint + ")",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("awk refusal %q missing %q", err, want)
+		}
+	}
+}
+
 func TestReadOnlyCdCwdHint(t *testing.T) {
 	for _, line := range []string{"cd subdir", "cd subdir && git log"} {
 		_, err := readOnlyLine(t, line)
@@ -660,7 +693,7 @@ func TestReadOnlyCdCwdHint(t *testing.T) {
 		if _, ok := err.(*ErrReadOnlyLaunch); !ok {
 			t.Fatalf("%q: error %T %v, want a read-only refusal", line, err, err)
 		}
-		for _, want := range []string{`program "cd" is not an allowed read command`, "cwd"} {
+		for _, want := range []string{`program "cd" is not an allowed read command`, "(allowed: " + wantReadOnlyProgramsHint + ")", "cwd"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%q refusal message %q missing %q", line, err, want)
 			}

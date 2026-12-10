@@ -108,6 +108,7 @@ func (h *leadHarness) untouched(id, holder, after string) {
 // machine without the daemon's own Origin (403); the same writes from a
 // trusted viewer reach the process. Send and interrupt take no such gate.
 func TestLeadControlRoutesTakeTheTrustedGate(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	var local, own bool
 	h.opts.Trusted = func(*http.Request) (bool, bool) { return local, own }
@@ -226,6 +227,7 @@ func TestLeadControlRoutesTakeTheTrustedGate(t *testing.T) {
 // takes a loopback peer that addressed the daemon by a loopback name and
 // sent the daemon's own Origin.
 func TestLeadControlRoutesThroughTheDaemonsGate(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id, holder := h.waitingLead()
 
@@ -276,6 +278,7 @@ func TestLeadControlRoutesThroughTheDaemonsGate(t *testing.T) {
 }
 
 func TestSettingsGuardChildCardBoundAndNonLocal(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	cardBoundID := ""
 	h.opts.CardBound = func(id string) bool { return id != "" && id == cardBoundID }
@@ -349,6 +352,7 @@ func TestSettingsGuardChildCardBoundAndNonLocal(t *testing.T) {
 }
 
 func TestReopenHiddenCompatibilityAndTrustedGate(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
 	if r := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/close", nil); r.status != http.StatusOK {

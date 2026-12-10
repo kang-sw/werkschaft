@@ -121,7 +121,7 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 			Outcome: body.Outcome, ExitCode: body.ExitCode, Signal: body.Signal, Command: body.Command, Cwd: body.Cwd,
 			EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, FinishedAt: body.FinishedAt,
 			TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, FetchStatus: body.FetchStatus, ReleaseTiming: true, Reason: body.Notice,
-			Capacity: body.Capacity, SlotIndex: slotIdx, Slots: body.Slots, Exclusive: body.Exclusive, Priority: body.Priority, JobBreakaway: body.JobBreakaway}
+			Capacity: body.Capacity, Tier: body.Tier, BaseCapacity: body.BaseCapacity, SlotIndex: slotIdx, Slots: body.Slots, Exclusive: body.Exclusive, Priority: body.Priority, JobBreakaway: body.JobBreakaway}
 		if err := d.recordLockHistory(e); err != nil {
 			http.Error(w, "execution history unavailable", http.StatusServiceUnavailable)
 			return
@@ -139,15 +139,15 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = p.Wake(wslockview.WakeMeta{
-		Details:   wslockview.Details{Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
-		Domain:    body.Domain,
-		Lane:      body.Lane,
-		Event:     body.Event,
-		PID:       body.PID,
-		ETA:       body.ETA,
-		Profile:   body.Profile,
-		Notice:    body.Notice,
-		Capacity:  body.Capacity,
+		Details:  wslockview.Details{Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
+		Domain:   body.Domain,
+		Lane:     body.Lane,
+		Event:    body.Event,
+		PID:      body.PID,
+		ETA:      body.ETA,
+		Profile:  body.Profile,
+		Notice:   body.Notice,
+		Capacity: body.Capacity, Tier: body.Tier, BaseCapacity: body.BaseCapacity,
 		Slot:      body.Slot,
 		Slots:     body.Slots,
 		Exclusive: body.Exclusive,

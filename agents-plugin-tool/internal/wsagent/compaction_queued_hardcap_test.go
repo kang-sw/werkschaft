@@ -24,6 +24,7 @@ func noSteerWorker(reg *BackendRegistration) {
 }
 
 func TestQueuedCompactReasonTellsCallerToWaitForToolBatch(t *testing.T) {
+	t.Parallel()
 	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("work")
 	h.holders.out(holder, initLine("lead", "auto"))

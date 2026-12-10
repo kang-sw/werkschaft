@@ -8,6 +8,7 @@ import (
 )
 
 func TestNativeDiscardProtectedSlotReferences(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	for _, cold := range []bool{false, true} {
 		for _, tc := range []struct {
@@ -69,6 +70,7 @@ func TestNativeDiscardProtectedSlotReferences(t *testing.T) {
 }
 
 func TestNativeDiscardOpenSlotReferenceNormalization(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Dir: t.TempDir()})
 	r.convs["other"] = &conv{rec: Record{ReplyID: "other", Backend: BackendClaude, SessionID: "shared"}}
 	if !r.hasOtherSlotSessionRef("switching", BackendClaude, "default", "shared", r.opts.Now()) {
@@ -80,6 +82,7 @@ func TestNativeDiscardOpenSlotReferenceNormalization(t *testing.T) {
 }
 
 func TestNativeDiscardColdReferencesFilterBeforeLoad(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Dir: t.TempDir()})
 	r.closedIndex = map[string]closedSummary{
 		"wrong-backend": {state: State{ID: "wrong-backend", Backend: BackendCodex, AccountSlotID: "slot-a", Lead: true}},

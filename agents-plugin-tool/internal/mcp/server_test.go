@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain selects the canonical dev checkout independently of legacy caller
@@ -76,7 +77,14 @@ func runTestMain(m *testing.M) int {
 	defer os.RemoveAll(configHome)
 	_ = os.Setenv("WS_CONFIG_HOME", configHome)
 	defer cleanupTestTemplates()
-	return m.Run()
+	code := m.Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if sweeps, renders := DrainBackground(ctx); sweeps != 0 || renders != 0 {
+		fmt.Fprintf(os.Stderr, "TestMain: background drain expired: sweeps=%d renders=%d\n", sweeps, renders)
+		return 1
+	}
+	return code
 }
 
 func TestInheritedWSEnvIsScrubbed(t *testing.T) {

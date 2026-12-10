@@ -19,24 +19,27 @@ import (
 // WakeMeta carries controller transition details joined to observed records by domain.
 type WakeMeta struct {
 	Details
-	Domain    string          `json:"domain"`
-	Lane      string          `json:"lane"`
-	Event     string          `json:"event"`
-	PID       int             `json:"pid,omitempty"`
-	ETA       string          `json:"eta,omitempty"`
-	Profile   string          `json:"profile,omitempty"`
-	Notice    string          `json:"notice,omitempty"`
-	Capacity  int             `json:"capacity,omitempty"`
-	Slot      int             `json:"slot,omitempty"`
-	Slots     []int           `json:"slots,omitempty"`
-	Exclusive bool            `json:"exclusive,omitempty"`
-	Priority  string          `json:"priority,omitempty"`
-	Remote    json.RawMessage `json:"remote,omitempty"`
+	Domain       string          `json:"domain"`
+	Lane         string          `json:"lane"`
+	Event        string          `json:"event"`
+	PID          int             `json:"pid,omitempty"`
+	ETA          string          `json:"eta,omitempty"`
+	Profile      string          `json:"profile,omitempty"`
+	Notice       string          `json:"notice,omitempty"`
+	Tier         string          `json:"tier,omitempty"`
+	BaseCapacity int             `json:"base_capacity,omitempty"`
+	Capacity     int             `json:"capacity,omitempty"`
+	Slot         int             `json:"slot,omitempty"`
+	Slots        []int           `json:"slots,omitempty"`
+	Exclusive    bool            `json:"exclusive,omitempty"`
+	Priority     string          `json:"priority,omitempty"`
+	Remote       json.RawMessage `json:"remote,omitempty"`
 }
 
 // Attempt joins protocol metadata with hosted ownership and controller wake details.
 // Owner identifies the hosted session; unmatched records are labeled unknown external.
 type Attempt struct {
+	BaseCapacity int `json:"base_capacity,omitempty"`
 	Details
 	wslock.Attempt
 	Domain   string          `json:"domain"`
@@ -419,6 +422,10 @@ func (p *Projector) refresh() error {
 			raw.Slots = append([]int(nil), raw.Slots...)
 			a := Attempt{Details: p.details(raw.ID), Attempt: raw, Domain: raw.ID, Lane: name, Owner: "unknown external", External: true}
 			if m, ok := p.wakes[raw.ID]; ok {
+				a.BaseCapacity = m.BaseCapacity
+				if m.Tier != "" {
+					a.Tier = m.Tier
+				}
 				a.Profile = m.Profile
 				a.ETA = m.ETA
 				a.Notice = m.Notice

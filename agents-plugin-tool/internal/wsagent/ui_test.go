@@ -23,6 +23,7 @@ func uiCommands(events []Event) []wslive.UICommand {
 }
 
 func TestUIEventReadsTheUILine(t *testing.T) {
+	t.Parallel()
 	for result, want := range map[string]wslive.UICommand{
 		uiResult:                            {Op: "focus", Arg: "ada.c89-3", Comment: "ada.c89-7"},
 		"ui focus ada.c89-3\nnote\n":        {Op: "focus", Arg: "ada.c89-3"},
@@ -47,6 +48,7 @@ func TestUIEventReadsTheUILine(t *testing.T) {
 // line. An error, another ws tool, and another server's tool of the same
 // name raise none.
 func TestClaudeMapperRaisesUICommands(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(claudeSpec(t, `{"backend":"claude"}`))
 	ui := claudeMCPToolName(ReservedMCPServer, UITool)
 	got := uiCommands(claudeLines(t, m,
@@ -66,6 +68,7 @@ func TestClaudeMapperRaisesUICommands(t *testing.T) {
 // in the conversation's ring as a ui entry; one outside the tracker view's
 // offer is dropped.
 func TestLiveWriterWritesUILines(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w := newLiveWriter(dir, "ui-test-key", "claude", time.Now, io.Discard)
 	if !w.ui(wslive.UICommand{Op: "scope", Arg: "given"}) {

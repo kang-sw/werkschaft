@@ -11,6 +11,7 @@ import (
 // Windows 8.3 short names (C:\Users\RUNNER~1\AppData\Local\Temp on hosted
 // runners) carry '~' mid-element and are not home shorthand.
 func TestGrantTildeRefused(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		windows        bool
@@ -37,6 +38,7 @@ func TestGrantTildeRefused(t *testing.T) {
 }
 
 func TestCanonicalGrantPathTilde(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(Options{Dir: t.TempDir()})
 	dir := t.TempDir()
 	want, err := filepath.EvalSymlinks(dir)

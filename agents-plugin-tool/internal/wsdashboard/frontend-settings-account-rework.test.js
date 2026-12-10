@@ -513,7 +513,7 @@ test("Account panel renders 2 purpose groups, inline slot rename validation + AP
   const slotRows = getClaudeBlock().querySelectorAll("[data-slot-id]");
   assert.equal(slotRows.length, 2);
   const defaultBtns = slotRows[0].querySelectorAll(".acc-row-act button").map(b => b.textContent);
-  assert.deepEqual(defaultBtns, [], "Default slot must have no rename/remove buttons");
+  assert.deepEqual(defaultBtns, ["Refresh login"], "Default slot offers only Refresh login (no rename/remove)");
 
   const renameBtn = slotRows[1].querySelectorAll(".acc-row-act button").find(b => b.textContent === "Rename");
   assert.ok(renameBtn, "Non-default slot must render Rename button");
@@ -1213,13 +1213,17 @@ test("Settings merges Antigravity default Keychain status and multi-account slot
   assert.match(card.textContent, /Antigravity/);
   assert.match(card.textContent, /Signed in/);
   const labels = card.querySelectorAll("button").map(b => b.textContent);
-  assert.ok(labels.includes("Sign in (Browser)"), "add-account action present: " + labels.join("|"));
+  const addNew = card.querySelector('.acc-add-footer [data-slot-add-new="agy"]');
+  assert.ok(addNew, "add-account action lives in the footer: " + labels.join("|"));
+  assert.equal(addNew.textContent, "+ Add new account");
+  assert.equal(card.querySelector(".acc-prov-act button"), null, "header carries no login actions");
   assert.ok(labels.includes("Re-verify"), "default Keychain re-verify present");
   assert.ok(!labels.includes("Add existing folder"), "agy slots are created by sign-in only");
   assert.ok(!labels.includes("Device login"));
   const defaultRow = card.querySelector('[data-slot-id="default"]');
   assert.ok(defaultRow, "default slot row present");
   assert.equal(defaultRow.dataset.harnessAuth, "agy", "default row owns the auth status when default is active");
+  assert.equal(defaultRow.querySelector('[data-slot-refresh="default"]').disabled, false, "agy Default refresh enabled while Default is active");
 
   const reverify = card.querySelectorAll("button").find(b => b.textContent === "Re-verify");
   reverify.click();
@@ -1247,6 +1251,11 @@ test("Settings shows Antigravity auth status and Re-verify on the active named s
     assert.equal(rows[0].dataset.harnessAuth, undefined, "default row must not carry the active slot's auth state");
     assert.ok(!btnLabels(rows[0]).includes("Re-verify"), "default row has no Re-verify while a named slot is active");
     assert.ok(!btnLabels(rows[0]).includes("Sign in again"), "default row offers no Keychain sign-in while a named slot is active");
+    const blockedRefresh = rows[0].querySelector('[data-slot-refresh="default"]');
+    const blockedTip = readLocale("en")["js.settings.account.agy_default_refresh_blocked"];
+    assert.equal(blockedRefresh.disabled, true, "agy Default refresh disabled while a named slot is active");
+    assert.equal(blockedRefresh.title, blockedTip);
+    assert.equal(blockedRefresh.closest(".acc-act-primary").title, blockedTip, "tooltip also on the column (disabled buttons ignore pointer events)");
     assert.equal(rows[1].dataset.harnessAuth, "agy", "active named slot row owns the auth state");
     assert.ok(btnLabels(rows[1]).includes("Re-verify"), "Re-verify renders on the active named slot row");
     assert.ok(!btnLabels(rows[1]).includes("Sign in again"), "a named slot is never offered the default Keychain sign-in");
@@ -1294,7 +1303,7 @@ test("Settings agy sign-in drawer uses the authorization-code label, hides absen
     assert.ok(rows[0].querySelectorAll(".acc-row-act button").some(b => b.textContent === "Re-verify"), "default slot row carries the Keychain re-verify");
     assert.ok(rows[1].querySelectorAll(".acc-row-act button").some(b => b.textContent === "Rename"));
 
-    card().querySelectorAll("button").find(b => b.textContent === "Sign in (Browser)").click();
+    card().querySelector('[data-slot-add-new="agy"]').click();
     await new Promise(r => setImmediate(r));
     const start = env.fetchCalls.find(c => c.url === "/api/account/slots/sign-in/start");
     assert.ok(start, "start call missing; calls=" + JSON.stringify(env.fetchCalls.map(c => c.url)) + " disabled=" + card().querySelectorAll("button").map(b => b.textContent + ":" + b.disabled).join(","));
@@ -1468,7 +1477,9 @@ test("Managed harness slot re-auth: Refresh login visibility, single/multi-mode 
     assert.ok(btn, "Refresh login button must appear on managed " + harness + " slot");
     assert.equal(btn.textContent, "Refresh login");
     assert.equal(btn.disabled, false);
-    assert.equal(card(harness).querySelector('[data-slot-id="default"] [data-slot-refresh]'), null, "absent on default");
+    const defBtn = card(harness).querySelector('[data-slot-id="default"] [data-slot-refresh="default"]');
+    assert.ok(defBtn, "Default row offers Refresh login on " + harness);
+    assert.equal(defBtn.disabled, false);
   }
   assert.equal(card("claude").querySelector('[data-slot-id="custom-c"] [data-slot-refresh]'), null, "absent on custom unmanaged slot");
 
@@ -1489,9 +1500,10 @@ test("Managed harness slot re-auth: Refresh login visibility, single/multi-mode 
   assert.equal(card("claude").querySelector("[data-slot-rename-input]"), null, "open rename editor closed when reauth started");
 
   // 4. Active reauth drawer copy, running-session note, busy pill, and disabled Rename/Remove
-  assert.match(card("claude").querySelector(".acc-prov-act").textContent, /Refreshing login…/);
-  const drawer = card("claude").querySelector(".account-signin-drawer");
+  const drawer = card("claude").querySelector('.account-signin-drawer[data-sign-in-drawer="work-c"]');
   assert.ok(drawer, "reauth drawer visible");
+  assert.match(drawer.querySelector(".acc-dr-head").textContent, /Refreshing login…/);
+  assert.equal(drawer.parentNode.children.indexOf(drawer) - 1, drawer.parentNode.children.indexOf(card("claude").querySelector('[data-slot-id="work-c"]')), "drawer mounts right after its row");
   assert.match(drawer.textContent, /Finish signing in to refresh credentials for Claude Work\./);
   assert.match(drawer.textContent, /Already-running sessions stay active/);
   assert.equal(card("claude").querySelector('[data-slot-rename="work-c"]').disabled, true, "Rename disabled during active reauth");
@@ -1561,7 +1573,7 @@ test("Managed harness slot re-auth: Refresh login visibility, single/multi-mode 
   // Reopen and dismiss via opening slotAddForm
   card("codex").querySelector('[data-slot-refresh="work-x"]').click();
   assert.ok(card("codex").querySelector("[data-slot-reauth-picker]"));
-  card("codex").querySelectorAll(".acc-prov-act button").find(b => b.textContent === "Add existing folder").click();
+  card("codex").querySelector('.acc-add-footer [data-slot-add-existing="codex"]').click();
   assert.equal(card("codex").querySelector("[data-slot-reauth-picker]"), null, "opening Add existing folder closes picker");
   controller.closeEditors();
 
@@ -1579,7 +1591,7 @@ test("Managed harness slot re-auth: Refresh login visibility, single/multi-mode 
   assert.match(card("codex").querySelector(".account-signin-drawer").textContent, /ABCD-1234/);
 
   // Cancel active codex reauth
-  card("codex").querySelectorAll(".acc-prov-act button").find(b => b.textContent === "Cancel").click();
+  card("codex").querySelector('[data-sign-in-drawer="work-x"] [data-sign-in-cancel]').click();
   await new Promise(r => setImmediate(r));
   assert.match(card("codex").querySelector(".acc-prov-notice").textContent, /Sign-in cancelled\./);
 
@@ -1606,4 +1618,290 @@ test("Managed harness slot re-auth: Refresh login visibility, single/multi-mode 
   assert.match(card("claude").querySelector(".acc-prov-notice .account-message.fail").textContent, /managed account slots/);
 
   controller.destroy();
+});
+
+test("Default login refresh routes through harness-auth on every harness, with footer actions, inline drawers, carrier split, guards and errorText", async () => {
+  const en = readLocale("en");
+  const keys = [
+    "js.settings.account.slot_add_account", "js.settings.account.mode_recent", "js.settings.account.mode_browser_short",
+    "js.settings.account.mode_device_short", "js.settings.account.default_reauth_picker_help", "js.settings.account.default_reauth_note",
+    "js.settings.account.new_account_picker_title", "js.settings.account.new_account_picker_help", "js.settings.account.new_account_tag",
+    "js.settings.account.new_managed_slot_tag", "js.settings.account.drawer_reauth_title", "js.settings.account.drawer_new_title",
+    "js.settings.account.agy_default_refresh_blocked", "js.settings.account.harness_auth_slot_active",
+    "js.settings.account.harness_auth_unsupported", "js.settings.account.slot_sign_in_browser"
+  ];
+  for (const name of ["de", "en", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"]) {
+    const table = readLocale(name);
+    for (const key of keys) {
+      assert.ok(typeof table[key] === "string" && table[key].trim(), name + " missing " + key);
+      assert.equal((table[key].match(/\{\d+\}/g) || []).length, (en[key].match(/\{\d+\}/g) || []).length, name + " placeholder parity " + key);
+    }
+  }
+
+  // claude/codex harness_auth entries are default-login carriers (Go sends probed/probing/auth_required/single_slot as false).
+  const carrier = harness => ({ harness, label: harness, available: true, probed: false, probing: false, auth_required: false, single_slot: false, sign_in: { state: "idle" } });
+  const statusPayload = {
+    loopback_peer: true, openrouter: { configured: false }, openai: null, openai_ready: false, sign_in: { state: "idle" },
+    consent_prompt: 0, local_keys: [], voice_keys: {},
+    slots: {
+      claude: [
+        { id: "default", label: "Default", kind: "default", active: false, config_dir: "/home/u/.claude" },
+        { id: "work-c", label: "Claude Work", kind: "managed", managed: true, active: true, config_dir: "/slots/claude/work-c" },
+        { id: "custom-c", label: "Custom Claude", kind: "custom", managed: false, active: false, config_dir: "/custom/claude" }
+      ],
+      codex: [
+        { id: "default", label: "Default", kind: "default", active: true, config_dir: "/home/u/.codex" },
+        { id: "work-x", label: "Codex Work", kind: "managed", managed: true, active: false, config_dir: "/slots/codex/work-x" }
+      ],
+      agy: [
+        { id: "default", label: "Default", kind: "default", active: false, config_dir: "/home/u/.gemini" },
+        { id: "work-a", label: "Agy Work", kind: "managed", managed: true, active: true, config_dir: "/slots/agy/work-a" }
+      ]
+    },
+    slot_login_modes: { claude: ["browser"], codex: ["browser", "device_auth"], agy: ["browser"] },
+    slot_sign_in: { state: "idle" },
+    harness_auth: [carrier("claude"), carrier("codex"), { harness: "agy", label: "Antigravity", slot_id: "work-a", available: true, probed: true, auth_required: false, sign_in: { state: "idle" } }]
+  };
+  const authOf = harness => statusPayload.harness_auth.find(i => i.harness === harness);
+  let nextAuthStart = null;
+  const env = makeAccountEnv({
+    fakeTimers: true,
+    onFetch: async (url, _opts, body) => {
+      const ok = (payload, status = 200) => ({ ok: true, status, json: async () => JSON.parse(JSON.stringify(payload)) });
+      if (url === "/api/account/status") return ok(statusPayload);
+      if (url === "/api/account/harness-auth/start") {
+        if (nextAuthStart) { const fn = nextAuthStart; nextAuthStart = null; return fn(body); }
+        const mode = body.mode || "browser";
+        const signIn = mode === "device_auth"
+          ? { state: "waiting", harness: body.harness, mode, attempt: "ha-" + body.harness, verify_url: "https://auth.example/device", user_code: "WXYZ-9876" }
+          : { state: "waiting", harness: body.harness, mode, attempt: "ha-" + body.harness, authorize_url: "https://auth.example/" + body.harness, callback_ready: true };
+        authOf(body.harness).sign_in = signIn;
+        return ok(signIn, 202);
+      }
+      if (url === "/api/account/harness-auth/cancel") {
+        authOf(body.harness).sign_in = { state: "cancelled", harness: body.harness, attempt: body.attempt };
+        return ok(authOf(body.harness).sign_in);
+      }
+      if (url === "/api/account/slots/sign-in/start") {
+        statusPayload.slot_sign_in = { state: "waiting", harness: body.harness, mode: body.mode, attempt: "new-" + body.harness, authorize_url: "https://auth.example/new", callback_ready: true };
+        return ok(statusPayload.slot_sign_in, 202);
+      }
+      if (url === "/api/account/slots/sign-in/cancel") {
+        statusPayload.slot_sign_in = { state: "cancelled", harness: statusPayload.slot_sign_in.harness };
+        return ok(statusPayload.slot_sign_in);
+      }
+      return ok({});
+    }
+  });
+  const h = env.win.WsSettingsAccountShared.createHelpers({ el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon, t: env.win.wsT });
+  assert.equal(h.errorText("harness_auth_slot_active"), en["js.settings.account.harness_auth_slot_active"]);
+  assert.equal(h.errorText("harness_auth_unsupported"), en["js.settings.account.harness_auth_unsupported"]);
+
+  const controller = env.win.WsSettingsAccount.create({
+    el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon,
+    request: async () => ({ entries: [{ key: "agent.werk_endpoints", value: "{}" }] }),
+    showTiers: () => {}, onChange: () => {}, endpointSpec: { label: "l", description: "d" }
+  });
+  env.doc.body.append(controller.panel);
+  await controller.refreshStatus();
+  const tick = () => new Promise(r => setImmediate(r));
+  const card = name => controller.panel.querySelector('[data-account-row="slots-' + name + '"]');
+  const row = (harness, id) => card(harness).querySelector('[data-slot-id="' + id + '"]');
+  const nextOf = node => node.parentNode.children[node.parentNode.children.indexOf(node) + 1];
+  const authStarts = () => env.fetchCalls.filter(c => c.url === "/api/account/harness-auth/start");
+  const slotStarts = () => env.fetchCalls.filter(c => c.url === "/api/account/slots/sign-in/start");
+
+  // Layout: header carries no login actions; footer has add-new everywhere and add-existing on claude/codex.
+  for (const harness of ["claude", "codex", "agy"]) {
+    assert.equal(card(harness).querySelector(".acc-prov-act button"), null, harness + " header has binary actions only");
+    const footer = card(harness).querySelector('.acc-add-footer[data-slot-footer="' + harness + '"]');
+    assert.ok(footer, harness + " footer");
+    assert.equal(footer.querySelector("[data-slot-add-new]").textContent, "+ Add new account");
+    assert.equal(!!footer.querySelector("[data-slot-add-existing]"), harness !== "agy", harness + " add-existing visibility");
+    assert.ok(row(harness, "default").querySelector('.acc-act-cols .acc-act-primary [data-slot-refresh="default"]'), harness + " default refresh in primary column");
+  }
+  // Carriers: no standalone card, auth pill, or Re-verify; their Default refresh stays enabled while a managed slot is active.
+  for (const harness of ["claude", "codex"]) {
+    assert.equal(controller.panel.querySelector('[data-account-row="harness-auth-' + harness + '"]'), null, harness + " has no standalone card");
+    assert.equal(card(harness).querySelector("[data-harness-auth]"), null, harness + " rows carry no auth pill");
+    assert.ok(!card(harness).querySelectorAll("button").some(b => b.textContent === "Re-verify"), harness + " has no Re-verify");
+  }
+  assert.equal(row("claude", "default").querySelector('[data-slot-refresh="default"]').disabled, false, "claude default refresh enabled while work-c is active");
+  // Custom rows omit refresh but keep rename and the hold-to-confirm remove.
+  assert.equal(row("claude", "custom-c").querySelector("[data-slot-refresh]"), null);
+  assert.ok(row("claude", "custom-c").querySelector('.acc-act-secondary [data-slot-rename="custom-c"]'));
+  const holdRm = row("claude", "custom-c").querySelector('.acc-act-secondary [data-slot-remove="custom-c"]');
+  assert.ok(holdRm && holdRm.title.includes(en["js.settings.account.hold_hint"]), "custom remove keeps hold-to-confirm");
+  // agy: probed provider keeps pill + Re-verify on the active slot; Default refresh blocked with a tooltip.
+  assert.equal(row("agy", "work-a").dataset.harnessAuth, "agy");
+  assert.equal(row("agy", "default").querySelector('[data-slot-refresh="default"]').disabled, true);
+  assert.equal(row("agy", "default").querySelector(".acc-act-primary").title, en["js.settings.account.agy_default_refresh_blocked"]);
+
+  // !loopback_peer disables refresh and add-new everywhere.
+  statusPayload.loopback_peer = false;
+  await controller.refreshStatus();
+  for (const harness of ["claude", "codex", "agy"]) {
+    assert.equal(card(harness).querySelector('[data-slot-refresh="default"]').disabled, true, harness + " default refresh needs loopback");
+    assert.equal(card(harness).querySelector("[data-slot-add-new]").disabled, true, harness + " add-new needs loopback");
+  }
+  statusPayload.loopback_peer = true;
+  await controller.refreshStatus();
+
+  // Claude: single mode -> harness-auth/start {harness, mode}; drawer mounts right after the Default row.
+  row("claude", "default").querySelector('[data-slot-refresh="default"]').click();
+  await tick();
+  assert.deepEqual(authStarts().at(-1).body, { harness: "claude", mode: "browser" });
+  let drawer = card("claude").querySelector('[data-sign-in-drawer="default"]');
+  assert.ok(drawer, "claude default drawer");
+  assert.equal(nextOf(row("claude", "default")), drawer, "drawer is the Default row's next sibling");
+  assert.ok(row("claude", "default").classList.contains("is-drawer-open"));
+  assert.ok(row("claude", "default").querySelector('[data-slot-refresh="default"]').classList.contains("is-selected"));
+  assert.match(drawer.querySelector(".acc-dr-head").textContent, /Refreshing login…/);
+  assert.match(drawer.textContent, /Refresh login for Default \(Browser\)/);
+  assert.match(drawer.textContent, /slot name and location stay unchanged/);
+  // Any active sign-in disables every trigger on every card.
+  assert.equal(card("codex").querySelector('[data-slot-refresh="work-x"]').disabled, true);
+  assert.equal(card("agy").querySelector("[data-slot-add-new]").disabled, true);
+  assert.equal(card("claude").querySelector("[data-slot-add-existing]").disabled, true);
+  // Paste draft and drawer placement survive an SSE re-render.
+  const oldDrawer = drawer;
+  const oldPaste = card("claude").querySelector("[data-harness-auth-paste]");
+  oldPaste.value = "partial-code";
+  authOf("claude").sign_in.authorize_url = "https://auth.example/claude-refresh";
+  await controller.refreshStatus();
+  drawer = card("claude").querySelector('[data-sign-in-drawer="default"]');
+  const newPaste = card("claude").querySelector("[data-harness-auth-paste]");
+  assert.notEqual(drawer, oldDrawer, "drawer is replaced by the SSE re-render");
+  assert.notEqual(newPaste, oldPaste, "paste input is replaced by the SSE re-render");
+  assert.equal(nextOf(row("claude", "default")), drawer, "drawer stays anchored after re-render");
+  assert.equal(newPaste.value, "partial-code");
+  drawer.querySelector('[data-sign-in-cancel="default"]').click();
+  await tick();
+  const cancel = env.fetchCalls.filter(c => c.url === "/api/account/harness-auth/cancel").at(-1);
+  assert.deepEqual(cancel.body, { harness: "claude", attempt: "ha-claude" });
+  await controller.refreshStatus();
+  assert.equal(card("claude").querySelector("[data-sign-in-drawer]"), null);
+  assert.match(card("claude").querySelector(".acc-prov-notice").textContent, /Sign-in cancelled\./);
+
+  // Codex: Default refresh opens the picker beneath the Default row; choice persists to the shared localStorage key.
+  row("codex", "default").querySelector('[data-slot-refresh="default"]').click();
+  let picker = card("codex").querySelector('[data-slot-reauth-picker="default"]');
+  assert.ok(picker);
+  assert.equal(nextOf(row("codex", "default")), picker, "picker is the Default row's next sibling");
+  assert.match(picker.textContent, /refresh the Default account/);
+  assert.equal(picker.querySelector('[data-reauth-mode="browser"]').dataset.preferred, "1");
+  assert.equal(picker.querySelector(".acc-mode-badge"), null, "no Last used badge before any choice");
+  picker.querySelector('[data-reauth-mode="device_auth"]').click();
+  await tick();
+  assert.equal(env.localStorage.getItem("ws.account.codexReauthMode"), "device_auth");
+  assert.deepEqual(authStarts().at(-1).body, { harness: "codex", mode: "device_auth" });
+  drawer = card("codex").querySelector('[data-sign-in-drawer="default"]');
+  assert.equal(nextOf(row("codex", "default")), drawer);
+  assert.match(drawer.textContent, /WXYZ-9876/);
+  assert.ok(drawer.querySelectorAll("a").some(a => a.href === "https://auth.example/device"), "device drawer links the verify URL");
+  assert.equal(drawer.querySelector("[data-harness-auth-paste]"), null, "device mode has no paste form");
+  drawer.querySelector("[data-sign-in-cancel]").click();
+  await tick();
+  await controller.refreshStatus();
+
+  // Managed codex row shares the remembered mode.
+  row("codex", "work-x").querySelector('[data-slot-refresh="work-x"]').click();
+  picker = card("codex").querySelector('[data-slot-reauth-picker="work-x"]');
+  assert.equal(picker.querySelector('[data-reauth-mode="device_auth"]').dataset.preferred, "1");
+  assert.match(picker.querySelector('[data-reauth-mode="device_auth"]').textContent, /Last used/);
+  picker.dispatchEvent({ type: "keydown", key: "Escape" });
+
+  // Codex new account: picker mounts after the footer, then slots/sign-in/start without slot_id.
+  card("codex").querySelector('[data-slot-add-new="codex"]').click();
+  picker = card("codex").querySelector('[data-slot-add-picker="codex"]');
+  assert.equal(nextOf(card("codex").querySelector(".acc-add-footer")), picker, "new-account picker sits beneath the footer");
+  picker.querySelector('[data-reauth-mode="browser"]').click();
+  await tick();
+  assert.deepEqual(slotStarts().at(-1).body, { harness: "codex", mode: "browser" });
+  assert.equal(env.localStorage.getItem("ws.account.codexReauthMode"), "browser");
+  drawer = card("codex").querySelector('[data-sign-in-drawer="new"]');
+  assert.equal(nextOf(card("codex").querySelector(".acc-add-footer")), drawer, "new-account drawer sits beneath the footer");
+  assert.match(drawer.textContent, /New managed slot/);
+  drawer.querySelector("[data-sign-in-cancel]").click();
+  await tick();
+  statusPayload.slot_sign_in = { state: "idle" };
+  await controller.refreshStatus();
+
+  // agy: once Default is active, refresh posts {harness:"agy"} only.
+  statusPayload.slots.agy[0].active = true;
+  statusPayload.slots.agy[1].active = false;
+  delete authOf("agy").slot_id;
+  await controller.refreshStatus();
+  const agyRefresh = row("agy", "default").querySelector('[data-slot-refresh="default"]');
+  assert.equal(agyRefresh.disabled, false);
+  assert.equal(agyRefresh.title, "");
+  nextAuthStart = async () => ({ ok: false, status: 409, json: async () => ({ error: "harness_auth_slot_active" }) });
+  agyRefresh.click();
+  await tick();
+  assert.deepEqual(authStarts().at(-1).body, { harness: "agy" });
+  assert.equal(card("agy").querySelector(".acc-prov-notice .account-message.fail").textContent, en["js.settings.account.harness_auth_slot_active"]);
+  assert.equal(card("claude").querySelector(".acc-prov-notice .account-message.fail"), null, "error stays on its own card");
+
+  // 409 sign_in_in_progress on a carrier surfaces through errorText.
+  nextAuthStart = async () => ({ ok: false, status: 409, json: async () => ({ error: "sign_in_in_progress" }) });
+  row("claude", "default").querySelector('[data-slot-refresh="default"]').click();
+  await tick();
+  assert.equal(card("claude").querySelector(".acc-prov-notice .account-message.fail").textContent, en["js.settings.account.slot_sign_in_in_progress"]);
+
+  // A pending claude default login reported by status (reload/another tab) is adopted.
+  authOf("claude").sign_in = { state: "waiting", harness: "claude", mode: "browser", attempt: "ha-adopt", authorize_url: "https://auth.example/adopt", callback_ready: true };
+  await controller.refreshStatus();
+  drawer = card("claude").querySelector('[data-sign-in-drawer="default"]');
+  assert.equal(nextOf(row("claude", "default")), drawer, "adopted attempt renders beneath the Default row");
+  assert.equal(drawer.querySelector("[data-harness-auth-paste]").dataset.attempt, "ha-adopt");
+  assert.equal(card("agy").querySelector('[data-slot-refresh="default"]').disabled, true, "adopted attempt disables other triggers");
+
+  assert.ok(!slotStarts().some(c => c.body.slot_id === "default"), "Default refresh never goes through slots/sign-in/start");
+  controller.destroy();
+});
+
+test('Managed slot named new stays distinct from the add-account picker', async () => {
+  for (const harness of ['claude', 'codex']) {
+    const status = {
+      loopback_peer: true, local_keys: [], voice_keys: {},
+      slots: { [harness]: [
+        { id: 'default', label: 'Default', active: true },
+        { id: 'new', label: 'Existing new', managed: true }
+      ] },
+      slot_login_modes: { [harness]: ['browser', 'device_auth'] },
+      slot_sign_in: { state: 'idle' }, harness_auth: []
+    };
+    const env = makeAccountEnv({ fakeTimers: true, onFetch: async (url) => ({
+      ok: true, status: 200,
+      json: async () => url === '/api/account/status' ? status : { state: 'idle' }
+    }) });
+    const controller = env.win.WsSettingsAccount.create({
+      el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon,
+      request: async () => ({ entries: [] }), showTiers: () => {}, onChange: () => {},
+      endpointSpec: { label: 'l', description: 'd' }
+    });
+    env.doc.body.append(controller.panel);
+    await controller.refreshStatus();
+    const card = () => controller.panel.querySelector('[data-account-row="slots-' + harness + '"]');
+    card().querySelector('[data-slot-refresh="new"]').click();
+    let picker = card().querySelector('[data-slot-reauth-picker="new"]');
+    assert.ok(picker);
+    assert.equal(picker.parentNode.children.indexOf(picker),
+      picker.parentNode.children.indexOf(card().querySelector('[data-slot-id="new"]')) + 1);
+    assert.equal(card().querySelector('[data-slot-add-picker]'), null);
+    picker.querySelector('[data-reauth-mode="device_auth"]').click();
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(env.fetchCalls.filter(c => c.url === '/api/account/slots/sign-in/start').at(-1).body,
+      { harness, slot_id: 'new', mode: 'device_auth', reauth: true });
+
+    card().querySelector('[data-slot-add-new]').click();
+    picker = card().querySelector('[data-slot-add-picker]');
+    assert.ok(picker);
+    assert.equal(card().querySelector('[data-slot-reauth-picker]'), null);
+    picker.querySelector('[data-reauth-mode="browser"]').click();
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(env.fetchCalls.filter(c => c.url === '/api/account/slots/sign-in/start').at(-1).body,
+      { harness, mode: 'browser' });
+    controller.destroy();
+  }
 });

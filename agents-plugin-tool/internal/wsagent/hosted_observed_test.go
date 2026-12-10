@@ -43,6 +43,7 @@ func applyObservedEvents(t *testing.T, st *wslive.State, events []Event) {
 }
 
 func TestHostedObservedClaudeResponseBlocksAndReplay(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(StartSpec{Model: "opus", Effort: "max", Lead: &LeadSpec{}})
 	m.now = func() time.Time { return time.UnixMilli(900000) }
 	st := wslive.NewState("hosted-observed")
@@ -86,6 +87,7 @@ func TestHostedObservedClaudeResponseBlocksAndReplay(t *testing.T) {
 }
 
 func TestHostedObservedClaudeUnknownAndChildExclusion(t *testing.T) {
+	t.Parallel()
 	m := newClaudeMapper(StartSpec{Model: "opus", Effort: "high", Lead: &LeadSpec{}})
 	for _, raw := range [][]byte{
 		[]byte(`{"type":"system","subtype":"init","model":"opus"}`),

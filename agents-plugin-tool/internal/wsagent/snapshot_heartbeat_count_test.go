@@ -24,6 +24,7 @@ func countSnapshotWrites(w *liveWriter) *int {
 // with an unchanged projection write the snapshot once (write + rename), and
 // a material change is written at the next beat past the interval.
 func TestHostedIdleHeartbeatsWriteSnapshotOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Unix(1000, 0)
 	w := newLiveWriter(dir, "idle", "pi", func() time.Time { return now }, io.Discard)
@@ -52,6 +53,7 @@ func TestHostedIdleHeartbeatsWriteSnapshotOnce(t *testing.T) {
 // A file-only writer has no RAM channel: readers (SnapshotCache, pageview)
 // derive staleness from the file's UpdatedAt, so each beat must still write.
 func TestFileOnlyHeartbeatKeepsStaleClockOnDisk(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Unix(1000, 0)
 	w := newLiveWriter(dir, "idle", "pi", func() time.Time { return now }, io.Discard)

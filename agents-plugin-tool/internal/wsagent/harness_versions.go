@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 // harnessVersionsFile, under the runner's directory, is the append-only
@@ -150,6 +152,13 @@ const harnessUnresolved = "unresolved:"
 // that does not resolve fingerprints as unresolved (harnessUnresolved),
 // which the store never keeps and the cutover gate never accepts.
 func harnessBinaryOf(reg BackendRegistration) string {
+	return harnessBinaryOfFor(reg, nil, nil)
+}
+
+func harnessBinaryOfFor(reg BackendRegistration, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) string {
+	if lookup == nil {
+		lookup = lookPath
+	}
 	lister, ok := reg.Backend.(ChoiceLister)
 	if !ok {
 		return "-"
@@ -165,14 +174,14 @@ func harnessBinaryOf(reg BackendRegistration) string {
 			break
 		}
 	}
-	prog, pre, _, err := registeredHarnessCommand(exe, name)
+	prog, pre, _, err := registeredHarnessCommandFor(exe, name, lookup, resolver)
 	if err != nil {
 		return harnessUnresolved + exe
 	}
 	// A bare name passes through harnessCommand off Windows; the launch's
 	// exec.Command then finds it on PATH, and so does this.
 	if !filepath.IsAbs(prog) && !strings.ContainsRune(prog, filepath.Separator) && !strings.ContainsRune(prog, '/') {
-		if prog, err = lookPath(prog); err != nil {
+		if prog, err = lookup(prog); err != nil {
 			return harnessUnresolved + exe
 		}
 	}

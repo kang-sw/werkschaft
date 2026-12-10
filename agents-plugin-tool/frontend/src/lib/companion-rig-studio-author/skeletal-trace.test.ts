@@ -150,3 +150,9 @@ test("pose-only sampler evaluates every substep and copies world positions throu
       assert.deepEqual(samples.points[name], evaluated.map(x => ({ x, y, z: -x })));
   }
 });
+
+test('one explicit range uses both boundaries; incomplete bounds retain lookback', () => {
+  assert.deepEqual(resolveTraceIntervals({ frames: 1, startSec: 1, endSec: 2, durationSec: 3 }).intervals, [{ start: 1, end: 2 }]);
+  for (const bounds of [{}, { startSec: 0 }, { endSec: 3 }])
+    assert.deepEqual(resolveTraceIntervals({ frames: 1, currentSec: 2, durationSec: 3, ...bounds }).intervals, [{ start: 1.75, end: 2 }]);
+});

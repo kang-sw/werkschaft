@@ -831,8 +831,11 @@ func TestDocToolDirectReadOnlyExec(t *testing.T) {
 	assertDocVisibility(t, s, key, "exec.shell", false)
 	assertDocVisibility(t, s, key, "fs.write", false)
 	assertDocVisibility(t, s, key, "git.commit", false)
-	refusal := s.permissionRefusal("exec.shell", map[string]any{"command": "git log"})
-	if !strings.Contains(refusal, "requires the cmd parameter") {
+	if refusal := s.permissionRefusal("exec.shell", map[string]any{"command": "git log"}); refusal != "" {
+		t.Fatal(refusal)
+	}
+	refusal := s.permissionRefusal("exec.shell", map[string]any{"command": "git log", "shell": "sh"})
+	if !strings.Contains(refusal, "without a custom shell") {
 		t.Fatal(refusal)
 	}
 }

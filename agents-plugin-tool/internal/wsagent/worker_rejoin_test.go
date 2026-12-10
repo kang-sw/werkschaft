@@ -19,6 +19,7 @@ import (
 )
 
 func TestDowngradeSettledChildRequiresAttributedSettlement(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 20, 12, 0, 5, 0, time.UTC)
 	child := Record{HolderID: "holder", HandedOffAt: "fence", TurnOpen: true, TurnStartedAt: at.Add(-time.Second).UnixMilli(), Parent: &ParentRef{Kind: ParentConversation, ReplyID: "parent"}}
 	parent := Record{Sends: 1, LastActiveAt: at.Format(time.RFC3339), LastTurn: &PendingReport{Mark: 1, Result: TurnResult{Status: TurnDone}}}
@@ -56,6 +57,7 @@ func TestDowngradeSettledChildRequiresAttributedSettlement(t *testing.T) {
 }
 
 func TestWorkerHolderOwnership(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPi} {
 		t.Run(backend, func(t *testing.T) {
 			rec := Record{Backend: backend, ReplyID: "child", Root: "/root", Cwd: "/work", HostPID: 123, Capability: "secret"}
@@ -332,6 +334,7 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 }
 
 func TestWorkerMCPRestoreRequiresExactTuple(t *testing.T) {
+	t.Parallel()
 	for _, mutation := range []string{"valid", "holder", "url", "environment", "token", "harness env"} {
 		t.Run(mutation, func(t *testing.T) {
 			r := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{BackendCodex: {WorkerHTTPMCP: true}}})
@@ -392,6 +395,9 @@ func TestHeldWorkerReattachStatusRetryPreservesMCPEnv(t *testing.T) {
 	wantPath := filepath.Dir(fakeHarness(BackendClaude)) + string(os.PathListSeparator) + basePath
 
 	h, _ := workerRecoveryHarness(t, BackendClaude)
+	// Keep the explicit package override for the daemon replacement scenario.
+	h.opts.environ = nil
+	h.runner.opts.environ = nil
 	prevEnviron := environ
 	environ = func() []string { return []string{"PATH=" + basePath, "HOME=" + home, "USERPROFILE=" + home} }
 	t.Cleanup(func() { environ = prevEnviron })
@@ -483,6 +489,7 @@ func TestHeldWorkerReattachStatusRetryPreservesMCPEnv(t *testing.T) {
 }
 
 func TestDowngradeLeadParentAdoptsLateWorkerReport(t *testing.T) {
+	t.Parallel()
 	h, reports := workerRecoveryHarness(t, BackendCodex)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
 	h.runner.Close()
@@ -566,6 +573,7 @@ func TestWorkerOwnershipMismatchNeverStopsForeignHolder(t *testing.T) {
 }
 
 func TestWorkerAttachRegistersNoMCPBeforeOwnership(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(backend, func(t *testing.T) {
 			h, _ := workerRecoveryHarness(t, backend)
@@ -622,6 +630,7 @@ func (b startFailBackend) Start(ctx context.Context, spec StartSpec) (Process, e
 // with no process: its open turn fails once the scan completes, and later
 // input restarts the worker after the harness has returned.
 func TestHeldWorkerRejoinStartFailureAllowsRestart(t *testing.T) {
+	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	fail := &atomic.Bool{}
 	reg := h.opts.Backends[BackendAgy]
@@ -659,6 +668,7 @@ func TestHeldWorkerRejoinStartFailureAllowsRestart(t *testing.T) {
 // end-of-process cleanup: the steered report goes to the next turn and that
 // turn's result settles instead of being discarded as internal.
 func TestHeldWorkerRejoinFailureClearsRestoredTurnState(t *testing.T) {
+	t.Parallel()
 	for _, steered := range []bool{false, true} {
 		t.Run(fmt.Sprintf("steered=%v", steered), func(t *testing.T) { heldWorkerRejoinFailureClears(t, steered) })
 	}
@@ -736,6 +746,7 @@ func heldWorkerRejoinFailureClears(t *testing.T, steered bool) {
 // for "this server needs auth" and drop for the rest of its process; a token
 // never registered is refused 401 immediately without waiting for the scan.
 func TestWorkerMCPTokenWaitsForStartupRejoin(t *testing.T) {
+	t.Parallel()
 	h, _ := workerRecoveryHarness(t, BackendCodex, true)
 	id, _ := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
 	token := h.record(id).MCPToken

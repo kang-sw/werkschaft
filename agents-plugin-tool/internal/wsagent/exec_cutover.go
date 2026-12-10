@@ -117,7 +117,7 @@ func (c *conv) execCutoverFor(rec Record, def Profile, in execCutoverInputs) (bo
 			}
 		}
 	}
-	if envFlagOn(in.mcpEnv[envNoAgent]) || (in.mcpEnv[envNoAgent] == "" && envFlagOn(envValue(environ(), envNoAgent))) {
+	if envFlagOn(in.mcpEnv[envNoAgent]) || (in.mcpEnv[envNoAgent] == "" && envFlagOn(envValue(c.r.environ(), envNoAgent))) {
 		return false, "agentless ws-mcp has no exec tools"
 	}
 	if !reg.ExecCutover.NoNativeTools {
@@ -264,7 +264,7 @@ func (c *conv) execNotBound(rec Record) error {
 func (c *conv) decideExecCutover(rec Record, def Profile, spec *StartSpec, mcpEnv map[string]string) {
 	in := execCutoverInputs{binding: spec.MCPSession != nil && spec.MCPSession.Token != "", mcpEnv: mcpEnv}
 	if reg := c.r.opts.Backends[rec.Backend]; reg.ExecCutover != nil {
-		in.binary = harnessBinaryOf(reg)
+		in.binary = harnessBinaryOfFor(reg, c.r.lookPathFn(), c.r.harnessResolver())
 	}
 	on, why := c.execCutoverFor(rec, def, in)
 	spec.ExecCutover = on

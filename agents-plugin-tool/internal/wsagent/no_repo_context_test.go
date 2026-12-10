@@ -8,6 +8,7 @@ import (
 )
 
 func TestComposeInstructionsNoRepoContextSuppressesNotesAndManuals(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	manualsDir := filepath.Join(root, "ai-docs", "manuals")
 	if err := os.MkdirAll(manualsDir, 0o755); err != nil {

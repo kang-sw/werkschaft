@@ -233,7 +233,7 @@ type Store struct {
 	retentionStarted bool            // registry startup gate, writer owned
 	retentionPending bool            // coalesced byte-pressure work, writer owned
 	retentionStall   *retentionStall // writer-owned no-progress RAW backoff
-	retentionPasses  uint64          // writer-owned diagnostic count
+	retentionPasses  atomic.Uint64   // completed retentionPass entries, read by Counters
 	inventoryReady   bool            // writer owned
 	sweepDeferred    bool            // writer owned
 	scanCancel       context.CancelFunc
@@ -245,8 +245,9 @@ type Store struct {
 	dirty      map[*sessionInfo]struct{} // rings with pending control lines; writer only
 	idleQueued atomic.Bool               // coalesces async jobUnloadIdle from UnpinCapture
 
-	dropped    atomic.Uint64
-	queueDrops atomic.Uint64 // queue-full drops not yet logged
+	dropped     atomic.Uint64
+	queueDrops  atomic.Uint64 // queue-full drops not yet logged
+	ringReloads atomic.Uint64 // successful ring recoveries in Store.info
 
 	// cold caches the views View read from unloaded rings, and flights the
 	// reads under way, by ring directory name.
@@ -361,6 +362,28 @@ func (s *Store) Limits() Limits { return s.limits }
 // Dropped counts envelopes dropped because the queue was full, a write
 // failed, or the envelope was invalid.
 func (s *Store) Dropped() uint64 { return s.dropped.Load() }
+
+// Counters is a snapshot of the store's cumulative diagnostic counters. Every
+// field is read from an atomic, so Counters is safe to call concurrently with
+// the writer and after Close.
+type Counters struct {
+	RetentionPasses uint64 // completed retentionPass entries
+	ScanErrors      uint64
+	Dropped         uint64 // cumulative; includes queue-full drops (same as Dropped())
+	RingReloads     uint64 // successful ring recoveries in Store.info
+}
+
+// Counters snapshots the cumulative diagnostic counters. queueDrops is
+// deliberately absent: it is a pending-log counter the writer resets, not a
+// cumulative one.
+func (s *Store) Counters() Counters {
+	return Counters{
+		RetentionPasses: s.retentionPasses.Load(),
+		ScanErrors:      s.scanErrors.Load(),
+		Dropped:         s.dropped.Load(),
+		RingReloads:     s.ringReloads.Load(),
+	}
+}
 
 func (s *Store) logf(format string, args ...any) {
 	fmt.Fprintf(s.opts.Log, "audit: "+format+"\n", args...)

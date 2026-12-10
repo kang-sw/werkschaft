@@ -69,6 +69,7 @@ func acpResponseAt(t *testing.T, msgs []codexMsg, req int) int {
 func acpStopReason(m codexMsg) any { return jsonAt(m.Result, "stopReason") }
 
 func TestAgyFixturesScrubbed(t *testing.T) {
+	t.Parallel()
 	names, err := filepath.Glob("testdata/agy-*.jsonl")
 	if err != nil || len(names) == 0 {
 		t.Fatalf("no agy fixtures: %v", err)
@@ -91,6 +92,7 @@ func TestAgyFixturesScrubbed(t *testing.T) {
 // at, the session capabilities and the system-prompt append extension, and
 // no mcpCapabilities although HTTP MCP servers are accepted (http-mcp).
 func TestAgyHandshakeFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-handshake.jsonl")
 	if r := responseTo(t, msgs, "1"); r.Error != nil || jsonAt(r.Result, "sessionId") == nil {
 		t.Fatalf("session/new before initialize: %+v %s", r.Error, r.Result)
@@ -125,6 +127,7 @@ func TestAgyHandshakeFixture(t *testing.T) {
 // headers, reaches the model as mcp_<server>_<tool>, asks for approval and
 // runs; the system-prompt append reaches the model.
 func TestAgyHTTPMCPFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-http-mcp.jsonl")
 	newReq := firstIn(t, msgs, "session/new")
 	if jsonAt(newReq.Params, "mcpServers") == nil {
@@ -159,6 +162,7 @@ func TestAgyHTTPMCPFixture(t *testing.T) {
 // (reject_once); a denied call is reported failed and the turn ends
 // normally.
 func TestAgyApprovalFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-lead-session.jsonl")
 	requests := 0
 	for i, m := range msgs {
@@ -211,6 +215,7 @@ func TestAgyApprovalFixture(t *testing.T) {
 // session/cancel closes the open tool call (failed) before the prompt
 // answers with stopReason cancelled: no item outlives the turn.
 func TestAgyCancelFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-lead-session.jsonl")
 	cancel := -1
 	for i, m := range msgs {
@@ -248,6 +253,7 @@ func TestAgyCancelFixture(t *testing.T) {
 // the reply that uses the steer) belongs to the later prompt. A prompt
 // response is the turn end only when no later prompt is outstanding.
 func TestAgySteerFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-lead-session.jsonl")
 	var first, second = -1, -1
 	prompts := acpPrompts(msgs)
@@ -278,6 +284,7 @@ func TestAgySteerFixture(t *testing.T) {
 // half is not evidenced: the recorded model calls re-set the current
 // model, and session/set_model answered {} with configOptions unchanged.
 func TestAgyConfigFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-lead-session.jsonl")
 	set := firstIn(t, msgs, "session/set_config_option")
 	if jsonAt(set.Params, "configId") != "thought_level" {
@@ -310,6 +317,7 @@ func TestAgyConfigFixture(t *testing.T) {
 // whose turn carries no compaction event; an HTTP MCP server given a wrong
 // bearer does not fail session/new: its tools are just absent.
 func TestAgyResumeFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-resume.jsonl")
 	if r := responseTo(t, msgs, "2"); r.Error == nil || !strings.Contains(r.Error.Message, "Failed to read session") {
 		t.Fatalf("resume of a missing session: %+v", r.Error)
@@ -362,6 +370,7 @@ func TestAgyResumeFixture(t *testing.T) {
 // session/load replays the history as session/update lines before its
 // response; tool calls replay with their final status only.
 func TestAgyLoadReplayFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-load-replay.jsonl")
 	load := firstIn(t, msgs, "session/load")
 	var at int
@@ -394,6 +403,7 @@ func TestAgyLoadReplayFixture(t *testing.T) {
 // prompt cancelled, with no message withdrawing the request; the client's
 // late answer gets no reply and the next prompt runs normally.
 func TestAgyStaleApprovalFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-stale-approval.jsonl")
 	req, cancel, end, late := -1, -1, -1, -1
 	for i, m := range msgs {
@@ -446,6 +456,7 @@ func TestAgyStaleApprovalFixture(t *testing.T) {
 // process, with no append re-sent, still knows the marker that never
 // appeared in the conversation.
 func TestAgyResumeMarkerFixture(t *testing.T) {
+	t.Parallel()
 	stale := readCodexFixture(t, "agy-1.5.9-stale-approval.jsonl")
 	if v, _ := jsonAt(firstIn(t, stale, "session/new").Params, "_meta", "antigravity", "systemPrompt", "append").(string); !strings.Contains(v, "PAPAYA-9") {
 		t.Fatalf("append: %q", v)
@@ -470,6 +481,7 @@ func TestAgyResumeMarkerFixture(t *testing.T) {
 // ask_question with no client elicitation becomes agent text: the call stays
 // pending and the turn ends, so the next prompt is the answer.
 func TestAgySubagentFixture(t *testing.T) {
+	t.Parallel()
 	base := readCodexFixture(t, "agy-1.5.9-subagent-baseline.jsonl")
 	removed := readCodexFixture(t, "agy-1.5.9-subagent-removed.jsonl")
 	calls := func(msgs []codexMsg) map[string]bool {
@@ -527,6 +539,7 @@ func TestAgySubagentFixture(t *testing.T) {
 // agent text, not as an error; naming the session's MCP server in its
 // mcpServers reaches it only through the lazy call_mcp_tool gateway.
 func TestAgyCustomAgentFixtures(t *testing.T) {
+	t.Parallel()
 	bad := readCodexFixture(t, "agy-1.5.9-custom-agent-bad-tool.jsonl")
 	for _, p := range acpPrompts(bad) {
 		end := acpResponseAt(t, bad, p)
@@ -549,6 +562,7 @@ func TestAgyCustomAgentFixtures(t *testing.T) {
 // Usage is pushed: usage_update {used, size} after model calls, and each
 // prompt response carries its token usage.
 func TestAgyUsageFixture(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "agy-1.5.9-lead-session.jsonl")
 	updates := 0
 	for _, m := range msgs {

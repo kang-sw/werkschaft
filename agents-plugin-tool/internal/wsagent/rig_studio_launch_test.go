@@ -16,6 +16,7 @@ import (
 )
 
 func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
+	t.Parallel()
 	spec := claudePluginLeadSpec(t)
 	spec.Lead.RigStudio = true
 	spec.Lead.PermissionMode = "default"
@@ -54,6 +55,7 @@ func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
 }
 
 func TestRigStudioAgyApprovalModeAndRestart(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
 	id := h.lead(BackendAgy, LeadOptions{CompanionRole: companionRoleRigStudio, PermissionMode: "bypass"}).ID
@@ -90,6 +92,7 @@ func TestRigStudioAgyApprovalModeAndRestart(t *testing.T) {
 }
 
 func TestRigStudioPiRPCLaunchRefusedAndCodexAdmitted(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Dir: t.TempDir(), Backends: BuiltinBackendRegistrations()}}
 	if _, err := r.RigStudioPermissionMode(BackendPiRPC); err == nil || !strings.Contains(err.Error(), "claude, agy, codex, or werk") {
 		t.Fatalf("PiRPC Studio mode was not refused: %v", err)
@@ -112,6 +115,7 @@ func TestRigStudioPiRPCLaunchRefusedAndCodexAdmitted(t *testing.T) {
 }
 
 func TestRigStudioRejoinRejectsUnsafeMode(t *testing.T) {
+	t.Parallel()
 	r := &Runner{opts: Options{Backends: BuiltinBackendRegistrations()}}
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		rec := Record{Lead: true, Backend: backend, CompanionRole: companionRoleRigStudio, PermissionMode: "unsafe"}
@@ -123,6 +127,7 @@ func TestRigStudioRejoinRejectsUnsafeMode(t *testing.T) {
 }
 
 func TestRigStudioCodexIsolatedToolConfig(t *testing.T) {
+	t.Parallel()
 	spec := StartSpec{Lead: &LeadSpec{RigStudio: true}, MCPSession: &MCPSession{URL: "http://127.0.0.1:1/mcp"}, ExecCutover: true}
 	cfg := codexThreadConfigWithDisabledMCP(spec, []string{"other", "wsflow"})
 	features := cfg["features"].(map[string]any)
@@ -145,6 +150,7 @@ func TestRigStudioCodexIsolatedToolConfig(t *testing.T) {
 }
 
 func TestRigStudioLiveHooksHistoryAndSafeRejoin(t *testing.T) {
+	t.Parallel()
 	h, _ := newAgyLeadHarness(t)
 	const endpoint = "http://127.0.0.1:1"
 	var writes, ends atomic.Int32
@@ -234,6 +240,11 @@ func TestWerkRigStudioLaunchSkillsWebSearchAndApproval(t *testing.T) {
 		approvedCalls.Add(1)
 		return "wrote clips-v2/new.clip2.json"
 	}
+	// This test explicitly exercises the package environment override.
+	h.opts.environ = nil
+	h.runner.opts.environ = nil
+	previousEnviron := environ
+	t.Cleanup(func() { environ = previousEnviron })
 	environ = func() []string {
 		return []string{"HOME=" + codex, "USERPROFILE=" + codex, "CODEX_HOME=" + codex, "CLAUDE_CONFIG_DIR=" + claude}
 	}

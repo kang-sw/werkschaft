@@ -270,7 +270,7 @@
   function shSettingsSection(section) {
     if (!shSettingsEntry || !/^[a-z_]+$/.test(section)) return;
     var u = new URL(shSettingsEntry.href, location.origin);
-    if (section === "workflow") u.searchParams.delete("section");
+    if (section === "account") u.searchParams.delete("section");
     else u.searchParams.set("section", section);
     shSettingsEntry.href = u.pathname + u.search + u.hash;
     if (location.pathname === "/settings") history.replaceState(history.state, "", shSettingsEntry.href);

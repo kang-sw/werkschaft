@@ -24,6 +24,7 @@ func computerUseLocalOverride(t *testing.T, h *leadHarness) {
 }
 
 func TestComputerUseRecordDefaultsRoundTripAndForget(t *testing.T) {
+	t.Parallel()
 	var rec Record
 	if err := json.Unmarshal([]byte(`{"id":"old","lead":true} `), &rec); err != nil {
 		t.Fatal(err)
@@ -60,6 +61,7 @@ func TestComputerUseRecordDefaultsRoundTripAndForget(t *testing.T) {
 }
 
 func TestComputerUseHTTPSettingsAndLivePermission(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	computerUseLocalOverride(t, h)
 	h.endpoint = "http://127.0.0.1:1"
@@ -137,6 +139,7 @@ func TestComputerUseHTTPSettingsAndLivePermission(t *testing.T) {
 }
 
 func TestComputerUseChildNeverInheritsAndCannotToggle(t *testing.T) {
+	t.Parallel()
 	h, _ := agentLeadHarness(t)
 	computerUseLocalOverride(t, h)
 	parent := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto", ComputerUseAccess: true})
@@ -170,6 +173,7 @@ func TestComputerUseChildNeverInheritsAndCannotToggle(t *testing.T) {
 }
 
 func TestComputerUseAmbientLiveThreeLinesAndSteering(t *testing.T) {
+	t.Parallel()
 	c := &conv{rec: Record{Lead: true}, ambient: ambientBlock("Base ambient.")}
 	if got := c.appendAmbient("turn", false); strings.Contains(got, "computer_use") {
 		t.Fatalf("OFF hint: %s", got)
@@ -212,6 +216,7 @@ func TestComputerUseAmbientLiveThreeLinesAndSteering(t *testing.T) {
 }
 
 func TestComputerUseLaunchBindingBranches(t *testing.T) {
+	t.Parallel()
 	rec := Record{Lead: true, ComputerUseAccess: true, MCPComputerUseAccess: false, MCPToken: "token", MCPHolder: "holder", HolderID: "holder"}
 	for _, tc := range []struct {
 		name                  string

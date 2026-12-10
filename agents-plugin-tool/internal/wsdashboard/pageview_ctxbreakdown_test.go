@@ -249,6 +249,75 @@ func TestWithCtxBreakdownCopyOnWrite(t *testing.T) {
 	}
 }
 
+func TestWithCtxBreakdownCompactionCapOrder(t *testing.T) {
+	// ws_prompt is capped first, then compaction, then base takes the rest;
+	// ring-attributed categories (ws) stay outside the remainder.
+	for _, tc := range []struct {
+		name                     string
+		total, ws, comp          int64
+		promptBytes              int
+		prompt, compaction, base int64
+	}{
+		{"all fit", 1000, 0, 200, 400, 100, 200, 700},
+		{"prompt eats most", 1000, 0, 500, 3600, 900, 100, 0},
+		{"prompt eats all", 1000, 0, 500, 8000, 1000, 0, 0},
+		{"compaction capped to rem", 1000, 0, 5000, 0, 0, 1000, 0},
+		{"ring categories shrink rem", 1000, 900, 500, 400, 100, 0, 0},
+		{"ring exceeds total", 1000, 1500, 500, 400, 0, 0, 0},
+		{"no carryover", 1000, 0, 0, 400, 100, 0, 900},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &wslive.ContextBreakdown{WS: tc.ws, Compaction: tc.comp}
+			total := tc.total
+			clampCtxBreakdown(b, &total, tc.promptBytes)
+			if b.WSPrompt != tc.prompt || b.Compaction != tc.compaction || b.Base != tc.base {
+				t.Fatalf("got prompt=%d compaction=%d base=%d, want %d/%d/%d", b.WSPrompt, b.Compaction, b.Base, tc.prompt, tc.compaction, tc.base)
+			}
+		})
+	}
+	// Unknown tokens keep the reported carryover untouched.
+	b := &wslive.ContextBreakdown{Compaction: 70}
+	clampCtxBreakdown(b, nil, 400)
+	if b.Compaction != 70 || b.Base != 0 || !b.HasData {
+		t.Fatalf("unknown total: %+v", b)
+	}
+}
+
+func TestCtxBreakdownCompactionSliceRendering(t *testing.T) {
+	only := &wslive.ContextBreakdown{Compaction: 3000, Base: 1000}
+	only.HasData = true
+	v := ctxBreakdownView(only)
+	if !v.Available || len(v.Rows) < 2 || v.Rows[0].Key != "compaction" || v.Rows[1].Key != "base" {
+		t.Fatalf("compaction must lead base: %+v", v)
+	}
+	out, err := ctxBreakdownHTML("en", testBar(&wslive.ContextBreakdown{HasData: true, WSPrompt: 10, Compaction: 20, Base: 30, WS: 40}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, `data-k="compaction"`) || !strings.Contains(s, "Compaction") {
+		t.Errorf("compaction row missing:\n%s", s)
+	}
+	if a, c, b := strings.Index(s, `cbd-row cbd-k-ws_prompt`), strings.Index(s, `cbd-row cbd-k-compaction`), strings.Index(s, `cbd-row cbd-k-base`); !(a < c && c < b) {
+		t.Errorf("legend order ws_prompt<compaction<base violated: %d %d %d", a, c, b)
+	}
+	zero, err := ctxBreakdownHTML("en", testBar(&wslive.ContextBreakdown{HasData: true, WS: 40, Base: 30}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(zero), "compaction") {
+		t.Errorf("zero compaction must not render a slice or row:\n%s", zero)
+	}
+	// HasData flips on from carryover alone, with unknown or known totals.
+	for _, tk := range []*int64{i64p(1000), nil} {
+		b := &wslive.ContextBreakdown{Compaction: 50}
+		clampCtxBreakdown(b, tk, 0)
+		if !b.HasData {
+			t.Errorf("tokens=%v: HasData must be true with only compaction", tk)
+		}
+	}
+}
+
 func TestWithCtxBreakdownPromptSurvivesCompaction(t *testing.T) {
 	dir := t.TempDir()
 	unpin := wslive.PinRing(dir)

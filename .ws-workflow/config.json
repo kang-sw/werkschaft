@@ -1,5 +1,6 @@
 {
   "overrides": {
+    "git.commit_provenance": "commit",
     "sage_review_design": "auto"
   }
 }

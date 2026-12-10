@@ -17,6 +17,7 @@ import (
 )
 
 func TestFSCutoverProbeFixtures(t *testing.T) {
+	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	claude := regs[BackendClaude].FSCutover
 	pi := regs[BackendPiRPC].FSCutover
@@ -109,6 +110,7 @@ func TestFSCutoverProbeFixtures(t *testing.T) {
 }
 
 func TestFSCutoverAdapterFlagsAndWorkerInit(t *testing.T) {
+	t.Parallel()
 	for _, fs := range []bool{false, true} {
 		for _, exec := range []bool{false, true} {
 			for _, lead := range []bool{false, true} {
@@ -221,6 +223,7 @@ func fsDecisionFixture(t *testing.T, backend string) (*conv, Record, Profile, fs
 }
 
 func TestFSCutoverSwitchAndSafetyGates(t *testing.T) {
+	t.Parallel()
 	prefix := wsconfig.ItemFSNativeToolRemoval
 	for _, backend := range []string{BackendClaude, BackendPiRPC} {
 		t.Run(backend, func(t *testing.T) {
@@ -341,6 +344,7 @@ func fsLeadHarness(t *testing.T, enabled bool) *leadHarness {
 }
 
 func TestFSCutoverLeadLaunchFactAndRejoin(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "off", true: "on"}[enabled], func(t *testing.T) {
 			h := fsLeadHarness(t, enabled)
@@ -374,6 +378,7 @@ func TestFSCutoverLeadLaunchFactAndRejoin(t *testing.T) {
 }
 
 func TestFSCutoverWorkerLaunchUsesBoundReplacement(t *testing.T) {
+	t.Parallel()
 	if suiteBackend != BackendClaude {
 		t.Skip("Claude init surface")
 	}
@@ -476,6 +481,7 @@ func (k fsRolloutKeys) ListOverrideKeys(string) []string {
 }
 
 func TestFSRolloutDefaultAndScopedOptOut(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendPiRPC} {
 		for _, lead := range []bool{true, false} {
 			for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject, wsconfig.ScopeSession} {
@@ -520,6 +526,7 @@ func TestFSRolloutDefaultAndScopedOptOut(t *testing.T) {
 }
 
 func TestFSCutoverDefaultRetainsVersionAndCoverageGuards(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendPiRPC} {
 		for _, lead := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/lead=%v", backend, lead), func(t *testing.T) {

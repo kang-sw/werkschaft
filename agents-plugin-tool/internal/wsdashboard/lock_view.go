@@ -22,6 +22,7 @@ type localLockLaneCache struct {
 	mu          sync.Mutex
 	valid       bool
 	expires     time.Time
+	bases       map[string]int
 	lanes       map[string]int
 	now         func() time.Time
 	profilePath func() (string, error)
@@ -56,11 +57,18 @@ func (d *Daemon) configuredLocalLanes() map[string]int {
 		profile, _ = load(path)
 	}
 	defaultCfg, _ := profile.EffectiveLane("default")
-	lanes := map[string]int{"default": max(1, defaultCfg.MaxConcurrent)}
+	c.bases = map[string]int{}
+	if defaultCfg.Elastic != nil {
+		c.bases["default"] = defaultCfg.MaxConcurrent
+	}
+	lanes := map[string]int{"default": max(1, defaultCfg.Capacity())}
 	for name := range profile.Lanes {
 		if norm, err := wslock.NormalizeLane(name); err == nil {
 			cfg, _ := profile.EffectiveLane(norm)
-			lanes[norm] = max(1, cfg.MaxConcurrent)
+			if cfg.Elastic != nil {
+				c.bases[norm] = cfg.MaxConcurrent
+			}
+			lanes[norm] = max(1, cfg.Capacity())
 		}
 	}
 	c.lanes = lanes
@@ -82,6 +90,7 @@ type lockTimelineItem struct {
 	Lane           string   `json:"lane"`
 	SlotIndex      *int     `json:"slot_index,omitempty"`
 	Slots          []int    `json:"slots,omitempty"`
+	Tier           string   `json:"tier,omitempty"`
 	Capacity       int      `json:"capacity,omitempty"`
 	Exclusive      bool     `json:"exclusive,omitempty"`
 	Priority       string   `json:"priority,omitempty"`
@@ -128,10 +137,11 @@ type LockHistoryFields struct {
 	Reason      string              `json:"reason,omitempty"`
 }
 type lockSlotView struct {
-	Key       string `json:"key"`
-	Lane      string `json:"lane"`
-	SlotIndex *int   `json:"slot_index,omitempty"`
-	Capacity  int    `json:"capacity,omitempty"`
+	Key          string `json:"key"`
+	Lane         string `json:"lane"`
+	SlotIndex    *int   `json:"slot_index,omitempty"`
+	BaseCapacity int    `json:"base_capacity,omitempty"`
+	Capacity     int    `json:"capacity,omitempty"`
 }
 type lockHostView struct {
 	ID     string         `json:"id"`
@@ -200,6 +210,27 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 	history, historyCapacities := d.lockHistorySnapshot()
 	layout, _ := activeLockSlotLayout(s, d.configuredLocalLanes(), historyCapacities)
 	laneCap := layout.capacities
+	// Historical base metadata is a fallback; live snapshots and local config win.
+	bases := map[string]map[string]int{}
+	for _, e := range history.Entries {
+		if e.BaseCapacity > 0 {
+			if bases[e.HostID] == nil {
+				bases[e.HostID] = map[string]int{}
+			}
+			bases[e.HostID][e.Lane] = e.BaseCapacity
+		}
+	}
+	for host, lanes := range layout.bases {
+		if bases[host] == nil {
+			bases[host] = map[string]int{}
+		}
+		for lane, base := range lanes {
+			bases[host][lane] = base
+		}
+	}
+	d.localLockLanes.mu.Lock()
+	bases["local"] = d.localLockLanes.bases
+	d.localLockLanes.mu.Unlock()
 	host := func(id string) *lockHostView {
 		if id == "" {
 			id = "local"
@@ -296,6 +327,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			a.QueuePosition = raw.Position
 			a.ETA = raw.ETA
 			a.Notice = raw.Notice
+			a.Tier = raw.Tier
 			a.Capacity = raw.Capacity
 			a.Exclusive = raw.Exclusive
 			a.Priority = raw.Priority
@@ -345,6 +377,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			a.ETA = raw.ETA
 			a.Suspected = raw.Suspected
 			a.Notice = raw.Notice
+			a.Tier = raw.Tier
 			a.Capacity = raw.Capacity
 			a.Exclusive = raw.Exclusive
 			a.Priority = raw.Priority
@@ -393,7 +426,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			slots = append([]int(nil), e.Slots...)
 		}
 		a := lockTimelineItem{AttemptID: e.AttemptID, HostID: h.ID, Slot: e.Lane, Lane: e.Lane, State: e.Outcome,
-			SlotIndex: slotIdx, Slots: slots, Capacity: e.Capacity, Exclusive: e.Exclusive, Priority: e.Priority, JobBreakaway: e.JobBreakaway,
+			SlotIndex: slotIdx, Slots: slots, Tier: e.Tier, Capacity: e.Capacity, Exclusive: e.Exclusive, Priority: e.Priority, JobBreakaway: e.JobBreakaway,
 			External: e.External, PID: e.PID, ShortLabel: e.ShortLabel, Command: e.Command, Cwd: e.Cwd, ExecID: e.ExecID, Owner: e.Owner, Profile: profile,
 			LockHistoryFields: &LockHistoryFields{Outcome: e.Outcome, ExitCode: e.ExitCode, Signal: e.Signal, FinishedAt: e.FinishedAt, FetchStatus: e.FetchStatus, Reason: e.Reason}, StartedAt: e.StartedAt, EnqueuedAt: e.EnqueuedAt,
 			SeenAt: e.FinishedAt, TimeoutSec: e.TimeoutSec,
@@ -457,7 +490,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 			}
 			for i := 0; i < cap; i++ {
 				idx := i
-				h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, i), Lane: name, SlotIndex: &idx, Capacity: cap})
+				h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, i), Lane: name, SlotIndex: &idx, Capacity: cap, BaseCapacity: bases[id][name]})
 			}
 		}
 		v.Hosts = append(v.Hosts, *h)

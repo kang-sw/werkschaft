@@ -166,7 +166,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		err     error
 	)
 	if b.Command != "" {
-		command, pre, err = harnessCommand(b.Command, "pi")
+		command, pre, err = harnessCommandFor(b.Command, "pi", spec.lookPath, spec.binaryResolver)
 		if err != nil {
 			return nil, fmt.Errorf("pi-rpc backend: %w", err)
 		}

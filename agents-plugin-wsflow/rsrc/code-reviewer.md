@@ -29,7 +29,7 @@ Apply each gate below that falls within your assigned partition (when no partiti
 <!-- ws:hosted-only:start -->
   When tracing broad repo-wide callers, aliases, readers, or a deleted invariant's blast radius and current discovery advertises the tool, delegate bounded fact-finding with `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small", session_key: <your key>, authority: "read-only", prompt: <scoped question with symbol and paths>)` so your context stays on the diff (never delegate review judgment or dismissal to `explore`; read the relevant code directly before concluding; on a capability miss, inspect directly).
 <!-- ws:hosted-only:end -->
-  For broad lookups without delegation (or when spawning is unavailable or denied), inspect directly with built-in search, `{{.McpNamespace}}/fs.grep`, or `git grep`.
+  For broad lookups without delegation (or when spawning is unavailable or denied), prefer direct `{{.McpNamespace}}/fs.grep` and `{{.McpNamespace}}/fs.read`; never call `ws.exec.shell` inside `{{.McpNamespace}}/do` during read-only reviews.
 - **Gate 1 — contract and shape-change sweep:** when the diff changes a symbol's signature, type (value ↔ function), lifecycle, or export, verify every repo-wide caller, alias, and non-call property or field read (truthiness and existence checks included). An unchecked reader is a missed regression.
 - **Gate 2 — deleted-invariant accounting:** for every removed guard, check, or fallback, name the replacement that preserves its invariant, or confirm the retirement is intentional and regresses nothing. An unaccounted deletion is a finding.
 - **Gate 3 — non-vacuous verification:** for stateful or interactive behavior changes, confirm the tests drive real chained transitions and assert non-empty observations; a test that passes on an empty array or a no-op does not cover the change.
@@ -50,7 +50,9 @@ Read the prior findings artifact. Apply delta-only inspection from the prior rev
 
 ## Output
 
-Always write the detailed report, including a clean report with no findings. Return only one line with the status and generated artifact path: `clean: <path>`, `clean with N minor remaining: <path>`, `non-clean: M critical/important: <path>`, or `blocked: <coverage gap>: <path>` (use `blocked`—never `clean`—when mandatory review coverage is incomplete, distinguishing mandatory gaps from permitted non-blocking omissions such as unexecuted tests or explicitly excluded generated files).
+Wait for all delegated children to return before writing the findings artifact or emitting a final status and path; end a waiting turn with a brief note containing neither a status nor an artifact path. If a late child report or follow-up requires revising an already written artifact, generate a fresh one-shot path and return its status and path to supersede the earlier report.
+
+Once delegated children have returned, always write the detailed report, including a clean report with no findings. Return the final report as only one line with the status and generated artifact path: `clean: <path>`, `clean with N minor remaining: <path>`, `non-clean: M critical/important: <path>`, or `blocked: <coverage gap>: <path>` (use `blocked`—never `clean`—when mandatory review coverage is incomplete, distinguishing mandatory gaps from permitted non-blocking omissions such as unexecuted tests or explicitly excluded generated files).
 
 Non-clean findings report:
 

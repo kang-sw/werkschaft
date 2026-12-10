@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsprovenance"
 )
 
 type LogOptions struct {
@@ -16,11 +18,13 @@ type LogOptions struct {
 }
 
 type Commit struct {
-	Hash    string `json:"hash"`
-	Subject string `json:"subject"`
-	Author  string `json:"author"`
-	Date    string `json:"date"`
-	Body    string `json:"body,omitempty"`
+	// Provenance is filled by the caller from the local store, never by wsgit.
+	Provenance *wsprovenance.Provenance `json:"provenance,omitempty"`
+	Hash       string                   `json:"hash"`
+	Subject    string                   `json:"subject"`
+	Author     string                   `json:"author"`
+	Date       string                   `json:"date"`
+	Body       string                   `json:"body,omitempty"`
 }
 
 type LogResult struct {

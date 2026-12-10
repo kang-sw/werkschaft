@@ -161,11 +161,13 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	t.Setenv(envHostedSession, "")
 	reg := agyRegistrations(true)[wsagent.BackendAgy]
 	render := HostedRender{Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands, PreferNativeSubagent: reg.PreferNativeSubagent, ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools}
+	t.Cleanup(func() { drainMCPBackground(t) })
 	daemonManual, err := RenderLeadManual(os.Environ(), f.root, render, f.hosted)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertContains(t, "daemon manual", daemonManual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine, "ws/agent.spawn_playbook(playbook:")
+	t.Cleanup(func() { drainMCPBackground(t) })
 	daemonDiscuss, err := RenderLeadPlaybook(os.Environ(), f.root, render, f.hosted, "lead-workflow-manual")
 	if err != nil {
 		t.Fatal(err)
@@ -410,11 +412,13 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	assertLacks(t, "lead-workflow-manual (false,true)", discussFT, "your native subagent", "When a subagent started with")
 
 	t.Setenv(envHostedSession, "")
+	t.Cleanup(func() { drainMCPBackground(t) })
 	daemonManualFT, err := RenderLeadManual(os.Environ(), f.root, hosted, f.hosted)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertContains(t, "daemon manual (false,true)", daemonManualFT, "never use `invoke_subagent`", "Antigravity terms risk")
+	t.Cleanup(func() { drainMCPBackground(t) })
 	daemonDiscussFT, err := RenderLeadPlaybook(os.Environ(), f.root, hosted, f.hosted, "lead-workflow-manual")
 	if err != nil {
 		t.Fatal(err)

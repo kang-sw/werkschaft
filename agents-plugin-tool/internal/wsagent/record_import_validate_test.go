@@ -9,6 +9,7 @@ import (
 // ValidateLegacyRecord is readRecord's decode: every known member keeps its
 // type and the record names its own directory with a key and a root.
 func TestValidateLegacyRecordMatchesReadRecord(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		raw string
 		ok  bool

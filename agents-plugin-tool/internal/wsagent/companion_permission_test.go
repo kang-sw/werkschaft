@@ -56,6 +56,7 @@ func pendingApprovals(h *leadHarness, id string) int {
 // read-only tools run for the body, a shell never does, and nothing is ever
 // left waiting (a parked prompt stalled the session forever).
 func TestAgyCompanionPermissionRequestsAreSettledNotParked(t *testing.T) {
+	t.Parallel()
 	type ask struct {
 		tool, kind string
 		allow      bool
@@ -117,6 +118,7 @@ func TestAgyCompanionPermissionRequestsAreSettledNotParked(t *testing.T) {
 // cannot be answered, a live companion request is dropped rather than parked
 // where no page can ever answer it, and approvalFailed stops the process.
 func TestCompanionApprovalNeverParkedWithoutAnswerer(t *testing.T) {
+	t.Parallel()
 	h, id, _ := startAgyCompanion(t, companionRoleBody)
 	c := h.runner.conv(id)
 	var (
@@ -142,6 +144,7 @@ func TestCompanionApprovalNeverParkedWithoutAnswerer(t *testing.T) {
 // TestCompanionApprovalVerdictViaAnswerer checks the verdict handed to the
 // process through the real conv path with a spy answerer.
 func TestCompanionApprovalVerdictViaAnswerer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		role  string
 		tool  string
@@ -181,6 +184,7 @@ func TestCompanionApprovalVerdictViaAnswerer(t *testing.T) {
 // server's tools in both harness spellings, a foreign Claude MCP tool, and the
 // shell tools of every backend.
 func TestCompanionApprovalPolicyTable(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		role, tool, kind string
 		allow            bool
@@ -208,6 +212,7 @@ func TestCompanionApprovalPolicyTable(t *testing.T) {
 // TestCompanionExecApprovalRefusedNotParked: ws exec on a hidden companion
 // has no page to approve it, so ApproveExec refuses it at once.
 func TestCompanionExecApprovalRefusedNotParked(t *testing.T) {
+	t.Parallel()
 	h, id, _ := startAgyCompanion(t, companionRoleWork)
 	_, err := h.runner.ApproveExec(context.Background(), id, ExecApproval{Tool: "exec_shell", Command: "ls"})
 	if !errors.Is(err, ErrExecDenied) {
@@ -223,6 +228,7 @@ func TestCompanionExecApprovalRefusedNotParked(t *testing.T) {
 // companionApprovalAllows at replayDone without falling through to agyBypass,
 // while daemon-owned execAnswers entries are skipped.
 func TestCompanionReplayApprovalSettledAtReplayDone(t *testing.T) {
+	t.Parallel()
 	h, id, _ := startAgyCompanion(t, companionRoleBody)
 	c := h.runner.conv(id)
 	spy := &approvalSpy{}
@@ -310,6 +316,7 @@ func (s *noAnswerSpy) AnswerApproval(ApprovalRequest, bool, string) error {
 // approvalFailed(errNoApprovalAnswer) setting lastErr, and stops the process,
 // while leaving daemon-owned execAnswers intact.
 func TestCompanionReplayUnanswerableApprovalFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		wrap func(Process) Process
@@ -382,6 +389,7 @@ func (s *writeErrSpy) AnswerApproval(ApprovalRequest, bool, string) error {
 // settleCompanionPending nor live addApproval overwrites it with
 // errNoApprovalAnswer.
 func TestCompanionApprovalPreservesTransportWriteError(t *testing.T) {
+	t.Parallel()
 	transportErr := errors.New("broken pipe")
 
 	t.Run("replay_pending", func(t *testing.T) {

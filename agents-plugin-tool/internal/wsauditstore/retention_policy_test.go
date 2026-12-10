@@ -183,8 +183,8 @@ func TestRetentionPolicyProtectedRAWSoftExcessAndCoalescing(t *testing.T) {
 		}
 		s.runRetention()
 		s.runRetention()
-		if s.retentionPasses != 1 {
-			return fmt.Errorf("100 requests ran %d passes", s.retentionPasses)
+		if passes := s.retentionPasses.Load(); passes != 1 {
+			return fmt.Errorf("100 requests ran %d passes", passes)
 		}
 		if wsstate.FileIOCounters()["file_io_total"] != before["file_io_total"] {
 			return errors.New("protected RAW soft excess touched files")
@@ -267,7 +267,7 @@ func TestRetentionPolicyDefersAllWorkUntilRegistryRefresh(t *testing.T) {
 		before := wsstate.FileIOCounters()
 		s.scheduleRetention()
 		s.runRetention()
-		if s.retentionPasses != 0 || wsstate.FileIOCounters()["file_io_total"] != before["file_io_total"] {
+		if s.retentionPasses.Load() != 0 || wsstate.FileIOCounters()["file_io_total"] != before["file_io_total"] {
 			return errors.New("deferred startup performed retention")
 		}
 		return nil

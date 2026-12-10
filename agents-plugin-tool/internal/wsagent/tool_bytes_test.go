@@ -13,6 +13,7 @@ import (
 // finished batch calls matching their audit adapters, and that those bytes
 // flow through wslive.State into ToolCallArgs, ToolBatch, and ToolSummary.
 func TestToolBytesPropagateAcrossAllHarnesses(t *testing.T) {
+	t.Parallel()
 	applyAndFlush := func(t *testing.T, events []Event) *wslive.ToolSummary {
 		t.Helper()
 		st := wslive.NewState("owner-key")

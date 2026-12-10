@@ -135,6 +135,7 @@ func startStalledRingWrite(t *testing.T, c *conv, stall *ringStall) (done chan s
 // owner lock, must not stall another session's snapshot write, its slot
 // publish, or its registration heartbeat.
 func TestStalledRingWriteDoesNotBlockAnotherHostedSession(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	clock := newLockSeamClock(time.Unix(1000, 0))
 	r := NewRunner(Options{Dir: base, Now: clock.now, Log: io.Discard})
@@ -194,6 +195,7 @@ func TestStalledRingWriteDoesNotBlockAnotherHostedSession(t *testing.T) {
 // takeover waits for the stalled write, and the replaced generation is
 // refused afterwards.
 func TestHostedSlotTakeoverWaitsForStalledRingWrite(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	clock := newLockSeamClock(time.Unix(1000, 0))
 	r := NewRunner(Options{Dir: base, Now: clock.now, Log: io.Discard})
@@ -251,6 +253,7 @@ func TestHostedSlotTakeoverWaitsForStalledRingWrite(t *testing.T) {
 // one is refused afterwards, and another session's owner change never waits
 // on it.
 func TestSummaryOwnerRolloverWaitsForHeldWriter(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	clock := newLockSeamClock(time.Unix(1000, 0))
 	r := NewRunner(Options{Dir: base, Now: clock.now, Log: io.Discard})

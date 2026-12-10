@@ -13,6 +13,7 @@ import (
 )
 
 func TestRunnerStartupReconcilesClosedRegistration(t *testing.T) {
+	t.Parallel()
 	dir, root := t.TempDir(), t.TempDir()
 	now := time.Now().UTC().Truncate(time.Second)
 	closedAt := now.Add(-time.Hour).Format(time.RFC3339)

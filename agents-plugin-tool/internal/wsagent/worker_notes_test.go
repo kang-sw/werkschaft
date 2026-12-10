@@ -15,6 +15,7 @@ import (
 )
 
 func TestComposeInstructionsWorkerNotesPlacementAndProfiles(t *testing.T) {
+	t.Parallel()
 	block := strings.Join([]string{
 		"# Worker Notes",
 		"Binding operating rules exposed to spawned workers. An agent you spawn receives this block too.",

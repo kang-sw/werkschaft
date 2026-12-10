@@ -53,6 +53,7 @@ func downgradeRecoveryAssertRecord(t *testing.T, rec Record, slot, pending strin
 // Two separate downgrade cycles must retain the generation synthesized during
 // the first upgrade, even when that upgrade only loads and creates a session.
 func TestAccountSlotTwoDowngradeRecoveryRoundTrips(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), wscred.AccountSlotsFileName)
 	reg := downgradeRecoveryRegistry(t, path)
 	downgradeRecoveryAddSlot(t, reg, "b")
@@ -111,6 +112,7 @@ func TestAccountSlotTwoDowngradeRecoveryRoundTrips(t *testing.T) {
 // Consuming a stamped pending choice retains the old cursor so newer globals
 // apply. A genuinely different legacy choice anchors at the current cursor.
 func TestAccountSlotLegacyConsumptionVersusExplicitChoiceAtNewerRegistry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, legacySlot, wantSlot, wantPending string }{
 		{"consumed_pending_at_clear", "b", "b", "c"},
 		{"explicit_choice_c", "c", "c", ""},

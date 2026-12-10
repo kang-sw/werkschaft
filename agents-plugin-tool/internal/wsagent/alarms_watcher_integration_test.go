@@ -286,6 +286,7 @@ func (f *alarmWatcherIntegration) finishManualCompaction(id, holder string) {
 }
 
 func TestAlarmWatcherIntegration(t *testing.T) {
+	t.Parallel()
 	t.Run("five child completion turns coalesce to one stage1", func(t *testing.T) {
 		f := newAlarmWatcherIntegration(t, false)
 		id, holder := f.startLead()

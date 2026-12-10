@@ -32,6 +32,9 @@ type Hosted struct {
 	// lockOrphans retains unowned holder identities until their domains are empty.
 	lockOrphans map[string]HostedJobRow
 
+	background  sync.WaitGroup
+	closeOnce   sync.Once
+	closeErr    error
 	mu          sync.Mutex
 	endSeq      uint64
 	jobs        map[string]*hostedJob
@@ -369,6 +372,8 @@ func (h *Hosted) Start() {
 		}
 		if !owned || ended {
 			// Reserved before the jobs are published (this start returns).
+			// A launch refused after Close leaves this reservation until
+			// the next daemon retires the surviving holder.
 			h.retiring[execID]++
 		}
 		h.mu.Unlock()
@@ -378,7 +383,7 @@ func (h *Hosted) Start() {
 			// Launched and never recorded (a crash between the holder's
 			// start and the first row), or of a job this daemon pruned.
 			h.logf("stopping exec holder %s: no job owns it", info.ID)
-			go h.retireOld(execID, info.ID)
+			h.goBackground(func() { h.retireOld(execID, info.ID) })
 		case owned && !ended && info.Attached && info.Child != nil && info.Child.State == "none":
 			// A correlated launch may have committed its holder before
 			// Spawn. No command reached a holder that reports no child.
@@ -386,7 +391,7 @@ func (h *Hosted) Start() {
 		case ended:
 			// Its job's end was stored, and the daemon went before the
 			// holder's stop.
-			go h.retireOld(execID, info.ID)
+			h.goBackground(func() { h.retireOld(execID, info.ID) })
 		}
 	}
 	h.mu.Lock()
@@ -418,7 +423,7 @@ func (h *Hosted) Start() {
 		}
 	}
 	if len(unsettled) > 0 {
-		go h.reconcileUnlisted(unsettled)
+		h.goBackground(func() { h.reconcileUnlisted(unsettled) })
 	}
 	h.sweepExitCopies()
 	h.deliverPending()
@@ -439,7 +444,13 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			return
 		case <-t.C:
 		}
+		if h.quitting() {
+			return
+		}
 		h.opts.Holders.Scan()
+		if h.quitting() {
+			return
+		}
 		listing := h.opts.Holders.List()
 		if listing.Incomplete {
 			delay = min(delay*2, h.opts.RetireRetryMax)
@@ -450,12 +461,18 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			live[info.ID] = info
 		}
 		for _, j := range jobs {
+			if h.quitting() {
+				return
+			}
 			h.mu.Lock()
 			ended, holder := j.row.Terminal(), j.row.HolderID
 			if info, ok := live[holder]; ok {
 				stdinFromHolderLocked(j, info)
 			}
 			h.mu.Unlock()
+			if h.quitting() {
+				return
+			}
 			switch {
 			case ended:
 			case live[holder].ID != "":
@@ -671,7 +688,7 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	h.noticeStopped(j)
 	// The process ended; its holder stays until stopped, and its stop takes
 	// the rest of the job's process group with it.
-	go h.stopHolder(id)
+	h.goBackground(func() { h.stopHolder(id) })
 }
 
 func (h *Hosted) stopHolder(id string) {
@@ -697,7 +714,7 @@ func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 	}
 	if err := h.stopGone(holder); err != nil {
 		h.logf("stop holder %s of ended job %s: %v; the job's id stays reserved while the stop is retried", holder, j.row.ID, err)
-		go h.retryRetire(holder, retired)
+		h.goBackground(func() { h.retryRetire(holder, retired) })
 		return fmt.Errorf("stop exec job %s's holder: %w", j.row.ID, err)
 	}
 	retired()
@@ -756,6 +773,9 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 			t.Stop()
 			return
 		case <-t.C:
+		}
+		if h.quitting() {
+			return
 		}
 		err := h.stopGone(holder)
 		if err == nil {
@@ -1100,21 +1120,46 @@ var ErrExecNotFound = errors.New("exec job not found")
 // It preserves the not-found contract for existing callers.
 var ErrExecEvicted = fmt.Errorf("exec job evicted from retained history: %w", ErrExecNotFound)
 
-// Close stops the notice retries and the store. The jobs keep running
-// under their holders for the next daemon.
-func (h *Hosted) Close() error {
+// goBackground admits work only before Close fences admission. Add and the
+// closed check share mu, so no Add can race Close's Wait. Refused work leaves
+// holders alive for the next daemon's Start.
+func (h *Hosted) goBackground(fn func()) bool {
 	h.mu.Lock()
-	if !h.closed {
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.background.Add(1)
+	go func() { defer h.background.Done(); fn() }()
+	return true
+}
+
+func (h *Hosted) quitting() bool {
+	select {
+	case <-h.quit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Close joins admitted background work before closing its dependencies.
+// The jobs keep running under their holders for the next daemon.
+func (h *Hosted) Close() error {
+	h.closeOnce.Do(func() {
+		h.mu.Lock()
 		close(h.quit)
-	}
-	h.closed = true
-	if h.retry != nil {
-		h.retry.Stop()
-	}
-	h.mu.Unlock()
-	var lockErr error
-	if closer, ok := h.opts.Locks.(io.Closer); ok {
-		lockErr = closer.Close()
-	}
-	return errors.Join(h.opts.Store.Close(), lockErr)
+		h.closed = true
+		if h.retry != nil {
+			h.retry.Stop()
+		}
+		h.mu.Unlock()
+		h.background.Wait()
+		var lockErr error
+		if closer, ok := h.opts.Locks.(io.Closer); ok {
+			lockErr = closer.Close()
+		}
+		h.closeErr = errors.Join(h.opts.Store.Close(), lockErr)
+	})
+	return h.closeErr
 }

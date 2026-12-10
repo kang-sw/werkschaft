@@ -62,10 +62,11 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
       // Production-rendered meter keeps bucket colors through every threshold.
       await page.locator('#r-ctx').evaluate((e, html) => { e.innerHTML = html; }, FIX.meter);
       const segClasses = await page.locator('.sb-segment').evaluateAll(es => es.map(e => Array.from(e.classList).find(c => c.startsWith('cbd-k-'))));
-      assert.deepEqual(segClasses, ['cbd-k-ws_prompt', 'cbd-k-base', 'cbd-k-ws', 'cbd-k-file', 'cbd-k-exec', 'cbd-k-agent', 'cbd-k-mailbox', 'cbd-k-other'], `${label}: WS prompt precedes gray base`);
+      assert.deepEqual(segClasses, ['cbd-k-ws_prompt', 'cbd-k-compaction', 'cbd-k-base', 'cbd-k-ws', 'cbd-k-file', 'cbd-k-exec', 'cbd-k-agent', 'cbd-k-mailbox', 'cbd-k-other'], `${label}: WS prompt precedes gray base`);
       const baseline = await page.locator('.sb-segment').evaluateAll(es => es.map(e => getComputedStyle(e).backgroundColor));
-      assert.equal(baseline.length, 8);
-      assert.equal(new Set(baseline).size, 8);
+      assert.equal(baseline.length, 9);
+      assert.equal(new Set(baseline).size, 9, `${label}: compaction color distinct`);
+      assert.ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(baseline[1]), `${label}: compaction segment painted`);
       for (const level of ['', 'warn', 'd-hot', 'crit']) {
         await meter.evaluate((e, level) => { e.className = 'sb-ctx ' + level; }, level);
         assert.deepEqual(await page.locator('.sb-segment').evaluateAll(es => es.map(e => getComputedStyle(e).backgroundColor)), baseline);
@@ -99,10 +100,12 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
       await meter.click();
       assert.equal(await open(page), true, `${label}: click opens`);
       assert.equal(await page.locator('.ctx-bd svg.cbd-donut').count(), 1);
-      assert.equal(await page.locator('.ctx-bd .cbd-arc').count(), 7, `${label}: 7 slices (no empty other)`);
-      assert.equal(await page.locator('.ctx-bd .cbd-row').count(), 7);
+      assert.equal(await page.locator('.ctx-bd .cbd-arc').count(), 8, `${label}: 8 slices (no empty other)`);
+      assert.equal(await page.locator('.ctx-bd .cbd-row').count(), 8);
       const rows = await page.locator('.ctx-bd .cbd-lbl').allTextContents();
-      assert.deepEqual(rows, ['WS Prompt', 'Base / unattributed', 'ws tool I/O', 'File inputs', 'Exec / shell outputs', 'Agent messages', 'Mailbox']);
+      assert.deepEqual(rows, ['WS Prompt', 'Compaction', 'Base / unattributed', 'ws tool I/O', 'File inputs', 'Exec / shell outputs', 'Agent messages', 'Mailbox']);
+      assert.equal(await page.locator('.ctx-bd .cbd-row[data-k="compaction"]').isVisible(), true, `${label}: compaction legend row visible`);
+      assert.equal(await page.locator('.ctx-bd .cbd-arc[data-k="compaction"]').count(), 1);
       assert.match(await page.locator('.ctx-bd .cbd-tok').first().textContent(), /^~2\.0K$/);
       assert.equal(await page.locator('.ctx-bd .cbd-note:not(.cbd-na)').count(), 1, `${label}: footnote present`);
       assert.ok((await page.locator('.ctx-bd .cbd-grid').textContent()).includes('Hard compact') || (await page.locator('.ctx-bd .cbd-grid').textContent()).length > 20, `${label}: numeric summary present`);
@@ -119,7 +122,7 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
 
       // 3. Legend hover dims the other slices.
       await page.locator('.ctx-bd .cbd-row[data-k="file"]').hover();
-      assert.equal(await page.locator('.ctx-bd .cbd-arc.cbd-dim').count(), 6, `${label}: other arcs dimmed`);
+      assert.equal(await page.locator('.ctx-bd .cbd-arc.cbd-dim').count(), 7, `${label}: other arcs dimmed`);
       assert.equal(await page.locator('.ctx-bd .cbd-arc[data-k="file"]').evaluate(e => e.classList.contains('cbd-dim')), false);
       await page.mouse.move(pb.x + pb.width / 2, pb.y + 4);
       await page.mouse.move(2, 2);
@@ -134,7 +137,7 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
       await raf(page);
       assert.equal(await open(page), true, `${label}: stays open across swap`);
       assert.equal(await page.evaluate(() => window.__hid), 0, `${label}: no hide/show flicker`);
-      assert.equal(await page.locator('.ctx-bd .cbd-row').count(), 8, `${label}: refreshed legend (other now listed)`);
+      assert.equal(await page.locator('.ctx-bd .cbd-row').count(), 9, `${label}: refreshed legend (other now listed)`);
       assert.equal(await page.locator('.ctx-tip').evaluate(e => getComputedStyle(e).display), 'none', `${label}: tip still hidden`);
       assert.equal(await page.evaluate(() => document.getElementById('r-ctx').classList.contains('cbd-open')), true, 'cbd-open reapplied');
       assert.equal(await inViewport(page), true);

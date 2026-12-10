@@ -33,6 +33,7 @@ var testMutatingAndExcludedWSTools = []string{
 }
 
 func TestChildSafeWSToolsAllowlist(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, name := range ChildSafeWSTools {
 		if !wsToolPattern.MatchString(name) {
@@ -68,6 +69,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 }
 
 func TestCodexChildSafeMCPToolsConfig(t *testing.T) {
+	t.Parallel()
 	workerProfile := builtinProfile(t, AgentWorkerProfile(BackendCodex))
 	for _, level := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
 		t.Run(string(level), func(t *testing.T) {
@@ -145,6 +147,7 @@ func TestCodexChildSafeMCPToolsConfig(t *testing.T) {
 }
 
 func TestClaudeChildSafeMCPToolsArgs(t *testing.T) {
+	t.Parallel()
 	workerProfile := builtinProfile(t, AgentWorkerProfile(BackendClaude))
 
 	t.Run("read-only", func(t *testing.T) {
@@ -230,6 +233,7 @@ func TestClaudeChildSafeMCPToolsArgs(t *testing.T) {
 // spawn gate) while every write, commit, ticket, worktree, and raw-spawn tool
 // stays excluded.
 func TestReadOnlyChildrenMaySpawnPlaybookOnly(t *testing.T) {
+	t.Parallel()
 	const tool = "agent.spawn_playbook"
 	claudeSpec := StartSpec{
 		Root:            "/work",
@@ -270,6 +274,7 @@ func TestReadOnlyChildrenMaySpawnPlaybookOnly(t *testing.T) {
 }
 
 func TestCodexThreadConfigJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	cfg := codexThreadConfig(StartSpec{
 		Root:            "/work",
 		Profile:         builtinProfile(t, AgentWorkerProfile(BackendCodex)),
@@ -303,6 +308,7 @@ func TestCodexThreadConfigJSONRoundTrip(t *testing.T) {
 // tickets.sage_gate and tickets.sage_stamp, so every agent.spawn child lists
 // them; the pi worker, mini-lead, and child-safe loadouts never do.
 func TestAgentWSToolsListSageGateAndStamp(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"tickets.sage_gate", "tickets.sage_stamp"} {
 		if !slices.Contains(AgentWSTools, name) {
 			t.Errorf("AgentWSTools lacks %s", name)

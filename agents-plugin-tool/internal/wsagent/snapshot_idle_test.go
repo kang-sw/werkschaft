@@ -20,6 +20,7 @@ func (s *idleSnapshotSlot) RingAppended()                    { s.rings++ }
 func (*idleSnapshotSlot) Close()                             {}
 
 func TestHostedSnapshotDedupAndRAMHeartbeat(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Unix(1000, 0)
 	w := newLiveWriter(dir, "idle", "pi", func() time.Time { return now }, io.Discard)
@@ -63,6 +64,7 @@ func TestHostedSnapshotDedupAndRAMHeartbeat(t *testing.T) {
 }
 
 func TestSnapshotDedupRequiresSuccessfulWrite(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	blocker := filepath.Join(base, "blocker")
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {

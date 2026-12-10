@@ -7,6 +7,7 @@ import (
 )
 
 func TestRecordConvHistoryAccessT0UnknownFieldRoundTrip(t *testing.T) {
+	t.Parallel()
 	raw := `{"id":"lead-t0","backend":"claude","lead":true,"conv_history_access":true,"future_flag":"preserve-me","future_nested":{"a":1}}`
 	var rec Record
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
@@ -49,6 +50,7 @@ func TestRecordConvHistoryAccessT0UnknownFieldRoundTrip(t *testing.T) {
 }
 
 func TestConvHistoryAccessPermissionRoutesAndLiveToggleNoStop(t *testing.T) {
+	t.Parallel()
 	h := permissionHarness(t)
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/fake/ws-mcp"}, nil }
 	h.start()
@@ -171,6 +173,7 @@ func TestConvHistoryAccessPermissionRoutesAndLiveToggleNoStop(t *testing.T) {
 }
 
 func TestConvHistoryAccessTokenHelloSnapshotRejoinAndChildRefusal(t *testing.T) {
+	t.Parallel()
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default", ConvHistoryAccess: true})
 	_, rec := leadLaunch(t, h, st.ID)

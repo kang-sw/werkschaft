@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -414,5 +416,46 @@ func TestWhiteboardRetirementUsesDaemonLivenessForBothRoots(t *testing.T) {
 	}
 	if !seen[f.dir()] || !seen[legacyDir] {
 		t.Fatalf("swept wrong roots: %v", seen)
+	}
+}
+
+func TestWhiteboardRetirementDrainOrderingAndDedup(t *testing.T) {
+	dir := t.TempDir()
+	entered, barrier := make(chan struct{}), make(chan struct{})
+	var release sync.Once
+	var calls atomic.Int32
+	var returned atomic.Bool
+	r := &whiteboardRetirement{sweep: func(string, func() (map[string]bool, bool)) {
+		calls.Add(1)
+		close(entered)
+		<-barrier
+		returned.Store(true)
+	}}
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+	defer cancel()
+	defer func() {
+		release.Do(func() { close(barrier) })
+		if n := r.wait(ctx); n != 0 {
+			t.Errorf("cleanup pending = %d", n)
+		}
+	}()
+	live := func() (map[string]bool, bool) { return nil, false }
+	r.afterOpen(dir, "", "", live, whiteboardSweepGuard{})
+	wstestutil.WaitSignal(t, "sweep entered", entered)
+	cancelled, stop := context.WithCancel(context.Background())
+	stop()
+	if n := r.wait(cancelled); n != 1 {
+		t.Fatalf("pending = %d", n)
+	}
+	release.Do(func() { close(barrier) })
+	if n := r.wait(ctx); n != 0 {
+		t.Fatalf("joined pending = %d", n)
+	}
+	if !returned.Load() {
+		t.Fatal("wait returned before sweep returned marker")
+	}
+	r.afterOpen(dir, "", "", live, whiteboardSweepGuard{})
+	if n := r.wait(ctx); n != 0 || calls.Load() != 1 {
+		t.Fatalf("dedup: pending=%d calls=%d", n, calls.Load())
 	}
 }

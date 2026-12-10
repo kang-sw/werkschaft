@@ -32,7 +32,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -67,7 +67,6 @@ func TestExecLockedValidation(t *testing.T) {
 		{"both", map[string]any{"cmd": "echo", "exe": "echo"}, "exactly one"},
 		{"empty", map[string]any{"cmd": ""}, "must not be empty"},
 		{"shell args", map[string]any{"cmd": "echo", "args": []any{}}, "args requires exe"},
-		{"lane", map[string]any{"exe": "echo", "lane": "../lane"}, "invalid lane"},
 		{"eta", map[string]any{"exe": "echo", "eta": "soon"}, "invalid eta"},
 		{"eta hint", map[string]any{"exe": "echo", "eta": "5-15 minutes"}, "expected a Go duration"},
 		{"empty eta", map[string]any{"exe": "echo", "eta": ""}, "invalid eta"},
@@ -181,7 +180,7 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 			} {
 				tc.args["timeout_sec"] = 604800
 				out, bad := call("exec.locked", tc.args)
-				if bad || !strings.Contains(out, "lock_state: done") || !strings.Contains(out, "lane: default") || !strings.Contains(out, "status: exited 0") {
+				if bad || !strings.Contains(out, "lock_state: done") || strings.Contains(out, "lane:") || !strings.Contains(out, "status: exited 0") {
 					t.Fatalf("allowed payload = %v %s", bad, out)
 				}
 				id := lineValue(t, execIDLine, out)
@@ -231,7 +230,7 @@ func TestExecLockedFormattingPreservesUnlockedBytes(t *testing.T) {
 	}
 	v.LockDomain, v.LockLane, v.LockProfile, v.LockETA, v.LockNotice = "domain", "build", "remote", "15m", "clamped"
 	v.LockState, v.QueuePosition = "queued", 1
-	lines := "lock_state: queued\nqueue_position: 1\nlane: build\nprofile: remote\neta: 15m\nlock_notice: clamped\n"
+	lines := "lock_state: queued\nqueue_position: 1\nprofile: remote\neta: 15m\nlock_notice: clamped\n"
 	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
 		if !strings.Contains(out, lines) {
 			t.Fatalf("missing lock metadata: %s", out)
@@ -315,7 +314,7 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 		}
 	}
 	v.LockPriority, v.LockExclusive, v.LockJobBreakaway = wslock.PriorityUser, true, true
-	want := "lane: build\npriority: user\nexclusive: true\njob_breakaway: true\n"
+	want := "priority: user\nexclusive: true\njob_breakaway: true\n"
 	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing wave2a formatting: %s", out)
@@ -345,5 +344,36 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 				t.Fatalf("invalid wave2a arg created holders: %+v", holders)
 			}
 		})
+	}
+}
+
+func TestExecLockedLegacyLaneTolerance(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "ws-mcp")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", binary, "../../cmd/ws-mcp").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	fx := newLockedMCPFixture(t, binary)
+	for _, lane := range []any{"parallel", "lite", "../lane", nil, 17} {
+		args := map[string]any{"cmd": "echo legacy", "lane": lane}
+		spec, err := lockedLaunchSpec(args)
+		if err != nil || spec.Lane != "default" {
+			t.Fatalf("lane %v: %+v %v", lane, spec, err)
+		}
+		out, bad := fx.call("exec.locked", args)
+		if bad || strings.Contains(out, "lane:") || !strings.Contains(out, "status: exited 0") {
+			t.Fatalf("direct lane %v: %v %s", lane, bad, out)
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := runDo(t, fx.s, fx.key, "return ws.exec.locked("+string(raw)+");")
+		out = doResponseText(resp)
+		if responseIsError(resp) || strings.Contains(out, "lane:") || !strings.Contains(out, "status: exited 0") {
+			t.Fatalf("do lane %v: %s", lane, out)
+		}
 	}
 }

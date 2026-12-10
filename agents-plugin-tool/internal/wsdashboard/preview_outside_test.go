@@ -73,7 +73,7 @@ func TestOutsidePreviewCardRemintsOnEveryLoad(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := dashboardFS.ReadFile("assets/preview.js")
+	data, err := dashboardTestAsset("preview.js")
 	if err != nil {
 		t.Fatal(err)
 	}

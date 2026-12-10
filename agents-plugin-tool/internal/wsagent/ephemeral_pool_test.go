@@ -170,6 +170,7 @@ func (p *fakeEphemeralProcess) Close() error {
 }
 
 func TestEphemeralPoolExactKeyingAndZeroSideEffects(t *testing.T) {
+	t.Parallel()
 	claudeFake := &fakeEphemeralBackend{}
 	codexFake := &fakeEphemeralBackend{}
 	scratch := t.TempDir()
@@ -245,6 +246,7 @@ func TestEphemeralPoolExactKeyingAndZeroSideEffects(t *testing.T) {
 }
 
 func TestEphemeralPoolModesPureOneShotAndBoundedRotation(t *testing.T) {
+	t.Parallel()
 	var tokenReport atomic.Int64
 	fake := &fakeEphemeralBackend{
 		newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
@@ -306,6 +308,7 @@ func TestEphemeralPoolModesPureOneShotAndBoundedRotation(t *testing.T) {
 }
 
 func TestEphemeralPoolResetUnsupportedFallbackRestart(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEphemeralBackend{
 		newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
 			// Does NOT support Reset -> returns ErrUnsupported.
@@ -337,6 +340,7 @@ func TestEphemeralPoolResetUnsupportedFallbackRestart(t *testing.T) {
 }
 
 func TestEphemeralPoolIdleTTLEviction(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEphemeralBackend{}
 	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	var nowMu sync.Mutex
@@ -378,6 +382,7 @@ func TestEphemeralPoolIdleTTLEviction(t *testing.T) {
 }
 
 func TestEphemeralPoolTimeoutInterruptAndRestart(t *testing.T) {
+	t.Parallel()
 	firstStarted := make(chan struct{})
 	fake := &fakeEphemeralBackend{
 		newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
@@ -428,6 +433,7 @@ func TestEphemeralPoolTimeoutInterruptAndRestart(t *testing.T) {
 }
 
 func TestEphemeralPoolDefaultTimeoutAndPreSendExpiry(t *testing.T) {
+	t.Parallel()
 	// Zero DefaultTimeout uses documented DefaultEphemeralTimeout (30s).
 	defaultPool := NewEphemeralPool(EphemeralPoolOptions{SweepInterval: -1})
 	defer defaultPool.Close()
@@ -494,6 +500,7 @@ func TestEphemeralPoolDefaultTimeoutAndPreSendExpiry(t *testing.T) {
 }
 
 func TestEphemeralPoolFIFOSerializationSameKey(t *testing.T) {
+	t.Parallel()
 	var inFlight atomic.Int32
 	var maxConcurrent atomic.Int32
 	var mu sync.Mutex
@@ -581,6 +588,7 @@ func TestEphemeralPoolFIFOSerializationSameKey(t *testing.T) {
 }
 
 func TestEphemeralPoolResponseSchemaValidation(t *testing.T) {
+	t.Parallel()
 	replies := []string{
 		"```json\n{\"tier\":\"small\"}\n```",
 		`{"tier":"huge"}`,
@@ -641,6 +649,7 @@ func TestEphemeralPoolResponseSchemaValidation(t *testing.T) {
 }
 
 func TestEphemeralPoolAgyBoundedCleanupAndEviction(t *testing.T) {
+	t.Parallel()
 	var createdStateDir string
 	fake := &fakeEphemeralBackend{
 		newProc: func(spec StartSpec, idx int) *fakeEphemeralProcess {
@@ -743,6 +752,7 @@ func (b fakeWerkBackend) Start(ctx context.Context, spec StartSpec) (Process, er
 }
 
 func TestWerkEphemeralZeroDiskAndReset(t *testing.T) {
+	t.Parallel()
 	emptyDir := t.TempDir()
 	responder := &fakeWerkResponder{}
 
@@ -995,6 +1005,7 @@ done
 }
 
 func TestClaudeEphemeralBackendAndReset(t *testing.T) {
+	t.Parallel()
 	argvFile := filepath.Join(t.TempDir(), "claude-argv.txt")
 	inFile := filepath.Join(t.TempDir(), "claude-in.jsonl")
 	script := writeFakeCLIScript(t, fmt.Sprintf(`
@@ -1063,6 +1074,7 @@ done
 }
 
 func TestAgyEphemeralBackendAutoDenyResetAndIsolation(t *testing.T) {
+	t.Parallel()
 	argvFile := filepath.Join(t.TempDir(), "agy-argv.txt")
 	inFile := filepath.Join(t.TempDir(), "agy-in.jsonl")
 	script := writeFakeCLIScript(t, fmt.Sprintf(`
@@ -1362,6 +1374,7 @@ done
 }
 
 func TestEphemeralPoolAccountSlotIsolationAndReset(t *testing.T) {
+	t.Parallel()
 	for _, resetSupported := range []bool{true, false} {
 		t.Run(fmt.Sprint(resetSupported), func(t *testing.T) {
 			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess { return newFakeEphemeralProcess(idx, resetSupported) }}
@@ -1440,6 +1453,7 @@ func TestEphemeralPoolAccountSlotIsolationAndReset(t *testing.T) {
 }
 
 func TestEphemeralPoolExplicitAccountSlotRefusesDefaultFallback(t *testing.T) {
+	t.Parallel()
 	denied := errors.New("auth denied")
 	for _, tc := range []struct {
 		name, harness, slot string
@@ -1472,6 +1486,7 @@ func TestEphemeralPoolExplicitAccountSlotRefusesDefaultFallback(t *testing.T) {
 }
 
 func TestEphemeralPoolAccountSlotResolutionDeadline(t *testing.T) {
+	t.Parallel()
 	for _, deadline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deadline=%v", deadline), func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
@@ -1570,6 +1585,7 @@ func assertEphemeralPhaseTimeout(t *testing.T, pool *EphemeralPool, err, want er
 }
 
 func TestEphemeralPoolResponseStartIgnoresMetadata(t *testing.T) {
+	t.Parallel()
 	metadataSent := make(chan struct{})
 	backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
 		p := newFakeEphemeralProcess(idx, true)
@@ -1606,6 +1622,7 @@ func TestEphemeralPoolResponseStartIgnoresMetadata(t *testing.T) {
 }
 
 func TestEphemeralPoolInferencePhaseHandoff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		activity Event
@@ -1642,6 +1659,7 @@ func TestEphemeralPoolInferencePhaseHandoff(t *testing.T) {
 }
 
 func TestEphemeralPoolTwoPhaseReplacesSingleBudget(t *testing.T) {
+	t.Parallel()
 	pool := NewEphemeralPool(EphemeralPoolOptions{SweepInterval: -1})
 	defer pool.Close()
 	for _, req := range []EphemeralRequest{
@@ -1726,6 +1744,7 @@ func waitEphemeralQueue(t *testing.T, pool *EphemeralPool, spec AcquireSpec) {
 }
 
 func TestEphemeralPoolBlockedSendClosesAndJoins(t *testing.T) {
+	t.Parallel()
 	for _, cut := range []string{"phase1", "phase2", "cancel", "cancel-inference-only", "pool-close"} {
 		t.Run(cut, func(t *testing.T) {
 			blocked := newBlockedEphemeralSend()
@@ -1813,6 +1832,7 @@ func TestEphemeralPoolBlockedSendClosesAndJoins(t *testing.T) {
 }
 
 func TestEphemeralPoolPhase1StartsAfterColdStart(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	backend := ephemeralBackendFunc(func(context.Context, StartSpec) (Process, error) {
@@ -1871,6 +1891,7 @@ func assertEphemeralStartFailure(t *testing.T, err error, text string, cause err
 }
 
 func TestEphemeralPoolStartFailedClassification(t *testing.T) {
+	t.Parallel()
 	t.Run("startup", func(t *testing.T) {
 		cause := errors.New("backend refused")
 		pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: &fakeEphemeralBackend{startErr: cause}}, ScratchRoot: t.TempDir(), SweepInterval: -1})
@@ -1959,6 +1980,7 @@ func TestEphemeralPoolStartFailedClassification(t *testing.T) {
 }
 
 func TestEphemeralPoolTurnFailuresAreNotStartFailures(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"turn", "invalid-json", "schema"} {
 		t.Run(kind, func(t *testing.T) {
 			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
@@ -1994,6 +2016,7 @@ func TestEphemeralPoolTurnFailuresAreNotStartFailures(t *testing.T) {
 }
 
 func TestEphemeralTurnActivityMapperEvidence(t *testing.T) {
+	t.Parallel()
 	acp := func() lineMapper {
 		m := newACPMapper("s", agyDialect{})
 		m.ephemeral = true
@@ -2051,6 +2074,7 @@ func TestEphemeralTurnActivityMapperEvidence(t *testing.T) {
 }
 
 func TestEphemeralTurnActivityFields(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		event Event
@@ -2076,6 +2100,7 @@ func TestEphemeralTurnActivityFields(t *testing.T) {
 }
 
 func TestEphemeralPoolZeroPhaseBudgetUsesCallerContext(t *testing.T) {
+	t.Parallel()
 	for _, phase1Budget := range []time.Duration{0, 30 * time.Second} {
 		t.Run(fmt.Sprintf("phase1=%v", phase1Budget), func(t *testing.T) {
 			processed := make(chan struct{})
@@ -2129,6 +2154,7 @@ func TestEphemeralPoolZeroPhaseBudgetUsesCallerContext(t *testing.T) {
 }
 
 func TestEphemeralJSONExtractionCascade(t *testing.T) {
+	t.Parallel()
 	object := `{"nested":[{"text":"braces {} [] and \"quotes\" and \\"}]}`
 	for _, tc := range []struct{ name, reply, want string }{
 		{"object", " \n" + object, object},

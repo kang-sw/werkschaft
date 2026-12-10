@@ -3,7 +3,7 @@ import { createAlertSynthesizer, defaultTimers } from "./lib/user-alert-sound.ts
 import type { AlertSynthesizer, AlertSynthesizerOptions, TimerHost } from "./lib/user-alert-sound.ts";
 export { createAlertSynthesizer, ALARM_CADENCE_INTERVAL_MS, ALARM_AUTO_STOP_MS } from "./lib/user-alert-sound.ts";
 export type { AlertSynthesizer, AlertSynthesizerOptions, AudioParamLike, AudioGainNodeLike, AudioOscillatorNodeLike, AudioContextLike, TimerHost } from "./lib/user-alert-sound.ts";
-import { buildAlertItem, alertNotificationBody, normalizeAlertAddress } from "./lib/user-alert-address.ts";
+import { alertLocale, relativeAlertTime, buildAlertItem, alertNotificationBody, normalizeAlertAddress } from "./lib/user-alert-address.ts";
 import type { AlertAddress } from "./lib/user-alert-address.ts";
 
 // User-directed alert delivery (`call_user` / alarm fires):
@@ -1073,6 +1073,32 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
 
   const rendered = new Map<string, { el: HTMLElement; sig: string; destroyHold?: () => void }>();
 
+  const timers = options.controllerOptions?.timers ?? defaultTimers();
+  const now = options.controllerOptions?.now ?? Date.now;
+  let timeTicker: unknown = null;
+
+  function refreshTimes(): void {
+    const locale = alertLocale(doc);
+    const timestamp = now();
+    for (const { el } of rendered.values()) {
+      const time = el.querySelector<HTMLTimeElement>(".d-ualert-time");
+      if (!time) continue;
+      const text = relativeAlertTime(time.dateTime, locale, timestamp);
+      if (time.textContent !== text) time.textContent = text;
+    }
+  }
+
+  function onVisibilityChange(): void {
+    if (!doc.hidden) refreshTimes();
+  }
+
+  function stopTimeTicker(): void {
+    if (timeTicker === null) return;
+    timers.clearInterval(timeTicker);
+    timeTicker = null;
+    doc.removeEventListener("visibilitychange", onVisibilityChange);
+  }
+
   function alertSignature(a: NormalizedUserAlert): string {
     return JSON.stringify(a);
   }
@@ -1143,6 +1169,14 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
     }
 
     stack.hidden = alerts.length === 0;
+    refreshTimes();
+    const hasTimes = Array.from(rendered.values()).some(({ el }) => el.querySelector(".d-ualert-time"));
+    if (hasTimes && timeTicker === null) {
+      timeTicker = timers.setInterval(refreshTimes, 15000);
+      doc.addEventListener("visibilitychange", onVisibilityChange);
+    } else if (!hasTimes) {
+      stopTimeTicker();
+    }
   }
 
   const runningRequests = new Set<string>();
@@ -1204,6 +1238,7 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
     handleNotificationClick: (payload) => controller.handleNotificationClick(payload),
     getActiveAlerts: () => controller.getActiveAlerts(),
     dispose: () => {
+      stopTimeTicker();
       stack.removeEventListener("keydown", onKeyDown);
       controller.dispose();
       for (const item of rendered.values()) item.destroyHold?.();

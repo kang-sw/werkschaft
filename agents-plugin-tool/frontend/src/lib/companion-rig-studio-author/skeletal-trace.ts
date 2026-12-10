@@ -6,7 +6,7 @@ export const TRACE_DEFAULT_STEPS = 12, TRACE_MIN_STEPS = 4, TRACE_MAX_STEPS = 24
 export interface TraceInterval { start: number; end: number }
 export interface TracePlan { intervals: TraceInterval[]; frameTimesS: number[]; note?: string }
 export function resolveTraceIntervals(timing: SequenceTiming & { currentSec?: number }): TracePlan {
-  if ((timing.frames ?? 0) > 1 && !timing.timesSec) {
+  if (((timing.frames ?? 0) > 1 || (timing.frames === 1 && timing.startSec !== undefined && timing.endSec !== undefined)) && !timing.timesSec) {
     const resolved = resolveSequenceTimes({ ...timing, frames: timing.frames! + 1 });
     return { intervals: resolved.times.slice(1).map((end, i) => ({ start: resolved.times[i]!, end })),
       frameTimesS: resolved.frameTimesS.slice(1), note: resolved.note };

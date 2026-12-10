@@ -51,6 +51,13 @@ func (s *Server) callExec(ctx context.Context, id json.RawMessage, name string, 
 	case "exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callHostedExec(ctx, id, name, args, meta)
 	case "exec.shell":
+		if s.readOnlyAuthority() {
+			if readOnlyRefusedExecForm(name, args) {
+				return toolTextResponse(id, "", errors.New("exec.shell: permission denied: mixed forms or custom shell"))
+			}
+
+			return s.callHostedExec(ctx, id, name, args, meta)
+		}
 		if family, _ := execShellFamily(args); !family.legacy {
 			return s.callHostedExec(ctx, id, name, args, meta)
 		}
@@ -184,6 +191,11 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	cwdArg, _ := args["cwd"].(string)
 	overlay := stringMapArgument(args["env"])
 	readOnly := s.readOnlyAuthority()
+	family, _ := execShellFamily(args)
+	legacyReadOnlyShell := name == "exec.shell" && readOnly && family.legacy
+	if legacyReadOnlyShell {
+		cwdArg, _ = args["working_dir"].(string)
+	}
 	grants := s.fileWrites.CurrentGrants()
 	reach := execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
 	var req execjob.HostedLaunch
@@ -225,6 +237,11 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	} else {
 		// The dashboard composer prepares its launch the same way.
 		line, _ := args["cmd"].(string)
+		if legacyReadOnlyShell {
+			// Normalize execution inputs only. Model-call binding below must
+			// receive the caller's exact original argument map.
+			line, _ = args["command"].(string)
+		}
 		if readOnly {
 			req, err = execjob.ReadOnlyShellLaunchReach(owner, name, root, cwdArg, line, s.environ(), overlay, reach)
 			var refusal *execjob.ErrReadOnlyLaunch

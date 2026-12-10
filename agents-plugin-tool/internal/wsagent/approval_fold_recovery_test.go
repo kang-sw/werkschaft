@@ -6,6 +6,7 @@ import (
 )
 
 func TestRootEscalationGenerationLifecycle(t *testing.T) {
+	t.Parallel()
 	b := NewRootEscalationBroker(&foldFakeClock{}, 0, nil, nil)
 	sub := foldSubmission("old", func(bool, string, EscalationTerminalReason) {})
 	b.SetChildGeneration("child", 1)
@@ -31,6 +32,7 @@ func TestRootEscalationGenerationLifecycle(t *testing.T) {
 }
 
 func TestClaudeChildNativeAutoAttachRecovery(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"eligible", "parent-manual", "child-readonly", "scoped"} {
 		t.Run(change, func(t *testing.T) {
 			backend := &fakeBackend{}
@@ -132,6 +134,7 @@ func TestClaudeChildNativeAutoAttachRecovery(t *testing.T) {
 }
 
 func TestRootEscalationDeadBindingRetirement(t *testing.T) {
+	t.Parallel()
 	h, root, child, _, _ := rootFoldHarness(t)
 	rootFoldFixture(t, child, "claude-2.1.332-classifier-can-use-tool.jsonl", false)
 	rootFoldPending(t, h, root)

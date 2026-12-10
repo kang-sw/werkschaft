@@ -12,6 +12,7 @@ import (
 )
 
 func TestBuiltinBackendRegistrationDefaults(t *testing.T) {
+	t.Parallel()
 	registrations := BuiltinBackendRegistrations()
 	if len(registrations) != 5 {
 		t.Fatalf("builtin registrations = %v", registrations)
@@ -58,6 +59,7 @@ func TestBuiltinBackendRegistrationDefaults(t *testing.T) {
 }
 
 func TestBuiltinBackendRegistrationsDefensiveCopies(t *testing.T) {
+	t.Parallel()
 	changed := BuiltinBackendRegistrations()
 	changed[BackendClaude].Profiles[0].Definition.Tools[0] = "changed"
 	changed[BackendClaude].PermissionModes[0] = "changed"
@@ -75,6 +77,7 @@ func TestBuiltinBackendRegistrationsDefensiveCopies(t *testing.T) {
 }
 
 func TestPermissionModesLegacyFallback(t *testing.T) {
+	t.Parallel()
 	registry := map[string]BackendRegistration{
 		BackendClaude: {PermissionModes: []string{"review"}},
 		BackendPi:     {PermissionModes: []string{"pi-native"}},
@@ -107,6 +110,7 @@ func TestPermissionModesLegacyFallback(t *testing.T) {
 }
 
 func TestRegisteredBackendAdmission(t *testing.T) {
+	t.Parallel()
 	backends := map[string]BackendRegistration{
 		"fixture":      {Backend: &fakeBackend{}, LeadProfile: "fixture-lead", PermissionModes: []string{"review"}},
 		"builtin-only": {BuiltinProfilesOnly: true, PermissionModes: []string{"hosted-only"}},
@@ -153,6 +157,7 @@ func TestRegisteredBackendAdmission(t *testing.T) {
 }
 
 func TestRegisteredLeadOverrideChecksResolvedBackend(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, backend, leadProfile string
 		want                       bool
@@ -188,6 +193,7 @@ func TestRegisteredLeadOverrideChecksResolvedBackend(t *testing.T) {
 }
 
 func TestRunnerRegistrationErrorsAtBoundary(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{"invalid": `{"backend":"not-registered"}`, "unavailable": `{"backend":"@other"}`})
 	launchCause := errors.New("fixture launch failure")
 	backend := &fakeBackend{startErr: launchCause}
@@ -224,6 +230,7 @@ func TestRunnerRegistrationErrorsAtBoundary(t *testing.T) {
 }
 
 func TestRegistrationApprovalAbsenceNeverAnswers(t *testing.T) {
+	t.Parallel()
 	for _, c := range []*conv{
 		{proc: &fakeProc{}, approvals: []ApprovalRequest{{ID: "request-1", ToolUseID: "tool-1"}}},
 		{proc: claudeProcess{lead: true}},
@@ -240,6 +247,7 @@ func TestRegistrationApprovalAbsenceNeverAnswers(t *testing.T) {
 }
 
 func TestRunnerErrorKindsPreserveHTTP(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		err    error

@@ -10,6 +10,7 @@ import (
 // Exercise the wire decoder and finished ring, not just the mapper's raw JSON:
 // those are the batches the conversation renderer reads for its token chips.
 func TestHostedBatchUsageFromAssistantMessages(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{BackendClaude} {
 		t.Run(backend, func(t *testing.T) {
 			st := wslive.NewState("lead")

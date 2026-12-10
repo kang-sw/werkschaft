@@ -19,6 +19,7 @@ import (
 // and deliver the message, and rehydration kicks already-held disk inbox
 // entries even if a write landed before or during parking.
 func TestInboxChangedWakesParkedChildAndRacesWithMaybePark(t *testing.T) {
+	t.Parallel()
 	t.Run("inbox changed wakes parked child", func(t *testing.T) {
 		h, _ := agentHarness(t, func(o *Options) { o.ParkIdleChildren = true })
 		a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
@@ -101,6 +102,7 @@ func TestInboxChangedWakesParkedChildAndRacesWithMaybePark(t *testing.T) {
 // AdmitCompletion detects c.parkedOut, rehydrates the child, and delivers the
 // completion notice to the new live incarnation.
 func TestAdmitCompletionRetriesAcrossMaybePark(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var hooked atomic.Bool
@@ -166,6 +168,7 @@ func TestAdmitCompletionRetriesAcrossMaybePark(t *testing.T) {
 // closeCascade, the admission fence aborts expiry so neither the descendant's
 // fresh work nor its ancestor is deleted.
 func TestExpiryAbortsWhenParkedDescendantWakesBeforeCloseCascade(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock()
 	var wakeOnce atomic.Bool
 	woke := make(chan struct{})
@@ -309,6 +312,7 @@ func (f *fakeParkedMailWatcher) residentCounts() (active, stopped int) {
 // on r.wg, and late/concurrent parked-mail wake callbacks cannot race r.wg.Add
 // against r.wg.Wait.
 func TestRunnerCloseCancelsParkedWatchesAndFencesLateWakeCallbacks(t *testing.T) {
+	t.Parallel()
 	mail := &fakeParkedMailWatcher{}
 	h, _ := agentHarness(t, func(o *Options) {
 		o.ParkIdleChildren = true
@@ -363,6 +367,7 @@ func TestRunnerCloseCancelsParkedWatchesAndFencesLateWakeCallbacks(t *testing.T)
 // resident conversation parks between conv lookup and wmu+mu admission,
 // rehydrating the child without returning errUnknown or invoking write twice.
 func TestPageInputRetriesAcrossPark(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var hooked atomic.Bool
@@ -428,6 +433,7 @@ func TestPageInputRetriesAcrossPark(t *testing.T) {
 // descendant between planExpiry and closeExpiryCascade invalidates the
 // snapshotted sends/lastTurnID incarnation and aborts expiry.
 func TestExpiryAbortsOnSameSecondCompletedTurn(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock()
 	var ranOnce atomic.Bool
 	raced := make(chan struct{})
@@ -491,6 +497,7 @@ func TestExpiryAbortsOnSameSecondCompletedTurn(t *testing.T) {
 //   - Out-of-band direct wsinbox.Send written before expiry commits is caught by
 //     hasFreshDiskHeldLocked under c.wmu+c.mu so expiry aborts without dropHeld.
 func TestPageInputAndDashboardChildMessageRacingExpiryNeverDropInput(t *testing.T) {
+	t.Parallel()
 	t.Run("direct PageInput commits before expiry acquires wmu", func(t *testing.T) {
 		clk := newTestClock()
 		var ranOnce atomic.Bool
@@ -649,6 +656,7 @@ func TestPageInputAndDashboardChildMessageRacingExpiryNeverDropInput(t *testing.
 //     leftover parkStop), and a stale callback from gen 1 cannot spuriously wake
 //     the gen 3 parked incarnation.
 func TestWatchParkedAfterUnparkDetachedStopDoesNotLeakOrBreakFuturePark(t *testing.T) {
+	t.Parallel()
 	watchEntered := make(chan struct{})
 	watchRelease := make(chan struct{})
 	var blockedFirst atomic.Bool
@@ -734,6 +742,7 @@ func TestWatchParkedAfterUnparkDetachedStopDoesNotLeakOrBreakFuturePark(t *testi
 //   - If the expiry cascade aborts (e.g., input arrives on root), the waiting
 //     AgentSpawn unblocks and succeeds cleanly.
 func TestExpiryCascadeFencesConcurrentChildSpawn(t *testing.T) {
+	t.Parallel()
 	t.Run("spawn during completing expiry returns errClosed with no orphan child", func(t *testing.T) {
 		clk := newTestClock()
 		var ranOnce atomic.Bool
@@ -844,6 +853,7 @@ func TestExpiryCascadeFencesConcurrentChildSpawn(t *testing.T) {
 // ended the conversation loop, installMailStop immediately stops the returned
 // handle under c.mu synchronization with zero data races and zero leaked watches.
 func TestResidentMailWatchDoesNotLeakOnRapidCloseOrPark(t *testing.T) {
+	t.Parallel()
 	t.Run("rapid Close while Mail.Watch is in flight", func(t *testing.T) {
 		watchEntered := make(chan struct{})
 		watchRelease := make(chan struct{})
@@ -1010,6 +1020,7 @@ func TestResidentMailWatchDoesNotLeakOnRapidCloseOrPark(t *testing.T) {
 // selection.admission.Lock while expiry waits for the parent's loop to close
 // the barrier — a 3-way deadlock.
 func TestDirectSpawnSetPermissionLevelAndExpiryNoDeadlock(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock()
 	var ranOnce atomic.Bool
 	var h *harness

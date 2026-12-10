@@ -4,10 +4,13 @@ package wsagent
 // A fresh conversation (including daemon restore) starts with no known values.
 // Epoch changes discard them before the continuation prompt is constructed.
 type compactionAmbientState struct {
-	compactions int
-	values      map[string]bool
-	pending     map[string]bool
-	steers      map[string]map[string]bool
+	address        string
+	pendingAddress string
+	steerAddresses map[string]string
+	compactions    int
+	values         map[string]bool
+	pending        map[string]bool
+	steers         map[string]map[string]bool
 }
 
 func (c *conv) compactionAmbientSteerQueued(id string) {
@@ -33,6 +36,7 @@ func (c *conv) compactionAmbientSteerQueued(id string) {
 		}
 		if !found {
 			delete(s.steers, old)
+			delete(s.steerAddresses, old)
 		}
 	}
 	if s.pending != nil {
@@ -40,6 +44,11 @@ func (c *conv) compactionAmbientSteerQueued(id string) {
 			s.steers = make(map[string]map[string]bool)
 		}
 		s.steers[id] = s.pending
+		if s.steerAddresses == nil {
+			s.steerAddresses = make(map[string]string)
+		}
+		s.steerAddresses[id] = s.pendingAddress
+		s.pendingAddress = ""
 		s.pending = nil
 	}
 }
@@ -49,6 +58,7 @@ func (c *conv) dropAmbientSteer(id string) {
 		return
 	}
 	delete(c.compactionAmbient.steers, id)
+	delete(c.compactionAmbient.steerAddresses, id)
 }
 
 func (c *conv) compactionAmbientSteerAccepted(id string) {
@@ -60,6 +70,10 @@ func (c *conv) compactionAmbientSteerAccepted(id string) {
 		for key, value := range values {
 			s.values[key] = value
 		}
+		if address := s.steerAddresses[id]; address != "" {
+			s.address = address
+		}
+		delete(s.steerAddresses, id)
 		delete(s.steers, id)
 	}
 }
@@ -88,15 +102,24 @@ func (s *compactionAmbientState) delta(key string, active bool, on, off string) 
 const parallelWorktreeInactiveDirective = "Parallel worktree mode is no longer active for this worktree; normal branch switching in this worktree is permitted again."
 
 func (c *conv) compactionAmbientBlock() string {
-	if !c.rec.Lead {
-		return ""
-	}
 	epoch, _ := c.compactionCount()
 	if c.compactionAmbient.compactions != epoch {
 		c.compactionAmbient = compactionAmbientState{compactions: epoch}
 	}
-	return c.compactionAmbient.delta("parallel-worktree", c.parallelWorktree,
+	address := c.sessionAddressDirective()
+	if !c.rec.Lead {
+		// Ensure durable steer receipts retain address-only worker directives.
+		if c.compactionAmbient.pending == nil {
+			c.compactionAmbient.pending = make(map[string]bool)
+		}
+		return address
+	}
+	parallel := c.compactionAmbient.delta("parallel-worktree", c.parallelWorktree,
 		ParallelWorktreeDirective, parallelWorktreeInactiveDirective)
+	if address != "" && parallel != "" {
+		return address + "\n" + parallel
+	}
+	return address + parallel
 }
 
 // compactionAmbientSettled commits only accepted input. A rejected steer or
@@ -104,6 +127,9 @@ func (c *conv) compactionAmbientBlock() string {
 func (c *conv) compactionAmbientSettled(sent bool) {
 	s := &c.compactionAmbient
 	if sent {
+		if s.pendingAddress != "" {
+			s.address = s.pendingAddress
+		}
 		if s.values == nil {
 			s.values = make(map[string]bool)
 		}
@@ -112,4 +138,5 @@ func (c *conv) compactionAmbientSettled(sent bool) {
 		}
 	}
 	s.pending = nil
+	s.pendingAddress = ""
 }

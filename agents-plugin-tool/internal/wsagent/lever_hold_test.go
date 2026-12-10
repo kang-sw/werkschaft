@@ -109,6 +109,7 @@ func heldThrough(t *testing.T, h *leadHarness, id, holder, what string) {
 // until that compaction starts, and go as one turn when the compaction's own
 // turn ends: the held follow-up comes after the compaction (Decision 7).
 func TestLeverHoldWaitsForTheCompaction(t *testing.T) {
+	t.Parallel()
 	ll := readLeverLines(t)
 	h, timers := leverHarness(t)
 	id, holder, key := leverTurn(t, h, ll)
@@ -148,6 +149,7 @@ func TestLeverHoldWaitsForTheCompaction(t *testing.T) {
 // TestLeverHoldCapReleases: with no compaction start, the cap releases what
 // waited.
 func TestLeverHoldCapReleases(t *testing.T) {
+	t.Parallel()
 	ll := readLeverLines(t)
 	h, timers := leverHarness(t)
 	id, holder, _ := leverTurn(t, h, ll)
@@ -162,6 +164,7 @@ func TestLeverHoldCapReleases(t *testing.T) {
 // turn (its aborted_* result), and a lever turn the runner interrupted
 // itself deliver queued input at their end as before.
 func TestLeverHoldNotArmed(t *testing.T) {
+	t.Parallel()
 	ll := readLeverLines(t)
 	aborted := func() string {
 		var m map[string]any

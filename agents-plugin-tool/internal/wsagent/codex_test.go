@@ -99,6 +99,7 @@ func codexBatches(t *testing.T, events []Event) []wireBatch {
 }
 
 func TestCodexMapperRecordedLeadSession(t *testing.T) {
+	t.Parallel()
 	r := feedCodexFixture(t, "codex-0.160.0-lead-session.jsonl")
 	turns := codexTurns(r.events)
 	if len(turns) != 5 {
@@ -183,6 +184,7 @@ func TestCodexMapperRecordedLeadSession(t *testing.T) {
 // command completion must emit nothing, and each live tool update must
 // precede the recorded turn boundary that follows it.
 func TestCodexMapperRecordedToolOrdering(t *testing.T) {
+	t.Parallel()
 	msgs := readCodexFixture(t, "codex-0.160.0-lead-session.jsonl")
 	r := newCodexRun("")
 	for _, msg := range msgs {
@@ -254,6 +256,7 @@ func TestCodexMapperRecordedToolOrdering(t *testing.T) {
 }
 
 func TestCodexMapperRecordedResumeAndStaleApproval(t *testing.T) {
+	t.Parallel()
 	r := feedCodexFixture(t, "codex-0.160.0-resume.jsonl")
 	if turns := codexTurns(r.events); len(turns) != 3 {
 		t.Fatalf("foreign subagent turn must not end the lead turn: %d", len(turns))
@@ -292,6 +295,7 @@ func TestCodexMapperRecordedResumeAndStaleApproval(t *testing.T) {
 // Synthetic notifications supplement the recorded streams with negative
 // cases and provider failures not present in those recordings.
 func TestCodexMapperSyntheticFilteringAndErrors(t *testing.T) {
+	t.Parallel()
 	r := newCodexRun("s")
 	r.feed(`{"method":"turn/started","params":{"threadId":"s","turn":{"id":"t"}}}`)
 	for _, line := range []string{
@@ -339,6 +343,7 @@ func TestCodexMapperSyntheticFilteringAndErrors(t *testing.T) {
 }
 
 func TestCodexMapperSyntheticBinaryApprovals(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request"} {
 		for _, id := range []string{`7`, `"7"`} {
 			for _, allow := range []bool{true, false} {
@@ -391,6 +396,7 @@ func TestCodexMapperSyntheticBinaryApprovals(t *testing.T) {
 }
 
 func TestCodexMapperSyntheticUnsupportedRequests(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ method, thread, turn, message string }{
 		{"item/tool/requestUserInput", "s", "t", claudeChatOnlyDenial},
 		{"mcpServer/elicitation/request", "s", "t", claudeChatOnlyDenial},
@@ -428,6 +434,7 @@ func TestCodexMapperSyntheticUnsupportedRequests(t *testing.T) {
 // (including an MCP tool-call elicitation) is declined by the mapper and the
 // runner sees no approval event.
 func TestCodexMapperReadOnlyWorkerDeclinesApprovals(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request"} {
 		t.Run(method, func(t *testing.T) {
 			r := newCodexRun("s")
@@ -452,6 +459,7 @@ func TestCodexMapperReadOnlyWorkerDeclinesApprovals(t *testing.T) {
 }
 
 func TestCodexMapperSyntheticInitShapeAndRecovery(t *testing.T) {
+	t.Parallel()
 	r := newCodexRun("")
 	bad := r.feed(`{"id":"wsc/open/e/1","result":{"thread":{}}}`)
 	if len(bad) != 0 || r.answers["wsc/open/e/1"].ok {
@@ -478,6 +486,7 @@ func TestCodexMapperSyntheticInitShapeAndRecovery(t *testing.T) {
 }
 
 func TestCodexCompactionRequiresNativeCompletion(t *testing.T) {
+	t.Parallel()
 	r := newCodexRun("s")
 	r.feed(`{"method":"turn/started","params":{"threadId":"s","turn":{"id":"t"}}}`)
 	r.feed(`{"method":"item/started","params":{"threadId":"s","turnId":"t","item":{"id":"c","type":"contextCompaction"}}}`)
@@ -524,6 +533,7 @@ func TestCodexModelsSyntheticAdvertisedEfforts(t *testing.T) {
 // token usage and rate limits as separate notifications: each status event
 // must carry the other half or the limits notification wipes the context.
 func TestCodexStatusKeepsContextAcrossLimits(t *testing.T) {
+	t.Parallel()
 	r := newCodexRun("s")
 	r.feed(`{"method":"turn/started","params":{"threadId":"s","turn":{"id":"t"}}}`)
 	// codex-cli 0.170.0 shape: total/last breakdowns plus modelContextWindow.
@@ -547,6 +557,7 @@ func TestCodexStatusKeepsContextAcrossLimits(t *testing.T) {
 }
 
 func TestCodexMapperFileChangeArgsPreview(t *testing.T) {
+	t.Parallel()
 	extractLastCall := func(t *testing.T, events []Event) wireCall {
 		t.Helper()
 		for i := len(events) - 1; i >= 0; i-- {

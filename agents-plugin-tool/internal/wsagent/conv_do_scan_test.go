@@ -119,6 +119,7 @@ func scanPackage(t *testing.T, wantTests bool, scan func(*token.FileSet, *ast.Fi
 // t.Fatal there Goexits the loop, so tests copy values out inside do and
 // assert on the test goroutine.
 func TestDoCallbacksNeverExitTheLoopGoroutine(t *testing.T) {
+	t.Parallel()
 	if found := scanPackage(t, true, doCallbackTestExits); len(found) > 0 {
 		t.Fatalf("testing exit calls inside conv.do callbacks (copy the value out and assert on the test goroutine):\n%s", strings.Join(found, "\n"))
 	}
@@ -151,6 +152,7 @@ func TestDoCallbacksNeverExitTheLoopGoroutine(t *testing.T) {
 // or a copy in a loop handler not reached through do, and single-field reads
 // of loop-written fields stay unlocked by design.
 func TestDoCallbacksPassNoRecordFieldAsCallArgument(t *testing.T) {
+	t.Parallel()
 	if found := scanPackage(t, false, doCallbackRecordCopies); len(found) > 0 {
 		t.Fatalf("conv.do callbacks pass the conversation's record field as a call argument, copying it without mu (use c.record()):\n%s", strings.Join(found, "\n"))
 	}

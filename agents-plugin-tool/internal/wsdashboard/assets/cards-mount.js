@@ -253,7 +253,7 @@
     exportViewState: exportViewState, importViewState: importViewState,
     scrollTrack: scrollTrack, scrollHide: scrollHide, scrollFill: scrollFill, scrollState: scrollState, scrollResume: scrollResume, scrollForget: scrollForget,
     frameBind: frameBind, frameUnbind: frameUnbind, frameRestore: frameRestore, frameState: frameState,
-    viewLive: viewLive,
+    viewLive: viewLive, viewRetarget: viewRetarget,
     explorerViewState: explorerViewState, restoreExplorerView: restoreExplorerView, restoreInlineView: restoreInlineView,
     icon: licon,
     cursor: function () { return G.normCursor(galCursor); },
@@ -305,7 +305,26 @@
       cvMount();
       sync();
       cvLoading = false;
-      cards.slice().forEach(function (c) { if (c.k.unpinCloses && !docked(c)) c.close(); });
+      var unpinGuarded = [];
+      cards.slice().forEach(function (c) {
+        if (!c.k.unpinCloses || docked(c)) return;
+        if (c.k.closing && (c.kind !== "preview" || (window.WsPreview && window.WsPreview.isDirty && window.WsPreview.isDirty(c)))) {
+          unpinGuarded.push(c);
+        } else {
+          c.close();
+        }
+      });
+      if (unpinGuarded.length) {
+        var unpinEpoch = mountEpoch, unpinOwner = opt;
+        unpinGuarded.reduce(function (chain, c) {
+          return chain.then(function () {
+            if (unpinEpoch !== mountEpoch || unpinOwner !== opt || c.disposed) return;
+            return Promise.resolve(c.k.closing(c)).then(function (go) {
+              if (unpinEpoch === mountEpoch && unpinOwner === opt && !c.disposed && go !== false && go !== "pending") c.close();
+            });
+          });
+        }, Promise.resolve());
+      }
       cards.forEach(function (c) { c.paint(); });
       onCardsMountGlobal(first);
       board.insertBefore(toolbar, board.firstChild);

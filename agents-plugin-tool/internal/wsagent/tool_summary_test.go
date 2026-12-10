@@ -9,6 +9,7 @@ import (
 )
 
 func TestArgsPreviewPrefersToolSummary(t *testing.T) {
+	t.Parallel()
 	for _, key := range wslive.ToolSummaryKeys {
 		raw, err := json.Marshal(map[string]any{key: "  Explain this call  ", "command": "echo unrelated", "path": "/other"})
 		if err != nil {

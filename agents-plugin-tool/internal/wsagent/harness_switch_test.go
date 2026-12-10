@@ -291,6 +291,7 @@ func (e *switchTestEnv) httpSwitch(id string, body any, trusted, own bool) *http
 }
 
 func TestSwitchHarnessIdleLeadAndPostSwitchState(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{Model: "claude-opus-4-6", Effort: "high"})
 	env.sendAndSettle(st.ID, "remember alpha-secret", env.claude, "claude-sid-1")
@@ -459,6 +460,7 @@ func TestSwitchHarnessIdleLeadAndPostSwitchState(t *testing.T) {
 }
 
 func TestSwitchHarnessWhenProcNil(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{})
 	env.sendAndSettle(st.ID, "first turn before death", env.claude, "claude-sid-dead")
@@ -494,6 +496,7 @@ func TestSwitchHarnessWhenProcNil(t *testing.T) {
 }
 
 func TestSwitchHarnessRollbackOnStartAndAuditFailure(t *testing.T) {
+	t.Parallel()
 	t.Run("start_failure_rolls_back_even_after_spawned_and_plugin_warning", func(t *testing.T) {
 		env := newSwitchTestEnv(t, nil)
 		st := env.createLead(BackendClaude, LeadOptions{Model: "claude-opus-4-6"})
@@ -772,6 +775,7 @@ func TestSwitchHarnessRollbackOnStartAndAuditFailure(t *testing.T) {
 }
 
 func TestSwitchHarnessBusyAndQuotaContinuationGuards(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{})
 	env.sendAndSettle(st.ID, "seed", env.claude, "claude-sid-busy")
@@ -858,6 +862,7 @@ func TestSwitchHarnessBusyAndQuotaContinuationGuards(t *testing.T) {
 }
 
 func TestSwitchHarnessConsumesQueuedCompactPending(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	st := env.createLead(BackendClaude, LeadOptions{})
 	env.sendAndSettle(st.ID, "before compact pending", env.claude, "claude-sid-cp")
@@ -917,6 +922,7 @@ func TestSwitchHarnessConsumesQueuedCompactPending(t *testing.T) {
 }
 
 func TestSwitchHarnessValidationAndDefaults(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
 		codex := regs[BackendCodex]
 		codex.Backend = &admittingSwitchBackend{
@@ -996,6 +1002,7 @@ func TestSwitchHarnessValidationAndDefaults(t *testing.T) {
 }
 
 func TestSwitchHarnessPermission1838(t *testing.T) {
+	t.Parallel()
 	t.Run("explicit_selection_carries_over_and_unsupported_refuses_before_retire", func(t *testing.T) {
 		env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
 			// Make agy NOT support PermissionFull so we can verify 400 refusal before retire.
@@ -1147,6 +1154,7 @@ func TestSwitchHarnessPermission1838(t *testing.T) {
 }
 
 func TestSwitchCompanionHarnessAndHasUsableHarness(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
 		agy := regs[BackendAgy]
 		agy.WorkerCapable = false
@@ -1303,6 +1311,7 @@ func TestSwitchCompanionHarnessAndHasUsableHarness(t *testing.T) {
 }
 
 func TestSupportChoicesHarnessSwitchFlag(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	sup := NewSupport(SupportOptions{
 		Runner: env.runner,
@@ -1333,6 +1342,7 @@ func TestSupportChoicesHarnessSwitchFlag(t *testing.T) {
 }
 
 func TestHTTPHarnessSwitchRoute(t *testing.T) {
+	t.Parallel()
 	env := newSwitchTestEnv(t, nil)
 	lead := env.createLead(BackendClaude, LeadOptions{Model: "claude-opus-4-6"})
 	worker, err := env.runner.Create("agent-worker-claude", env.root)

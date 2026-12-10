@@ -179,6 +179,7 @@ func TestRegistrationChoicesOrderingAndSupportDefaults(t *testing.T) {
 }
 
 func TestRegistrationChoicesBackendRegistrationsDefensiveCopies(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{}
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{
 		"fixture": {
@@ -223,6 +224,7 @@ func TestRegistrationChoicesBackendRegistrationsDefensiveCopies(t *testing.T) {
 }
 
 func TestRegistrationChoicesCreateLeadAdmitsFakeProfile(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		modes []string

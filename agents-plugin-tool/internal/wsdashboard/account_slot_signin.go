@@ -28,7 +28,8 @@ const (
 )
 
 // accountSlotSignIn tracks one in-progress harness CLI slot sign-in across
-// HTTP requests (D14 + D18).
+// HTTP requests (D14 + D18). When both managers are locked, always acquire
+// slotSignIn.mu before harnessAuth.mu; never acquire them in reverse order.
 type accountSlotSignIn struct {
 	// mutationMu serializes start preparation with slot removal before cancel is armed.
 	mutationMu   sync.Mutex
@@ -266,6 +267,14 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if s.cancel != nil {
+		s.mu.Unlock()
+		accountError(w, http.StatusConflict, "sign_in_in_progress")
+		return
+	}
+	d.harnessAuth.mu.Lock()
+	harnessBusy := d.harnessAuth.cancel != nil
+	d.harnessAuth.mu.Unlock()
+	if harnessBusy {
 		s.mu.Unlock()
 		accountError(w, http.StatusConflict, "sign_in_in_progress")
 		return

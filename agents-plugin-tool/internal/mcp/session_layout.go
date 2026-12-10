@@ -474,6 +474,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	s.sublead.Delete(key)
 	s.boardExplorer.Delete(key)
 	s.policyParent.Delete(key)
+	s.playbookMarker.Delete(key)
 	s.clearLastTouched(key)
 	unlock, err := s.lockRecord(d, key)
 	if err == nil {
@@ -494,6 +495,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	}
 	if err != nil {
 		s.policyParent.Delete(key)
+		s.playbookMarker.Delete(key)
 		if c := s.recordCache(d); c != nil {
 			c.forgetKey(key)
 		}

@@ -45,7 +45,7 @@ var persistSystem = []string{
 // subst drive, a case or normalization spelling).
 type persistGuard struct{ lower []string }
 
-func newPersistGuard(homes []string, roots ...string) *persistGuard {
+func persistBases(homes []string) []string {
 	var bases []string
 	add := func(p string) {
 		if p = filepath.Clean(filepath.FromSlash(p)); p != "" && filepath.IsAbs(p) {
@@ -69,6 +69,11 @@ func newPersistGuard(homes []string, roots ...string) *persistGuard {
 			add(filepath.Join(dir, filepath.FromSlash(c.rel)))
 		}
 	}
+	return bases
+}
+
+func newPersistGuard(homes []string, roots ...string) *persistGuard {
+	bases := persistBases(homes)
 	g := &persistGuard{}
 	for _, b := range bases {
 		g.lower = append(g.lower, strings.ToLower(b))

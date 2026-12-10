@@ -42,6 +42,7 @@ func (h *leadHarness) caller(lead State) AgentCaller {
 }
 
 func TestAgentSpawnCapsAtAHostedLeadsLevel(t *testing.T) {
+	t.Parallel()
 	h, _ := agentLeadHarness(t)
 	spawn := func(caller AgentCaller, level PermissionLevel) (string, error) {
 		res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "x", Tier: "claude.small", Authority: string(level)})
@@ -96,6 +97,7 @@ func TestAgentSpawnCapsAtAHostedLeadsLevel(t *testing.T) {
 // A hosted lead that lowered its level refuses its sleeping child's wake;
 // the mail waits, and the wake after the lead's level is back takes it.
 func TestRefusedWakeUnderAHostedLead(t *testing.T) {
+	t.Parallel()
 	h, refusals := agentLeadHarness(t)
 	lead := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	res, err := h.runner.AgentSpawn(h.caller(lead), AgentSpawnRequest{Prompt: "work", Tier: "claude.small", Authority: "workdir-write"})
@@ -154,6 +156,7 @@ func TestRefusedWakeUnderAHostedLead(t *testing.T) {
 // A child whose wake was refused sleeps: its kept input holds no done turn
 // of its parent's. Deliver reports the refusal to the sender.
 func TestRefusedChildHoldsNoReportAndDeliverTellsTheSender(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, _ := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	a, b := settledPair(t, h)
@@ -188,6 +191,7 @@ func TestRefusedChildHoldsNoReportAndDeliverTellsTheSender(t *testing.T) {
 // agent-worker profiles run only through agent.spawn, with an authority:
 // a bare Runner.Spawn refuses them.
 func TestAgentWorkerProfilesNeedAgentSpawn(t *testing.T) {
+	t.Parallel()
 	h, _ := agentHarness(t, nil)
 	for _, profile := range []string{AgentWorkerProfile(BackendClaude), AgentWorkerProfile(BackendCodex)} {
 		parent := leadParent
@@ -197,6 +201,7 @@ func TestAgentWorkerProfilesNeedAgentSpawn(t *testing.T) {
 }
 
 func TestChildReportPublishesHeldFinalBeforeSuccessor(t *testing.T) {
+	t.Parallel()
 	h, got := agentHarness(t, nil)
 	lead := h.leadCaller()
 	parent, pp := h.agentRunning(lead, AgentSpawnRequest{Prompt: "parent work", Tier: "medium", Authority: "workdir-write"})
@@ -367,6 +372,7 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 // without permission.json (Pi children, non-parented conversations, hosted
 // top-level leads) keep working.
 func TestAgentChildMissingPermissionRecordFailsClosed(t *testing.T) {
+	t.Parallel()
 	refusals := &wakeRefusals{}
 	h, _ := agentHarness(t, func(o *Options) { o.WakeRefused = refusals.add })
 	lead := h.leadCaller()

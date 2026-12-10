@@ -10,6 +10,7 @@ import (
 )
 
 func TestResolveEphemeralAccountSlot(t *testing.T) {
+	t.Parallel()
 	registry := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(registry.Close)
 	dir := t.TempDir()
@@ -71,6 +72,7 @@ func TestResolveEphemeralAccountSlot(t *testing.T) {
 // The default retains CLI-managed auth on every OS; named slots still need
 // isolated credentials even when the default home has no credential file.
 func TestClaudeEphemeralDefaultAndNamedAuth(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	registry := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(registry.Close)

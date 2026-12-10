@@ -41,6 +41,7 @@ func assertNotExist(t *testing.T, path string) {
 }
 
 func TestRunnerSQLiteRecordsAndHolderCursorHotPath(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, snap := openCutoverTestMeta(t, h.dir)
 
@@ -154,6 +155,7 @@ func TestRunnerSQLiteRecordsAndHolderCursorHotPath(t *testing.T) {
 }
 
 func TestRunnerSQLitePermissionsFailClosedAndUnknownFields(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.PermissionLevels = LeadPermissionLevels()
@@ -233,6 +235,7 @@ func TestRunnerSQLitePermissionsFailClosedAndUnknownFields(t *testing.T) {
 }
 
 func TestRunnerSQLiteHireAndOnHiredCallback(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, snap := openCutoverTestMeta(t, h.dir)
 
@@ -291,6 +294,7 @@ func TestRunnerSQLiteHireAndOnHiredCallback(t *testing.T) {
 }
 
 func TestRunnerSQLiteRetiredPiLoadsClosedWithoutArchive(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, _ := openCutoverTestMeta(t, h.dir)
 
@@ -467,6 +471,7 @@ func TestSupportSQLiteDeferLoadAndKeyedWrites(t *testing.T) {
 }
 
 func TestRunnerCanForgetClosedNonMutatingAndOpenGuard(t *testing.T) {
+	t.Parallel()
 	h := newLeadHarness(t)
 	store, snap := openCutoverTestMeta(t, h.dir)
 
@@ -541,6 +546,7 @@ func TestRunnerCanForgetClosedNonMutatingAndOpenGuard(t *testing.T) {
 }
 
 func TestRunnerSetMetaAfterStartDoesNotLeakDurableStore(t *testing.T) {
+	t.Parallel()
 	runnerDir := t.TempDir()
 	r := NewRunner(Options{
 		Dir:      runnerDir,

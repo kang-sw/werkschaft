@@ -37,6 +37,8 @@ type LockWakeBody struct {
 	SyncDirs     []string            `json:"sync_dirs,omitempty"`
 	FetchPaths   []string            `json:"fetch_paths,omitempty"`
 	FetchStatus  *wslock.FetchStatus `json:"fetch_status,omitempty"`
+	Tier         string              `json:"tier,omitempty"`
+	BaseCapacity int                 `json:"base_capacity,omitempty"`
 	Capacity     int                 `json:"capacity,omitempty"`
 	Slot         int                 `json:"slot,omitempty"`
 	Slots        []int               `json:"slots,omitempty"`

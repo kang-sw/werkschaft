@@ -116,21 +116,21 @@ func TestWorkerCompactWithSummaryRereadAndAgendaHint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Plain string agenda_updates value fails with clear wrap-in-{value} hint
-	// and caches valid worker summary fields for retry.
+	// An explicit malformed wrapper still fails and caches valid worker summary
+	// fields for retry.
 	badResp := keyedCall(t, s, 1, key, "compact", map[string]any{
 		"summary": map[string]any{
 			"current_work": "editing compaction.go",
 			"next_step":    "run tests",
 			"reread":       []any{"internal/wsagent/compaction.go"},
 		},
-		"agenda_updates": map[string]any{"findings": "raw string"},
+		"agenda_updates": map[string]any{"findings": map[string]any{"merge": true}},
 	})
 	if !toolIsError(t, badResp) {
-		t.Fatalf("expected error on unwrapped agenda_updates: %s", badResp)
+		t.Fatalf("expected error on malformed agenda_updates wrapper: %s", badResp)
 	}
 	errText := toolText(t, badResp)
-	for _, want := range []string{`["findings"] must be null or`, `{"value": ...}`, "cached in server memory"} {
+	for _, want := range []string{`["findings"].value is required`, "cached in server memory"} {
 		if !strings.Contains(errText, want) {
 			t.Fatalf("error missing %q: %s", want, errText)
 		}

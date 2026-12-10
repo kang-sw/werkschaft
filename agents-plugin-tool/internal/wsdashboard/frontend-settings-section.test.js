@@ -1,6 +1,6 @@
 // The Settings section tab survives a layer (scope) switch: WsShell builds
 // the hrefs and records the tab in the page URL, and dashboard-settings.js
-// seeds both from ?section= with a fallback to workflow.
+// seeds both from ?section= with a fallback to account.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -87,10 +87,10 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
     ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.reject_bare_spawn_tier"]);
 });
 
-test("settingsHref names the section tab only when it is not the workflow default", () => {
+test("settingsHref names the section tab only when it is not the account default", () => {
   const shell = loadShell({});
   assert.equal(shell.settingsHref("global", "", "", ""), "/settings?scope=global");
-  assert.equal(shell.settingsHref("global", "", "", "", "workflow"), "/settings?scope=global");
+  assert.equal(shell.settingsHref("global", "", "", "", "account"), "/settings?scope=global");
   assert.equal(shell.settingsHref("session", "s1", "wt", "s1", "tier_routing"),
     "/settings?scope=session&target=s1&worktree=wt&session=s1&section=tier_routing");
 });
@@ -105,7 +105,7 @@ test("settingsScopeHref carries the selected section across global, project and 
     "/settings?scope=project&target=proj&worktree=wt&session=s1&section=voice");
   assert.equal(shell.settingsScopeHref("session", selection, projectFor),
     "/settings?scope=session&target=s1&worktree=wt&session=s1&section=voice");
-  selection.section = "workflow";
+  selection.section = "account";
   assert.equal(shell.settingsScopeHref("project", selection, projectFor),
     "/settings?scope=project&target=proj&worktree=wt&session=s1");
   delete selection.section;
@@ -119,8 +119,8 @@ test("settingsSame ignores the section unless the destination names one", () => 
   assert.equal(shell.settingsSame(cur, "/settings?scope=global&worktree=wt"), true);
   assert.equal(shell.settingsSame(cur, "/settings?scope=global&worktree=wt&section=voice"), true);
   assert.equal(shell.settingsSame(cur, "/settings?scope=global&worktree=wt&section=prompts"), false);
-  assert.equal(shell.settingsSame(cur, "/settings?scope=global&worktree=wt&section=workflow"), false);
-  assert.equal(shell.settingsSame("/settings?scope=global", "/settings?scope=global&section=workflow"), true);
+  assert.equal(shell.settingsSame(cur, "/settings?scope=global&worktree=wt&section=account"), false);
+  assert.equal(shell.settingsSame("/settings?scope=global", "/settings?scope=global&section=account"), true);
   assert.equal(shell.settingsSame(cur, "/settings?scope=project&target=p&worktree=wt"), false);
   assert.equal(shell.settingsSame(cur, "/settings?scope=global&worktree=wt#project=p"), false);
 });
@@ -147,9 +147,9 @@ test("settingsSelect replaces the page URL in place and tells the host once per 
   assert.equal(replaced.length, 1);
   assert.equal(posts.length, 1);
 
-  shell.settingsSelect(selection, "workflow", post);
+  shell.settingsSelect(selection, "account", post);
   assert.equal(replaced[1].url, "/settings?scope=repo&target=t&frame=1&modal=1#project=p");
-  shell.settingsSelect(selection, "workflow", post);
+  shell.settingsSelect(selection, "account", post);
   assert.equal(replaced.length, 2);
   assert.equal(posts.length, 2);
 });
@@ -172,15 +172,16 @@ test("the settings-section message is a known shell message with a string sectio
 
 // mount runs dashboard-settings.js up to scopeName against fake DOM, with
 // search the page URL and hasVoice/hasAccount deciding which tabs exist.
-function mount(search) {
+function mount(search, hasAccount = false) {
   const messages = [], replaced = [];
   const location = new URL(origin + "/settings" + search);
   const history = {state: null, replaceState(state, title, url) { replaced.push(url); }};
   const win = {
     parent: {location: {hash: ""}, document: {querySelectorAll: () => []}, postMessage: m => messages.push(m)},
-    WsSettingsCatalog: [], addEventListener() {}
+    WsSettingsCatalog: hasAccount ? [{key: "agent.werk_endpoints", control: "werk_endpoints"}] : [],
+    WsSettingsAccount: {create: () => ({})}, addEventListener() {}
   };
-  const view = {hasAttribute: () => false, querySelector: () => ({addEventListener() {}})};
+  const view = {hasAttribute: () => hasAccount, querySelector: () => ({addEventListener() {}})};
   const doc = {
     documentElement: {setAttribute() {}},
     querySelector: sel => (sel === "[data-settings-view]" ? view : null),
@@ -188,7 +189,7 @@ function mount(search) {
   };
   vm.runInNewContext(read("shell.js"), {window: win, URL, URLSearchParams, location, history});
   const source = read("dashboard-settings.js").split("  function scopeName(name)")[0] +
-    "window.testScopeHref = scopeHref; window.testSelection = selection; })();";
+    "function svgIcon() {} function request() {} function showTiers() {}" + read("dashboard-settings.js").match(/  function sectionVisible\(name\) \{[\s\S]*?\n  \}/)[0] + "window.testScopeHref = scopeHref; window.testSelection = selection; })();";
   vm.runInNewContext(source, {window: win, document: doc, location, history, URLSearchParams, Map, Set, Event: class {}});
   return {win, messages, replaced};
 }
@@ -204,18 +205,26 @@ test("dashboard-settings seeds the section from ?section= and carries it in laye
   assert.deepEqual(m.messages, []);
 });
 
-test("an unknown or unavailable section falls back to workflow and fixes the URL", () => {
-  for (const section of ["voice", "account", "nonsense"]) {
-    const m = mount("?scope=global&section=" + section + "&frame=1");
-    assert.equal(m.win.testSelection.section, "workflow", section);
+test("an unknown or unavailable section falls back to account and fixes the URL", () => {
+  for (const section of ["voice", "extensions", "nonsense"]) {
+    const m = mount("?scope=global&section=" + section + "&frame=1", true);
+    assert.equal(m.win.testSelection.section, "account", section);
     assert.equal(new URL(m.win.testScopeHref("global"), origin).searchParams.has("section"), false, section);
     assert.equal(m.replaced.length, 1, section);
     assert.equal(new URL(m.replaced[0], origin).searchParams.has("section"), false, section);
-    assert.deepEqual(m.messages.map(x => [x.wsShell, x.section]), [["settings-section", "workflow"]], section);
+    assert.deepEqual(m.messages.map(x => [x.wsShell, x.section]), [["settings-section", "account"]], section);
   }
-  const bare = mount("?scope=global&frame=1");
-  assert.equal(bare.win.testSelection.section, "workflow");
+  const bare = mount("?scope=global&frame=1", true);
+  assert.equal(bare.win.testSelection.section, "account");
   assert.deepEqual(bare.messages, []);
+});
+
+test("missing Account falls back to the first visible tab", () => {
+  for (const section of ["", "account", "voice", "nonsense"]) {
+    const m = mount("?scope=global&frame=1&section=" + section);
+    assert.equal(m.win.testSelection.section, "tiers");
+    assert.equal(new URL(m.win.testScopeHref("global"), origin).searchParams.get("section"), "tiers");
+  }
 });
 
 test("supervisor shortcut opens Tier Routing with search and filters cleared", () => {
@@ -245,7 +254,7 @@ test("legacy profiles URL opens execution and carries the canonical section into
   assert.equal(new URL(m.win.testScopeHref("global"), origin).searchParams.get("section"), "execution");
 });
 
-for (const section of ["tiers", "agents", "tier_routing"]) {
+for (const section of ["workflow", "tiers", "agents", "tier_routing"]) {
   test(`settings deep link preserves ${section}`, () => {
     const shell = loadShell({}, {});
     assert.equal(shell.settingsHref("global", "", "", "", section), `/settings?scope=global&section=${section}`);
