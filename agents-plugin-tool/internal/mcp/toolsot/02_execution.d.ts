@@ -40,7 +40,7 @@ declare namespace ws {
     /**
      * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * @brief Run Bash via cmd. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
     function shell(args: {
       /** Session key. */
@@ -80,7 +80,7 @@ declare namespace ws {
     /**
      * Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * @brief Run exe and args. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */
     function run(args: {
       /** Program on PATH or path. */
@@ -455,7 +455,7 @@ declare namespace ws {
     /**
      * Fetch one public HTTP or HTTPS URL and return bounded readable text (HTML reduced to text, private and loopback addresses refused, no cookies or credentials sent).
      * @tier 2
-     * @brief Fetch one public HTTP or HTTPS URL and return bounded readable text (HTML reduced to text, private and loopback addresses refused, no cookies or credentials sent).
+     * @brief Fetch one public HTTP or HTTPS URL and return bounded readable text.
      */
     function fetch(args: {
       /**
