@@ -25,7 +25,7 @@
   function effectJump(topicID, id, done, opts) {
     if (typeof topicID !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(topicID) ||
         typeof id !== "string" || (id !== topicID && !/^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(id))) return;
-    var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false, stubWaited = false;
+    var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false, stubWaited = false, bodyAttempt = {}, bodyFailed = false;
     // opts.quiet (a re: chip) keeps the board panel closed, as the board's own chip does.
     // opts.boardWide lets a re: chip land on a pinned panel version in another topic.
     var quiet = !!(opts && opts.quiet), boardWide = !!(opts && opts.boardWide), lopts = quiet ? { quiet: true } : undefined;
@@ -185,6 +185,18 @@
         // so stashed revisions, live rows, and inert history gaps exist in DOM.
         if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) {
           window.WsBoardAnchor.hydrate(topic, { immediate: true });
+        }
+        // An evicted body hydrates asynchronously through the stub queue.
+        // Retry under this jump's epoch before declaring its entry absent.
+        if (id !== topicID && topic.hasAttribute("data-wb-stub") && !bodyFailed && typeof boardStubWait === "function") {
+          var bodyWait = boardStubWait(bodyAttempt);
+          if (bodyWait) {
+            bodyWait.then(function (n) {
+              bodyFailed = !n;
+              if (epoch === effectJumpEpoch) reveal();
+            });
+            return;
+          }
         }
         var target = topic, loaded = false;
         if (id !== topicID) {

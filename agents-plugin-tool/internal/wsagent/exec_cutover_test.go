@@ -19,6 +19,27 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+func TestExecCutoverPromptWordingPromotesLockedWithoutLocalNames(t *testing.T) {
+	for name, prompt := range map[string]string{
+		"agy instruction": agyExecCutoverInstruction,
+		"continuation":    execCutoverContinuation,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(prompt, "exec_locked") {
+				t.Fatalf("prompt lacks exec_locked: %q", prompt)
+			}
+			for _, forbidden := range []string{"lane", "w5090", "libhbs", "devenv"} {
+				if strings.Contains(prompt, forbidden) {
+					t.Fatalf("prompt contains forbidden %q: %q", forbidden, prompt)
+				}
+			}
+		})
+	}
+	if !strings.Contains(agyExecCutoverInstruction, "exec.lock_profiles") {
+		t.Fatalf("agy instruction lacks configured exec.lock_profiles guidance: %q", agyExecCutoverInstruction)
+	}
+}
+
 // claudeFixtureInits reads the trimmed system/init lines of a fixture,
 // skipping its comment lines.
 func claudeFixtureInits(t *testing.T, name string) []claudeInit {
@@ -259,6 +280,12 @@ func writeClaudeCutoverConfig(t *testing.T, h *leadHarness, values map[string]st
 	writeOverrides(t, filepath.Join(h.opts.Config.ConfigHome, "config.json"), all)
 }
 
+// harnessBinary uses the same resolver as the fake holder launch. In particular,
+// Windows must not look up the nonexistent fixture command on the host PATH.
+func (h *leadHarness) harnessBinary(backend string) string {
+	return harnessBinaryOfFor(h.opts.Backends[backend], h.opts.lookPath, h.opts.binaryResolver)
+}
+
 // seedHarnessVersions saves the harness versions a predecessor daemon's
 // processes reported, each from the binary h's backend launches, as a
 // runner over h.dir reads them.
@@ -266,7 +293,7 @@ func seedHarnessVersions(t *testing.T, h *leadHarness, versions map[string]strin
 	t.Helper()
 	var b strings.Builder
 	for backend, version := range versions {
-		raw, err := json.Marshal(harnessSeen{Backend: backend, Version: version, Binary: harnessBinaryOf(h.opts.Backends[backend])})
+		raw, err := json.Marshal(harnessSeen{Backend: backend, Version: version, Binary: h.harnessBinary(backend)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -367,7 +394,7 @@ func TestExecCutoverDecisionAtAHostedLeadStart(t *testing.T) {
 	writeClaudeCutoverConfig(t, h, nil)
 
 	// A harness version older than the verified one keeps native tools.
-	claudeBinary := harnessBinaryOf(h.opts.Backends[BackendClaude])
+	claudeBinary := h.harnessBinary(BackendClaude)
 	h.runner.noteHarnessVersion(BackendClaude, "2.1.326", claudeBinary)
 	old := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
 	if _, rec = leadLaunch(t, h, old.ID); rec.ExecCutoverHolder != "" {
@@ -454,7 +481,7 @@ func TestClaudeExecCutoverDefaultsOn(t *testing.T) {
 	}
 	codex := c.record()
 	codex.Backend = BackendCodex
-	if on, why := c.execCutoverFor(codex, Profile{}, execCutoverInputs{binding: true, binary: harnessBinaryOf(h.opts.Backends[BackendCodex])}); !on {
+	if on, why := c.execCutoverFor(codex, Profile{}, execCutoverInputs{binding: true, binary: h.harnessBinary(BackendCodex)}); !on {
 		t.Fatalf("the Claude switch gates Codex: %s", why)
 	}
 
@@ -503,7 +530,7 @@ func TestExecCutoverExclusions(t *testing.T) {
 	leadLaunch(t, h, st.ID)
 	c := h.runner.conv(st.ID)
 	rec := c.record()
-	binary := harnessBinaryOf(h.opts.Backends[BackendClaude])
+	binary := h.harnessBinary(BackendClaude)
 	bound := execCutoverInputs{binding: true, binary: binary}
 	if on, why := c.execCutoverFor(rec, Profile{}, bound); !on {
 		t.Fatalf("lead with binding: %s", why)
@@ -517,7 +544,7 @@ func TestExecCutoverExclusions(t *testing.T) {
 	// leaves it nothing to read with.
 	codexWorker := worker
 	codexWorker.Backend = BackendCodex
-	codexBound := execCutoverInputs{binding: true, binary: harnessBinaryOf(h.opts.Backends[BackendCodex])}
+	codexBound := execCutoverInputs{binding: true, binary: h.harnessBinary(BackendCodex)}
 	if on, why := c.execCutoverFor(codexWorker, Profile{WSTools: append([]string{"exec.shell"}, CodexReadWSTools[:2]...)}, codexBound); on || !strings.Contains(why, "no fs.list") {
 		t.Fatalf("codex worker without fs.list: %v %s", on, why)
 	}

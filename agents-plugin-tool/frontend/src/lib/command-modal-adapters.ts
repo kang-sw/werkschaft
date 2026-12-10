@@ -23,6 +23,8 @@ export interface BoardIndexRow {
 }
 
 export interface BoardPaletteBridge {
+  beginSearch?(): void;
+  endSearch?(): void;
   rows(): BoardIndexRow[];
   hydrate(onUpdate: (rows: BoardIndexRow[]) => void): Promise<void>;
   pick(row: BoardIndexRow, opts?: { keep?: boolean }): void;

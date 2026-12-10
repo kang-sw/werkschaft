@@ -74,6 +74,7 @@
         list.forEach(function (r) {
           var state = b.nodes.get(r.target);
           if (!state) return;
+          frameCapBand(r.target, r.isIntersecting, state.near);
           state.near = r.isIntersecting;
           if (state.near && frameShown(r.target)) {
             wakeFrames(r.target.parentNode);
@@ -88,7 +89,7 @@
           if (b.nodes.has(f) && !r.isIntersecting && f.tagName === "IFRAME"
               && f !== doc.activeElement) unmountFrame(f);
         });
-      }, { root: scroller, rootMargin: (8 * h) + "px 0px" });
+      }, { root: scroller, rootMargin: (3 * h) + "px 0px" });
       b.nodes.forEach(function (_, f) { b.near.observe(f); b.far.observe(f); });
     }
     function initialize() {

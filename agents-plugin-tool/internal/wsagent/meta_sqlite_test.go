@@ -123,11 +123,14 @@ func TestRunnerSQLiteRecordsAndHolderCursorHotPath(t *testing.T) {
 		t.Fatalf("shared store closed by Runner.Close: %v", err)
 	}
 
-	// Restart a fresh Runner from SQLite snapshot (with zero agent.json on disk).
+	// Verify SQLite restoration before the holder census correctly retires
+	// holder-alpha, which this storage-only fixture never actually spawned.
+	entered, release := h.gateScan()
 	r2 := NewRunner(h.opts)
 	r2.SetMeta(store, snap2)
 	r2.Start(nil)
-	defer r2.Close()
+	defer func() { release(); r2.Close() }()
+	wait(t, "restart holder census waits", entered)
 
 	rec2, ok := r2.RecordByReplyID(st.ID)
 	if !ok {
@@ -139,6 +142,7 @@ func TestRunnerSQLiteRecordsAndHolderCursorHotPath(t *testing.T) {
 	assertNotExist(t, filepath.Join(sessDir, recordFileName))
 
 	// Close and ForgetClosed deletes session rows in SQLite.
+	release()
 	if _, err := r2.CloseConversation(st.ID); err != nil {
 		t.Fatalf("CloseConversation: %v", err)
 	}

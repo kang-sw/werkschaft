@@ -88,14 +88,22 @@
     let seen = false;
 
     function read(fragment, activeRid, baseline) {
-      const nodes = fragment.querySelectorAll(railRowSelector), next = new Map();
+      // WsRail snapshots carry the same facts as DOM rows; parent follows
+      // the current shell slot, while title is the pristine row's raw text.
+      const nodes = Array.isArray(fragment.rows) ? fragment.rows : Array.from(fragment.querySelectorAll(railRowSelector), row => ({
+        rid: row.dataset.rid, inactive: row.matches(".ended, .stopped, .archived"),
+        ended: row.matches(".ended, .stopped"), ap: row.hasAttribute("data-ap"),
+        parent: row.closest(".rkids")?.dataset.parent, busy: row.dataset.busy === "1",
+        top: !row.hasAttribute("data-g"), active: row.dataset.active === "1",
+        kap: !!row.querySelector(".kap"), err: !!row.querySelector(".hb.err"),
+        asks: row.dataset.asks === undefined ? null : row.dataset.asks, title: row
+      })), next = new Map();
       const childApprovals = new Set();
       inactiveRids = new Set();
       for (const row of nodes) {
-        if (row.dataset.rid && row.matches(".ended, .stopped, .archived")) inactiveRids.add(row.dataset.rid);
-        if (!row.matches(".ended, .stopped") && row.hasAttribute("data-ap")) {
-          const parent = row.closest(".rkids")?.dataset.parent;
-          if (parent) childApprovals.add(parent);
+        if (row.rid && row.inactive) inactiveRids.add(row.rid);
+        if (!row.ended && row.ap) {
+          if (row.parent) childApprovals.add(row.parent);
         }
       }
       let winner = null;
@@ -106,18 +114,18 @@
         const rank = priority * 4 + (active ? 2 : 0) + order;
         if (winner && rank <= winner.rank) return;
         winner = { rid: id, kind, token, rank, source: "rail" };
-        if (reason) Object.assign(winner, { reason, title: C.alertSource?.rowTitle?.(row, id) ?? id });
+        if (reason) Object.assign(winner, { reason, title: C.alertSource?.rowTitle?.(row.title, id) ?? id });
       }
       for (const row of nodes) {
-        const id = row.dataset.rid;
-        if (!id || next.has(id) || row.matches(".ended, .stopped")) continue;
-        const previous = rows.get(id), busy = row.dataset.busy === "1", top = !row.hasAttribute("data-g");
-        const working = row.dataset.active === "1";
+        const id = row.rid;
+        if (!id || next.has(id) || row.ended) continue;
+        const previous = rows.get(id), busy = row.busy, top = row.top;
+        const working = row.active;
         // Match rail notices: keep the session's own work marked until its busy span ends.
         const active = busy && (working || !!(previous?.busy && previous.active));
-        const approval = row.hasAttribute("data-ap") || top && !childApprovals.has(id) && !!row.querySelector(".kap");
-        const failure = !!row.querySelector(".hb.err");
-        const asks = row.dataset.asks === undefined ? null : new Set(row.dataset.asks.trim().split(/\s+/).filter(Boolean));
+        const approval = row.ap || top && !childApprovals.has(id) && row.kap;
+        const failure = row.err;
+        const asks = row.asks === null ? null : new Set(row.asks.trim().split(/\s+/).filter(Boolean));
         next.set(id, { busy, active, working, top, approval, failure, asks });
         if (baseline) continue;
         if (failure && !previous?.failure) offer(id, "session.error", 70, 0);

@@ -74,7 +74,8 @@ func TestSessionPageFollowsTheLanguageChoice(t *testing.T) {
 		if strings.Contains(body, c.hasNot) {
 			t.Errorf("%s: page holds %q", c.name, c.hasNot)
 		}
-		// The document language and client lookup language agree.
+		// The rendered root carries the selected language in both lang and
+		// data-lang so native accessibility and dashboard code see the same choice.
 		if !strings.Contains(body, " lang=\""+c.lang+"\"") {
 			t.Errorf("%s: the page lacks its document language %q", c.name, c.lang)
 		}

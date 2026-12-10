@@ -72,7 +72,7 @@ func TestRestartBeforeBindExecJobsIsDeferredWithTheCutoverIntact(t *testing.T) {
 	if h.holders.opCount("stop "+holder) != 0 || h.record(id).ExecCutoverHolder != holder {
 		t.Fatalf("the deferred restart touched the process or its cutover: stops=%d, record=%+v", h.holders.opCount("stop "+holder), h.record(id))
 	}
-	if on, why := c.execCutoverFor(c.record(), Profile{}, execCutoverInputs{binding: true, binary: harnessBinaryOf(h.opts.Backends[BackendClaude])}); on || why != "the daemon's hosted exec jobs are not bound yet" {
+	if on, why := c.execCutoverFor(c.record(), Profile{}, execCutoverInputs{binding: true, binary: h.harnessBinary(BackendClaude)}); on || why != "the daemon's hosted exec jobs are not bound yet" {
 		t.Fatalf("unbound reason = %q (on=%v)", why, on)
 	}
 

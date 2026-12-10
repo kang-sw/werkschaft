@@ -5,6 +5,7 @@ function fetch(url, options) {
   return Promise.resolve({ ok: true, json: () => reply });
 }
 var window = { navigator: { pdfViewerEnabled: true }, WsCards: {
+  icon: name => '<svg data-icon="' + name + '"></svg>',
   register: (name, kind) => kinds[name] = kind,
   relayout() {},
   list: () => cards,
@@ -30,7 +31,7 @@ async function open(path, answer, options) {
   var pre = find(card.body, 'PRE');
   check('highlighting retains exact source and blank lines', pre.textContent, source);
   check('tokens use existing chroma styles', [pre.className, pre.children[0].className], ['pv-txt chroma', 't-k']);
-  check('markup is text, never executable DOM', [find(pre, 'SCRIPT'), pre.innerHTML], [null, undefined]);
+  check('markup is text, never executable DOM', [find(pre, 'SCRIPT'), pre.innerHTML], [null, '']);
   check('line navigation still asks for text and marks fixed line height', [calls[0].url, card.body.children[0].children[0].children[1].style.top], ['/s/rid1/fs/preview?path=main.go&text=1', '36px']);
   for (var answer of [{ kind: 'text', text: 'unknown' }, { kind: 'text', text: 'capped' },
     { kind: 'text', text: 'normalized\r\n', highlighted_lines: [[{ s: 'normalized', c: 'k' }], []] }]) {

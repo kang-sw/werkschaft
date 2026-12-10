@@ -221,7 +221,12 @@ func TestTabLabelCount(t *testing.T) {
 		t.Fatal("dashboard.js holds no tab label ... sseOn block")
 	}
 	block = strings.TrimSuffix(block, "var sseOn = true;")
-	runNode(t, "session tab label", tlAskSrc(t, string(data))+tabLabelPrelude+boardBoxSrc(t, string(data))+dashboardJSBlock(t, "\n  var TREE_SLOT =", "\n  function treeRowKey(")+dashboardFuncs(t, "keyedInputHTML", "treeInputHTML")+`
+	runNode(t, "session tab label", mustAsset(t, "dashboard-stream-input.js")+tlAskSrc(t, string(data))+tabLabelPrelude+boardBoxSrc(t, string(data))+dashboardJSBlock(t, "\n  var TREE_SLOT =", "\n  function treeRowKey(")+dashboardFuncs(t, "keyedInputHTML", "treeInputHTML")+`
+// Symbolic selector nodes below have no keyed markup; use the production
+// preview fallback to the fixture frag() adapter.
+function boardInputFull() { return null; }
+function treeInputFull() { return null; }
+var hiddenRegions = {};
 var mode = "session";
 function docHidden() { return !!doc.hidden; }
 var R = new N(), A = new N(), B = new N();

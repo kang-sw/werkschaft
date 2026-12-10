@@ -27,7 +27,7 @@ postprocessing in `agents-plugin-tool/internal/mcp/server_schemas.go:12`).
 
 `@dev_only` hides a tool from schema discovery in release binaries; empty, `dev`,
 and versions containing `-dev` retain it. Backend dispatch stays available. Never-released tools may freely iterate their
-schemas until graduation removes the annotation; shared stores still follow T0–T4.
+schemas until graduation removes the annotation; shared stores still follow T0–T4. `exec.locked` has graduated from `@dev_only` and is now GA: release binaries list it and standard T0–T4 compatibility governance applies (see `ai-docs/manuals/release-compatibility.md`).
 
 ## Tool Output Convention
 
@@ -2902,7 +2902,35 @@ across local rebuilds:
 
 ## Locked Execution (`ws-mcp lock` / `exec.locked`)
 
-Use `exec.locked` (or `ws-mcp lock` from a terminal) to serialize heavy builds, tests, or remote-synced jobs across a lane.
+Use `exec.locked` (which schedules jobs on a single adaptive elastic pool and has no `lane` parameter) or `ws-mcp lock` from a terminal (across a configured lane) for heavy builds, tests, or remote-synced jobs.
+
+### `exec.locked` Arguments and Output Contract
+
+**Arguments** (`lockedLaunchSpec` in `agents-plugin-tool/internal/mcp/server_exec_locked.go` and `02_execution.d.ts`):
+
+- **Payload:** exactly one of `cmd` (runs Bash, even on Windows hosts) or `exe` (both non-whitespace); `args` requires `exe`.
+- **Mode:** `mode` is `"run"` (default) or `"hold"`. `"hold"` requires `profile` (`<profile>`) and forbids `sync_dirs`, `sync_excludes`, `fetch_paths`, `fetch_dest`, `sync_mode`, and `job_breakaway`.
+- **Remote profile & sync/fetch:** `sync_dirs`, `sync_excludes`, `fetch_paths`, and `sync_mode` (`"incremental"` | `"ephemeral"`) require `profile` (a configured `exec.lock_profiles` entry). `fetch_dest` requires `fetch_paths` and `profile`. All `sync_dirs`, `fetch_paths`, and `fetch_dest` paths are root-relative.
+- **Timing & output bounds:** `eta` is a Go duration string (e.g., `"15m"`, `"1h30m"`); `timeout_sec` is an integer `0..604800` (`0` disables); `max_bytes` is an integer inline preview limit (default `4096`, max `65536` — schema is `"integer"`, runtime conversion stays tolerant like `exec.shell`/`exec.run`, while `ws/do` static preflight rejects fractional values).
+- **Scheduling:** `exclusive` (boolean), `priority` (`"normal"` default | `"user"`), `job_breakaway` (boolean, Windows-only).
+
+**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`):
+
+`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run`, plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies are byte-identical with no lock lines):
+
+1. `lock_state: <state>` (`queued` | `syncing` | `running` | `fetching` | `done` | `stopped`)
+2. `queue_position: <n>` (only when `lock_state` is `queued`)
+3. `mode: hold` (only in `hold` mode)
+4. `profile: <profile>` (when set)
+5. `priority: <priority>` (only when non-`normal`)
+6. `exclusive: true` (only when `exclusive` is true)
+7. `job_breakaway: true` (only when `job_breakaway` is true)
+8. `eta: <duration>` (when set)
+9. `timeout_sec: <n>` (only when `> 0`)
+10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
+11. `lock_notice: <notice>` (when non-empty)
+
+`fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 
 ### Human Terminal Priority and CLI Help
 

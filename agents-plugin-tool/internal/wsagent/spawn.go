@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -135,6 +136,7 @@ type SpawnSpec struct {
 	// registers the conversation under r.mu.
 	claimWidth       func()
 	collectionMember *collectionMember
+	owned            *OwnedTurn
 }
 
 // apply sets the spawn's choices on a new conversation's record.
@@ -158,6 +160,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.Playbook, rec.Role = spec.Playbook, spec.Role
 	rec.SystemPrompt = spec.SystemPrompt != ""
 	rec.WebResearchOnly = spec.WebResearchOnly
+	rec.CloseAfterReport = spec.owned != nil
 	recordWorkerInstruction(rec, spec.Prompt)
 	if spec.Parent != nil {
 		parent := *spec.Parent
@@ -443,11 +446,34 @@ func (c *conv) publishWith(res TurnResult, keepOpen bool, also func(rec *Record)
 // accepts one duplicate mail if the daemon dies between append and this write.
 func (c *conv) reportLast() {
 	last := c.rec.LastTurn
-	if last == nil || c.rec.Parent == nil || c.rec.ReportID == "" || c.rec.ReportID == c.rec.LastReportedTurn {
+	if last == nil || c.rec.Parent == nil || c.rec.ReportID == "" {
 		return
+	}
+	if c.rec.ReportID == c.rec.LastReportedTurn {
+		if c.rec.CloseAfterReport {
+			c.closeAfterReportLater()
+		}
+		return
+	}
+	if c.owned != nil {
+		switch c.owned.claim(last.Result) {
+		case ownedInline, ownedCancelled:
+			last.Result.collectionMember.noReport()
+			c.exhaustReport, c.exhaustNotice = "", wslive.Notice{}
+			c.update(func(rec *Record) {
+				rec.LastReportedTurn = rec.ReportID
+				// Also suppress the conversation parent's pending-report route.
+				rec.PendingReports = slices.DeleteFunc(rec.PendingReports, func(p PendingReport) bool { return p.ID == last.ID })
+			})
+			c.closeAfterReportLater()
+			return
+		}
 	}
 	if suppress := c.r.opts.suppressReportDelivery; suppress != nil && suppress(c.record()) {
 		return
+	}
+	if c.rec.CloseAfterReport {
+		defer c.closeAfterReportLater()
 	}
 	rep := TurnReport{Parent: *c.rec.Parent, Child: c.state(), Result: last.Result}
 	if c.exhaustReport != "" && c.exhaustReport == c.rec.ReportID {

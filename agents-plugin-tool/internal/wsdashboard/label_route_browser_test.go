@@ -140,8 +140,11 @@ check("reset: the name copies the bare address", nm.getAttribute("data-copy"), '
 labelClick(pen);
 inp().value = 'a" & <b>';
 key("Enter");
-answer(true, { label: 'a" & <b>' });
-check("saved: label body is escaped", nm.getAttribute("data-copy"), '<mailbox id="id:sess" dir="/p">a" &amp; &lt;b&gt;</mailbox>');
+check("double quotes are refused without a post", [posts.length, !!inp(), toasts[toasts.length - 1]], [3, true, "js.session.label.no_double_quotes:undefined"]);
+inp().value = 'a & <b>';
+key("Enter");
+answer(true, { label: 'a & <b>' });
+check("saved: label body is escaped", nm.getAttribute("data-copy"), '<mailbox id="id:sess" dir="/p">a &amp; &lt;b&gt;</mailbox>');
 
 // A head swap held while the input was open lands when it closes.
 labelClick(pen);

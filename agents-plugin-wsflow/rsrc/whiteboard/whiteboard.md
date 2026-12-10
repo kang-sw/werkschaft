@@ -60,6 +60,8 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 ## Query
 
+For broad or open-ended board sweeps, prefer `{{.McpNamespace}}/whiteboard.explore` (top-level leads only); call `{{.McpNamespace}}/whiteboard.query` directly for known `panel`/`entry`/`id` fetches or exact queue-ID checks.
+
 Run {{.McpNamespace}}/whiteboard.query before asks (`depth: "items"`, `topic` or `text`) to reuse or patch items; `full:` gives the board URL or a not-served note. Fetch verbatim panel payloads with `panel: "pN"` (latest) or `panel: "eN"` (exact version), and one log or reply entry with `entry: "eN"`. Page stream history with `entries` (`log|panel|all`), `kind` (`agent|system`), `since` (RFC 3339 or `eN`), and `last`, or query items with `id`/`ids`/`status` (`open|answered|assumed|withdrawn|superseded`) plus `depth`/`fields` (`options|recommendation|rationale|answer|answered_at|answer_quote|links`); never mix item and stream selectors. Do not nag `[open] [held]` deferrals unless new blocking facts arise.
 
 Topic item queries default to open; `items:` and `omitted:` report settled counts. Use explicit `status` or `ids` to read settled items; standalone text searches stay unfiltered. Items page by ascending ID: `offset` defaults to 0 and `limit` to 20 (max 100). Follow `showing X-Y of N; next: offset=Z` until no next page remains. Non-direct output is capped at `max_bytes` (default 16384, range 1024..65536), including footers; `truncated:` gives recovery hints. Direct panel/entry reads are verbatim and uncapped; omit `max_bytes` for them.

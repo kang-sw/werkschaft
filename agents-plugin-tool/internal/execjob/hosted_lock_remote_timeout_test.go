@@ -50,11 +50,14 @@ func TestHostedRemoteProfileTimeoutAndFetchResult(t *testing.T) {
 			if !found {
 				t.Fatalf("argv=%q", argv)
 			}
+			fx.h.mu.Lock()
+			fx.h.jobs[v.ID].row.LockNotice = "stored notice"
+			fx.h.mu.Unlock()
 			status := wslock.FetchStatus{State: wslock.FetchFailed, Fetched: []string{}, Missing: []string{}, Error: "transport broke"}
 			fx.holders.out(v.HolderID, "stderr", wslock.FormatResult(v.LockDomain, wslock.OutcomeTimeout, 124, &status))
 			fx.holders.exit(v.HolderID, 124)
 			got, err := fx.h.Get("lead", v.ID)
-			if err != nil || got.LockTimeoutSec != want || got.LockOutcome != wslock.OutcomeTimeout || got.LockNotice != status.Error || !reflect.DeepEqual(got.FetchStatus, &status) {
+			if err != nil || got.LockTimeoutSec != want || got.LockOutcome != wslock.OutcomeTimeout || got.LockNotice != "stored notice" || !reflect.DeepEqual(got.FetchStatus, &status) {
 				t.Fatalf("view=%+v err=%v", got, err)
 			}
 		})

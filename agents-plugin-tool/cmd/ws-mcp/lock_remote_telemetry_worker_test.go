@@ -59,6 +59,7 @@ type telemetryWorkerFixture struct {
 	c          *wslockremote.Conn
 	clock      *telemetryTestClock
 	root       string
+	remoteRoot string
 	done       chan struct{}
 	code       int
 	diagnostic bytes.Buffer
@@ -69,13 +70,16 @@ type telemetryWorkerFixture struct {
 
 func newTelemetryWorkerFixture(t *testing.T, lockRoots ...string) *telemetryWorkerFixture {
 	t.Helper()
+	// Allocate both stores before worker cleanup so LIFO cleanup joins the
+	// worker before removing either directory, including on early failures.
 	root := wstestutil.CanonicalTempDir(t)
+	remoteRoot := filepath.Join(wstestutil.CanonicalTempDir(t), "remote")
 	nonce, err := wslockremote.NewNonce()
 	if err != nil {
 		t.Fatal(err)
 	}
 	worker, controller := net.Pipe()
-	f := &telemetryWorkerFixture{clock: newTelemetryTestClock(), root: filepath.Join(root, "locks"),
+	f := &telemetryWorkerFixture{clock: newTelemetryTestClock(), root: filepath.Join(root, "locks"), remoteRoot: remoteRoot,
 		done: make(chan struct{}), lines: make(chan string, 32), outputs: make(chan struct{}, 2)}
 	if len(lockRoots) > 0 {
 		f.root = lockRoots[0]
@@ -160,7 +164,7 @@ func (f *telemetryWorkerFixture) state(t *testing.T, state string) {
 
 func (f *telemetryWorkerFixture) run(t *testing.T, token bool, mode string, lanes ...string) wslockremote.Control {
 	t.Helper()
-	s := remoteStart(t, filepath.Join(wstestutil.CanonicalTempDir(t), "remote"), "key", "parallel", "normal", 23)
+	s := remoteStart(t, f.remoteRoot, "key", "parallel", "normal", 23)
 	if len(lanes) > 0 {
 		s.Lane = lanes[0]
 	}

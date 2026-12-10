@@ -23,6 +23,35 @@ function check(name, got, want) {
   if (g !== w) bad.push(name + ": got " + g + ", want " + w);
 }
 function El(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.on = {}; this.style = {}; this.className = ""; this.offsetWidth = 10; this.offsetHeight = 10; }
+Object.defineProperty(El.prototype, "classList", { get: function () {
+  var el = this;
+  return {
+    contains: function (c) { return el.className.split(/\s+/).indexOf(c) >= 0; },
+    add: function () { var list = el.className.split(/\s+/).filter(Boolean); Array.from(arguments).forEach(function (c) { if (list.indexOf(c) < 0) list.push(c); }); el.className = list.join(" "); },
+    remove: function () { var gone = Array.from(arguments); el.className = el.className.split(/\s+/).filter(function (c) { return c && gone.indexOf(c) < 0; }).join(" "); },
+    toggle: function (c, force) { var on = force === undefined ? !this.contains(c) : !!force; if (on) this.add(c); else this.remove(c); return on; }
+  };
+} });
+El.prototype.querySelector = function (selector) {
+  for (var i = 0; i < this.children.length; i++) {
+    var child = this.children[i];
+    if (selector.charAt(0) === "." && child.classList.contains(selector.slice(1))) return child;
+    var found = child.querySelector(selector);
+    if (found) return found;
+  }
+  return null;
+};
+Object.defineProperty(El.prototype, "innerHTML", {
+  get: function () { return this.html || ""; },
+  set: function (value) {
+    this.html = value; this.children = [];
+    // Only classed elements are needed by the refresh control's selectors.
+    var re = /<(\w+)\b[^>]*class="([^"]+)"[^>]*>/g, match;
+    while ((match = re.exec(value))) {
+      var child = new El(match[1]); child.className = match[2]; this.appendChild(child);
+    }
+  }
+});
 El.prototype.appendChild = function (c) { this.children.push(c); c.parentNode = this; return c; };
 El.prototype.removeChild = function (c) { this.children.splice(this.children.indexOf(c), 1); };
 El.prototype.insertBefore = function (c, ref) { var i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); c.parentNode = this; return c; };
@@ -98,6 +127,7 @@ Card.prototype.actions = function (a) { this.acts = a; };
 Card.prototype.bump = function (origin) { placements.push(["bump", origin]); };
 Card.prototype.save = function () { this.saves++; };
 var window = { WsCards: {
+  icon: function (name) { return '<svg data-icon="' + name + '"></svg>'; },
   register: function (name, kind) { kinds[name] = kind; },
   relayout: function () {},
   list: function (kind) { return list.filter(function (c) { return c.kind === kind; }); },
@@ -145,10 +175,10 @@ function settle() { return new Promise(function (r) { setTimeout(r, 0); }); }
   // The reload action is the last header button: a click asks the route
   // again and redraws the frame with the new capability.
   var rl = card.acts[card.acts.length - 1];
-  check("the reload action", [rl.icon, rl.title, card.acts.length], ["refresh-cw", "js.preview.reload", 2]);
+  check("the reload action", [rl instanceof El, rl.tagName, rl.classList.contains("pv-refresh-btn"), rl.title, card.acts.length], [true, "BUTTON", true, "js.preview.reload", 2]);
   calls = [];
   answers.push({ kind: "frame", frame: "/s/rid1/fs/ocap/CAP5/page.html" });
-  rl.run(card);
+  rl.on.click({ preventDefault: function () {}, stopPropagation: function () {} });
   await settle();
   check("a reload asks again", calls, [mint]);
   check("a reload redraws the frame", find(card.body, "IFRAME").src, "/s/rid1/fs/ocap/CAP5/page.html");
@@ -159,7 +189,8 @@ function settle() { return new Promise(function (r) { setTimeout(r, 0); }); }
   window.WsPreview.open("C:\\away\\shot.png", { out: true });
   await settle();
   check("an image's load", calls, [{ url: "/s/rid1/fs/outside", method: "POST", body: JSON.stringify({ path: "C:\\away\\shot.png" }) }]);
-  check("the image", find(card.body, "IMG").src, "/s/rid1/fs/ocap/CAP4/shot.png");
+  // Reusing the reloaded preview slot retains its image cache-busting version.
+  check("the image", find(card.body, "IMG").src, "/s/rid1/fs/ocap/CAP4/shot.png?v=1");
   check("the image's fullscreen category", card.el.getAttribute("data-preview-kind"), "image");
   posts = [];
   card.acts[0].run(card);

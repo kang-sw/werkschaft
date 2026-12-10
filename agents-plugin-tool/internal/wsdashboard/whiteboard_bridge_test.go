@@ -344,14 +344,17 @@ function writeAnswers(n,a){check("captured answers",a,"answers");log.push("answe
 function indexFrames(){} function bindCapsuleNotes(){} function mermaid(){} function math(){} function syncChips(){} function applySent(){}
 function boardRecordPending(){log.push("pending");}
 function boardPendingBadge(){} function boardHoldIndicators(){}
-function treeInputFull(html){log.push("tree-full");return {html:html};}
+function treeInputFull(html){log.push("tree-full");return {html:html,rows:{}};}
 function treeInputHTML(input){return input.html;}
 function mergeTreeRows(el,previous,next){
   check("tree merge uses its canonical baseline",previous,treeRendered);
   doc.activeElement=null;treePane.scrollTop=0;log.push("tree-merge");return mergeRows?[row]:null;
 }
 function drawerWait(){log.push("wait");} function agSwapped(){log.push("agents");}
-`+whiteboardBridgeFunctions(t, string(data), "prepareSwap", "swap", "captureBoardHistory", "boardKeep", "boardReturnApply")+dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")+`
+`+mustAsset(t, "dashboard-stream-input.js")+whiteboardBridgeFunctions(t, string(data), "prepareSwap", "swap", "captureBoardHistory", "boardKeep", "boardReturnApply")+dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")+`
+function treeRowNode() {}
+function keyedInputNodes(input) { return {childNodes:[]}; }
+treeEl.replaceChildren=function(){log.push("tree-replace");};
 var numericRestore=restoreScroll;
 restoreScroll=function(s){log.push("scroll");numericRestore(s);};
 swap("board","new-board","board-html",true);
@@ -363,7 +366,7 @@ check("owner captures apply before the batched numeric restore",[main.scrollTop,
 flushAnimationFrames();
 check("both reader owners survive numeric restoration",[main.scrollTop,pins.scrollTop,outer.scrollTop],[400,500,40]);
 
-log=[];swap("tree","row-delta",{html:"delta"});
+log=[];swap("tree","row-delta",{html:"delta",rows:{}});
 check("tree row lifecycle never captures board history",log,["tree-merge","open:row","times:row","images:row","hash:tree","focus","scroll","wait","agents"]);
 flushAnimationFrames();
 check("tree pane and retained focus survive the row swap",[treePane.scrollTop,doc.activeElement===focus],[80,true]);

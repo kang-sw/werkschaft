@@ -1,3 +1,4 @@
+import { fingerIKAvailable } from "./finger-ik.ts";
 import { add, inverse, multiply, rotate, scale, sub } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
@@ -127,7 +128,7 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       for (const finger of FINGERS) {
         const names = fingerBones(side, finger), distal = b.bones[names[2]], offset = b.tipOffsets[names[2]];
         const retarget = finger === "index" && owner?.tip === "index";
-        const available = !!hand && names.every(name => !!b.bones[name]) && !!offset;
+        const available = fingerIKAvailable(b, side, finger);
         out.push({ id: `tip:${side}:${finger}`, kind: "fingertip", side, finger,
           position: retarget && sample ? sample.point : distal && offset
             ? add(distal.worldPosition, rotate(offset, distal.worldRotation)) : hand?.worldPosition ?? [0, 0, 0],
@@ -139,7 +140,7 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
   }
   function state(): LimbState {
     const context = host.context(), ownership = context ? owners(context) : { left: noOwner(), right: noOwner() };
-    const baseline = context ? captureBaseline(context.baseline) : { bones: {}, tipOffsets: {}, vrm0: false };
+    const baseline = context ? captureBaseline(context.baseline) : { bones: {}, tipOffsets: {}, hands: {}, vrm0: false };
     const retargeting = transaction && [...transaction.routes.values()].some(route => route.kind === "retarget");
     return { focus, handFocus, fingers, autoClavicle,
       autoClavicleApplicable: !creating && !retargeting && host.activeCue()?.opcode !== "ik",
@@ -202,7 +203,8 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       }
       if (handle.kind === "fingertip" && value.position) manipulators.push({ kind: "fingertip", side, finger: handle.finger!, position: value.position });
     }
-    const solution = solveManipulators(tx.baseline, manipulators, { autoClavicle });
+    // Seeding from the last accepted frame keeps redundant finger DOFs on one branch.
+    const solution = solveManipulators(tx.baseline, manipulators, { autoClavicle, seed: tx.solution.rotations });
     try {
       // Retarget first: FK insertion may shift the captured owner step indices.
       let next = tx.document;

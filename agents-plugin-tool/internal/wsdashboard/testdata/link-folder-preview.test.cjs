@@ -74,13 +74,23 @@ class MiniEl {
   focus() { this.focused = true; this.doc.activeElement = this; }
   contains(node) { return node === this || this.children.some((c) => c.contains(node)); }
   matches(sel) {
-    if (sel === '.lmenu') return this.classList.contains('lmenu');
+    if (sel.startsWith('.')) return this.classList.contains(sel.slice(1));
     if (sel === 'a[data-wl]') return this.tagName === 'A' && this.hasAttribute('data-wl');
     if (sel === 'a[data-wl]:not([href])') return this.tagName === 'A' && this.hasAttribute('data-wl') && !this.hasAttribute('href');
     if (sel === 'a') return this.tagName === 'A';
     return false;
   }
   closest(sel) { return this.matches(sel) ? this : (this.parentNode ? this.parentNode.closest(sel) : null); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  set innerHTML(value) {
+    for (const child of this.children) child.parentNode = null;
+    this.children = []; this.html = value;
+    // Materialize the refresh control's classed descendants for its selectors.
+    for (const match of value.matchAll(/<(\w+)\b[^>]*class="([^"]+)"[^>]*>/g)) {
+      const child = new MiniEl(match[1], this.doc);
+      child.className = match[2]; this.appendChild(child);
+    }
+  }
   querySelectorAll(sel) {
     const out = [];
     for (const c of this.children) {

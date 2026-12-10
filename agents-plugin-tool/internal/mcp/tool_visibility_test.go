@@ -23,7 +23,11 @@ func TestDevBuildVersions(t *testing.T) {
 }
 
 func TestDevOnlyDiscovery(t *testing.T) {
-	for _, version := range []string{"dev", "0.55.4-dev", "0.55.4"} {
+	previous := toolCatalog
+	toolCatalog = append(slices.Clone(toolCatalog), ToolCatalogEntry{Name: "synthetic", Tier: ToolTierDirect, DevOnly: true, ReturnType: "string"})
+	toolCatalogIndex["synthetic"] = len(toolCatalog) - 1
+	t.Cleanup(func() { toolCatalog = previous; delete(toolCatalogIndex, "synthetic") })
+	for _, version := range []string{"dev", "0.55.4-dev", "0.55.4", "test"} {
 		t.Run(version, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 			defer s.Close()
@@ -32,7 +36,11 @@ func TestDevOnlyDiscovery(t *testing.T) {
 			s.execCutover = wsagent.BackendAgy
 			hosted := &execjob.Hosted{}
 			s.exec = func() *execjob.Hosted { return hosted }
-			want := isDevBuild(version)
+			want := true
+			synthetic := ToolCatalogEntry{Name: "synthetic", Tier: ToolTierDirect, DevOnly: true}
+			if toolSchemaVisible(synthetic, version) != isDevBuild(version) {
+				t.Fatal("synthetic dev-only visibility")
+			}
 			for _, schema := range listedToolSizes(t, s) {
 				if schema.size > toolSchemaByteCap {
 					t.Errorf("%s schema %s exceeds %d B: %d", version, schema.name, toolSchemaByteCap, schema.size)
@@ -46,6 +54,10 @@ func TestDevOnlyDiscovery(t *testing.T) {
 			index := toolText(t, callToolOnce(t, s, 1, "call", map[string]any{}))
 			if strings.Contains(index, alias) != want {
 				t.Fatalf("call index: %s", index)
+			}
+			syntheticCatalog := RenderBriefCatalog([]map[string]any{{"name": "synthetic", "inputSchema": map[string]any{"type": "object"}}}, BriefCatalogOptions{Version: version})
+			if strings.Contains(syntheticCatalog, "function synthetic") != isDevBuild(version) {
+				t.Fatalf("synthetic catalog: %s", syntheticCatalog)
 			}
 			tools := generatedToolDefsByNames("exec.locked")
 			catalog := RenderBriefCatalog(tools, BriefCatalogOptions{Version: version, Tiers: []ToolTier{ToolTierDirect}})
