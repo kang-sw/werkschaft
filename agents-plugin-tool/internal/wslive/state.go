@@ -148,6 +148,12 @@ type Event struct {
 	// names neither.
 	Phase   string `json:"phase,omitempty"`
 	Trigger string `json:"trigger,omitempty"`
+	// CompactionBytes is the ws-built compaction carryover size (T0 additive,
+	// RingEntry.CompactionBytes): on a landed compact end the checkpoint's
+	// size, the line's initial figure; on a turn_start the carryover bundle
+	// the confirmed send delivered, which the turn's closing line carries
+	// unless a compaction lands first. Non-positive values are ignored.
+	CompactionBytes int64 `json:"compaction_bytes,omitempty"`
 	// Context, Limits, and Cost are a status event's figures. They are not
 	// under a "status" key, which is an agent's status above.
 	Context *UsageContext `json:"context,omitempty"`

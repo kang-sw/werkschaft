@@ -57,6 +57,10 @@ const (
 type ContextBreakdown struct {
 	// WSPrompt is attributed at serve time from resident launch metadata.
 	WSPrompt int64 `json:"ws_prompt,omitempty"`
+	// Compaction is the ws-built post-compaction carryover resident in the
+	// window (RingEntry.CompactionBytes, estimated as tokens), capped against
+	// the unattributed rest after WSPrompt (T0 additive field).
+	Compaction int64 `json:"compaction,omitempty"`
 	// HasData reports that any tracked bytes exist; false means the total is
 	// the only figure.
 	HasData bool  `json:"hasData"`
