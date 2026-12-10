@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,7 +88,20 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 	f, fake := startHUDFixture(t)
 	f.d.index.Settle() // Join cold setup reads before the auth-I/O window.
 	f.d.SetExecJobs(&execTreeFake{execJobsFake: fake})
+	var secretReads atomic.Int64
+	// readSecretFile reads the hook under tokenMu. Count only this daemon's
+	// auth reads; its background index/config I/O is unrelated to authentication.
+	f.d.tokenMu.Lock()
+	readSecret := f.d.secretRead
+	if readSecret == nil {
+		readSecret = wsstate.ReadFileCached
+	}
+	f.d.secretRead = func(path string) ([]byte, error) {
+		secretReads.Add(1)
+		return readSecret(path)
+	}
 	advance := useSecretClock(f.d)
+	f.d.tokenMu.Unlock()
 	const jobID = "exec_a-b-c"
 	const samples = 4
 	url := f.base + "/s/livesession/exec/bg/" + jobID + "/output?from=0&limit=16384"
@@ -122,16 +136,16 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 		}
 	}
 	snapshot() // warm the cookie cache
-	reads, stats := secretCacheIO()
+	reads := secretReads.Load()
 	var elapsed []time.Duration
 	for i := 0; i < samples; i++ {
 		start := time.Now()
 		snapshot()
 		elapsed = append(elapsed, time.Since(start))
 	}
-	pollReads, pollStats := secretCacheIO()
-	if pollReads != reads || pollStats != stats {
-		t.Fatalf("%d snapshot requests used %d reads and %d stats, want 0 and 0", samples, pollReads-reads, pollStats-stats)
+	pollReads := secretReads.Load()
+	if pollReads != reads {
+		t.Fatalf("%d snapshot requests used %d auth secret reads, want 0", samples, pollReads-reads)
 	}
 
 	setOutput := func(n int, state string) {
@@ -167,7 +181,7 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 	}
 	readEvent(1)
 	connectLatency := time.Since(start)
-	connectReads, connectStats := secretCacheIO()
+	connectReads := secretReads.Load()
 	for n := 2; n <= samples; n++ {
 		state := execjob.HostedRunning
 		if n == samples {
@@ -184,12 +198,12 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
-	streamReads, streamStats := secretCacheIO()
-	if connectReads != pollReads || connectStats != pollStats || streamReads != connectReads || streamStats != connectStats {
-		t.Fatalf("stream connect used %d reads and %d stats, follow-up samples used %d reads and %d stats", connectReads-pollReads, connectStats-pollStats, streamReads-connectReads, streamStats-connectStats)
+	streamReads := secretReads.Load()
+	if connectReads != pollReads || streamReads != connectReads {
+		t.Fatalf("stream connect used %d auth secret reads, follow-up samples used %d, want 0 and 0", connectReads-pollReads, streamReads-connectReads)
 	}
-	t.Logf("%d authenticated samples: JSON polls %d reads/%d stats (p50 %v), SSE %d reads/%d stats (first sample %v), zero auth file operations after connect",
-		samples, pollReads-reads, pollStats-stats, median(elapsed), streamReads-pollReads, streamStats-pollStats, connectLatency)
+	t.Logf("%d authenticated samples: JSON polls %d auth secret reads (p50 %v), SSE %d auth secret reads (first sample %v)",
+		samples, pollReads-reads, median(elapsed), streamReads-pollReads, connectLatency)
 
 	fresh, err := newToken()
 	if err != nil {
@@ -198,11 +212,15 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 	if err := writePrivateFile(f.dir, localhostSecretFile, []byte(fresh+"\n")); err != nil {
 		t.Fatal(err)
 	}
+	rotationReads := secretReads.Load()
 	advance()
 	res := get("text/event-stream")
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("stream opened with a rotated cookie: %d", res.StatusCode)
+	}
+	if secretReads.Load() <= rotationReads {
+		t.Fatal("rotated cookie check did not re-read the auth secret")
 	}
 }
 
