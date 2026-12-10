@@ -13,6 +13,23 @@ func TestSelfCollectorDarwin(t *testing.T) {
 	})
 }
 
+// Steady-state Read must not heap-allocate: proc_pid_rusage writes into the
+// collector-owned scratch buffer and the mach bridge does not allocate.
+func TestSelfCollectorDarwinReadAllocs(t *testing.T) {
+	s := NewSelfCollector()
+	defer s.Close()
+	if !s.Capabilities().RSS {
+		t.Skip("proc_pid_rusage unavailable")
+	}
+	var err error
+	if n := testing.AllocsPerRun(50, func() { _, err = s.Read() }); n != 0 {
+		t.Fatalf("steady-state Read: %v allocs/run, want 0", n)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSelfMachDuration(t *testing.T) {
 	for _, tt := range []struct {
 		ticks        uint64

@@ -179,19 +179,26 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		lockError(w, http.StatusServiceUnavailable, "unavailable", "")
 		return
 	}
+	// m.mu guards only the closed flag and the sampler reads. The audit,
+	// file-I/O and subsystem computation and the client write run unlocked:
+	// a slow reader must not hold the mutex across its body write, or
+	// close() (and daemon shutdown) would wait on client throughput.
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closed {
+		m.mu.Unlock()
 		lockError(w, http.StatusServiceUnavailable, "unavailable", "")
 		return
 	}
 	if r.Method == http.MethodHead {
+		m.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 	s, _ := m.sampler.Latest()
 	caps := m.sampler.Capabilities()
+	series := m.sampler.Window(m.clock.now(), window, maxPoints)
+	m.mu.Unlock()
 	a := wsauditstore.Counters{}
 	if m.audit != nil {
 		a = m.audit()
@@ -206,7 +213,6 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		Totals:         selfMetricsTotals{files["file_io_total"], a.RetentionPasses, a.RingReloads, a.ScanErrors, a.Dropped},
 		TopFileIOSites: selfMetricsTopSites(files), Subsystems: d.selfMetricsSubsystems(),
 	}
-	series := m.sampler.Window(m.clock.now(), window, maxPoints)
 	for i := range series {
 		p := &series[i]
 		p.CPUPct, p.CPUPctMax = tenth(p.CPUPct), tenth(p.CPUPctMax)

@@ -329,6 +329,55 @@ func TestSelfMetricsPublicHandlerAndDaemonCurl(t *testing.T) {
 	}
 }
 
+// blockedSelfMetricsWriter stalls every body write until released, modeling a
+// slow local reader. The handler must not hold the manager mutex across the
+// write, or close() would block on client throughput.
+type blockedSelfMetricsWriter struct {
+	httptest.ResponseRecorder
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (w *blockedSelfMetricsWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.entered) })
+	<-w.release
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestSelfMetricsCloseDuringStalledWrite(t *testing.T) {
+	d, _, c := selfMetricsFixture(t, nil)
+	d.selfMetrics.sampler.Sample(c.now())
+	w := &blockedSelfMetricsWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	r := httptest.NewRequest("GET", "http://127.0.0.1"+SelfMetricsPath, nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.handleSelfMetrics(w, r)
+	}()
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(w.release) }) }
+	t.Cleanup(func() {
+		release()
+		wstestutil.WaitSignal(t, "stalled metrics handler joined", done)
+	})
+	wstestutil.WaitSignal(t, "handler entered body write", w.entered)
+	closed := make(chan struct{})
+	go func() {
+		d.selfMetrics.close()
+		close(closed)
+	}()
+	// close() must complete while the body write is still blocked: daemon
+	// shutdown waits on done before HTTP Shutdown and must not depend on
+	// client throughput.
+	wstestutil.WaitSignal(t, "close completed during stalled write", closed)
+	release()
+	wstestutil.WaitSignal(t, "handler joined after release", done)
+	if w.Code != 200 {
+		t.Fatalf("status=%d", w.Code)
+	}
+}
+
 func TestSelfMetricsStopWinsQueuedTick(t *testing.T) {
 	d, s, c := selfMetricsFixture(t, nil)
 	entered, release := make(chan struct{}), make(chan struct{})

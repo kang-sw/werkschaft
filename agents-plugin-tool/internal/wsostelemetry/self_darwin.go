@@ -32,6 +32,10 @@ type darwinSelfCollector struct {
 	numer, denom uint32
 	caps         SelfCapabilities
 	closed       bool
+	// info is the collector-owned proc_pid_rusage scratch buffer. Read is
+	// serialized by the sampler, and machCall's go:uintptrescapes would heap-
+	// escape a per-call local on every sample, so the buffer stays here.
+	info selfRusageInfoV2
 }
 
 // NewSelfCollector reads the Mach timebase once. Dynamic imports are linked at
@@ -44,8 +48,7 @@ func NewSelfCollector() SelfCollector {
 		s.numer, s.denom = timebase.numer, timebase.denom
 		s.caps.OSCPU = true
 	}
-	var info selfRusageInfoV2
-	code, _, _ = machCall(selfProcPIDRusage, s.pid, 2, uintptr(unsafe.Pointer(&info)), 0, 0, 0)
+	code, _, _ = machCall(selfProcPIDRusage, s.pid, 2, uintptr(unsafe.Pointer(&s.info)), 0, 0, 0)
 	if code == 0 {
 		s.caps.RSS, s.caps.OSIOBytes = true, true
 		s.caps.IOBytesKind = IOBytesStorage
@@ -64,14 +67,13 @@ func (s *darwinSelfCollector) Read() (SelfReading, error) {
 	if !s.caps.RSS {
 		return SelfReading{}, nil
 	}
-	var info selfRusageInfoV2
-	code, _, _ := machCall(selfProcPIDRusage, s.pid, 2, uintptr(unsafe.Pointer(&info)), 0, 0, 0)
+	code, _, _ := machCall(selfProcPIDRusage, s.pid, 2, uintptr(unsafe.Pointer(&s.info)), 0, 0, 0)
 	if code != 0 {
 		return SelfReading{}, fmt.Errorf("proc_pid_rusage: %d", code)
 	}
-	r := SelfReading{RSSBytes: info.residentSize, ReadBytes: info.diskIOBytesRead, WriteBytes: info.diskIOBytesWritten}
+	r := SelfReading{RSSBytes: s.info.residentSize, ReadBytes: s.info.diskIOBytesRead, WriteBytes: s.info.diskIOBytesWritten}
 	if s.caps.OSCPU {
-		r.CPU = selfMachDuration(info.userTime+info.systemTime, s.numer, s.denom)
+		r.CPU = selfMachDuration(s.info.userTime+s.info.systemTime, s.numer, s.denom)
 	}
 	return r, nil
 }
