@@ -43,8 +43,8 @@ const (
 	// first byte; the page script writes it from the gear menu. No cookie
 	// means "follow the browser".
 	CookieName = "ws_dashboard_lang"
-	// ClientPrefix marks the keys the page scripts use. Only these ship to
-	// the browser as a table.
+	// ClientPrefix marks the usual page-script keys. ClientTable also
+	// includes the exact board-CSR conflict keys selected by isClientKey.
 	ClientPrefix = "js."
 
 	nameKey = "lang.name"
@@ -297,18 +297,28 @@ func Fill(text string, args ...any) string {
 	return strings.NewReplacer(pairs...).Replace(text)
 }
 
-// ClientTable is the table the page scripts use for lang: every ClientPrefix
+// isClientKey includes the narrow board-CSR namespace alongside js.*.
+// Go still owns all board templates; only conflict controls need these keys.
+func isClientKey(key string) bool {
+	switch key {
+	case "wb.csr.conflict_settled", "wb.csr.conflict_deleted", "wb.csr.conflict_dismiss":
+		return true
+	}
+	return strings.HasPrefix(key, ClientPrefix)
+}
+
+// ClientTable is the table the page scripts use for lang: every client
 // key, a missing one taken from English.
 func ClientTable(lang string) map[string]string {
 	load()
 	out := map[string]string{}
 	for k, v := range tables[Default] {
-		if strings.HasPrefix(k, ClientPrefix) {
+		if isClientKey(k) {
 			out[k] = v
 		}
 	}
 	for k, v := range tables[lang] {
-		if strings.HasPrefix(k, ClientPrefix) {
+		if isClientKey(k) {
 			out[k] = v
 		}
 	}

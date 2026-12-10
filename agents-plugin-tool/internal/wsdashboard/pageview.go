@@ -108,6 +108,7 @@ type SessionView struct {
 	CountPolicy, CountAcks int
 	Board, Panels          template.HTML
 	BoardUnits             *BoardUnits
+	BoardProjection        *wswhiteboard.BoardProjection
 	Mermaid                bool
 	Math                   bool
 

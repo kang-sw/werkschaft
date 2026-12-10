@@ -310,6 +310,7 @@ func buildSessionView(in pageInputs) SessionView {
 		CountAcks:         in.Page.Board.CountAcks,
 		Board:             in.Page.Board.Board,
 		BoardUnits:        in.Page.BoardUnits,
+		BoardProjection:   in.Page.BoardProjection,
 		Panels:            in.Page.Board.Panels,
 		Mermaid:           in.Page.Board.Mermaid,
 		Math:              in.Page.Board.Math,

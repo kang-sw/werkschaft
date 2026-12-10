@@ -192,6 +192,11 @@ func loadGeneratedViewScript() ([]byte, error) {
 // to the opaque-origin document, without the rest of the dashboard table.
 const frameKeyPrefix = "js.wb."
 
+func whiteboardClientScript(lang string) template.JS {
+	return wsi18n.SubsetScriptKeys(lang, frameKeyPrefix,
+		"wb.csr.conflict_settled", "wb.csr.conflict_deleted", "wb.csr.conflict_dismiss")
+}
+
 // buildAssets reads every asset by file name through read and parses the
 // template set.
 func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error), readViewJS func() ([]byte, error)) (*pageAssets, error) {
@@ -297,7 +302,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	}
 	a.frameI18nFiles = map[string]frameFile{}
 	for _, lang := range wsi18n.Languages() {
-		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(wsi18n.SubsetScript(lang.Code, frameKeyPrefix)))
+		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(whiteboardClientScript(lang.Code)))
 	}
 	source := get("page.tmpl") + get("page-history.tmpl") + get("page-board.tmpl") + get("page-fold.tmpl") + get("page-pair.tmpl")
 	if err != nil {

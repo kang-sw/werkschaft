@@ -220,6 +220,9 @@ func renderSessionRegionsWithAssets(a *dashboardAssets, view SessionView, cache 
 
 	var board *boardTopics
 	for _, name := range sessionRegions(view.Mode()) {
+		if name == regionBoard && view.BoardProjection != nil {
+			continue
+		}
 		if name == regionBoard && view.HasBoard && view.BoardUnits != nil {
 			started := timing.Start()
 			rendered := view.BoardUnits.rendered(view.Theme)

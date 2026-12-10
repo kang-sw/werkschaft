@@ -7848,5 +7848,8 @@
   "js.alert.command.exit": "退出代码 {0}",
   "js.alerthist.open": "打开",
   "js.settings.key.exec.lock_sync_excludes.label": "远程同步排除项",
-  "js.settings.key.exec.lock_sync_excludes.description": "远程同步排除模式的 JSON 字符串数组。合并全局、仓库、项目和配置中的模式；空数组保留继承的排除项。 与每次调用的 sync_excludes 合并. 参见: ws/infra.read(name: \"exec-locked-setup\")."
+  "js.settings.key.exec.lock_sync_excludes.description": "远程同步排除模式的 JSON 字符串数组。合并全局、仓库、项目和配置中的模式；空数组保留继承的排除项。 与每次调用的 sync_excludes 合并. 参见: ws/infra.read(name: \"exec-locked-setup\").",
+  "wb.csr.conflict_settled": "编辑时已在服务器上处理 — 你的草稿已保留。",
+  "wb.csr.conflict_deleted": "编辑时已从服务器移除 — 你的草稿已保留。",
+  "wb.csr.conflict_dismiss": "关闭"
 }

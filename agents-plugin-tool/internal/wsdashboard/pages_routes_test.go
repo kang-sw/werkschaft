@@ -322,7 +322,7 @@ func TestFrameAssetsAreServedBesideThePages(t *testing.T) {
 		t.Errorf("frame document must reference its subset ahead of the frame script")
 	}
 	data, _, ok := wswhiteboard.FrameAsset(subset[1])
-	if !ok || string(data) != string(wsi18n.SubsetScript("en", "js.wb.")) {
+	if !ok || string(data) != string(wsi18n.SubsetScriptKeys("en", "js.wb.", "wb.csr.conflict_settled", "wb.csr.conflict_deleted", "wb.csr.conflict_dismiss")) {
 		t.Fatal("frame subset changed its translation bytes")
 	}
 	for _, c := range []struct{ name, ctype, holds string }{

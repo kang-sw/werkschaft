@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // Live page updates over SSE, or over WebSocket with the same events
@@ -326,7 +328,13 @@ func (d *Daemon) handleSessionEvents(w http.ResponseWriter, r *http.Request, rep
 		rail := d.railPageSource(lang, requestTheme(r))
 		side = &rail
 	}
-	d.stream(w, r, d.sessionPageSource(replyID, lang, requestTheme(r)), only, side, func(fresh bool) func() {
+	src := d.sessionPageSource(replyID, lang, requestTheme(r))
+	if r.URL.Query().Get(wswhiteboard.BoardJSONQuery) == "1" && only.has(regionBoard) {
+		if supportsBoardJSON(d.source) {
+			src = d.sessionPageSourceModeFor(nil, nil, replyID, lang, requestTheme(r), false, true)
+		}
+	}
+	d.stream(w, r, src, only, side, func(fresh bool) func() {
 		var releases []func()
 		if gitWatch {
 			if fresh {
@@ -386,8 +394,13 @@ func (d *Daemon) sessionPageSourceWithFor(captured *wsdevassets.Snapshot, replyI
 }
 
 func (d *Daemon) sessionPageSourceWithAssetsFor(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, fresh bool, timings ...*ServerTiming) pageSource {
+	return d.sessionPageSourceModeFor(captured, assets, replyID, lang, theme, fresh, false, timings...)
+}
+
+func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, fresh, boardJSON bool, timings ...*ServerTiming) pageSource {
 	pages := d.pagesIn(lang)
 	pages.freshSnapshots = fresh
+	pages.boardJSON = boardJSON
 	var timing *ServerTiming
 	if len(timings) > 0 {
 		timing = timings[0]
@@ -395,7 +408,7 @@ func (d *Daemon) sessionPageSourceWithAssetsFor(captured *wsdevassets.Snapshot, 
 	pages.timing = timing
 	return pageSource{
 		timing: timing,
-		key:    pageKey{replyID: replyID, lang: lang, theme: theme},
+		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: boardJSON},
 		render: func(live *liveRender) pageRender {
 			snap := captured
 			if snap == nil {
@@ -459,8 +472,9 @@ func (d *Daemon) sessionPageSourceWithAssetsFor(captured *wsdevassets.Snapshot, 
 			pr.tree = splitTreeRows(string(regions[regionTree].HTML))
 			pr.entries = splitEntryRows(string(regions[regionEntries].HTML))
 			pr.panels = splitPanelRows(string(regions[regionPanels].HTML))
+			pr.boardJSON = view.BoardProjection
 			pr.board = board
-			if pr.board == nil {
+			if pr.board == nil && pr.boardJSON == nil {
 				pr.board = splitBoardTopics(string(regions[regionBoard].HTML))
 			}
 			timing.End("split", started, "")
@@ -597,10 +611,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 	}
 	query := r.URL.Query()
 	held := parseHeld(query.Get("h"))
-	resumeRequested := query.Has("rowresume")
+	resumeRequested := query.Has("rowresume") || src.key.boardJSON
 	resumeNames := strings.Split(query.Get("rowresume"), ",")
 	resumed := []string{}
 	delta2 := query.Get("rowdelta") == "2"
+	var boardJSON *boardJSONState
+	if src.key.boardJSON {
+		boardJSON = &boardJSONState{initial: true, resumeRev: query.Get(wswhiteboard.BoardJSONRevQuery)}
+		delete(held, regionBoard)
+	}
 	var topics *boardTopicState
 	if r.URL.Query().Get("topics") == "1" && only.has(regionBoard) && src.key.replyID != "" {
 		topics = &boardTopicState{}
@@ -914,15 +933,42 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			regions := only.apply(pr.regions)
+			board := pr.board
+			topicState := topics
+			jsonSent := false
+			if boardJSON != nil {
+				if pr.boardJSON == nil {
+					boardJSON.disabled = true
+				}
+				if !boardJSON.disabled {
+					var ok bool
+					jsonSent, ok = boardJSON.send(sink, pr.boardJSON, src.key.theme, &resumed)
+					if !ok {
+						return false
+					}
+					if jsonSent {
+						d.stats.Sends.Add(1)
+					}
+					// Copy even when the filter is nil; shared regions are immutable.
+					regions = maps.Clone(regions)
+					delete(regions, regionBoard)
+					topicState = nil
+				} else if pr.boardJSON != nil {
+					// A connection that already accepted legacy fallback stays legacy.
+					regions = maps.Clone(regions)
+					regions[regionBoard] = boardJSONLegacyRegion(pr.boardJSON, src.key.theme)
+					board = splitBoardTopics(string(regions[regionBoard].content()))
+				}
+			}
 			sent := false
-			sent, ok := d.sendRegions(sink, regions, held, topics, pr.board, []rowRegion{
+			sent, ok := d.sendRegions(sink, regions, held, topicState, board, []rowRegion{
 				{state: rail, next: pr.rail}, {state: tree, next: pr.tree},
 				{state: entries, next: pr.entries}, {state: panels, next: pr.panels},
 			})
 			if !ok {
 				return false
 			}
-			sent = sent || itemSent
+			sent = sent || itemSent || jsonSent
 			if d.tracker != nil {
 				if rev := d.trackerRev.Load(); rev != sentRev {
 					if sink.event("tracker", fmt.Appendf(nil, `{"rev":%d}`, rev)) != nil {

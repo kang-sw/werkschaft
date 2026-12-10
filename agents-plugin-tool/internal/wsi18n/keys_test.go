@@ -21,6 +21,7 @@ import (
 // templates, wsT("k") and wsTn("k", n) in scripts, and wsi18n.T/Plural(lang,
 // "k") in Go. The settings catalog also declares translation IDs for its rows.
 var (
+	csrKey  = regexp.MustCompile(`["'](wb\.csr\.[a-z0-9_.-]+)["']`)
 	tmplKey = regexp.MustCompile(`\{\{-?\s*\(?(?:t|tn|tcode)\s+"([^"]+)"`)
 	// A key may also open a parenthesised call inside a pipeline.
 	tmplKeyNested = regexp.MustCompile(`\((?:t|tn|tcode)\s+"([^"]+)"`)
@@ -116,6 +117,7 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 			default:
 				return nil
 			}
+			res = append(res, csrKey)
 			raw, err := os.ReadFile(path)
 			if err != nil {
 				return err
