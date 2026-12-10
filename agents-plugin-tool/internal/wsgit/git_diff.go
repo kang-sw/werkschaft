@@ -4,6 +4,7 @@ package wsgit
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -28,10 +29,18 @@ type DiffResult struct {
 	OutputBytes int  `json:"output_bytes,omitempty"`
 }
 
-// DiffOutputByteLimit caps diff output served through the tool surface, so a
-// JSON-encoded result stays below ws/do's 49152-byte formatted-response limit
-// even with escape inflation from quotes, backslashes and line breaks.
+// DiffOutputByteLimit caps the raw diff text served through the tool surface.
+// Normal diffs keep the full cap; escape-heavy diffs are bounded further by
+// DiffJSONByteLimit in TruncateDiffResult.
 const DiffOutputByteLimit = 32768
+
+// DiffJSONByteLimit caps the compact JSON encoding of a served DiffResult,
+// safely below ws/do's 49152-byte MaxReturnBytes. JSON escaping inflates
+// quotes and backslashes (2 bytes each) and control bytes (6 bytes each as
+// \u00XX), so dense-escape diffs shrink below the raw cap until the whole
+// encoded result fits; the ws/do reply then stays parseable instead of being
+// byte-sliced mid-JSON.
+const DiffJSONByteLimit = 40960
 
 // TruncateDiffOutput caps output at DiffOutputByteLimit bytes, the appended
 // notice included. It clips on a UTF-8 rune boundary, preferring a nearby
@@ -39,14 +48,75 @@ const DiffOutputByteLimit = 32768
 // byte length. Output at or below the limit is returned unchanged with a
 // zero length.
 func TruncateDiffOutput(output string) (string, bool, int) {
+	return truncateDiffToLimit(output, DiffOutputByteLimit)
+}
+
+// TruncateDiffResult bounds a result for JSON transport: first the raw
+// DiffOutputByteLimit cap, then - when escape inflation still pushes the
+// compact encoding past DiffJSONByteLimit - the largest raw prefix whose
+// whole encoding fits. Truncated/OutputBytes always describe the original
+// output; a result within both bounds is returned unchanged.
+func TruncateDiffResult(result DiffResult) DiffResult {
+	original := result.Output
+	if len(original) > DiffOutputByteLimit {
+		result.Output, result.Truncated, result.OutputBytes = TruncateDiffOutput(original)
+	}
+	if encodedDiffSize(result) <= DiffJSONByteLimit {
+		return result
+	}
+	// Binary search the largest raw budget whose full encoding fits; the
+	// encoded size grows monotonically with the budget. The probe must
+	// mirror the returned shape: this branch always reports truncation
+	// with the original byte count, and those fields add bytes to the
+	// encoding the search has to account for.
+	fits := func(budget int) bool {
+		probe := result
+		probe.Output, _, _ = truncateDiffToLimit(original, budget)
+		probe.Truncated = true
+		probe.OutputBytes = len(original)
+		return encodedDiffSize(probe) <= DiffJSONByteLimit
+	}
+	lo, hi := 0, min(DiffOutputByteLimit, len(original))
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if fits(mid) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	clipped, _, total := truncateDiffToLimit(original, lo)
+	result.Output, result.Truncated, result.OutputBytes = clipped, true, total
+	return result
+}
+
+// encodedDiffSize mirrors the ws/do success path: a compact JSON encoding
+// with HTML escaping disabled, the exact byte range ws/do slices at
+// MaxReturnBytes. DiffResult holds only JSON-native fields, so encoding
+// cannot fail.
+func encodedDiffSize(result DiffResult) int {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(result); err != nil {
+		return -1
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, b.Bytes()); err != nil {
+		return -1
+	}
+	return compact.Len()
+}
+
+func truncateDiffToLimit(output string, limit int) (string, bool, int) {
 	total := len(output)
-	if total <= DiffOutputByteLimit {
+	if total <= limit {
 		return output, false, 0
 	}
 	// Reserve the notice at its widest plausible digit counts so the final
 	// clip plus notice always fits the limit.
 	reserved := truncationNotice(total, total)
-	budget := DiffOutputByteLimit - len(reserved) - 1
+	budget := limit - len(reserved) - 1
 	if budget < 0 {
 		budget = 0
 	}

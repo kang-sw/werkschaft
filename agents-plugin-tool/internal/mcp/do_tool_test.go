@@ -166,6 +166,62 @@ return [typeof t, t.length, t.includes("[truncated:")];`)).([]any)
 	}
 }
 
+// Review finding on 74ab6149: the raw 32 KiB cap alone does not bound the
+// ws/do response, because JSON escaping inflates quotes, backslashes and
+// control bytes (a control byte alone encodes to six bytes). A dense-escape
+// diff must shrink further so the complete JSON result stays parseable well
+// under the 49152-byte slice point.
+func TestDoGitDiffDenseEscapeOutputStaysUnderResponseLimit(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	initGit(t, root)
+	s := newCallTestServer(root)
+	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dense escape payload: quotes, backslashes and raw control bytes on
+	// every line of an unstaged diff well past 64 KiB.
+	var before, after strings.Builder
+	for i := 0; i < 300; i++ {
+		payload := strings.Repeat("\"q\" \\ \x01\x02\x03 ", 12)
+		fmt.Fprintf(&before, "line_%04d = %s tail\n", i, payload)
+		fmt.Fprintf(&after, "line_%04d = %s tail!\n", i, payload)
+	}
+	mustWrite(t, root, "dense.txt", before.String())
+	runGit(t, root, "add", "dense.txt")
+	mustWrite(t, root, "dense.txt", after.String())
+	original := runGitOutput(t, root, "diff", "--", "dense.txt")
+	if len(original) <= 65536 {
+		t.Fatalf("fixture diff is only %d bytes; want over 64 KiB", len(original))
+	}
+
+	resp := runDo(t, s, key, `const r = ws.git.diff({mode:"full", paths:["dense.txt"]});
+return r;`)
+	// The JSON portion of the reply must be complete - a byte-sliced result
+	// fails to parse - and stay under the 49152-byte slice budget; the trace
+	// tail is appended after the budgeted result by design.
+	text, _, _ := strings.Cut(doResponseText(resp), "\n\n--- trace (")
+	if len(text) >= 49152 {
+		t.Fatalf("JSON result is %d bytes; want under the 49152 budget", len(text))
+	}
+	value, ok := doValue(t, resp).(map[string]any)
+	if !ok {
+		t.Fatalf("git.diff result = %T, want object", doValue(t, resp))
+	}
+	if value["truncated"] != true {
+		t.Errorf("truncated = %v, want true", value["truncated"])
+	}
+	if outputBytes, ok := value["output_bytes"].(float64); !ok || int(outputBytes) != len(original) {
+		t.Errorf("output_bytes = %v, want the original %d", value["output_bytes"], len(original))
+	}
+	if output, ok := value["output"].(string); !ok || !strings.Contains(output, "... [truncated: showing ") {
+		t.Errorf("output = %T, want a string carrying the truncation notice", value["output"])
+	}
+}
+
 func TestDoStaticFailureHasZeroSideEffects(t *testing.T) {
 	s, key := doTestServer(t)
 	var mutations atomic.Int32
