@@ -1056,7 +1056,10 @@
   // header f's group rendered in its active rows box, or null when it has none.
   function foldSource(f, k) {
     var box = activeRowsBox(f);
-    if (box) hoverRestore(box, "rended");
+    if (box) {
+      hoverRestore(box, "rended");
+      if (typeof window.wsFmtTimes === "function") window.wsFmtTimes(box);
+    }
     var sibs = box ? Array.prototype.slice.call(box.children) : [];
     for (var i = 0; i < sibs.length; i++) if (sibs[i].classList.contains("rended") && sibs[i].getAttribute("data-k") === k) return sibs[i];
     return null;

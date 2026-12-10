@@ -75,8 +75,8 @@ const [base, updates] = process.argv.slice(2);
     async function update(query = '') {
       const { at } = await (await fetch(updates + query)).json();
       await page.waitForFunction(at => {
-        const src = document.querySelector('#r-rail .rs[data-rid="livesession"] template');
-        return src && src.innerHTML.includes(at);
+        const applied = document.querySelector('#r-rail').getAttribute('data-h');
+        return window.railWire.some(m => m.data.hash === applied && JSON.stringify(m.data).includes(at));
       }, at);
       return at;
     }
