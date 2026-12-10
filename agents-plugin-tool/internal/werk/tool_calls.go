@@ -120,7 +120,7 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 	}
 	e, ok := tools[c.Name]
 	if !ok {
-		return CallResult{Text: "Error: unknown tool " + c.Name}, true
+		return CallResult{Text: unknownToolError(tools, c)}, true
 	}
 	args := json.RawMessage(c.Arguments)
 	if strings.TrimSpace(c.Arguments) == "" {
@@ -176,4 +176,22 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 		return CallResult{Text: "Error: the connection to ws failed while this call ran, so it may or may not have taken effect. It was not run again; check the current state before repeating it."}, true
 	}
 	return CallResult{Text: "Error: " + err.Error()}, true
+}
+
+// unknownToolError answers a native call to a tool that is not registered.
+// When the call is a dotted ws.<name> and a do tool is registered, that name
+// is catalog script syntax rather than a native tool, so the error names the
+// do tool and steers the model to its code parameter. Any other miss keeps
+// the bare error unchanged.
+func unknownToolError(tools map[string]toolEntry, c functionCall) string {
+	base := "Error: unknown tool " + c.Name
+	if !strings.HasPrefix(c.Name, "ws.") {
+		return base
+	}
+	for name, e := range tools {
+		if e.ws == "do" {
+			return base + " — dotted ws.<name> names are catalog script syntax, not native tools; call them inside the " + name + " tool's code parameter instead."
+		}
+	}
+	return base
 }
