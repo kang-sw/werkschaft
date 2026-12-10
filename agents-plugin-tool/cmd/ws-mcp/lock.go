@@ -448,7 +448,9 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		stopWaiting = hooks.Waiting(ctx, l)
 	}
 	lease, err := l.AcquireWithOptions(ctx, d, wslock.AcquireOptions{
-		Capacity:  effective.MaxConcurrent,
+		Capacity:  effective.Capacity(),
+		BaseSlots: effective.MaxConcurrent,
+		Elastic:   effective.Elastic,
 		Exclusive: opts.Exclusive,
 		Priority:  opts.Priority,
 	})
@@ -505,7 +507,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		hookErr = hooks.BeforeRun(ctx)
 	}
 	if ctx.Err() == nil && hookErr == nil {
-		if err = gate.OpenWithPayload(lockStartPayload(lease, effective.Nice)); err != nil {
+		if err = gate.OpenWithPayload(lockStartPayload(lease, effective.SlotNice(lease.Slot))); err != nil {
 			gateErr = err
 		} else {
 			started = true
