@@ -37,14 +37,19 @@ const html = `<!doctype html><html data-rid="fixture" data-theme="light"><head><
 <div class="tdoc"><p>Topic owns its category; this fixture only mounts a preview card.</p></div></section></div></div></main></div></div>
 <section class="fpane" id="toolbar-files" hidden><div class="fhd">Files / fixture</div></section>
 <script>const translations=${translations}; function wsT(k,a,b){return translations[k]||k;}</script>
-<script src="/gallery.js"></script><script src="/cards.js"></script><script src="/preview.js"></script>
+<script src="/gallery.js"></script><script src="/cards.js"></script><script src="/preview.js"></script><script src="/panelcard.js"></script>
 <script>
 var W=window.WsCards, board=document.getElementById('r-board');
 var files=document.getElementById('toolbar-files'), counters={shown:0,hidden:0,sized:0};
 ['terminal','web','approval','system','other'].forEach(function(k){W.register(k,{open:function(c){c.title({name:k});},sized:function(){counters.sized++;}});});
 window.WsOverview={holding:function(){return false;},after:function(f){f();}};
 W.mount(board,{key:'wheel-fixture',load:function(k){return sessionStorage.getItem(k);},save:function(k,v){if(v===null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,v);},host:document.querySelector('.dbody'),
- mode:function(){return {width:innerWidth,tabs:false};},layout:function(){},
+ mode:function(){return {width:innerWidth,tabs:false};},layout:function(s){
+   var root=document.documentElement;
+   root.toggleAttribute('data-pincol',!!s.column);
+   var mode=s.narrow?'narrow':s.column?'col':s.empty?'empty':'';
+   if(mode)root.setAttribute('data-gal',mode);else root.removeAttribute('data-gal');
+ },
  toolbar:{files:{el:files,shown:function(){counters.shown++;},hidden:function(){counters.hidden++;}}}});
 window.fixtureReady=true;
 </script></body></html>`;
@@ -53,7 +58,7 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://fixture');
   if (u.pathname === '/') { res.setHeader('Content-Type', 'text/html'); res.end(html); return; }
   const assets = {
-    '/gallery.js': read('gallery.js'), '/cards.js': read('cards.js'), '/preview.js': read('preview.js'),
+    '/panelcard.js': read('panelcard.js'), '/gallery.js': read('gallery.js'), '/cards.js': read('cards.js'), '/preview.js': read('preview.js'),
     '/dashboard.css': read('dashboard.css'), '/page.css': readAssetSource('wswhiteboard', 'page.css')
   };
   if (assets[u.pathname]) { res.setHeader('Content-Type', u.pathname.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(assets[u.pathname]); return; }
@@ -94,7 +99,7 @@ async function getPreviewFrame(page) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, reducedMotion: 'reduce' });
   await context.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -154,17 +159,27 @@ async function getPreviewFrame(page) {
   await waitStageZoom(page, '125');
   ok(true, 'iframe bridge notch posts to parent and steps 100% -> 125%');
 
-  // Native iframe zoom fills the wrapper and enlarges the opaque child viewport.
-  await page.evaluate(() => window.activeCard.el.querySelector('.pv-cap .d-zoom-pct').click());
-  await waitStageZoom(page, '100');
+  // Build the panel through the production renderer and card API. This fixture's
+  // mount adapter only supplies the HTTP iframe; panelcard.js owns the flex chain.
   await page.evaluate(() => {
-    const wrap = document.createElement('div');
-    wrap.className = 'mockup-wrap';
-    wrap.id = 'native-mockup';
-    wrap.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:400px;min-height:0;border:0';
-    // Match panelcard.js: mockup-frame selects the production 100% height rule.
-    wrap.innerHTML = '<iframe class="doc-frame mockup-frame" sandbox="allow-scripts" src="/frame?mockup"></iframe>';
-    document.body.appendChild(wrap);
+    window.activeCard.el.querySelector('.pv-cap .d-zoom-pct').click();
+    WsPanelCard.setup({mountFrames(root) {
+      root.querySelectorAll('div.doc-frame').forEach(ph => {
+        const fr = document.createElement('iframe');
+        fr.className = ph.className;
+        fr.setAttribute('sandbox', ph.getAttribute('data-sandbox'));
+        fr.setAttribute('data-doc-key', ph.getAttribute('data-doc-key'));
+        fr.src = ph.getAttribute('data-mockup-src');
+        ph.replaceWith(fr);
+      });
+    }});
+    const art = document.createElement('article');
+    art.className = 'wb-entry panel';
+    art.dataset.panel = 'zoom-panel';
+    art.innerHTML = '<details class="entry-panel" open><summary><span class="entry-recap">Zoom panel</span></summary><div class="doc-body"><div class="doc-frame mockup-frame" data-doc-key="zoom-mockup" data-mockup-src="/frame?mockup" data-sandbox="allow-scripts"></div></div></details>';
+    document.querySelector('#r-board section.topic').appendChild(art);
+    window.panelCard = WsPanelCard.toggle('zoom-panel', 'wheel', art);
+    window.panelCard.show();
     const ordinary = document.createElement('iframe');
     ordinary.id = 'ordinary-view';
     ordinary.className = 'doc-frame';
@@ -175,45 +190,71 @@ async function getPreviewFrame(page) {
   const ordinary = await (await page.locator('#ordinary-view').elementHandle()).contentFrame();
   await ordinary.waitForLoadState();
   const ordinaryWidth = await ordinary.evaluate(() => innerWidth);
-  for (const selector of ['.pv-sand-stage', '#native-mockup']) {
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  for (const kind of ['preview', 'panel']) {
+    const selector = kind === 'preview' ? '.pv-sand-stage' : '.bcard[data-kind="panel"] .mockup-wrap';
     const iframe = page.locator(selector + ' > iframe');
     const child = await (await iframe.elementHandle()).contentFrame();
     await child.waitForLoadState();
-    const baseline = await child.evaluate(() => ({width: innerWidth, height: innerHeight}));
-    if (selector === '.pv-sand-stage') {
-      await page.evaluate(() => window.activeCard.el.querySelector('.pv-cap .d-zoom-out').click());
-      await waitStageZoom(page, '90');
-    } else {
-      await page.evaluate(() => WsCards.applyZoomTarget(document.querySelector('#native-mockup'), .9));
-    }
-    const measure = await iframe.evaluate(e => {
-      const r = e.getBoundingClientRect(), w = e.parentElement.getBoundingClientRect(), c = getComputedStyle(e);
-      return {zoom: Number(c.zoom), transform: c.transform, width: r.width, height: r.height,
-        wrapperWidth: w.width, wrapperHeight: w.height, x: r.x - w.x, y: r.y - w.y};
+    const setZoom = async zoom => {
+      await page.evaluate(({kind, zoom}) => {
+        if (kind === 'panel') WsCards.setMockupZoom('zoom-mockup', zoom);
+        else {
+          const el = window.activeCard.el;
+          el.querySelector('.pv-cap .d-zoom-pct').click();
+          const steps = zoom === .9 ? 1 : zoom === 1.25 ? 1 : zoom === 2 ? 3 : 0;
+          for (let i = 0; i < steps; i++) el.querySelector(zoom < 1 ? '.pv-cap .d-zoom-out' : '.pv-cap .d-zoom-in').click();
+        }
+      }, {kind, zoom});
+      await settle();
+    };
+    const geometry = () => iframe.evaluate(e => {
+      const rect = el => { const r = el.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height}; };
+      const c = getComputedStyle(e);
+      return {zoom:Number(c.zoom),transform:c.transform,frame:rect(e),wrapper:rect(e.parentElement),card:rect(e.closest('.bc-in'))};
     });
-    ok(measure.transform === 'none', selector + ' has no transform');
-    ok(Math.abs(measure.zoom - .9) < .01, selector + ' uses .9 native zoom');
-    ok(Math.abs(measure.width - measure.wrapperWidth) <= 1.5 && Math.abs(measure.height - measure.wrapperHeight) <= 1.5 && Math.abs(measure.x) <= 1.5 && Math.abs(measure.y) <= 1.5, selector + ' fills wrapper exactly: ' + JSON.stringify(measure));
-    const inner = await child.evaluate(() => {
-      let blocked = false;
-      try { void parent.document.body; } catch (_) { blocked = true; }
-      return {width: innerWidth, height: innerHeight, blocked};
-    });
-    ok(Math.abs(inner.width - baseline.width / .9) <= 2 && Math.abs(inner.height - baseline.height / .9) <= 2, selector + ' scales opaque child layout');
-    ok(inner.blocked && await iframe.getAttribute('sandbox') === 'allow-scripts', selector + ' retains sandbox isolation');
-    await child.evaluate(() => scrollTo(120, 180));
-    await child.waitForFunction(() => scrollX === 120 && scrollY === 180);
-    ok(await child.evaluate(() => scrollX === 120 && scrollY === 180), selector + ' scroll persists on re-check');
-    console.log('Native zoom ' + selector + ': ' + JSON.stringify({measure, baseline, inner}));
-    if (selector === '.pv-sand-stage') {
-      await page.evaluate(() => window.activeCard.el.querySelector('.pv-cap .d-zoom-pct').click());
-      await waitStageZoom(page, '100');
-    } else {
-      await page.evaluate(() => WsCards.applyZoomTarget(document.querySelector('#native-mockup'), 1));
+    let restored;
+    for (const state of ['normal', 'maximized', 'restored']) {
+      await page.evaluate(({kind,state}) => {
+        const card = kind === 'preview' ? window.activeCard : window.panelCard;
+        card.show();
+        if (state !== 'normal') card.el.querySelector(state === 'maximized' ? '.bc-max' : '.bc-min').click();
+      }, {kind,state});
+      await setZoom(1);
+      ok(await iframe.evaluate(e => e.closest('.bcard').hasAttribute('data-max')) === (state === 'maximized'), kind + ' enters ' + state);
+      const baseline = await geometry();
+      ok(baseline.wrapper.width > 0 && baseline.wrapper.height > 0, kind + ' ' + state + ' positive wrapper');
+      if (state === 'normal') restored = baseline;
+      if (state === 'restored') {
+        ok(['width','height'].every(k => Math.abs(baseline.wrapper[k] - restored.wrapper[k]) <= 1.5), kind + ' restores wrapper size');
+      }
+      for (const zoom of [.9, 1, 1.25, 2]) {
+        await setZoom(zoom);
+        const m = await geometry();
+        const inner = await child.evaluate(() => {
+          let blocked = false;
+          try { void parent.document.body; } catch (_) { blocked = true; }
+          return {width:innerWidth,height:innerHeight,blocked};
+        });
+        const label = kind + ' ' + state + ' ' + zoom;
+        ok(m.transform === 'none' && Math.abs(m.zoom - zoom) < .01, label + ' native zoom');
+        ok(['x','y','width','height'].every(k => Math.abs(m.frame[k] - m.wrapper[k]) <= 1.5), label + ' aligned iframe edges: ' + JSON.stringify(m));
+        ok(m.wrapper.x >= m.card.x - 1.5 && m.wrapper.y >= m.card.y - 1.5 && m.wrapper.x + m.wrapper.width <= m.card.x + m.card.width + 1.5 && m.wrapper.y + m.wrapper.height <= m.card.y + m.card.height + 1.5, label + ' wrapper stays inside card');
+        ok(['card','wrapper'].every(box => ['width','height'].every(k => Math.abs(m[box][k] - baseline[box][k]) <= 1.5)), label + ' stable outer layout');
+        ok(Math.abs(inner.width - m.wrapper.width / zoom) <= 2 && Math.abs(inner.height - m.wrapper.height / zoom) <= 2, label + ' inverse child viewport');
+        ok(inner.blocked && await iframe.getAttribute('sandbox') === 'allow-scripts', label + ' sandbox isolation');
+        ok(await ordinary.evaluate(() => innerWidth) === ordinaryWidth && await page.locator('#ordinary-view').evaluate(e => Number(getComputedStyle(e).zoom) === 1), label + ' ordinary srcdoc unaffected');
+        if (zoom === 1) ok(await iframe.evaluate(e => !e.parentElement.hasAttribute('data-zoom') && !e.parentElement.style.getPropertyValue('--wb-zoom')), label + ' clears custom zoom state');
+        console.log('Native zoom ' + label + ': ' + JSON.stringify({wrapper:[m.wrapper.width,m.wrapper.height],frame:[m.frame.width,m.frame.height],card:[m.card.width,m.card.height],inner}));
+      }
+      // A real lifecycle transition: retain a valid non-zero scroll offset from
+      // 90% through the production zoom reset control, then re-read after layout.
+      await setZoom(.9);
+      await child.evaluate(() => scrollTo(120, 180));
+      await child.waitForFunction(() => scrollX === 120 && scrollY === 180);
+      await setZoom(1);
+      ok(await child.evaluate(() => scrollX === 120 && scrollY === 180), kind + ' ' + state + ' preserves scroll across reset');
     }
-    ok(await iframe.evaluate(e => !e.parentElement.hasAttribute('data-zoom') && !e.parentElement.style.getPropertyValue('--wb-zoom') && Number(getComputedStyle(e).zoom) === 1), selector + ' resets zoom state');
-    ok(await child.evaluate(() => innerWidth) === baseline.width, selector + ' restores child viewport');
-    ok(await ordinary.evaluate(() => innerWidth) === ordinaryWidth && await page.locator('#ordinary-view').evaluate(e => Number(getComputedStyle(e).zoom) === 1), 'ordinary srcdoc frame unaffected');
   }
 
   ok(errors.length === 0, 'no uncaught page errors: ' + errors.join('; '));
