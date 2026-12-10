@@ -543,7 +543,14 @@
       }
     },
     "261210-feat-card-scroll-lru-and-indexeddb-persistence": {
-      "registered_at": "2026-12-10T09:32:24Z"
+      "registered_at": "2026-12-10T09:32:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-10T12:04:00Z"
+      }
     },
     "261210-feat-daemon-self-cpu-io-inmemory-ring": {
       "registered_at": "2026-12-10T07:21:18Z",
