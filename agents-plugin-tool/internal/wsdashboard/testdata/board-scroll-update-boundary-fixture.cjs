@@ -274,7 +274,7 @@ async function open(viewport, count = 30, opts = {}) {
       const names=new URLSearchParams(String(url).split('?')[1]||'').getAll('name');
       return gate.then(()=>({ok:true,json:()=>({topics:names.filter(n=>bodies[n]).map(n=>({name:n,hash:'r'+n.slice(6),html:bodies[n]}))})}));
     };
-  },Object.fromEntries(opts.stubs.map(i=>['topic-'+i,topicHtml(i,{...opts,full:true}).replace('height:100px','height:'+(opts.stubGrowth||100)+'px')])));
+  },Object.fromEntries(Array.from({length:count},(_,i)=>i).map(i=>['topic-'+i,topicHtml(i,{...opts,full:true}).replace('height:100px','height:'+(opts.stubGrowth||100)+'px')])));
   await page.evaluate(()=>{
     const nativeRAF=window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame=callback=>nativeRAF(stamp=>{window.__frameStamp=stamp;callback(stamp);});

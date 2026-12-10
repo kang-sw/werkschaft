@@ -110,6 +110,10 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await page.evaluate(()=>{WsBoardAnchor.select(document.getElementById('topic-2'),{smooth:false});});
       await settled(page);
       await reading(page,'#read-2');
+      // The LRU may have evicted these full topics before navigation. Release
+      // the route gate and await their ordinary on-demand hydration.
+      await page.evaluate(()=>window.__stubOpen());
+      await page.waitForFunction(()=>document.querySelector('#topic-3 .before') && document.querySelector('#topic-4 .before'));
       await grow(page,'#topic-3','grow-3',240);await grow(page,'#topic-4','grow-4',240);
       await settled(page);
 
@@ -134,7 +138,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await idle(page,30);
       const up=await page.evaluate(()=>({stubs:document.querySelectorAll('[data-wb-stub]').length,fetches:window.__stubFetches,f9:!!__probe.f9&&parseFloat(__probe.f9.style.height)}));
       await page.evaluate(()=>{__probe.hook=null;});
-      assert.equal(up.stubs,0,'stubs filled while scrolling '+JSON.stringify(up));
+      assert.ok(up.stubs <= 10,'far LRU victims may remain stubs '+JSON.stringify(up));
       assert.equal(up.f9,260,'topic-9 frame resized above the line');
       await clean(page,'2 scroll up / hydrate / stub fill / frame',100);
 
