@@ -698,6 +698,12 @@ func TestBoundedFormats(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	kept := strings.Count(text, "thread:")
+	if kept == 0 || !strings.Contains(text, "abcdef01") {
+		t.Fatalf("text budget kept %d of 120 records; want at least one retained record with content", kept)
+	}
+	if 120-kept == 0 {
+		t.Fatal("text budget omitted nothing; want trimming to actually drop records")
+	}
 	if !strings.HasPrefix(lines[len(lines)-1], "omitted:") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d record entries omitted", 120-kept)) {
 		t.Fatalf("footer: %s", lines[len(lines)-1])
 	}
@@ -707,13 +713,26 @@ func TestBoundedFormats(t *testing.T) {
 		t.Fatal("JSON budget/shape")
 	}
 	count := 0
+	clipped := 0
 	for _, th := range got.Threads {
 		for _, rec := range th.Records {
 			count++
 			if len(rec.Text) > 4096 {
 				t.Fatal("record ceiling")
 			}
+			if strings.HasSuffix(rec.Text, "…") {
+				clipped++
+			}
 		}
+	}
+	if count == 0 {
+		t.Fatal("JSON budget kept no records")
+	}
+	if 120-count == 0 {
+		t.Fatal("JSON budget omitted nothing; want trimming to actually drop records")
+	}
+	if clipped == 0 {
+		t.Fatal("JSON budget kept no clipped record; want the oversized fixture text clipped to the 4096-byte cap with the ellipsis marker")
 	}
 	if !strings.Contains(strings.Join(got.Omitted, ";"), fmt.Sprintf("%d record entries omitted", 120-count)) {
 		t.Fatalf("omission count: %v", got.Omitted)
