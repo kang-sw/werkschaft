@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ func TestTokenUsageClaudeFixtureAndPureTextAndDedup(t *testing.T) {
 	if len(deltas) != 1 {
 		t.Fatalf("claude fixture emitted %d deltas, want 1: %+v", len(deltas), deltas)
 	}
+	assertTokenUsageIdentity(t, deltas)
 	got := deltas[0]
 	if got.Model != "claude-haiku-5-5" || got.Input != 6 || got.Output != 341 || got.CacheRead != 6916 || got.CacheWrite != 11212 {
 		t.Fatalf("claude fixture delta mismatch: %+v", got)
@@ -82,6 +84,7 @@ func TestTokenUsageCodexFixtureDeltaAndInputNormalization(t *testing.T) {
 	if len(deltas) == 0 {
 		t.Fatal("expected token deltas from codex fixture")
 	}
+	assertTokenUsageIdentity(t, deltas)
 	var sumInput, sumOutput, sumCacheRead int64
 	for _, d := range deltas {
 		if d.Model != "gpt-6-sol" {
@@ -144,6 +147,7 @@ func TestTokenUsageAgyFixtureAndModelTracking(t *testing.T) {
 	if len(deltas) != 1 {
 		t.Fatalf("agy fixture emitted %d deltas, want 1: %+v", len(deltas), deltas)
 	}
+	assertTokenUsageIdentity(t, deltas)
 	got := deltas[0]
 	if got.Model == "" || got.Input != 11575 || got.Output != 439 || got.CacheRead != 7159 || got.CacheWrite != 0 {
 		t.Fatalf("agy fixture delta mismatch: %+v", got)
@@ -190,6 +194,8 @@ func TestTokenUsagePiRPCAndWerkAndRunnerHook(t *testing.T) {
 		t.Fatalf("werk delta mismatch: %+v", wDeltas)
 	}
 
+	assertTokenUsageIdentity(t, piDeltas)
+	assertTokenUsageIdentity(t, wDeltas)
 	fixedNow := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	var recorded []TokenUsageDelta
 	r := &Runner{opts: Options{
@@ -210,5 +216,72 @@ func TestTokenUsagePiRPCAndWerkAndRunnerHook(t *testing.T) {
 	}
 	if recorded[0].ProjectRoot != c.rec.Root || recorded[0].Harness != "claude" || recorded[0].AccountKey != "slot-work" || recorded[0].Model != "claude-sonnet-4-6" || !recorded[0].At.Equal(fixedNow) {
 		t.Fatalf("runner enriched delta mismatch: %+v", recorded[0])
+	}
+}
+
+// The mapper owns token normalization; session attribution is shared by every harness.
+func assertTokenUsageIdentity(t *testing.T, deltas []TokenUsageDelta) {
+	t.Helper()
+	var got []TokenUsageDelta
+	r := NewRunner(Options{OnTokenUsage: func(d TokenUsageDelta) { got = append(got, d) }})
+	c := &conv{r: r, rec: Record{ReplyID: "child", HolderID: "holder", Backend: "fixture", Model: "model", Parent: &ParentRef{ReplyID: "root"}}}
+	c.emitTokenUsages(7, deltas)
+	if len(got) != len(deltas) {
+		t.Fatalf("emitted %d of %d deltas", len(got), len(deltas))
+	}
+	for i, d := range got {
+		if d.ReplyID != "child" || d.AgentID != "child" || d.ParentID != "root" || d.RootReplyID != "root" || d.EventID != fmt.Sprintf("child:holder:7:%d", i) {
+			t.Fatalf("identity: %+v", d)
+		}
+	}
+}
+
+func TestTokenUsageSessionIdentity(t *testing.T) {
+	for _, tc := range []struct{ name, parent, want string }{
+		{"top", "", "self"}, {"chain", "middle", "root"}, {"missing", "external", "external"}, {"cycle", "self", "self"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []TokenUsageDelta
+			r := NewRunner(Options{Now: func() time.Time { return time.UnixMilli(1234) }, OnTokenUsage: func(d TokenUsageDelta) { got = append(got, d) }})
+			r.closed["middle"] = Record{ReplyID: "middle", Parent: &ParentRef{ReplyID: "root"}}
+			r.closed["root"] = Record{ReplyID: "root"}
+			c := &conv{r: r, rec: Record{ReplyID: "self", HolderID: "holder", Backend: "fixture", Model: "model"}}
+			if tc.parent != "" {
+				c.rec.Parent = &ParentRef{ReplyID: tc.parent}
+			}
+			// Match production locking, with self resident to expose accidental self lookup.
+			r.convs["self"] = c
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			deltas := []TokenUsageDelta{{}, {Input: 1}}
+			c.emitTokenUsages(12, deltas)
+			c.emitTokenUsages(12, deltas)
+			c.emitTokenUsages(0, deltas)
+			c.emitTokenUsages(0, deltas)
+			if len(got) != 4 {
+				t.Fatalf("got %d deltas", len(got))
+			}
+			for _, d := range got {
+				if d.ReplyID != "self" || d.AgentID != "self" || d.ParentID != tc.parent || d.RootReplyID != tc.want {
+					t.Fatalf("identity: %+v", d)
+				}
+			}
+			if got[0].EventID != "self:holder:12:1" || got[1].EventID != got[0].EventID {
+				t.Fatalf("stable IDs: %+v", got)
+			}
+			if !strings.HasPrefix(got[2].EventID, "self:d:1234:") || got[2].EventID == got[3].EventID {
+				t.Fatalf("delivery IDs: %+v", got)
+			}
+		})
+	}
+}
+
+func TestTokenUsageIdentityNormalization(t *testing.T) {
+	d, ok := normalizeTokenUsageDelta(TokenUsageDelta{Input: 1, EventID: " e ", ReplyID: " r ", RootReplyID: " root ", AgentID: " a ", ParentID: " p "})
+	if !ok || d.EventID != "e" || d.ReplyID != "r" || d.RootReplyID != "root" || d.AgentID != "a" || d.ParentID != "p" {
+		t.Fatalf("normalized: %+v, %v", d, ok)
+	}
+	if _, ok := normalizeTokenUsageDelta(TokenUsageDelta{Input: 1}); !ok {
+		t.Fatal("identity-less usage dropped")
 	}
 }

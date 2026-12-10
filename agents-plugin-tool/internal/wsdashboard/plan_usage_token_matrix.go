@@ -47,6 +47,11 @@ type HarnessTokenUsageDelta struct {
 	CacheRead   int64
 	CacheWrite  int64
 	Turns       int64
+	EventID     string
+	ReplyID     string
+	RootReplyID string
+	AgentID     string
+	ParentID    string
 }
 
 type tokenMatrixTotals struct {

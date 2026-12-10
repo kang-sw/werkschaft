@@ -650,6 +650,14 @@ type TokenUsageDelta struct {
 	Output      int64
 	CacheRead   int64
 	CacheWrite  int64
+
+	// Session identity, filled by the runner at live emission (conv.emitTokenUsages);
+	// empty for deltas that never pass through a runner conversation.
+	EventID     string // "<replyID>:<holderID>:<seq>:<index>" for Seq > 0 (replay-stable), else "<replyID>:d:<atMs>:<process-local counter>"
+	ReplyID     string // conversation that consumed the tokens
+	RootReplyID string // top-level ancestor of ReplyID (ReplyID itself when top-level)
+	AgentID     string // agent identity within ReplyID; equals ReplyID for runner conversations
+	ParentID    string // direct parent reply ID; empty for top-level
 }
 
 func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
@@ -668,6 +676,11 @@ func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
 	d.Harness = strings.TrimSpace(d.Harness)
 	d.AccountKey = strings.TrimSpace(d.AccountKey)
 	d.Model = strings.TrimSpace(d.Model)
+	d.EventID = strings.TrimSpace(d.EventID)
+	d.ReplyID = strings.TrimSpace(d.ReplyID)
+	d.RootReplyID = strings.TrimSpace(d.RootReplyID)
+	d.AgentID = strings.TrimSpace(d.AgentID)
+	d.ParentID = strings.TrimSpace(d.ParentID)
 	if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 {
 		return TokenUsageDelta{}, false
 	}
