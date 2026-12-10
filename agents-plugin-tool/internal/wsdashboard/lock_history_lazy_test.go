@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -191,7 +192,7 @@ func TestLocksWithoutHistoryPreservesCurrentView(t *testing.T) {
 	}
 }
 
-func TestLocksWithoutHistoryDrainsOnlyOpenedStore(t *testing.T) {
+func TestLocksWithoutHistoryPersistsColdCompletions(t *testing.T) {
 	for _, alreadyOpen := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unopened", true: "opened"}[alreadyOpen], func(t *testing.T) {
 			d, p, h, root := lockHistoryFixture(t)
@@ -200,43 +201,54 @@ func TestLocksWithoutHistoryDrainsOnlyOpenedStore(t *testing.T) {
 				d.SetLockHistory(nil)
 				d.SetLockHistoryOpener(func() (*wslockhistory.Store, error) { opens.Add(1); return h, nil })
 			}
-			holder := dashboardLockDomain(t)
 			l, err := wslock.New(filepath.Join(root, "heavy"), wslock.Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer l.Close()
-			lease, err := l.Acquire(context.Background(), holder)
+			for i := 0; i < 270; i++ {
+				holder := dashboardLockDomain(t)
+
+				lease, err := l.Acquire(context.Background(), holder)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := holder.Identity().Domain
+				if _, err := p.State(); err != nil {
+					t.Fatal(err)
+				}
+				if err := holder.Fence(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if err := lease.Release(); err != nil {
+					t.Fatal(err)
+				}
+				w := lockRequest(d, http.MethodGet, "/api/locks?history=0", "", "127.0.0.1:12", "")
+				wantOpens := int32(1)
+				if alreadyOpen {
+					wantOpens = 0
+				}
+				if w.Code != 200 || opens.Load() != wantOpens {
+					t.Fatal("completion did not open history", w.Code, opens.Load())
+				}
+				rows := h.Snapshot().Entries
+				if len(rows) != i+1 || !containsLockAttempt(rows, id) || len(p.DrainExternalGone()) != 0 {
+					t.Fatal("pill failed to persist completion", rows)
+				}
+			}
+
+			if err := d.CloseLockHistory(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := wslockhistory.Open(filepath.Join(root, wslockhistory.StoreName))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer lease.Release()
-			defer holder.Fence(context.Background())
-			id := holder.Identity().Domain
-			if _, err := p.State(); err != nil {
-				t.Fatal(err)
+			defer reopened.Close()
+			if n := len(reopened.Snapshot().Entries); n != 270 {
+				t.Fatalf("persisted external=%d want 270", n)
 			}
-			if err := holder.Fence(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if err := lease.Release(); err != nil {
-				t.Fatal(err)
-			}
-			w := lockRequest(d, http.MethodGet, "/api/locks?history=0", "", "127.0.0.1:12", "")
-			if w.Code != 200 || opens.Load() != 0 {
-				t.Fatal("pill opened history", w.Code, opens.Load())
-			}
-			if alreadyOpen {
-				rows := h.Snapshot().Entries
-				if len(rows) != 1 || rows[0].AttemptID != id || len(p.DrainExternalGone()) != 0 {
-					t.Fatal("opened pill failed to drain", rows)
-				}
-			} else {
-				pending := p.DrainExternalGone()
-				if len(pending) != 1 || pending[0].AttemptID != id || len(h.Snapshot().Entries) != 0 {
-					t.Fatal("unopened pill lost pending completion", pending)
-				}
-			}
+
 		})
 	}
 }
@@ -254,4 +266,43 @@ func TestRemovedLockHistoryClearMuxAndAction(t *testing.T) {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
+}
+
+// More completions than the projector queue capacity must survive without ever
+// requesting the full history view.
+func TestLockHistoryLazyFinishedSurvivesRestart(t *testing.T) {
+	d, _, h, root := lockHistoryFixture(t)
+	d.SetLockHistory(nil)
+	opens := 0
+	d.SetLockHistoryOpener(func() (*wslockhistory.Store, error) { opens++; return h, nil })
+	for i := 0; i < 300; i++ {
+		d.RecordLockFinished(execjob.LockFinish{Domain: uuid.NewString(), Lane: "default", Outcome: "pass"})
+		w := lockRequest(d, http.MethodGet, "/api/locks?history=0", "", "127.0.0.1:12", "")
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+	}
+	if opens != 1 {
+		t.Fatalf("opens=%d", opens)
+	}
+	if err := d.CloseLockHistory(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := wslockhistory.Open(filepath.Join(root, wslockhistory.StoreName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if n := len(reopened.Snapshot().Entries); n != 300 {
+		t.Fatalf("persisted=%d want 300", n)
+	}
+}
+
+func containsLockAttempt(rows []wslockhistory.Entry, id string) bool {
+	for _, row := range rows {
+		if row.AttemptID == id {
+			return true
+		}
+	}
+	return false
 }
