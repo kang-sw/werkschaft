@@ -277,13 +277,6 @@
   opacity: .38;
   cursor: not-allowed;
 }
-.lk-ghost-btn {
-  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
-  color: var(--wb-muted-fg);
-  height: 26px;
-  padding: 0 10px;
-}
-
 .lk-ibtn {
   display: inline-grid;
   place-items: center;
@@ -1757,6 +1750,69 @@
 .lk-slot-dot.excl {
   background: var(--ring-think);
   opacity: .88;
+}
+
+/* Retired (history-only) slots: one default-collapsed fold row per host that
+   spans the label column and the track, then (expanded) rows built like the
+   active ones, quieter only in their label column. Bars keep their tones. */
+.lk-retired-fold {
+  display: grid;
+  grid-template-columns: var(--lk-label-w) minmax(0, 1fr);
+  align-items: stretch;
+  width: 100%;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--wb-fg) 3%, transparent);
+  color: var(--wb-muted-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.lk-retired-fold:hover {
+  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  color: var(--wb-fg);
+}
+.lk-retired-fold:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1.5px;
+}
+.lk-retired-lbl {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 8px 0 8px;
+  background: color-mix(in srgb, var(--lk-well) 55%, transparent);
+}
+.lk-retired-chev {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  opacity: .8;
+  transform: rotate(-90deg);
+  transition: transform .14s;
+}
+.lk-retired-fold[aria-expanded="true"] .lk-retired-chev { transform: none; }
+.lk-retired-txt {
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lk-retired-band { min-width: 0; }
+.lk-slot-row.is-retired .lk-slot-label { background: color-mix(in srgb, var(--lk-well) 35%, transparent); }
+.lk-slot-row.is-retired .lk-slot-name { color: var(--wb-muted-fg); }
+.lk-slot-row.is-retired .lk-slot-dot { opacity: .2; }
+.lk-slot-row.is-retired.is-multi .lk-slot-label { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--wb-muted-fg) 22%, transparent); }
+.lk-host-group.is-retired .lk-host-dot { background: var(--wb-muted-fg); opacity: .5; }
+.lk-host-group.is-retired .lk-host-name { color: color-mix(in srgb, var(--wb-on-topic) 72%, transparent); }
+@media (prefers-reduced-motion: reduce) {
+  .lk-retired-chev, .lk-retired-fold { transition: none; }
 }
 .lk-slot-cap {
   margin-left: 5px;

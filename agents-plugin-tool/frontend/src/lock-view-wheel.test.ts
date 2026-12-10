@@ -74,7 +74,7 @@ test('pixel, line and page deltas use the same timeline pixel conversion', () =>
 test('timeline clamps at history and live bounds, preserving follow semantics', () => {
   const f = fixture();
   f.wheel({ deltaX: -1e9 });
-  assert.equal(f.env.lk.start, f.now - 48.25 * f.span);
+  assert.equal(f.env.lk.start, f.now - 168.25 * f.span);
   assert.equal(f.env.lk.follow, false);
   assert.equal(f.wheel({ deltaX: -120 }).prevented, false);
   f.wheel({ deltaX: 1e9 });

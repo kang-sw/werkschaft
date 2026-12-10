@@ -3,9 +3,12 @@
   // The compact pill shows only the active numeric count; its status dot and
   // accessible title carry the queue/error context without adding visible text.
   //
-  // The initial page load and /rail/events "locks" events read GET /api/locks
-  // once (coalesced while a read is in flight), which syncs the pill and,
-  // while open, the timeline modal. The lock view itself is never polled.
+  // The initial page load and /rail/events "locks" events read the lock view
+  // once (coalesced while a read is in flight). With the modal closed the read
+  // is the history-free GET /api/locks?history=0 (lk.pill), which only syncs
+  // the pill; with it open (and on every open) it is the full GET /api/locks
+  // (lk.view), which also drives the timeline. lk.live is whichever of the two
+  // landed last, and is all the pill reads. The lock view is never polled.
   //
   // Resource telemetry (GET /api/locks/metrics) is the one poll: scope=pill every
   // 2 s while the page is shown and the modal is closed, scope=modal every 1.5 s
@@ -16,18 +19,18 @@
   // patches only live texts ([data-lk-*]) and runs only while the modal is
   // open and the page is shown: closing it or hiding the tab leaves no timer
   // and no animation frame. Fence is a 1.5 s WsHoldConfirm hold (a short click
-  // only explains the hold); Dequeue and clear history are plain clicks.
+  // only explains the hold); Dequeue is a plain click.
 
   // --- lk pure helpers
   // The view is one continuous span [viewStart, viewStart + span] over the
   // whole track. Live-follow pins NOW at LK_NOW_FRAC of it; a paused view keeps
-  // its own viewStart. The span runs 2 min .. 48 h (the history retention) and
-  // viewStart is clamped so the track never leaves [now - 48 h - runway, now +
+  // its own viewStart. The span runs 2 min .. 7 d (the history retention) and
+  // viewStart is clamped so the track never leaves [now - 7 d - runway, now +
   // runway], runway being the 1/4 of the span past NOW.
-  var LK_NOW_FRAC = 0.75, LK_HIST_MS = 48 * 3600000, LK_MIN_SPAN = 120000, LK_MAX_SPAN = LK_HIST_MS;
-  var LK_PRESETS = [0.25, 1, 3, 9, 24], LK_WHEEL_MOUSE_PX = 48, LK_NOTCH = 1.25, LK_PINCH_SENS = 0.01, LK_PINCH_CLAMP = 30, LK_DRAG_PX = 3;
+  var LK_NOW_FRAC = 0.75, LK_HIST_MS = 7 * 24 * 3600000, LK_MIN_SPAN = 120000, LK_MAX_SPAN = LK_HIST_MS;
+  var LK_PRESETS = [0.25, 1, 3, 9, 24, 48, 168], LK_WHEEL_MOUSE_PX = 48, LK_NOTCH = 1.25, LK_PINCH_SENS = 0.01, LK_PINCH_CLAMP = 30, LK_DRAG_PX = 3;
   var LK_FLING_PAUSE_MS = 80, LK_FLING_WINDOW_MS = 100, LK_FLING_MIN = 0.12, LK_FLING_MAX = 4.5, LK_FLING_STOP = 0.02, LK_FLING_TAU = 240;
-  var LK_NICE = [15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 7200000, 10800000, 21600000, 43200000];
+  var LK_NICE = [15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 7200000, 10800000, 21600000, 43200000, 86400000, 172800000];
   function lkPad(n) { return (n < 10 ? "0" : "") + n; }
   function lkSec(ms) { return Math.max(0, Math.floor((ms || 0) / 1000)); }
   function lkHMS(sec) {
@@ -54,7 +57,7 @@
     return Math.min(LK_MAX_SPAN, Math.max(LK_MIN_SPAN, isFinite(span) ? span : 9 * 3600000));
   }
   // The newest viewStart is the live one (NOW at LK_NOW_FRAC, the runway ends
-  // the track); the oldest keeps the full 48 h of history plus a runway in view.
+  // the track); the oldest keeps the full 7 d of history plus a runway in view.
   function lkLiveStart(now, span) { return now - LK_NOW_FRAC * span; }
   function lkOldestStart(now, span) { return now - LK_HIST_MS - (1 - LK_NOW_FRAC) * span; }
   function lkClampStart(start, span, now) {
@@ -119,6 +122,8 @@
     var m = ms / 60000;
     if (m < 60) return (m >= 10 || Math.abs(m - Math.round(m)) < 0.05 ? Math.round(m) : m.toFixed(1)) + "m";
     var h = ms / 3600000;
+    // Past two days the span reads in days (72 h is "3d", 168 h is "7d").
+    if (h > 48.05) { var d = h / 24; return (Math.abs(d - Math.round(d)) < 0.05 ? Math.round(d) : d.toFixed(1)) + "d"; }
     return (h >= 10 || Math.abs(h - Math.round(h)) < 0.05 ? Math.round(h) : h.toFixed(1)) + "h";
   }
   function lkPct(ts, b) { return (ts - b.viewStart) / b.total * 100; }
@@ -126,6 +131,11 @@
   function lkRel(relMs, iv) {
     var abs = Math.abs(relMs), sign = relMs >= 0 ? "-" : "+", fine = iv > 0 && iv < 60000;
     if (abs < Math.min(30000, fine ? iv / 2 : 30000)) return "NOW";
+    // A day-scale step reads in days ("-2d"), any other hour-scale distance in hours.
+    if (iv >= 86400000 && abs >= 86400000) {
+      var dd = abs / 86400000;
+      return sign + (Math.abs(dd - Math.round(dd)) < 0.05 ? Math.round(dd) : dd.toFixed(1)) + "d";
+    }
     if (abs >= 3600000) {
       var h = abs / 3600000;
       return sign + (Math.abs(h - Math.round(h)) < 0.05 ? Math.round(h) : h.toFixed(1)) + "h";
@@ -465,7 +475,10 @@
   // --- end lk telemetry pure helpers
 
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
-  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
+  // view: the last full read (modal); pill: the last history-free read (pill);
+  // live: whichever landed last. folds: host id -> true while its retired
+  // slot fold is expanded (collapsed by default).
+  var lk = { view: null, pill: null, live: null, folds: {}, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
     metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
@@ -517,7 +530,7 @@
   }
   function lkTrigSync() {
     if (!lkTrig) return;
-    var v = lk.view, p = lkPillSplit(v && !v.error ? v : null), L = lkPillMetrics();
+    var v = lk.live, p = lkPillSplit(v && !v.error ? v : null), L = lkPillMetrics();
     lkAttr(lkTrig, "data-state", lkPillState(v));
     lkChipSync(lkTrig.querySelector('[data-side="local"]'), p.local, p.ql, false);
     lkChipSync(lkTrig.querySelector('[data-side="remote"]'), p.remote, p.qr, !p.queued && (p.suspect || p.fencing));
@@ -651,28 +664,37 @@
 
   function lkOnRailEvent(ev) {
     if (!lkTrig || !ev || typeof ev !== "object" || typeof ev.rev !== "number") return;
-    if (ev.rev === lk.rev && lk.view) return;
+    if (ev.rev === lk.rev && (lk.open ? lk.view : lk.live)) return;
     lk.rev = ev.rev;
     lkLoad();
   }
+  // The URL of the next read: the full view while the modal is open, the
+  // history-free pill view while it is closed.
+  function lkLoadUrl(open) { return open ? "/api/locks" : "/api/locks?history=0"; }
+  // A pill read never becomes lk.view, and a failed one errors only the pill.
+  // A pill read that lands with the modal open (it opened mid-flight) is
+  // followed by a full read, as is any read asked for while one was in flight.
   function lkLoad() {
     if (lk.busy) { lk.again = true; return; }
     lk.busy = true;
     lk.again = false;
-    fetch("/api/locks", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+    var full = lk.open;
+    fetch(lkLoadUrl(full), { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error(r.status === 404 ? "404" : String(r.status));
       return r.json();
     }).then(function (v) {
       if (!v || !Array.isArray(v.hosts)) throw new Error("bad view");
       ["active", "queued", "history"].forEach(function (k) { if (!Array.isArray(v[k])) v[k] = []; });
-      lk.view = v;
-    }, function (e) {
-      lk.view = { error: (e && e.message) || "error", summary: {}, hosts: [], active: [], queued: [], history: [] };
-    }).then(function () {
+      return v;
+    }).then(null, function (e) {
+      return { error: (e && e.message) || "error", summary: {}, hosts: [], active: [], queued: [], history: [] };
+    }).then(function (v) {
+      if (full) lk.view = v; else lk.pill = v;
+      lk.live = v;
       lk.busy = false;
       lkTrigSync();
       if (lk.open) lkRender();
-      if (lk.again) lkLoad();
+      if (lk.again || (lk.open && !full)) lkLoad();
     });
   }
 
@@ -697,24 +719,6 @@
   }
   function lkFence(it) { lkPost("/api/locks/fence", lkAction(it)).then(function (r) { lkDone(r, "js.lk.fence.done"); }); }
   function lkDequeue(it) { lkPost("/api/locks/cancel", lkAction(it)).then(function (r) { lkDone(r, "js.lk.dequeue.done"); }); }
-  var lkClearing = false, lkClearHold = null;
-  function lkBindClear(el) {
-    if (!window.WsHoldConfirm) { el.disabled = true; return; }
-    lkClearHold = window.WsHoldConfirm.attach(el, {
-      duration: 1500,
-      canStart: function () { return lk.open && !lkClearing && !el.disabled; },
-      onReady: function () { lkClearHold.cancel(); lkClearHistory(); }
-    });
-  }
-  function lkClearHistory() {
-    if (lkClearing || !lk.open || !lk.E || lk.E.clear.disabled) return;
-    lkClearing = true;
-    lk.E.clear.disabled = true;
-    lkPost("/api/locks/history/clear", {}).then(function (r) {
-      lkClearing = false;
-      lkDone(r, "js.lk.clear.done");
-    });
-  }
   function lkBanner(text, tone) {
     var b = lk.E && lk.E.banner;
     if (!b) return;
@@ -781,7 +785,6 @@
   function lkClose(refocus) {
     if (!lk.open) return;
     lk.open = false;
-    if (lkClearHold) lkClearHold.cancel();
     lkQClose();
     lkTipHide();
     lkGestureEnd(true);

@@ -88,7 +88,7 @@ const MIN = 60000;
 const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= (eps == null ? 1e-6 : eps), (msg || '') + ' ' + a + ' vs ' + b);
 
 test('a live view pins NOW at 75% with a 1/4 runway for any span', () => {
-  for (const span of [2 * MIN, 15 * MIN, H, 9 * H, 24 * H, 48 * H]) {
+  for (const span of [2 * MIN, 15 * MIN, H, 9 * H, 24 * H, 48 * H, 168 * H]) {
     const b = ctx.lkView(NOW, span, true, 0);
     near(ctx.lkPct(NOW, b), 75, 1e-9, span + ' NOW');
     near(ctx.lkPct(b.viewStart, b), 0, 1e-9);
@@ -100,13 +100,16 @@ test('a live view pins NOW at 75% with a 1/4 runway for any span', () => {
   assert.equal(ctx.lkView(NOW, H, true, NOW - 30 * H).viewStart, NOW - 0.75 * H);
 });
 
-test('span clamps to 2 min .. 48 h and presets stay inside', () => {
+test('span clamps to 2 min .. 7 d and presets stay inside', () => {
+  assert.equal(ctx.LK_HIST_MS, 168 * H);
   assert.equal(ctx.lkClampSpan(1), 2 * MIN);
-  assert.equal(ctx.lkClampSpan(1e15), 48 * H);
+  assert.equal(ctx.lkClampSpan(1e15), 168 * H);
+  assert.equal(ctx.lkClampSpan(168 * H), 168 * H);
+  assert.equal(ctx.lkClampSpan(169 * H), 168 * H);
   assert.equal(ctx.lkClampSpan(NaN), 9 * H);
   assert.equal(ctx.lkView(NOW, 5, true, 0).span, 2 * MIN);
-  assert.equal(ctx.lkView(NOW, 1e15, true, 0).span, 48 * H);
-  assert.deepEqual(Array.from(ctx.LK_PRESETS), [0.25, 1, 3, 9, 24]);
+  assert.equal(ctx.lkView(NOW, 1e15, true, 0).span, 168 * H);
+  assert.deepEqual(Array.from(ctx.LK_PRESETS), [0.25, 1, 3, 9, 24, 48, 168]);
   for (const h of ctx.LK_PRESETS) assert.equal(ctx.lkClampSpan(h * H), h * H);
 });
 
@@ -139,35 +142,38 @@ test('cursor-anchored zoom keeps the instant under the cursor fixed', () => {
       const z = ctx.lkZoomAt(start, span, factor, frac, NOW);
       const before = start + frac * span, after = z.start + frac * z.span;
       near(after, before, 1e-3, 'tCursor frac=' + frac + ' factor=' + factor);
-      assert.ok(z.span >= 2 * MIN && z.span <= 48 * H);
+      assert.ok(z.span >= 2 * MIN && z.span <= 168 * H);
     }
   }
   assert.equal(ctx.lkZoomAt(start, span, 1e-9, 0.5, NOW).span, 2 * MIN, 'zooming in bottoms out at 2 min');
-  assert.equal(ctx.lkZoomAt(start, span, 1e9, 0.5, NOW).span, 48 * H, 'zooming out tops out at 48 h');
+  assert.equal(ctx.lkZoomAt(start, span, 1e9, 0.5, NOW).span, 168 * H, 'zooming out tops out at 7 d');
   // A cursor outside the track clamps to the edge fraction.
   assert.deepEqual({ ...ctx.lkZoomAt(start, span, 2, -3, NOW) }, { ...ctx.lkZoomAt(start, span, 2, 0, NOW) });
   assert.deepEqual({ ...ctx.lkZoomAt(start, span, 2, 9, NOW) }, { ...ctx.lkZoomAt(start, span, 2, 1, NOW) });
 });
 
-test('panning follows the drag and clamps to 48 h back and the live runway', () => {
-  const span = H, live = NOW - 0.75 * span, oldest = NOW - 48 * H - 0.25 * span;
+test('panning follows the drag and clamps to 7 d back and the live runway', () => {
+  const span = H, live = NOW - 0.75 * span, oldest = NOW - 168 * H - 0.25 * span;
   assert.equal(ctx.lkLiveStart(NOW, span), live);
   assert.equal(ctx.lkOldestStart(NOW, span), oldest);
   // Dragging right 100 px of a 1000 px track moves back 10% of the span.
   near(ctx.lkPanTo(live - H, 100, 1000, span, NOW), live - H - 0.1 * span, 1e-6);
   near(ctx.lkPanTo(live - H, -100, 1000, span, NOW), live - H + 0.1 * span, 1e-6);
-  assert.equal(ctx.lkPanTo(live - H, 1e9, 1000, span, NOW), oldest, 'back is capped at 48 h of history plus runway');
+  assert.equal(ctx.lkPanTo(live - H, 1e9, 1000, span, NOW), oldest, 'back is capped at 7 d of history plus runway');
   assert.equal(ctx.lkPanTo(live - H, -1e9, 1000, span, NOW), live, 'forward is capped at the live runway');
   assert.equal(ctx.lkPanTo(live, -50, 1000, span, NOW), live, 'live cannot be dragged past NOW');
   assert.equal(ctx.lkPanTo(live, 50, 0, span, NOW), live, 'a zero-width track is inert');
-  const b = ctx.lkView(NOW, span, false, NOW - 100 * H);
+  const b = ctx.lkView(NOW, span, false, NOW - 300 * H);
   assert.equal(b.viewStart, oldest);
+  // A paused view 100 h back (beyond the old 48 h cap) now stays put.
+  assert.equal(ctx.lkView(NOW, span, false, NOW - 100 * H).viewStart, NOW - 100 * H);
   assert.equal(b.oldest, true);
   assert.equal(b.follow, false);
-  // The full 48 h span still fits.
-  const wide = ctx.lkView(NOW, 48 * H, false, NOW - 1000 * H);
-  assert.equal(wide.viewStart, NOW - 48 * H - 12 * H);
-  assert.equal(ctx.lkView(NOW, 48 * H, true, 0).viewEnd, NOW + 12 * H);
+  // The full 7 d span still fits.
+  const wide = ctx.lkView(NOW, 168 * H, false, NOW - 1000 * H);
+  assert.equal(wide.viewStart, NOW - 168 * H - 42 * H);
+  assert.equal(wide.oldest, true);
+  assert.equal(ctx.lkView(NOW, 168 * H, true, 0).viewEnd, NOW + 42 * H);
 });
 
 test('a paused view keeps its start while time passes; only live follow moves', () => {
@@ -190,11 +196,16 @@ test('span label is compact', () => {
   assert.equal(ctx.lkSpanLabel(3.5 * H), '3.5h');
   assert.equal(ctx.lkSpanLabel(9 * H), '9h');
   assert.equal(ctx.lkSpanLabel(48 * H), '48h');
+  // Past two days the span reads in days.
+  assert.equal(ctx.lkSpanLabel(72 * H), '3d');
+  assert.equal(ctx.lkSpanLabel(84 * H), '3.5d');
+  assert.equal(ctx.lkSpanLabel(168 * H), '7d');
+  assert.equal(ctx.lkSpanLabel(ctx.LK_MAX_SPAN), '7d');
 });
 
 test('nice-interval ticks give ~5-8 aligned ticks for any span and width', () => {
-  const want = { [2 * MIN]: 15000, [15 * MIN]: 2 * MIN, [H]: 10 * MIN, [6 * H]: H, [48 * H]: 6 * H };
-  for (const span of [2 * MIN, 15 * MIN, H, 6 * H, 48 * H]) {
+  const want = { [2 * MIN]: 15000, [15 * MIN]: 2 * MIN, [H]: 10 * MIN, [6 * H]: H, [48 * H]: 6 * H, [168 * H]: 24 * H };
+  for (const span of [2 * MIN, 15 * MIN, H, 6 * H, 48 * H, 168 * H]) {
     const b = ctx.lkView(NOW, span, true, 0), ticks = ctx.lkTicks(b, 1200), iv = ctx.lkNiceInterval(span, 1200);
     assert.equal(iv, want[span], span + ' interval');
     assert.ok(ticks.length >= 5 && ticks.length <= 9, span + ': ' + ticks.length + ' ticks');
@@ -220,7 +231,16 @@ test('nice-interval ticks give ~5-8 aligned ticks for any span and width', () =>
   // Narrow tracks and tiny spans never overlap labels.
   assert.ok(ctx.lkNiceInterval(H, 300) >= 30 * MIN);
   assert.equal(ctx.lkNiceInterval(2 * MIN, 1200), 15000);
-  assert.equal(ctx.lkNiceInterval(1e12, 1200), 12 * H, 'the ladder tops out at 12 h');
+  // A 7 d track keeps at most ~8 ticks: one a day, or one every two days when narrow.
+  const week = ctx.lkTicks(ctx.lkView(NOW, 168 * H, true, 0), 1200);
+  assert.ok(week.length >= 5 && week.length <= 8, '7 d: ' + week.length + ' ticks');
+  assert.ok(week.every(t => t.day), 'every day-step tick starts a day and carries its MM/DD cue');
+  assert.ok(week.every(t => t.rel === 'NOW' || /^[-+]\d+(\.\d)?[dh]$/.test(t.rel)), 'day-step ticks read in days');
+  assert.equal(ctx.lkNiceInterval(168 * H, 600), 48 * H, 'a narrow 7 d track steps two days');
+  assert.ok(168 * H / ctx.lkNiceInterval(168 * H, 300) <= 8);
+  assert.equal(ctx.lkNiceInterval(1e12, 1200), 48 * H, 'the ladder tops out at 2 d');
+  assert.equal(ctx.lkRel(3 * 24 * H, 24 * H), '-3d');
+  assert.equal(ctx.lkRel(30 * H, 6 * H), '-30h', 'an hour-scale step keeps hours');
   assert.ok(ctx.lkTicks(ctx.lkView(NOW, 2 * MIN, true, 0), 0).length > 0, 'unknown width falls back');
   // Relative text resolves seconds only on a sub-minute step.
   assert.equal(ctx.lkRel(90000, 15000), '-1m30s');
@@ -465,7 +485,7 @@ test('gestures: only Ctrl+wheel zooms (at the cursor); a plain wheel stays nativ
   for (let i = 0; i < 60; i++) g4.env.lkOnWheel(wheelEv({ deltaY: -100 }));
   assert.equal(g4.lk.span, 2 * MIN);
   for (let i = 0; i < 80; i++) g4.env.lkOnWheel(wheelEv({ deltaY: 100 }));
-  assert.equal(g4.lk.span, 48 * H);
+  assert.equal(g4.lk.span, 168 * H);
 });
 
 test('gestures: a drag pans past 3 px, pauses live follow, and resumes at the live edge', () => {
@@ -591,14 +611,14 @@ test('momentum: exponential decay is frame-rate independent and stops cleanly', 
 });
 
 test('momentum: the coast clamps at the pan boundaries and names the one it hit', () => {
-  const span = H, live = NOW - 0.75 * span, oldest = NOW - 48 * H - 0.25 * span;
+  const span = H, live = NOW - 0.75 * span, oldest = NOW - 168 * H - 0.25 * span;
   const m = ctx.lkFlingMove(live - H, span, 100, 1000, NOW);
   near(m.start, live - H - 0.1 * span, 1e-6);
   assert.equal(m.hit, '');
   const fwd = ctx.lkFlingMove(live - 0.01 * span, span, -100, 1000, NOW);
   assert.deepEqual({ ...fwd }, { start: live, hit: 'max' }, 'forward stops at the live edge');
   const back = ctx.lkFlingMove(oldest + 0.01 * span, span, 100, 1000, NOW);
-  assert.deepEqual({ ...back }, { start: oldest, hit: 'min' }, 'back stops at 48 h');
+  assert.deepEqual({ ...back }, { start: oldest, hit: 'min' }, 'back stops at 7 d');
   assert.equal(ctx.lkFlingMove(live, span, 0, 1000, NOW).hit, '');
 });
 
@@ -1781,4 +1801,107 @@ test('partial aggregates retain exact outage boundaries and restrict hover on ga
     assert.equal((env.lkSeriesPath(env.lkSeriesWindow(continuous,b,1000),'cpu_pct',b,100,false,true).match(/M/g)||[]).length,1);
     assert.ok(env.lkSeriesHover(continuous,base+1.5*step-5000));
   }
+});
+
+test('retired fold: counts retired rows and the runs recorded on them; caps count live rows', () => {
+  const viewCtx = vm.createContext({ lkT: (k, ...a) => k + (a.length ? ':' + a.join(',') : '') });
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  const h = { id: 'local', slots: [
+    { key: 'default', lane: 'default', capacity: 1 },
+    { key: 'pool#0', lane: 'pool', capacity: 4, slot_index: 0 },
+    { key: 'pool#1', lane: 'pool', capacity: 4, slot_index: 1 },
+    { key: 'pool#2', lane: 'pool', capacity: 4, slot_index: 2, retired: true },
+    { key: 'pool#3', lane: 'pool', capacity: 4, slot_index: 3, retired: true },
+    { key: 'legacy', lane: 'legacy', capacity: 1, retired: true },
+  ] };
+  const hist = [
+    { host_id: 'local', slot: 'pool#3' }, { host_id: 'local', slot: 'pool#3' }, { host_id: 'local', slot: 'legacy' },
+    { host_id: 'local', slot: 'pool#0' }, { host_id: 'local', slot: 'default' },
+    { host_id: 'w5090', slot: 'legacy' },
+  ];
+  const f = viewCtx.lkRetiredFold(h, hist);
+  assert.deepEqual([f.n, f.m], [3, 3], 'three retired rows, three runs on them (other hosts ignored)');
+  assert.deepEqual(Object.keys(f.keys).sort(), ['legacy', 'pool#2', 'pool#3']);
+  assert.deepEqual([viewCtx.lkRetiredFold({ id: 'x', slots: [{ key: 'a' }] }, [{ slot: 'a' }]).n, viewCtx.lkRetiredFold(null, null).n], [0, 0]);
+  // Every row of a retired host is retired, whatever its own flag says.
+  const gone = viewCtx.lkRetiredFold({ id: 'oldbox', retired: true, slots: [{ key: 'heavy' }, { key: 'light' }] }, [{ host_id: 'oldbox', slot: 'heavy' }]);
+  assert.deepEqual([gone.n, gone.m], [2, 1]);
+  const live = h.slots.filter(sl => !f.keys[sl.key]), caps = viewCtx.lkLaneCounts(live);
+  assert.deepEqual([caps.pool, caps.default, caps.legacy], [2, 1, undefined]);
+  // The lane head shows the non-retired count; data-capacity keeps sl.capacity.
+  assert.equal(viewCtx.lkSlotCapText(h.slots[1], null, caps.pool), 'js.lk.slot.cap:2');
+  assert.equal(viewCtx.lkSlotCapText({ capacity: 6, base_capacity: 2 }, null, 4), 'js.lk.slot.cap_elastic:2,4');
+  assert.equal(viewCtx.lkSlotCapText({ capacity: 6, base_capacity: 2 }), 'js.lk.slot.cap_elastic:2,6');
+  // Fold copy exists in every table with both placeholders.
+  for (const f2 of fs.readdirSync(path.join(assets, '../../wsi18n/tables')).filter(n => n.endsWith('.json'))) {
+    const t = JSON.parse(fs.readFileSync(path.join(assets, '../../wsi18n/tables', f2), 'utf8'));
+    assert.match(t['js.lk.retired.fold'], /\{0\}[^]*\{1\}|\{1\}[^]*\{0\}/, f2);
+    assert.ok(t['js.lk.retired.host'] && t['js.lk.retired.slot'], f2);
+    assert.equal(['js.lk.clear', 'js.lk.clear.done', 'js.lk.clear.title'].some(k => k in t), false, f2 + ': clear-history copy is gone');
+  }
+});
+
+test('lock view reads: the closed pill reads history=0 into lk.pill, the open modal reads the full view', async () => {
+  const { env, Element } = telemetryEnv();
+  env.lkTrig = new Element('button');
+  const urls = [], pending = [];
+  env.fetch = url => new Promise(resolve => { urls.push(url); pending.push(resolve); });
+  const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+  const reply = async (body, status = 200) => { pending.shift()({ ok: status === 200, status, json: async () => body }); await flush(); };
+  const view = extra => Object.assign({ summary: { active: 1 }, hosts: [{ id: 'local', slots: [] }], active: [{ host_id: 'local' }], queued: [], history: [] }, extra);
+  assert.equal(env.lkLoadUrl(false), '/api/locks?history=0');
+  assert.equal(env.lkLoadUrl(true), '/api/locks');
+  assert.doesNotMatch(modelSrc, /history\/clear|lkClear/, 'clear history is gone');
+
+  // Closed: the rail event reads the cheap pill view, which never becomes lk.view.
+  env.lkOnRailEvent({ rev: 4 });
+  assert.deepEqual(urls, ['/api/locks?history=0']);
+  const pill = view();
+  await reply(pill);
+  assert.deepEqual([env.lk.view, env.lk.pill, env.lk.live], [null, pill, pill]);
+  assert.match(env.lkTrig.title, /1 local/, 'the pill reads lk.live');
+  env.lkOnRailEvent({ rev: 4 });
+  assert.equal(urls.length, 1, 'the same revision with the pill loaded is a no-op while closed');
+
+  // Opening mid-flight: the in-flight pill read is followed by a full read.
+  env.lkOnRailEvent({ rev: 5 });
+  assert.equal(urls.at(-1), '/api/locks?history=0');
+  env.lk.open = true; env.lkLoad(); // lkOpen always calls lkLoad
+  assert.equal(urls.length, 2, 'coalesced behind the in-flight read');
+  const late = view();
+  await reply(late);
+  assert.equal(env.lk.view, null, 'a history=0 response never becomes lk.view, even with the modal open');
+  assert.equal(env.lk.pill, late);
+  assert.deepEqual(urls.slice(2), ['/api/locks']);
+  const full = view({ history: [{ attempt_id: 'h1', host_id: 'local' }] });
+  await reply(full);
+  assert.deepEqual([env.lk.view, env.lk.live, urls.length], [full, full, 3]);
+  env.lkOnRailEvent({ rev: 5 });
+  assert.equal(urls.length, 3, 'the same revision with the full view loaded is a no-op while open');
+
+  // Even without a coalesced request, a pill read landing with the modal open is followed by a full read.
+  env.lk.open = false; env.lkLoad();
+  assert.equal(urls.at(-1), '/api/locks?history=0');
+  env.lk.open = true;
+  await reply(view());
+  assert.equal(urls.at(-1), '/api/locks');
+  await reply(full);
+
+  // Open after a pill read at an unchanged revision still reads the full view.
+  env.lk.open = false; env.lk.view = null;
+  env.lkOnRailEvent({ rev: 6 });
+  await reply(view());
+  const before = urls.length;
+  env.lk.open = true; env.lkLoad();
+  assert.deepEqual(urls.slice(before), ['/api/locks'], 'opening reads the full view whatever the revision');
+  await reply(full);
+  assert.equal(env.lk.view, full);
+
+  // A failed pill read errors only the pill.
+  env.lk.open = false; env.lkLoad();
+  await reply(null, 500);
+  assert.equal(env.lk.view, full, 'lk.view is untouched');
+  assert.deepEqual([env.lk.pill.error, env.lk.live.error], ['500', '500']);
+  assert.equal(env.lkTrig.getAttribute('data-state'), 'error');
+  assert.equal(env.lk.busy, false);
 });
