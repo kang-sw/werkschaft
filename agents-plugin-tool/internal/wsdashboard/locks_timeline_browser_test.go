@@ -199,6 +199,8 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "pool", Capacity: 4, SlotIndex: slot(0), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go build ./pool", StartedAt: ago(90 * time.Minute), FinishedAt: ago(80 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "oldbox", Lane: "heavy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make old", StartedAt: ago(2 * time.Hour), FinishedAt: ago(110 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "oldbox", Lane: "heavy", Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "make old", StartedAt: ago(4 * 24 * time.Hour), FinishedAt: ago(4*24*time.Hour - 5*time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "constructor", Lane: "heavy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make constructor", StartedAt: ago(3 * time.Hour), FinishedAt: ago(170 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "__proto__", Lane: "heavy", Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "make proto", StartedAt: ago(4 * time.Hour), FinishedAt: ago(230 * time.Minute)})
 
 	f.d.SetExecJobs(&execJobsFake{jobs: map[string][]execjob.HostedSummary{"livesession": {{
 		ID: "exec_lock-queued-job", Tool: "exec.locked", Command: "npm run e2e", State: execjob.HostedRunning, Origin: execjob.OriginAgent,

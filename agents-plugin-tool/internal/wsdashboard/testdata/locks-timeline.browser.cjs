@@ -606,10 +606,10 @@ async function liveRun(browser) {
         const h = v.hosts.find(x => x.id === id), keys = new Set(h.slots.filter(s => s.retired || h.retired).map(s => s.key));
         return { retired: !!h.retired, keys: [...keys].sort(), n: keys.size, m: v.history.filter(x => x.host_id === id && keys.has(x.slot)).length };
       };
-      return { local: fold('local'), oldbox: fold('oldbox'), pool: v.hosts.find(x => x.id === 'local').slots.filter(s => s.lane === 'pool').map(s => [s.key, s.capacity, !!s.retired]) };
+      return { local: fold('local'), oldbox: fold('oldbox'), constructor: fold('constructor'), proto: fold('__proto__'), pool: v.hosts.find(x => x.id === 'local').slots.filter(s => s.lane === 'pool').map(s => [s.key, s.capacity, !!s.retired]) };
     });
     assert.deepEqual(api.local.keys, ['legacy', 'light', 'pool#2', 'pool#3'], `${tag}: local retired rows ${JSON.stringify(api)}`);
-    assert.ok(api.local.m >= 6 && api.oldbox.retired && api.oldbox.n === 1 && api.oldbox.m === 2, `${tag}: retired history counts ${JSON.stringify(api)}`);
+    assert.ok(api.local.m >= 6 && api.oldbox.retired && api.oldbox.n === 1 && api.oldbox.m === 2 && api.constructor.retired && api.constructor.n === 1 && api.constructor.m === 1 && api.proto.retired && api.proto.n === 1 && api.proto.m === 1, `${tag}: retired history counts ${JSON.stringify(api)}`);
     assert.deepEqual(api.pool, [['pool#0', 4, false], ['pool#1', 4, false], ['pool#2', 4, true], ['pool#3', 4, true]], `${tag}: the pool lane keeps its history-expanded capacity`);
     const foldText = (n, m) => page.evaluate(([a, b]) => window.wsT('js.lk.retired.fold', a, b), [n, m]);
     const folded = await page.evaluate(() => ({
@@ -623,10 +623,23 @@ async function liveRun(browser) {
     }));
     assert.deepEqual(folded.folds, [
       { host: 'local', expanded: 'false', text: await foldText(4, api.local.m), hidden: true },
+      { host: '__proto__', expanded: 'false', text: await foldText(1, 1), hidden: true },
+      { host: 'constructor', expanded: 'false', text: await foldText(1, 1), hidden: true },
       { host: 'oldbox', expanded: 'false', text: await foldText(1, 2), hidden: true },
     ], `${tag}: one collapsed fold per host with retired rows`);
     assert.equal(folded.retiredRows, 0, `${tag}: collapsed folds render no retired rows`);
     assert.ok(folded.old && folded.old.cls && folded.old.data === 'true' && folded.old.text.includes(await T('js.lk.retired.host')) && !folded.old.qbadge, `${tag}: the retired host is marked and has no queue badge ${JSON.stringify(folded.old)}`);
+    for (const host of ['constructor', '__proto__']) {
+      const fold = page.locator(`.lk-retired-fold[data-host="${host}"]`);
+      await fold.click();
+      await page.waitForFunction(id => document.querySelector(`.lk-retired-fold[data-host="${id}"]`).getAttribute('aria-expanded') === 'true', host);
+      assert.equal(await fold.getAttribute('aria-expanded'), 'true', `${tag}: ${host} expands on first toggle`);
+      assert.equal(await page.locator(`.lk-retired-rows#lk-retired-${host} .lk-slot-row`).count(), 1, `${tag}: ${host} renders its retired row when expanded`);
+      await fold.click();
+      await page.waitForFunction(id => document.querySelector(`.lk-retired-fold[data-host="${id}"]`).getAttribute('aria-expanded') === 'false', host);
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false', `${tag}: ${host} collapses on second toggle`);
+      assert.equal(await page.locator(`.lk-retired-rows#lk-retired-${host} .lk-slot-row`).count(), 0, `${tag}: ${host} removes retired rows when collapsed`);
+    }
     const cap2 = await page.evaluate(() => window.wsT('js.lk.slot.cap', 2));
     assert.deepEqual(folded.pool, [['pool#0', '4', cap2], ['pool#1', '4', '']], `${tag}: the lane head counts only its current rows`);
     await shot(page, 'retired-collapsed');
