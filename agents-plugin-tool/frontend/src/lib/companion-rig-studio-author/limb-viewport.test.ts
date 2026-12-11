@@ -359,3 +359,29 @@ for (const hand of ["left", "right"] as const) for (const knob of [-1, 1]) {
     }
   });
 }
+
+
+for (const knob of [-1, 1]) test("perspective press preserves endpoint roll direction " + knob, () => {
+  const { view, calls, set, limbs } = setup();
+  set("left", "left", false);
+  const theta = .1;
+  const rotation: Quat = [Math.sin(theta / 2), 0, 0, Math.cos(theta / 2)];
+  const original = limbs.state;
+  limbs.state = () => ({ ...original(), handles: original().handles.map(h =>
+    h.id === "palm:left" ? { ...h, position: [0, 0, 0] as Vec3, physicalWrist: [0, 0, 0] as Vec3,
+      elbow: [-1, 0, 0] as Vec3, rotation } : h) });
+  view!.refresh();
+  const endpoint = rotate([0, 1, knob * .5], rotation);
+  const y = endpoint[1] * 5 / (5 - endpoint[2]);
+  const ray = (dy: number) => {
+    const v: Vec3 = [0, y + dy, -5], n = Math.hypot(...v);
+    return raycaster([0, 0, 5], v.map(x => x / n) as unknown as Vec3);
+  };
+  view!.press(pickOf("palm:left", "roll", "left"), ray(0), camera([0, 0, -1]));
+  view!.drag(ray(0), view!.lock(null, false), 3);
+  near(moves(calls).at(-1)!.rotation!, rotation);
+  for (let px = 1; px <= 10; px++) {
+    view!.drag(ray(-px * .001), view!.lock(null, false), px + 3);
+    near(moves(calls).at(-1)!.rotation!, palmRoll(rotation, [1, 0, 0], knob * px * .001));
+  }
+});
