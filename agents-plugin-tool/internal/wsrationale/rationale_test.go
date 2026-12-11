@@ -18,8 +18,12 @@ import (
 
 func initRepo(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
-	runGit(t, root, "init")
+	root, err := os.MkdirTemp("", "wsrat-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	runGit(t, root, "-c", "core.longpaths=true", "init", "--template=")
 	runGit(t, root, "config", "core.autocrlf", "false")
 	runGit(t, root, "config", "core.longpaths", "true")
 	runGit(t, root, "config", "user.email", "test@example.com")
