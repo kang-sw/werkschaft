@@ -177,6 +177,56 @@ function resolveLiveShellHost(liveRoot: Element, hostPath: readonly number[]): E
   return cur;
 }
 
+
+const INDEXED_ATTRIBUTES = ["id", "data-row", "data-key", "data-history-item"] as const;
+
+/** Index direct children once. Unsupported CSS retains the native selector path. */
+function indexDirectElements(elements: readonly Element[]): (selector: string) => Element[] | null {
+  const byToken = new Map<string, Element[]>();
+  const tokensByElement = new Map<Element, Set<string>>();
+  for (const el of elements) {
+    if (isClientOnlyElement(el)) continue;
+    const tokens = new Set<string>(["tag:" + el.localName]);
+    for (const cls of splitClasses(el.getAttribute("class"))) tokens.add("class:" + cls);
+    for (const attr of INDEXED_ATTRIBUTES) {
+      const value = el.getAttribute(attr);
+      if (value !== null) tokens.add("attr:" + attr + "=" + value);
+    }
+    tokensByElement.set(el, tokens);
+    for (const token of tokens) {
+      let bucket = byToken.get(token);
+      if (!bucket) { bucket = []; byToken.set(token, bucket); }
+      bucket.push(el);
+    }
+  }
+  return (selector) => {
+    const tokens: string[] = [];
+    let remaining = selector;
+    const tag = /^[a-zA-Z][\w-]*/.exec(remaining);
+    if (tag) { tokens.push("tag:" + tag[0].toLowerCase()); remaining = remaining.slice(tag[0].length); }
+    while (remaining) {
+      const named = /^([.#])([_a-zA-Z][\w-]*)/.exec(remaining);
+      if (named) {
+        tokens.push(named[1] === "." ? "class:" + named[2] : "attr:id=" + named[2]);
+        remaining = remaining.slice(named[0].length);
+        continue;
+      }
+      const attr = /^\[(id|data-row|data-key|data-history-item)="([^"\\]*)"\]/.exec(remaining);
+      if (!attr) return null;
+      tokens.push("attr:" + attr[1] + "=" + attr[2]);
+      remaining = remaining.slice(attr[0].length);
+    }
+    if (!tokens.length) return null;
+    let candidates: Element[] | undefined;
+    for (const token of tokens) {
+      const bucket = byToken.get(token);
+      if (!bucket) return [];
+      if (!candidates || bucket.length < candidates.length) candidates = bucket;
+    }
+    return candidates!.filter(el => tokens.every(token => tokensByElement.get(el)!.has(token)));
+  };
+}
+
 interface LocatedShell {
   readonly element: Element;
   readonly host: Element;
@@ -222,6 +272,7 @@ function locatePrevTree(
 
     // Server element children inside host (skip static prefix and conflict bars).
     const allDirectElems = Array.from(host.children);
+    const indexedMatches = indexDirectElements(allDirectElems);
     const serverElems: Element[] = [];
     for (let i = structure.prefixElements; i < allDirectElems.length; i++) {
       const candidate = allDirectElems[i]!;
@@ -249,7 +300,7 @@ function locatePrevTree(
       }
       let matches: Element[];
       try {
-        matches = Array.from(host.querySelectorAll(`:scope > ${childNode.match}`)).filter(
+        matches = (indexedMatches(childNode.match) ?? Array.from(host.querySelectorAll(`:scope > ${childNode.match}`))).filter(
           (el) => !isClientOnlyElement(el),
         );
       } catch {
