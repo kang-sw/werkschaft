@@ -54,6 +54,10 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 		case "metadata":
 			st.Seq++
 			st.Topics[0].Recap = "Metadata changed"
+		case "rewrite":
+			tick++
+			st.Topics[0].Entries[1].Text = fmt.Sprintf("Rewritten exposed row %d", tick)
+			st.Seq++
 		case "answer":
 			apply("<wb:answer id=\"1\" value=\"a\">Choose A</wb:answer>")
 		case "items":

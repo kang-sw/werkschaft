@@ -43,11 +43,17 @@ const [base, controls] = process.argv.slice(2);
         throw error;
       }
     }
-    async function delta(op) {
+    async function delta(op, release = true) {
       const before = await page.evaluate(() => window.__wsBoardJsonStats.deltas);
       await update(op);
       await page.waitForFunction(n => window.__wsBoardJsonStats.deltas > n, before);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // Rich transitions may change exposed bytes; acknowledge their read
+      // staging before checking keyed identity and rich-content behavior.
+      if (release) {
+        await page.evaluate(() => { if (window.wbPill?.pending) window.wbPill.apply(); });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
     }
     const unique = async () => assert.deepEqual(await page.evaluate(() => {
       const ids = [...document.querySelectorAll('[id]')].map(el => el.id).filter(id => /^[ep]\d+$/.test(id));
@@ -98,6 +104,37 @@ const [base, controls] = process.argv.slice(2);
     console.log('legacy opt-out/module comparison',JSON.stringify(legacyModes));
     assert(legacyModes.every(mode => mode.staged === legacyModes[0].staged), 'invalid-module fallback stages identically to opt-out');
     console.log('module skew: empty and throwing modules keep legacy updates streaming');
+
+    // A changed exposed row keeps its displayed bytes until the reader applies
+    // the pill. Repeated canonical deltas retain that displayed baseline.
+    await open('reset');
+    await page.locator('#e2').scrollIntoViewIfNeeded();
+    await page.evaluate(() => {
+      window.stagedRow = {section:document.querySelector('section.topic[data-topic="alpha"]'),
+        row:document.querySelector('#e2'),html:document.querySelector('#e2').outerHTML,
+        th:document.querySelector('section.topic[data-topic="alpha"]').dataset.th,
+        slow:__wsBoardJsonStats.slow,patched:__wsBoardJsonStats.patched};
+    });
+    for (let i=0;i<2;i++) {
+      await delta('rewrite', false);
+      await page.waitForFunction(() => window.wbPill?.pending > 0);
+      assert.deepEqual(await page.evaluate(() => [
+        stagedRow.section === document.querySelector('section.topic[data-topic="alpha"]'),
+        stagedRow.section.dataset.th === stagedRow.th,
+        stagedRow.row === document.querySelector('#e2'),
+        document.querySelector('#e2').outerHTML === stagedRow.html,
+        __wsBoardJsonStats.slow === stagedRow.slow
+      ]), [true,true,true,true,true], 'exposed changed rows retain displayed bytes behind the pill');
+    }
+    await page.evaluate(() => window.wbPill.apply());
+    await page.waitForFunction(() => document.querySelector('#e2')?.textContent.includes('Rewritten exposed row'));
+    assert.deepEqual(await page.evaluate(() => [
+      stagedRow.section === document.querySelector('section.topic[data-topic="alpha"]'),
+      __wsBoardJsonStats.slow === stagedRow.slow,
+      __wsBoardJsonStats.patched > stagedRow.patched,
+      window.wbPill.pending
+    ]), [true,true,true,0], 'pill apply converges in place without a legacy swap');
+    console.log('read-state staging: repeated exposed-row rewrites held; pill applies through keyed patch');
     await open('reset');
     await page.evaluate(() => window.replyBody = document.querySelector('#e1 strong'));
     await delta('repeat');

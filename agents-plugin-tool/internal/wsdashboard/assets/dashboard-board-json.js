@@ -161,15 +161,19 @@
     if (panelVersion) { boardJsonStats.slowReasons.panelVersion++; boardJsonStats.slow++; return null; }
     if (boardJsonSlow) { boardJsonStats.slow++; return null; }
     return function () {
-      if (boardJsonRetryPending) {
-        boardJsonRetryPending = false;
-        var retried = boardJsonCtrl.retryDeferred();
-        boardJsonStats.retries++;
-        Object.keys(retried).forEach(function (name) { boardJsonCount(retried[name]); });
-      }
-      var previous = boardRendered, unpatched = Object.create(null);
+      var previous = boardRendered, latest = boardLatest, unpatched = Object.create(null);
+      boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : previous, input: input } : null;
       boardLatest = { hash: hash, html: input };
+      boardImmediate = Object.create(null);
+      boardAdmitUserCloses(input.topics);
+      var staged = boardReadGuards(input);
+      boardPending = Object.create(null);
+      if (boardJsonRetryPending) {
+        boardJsonRetryPending = false; boardJsonStats.retries++;
+        // patchTopic also retries deferred conflicts, after the read guards.
+      }
       input.order.forEach(function (name) {
+        if (staged[name]) { boardPending[name] = staged[name]; return; }
         var section = anchorNode("t:" + name);
         if (!section) { boardJsonStats.slowReasons.missing++; unpatched[name] = true; fallback = true; return; }
         if (section.hasAttribute("data-wb-virtual")) {
@@ -180,6 +184,14 @@
         }
         if (boardJsonFramePending[name]) boardJsonStats.slowReasons.framePending++;
         if (boardJsonAdopt(section)) { boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return; }
+        var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
+        var history = window.wbHistory && before && after && before.entries_order.join("\n") !== after.entries_order.join("\n") ? window.wbHistory.capture(section) : null;
+        // The history lifecycle owns loaded pages and system-run boundaries.
+        // Preserve its canonical replay when membership crosses either one.
+        if (history && (history.some(function (saved) { return saved.loaded.length || saved.pending.length; }) ||
+          before.entries_order.some(function (key) { return !after.entries[key]; }))) {
+          boardJsonStats.slowReasons.history++; unpatched[name] = true; fallback = true; return;
+        }
         var result = boardJsonCtrl.patchTopic(section, name);
         boardJsonCount(result);
         if (result.status === "fallback") {
@@ -205,6 +217,9 @@
       if (fallback) {
         boardJsonStats.slow++;
         boardJsonLegacyApply = true;
+        // The fallback must offer this revision against the prior canonical
+        // input, while boardRendered retains successful keyed patches.
+        boardLatest = latest;
         try { swap("board", hash, input, true); }
         finally { boardJsonLegacyApply = false; }
         return;
@@ -215,7 +230,7 @@
       if (window.wbForm) window.wbForm();
       bindCapsuleNotes(); applySent(true); syncChips();
       if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
-      boardPendingBadge(); boardHoldIndicators(); boardApplied();
+      boardRecordPending(); boardPendingBadge(); boardHoldIndicators(); boardApplied();
     };
   }
   function boardJsonApplied(input) {

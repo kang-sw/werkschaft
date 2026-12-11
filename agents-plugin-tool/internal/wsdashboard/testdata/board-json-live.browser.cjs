@@ -75,6 +75,11 @@ function transportProbe(kind) {
     }
     async function draft(page) {
       await page.locator('section.topic[data-topic="alpha"] iframe.doc-frame').first().waitFor({state:'attached'});
+      // Legacy read staging also holds appends when their old current marker
+      // is exposed. Keep the live editor and frame in view with the timeline
+      // below the viewport, so this fixture exercises editor protection alone.
+      await page.addStyleTag({content:'section.topic[data-topic="alpha"] .wb-history { margin-top: 1500px; }'});
+      await page.locator('section.topic[data-topic="alpha"]').evaluate(el => window.WsBoardAnchor.select(el,{smooth:false}));
       await page.evaluate(()=>{
         const section=document.querySelector('section.topic[data-topic="alpha"]');
         const card=section.querySelector('.card.policy');
@@ -146,6 +151,13 @@ function transportProbe(kind) {
     await page.evaluate(()=>{window.__mismatchNext=true;window.__streams.at(-1).drop();});
     await page.waitForFunction(n=>window.__wsBoardJsonStats.snapshots>n,snapshots);
 
+    // The protected-editor checks are complete. Release the test draft before
+    // switching to legacy mode, whose whole-topic hold deliberately keeps it.
+    await page.evaluate(()=>{
+      window.BoardPopupComposer.shared().discard();
+      getSelection().removeAllRanges();
+      document.activeElement?.blur();
+    });
     await update('fail');
     await page.waitForFunction(()=>window.__wsBoardJsonStats.downgrades>0);
     await update('reset');
