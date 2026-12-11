@@ -82,7 +82,7 @@ var readOnlyGitSubcommands = map[string]bool{
 	"show-ref": true, "branch": true, "worktree": true,
 	"status": true, "log": true, "show": true, "diff": true, "blame": true, "grep": true, "ls-files": true,
 	"ls-tree": true, "check-ignore": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,
-	"shortlog": true, "for-each-ref": true, "name-rev": true, "version": true,
+	"shortlog": true, "for-each-ref": true, "name-rev": true, "version": true, "tag": true,
 }
 
 // gitRefusedOptions are long options that write a file or run a helper;
@@ -359,6 +359,81 @@ func checkGitBranch(args []string) error {
 	return nil
 }
 
+// checkGitTag admits only tag listing. In particular, a positional argument
+// without -l/--list is the tag name for git tag's create path, not a harmless
+// filter. Unknown options are refused so a newly added git tag option cannot
+// silently widen this policy.
+func checkGitTag(args []string) error {
+	list, operands := false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			operands = operands || i+1 < len(args)
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			operands = true
+			continue
+		}
+		if a == "-l" || a == "--list" {
+			list = true
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' && a[1] != '-' {
+			cluster := a[1:]
+			for len(cluster) > 0 {
+				switch cluster[0] {
+				case 'l':
+					list = true
+					cluster = cluster[1:]
+				case 'n':
+					cluster = cluster[1:]
+					if cluster != "" && (cluster[0] < '0' || cluster[0] > '9') {
+						return refuse("git tag option %q is not allowed", a)
+					}
+					cluster = ""
+				default:
+					return refuse("git tag option %q is not allowed", a)
+				}
+			}
+			continue
+		}
+		name, value, inline := strings.Cut(a[2:], "=")
+		switch name {
+		case "sort", "format", "points-at", "contains", "no-contains":
+			if !inline {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return refuse("git tag --%s requires a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			if value == "" {
+				return refuse("git tag --%s requires a value", name)
+			}
+			if (name == "format" && gitRefSignature.MatchString(value)) ||
+				(name == "sort" && gitSortSignature.MatchString(value)) {
+				return refuse("git tag signature fields run a verifier")
+			}
+		case "merged", "no-merged":
+			if inline && value == "" {
+				return refuse("git tag --%s requires a value", name)
+			}
+			if !inline && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+		case "column", "color":
+			// These display-only options take an optional value after '='.
+		default:
+			return refuse("git tag option %q is not allowed", a)
+		}
+	}
+	if operands && !list {
+		return refuse("git tag operands require --list or -l")
+	}
+	return nil
+}
+
 func checkGit(args []string) error {
 	// Exact two-token `git --version` (without placing --version in the flag-skip
 	// loop, so `git --version log` or extra arguments stay rejected).
@@ -394,6 +469,11 @@ func checkGit(args []string) error {
 	}
 	if sub == "branch" {
 		if err := checkGitBranch(rest); err != nil {
+			return err
+		}
+	}
+	if sub == "tag" {
+		if err := checkGitTag(rest); err != nil {
 			return err
 		}
 	}

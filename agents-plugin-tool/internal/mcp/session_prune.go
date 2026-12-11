@@ -67,6 +67,9 @@ func (s *sessionStore) maybePrune() {
 	s.mu.Lock()
 	prunedKeys := pruneSessionDirs(d.sessions, now)
 	prunedKeys = append(prunedKeys, pruneLegacyRecords(d.legacy, now)...)
+	for _, key := range prunedKeys {
+		s.boardExplorer.Delete(key)
+	}
 	if c := s.recordCache(d); c != nil {
 		for _, key := range prunedKeys {
 			c.forgetKey(key)

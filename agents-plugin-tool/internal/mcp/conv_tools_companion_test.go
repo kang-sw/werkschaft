@@ -45,6 +45,7 @@ func companionPeekServer(t *testing.T, host *fakePeekHost, rec wsagent.Record, r
 	root := t.TempDir()
 	rec.ReplyID = "lead-co"
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Conversation: "lead-co", Conv: host, RecordReader: newTestRecordReader(rec)})
+	t.Cleanup(s.Close)
 	s.descriptorResolved = true
 	s.descriptor = connectionDescriptor{callFallback: true}
 	return s, mintCompanionTestKey(t, s, root, role)

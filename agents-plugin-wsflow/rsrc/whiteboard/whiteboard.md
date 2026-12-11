@@ -9,7 +9,8 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 - Post one decision per `wb:add`; never bundle asks into a panel or item. Route unrelated reports to a matching topic or new stem, never onto the active topic.
 - Before a settled topic idles or closes, post an item proposing the next action and owner, or log a follow-up that has already started.
-- Close (`wb:close`) only with no open asks when finished, cancelled, or folded into another topic (log the destination). **Never close a blocked, queued, or waiting topic**; use `<wb:state value="waiting" on="..."/>`. A report that asks nothing can be created and closed in one update.
+- **Never close a feature, fix, or ticketed topic before its implementation merges and the user confirms a final `check`:** keep it open in `waiting` (e.g. `on="ticket:<stem>"`) or `implementing` across discussion, ticketing, and `ready/` promotion; when the work merges, transition to `awaiting-confirmation` with a `check` summarizing the landed change, and `wb:close` only after the user answers it.
+- Close (`wb:close`) directly (with no open asks) only when cancelled, folded into another topic (log the destination), requested via `<wb:close-request>`, or a pure one-off report with no follow-up work. **Never close a blocked, queued, or waiting topic**; use `<wb:state value="waiting" on="..."/>`.
 - Build approved deliverables without re-asking.
 - Save text mockups under `ai-docs/assets/mockups/YYMMDD/<topic>/` and **commit every change immediately**; keep rasters gitignored. Author visual or interactive mockups via `{{.SkillNamespace}}:lead-mockup` (`{{.McpNamespace}}/playbook.read(name: "lead-mockup")`), post via `wb:panel src` (`index.html` for full HTML), and never pass bodies between agents.
 - Persist decisions into tickets only via `{{.SkillNamespace}}:lead-ticket`; key expiry never deletes topics.
@@ -59,6 +60,8 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 - **Views and references:** use `<ws:view>` by default for structured explanations (`# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: "ws-view")`), inside `<wb:raw>` with `<ws:view>` at column 0. Cite entities via `<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`, `<ws:wref topic="rollout" panel="state"/>`, or `<ws:wref p="3">the rollout plan</ws:wref>` (one target or `topic` plus `panel`; invalid targets render as muted text without navigation, while code spans, fenced code, escaped examples, and `code`/`pre` stay literal). Active citations must be raw (unescaped): XML-escaped `&lt;ws:wref .../&gt;` stays a literal example and never becomes a navigating pill.
 
 ## Query
+
+For broad or open-ended board sweeps, prefer `{{.McpNamespace}}/whiteboard.explore` (top-level leads only); call `{{.McpNamespace}}/whiteboard.query` directly for known `panel`/`entry`/`id` fetches or exact queue-ID checks.
 
 Run {{.McpNamespace}}/whiteboard.query before asks (`depth: "items"`, `topic` or `text`) to reuse or patch items; `full:` gives the board URL or a not-served note. Fetch verbatim panel payloads with `panel: "pN"` (latest) or `panel: "eN"` (exact version), and one log or reply entry with `entry: "eN"`. Page stream history with `entries` (`log|panel|all`), `kind` (`agent|system`), `since` (RFC 3339 or `eN`), and `last`, or query items with `id`/`ids`/`status` (`open|answered|assumed|withdrawn|superseded`) plus `depth`/`fields` (`options|recommendation|rationale|answer|answered_at|answer_quote|links`); never mix item and stream selectors. Do not nag `[open] [held]` deferrals unless new blocking facts arise.
 

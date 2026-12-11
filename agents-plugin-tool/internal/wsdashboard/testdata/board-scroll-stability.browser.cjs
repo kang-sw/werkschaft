@@ -60,6 +60,7 @@ function bootstrap() {
 
     ${read(WSD, 'dashboard-layout-phase.js')}
     ${read(WSW, 'stream-view.js')}
+    var foldEpoch = 0;
     var board = region('board');
     var kit = viewKit(window);
     var histories = function () { return q('.wb-history'); }, gaps = function () { return []; };

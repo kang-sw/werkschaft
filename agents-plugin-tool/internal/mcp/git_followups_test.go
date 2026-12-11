@@ -19,7 +19,9 @@ func followupsFixture(t *testing.T) (*Server, string, string) {
 	runGit(t, root, "add", "-A")
 	runGit(t, root, "commit", "-m", "seed")
 	mustWrite(t, root, "src.txt", "changed\n")
-	return NewServer(root, "test"), root, headBranch(t, root)
+	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
+	return server, root, headBranch(t, root)
 }
 
 func followupCommitArgs(key, branch string, extra map[string]any) map[string]any {

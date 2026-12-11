@@ -55,6 +55,7 @@ func terminalServer(t *testing.T, root string) *Server {
 	t.Setenv(envHostedSessionKey, "")
 	t.Setenv(envHarnessPID, strconv.Itoa(terminalHarnessPID))
 	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
 	s.sessionHarness = "pi"
 	return s
 }

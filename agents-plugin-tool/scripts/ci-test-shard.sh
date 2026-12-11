@@ -21,7 +21,7 @@
 #
 # Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
 # `wsdashboard 0..1 2`. Windows uses `mcp 0..3 4`, `ws-mcp 0..1 2`,
-# `wsagent 0..1 2`, `wsdashboard 0..3 4`, and `rest 0..1 2`.
+# `wsagent 0..3 4`, `wsdashboard 0..3 4`, and `rest 0..1 2`.
 # Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
 # covers the entire module. Extra arguments after the selector are passed to
 # `go test` (for example -list to preview without running tests). The lane
@@ -331,7 +331,7 @@ run_pkg_shard() {
       exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
-    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 10m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
   run_packages "$pkg" "$@"
@@ -394,7 +394,7 @@ verify_shards() {
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
-  for spec in "./internal/mcp:4" "./internal/wsdashboard:2" "./internal/wsdashboard:4" "./cmd/ws-mcp:2" "./internal/wsagent:2"; do
+  for spec in "./internal/mcp:4" "./internal/wsdashboard:2" "./internal/wsdashboard:4" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
@@ -420,7 +420,7 @@ verify_shards() {
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/4, wsdashboard/2+4, ws-mcp/2, and wsagent/2 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/4, wsdashboard/2+4, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy,browser"

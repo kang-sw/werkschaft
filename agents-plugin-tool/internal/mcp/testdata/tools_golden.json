@@ -661,7 +661,7 @@
     "name": "exec.spawn"
   },
   {
-    "description": "Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
+    "description": "Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -732,7 +732,7 @@
     "name": "exec.shell"
   },
   {
-    "description": "Run exe and args. Optional profile: unlocked/no-sync remote inspection with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
+    "description": "Run exe and args. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -799,7 +799,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Heavy jobs; fast: exec.shell/run. Defaults: run/local; profile=SSH. hold: remote/local. sync_mode: profile-only. Paths=root-relative; fetch_dest needs fetch_paths; sync_excludes=globs. timeout_sec=0..604800 (0 off); exclusive=all slots when needed; priority=user jumps waiters; job_breakaway=Windows; cmd=shell; exe=direct.",
+    "description": "Heavy jobs; fast: exec.shell/run. cmd=Bash (any OS) XOR exe+args. profile: SSH (exec.lock_profiles). sync_*,fetch_*,hold need profile; fetch_dest needs fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths (and fetch_dest) root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots if needed; priority=user jumps queue; job_breakaway=Windows.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -845,7 +845,7 @@
           "type": "boolean"
         },
         "max_bytes": {
-          "type": "number"
+          "type": "integer"
         },
         "mode": {
           "enum": [
@@ -897,7 +897,7 @@
           "type": "string"
         },
         "timeout_sec": {
-          "type": "number"
+          "type": "integer"
         }
       },
       "required": [
@@ -2919,6 +2919,80 @@
       "type": "object"
     },
     "name": "whiteboard.query"
+  },
+  {
+    "description": "Top-level lead only. A small read-only explorer reads your board and cited files, returning an English Summary, exact whiteboard.query commands, and Gaps. Prefer over whiteboard.query for broad sweeps; use whiteboard.query for known panel/entry/id fetches. Waits up to wait_sec, then returns async with agent_id; the report arrives by mail. Sync calls block ws/do; call directly or use async: true when batching.",
+    "inputSchema": {
+      "properties": {
+        "async": {
+          "description": "Return status async at once; the report arrives by mail.",
+          "type": "boolean"
+        },
+        "format": {
+          "description": "\"json\" for the structured result; text when omitted.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "What to find or reconstruct on the board.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "topic": {
+          "description": "Optional topic hint.",
+          "type": "string"
+        },
+        "wait_sec": {
+          "description": "Seconds to wait for an inline answer, 0..60; default 30. 0 acts as async: true.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session_key",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "name": "whiteboard.explore"
+  },
+  {
+    "description": "Board explorer only. Read a verbatim board-cited file (topics, panels, log, items, linked tickets) or a file under a cited mockup index.html directory. Images return image content; other files return UTF-8 text.",
+    "inputSchema": {
+      "properties": {
+        "byte_offset": {
+          "description": "Byte position within line offset; resume with next_byte_offset.",
+          "type": "integer"
+        },
+        "format": {
+          "description": "\"json\" for content plus cursor fields; text when omitted.",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "Text bytes per call; default 16384, max 65536 (2000 lines max).",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Lines to skip; default 0. Resume with next_offset.",
+          "type": "integer"
+        },
+        "path": {
+          "description": "The path as the board cites it; relative paths resolve against the lead's worktree root.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "whiteboard.read_referenced"
   },
   {
     "description": "Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.",

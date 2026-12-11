@@ -243,6 +243,99 @@ const SIZE_TOLERANCE_PX = 1, LOCK_TOLERANCE_M = 1e-6, MIN_MOVE_M = 1e-4;
     await page.evaluate(() => window.WsCompanion._rigStudio.author.setAutoKey(false));
     console.log('PASS classic hips Escape: exact Draft and clip restoration with Auto-Key off/on');
 
+    const rotation = side => page.evaluate(side => window.WsCompanion._rigStudio.author.limbs.state().handles.find(h => h.id === 'palm:' + side).rotation, side);
+    const relative = (a,b) => {
+      const [x,y,z,w] = a, [X,Y,Z,W] = b;
+      return [X*w-W*x-Y*z+Z*y,Y*w-W*y-Z*x+X*z,Z*w-W*z-X*y+Y*x,W*w+X*x+Y*y+Z*z];
+    };
+    const angle = (a,b) => 2*Math.acos(Math.min(1,Math.abs(relative(a,b)[3])));
+    const settle = () => page.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+    for (const side of ['left','right']) {
+      await openClip('limb_fk');
+      await page.evaluate(side => {
+        const S = window.WsCompanion._rigStudio, {THREE,camera,orbit,humanoid} = S.stage.getCaptureInputs();
+        S.author.gizmoSelect({kind:'none'}); S.author.limbs.setFingers(false); S.author.limbs.focus(side);
+        const wrist = humanoid.getNormalizedBoneNode(side+'Hand').getWorldPosition(new THREE.Vector3());
+        const elbow = humanoid.getNormalizedBoneNode(side+'LowerArm').getWorldPosition(new THREE.Vector3());
+        orbit.target.copy(wrist); camera.position.copy(wrist).addScaledVector(wrist.clone().sub(elbow).normalize(),-.8);
+        orbit.update(); S.stage.markActive();
+      },side);
+      await settle();
+      const initial = await rotation(side), axes = [];
+      for (const [dx,dy] of [[18,0],[0,18]]) {
+        await settle();
+        const p = await handle('palm:'+side,'tilt');
+        await page.mouse.click(p.x,p.y);
+        assert.ok(angle(initial,await rotation(side)) < 1e-6,'stationary palm press');
+        await page.mouse.move(p.x,p.y); await page.mouse.down();
+        await page.mouse.move(p.x+dx,p.y+dy,{steps:6});
+        assert.equal((await debug()).limbHandles.dragging,'palm:'+side);
+        assert.ok((await debug()).limbHandles.status.startsWith('tilt|'));
+        const v = relative(initial,await rotation(side)).slice(0,3), n = Math.hypot(...v);
+        assert.ok(n > .01,'nonzero tilt'); axes.push(v.map(x => x/n));
+        await page.keyboard.press('Escape'); await page.mouse.up();
+      }
+      const [a,b] = axes;
+      assert.ok(Math.hypot(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]) > .8,JSON.stringify(axes));
+      console.log('PASS head-on palm tilt '+side+': independent horizontal/vertical axes, stationary press unchanged');
+      await settle();
+      const p = await handle('palm:'+side,'roll'), c = await handle('palm:'+side,'tilt');
+      const r = Math.hypot(p.x-c.x,p.y-c.y), start = Math.atan2(p.y-c.y,p.x-c.x);
+      await page.mouse.move(p.x,p.y); await page.mouse.down();
+      let previous = await rotation(side), emitted = 0;
+      for (let i=1;i<=16;i++) {
+        const t = start+i*.04;
+        await page.mouse.move(c.x+r*Math.cos(t),c.y+r*Math.sin(t));
+        const q = await rotation(side);
+        assert.ok(angle(previous,q) < .2,'bounded roll step');
+        if ((await debug()).limbHandles.dragging) {
+          assert.ok((await debug()).limbHandles.status.startsWith('roll|'));
+          // A valid press angle accumulates the few pixels needed to cross the drag threshold.
+          if (!emitted) assert.ok(angle(initial,q) < .15,'first emitted roll near zero');
+          emitted++;
+        }
+        previous = q;
+      }
+      assert.ok(emitted > 2 && angle(initial,previous) > .01,'roll changes hand');
+      await page.keyboard.press('Escape'); await page.mouse.up();
+      console.log('PASS head-on palm roll '+side+': near-zero first move, bounded consecutive pointer samples');
+      await page.evaluate(side => {
+        const S = window.WsCompanion._rigStudio, {THREE,camera,orbit,humanoid} = S.stage.getCaptureInputs();
+        const wrist = humanoid.getNormalizedBoneNode(side+'Hand').getWorldPosition(new THREE.Vector3());
+        orbit.target.copy(wrist); camera.position.copy(wrist).add(new THREE.Vector3(0,0,.8));
+        orbit.update(); S.author.limbs.handFocus(side); S.author.limbs.setFingers(true); S.stage.markActive();
+      },side);
+      for (const [finger,target] of [['index','palm'],['index','behind'],['thumb','across']]) {
+        await settle();
+        const id = 'tip:'+side+':'+finger, tip = await handle(id);
+        const end = await page.evaluate(({side,target}) => {
+          const S = window.WsCompanion._rigStudio, {THREE,camera,renderer} = S.stage.getCaptureInputs();
+          const hs = S.author.limbs.state().handles, pos = id => new THREE.Vector3(...hs.find(h => h.id === id).position);
+          const wrist = pos('wrist:'+side), v = target === 'across' ? pos('tip:'+side+':little') : wrist.clone();
+          if (target === 'behind') v.add(wrist.clone().sub(pos('tip:'+side+':index')).multiplyScalar(4));
+          v.project(camera); const r = renderer.domElement.getBoundingClientRect();
+          return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2};
+        },{side,target});
+        const before = await document();
+        await page.mouse.move(tip.x,tip.y); await page.mouse.down();
+        await page.mouse.move(end.x,end.y,{steps:16});
+        assert.equal((await debug()).limbHandles.dragging,id);
+        await finishDrag();
+        const after = await document(), state = await draft(), prefix = side+finger[0].toUpperCase()+finger.slice(1);
+        assert.notDeepEqual(after,before);
+        assert.ok(after.steps.some(s => s[0] === 'bone' && s[1].startsWith(prefix)));
+        assert.ok(state.dirty && state.deltas.some(d => typeof d.after === 'number'));
+        const unrelated = doc => doc.steps.filter(s => !(s[0] === 'bone' && s[1].startsWith(prefix)));
+        assert.deepEqual(unrelated(after),unrelated(before),'finger drag preserves unrelated steps');
+        for (const s of after.steps.filter(s => s[0] === 'bone')) for (const v of s.slice(2,5)) assert.ok(Number.isFinite(v));
+        assert.equal(after.steps.filter(s => s[0] === 'ik').length,0);
+        assert.deepEqual(errors,[]);
+        console.log('PASS fingertip '+side+' '+finger+' '+target+': finite Draft bone deltas, no browser errors');
+      }
+    }
+    // The page bundle does not expose anatomical angle decoders; unit tests carry joint bounds.
+    await focus('left');
+
     const fallbackDocument = await document();
     const fallbackPose = await page.evaluate(() => window.WsCompanion._rigStudio.stage.getHumanoidPose());
     const missingRotation = await page.evaluate(() => {

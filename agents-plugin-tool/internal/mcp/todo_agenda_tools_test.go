@@ -866,7 +866,9 @@ func TestServeStdioTodoListRequiresSessionKey(t *testing.T) {
 
 	// Call ws.todo.list with no session_key at all: must be a compact error, not a panic.
 	var out bytes.Buffer
-	if err := NewServer(root, "test").ServeStdio(context.Background(), strings.NewReader(
+	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
+	if err := server.ServeStdio(context.Background(), strings.NewReader(
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"todo.list","arguments":{}}}`+"\n",
 	), &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)

@@ -98,6 +98,7 @@ function buildBootstrapScript(topicCount = 24) {
     readAssetSource('wsdashboard', 'dashboard-board-export.js'),
     readAssetSource('wsdashboard', 'dashboard-board-staging.js'),
     readAssetSource('wsdashboard', 'dashboard-board-sheetkeep.js'),
+    readAssetSource('wsdashboard', 'dashboard-stream-input.js'),
   ].join('\n');
 
   const resetJs = readAssetSource('wsdashboard', 'dashboard-session-reset.js');
@@ -120,6 +121,7 @@ function buildBootstrapScript(topicCount = 24) {
       var TAB = { board: "board", entries: "convo", convlive: "convo" };
       var filesTab = null, sheetInstance = null, filesSheet = null, filePreviewBack = null, fpane = null, chead = null, mode = "live";
       function onSessionBoot() {}
+      function onSessionReset() {}
       function visible() { return true; }
       function editing() { return false; }
       function $(id) { return doc.getElementById(id); }

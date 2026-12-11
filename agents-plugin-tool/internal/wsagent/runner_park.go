@@ -43,7 +43,7 @@ func (r *Runner) canPark() bool {
 // loop: spawned, open, no process or holder, no turn, no input, mail, report
 // or compaction in flight. It reads the record alone.
 func (r *Runner) recordParkable(rec Record) bool {
-	if rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
+	if rec.CloseAfterReport || rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
 		rec.TurnOpen || rec.HeldTurn != nil || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil {
 		return false
 	}

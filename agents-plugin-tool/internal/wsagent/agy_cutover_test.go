@@ -282,7 +282,7 @@ func TestAgyCutoverWorkerRefusesRunCommandAndHoldsItsReport(t *testing.T) {
 	// Passive policy text alone produced an acknowledgement and lost the
 	// held task in dogfooding. The successor prompt must demand task work.
 	instruction := agyCutoverPrompts(t, h, holder)[1]
-	for _, want := range []string{"Continue and complete the previous turn's task immediately", "`exec_shell`", "`exec_run`", "refusal interrupted your previous turn", "Do not merely acknowledge these rules or wait for new instructions"} {
+	for _, want := range []string{"Continue and complete the previous turn's task immediately", "`exec_shell`", "`exec_run`", "`exec_locked`", "refusal interrupted your previous turn", "Do not merely acknowledge these rules or wait for new instructions"} {
 		if !strings.Contains(instruction, want) {
 			t.Fatalf("cutover successor lacks %q: %q", want, instruction)
 		}

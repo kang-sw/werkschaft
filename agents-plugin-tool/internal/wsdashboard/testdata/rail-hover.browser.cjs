@@ -42,7 +42,9 @@ const [base, updates] = process.argv.slice(2);
       }
       throw new Error('tabFocus did not reach target');
     }
+    assert.equal(await row.locator('.shp-source').count(), 0, 'initial hover source stays lazy');
     await update(); // establish the child/ask fixture before recording row identity
+    assert.equal(await row.locator('.shp-source').count(), 0, 'unhovered delta does not materialize its source');
     await row.locator('.rl').focus();
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await page.evaluate(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; }), true, 'programmatic focus alone must not open hover card');
@@ -75,8 +77,9 @@ const [base, updates] = process.argv.slice(2);
     async function update(query = '') {
       const { at } = await (await fetch(updates + query)).json();
       await page.waitForFunction(at => {
-        const src = document.querySelector('#r-rail .rs[data-rid="livesession"] template');
-        return src && src.innerHTML.includes(at);
+        const applied = document.querySelector('#r-rail').getAttribute('data-h');
+        return window.railWire.some(m => m.data.hash === applied &&
+          (m.data.html?.includes(at) || m.data.rows?.some(r => r.html.includes(at))));
       }, at);
       return at;
     }
@@ -128,22 +131,41 @@ const [base, updates] = process.argv.slice(2);
     }
     assert.equal(await row.locator('.hbr').count(), 1, 'hidden deltas did not touch live DOM');
     await page.evaluate(() => { window.testHidden = false; document.dispatchEvent(new Event('visibilitychange')); });
-    await page.waitForFunction(at => document.querySelector('#r-rail .rs[data-rid="livesession"] template').innerHTML.includes(at), finalAt);
+    await page.waitForFunction(at => {
+      const applied = document.querySelector('#r-rail').getAttribute('data-h');
+      return window.railWire.some(m => m.data.hash === applied &&
+        (m.data.html?.includes(at) || m.data.rows?.some(r => r.html.includes(at))));
+    }, finalAt);
+    assert.equal(await row.locator('.shp-source').count(), 0, 'hidden recovery keeps unhovered source lazy');
+    await row.hover();
+    await page.waitForFunction(at => document.querySelector('.shp')?.innerHTML.includes(at), finalAt);
     assert.equal(await row.locator('.hbr').count(), 0, 'newest hidden status applied');
     assert.equal(await page.evaluate(() => document.querySelector('#r-rail .rs[data-rid="boardsession"]') === window.railBefore.other), true, 'hidden accumulation keeps unchanged rows');
 
+    // Synthetic helper fixtures demand sources through the document hover handler.
+    await page.evaluate(() => {
+      window.railTestDemand = row => {
+        const matches = row.matches;
+        row.matches = function(sel) { return sel === ':hover' || matches.call(this, sel); };
+        row.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+        row.matches = matches;
+      };
+    });
     // Exercise the helper with escaped content, reordered sources, and changed
     // hover attributes, independently of the fixture's particular row shape.
     await page.evaluate(() => {
       const root = document.createElement('div');
       const html = (a, b, stale = '', label = 'A') => '<div class="rs" data-rid="a"><b>' + label + '</b><template class="shp-source"' + stale + '>' + a + '</template></div>' +
         '<div class="rs" data-rid="b"><template class="shp-source">' + b + '</template></div>';
+      root.hidden = true; document.body.appendChild(root);
       root.innerHTML = html('old A', 'old B');
       const patch = window.WsRail.hoverUpdates(root), a = root.children[0], b = root.children[1];
       a.classList.add('cur'); // client marks never become the comparison baseline
       root.insertBefore(b, a); // matching sources are keyed, not zipped in DOM order
       if (!patch(html('&lt;script&gt;A&lt;/script&gt;', 'new B', ' data-stale="1"'))) throw Error('hover update not handled');
       if (root.children[0] !== b || root.children[1] !== a || !a.classList.contains('cur')) throw Error('client state lost');
+      if (a.querySelector('template') || b.querySelector('template')) throw Error('undemanded sources materialized');
+      window.railTestDemand(a); window.railTestDemand(b);
       if (a.querySelector('template').content.textContent !== '<script>A</script>' || !a.querySelector('template').hasAttribute('data-stale')) throw Error('hover evidence/attributes stale');
       if (b.querySelector('template').innerHTML !== 'new B') throw Error('source assigned to wrong row');
       if (patch(html('A', 'B', '', 'changed'))) throw Error('real markup change swallowed');
@@ -152,6 +174,7 @@ const [base, updates] = process.argv.slice(2);
       if (patch(html('newer A', 'newer B', '', 'changed').replace(/<template class="shp-source">newer A<\/template>/, ''))) throw Error('removed server source did not fall back');
       root.querySelector('template').remove();
       if (patch(html('newer A', 'newer B', '', 'changed'))) throw Error('missing source did not fall back');
+      root.remove();
     });
     await page.evaluate(() => {
       const R = window.WsRail, doc = document;

@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7d758141365ff372
 sage-review-completeness-reviewed: 7d758141365ff372
+completed: 2026-12-11
 ---
 
 # Dedicated whiteboard exploration MCP tool (`ws/whiteboard.explore`) and read-only explorer agent
@@ -190,6 +191,72 @@ This ticket adds a lead-only MCP tool `ws/whiteboard.explore` backed by a lightw
      - Sync-to-async wait primitive: fast completion returns inline (`status: "completed"`) and cleans up ephemeral session; an explorer turn error returns `status: "failed"`; an inline return produces no mailbox report for that child, an async conversion produces exactly one, and the race between turn completion and window expiry (driven by deterministic barriers) never yields zero or two deliveries; every path ends with the child closed; slow completion (deterministic barrier, no sleep) converts to async with `agent_id` and delivers final report via mailbox; `async: true` returns immediately; ctx cancel / daemon drain unblocks cleanly without leaks.
      - Tier role resolution `whiteboard-explore -> explore:small -> small -> <caller>.small` and MCP schema/return-shape goldens.
 
+### Result (8ebdf9fe72) - 2026-12-11
+
+- **What landed:**
+  - **`ws/whiteboard.explore`** (`internal/mcp/whiteboard_explore.go`):
+    - Tier 2, top-level lead only.
+    - Spawns the `whiteboard-explore` leaf and waits `wait_sec` (`0..60`, default `30`, `0` = async). It returns `completed` or `failed` inline, or `async` with `agent_id`.
+    - A direct `agent.spawn_playbook` of the role is refused.
+    - Catalog brief: "Read-only broad board searches; prefer over whiteboard.query." The steering line is in the tool description and in the `## Query` section of `whiteboard.md`.
+  - **Report ownership** (`internal/wsagent/owned_turn.go`, claimed in `spawn.go` `reportLast` through the `AgentPlaybookSpawnRequest.Owned` request field):
+    - Exactly one of the inline return or the mailbox report carries the result.
+    - `Record.CloseAfterReport` (T0) plus a tracked `grantWorkLater(CloseConversation)` close the child on every path: inline, async after the report, cancel, and drain.
+    - The MCP host needed no new `CloseConversation` surface.
+  - **Board-explorer admission:**
+    - Authority comes only from the key-dir marker `board-explorer.json`, written by the handler. The system-prompt marker only narrows.
+    - `whiteboardToolAccess` and `sessionToolAccess` admit the explorer. `codeCatalogKey` gains an explorer dimension.
+    - The child gets exactly `whiteboard.query`, served as a non-touching snapshot read, and `whiteboard.read_referenced`.
+    - Native tools are removed per child on `claude` and `codex`. On other harnesses the restriction is prompt-level.
+  - **`whiteboard.read_referenced`** (`internal/mcp/whiteboard_read_referenced.go`):
+    - Admits a path only on a complete-citation match with `(3324)` boundaries, over a typed board walk (`wswhiteboard.AnyString`).
+    - Resolves only the requested linked ticket stem `(3358)=a`, and allows helpers under a cited mockup `index.html` directory.
+    - Confines reads to a pinned root (lead worktree root or inbox attachments) and denies symlink and `..` escapes.
+    - Denies `.env*`, `*credentials*` and private keys on both the requested and the opened path.
+    - Pages are bounded: `max_bytes` defaults to 16384 (max 65536), at most 2000 lines, with `byte_offset` continuation. The first 16 KiB page of an 8 MiB file reads at most 20 KiB.
+    - The image cap is shared with `fs.read` through `localImageCapBytes`.
+  - **Prompt and role:**
+    - Prompt `agents-plugin-wsflow/rsrc/whiteboard-explore/whiteboard-explore.md`, with three mandated English headings.
+    - Manifest and `runtime.json` entries (T0, `>=0.55.6-dev`).
+    - Tier role chain `whiteboard-explore -> explore:small -> small -> <caller>.small`.
+    - i18n description in all 11 locales; the role count is 32.
+  - **Tests:**
+    - The ownership race, using deterministic barriers.
+    - Real-Runner integration.
+    - Admission and catalog gating.
+    - `claude`/`codex` launch isolation, fresh and rejoin.
+    - `read_referenced` matching, caps, security, bounded reads and resolver counts.
+    - A grammar pin and render check for the shipped prompt.
+    - Scratchpad non-widening: `TestWhiteboardExplorerScratchpadDoesNotWidenSurface` and `TestWhiteboardReferencedScratchpadConfinement`.
+- **Integration:**
+  - Synced `origin/develop` three times:
+    - `71842dfb5f` into `86ee37b1da`.
+    - `5e9a341760`, which brought the session scratchpad, into `337095e332`.
+    - `b30bfca530` into `8ebdf9fe72`.
+  - Catalog bytes, with budgets unchanged: standard lead 22592/28000, full lead 29993/30000, Tier 1 lead 11228/12000, worker Tier 1 6812/7000.
+- **Verification** (w5090, final tree `8ebdf9fe72`, source frozen during the gate):
+  - Pass:
+    - `go generate ./internal/mcp` and the freshness check.
+    - `gofmt`.
+    - Linux and Windows `go vet ./internal/... ./cmd/...`.
+    - `go build ./...`.
+    - `go test -race` for `internal/mcp`, `internal/wsagent`, `internal/wsrsrc`, `internal/wsi18n`, `internal/wsfs`, `internal/wsstate`, and `cmd/ws-mcp` (`-p=1`).
+    - Package assets `--check`.
+    - Local Python suite: 210 tests passed, 2 skipped.
+  - `internal/wswhiteboard`: `TestTopicTicketIconBrowser` failed in the full run and passed when rerun alone.
+  - `internal/wsdashboard`: `TestSessionPageFollowsTheLanguageChoice` also fails when run alone (`i18n_test.go:80`). Its test and template are identical to upstream. This branch's dashboard change is only the scoped secret-name helper and its test.
+  - Warnings: 5 `net/http` cookie-value notices from the dashboard tests; 0 from the compiler or `go vet`.
+- **Review (lite):**
+  - `code-review-lite` and `code-review-performance:medium` ran on the branch's net change on top of develop.
+  - They found 0 Critical and 5 Important:
+    - the `.env*` deny gap;
+    - path matching that split paths at spaces and punctuation;
+    - a whole-file scan per page;
+    - a full-board JSON round-trip per call;
+    - per-ticket resolution on every read.
+  - The gate also flagged a harness-name token in the new reader.
+  - All six were fixed in `c903afc9d5`.
+
 ## Verification
 
 - From `agents-plugin-tool/`, run `go generate ./internal/mcp` (the `go:generate` directive in `internal/mcp/server_schemas.go`), `gofmt`, Linux & Windows `go vet`, and `go test -race` across affected packages (`internal/mcp`, `internal/wsagent`, `internal/wsrsrc`, `internal/wswhiteboard`, `cmd/ws-mcp`) on `w5090`.
@@ -198,3 +265,8 @@ This ticket adds a lead-only MCP tool `ws/whiteboard.explore` backed by a lightw
   - dual rendering (`ImageContent` for images vs byte/line-capped UTF-8 text for non-image files),
   - security isolation (unreferenced repo files denied, symlink escapes denied, credential/secret files denied, referenced HTML/CSS/JS/source/ticket/image files allowed),
   - 30s sync-to-async conversion and ephemeral lifecycle cleanup.
+
+
+## Resolution (2026-12-11)
+
+Lead-only ws/whiteboard.explore (30s sync wait, async agent_id fallback), board-explorer-only whiteboard.read_referenced, and the whiteboard-explore tier role and prompt landed on impl/develop/gore-sake-grimy at 8ebdf9fe72, after the lite review fixes and a sync with origin/develop b30bfca530.

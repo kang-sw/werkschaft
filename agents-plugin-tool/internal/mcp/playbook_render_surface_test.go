@@ -280,6 +280,7 @@ func TestRenderFromWorktreeSessionCommitsInThatWorktree(t *testing.T) {
 	runGit(t, repo, "worktree", "add", "-b", "other", other)
 
 	s := NewServer(repo, "test")
+	t.Cleanup(s.Close)
 	s.observeHarness("test", "claude")
 	leadKey, err := s.sessions.mint(repo, roleLead, "")
 	if err != nil {

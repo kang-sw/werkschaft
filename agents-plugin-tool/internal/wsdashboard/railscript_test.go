@@ -454,6 +454,7 @@ check("other states", [R.handedNotice({ status: "closed", resume_command: "x" })
 check("a shell command", R.approvalText({ command: "git push origin develop", description: "push" }), "git push origin develop");
 check("an edit", R.approvalText({ file_path: "/w/a.go", old_string: "a\nb", new_string: "c" }), "/w/a.go\n- a\n- b\n+ c");
 check("a write", R.approvalText({ file_path: "/w/a.txt", content: "hello" }), "/w/a.txt\nhello");
+check("an outside write names the full path only", R.approvalText({ file_path: "/outside/notes.md", tool: "ws/fs.write", bytes: 12 }), "/outside/notes.md");
 check("a read names the file", R.approvalText({ file_path: "/w/a.txt" }), "/w/a.txt");
 check("a fetch", R.approvalText({ url: "https://example.com", prompt: "x" }), "https://example.com");
 check("another input is indented JSON", R.approvalText({ pattern: "x", n: 2 }), '{\n  "pattern": "x",\n  "n": 2\n}');

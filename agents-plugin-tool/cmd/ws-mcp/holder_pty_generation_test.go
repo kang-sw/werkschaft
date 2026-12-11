@@ -43,7 +43,9 @@ func TestHolderPTYDistinctExecutableGenerations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := wsholder.SpawnSpec{Argv: []string{exe, "-test.run=^TestHolderPTYWiringChild$", "--", "--holder-pty-wiring-child"}, Env: map[string]string{"SYSTEMROOT": os.Getenv("SYSTEMROOT"), "PATH": os.Getenv("PATH"), "HOME": os.Getenv("HOME"), "GOCACHE": os.Getenv("GOCACHE"), "GOMODCACHE": os.Getenv("GOMODCACHE")}, Mode: "pty", Rows: 31, Cols: 97}
+	// The child runs TestMain, which needs a writable Windows temp directory.
+	// Raw holder launches use exactly this environment; no TEMP/TMP is inherited.
+	spec := wsholder.SpawnSpec{Argv: []string{exe, "-test.run=^TestHolderPTYWiringChild$", "--", "--holder-pty-wiring-child"}, Env: map[string]string{"TEMP": os.TempDir(), "TMP": os.TempDir(), "SYSTEMROOT": os.Getenv("SYSTEMROOT"), "PATH": os.Getenv("PATH"), "HOME": os.Getenv("HOME"), "GOCACHE": os.Getenv("GOCACHE"), "GOMODCACHE": os.Getenv("GOMODCACHE")}, Mode: "pty", Rows: 31, Cols: 97}
 	pids := map[string]int{}
 	launch := func(h *holderhub.Hub, kind string) string {
 		raw, _ := json.Marshal(map[string]string{"kind": kind})

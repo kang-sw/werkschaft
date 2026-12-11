@@ -83,6 +83,7 @@ var workerWorkflowTools = append(append([]string{
 var ChildSafeWSTools = []string{
 	"doc", "do",
 	"fs.read", "fs.grep", "fs.list", "fs.glob",
+	"whiteboard.query", "whiteboard.read_referenced",
 	"path.generate",
 	"path.write",
 	"tickets.query",

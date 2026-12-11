@@ -10,7 +10,7 @@
   // the bottom re-arms it. Every own write goes through set(), which records the
   // expected offset: the asynchronous scroll event it causes is recognized by
   // value, so no input event can clear it and drop FOLLOW by mistake.
-  function createConvoScroll() {
+  function createConvoScroll(onFollow) {
     var convo = $("convo"), btn = $("convo-bottom-btn"), hasOwn = Object.prototype.hasOwnProperty;
     var FOLLOW = "follow", READING = "reading", JUMPING = "jumping";
     var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700, REST_MS = 280, intentAt = 0, restTimer = 0;
@@ -36,6 +36,8 @@
     function setMode(m) {
       if (m === mode) return;
       mode = m;
+      // Reclaim before the caller pins against the resulting content height.
+      if (m === FOLLOW && onFollow) onFollow();
       pendingReadTop = null;
       if (convo.setAttribute) convo.setAttribute("data-scroll", m);
     }

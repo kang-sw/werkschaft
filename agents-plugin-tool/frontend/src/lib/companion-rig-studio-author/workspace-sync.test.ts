@@ -140,3 +140,41 @@ test("gizmo edits preserve a partial loop in the submitted clip payload", async 
   assert.deepEqual(body.clip.loop, [.85, 2.2]);
   assert.equal(body.entry.loop, true);
 });
+
+test("initial stream open reuses a verified boot revision without background clip reads", async () => {
+  const f = await fixture();
+  await f.workspace.pack(f.state.rev);
+  const before = f.requests.length;
+  f.open(async () => { assert.fail("unchanged boot must not start a clip closure read"); });
+  f.event().emit("open");
+  await tick(); await f.workspace.flush();
+  assert.deepEqual(f.requests.slice(before), ["/api/companion/packs"], "catalog still verifies the boot snapshot");
+  assert.deepEqual(f.banners, []);
+});
+
+test("initial stream open reconciles a revision gap and later opens always reconcile", async () => {
+  const f = await fixture();
+  await f.workspace.pack(f.state.rev);
+  f.catalog(async () => ({ packs: [{ id: "one", rev: "after-boot" }] }));
+  f.manifest(async () => ({ clips_v2: { actions: [{ key: "gap" }] } }));
+  f.event().emit("open");
+  await tick(); await f.workspace.flush();
+  assert.equal(f.state.items.has("gap"), true, "first open closes the boot-to-stream gap");
+  f.manifest(async () => ({ clips_v2: { actions: [{ key: "gap" }, { key: "reconnected" }] } }));
+  f.event().emit("open");
+  await tick(); await f.workspace.flush();
+  assert.equal(f.state.items.has("reconnected"), true, "reconnect does not reuse the boot snapshot");
+  assert.deepEqual(f.banners, []);
+});
+
+
+test("manual author refresh retains full reconciliation at the current revision", async () => {
+  const f = await fixture();
+  await f.workspace.pack(f.state.rev);
+  f.event().emit("open"); await tick(); await f.workspace.flush();
+  const before = f.requests.length;
+  await f.workspace.pack();
+  f.event().emit("open"); await tick(); await f.workspace.flush();
+  assert.ok(f.requests.slice(before).some(url => url.includes("/pack.json?rev=")));
+  assert.deepEqual(f.banners, []);
+});

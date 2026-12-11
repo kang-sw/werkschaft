@@ -64,6 +64,11 @@
     var cur = ctext.value.trim(), top = imgSeq, txtTop = typeof txtSeq === "number" ? txtSeq : 0, backs = [], back, restoredSelections = [], backRanges = [];
     // The draft's mentions move with it, past its leading whitespace's trim.
     var lead = ctext.value.length - ctext.value.replace(/^\s+/, "").length;
+    // Prepending and trimming are two edits; the generic single-splice matcher
+    // cannot retain a trailing capture through both. Carry its exact range.
+    var currentCaptures = inlineRows("capture").filter(function (r) {
+      return r.start >= lead && r.end <= lead + cur.length;
+    }).map(function (r) { return Object.assign({}, r, { start: r.start - lead, end: r.end - lead }); });
     Object.keys(allNums()).forEach(function (k) { top = Math.max(top, +k); });
     imgs.forEach(function (p) { top = Math.max(top, p.n); });
     if (typeof allTextNums === "function") Object.keys(allTextNums()).forEach(function (k) { txtTop = Math.max(txtTop, +k); });
@@ -119,7 +124,14 @@
       if (res.inline && inlineEditor()) {
         var offset = backs.join("\n\n").length + (backs.length ? 2 : 0);
         var rr = window.WsCapsules.shifted(res.inline.text, text, res.inline.capsules || []);
-        rr.forEach(function (r) { backRanges.push(Object.assign({}, r, { start: r.start + offset, end: r.end + offset })); });
+        rr.forEach(function (r) {
+          if (r.kind === "capture" && r.payload && r.payload.capture) {
+            var c = r.payload.capture;
+            r = Object.assign({}, r, { payload: Object.assign({}, r.payload,
+              { capture: Object.assign({}, c, { image: renum[c.image] || c.image }) }) });
+          }
+          backRanges.push(Object.assign({}, r, { start: r.start + offset, end: r.end + offset }));
+        });
         (res.inline.selections || []).forEach(function (s) { restoredSelections.push(s); });
       }
       split.groups.forEach(function (s) { s.images = s.images.map(function (n) { return renum[n] || n; }); restoredSelections.push(s); });
@@ -145,6 +157,10 @@
     back = backs.join("\n\n");
     bselections = restoredSelections.concat(bselections);
     var named = allNums(), inBack = markerNums(back), missing = [];
+    backRanges.forEach(function (r) {
+      var c = r.kind === "capture" && r.payload && r.payload.capture;
+      if (c && Number.isSafeInteger(c.image) && c.image > 0) inBack[c.image] = true;
+    });
     imgs.forEach(function (p) { if (!named[p.n] && !inBack[p.n]) missing.push(marker(p.n)); });
     if (typeof allTextNums === "function" && typeof textMarkerNums === "function") {
       var namedTxt = allTextNums(), inBackTxt = textMarkerNums(back);
@@ -157,7 +173,14 @@
     }
     if (missing.length) back += (back ? "\n" : "") + missing.join(" ");
     ctext.value = back + (back && cur ? "\n\n" : "") + cur;
-    if (inlineEditor() && backRanges.length) inlineEditor().restore(backRanges.concat(inlineEditor().snapshot()));
+    if (inlineEditor() && (backRanges.length || currentCaptures.length)) {
+      var prefixSize = back.length + (back && cur ? 2 : 0);
+      var current = inlineEditor().snapshot().filter(function (r) { return r.kind !== "capture"; });
+      current = current.concat(currentCaptures.map(function (r) {
+        return Object.assign({}, r, { start: r.start + prefixSize, end: r.end + prefixSize });
+      }));
+      inlineEditor().restore(backRanges.concat(current).sort(function (a, b) { return a.start - b.start; }));
+    }
     grow();
     if (typeof syncAutoMultilineFromValue === "function") syncAutoMultilineFromValue();
     shiftMentions(back.length + (back && cur ? 2 : 0) - lead);

@@ -6,6 +6,7 @@ import { captureBaseline } from "./fk-baseline.ts";
 import { resolveIKOwner } from "./ik-ownership.ts";
 import { ownerSample } from "./limb-context.ts";
 import { limbFixture } from "./limb-fixture.test.ts";
+import { palmTilt } from "./limb-handle-math.ts";
 import { cueHandRotation } from "./ik-commit.ts";
 import { quatToEulerXYZ } from "./rotation-writeback.ts";
 
@@ -56,7 +57,8 @@ for (const anchored of [false, true]) {
         Math.hypot(...before.rotation.map((v, i) => v + hand.worldRotation[i]!))) > .05, "fixture has a stale fallback rot");
       nearRotation(handle.rotation!, hand.worldRotation, "displayed handle matches the evaluated hand");
       for (const degrees of [[3, 0, 0], [0, 0, -4]] as const) {
-        const delta = eulerXYZ(degrees), desired = multiply(delta, hand.worldRotation);
+        const desired = palmTilt(hand.worldRotation, [0, degrees[0] / 100, degrees[2] / 100], [1, 0, 0], 1);
+        const delta = multiply(desired, [-hand.worldRotation[0], -hand.worldRotation[1], -hand.worldRotation[2], hand.worldRotation[3]]);
         assert.equal(f.limbs.begin(handle.id), true);
         f.limbs.move(handle.id, { rotation: desired });
         const after = sample(f);

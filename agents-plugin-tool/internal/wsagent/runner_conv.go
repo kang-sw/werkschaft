@@ -45,6 +45,9 @@ type conv struct {
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
 	done   chan struct{}
+	// owned is bound on the loop before the initial spawn send.
+	owned          *OwnedTurn
+	ephemeralClose sync.Once
 
 	// closedOrParked and awakeMirror mirror lock-guarded lifecycle/awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
@@ -109,6 +112,8 @@ type conv struct {
 	// (ApproveExec) by request id, each with the channel its waiting call
 	// reads; loop-owned.
 	execAnswers map[string]chan execAnswer
+	// outsideWriteAnswers are loop-owned, one-call file approvals; mode changes never settle them.
+	outsideWriteAnswers map[string]chan execAnswer
 	// acceptedEvents is the set AdmitCompletion dedupes on, loaded at its
 	// first use from Record.AcceptedEvents and the inbox (nil before).
 	acceptedEvents map[string]struct{}

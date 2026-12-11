@@ -12,6 +12,7 @@ const TITLE = 'Werkschaft';
 const BASE_FEATURES = Object.freeze([
   'folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1',
   'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
+  'capture.rect.v1',
 ]);
 
 // Dashboard inspection is available in every build, including packaged releases.

@@ -40,6 +40,9 @@ func (s *Server) execToolsListed() bool {
 // opt-in conv.* tools are always direct so directTools does not silently strip
 // them behind call.
 func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName string) bool {
+	if isBoardExplorerTool(canonicalName) && s.isCodeModeTier0Tool(canonicalName) {
+		return true
+	}
 	return (canonicalName == computerUseTool && s.computerUseToolsListed()) || canonicalName == "call" || canonicalName == "doc" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (s.isRigStudioConnection() && rigStudioAllowsTool(canonicalName)) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName)) || (isExtChatTool(canonicalName) && s.extChatToolsListed())
 }
 

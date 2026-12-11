@@ -30,8 +30,9 @@ type windowsSelfCollector struct {
 	caps    SelfCapabilities
 	closed  bool
 	// Read is serialized by SelfSampler. Retain syscall output buffers here
-	// because syscall pointer arguments can escape to the heap. Use SyscallN
-	// directly below to avoid LazyProc.Call also escaping its variadic slice.
+	// because syscall pointer arguments can escape to the heap. Keep the calls
+	// below fixed-arity: Go 1.23's variadic SyscallN allocates its argument
+	// slice on this hot path (Go 1.24+ has a noescape wrapper).
 	creation, exit, kernel, user windows.Filetime
 	counters                     windows.IO_COUNTERS
 	mem                          selfProcessMemoryCounters
@@ -64,7 +65,7 @@ func (s *windowsSelfCollector) Read() (SelfReading, error) {
 		r.CPU = time.Duration(filetimeTicks(s.kernel)+filetimeTicks(s.user)) * 100
 	}
 	if s.caps.OSIOOps {
-		ok, _, err := syscall.SyscallN(selfGetProcessIOCounters.Addr(), uintptr(s.process), uintptr(unsafe.Pointer(&s.counters)))
+		ok, _, err := syscall.Syscall(selfGetProcessIOCounters.Addr(), 2, uintptr(s.process), uintptr(unsafe.Pointer(&s.counters)), 0)
 		if ok == 0 {
 			return SelfReading{}, err
 		}
@@ -73,7 +74,7 @@ func (s *windowsSelfCollector) Read() (SelfReading, error) {
 	}
 	if s.caps.RSS {
 		s.mem.CB = uint32(unsafe.Sizeof(s.mem))
-		ok, _, err := syscall.SyscallN(selfGetProcessMemoryInfo.Addr(), uintptr(s.process), uintptr(unsafe.Pointer(&s.mem)), uintptr(s.mem.CB))
+		ok, _, err := syscall.Syscall(selfGetProcessMemoryInfo.Addr(), 3, uintptr(s.process), uintptr(unsafe.Pointer(&s.mem)), uintptr(s.mem.CB))
 		if ok == 0 {
 			return SelfReading{}, err
 		}

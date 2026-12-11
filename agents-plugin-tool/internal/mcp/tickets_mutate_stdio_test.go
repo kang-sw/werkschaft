@@ -664,6 +664,7 @@ func TestServeStdioFirstCommitAfterCreateAndMoveAcceptsOldOrNewPath(t *testing.T
 			runGit(t, root, "-c", "commit.gpgsign=false", "commit", "-m", "seed")
 
 			server := NewServer(root, "test")
+			t.Cleanup(server.Close)
 			key, _ := parseLoginResponse(t, callLogin(t, server, 902710, root, nil))
 
 			createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{

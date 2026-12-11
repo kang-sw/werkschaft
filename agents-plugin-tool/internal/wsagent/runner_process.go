@@ -399,7 +399,13 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// Backends may publish Started during Start, before returning a process.
 		c.bindMCPFileWrites(spec.MCPSession, rec, level)
 	}
-	if spec.WebResearchOnly {
+	if boardExplorerPrompt(c.systemPrompt) && c.r.removesNativeToolsAtLaunch(rec.Backend) {
+		// Explorer isolation is per child and survives every fresh start/rejoin.
+		// Its narrowed ws allowlist grants no replacement shell or file tools.
+		spec.ExecCutover, spec.FSCutover = true, true
+		c.setStatus(func() { c.execCutover = true })
+		c.r.markMCPCutover(rec.ReplyID, rec.Backend)
+	} else if spec.WebResearchOnly {
 		spec.ExecCutover = false
 	} else if attach {
 		// The token is restored after ownership validation

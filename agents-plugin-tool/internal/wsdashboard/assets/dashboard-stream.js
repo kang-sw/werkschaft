@@ -182,7 +182,7 @@
     if (!TL_REGIONS[name]) return;
     var was = tlHeld[name], el = region(name);
     if (was ? was.hash === hash : !el || el.getAttribute("data-h") === hash) return;
-    tlHeld[name] = { hash: hash, root: name === "board" && typeof html !== "string" ? boardInputFragment(html) : frag(name === "tree" ? treeInputHTML(html) : html) };
+    tlHeld[name] = { hash: hash, root: name === "board" || name === "tree" ? streamInputPreview(name, hash, html) : frag(html) };
     tlCount();
   }
   // The tracker term and its new arrivals: each store's first loaded render
@@ -399,10 +399,10 @@
     })) return null;
     nodes.slice().reverse().forEach(function (n) {
       var i = nodes.indexOf(n);
-      rows[order[i]] = { html: n.outerHTML };
+      rows[order[i]] = { html: n.outerHTML, node: n };
       n.replaceWith(doc.createComment("ws-tree-row-" + i));
     });
-    return { shell: box.innerHTML, order: order, parents: parents, rows: rows };
+    return { shell: box.innerHTML, order: order, parents: parents, rows: rows, shellNode: { node: box } };
   }
   function treeRowNode(html, key) {
     if (typeof html !== "string") return null;
@@ -419,10 +419,10 @@
       if (!r || typeof r.key !== "string" || !rows[r.key] || changed[r.key] || typeof r.hash !== "string") return true;
       var n = rowNode(r.html, r.key);
       if (!n || (validate && !validate(n, r.key))) return true;
-      changed[r.key] = true; rows[r.key] = { html: n.outerHTML };
+      changed[r.key] = true; rows[r.key] = { html: n.outerHTML, node: n };
       return false;
     })) return null;
-    var next = { shell: base.shell, order: base.order, rows: rows };
+    var next = { shell: base.shell, order: base.order, rows: rows, shellNode: base.shellNode };
     if (base.parents) next.parents = base.parents;
     return next;
   }
@@ -436,11 +436,7 @@
     }
     return fill(input.shell);
   }
-  function treeInputPatch(base, ev) {
-    return keyedInputPatch(base, ev, treeRowNode, function (n, key) {
-      return keyedSame(treeSlots(n.outerHTML), treeSlots(base.rows[key].html));
-    });
-  }
+  function treeInputPatch(base, ev) { return treeInputDelta(base, ev); }
   function treeInputHTML(input) { return keyedInputHTML(input, TREE_SLOT, true); }
   // Validate every replacement before touching the live tree. Moving retained
   // children into a changed parent's slots preserves their node identities,
@@ -455,7 +451,7 @@
     })) return null;
     if (next.order.some(function (key) {
       if (previous.rows[key].html === next.rows[key].html) return false;
-      var n = treeRowNode(next.rows[key].html, key);
+      var n = keyedRowTake(next.rows[key], key, treeRowNode);
       if (!n || !keyedSame(treeSlots(n.outerHTML), treeSlots(previous.rows[key].html))) return true;
       updates[key] = n; return false;
     })) return null;
@@ -483,11 +479,11 @@
     if (Array.from(box.children).some(function (n) {
       var key = panelRowKey(n);
       if (!key || rows[key] || n.querySelector(".panel")) return true;
-      rows[key] = { html: n.outerHTML }; order.push(key);
+      rows[key] = { html: n.outerHTML, node: n }; order.push(key);
       n.replaceWith(doc.createComment("ws-panel-row-" + (order.length - 1)));
       return false;
     })) return null;
-    return { shell: box.innerHTML, order: order, rows: rows };
+    return { shell: box.innerHTML, order: order, rows: rows, shellNode: { node: box } };
   }
   function panelRowNode(html, key) {
     if (typeof html !== "string" || html.indexOf("<!--ws-panel-row-") >= 0) return null;
@@ -507,7 +503,7 @@
     })) return null;
     if (next.order.some(function (key) {
       if (previous.rows[key].html === next.rows[key].html) return false;
-      var n = panelRowNode(next.rows[key].html, key);
+      var n = keyedRowTake(next.rows[key], key, panelRowNode);
       if (!n) return true;
       updates.push(n); return false;
     })) return null;
@@ -584,7 +580,7 @@
   function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
   doc.addEventListener("visibilitychange", pendingVisibility);
   doc.addEventListener("ws-page-visibility", pendingVisibility);
-  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
+  onSessionReset(function () { streamConnected = false; streamBaselines = Object.create(null); pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
 
   var lastBootId = null, RELOADED_TOAST = "ws.dashboard.reloadedToast";
   function daemonReloadToast(version, reload) {
@@ -886,12 +882,16 @@
     // held() advertises a hidden update first, otherwise the applied region.
     // Use its immutable canonical input, never the mounted/staged/pinned DOM.
     var boardHeld = hiddenRegions.board || boardLatest;
-    var boardInput = withoutBoard || !boardHeld ? null : (typeof boardHeld.html === "string" ? boardInputFull(boardHeld.html) : boardHeld.html);
-    var railInput = null, treeInput = null, entryInput = null, panelInput = null, railFirst = true;
+    var heldHashes = held(withoutBoard), rowNames = [];
+    if (shell || (!framed && mode !== "index")) rowNames.push("rail");
+    if (!shell && !worktree && mode !== "index") rowNames.push("tree", "entries", "panels");
+    var resume = streamInputReconnect(heldHashes, rowNames);
+    if (!withoutBoard && boardHeld) streamInputRecord("board", boardHeld.hash, boardHeld.html, typeof boardHeld.html !== "string");
+    var railFirst = true;
     // The shell streams the rail alone; a framed session page streams its
     // session without the rail.
     var path = shell ? "/rail/events" : mode === "index" || worktree ? "/events" : "/s/" + rid + "/events";
-    var st = openStream(path + "?h=" + encodeURIComponent(held(withoutBoard)) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
+    var st = openStream(path + "?h=" + encodeURIComponent(heldHashes) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + "&rowdelta=2" + (resume.length ? "&rowresume=" + resume.join(",") : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
       open: function () {
         connected(true);
         if (daemonBridgeEnabled) {
@@ -912,7 +912,7 @@
         trackerLost();
         retry(connect, 3000);
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, resumed: onResumed, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -1044,80 +1044,76 @@
         syncBadge();
         return;
       }
-      if (ev.name === "board") {
-        boardInput = boardInputFull(ev.html);
-        if (boardInput) ev = { name: "board", hash: ev.hash, html: boardInput };
-      }
+      if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
       if (ev.name === "rail" && WsRail) {
-        railInput = WsRail.rowInputFull(ev.html, doc);
+        var railInput = WsRail.rowInputFull(ev.html, doc);
+        streamInputRecord("rail", ev.hash, railInput, true);
         if (railInput) ev = { name: "rail", hash: ev.hash, html: railInput };
-      }
-      if (ev.name === "tree") {
-        treeInput = treeInputFull(ev.html);
-        if (treeInput) ev = { name: "tree", hash: ev.hash, html: treeInput };
-      }
-      if (ev.name === "entries") {
-        entryInput = entryInputFull(ev.html);
-        if (entryInput) ev = { name: "entries", hash: ev.hash, html: entryInput };
-      }
-      if (ev.name === "panels") {
-        panelInput = panelInputFull(ev.html);
-        if (panelInput) ev = { name: "panels", hash: ev.hash, html: panelInput };
       }
       receiveRegion(ev);
     }
+    function onResumed(ev) {
+      if (!current() || assetsSkewed || !ev || !Array.isArray(ev.regions)) return;
+      ev.regions.forEach(function (name) {
+        if (resume.indexOf(name) >= 0 && streamBaselines[name]) companionSettled({ name: name });
+      });
+    }
     function onPanelRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = panelInputPatch(panelInput, ev);
+      var next = panelInputPatch(streamInputGet("panels"), ev);
       if (!next) {
+        delete streamBaselines["panels"];
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
         return;
       }
-      panelInput = next;
+      streamInputRecord("panels", ev.hash, next, true);
       receiveRegion({ name: "panels", hash: ev.hash, html: next });
     }
     function onEntryRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = entryInputPatch(entryInput, ev);
+      var next = entryInputPatch(streamInputGet("entries"), ev);
       if (!next) {
+        delete streamBaselines["entries"];
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
         return;
       }
-      entryInput = next;
+      streamInputRecord("entries", ev.hash, next, true);
       receiveRegion({ name: "entries", hash: ev.hash, html: next });
     }
     function onTreeRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = treeInputPatch(treeInput, ev);
+      var next = treeInputPatch(streamInputGet("tree"), ev);
       if (!next) {
+        delete streamBaselines["tree"];
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
         return;
       }
-      treeInput = next;
+      streamInputRecord("tree", ev.hash, next, true);
       receiveRegion({ name: "tree", hash: ev.hash, html: next });
     }
     function onRailRows(ev) {
       if (!current() || assetsSkewed) return;
-      var next = WsRail && WsRail.rowInputPatch(railInput, ev, doc);
+      var next = WsRail && WsRail.rowInputPatch(streamInputGet("rail"), ev, doc);
       if (!next) {
-        // Close before reopening: the new connection always sends a full rail.
+        delete streamBaselines["rail"];
+        // Close before reopening without the failed rail baseline.
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
         return;
       }
-      railInput = next;
+      streamInputRecord("rail", ev.hash, next, true);
       receiveRegion({ name: "rail", hash: ev.hash, html: next });
     }
     function onBoardTopics(ev) {
       if (!current() || assetsSkewed) return;
-      var next = boardInputPatch(boardInput, ev);
+      var next = boardInputPatch(streamInputGet("board"), ev);
       if (!next) {
         // This connection's baseline cannot be trusted. Close it before
         // reopening without the board hash; other regions keep their hashes.
@@ -1127,26 +1123,30 @@
         retry(function () { connect(true); }, 0);
         return;
       }
-      boardInput = next;
+      streamInputRecord("board", ev.hash, next, true);
       receiveRegion({ name: "board", hash: ev.hash, html: next });
     }
     function receiveRegion(ev) {
       if (assetsSkewed) return;
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "receiveRegion") : null;
       try {
-      if (ev.name === "board" && companionRelay) companionRelay.board(ev.html);
+      if (ev.name === "board" && companionRelay) {
+        var relayBaseline = streamBaselines.board;
+        companionRelay.board(ev.html, function () { return streamInputGet("board", relayBaseline) || ev.html; });
+      }
       // Observe even held updates: an ask may open and close while hidden
       // or during a drag. Cold loads and long disconnects (> 60s) baseline
       // silently; short reconnects compare against pre-disconnect seen asks.
       var railBaseline = ev.name === "rail" && railFirst && (!railBaselined || (railDisconnectedAt !== null && Date.now() - railDisconnectedAt > RAIL_RECONNECT_GRACE_MS));
-      var needCompanionRail = !!(shell && window.WsCompanion && window.WsCompanion.observeRail && (!window.WsCompanion.hasRailObserver || window.WsCompanion.hasRailObserver()));
-      var fastRailRows = ev.name === "rail" && railAttention && !railBaseline && !needCompanionRail && !pageHidden() && WsRail && WsRail.rowInputAttentionRows
+      var fastRailRows = ev.name === "rail" && WsRail && WsRail.rowInputAttentionRows
         ? WsRail.rowInputAttentionRows(ev.html)
         : null;
-      var railFrag = ev.name === "rail" && railAttention && !fastRailRows ? (ev.html.parsed || frag(WsRail.rowInputHTML(ev.html))) : null;
-      if (fastRailRows) railAttention.observe(fastRailRows, rid, railBaseline);
-      else if (railFrag) railAttention.observe(q(".rs", railFrag), rid, railBaseline);
-      if (railFrag && shell) window.WsCompanion?.observeRail?.(railFrag, rid, railBaseline);
+      // Only notification scans need the full DOM. Reuse the full region's
+      // parse; a resumed delta baseline or hidden delta needs at most one.
+      var railFrag = ev.name === "rail" && (!fastRailRows || railBaseline || pageHidden()) ? (ev.html.parsed || frag(WsRail.rowInputHTML(ev.html))) : null;
+      if (railAttention && fastRailRows) railAttention.observe(fastRailRows, rid, railBaseline);
+      else if (railAttention && railFrag) railAttention.observe(q(".rs", railFrag), rid, railBaseline);
+      if (ev.name === "rail" && shell) window.WsCompanion?.observeRail?.(fastRailRows ? WsRail.rowInputSignals(ev.html) : railFrag, rid, railBaseline);
       if (railFrag && railBaseline) apScan(railFrag, "rail", true);
       if (ev.name === "rail") { railFirst = false; railBaselined = true; railDisconnectedAt = null; }
       // A hidden tab keeps only each region's newest update and applies none;

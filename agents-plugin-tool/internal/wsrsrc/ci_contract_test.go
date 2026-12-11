@@ -358,11 +358,11 @@ fi
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
-		"build:-count=1", "build:-timeout", "build:20m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"build:-count=1", "build:-timeout", "build:10m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=20m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=10m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=20m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=10m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
 	}
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
@@ -383,7 +383,7 @@ fi
 			if lite && line == "build:-tags=browser" {
 				want = append(want, "build:-short")
 			}
-			if lite && line == "-test.timeout=20m" {
+			if lite && line == "-test.timeout=10m" {
 				want = append(want, "-test.short")
 			}
 		}
@@ -422,7 +422,7 @@ fi
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
 		shards := []string{"mcp+wsagent+rest", "ws-mcp", "wsdashboard 0 2", "wsdashboard 1 2"}
 		if runner == "windows-latest" {
-			shards = []string{"mcp 0 4", "mcp 1 4", "mcp 2 4", "mcp 3 4", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 2", "wsagent 1 2", "wsdashboard 0 4", "wsdashboard 1 4", "wsdashboard 2 4", "wsdashboard 3 4", "rest 0 2", "rest 1 2"}
+			shards = []string{"mcp 0 4", "mcp 1 4", "mcp 2 4", "mcp 3 4", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 4", "wsagent 1 4", "wsagent 2 4", "wsagent 3 4", "wsdashboard 0 4", "wsdashboard 1 4", "wsdashboard 2 4", "wsdashboard 3 4", "rest 0 2", "rest 1 2"}
 		}
 		for _, args := range shards {
 			f := strings.Fields(args)

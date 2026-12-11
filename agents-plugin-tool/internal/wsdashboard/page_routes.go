@@ -347,6 +347,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "preview-region-capture-") {
+		if name, data := previewRegionAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "alert-history-") {
 		if name, data := alertHistoryAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

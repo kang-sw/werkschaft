@@ -356,3 +356,75 @@ test('virtualCollapse releases only removed children before storing and tolerate
     assert.equal(body.parentNode, sec, 'the same cleaned child reattaches');
   }
 });
+
+test('virtualStore LRU evicts scalar state, routes stubs and restores through the install path', () => {
+  const nodes = Array.from({length: 23}, (_, i) => makeTopic('lru' + i));
+  const {ctx, calls} = loadVirtualWorld(nodes);
+  ctx.anchorMark(nodes[22]);
+  for (let i=0; i<20; i++) ctx.virtualCollapse(nodes[i], null, {preScrollTop: 77});
+  // Refresh the oldest record with a stream stash.
+  ctx.virtualStashUpdate(nodes[0], makeTopic('lru0'));
+  const old = ctx.virtualStore.get('lru1');
+  old.history = [{node: nodes[1]}];
+  ctx.virtualCollapse(nodes[20]);
+  assert.equal(ctx.virtualStore.size, 20);
+  assert.equal(ctx.virtualStore.has('lru1'), false);
+  const meta = ctx.virtualEvictedMeta.get('lru1');
+  assert.equal(meta.scrollTop, 77);
+  assert.equal(meta.hash, 'v1');
+  assert.equal(meta.history, null, 'node-bearing history is discarded');
+  assert.equal(old.children, null);
+  assert.equal(old.stashed, null);
+  assert.equal(nodes[1].childNodes.length, 1);
+  let wanted = null;
+  ctx.boardStubWant = s => { wanted = s; };
+  ctx.virtualHydrate(nodes[1]);
+  assert.equal(wanted, nodes[1]);
+  ctx.virtualInstallStub('lru1', makeTopic('lru1'));
+  assert.equal(ctx.virtualEvictedMeta.has('lru1'), false);
+  const rec = ctx.virtualStore.get('lru1');
+  for (const key of ['answers','scrollTop','openDetails','frameH']) assert.deepEqual(rec[key], meta[key]);
+  ctx.virtualHydrate(nodes[1], {immediate:true});
+  assert.equal(nodes[1].scrollTop, 77);
+  assert.ok(calls.answersWritten.some(x => x.topic === 'lru1'));
+  ctx.virtualReset();
+  assert.equal(ctx.virtualStore.size, 0);
+  assert.equal(ctx.virtualEvictedMeta.size, 0);
+});
+
+test('virtualStore LRU preserves ask and item-exempt records, including protected overflow', () => {
+  const nodes = Array.from({length: 22}, (_, i) => makeTopic('safe' + i, {withAsk: i === 0}));
+  const {ctx} = loadVirtualWorld(nodes);
+  for (const n of nodes) ctx.virtualCollapse(n);
+  assert.ok(ctx.virtualStore.has('safe0'));
+  nodes[1].setAttribute('data-test-docked', '1');
+  // Install records as protected to exercise the soft cap.
+  for (const n of nodes) {
+    n.setAttribute('data-test-docked', '1');
+    ctx.virtualInstallStub(n.getAttribute('data-topic'), makeTopic(n.getAttribute('data-topic')));
+  }
+  assert.equal(ctx.virtualStore.size, 22);
+  assert.ok(ctx.virtualStore.has('safe1'));
+});
+
+test('palette close reclaims oldest unprotected records and preserves protected overflow', () => {
+  const nodes = Array.from({length: 24}, (_, i) => makeTopic('search' + i, {withAsk: i === 0}));
+  const {ctx} = loadVirtualWorld(nodes);
+  ctx.WsBoardVirtual.beginSearch();
+  for (const n of nodes) ctx.virtualCollapse(n);
+  nodes[1].setAttribute('data-test-docked', '1');
+  assert.equal(ctx.virtualStore.size, 24);
+  ctx.WsBoardVirtual.endSearch();
+  assert.equal(ctx.virtualStore.size, 20);
+  assert.ok(ctx.virtualStore.has('search0'), 'ask-held body survives close');
+  assert.ok(ctx.virtualStore.has('search1'), 'item-exempt body survives close');
+  assert.ok(ctx.virtualEvictedMeta.has('search2'), 'oldest eligible body is reclaimed');
+
+  ctx.WsBoardVirtual.beginSearch();
+  for (const n of nodes) {
+    n.setAttribute('data-test-docked', '1');
+    ctx.virtualInstallStub(n.getAttribute('data-topic'), makeTopic(n.getAttribute('data-topic')));
+  }
+  ctx.WsBoardVirtual.endSearch();
+  assert.equal(ctx.virtualStore.size, 24, 'close never evicts protected overflow');
+});

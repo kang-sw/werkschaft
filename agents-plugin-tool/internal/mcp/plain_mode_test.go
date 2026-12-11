@@ -20,6 +20,7 @@ func plainFolderServer(t *testing.T, loginID int) (string, *Server, string) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, loginID, root, nil))
 	if key == "" {
 		t.Fatal("plain-folder login returned no session key")

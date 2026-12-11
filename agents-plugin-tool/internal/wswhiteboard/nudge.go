@@ -135,14 +135,14 @@ func (s *State) staleNudge(now time.Time) string {
 	}
 	s.LastNudgeAt = now.UTC().Format(time.RFC3339) // older daemons retain their debounce
 	s.StaleNudgeRevision = revision
-	return fmt.Sprintf("%d of %d open topics unchanged for %d+ min (%s); if finished, close them with <wb:close/>.",
+	return fmt.Sprintf("%d of %d open topics unchanged for %d+ min (%s); if merged and awaiting user sign-off, set awaiting-confirmation with a check; close (<wb:close/>) only after user confirmation (or if cancelled/folded/one-off).",
 		len(stale), open, int(staleNudgeAge/time.Minute), names)
 }
 
 // transitionNudge reminds the lead, per topic, when this batch moved it out
 // of implementing into awaiting-confirmation or waiting and it is left with
-// no open ask of any class: finished work should be closed, and work that
-// needs the user should carry a check or question. before is the fold of
+// no open ask of any class: merged feature/fix work needs a final check
+// before closing after user confirmation. before is the fold of
 // topic states ahead of the batch. The line is result text only; nothing is
 // stored.
 func (s *State) transitionNudge(before map[string]TopicStateView) string {
@@ -164,7 +164,7 @@ func (s *State) transitionNudge(before map[string]TopicStateView) string {
 	sort.Strings(topics)
 	lines := make([]string, len(topics))
 	for i, topic := range topics {
-		lines[i] = fmt.Sprintf("topic %s: moved to %s with no open ask — if the work is finished, close it (wb:close); if something needs the user's confirmation, add a check or question.",
+		lines[i] = fmt.Sprintf("topic %s: moved to %s with no open ask — if feature/fix work merged, post a check (awaiting-confirmation) and close only after user confirmation; close directly only if cancelled, folded, or a one-off report.",
 			s.TopicLabel(topic), after[topic].State.Value)
 	}
 	return strings.Join(lines, "\n")

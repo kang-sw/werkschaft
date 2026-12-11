@@ -124,7 +124,12 @@ func (f *commitProvenanceFixture) merge(t *testing.T, branch, strategy, format s
 
 func provenanceTestDB(t *testing.T, dir string) *sql.DB {
 	t.Helper()
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(dir, wsdostate.DBName))}
+	path := filepath.ToSlash(filepath.Join(dir, wsdostate.DBName))
+	// A drive path needs a leading slash: file://C:/... treats C: as a host.
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	u := url.URL{Scheme: "file", Path: path}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		t.Fatal(err)

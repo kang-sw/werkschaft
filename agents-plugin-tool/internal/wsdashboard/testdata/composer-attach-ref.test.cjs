@@ -15,7 +15,7 @@ function fixture({ compact = true, embedded = true, shared = 0 } = {}) {
   h.window.parent = embedded ? {} : h.window;
   Object.assign(h.ctx, { compact, location: { origin }, URL, Event,
     mimgs: null, mnote: null, mpend: null, bselections: [], boardPopup: null,
-    chipList: () => [], sharedAttachmentCount: () => h.ctx.imgs.length + shared,
+    chipList: () => [], inlineRows: () => [], sharedAttachmentCount: () => h.ctx.imgs.length + shared,
     queueDraft: () => drafts++, sendMessage: () => sends++,
   });
   h.ctext.selectionStart = h.ctext.selectionEnd = 6;
