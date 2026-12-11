@@ -124,7 +124,7 @@
     function panelHeader(e) {
       var summary = e.target.closest && e.target.closest('summary'), panel = summary && summary.parentElement;
       if (!panel || !panel.matches('details.entry-panel')) return;
-      var fold = e.target.closest('.pmark, .pchev');
+      var fold = e.target.closest('.pmark, .pchev, .wb-panel-expand-bar');
       if (e.type === 'keydown' && ((e.key !== 'Enter' && e.key !== ' ') || (!fold && e.target !== summary))) return;
       // Native controls suppress summary activation; preserve navigation defaults.
       if (!fold && e.target.closest('a,button,input,textarea,select')) return;

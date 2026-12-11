@@ -536,6 +536,15 @@ async function assertPointerGeometry(page) {
     }
     await page.mouse.click(150, 220);
     assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true, 'middle space with left controls stays open');
+    // The expand bar sits just under the action cluster; its top edge must not fall in the action dead zone (which swallows the click without toggling).
+    await page.locator('#pointer-probe').evaluate(p => { p.open = false; });
+    await page.locator('#pointer-probe summary').evaluate(sum => {
+      sum.insertAdjacentHTML('beforeend', '<span class="wb-panel-expand-bar" style="display:block;position:absolute;top:72px;left:0;right:0;height:28px">expand</span>');
+    });
+    const barBox = await page.locator('#pointer-probe .wb-panel-expand-bar').boundingBox();
+    await page.mouse.click(flipX(256), barBox.y + 2);
+    assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true, 'expand bar top edge opens the panel');
+    await page.locator('#pointer-probe .wb-panel-expand-bar').evaluate(n => n.remove());
     await page.locator('#pointer-probe').evaluate(p => { p.open = true; });
     for (const selector of ['.mref', '.pdg-chip', '.d-min']) {
       const r = await page.locator('#pointer-probe ' + selector).boundingBox();
