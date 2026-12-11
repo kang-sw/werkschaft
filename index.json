@@ -510,7 +510,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-11T11:54:39Z"
+        "touched_at": "2026-12-11T11:54:53Z",
+        "impl": {
+          "branch": "impl/develop/ashy-dab-nail"
+        }
       }
     }
   }
