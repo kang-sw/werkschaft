@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -430,4 +431,24 @@ func TestCompactionWindowlessUsageDrop(t *testing.T) {
 			failf("windowless drop not detected")
 		}
 	})
+}
+
+func TestWorkerOversizedInlinePromptPreservedAtLaunch(t *testing.T) {
+	h := newLeadHarness(t)
+	h.start()
+	h.globalProfile("large-inline", `{"backend":"claude"}`)
+	prompt := strings.Repeat("a", wscompact.WorkerTaskBytes-1) + strings.Repeat("界", 100)
+	worker, err := h.runner.Spawn(SpawnSpec{Profile: "large-inline", Root: h.root, Prompt: prompt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := h.holder(worker.ID)
+	eventually(t, "full initial prompt dispatched", func() bool { return len(h.userInputs(holder)) == 1 })
+	if got := h.userInputs(holder)[0]; got != prompt {
+		t.Fatalf("launch prompt changed: got %d bytes, want %d", len(got), len(prompt))
+	}
+	retained := h.record(worker.ID).InitialPrompt
+	if retained == "" || len(retained) > wscompact.WorkerTaskBytes || !utf8.ValidString(retained) || !strings.HasPrefix(prompt, retained) {
+		t.Fatalf("invalid retained prefix: %d bytes", len(retained))
+	}
 }

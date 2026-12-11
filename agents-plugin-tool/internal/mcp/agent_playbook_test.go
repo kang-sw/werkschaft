@@ -270,7 +270,7 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"sub": "playbook.render", "delegate-implementer": "playbook.render",
+		"sub": "playbook.render", "whiteboard-explore": "whiteboard.explore",
 		"tierless": "pass tierless:<size>", "missing": "missing",
 		"internal": "no such rsrc playbook",
 	} {
@@ -379,6 +379,17 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 	if f.claudePool.startCount() != 0 || f.codexPool.startCount() != 0 {
 		t.Fatal("inline spawn invoked dynamic classifier")
 	}
+	for _, key := range []string{f.key, parent.WSKey} {
+		for _, name := range []string{"delegate-implementer", "delegate-implementer:design:small"} {
+			server := f.server
+			if key != f.key {
+				server = worker
+			}
+			launch(server, key, name, "", 0)
+			assertNoPlans(t, f.root)
+		}
+	}
+
 }
 
 func TestHiddenPlaybookContextLeavesStrictPrecheck(t *testing.T) {
