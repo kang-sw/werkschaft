@@ -462,7 +462,7 @@ func werkHelloEnvWorker(t *testing.T) *workerFixture {
 // TestWerkReadOnlyWorkerResolvesGitFromHelloEnv pins both halves of the
 // durable-session environment contract: a hello env that carries the
 // daemon's PATH resolves git for git.status and the allowlisted exec.run,
-// and one without PATH fails with a message naming the unset PATH rather than
+// and one without PATH uses the Darwin fallback or reports the unset PATH rather than
 // borrowing the test (daemon) process's own.
 func TestWerkReadOnlyWorkerResolvesGitFromHelloEnv(t *testing.T) {
 	if testing.Short() {
@@ -484,14 +484,18 @@ func TestWerkReadOnlyWorkerResolvesGitFromHelloEnv(t *testing.T) {
 		}
 	})
 	t.Run("hello env without PATH", func(t *testing.T) {
-		// The hello env the bug produced: no PATH entry. Even the login's
-		// own worktree probe needs git, so the failure shows up there, and it
-		// must name the environment rather than "executable file not found".
+		// The hello env the bug produced: no PATH entry. Login probes need git.
 		fx := newHostedExecFixture(t, 10*time.Second)
 		worker := NewServerWithOptions(ServerOptions{Root: fx.root, Version: "test", Harness: wsagent.BackendWerk, Conversation: "worker", ExecCutover: wsagent.BackendWerk,
 			Env:  werkTestEnv(t, false),
 			Exec: func() *execjob.Hosted { return fx.hosted }})
 		resp := callLogin(t, worker, 900004, fx.root, nil)
+		if goruntime.GOOS == "darwin" {
+			// process_env.go (9e830909e4) intentionally synthesizes the
+			// Darwin fallback PATH even when the hello omits PATH.
+			parseLoginResponse(t, resp)
+			return
+		}
 		if !strings.Contains(resp, "PATH is unset or empty") || strings.Contains(resp, "executable file not found") {
 			t.Fatalf("login without PATH = %s, want a message naming the unset PATH", resp)
 		}
