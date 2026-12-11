@@ -248,6 +248,7 @@ function makeHarness(opts = {}) {
     // Anchor state for #bcol
     $: id => id === 'bcol' ? bcol : null,
     anchorCards: () => [bTopicA, bTopicB],
+    BoardScroll: { input() {} },
     num: v => Number(v) || 0
   });
   ctx.window.performance = { now: () => now };

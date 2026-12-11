@@ -94,6 +94,7 @@ function readingCount() {
     function region(){return null;}
     function anchorCurrent(){return null;}
     function anchorOwner(){return null;}
+    function boardLandingMeasured() {}
     var frameSizes=new Map(),frameSizeFrame=0,themes=0,shHidden=false;
     function convoFrameHeights(){}
     function postTheme(){themes++;}

@@ -411,7 +411,7 @@ test('pane keep and toolbar durable intent close both surfaces before revealing 
     let opened;
     c.window.WsPreview.open = (path, options) => { opened = { path, options }; revealBoard(); };
     owners[2].hooks.preview('a.txt', { answer: { kind: 'text', text: 'a' } }); await settle();
-    if (intent === 'keep-button') pane.el.firstChild.children[2].fire('click');
+    if (intent === 'keep-button') pane.el.firstChild.querySelector('.btn').fire('click');
     else owners[2].hooks.preview('a.txt', { keep: true });
     assert.equal(opened.path, 'a.txt'); assert.equal(opened.options.keep, true);
     assert.equal(opened.options.answer, undefined, 'promotion revalidates capabilities');
