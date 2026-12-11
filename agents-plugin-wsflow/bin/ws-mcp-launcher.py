@@ -1014,8 +1014,8 @@ def proxy_cache_root(env: dict) -> Path:
     if override:
         absolute = os.path.abspath(override)
         try:
-            return Path(os.path.realpath(absolute, strict=True))
-        except OSError:
+            return Path(absolute).resolve(strict=True)
+        except (OSError, RuntimeError):  # Path.resolve reports symlink loops as RuntimeError on Python 3.9–3.12.
             return Path(os.path.normpath(absolute))
     return Path(os.path.expanduser("~")) / ".cache" / DEFAULT_CACHE_DIR_NAME
 
