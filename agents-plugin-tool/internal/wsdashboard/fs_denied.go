@@ -90,6 +90,49 @@ func deniedBasePathsExceptDashboard(homes []string, exempt string) []string {
 	if slotsRoot, err := wscred.DefaultSlotsRoot(""); err == nil {
 		add(slotsRoot)
 	}
+	for _, base := range nativeCredentialBases(homes) {
+		add(base)
+	}
+
+	return bases
+}
+
+// nativeCredentialBases excludes dashboard state so MCP workflow artifacts remain
+// accessible. Construction only enumerates configured names; identities are lazy.
+func nativeCredentialBases(homes []string) []string {
+	var bases []string
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		p = filepath.FromSlash(homePath(p))
+		if !filepath.IsAbs(p) {
+			var err error
+			p, err = filepath.Abs(p)
+			if err != nil {
+				return
+			}
+		}
+		bases = append(bases, filepath.Clean(p))
+	}
+	for _, home := range homes {
+		for _, name := range outsideDenied {
+			if name == ".cache/"+wsstate.DefaultCacheDirName+"/dashboard" {
+				continue
+			}
+			add(filepath.Join(home, filepath.FromSlash(name)))
+		}
+	}
+	// Managed slots remain protected before the account registry is loaded.
+	caches := []string{""}
+	for _, home := range homes {
+		caches = append(caches, filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
+	}
+	for _, cache := range caches {
+		if root, err := wscred.DefaultSlotsRoot(cache); err == nil {
+			add(root)
+		}
+	}
 	// Every registered account slot config_dir (including user-supplied paths
 	// outside the managed slots root) and its credential files are blocked from
 	// child fs.* access. Served from memory (zero disk I/O).

@@ -3,10 +3,12 @@ package wsdashboard
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
@@ -37,6 +39,7 @@ type ProviderCredentialProtection struct {
 	deny            *denySet
 	credentialFiles []string
 	identityErr     error
+	nativeBases     []string
 }
 
 func NewProviderCredentialProtection() *ProviderCredentialProtection {
@@ -97,6 +100,25 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 	return p
 }
 
+// NewFileCredentialProtection protects provider and native harness credentials
+// without restricting unrelated dashboard or workflow cache files.
+func NewFileCredentialProtection() *ProviderCredentialProtection {
+	p := NewProviderCredentialProtection()
+	seen := make(map[string]bool)
+	for _, base := range p.deny.bases {
+		seen[base] = true
+	}
+	p.nativeBases = nativeCredentialBases(homeDirs())
+	for _, base := range p.nativeBases {
+		if !seen[base] {
+			seen[base] = true
+			p.deny.bases = append(p.deny.bases, base)
+			p.deny.lower = append(p.deny.lower, strings.ToLower(base))
+		}
+	}
+	return p
+}
+
 // DeniesName checks a path without touching the filesystem, for directory walks.
 func (p *ProviderCredentialProtection) DeniesName(path string) bool {
 	name := credentialComparisonPath(path)
@@ -125,11 +147,98 @@ func (p *ProviderCredentialProtection) CheckPath(path string) error {
 	return p.checkIdentityError()
 }
 
-func (p *ProviderCredentialProtection) CheckOpened(_ *os.File, info os.FileInfo) error {
+func (p *ProviderCredentialProtection) CheckOpened(file *os.File, info os.FileInfo) error {
 	if p.deny.opened(info) {
 		return errProviderCredentialPath
 	}
+	if len(p.nativeBases) > 0 {
+		if err := p.checkOpenedNative(file, info); err != nil {
+			return err
+		}
+	}
 	return p.checkIdentityError()
+}
+
+// checkOpenedNative refreshes native identities after open: native writers do
+// not retain generations, so the pre-open deny-set snapshot is insufficient.
+func (p *ProviderCredentialProtection) checkOpenedNative(file *os.File, info os.FileInfo) error {
+	linked, linkErr := wsfs.HasMultipleLinks(file, info)
+	scan := info.Mode().IsRegular() && (linked || linkErr != nil)
+	remaining := 4096
+	seen := make(map[string]bool)
+	for _, base := range p.nativeBases {
+		if seen[base] {
+			continue
+		}
+		seen[base] = true
+		if networkPath(base) || deviceElement(base) {
+			if scan {
+				return errProviderCredentialPath
+			}
+			continue
+		}
+		current, err := os.Stat(base)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			return errProviderCredentialPath
+		}
+		if os.SameFile(info, current) {
+			return errProviderCredentialPath
+		}
+		if scan && current.IsDir() {
+			if err := scanNativeCredentialDirectory(base, info, &remaining, 0); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Linked (or uncountable) regular files alone need directory identity scans.
+// Bound entries, depth and each directory read. An incomplete scan fails closed;
+// symlinked child directories also fail closed instead of escaping the budget.
+func scanNativeCredentialDirectory(dir string, target os.FileInfo, remaining *int, depth int) error {
+	if depth >= 32 {
+		return errProviderCredentialPath
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return errProviderCredentialPath
+	}
+	defer directory.Close()
+	for {
+		entries, readErr := directory.ReadDir(128)
+		for _, entry := range entries {
+			*remaining--
+			if *remaining < 0 {
+				return errProviderCredentialPath
+			}
+			name := filepath.Join(dir, entry.Name())
+			info, err := os.Stat(name)
+			if err != nil {
+				return errProviderCredentialPath
+			}
+			if os.SameFile(target, info) {
+				return errProviderCredentialPath
+			}
+			if info.IsDir() {
+				if entry.Type()&os.ModeSymlink != 0 {
+					return errProviderCredentialPath
+				}
+				if err := scanNativeCredentialDirectory(name, target, remaining, depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return errProviderCredentialPath
+		}
+	}
 }
 
 func (p *ProviderCredentialProtection) checkIdentityError() error {

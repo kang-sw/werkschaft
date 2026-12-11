@@ -160,7 +160,7 @@ func (s *Server) handleExplorerQuery(id json.RawMessage, args map[string]any, bo
 // Pin before canonicalizing, then open relative to the pinned root with the
 // same symlink-refusing component walk used by studio attachments.
 func openBoardReferencedFile(roots []string, path string) (*os.File, string, error) {
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return nil, "", err
 	}

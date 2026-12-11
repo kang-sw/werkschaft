@@ -17,7 +17,7 @@ import (
 var errModelDaemonState = errors.New("daemon state is read-only to model file tools")
 
 // NewModelFileWriteProtection protects the daemon's state directory on
-// write calls. Read calls keep the provider credential guard alone.
+// write calls. Read calls use the file credential guard without state restrictions.
 func NewModelFileWriteProtection() *modelFileWriteProtection {
 	p := &modelFileWriteProtection{}
 	dir, err := Dir("")
@@ -29,7 +29,7 @@ func NewModelFileWriteProtection() *modelFileWriteProtection {
 		p.stateErr = errors.New("daemon state directory is not a local path")
 		return p
 	}
-	p.ProviderCredentialProtection = NewProviderCredentialProtection()
+	p.ProviderCredentialProtection = NewFileCredentialProtection()
 	p.stateDir = filepath.Clean(dir)
 	p.stateRoot = &denySet{loaded: true, lower: []string{strings.ToLower(p.stateDir)}}
 	return p

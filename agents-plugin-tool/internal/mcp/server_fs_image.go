@@ -47,7 +47,7 @@ func (s *Server) readFSImage(id json.RawMessage, path string, args map[string]an
 		return response{}, false
 	}
 	fail := func(err error) (response, bool) { return toolTextResponse(id, "", err), true }
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return fail(err)
 	}
