@@ -259,3 +259,56 @@ test("truncates oldest history rows first when output exceeds maxBytes", () => {
   assert.match(out.text, /attempt=`h-29`/);
   assert.doesNotMatch(out.text, /attempt=`h-00`/);
 });
+
+test("large history renders only the newest bounded suffix once", () => {
+  let reads = 0;
+  const history: LockItem[] = Array.from({ length: 2000 }, (_, i) => ({
+    attempt_id: `large-${i}`,
+    host_id: i % 2 ? "alpha" : "beta",
+    started_at: BASE - 3000 + i,
+    finished_at: BASE - 2999 + i,
+    get command() {
+      reads++;
+      return "界".repeat(5461) + "x";
+    },
+  }));
+  const maxBytes = 64 * 1024;
+  const out = buildLockTraceDump(makeInput({ view: { history }, maxBytes }));
+  const ids = [...out.text.matchAll(/attempt=`large-(\d+)`/g)].map(m => Number(m[1]));
+  assert.ok(utf8ByteLength(out.text) <= maxBytes);
+  assert.ok(out.truncated > 0);
+  assert.equal(out.rows, history.length);
+  assert.equal(out.truncated, history.length - ids.length);
+  assert.ok(reads <= ids.length + 1, `rendered ${reads} blocks for ${ids.length} kept rows`);
+  const newest = Array.from({ length: ids.length }, (_, i) => history.length - ids.length + i);
+  assert.deepEqual([...ids].sort((a, b) => a - b), newest);
+  assert.deepEqual(ids, [...newest.filter(i => i % 2), ...newest.filter(i => !(i % 2))]);
+  assert.ok(out.text.includes(`- truncated_history_rows: ${out.truncated} `));
+  assert.ok(out.text.includes(`## History (${ids.length} shown, ${out.truncated} oldest omitted)`));
+});
+
+test("exact-fit output stays byte-identical and compact fallback stays bounded", () => {
+  const view: LockViewSnapshot = {
+    active: [{ attempt_id: "live", host_id: "local", command: "active command", started_at: BASE - MIN }],
+    queued: [{ attempt_id: "waiting", host_id: "local", command: "queued command" }],
+    history: [{ attempt_id: "fit", host_id: "local", started_at: BASE - MIN, command: "hello 界" }],
+  };
+  const original = buildLockTraceDump(makeInput({ view }));
+  const exact = buildLockTraceDump(makeInput({ view, maxBytes: utf8ByteLength(original.text) }));
+  assert.equal(exact.text, original.text);
+  assert.equal(exact.truncated, 0);
+
+  let reads = 0;
+  const active: LockItem = {
+    attempt_id: "active", host_id: "local", started_at: BASE - MIN,
+    get command() { reads++; return "😀".repeat(16000); },
+  };
+  for (const maxBytes of [1, 32, 512]) {
+    reads = 0;
+    const out = buildLockTraceDump(makeInput({ view: { active: [active] }, maxBytes }));
+    assert.ok(utf8ByteLength(out.text) <= maxBytes);
+    assert.ok(reads <= 2);
+    assert.equal(out.truncated, 0);
+    assert.equal(out.rows, 1);
+  }
+});

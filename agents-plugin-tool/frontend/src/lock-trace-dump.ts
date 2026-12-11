@@ -405,8 +405,9 @@ function renderItemBlock(entry: IndexedItem, now: number, cmdLimit = 0): string 
     lines.push(`  - context: ${meta.join(", ")}`);
   }
 
-  if (item.command) {
-    lines.push(`  - command: ${codeSpan(cleanInline(item.command, cmdLimit))}`);
+  const command = item.command;
+  if (command) {
+    lines.push(`  - command: ${codeSpan(cleanInline(command, cmdLimit))}`);
   }
 
   const note = item.notice || item.reason;
@@ -430,15 +431,15 @@ function renderItemBlock(entry: IndexedItem, now: number, cmdLimit = 0): string 
 function renderDocument(
   input: LockTraceDumpInput,
   hostsSection: string,
-  active: readonly IndexedItem[],
-  queued: readonly IndexedItem[],
-  history: readonly IndexedItem[],
+  active: readonly string[],
+  queued: readonly string[],
+  history: readonly string[],
   excluded: number,
   truncatedHistory: number,
   maxBytes: number,
-  cmdLimit = 0,
+  historyCount = history.length,
 ): string {
-  const totalShown = active.length + queued.length + history.length;
+  const totalShown = active.length + queued.length + historyCount;
   const header: string[] = [
     "# Lock Monitor Trace",
     "",
@@ -447,7 +448,7 @@ function renderDocument(
     `- filter: ${input.filter || "all"}`,
     `- query: ${input.q.trim() ? codeSpan(cleanInline(input.q)) : "(none)"}`,
     `- selected: ${input.sel ? codeSpan(input.sel) : "(none)"}`,
-    `- visible_rows: ${totalShown} (active: ${active.length}, queued: ${queued.length}, history: ${history.length})`,
+    `- visible_rows: ${totalShown} (active: ${active.length}, queued: ${queued.length}, history: ${historyCount})`,
     `- excluded_dimmed: ${excluded}`,
   ];
   if (truncatedHistory > 0) {
@@ -458,24 +459,24 @@ function renderDocument(
 
   const activeLines = [`## Active (${active.length})`];
   if (active.length === 0) activeLines.push("- (none)");
-  else for (const entry of active) activeLines.push(renderItemBlock(entry, input.now, cmdLimit));
+  else for (const block of active) activeLines.push(block);
   sections.push(activeLines.join("\n"));
 
   const queuedLines = [`## Queued (${queued.length})`];
   if (queued.length === 0) queuedLines.push("- (none)");
-  else for (const entry of queued) queuedLines.push(renderItemBlock(entry, input.now, cmdLimit));
+  else for (const block of queued) queuedLines.push(block);
   sections.push(queuedLines.join("\n"));
 
   const histTitle = truncatedHistory > 0
-    ? `## History (${history.length} shown, ${truncatedHistory} oldest omitted)`
-    : `## History (${history.length})`;
+    ? `## History (${historyCount} shown, ${truncatedHistory} oldest omitted)`
+    : `## History (${historyCount})`;
   const histLines = [histTitle];
   if (history.length === 0) {
     histLines.push(truncatedHistory > 0
       ? `- (${truncatedHistory} oldest history rows omitted to fit the ${maxBytes}-byte trace limit)`
       : "- (none)");
   } else {
-    for (const entry of history) histLines.push(renderItemBlock(entry, input.now, cmdLimit));
+    for (const block of history) histLines.push(block);
     if (truncatedHistory > 0) {
       histLines.push(`- ... (${truncatedHistory} oldest history rows omitted to fit the ${maxBytes}-byte trace limit)`);
     }
@@ -522,58 +523,48 @@ export function buildLockTraceDump(input: LockTraceDumpInput): LockTraceDumpResu
 
   active.sort(compareItems);
   queued.sort(compareItems);
-  history.sort(compareItems);
-
   const hostsSection = renderHostsSection(hosts);
-  const fullText = renderDocument(input, hostsSection, active, queued, history, excluded, 0, maxBytes);
-  const totalVisible = active.length + queued.length + history.length;
-
-  if (utf8ByteLength(fullText) <= maxBytes) {
+  const activeBlocks = active.map(entry => renderItemBlock(entry, input.now));
+  const queuedBlocks = queued.map(entry => renderItemBlock(entry, input.now));
+  const fixedBytes = utf8ByteLength(hostsSection)
+    + activeBlocks.reduce((sum, block) => sum + utf8ByteLength(block), 0)
+    + queuedBlocks.reduce((sum, block) => sum + utf8ByteLength(block), 0);
+  const framingBytes = (truncated: number, count: number): number =>
+    utf8ByteLength(renderDocument(input, "", activeBlocks.map(() => ""),
+      queuedBlocks.map(() => ""), count > 0 ? [""] : [], excluded, truncated, maxBytes, count)) - (count > 0 ? 1 : 0);
+  const fullBudget = maxBytes - fixedBytes - framingBytes(0, history.length);
+  const reservedBudget = maxBytes - fixedBytes - framingBytes(history.length, history.length);
+  const kept: { entry: IndexedItem; block: string; bytes: number }[] = [];
+  let used = 0;
+  history.sort((a, b) => compareHistoryByAge(b, a));
+  for (const entry of history) {
+    const block = renderItemBlock(entry, input.now);
+    const bytes = utf8ByteLength(block) + 1;
+    if (used + bytes > fullBudget) break;
+    kept.push({ entry, block, bytes });
+    used += bytes;
+  }
+  // Fully fitting documents keep their original bytes. Overflow reserves maximum
+  // count widths for the omission lines; this may omit one extra boundary row.
+  if (kept.length < history.length) {
+    while (kept.length > 0 && used > reservedBudget) used -= kept.pop()!.bytes;
+  }
+  const truncated = history.length - kept.length;
+  if (used <= (truncated > 0 ? reservedBudget : fullBudget)) {
+    kept.sort((a, b) => compareItems(a.entry, b.entry));
     return {
       name: LOCK_TRACE_FILE_NAME,
-      text: fullText,
-      rows: totalVisible,
+      text: renderDocument(input, hostsSection, activeBlocks, queuedBlocks,
+        kept.map(pair => pair.block), excluded, truncated, maxBytes),
+      rows: active.length + queued.length + history.length,
       excluded,
-      truncated: 0,
-    };
-  }
-
-  // Drop oldest history rows until the rendered document fits maxBytes.
-  const byAge = [...history].sort(compareHistoryByAge);
-  let lo = 1;
-  let hi = byAge.length;
-  let bestDrop = byAge.length;
-  let bestText = "";
-
-  const buildDropped = (dropCount: number): string => {
-    const kept = byAge.slice(dropCount).sort(compareItems);
-    return renderDocument(input, hostsSection, active, queued, kept, excluded, dropCount, maxBytes);
-  };
-
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    const candidate = buildDropped(mid);
-    if (utf8ByteLength(candidate) <= maxBytes) {
-      bestDrop = mid;
-      bestText = candidate;
-      hi = mid - 1;
-    } else {
-      lo = mid + 1;
-    }
-  }
-
-  if (bestText && utf8ByteLength(bestText) <= maxBytes) {
-    return {
-      name: LOCK_TRACE_FILE_NAME,
-      text: bestText,
-      rows: totalVisible,
-      excluded,
-      truncated: bestDrop,
+      truncated,
     };
   }
 
   // Fallback when active/queued rows alone exceed maxBytes: cap long strings, then hard-trim UTF-8 safely.
-  let compact = renderDocument(input, hostsSection, active, queued, [], excluded, byAge.length, maxBytes, 240);
+  let compact = renderDocument(input, hostsSection, active.map(entry => renderItemBlock(entry, input.now, 240)),
+    queued.map(entry => renderItemBlock(entry, input.now, 240)), [], excluded, history.length, maxBytes);
   if (utf8ByteLength(compact) > maxBytes) {
     const note = `\n\n[truncated to fit ${maxBytes}-byte limit]\n`;
     const budget = Math.max(0, maxBytes - utf8ByteLength(note));
@@ -582,8 +573,8 @@ export function buildLockTraceDump(input: LockTraceDumpInput): LockTraceDumpResu
   return {
     name: LOCK_TRACE_FILE_NAME,
     text: compact,
-    rows: totalVisible,
+    rows: active.length + queued.length + history.length,
     excluded,
-    truncated: byAge.length,
+    truncated: history.length,
   };
 }
