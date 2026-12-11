@@ -6,6 +6,22 @@ tag triggers [ws-mcp release](../../.github/workflows/ws-mcp-release.yml).
 `develop` may keep accepting merges throughout; merge the release back afterwards.
 Optional Desktop builds and prereleases follow [Desktop canary](../manuals/desktop-canary.md).
 
+- The release sublead is `ship-handler`, launched by a Lead via `lead-ship`.
+  It owns the release checkout, verification, delegation, publication and cleanup.
+- The launching Lead owns Release Gate eligibility, post-cut delta review and
+  obtaining/relaying Owner Final Gate approval on the same sublead handle.
+- Home Mac Main Lead is the sole `develop` integration owner, preventing
+  concurrent peer-lead and multi-host integrations from contending on `develop`.
+  It also owns shared-checkout reconciliation. When another Lead launches the
+  sublead, that Lead forwards packets, confirmations and approvals between
+  the sublead and Main Lead; the sublead never merges into `develop` itself.
+
+Execute in this order: Lead-owned Pre-flight steps 2–3 before launch; Release
+Branch acquisition; remaining Pre-flight steps (sanity before freezing, then
+main integration, version and prose); Pre-Final-Gate CI; Publish's Final Gate;
+main promotion, tag and pushes; Build's release watch; Post-ship. Version
+Strategy and Tag define those steps, not separate earlier actions.
+
 ## Version Strategy
 
 Ordinary develop merges do not bump versions. Pending approved T3 work stays on
@@ -22,66 +38,86 @@ runtime lower bounds retain the release core's `-dev` version.
 
 ## Release Branch
 
-All release work runs in a dedicated worktree: parallel leads share the main
-checkout. The lead acquires/releases worktrees and performs shared-checkout
-merges; the Execute delegate performs Pre-flight in the supplied worktree.
+All release work runs in a dedicated pooled worktree; parallel leads share
+the main checkout. The sublead acquires, owns and releases its worktree with
+`ws/worktree.acquire` / `ws/worktree.release`, using the returned key there.
 
-- Cut: clean up only a confirmed abandoned attempt's worktree and local branch.
-  Identify its path, branch and ownership before releasing/deleting it; other
-  local `release/*` branches and active leases remain untouched.
-  Acquire `ws/worktree.acquire(base: <cut>, target_branch:
-  release/pending-<short-cut-sha>, profile: "full")`.
-  Rename there to `release/<version>` once Version Strategy resolves it.
-- If `git merge-base --is-ancestor main <cut>` fails, merge `main` with
-  `git merge --no-ff main` in this worktree before resolving the version.
+- **Cut:** clean up only a confirmed abandoned attempt's worktree and local
+  branch. Identify its path, branch and ownership before releasing/deleting
+  it; other local `release/*` branches and active leases remain untouched.
+  If cleanup needs another owner's authority, return `blocked` to the launching
+  Lead for that cleanup. Acquire `ws/worktree.acquire(base: <cut>, target_branch:
+  release/pending-<short-cut-sha>, profile: "full")`. Run pre-cut sanity there
+  before freezing the branch. Rename there to `release/<version>` once
+  Version Strategy resolves it.
+- **Merge release target:** after sanity passes, if
+  `git merge-base --is-ancestor origin/main <cut>` fails, run
+  `git merge --no-ff origin/main` in this worktree before resolving the version.
 - Frozen scope: the reviewed cut, prescribed main integration, version edits,
-  and multilingual release notes. Once cut, never re-cut or merge new features
-  onto `release/<version>`. Fix release-blocking CI failures on `develop`
-  first; cherry-pick only independently reviewed minimal CI-fix commits onto
-  the frozen branch. Never merge moving `develop` to repair a gate failure.
+  and multilingual release notes. Once frozen, never re-cut or merge new
+  features onto `release/<version>`. Use Fix handoff for release-blocking
+  failures; cherry-pick only independently reviewed minimal fixes after they
+  land on `develop`. Never merge moving `develop` to repair a gate failure.
 - After a surgical fix, rerun affected Pre-flight checks, record a new
-  `<release-head>`, and obtain a new Final Gate approval for that exact SHA.
+  `<release-head>`, re-verify CI, and obtain Final Gate approval for that SHA.
 - Resolve integration conflicts in the release worktree: take the higher
   version on lines written by `bump-ws-version.sh`; delegate other conflicts.
   Commit and recheck the release contract. Resolvable conflicts need no recut.
-- On an unresolved failure, declined gate or rejected push, stop publication
-  and release the attempt's worktree. Retain its branch for repair or scoped
-  restart cleanup. Restart Pre-flight after repair; never reuse old SHA approval.
-  On a rejected main push, release the worktree, restore local main with
-  `git branch -f main origin/main`, and delete the unpushed local tag.
+- Keep the release checkout at Final Gate and cross-owner handoff stops.
+  An unresolved failure or declined gate ends the attempt: release its
+  worktree and retain its branch for repair or scoped restart cleanup.
+  Restart Pre-flight after repair; never reuse old SHA approval.
+  A publish failure or rejected push first returns `blocked`, listing pushes
+  already made and recovery; perform recovery on the launching Lead's resume.
+  Release the attempt's worktree and retain the branch; on a rejected main
+  push, delete only its unpushed local tag and request Lead recovery below.
   After tag publication, retain the branch until Post-ship completes.
+- **Lead:** rejected-main-push recovery: Main Lead restores local main in the
+  shared checkout with `git branch -f main origin/main` after a fresh fetch
+  and release of the release worktree. Confirm recovery on the same handle;
+  restart checks before another publication attempt.
 
 ## Pre-flight
 
-1. **First**, `git fetch origin --tags`. Require local `main == origin/main`
-   and `git merge-base --is-ancestor origin/develop develop`.
-   If either fails, reconcile (merge origin/develop, fast-forward main) and
-   restart against freshly fetched state.
-2. **Lead:** use `lead-ship`'s Release gate and its eligible `<cut>` output.
-   The playbook owns review-frontier mechanics and explicit overrides.
-   Stop if `git merge-base --is-ancestor <cut> main` succeeds: nothing new ships.
-3. Record the owner's long-test choice once before delegation/Final Gate:
-   default **no**; **yes** requires both CI long legs. Other gates always apply.
-4. **Before cutting**, run the local Go/frontend/package-asset sanity gate
-   on the eligible cut: build and verify frontend, generate package assets,
-   then check them and run Go suites in the CI-parity environment documented
-   in [ws-mcp](../manuals/ws-mcp.md#development-verification), without Playwright.
+1. In the freshly acquired worktree, first `git fetch origin --tags`.
+   Check local `main == origin/main`,
+   `git merge-base --is-ancestor origin/develop develop`, and
+   `git merge-base --is-ancestor <cut> origin/develop`.
+   Drift that needs reconciliation → return `blocked` with the refs to the
+   launching Lead for Main Lead to reconcile and confirm; fetch and recheck.
+   The sublead never merges or fast-forwards local `develop`/`main` in the
+   shared checkout. Stop if
+   `git merge-base --is-ancestor <cut> origin/main` succeeds: nothing new ships.
+2. **Lead:** use `lead-ship`'s Release gate and eligible `<cut>` output.
+   Its `Cut point:` task-block input completes this step; the launching Lead
+   owns review-frontier mechanics and explicit overrides.
+3. **Lead:** record the Owner's long-test choice before launch and pass it as
+   a `Lead results:` entry: default **no**; **yes** requires both CI long legs.
+   Other gates always apply.
+4. Before freezing, run the local Go/frontend/package-asset sanity gate on
+   the eligible cut in the freshly acquired worktree: build and verify
+   frontend, generate package assets, then check them and run Go suites in
+   the CI-parity environment documented in
+   [ws-mcp](../manuals/ws-mcp.md#development-verification), without Playwright.
    Per `pref.local-and-thinkpad-verify-before-ci`, require `CI=1` pre-verification
-   on Mac, ThinkPad Windows and OrbStack Linux before freezing the branch;
-   repair baseline drift on `develop` and revalidate the cut first.
-   Then cut the isolated release branch, integrate main if needed, resolve/bump
-   the version and rename per Release Branch and Version Strategy.
+   on Mac, ThinkPad Windows and OrbStack Linux before freezing the branch.
+   Baseline drift needing a code fix uses Fix handoff; Main Lead lands it on
+   `develop`, then the launching Lead revalidates the eligible cut. If the cut
+   changes before freezing, release the provisional checkout and reacquire
+   at that cut; repeat sanity. Then freeze the isolated release branch,
+   integrate main if needed, resolve/bump the version and rename per
+   Release Branch and Version Strategy.
 5. Require `git ls-remote --tags origin v<version>` to be empty.
    If concurrently claimed, increment the patch, commit regenerated edits,
    rename the branch, and repeat checks for the final version.
-6. Author and commit
+6. Delegate release prose to `prose-writer`: author and commit
    `agents-plugin-tool/internal/wsdashboard/release_notes/v<version>.json`
-   before tests and head freeze. Provide concise user-facing `subtitle` and
+   before tests and head freeze. Require concise user-facing `subtitle` and
    categorized `items` (`new`, `improved`, `fixed`), without raw settings
    URLs or internal disclaimers. Translate and review all 11 registered locales:
    de, en, es, fr, it, ja, ko, pt-BR, ru, zh-Hans, zh-Hant.
    If the version changes, rename/re-key the file and its `"version"` field,
-   commit, and repeat verification before freezing.
+   commit, and repeat verification before freezing the head.
 7. In `agents-plugin-tool`, populate fresh-worktree embedded assets with
    `python3 scripts/generate-package-assets.py`, then require
    `python3 scripts/generate-package-assets.py --check`.
@@ -100,30 +136,35 @@ merges; the Execute delegate performs Pre-flight in the supplied worktree.
     `.plugins[].name` must be exactly `wsflow`.
 11. Record `git rev-parse HEAD` in the release worktree as `<release-head>`.
     CI, main promotion and tagging must all use this exact SHA.
+    List post-cut commits for the launching Lead's delta review.
     Later develop merges do not change the release scope.
 
-## Build
+## Fix handoff
 
-No local release build. Watch required release jobs after tagging: native
-build, windows-smoke on the built artifact, all three Electron package/launch
-checks, and the applicable publisher. A stable tag with a desktop release
-publishes through combined desktop/runtime verification/publication and
-skips `publish`; native-only and canary tags publish through `publish`.
-[Workflow](../../.github/workflows/ws-mcp-release.yml) owns payload inventory;
-[Desktop packaging](../../agents-plugin-tool/desktop/RELEASE.md) owns feed and
-installer compatibility and native acceptance.
-[Desktop canary](../manuals/desktop-canary.md) covers optional dry runs.
+For a pre-flight or post-cut CI failure needing a code/test fix:
 
-## Tag
+1. Acquire a separate pooled fix worktree on `impl/develop/<fix>` based on
+   freshly fetched `origin/develop`. Delegate implementation to
+   `delegate-implementer`, then obtain independent `code-review-lite` CLEAR.
+   Children never push, tag, promote or publish. Release the fix worktree,
+   retaining its branch and review report for the handoff.
+2. Return `blocked` with a concise Ready-to-Merge packet: `branch`, `base/head
+   SHA`, `review report path`, `verification summary`. The launching Lead
+   lands it if Main Lead, otherwise forwards it to Main Lead and relays the
+   confirmation on this same sublead handle. Keep the release checkout.
+3. Once Main Lead confirms the fix landed on `develop`, fetch and cherry-pick
+   only the confirmed, independently reviewed minimal fix commits onto the
+   frozen `release/<version>`. Record the new `<release-head>`, rerun affected
+   Pre-flight checks, push the release branch and re-verify exact-SHA CI.
+   Before freezing, instead revalidate the cut and repeat Pre-flight step 4.
+   Any previous Final Gate approval is void. Never merge into `develop`
+   yourself or merge moving `develop` into the frozen release.
 
-Use runtime.json's `v<version>` on `<release-head>`, only after the CI Gate
-passes and main is promoted. Publish's single Final Gate covers the tag push.
+## Pre-Final-Gate CI
 
-## Publish
-
-**Final Gate:** show version, tag, cut, branch, exact `<release-head>` and this
-publish sequence; wait for explicit approval. That approval covers the branch
-push, CI wait, main and tag pushes. A failed gate stops further publication.
+Run after Pre-flight and before Final Gate. Only the non-target
+`release/<version>` staging push below is authorized before approval;
+`main` and every tag push wait for Final Gate approval.
 
 1. `git push --force-with-lease origin release/<version>`.
    To replace a confirmed abandoned attempt, first fetch its remote branch and
@@ -143,22 +184,70 @@ push, CI wait, main and tag pushes. A failed gate stops further publication.
    With **yes**, also confirm both named Ubuntu/Windows long legs exist and
    succeeded: the verdict requires them only when `long_tests=true` was
    dispatched, so a reused run must have been dispatched with long tests.
-   Failed, cancelled, timed-out, or missing verdict stops publication.
-3. After exact-SHA green CI, promote main in the release worktree with
+   Failed, cancelled, timed-out, or missing verdict stops publication;
+   use Fix handoff for failures needing code fixes.
+
+## Build
+
+No local release build. Watch required release jobs after tagging: native
+build, windows-smoke on the built artifact, all three Electron package/launch
+checks, and the applicable publisher. A stable tag with a desktop release
+publishes through combined desktop/runtime verification/publication and
+skips `publish`; native-only and canary tags publish through `publish`.
+[Workflow](../../.github/workflows/ws-mcp-release.yml) owns payload inventory;
+[Desktop packaging](../../agents-plugin-tool/desktop/RELEASE.md) owns feed and
+installer compatibility and native acceptance.
+[Desktop canary](../manuals/desktop-canary.md) covers optional dry runs.
+
+## Tag
+
+Format: runtime.json's `v<version>` on `<release-head>`. Push: yes, in Publish
+only after exact-SHA CI GREEN, Final Gate approval and main promotion.
+
+## Publish
+
+**Final Gate:** strictly after GHA CI GREEN on exact `<release-head>`, return
+`ask-user` to the launching Lead showing version, tag, cut, branch, exact
+`<release-head>`, CI run and remaining sequence: main ff-only promotion,
+`git tag v<version> <release-head>`, `git push origin main`,
+`git push origin v<version>`, release watch, merge-back handoff and scoped cleanup.
+The launching Lead reviews the post-cut delta and relays Owner's explicit
+approval: `Approved: <release-head SHA>; scope: <publish sequence>` matching
+that sequence. Main Lead relays approval directly when it launched the
+sublead; otherwise Main Lead's approval confirmation returns through the
+launching peer Lead, matching the packet route.
+Any change to `<release-head>` before the last publish push voids approval;
+rerun affected checks and CI, and return for fresh approval of the new head.
+
+1. Re-check that HEAD, `release/<version>` and the fetched remote release
+   branch tip equal the approved SHA, and approval scope matches the sequence.
+   A mismatch stops for the launching Lead's delta review and fresh approval.
+   No main promotion, main push or tag push precedes that approval.
+2. **Promote:** in the release worktree run
    `git checkout main && git merge --ff-only <release-head>`.
+   If another worktree holds main, return `blocked` for Main Lead to free it;
+   never force checkout or mutate that shared checkout yourself.
    Run `git tag v<version> <release-head>`, `git push origin main`, then
    `git push origin v<version>`. The tag starts the release workflow.
+3. Watch `ws-mcp release` for this tag to terminal green, checking all required
+   Build jobs/publishers. Report a failure with its job/step and pushes already
+   made; follow Release Branch recovery. Monitoring needs no further approval.
 
 ## Post-ship
 
-Automatically watch `ws-mcp release` for this tag to terminal green; report a
-failure with its job/step. Monitoring needs no further approval.
-Merge back in the release worktree: checkout `release/<version>`, merge
-`develop --no-ff`, resolve conflicts there and recheck the release contract.
-Repeat if develop moved, until develop is an ancestor of the release branch.
-Then the lead merges that branch into develop from the shared checkout and
-pushes `origin develop`. This carries cherry-picked fixes and release edits
-back and keeps main an ancestor of develop.
-Release the worktree, delete only this remote `release/<version>` branch and
-its local branch. A Post-ship failure retains the branch for retry.
-Normal development resumes without a version bump; the next ship owns it.
+1. **Merge back:** in the release worktree checkout `release/<version>`,
+   fetch and merge current develop with `git merge --no-ff origin/develop`.
+   Resolve conflicts there and recheck the release contract. Repeat if develop
+   moved, until fetched `origin/develop` is an ancestor of the release branch.
+   These post-publication merge commits do not change the shipped head or tag.
+2. Return `blocked` with a merge-back packet (branch, base/head SHA, conflict
+   resolutions and verification summary) for the launching Lead to land or
+   forward to Main Lead. Main Lead merges it into `develop` from the shared
+   checkout and pushes `origin develop`, confirming the landed SHA. If develop
+   moved before landing, repeat preparation and handoff. This carries
+   cherry-picked fixes and release edits back and keeps main an ancestor of
+   develop. Keep the release worktree until confirmation.
+3. After Main Lead confirms merge-back landed, release the worktree with
+   `ws/worktree.release` and delete only this remote/local `release/<version>`
+   branch. A Post-ship failure retains the branch for retry.
+   Normal development resumes without a version bump; the next ship owns it.
