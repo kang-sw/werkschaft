@@ -1014,7 +1014,7 @@ def proxy_cache_root(env: dict) -> Path:
     if override:
         absolute = os.path.abspath(override)
         try:
-            return Path(os.path.realpath(absolute, strict=True))
+            return Path(absolute).resolve(strict=True)
         except OSError:
             return Path(os.path.normpath(absolute))
     return Path(os.path.expanduser("~")) / ".cache" / DEFAULT_CACHE_DIR_NAME

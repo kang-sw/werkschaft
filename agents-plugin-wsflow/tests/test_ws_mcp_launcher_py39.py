@@ -51,6 +51,40 @@ print("launcher import ok")
                 self.assertEqual(imported.returncode, 0, imported.stderr)
                 self.assertEqual(imported.stdout.strip(), "launcher import ok")
 
+    def test_proxy_cache_root_resolves_existing_and_falls_back_for_missing_paths(self):
+        probe_code = """
+import importlib.util
+import sys
+import tempfile
+from pathlib import Path
+
+path = sys.argv[1]
+spec = importlib.util.spec_from_file_location("ws_mcp_launcher_py39_probe", path)
+module = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+spec.loader.exec_module(module)
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    existing = root / "existing"
+    existing.mkdir()
+    missing = root / "missing"
+    print(module.proxy_cache_root({"WS_CACHE_HOME": str(existing)}))
+    print(module.proxy_cache_root({"WS_CACHE_HOME": str(missing)}))
+"""
+        for interpreter in self.python_interpreters():
+            with self.subTest(interpreter=interpreter):
+                probed = subprocess.run(
+                    [interpreter, "-c", probe_code, str(LAUNCHER_PATH)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(probed.returncode, 0, probed.stderr)
+                lines = probed.stdout.splitlines()
+                self.assertEqual(len(lines), 2)
+                self.assertEqual(Path(lines[0]).name, "existing")
+                self.assertEqual(Path(lines[1]).name, "missing")
+
 
 if __name__ == "__main__":
     unittest.main()
