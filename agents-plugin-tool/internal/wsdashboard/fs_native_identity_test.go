@@ -369,7 +369,7 @@ func TestProviderCredentialManagedSlots(t *testing.T) {
 	if err := checkNativeOpened(t, guard, name); err != nil {
 		t.Fatal(err)
 	}
-	for _, component := range []string{"agy/a/.gemini", "agy/a", "agy", "."} {
+	for _, component := range []string{"agy/a/.gemini/antigravity-cli", "agy/a/.gemini", "agy/a", "agy", "."} {
 		t.Run(component, func(t *testing.T) {
 			slots := t.TempDir()
 			link := filepath.Join(slots, filepath.FromSlash(component))
@@ -395,5 +395,114 @@ func TestProviderCredentialManagedSlots(t *testing.T) {
 	g := &ProviderCredentialProtection{deny: &denySet{loaded: true}, managedSlotRoots: []string{root}, nativeBudget: &budget}
 	if err := checkNativeOpened(t, g, name); !errors.Is(err, ErrProviderCredentialScanBudget) || !strings.Contains(err.Error(), root) {
 		t.Fatalf("budget: %v", err)
+	}
+}
+
+func TestProviderCredentialManagedSlotHierarchyEntries(t *testing.T) {
+	for _, relative := range []string{".DS_Store", "agy/.DS_Store"} {
+		for _, linked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/link=%v", relative, linked), func(t *testing.T) {
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				t.Setenv("USERPROFILE", home)
+				t.Setenv("WS_CACHE_HOME", t.TempDir())
+				root, err := wscred.DefaultSlotsRoot("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				stray := filepath.Join(root, filepath.FromSlash(relative))
+				if err := os.MkdirAll(filepath.Dir(stray), 0700); err != nil {
+					t.Fatal(err)
+				}
+				name := filepath.Join(t.TempDir(), "ordinary")
+				if err := os.WriteFile(name, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Link(name, name+".alias"); err != nil {
+					t.Skip(err)
+				}
+				if linked {
+					if err := os.Symlink(name, stray); err != nil {
+						t.Skip(err)
+					}
+				} else if err := os.WriteFile(stray, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				err = checkNativeOpened(t, NewFileCredentialProtection(), name)
+				if linked && !errors.Is(err, errProviderCredentialPath) {
+					t.Fatalf("hierarchy link accepted: %v", err)
+				}
+				if !linked && err != nil {
+					t.Fatalf("ordinary hierarchy file blocked workspace: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestProviderCredentialManagedSlotFileSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(target, target+".alias"); err != nil {
+		t.Skip(err)
+	}
+	secret := filepath.Join(root, "codex", "slot", "auth.json")
+	if err := os.MkdirAll(filepath.Dir(secret), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, secret); err != nil {
+		t.Skip(err)
+	}
+	guard := &ProviderCredentialProtection{deny: &denySet{loaded: true}, managedSlotRoots: []string{root}}
+	if err := checkNativeOpened(t, guard, target); !errors.Is(err, errProviderCredentialPath) {
+		t.Fatalf("credential file link identity accepted: %v", err)
+	}
+}
+
+func TestProviderCredentialManagedSlotPrefixesCountOnce(t *testing.T) {
+	root := t.TempDir()
+	slot := filepath.Join(root, "agy", "slot")
+	if err := os.MkdirAll(filepath.Join(slot, ".gemini", "antigravity-cli"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var identities []os.FileInfo
+	// 3 hierarchy dirs; 2 root targets; .pi; .gemini; 2 Gemini
+	// targets; antigravity-cli; OAuth token. Missing prefixes are cached too.
+	budget := 11
+	if err := scanManagedSlotCredentials(root, &identities, &budget, 0); err != nil {
+		t.Fatal(err)
+	}
+	if budget != 0 {
+		t.Fatalf("unexpected visited-path count: remaining=%d", budget)
+	}
+}
+
+func TestProviderCredentialManagedCustomCacheHarnessSymlink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	root, err := wscred.DefaultSlotsRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "agy")); err != nil {
+		t.Skip(err)
+	}
+	name := filepath.Join(t.TempDir(), "ordinary")
+	if err := os.WriteFile(name, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(name, name+".alias"); err != nil {
+		t.Skip(err)
+	}
+	if err := checkNativeOpened(t, NewFileCredentialProtection(), name); !errors.Is(err, errProviderCredentialPath) {
+		t.Fatalf("custom-cache harness link accepted: %v", err)
 	}
 }

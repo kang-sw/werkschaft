@@ -407,7 +407,7 @@ func credentialComparisonPath(p string) string {
 // scanManagedSlotCredentials lists only harness/slot directories. Slot history
 // never contributes identities or consumes the credential scan budget.
 func scanManagedSlotCredentials(dir string, identities *[]os.FileInfo, remaining *int, depth int) error {
-	info, err := managedCredentialInfo(dir, identities, remaining)
+	info, err := managedCredentialInfo(dir, identities, remaining, false)
 	if err != nil {
 		return err
 	}
@@ -418,17 +418,27 @@ func scanManagedSlotCredentials(dir string, identities *[]os.FileInfo, remaining
 		return nil
 	}
 	if !info.IsDir() {
+		// Listed ordinary files cannot name a harness or slot.
+		if depth > 0 && info.Mode().IsRegular() {
+			return nil
+		}
 		return errProviderCredentialPath
 	}
 	if depth == 2 {
+		prefixes := make(map[string]os.FileInfo)
 		for _, target := range []string{"auth.json", ".credentials.json", ".pi/agent/auth.json", ".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/antigravity-cli/antigravity-oauth-token"} {
 			current := dir
 			parts := strings.Split(target, "/")
 			for i, part := range parts {
 				current = filepath.Join(current, part)
-				info, err := managedCredentialInfo(current, identities, remaining)
-				if err != nil {
-					return err
+				info, checked := prefixes[current]
+				if !checked {
+					var err error
+					info, err = managedCredentialInfo(current, identities, remaining, i == len(parts)-1)
+					if err != nil {
+						return err
+					}
+					prefixes[current] = info
 				}
 				if info == nil {
 					break
@@ -466,7 +476,7 @@ func scanManagedSlotCredentials(dir string, identities *[]os.FileInfo, remaining
 
 // Missing optional paths are harmless; inaccessible or linked directory
 // components fail closed. File symlinks retain their resolved identity.
-func managedCredentialInfo(name string, identities *[]os.FileInfo, remaining *int) (os.FileInfo, error) {
+func managedCredentialInfo(name string, identities *[]os.FileInfo, remaining *int, followFileLink bool) (os.FileInfo, error) {
 	if *remaining <= 0 {
 		return nil, fmt.Errorf("%w: %s", ErrProviderCredentialScanBudget, filepath.Dir(name))
 	}
@@ -482,6 +492,9 @@ func managedCredentialInfo(name string, identities *[]os.FileInfo, remaining *in
 		return nil, errProviderCredentialPath
 	}
 	if wscred.CredentialNameIsLink(info) {
+		if !followFileLink {
+			return nil, errProviderCredentialPath
+		}
 		info, err = os.Stat(name)
 		if err != nil || info.IsDir() {
 			return nil, errProviderCredentialPath

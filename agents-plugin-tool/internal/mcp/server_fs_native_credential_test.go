@@ -339,6 +339,7 @@ func TestFSNativeCredentialBudgetExhaustion(t *testing.T) {
 }
 
 func TestServerFSManagedSlotHistory(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	fx := newFSFixture(t, "codex")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
