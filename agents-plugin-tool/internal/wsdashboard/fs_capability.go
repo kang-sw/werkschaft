@@ -487,7 +487,7 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
     return null;
   }
   function remember(el) {
-    if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body || el === document.scrollingElement) return;
+    if (!el || el.nodeType !== 1 || el === document.scrollingElement) return;
     var sel = selector(el); if (!sel) return;
     targets = targets.filter(function (t) { return t.sel !== sel; });
     if (el.scrollLeft || el.scrollTop) targets.push({ sel: sel, x: el.scrollLeft, y: el.scrollTop });
@@ -499,7 +499,7 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
       if (!el || !(el.scrollLeft || el.scrollTop)) return false;
       t.x = el.scrollLeft; t.y = el.scrollTop; return true;
     });
-    return { docPath: docPath, x: window.scrollX, y: window.scrollY, targets: targets.slice(), clamped: !!clamped, settled: !pending && document.readyState === "complete" };
+    return { docPath: docPath, x: window.scrollX, y: window.scrollY, targets: targets.slice(), clamped: !!clamped, settled: !clamped && !pending && document.readyState === "complete" };
   }
   function report(e) {
     if (pending) return;
@@ -533,8 +533,8 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
   function finish() {
     if (!pending) return;
     apply(); targets = (pending.targets || []).slice(-8);
-    var done = pending; pending = null; disconnect();
-    post({ wsPreviewRestoreDone: true, gen: done.gen, docPath: docPath, state: state(false) });
+    var clamped = !reached(), done = pending; pending = null; disconnect();
+    post({ wsPreviewRestoreDone: true, gen: done.gen, docPath: docPath, state: state(clamped) });
   }
   function replay() {
     if (!pending) return;
@@ -673,7 +673,14 @@ func (d *Daemon) serveCapabilityFile(w http.ResponseWriter, r *http.Request, f i
 			return
 		}
 	} else if (isHTMLCapExt(ext) || ext == ".svg") && wantsPreviewZoomBridge(r) {
-		if data, ok := readViewable(f, info); ok {
+		if isHTMLCapExt(ext) && info.Size() > fileViewMax {
+			var err error
+			content, err = spliceLargePreviewHTML(f, info.Size())
+			if err != nil {
+				fsNotFound(w)
+				return
+			}
+		} else if data, ok := readViewable(f, info); ok {
 			if ext == ".svg" {
 				content = bytes.NewReader(injectPreviewSVGLineage(data, previewLineageResponder))
 			} else {
