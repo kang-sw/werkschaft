@@ -1,0 +1,277 @@
+// Run by TestLocksDeclaredLanesBrowser against a disposable daemon backed by
+// the real wslockview projector, remote declared_lanes relay, and SQLite
+// history store. argv: <base> [<shots dir>]
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+
+const [base, shots, idsRaw] = process.argv.slice(2);
+const ids = JSON.parse(idsRaw || '{}');
+const VP = { width: 1440, height: 900 };
+
+function shot(target, name) {
+  if (!shots) return Promise.resolve();
+  fs.mkdirSync(shots, { recursive: true });
+  return target.screenshot({ path: path.join(shots, name + '.png'), animations: 'disabled' });
+}
+
+async function runTheme(browser, theme) {
+  const tag = `${theme}/desktop`;
+  const context = await browser.newContext({ viewport: VP, colorScheme: theme });
+  await context.addCookies([
+    { name: 'ws_dashboard_theme', value: theme, url: base },
+    { name: 'ws_dashboard_lang', value: 'en', url: base },
+  ]);
+  await context.addInitScript(() => {
+    if (self !== top) return;
+    const workers = navigator.serviceWorker;
+    if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
+  });
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) return route.abort();
+    if (url.pathname === '/api/locks/metrics') {
+      return route.fulfill({ status: 200, json: { hosts: {} }, headers: { 'Cache-Control': 'no-store' } });
+    }
+    return route.continue();
+  });
+
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => { errors.push('pageerror: ' + e.message); console.error('PAGEERROR ' + e.message); });
+  page.on('console', m => {
+    if (m.type() === 'error' && m.text()) {
+      // Optional background shell endpoints (e.g. plan-usage in an offline fixture) may log resource status lines.
+      if (/^Failed to load resource: the server responded with a status of (404|503)/.test(m.text())) return;
+      errors.push('console: ' + m.text());
+      console.error('CONSOLE ' + m.text());
+    }
+  });
+
+  try {
+    await page.goto(base + '/s/livesession');
+    await page.locator('#locks-trigger').waitFor();
+    await page.locator('#locks-trigger').click();
+    await page.locator('#lk-modal').waitFor();
+    await page.locator('.lk-host-group[data-host="multi-box"]').waitFor();
+    await page.locator('.lk-host-group[data-host="elastic-box"]').waitFor();
+
+    // Verify theme attribute is active on root.
+    const rootTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    if (theme === 'light') assert.equal(rootTheme, 'light', `${tag}: light theme active`);
+
+    // (c) Multi-lane active layout, tones, accents, dividers, and lane-scoped zebra.
+    const active = await page.evaluate(() => {
+      const host = document.querySelector('.lk-host-group[data-host="multi-box"]');
+      const rows = [...host.querySelectorAll('.lk-slots-col > .lk-slot-row')];
+      return rows.map(r => {
+        const lbl = r.querySelector('.lk-slot-label');
+        const pill = r.querySelector('.lk-lane-pill');
+        const rcs = getComputedStyle(r);
+        const lcs = getComputedStyle(lbl);
+        return {
+          slot: r.dataset.slot,
+          lane: r.dataset.lane,
+          tone: r.dataset.laneTone,
+          multi: r.classList.contains('is-multi'),
+          head: r.classList.contains('is-lane-head'),
+          cont: r.classList.contains('is-lane-cont'),
+          brk: r.classList.contains('is-lane-break'),
+          alt: r.classList.contains('is-lane-alt'),
+          name: r.querySelector('.lk-slot-name').textContent,
+          boxShadow: lcs.boxShadow,
+          borderTopWidth: rcs.borderTopWidth,
+          borderTopStyle: rcs.borderTopStyle,
+          pillBg: pill ? getComputedStyle(pill).backgroundColor : '',
+          barIds: [...r.querySelectorAll('.lk-bar.is-hist')].map(b => b.getAttribute('data-lk-id')),
+        };
+      });
+    });
+
+    assert.deepEqual(
+      active.map(r => r.slot),
+      ['default', 'lite#0', 'lite#1', 'lite#2', 'lite#3', 'parallel#0', 'parallel#1', 'solo'],
+      `${tag}: multi-box active rows match declared lanes only`
+    );
+
+    const bySlot = Object.fromEntries(active.map(r => [r.slot, r]));
+    // Deterministic tones: default=0, parallel=1, lite=2, custom solo in 3..5.
+    assert.equal(bySlot['default'].tone, '0', `${tag}: default tone 0`);
+    for (const s of ['lite#0', 'lite#1', 'lite#2', 'lite#3']) assert.equal(bySlot[s].tone, '2', `${tag}: ${s} tone 2`);
+    for (const s of ['parallel#0', 'parallel#1']) assert.equal(bySlot[s].tone, '1', `${tag}: ${s} tone 1`);
+    assert.ok(['3', '4', '5'].includes(bySlot['solo'].tone), `${tag}: custom lane solo tone in 3..5 (${bySlot['solo'].tone})`);
+
+    // Distinct computed accent colors across default, lite, parallel, and solo.
+    const headShadows = ['default', 'lite#0', 'parallel#0', 'solo'].map(s => bySlot[s].boxShadow);
+    const headPills = ['default', 'lite#0', 'parallel#0', 'solo'].map(s => bySlot[s].pillBg);
+    for (const sh of headShadows) assert.ok(sh && sh !== 'none', `${tag}: head accent box-shadow present (${sh})`);
+    for (const bg of headPills) assert.ok(bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent', `${tag}: head pill bg present (${bg})`);
+    assert.equal(new Set(headShadows).size, 4, `${tag}: distinct lane-head accent colors (${JSON.stringify(headShadows)})`);
+    assert.equal(new Set(headPills).size, 4, `${tag}: distinct lane-head pill colors (${JSON.stringify(headPills)})`);
+
+    // Lane-boundary divider on first row of every lane after the first, including single-slot solo.
+    assert.deepEqual(
+      active.map(r => [r.slot, r.head, r.cont, r.brk]),
+      [
+        ['default', true, false, false],
+        ['lite#0', true, false, true],
+        ['lite#1', false, true, false],
+        ['lite#2', false, true, false],
+        ['lite#3', false, true, false],
+        ['parallel#0', true, false, true],
+        ['parallel#1', false, true, false],
+        ['solo', true, false, true],
+      ],
+      `${tag}: head/cont/break classes`
+    );
+    assert.equal(bySlot['lite#0'].borderTopWidth, '1px', `${tag}: lite#0 has 1px lane divider`);
+    assert.equal(bySlot['lite#0'].borderTopStyle, 'solid', `${tag}: lite#0 has solid lane divider`);
+
+    // Lane-scoped zebra restarts per lane (lite#0 is 2nd DOM child yet NOT alt).
+    assert.deepEqual(
+      active.map(r => [r.slot, r.alt]),
+      [
+        ['default', false],
+        ['lite#0', false],
+        ['lite#1', true],
+        ['lite#2', false],
+        ['lite#3', true],
+        ['parallel#0', false],
+        ['parallel#1', true],
+        ['solo', false],
+      ],
+      `${tag}: lane-scoped zebra restarts at every lane boundary`
+    );
+
+    // (a) Out-of-range parallel#4 is NOT on active parallel#0/#1 and NOT in DOM while fold is collapsed.
+    assert.equal(bySlot['parallel#0'].barIds.includes(ids.p4), false, `${tag}: parallel#4 bar absent from parallel#0`);
+    assert.equal(bySlot['parallel#1'].barIds.includes(ids.p4), false, `${tag}: parallel#4 bar absent from parallel#1`);
+    assert.equal(bySlot['solo'].multi, false, `${tag}: solo active row stays single-slot`);
+    assert.equal(bySlot['solo'].name, 'solo', `${tag}: solo active label keeps raw key`);
+    assert.equal(bySlot['solo'].barIds.includes(ids.s1), false, `${tag}: solo#1 bar absent from active solo`);
+
+    const foldBtn = page.locator('.lk-retired-fold[data-host="multi-box"]');
+    await foldBtn.waitFor();
+    assert.equal(await foldBtn.getAttribute('aria-expanded'), 'false', `${tag}: retired fold starts collapsed`);
+    assert.equal(await page.locator('#lk-retired-multi-box .lk-slot-row').count(), 0, `${tag}: collapsed fold renders no retired rows`);
+    assert.equal(await page.locator('.lk-slot-row[data-slot="parallel#4"]').count(), 0, `${tag}: parallel#4 not in DOM while collapsed`);
+    assert.equal(await page.locator('.lk-slot-row[data-slot="solo#1"]').count(), 0, `${tag}: solo#1 not in DOM while collapsed`);
+
+    // Expand the retired fold and inspect out-of-range parallel#2, parallel#4, and capacity-1 solo#1.
+    await foldBtn.click();
+    await page.waitForFunction(() => document.querySelector('.lk-retired-fold[data-host="multi-box"]').getAttribute('aria-expanded') === 'true');
+    const retired = await page.evaluate(() => {
+      return [...document.querySelectorAll('#lk-retired-multi-box .lk-slot-row')].map(r => ({
+        slot: r.dataset.slot,
+        lane: r.dataset.lane,
+        tone: r.dataset.laneTone,
+        cap: r.dataset.capacity,
+        slotIndex: r.dataset.slotIndex,
+        multi: r.classList.contains('is-multi'),
+        head: r.classList.contains('is-lane-head'),
+        cont: r.classList.contains('is-lane-cont'),
+        brk: r.classList.contains('is-lane-break'),
+        alt: r.classList.contains('is-lane-alt'),
+        name: r.querySelector('.lk-slot-name').textContent,
+        barIds: [...r.querySelectorAll('.lk-bar.is-hist')].map(b => b.getAttribute('data-lk-id')),
+        exclFor: [...r.querySelectorAll('.lk-excl-span')].map(b => b.getAttribute('data-lk-excl-for')),
+      }));
+    });
+    assert.deepEqual(
+      retired.map(r => r.slot),
+      ['parallel#2', 'parallel#4', 'solo#1'],
+      `${tag}: retired fold lists sparse out-of-range rows in ascending order (no #3 or #5 from exclusive run)`
+    );
+    // (a) parallel#4 details.
+    const p4 = retired[1];
+    assert.equal(p4.name, 'parallel · #4', `${tag}: parallel#4 label`);
+    assert.equal(p4.slotIndex, '4', `${tag}: parallel#4 data-slot-index`);
+    assert.equal(p4.cap, '2', `${tag}: parallel#4 data-capacity`);
+    assert.equal(p4.tone, '1', `${tag}: parallel#4 keeps parallel tone 1`);
+    assert.deepEqual(p4.barIds, [ids.p4], `${tag}: parallel#4 holds its history bar`);
+    assert.deepEqual(p4.exclFor, [ids.pExcl], `${tag}: parallel#4 renders exclusive span on existing row`);
+    // (b) single-slot lane solo with out-of-range history at #1.
+    const s1 = retired[2];
+    assert.equal(s1.name, 'solo · #1', `${tag}: capacity-1 out-of-range label`);
+    assert.equal(s1.slotIndex, '1', `${tag}: capacity-1 out-of-range data-slot-index`);
+    assert.equal(s1.cap, '1', `${tag}: capacity-1 out-of-range data-capacity`);
+    assert.equal(s1.multi, false, `${tag}: capacity-1 out-of-range keeps is-multi=false`);
+    assert.equal(s1.tone, bySlot['solo'].tone, `${tag}: solo#1 keeps solo lane tone`);
+    assert.deepEqual(s1.barIds, [ids.s1], `${tag}: solo#1 holds its history bar`);
+    assert.deepEqual(s1.exclFor, [ids.sExcl], `${tag}: solo#1 admits exclusive span via lkExclCovers`);
+    // Lane runs restart inside the retired fold section.
+    assert.deepEqual(
+      retired.map(r => [r.slot, r.head, r.cont, r.brk, r.alt]),
+      [
+        ['parallel#2', true, false, false, false],
+        ['parallel#4', false, true, false, true],
+        ['solo#1', true, false, true, false],
+      ],
+      `${tag}: lane head/cont/break/alt restart inside retired fold`
+    );
+
+    // Detail panel placement for out-of-range items (capacity 2 and capacity 1).
+    await page.locator(`#lk-retired-multi-box .lk-bar.is-hist[data-lk-id="${ids.p4}"]`).click();
+    assert.equal(await page.locator('.lk-detail .lk-d-loc').textContent(), 'multi-box · parallel · #4', `${tag}: parallel#4 detail place`);
+    await page.locator(`#lk-retired-multi-box .lk-bar.is-hist[data-lk-id="${ids.s1}"]`).click();
+    assert.equal(await page.locator('.lk-detail .lk-d-loc').textContent(), 'multi-box · solo · #1', `${tag}: solo#1 detail place`);
+    await page.keyboard.press('Escape');
+
+    // (d) Idle remote host declaring elastic default (capacity 6, base_capacity 2).
+    const elastic = await page.evaluate(() => {
+      const host = document.querySelector('.lk-host-group[data-host="elastic-box"]');
+      const rows = [...host.querySelectorAll('.lk-slots-col > .lk-slot-row')];
+      return {
+        fold: host.querySelectorAll('.lk-retired-fold').length,
+        running: host.querySelectorAll('.lk-bar.is-running').length,
+        capWant: window.wsT('js.lk.slot.cap_elastic', 2, 6),
+        rows: rows.map(r => ({
+          slot: r.dataset.slot,
+          lane: r.dataset.lane,
+          tone: r.dataset.laneTone,
+          cap: (r.querySelector('.lk-slot-cap') || {}).textContent || '',
+          elasticBadge: !!r.querySelector('.lk-badge.is-elastic'),
+          alt: r.classList.contains('is-lane-alt'),
+        })),
+      };
+    });
+    assert.equal(elastic.fold, 0, `${tag}: idle elastic host has no retired fold`);
+    assert.equal(elastic.running, 0, `${tag}: idle elastic host has no running job`);
+    assert.deepEqual(
+      elastic.rows.map(r => r.slot),
+      ['default#0', 'default#1', 'default#2', 'default#3', 'default#4', 'default#5'],
+      `${tag}: idle elastic default renders 6 rows`
+    );
+    assert.equal(elastic.rows[0].cap, elastic.capWant, `${tag}: lane head shows base 2 · max 6 chip`);
+    assert.ok(elastic.rows.every(r => r.lane === 'default' && r.tone === '0'), `${tag}: elastic default rows carry default lane tone 0`);
+    assert.deepEqual(elastic.rows.map(r => r.elasticBadge), [false, false, true, true, true, true], `${tag}: elastic badges mark slots >= base`);
+    assert.deepEqual(elastic.rows.map(r => r.alt), [false, true, false, true, false, true], `${tag}: elastic rows alternate cleanly`);
+
+    // Capture visual sanity screenshots for dark + light themes.
+    if (shots) {
+      await page.locator('.lk-host-group[data-host="multi-box"]').scrollIntoViewIfNeeded();
+      await shot(page.locator('.lk-host-group[data-host="multi-box"]'), `declared-lanes-${theme}-multibox`);
+      await shot(page.locator('#lk-modal'), `declared-lanes-${theme}-modal`);
+    }
+
+    assert.deepEqual(errors, [], `${tag}: zero console and page errors`);
+    console.log(`PASS declared-lanes ${tag}`);
+  } finally {
+    await context.close();
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await runTheme(browser, 'dark');
+    await runTheme(browser, 'light');
+  } finally {
+    await browser.close();
+  }
+})().catch(e => {
+  console.error(e);
+  process.exitCode = 1;
+});
