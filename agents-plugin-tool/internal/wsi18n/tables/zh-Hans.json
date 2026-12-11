@@ -5405,7 +5405,7 @@
   "js.tiers.playbook.reference-discovery.description": "Find relevant references and report evidence for the requested topic.",
   "js.tiers.playbook.review-handler.description": "Coordinate independent reviewers and consolidate their findings.",
   "js.tiers.playbook.reviewer.description": "Review the assigned changes independently and report actionable findings.",
-  "js.tiers.playbook.ship-handler.description": "Execute the approved release procedure and report verification results.",
+  "js.tiers.playbook.ship-handler.description": "Run a configured release as a delegating sublead through the Final Gate, then publish once approved.",
   "js.tiers.playbook.ticket-batch-selector.description": "Select a compatible batch of ready tickets for execution.",
   "js.tiers.playbook.ticket-classifier.description": "Classify ticket scope and risk to guide workflow routing.",
   "js.tiers.playbook.ticket-fact-populator.description": "Populate ticket facts from project conventions and source evidence.",

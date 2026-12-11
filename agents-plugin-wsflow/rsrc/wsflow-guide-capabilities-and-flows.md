@@ -30,8 +30,8 @@ ticket-scoped execution to spawned playbooks:
 - **Review (`lead-review`):** run `review-handler` over a branch or
   `base..head` range and stamp the review ledger (`review.marker`,
   `review.stamp`).
-- **Ship (`lead-ship`):** run the project's release gate and configured
-  publish steps via `ship-handler`.
+- **Ship (`lead-ship`):** run the release gate, then a `ship-handler` release
+  sublead that stops at the Final Gate and publishes once approved.
 - **Other lead skills:** `lead-tune` (workflow tuning), `lead-mockup`
   (visual/interactive mockups), `lead-bootstrap` (project setup and template
   migration), `lead-revive` (inline post-compaction recovery),

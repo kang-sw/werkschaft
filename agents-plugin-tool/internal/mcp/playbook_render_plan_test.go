@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
 // Rendering delegate-implementer from a top-level lead reserves the
@@ -260,9 +262,8 @@ func TestPlaybookRenderDelegateReportFloor(t *testing.T) {
 				}
 			}
 
-			// ship-handler mutates the repository (version bump, tag) but is
-			// not delegate-implementer: it reserves no plan and still ends
-			// with the shared report.
+			// The release sublead can delegate its release work, reserves no
+			// implementation plan, and retains the shared report floor.
 			shipLines := renderLines(t, callToolOnce(t, s, 4, "playbook.render", map[string]any{
 				"name":        "ship-handler",
 				"session_key": key,
@@ -281,6 +282,9 @@ func TestPlaybookRenderDelegateReportFloor(t *testing.T) {
 			}
 			if !strings.Contains(string(ship), body) {
 				t.Fatalf("ship-handler must carry the delegate-report body")
+			}
+			if strings.Contains(string(ship), wsagent.PlaybookNoDelegatesMarker) {
+				t.Fatal("ship-handler must permit its bounded release delegations")
 			}
 		})
 	}
