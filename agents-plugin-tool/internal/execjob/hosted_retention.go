@@ -21,6 +21,12 @@ func residentValueBytes(v reflect.Value) int64 {
 			n += residentValueBytes(v.Index(i))
 		}
 		return n
+	case reflect.Array:
+		var n int64
+		for i := 0; i < v.Len(); i++ {
+			n += residentValueBytes(v.Index(i))
+		}
+		return n
 	case reflect.Struct:
 		var n int64
 		for i := 0; i < v.NumField(); i++ {
@@ -39,7 +45,7 @@ func (h *Hosted) residentBytesLocked(j *hostedJob) int64 {
 	n += residentValueBytes(reflect.ValueOf(j.real))
 	n += int64(len(j.remoteCancelAddress) + len(j.remoteCancelToken) + len(j.origin) + len(j.scriptPath) + len(j.lockStopOutcome) + len(j.stopNotice))
 	if j.out != nil {
-		h.rings.mu.Lock()
+		j.out.rings.mu.Lock()
 		n += int64(unsafe.Sizeof(*j.out)) + int64(cap(j.out.recs))*int64(unsafe.Sizeof(ringRecord{}))
 		for i := j.out.head; i < len(j.out.recs); i++ {
 			n += int64(cap(j.out.recs[i].data))
@@ -48,13 +54,17 @@ func (h *Hosted) residentBytesLocked(j *hostedJob) int64 {
 		if j.out.head < len(j.out.recs) {
 			n += ringChunkMax
 		}
-		h.rings.mu.Unlock()
+		j.out.rings.mu.Unlock()
 	}
 	return n
 }
 
 func (h *Hosted) pruneBeforeAdmit() {
 	h.mu.Lock()
+	if !h.started || h.closed {
+		h.mu.Unlock()
+		return
+	}
 	dropped, ids, claim := h.pruneHistoryLocked()
 	h.mu.Unlock()
 	h.forget(dropped, ids, claim)
@@ -62,10 +72,16 @@ func (h *Hosted) pruneBeforeAdmit() {
 
 // pruneHistoryLocked keeps each owner's newest eligible jobs during ordinary
 // pruning. The byte budget overrides that floor, but never eligibility guards.
+// A prune can retire more than 200 rows at once: keeping their output resident
+// until SQLite recovers would defeat the hard byte budget. Each victim leaves
+// only a tombstone; admission refuses once pending deletes and live holders
+// fill HostedMaxJobs. Failed deletes retain their claims/ID reservations through
+// forget, so retry capacity never permits ID reuse or blocks memory release.
 func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 	claim := h.claimLocked()
 	var candidates []*hostedJob
 	shares := map[string]int{}
+	eligible := map[string]int{}
 	var used int64
 	finished := 0
 	for _, j := range h.jobs {
@@ -74,11 +90,12 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 			continue
 		}
 		finished++
+		shares[j.row.Owner]++
 		if j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j) {
 			continue
 		}
 		candidates = append(candidates, j)
-		shares[j.row.Owner]++
+		eligible[j.row.Owner]++
 	}
 	sort.Slice(candidates, func(a, b int) bool {
 		x, y := candidates[a].row, candidates[b].row
@@ -92,11 +109,10 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 	})
 	var dropped []*hostedJob
 	var ids []string
-	room := max(HostedMaxJobs-len(h.deleting), 0)
-	for len(candidates) > 0 && room > 0 && (used > h.opts.MaxResidentBytes || finished > h.opts.MaxHistoryJobs) {
+	for len(candidates) > 0 && (used > h.opts.MaxResidentBytes || finished > h.opts.MaxHistoryJobs) {
 		victim := -1
 		for i, j := range candidates {
-			if shares[j.row.Owner] <= h.opts.MinOwnerRetained {
+			if eligible[j.row.Owner] <= h.opts.MinOwnerRetained {
 				continue
 			}
 			if victim < 0 || shares[j.row.Owner] > shares[candidates[victim].row.Owner] {
@@ -116,8 +132,8 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 		old := candidates[victim]
 		used -= h.residentBytesLocked(old)
 		finished--
-		room--
 		shares[old.row.Owner]--
+		eligible[old.row.Owner]--
 		candidates = append(candidates[:victim], candidates[victim+1:]...)
 		delete(h.jobs, old.row.ID)
 		h.recordEvictedLocked(old.row.ID, old.row.Owner)

@@ -123,7 +123,7 @@ func sortHostedSummaries(out []HostedSummary) {
 
 // Jobs returns every job owner owns, for the HUD: the running ones first,
 // newest first, then the finished ones, last ended first. Unlike List it is
-// not cut at HostedListMax (the retained jobs are bounded by HostedMaxJobs)
+// not cut at HostedListMax (resident history has a separate byte budget and count ceiling)
 // and copies no output tail. A nil h returns none.
 func (h *Hosted) Jobs(owner string) []HostedSummary {
 	if h == nil || owner == "" {
@@ -382,6 +382,7 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 	if outcome != from {
 		h.runningChanged()
 	}
+	h.pruneBeforeAdmit()
 }
 
 // stopNoticeText is the notice of a job the user stopped: the completion

@@ -9,6 +9,7 @@ import (
 
 func TestHostedEvictedHistory(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
+	fx.h.opts.MaxHistoryJobs = HostedMaxJobs - 1
 	fx.quickJobs()
 	fx.h.mu.Lock()
 	for i := 0; i < HostedMaxJobs; i++ {

@@ -439,6 +439,7 @@ func (h *Hosted) Start() {
 	}
 	h.sweepExitCopies()
 	h.deliverPending()
+	h.pruneBeforeAdmit()
 }
 
 // reconcileUnlisted settles the running jobs Start found no holder for
@@ -723,6 +724,7 @@ func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 		h.mu.Lock()
 		j.holderPinned = false
 		h.mu.Unlock()
+		h.pruneBeforeAdmit()
 	}
 	if err := h.stopGone(holder); err != nil {
 		h.logf("stop holder %s of ended job %s: %v; the job's id stays reserved while the stop is retried", holder, j.row.ID, err)
@@ -744,6 +746,7 @@ func (h *Hosted) retireOld(execID, holder string) {
 			delete(h.retiring, execID)
 		}
 		h.mu.Unlock()
+		h.pruneBeforeAdmit()
 	}
 	if err := h.stopGone(holder); err != nil {
 		h.logf("stop exec holder %s: %v; exec id %s stays reserved while the stop is retried", holder, err, execID)
@@ -870,9 +873,10 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveMu.Lock()
 	var finish *LockFinish
 	publishCleanup := false
+	prune := false
 	defer func() {
 		j.saveMu.Unlock()
-		if row.Terminal() {
+		if prune {
 			h.pruneBeforeAdmit()
 		}
 		if publishCleanup {
@@ -913,6 +917,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 			h.removeExitCopy(row.ID)
 		}
 	}
+	prune = row.Terminal()
 	return nil
 }
 

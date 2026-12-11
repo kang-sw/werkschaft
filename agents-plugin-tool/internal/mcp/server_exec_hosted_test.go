@@ -678,7 +678,7 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: fx.manager, Store: store, Sessions: fx.sessions, ExitDir: t.TempDir(), Window: 5 * time.Second})
+	h, err := execjob.NewHosted(execjob.HostedOptions{MaxHistoryJobs: 20, Holders: fx.manager, Store: store, Sessions: fx.sessions, ExitDir: t.TempDir(), Window: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

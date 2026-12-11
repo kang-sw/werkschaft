@@ -475,8 +475,9 @@ func (h *Hosted) convert(j *hostedJob, onConvert func(HostedView) error) HostedV
 }
 
 // admit registers j, refusing a new job once the running ones and the
-// dropped ones whose row delete keeps failing fill the job cap, and drops
-// the oldest finished jobs over it. It retries the failed deletes first.
+// dropped ones whose row delete keeps failing fill the active safety cap.
+// Finished history has its own byte budget and count ceiling. It retries
+// failed deletes first, retaining their ID reservations until success.
 func (h *Hosted) admit(j *hostedJob) error {
 	h.mu.Lock()
 	var retry []string
@@ -544,10 +545,24 @@ func (h *Hosted) admit(j *hostedJob) error {
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
 	dropped, ids, drop := h.pruneHistoryLocked()
+	// If guards or owner floors alone exceed the history safety ceiling,
+	// keep their records and apply admission backpressure instead of allowing
+	// pending notices or many quiet owners to grow startup history forever.
+	history := 0
+	for _, have := range h.jobs {
+		if have.row.Terminal() {
+			history++
+		}
+	}
+	var admissionErr error
+	if history > h.opts.MaxHistoryJobs {
+		delete(h.jobs, j.row.ID)
+		admissionErr = fmt.Errorf("exec: retained history is full; waiting for protected finished jobs to become eligible")
+	}
 	h.mu.Unlock()
 	defer h.forget(dropped, ids, drop)
 	h.runningChanged()
-	return nil
+	return admissionErr
 }
 
 // errClosedBeforeStart answers a launch whose owner closed (or whose job
