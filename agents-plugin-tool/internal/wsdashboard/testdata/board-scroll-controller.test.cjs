@@ -252,7 +252,7 @@ test('forwarded card iframe wheel cancels smooth jump through the board owner', 
   const reads = w.reads;
   vm.runInNewContext(source.slice(start, end), {
     m: { dy: 20, dx: 0, mode: 0 }, num: Number, f,
-    $: () => w.col, anchorCancelProg: e => w.b.input(e),
+    $: () => w.col, BoardScroll: w.b,
   });
   assert.equal(w.reads, reads);
   assert.equal(w.b.state(), 'GESTURING');

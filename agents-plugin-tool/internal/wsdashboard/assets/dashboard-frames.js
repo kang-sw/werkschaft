@@ -838,10 +838,10 @@
       if (window.wbCardFind && window.wbCardFind.setHoveredFrame) window.wbCardFind.setHoveredFrame(m.on ? f : null, f);
     } else if (m.wbDoc === "wheel") {
       var wdy = num(m.dy), wdx = num(m.dx), wmode = num(m.mode);
-      if (Math.abs(wdy) > Math.abs(wdx) && typeof anchorCancelProg === "function") {
+      if (Math.abs(wdy) > Math.abs(wdx)) {
         var wheelCol = $("bcol");
         // Forwarded board intent bypasses native inner-scroller filtering.
-        if (wheelCol && wheelCol.contains(f)) anchorCancelProg({ type: "wheel", target: wheelCol, deltaY: wdy, deltaX: wdx });
+        if (wheelCol && wheelCol.contains(f)) BoardScroll.input({ type: "wheel", target: wheelCol, deltaY: wdy, deltaX: wdx });
       }
       var gal = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
       if (gal && gal.contains(f)) {
