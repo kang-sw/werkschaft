@@ -93,3 +93,4 @@
 .hud-tooltip[data-card="agent"] .v-wt .br { min-width: 0; color: var(--wb-muted-fg); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .hud-tooltip[data-card="agent"] .v-open { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 700; color: color-mix(in srgb, var(--wb-primary) 82%, var(--wb-muted-fg)); white-space: nowrap; }
 .hud-tooltip[data-card="agent"] .v-open .v-i { width: 10px; height: 10px; }
+.hud-tooltip[data-card="agent"] .v-usage { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/1.2 var(--wb-mono); color: var(--wb-fg); font-variant-numeric: tabular-nums; }

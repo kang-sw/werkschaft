@@ -546,3 +546,25 @@ func TestClosedDurableRecordPointLookup(t *testing.T) {
 		t.Fatalf("%+v %v", got, ok)
 	}
 }
+
+func TestDurableRecordStartupErrorIsPreserved(t *testing.T) {
+	h := newLeadHarness(t)
+	opts := h.opts
+	reg := opts.Backends[BackendClaude]
+	reg.ProcessKind = ProcessDurable
+	opts.Backends[BackendClaude] = reg
+	// A regular file cannot serve as the database directory on any platform.
+	opts.Dir = filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(opts.Dir, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(opts)
+	r.openDurableAgentRecords()
+	if r.durableRecordsErr == nil {
+		t.Fatal("expected startup failure")
+	}
+	err := r.persistAgentRecord("", Record{ReplyID: "fixture", Backend: BackendClaude})
+	if !errors.Is(err, r.durableRecordsErr) {
+		t.Fatalf("lost startup cause: %v", err)
+	}
+}

@@ -322,3 +322,27 @@ func TestProjectionWave2aMultiSlotPriorityAndCopy(t *testing.T) {
 		t.Fatalf("Slots aliased cache: %+v %v", s2, err)
 	}
 }
+
+// Untrack can run while the killed supervisor is still alive or unknown.
+// A later read must retry cleanup after OS death without requiring another stop.
+func TestUntrackRetriesReapAfterSupervisorExit(t *testing.T) {
+	for _, initial := range []wslock.Liveness{wslock.Alive, wslock.Unknown} {
+		t.Run(fmt.Sprint(initial), func(t *testing.T) {
+			p, f := fixture(t)
+			f.attempts = []wslock.Attempt{{ID: "retired", Phase: "held", Liveness: initial}}
+			p.Track("retired", execjob.LockMeta{Lane: "build"})
+			p.Untrack("retired")
+			if len(f.reaped) != 1 || len(f.attempts) != 1 {
+				t.Fatalf("premature cleanup: reaped=%v attempts=%v", f.reaped, f.attempts)
+			}
+			f.attempts[0].Liveness = wslock.Dead
+			state, err := p.State()
+			if err != nil || len(state.Lanes) != 0 || len(p.reapPending) != 0 {
+				t.Fatalf("retired domain remained: state=%+v pending=%v err=%v", state, p.reapPending, err)
+			}
+			if len(f.reaped) != 2 {
+				t.Fatalf("cleanup was not retried: %v", f.reaped)
+			}
+		})
+	}
+}

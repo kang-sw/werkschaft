@@ -60,9 +60,7 @@ func (o *fsWalkOptions) grepNotice(base string, respectIgnore bool) string {
 	if !respectIgnore {
 		hint += ", or use respect_gitignore: true"
 	}
-	if o.reason == "time" {
-		hint += ", or use git.search for large Git-tracked trees"
-	}
+	hint += ", or use git.search for large Git-tracked trees"
 	return fmt.Sprintf("partial search: %s; stopped at %s; read %s, scanned %d files, visited %d entries; files past this point were not searched; %s", o.stop, fsScanFrontier(base, o.frontier), fsSize(o.bytes), o.files, o.entries, hint)
 }
 

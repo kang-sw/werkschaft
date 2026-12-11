@@ -16,6 +16,7 @@ func (r *Runner) durableProcess(backend string) bool {
 }
 
 func (r *Runner) openDurableAgentRecords() map[string]Record {
+	r.durableRecordsErr = nil
 	enabled := false
 	for _, registration := range r.opts.Backends {
 		if registration.ProcessKind == ProcessDurable {
@@ -37,12 +38,14 @@ func (r *Runner) openDurableAgentRecords() map[string]Record {
 			},
 		})
 		if err != nil {
+			r.durableRecordsErr = err
 			fmt.Fprintf(r.opts.Log, "agent: open durable records: %v\n", err)
 			return nil
 		}
 	}
 	rows, err := db.DurableAgentRecords(context.Background())
 	if err != nil {
+		r.durableRecordsErr = err
 		fmt.Fprintf(r.opts.Log, "agent: read durable records: %v\n", err)
 		if db != r.meta {
 			_ = db.Close()
@@ -74,7 +77,7 @@ func (r *Runner) persistAgentRecord(dir string, rec Record) error {
 		return writeRecord(dir, rec)
 	}
 	if r.durableRecords == nil {
-		return errors.New("the durable agent record store is unavailable")
+		return errors.Join(errors.New("the durable agent record store is unavailable"), r.durableRecordsErr)
 	}
 	if rec.SchemaVersion == 0 {
 		rec.SchemaVersion = recordSchemaVersion

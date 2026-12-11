@@ -72,11 +72,12 @@ func TestBandContextStates(t *testing.T) {
 	contains(t, "normal compaction", ctx,
 		`class="sb-ctx"`, `<span class="sb-pct">28%</span>`, `width: 28.5%`, `aria-valuenow="28"`,
 		"51,293 / 180K", `<span class="sb-native"> (1.0M)</span>`,
-		`<u class="m-soft" style="left: 61.1%">`,
-		"Nudge 1/3", "133,333",
-		"Nudge 2/3", "156,667",
-		`class="ctx-tip"`, `CH 92%`)
-	lacks(t, "normal compaction", ctx, "m-tick", "sb-float", "sb-flag", "t80", "t95", "warn", "d-hot", "crit")
+		`<u class="m-soft" style="left: 61.1%">`, `CH 92%`,
+		`data-reply-id="`, `data-pct="28%"`, `data-used="51293"`, `data-track="180000"`, `data-soft="110000"`, `data-hard="180000"`, `data-window="1000000"`, `data-fill="28.5"`, `data-tokens="51,293 / 180K"`,
+		`<span class="sb-th soft" style="left: calc(61.1% + 7px)">Soft <b>110K</b></span>`,
+		`<span class="sb-th hard">Hard <b>180K</b> · window 1.0M</span>`,
+		`<u class="m-hard"></u><span class="sb-ro"></span>`, `aria-describedby="sb-open-hint"`, `<div class="sb-reveal" aria-hidden="true">`)
+	lacks(t, "normal compaction", ctx, "m-tick", "sb-float", "sb-flag", "t80", "t95", "warn", "d-hot", "crit", "ctx-tip", "Nudge", "ctx-bd-src")
 
 	// Soft crossed (info icon over Soft).
 	ctx, _ = bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{

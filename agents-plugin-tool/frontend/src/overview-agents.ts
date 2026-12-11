@@ -1,3 +1,5 @@
+import { parseAgentUsage, usageLineElement } from "./lib/agent-usage-line.ts";
+import type { AgentUsage } from "./lib/agent-usage-line.ts";
 export interface OverviewAgentsResponse {
   owner: string;
   canControl: boolean;
@@ -21,6 +23,8 @@ export interface OverviewAgentItem extends OverviewAgentChild {
   lastCompactOrigin?: string; cwd?: string; git?: OverviewAgentGit; rssBytes?: number;
   unreadMail?: number; pendingReports?: number; bgJobs?: number; lastTurn?: OverviewAgentTurn;
   children?: OverviewAgentChild[];
+  /** Cumulative session usage; absent until the session-usage cache is warm. */
+  usage?: AgentUsage;
 }
 type Tone = "running" | "tool" | "permission" | "compacting" | "holding" | "idle" | "done" | "closed" | "handed_off" | "failed";
 export interface AgentStatus { tone: Tone; labelKey: string; active: boolean; spinning: boolean }
@@ -51,6 +55,11 @@ const english: Record<string, string> = {
   "js.overview.agents.ended_more_aria": "Show all {0} ended agents",
   "js.overview.agents.inline_active": "{0} active",
   "js.overview.agents.ctx": "Context {0}%",
+  "js.agentusage.cache": "Cache {0}%",
+  "js.agentusage.cache_none": "Cache —",
+  "js.agentusage.none": "No usage recorded yet",
+  "js.agentusage.partial": "estimate covers only priced tokens",
+  "js.agentusage.title": "In {0} · out {1} · cache read {2} · cache write {3}",
   "js.overview.agents.compact_short": "{0}×",
   "js.overview.agents.bg_jobs": "{0} bg",
   "js.overview.agents.mail": "{0} mail",
@@ -174,6 +183,8 @@ function parseItem(raw: unknown): OverviewAgentItem | null {
   for (const key of ["startedAtMs", "turnStartedAtMs", "endedAtMs", "lastActiveAtMs", "activeMs", "contextPct", "contextUsed", "contextMax",
     "compactions", "rssBytes", "unreadMail", "pendingReports", "bgJobs"] as const)
     if (typeof raw[key] === "number" && Number.isFinite(raw[key])) out[key] = raw[key];
+  const usage = parseAgentUsage(raw.usage);
+  if (usage) out.usage = usage;
   if (object(raw.git)) {
     out.git = {};
     for (const key of ["repo", "branch", "worktree"] as const) if (typeof raw.git[key] === "string") out.git[key] = raw.git[key];
@@ -585,6 +596,8 @@ export function createController(options: ControllerOptions) {
     if (item.tier) metric(identity, t("js.overview.agents.pop.metric_tier"), item.tier);
     if (identity.childNodes.length) host.append(identity);
     section(host, t("js.overview.agents.pop.section_activity"), [item.tool, item.activity].filter(Boolean).join(" · ") || t("js.overview.agents.pop.no_activity"));
+    // Overview rows are never native, so the usage slot always renders (dashes until the cache warms).
+    const usageEl = usageLineElement(document, "d-ov-usage", item.usage, t); let usagePlaced = false;
     if (item.contextPct != null || item.contextUsed != null || item.contextMax || item.compactions || item.lastCompactOrigin) {
       const context = section(host, t("js.overview.agents.pop.section_context"));
       if (item.contextPct != null) {
@@ -593,6 +606,7 @@ export function createController(options: ControllerOptions) {
         const m = contextRingMetrics(item.contextPct); fill.dataset.tone = m.tone; fill.style.width = m.pct + "%";
         track.append(fill); context.append(track);
       }
+      context.append(usageEl); usagePlaced = true;
       if (item.contextUsed != null || item.contextMax) context.append(el("span", "d-ov-pop-value", [item.contextUsed, item.contextMax].filter(v => v != null).map(v => v!.toLocaleString()).join(" / ")));
       if (item.compactions) metric(context, t("js.overview.agents.pop.metric_compactions"), String(item.compactions));
       if (item.lastCompactOrigin) {
@@ -600,6 +614,7 @@ export function createController(options: ControllerOptions) {
         context.append(el("span", "d-ov-pop-value", origins[item.lastCompactOrigin] ? t(origins[item.lastCompactOrigin]!) : item.lastCompactOrigin));
       }
     }
+    if (!usagePlaced) host.append(usageEl);
     if (item.cwd || item.git) section(host, t("js.overview.agents.pop.section_repo"),
       [item.git?.repo, item.git?.worktree, gitLabel(item.git), item.cwd].filter(Boolean).join("\n"));
     const metrics = el("div", "d-ov-pop-metrics");

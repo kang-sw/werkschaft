@@ -134,6 +134,17 @@ func (s *Store) RecordHarnessTokenUsage(
 // strictly older than pruneBeforeMs (when > 0). Daily deltas and workspace
 // mappings share that transaction; dailyPruneBeforeMs prunes only daily history.
 func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []HarnessTokenUsageBucket, pruneBeforeMs int64, daily []HarnessTokenUsageDaily, dailyPruneBeforeMs int64, workspaces []UsageProjectWorkspace) error {
+	return s.FlushHarnessTokenUsage(ctx, HarnessTokenUsageFlush{
+		Buckets: buckets, PruneBeforeMs: pruneBeforeMs, Daily: daily,
+		DailyPruneBeforeMs: dailyPruneBeforeMs, Workspaces: workspaces,
+	})
+}
+
+// FlushHarnessTokenUsage writes global usage and session history in one relaxed-WAL transaction.
+func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageFlush) error {
+	buckets, pruneBeforeMs := f.Buckets, f.PruneBeforeMs
+	daily, dailyPruneBeforeMs, workspaces := f.Daily, f.DailyPruneBeforeMs, f.Workspaces
+	turns := sanitizeSessionTokenUsageTurns(f.SessionTurns)
 	clean := make([]HarnessTokenUsageBucket, 0, len(buckets))
 	for _, b := range buckets {
 		if sb, ok := sanitizeHarnessTokenUsageBucket(b); ok {
@@ -142,7 +153,7 @@ func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []Harne
 	}
 	cleanDaily := sanitizeHarnessTokenUsageDaily(daily, dailyPruneBeforeMs)
 	cleanWorkspaces := sanitizeUsageProjectWorkspaces(workspaces)
-	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 {
+	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 {
 		return nil
 	}
 	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
@@ -192,7 +203,7 @@ func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []Harne
 				return err
 			}
 		}
-		return nil
+		return addSessionTokenUsageTurns(ctx, tx, turns, f.SessionPruneBeforeMs)
 	})
 }
 
