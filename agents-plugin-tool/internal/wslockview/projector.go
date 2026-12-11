@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -79,27 +80,29 @@ type observer interface {
 // Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
 // work runs. Concurrent calls are serialized, and Close releases all handles.
 type Projector struct {
-	externalRemoteSeq map[externalLane]uint64
-	externalGone      []ExternalGone
-	remoteCleanup     map[string]WakeMeta
-	durableCleanup    map[string]execjob.HostedJobRow
-	mu                sync.Mutex
-	root              string
-	directory         *os.File
-	rootListings      uint64
-	lanes             map[string]observer
-	own               map[string]execjob.LockMeta
-	reapPending       map[string]bool
-	fenced            map[string]bool
-	wakes             map[string]WakeMeta
-	wakeSeq           map[string]uint64
-	sequence          uint64
-	state             State
-	closed            bool
-	lastErr           error
-	changed           chan struct{}
-	now               func() time.Time
-	seenAt            map[attemptPhase]int64
+	declaredLanes      map[string]map[string]wslock.DeclaredLane
+	configuredProfiles map[string]bool
+	externalRemoteSeq  map[externalLane]uint64
+	externalGone       []ExternalGone
+	remoteCleanup      map[string]WakeMeta
+	durableCleanup     map[string]execjob.HostedJobRow
+	mu                 sync.Mutex
+	root               string
+	directory          *os.File
+	rootListings       uint64
+	lanes              map[string]observer
+	own                map[string]execjob.LockMeta
+	reapPending        map[string]bool
+	fenced             map[string]bool
+	wakes              map[string]WakeMeta
+	wakeSeq            map[string]uint64
+	sequence           uint64
+	state              State
+	closed             bool
+	lastErr            error
+	changed            chan struct{}
+	now                func() time.Time
+	seenAt             map[attemptPhase]int64
 }
 
 var _ execjob.LockProjector = (*Projector)(nil)
@@ -219,6 +222,24 @@ func (p *Projector) Wake(meta WakeMeta) error {
 		meta.Slots = nil
 	}
 	meta.Remote = append(json.RawMessage(nil), meta.Remote...)
+	if meta.Profile != "" && (p.configuredProfiles == nil || p.configuredProfiles[meta.Profile]) {
+		var details struct {
+			DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes"`
+		}
+		if json.Unmarshal(meta.Remote, &details) == nil && len(details.DeclaredLanes) > 0 {
+			table := map[string]wslock.DeclaredLane{}
+			for name, d := range details.DeclaredLanes {
+				if norm, err := wslock.NormalizeLane(name); err == nil && d.Capacity > 0 {
+					d.Capacity = min(d.Capacity, wslock.MaxLaneSlots)
+					table[norm] = d
+				}
+			}
+			if p.declaredLanes == nil {
+				p.declaredLanes = map[string]map[string]wslock.DeclaredLane{}
+			}
+			p.declaredLanes[meta.Profile] = table
+		}
+	}
 	if meta.Profile != "" && TerminalWake(meta.Event) {
 		var proof struct {
 			Acknowledged bool `json:"cleanup_acknowledged"`
@@ -283,8 +304,9 @@ func clone(s State) State {
 		result.Remote = make([]RemoteProfile, len(s.Remote))
 		for i, g := range s.Remote {
 			result.Remote[i] = g
+			result.Remote[i].DeclaredLanes = maps.Clone(g.DeclaredLanes)
 			result.Remote[i].Lanes = append(json.RawMessage(nil), g.Lanes...)
-			result.Remote[i].Attempts = append([]RemoteAttempt(nil), g.Attempts...)
+			result.Remote[i].Attempts = append([]RemoteAttempt{}, g.Attempts...)
 			for j := range result.Remote[i].Attempts {
 				a := &result.Remote[i].Attempts[j]
 				a.Details = a.Details.clone()
@@ -527,4 +549,24 @@ func (p *Projector) refresh() error {
 		p.changed = make(chan struct{})
 	}
 	return nil
+}
+
+// SetConfiguredProfiles prunes retained declarations when remote configuration changes.
+func (p *Projector) SetConfiguredProfiles(names []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.configuredProfiles = map[string]bool{}
+	for _, name := range names {
+		p.configuredProfiles[name] = true
+	}
+	dropped := false
+	for name := range p.declaredLanes {
+		if !p.configuredProfiles[name] {
+			delete(p.declaredLanes, name)
+			dropped = true
+		}
+	}
+	if dropped && !p.closed {
+		p.lastErr = p.refresh()
+	}
 }

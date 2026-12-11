@@ -105,7 +105,7 @@ func TestHostedRemoteLockedWakeLifecycle(t *testing.T) {
 		return e == nil && done.LockState == "done" && done.ExitCode != nil && *done.ExitCode == 0, fmt.Sprintf("%+v %v tail=%s", done, e, tail.Data)
 	})
 	snapshot, err = projection.State()
-	if err != nil || len(snapshot.Remote) != 0 {
+	if err != nil || len(snapshot.Remote) != 1 || len(snapshot.Remote[0].Attempts) != 0 || snapshot.Remote[0].Connected || len(snapshot.Remote[0].DeclaredLanes) == 0 {
 		t.Fatalf("completed projection=%+v err=%v", snapshot, err)
 	}
 	remote.connections(t, 1)

@@ -74,7 +74,10 @@ func startMetricsLoop(t *testing.T, m *lockMetricsManager) func() {
 func TestLockMetricsSamplerCadenceIdleAndReset(t *testing.T) {
 	d, s, c := metricsFixture(t)
 	m := d.lockMetrics
-	d.SetLockService(metricsForbiddenService{})
+	// Arm the read-path sentinel after service attachment; attachment now
+	// legitimately consults the projector to propagate configured profiles.
+	forbidden := LockService(metricsForbiddenService{})
+	d.lockService.Store(&forbidden)
 	startMetricsLoop(t, m)
 	c.wantDelay(t, 5*time.Second)
 	c.advance(5 * time.Second)

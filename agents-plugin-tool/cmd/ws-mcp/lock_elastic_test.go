@@ -36,7 +36,7 @@ func TestLockControllerElasticMaxCapacity(t *testing.T) {
 		LockRoot: root, ProfileFile: profile, Executable: self, Env: os.Environ(),
 		Stdin: strings.NewReader(""), Stdout: out, Stderr: diagnostic, Payload: []string{self, "remote-fixture", "hold-env", "0"},
 	}, nil, lockControllerHooks{
-		Configured: func(n, b int, _ bool) { configured, configuredBase = n, b },
+		Configured: func(n, b int, _ bool, _ map[string]wslock.DeclaredLane) { configured, configuredBase = n, b },
 		Acquired: func(a *wslock.Lease) {
 			capacity, base = a.Capacity, a.BaseSlots
 			slots = append([]int(nil), a.Slots...)
@@ -74,7 +74,7 @@ func TestLockWakeStaticAcquisition(t *testing.T) {
 		Stdin: strings.NewReader(""), Stdout: out, Stderr: diagnostic,
 		Payload: []string{self, "remote-fixture", "hold-env", "0"},
 	}, nil, lockControllerHooks{
-		Configured: func(n, b int, _ bool) { w.configure(n, false, "", b) },
+		Configured: func(n, b int, _ bool, _ map[string]wslock.DeclaredLane) { w.configure(n, false, "", b) },
 		Acquired: func(a *wslock.Lease) {
 			acquired = true
 			w.lease(a)

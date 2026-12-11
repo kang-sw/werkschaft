@@ -28,6 +28,11 @@ func (d *Daemon) SetLockService(svc LockService) {
 		d.lockService.Store(nil)
 	} else {
 		d.lockService.Store(&svc)
+		if p := svc.LockProjection(); p != nil {
+			if names := d.lockProfiles.Load(); names != nil {
+				p.SetConfiguredProfiles(*names)
+			}
+		}
 	}
 	d.wakeLockServiceLocked()
 	d.lockServiceMu.Unlock()

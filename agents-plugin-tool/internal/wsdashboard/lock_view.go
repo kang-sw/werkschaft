@@ -57,19 +57,12 @@ func (d *Daemon) configuredLocalLanes() map[string]int {
 		}
 		profile, _ = load(path)
 	}
-	defaultCfg, _ := profile.EffectiveLane("default")
 	c.bases = map[string]int{}
-	if defaultCfg.Elastic != nil {
-		c.bases["default"] = defaultCfg.MaxConcurrent
-	}
-	lanes := map[string]int{"default": max(1, defaultCfg.Capacity())}
-	for name := range profile.Lanes {
-		if norm, err := wslock.NormalizeLane(name); err == nil {
-			cfg, _ := profile.EffectiveLane(norm)
-			if cfg.Elastic != nil {
-				c.bases[norm] = cfg.MaxConcurrent
-			}
-			lanes[norm] = max(1, cfg.Capacity())
+	lanes := map[string]int{}
+	for name, declared := range profile.DeclaredLanes() {
+		lanes[name] = max(1, declared.Capacity)
+		if declared.BaseCapacity > 0 {
+			c.bases[name] = declared.BaseCapacity
 		}
 	}
 	c.lanes = lanes
