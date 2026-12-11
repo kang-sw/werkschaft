@@ -153,3 +153,32 @@ func TestSessionUsageWarmRefreshCoalescesAncestors(t *testing.T) {
 	default:
 	}
 }
+
+func TestSessionUsageOverviewColdListDoesNotWarm(t *testing.T) {
+	s, _, clock := sessionUsageFixture(t, wsmeta.Options{})
+	warms := 0
+	s.setSessionUsageWarmHook(func(string) { warms++ })
+	p := overviewProjection{d: &Daemon{planUsage: s}, snaps: map[string]*wslive.Snapshot{}, records: map[string]AgentRecordSnapshot{}}
+	for pass := 0; pass < 3; pass++ {
+		clock.Add(61_000)
+		for i := 0; i < sessionUsageViewedCap+20; i++ {
+			item, _ := p.item(fmt.Sprintf("ended-%d", i))
+			if item.Usage != nil {
+				t.Fatal("cold row exposed usage")
+			}
+		}
+		s.probes.Wait()
+	}
+	s.mu.Lock()
+	entries, admissions := len(s.sessionUsage.entries), len(s.sessionUsage.rewarmAfter)
+	s.mu.Unlock()
+	if warms != 0 || entries != 0 || admissions != 0 {
+		t.Fatalf("warms=%d entries=%d admissions=%d", warms, entries, admissions)
+	}
+	s.recordTokenUsage(sessionUsageDelta("target", "event", clock.Load(), 17))
+	warmSessionUsageForTest(t, s, "target")
+	item, _ := p.item("target")
+	if item.Usage == nil || item.Usage.Input != 17 {
+		t.Fatalf("cached usage missing: %+v", item)
+	}
+}

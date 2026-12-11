@@ -26,6 +26,14 @@ func (s *planUsageStore) agentUsage(id string, now int64) *agentUsageSummary {
 	}
 	return nil
 }
+
+// cachedAgentUsage never schedules history reads for Overview list rows.
+func (s *planUsageStore) cachedAgentUsage(id string, now int64) *agentUsageSummary {
+	if v, ok := s.sessionSelfUsageLookup(id, now, false); ok {
+		return newAgentUsageSummary(v.Cumulative)
+	}
+	return nil
+}
 func (s *planUsageStore) projectContextUsage(bar *ContextBar, id string, now int64) {
 	if bar == nil {
 		return

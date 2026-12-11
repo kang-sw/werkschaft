@@ -205,6 +205,12 @@ export function mount(doc: Document): SessionUsageModalHandle {
     open(detail.replyId, doc.activeElement);
   });
 
+  doc.addEventListener("ws-session-reset", () => {
+    hide();
+    payload = null;
+    replyId = "";
+  });
+
   function open(id: string, from?: Element | null): void {
     kit ??= viewDKit(doc);
     ui ??= build();
