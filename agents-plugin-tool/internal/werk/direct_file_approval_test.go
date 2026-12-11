@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDirectFileAdmissionUsesOnePrompt(t *testing.T) {
@@ -27,12 +28,10 @@ func TestDirectFileAdmissionUsesOnePrompt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			root, err := filepath.EvalSymlinks(t.TempDir())
-			must(t, err)
+			root := wstestutil.CanonicalTempDir(t)
 			targetDir := root
 			if tc.outside {
-				targetDir, err = filepath.EvalSymlinks(t.TempDir())
-				must(t, err)
+				targetDir = wstestutil.CanonicalTempDir(t)
 			}
 			target := filepath.Join(targetDir, "target")
 			must(t, os.WriteFile(target, []byte("old"), 0600))

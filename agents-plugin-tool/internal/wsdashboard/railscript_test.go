@@ -10,6 +10,7 @@ import "testing"
 const railJSHarness = `
 var window = {};
 function inlineEditor() { return null; }
+function inlineRows(kind) { var edit = inlineEditor(); return edit ? edit.ordered().filter(function (r) { return r.kind === kind; }) : []; }
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 function El(cls, attrs) {
@@ -630,6 +631,7 @@ function validConsoles(l) { return Array.isArray(l) ? l.filter(function (c) { re
 function renderChips() {}
 var MARKER = "\\[Image #([1-9][0-9]{0,5})\\]";
 function markerNums(text) { var out = {}, re = new RegExp(MARKER, "g"), m; while ((m = re.exec(text))) out[+m[1]] = true; return out; }
+function deleteMarkers(n) { ctext.value = ctext.value.replace(new RegExp("\\[Image #" + n + "\\] ?", "g"), ""); }
 function liveMention(m, v) { return v.slice(m.start, m.end) === m.text; }
 function region(name) { return name === "board" ? {} : null; }
 function readAnswers() { return JSON.parse(JSON.stringify(boardAnswers)); }

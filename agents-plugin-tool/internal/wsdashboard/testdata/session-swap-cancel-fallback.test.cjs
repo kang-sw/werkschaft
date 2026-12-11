@@ -117,7 +117,7 @@ function page(state, rid = 'A') {
       return response.promise;
     },
     location: { replace: path => navigation.push(path), reload: () => navigation.push('reload') },
-    boardIncarnation: null, inlineEditor: () => null, region: name => name === 'board' ? topic : null, openState: {},
+    boardIncarnation: null, inlineRows: () => [], inlineEditor: () => null, region: name => name === 'board' ? topic : null, openState: {},
     cchips: {}, ccmd: {}, restoreDeliveries: noop,
     IMG_MAX: 16, allNums: () => c.markerNums(c.ctext.value),
     MARKER: '\\[Image #([0-9]+)\\]', marker: n => `[Image #${n}]`,

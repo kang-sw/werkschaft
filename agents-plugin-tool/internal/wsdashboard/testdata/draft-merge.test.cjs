@@ -88,11 +88,12 @@ function renderer(db, legacy = new Map()) {
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [],
     ctext: { value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } },
     cchips: null, ccmd: null, cmdSel: null, boardIncarnation: null, IMG_MAX: 8,
-    marker, markerNums, inlineEditor: () => null, region: () => null, attachSrc: ref => ref,
+    marker, markerNums, inlineRows: () => [], inlineEditor: () => null, region: () => null, attachSrc: ref => ref,
     splitSelectionText: text => ({ text, cuts: [], groups: [] }), selectionRanges: r => r,
     liveMention: () => true, grow() {}, paintMentions() {}, renderImgs() {}, setTab() {}, restoreOpen() {},
     restoreDeliveries() {}, wsT: k => k, noteWarn(m) { ctx.warnings.push(m); },
   };
+  ctx.deleteMarkers = n => { ctx.ctext.value = ctx.ctext.value.replace(new RegExp("\\[Image #" + n + "\\] ?", "g"), ""); };
   ctx.window = ctx;
   ctx.nextNum = () => {
     for (const k of Object.keys(markerNums(ctx.ctext.value))) ctx.imgSeq = Math.max(ctx.imgSeq, +k);
