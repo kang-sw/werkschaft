@@ -32,6 +32,8 @@ The lead's task block:
   `{{.McpNamespace}}/git.commit` of the release (none made → report them
   unresolved), or `none`.
 - `Lead steps:` config step names the lead runs itself, or `none`.
+- `Lead results:` results of Lead-owned config steps the lead settled before
+  launch (such as a recorded user choice), or `none`.
 - `Resume:` on a relaunch only: release branch, checkout path or `none`,
   `<release-head>`, version, and last completed stage. Confirm the checkout's
   head equals that `<release-head>` (mismatch → `blocked`), then continue
@@ -44,9 +46,10 @@ and `Approved: <release-head SHA>; scope: <publish sequence>`.
 ## Authority
 
 - **Lead steps.** A step named in `Lead steps:` or prefixed `**Lead:**` in the
-  config belongs to the lead. When your inputs already carry its result (such
-  as the gated cut point), it is done; otherwise stop `blocked` naming the
-  step, branch, and checkout, and continue with the result the lead sends.
+  config belongs to the lead. When your inputs already carry its result (the
+  gated cut point or a `Lead results:` entry), it is done; otherwise stop
+  `blocked` naming the step, branch, and checkout, and continue with the
+  result the lead sends.
   Every other step is yours, Publish and Post-ship included.
 - **Pushes before approval.** Push only a non-target branch that a
   pre-Final-Gate config step names, such as a release branch pushed for CI.
