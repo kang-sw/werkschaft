@@ -141,8 +141,8 @@ class SkillDispatchContractsTest(unittest.TestCase):
             self.assertNotIn(banned, elevated)
         lead = playbook_source("lead-delegate")
         mutation = " ".join(lead.split("### Assignment", 1)[1].split("### Continuity", 1)[0].split())
-        for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>",
-                       "returned prompt and tier (plus model and effort if needed)", 'authority: "workdir-write"'):
+        for anchor in ("**Bundled launch** `delegate-implementer[:design]:<size>`",
+                       "with the brief inline in `prompt`", '`authority: "workdir-write"`'):
             self.assertIn(anchor, mutation)
 
     def test_bounded_prose_dispatch_preserves_write_and_return_boundaries(self):
@@ -235,8 +235,8 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertIn('**Bundled launch** `ops-runner[:<size>]`, authority: "workdir-write"', assignment)
         self.assertIn("commit or non-force push only if assigned", assignment)
         self.assertIn("Flow-owned `git.*` stays lead-owned", assignment)
-        self.assertIn("delegate-implementer:<size>", assignment)
-        self.assertIn('**authority: "workdir-write"**', assignment)
+        self.assertIn("delegate-implementer[:design]:<size>", assignment)
+        self.assertIn('`authority: "workdir-write"`', assignment)
         manual = " ".join(playbook_source("lead-workflow-manual").split())
         self.assertIn("including fallback and native host permissions", manual)
 
@@ -292,15 +292,145 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 self.assertIn(f'**Bundled launch** `{stem}`, authority: "{authority}"', " ".join(lead.split()))
         self.assertIn("bundled and fallback", lead)
 
-    def test_explicit_plan_flows_keep_render_and_report_uses_size(self):
+    def test_inline_implementer_dispatch_and_report_uses_size(self):
         lead = playbook_source("lead-delegate")
-        self.assertIn("context: {plan_stem:", lead)
-        self.assertIn("**plan-path before spawn** and leave it immutable", lead)
+        self.assertIn("**Bundled launch** `delegate-implementer[:design]:<size>`", lead)
+        self.assertIn("with the brief inline in `prompt`", lead)
+        self.assertNotIn("plan_stem", lead)
+        self.assertNotIn("plan-path", lead)
         self.assertIn("**Bundled launch** `delegate-report:<size>` with explicit assignment authority", lead)
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
         self.assertIn('playbook.render(name: "<playbook>"', elevated)
         self.assertIn("`delegate-implementer:<size>`", elevated)
         self.assertNotIn('playbook: "delegate-implementer', elevated)
+
+    def test_live_prototype_dispatches_inline_implementer(self):
+        mockup = playbook_source("lead-mockup")
+        live = " ".join(mockup.split("   - **For `live-prototype`", 1)[1].split(
+            "   - Wait for completion", 1)[0].split())
+        self.assertIn("**Bundled launch** `delegate-implementer:design[:<size>]`", live)
+        self.assertIn('`authority: "workdir-write"`, `worktree: <same acquired path>`', live)
+        self.assertIn("with the settled prototype brief inline in `prompt`", live)
+        self.assertNotIn("plan-path", mockup)
+        manual = playbook_source("lead-workflow-manual")
+        self.assertIn("**Bundled launch** means", manual)
+
+    def test_implementation_playbooks_share_verification_tempo(self):
+        rules = (
+            "**Iterate narrow:** During edit-debug loops, run only the tightest target "
+            "covering the change (single test/filter, single file, or typecheck).",
+            "**Verify touched scope once before handoff:** Before final commit/handoff, "
+            "run the build and test suite for each touched package or subsystem once "
+            "(plus a fast project-wide compile/typecheck when available, and any "
+            "caller-requested check). Leave full-repo regression suites to integration, "
+            "review sweeps, or CI unless explicitly requested.",
+            "**Keep tests independently runnable:** Every new or edited test must run "
+            "in isolation (single test/file filter) with self-contained setup and no "
+            "order or shared-state dependence.",
+        )
+        for path in (RSRC_DIR / "delegate-implementer" / "delegate-implementer.md",
+                     RSRC_DIR / "impl-playbook.md"):
+            body = " ".join(path.read_text(encoding="utf-8").split())
+            for rule in rules:
+                with self.subTest(path=path.name, rule=rule):
+                    self.assertIn(rule, body)
+
+    def test_inline_implementer_retains_review_contract_and_optional_plan(self):
+        implementer = playbook_source("delegate-implementer")
+        commit = " ".join(implementer.split("## Commit\n", 1)[1].split())
+        for phrase in ("`## AI Context`", "the assignment's governing constraints",
+                       "why the approach was chosen", "alternatives rejected"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, commit)
+        plan = " ".join(implementer.split("## Plan\n", 1)[1].split("## Verify", 1)[0].split())
+        self.assertIn("Applies only when this prompt ends with a `plan-path:` line.", plan)
+
+    def test_range_suite_reads_head_policy_and_dispatches_parallel_runner(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "Range scenario only; branch reviews are unchanged.",
+            "After pinning SHAs, read `full-suite:` from `### Review Policy` in "
+            "`git show <pinned head>:AGENTS.md`",
+            "A missing file, section, or key means `none`",
+            "That head declaration governs every SHA tested",
+            "no task-block field or caller override",
+            'playbook: "ops-runner", session_key: <your key>, authority: "workdir-write"',
+            "Launch `ops-runner` concurrently with the four read-only reviewers",
+            'authority: "read-only" for reviewers, "workdir-write" for `ops-runner` on hosted fallback',
+            "render `ops-runner` for native/fallback launches",
+            "Absent/`none` → no runner, `suite: none`",
+            "When a suite is declared, wait for all five terminal results before grading or stamping",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_proves_sha_without_checkout_mutation(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "assignment names the pinned SHA and declared value and gives the runner these rules",
+            "run the full suite that manual declares, including its prep steps, "
+            "not every command it lists",
+            "checkout's `git rev-parse HEAD` equals that SHA",
+            "no tracked modifications",
+            "re-check both after the run and report the tested SHA",
+            "A mismatch before or after → `not-run`",
+            "Never check out, reset, or commit",
+            "cleanup of command outputs follows the declared contract",
+            "arbitrary SHA (such as a remote runner) instead proves the tested SHA in its output",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_requires_per_sha_evidence_for_retry_and_prefix(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "On retry with an extended head, run the suite again at the new pinned head",
+            "reuse a prior suite pass only when the pinned head SHA is identical",
+            "passing suite at that stamp's end SHA",
+            "launch an `ops-runner` at `<cut>` in parallel with the fresh prefix reviewers",
+            "using the head's declaration and the same SHA proof",
+            "With an in-place contract the cut run is `not-run` by design",
+            "complete mandatory reviewer coverage AND a passing `<cut>` suite when declared",
+            "including a failed or `not-run` cut suite",
+            "report `eligible cut: none`, stamp only the full range `block`",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_failure_grading_and_report(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "Critical finding with its own finding ID and no path",
+            "requiring `fix` → `block` under the ledger rules",
+            "never demote it as baseline-only",
+            "single labelled rerun failing then passing counts as suite `passed` "
+            "plus a `minor` follow-up naming the flaky test",
+            "failing both runs is reproducible failure",
+            "Head suite inability to execute (runner error, timeout, refusal, or `not-run`) → "
+            "`status: blocked` with no clearing stamp",
+            "Still write the full-range `block` when reviewer Critical/Important findings "
+            "already earn it and a valid block-ticket `ref` is present",
+            "one `suite:` line per SHA tested or skipped",
+            "suite: passed <sha> | failed <sha> <summary> | not-run <sha> <reason> | none",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_caller_precondition_and_relay(self):
+        lead = " ".join(playbook_source("lead-review").split())
+        for phrase in (
+            "For a range, when `AGENTS.md` `### Review Policy` declares a non-`none` `full-suite:`",
+            "commit or finish tracked edits so there are no tracked modifications before dispatch",
+            "set the range head to the review-track checkout's `git rev-parse HEAD`",
+            "an older explicit head would prove `not-run`",
+            "make no review-track commit until the handler reports",
+            "Relay findings, outcome, and the handler's `suite:` line(s)",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, lead)
+        task_block = lead.split("```text", 1)[1].split("```", 1)[0]
+        self.assertNotIn("suite", task_block.lower())
+        self.assertNotIn("full-suite", playbook_source("review-config"))
 
     def test_lead_skill_surface_is_collapsed(self):
         actual = {path.name for path in SKILLS_DIR.iterdir() if path.is_dir()}

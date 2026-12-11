@@ -3,10 +3,21 @@
 ## Verification
 
 - Honor project test strategy and plan annotations (TDD, post-implementation,
-  manual) when present; otherwise run affected build and test commands (from
-  `AGENTS.md` or project manuals), broadening when
-  integration risk or failures warrant it. For docs-only changes, run checks
-  covering the edited docs; report when no applicable suite exists.
+  manual) when present; otherwise:
+
+  - **Iterate narrow:** During edit-debug loops, run only the tightest target
+    covering the change (single test/filter, single file, or typecheck).
+  - **Verify touched scope once before handoff:** Before final commit/handoff,
+    run the build and test suite for each touched package or subsystem once (plus
+    a fast project-wide compile/typecheck when available, and any
+    caller-requested check). Leave full-repo regression suites to integration,
+    review sweeps, or CI unless explicitly requested.
+  - **Keep tests independently runnable:** Every new or edited test must run in
+    isolation (single test/file filter) with self-contained setup and no order or
+    shared-state dependence.
+
+  For docs-only changes, run checks covering the edited docs; report when no
+  applicable suite exists.
 - Reuse passing verification evidence only while its covered inputs (code,
   tests, dependencies, build config, generated files) are unchanged. Claim
   "pass" only after verifying each command's exit status, summary, and any

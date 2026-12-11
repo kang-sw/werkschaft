@@ -142,6 +142,10 @@ Run from `agents-plugin-tool/`. Prepare embedded inputs with
 `node frontend/build.mjs --install` and
 `python3 scripts/generate-package-assets.py` before module-wide verification.
 Existing frontend verification is `npm run --prefix frontend verify`.
+The review-sweep full suite is `node frontend/build.mjs --install`, then
+`python3 scripts/generate-package-assets.py`, then
+`env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify` from
+`agents-plugin-tool/`; timing lanes and Windows vet stay opt-in.
 
 ```bash
 env -u WS_MCP_NAMESPACE -u CI go test -count=1 -short ./internal/wstestutil

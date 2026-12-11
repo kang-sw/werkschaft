@@ -1,8 +1,6 @@
 package mcp
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
@@ -134,20 +132,12 @@ func renderPlaybookWithPlanGrouped(s *Server, callerKey, profile string, rsrcRoo
 	return generated[0].Path, planPath, recommendedTier, nil
 }
 
-var randomPlanSuffix = func() string {
-	var suffix [3]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		panic("generate plan suffix: " + err.Error())
-	}
-	return hex.EncodeToString(suffix[:])
-}
-
 // renderPlanStem decides whether a playbook.render call reserves a plan and
 // under which stem. It consumes planStemContextKey from callerContext for the
 // delegate-implementer stem whoever the caller is, so the key never reaches
 // variable validation, and returns a stem only for a top-level lead (a lead
-// key with no parent; a worker's key carries one). An absent or blank stem
-// uses defaultPlanStem with a random suffix for cross-worktree safety.
+// key with no parent; a worker's key carries one) with an explicit non-blank
+// plan_stem. The explicit stem is returned verbatim.
 func renderPlanStem(name string, callerContext map[string]string, topLevelLead bool) (map[string]string, string) {
 	if name != delegateImplementerPlaybookName {
 		return callerContext, ""
@@ -162,11 +152,8 @@ func renderPlanStem(name string, callerContext map[string]string, topLevelLead b
 		}
 		callerContext = rest
 	}
-	if !topLevelLead {
+	if !topLevelLead || strings.TrimSpace(stem) == "" {
 		return callerContext, ""
-	}
-	if strings.TrimSpace(stem) == "" {
-		stem = defaultPlanStem + "-" + randomPlanSuffix()
 	}
 	return callerContext, stem
 }

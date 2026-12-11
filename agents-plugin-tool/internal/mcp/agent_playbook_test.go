@@ -270,7 +270,7 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"sub": "playbook.render", "delegate-implementer": "playbook.render",
+		"sub": "playbook.render", "whiteboard-explore": "whiteboard.explore",
 		"tierless": "pass tierless:<size>", "missing": "missing",
 		"internal": "no such rsrc playbook",
 	} {
@@ -378,6 +378,33 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 	}
 	if f.claudePool.startCount() != 0 || f.codexPool.startCount() != 0 {
 		t.Fatal("inline spawn invoked dynamic classifier")
+	}
+	// delegate-implementer launches inline for a top-level lead and a worker
+	// alike and reserves no plan (only an explicit render plan_stem does). The
+	// group form may route to either work backend, so count starts across both.
+	starts := func() int {
+		n := 0
+		for _, b := range []*routeBackend{f.codexWork, f.claudeWork} {
+			b.mu.Lock()
+			n += len(b.starts)
+			b.mu.Unlock()
+		}
+		return n
+	}
+	for _, caller := range []struct {
+		server *Server
+		key    string
+	}{{f.server, f.key}, {worker, parent.WSKey}} {
+		for _, name := range []string{"delegate-implementer", "delegate-implementer:design:small"} {
+			before := starts()
+			raw := callToolWithKey(t, caller.server, 6, caller.key, spawnPlaybookTool, map[string]any{"playbook": name, "prompt": "work", "format": "json"})
+			var res wsagent.AgentSpawnResult
+			if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Address == "" {
+				t.Fatalf("inline %s spawn: %s (%v)", name, raw, err)
+			}
+			waitFor(t, name+" process start", func() bool { return starts() > before })
+			assertNoPlans(t, f.root)
+		}
 	}
 }
 

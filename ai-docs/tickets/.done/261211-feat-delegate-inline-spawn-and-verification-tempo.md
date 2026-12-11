@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d3f158ca7f92b5d0
 sage-review-completeness-reviewed: d3f158ca7f92b5d0
+completed: 2026-12-11
 ---
 
 # Switch delegate-implementer to inline spawn_playbook, unify worker verification tempo, and add parallel full-suite review sweep hook
@@ -153,3 +154,31 @@ Implement the `renderPlanStem` default change in Go, update canonical `wsflow` p
      - `pytest agents-plugin-wsflow/tests/test_skill_dispatch_contracts.py agents-plugin-wsflow/tests/test_shipped_surfaces_downstream_neutral.py` passes.
      - `go test -race ./internal/wsrsrc/... ./internal/wspackage/... ./internal/mcp/... ./internal/wsagent/... ./internal/wsi18n/... ./internal/wsbootstrap/...` passes (iterate narrow during edits, run touched packages once before handoff).
      - `ws/tickets.verify` and `ai-docs/manuals/wsflow-mirroring.md` manifest/asset checks pass cleanly.
+
+### Result (11d1135f55) - 2026-12-11
+
+Landed `f88735b4de..11d1135f55` (`64b2198f1e`, `88721d6eaf`, `e44ede94bb`, `aadf857d73`, `11d1135f55`).
+
+- **Go:** `renderPlanStem` reserves a plan and emits `plan-path:` only for a top-level lead with an explicit non-blank `context.plan_stem` (verbatim); the random default stem (`randomPlanSuffix`, `defaultPlanStem`) is removed. `agent.spawn_playbook` drops the now-dead plan check and refuses only `role: sublead` (message `is a sublead; use playbook.render then agent.spawn`); the `whiteboard.explore` and size refusals are unchanged. `toolsot` render/spawn_playbook docs, `tools_generated.go`, `tools_golden.json`, and `testdata/return-shapes/baseline.json` were regenerated.
+- **Shipped prose:** `delegate-section.md` and `lead-mockup.md` use the exact inline **Bundled launch** bullets. `delegate-implementer.md` and `impl-playbook.md` carry the three verification rules. The implementer's `## AI Context` records governing constraints, why the approach was chosen, and rejected alternatives. `ticket-worker-elevated.md` needed no edit.
+- **Range suite hook:** `review-handler.md` reads `full-suite:` at the pinned head and launches a concurrent `workdir-write` `ops-runner`. The runner proves the pinned SHA in place, and every clearing stamp requires a passing suite at its own end SHA (retry and `<cut>`). A reproducible failure is graded as a pathless Critical, a flake gets a `minor` follow-up, and a head `not-run` is `blocked`. `## Report` gains the `suite:` line. `review-section.md` adds the caller precondition and relays `suite:`.
+- **Template and repo policy:** `AGENTS.template.md` v0053 gains the comment-only `### Review Policy` section and its migration item. The repo `AGENTS.md` (v0053) declares `full-suite: ai-docs/manuals/testing.md`, and `testing.md` names the review-sweep suite.
+- **Tests:** plan-stem tests cover omitted, blank, and explicit stems; inline `delegate-implementer[:design]` launches are tested for leads and workers. `TestWorkerOversizedInlinePromptPreservedAtLaunch` checks that the full >16 KiB launch goes through while `InitialPrompt` keeps a UTF-8-safe prefix. The bootstrap scaffold test checks for no column-0 `full-suite:` and default `ParseAgentsReviewPolicy`. The Python dispatch contracts cover every new rule and confirm `review-config.md` has no suite text.
+
+Verification:
+
+- `python3 -m unittest discover agents-plugin-wsflow/tests`: 225 OK, 3 skipped.
+- `generate-package-assets.py --check`: OK.
+- `go build ./...` and `go vet` (`mcp`, `wsagent`, `wsreview`): OK.
+- `go test -race`:
+  - `wsrsrc`, `wspackage`, `wsi18n`, `wsbootstrap`, `wsreview`: OK.
+  - `wsagent` (standalone rerun): OK.
+  - `mcp/toolgen`: OK.
+  - `internal/mcp` (`-timeout 40m`): FAIL, only on three pre-existing, environment-dependent tests outside this diff (`TestScopedFileToolsLeaveExternalHardLinkUnchanged` and `TestModelFileToolsKeepDaemonStateReadOnly`, which pass with an empty `HOME`, and `TestWerkReadOnlyWorkerResolvesGitFromHelloEnv/hello_env_without_PATH`). No data races; 0 warnings.
+- Lite review (`code-review-lite` plus `code-review-performance:medium`): clean.
+
+Decisions:
+
+- `tests/fixtures/lead_delegate_contract.json` is read by no test, so it was left untouched.
+- `review-section.md` keeps "ranges need no branch checkout" beside the suite precondition.
+- The dead `renderPlanStem(nil)` call in `agent_playbook.go` was removed rather than kept as a defensive check.

@@ -25,11 +25,22 @@ follow-ups in the commit message (`## AI Context` when used), never in the plan.
 
 ## Verify
 
-Run the project's build and test commands for the code you touched (unless the
-assignment explicitly defers verification to the caller; record deferred checks
-under `omitted:`) and verify
-their exit status, summary, and any errors, skips, or warnings before claiming
-a pass (for large or truncated logs, inspect the summary and filter for failures
+Unless the assignment explicitly defers verification to the caller (record
+deferred checks under `omitted:`):
+
+- **Iterate narrow:** During edit-debug loops, run only the tightest target
+  covering the change (single test/filter, single file, or typecheck).
+- **Verify touched scope once before handoff:** Before final commit/handoff,
+  run the build and test suite for each touched package or subsystem once (plus
+  a fast project-wide compile/typecheck when available, and any
+  caller-requested check). Leave full-repo regression suites to integration,
+  review sweeps, or CI unless explicitly requested.
+- **Keep tests independently runnable:** Every new or edited test must run in
+  isolation (single test/file filter) with self-contained setup and no order or
+  shared-state dependence.
+
+Verify each command's exit status, summary, and any errors, skips, or warnings
+before claiming a pass (for large or truncated logs, inspect the summary and filter for failures
 or warnings instead of reading verbose passing output in full); if the change is
 docs-only or no suite covers it, say so explicitly. Diagnose failures before
 editing: fix wrong code in code and stale tests in tests, never the reverse.
@@ -71,6 +82,7 @@ Only when the assignment requires independent review (otherwise skip):
 ## Commit
 
 Commit logical units on the current branch before reporting. In the commit
-message (`## AI Context` when used), record why the approach was chosen and
-alternatives rejected rather than narrating the diff. In a non-Git folder, skip
-commits (including the plan commit) and list changed paths in your report.
+message's `## AI Context`, record the assignment's governing constraints, why
+the approach was chosen, and alternatives rejected rather than narrating the
+diff. In a non-Git folder, skip commits (including the plan commit) and list
+changed paths in your report.

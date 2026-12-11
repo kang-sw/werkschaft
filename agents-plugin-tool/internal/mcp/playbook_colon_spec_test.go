@@ -200,3 +200,12 @@ func TestInlinePlaybookLoadHonorsGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaybookRenderDelegateImplementerColonSpecWithoutPlan(t *testing.T) {
+	s, root, key := setupPlanRenderServer(t, "ws")
+	lines := renderLines(t, callToolOnce(t, s, 2, "playbook.render", map[string]any{"name": "delegate-implementer:design:medium", "session_key": key}))
+	if strings.Contains(strings.Join(lines, "\n"), "plan-path:") {
+		t.Fatalf("unexpected plan: %q", lines)
+	}
+	assertNoPlans(t, root)
+}

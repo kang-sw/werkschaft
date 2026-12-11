@@ -55,10 +55,10 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Spawn a child with an in-memory playbook and one session key. Use playbook.render for plan-reserving or sublead playbooks.
+     * Spawn a child with an in-memory playbook and one session key. Use playbook.render for sublead playbooks.
      * @returnsGo wsagent.AgentSpawnResult
      * @tier 1
-     * @brief Spawn in-memory; plan-reserving/sublead: playbook.render.
+     * @brief Spawn in-memory; sublead playbooks: playbook.render.
      */
     function spawn_playbook(args: {
       /**
