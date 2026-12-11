@@ -178,7 +178,8 @@ func RenderWorkerToolCatalog(env []string, root string, render HostedRender, key
 		return "", nil
 	}
 	entry, found := s.lookupSession(key)
-	if s.codeModeBypassEntry(entry) {
+	_, explorer := s.boardExplorerFor(key, entry)
+	if s.codeModeBypassConnection() || s.codeModeBypassEntry(entry) || explorer {
 		return "", nil
 	}
 	s.prepareCodeModeAuthority(key, entry)

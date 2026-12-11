@@ -275,7 +275,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		cfg.ClosedTurnID = spec.closedTurnID
 		cfg.SummarizeCompaction = spec.summarizeCompaction
 		cfg.PriorSummary = spec.priorSummary
-		if !rigStudio && !spec.WebResearchOnly {
+		if !rigStudio && !spec.WebResearchOnly && !boardExplorerSpec(spec) {
 			cfg.Skills = discoverWerkSkills(spec)
 		}
 		cfg.RecoverExec = spec.recoverExec
@@ -307,7 +307,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 			policy.Enabled, policy.SIWC = true, true
 			return policy
 		}
-	} else if !spec.Ephemeral && spec.sessionConfig != nil && (spec.Lead == nil || !spec.Lead.RigStudio) {
+	} else if !spec.Ephemeral && spec.sessionConfig != nil && (spec.Lead == nil || !spec.Lead.RigStudio) && !boardExplorerSpec(spec) {
 		cfg.WebSearch = resolveWerkWebSearchPolicy(spec.sessionConfig)
 	} else {
 		// Ephemeral sessions, Rig Studio sessions, and private fixed-profile

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -353,5 +355,63 @@ func TestWerkLoopReadsProviderCredentialsInProcessForEachRequest(t *testing.T) {
 	_, err = client.Respond(context.Background(), werk.Request{Model: "fixture-model"}, werk.StreamHandler{})
 	if !errors.Is(err, refusal) || calls != 3 {
 		t.Errorf("after credential withdrawal: %v, %d source calls", err, calls)
+	}
+}
+
+func TestWerkBoardExplorerToolIsolation(t *testing.T) {
+	dir := t.TempDir()
+	writeWerkSkill(t, filepath.Join(dir, ".agents", "skills", "fixture"), "fixture", "EXPLORER_SKILL_SENTINEL", "body")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			Method string
+			ID     json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+			t.Error(err)
+			return
+		}
+		var result any = map[string]any{}
+		switch call.Method {
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
+			var tools []map[string]any
+			for _, name := range BoardExplorerWSTools {
+				tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]string{"type": "object"}})
+			}
+			result = map[string]any{"tools": tools}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": result})
+	}))
+	defer srv.Close()
+	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){func(_ context.Context, req werk.Request) (*werk.Response, error) {
+		var names []string
+		for _, tool := range req.Tools {
+			names = append(names, tool.Name)
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, []string{"whiteboard_query", "whiteboard_read_referenced"}) {
+			t.Errorf("tools = %v", names)
+		}
+		if req.WebSearch != nil || strings.Contains(req.Instructions, "EXPLORER_SKILL_SENTINEL") {
+			t.Errorf("explorer received search or skills: %+v, %s", req.WebSearch, req.Instructions)
+		}
+		return &werk.Response{ID: "done"}, nil
+	}}}
+	spec := StartSpec{Dir: dir, Root: dir, Model: "fixture-model", Profile: Profile{WSTools: slices.Clone(BoardExplorerWSTools)}, PermissionLevel: PermissionReadOnly, MCPSession: &MCPSession{URL: srv.URL, Token: "fixture"}, sessionConfig: func() (wsconfig.Options, wsconfig.SessionReader, string) {
+		return wsconfig.Options{CacheHome: dir, ConfigHome: dir, RepoRoot: dir}, nil, ""
+	}}
+	loop, err := startWerkLoop(context.Background(), spec, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loop.Close()
+	if err := loop.Send("explore"); err != nil {
+		t.Fatal(err)
+	}
+	nextWerkLoopEvent(t, loop, func(e Event) bool { return e.TurnEnd })
+	if model.requestCount() != 1 {
+		t.Fatal("model was not called")
 	}
 }
