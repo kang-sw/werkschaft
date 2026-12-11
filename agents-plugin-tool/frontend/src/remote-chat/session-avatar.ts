@@ -23,6 +23,14 @@ function fnv1a(text: string): number {
   return hash >>> 0;
 }
 
+// Murmur3 fmix32 avalanche: FNV-1a's low bits are weakly mixed, so without it
+// the modulo decode below would leave most (shape, style, motif) tuples unreachable.
+function fmix32(value: number): number {
+  let h = value >>> 0;
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+  return h >>> 0;
+}
+
 /** Canonical session identity; falls back when a component is absent. */
 export function sessionAvatarKey(input: SessionAvatarInput): string {
   if (input.hostId && input.sessionReplyId) return memberKey({ host_id: input.hostId, session_reply_id: input.sessionReplyId });
@@ -30,11 +38,12 @@ export function sessionAvatarKey(input: SessionAvatarInput): string {
 }
 
 export function sessionAvatarSpec(input: SessionAvatarInput): SessionAvatarSpec {
-  const key = sessionAvatarKey(input);
+  // One mixed hash decoded mixed-radix, so all 480 tuples are reachable and uniform.
+  const combo = fmix32(fnv1a(sessionAvatarKey(input))) % (avatarShapes.length * avatarStyles.length * avatarMotifs.length);
   return {
-    shape: avatarShapes[fnv1a(`shape:${key}`) % avatarShapes.length]!,
-    style: avatarStyles[fnv1a(`style:${key}`) % avatarStyles.length]!,
-    motif: avatarMotifs[fnv1a(`motif:${key}`) % avatarMotifs.length]!,
+    shape: avatarShapes[combo % avatarShapes.length]!,
+    style: avatarStyles[Math.floor(combo / avatarShapes.length) % avatarStyles.length]!,
+    motif: avatarMotifs[Math.floor(combo / (avatarShapes.length * avatarStyles.length))]!,
     color: input.hostId ? hostColor(input.hostId, input.colors) : "var(--wb-muted-fg)",
   };
 }
@@ -158,14 +167,27 @@ const TAG = /<([a-z]+)\s([^>]*?)\/>/g;
 const ATTR = /([a-z-]+)="([^"]*)"/g;
 const PAINT = new Set(["fill", "stroke"]);
 
+// Base presentation value used when the browser rejects the CSS-function paint.
+function fallbackPaint(value: string): string {
+  const mixed = /^color-mix\(in srgb,\s*(\S+)\s/.exec(value);
+  if (mixed) return fallbackPaint(mixed[1]!);
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+  if (value === "var(--wb-avatar-cutout)") return "#111216";
+  if (value === "var(--wb-avatar-ring-cutout)") return "#1e2024";
+  if (value === "var(--wb-muted-fg)") return "#a2a6ad";
+  return "currentColor";
+}
+
 function appendMarkup(doc: Document, parent: Element, markup: string): void {
   for (const tag of markup.matchAll(TAG)) {
     const node = doc.createElementNS(SVG_NS, tag[1]!);
     for (const attr of tag[2]!.matchAll(ATTR)) {
       const name = attr[1]!, value = attr[2]!;
       // CSS functions (var/color-mix) are not valid in presentation attributes.
-      if (PAINT.has(name) && /^(var|color-mix)\(/.test(value)) (node as SVGElement).style.setProperty(name, value);
-      else node.setAttribute(name, value);
+      if (PAINT.has(name) && /^(var|color-mix)\(/.test(value)) {
+        node.setAttribute(name, fallbackPaint(value)); // survives a dropped style rule
+        (node as SVGElement).style.setProperty(name, value);
+      } else node.setAttribute(name, value);
     }
     parent.append(node);
   }
@@ -180,7 +202,7 @@ export function createSessionAvatar(doc: Document, input: SessionAvatarInput, si
   svg.dataset.avatarShape = spec.shape; svg.dataset.avatarStyle = spec.style; svg.dataset.avatarMotif = spec.motif; svg.dataset.avatarColor = spec.color;
   const ring = spec.style === "ring";
   const frame = ring
-    ? `fill="color-mix(in srgb, ${spec.color} 16%, transparent)" stroke="${spec.color}" stroke-width="2" stroke-linejoin="round"`
+    ? `fill="${spec.color}" fill-opacity="0.16" stroke="${spec.color}" stroke-width="2" stroke-linejoin="round"`
     : `fill="${spec.color}"`;
   const ink = ring ? `color-mix(in srgb, ${spec.color} 76%, var(--wb-avatar-ring-mix))` : "var(--wb-avatar-cutout)";
   const cut = ring ? "var(--wb-avatar-ring-cutout)" : spec.color;

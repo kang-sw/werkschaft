@@ -34,13 +34,39 @@ test("avatar SVG is decorative DOM built without markup injection for every fram
   assert.equal(svg.getAttribute("width"), "34"); assert.equal(svg.getAttribute("height"), "34");
   const spec = sessionAvatarSpec({ hostId: "pc", sessionReplyId: "agent" });
   assert.equal(svg.dataset.avatarShape, spec.shape); assert.equal(svg.dataset.avatarStyle, spec.style); assert.equal(svg.dataset.avatarMotif, spec.motif);
-  for (const shape of avatarShapes) for (const motif of avatarMotifs) for (let i = 0; i < 2; i++) {
-    for (let n = 0; ; n++) {
-      const input = { hostId: "pc", sessionReplyId: `probe-${shape}-${motif}-${i}-${n}` };
-      const s = sessionAvatarSpec(input);
-      if (s.shape !== shape || s.motif !== motif || s.style !== avatarStyles[i]) { if (n > 20000) break; continue; }
-      const node = createSessionAvatar(doc, input, 28) as unknown as Parameters<typeof all>[0];
-      assert.ok(all(node).length > 2, `${shape}/${motif} rendered primitives`); break;
+  const inputs = new Map<string, { hostId: string; sessionReplyId: string }>();
+  for (let n = 0; n < 100000 && inputs.size < 480; n++) {
+    const input = { hostId: "pc", sessionReplyId: `probe-${n}` }, s = sessionAvatarSpec(input);
+    const key = `${s.shape}/${s.style}/${s.motif}`;
+    if (!inputs.has(key)) inputs.set(key, input);
+  }
+  assert.equal(inputs.size, 480, "all 480 shape/style/motif tuples must be reachable");
+  for (const [key, input] of inputs) {
+    const node = createSessionAvatar(doc, input, 28) as unknown as Parameters<typeof all>[0];
+    assert.ok(all(node).length > 2, `${key} rendered primitives`);
+  }
+});
+
+test("ring avatars keep visible base paint when the browser drops CSS color functions", () => {
+  const { doc, raw } = documentFixture();
+  const create = raw.createElementNS;
+  raw.createElementNS = function (ns: string, tag: string) {
+    const node = create.call(this, ns, tag);
+    node.style.setProperty = () => { /* every CSS function is rejected */ };
+    return node;
+  };
+  let ring: { hostId: string; sessionReplyId: string } | undefined;
+  for (let n = 0; !ring; n++) { const input = { hostId: "pc", sessionReplyId: `ring-${n}` }; if (sessionAvatarSpec(input).style === "ring") ring = input; }
+  const color = hostColor("pc");
+  const nodes = all(createSessionAvatar(doc, ring, 34) as unknown as Parameters<typeof all>[0]);
+  const frame = nodes[1]!;
+  assert.equal(frame.getAttribute("fill"), color); assert.equal(frame.getAttribute("fill-opacity"), "0.16"); assert.equal(frame.getAttribute("stroke"), color);
+  for (const node of nodes.slice(2)) {
+    for (const attr of ["fill", "stroke"]) {
+      const value = node.getAttribute(attr);
+      if (value === null) continue;
+      assert.ok(value === "none" || /^#[0-9a-f]{6}$/i.test(value) || value === "currentColor", `${node.localName}.${attr}=${value}`);
+      assert.notEqual(value, "#000000");
     }
   }
 });
