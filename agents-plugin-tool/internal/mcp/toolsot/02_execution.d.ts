@@ -114,7 +114,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Heavy; fast: exec.shell/run. cmd=Bash (any OS) XOR exe+args. profile=exec.lock_profiles. sync_*,fetch_*,hold need profile; fetch_dest needs fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (noise-sensitive benchmarks/full-machine timing only); priority=user jumps queue; job_breakaway=Windows.
+     * Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=exec.lock_profiles. sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (noise-sensitive benchmarks/full-machine timing or unavoidable OOM only); priority=user first; job_breakaway=Windows.
      * @tier 0
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
