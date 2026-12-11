@@ -7,6 +7,32 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { assetsDir, enTable, koTable, mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
 
+test('Tier Routing reload models refreshes daemon choices and reports localized states', async () => {
+  const f = await mountEditor({choices: {harnesses: []}});
+  let reload = f.card.querySelector('[data-tier-reload-models="1"]');
+  assert.equal(reload.textContent, enTable['js.settings.tier_routing.reload_models']);
+  assert.equal(reload.title, enTable['js.settings.tier_routing.reload_models_hint']);
+  reload.click();
+  reload = f.card.querySelector('[data-tier-reload-models="1"]');
+  assert.equal(reload.disabled, true);
+  assert.equal(reload.textContent, enTable['js.settings.tier_routing.reload_models.loading']);
+  assert.equal(f.choiceRefreshes.length, 1);
+  assert.equal(f.choiceRefreshes[0].method, 'POST');
+  assert.equal(f.choiceRefreshes[0].credentials, 'same-origin');
+  assert.equal(f.choiceRefreshes[0].cache, 'no-store');
+  await tick();
+  reload = f.card.querySelector('[data-tier-reload-models="1"]');
+  assert.equal(reload.textContent, enTable['js.settings.tier_routing.reload_models.success']);
+  assert.equal(reload.title, enTable['js.settings.tier_routing.reload_models.success']);
+
+  const failed = await mountEditor({refreshChoicesError: true});
+  const failedReload = failed.card.querySelector('[data-tier-reload-models="1"]');
+  failedReload.click();
+  await tick();
+  assert.equal(failed.card.querySelector('[data-tier-reload-models="1"]').textContent,
+    enTable['js.settings.tier_routing.reload_models.error']);
+});
+
 test('role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)" across EN and KO', async () => {
   for (const [label, table, wantFollow, wantCaller] of [
     ['en', enTable, 'Inherit default (*)', 'Caller (no pointer)'],

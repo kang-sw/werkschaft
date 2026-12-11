@@ -23,6 +23,7 @@
 .tr-card .btn.pri:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); }
 .tr-card .btn.ghost { background: transparent; color: var(--wb-muted-fg); }
 .tr-card .btn.ghost:hover:not(:disabled) { background: var(--wb-wash); color: var(--wb-fg); }
+.tr-card .tr-reload-models { padding-inline: 8px; font-size: 11px; }
 .tr-card .btn.danger { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 10%, var(--wb-card)); }
 .tr-card .btn:disabled { opacity: .4; cursor: not-allowed; }
 .tr-card .btn:focus-visible, .tr-card .seg button:focus-visible, .tr-card .node:focus-visible, .tr-card .term:focus-visible, .tr-card select:focus-visible, .tr-card input:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }

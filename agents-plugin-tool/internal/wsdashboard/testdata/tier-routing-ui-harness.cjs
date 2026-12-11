@@ -521,7 +521,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -535,6 +535,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   const holdHandles = [];
   const scopeRequests = [];
   const leadRequests = [];
+  const choiceRefreshes = [];
   const mutationObservers = [];
   const ioObservers = [];
   const win = {
@@ -593,6 +594,11 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     },
     CSS: { escape: s => s },
     fetch: async (url, opts) => {
+      if (url === '/support/choices/refresh') {
+        choiceRefreshes.push(opts);
+        if (refreshChoicesError) return {ok: false, status: 500, json: async () => ({error: 'refresh failed'})};
+        return {ok: true, status: 200, json: async () => ({ok: true})};
+      }
       if (url === '/support/choices' || url === '/api/config/tier-choices') {
         return {ok: true, status: 200, json: async () => choices};
       }
@@ -703,7 +709,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, ioObservers,
+  return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, choiceRefreshes, ioObservers,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     storedBadges: () => storedBadges,
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
