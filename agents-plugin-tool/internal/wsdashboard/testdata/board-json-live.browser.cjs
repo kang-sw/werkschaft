@@ -160,7 +160,15 @@ function transportProbe(kind) {
     });
     await update('fail');
     await page.waitForFunction(()=>window.__wsBoardJsonStats.downgrades>0);
+    const resetMessages=await page.evaluate(()=>window.__messages.length);
     await update('reset');
+    await page.waitForFunction(n=>window.__messages.slice(n).some(m=>
+      m.event.startsWith('board-json-') || m.event==='board-topics' || m.event==='region' && m.data.name==='board'),resetMessages);
+    // Legacy mode correctly stages the reset's changed exposed bytes even
+    // after editor cleanup. Acknowledge that snapshot through the public pill.
+    await page.waitForFunction(()=>window.wbPill?.pending>0);
+    assert.equal(await page.evaluate(()=>window.wbPill.pending>0),true,'legacy reset is staged behind the pill');
+    await page.evaluate(()=>window.wbPill.apply());
     await page.waitForFunction(()=>document.querySelector('.card.policy'));
     await tab.close();
 
