@@ -7,6 +7,7 @@ sage-review-completeness-reviewed: 6d6a09f041a5fb71
 related:
   261210-feat-exec-locked-adaptive-elastic-pool: landed in develop @ b728e9d091; its (3291) makes an elastic lane's declared capacity max_slots with base_capacity max_concurrent, and its (3285) single MCP pool leaves multi-lane hosts to CLI --lane users and multi-lane profiles; this ticket reconciles as the second to land
   261210-feat-exec-locks-7d-history-and-retired-slot-fold: sibling; its (3319) case 2 routes out-of-range shrunk-slot history to collapsed retired rows, superseding this ticket's former modulo fold ((3328)=a); whichever lands second reconciles
+completed: 2026-12-11
 ---
 
 # Locks Window Remote Declared-Lane Capacity Relay and Per-Lane Visual Separation
