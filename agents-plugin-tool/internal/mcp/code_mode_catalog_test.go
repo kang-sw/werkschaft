@@ -770,6 +770,16 @@ func TestCodeModeCatalogStatePreamble(t *testing.T) {
 	}
 }
 
+func TestCodeModeCatalogToolReferencePreamble(t *testing.T) {
+	s, key := doTestServer(t)
+	entry, found := s.lookupSession(key)
+	block, _, _ := s.codeModeCatalog(key, entry, found)
+	preamble, _, ok := strings.Cut(block, "```ts")
+	if !ok || !strings.Contains(preamble, codeModeToolReferenceGuidance) {
+		t.Fatalf("tool reference guidance missing: %s", preamble)
+	}
+}
+
 func TestCodeModeCatalogWorkerRestoreProfileParity(t *testing.T) {
 	for _, role := range []string{"delegate", "implementer"} {
 		t.Run(role, func(t *testing.T) {

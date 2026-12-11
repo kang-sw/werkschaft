@@ -24,6 +24,8 @@ const codeModeBlobGuidance = "Raw text: pass multiline or backtick/${...} payloa
 
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
+const codeModeToolReferenceGuidance = "Prompt references to `ws/<ns>.<op>` or `<ns>.<op>` (for example, `ws/mailbox.send`) mean `ws.<ns>_<op>` inside `ws/do`; never call a direct `mcp__ws__*` tool unless it is explicitly listed in `tools/list`."
+
 type codeCatalogKey struct {
 	Role                                                                               toolRole
 	TopLevelLead, WhiteboardAllowed, BoardExplorer                                     bool
@@ -308,7 +310,7 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 			if !auth.GlobalRead && !auth.LocalRead {
 				stateGuidance = "Persistent JSON state is unavailable for this role."
 			}
-			body := guidance + "\n" + stateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + s.renderTier2BriefIndex(visible, ck.CompanionRole)
+			body := guidance + " " + codeModeToolReferenceGuidance + "\n" + stateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + s.renderTier2BriefIndex(visible, ck.CompanionRole)
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {
