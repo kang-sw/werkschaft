@@ -24,7 +24,7 @@ import (
 type ErrReadOnlyLaunch struct{ Reason string }
 
 func (e *ErrReadOnlyLaunch) Error() string {
-	return "permission denied: a read-only worker's exec launches are limited to read commands (" + e.Reason + "). Do the read-only part of the task and put the change you would make in your report."
+	return "permission denied: read-only exec launch refused (" + e.Reason + ")."
 }
 
 func refuse(format string, a ...any) error {
@@ -548,7 +548,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 				cur.redirects = append(cur.redirects, text)
 				return nil
 			}
-			return refuse("redirection or control operator in %q (only 2>&1, >/dev/null and 2>/dev/null are allowed)", text)
+			return refuse("unsupported read-only redirection or control operator in %q (only 2>&1, >/dev/null and 2>/dev/null are allowed; split into separate calls)", text)
 		}
 		cur.words = append(cur.words, word{text: text})
 		return nil
@@ -564,17 +564,15 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 			}
 			start = true
 			continue
-		case '\n', '\r':
-			return nil, refuse("newline or command list")
-		case ';':
-			return nil, refuse("command list operator ; (only &&, ||, and | chains of read-only commands are allowed; quote a literal ; in arguments or patterns, e.g. 'a;b')")
+		case '\r':
+			return nil, refuse("unsupported read-only syntax: carriage return; use POSIX newlines or separate calls")
 		case '(', ')':
 			return nil, refuse("subshell or substitution %c (quote it to pass it literally)", r)
 		case '`':
 			return nil, refuse("command substitution `")
 		case '<':
 			return nil, refuse("input redirection, here-doc or process substitution <")
-		case '|', '&':
+		case '|', '&', ';', '\n':
 			// The ampersand in 2>&1 belongs to the redirect token.
 			if r == '&' && hasUnquotedMeta && buf.String() == "2>" {
 				buf.WriteRune(r)
@@ -584,14 +582,17 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 				return nil, err
 			}
 			op := string(r)
-			if i+1 < len(rs) && rs[i+1] == r {
+			if r == '\n' {
+				op = ";" // Rebuild a checked list without carrying raw line breaks.
+			}
+			if (r == '|' || r == '&') && i+1 < len(rs) && rs[i+1] == r {
 				op += string(r)
 				i++
-			} else if r == '&' || (i+1 < len(rs) && rs[i+1] == '&') {
-				return nil, refuse("control operator %c (only &&, ||, and | chains of read-only commands are allowed; background & and |& are unsupported)", r)
+			} else if r == '&' || (r == '|' && i+1 < len(rs) && rs[i+1] == '&') {
+				return nil, refuse("control operator %c (background & and |& are unsupported; split into separate calls)", r)
 			}
 			if len(cur.words) == 0 {
-				return nil, refuse("empty pipeline segment")
+				return nil, refuse("empty command segment; remove dangling or repeated separators, or split into separate calls")
 			}
 			cur.operator = op
 			segs = append(segs, cur)
@@ -601,7 +602,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 		case '{', '}':
 			return nil, refuse("brace expansion or group %c (quote it to pass it literally)", r)
 		case '*', '?', '[':
-			return nil, refuse("unquoted glob character %c (quote the pattern, e.g. find . -name '*.go')", r)
+			return nil, refuse("unquoted glob character %c (quote the pattern for the tool, e.g. rg -g '*.go' pattern)", r)
 		case '$':
 			return nil, refuse("unquoted $ (variable, arithmetic or command substitution)")
 		case '~':
@@ -680,7 +681,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 		return nil, err
 	}
 	if len(cur.words) == 0 {
-		return nil, refuse("empty pipeline segment")
+		return nil, refuse("empty command segment; remove dangling or repeated separators, or split into separate calls")
 	}
 	segs = append(segs, cur)
 	return segs, nil
