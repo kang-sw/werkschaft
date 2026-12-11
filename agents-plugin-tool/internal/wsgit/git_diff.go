@@ -48,7 +48,7 @@ const DiffJSONByteLimit = 40960
 // byte length. Output at or below the limit is returned unchanged with a
 // zero length.
 func TruncateDiffOutput(output string) (string, bool, int) {
-	return truncateDiffToLimit(output, DiffOutputByteLimit)
+	return truncateDiffToLimit(output, DiffOutputByteLimit, DiffModeFull)
 }
 
 // TruncateDiffResult bounds a result for JSON transport: first the raw
@@ -59,7 +59,7 @@ func TruncateDiffOutput(output string) (string, bool, int) {
 func TruncateDiffResult(result DiffResult) DiffResult {
 	original := result.Output
 	if len(original) > DiffOutputByteLimit {
-		result.Output, result.Truncated, result.OutputBytes = TruncateDiffOutput(original)
+		result.Output, result.Truncated, result.OutputBytes = truncateDiffToLimit(original, DiffOutputByteLimit, result.Mode)
 	}
 	if encodedDiffSize(result) <= DiffJSONByteLimit {
 		return result
@@ -71,7 +71,7 @@ func TruncateDiffResult(result DiffResult) DiffResult {
 	// encoding the search has to account for.
 	fits := func(budget int) bool {
 		probe := result
-		probe.Output, _, _ = truncateDiffToLimit(original, budget)
+		probe.Output, _, _ = truncateDiffToLimit(original, budget, result.Mode)
 		probe.Truncated = true
 		probe.OutputBytes = len(original)
 		return encodedDiffSize(probe) <= DiffJSONByteLimit
@@ -85,7 +85,7 @@ func TruncateDiffResult(result DiffResult) DiffResult {
 			hi = mid - 1
 		}
 	}
-	clipped, _, total := truncateDiffToLimit(original, lo)
+	clipped, _, total := truncateDiffToLimit(original, lo, result.Mode)
 	result.Output, result.Truncated, result.OutputBytes = clipped, true, total
 	return result
 }
@@ -108,28 +108,31 @@ func encodedDiffSize(result DiffResult) int {
 	return compact.Len()
 }
 
-func truncateDiffToLimit(output string, limit int) (string, bool, int) {
+func truncateDiffToLimit(output string, limit int, mode string) (string, bool, int) {
 	total := len(output)
 	if total <= limit {
 		return output, false, 0
 	}
 	// Reserve the notice at its widest plausible digit counts so the final
 	// clip plus notice always fits the limit.
-	reserved := truncationNotice(total, total)
+	reserved := truncationNotice(total, total, mode)
 	budget := limit - len(reserved) - 1
 	if budget < 0 {
 		budget = 0
 	}
 	shown := output[:clipDiffBoundary(output, budget)]
-	clipped := shown + truncationNotice(len(shown), total)
+	clipped := shown + truncationNotice(len(shown), total, mode)
 	if strings.HasSuffix(shown, "\n") {
 		// The clip already ends on a line boundary; skip the blank line.
-		clipped = shown + strings.TrimPrefix(truncationNotice(len(shown), total), "\n")
+		clipped = shown + strings.TrimPrefix(truncationNotice(len(shown), total, mode), "\n")
 	}
 	return clipped, true, total
 }
 
-func truncationNotice(shown, total int) string {
+func truncationNotice(shown, total int, mode string) string {
+	if mode == DiffModeStat || mode == "" {
+		return fmt.Sprintf("\n... [truncated: showing %d of %d bytes; narrow with paths]", shown, total)
+	}
 	return fmt.Sprintf("\n... [truncated: showing %d of %d bytes; narrow with paths or mode=\"stat\"]", shown, total)
 }
 
@@ -164,17 +167,22 @@ func (c Client) Diff(ctx context.Context, root string, opts DiffOptions) (DiffRe
 	}
 	output := string(out)
 	if opts.Range == "" {
-		untracked, err := c.untrackedFiles(ctx, root, opts.Paths)
+		collapse := mode == DiffModeStat && len(opts.Paths) == 0
+		untracked, err := c.untrackedFiles(ctx, root, opts.Paths, collapse)
 		if err != nil {
 			return DiffResult{}, err
 		}
-		output = appendUntrackedDiffOutput(output, mode, untracked)
+		output = appendUntrackedDiffOutput(output, mode, untracked, collapse)
 	}
 	return DiffResult{Mode: mode, Range: opts.Range, Paths: opts.Paths, Output: output}, nil
 }
 
-func (c Client) untrackedFiles(ctx context.Context, root string, paths []string) ([]string, error) {
+func (c Client) untrackedFiles(ctx context.Context, root string, paths []string, collapse bool) ([]string, error) {
 	args := []string{"ls-files", "--others", "--exclude-standard", "-z"}
+	if collapse {
+		// Stop at untracked directory boundaries rather than enumerate their files.
+		args = append(args, "--directory", "--no-empty-directory")
+	}
 	if len(paths) > 0 {
 		args = append(args, "--")
 		args = append(args, paths...)
@@ -221,7 +229,9 @@ func validateRevision(name, value string) error {
 	return nil
 }
 
-func appendUntrackedDiffOutput(output, mode string, untracked []string) string {
+const untrackedStatEntryLimit = 100
+
+func appendUntrackedDiffOutput(output, mode string, untracked []string, collapse bool) string {
 	if len(untracked) == 0 {
 		return output
 	}
@@ -242,10 +252,20 @@ func appendUntrackedDiffOutput(output, mode string, untracked []string) string {
 			b.WriteString("\n")
 		}
 		b.WriteString("Untracked files:\n")
-		for _, path := range untracked {
+		shown := len(untracked)
+		if collapse {
+			shown = min(shown, untrackedStatEntryLimit)
+		}
+		for _, path := range untracked[:shown] {
 			b.WriteString("  ")
 			b.WriteString(path)
+			if collapse && strings.HasSuffix(path, "/") {
+				b.WriteString(" (untracked directory)")
+			}
 			b.WriteString("\n")
+		}
+		if shown < len(untracked) {
+			fmt.Fprintf(&b, "  ... and %d more untracked entries; pass paths to inspect\n", len(untracked)-shown)
 		}
 	}
 	return b.String()

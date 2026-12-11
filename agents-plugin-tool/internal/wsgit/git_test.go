@@ -70,18 +70,18 @@ func TestDiffArgsRejectsUnsupportedMode(t *testing.T) {
 func TestClientDiffStatIncludesUntrackedFiles(t *testing.T) {
 	runner := &sequenceRunner{outs: [][]byte{
 		[]byte(" tracked.go | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n"),
-		[]byte("notes/new.md\x00"),
+		[]byte("notes/\x00"),
 	}}
 	result, err := (Client{Runner: runner}).Diff(context.Background(), "/repo", DiffOptions{Mode: DiffModeStat})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result.Output, "tracked.go | 2 +-") || !strings.Contains(result.Output, "Untracked files:\n  notes/new.md\n") {
+	if !strings.Contains(result.Output, "tracked.go | 2 +-") || !strings.Contains(result.Output, "Untracked files:\n  notes/ (untracked directory)\n") {
 		t.Fatalf("diff output missing tracked or untracked content:\n%s", result.Output)
 	}
 	wantCalls := [][]string{
 		{"diff", "--stat"},
-		{"ls-files", "--others", "--exclude-standard", "-z"},
+		{"ls-files", "--others", "--exclude-standard", "-z", "--directory", "--no-empty-directory"},
 	}
 	for i, want := range wantCalls {
 		if !reflect.DeepEqual(runner.calls[i].args, want) {
