@@ -191,7 +191,7 @@ for line in sys.stdin:
 
 	shutdown := func() {
 		t.Helper()
-		if err := wsdashboard.RequestShutdown(ctx, client, daemon.Endpoint()); err != nil {
+		if err := wsdashboard.RequestShutdown(ctx, client, daemon.Endpoint(), wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 			t.Fatal(err)
 		}
 		daemon.Close()

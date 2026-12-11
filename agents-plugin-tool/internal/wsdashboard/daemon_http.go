@@ -288,6 +288,9 @@ func (d *Daemon) handleShutdown(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if !d.allowShutdown(w, r) {
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"shutting_down": true})
 	fmt.Fprintf(d.log, "dashboard: shutdown requested\n")
 	go d.Close()

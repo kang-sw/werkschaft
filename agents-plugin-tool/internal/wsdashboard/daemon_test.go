@@ -137,7 +137,7 @@ func TestShutdownRequiresTheEndpointToken(t *testing.T) {
 		t.Fatal("daemon stopped on an unauthenticated shutdown")
 	default:
 	}
-	if err := RequestShutdown(context.Background(), testClient(), ep); err != nil {
+	if err := RequestShutdown(context.Background(), testClient(), ep, ShutdownMetadata{CallerVersion: "0.0.0", Intent: ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
 	waitDone(t, d)

@@ -257,10 +257,11 @@ class Daemon {
   }
 
   // Drain only the daemon; live session holders survive app updates.
-  async shutdown() {
+  async shutdown({ callerVersion, intent }) {
     const token = await this.verifiedToken();
     const answer = await request(this.io.fetch, new URL('/shutdown', this.url).href, {
-      method: 'POST', timeoutMs: 5000, headers: { Authorization: `Bearer ${token}` },
+      method: 'POST', timeoutMs: 5000, headers: { Authorization: `Bearer ${token}`,
+        'X-WS-Caller-Version': callerVersion, 'X-WS-Shutdown-Intent': intent },
     });
     if (answer.status !== 202) throw fail('Dashboard shutdown was refused');
   }

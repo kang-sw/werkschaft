@@ -87,7 +87,7 @@ func startCutoverDaemon(t *testing.T, bin string, env []string, dir, wantVersion
 	t.Cleanup(func() {
 		if d.cmd.ProcessState == nil && d.cmd.Process != nil {
 			if ep, err := wsdashboard.ReadEndpoint(dir); err == nil && ep.PID == d.cmd.Process.Pid {
-				_ = wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep)
+				_ = wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual})
 			}
 			done := make(chan error, 1)
 			go func() { done <- d.cmd.Wait() }()
@@ -113,7 +113,7 @@ func startCutoverDaemon(t *testing.T, bin string, env []string, dir, wantVersion
 
 func (d *cutoverDaemon) stop(t *testing.T) {
 	t.Helper()
-	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, d.ep); err != nil {
+	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, d.ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatalf("shutdown %s: %v\nlog:\n%s", d.ep.Version, err, d.out.String())
 	}
 	if err := waitExit(t, d.cmd, 15*time.Second); err != nil {
@@ -1012,7 +1012,7 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(string(body), `"opus"`) {
 		t.Fatalf("prestarted successor Support state = (%d, %s), want opus", code, body)
 	}
-	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, succEP); err != nil {
+	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, succEP, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitExit(t, succCmd, 10*time.Second); err != nil {

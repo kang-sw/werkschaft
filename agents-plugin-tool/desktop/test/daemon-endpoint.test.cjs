@@ -197,9 +197,11 @@ test('health retains replacement metadata and shutdown authenticates daemon-only
   const daemon = await ep.discoverAt(root, io);
   assert.equal(daemon.buildTime, 1700000000123);
   assert.equal(daemon.contentHash, 'a'.repeat(64));
-  await daemon.shutdown();
+  await daemon.shutdown({ callerVersion: '0.55.7', intent: 'pre-update-drain' });
   const shutdown = state.seen.find(r => r.url === '/shutdown');
   assert.equal(shutdown.method, 'POST');
+  assert.equal(shutdown.headers['x-ws-caller-version'], '0.55.7');
+  assert.equal(shutdown.headers['x-ws-shutdown-intent'], 'pre-update-drain');
   assert.equal(shutdown.headers.authorization, `Bearer ${state.token}`);
   assert.equal(state.seen.some(r => r.url === '/shutdown/all'), false);
 });
@@ -222,4 +224,19 @@ test('hung health is aborted by the two-second pre-drain budget', async t => {
   await ready;
   controller.abort(new Error('health timed out'));
   await rejected;
+});
+
+test('shutdown reports policy refusal and full stop sends no version metadata', async t => {
+  const { root, state, io } = await dashboard(t, {
+    route(req, send) {
+      if (req.url === '/shutdown') { send(409, { error: 'newer_daemon_running' }); return true; }
+      if (req.url === '/shutdown/all') { send(202, { shutting_down: true, remaining: [] }); return true; }
+    },
+  });
+  const daemon = await ep.discoverAt(root, io);
+  await assert.rejects(daemon.shutdown({ callerVersion: '0.55.7', intent: 'pre-update-drain' }), /shutdown was refused/);
+  assert.deepEqual(await daemon.fullStop(), { kind: 'stopped' });
+  const fullStop = state.seen.find(r => r.url === '/shutdown/all');
+  assert.equal(fullStop.headers['x-ws-caller-version'], undefined);
+  assert.equal(fullStop.headers['x-ws-shutdown-intent'], undefined);
 });

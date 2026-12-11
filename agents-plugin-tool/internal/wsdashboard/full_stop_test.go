@@ -153,7 +153,7 @@ func TestFullStopReportsRemainingHoldersAndKeepsTheDaemon(t *testing.T) {
 	if list := decodeHolderList(t, serve(f.d, local, http.MethodGet, "/holders", "")); len(list.Holders) != 1 || list.Holders[0].ID != "hjob" {
 		t.Errorf("holders after the incomplete stop = %+v, want hjob only", list.Holders)
 	}
-	if err := RequestShutdown(context.Background(), &http.Client{Timeout: 5 * time.Second}, f.d.Endpoint()); err != nil {
+	if err := RequestShutdown(context.Background(), &http.Client{Timeout: 5 * time.Second}, f.d.Endpoint(), ShutdownMetadata{CallerVersion: "0.0.0", Intent: ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
 	waitDone(t, f.d)
@@ -168,7 +168,7 @@ func TestOrdinaryShutdownLeavesTheHolders(t *testing.T) {
 	holders := newFakeHolders()
 	holders.listing = holderFixtureListing()
 	f := startPageFixture(t, withHolders(holders))
-	if err := RequestShutdown(context.Background(), &http.Client{Timeout: 5 * time.Second}, f.d.Endpoint()); err != nil {
+	if err := RequestShutdown(context.Background(), &http.Client{Timeout: 5 * time.Second}, f.d.Endpoint(), ShutdownMetadata{CallerVersion: "0.0.0", Intent: ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
 	waitDone(t, f.d)
