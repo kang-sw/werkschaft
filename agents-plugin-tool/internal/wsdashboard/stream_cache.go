@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // Shared page renders. Every stream of one page (one session, or the
@@ -45,6 +46,7 @@ import (
 // indexPageData.LAN), so the key carries none.
 type pageKey struct {
 	kind, replyID, lang, theme string
+	boardJSON                  bool
 }
 
 // refreshInputs are what a page's refresh stamp re-reads: the sessions its
@@ -75,7 +77,8 @@ type pageRender struct {
 	assetErr error
 	// board is the topic decomposition of regions[board], computed once in
 	// the shared session render, never per connection.
-	board *boardTopics
+	board     *boardTopics
+	boardJSON *wswhiteboard.BoardProjection
 	// rail is the row decomposition, shared across rail subscribers.
 	rail *keyedRows
 	// tree separates nested agent/peer row inputs once per shared render.

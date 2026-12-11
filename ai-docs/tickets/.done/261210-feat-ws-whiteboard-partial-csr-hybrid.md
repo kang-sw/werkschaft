@@ -9,6 +9,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c6fd9892086eb80f
+completed: 2026-12-11
 ---
 
 # Whiteboard Partial CSR Hybrid: Go Immutable Rich Fragments and TypeScript Keyed DOM Patcher
@@ -175,6 +176,23 @@ interface RenderedFragment {
 - LRU cache eviction test confirming server fragment cache stays within configured byte/entry bounds under churn without leaking stale entries.
 - T0 compatibility unit/handler tests covering all 4 combinations: old client (`topics=1` only) on new server, new client (`board_json_v1=1`) receiving legacy fallback, new-to-new delta commit & failed-write non-advancement, and reconnect with legacy `h=board:...` or mismatched `board_json_rev` forcing a clean JSON snapshot.
 
+### Result (480513a249) - 2026-12-11
+
+- **Landed:**
+  - Wire spine (`1d539b0373`): `agents-plugin-tool/internal/wswhiteboard/board_json.go` DTOs (`BoardJsonSnapshot`, `BoardJsonDelta`, `TopicProjection`, `NodeProjection`, `RenderedFragment`, frame metadata) mirrored by `agents-plugin-tool/frontend/src/board-json/types.ts`; JSON field names are the contract. `BoardJsonDelta.TopicOrder` is a pointer so an emptied board differs from "unchanged".
+  - Projection (`f1ec5da5d2`): `board_projection.go`, `board_nodes.go`, `board_node_keys.go`, `board_bodies.go`, `board_semantics.go` project every topic below `TopicUnit` into keyed immutable node fragments rendered from the same templates SSR uses (`page.tmpl`, `page-history.tmpl`, `page-fold.tmpl` split into named sub-templates without changing legacy bytes). Rich log/item fields stay inside their owning leaf; docs, panels/diffs/mockups, replies and headline/recap slots are independent body fragments so metadata and log mutations reuse unchanged bodies. Hashes are content-addressed and theme-free; observe stages `render/topic-html`, `render/node`, `render/panel-body`, `render/doc-body`, `render/reply-body`, `render/inline-body` instrument the hot path. `RenderUnitsFor` / `renderTopicHTML` stay intact for `topics=1` and full-region SSR.
+  - Source and transport (`8680350688`): `internal/mcp/dashboard_board_json.go` serves the optional JSON projection behind the source-owned memo with a source-wide 32 MiB / 8192-entry dependency-keyed node-fragment LRU (keys include asset revision and external watch stamps); `internal/wsdashboard/board_json.go`, `sse.go`, `stream_ws.go`, `stream_cache.go`, `page_reader.go` negotiate `board_json_v1=1` with a separate `board_json_rev` namespace (`bj1:<hash>.light|.dark` so reconnect proof covers themed frame bytes), emit `board-json-snapshot` / `board-json-delta`, and commit the JSON baseline only after the event write and flush succeed. Sources without JSON support and read failures downgrade the connection to legacy events.
+  - Review repair (`281e2d0fa8`): immutable topic units cache their digest and share their fragment map through a bounded O(topics) board index, so delta work ignores untouched topics; the flat `BoardProjection.Fragments` field became explicit `Fragment`/`Fragments` lookup and flatten methods (all internal readers migrated), and `WithShellHTML` returns a projection-local copy. Legacy `data-th` hashing streams node/body pieces instead of assembling the rich section string (exact SHA-256 parity still reads the changed topic's bytes).
+  - i18n (goal 5): because Go renders every header, control, chip, badge and fold/history label, the client needs only the three `wb.csr.conflict_*` keys; they are exported alongside `js.*` and translated in all 11 locales.
+- **Verification:**
+  - w5090 `go test ./internal/wswhiteboard/ -run BoardJSON`: `TestBoardJSONParityAndLegacyBytes` (independent original-template byte oracle across open/closed topics, folded system runs, all item kinds, assumed overrides, reply-panel pairing, panel diffs, `<ws:wref>` invalidation), `TestBoardJSONWarmMutationAndDelta` (zero `render/topic-html`, zero untouched panel/doc/reply renders for log-append, metadata and item-status mutations), `TestBoardJSONSemanticIdentitiesAndInputs`, `TestBoardJSONNonLazyGapSlotDependencies`, `TestBoardJSONTopicMembershipAndReuse`, `TestBoardJSONMutationWorkIgnoresUntouchedTopics` (5 vs 50 untouched topics: digests 1/1, fragment copies 6/6, node renders 8/8), `TestBoardJSONShellCopyDoesNotMutateSharedUnits`, `TestBoardJSONLegacyHashStreamsRichPieces`: PASS (1.960s).
+  - w5090 `go test ./internal/mcp/ -run 'BoardJSON|DashboardBoard'`: `TestDashboardBoardJSONMutationReuseAndParity`, `TestDashboardBoardJSONNodeLRUBounds` (byte/entry bounds under churn), `TestDashboardBoardJSONWatchAndAssetNamespaces`: PASS (19.319s).
+  - w5090 `go test ./internal/wsdashboard/`: `TestBoardJSONStreams/{sse,ws}` (old client without the capability, new-to-new delta commit, legacy `h=board:` and mismatched `board_json_rev` reconnect forcing a snapshot), `TestBoardJSONUnsupportedSourceStreams/{sse,ws}`, `TestBoardJSONWriteCommitAndThemeIsolation` (failed write does not advance the baseline), `TestBoardJSONClientTranslationSubset`: PASS within the full package run (705.433s, `TestSessionPageFollowsTheLanguageChoice` skipped as a known pre-existing failure).
+  - Full `go vet` on `internal/wswhiteboard`, `internal/wsdashboard`, `internal/mcp` (and `-tags browser` on `internal/wsdashboard`) on the final HEAD: PASS. No non-test Go source has changed since `281e2d0fa8`. Later commits touch only classic assets, browser fixtures and one `-tags browser` Go test. The packages were rerun under `-race` on those Go inputs; results are recorded under Phase 3.
+- **Decisions:**
+  - Cut line (deviation from the literal DTO list in Goal 1, chosen at the spine): instead of structured `EntryProjection` / `ItemProjection` / `HistoryItemProjection` / `ReplyPairFact` data that TypeScript re-renders, Go renders **all** markup as keyed immutable node fragments from the SSR templates (shell nodes carry exactly one `<wb-children></wb-children>` marker; body slots are `<wb-frag data-ref="HASH"></wb-frag>`), and TypeScript owns keyed assembly, ordering and in-place patching. Byte parity with legacy SSR holds by construction (golden test), there are no duplicated template helpers or selector drift in TS, and Goal 3's zero-`renderTopicHTML` invariant still holds because only changed leaves re-render.
+  - Cache keys use explicit derived `EntryView`/input/relation fields; promoted `Entry.MarshalJSON` and `json:"-"` clocks would otherwise silently under-key rendered bytes.
+
 ### Phase 2: Strict TypeScript keyed DOM patcher for metadata, logs, and items with input/IME/iframe preservation (TS + JS adapter)
 
 **Goals:**
@@ -198,6 +216,32 @@ interface RenderedFragment {
 - Conflict-deferral test confirming that settling/deleting the actively edited item preserves draft text and surfaces a conflict indicator until resolved.
 - Atomic-delta rejection and snapshot-recovery tests (stale `base_rev`, missing `content_dict` hash, mid-stream downgrade to legacy HTML fallback).
 
+### Result (480513a249) - 2026-12-11
+
+- **Landed:**
+  - Strict TS core (`19bbaa86e8`): `agents-plugin-tool/frontend/src/board-json.ts` and `frontend/src/board-json/{state,assemble,insert,protect,patch}.ts`, built to a content-hashed `/s/board-json-<hash>.mjs` module advertised by `data-board-json-module`. `state.ts` keeps canonical state separate from per-topic applied projections; protected refs are canonical plus applied, and the unprotected dictionary LRU caps at 4 MiB / 512 entries. Snapshots, deltas and `content_dict` fragments validate atomically before any mutation and return typed rejections. `insert.ts` is the single HTML insertion point (a unit test scans the modules); `patch.ts` is a layout-read-free keyed three-way patcher with read-only pre-flight so fallback happens with zero mutations.
+  - Classic adapter (`d346cc1801`): `internal/wsdashboard/assets/dashboard-board-json.js` plus thin hooks in `dashboard-stream.js`, `dashboard-board.js`, `dashboard-board-virtual.js`, `dashboard-composer-delivery.js`. It validates immediately but applies through 261208's `queueRegionApply` scheduler (hidden holds, dragging, overview and legacy staging), captures immutable topic fragment refs lazily for reconnect/virtual/staging consumers, recovers a rejected delta by reconnecting without the JSON rev, downgrades on legacy board events, and honors the `localStorage['ws.boardJson']==='0'` opt-out. Item settle/delete while a note is being edited defers destructive reconciliation and shows a conflict indicator (`dashboard-board.css`, `wb.csr.conflict_*`).
+  - Boot hardening (`d289f80e3e`): an incomplete or throwing module (missing `createBoardJson` / `createCompositionTracker`) is treated as opt-out so the legacy stream stays usable; module boot waits at most 1500 ms.
+  - Shell patching (`bc10ecbdb5`): shell-only changes (counters, chips) patch shell-owned roots in place instead of forcing a legacy board swap.
+  - Review repair: `de6288e306` rejects referenced nodes with omitted HTML or malformed root/shell/body roles before commit (state, dictionary and revision unchanged; the real adapter reconnects without the rev); `529c206558` indexes direct server children once per shell so locating rows no longer runs a subtree selector per child.
+  - Read-state staging repair (`1aff1f346d`, `c6a7467b08`):
+    - Before patching, the keyed path runs the shared read-state blockers (`boardReadGuards` in `dashboard-board-staging.js`). An update that changes an exposed row's shown bytes therefore stages behind the pending pill exactly as legacy does, and applies through the pill (`boardFlushViewed`) as a keyed patch.
+    - The adapter records pending offers (`boardRecordPending`) and restores `boardLatest` before a legacy fallback, so the fallback offers against the prior canonical input.
+    - Entry-membership changes that cross loaded history pages or system-run boundaries go to the counted `slowReasons.history` legacy lifecycle. An editor, popup or note draft that owns the topic (`boardJsonEditorHeld`) exempts it, because a legacy swap would clobber the protected nodes.
+  - Hydrated history-gap staging (`6622e9e8f0`): the legacy staging shortcut in `boardRenderBlockers` also compares the inert history templates. A rewrite inside a hydrated non-lazy history gap therefore still stages a reader of that row, in both modes.
+  - Input retention (`480513a249`): the lazy legacy-reader getters on each canonical input moved to module-scope helpers (`boardJsonLazyTopic`, `boardJsonLazyAfter`). As closures inside `boardJsonReceive` they shared the V8 context holding the previous input, so every input chained to the one before it.
+  - Debug stats: `window.__wsBoardJsonStats` (snapshots, deltas, patched, deferred, fallback, slow, rejections, downgrades, inserted, mutations, retries, adopted, `slowReasons`, `cache()`).
+- **Verification:**
+  - w5090 `node frontend/build.mjs --install && python3 scripts/generate-package-assets.py` then `npm run verify` (typecheck, generated-asset cleanliness, unit tests): PASS, 2,988 tests, 0 warnings.
+  - `TestBoardJSONGoldenParity` (Go projection vs TS assembly of the golden step fixture `frontend/src/board-json/testdata/golden-steps.json`, no regeneration flag): PASS within the full w5090 `go test ./internal/wsdashboard/` run (705.433s).
+  - w5090 `go test -tags browser ./internal/wsdashboard/ -run '^TestBoardJSON'` (metrics excluded): `TestBoardJSONPatcherBrowser` (per-step DOM-tree parity between the patched live section and legacy SSR topic HTML, with only client-owned draft/pill state normalized, so `<wb:answers>` / `readAnswers` selectors see identical item markup; there is no separate `readAnswers` round-trip test) and `TestBoardJSONLiveBrowser/{sse,ws}` (section/item/input/iframe identity `===`, focus, selection, IME composition, draft option and unsent text preserved across log appends, header/state/ETA and relation-chip updates with zero topic renders; settle/delete conflict deferral; retry; stale-`base_rev` and missing-hash atomic rejection with snapshot recovery; resume; mid-stream downgrade; opt-out; unsupported source): PASS. The Live fixture's deliberate legacy reset is acknowledged through the pill (`82951bc604`) because it stages behind read state.
+  - `TestBoardHistoryGapRewriteBrowser` (legacy and keyed; a reader scrolled to a row hydrated from a non-lazy history gap; the source rewrites that row while the canonical shown rows stay byte-identical): PASS x3 (16.617s). With the `6622e9e8f0` shortcut fix reverted on w5090 it fails at "exposed hydrated history rewrite must stage behind the pending pill (legacy)".
+- **Decisions:**
+  - Framed `<ws:view>` slots route through the existing `boardSheetFrame` lifecycle rather than bypassing the whole topic; the earlier topic-wide bypass suppressed protected-item deletion conflicts.
+  - Goal 3 says "preserving ... staging/read-state guards". The keyed path keeps the shared read-state guard (exposed rows whose shown bytes change stage behind the pill). It replaces legacy's whole-topic editor/popup/note holds with keyed identity protection and conflict deferral, because those holds exist only to stop a legacy swap from replacing the protected nodes.
+  - Residual (minor, cosmetic): when an editor holds a topic while loaded history pages exist and an entry-membership change crosses them, the keyed patch keeps its canonical rows rather than handing off to the history lifecycle's replay. Page and system-run boundaries may then differ from a fresh legacy replay; no content or draft is lost.
+  - Structural cases the keyed patcher does not own (topic order/membership, removed topics, panel version swaps) fall back to the legacy lifecycle and are counted in `slowReasons` (`overview`, `coalesced`, `missing`, `virtual`, `framePending`, `shell`, `order`, `removed`, `panelVersion`, `history`, `projection`) so regressions are observable.
+
 ### Phase 3: Immutable rich-panel & reply reuse, pairing/history/sheet integration, and measured acceptance (Go + TS + Playwright)
 
 **Goals:**
@@ -218,3 +262,68 @@ interface RenderedFragment {
 - Playwright tests covering reply-panel pairing transitions (anchor uniqueness for `eN`/`pN`), fullscreen sheet open during same-topic log append (iframe identity `===` and sheet dimensions preserved) and during panel version update (double-buffer swap preserved), deep-link navigation into deferred/folded history, closed-topic pagination persistence across stream deltas, `data-relay` image loading, and Mermaid/math fragments hydrating once on insertion while staying untouched (no re-render) when reused across deltas.
 - Full 4-combination T0 end-to-end compatibility suite (SSE + WebSocket) and `go test -race` across affected Go packages (`internal/wswhiteboard`, `internal/wsdashboard`, `internal/mcp`).
 - Recorded before/after acceptance metrics table in the Phase 3 `### Result` section covering server render counts, delta bytes, parsed DOM nodes, iframe/focus/scroll stability, and memory bounds.
+
+### Result (480513a249) - 2026-12-11
+
+- **Landed:**
+  - Rich integration (`dca5915069`..`bc10ecbdb5`): `frontend/src/board-json/{insert,patch,rich,shell,unchanged}.ts` wire `panel`, `panel_diff`, `reply` and `framed_doc` body fragments through the single `insert.ts` helper, which hydrates Mermaid/math only on newly inserted roots. Retained bodies are keyed by owner + slot position + ref, so equal-content replies keep their own bodies across pair/unpair. Framed docs use the existing `boardSheetFrame` sheet/double-buffer lifecycle; panel version swaps stay on that lifecycle and are counted as `slowReasons.panelVersion`. Unchanged keyed branches skip browser-owned hydrated history.
+  - Production acceptance fixes (`f82b914752`): unchanged virtual placeholders are skipped via their retained `data-th` instead of forcing fallback, and the production `<template data-history-images data-board-incarnation>` shell marker has explicit shell ownership with in-place attribute updates.
+  - Fixture repair: `board_panel_fullscreen_mermaid_browser_test.go` previously stubbed every `.mjs` as `export {}`; it now serves the real module (`d289f80e3e`), and the adapter treats an incomplete module as opt-out.
+  - Measured acceptance (`b337569093`): `internal/wsdashboard/board_json_metrics_browser_test.go` + `testdata/board-json-metrics.browser.cjs` drive one build/daemon in both client modes over both transports. Duration and post-GC heap rows are opt-in via the allowlisted `WS_BOARD_JSON_METRICS=1`; structural invariants (zero topic renders, zero slow fallback, marker and virtual-placeholder retention, iframe/input identity, LRU bounds) assert without it.
+  - Acceptance follow-up (`480513a249`): updates that stage behind read state are released through the pill in both modes, and the staged count is reported. A structural assertion, run in every mode, keeps JSON post-GC heap growth across the sustained churn within 1.5 MiB of legacy. Its first measured run exposed a retained input chain, now fixed (Phase 2 Result).
+- **Verification:**
+  - w5090 `go test -tags browser ./internal/wsdashboard/ -run '^(TestBoardJSON|TestBoardHistoryGapRewriteBrowser|TestBoardPanelFullscreenMermaidBrowser)' -skip '^TestBoardJSONMetricsBrowser$'` on the final HEAD: PASS (105.240s; Live 39.12s, Rich 44.24s, gap rewrite 5.19s, fullscreen Mermaid 8.38s, 0 warning lines). `go test -tags browser ./internal/mcp/ -run '^TestDashboardHistoryWaterfallBrowser$'`: PASS (58.56s; also PASS twice with `-count=2` at 57.12s and 57.94s on `116f85f550`, whose only later change is the adapter getter fix). `TestBoardJSONRichBrowser` covers reply/panel pair and unpair reusing bodies with unique `eN`/`pN` anchors and zero slow updates; a fullscreen sheet kept (`===` shell and iframe, same width/height, zero reloads) across a same-topic append; a panel version update painting the double buffer at the final sheet dimensions; historical-version and deferred/folded-history deep links opening their disclosures; metadata deltas with zero board layout reads and hydrated history untouched; `item-`/`check-` navigation on the keyed path; closed-topic pagination retained across a delta; one `data-relay` image request with the frame reused on append; Mermaid/math hydrated once and untouched (0 mutations) on reuse; virtual churn keeping at most 20 collapsed topics and the unprotected cache within 512 entries / 4 MiB; and incomplete/throwing modules matching opt-out legacy staging.
+  - w5090 `WS_BOARD_JSON_METRICS=1 go test -tags browser -count=1 -timeout 60m ./internal/wsdashboard/ -run '^TestBoardJSONMetricsBrowser$' -v` on the final HEAD (`exec_secluding-whisking-grueling`): PASS (1391.21s, 0 warning lines). With the getter fix reverted on w5090, an unmeasured run fails the new heap assertion ("ws JSON post-GC heap stays flat under sustained churn: 13418892/22959720/26991704 vs legacy 12719704/16812888/17125580").
+  - w5090 `go test -race -count=1 ./internal/wswhiteboard/ ./internal/wsdashboard/ ./internal/mcp/ -skip TestSessionPageFollowsTheLanguageChoice`, with the Playwright environment exported, on the final Go inputs: PASS (wswhiteboard 1057.057s, wsdashboard 2079.551s, mcp 894.943s; 0 `DATA RACE`, 0 warning lines). An earlier race run on `bc10ecbdb5` lacked that environment and is superseded.
+  - Timing parity: full `go test ./internal/wswhiteboard/` took 852.253s on HEAD vs 850.720s on base `945b33ff14`.
+  - `npm run verify` on the final HEAD: PASS (2,988 tests, 0 failed, 0 skipped). Its only warning lines are npm's `install-scripts` notice for esbuild's postinstall and test names containing "warn".
+  - Broad w5090 `-tags browser` regression check on the final HEAD, run solo (`exec_dispersal-plant-cheating`). With the same filter as the base reference run (`-run '(?i)(board|stream|answers|frame)'`, skipping `TestHeadRenameScript`, `TestFileCardScrollBrowser`, `TestSessionPageFollowsTheLanguageChoice`, plus `TestBoardJSONMetricsBrowser`, which is covered above), HEAD has 26 FAIL lines (tests and subtests). All 26 are among base `945b33ff14`'s 27, none is new, `TestBoardTopicUnitsBrowser` passes on HEAD, and there are 0 warning lines. An earlier full-package run under contention had failed 70 tests outside that filter (companion, conversation, files, gallery, landing, login gate, HUD and others). Rerun solo, 68 of them fail on HEAD and the same 68 fail on base, so none is caused by this branch. No complete full-package run was obtained: the contended run hit its 80-minute go timeout at `TestRailActionsBrowser`, and a later solo run was stopped once the base reference turned out to cover only the filtered set. Tests outside the filter and outside those 70 were not rerun on the final HEAD.
+  - T0 four-combination matrix, SSE and WebSocket: new client + JSON server (`TestBoardJSONLiveBrowser/{sse,ws}`, `TestBoardJSONStreams/{sse,ws}`); new client + source without JSON support falls back to legacy (`TestBoardJSONLiveBrowser`, `TestBoardJSONUnsupportedSourceStreams/{sse,ws}`); opted-out client + JSON server (`TestBoardJSONLiveBrowser` opt-out scenario); old client without the capability + new server (`TestBoardJSONStreams` legacy connection). All PASS.
+  - Acceptance metrics (final HEAD). Setup: 10 history-heavy topics x 180 logs x 3 panel versions, real folds/gaps, mounted `<ws:view>` frames and a composing note editor; N=12 updates per kind plus 300 sustained metadata updates per mode and transport. WS rows shown; SSE matches within a few bytes (SSE counts event data only, WS includes the JSON envelope). Updates that stage behind read state are released through the pending pill, so every sample measures a visibly applied update.
+
+    | Metric (per update unless noted) | Legacy `topics=1` | `board_json_v1=1` |
+    | --- | --- | --- |
+    | `renderTopicHTML` calls, log / metadata / item | 1.0 / 1.0 / 1.0 | 0.0 / 0.0 / 0.0 |
+    | Topic HTML avg ms, log / metadata / item | 2.6 / 2.9 / 2.2 | 0 |
+    | `render/node` calls, log / metadata / item | 23.0 / 23.0 / 19.4 | 6.0 / 2.0 / 4.9 |
+    | Panel-body renders | 0 | 0 |
+    | Delta payload B, log (WS / SSE) | 34073 / 34041 | 13129 / 13093 |
+    | Delta payload B, metadata (WS / SSE) | 34395 / 34363 | 9926 / 9890 |
+    | Delta payload B, item (WS / SSE) | 24594 / 24562 | 13438 / 13402 |
+    | Updates staged behind the pill (of 12), log / metadata / item | 12 / 12 / 12 | 12 / 0 / 11 |
+    | Inserted nodes, log / metadata / item | 716.1 / 728.3 / 543.2 | 80.3 / 34.3 / 105.3 |
+    | DOM mutation records, log / metadata / item | 377.6 / 379.4 / 382.6 | 202.4 / 114.0 / 205.8 |
+    | Keyed patcher's own inserted / mutations, log / metadata / item | n/a | 3.1 / 14.8, 0.2 / 7.3, 2.8 / 9.9 |
+    | JSON patched / slow | n/a | 1.0 / 0.0 (`slowReasons` all zero) |
+    | iframe / focus / selection / IME retained (336 updates) | yes / yes / yes / yes | yes / yes / yes / yes |
+    | Max scrollTop / reading-anchor drift | 0 px / 0 px | 0 px / 0 px |
+    | First load: navigation to populated + initial stream, WS / SSE | 1664.8 / 1507.4 ms | 1499.3 / 1265.3 ms |
+    | Initial transfer (cold cache), WS / SSE | 18490877 / 18463931 B | 18803106 / 18774799 B |
+    | Post-GC JS heap start / mid / end, WS | 12.74 / 16.84 / 17.20 MB | 13.35 / 17.54 / 17.47 MB |
+    | Post-GC JS heap start / mid / end, SSE | 12.62 / 16.75 / 17.14 MB | 13.35 / 17.45 / 17.40 MB |
+    | Client fragment cache peak (total) | n/a | 1982878 B / 683 entries |
+    | Unprotected LRU peak (caps 4 MiB / 512) | n/a | 1750688 B / 512 entries |
+    | Cache at end | n/a | 171 protected + 512 unprotected, 254 evictions |
+
+  - Staging and DOM counts:
+    - Log and item updates move the visible `current` row of the read topic, so the shared read-state guard stages them in both modes.
+    - Legacy also stages metadata updates, because the fixture keeps a composing note editor open and legacy holds the whole topic for it. The keyed path patches them in place.
+    - Released keyed updates are still single keyed patches (patched 1.0, slow 0).
+    - The rest of the observed `#bcol` records is non-patcher work around the apply. Compared with the direct log/item apply measured on `281e2d0fa8` before the read-state guard (115.1 / 120.7 records), staging plus pill release adds about 85-87 records per update. Its composition was not broken down further.
+  - Memory: before `480513a249`, the same measured run on `116f85f550` ended at 26.98 MB (WS) and 26.80 MB (SSE) JSON post-GC heap. A 30-sample diagnostic showed about +0.92 MB per 30 metadata updates, from the retained input chain. After the fix the JSON heap stays flat through the churn (end below mid) and ends within 0.3 MB of legacy.
+  - First-load regression is bounded and reported, not gated, and is noise-dominated on w5090:
+
+    | Run | WS | SSE |
+    | --- | --- | --- |
+    | This run | -165.5 ms | -242.1 ms |
+    | `116f85f550` | +582.2 ms | -33.2 ms |
+    | `281e2d0fa8` | +253.5 ms | -30.7 ms |
+    | `b337569093` | +587 ms | +59 ms |
+
+    The cost was not profiled separately; the module fetch and canonical-state setup are the new first-load work. Module boot is capped at 1500 ms before legacy takes over. Initial transfer grows by about 1.7%.
+  - Wire bytes come from CDP received payloads; topic duration runs from the `render/topic-html` observer until the render closure returns.
+- **Decisions:**
+  - Structural fallbacks (panel version swap, order, removed topics, history fallback) stay on the legacy lifecycle and are counted in `slowReasons` rather than reimplemented in TS; the measured mutation kinds never hit them.
+  - The metrics fixture releases staged updates through the existing pill control instead of suppressing the read-state guard. The guard is product behavior required by Phase 2 Goal 3, and the release path is the one a reader uses.
+  - Hard-bounded client memory applies to the unprotected LRU; fragments referenced by canonical or applied state are protected and released by virtual-topic eviction (`forgetApplied`), aligned with 261208's 20-topic virtual LRU and frame soft cap.
+  - No native Windows measurement was taken; all numbers come from w5090 headless Chromium.

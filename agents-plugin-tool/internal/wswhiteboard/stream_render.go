@@ -87,4 +87,10 @@ func foldText(markup string) string {
 // ReplyHTML renders a reply body as the board's compact block Markdown:
 // every authored tag escaped but ws:wref references, so no panel embed or
 // ws:view can run.
-func (d entryData) ReplyHTML() template.HTML { return d.Page.Block(d.Text) }
+func (d entryData) ReplyHTML() template.HTML {
+	if f, ok := d.Page.bodySlots["reply:"+d.ID]; ok {
+		return fragmentSlot(f)
+	}
+	d.Page.observeRender("render/reply-body")
+	return d.Page.Block(d.Text)
+}

@@ -303,6 +303,13 @@
       return (!admit || admit(p)) && (!w || !w.rendered || w.rendered(p)) && (!p.classList.contains("doc-frame") || !p.closest(".entry-panel"));
     });
   }
+  // Inert history pages compared by bytes. A row hydrated from one is mounted
+  // but absent from the shown rows, so only unchanged pages may skip the
+  // exposure check: a rewrite inside a page must still stage a reader of it.
+  function boardSameInert(a, b) {
+    var x = q("template", a), y = q("template", b);
+    return x.length === y.length && x.every(function (t, i) { return t.innerHTML === y[i].innerHTML; });
+  }
   function boardPanelKey(n) { return n.id || n.getAttribute("data-key") || n.getAttribute("data-entry") || n.getAttribute("data-doc-key"); }
   function boardPanelMap(list) {
     var m = new Map();
@@ -319,6 +326,12 @@
     // A maximized individual panel is already the user's deliberate full-screen
     // target. Its bytes may follow the stream; topic cards and every other
     // exposed panel remain blockers so their scroll/input protections stay put.
+    var before = incoming && boardPanelNodes(old, true), after = incoming && boardPanelNodes(incoming, true);
+    // Metadata-only updates cannot change any exposed row. Avoid measuring
+    // the board viewport when the canonical shown bytes and the inert history
+    // pages (the source of hydrated rows) are all unchanged.
+    if (incoming && before.length === after.length && before.every(function (p, i) { return p.outerHTML === after[i].outerHTML; }) &&
+      boardSameInert(old, incoming)) return [];
     var max = live.querySelector(".entry-panel[data-max]");
     function follows(p) {
       var owner = p.closest("[data-panel]");
@@ -330,7 +343,7 @@
       var allExposed = boardLivePanels(live).some(boardExposed);
       return exposed.length ? exposed : allExposed ? [] : boardExposed(live) ? [live] : [];
     }
-    var before = boardPanelNodes(old, true), after = boardPanelNodes(incoming, true), was = boardPanelMap(before), now = boardPanelMap(after);
+    var was = boardPanelMap(before), now = boardPanelMap(after);
     var changed = exposed.filter(function (p) {
       var key = boardPanelKey(p), a = was.get(key), b = now.get(key);
       return !a || !b || a.outerHTML !== b.outerHTML;
@@ -443,6 +456,25 @@
       if (k && keys.indexOf(k) < 0) keys.push(k);
     });
     return keys;
+  }
+  // Keyed updates protect editors themselves; only the shared read-state
+  // blockers hold their topic bytes behind the pill.
+  function boardReadGuards(input) {
+    var pending = Object.create(null);
+    if (boardRelease) return pending;
+    return boardWithSnap(function () {
+      function check(k, live) {
+        if (boardImmediate[k] || !live || live.hasAttribute("data-wb-virtual")) return;
+        var old = boardRendered && boardRendered.topics[k], next = input.topics[k];
+        if (!old || !next || topicSeen(old) === topicSeen(next)) return;
+        var blockers = boardRenderBlockers(live, old, next);
+        if (blockers.length) pending[k] = blockers;
+      }
+      boardGuards().forEach(function (k) { check(k, anchorNode("t:" + k)); });
+      var docked = window.WsCards && window.WsCards.docked ? window.WsCards.docked() : [];
+      docked.forEach(function (n) { if (boardExposed(n)) check(topicKey(n), n); });
+      return pending;
+    });
   }
   function boardStageSnap(input) {
     boardPending = Object.create(null);

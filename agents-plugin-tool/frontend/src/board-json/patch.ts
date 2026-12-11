@@ -1,0 +1,1421 @@
+import {
+  type NodeKind,
+  type NodeProjection,
+  type RenderedFragment,
+  type TopicProjection,
+} from "./types.ts";
+import { assembleNode, substituteSlots, validateTh } from "./assemble.ts";
+import {
+  appendHTML,
+  insertBeforeHTML,
+  parseSanitizedHTML,
+  replaceChildrenHTML,
+  replaceNodeHTML,
+  type HydrateFn,
+} from "./insert.ts";
+import {
+  CONFLICT_CLASS,
+  ensureConflictIndicator,
+  removeConflictIndicator,
+  type ConflictKind,
+  type IsProtectedFn,
+  type TranslateFn,
+} from "./protect.ts";
+import type { FragmentLookup } from "./state.ts";
+import { richInsertion } from "./rich.ts";
+import { unchangedBranches } from "./unchanged.ts";
+import type { PrepareFn } from "./insert.ts";
+
+export type ReplaceSlotFn = (
+  host: Element,
+  newFragment: RenderedFragment,
+  oldFragment: RenderedFragment | undefined,
+  defaultReplace: () => Element[],
+) => Element[] | void;
+
+export interface ConflictInfo {
+  readonly key: string;
+  readonly kind: ConflictKind;
+  readonly element: Element;
+}
+
+export type PatchStatus = "patched" | "deferred" | "fallback";
+
+export interface PatchResult {
+  readonly status: PatchStatus;
+  readonly deferred: string[];
+  readonly conflicts: ConflictInfo[];
+  readonly inserted: Element[];
+  readonly mutations: number;
+}
+
+export interface PatchTopicInternalResult extends PatchResult {
+  readonly appliedProjection: TopicProjection | null;
+}
+
+export interface PatchTopicOptions {
+  readonly hydrate?: HydrateFn;
+  readonly isProtected: IsProtectedFn;
+  readonly wsT: TranslateFn;
+  readonly replaceSlot?: ReplaceSlotFn;
+  readonly forceKeys?: ReadonlySet<string>;
+  readonly onDismissConflict?: (key: string) => void;
+}
+
+const SHELL_KINDS: ReadonlySet<NodeKind> = new Set([
+  "topic",
+  "stream",
+  "row",
+  "fold",
+  "asks",
+  "group",
+]);
+
+const CLIENT_STATE_ATTRS: ReadonlySet<string> = new Set([
+  "open",
+  "aria-expanded",
+  "aria-pressed",
+  "hidden",
+  "data-no",
+]);
+
+const NTH_CHILD_PATTERN = /^(.*):nth-child\((\d+)\)$/;
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
+export function isShellKind(kind: NodeKind): boolean {
+  return SHELL_KINDS.has(kind);
+}
+
+function isWbChildren(node: Node | null): boolean {
+  return node !== null && node.nodeType === 1 && (node as Element).localName === "wb-children";
+}
+
+function isWbFrag(node: Node | null): node is Element {
+  return node !== null && node.nodeType === 1 && (node as Element).localName === "wb-frag";
+}
+
+function isSlotHost(el: Element): string | null {
+  if (el.childNodes.length !== 1) return null;
+  const only = el.firstChild;
+  if (!isWbFrag(only)) return null;
+  return only.getAttribute("data-ref");
+}
+
+function isClientOnlyElement(node: Node): boolean {
+  if (node.nodeType !== 1) return false;
+  const el = node as Element;
+  const cl = el.classList;
+  return (
+    cl.contains(CONFLICT_CLASS) ||
+    cl.contains("bpc-pending-pill") ||
+    cl.contains("sheet-width") ||
+    cl.contains("doc-frame-next")
+  );
+}
+
+function splitClasses(raw: string | null): string[] {
+  if (!raw) return [];
+  return raw.trim().split(/\s+/).filter(Boolean);
+}
+
+function hasOwn(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+interface ShellStructure {
+  readonly root: Element;
+  readonly hostPath: number[];
+  readonly host: Element;
+  readonly markerIndex: number;
+  readonly prefixElements: number;
+}
+
+function inspectShellFragment(doc: Document, html: string): ShellStructure | null {
+  const frag = parseSanitizedHTML(doc, html);
+  const root = frag.firstElementChild;
+  if (!root || root.nextElementSibling !== null) return null;
+
+  const path: number[] = [];
+  let cur: Element = root;
+  while (true) {
+    let foundDirect = -1;
+    let elemBefore = 0;
+    for (let i = 0; i < cur.childNodes.length; i++) {
+      const ch = cur.childNodes[i]!;
+      if (isWbChildren(ch)) {
+        foundDirect = i;
+        break;
+      }
+      if (ch.nodeType === 1) elemBefore++;
+    }
+    if (foundDirect >= 0) {
+      return { root, hostPath: path, host: cur, markerIndex: foundDirect, prefixElements: elemBefore };
+    }
+    let nextWrapperIdx = -1;
+    let nextWrapper: Element | null = null;
+    for (let i = 0; i < cur.children.length; i++) {
+      const ch = cur.children[i]!;
+      if (ch.querySelector("wb-children") !== null) {
+        if (nextWrapper !== null) return null;
+        nextWrapper = ch;
+        nextWrapperIdx = i;
+      }
+    }
+    if (!nextWrapper) return null;
+    path.push(nextWrapperIdx);
+    cur = nextWrapper;
+  }
+}
+
+function resolveLiveShellHost(liveRoot: Element, hostPath: readonly number[]): Element | null {
+  let cur: Element = liveRoot;
+  for (const idx of hostPath) {
+    const next = cur.children[idx];
+    if (!next) return null;
+    cur = next;
+  }
+  return cur;
+}
+
+
+const INDEXED_ATTRIBUTES = ["id", "data-row", "data-key", "data-history-item"] as const;
+
+/** Index direct children once. Unsupported CSS retains the native selector path. */
+function indexDirectElements(elements: readonly Element[]): (selector: string) => Element[] | null {
+  const byToken = new Map<string, Element[]>();
+  const tokensByElement = new Map<Element, Set<string>>();
+  for (const el of elements) {
+    if (isClientOnlyElement(el)) continue;
+    const tokens = new Set<string>(["tag:" + el.localName]);
+    for (const cls of splitClasses(el.getAttribute("class"))) tokens.add("class:" + cls);
+    for (const attr of INDEXED_ATTRIBUTES) {
+      const value = el.getAttribute(attr);
+      if (value !== null) tokens.add("attr:" + attr + "=" + value);
+    }
+    tokensByElement.set(el, tokens);
+    for (const token of tokens) {
+      let bucket = byToken.get(token);
+      if (!bucket) { bucket = []; byToken.set(token, bucket); }
+      bucket.push(el);
+    }
+  }
+  return (selector) => {
+    const tokens: string[] = [];
+    let remaining = selector;
+    const tag = /^[a-zA-Z][\w-]*/.exec(remaining);
+    if (tag) { tokens.push("tag:" + tag[0].toLowerCase()); remaining = remaining.slice(tag[0].length); }
+    while (remaining) {
+      const named = /^([.#])([_a-zA-Z][\w-]*)/.exec(remaining);
+      if (named) {
+        tokens.push(named[1] === "." ? "class:" + named[2] : "attr:id=" + named[2]);
+        remaining = remaining.slice(named[0].length);
+        continue;
+      }
+      const attr = /^\[(id|data-row|data-key|data-history-item)="([^"\\]*)"\]/.exec(remaining);
+      if (!attr) return null;
+      tokens.push("attr:" + attr[1] + "=" + attr[2]);
+      remaining = remaining.slice(attr[0].length);
+    }
+    if (!tokens.length) return null;
+    let candidates: Element[] | undefined;
+    for (const token of tokens) {
+      const bucket = byToken.get(token);
+      if (!bucket) return [];
+      if (!candidates || bucket.length < candidates.length) candidates = bucket;
+    }
+    return candidates!.filter(el => tokens.every(token => tokensByElement.get(el)!.has(token)));
+  };
+}
+
+interface LocatedShell {
+  readonly element: Element;
+  readonly host: Element;
+  readonly prefixElements: number;
+  readonly childElements: Map<string, Element>;
+}
+
+/**
+ * Pure read-only pre-flight locate pass across the prev tree.
+ * Returns null if any expected node cannot be located unambiguously,
+ * ensuring fallback leaves the DOM completely untouched.
+ */
+function locatePrevTree(
+  section: Element,
+  prev: TopicProjection,
+  dict: FragmentLookup,
+  unchanged: ReadonlySet<string>,
+): { nodes: Map<string, Element>; shells: Map<string, LocatedShell> } | null {
+  const doc = section.ownerDocument;
+  const rootNode = prev.nodes[prev.root];
+  if (!rootNode || !isShellKind(rootNode.kind)) return null;
+  if (!section.matches(rootNode.match)) return null;
+
+  const nodes = new Map<string, Element>();
+  const shells = new Map<string, LocatedShell>();
+
+  const walk = (key: string, liveEl: Element): boolean => {
+    const node = prev.nodes[key];
+    if (!node) return false;
+    nodes.set(key, liveEl);
+    if (!isShellKind(node.kind) || unchanged.has(key)) return true;
+
+    const frag = dict.get(node.ref);
+    if (!frag) return false;
+    const structure = inspectShellFragment(doc, frag.html ?? "");
+    if (!structure) return false;
+    const host = resolveLiveShellHost(liveEl, structure.hostPath);
+    if (!host) return false;
+
+    const childKeys = node.children ?? [];
+    const childElements = new Map<string, Element>();
+    const claimed = new Set<Element>();
+
+    // Server element children inside host (skip static prefix and conflict bars).
+    const allDirectElems = Array.from(host.children);
+    const indexedMatches = indexDirectElements(allDirectElems);
+    const serverElems: Element[] = [];
+    for (let i = structure.prefixElements; i < allDirectElems.length; i++) {
+      const candidate = allDirectElems[i]!;
+      if (isClientOnlyElement(candidate)) continue;
+      serverElems.push(candidate);
+    }
+
+    // Pass 1: locate all non-positional children first so positional resolution
+    // cannot collide with unique-selector siblings.
+    const positional: Array<{ index: number; key: string; baseSelector: string; nth: number; fullMatch: string }> = [];
+    for (let i = 0; i < childKeys.length; i++) {
+      const ck = childKeys[i]!;
+      const childNode = prev.nodes[ck];
+      if (!childNode) return false;
+      const nthMatch = NTH_CHILD_PATTERN.exec(childNode.match);
+      if (nthMatch) {
+        positional.push({
+          index: i,
+          key: ck,
+          baseSelector: nthMatch[1]!,
+          nth: Number(nthMatch[2]),
+          fullMatch: childNode.match,
+        });
+        continue;
+      }
+      let matches: Element[];
+      try {
+        matches = (indexedMatches(childNode.match) ?? Array.from(host.querySelectorAll(`:scope > ${childNode.match}`))).filter(
+          (el) => !isClientOnlyElement(el),
+        );
+      } catch {
+        return false;
+      }
+      if (matches.length !== 1) return false;
+      const found = matches[0]!;
+      if (claimed.has(found)) return false;
+      claimed.add(found);
+      childElements.set(ck, found);
+    }
+
+    // Pass 2: locate positional (:nth-child) children.
+    for (const item of positional) {
+      let chosen: Element | null = null;
+      // Exact server-order position first (handles both clean DOM and shifted
+      // DOM when a deferred sibling was retained in prev).
+      const byOrder = serverElems[item.index];
+      if (byOrder && !claimed.has(byOrder)) {
+        try {
+          if (item.baseSelector === "" || byOrder.matches(item.baseSelector)) {
+            chosen = byOrder;
+          }
+        } catch {
+          return false;
+        }
+      }
+      // Fallback to exact :scope > match when prefix counts differ but selector is unique.
+      if (!chosen) {
+        try {
+          const direct = Array.from(host.querySelectorAll(`:scope > ${item.fullMatch}`)).filter(
+            (el) => !isClientOnlyElement(el) && !claimed.has(el),
+          );
+          if (direct.length === 1) {
+            chosen = direct[0]!;
+          } else {
+            return false;
+          }
+        } catch {
+          return false;
+        }
+      }
+      if (claimed.has(chosen)) return false;
+      claimed.add(chosen);
+      childElements.set(item.key, chosen);
+    }
+
+    shells.set(key, {
+      element: liveEl,
+      host,
+      prefixElements: structure.prefixElements,
+      childElements,
+    });
+
+    for (const ck of childKeys) {
+      const childEl = childElements.get(ck);
+      if (!childEl || !walk(ck, childEl)) return false;
+    }
+    return true;
+  };
+
+  if (!walk(prev.root, section)) return null;
+  return { nodes, shells };
+}
+
+/**
+ * Check whether reordering surviving children in any shared shell would require
+ * moving a protected element (i.e. two protected siblings inverted relative order).
+ */
+function findProtectedReorderConflict(
+  prev: TopicProjection,
+  next: TopicProjection,
+  located: { shells: Map<string, LocatedShell> },
+  isProtected: IsProtectedFn,
+  forceKeys?: ReadonlySet<string>,
+): string[] | null {
+  const checkShell = (key: string): string[] | null => {
+    const prevNode = prev.nodes[key];
+    const nextNode = next.nodes[key];
+    if (!prevNode || !nextNode || !isShellKind(prevNode.kind) || !isShellKind(nextNode.kind)) {
+      return null;
+    }
+    const loc = located.shells.get(key);
+    if (!loc) return null;
+
+    const prevKeys = prevNode.children ?? [];
+    const nextKeys = nextNode.children ?? [];
+    const prevIndex = new Map<string, number>();
+    for (let i = 0; i < prevKeys.length; i++) {
+      prevIndex.set(prevKeys[i]!, i);
+    }
+
+    let lastProtectedDomPos = -1;
+    const inverted: string[] = [];
+    for (const nk of nextKeys) {
+      const domPos = prevIndex.get(nk);
+      if (domPos === undefined) continue;
+      const el = loc.childElements.get(nk);
+      if (el && !forceKeys?.has(nk) && isProtected(el)) {
+        if (domPos < lastProtectedDomPos) {
+          inverted.push(nk);
+        } else {
+          lastProtectedDomPos = domPos;
+        }
+      }
+    }
+    if (inverted.length > 0) return inverted;
+
+    for (const nk of nextKeys) {
+      if (prevIndex.has(nk)) {
+        const sub = checkShell(nk);
+        if (sub) return sub;
+      }
+    }
+    return null;
+  };
+
+  return checkShell(prev.root);
+}
+
+/**
+ * Longest increasing subsequence on index-annotated items, returning the kept keys.
+ */
+function lisKeys(items: Array<{ key: string; pos: number }>): Set<string> {
+  const n = items.length;
+  const kept = new Set<string>();
+  if (n === 0) return kept;
+  const tails: number[] = [];
+  const prevIdx: number[] = new Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    const val = items[i]!.pos;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (items[tails[mid]!]!.pos < val) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prevIdx[i] = tails[lo - 1]!;
+    tails[lo] = i;
+  }
+  let cur = tails[tails.length - 1];
+  while (cur !== undefined && cur >= 0) {
+    kept.add(items[cur]!.key);
+    cur = prevIdx[cur];
+  }
+  return kept;
+}
+
+/**
+ * Compute stationary surviving keys so that every protected key stays fixed
+ * (assuming protected keys' DOM positions are strictly increasing) and non-protected
+ * moves are minimized via segmented LIS.
+ */
+function computeStationaryKeys(
+  surviving: Array<{ key: string; pos: number; locked: boolean }>,
+): Set<string> {
+  const stationary = new Set<string>();
+  const lockedIndices: number[] = [];
+  for (let i = 0; i < surviving.length; i++) {
+    if (surviving[i]!.locked) {
+      lockedIndices.push(i);
+      stationary.add(surviving[i]!.key);
+    }
+  }
+  if (lockedIndices.length === 0) {
+    return lisKeys(surviving);
+  }
+
+  // Run LIS on free items within each bounded interval between consecutive locked items.
+  const bounds: Array<{ start: number; end: number; minPos: number; maxPos: number }> = [];
+  let segStart = 0;
+  let minPos = -1;
+  for (const li of lockedIndices) {
+    const maxPos = surviving[li]!.pos;
+    bounds.push({ start: segStart, end: li, minPos, maxPos });
+    segStart = li + 1;
+    minPos = maxPos;
+  }
+  bounds.push({ start: segStart, end: surviving.length, minPos, maxPos: Number.POSITIVE_INFINITY });
+
+  for (const b of bounds) {
+    const eligible: Array<{ key: string; pos: number }> = [];
+    for (let i = b.start; i < b.end; i++) {
+      const item = surviving[i]!;
+      if (item.pos > b.minPos && item.pos < b.maxPos) {
+        eligible.push({ key: item.key, pos: item.pos });
+      }
+    }
+    for (const k of lisKeys(eligible)) {
+      stationary.add(k);
+    }
+  }
+  return stationary;
+}
+
+function morphAttributes3Way(
+  liveEl: Element,
+  oldEl: Element,
+  newEl: Element,
+  skipAttrs?: ReadonlySet<string>,
+): number {
+  let mutations = 0;
+  const names = new Set<string>();
+  for (let i = 0; i < oldEl.attributes.length; i++) {
+    names.add(oldEl.attributes[i]!.name);
+  }
+  for (let i = 0; i < newEl.attributes.length; i++) {
+    names.add(newEl.attributes[i]!.name);
+  }
+
+  for (const name of names) {
+    if (skipAttrs?.has(name)) continue;
+    const oldVal = oldEl.getAttribute(name);
+    const newVal = newEl.getAttribute(name);
+    if (oldVal === newVal) continue;
+
+    if (name === "class") {
+      const oldSet = new Set(splitClasses(oldVal));
+      const newSet = new Set(splitClasses(newVal));
+      for (const tok of oldSet) {
+        if (!newSet.has(tok) && liveEl.classList.contains(tok)) {
+          liveEl.classList.remove(tok);
+          mutations++;
+        }
+      }
+      for (const tok of newSet) {
+        if (!oldSet.has(tok) && !liveEl.classList.contains(tok)) {
+          liveEl.classList.add(tok);
+          mutations++;
+        }
+      }
+      continue;
+    }
+
+    const liveVal = liveEl.getAttribute(name);
+    if (CLIENT_STATE_ATTRS.has(name) && liveVal !== oldVal) {
+      // Client toggled this interactive state attribute; preserve live value.
+      continue;
+    }
+
+    if (name === "checked" && liveEl.tagName === "INPUT") {
+      const inp = liveEl as HTMLInputElement;
+      if (inp.checked !== inp.defaultChecked) continue;
+      if (newVal === null) {
+        inp.removeAttribute("checked");
+        inp.defaultChecked = false;
+        inp.checked = false;
+      } else {
+        inp.setAttribute("checked", newVal);
+        inp.defaultChecked = true;
+        inp.checked = true;
+      }
+      mutations++;
+      continue;
+    }
+
+    if (name === "value" && liveEl.tagName === "INPUT") {
+      const inp = liveEl as HTMLInputElement;
+      if (inp.value !== inp.defaultValue) continue;
+      if (newVal === null) {
+        inp.removeAttribute("value");
+        inp.defaultValue = "";
+        inp.value = "";
+      } else {
+        inp.setAttribute("value", newVal);
+        inp.defaultValue = newVal;
+        inp.value = newVal;
+      }
+      mutations++;
+      continue;
+    }
+
+    if (newVal === null) {
+      if (liveEl.hasAttribute(name)) {
+        liveEl.removeAttribute(name);
+        mutations++;
+      }
+    } else if (liveVal !== newVal) {
+      liveEl.setAttribute(name, newVal);
+      mutations++;
+    }
+  }
+  return mutations;
+}
+
+function childIdentityKey(node: Node, ordinalBySig: Map<string, number>): string {
+  if (node.nodeType === 3) {
+    const idx = ordinalBySig.get("#text") ?? 0;
+    ordinalBySig.set("#text", idx + 1);
+    return `#text:${idx}`;
+  }
+  if (node.nodeType === 8) {
+    const idx = ordinalBySig.get("#comment") ?? 0;
+    ordinalBySig.set("#comment", idx + 1);
+    return `#comment:${idx}`;
+  }
+  if (node.nodeType !== 1) {
+    const sig = `#node${node.nodeType}`;
+    const idx = ordinalBySig.get(sig) ?? 0;
+    ordinalBySig.set(sig, idx + 1);
+    return `${sig}:${idx}`;
+  }
+  const el = node as Element;
+  const tag = el.tagName;
+  const id = el.getAttribute("id");
+  if (id) return `id:${tag}:${id}`;
+
+  const keyedAttrs = [
+    "data-opt",
+    "data-v",
+    "data-tbar-ask",
+    "data-bpc-key",
+    "data-key",
+    "data-target",
+    "data-ticket",
+    "data-row",
+    "data-load",
+    "data-hold-action",
+  ];
+  for (const attr of keyedAttrs) {
+    const val = el.getAttribute(attr);
+    if (val !== null && val !== "") {
+      return `attr:${tag}:${attr}=${val}`;
+    }
+  }
+
+  // Distinguish common structural siblings by tag + sorted stable classes.
+  const classes = splitClasses(el.getAttribute("class")).slice(0, 3).join(".");
+  const sig = `el:${tag}.${classes}`;
+  const idx = ordinalBySig.get(sig) ?? 0;
+  ordinalBySig.set(sig, idx + 1);
+  return `${sig}:${idx}`;
+}
+
+interface MorphContext {
+  readonly dict: FragmentLookup;
+  readonly insertionDict: FragmentLookup;
+  readonly prepare: PrepareFn;
+  readonly hydrate?: HydrateFn;
+  readonly isProtected: IsProtectedFn;
+  readonly replaceSlot?: ReplaceSlotFn;
+  readonly inserted: Element[];
+  mutations: number;
+}
+
+function applySlotReplacement(
+  ctx: MorphContext,
+  host: Element,
+  newRef: string,
+  oldRef: string | undefined,
+): void {
+  const newFrag = ctx.dict.get(newRef);
+  if (!newFrag) return;
+  const oldFrag = oldRef ? ctx.dict.get(oldRef) : undefined;
+  let usedDefault = false;
+  const defaultReplace = (): Element[] => {
+    usedDefault = true;
+    const roots = replaceChildrenHTML(host, newFrag.html ?? "", ctx.hydrate);
+    ctx.inserted.push(...roots);
+    ctx.mutations++;
+    return roots;
+  };
+  if (ctx.replaceSlot) {
+    const custom = ctx.replaceSlot(host, newFrag, oldFrag, defaultReplace);
+    if (!usedDefault) {
+      if (Array.isArray(custom)) {
+        ctx.inserted.push(...custom);
+      }
+      ctx.mutations++;
+    }
+  } else {
+    defaultReplace();
+  }
+}
+
+function serializedNodeWithSlots(node: Node, dict: FragmentLookup): string {
+  if (node.nodeType === 1) {
+    return substituteSlots((node as Element).outerHTML, undefined, dict);
+  }
+  return node.nodeValue ?? "";
+}
+
+type MorphOutcome = "ok" | "diverged" | "deferred";
+
+function morphChildList3Way(
+  ctx: MorphContext,
+  liveParent: Element,
+  liveChildren: Node[],
+  oldChildren: Node[],
+  newChildren: Node[],
+  endAnchor: Node | null,
+): MorphOutcome {
+  // Align liveChildren (excluding client-only elements) 1:1 with oldChildren.
+  const liveServerNodes: Node[] = [];
+  for (const n of liveChildren) {
+    if (isClientOnlyElement(n)) continue;
+    liveServerNodes.push(n);
+  }
+  if (liveServerNodes.length !== oldChildren.length) {
+    return "diverged";
+  }
+  for (let i = 0; i < oldChildren.length; i++) {
+    const lv = liveServerNodes[i]!;
+    const ov = oldChildren[i]!;
+    if (lv.nodeType !== ov.nodeType) return "diverged";
+    if (lv.nodeType === 1 && (lv as Element).tagName !== (ov as Element).tagName) {
+      return "diverged";
+    }
+  }
+
+  const oldSigCounts = new Map<string, number>();
+  const oldKeys: string[] = [];
+  const oldByKey = new Map<string, { oldNode: Node; liveNode: Node; index: number }>();
+  for (let i = 0; i < oldChildren.length; i++) {
+    const k = childIdentityKey(oldChildren[i]!, oldSigCounts);
+    oldKeys.push(k);
+    oldByKey.set(k, { oldNode: oldChildren[i]!, liveNode: liveServerNodes[i]!, index: i });
+  }
+
+  const newSigCounts = new Map<string, number>();
+  const newEntries: Array<{ key: string; newNode: Node }> = [];
+  const newKeySet = new Set<string>();
+  for (let i = 0; i < newChildren.length; i++) {
+    const k = childIdentityKey(newChildren[i]!, newSigCounts);
+    newEntries.push({ key: k, newNode: newChildren[i]! });
+    newKeySet.add(k);
+  }
+
+  // First remove old nodes no longer in newChildren (unless protected).
+  let hadDeferred = false;
+  for (const ok of oldKeys) {
+    if (newKeySet.has(ok)) continue;
+    const entry = oldByKey.get(ok)!;
+    if (entry.liveNode.nodeType === 1 && ctx.isProtected(entry.liveNode as Element)) {
+      hadDeferred = true;
+      continue;
+    }
+    entry.liveNode.parentNode?.removeChild(entry.liveNode);
+    ctx.mutations++;
+  }
+
+  // Reconcile surviving and new children in reverse order using anchor.
+  let anchor: Node | null = endAnchor;
+  for (let i = newEntries.length - 1; i >= 0; i--) {
+    const { key, newNode } = newEntries[i]!;
+    const matched = oldByKey.get(key);
+    if (!matched) {
+      if (newNode.nodeType === 1) {
+        const html = serializedNodeWithSlots(newNode, ctx.insertionDict);
+        const roots = insertBeforeHTML(liveParent, anchor, html, ctx.hydrate, ctx.prepare);
+        ctx.inserted.push(...roots);
+        ctx.mutations++;
+        if (roots[0]) anchor = roots[0];
+      } else if (newNode.nodeType === 3) {
+        const textNode = liveParent.ownerDocument.createTextNode(newNode.nodeValue ?? "");
+        liveParent.insertBefore(textNode, anchor);
+        ctx.mutations++;
+        anchor = textNode;
+      }
+      continue;
+    }
+
+    const { oldNode, liveNode } = matched;
+    if (liveNode.nodeType === 3 && oldNode.nodeType === 3 && newNode.nodeType === 3) {
+      if (oldNode.nodeValue !== newNode.nodeValue && liveNode.nodeValue !== newNode.nodeValue) {
+        liveNode.nodeValue = newNode.nodeValue;
+        ctx.mutations++;
+      }
+      if (liveNode.nextSibling !== anchor) {
+        liveParent.insertBefore(liveNode, anchor);
+        ctx.mutations++;
+      }
+      anchor = liveNode;
+      continue;
+    }
+
+    if (liveNode.nodeType === 1 && oldNode.nodeType === 1 && newNode.nodeType === 1) {
+      const liveEl = liveNode as Element;
+      const oldEl = oldNode as Element;
+      const newEl = newNode as Element;
+      const outcome = morphElement3Way(ctx, liveEl, oldEl, newEl);
+      if (outcome === "deferred") {
+        hadDeferred = true;
+        anchor = liveEl;
+        continue;
+      }
+      if (outcome === "diverged") {
+        if (ctx.isProtected(liveEl)) {
+          hadDeferred = true;
+          anchor = liveEl;
+          continue;
+        }
+        const html = serializedNodeWithSlots(newEl, ctx.insertionDict);
+        const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
+        ctx.inserted.push(...roots);
+        ctx.mutations++;
+        if (roots[0]) {
+          if (roots[0].nextSibling !== anchor) {
+            liveParent.insertBefore(roots[0], anchor);
+          }
+          anchor = roots[0];
+        }
+        continue;
+      }
+      if (liveEl.nextSibling !== anchor) {
+        if (!ctx.isProtected(liveEl)) {
+          liveParent.insertBefore(liveEl, anchor);
+          ctx.mutations++;
+        } else {
+          hadDeferred = true;
+        }
+      }
+      anchor = liveEl;
+    }
+  }
+
+  return hadDeferred ? "deferred" : "ok";
+}
+
+function morphElement3Way(
+  ctx: MorphContext,
+  liveEl: Element,
+  oldEl: Element,
+  newEl: Element,
+  skipAttrs?: ReadonlySet<string>,
+): MorphOutcome {
+  if (liveEl.tagName !== oldEl.tagName || oldEl.tagName !== newEl.tagName) {
+    return "diverged";
+  }
+
+  // Non-HTML namespaces (e.g. inline SVG icons): if markup changed, let parent replace cleanly.
+  if (liveEl.namespaceURI && liveEl.namespaceURI !== HTML_NS) {
+    return oldEl.outerHTML === newEl.outerHTML ? "ok" : "diverged";
+  }
+
+  // <template> elements store payload in .content rather than childNodes.
+  if (liveEl.tagName === "TEMPLATE") {
+    return oldEl.outerHTML === newEl.outerHTML ? "ok" : "diverged";
+  }
+
+  ctx.mutations += morphAttributes3Way(liveEl, oldEl, newEl, skipAttrs);
+
+  const oldSlotRef = isSlotHost(oldEl);
+  const newSlotRef = isSlotHost(newEl);
+
+  if (oldSlotRef !== null && newSlotRef !== null) {
+    if (oldSlotRef !== newSlotRef) {
+      applySlotReplacement(ctx, liveEl, newSlotRef, oldSlotRef);
+    }
+    return "ok";
+  }
+  if (oldSlotRef === null && newSlotRef !== null) {
+    applySlotReplacement(ctx, liveEl, newSlotRef, undefined);
+    return "ok";
+  }
+  if (oldSlotRef !== null && newSlotRef === null) {
+    if (newEl.childNodes.length === 0) {
+      if (liveEl.childNodes.length > 0) {
+        liveEl.replaceChildren();
+        ctx.mutations++;
+      }
+      return "ok";
+    }
+    const html = Array.from(newEl.childNodes)
+      .map((c) => serializedNodeWithSlots(c, ctx.dict))
+      .join("");
+    const roots = replaceChildrenHTML(liveEl, html, ctx.hydrate);
+    ctx.inserted.push(...roots);
+    ctx.mutations++;
+    return "ok";
+  }
+
+  // Empty-in-old and empty-in-new hosts (such as .bpc-pill-slot) keep client-inserted children.
+  if (oldEl.childNodes.length === 0 && newEl.childNodes.length === 0) {
+    return "ok";
+  }
+
+  // Textarea value preservation: server does not change textarea body unless old !== new.
+  if (liveEl.tagName === "TEXTAREA") {
+    const ta = liveEl as HTMLTextAreaElement;
+    const oldText = oldEl.textContent ?? "";
+    const newText = newEl.textContent ?? "";
+    if (oldText !== newText && ta.value === ta.defaultValue) {
+      ta.defaultValue = newText;
+      ta.value = newText;
+      ctx.mutations++;
+    }
+    return "ok";
+  }
+
+  return morphChildList3Way(
+    ctx,
+    liveEl,
+    Array.from(liveEl.childNodes),
+    Array.from(oldEl.childNodes),
+    Array.from(newEl.childNodes),
+    null,
+  );
+}
+
+function morphShellStaticParts(
+  ctx: MorphContext,
+  liveRoot: Element,
+  oldStructure: ShellStructure,
+  newStructure: ShellStructure,
+  firstChildBoundary: Node | null,
+  skipRootAttrs?: ReadonlySet<string>,
+): boolean {
+  if (oldStructure.root.tagName !== newStructure.root.tagName) return false;
+  if (oldStructure.hostPath.length !== newStructure.hostPath.length) return false;
+  for (let i = 0; i < oldStructure.hostPath.length; i++) {
+    if (oldStructure.hostPath[i] !== newStructure.hostPath[i]) return false;
+  }
+
+  // Morph attributes along root -> host path.
+  let liveCur: Element = liveRoot;
+  let oldCur: Element = oldStructure.root;
+  let newCur: Element = newStructure.root;
+  ctx.mutations += morphAttributes3Way(liveCur, oldCur, newCur, skipRootAttrs);
+  for (const idx of oldStructure.hostPath) {
+    const nl = liveCur.children[idx];
+    const no = oldCur.children[idx];
+    const nn = newCur.children[idx];
+    if (!nl || !no || !nn) return false;
+    liveCur = nl;
+    oldCur = no;
+    newCur = nn;
+    ctx.mutations += morphAttributes3Way(liveCur, oldCur, newCur);
+  }
+
+  // Morph static prefix childNodes before <wb-children>.
+  const oldPrefix = Array.from(oldStructure.host.childNodes).slice(0, oldStructure.markerIndex);
+  const newPrefix = Array.from(newStructure.host.childNodes).slice(0, newStructure.markerIndex);
+  if (oldPrefix.length === 0 && newPrefix.length === 0) return true;
+
+  const livePrefix: Node[] = [];
+  for (let n = liveCur.firstChild; n && n !== firstChildBoundary; n = n.nextSibling) {
+    livePrefix.push(n);
+  }
+
+  const outcome = morphChildList3Way(ctx, liveCur, livePrefix, oldPrefix, newPrefix, firstChildBoundary);
+  return outcome !== "diverged";
+}
+
+function classifyItemConflict(key: string, prev: TopicProjection, next: TopicProjection): ConflictKind | null {
+  const prevItem = hasOwn(prev.items as Record<string, unknown>, key) ? prev.items[key] : undefined;
+  if (!prevItem) return null;
+  const nextItem = hasOwn(next.items as Record<string, unknown>, key) ? next.items[key] : undefined;
+  if (nextItem) {
+    const stillActive =
+      nextItem.status === "open" || (nextItem.class === "check" && nextItem.status === "assumed" && prevItem.status === "assumed");
+    if (stillActive) return null;
+    return "settled";
+  }
+  const settled = next.settled_items.some((item) => item.id === key);
+  return settled ? "settled" : "deleted";
+}
+
+function cloneNodeSubtreeInto(
+  src: TopicProjection,
+  dstNodes: Record<string, NodeProjection>,
+  key: string,
+  keptChildrenFilter?: ReadonlyMap<string, string[]>,
+): void {
+  const node = src.nodes[key];
+  if (!node) return;
+  const childrenOverride = keptChildrenFilter?.get(key);
+  const children = childrenOverride !== undefined ? childrenOverride : node.children ? node.children.slice() : undefined;
+  dstNodes[key] = {
+    kind: node.kind,
+    ref: node.ref,
+    match: node.match,
+    ...(children !== undefined ? { children } : {}),
+    ...(node.slots !== undefined ? { slots: node.slots.slice() } : {}),
+  };
+  if (children) {
+    for (const ck of children) {
+      cloneNodeSubtreeInto(src, dstNodes, ck, keptChildrenFilter);
+    }
+  }
+}
+
+/**
+ * Patch a single live topic <section> in place from its applied projection `prev`
+ * to target projection `next`.
+ *
+ * Performs zero layout reads. Returns `fallback` with zero mutations if any
+ * expected prev node cannot be located unambiguously.
+ */
+export function patchTopicDOM(
+  section: Element,
+  prev: TopicProjection,
+  next: TopicProjection,
+  dict: FragmentLookup,
+  options: PatchTopicOptions,
+): PatchTopicInternalResult {
+  const doc = section.ownerDocument;
+  const rootPrev = prev.nodes[prev.root];
+  const rootNext = next.nodes[next.root];
+  if (
+    prev.root !== next.root ||
+    !rootPrev ||
+    !rootNext ||
+    !isShellKind(rootPrev.kind) ||
+    rootPrev.kind !== rootNext.kind
+  ) {
+    return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
+  }
+
+  // Phase 1: Pure read-only pre-flight locate pass.
+  const unchanged = unchangedBranches(prev, next);
+  const located = locatePrevTree(section, prev, dict, unchanged);
+  if (!located) {
+    return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
+  }
+
+  // Pre-flight check: if protected siblings inverted order, defer the topic without mutating.
+  const invertedProtected = findProtectedReorderConflict(
+    prev,
+    next,
+    located,
+    options.isProtected,
+    options.forceKeys,
+  );
+  if (invertedProtected && invertedProtected.length > 0) {
+    return {
+      status: "deferred",
+      deferred: invertedProtected,
+      conflicts: [],
+      inserted: [],
+      mutations: 0,
+      appliedProjection: prev,
+    };
+  }
+
+  // Phase 2: Execute minimal in-place mutations.
+  const dropped: Element[] = [];
+  const rich = richInsertion(prev, located.nodes, dict, dropped);
+  const ctx: MorphContext = {
+    dict,
+    insertionDict: rich.dict,
+    prepare: rich.prepare,
+    hydrate: options.hydrate,
+    isProtected: options.isProtected,
+    replaceSlot: options.replaceSlot,
+    inserted: [],
+    mutations: 0,
+  };
+
+  const deferredKeys: string[] = [];
+  const deferredSet = new Set<string>();
+  const conflicts: ConflictInfo[] = [];
+
+  // Track which nodes stay from prev (so we can construct an exact synthetic
+  // applied projection when any part of the topic is deferred).
+  const appliedNodes: Record<string, NodeProjection> = {};
+  for (const k of Object.keys(next.nodes)) {
+    const n = next.nodes[k]!;
+    appliedNodes[k] = {
+      kind: n.kind,
+      ref: n.ref,
+      match: n.match,
+      ...(n.children !== undefined ? { children: n.children.slice() } : {}),
+      ...(n.slots !== undefined ? { slots: n.slots.slice() } : {}),
+    };
+  }
+  const appliedItems: Record<string, TopicProjection["items"][string]> = { ...next.items };
+
+  const isForced = (key: string): boolean => Boolean(options.forceKeys?.has(key));
+  const checkProtected = (key: string, el: Element): boolean => !isForced(key) && options.isProtected(el);
+
+  const attachConflict = (key: string, el: Element, kind: ConflictKind): void => {
+    const res = ensureConflictIndicator(el, key, kind, options.wsT, () => {
+      options.onDismissConflict?.(key);
+    });
+    if (res.mutated) ctx.mutations++;
+    conflicts.push({ key, kind, element: el });
+  };
+
+  /**
+   * Handle a dropped subtree from `prev` (a key present in `prev` but absent in `next`).
+   * Returns true if the node (or a protected descendant) was kept in place.
+   */
+  const handleDroppedSubtree = (key: string, liveEl: Element): boolean => {
+    const prevNode = prev.nodes[key];
+    if (!prevNode) {
+      dropped.push(liveEl);
+      ctx.mutations++;
+      return false;
+    }
+
+    if (!isShellKind(prevNode.kind)) {
+      if (!checkProtected(key, liveEl)) {
+        removeConflictIndicator(liveEl);
+        dropped.push(liveEl);
+        ctx.mutations++;
+        return false;
+      }
+      // Keep protected leaf in place.
+      deferredSet.add(key);
+      deferredKeys.push(key);
+      const conflictKind = classifyItemConflict(key, prev, next);
+      if (conflictKind) {
+        attachConflict(key, liveEl, conflictKind);
+      }
+      cloneNodeSubtreeInto(prev, appliedNodes, key);
+      if (hasOwn(prev.items as Record<string, unknown>, key)) {
+        appliedItems[key] = prev.items[key]!;
+      }
+      return true;
+    }
+
+    // Dropped shell (e.g. `asks` or `group` when the last open item is settled):
+    // prune non-protected children and keep the shell only if at least one child stays.
+    const loc = located.shells.get(key);
+    const prevChildren = prevNode.children ?? [];
+    const keptChildren: string[] = [];
+    if (loc) {
+      for (const ck of prevChildren) {
+        const childEl = loc.childElements.get(ck);
+        if (!childEl) continue;
+        if (handleDroppedSubtree(ck, childEl)) {
+          keptChildren.push(ck);
+        }
+      }
+    }
+    if (keptChildren.length === 0 && !checkProtected(key, liveEl)) {
+      dropped.push(liveEl);
+      ctx.mutations++;
+      return false;
+    }
+    deferredSet.add(key);
+    deferredKeys.push(key);
+    appliedNodes[key] = {
+      kind: prevNode.kind,
+      ref: prevNode.ref,
+      match: prevNode.match,
+      children: keptChildren,
+      ...(prevNode.slots !== undefined ? { slots: prevNode.slots.slice() } : {}),
+    };
+    return true;
+  };
+
+  const patchShellNode = (key: string, liveEl: Element, isRoot: boolean): boolean => {
+    if (unchanged.has(key)) return true;
+    const prevNode = prev.nodes[key]!;
+    const nextNode = next.nodes[key]!;
+    const loc = located.shells.get(key);
+    if (!loc) return false;
+
+    const prevKeys = prevNode.children ?? [];
+    const nextKeys = nextNode.children ?? [];
+    const prevKeySet = new Set(prevKeys);
+    const nextKeySet = new Set(nextKeys);
+
+    // Find first existing keyed server child boundary for static prefix morphing.
+    let firstChildBoundary: Node | null = null;
+    for (let i = 0; i < prevKeys.length; i++) {
+      const el = loc.childElements.get(prevKeys[i]!);
+      if (el && el.parentNode === loc.host) {
+        firstChildBoundary = el;
+        break;
+      }
+    }
+
+    // Morph shell's own attributes and static prefix if its ref changed.
+    if (prevNode.ref !== nextNode.ref) {
+      const oldFrag = dict.get(prevNode.ref);
+      const newFrag = dict.get(nextNode.ref);
+      if (!oldFrag || !newFrag) return false;
+      const oldStruct = inspectShellFragment(doc, oldFrag.html ?? "");
+      const newStruct = inspectShellFragment(doc, newFrag.html ?? "");
+      if (!oldStruct || !newStruct) return false;
+      const skipAttrs = isRoot ? new Set(["data-th"]) : undefined;
+      if (!morphShellStaticParts(ctx, liveEl, oldStruct, newStruct, firstChildBoundary, skipAttrs)) {
+        return false;
+      }
+    }
+
+    // Reconcile dropped children (keep protected ones in place with conflict banners).
+    const keptDropped: Array<{ key: string; pos: number; el: Element }> = [];
+    for (let i = 0; i < prevKeys.length; i++) {
+      const pk = prevKeys[i]!;
+      if (nextKeySet.has(pk)) continue;
+      const childEl = loc.childElements.get(pk);
+      if (!childEl) continue;
+      if (handleDroppedSubtree(pk, childEl)) {
+        keptDropped.push({ key: pk, pos: i, el: childEl });
+      }
+    }
+
+    // Build surviving map and compute stationary set so protected elements never move.
+    const prevPos = new Map<string, number>();
+    for (let i = 0; i < prevKeys.length; i++) {
+      prevPos.set(prevKeys[i]!, i);
+    }
+
+    const surviving: Array<{ key: string; pos: number; locked: boolean }> = [];
+    for (const nk of nextKeys) {
+      const pos = prevPos.get(nk);
+      if (pos === undefined) continue;
+      const childEl = loc.childElements.get(nk);
+      if (!childEl) return false;
+      surviving.push({
+        key: nk,
+        pos,
+        locked: checkProtected(nk, childEl),
+      });
+    }
+    const stationary = computeStationaryKeys(surviving);
+
+    // Patch every surviving child recursively first (so protected leaves stay intact).
+    for (const item of surviving) {
+      const childEl = loc.childElements.get(item.key)!;
+      const childPrev = prev.nodes[item.key]!;
+      const childNext = next.nodes[item.key]!;
+      if (isShellKind(childPrev.kind) && isShellKind(childNext.kind)) {
+        if (!patchShellNode(item.key, childEl, false)) return false;
+      } else if (!isShellKind(childPrev.kind) && !isShellKind(childNext.kind)) {
+        patchLeafNode(item.key, childEl);
+      } else {
+        // Kind changed between shell and leaf: replace unless protected.
+        if (checkProtected(item.key, childEl)) {
+          deferredSet.add(item.key);
+          deferredKeys.push(item.key);
+          cloneNodeSubtreeInto(prev, appliedNodes, item.key);
+        } else {
+          const html = assembleNode(next, ctx.insertionDict, item.key);
+          const roots = replaceNodeHTML(childEl, html, ctx.hydrate, ctx.prepare);
+          ctx.inserted.push(...roots);
+          ctx.mutations++;
+          if (roots[0]) loc.childElements.set(item.key, roots[0]);
+        }
+      }
+    }
+
+    // Walk nextKeys right-to-left to insert new children and fix order without
+    // moving stationary (including all protected) elements.
+    let anchor: ChildNode | null = null;
+    for (let i = nextKeys.length - 1; i >= 0; i--) {
+      const nk = nextKeys[i]!;
+      if (!prevKeySet.has(nk)) {
+        const html = assembleNode(next, ctx.insertionDict, nk);
+        const roots: Element[] = anchor
+          ? insertBeforeHTML(loc.host, anchor, html, ctx.hydrate, ctx.prepare)
+          : appendHTML(loc.host, html, ctx.hydrate, ctx.prepare);
+        ctx.inserted.push(...roots);
+        ctx.mutations++;
+        if (roots[0]) {
+          loc.childElements.set(nk, roots[0]);
+          anchor = roots[0];
+        }
+        continue;
+      }
+      const childEl = loc.childElements.get(nk)!;
+      if (!stationary.has(nk)) {
+        if (childEl.nextSibling !== anchor) {
+          loc.host.insertBefore(childEl, anchor);
+          ctx.mutations++;
+        }
+      }
+      anchor = childEl;
+    }
+
+    // If any dropped children stayed in place (protected), record exact live DOM
+    // child order in appliedNodes[key].children so subsequent deltas locate them cleanly.
+    if (keptDropped.length > 0) {
+      const domElToKey = new Map<Element, string>();
+      for (const nk of nextKeys) {
+        const el = loc.childElements.get(nk);
+        if (el) domElToKey.set(el, nk);
+      }
+      for (const kd of keptDropped) {
+        domElToKey.set(kd.el, kd.key);
+      }
+      const orderedKeys: string[] = [];
+      const seen = new Set<string>();
+      for (let i = 0; i < loc.host.children.length; i++) {
+        const ch = loc.host.children[i]!;
+        const k = domElToKey.get(ch);
+        if (k && !seen.has(k)) {
+          orderedKeys.push(k);
+          seen.add(k);
+        }
+      }
+      // Include newly inserted nextKeys in their live DOM order too.
+      if (seen.size < nextKeys.length + keptDropped.length) {
+        const merged = nextKeys.slice();
+        for (const kd of keptDropped) {
+          if (!merged.includes(kd.key)) merged.push(kd.key);
+        }
+        appliedNodes[key] = { ...appliedNodes[key]!, children: merged };
+      } else {
+        appliedNodes[key] = { ...appliedNodes[key]!, children: orderedKeys };
+      }
+    }
+
+    return true;
+  };
+
+  const patchLeafNode = (key: string, liveEl: Element): void => {
+    const prevNode = prev.nodes[key]!;
+    const nextNode = next.nodes[key]!;
+    if (prevNode.ref === nextNode.ref) {
+      // Unchanged leaf: zero mutations, zero hydration.
+      if (isForced(key)) removeConflictIndicator(liveEl);
+      return;
+    }
+
+    if (checkProtected(key, liveEl)) {
+      deferredSet.add(key);
+      deferredKeys.push(key);
+      const conflictKind = classifyItemConflict(key, prev, next);
+      if (conflictKind) {
+        attachConflict(key, liveEl, conflictKind);
+      }
+      cloneNodeSubtreeInto(prev, appliedNodes, key);
+      if (hasOwn(prev.items as Record<string, unknown>, key)) {
+        appliedItems[key] = prev.items[key]!;
+      }
+      return;
+    }
+
+    // Clear any stale conflict banner if the card is now being reconciled.
+    if (removeConflictIndicator(liveEl)) {
+      ctx.mutations++;
+    }
+
+    const oldFrag = dict.get(prevNode.ref);
+    const newFrag = dict.get(nextNode.ref);
+    if (!oldFrag || !newFrag) {
+      const html = assembleNode(next, ctx.insertionDict, key);
+      const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
+      ctx.inserted.push(...roots);
+      ctx.mutations++;
+      return;
+    }
+
+    const oldParsed = parseSanitizedHTML(doc, oldFrag.html ?? "");
+    const newParsed = parseSanitizedHTML(doc, newFrag.html ?? "");
+    const oldRoot = oldParsed.firstElementChild;
+    const newRoot = newParsed.firstElementChild;
+
+    if (
+      oldRoot &&
+      newRoot &&
+      oldRoot.nextElementSibling === null &&
+      newRoot.nextElementSibling === null
+    ) {
+      const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot);
+      if (outcome === "ok") {
+        return;
+      }
+      if (outcome === "deferred") {
+        deferredSet.add(key);
+        deferredKeys.push(key);
+        cloneNodeSubtreeInto(prev, appliedNodes, key);
+        if (hasOwn(prev.items as Record<string, unknown>, key)) {
+          appliedItems[key] = prev.items[key]!;
+        }
+        return;
+      }
+    }
+
+    // Structure diverged beyond safe pairwise walk: replace leaf via insert helper.
+    const html = assembleNode(next, ctx.insertionDict, key);
+    const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
+    ctx.inserted.push(...roots);
+    ctx.mutations++;
+  };
+
+  const ok = patchShellNode(prev.root, section, true);
+  for (const element of dropped) element.remove();
+  if (!ok) {
+    return {
+      status: "fallback",
+      deferred: [],
+      conflicts: [],
+      inserted: ctx.inserted,
+      mutations: ctx.mutations,
+      appliedProjection: null,
+    };
+  }
+
+  if (deferredKeys.length > 0) {
+    const partialApplied: TopicProjection = {
+      ...next,
+      th: prev.th,
+      nodes: appliedNodes,
+      items: appliedItems,
+    };
+    return {
+      status: "deferred",
+      deferred: deferredKeys,
+      conflicts,
+      inserted: ctx.inserted,
+      mutations: ctx.mutations,
+      appliedProjection: partialApplied,
+    };
+  }
+
+  // Complete patch: update data-th to next.th.
+  const th = validateTh(next.th);
+  if (section.getAttribute("data-th") !== th) {
+    section.setAttribute("data-th", th);
+    ctx.mutations++;
+  }
+
+  return {
+    status: "patched",
+    deferred: [],
+    conflicts: [],
+    inserted: ctx.inserted,
+    mutations: ctx.mutations,
+    appliedProjection: next,
+  };
+}

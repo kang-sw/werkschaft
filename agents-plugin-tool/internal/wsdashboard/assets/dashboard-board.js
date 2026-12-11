@@ -69,7 +69,7 @@
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
     var board = name === "board";
     if (board && boardReturnTimer) still = true;
-    if (el.getAttribute("data-h") === hash && !(board && Object.keys(boardPending).length)) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
+    if (el.getAttribute("data-h") === hash && !(board && (Object.keys(boardPending).length || html && html.boardJson))) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
     var stageJank = board && typeof WsJank !== "undefined" && WsJank ? WsJank : null;
     var stages = stageJank ? Object.create(null) : null, stagePhase = null, stageTick = 0;
@@ -82,6 +82,10 @@
     }
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
+    if (board && typeof boardJsonPrepare === "function" && html && html.boardJson) {
+      var jsonApply = boardJsonPrepare(hash, html);
+      if (jsonApply) { jsonApply.dispose = function () {}; return jsonApply; }
+    }
     // A rail render from before the layout change this page saw applied
     // would undo it on screen until the next one: it is dropped, and the
     // render after the change follows.
@@ -302,6 +306,7 @@
           if (typeof boardDialSync === "function") boardDialSync();
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
           if (!boardRelease) boardReturnApply();
+          if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html);
           boardApplied();
         }
         if (kept) kept.h.apply();

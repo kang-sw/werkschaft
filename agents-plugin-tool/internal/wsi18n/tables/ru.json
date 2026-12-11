@@ -7917,5 +7917,8 @@
   "js.alert.command.exit": "Код завершения {0}",
   "js.alerthist.open": "Открыть",
   "js.settings.key.exec.lock_sync_excludes.label": "Исключения удалённой синхронизации",
-  "js.settings.key.exec.lock_sync_excludes.description": "JSON-массив строк с шаблонами исключения. Глобальные шаблоны, шаблоны репозитория, проекта и профиля объединяются; пустой массив сохраняет унаследованные исключения. Объединение с sync_excludes каждого вызова. См.: ws/infra.read(name: \"exec-locked-setup\")."
+  "js.settings.key.exec.lock_sync_excludes.description": "JSON-массив строк с шаблонами исключения. Глобальные шаблоны, шаблоны репозитория, проекта и профиля объединяются; пустой массив сохраняет унаследованные исключения. Объединение с sync_excludes каждого вызова. См.: ws/infra.read(name: \"exec-locked-setup\").",
+  "wb.csr.conflict_settled": "Обработано на сервере, пока вы редактировали — ваш черновик сохранён.",
+  "wb.csr.conflict_deleted": "Удалено с сервера, пока вы редактировали — ваш черновик сохранён.",
+  "wb.csr.conflict_dismiss": "Закрыть"
 }

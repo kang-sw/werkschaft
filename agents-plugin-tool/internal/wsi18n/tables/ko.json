@@ -7917,5 +7917,8 @@
   "js.alert.command.exit": "종료 코드 {0}",
   "js.alerthist.open": "열기",
   "js.settings.key.exec.lock_sync_excludes.label": "원격 동기화 제외",
-  "js.settings.key.exec.lock_sync_excludes.description": "원격 동기화 제외 패턴의 JSON 문자열 배열입니다. 전역, 저장소, 프로젝트 및 프로필 패턴을 합칩니다. 빈 배열은 상속된 제외를 유지합니다. 호출별 sync_excludes와 합집합. 참조: ws/infra.read(name: \"exec-locked-setup\")."
+  "js.settings.key.exec.lock_sync_excludes.description": "원격 동기화 제외 패턴의 JSON 문자열 배열입니다. 전역, 저장소, 프로젝트 및 프로필 패턴을 합칩니다. 빈 배열은 상속된 제외를 유지합니다. 호출별 sync_excludes와 합집합. 참조: ws/infra.read(name: \"exec-locked-setup\").",
+  "wb.csr.conflict_settled": "편집하는 동안 서버에서 처리되었습니다 — 작성 중인 내용은 유지됩니다.",
+  "wb.csr.conflict_deleted": "편집하는 동안 서버에서 삭제되었습니다 — 작성 중인 내용은 유지됩니다.",
+  "wb.csr.conflict_dismiss": "닫기"
 }

@@ -31,6 +31,13 @@ type LangPageSource interface {
 	ReadPageLang(reg Registration, lang string) (page PageContent, ok bool, err error)
 }
 
+// BoardJSONPageSource optionally reads a served page without legacy topic HTML.
+// The returned projection is immutable and theme-free. A read error makes the
+// stream use the ordinary PageSource read and its legacy board events.
+type BoardJSONPageSource interface {
+	ReadPageBoardJSON(reg Registration, lang string, timing *ServerTiming) (PageContent, bool, error)
+}
+
 // ClosedTopicsSource is a PageSource that also renders the closed topics a
 // session's board leaves past its cap (wswhiteboard.ClosedCap), for the
 // board's show-more control: n of them from index from in close order, the
@@ -125,6 +132,8 @@ type PageContent struct {
 	// BoardUnits optionally supplies the source's cached topic decomposition.
 	// It is internal render data, not a new stream or persisted contract.
 	BoardUnits *BoardUnits `json:"-"`
+	// BoardProjection is the optional immutable JSON decomposition.
+	BoardProjection *wswhiteboard.BoardProjection `json:"-"`
 	// BoardAgents are the captured relation IDs, including unavailable agents.
 	BoardAgents     []string `json:"-"`
 	BoardAgentStamp string   `json:"-"`

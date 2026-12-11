@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
 // TestRenderRegionsContract pins the renderer's production outputs: board and
@@ -559,7 +557,7 @@ func TestTopicFrameCarriesTheCopyStrings(t *testing.T) {
 	if !ok || ctype != "text/javascript; charset=utf-8" {
 		t.Fatal("frame subset asset not served")
 	}
-	if string(data) != string(wsi18n.SubsetScript("ko", frameKeyPrefix)) {
+	if string(data) != string(whiteboardClientScript("ko")) {
 		t.Fatal("frame subset bytes changed")
 	}
 	wantAll(t, string(data), `window.wsT = function`, `"js.wb.copy":"복사"`, `"js.wb.copy.done":"복사됨"`,

@@ -55,6 +55,10 @@ func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, la
 // ReadPageLangTiming reports request-local source spans (meta, contacts,
 // mailbox, board prep and board memo decisions) without overlap.
 func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registration, lang string, timing *wsdashboard.ServerTiming) (wsdashboard.PageContent, bool, error) {
+	return src.readPageLangTiming(reg, lang, timing, false)
+}
+
+func (src *DashboardSessionSource) readPageLangTiming(reg wsdashboard.Registration, lang string, timing *wsdashboard.ServerTiming, boardJSON bool) (wsdashboard.PageContent, bool, error) {
 	started := timing.Start()
 	key, _, record, ok, err := src.lookupRecordMode(reg, boardReadDisplay, true, false)
 	timing.End("meta", started, "")
@@ -97,12 +101,18 @@ func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registrati
 	page.ResolveReferences = record.boardDisplay.ReferencesFor
 	page.SystemEntries = wsdashboard.ProjectedSystemEntries(record.boardDisplay)
 	timing.End("board", started, "")
-	board, ok := src.renderBoardTimingWithMail(key, record, reg.ReplyID, lang, page.Reasked, pre, timing)
+	var board boardRender
+	if boardJSON {
+		board, ok = src.renderBoardJSONTiming(key, record, reg.ReplyID, lang, page.Reasked, pre, timing)
+	} else {
+		board, ok = src.renderBoardTimingWithMail(key, record, reg.ReplyID, lang, page.Reasked, pre, timing)
+	}
 	if !ok {
 		return wsdashboard.PageContent{}, false, fmt.Errorf("render session board failed")
 	}
 	page.Board = board.regions
 	page.BoardUnits = board.units
+	page.BoardProjection = board.projection
 	page.Watch = slices.Clone(board.watch)
 	page.WatchPIDs = slices.Clone(board.pids)
 	page.BoardAgents = slices.Clone(board.agents)
@@ -115,6 +125,7 @@ func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registrati
 // (PageContent.Watch) and the processes whose liveness it showed
 // (PageContent.WatchPIDs).
 type boardRender struct {
+	projection    *wswhiteboard.BoardProjection
 	regions       wswhiteboard.Regions
 	units         *wsdashboard.BoardUnits
 	watch         []string
@@ -133,8 +144,12 @@ type boardRender struct {
 // (boardMemoBase) and every file the render named still stamps the same
 // (wsdashboard.StampWatched).
 type boardMemo struct {
-	mu           sync.Mutex
-	entries      map[string]boardMemoEntry
+	mu          sync.Mutex
+	entries     map[string]boardMemoEntry
+	jsonEntries map[string]boardJSONMemoEntry
+	nodes       boardNodeCache
+	// observe is an opt-in test probe, installed before reads.
+	observe      func(string)
 	agentSources boardAgentSources
 	mailbox      dashboardMailboxMemo
 	// renders counts the board renders run (a test probe).
@@ -170,7 +185,13 @@ func (m *boardMemo) forget(replyID string) {
 			delete(m.entries, k)
 		}
 	}
+	for k := range m.jsonEntries {
+		if strings.HasPrefix(k, replyID+"\x00") {
+			delete(m.jsonEntries, k)
+		}
+	}
 	m.mu.Unlock()
+	m.nodes.forget(replyID + "\x00")
 	m.mailbox.forget(replyID)
 }
 

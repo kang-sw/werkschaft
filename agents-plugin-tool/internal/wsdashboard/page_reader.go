@@ -26,6 +26,8 @@ type pageReader struct {
 	badges      *tierBadgeCache
 	tierOptions wsconfig.Options
 	timing      *ServerTiming
+	// boardJSON selects the optional immutable projection reader.
+	boardJSON bool
 	// lang is the viewer's language, passed to a LangPageSource.
 	lang    string
 	dir     string
@@ -141,6 +143,14 @@ func (r pageReader) readPage(s Session) (PageContent, bool, error) {
 	metaStart := r.timing.Start()
 	r.bindBoardAgents()
 	r.timing.End("meta", metaStart, "")
+	if r.boardJSON {
+		if src, ok := r.source.(BoardJSONPageSource); ok {
+			page, found, err := src.ReadPageBoardJSON(s.Registration, r.lang, r.timing)
+			if err == nil {
+				return page, found, nil
+			}
+		}
+	}
 	if r.timing != nil {
 		if src, ok := r.source.(interface {
 			ReadPageLangTiming(Registration, string, *ServerTiming) (PageContent, bool, error)

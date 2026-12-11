@@ -464,3 +464,9 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board button[data-closed-next][data-wb-offwindow="hidden"] { display: none; }
 
 details.entry-panel[open][data-max] > .doc-body > .doc-frame { flex: 1; min-height: 0; height: 100% !important; max-height: none; }
+
+/* Canonical changes wait beside a live draft, using the shared tonal palette. */
+.wb-csr-conflict { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-fg); border: 0; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.wb-csr-conflict-dismiss { border: 0; border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); padding: 3px 8px; cursor: pointer; }
+.wb-csr-conflict-dismiss:hover { background: color-mix(in srgb, var(--wb-warn) 22%, var(--wb-muted)); }
+.wb-csr-conflict-dismiss:focus-visible { outline: 1.5px solid var(--wb-primary); }

@@ -206,6 +206,12 @@ func PageScriptFragmentsFor(snap *wsdevassets.Snapshot) (form, viewer []ScriptFr
 
 // pageData is what the fragment templates execute on.
 type pageData struct {
+	projection   *projectionBuilder
+	nodeChildren template.HTML
+	nodeLeaf     bool
+	bodySlots    map[string]RenderedFragment
+	frameSpec    *FramedDocSpec
+
 	// Only finished conversation replies may emit interactive actions.
 	allowActions      bool
 	actionViewToken   string
@@ -321,6 +327,7 @@ func (p *pageData) prepareTopic(t TopicView, a *pageAssets) {
 	page, pageMath := p.Mermaid, p.hasMath
 	p.Mermaid, p.hasMath = false, false
 	p.framing, p.inDoc, p.relays = true, true, nil
+	p.observeRender("render/doc-body")
 	html := p.renderDoc(t.Doc, t.DocMarks)
 	p.framing, p.inDoc = false, false
 	html = p.framedDoc(t.Name, "", html, t.DocStale, p.Mermaid, p.hasMath, p.relays, a, t.BodyUpdatedAt)
@@ -335,6 +342,7 @@ func (p *pageData) DocHTML(topic string) template.HTML { return p.docs[topic] }
 func (p *pageData) EntryHTML(id string) template.HTML { return p.entries[id] }
 
 func (p *pageData) panelHTML(topic string, e EntryView, a *pageAssets) template.HTML {
+	p.observeRender("render/panel-body")
 	if e.Mockup != nil {
 		if p.MockupSrc != nil {
 			if src := p.MockupSrc(e.ID, e.Mockup.SHA256); src != "" {
@@ -471,6 +479,9 @@ func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mer
 	if entry != "" {
 		bodyAt = ""
 	}
+	if p.projection != nil {
+		p.frameSpec = &FramedDocSpec{Key: key, Topic: topic, Entry: entry, Sandbox: frameSandbox, Relay: append([]string(nil), relays...)}
+	}
 	doc := p.frameDocument(key, body, stale, mermaid || entry != "" && p.viewMermaid, math || entry != "" && p.viewMath, entry != "" && p.hasView, a, bodyAt)
 	relay := ""
 	if len(relays) > 0 {
@@ -571,6 +582,7 @@ func (p *pageData) TopicHTML(t TopicView) (template.HTML, error) {
 }
 
 func (p *pageData) renderTopicHTML(t TopicView) (template.HTML, error) {
+	p.observeRender("render/topic-html")
 	var buf bytes.Buffer
 	if err := p.tmpl.ExecuteTemplate(&buf, "topic", p.TopicOf(t)); err != nil {
 		return "", err
@@ -587,6 +599,10 @@ func (p *pageData) renderTopicHTML(t TopicView) (template.HTML, error) {
 // RecapHTML renders the topic's recap through itemField, as an item's block
 // fields render, salted with the topic's key.
 func (p *pageData) RecapHTML(t TopicView) template.HTML {
+	if f, ok := p.bodySlots["recap:"+t.Name]; ok {
+		return fragmentSlot(f)
+	}
+	p.observeRender("render/inline-body")
 	if t.Head != nil {
 		return p.Inline(t.Head.Summary())
 	}

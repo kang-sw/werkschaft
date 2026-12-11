@@ -129,7 +129,7 @@ func TestClientTableHoldsOnlyClientKeysWithEnglishFallback(t *testing.T) {
 		t.Fatalf("a client key missing from ko falls back to English, got %q", ko[key])
 	}
 	for k := range ko {
-		if !strings.HasPrefix(k, ClientPrefix) {
+		if !isClientKey(k) {
 			t.Fatalf("client table holds the non-client key %q", k)
 		}
 	}

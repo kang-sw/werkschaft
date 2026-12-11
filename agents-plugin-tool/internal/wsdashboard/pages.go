@@ -55,6 +55,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-frontend-dump.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
+	"dashboard-board-json.js",
 	"dashboard-board-mount.js",
 	"dashboard-board-export.js",
 	"dashboard-board-staging.js",
@@ -578,6 +579,7 @@ type pageAssetsData struct {
 	SessionUsageFile   string
 	RailFolderDropFile string
 	BoardAuditFile     string
+	BoardJSONFile      string
 	GallerySceneryFile string
 	RemoteChatFile     string
 	UserAlertFile      string
@@ -771,6 +773,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
+	boardJSONName, _ := asset(boardJSONAssetFor(snap))
 	gallerySceneryName, _ := asset(gallerySceneryAssetFor(snap))
 	settingsTransferName, _ := asset(settingsTransferAssetFor(snap))
 	appearanceFontsName, _ := asset(appearanceFontsAssetFor(snap))
@@ -913,6 +916,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			SessionUsageFile:    sessionUsageName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
+			BoardJSONFile:       boardJSONName,
 			GallerySceneryFile:  gallerySceneryName,
 			TransferFile:        settingsTransferName,
 			AppearanceFontsFile: appearanceFontsName,

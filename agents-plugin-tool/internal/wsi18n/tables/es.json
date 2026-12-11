@@ -7917,5 +7917,8 @@
   "js.alert.command.exit": "Código de salida {0}",
   "js.alerthist.open": "Abrir",
   "js.settings.key.exec.lock_sync_excludes.label": "Exclusiones de sincronización remota",
-  "js.settings.key.exec.lock_sync_excludes.description": "Matriz JSON de cadenas con patrones de exclusión. Se combinan los patrones globales, del repositorio, del proyecto y del perfil; una matriz vacía conserva las exclusiones heredadas. Unión con sync_excludes de cada llamada. Véase: ws/infra.read(name: \"exec-locked-setup\")."
+  "js.settings.key.exec.lock_sync_excludes.description": "Matriz JSON de cadenas con patrones de exclusión. Se combinan los patrones globales, del repositorio, del proyecto y del perfil; una matriz vacía conserva las exclusiones heredadas. Unión con sync_excludes de cada llamada. Véase: ws/infra.read(name: \"exec-locked-setup\").",
+  "wb.csr.conflict_settled": "Se resolvió en el servidor mientras editabas — se conserva tu borrador.",
+  "wb.csr.conflict_deleted": "Se eliminó del servidor mientras editabas — se conserva tu borrador.",
+  "wb.csr.conflict_dismiss": "Cerrar"
 }

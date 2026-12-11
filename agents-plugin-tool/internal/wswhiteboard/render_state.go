@@ -63,5 +63,18 @@ func stateBadge(lang string, state *TopicState, now time.Time) stateBadgeView {
 }
 
 func (p *pageData) StateBadge(state *TopicState) stateBadgeView {
+	if b := p.projection; b != nil {
+		if badge, ok := b.badges[state]; ok {
+			return badge
+		}
+		if b.badges == nil {
+			b.badges = map[*TopicState]stateBadgeView{}
+		}
+		// The dependency key and the template must use the same clock sample,
+		// including when a render crosses an elapsed-minute boundary.
+		badge := stateBadge(p.Lang, state, time.Now())
+		b.badges[state] = badge
+		return badge
+	}
 	return stateBadge(p.Lang, state, time.Now())
 }

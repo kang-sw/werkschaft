@@ -1,0 +1,322 @@
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base, controls] = process.argv.slice(2);
+(async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const tab = await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+    const errors = [], consoleErrors = [];
+    tab.on('pageerror', e => { errors.push(e.stack || e.message); console.error('pageerror',e.stack || e.message); });
+    tab.on('console', m => { if (m.type() === 'error') { consoleErrors.push({text:m.text(),location:m.location()}); console.error('console error',m.text(),m.location()); } });
+    await tab.addInitScript(() => {
+      const Native = window.WebSocket;
+      window.__richQueries = []; window.__richMessages = [];
+      window.WebSocket = class extends Native {
+        constructor(url, protocols) {
+          super(url, protocols);
+          window.__richQueries.push(String(url));
+          this.addEventListener('message', ev => {
+            try { const m = JSON.parse(ev.data); window.__richMessages.push({event:m.event,rev:m.data?.rev}); } catch (_) {}
+          });
+        }
+      };
+    });
+    const update = async op => assert.equal((await fetch(controls+'?op='+op)).status, 204);
+    let page;
+    async function open(op) {
+      if (op) await update(op);
+      try {
+      await tab.goto(base+'/s/boardsession');
+      const host = tab.locator('iframe.sframe.on');
+      await host.waitFor();
+      page = await (await host.elementHandle()).contentFrame();
+      await page.waitForFunction(() => window.__wsBoardJsonStats?.snapshots === 1);
+      await page.waitForFunction(() => window.WsBoardAnchor?.select);
+      await page.locator('section.topic[data-topic="alpha"]').evaluate(el => window.WsBoardAnchor.select(el,{smooth:false}));
+      } catch (error) {
+        console.error('setup diagnostics', await page.evaluate(() => ({
+          bcol:!!document.getElementById('bcol'), board:!!document.querySelector('[data-region=board],#board,#r-board'),
+          anchor:!!window.WsBoardAnchor,stats:window.__wsBoardJsonStats,href:location.href,
+          module:document.documentElement.dataset.boardJsonModule,optOut:localStorage.getItem('ws.boardJson'),
+          queries:window.__richQueries,messages:window.__richMessages,body:document.body.textContent.slice(-800)
+        })),{errors,consoleErrors});
+        throw error;
+      }
+    }
+    async function delta(op, release = true) {
+      const before = await page.evaluate(() => window.__wsBoardJsonStats.deltas);
+      await update(op);
+      await page.waitForFunction(n => window.__wsBoardJsonStats.deltas > n, before);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // Rich transitions may change exposed bytes; acknowledge their read
+      // staging before checking keyed identity and rich-content behavior.
+      if (release) {
+        await page.evaluate(() => { if (window.wbPill?.pending) window.wbPill.apply(); });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+    }
+    const unique = async () => assert.deepEqual(await page.evaluate(() => {
+      const ids = [...document.querySelectorAll('[id]')].map(el => el.id).filter(id => /^[ep]\d+$/.test(id));
+      return ids.filter((id,i) => ids.indexOf(id) !== i);
+    }), [], 'entry and panel anchors are unique');
+
+    // Version skew and initialization failures must preserve the legacy stream.
+    const legacyModes = [];
+    await tab.goto(base);
+    for (const moduleBody of [
+      null, // Identical setup, established opt-out is the behavioral baseline.
+      'export {};',
+      'export function patchBoardShell(){} export function createCompositionTracker(){return {isComposing:()=>false,dispose(){}}} export function createBoardJson(){throw Error("skew")}',
+      'export function patchBoardShell(){} export function createCompositionTracker(){throw Error("skew")} export function createBoardJson(){}'
+    ]) {
+      await update('reset');
+      await tab.evaluate(off => { if (off) localStorage.setItem('ws.boardJson','0'); else localStorage.removeItem('ws.boardJson'); }, moduleBody === null);
+      if (moduleBody !== null) await tab.route('**/board-json*.mjs', route => route.fulfill({contentType:'text/javascript',body:moduleBody}));
+      await tab.goto(base+'/s/boardsession');
+      const host = tab.locator('iframe.sframe.on'); await host.waitFor();
+      page = await (await host.elementHandle()).contentFrame();
+      await page.waitForFunction(() => window.__richQueries?.length > 0);
+      assert.equal(await page.evaluate(() => __richQueries.some(q => q.includes('board_json_v1'))), false);
+      await page.waitForFunction(() => window.WsBoardAnchor?.select);
+      await page.locator('section.topic[data-topic="alpha"]').evaluate(el => WsBoardAnchor.select(el,{smooth:false}));
+      await update('append');
+      try {
+        await page.waitForFunction(() => document.querySelector('section.topic[data-topic="alpha"]')?.textContent.includes('Append') ||
+          [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(el => el.getClientRects().length));
+        legacyModes.push(await page.evaluate(() => ({
+          staged:[...document.querySelectorAll('.wb-oq-top .oq-updates')].some(el => el.getClientRects().length),
+          boardHash:document.querySelector('#r-board')?.dataset.h,
+          pending:[...document.querySelectorAll('[data-board-pending],.wb-pending,.oq-updates')].map(el => ({class:el.className,hidden:el.hidden,text:el.textContent})),
+          last:[...document.querySelectorAll('section.topic[data-topic="alpha"] .wb-entry')].at(-1)?.id
+        })));
+        const release = page.locator('.wb-oq-top .oq-updates');
+        if (await release.isVisible()) await release.click();
+        await page.locator('.wb-entry').filter({hasText:'Append'}).waitFor();
+      }
+      catch (error) {
+        console.error('legacy diagnostics',await page.evaluate(() => ({queries:__richQueries,messages:__richMessages,
+          stats:__wsBoardJsonStats,body:document.querySelector('#r-board')?.textContent})));
+        throw error;
+      }
+      assert.equal(await page.evaluate(() => __wsBoardJsonStats.snapshots), 0);
+      await tab.unroute('**/board-json*.mjs');
+    }
+    console.log('legacy opt-out/module comparison',JSON.stringify(legacyModes));
+    assert(legacyModes.every(mode => mode.staged === legacyModes[0].staged), 'invalid-module fallback stages identically to opt-out');
+    console.log('module skew: empty and throwing modules keep legacy updates streaming');
+
+    // A changed exposed row keeps its displayed bytes until the reader applies
+    // the pill. Repeated canonical deltas retain that displayed baseline.
+    await open('reset');
+    await page.locator('#e2').scrollIntoViewIfNeeded();
+    await page.evaluate(() => {
+      window.stagedRow = {section:document.querySelector('section.topic[data-topic="alpha"]'),
+        row:document.querySelector('#e2'),html:document.querySelector('#e2').outerHTML,
+        th:document.querySelector('section.topic[data-topic="alpha"]').dataset.th,
+        slow:__wsBoardJsonStats.slow,patched:__wsBoardJsonStats.patched};
+    });
+    for (let i=0;i<2;i++) {
+      await delta('rewrite', false);
+      await page.waitForFunction(() => window.wbPill?.pending > 0);
+      assert.deepEqual(await page.evaluate(() => [
+        stagedRow.section === document.querySelector('section.topic[data-topic="alpha"]'),
+        stagedRow.section.dataset.th === stagedRow.th,
+        stagedRow.row === document.querySelector('#e2'),
+        document.querySelector('#e2').outerHTML === stagedRow.html,
+        __wsBoardJsonStats.slow === stagedRow.slow
+      ]), [true,true,true,true,true], 'exposed changed rows retain displayed bytes behind the pill');
+    }
+    await page.evaluate(() => window.wbPill.apply());
+    await page.waitForFunction(() => document.querySelector('#e2')?.textContent.includes('Rewritten exposed row'));
+    assert.deepEqual(await page.evaluate(() => [
+      stagedRow.section === document.querySelector('section.topic[data-topic="alpha"]'),
+      __wsBoardJsonStats.slow === stagedRow.slow,
+      __wsBoardJsonStats.patched > stagedRow.patched,
+      window.wbPill.pending
+    ]), [true,true,true,0], 'pill apply converges in place without a legacy swap');
+    console.log('read-state staging: repeated exposed-row rewrites held; pill applies through keyed patch');
+    await open('reset');
+    await page.evaluate(() => window.replyBody = document.querySelector('#e1 strong'));
+    await delta('repeat');
+    assert.equal(await page.evaluate(() => replyBody === document.querySelector('#e1 strong')),true,
+      'deduplicated body fragments never steal a surviving entry body');
+    assert.equal(await page.locator('.wb-entry.agent strong').count(),2);
+    await delta('pair');
+    await page.locator('.wb-pair-reply').waitFor();
+    assert.equal(await page.evaluate(() => window.replyBody === document.querySelector('.wb-pair-reply strong')), true, 'pair reuses reply body');
+    await unique();
+    await page.evaluate(() => window.panelBody = document.querySelector('#p1 .entry-body').firstElementChild);
+    await delta('unpair');
+    const unpair = await page.evaluate(() => ({
+      same:replyBody === document.querySelector('#e1 strong'),originalConnected:replyBody.isConnected,
+      original:replyBody.parentElement?.outerHTML,actual:document.querySelector('#e1')?.outerHTML,
+      stats:__wsBoardJsonStats,panels:[...document.querySelectorAll('.wb-pair')].map(el=>el.outerHTML)
+    }));
+    if (!unpair.same) console.error('unpair retention diagnostics',JSON.stringify(unpair));
+    assert.equal(unpair.same, true, 'unpair reuses reply body');
+    assert.equal(await page.evaluate(() => window.panelBody === document.querySelector('#p1 .entry-body').firstElementChild), true, 'unpair reuses panel body');
+    await unique();
+    assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow), 0, 'pairing uses keyed path');
+    console.log('pair/unpair: reused reply/panel bodies; unique eN/pN; keyed path');
+
+    await open('sheet');
+    const panel = page.locator('#p1');
+    await panel.locator('iframe').waitFor();
+    await panel.locator('summary > .d-max').click();
+    await page.waitForFunction(() => document.querySelector('#p1')?.hasAttribute('data-max'));
+    await page.evaluate(() => {
+      const shell = document.querySelector('#p1'), frame = shell.querySelector('iframe');
+      const b = shell.getBoundingClientRect();
+      window.sheet = {shell,frame,w:b.width,h:b.height,loads:0};
+      frame.addEventListener('load', () => sheet.loads++);
+    });
+    await delta('append');
+    assert.deepEqual(await page.evaluate(() => {
+      const shell = document.querySelector('#p1'), b = shell.getBoundingClientRect();
+      return [shell===sheet.shell,shell.querySelector('iframe')===sheet.frame,b.width===sheet.w,b.height===sheet.h,sheet.loads];
+    }), [true,true,true,true,0], 'same-topic append preserves connected sheet and dimensions');
+    assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow), 0);
+    await page.evaluate(() => {
+      window.revealGate = {raf:window.requestAnimationFrame,timer:window.setTimeout,callbacks:[]};
+      window.requestAnimationFrame = function(fn) {
+        if (String(fn).includes('frameReveal(f)')) { revealGate.callbacks.push(fn); return 0; }
+        return revealGate.raf.call(window,fn);
+      };
+      window.setTimeout = function(fn,ms,...args) {
+        if (String(fn).includes('frameReveal(nf)')) return 0;
+        return revealGate.timer.call(window,fn,ms,...args);
+      };
+    });
+    await delta('version');
+    await page.waitForFunction(() => document.querySelector('#p1 .doc-frame-next')?.wbShowing);
+    assert.deepEqual(await page.evaluate(() => {
+      const panel = document.querySelector('#p1'), next = panel.querySelector('.doc-frame-next');
+      const box = sheet.frame.getBoundingClientRect(), incoming = next.getBoundingClientRect();
+      return [panel===sheet.shell,sheet.frame.isConnected,box.width===incoming.width,box.height===incoming.height,panel.hasAttribute('data-max')];
+    }), [true,true,true,true,true], 'double buffer paints at final sheet dimensions');
+    assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slowReasons.panelVersion), 1);
+    await page.evaluate(() => {
+      window.requestAnimationFrame = revealGate.raf; window.setTimeout = revealGate.timer;
+      revealGate.callbacks.splice(0).forEach(fn => fn());
+    });
+    await page.waitForFunction(() => !sheet.frame.isConnected && !document.querySelector('#p1 .doc-frame-next'));
+    await page.evaluate(() => { location.hash = '#e1'; });
+    await page.locator('#e1').waitFor({state:'attached'});
+    await page.locator('#e1 .entry-body iframe').waitFor({state:'attached'});
+    assert.equal(await page.locator('#e1').evaluate(el => {
+      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open) return false;
+      return true;
+    }), true, 'historical version deep link opens its disclosure ancestors');
+    await unique();
+    console.log('sheet append: keyed identity/dimensions; version: explicit panelVersion fallback and double buffer; historical eN link');
+
+    await open('reset');
+    await delta('rich');
+    await page.locator('pre.mermaid[data-processed]').waitFor();
+    await page.locator('.ws-math[data-math-rendered]').waitFor();
+    await page.evaluate(() => {
+      window.rich = {diagram:document.querySelector('pre.mermaid'),math:document.querySelector('.ws-math'),changes:0};
+      new MutationObserver(rs => rich.changes += rs.length).observe(rich.diagram,{subtree:true,childList:true,attributes:true});
+      new MutationObserver(rs => rich.changes += rs.length).observe(rich.math,{subtree:true,childList:true,attributes:true});
+    });
+    await delta('append');
+    assert.deepEqual(await page.evaluate(() => [rich.diagram===document.querySelector('pre.mermaid'),rich.math===document.querySelector('.ws-math'),rich.changes]), [true,true,0]);
+    assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow),0);
+    console.log('Mermaid/math: hydrate new roots once; unchanged nodes untouched');
+
+    await open('reset');
+    let relays = 0;
+    tab.on('request', req => { if (req.url().includes('/image?') && req.url().includes('relay.png')) relays++; });
+    await delta('relay');
+    const imageHost = page.locator('#p1 iframe.doc-frame');
+    await imageHost.waitFor();
+    const imageFrame = await (await imageHost.elementHandle()).contentFrame();
+    await imageFrame.waitForFunction(() => [...document.images].some(i => i.naturalWidth === 160 && i.complete));
+    assert((await imageHost.getAttribute('data-relay')).includes('/s/boardsession/image?'));
+    assert.equal(await imageFrame.locator('img').evaluate(i => i.src.startsWith('data:image/png;base64,')), true);
+    assert.equal(relays, 1, 'one same-origin image relay request');
+    await page.evaluate(() => window.relayFrame = document.querySelector('#p1 iframe'));
+    await delta('append');
+    assert.equal(await page.evaluate(() => relayFrame === document.querySelector('#p1 iframe')), true);
+    assert.equal(relays, 1, 'reusing an image frame does not relay twice');
+    assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow), 0);
+    console.log('data-relay: inserted frame decodes image once; append preserves iframe');
+
+    await open('history');
+    assert.equal(await page.locator('#e1').count(), 0, 'old history starts deferred');
+    await page.evaluate(() => { location.hash = '#e1'; });
+    await page.locator('#e1').waitFor({state:'attached'});
+    assert.equal(await page.locator('#e1').evaluate(el => {
+      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open) return false;
+      const fold=el.closest('.wb-lfold');
+      return !fold || fold.getAttribute('data-sys') !== '0';
+    }), true, 'deep link unfolds the deferred system event');
+    await unique();
+    await page.evaluate(() => {
+      window.historyNode = document.querySelector('#e1');
+      window.historyBefore = {entries:document.querySelectorAll('.wb-history .wb-entry').length,
+        gaps:document.querySelectorAll('.wb-history .history-gap').length,
+        slow:__wsBoardJsonStats.slow,patched:__wsBoardJsonStats.patched,reads:0};
+      const original = Element.prototype.getBoundingClientRect;
+      window.historyRect = original;
+      Element.prototype.getBoundingClientRect = function() {
+        if (this.id === 'bcol' || this.id === 'r-board') historyBefore.reads++;
+        return original.call(this);
+      };
+    });
+    await delta('metadata');
+    assert.deepEqual(await page.evaluate(() => {
+      Element.prototype.getBoundingClientRect = historyRect;
+      return [historyNode === document.querySelector('#e1'),
+        document.querySelectorAll('.wb-history .wb-entry').length === historyBefore.entries,
+        document.querySelectorAll('.wb-history .history-gap').length === historyBefore.gaps,
+        __wsBoardJsonStats.slow - historyBefore.slow,
+        __wsBoardJsonStats.patched > historyBefore.patched,historyBefore.reads];
+    }),[true,true,true,0,true,0], 'metadata skips hydrated history and all board layout reads');
+    await delta('append');
+    await page.evaluate(() => window.wbHistory.loadTarget(document,'e1'));
+    await page.locator('#e1').waitFor({state:'attached'});
+    assert.equal(await page.evaluate(() => {
+      const s = __wsBoardJsonStats;
+      return s.patched > 0 && (s.slow === 0 || s.slowReasons.history > 0);
+    }), true, 'history uses keyed patches or an explicitly counted history fallback');
+    console.log('history target: lazy hydration survives JSON delta');
+
+    await open('reset');
+    await delta('items');
+    for (const target of ['item-1','check-2']) {
+      await page.evaluate(id => { location.hash = '#'+id; },target);
+      const resolved = target === 'check-2' ? 'item-2' : target;
+      await page.locator('#'+resolved).waitFor({state:'attached'});
+      assert.equal(await page.evaluate(id => location.hash === '#'+id,target), true);
+    }
+    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slow),0,'item/check navigation stays on keyed projection');
+    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slowReasons.shell),0);
+    await delta('answer');
+    await page.locator('#item-1').waitFor({state:'attached'});
+    await delta('metadata');
+    assert.deepEqual(await page.evaluate(() => ({slow:__wsBoardJsonStats.slow,shell:__wsBoardJsonStats.slowReasons.shell})),{slow:0,shell:0},'item status and metadata never swap the board shell');
+    await open('closed');
+    await page.locator('button.closed-more').first().evaluate(el => { el.click(); return el.wbClosedLoad; });
+    await page.locator('.closed-page').waitFor({state:'attached'});
+    const names = await page.locator('.closed-page section.topic').evaluateAll(ns => ns.map(n=>n.dataset.topic));
+    await delta('append');
+    assert.deepEqual(await page.locator('.closed-page section.topic').evaluateAll(ns=>ns.map(n=>n.dataset.topic)), names);
+    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slow === 0 ||
+      Object.values(__wsBoardJsonStats.slowReasons).some(n => n > 0)), true);
+    await open('churn');
+    await page.waitForFunction(() => document.querySelectorAll('section.topic[data-wb-stub]').length > 0);
+    const churn = await page.evaluate(() => ({
+      stored:WsBoardVirtual.collapsedCount(),stubs:document.querySelectorAll('section.topic[data-wb-stub]').length,
+      cache:__wsBoardJsonStats.cache()
+    }));
+    assert(churn.stored <= 20 && churn.stubs >= 20, JSON.stringify(churn));
+    assert(churn.cache.appliedCount < churn.cache.topicCount, 'virtual eviction releases applied projections');
+    for (let i=0;i<3;i++) await delta('metadata');
+    assert.equal(await page.evaluate(() => WsBoardVirtual.collapsedCount() <= 20), true);
+    const cache = await page.evaluate(() => window.__wsBoardJsonStats.cache());
+    assert(cache.unprotectedEntries <= 512 && cache.unprotectedBytes <= 4*1024*1024);
+    assert.deepEqual(errors,[]);
+    console.log('closed pagination retained; fragment cache within 512 / 4 MiB');
+  } finally { await browser.close(); }
+})().catch(e => {console.error(e);process.exit(1)});
