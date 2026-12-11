@@ -87,6 +87,19 @@ HEALTH_INTERVAL_SECONDS = 20
 ROLLBACK_STOP_SECONDS = 15
 
 
+def configure_line_buffering(stream) -> None:
+    """Flush each completed output line when the stream supports reconfigure."""
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(line_buffering=True)
+    except (AttributeError, OSError, TypeError, ValueError):
+        # Test doubles and redirected streams supplied by callers may not
+        # support changing buffering after construction.
+        return
+
+
 def load_launcher():
     """Import the launcher module for its staging and cache-root helpers.
 
@@ -1158,6 +1171,8 @@ def live_source(action: str, path: Path | None = None) -> int:
 
 
 def main(argv: list[str]) -> int:
+    configure_line_buffering(sys.stdout)
+    configure_line_buffering(sys.stderr)
     parser = argparse.ArgumentParser(prog="dev", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     rerun = sub.add_parser("rerun", help="replace a running component with the working-tree build")
