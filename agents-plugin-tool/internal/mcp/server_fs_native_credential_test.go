@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsfs"
-	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,7 +12,9 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func TestFSNativeCredentials(t *testing.T) {
@@ -273,27 +273,58 @@ func TestFSNativeCredentialBudgetExhaustion(t *testing.T) {
 	if !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
 		t.Fatalf("exhausted scan: %v", err)
 	}
-	for _, source := range []string{"match", "ignore"} {
+	for _, source := range []string{"match", "ignore-initial", "ignore-local"} {
 		t.Run(source, func(t *testing.T) {
-			if source == "ignore" {
-				ignore := filepath.Join(root, ".gitignore")
-				mustWrite(t, root, ".gitignore", "*.tmp\n")
-				if err := os.Link(ignore, filepath.Join(fx.root, "ignore-link")); err != nil {
+			root, name := root, name
+			respectIgnore := source != "match"
+			if respectIgnore {
+				// Keep the match singly linked and exclude ignore inputs from search
+				// candidates: only the ignore reader may exhaust the scan budget.
+				root = filepath.Join(fx.root, source)
+				name = filepath.Join(root, "child", "ordinary.txt")
+				mustWrite(t, filepath.Dir(name), filepath.Base(name), "public-needle")
+				ignore := filepath.Join(root, "child", ".gitignore")
+				if source == "ignore-initial" {
+					ignore = filepath.Join(root, ".git", "info", "exclude")
+				}
+				mustWrite(t, filepath.Dir(ignore), filepath.Base(ignore), "*.tmp\n")
+				if err := os.Link(ignore, filepath.Join(fx.root, source+"-link")); err != nil {
 					t.Skip(err)
 				}
+				// A fresh guard would exhaust the over-cap credential directory if
+				// this ordinary match required a hardlink identity scan.
+				file, err := os.Open(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = fsCheckOpened(file, wsdashboard.NewFileCredentialProtection())
+				file.Close()
+				if err != nil {
+					t.Fatalf("ordinary match triggered credential scan: %v", err)
+				}
+				protection := wsdashboard.NewFileCredentialProtection()
+				err = fsWalk(root, protection, func(string, fs.DirEntry) error { return nil },
+					func() { t.Error("walk capped") },
+					&fsWalkOptions{respectIgnore: true, protection: protection})
+				if !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+					t.Fatalf("walk swallowed ignore scan exhaustion: %v", err)
+				}
 			}
-			if _, err := fsGrep(fx.root, root, "public-needle", ""); !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+			if _, err := fsGrep(fx.root, root, "public-needle", "*.txt"); !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
 				t.Fatalf("legacy grep swallowed scan exhaustion: %v", err)
 			}
 			for _, format := range []string{"text", "json"} {
-				text, failed := fx.call("fs.read", map[string]any{"path": name, "format": format})
-				if !failed || !strings.Contains(text, wsdashboard.ErrProviderCredentialScanBudget.Error()) {
-					t.Fatalf("read swallowed scan exhaustion: %v %s", failed, text)
+				if !respectIgnore {
+					text, failed := fx.call("fs.read", map[string]any{"path": name, "format": format})
+					if !failed || !strings.Contains(text, wsdashboard.ErrProviderCredentialScanBudget.Error()) {
+						t.Fatalf("read swallowed scan exhaustion: %v %s", failed, text)
+					}
 				}
 				for _, tool := range []string{"fs.grep", "fs.glob"} {
-					args := map[string]any{"path": root, "format": format, "respect_gitignore": source == "ignore"}
+					args := map[string]any{"path": root, "format": format, "respect_gitignore": respectIgnore}
 					if tool == "fs.grep" {
 						args["pattern"] = "public-needle"
+						args["glob"] = "*.txt"
 					} else {
 						args["pattern"] = "**/*.txt"
 					}
