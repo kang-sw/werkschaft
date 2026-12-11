@@ -60,7 +60,7 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{payload, "payload argument"}, Display: "payload payload argument", Environ: os.Environ(), Async: true, Lock: &LockSpec{Lane: "BUILD", ETA: "15m"}}
+	req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{payload, "payload argument"}, Display: "payload payload argument", Environ: os.Environ(), Async: true, Lock: &LockSpec{CallReason: "verify payload", Lane: "BUILD", ETA: "15m"}}
 	var approved HostedCall
 	req.ApproveModel = func(_ context.Context, call HostedCall, _ bool) (bool, error) { approved = call; return true, nil }
 	req.BindJob = func(string) error { return nil }
@@ -71,7 +71,7 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	if _, err = uuid.Parse(v.LockDomain); err != nil {
 		t.Fatal(err)
 	}
-	if v.LockLane != "build" || v.LockETA != "15m" || !strings.Contains(v.LockNotice, "reserved resource controls") {
+	if v.CallReason != "verify payload" || v.LockLane != "build" || v.LockETA != "15m" || !strings.Contains(v.LockNotice, "reserved resource controls") {
 		t.Fatalf("metadata = %+v", v)
 	}
 	if v.LockState != "queued" || v.QueuePosition != 2 {
@@ -93,18 +93,18 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 		t.Fatal("request spec mutated")
 	}
 	stored, ok := fx.store.row(v.ID)
-	if !ok || stored.LockDomain != v.LockDomain || stored.LockNotice != v.LockNotice {
+	if !ok || stored.CallReason != "verify payload" || stored.LockDomain != v.LockDomain || stored.LockNotice != v.LockNotice {
 		t.Fatalf("stored=%+v", stored)
 	}
 	projection.mu.Lock()
 	meta := projection.tracked[v.LockDomain]
 	projection.mu.Unlock()
-	if meta.ExecID != v.ID || meta.Owner != "lead" || meta.Lane != "build" {
+	if meta.CallReason != "verify payload" || meta.ExecID != v.ID || meta.Owner != "lead" || meta.Lane != "build" {
 		t.Fatal(meta)
 	}
 	fx.holders.exit(v.HolderID, 0)
 	ended, err := fx.h.Get("lead", v.ID)
-	if err != nil || ended.LockState != "done" || ended.QueuePosition != 0 {
+	if err != nil || ended.CallReason != "verify payload" || ended.LockState != "done" || ended.QueuePosition != 0 {
 		t.Fatalf("ended=%+v %v", ended, err)
 	}
 	projection.mu.Lock()

@@ -165,6 +165,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec
 			j.row.LockSync = append([]string(nil), req.Lock.Sync...)
 			j.row.LockFetch = append([]string(nil), req.Lock.Fetch...)
+			j.row.CallReason = req.Lock.CallReason
 			j.row.LockProfile, j.row.LockETA, j.row.LockNotice = req.Lock.Profile, req.Lock.ETA, req.Lock.Notice
 			j.row.LockExclusive, j.row.LockPriority, j.row.LockJobBreakaway = req.Lock.Exclusive, req.Lock.Priority, req.Lock.JobBreakaway
 		}

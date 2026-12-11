@@ -38,6 +38,7 @@ const (
 // per output. Output stays in memory; Tails is the bounded preview the end
 // keeps, so a restarted daemon still shows a finished job's last output.
 type HostedJobRow struct {
+	CallReason string // Optional caller intent, separate from completion notices.
 	// ID is the exec id: exec_<three words> for the new tools, or a legacy
 	// key (exec-<digits>-<16 hex>) for a hosted exec.spawn or legacy-form
 	// exec.shell launch.

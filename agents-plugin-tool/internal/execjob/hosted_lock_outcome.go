@@ -18,6 +18,7 @@ type LockOutcomeSource interface {
 // LockFinish is a persisted locked job's completion. Sync and Fetch retain the
 // declared launch paths across daemon replacement.
 type LockFinish struct {
+	CallReason                                    string
 	ExecID, Owner, Domain, Lane, Profile, Outcome string
 	ExitCode                                      *int
 	Signal, Command, Cwd                          string
@@ -93,7 +94,8 @@ func lockFetchStatus(raw string) *wslock.FetchStatus {
 
 func lockFinish(row HostedJobRow, syncPaths, fetchPaths []string) LockFinish {
 	f := LockFinish{
-		ExecID: row.ID, Owner: row.Owner, Domain: row.LockDomain, Lane: row.LockLane,
+		CallReason: row.CallReason,
+		ExecID:     row.ID, Owner: row.Owner, Domain: row.LockDomain, Lane: row.LockLane,
 		Profile: row.LockProfile, Outcome: row.LockOutcome,
 		Command: displayCommand(row), Cwd: row.Cwd, TimeoutSec: row.LockTimeoutSec,
 		Sync: append([]string(nil), syncPaths...), Fetch: append([]string(nil), fetchPaths...),

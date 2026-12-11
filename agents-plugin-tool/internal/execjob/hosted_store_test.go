@@ -24,6 +24,7 @@ func hostedStoreFullRow() HostedJobRow {
 	zero := 0
 	return HostedJobRow{
 		ID:         "exec_alpha_bravo_charlie",
+		CallReason: "verify payload",
 		Legacy:     true,
 		Owner:      "reply-owner",
 		Gen:        1 << 40,

@@ -17,6 +17,7 @@ import (
 // LockSpec requests a holder-owned lock controller around the payload.
 // Notice is the target host's effective lane-profile notice.
 type LockSpec struct {
+	CallReason                   string // Normalized by the MCP caller.
 	FetchDest                    string `json:"fetch_dest,omitempty"`
 	SyncMode                     string `json:"sync_mode,omitempty"`
 	Mode                         string `json:"mode,omitempty"`
@@ -34,6 +35,7 @@ type LockSpec struct {
 
 // LockMeta joins a hosted job with an independently owned lock attempt.
 type LockMeta struct {
+	CallReason                                string
 	ExecID, Owner, Lane, Profile, ETA, Notice string
 	Command, Cwd                              string
 	StartedAt                                 int64
@@ -245,7 +247,7 @@ func (h *Hosted) syncLockJobs() {
 	for _, j := range h.jobs {
 		r := j.row
 		if r.LockDomain != "" && !r.Terminal() {
-			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
+			next[r.LockDomain] = LockMeta{CallReason: r.CallReason, ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
 		}
 	}
 	h.mu.Unlock()

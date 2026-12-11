@@ -193,7 +193,7 @@ func TestHostedLockFinishedAfterPersistenceOnce(t *testing.T) {
 		}
 		received = f
 	}
-	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}})
+	v := launchOutcomeJob(t, fx, &LockSpec{CallReason: "verify completion", Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}})
 	fx.holders.out(v.HolderID, "stderr", wslock.FormatResult(v.LockDomain, wslock.OutcomeTimeout, 124, &wslock.FetchStatus{State: wslock.FetchOK, Fetched: []string{"logs"}}))
 	// A failed terminal write must not fire; the durable ack retries it.
 	fx.store.failPut = func(r HostedJobRow) bool { return r.Terminal() }
@@ -211,7 +211,7 @@ func TestHostedLockFinishedAfterPersistenceOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls.Load() != 1 || received.ExecID != v.ID || received.Owner != "lead" || received.Domain != v.LockDomain || received.Lane != "build" || received.Profile != "builder" || received.Outcome != wslock.OutcomeTimeout || received.TimeoutSec != 1 || received.ExitCode == nil || *received.ExitCode != 124 || received.StartedAt.IsZero() || received.FinishedAt.IsZero() || received.Command == "" || received.Cwd == "" || !reflect.DeepEqual(received.Sync, []string{"src"}) || !reflect.DeepEqual(received.Fetch, []string{"logs"}) || received.FetchStatus == nil {
+	if received.CallReason != "verify completion" || calls.Load() != 1 || received.ExecID != v.ID || received.Owner != "lead" || received.Domain != v.LockDomain || received.Lane != "build" || received.Profile != "builder" || received.Outcome != wslock.OutcomeTimeout || received.TimeoutSec != 1 || received.ExitCode == nil || *received.ExitCode != 124 || received.StartedAt.IsZero() || received.FinishedAt.IsZero() || received.Command == "" || received.Cwd == "" || !reflect.DeepEqual(received.Sync, []string{"src"}) || !reflect.DeepEqual(received.Fetch, []string{"logs"}) || received.FetchStatus == nil {
 		t.Fatalf("calls=%d finish=%+v", calls.Load(), received)
 	}
 	// Previously persisted terminal rows do not emit another finish on restart.
@@ -219,7 +219,7 @@ func TestHostedLockFinishedAfterPersistenceOnce(t *testing.T) {
 	fx.open(time.Hour)
 	fx.h.opts.LockFinished = func(f LockFinish) { assertLockFinishUnlocked(t, fx, f); calls.Add(1) }
 	fx.h.Start()
-	if calls.Load() != 1 {
+	if received.CallReason != "verify completion" || calls.Load() != 1 {
 		t.Fatal("restored terminal emitted again")
 	}
 }
