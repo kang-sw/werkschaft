@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -38,7 +38,14 @@ func (m *Host) python() (string, error) {
 	if m.opts.Python != "" {
 		return m.opts.Python, nil
 	}
-	return exec.LookPath("python3")
+	path, prefix, err := pythonresolve.Resolve(runtime.GOOS, os.Getenv, nil, nil)
+	if err != nil {
+		return "", err
+	}
+	if len(prefix) > 0 {
+		return "", fmt.Errorf("Python launcher requires unsupported prefix arguments %v", prefix)
+	}
+	return path, nil
 }
 func startTimeout() time.Duration {
 	if ci := strings.ToLower(os.Getenv("CI")); ci != "" && ci != "0" && ci != "false" {
