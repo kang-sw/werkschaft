@@ -47,7 +47,7 @@ func TestCodeModeCatalogManualAndState(t *testing.T) {
 					if strings.Contains(text, "<tool-catalog ") != on {
 						t.Fatalf("catalog on=%v: %s", on, text)
 					}
-					if on && (!strings.Contains(text, codeModeJSGuidance) || !strings.Contains(text, "declare namespace ws {") || strings.Contains(text, "## Callable ws tools")) {
+					if on && (!strings.Contains(text, codeModeJSGuidance) || !strings.Contains(text, "the `ws.*` declarations below are callable inside `ws/do`, not as direct tools") || !strings.Contains(text, "declare namespace ws {") || strings.Contains(text, "## Callable ws tools")) {
 						t.Fatal(text)
 					}
 				}
