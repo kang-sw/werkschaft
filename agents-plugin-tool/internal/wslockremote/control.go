@@ -224,4 +224,9 @@ type Control struct {
 	BulkWindow int            `json:"bulk_window,omitempty"` // open (offered bytes) / opened (accepted); gated by FeatureBulkMuxWindow
 	WantStats  bool           `json:"want_stats,omitempty"`  // open (tar_pull): opt in to ControlTransferStats
 	Stats      *TransferStats `json:"stats,omitempty"`       // transfer_stats
+
+	// Concurrent incremental promotion (T0 additive; older controllers ignore it
+	// and still sync into WorkDir). Set only on the syncing state when the worker
+	// promoted an incremental request to a private ephemeral workspace.
+	EffectiveSyncMode string `json:"effective_sync_mode,omitempty"` // state "syncing": ephemeral
 }

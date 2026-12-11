@@ -264,14 +264,17 @@ type lockControllerHooks struct {
 	// Hold retains the gated supervisor domain without ever spawning a payload.
 	Hold func(context.Context) (int, string)
 
-	Diagnostic        io.Writer
-	Notice            func(string)
-	Fail              func(int, error)
-	Event             func(wslock.Event)
-	Configured        func(capacity, baseCapacity int, jobBreakaway bool)
-	Acquired          func(*wslock.Lease)
-	Waiting           func(context.Context, *wslock.Lock) func()
-	BeforeRun         func(context.Context) error
+	Diagnostic io.Writer
+	Notice     func(string)
+	Fail       func(int, error)
+	Event      func(wslock.Event)
+	Configured func(capacity, baseCapacity int, jobBreakaway bool)
+	Acquired   func(*wslock.Lease)
+	Waiting    func(context.Context, *wslock.Lock) func()
+	BeforeRun  func(context.Context) error
+	// StartPayload amends the private start-gate handoff after BeforeRun
+	// succeeded, immediately before the gate opens (e.g. a late-bound workdir).
+	StartPayload      func(*wslock.StartGatePayload)
 	AfterFence        func(context.Context, int, string) error
 	StartGuard        func(context.Context, wslock.Domain) (<-chan string, func())
 	OnGuardTerminated func(string)
@@ -511,7 +514,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		hookErr = hooks.BeforeRun(ctx)
 	}
 	if ctx.Err() == nil && hookErr == nil {
-		if err = gate.OpenWithPayload(lockStartPayload(lease, effective.SlotNice(lease.Slot))); err != nil {
+		startPayload := lockStartPayload(lease, effective.SlotNice(lease.Slot))
+		if hooks.StartPayload != nil {
+			hooks.StartPayload(&startPayload)
+		}
+		if err = gate.OpenWithPayload(startPayload); err != nil {
 			gateErr = err
 		} else {
 			started = true
