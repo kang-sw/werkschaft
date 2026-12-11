@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -84,13 +85,16 @@ func (d *Daemon) cachedLocalLockLanes() map[string]int {
 }
 
 type lockSlotLayout struct {
-	localCurrent map[string]int
-	bases        map[string]map[string]int
-	capacities   map[string]map[string]int
+	localCurrent  map[string]int
+	remoteCurrent map[string]map[string]int
+	declared      map[string]map[string]wslock.DeclaredLane
+	bases         map[string]map[string]int
+	capacities    map[string]map[string]int
 }
 
 func newLockSlotLayout() *lockSlotLayout {
-	return &lockSlotLayout{bases: map[string]map[string]int{}, capacities: map[string]map[string]int{}}
+	return &lockSlotLayout{bases: map[string]map[string]int{}, capacities: map[string]map[string]int{},
+		declared: map[string]map[string]wslock.DeclaredLane{}, remoteCurrent: map[string]map[string]int{}}
 }
 func (l *lockSlotLayout) noteLane(host, lane string, capacity int) {
 	if lane == "" {
@@ -132,6 +136,7 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 		layout.noteLane(lockMetricsLocalHost, lane, capacity)
 	}
 	active := []lockTimelineItem{}
+	maxActiveIdx := map[string]map[string]int{}
 	item := func(host, id, lane, state string, capacity, slot int, slots []int, exclusive, breakaway bool) lockTimelineItem {
 		a := lockTimelineItem{HostID: host, AttemptID: id, Lane: lane, Slot: lane, State: state,
 			Capacity: capacity, Exclusive: exclusive, JobBreakaway: breakaway}
@@ -171,6 +176,12 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 		if host == "" {
 			host = lockMetricsLocalHost
 		}
+		if host != lockMetricsLocalHost && len(remote.DeclaredLanes) > 0 {
+			layout.declared[host] = maps.Clone(remote.DeclaredLanes)
+			for lane, d := range remote.DeclaredLanes {
+				layout.noteLane(host, lane, d.Capacity)
+			}
+		}
 		var snapshots map[string]json.RawMessage
 		if json.Unmarshal(remote.Lanes, &snapshots) == nil {
 			for lane, raw := range snapshots {
@@ -193,6 +204,14 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 			a.Tier = raw.Tier
 			if raw.State != "queued" {
 				active = append(active, a)
+				// Only the placement index extends declared active rows. An
+				// exclusive attempt may retain Slots from an older, wider pool.
+				if a.SlotIndex != nil {
+					if maxActiveIdx[host] == nil {
+						maxActiveIdx[host] = map[string]int{}
+					}
+					maxActiveIdx[host][a.Lane] = max(maxActiveIdx[host][a.Lane], *a.SlotIndex+1)
+				}
 			}
 		}
 	}
@@ -209,9 +228,35 @@ func activeLockSlotLayout(s wslockview.State, configured map[string]int, history
 	for lane, capacity := range layout.capacities[lockMetricsLocalHost] {
 		layout.localCurrent[lane] = capacity
 	}
+	// Remote retirement also uses live sources only. Keep this separate from
+	// localCurrent so older workers retain their history-expanded behavior.
+	remoteCount := map[string]map[string]int{}
+	for _, a := range active {
+		if len(layout.declared[a.HostID]) == 0 {
+			continue
+		}
+		if remoteCount[a.HostID] == nil {
+			remoteCount[a.HostID] = map[string]int{}
+		}
+		remoteCount[a.HostID][a.Lane]++
+		layout.noteLane(a.HostID, a.Lane, remoteCount[a.HostID][a.Lane])
+	}
+	for host := range layout.declared {
+		layout.remoteCurrent[host] = maps.Clone(layout.capacities[host])
+	}
 	for host, lanes := range history {
 		for lane, capacity := range lanes {
 			layout.noteLane(host, lane, capacity)
+		}
+	}
+	// Override after every max-wins source, including history, so stale
+	// capacities cannot resurrect declared rows. Concurrent holders may still
+	// expand the layout in assignLockSlots.
+	for host := range layout.declared {
+		for lane := range layout.capacities[host] {
+			if d, ok := layout.declaredLane(host, lane); ok {
+				layout.capacities[host][lane] = min(wslock.MaxLaneSlots, max(1, d.Capacity, maxActiveIdx[host][lane]))
+			}
 		}
 	}
 	assignLockSlots(active, layout)
@@ -310,6 +355,33 @@ func (l *lockSlotLayout) noteBase(host, lane string, base int) {
 		l.bases[host] = map[string]int{}
 	}
 	l.bases[host][lane] = base
+}
+
+func (l *lockSlotLayout) declaredLane(host, lane string) (wslock.DeclaredLane, bool) {
+	if d, ok := l.declared[host][lane]; ok {
+		return d, true
+	}
+	if norm, err := wslock.NormalizeLane(lane); err == nil {
+		d, ok := l.declared[host][norm]
+		return d, ok
+	}
+	return wslock.DeclaredLane{}, false
+}
+
+// Declared lanes keep every active row current; undeclared lanes retire only
+// beyond live capacity. Hosts without a table keep the legacy max-wins layout.
+func (l *lockSlotLayout) remoteBaseline(host, lane string) (int, bool) {
+	if len(l.declared[host]) == 0 {
+		return 0, false
+	}
+	if _, ok := l.declaredLane(host, lane); ok {
+		return l.capacities[host][lane], true
+	}
+	capacity := l.remoteCurrent[host][lane]
+	if norm, err := wslock.NormalizeLane(lane); err == nil {
+		capacity = max(capacity, l.remoteCurrent[host][norm])
+	}
+	return capacity, true
 }
 
 // A retained spelling may predate lane normalization.

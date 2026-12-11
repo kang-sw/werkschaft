@@ -313,7 +313,10 @@ func TestLockMetricsRemoteRetryAfterIdleDoesNotReconnect(t *testing.T) {
 
 func TestLockMetricsRemotePillAndMissingCapability(t *testing.T) {
 	d, s, _ := remoteMetricsFixture(t)
-	d.SetLockService(metricsForbiddenService{})
+	// Arm the read-path sentinel after service attachment; attachment now
+	// legitimately consults the projector to propagate configured profiles.
+	forbidden := LockService(metricsForbiddenService{})
+	d.lockService.Store(&forbidden)
 	metricsAnswer(t, d, "?scope=pill")
 	d.SetLockService(s)
 	metricsAnswer(t, d, "?scope=pill")

@@ -57,19 +57,12 @@ func (d *Daemon) configuredLocalLanes() map[string]int {
 		}
 		profile, _ = load(path)
 	}
-	defaultCfg, _ := profile.EffectiveLane("default")
 	c.bases = map[string]int{}
-	if defaultCfg.Elastic != nil {
-		c.bases["default"] = defaultCfg.MaxConcurrent
-	}
-	lanes := map[string]int{"default": max(1, defaultCfg.Capacity())}
-	for name := range profile.Lanes {
-		if norm, err := wslock.NormalizeLane(name); err == nil {
-			cfg, _ := profile.EffectiveLane(norm)
-			if cfg.Elastic != nil {
-				c.bases[norm] = cfg.MaxConcurrent
-			}
-			lanes[norm] = max(1, cfg.Capacity())
+	lanes := map[string]int{}
+	for name, declared := range profile.DeclaredLanes() {
+		lanes[name] = max(1, declared.Capacity)
+		if declared.BaseCapacity > 0 {
+			c.bases[name] = declared.BaseCapacity
 		}
 	}
 	c.lanes = lanes
@@ -80,7 +73,8 @@ func (d *Daemon) configuredLocalLanes() map[string]int {
 
 // Timeline contract for the lock modal. All four lists are non-null. Slot is
 // the host-local slots[].key (the lane when capacity == 1, or "lane#N" when
-// capacity > 1), never a numeric capacity; slot_index holds the numeric slot.
+// capacity > 1). Out-of-range retired history uses "lane#N" even at capacity 1.
+// Slot is never a numeric capacity; slot_index holds the numeric slot.
 // Timestamps are Unix milliseconds; zero means not observed/reported yet.
 // session_address exists only for active items and is derived from the RAM index.
 // session_path is additive and RAM-derived for every list (see lockSessionPath).
@@ -138,14 +132,15 @@ type LockHistoryFields struct {
 	Reason      string              `json:"reason,omitempty"`
 }
 
-// lockSlotView.Retired (additive, omitempty) marks a history-only slot row
-// against the per-host retirement baseline (3329): a local lane absent from
-// sys_lock_profile.json and not live, a slot index at or above the larger of
-// configured and live capacity, or any row of a retired host. Remote lanes and
-// slots never retire on their own until a relayed DeclaredLanes baseline exists.
-// Capacity keeps the history-expanded layout capacity so slot keys ("lane" or
-// "lane#N") stay identical to the metrics layout; only the browser's lane-head
-// capacity label counts non-retired rows.
+// lockSlotView.Retired (additive, omitempty) marks history-only rows against
+// the host's current baseline, or every row of a retired host. Local rows use
+// configured and live capacity. On a remote host with DeclaredLanes, declared
+// lanes keep every active row current; undeclared lanes retire beyond live
+// capacity. Remote hosts without a declared table keep all lane rows current.
+// Non-exclusive history beyond a declared lane's active capacity gets a sparse
+// retired row: SlotIndex >= Capacity identifies it, with no BaseCapacity.
+// Other rows keep history-expanded Capacity and metrics-compatible slot keys;
+// the browser's lane-head capacity label counts non-retired rows.
 type lockSlotView struct {
 	Key          string `json:"key"`
 	Lane         string `json:"lane"`
@@ -251,6 +246,22 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		}
 		for lane, base := range lanes {
 			bases[host][lane] = base
+		}
+	}
+	// The latest declaration owns elastic metadata, including removing an old
+	// base when a lane becomes static.
+	for host := range layout.declared {
+		if bases[host] == nil {
+			bases[host] = map[string]int{}
+		}
+		for lane := range laneCap[host] {
+			if d, ok := layout.declaredLane(host, lane); ok {
+				if d.BaseCapacity > 0 {
+					bases[host][lane] = d.BaseCapacity
+				} else {
+					delete(bases[host], lane)
+				}
+			}
 		}
 	}
 	d.localLockLanes.mu.Lock()
@@ -475,10 +486,31 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		q.Slot = q.Lane
 		q.SlotIndex = nil
 	}
+	outOfRange := map[string]map[string]map[int]bool{}
 	for i := range v.History {
 		h := &v.History[i]
 		cap := max(1, laneCap[h.HostID][h.Lane])
 		h.Capacity = cap
+		rec := -1
+		if h.SlotIndex != nil && *h.SlotIndex >= 0 {
+			rec = *h.SlotIndex
+		} else if len(h.Slots) > 0 && h.Slots[0] >= 0 {
+			rec = h.Slots[0]
+		}
+		if !h.Exclusive && rec >= cap {
+			// Preserve the recorded track, even for single-slot lanes. Only
+			// non-exclusive history creates rows beyond the active layout.
+			h.SlotIndex = &rec
+			h.Slot = fmt.Sprintf("%s#%d", h.Lane, rec)
+			if outOfRange[h.HostID] == nil {
+				outOfRange[h.HostID] = map[string]map[int]bool{}
+			}
+			if outOfRange[h.HostID][h.Lane] == nil {
+				outOfRange[h.HostID][h.Lane] = map[int]bool{}
+			}
+			outOfRange[h.HostID][h.Lane][rec] = true
+			continue
+		}
 		if cap <= 1 {
 			h.Slot = h.Lane
 			h.SlotIndex = nil
@@ -514,13 +546,26 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		sort.Strings(names)
 		for _, name := range names {
 			cap := max(1, laneCap[id][name])
-			if cap <= 1 {
-				h.Slots = append(h.Slots, lockSlotView{Key: name, Lane: name, Capacity: 1, Retired: h.Retired || id == lockMetricsLocalHost && layout.localBaseline(name) == 0})
-				continue
+			baseline, applies := layout.remoteBaseline(id, name)
+			if id == lockMetricsLocalHost {
+				baseline, applies = layout.localBaseline(name), true
 			}
-			for i := 0; i < cap; i++ {
-				idx := i
-				h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, i), Lane: name, SlotIndex: &idx, Capacity: cap, BaseCapacity: bases[id][name], Retired: h.Retired || id == lockMetricsLocalHost && i >= layout.localBaseline(name)})
+			if cap <= 1 {
+				h.Slots = append(h.Slots, lockSlotView{Key: name, Lane: name, Capacity: 1, Retired: h.Retired || applies && baseline == 0})
+			} else {
+				for i := 0; i < cap; i++ {
+					idx := i
+					h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, i), Lane: name, SlotIndex: &idx, Capacity: cap, BaseCapacity: bases[id][name], Retired: h.Retired || applies && i >= baseline})
+				}
+			}
+			indices := make([]int, 0, len(outOfRange[id][name]))
+			for idx := range outOfRange[id][name] {
+				indices = append(indices, idx)
+			}
+			sort.Ints(indices)
+			for _, idx := range indices {
+				idx := idx
+				h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, idx), Lane: name, SlotIndex: &idx, Capacity: cap, Retired: true})
 			}
 		}
 		v.Hosts = append(v.Hosts, *h)

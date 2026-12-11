@@ -681,25 +681,40 @@
   // label counts the section's rows (caps, by lane), and a retired section has
   // no capacity label and no live state.
   function lkSlotRows(col, rows, retired, caps, act, hist, h, b, ticks, nowPct) {
-    var prevLane = "";
+    var prevLane = null, lanePos = 0;
     rows.forEach(function (sl) {
-      var multi = (sl.capacity || 1) > 1, isHead = sl.lane !== prevLane;
-      prevLane = sl.lane;
+      var lane = sl.lane || sl.key || "", multi = (sl.capacity || 1) > 1, wide = multi || lkIsOutOfRange(sl);
+      var isHead = lane !== prevLane, isBreak = isHead && prevLane !== null;
+      lanePos = isHead ? 0 : lanePos + 1;
+      prevLane = lane;
+      var isAlt = (lanePos % 2) === 1;
       var running = retired ? [] : act.filter(function (a) { return a.slot === sl.key; }), lead = running[0];
-      var exclCover = !lead && multi && !retired ? act.filter(function (a) { return lkExclCovers(a, sl); })[0] : null;
-      var rowCls = "lk-slot-row" + (lead ? " has-active" : "") + (multi ? " is-multi" + (isHead ? " is-lane-head" : " is-lane-cont") : "") + (exclCover ? " is-excl-held" : "") + (retired ? " is-retired" : "");
+      var exclCover = !lead && wide && !retired ? act.filter(function (a) { return lkExclCovers(a, sl); })[0] : null;
+      var rowCls = "lk-slot-row" + (lead ? " has-active" : "") + (multi ? " is-multi" : "") + (isHead ? " is-lane-head" : " is-lane-cont") + (isBreak ? " is-lane-break" : "") + (isAlt ? " is-lane-alt" : "") + (exclCover ? " is-excl-held" : "") + (retired ? " is-retired" : "");
       var row = col.appendChild(lkEl("div", rowCls));
       row.setAttribute("data-slot", sl.key);
       if (retired) row.setAttribute("data-retired", "true");
-      if (sl.lane) row.setAttribute("data-lane", sl.lane);
-      if (multi) {
-        row.setAttribute("data-capacity", String(sl.capacity));
+      row.setAttribute("data-lane", lane);
+      row.setAttribute("data-lane-tone", String(lkLaneTone(lane)));
+      if (wide) {
+        row.setAttribute("data-capacity", String(sl.capacity || 1));
         if (sl.slot_index != null) row.setAttribute("data-slot-index", String(sl.slot_index));
       }
       var y = row.appendChild(lkEl("div", "lk-slot-label")), top = y.appendChild(lkEl("div", "lk-slot-top"));
       var dotCls = "lk-slot-dot" + (lead ? (lead.suspected || lead.state === "fencing" ? " suspect" : " busy") : exclCover ? " excl" : "");
       top.appendChild(lkEl("span", dotCls));
-      top.appendChild(lkEl("span", "lk-slot-name", lkSlotLabel(sl)));
+      var nameEl = top.appendChild(lkEl("span", "lk-slot-name")), slotLbl = lkSlotLabel(sl);
+      if (isHead) {
+        var sep = slotLbl.indexOf(" · #");
+        if (sep > 0) {
+          nameEl.appendChild(lkEl("span", "lk-lane-pill", slotLbl.slice(0, sep)));
+          nameEl.appendChild(lkEl("span", "lk-slot-idx", slotLbl.slice(sep)));
+        } else {
+          nameEl.appendChild(lkEl("span", "lk-lane-pill", slotLbl));
+        }
+      } else {
+        nameEl.textContent = slotLbl;
+      }
       if (lkIsElasticSlot(sl)) top.appendChild(lkEl("span", "lk-badge is-elastic", lkT("js.lk.badge.elastic"))).setAttribute("data-lk-badge", "elastic");
       var sub = top.appendChild(lkEl("span", "lk-slot-sub", retired ? lkT("js.lk.retired.slot") : lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
       if (multi && isHead && !retired) y.appendChild(lkEl("div", "lk-slot-capline")).appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
@@ -720,7 +735,7 @@
       if (nowPct >= 0 && nowPct <= 100.5) tr.appendChild(lkEl("div", "lk-now-line")).style.left = Math.min(100, nowPct).toFixed(2) + "%";
       hist.forEach(function (x) {
         if (x.slot === sl.key) lkHistBar(tr, x, h, b);
-        else if (multi && lkExclCovers(x, sl)) lkExclSpan(tr, "history", x, h, b);
+        else if (wide && lkExclCovers(x, sl)) lkExclSpan(tr, "history", x, h, b);
       });
       running.forEach(function (a) { lkRunBar(tr, a, h, b); });
       if (exclCover) lkExclSpan(tr, "active", exclCover, h, b);
@@ -737,9 +752,28 @@
   // The selector that finds a control again after the timeline re-renders.
   function lkOrigin(sel, attr, val) { return sel + "[" + attr + '="' + String(val).replace(/["\\]/g, "\\$&") + '"]'; }
   // --- lk view pure helpers
+  var LK_LANE_TONES = 6;
+  var LK_LANE_FIXED = { "default": 0, parallel: 1, lite: 2 };
+  // Deterministic cross-host lane tone: well-known lanes pin to 0..2; any other
+  // canonical (trimmed, ASCII-lowercased per wslock.NormalizeLane) lane hashes
+  // via FNV-1a 32-bit into 3..LK_LANE_TONES-1. Empty/missing lane resolves to 0.
+  function lkLaneTone(lane) {
+    var k = String(lane == null ? "" : lane).trim().toLowerCase();
+    if (!k) return 0;
+    if (Object.prototype.hasOwnProperty.call(LK_LANE_FIXED, k)) return LK_LANE_FIXED[k];
+    var h = 2166136261;
+    for (var i = 0; i < k.length; i++) {
+      h ^= k.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 3 + ((h >>> 0) % (LK_LANE_TONES - 3));
+  }
+  function lkIsOutOfRange(sl) {
+    return !!(sl && sl.slot_index != null && Number(sl.slot_index) >= (Number(sl.capacity) || 1));
+  }
   function lkIsTimeout(it) { return !!(it && it.outcome === "timeout"); }
   function lkSlotLabel(sl) {
-    if (sl && (sl.capacity || 1) > 1 && sl.slot_index != null) return (sl.lane || sl.key) + " · #" + sl.slot_index;
+    if (sl && sl.slot_index != null && ((sl.capacity || 1) > 1 || lkIsOutOfRange(sl))) return (sl.lane || sl.key) + " · #" + sl.slot_index;
     return sl ? sl.key : "";
   }
   function lkItemPlace(it, hostName) {
@@ -749,10 +783,12 @@
       if (it.exclusive && it.slots && it.slots.length > 1) return hostName + " · " + lane + " · #" + it.slots[0] + "–#" + it.slots[it.slots.length - 1];
       if (it.slot_index != null) return hostName + " · " + lane + " · #" + it.slot_index;
     }
+    if (!it.exclusive && lkIsOutOfRange(it)) return hostName + " · " + lane + " · #" + it.slot_index;
     return hostName + " · " + (it.slot || lane);
   }
   function lkExclCovers(it, sl) {
-    if (!it || !it.exclusive || !sl || (sl.capacity || 1) <= 1 || sl.slot_index == null) return false;
+    if (!it || !it.exclusive || !sl || sl.slot_index == null) return false;
+    if ((sl.capacity || 1) <= 1 && !lkIsOutOfRange(sl)) return false;
     if (it.lane !== sl.lane || it.slot === sl.key) return false;
     return !it.slots || !it.slots.length || it.slots.indexOf(sl.slot_index) >= 0;
   }

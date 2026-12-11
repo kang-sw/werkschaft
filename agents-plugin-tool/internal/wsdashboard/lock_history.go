@@ -132,6 +132,11 @@ func (d *Daemon) SetLockProfiles(names []string) {
 	}
 	sort.Strings(next)
 	old := d.lockProfiles.Swap(&next)
+	if svc := d.LockService(); svc != nil {
+		if p := svc.LockProjection(); p != nil {
+			p.SetConfiguredProfiles(next)
+		}
+	}
 	if old == nil || !reflect.DeepEqual(*old, next) {
 		d.LockHistoryChanged()
 	}
