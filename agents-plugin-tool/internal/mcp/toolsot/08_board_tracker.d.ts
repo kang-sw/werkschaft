@@ -399,7 +399,7 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.
+     * Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.
      * @tier 2
      * @brief Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files.
      */

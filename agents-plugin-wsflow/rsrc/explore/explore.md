@@ -23,6 +23,8 @@ using evidence from the supplied checkout and boundaries.
 
 ## Process
 
+For large Git-tracked repositories, prefer `{{.McpNamespace}}/git.search`
+when listed, or narrow `{{.McpNamespace}}/fs.grep` by `path`/`glob`.
 Corroborate ambiguous, partial, or conflicting matches across related terms or
 locations, and stop once the evidence supports an answer or remaining gaps are
 clear. When docs and code disagree or prior intent is unclear, check `git log`
