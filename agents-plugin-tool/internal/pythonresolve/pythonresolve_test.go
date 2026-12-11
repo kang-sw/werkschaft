@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,9 @@ func TestResolveCustomLookPathDoesNotScanHost(t *testing.T) {
 }
 
 func TestProbePythonCachesByFileMetadata(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell shim")
+	}
 	dir := t.TempDir()
 	counter := filepath.Join(dir, "count")
 	path := filepath.Join(dir, "python3")
@@ -51,6 +55,9 @@ func TestProbePythonCachesByFileMetadata(t *testing.T) {
 }
 
 func TestProbePythonTimesOut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell shim")
+	}
 	path := filepath.Join(t.TempDir(), "python3")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec /bin/sleep 10\n"), 0o700); err != nil {
 		t.Fatal(err)

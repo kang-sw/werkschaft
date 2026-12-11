@@ -27,7 +27,7 @@ import (
 
 func requirePython3InDashboardTest(t *testing.T) {
 	t.Helper()
-	if _, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath); err != nil {
+	if _, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil); err != nil {
 		t.Skipf("python3 not available: %v", err)
 	}
 }

@@ -68,7 +68,7 @@ func (s *capture) HolderEvent(_ string, e wsholder.Event) {
 func (s *capture) output() string { s.mu.Lock(); defer s.mu.Unlock(); return string(s.data) }
 
 func TestHistoricalHostLaunchAndDrain(t *testing.T) {
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Skip("historical fixture requires python3")
 	}

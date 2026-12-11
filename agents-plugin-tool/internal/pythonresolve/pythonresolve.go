@@ -212,7 +212,7 @@ func probePython(path string, prefixArgs []string) (bool, error) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, args...).Output()
 	if ctx.Err() != nil {
-		return finish(false, fmt.Errorf("Python version probe timed out after %s: %w", probeTimeout, ctx.Err()))
+		return false, fmt.Errorf("Python version probe timed out after %s: %w", probeTimeout, ctx.Err())
 	}
 	if err != nil {
 		return finish(false, err)

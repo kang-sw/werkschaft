@@ -83,7 +83,7 @@ func newHostedExecFixture(t *testing.T, window time.Duration) *hostedExecFixture
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Fatalf("the hosted exec tests need python3 for the session holder: %v", err)
 	}

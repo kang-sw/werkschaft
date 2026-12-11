@@ -43,6 +43,25 @@ func TestResolvePythonSkipsOlderPathCandidate(t *testing.T) {
 	}
 }
 
+func TestLaunchEnvOptionsUsesDefaultPathScan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell shim")
+	}
+	oldDir := t.TempDir()
+	newDir := t.TempDir()
+	writePythonShim(t, filepath.Join(oldDir, "python3"), "3\n9\n")
+	writePythonShim(t, filepath.Join(newDir, "python3"), "3\n10\n")
+	t.Setenv("PATH", oldDir+string(os.PathListSeparator)+newDir)
+
+	got, prefix, err := (launchEnvOptions{goos: runtime.GOOS, getenv: os.Getenv}).resolvePython()
+	if err != nil {
+		t.Fatalf("launchEnvOptions.resolvePython: %v", err)
+	}
+	if got != filepath.Join(newDir, "python3") || len(prefix) != 0 {
+		t.Fatalf("launchEnvOptions.resolvePython = %q %v, want %q", got, prefix, filepath.Join(newDir, "python3"))
+	}
+}
+
 func writePythonShim(t *testing.T, path, version string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '"+version+"'\n"), 0o700); err != nil {

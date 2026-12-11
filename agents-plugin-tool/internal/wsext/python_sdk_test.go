@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -15,7 +14,7 @@ import (
 func TestPythonSDKTemplateSupervisor(t *testing.T) {
 	// Only absence of Python 3 is a skip; malformed templates, SDK imports, and
 	// failed protocol exchanges remain failures in every test lane.
-	python, _, err := ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	python, _, err := ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Skipf("Python >= 3.10 interpreter is not installed: %v", err)
 	}

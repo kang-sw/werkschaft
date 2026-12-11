@@ -88,7 +88,7 @@ func TestHostedExecDetachedProcessIsOutsideTheGuarantee(t *testing.T) {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	if _, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath); err != nil {
+	if _, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil); err != nil {
 		t.Fatalf("python3: %v", err)
 	}
 	fx := newHostedExecFixture(t, 10*time.Second)

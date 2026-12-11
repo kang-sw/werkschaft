@@ -29,7 +29,7 @@ import (
 // testPython is the interpreter the tests run holders under.
 func testPython(t *testing.T) string {
 	t.Helper()
-	path, prefix, err := pythonresolve.Resolve(runtime.GOOS, os.Getenv, exec.LookPath, nil)
+	path, prefix, err := pythonresolve.Resolve(runtime.GOOS, os.Getenv, nil, nil)
 	if err == nil {
 		if len(prefix) != 0 {
 			t.Skipf("Python launcher requires prefix args %v", prefix)

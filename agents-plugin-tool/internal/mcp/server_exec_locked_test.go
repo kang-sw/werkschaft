@@ -117,7 +117,7 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	if testing.Short() {
 		t.Skip("real controller and holder")
 	}
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ func (o launchEnvOptions) resolvePython() (string, []string, error) {
 	if o.pythonResolver != nil {
 		return o.pythonResolver()
 	}
-	return ResolvePython(o.osName(), o.envGet, o.findExe)
+	return ResolvePython(o.osName(), o.envGet, o.lookPath)
 }
 
 // ResolvePython discovers a Python >=3.10 interpreter matching the discovery
