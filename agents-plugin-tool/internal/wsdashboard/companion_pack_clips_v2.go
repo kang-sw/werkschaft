@@ -290,7 +290,7 @@ var clipV2CueForms = map[string]clipV2CueForm{
 	"bone":      {4, 4, []string{"dur", "ease"}},
 	"pose":      {1, 1, []string{"dur", "ease"}},
 	"hips":      {1, 2, []string{"dur", "ease", "arc", "via", "offset"}},
-	"ik":        {2, 2, []string{"dur", "ease", "w", "rot", "rot_of", "aim", "pole", "palm_index", "palm_little", "split", "tip", "solver", "avoid", "arc", "via", "offset"}},
+	"ik":        {2, 2, []string{"dur", "ease", "w", "rot", "rot_of", "aim", "pole", "twist_ref", "palm_index", "palm_little", "split", "tip", "solver", "avoid", "arc", "via", "offset"}},
 	"ik_off":    {1, 1, []string{"dur", "ease"}},
 	"prop":      {2, 2, []string{"show", "dur", "ease", "pos", "rot", "rot_of", "aim", "offset", "w", "arc", "via"}},
 	"look":      {1, 1, []string{"dur", "ease", "w"}},
@@ -536,7 +536,7 @@ func (c *clipV2Check) option(name string, raw any) error {
 	switch name {
 	case "w", "split":
 		return c.value(raw, clipV2Scalar)
-	case "rot", "arc", "offset", "pos":
+	case "twist_ref", "rot", "arc", "offset", "pos":
 		return c.value(raw, clipV2Vec3)
 	case "palm_index", "palm_little":
 		anchors, err := c.readValue(raw, clipV2Point)

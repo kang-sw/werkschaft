@@ -92,7 +92,7 @@ export interface IKRetarget {
   readonly palmIndex?: PointEdit;
   readonly palmLittle?: PointEdit;
   /** Both quaternions are in sampled cue space (physical world with boneBasis removed). */
-  readonly rotation?: { readonly desired: Quat; readonly orientation: Quat };
+  readonly rotation?: { readonly desired: Quat; readonly orientation: Quat; readonly twistRef?: Quat };
 }
 
 function movedPoint(point: unknown, edit: PointEdit, key: string): unknown {
@@ -135,7 +135,11 @@ export function retargetIKCue(document: ClipV2Document, stepIndex: number, edits
     const rotated = applyRotationEdit(proxy, stepIndex, "target", edits.rotation.orientation, edits.rotation.desired);
     const updated = stepOptions(rotated.steps[stepIndex]!)!.value.rot;
     const restored = next.steps[stepIndex]!.slice();
-    const value = { ...opts?.value, rot: updated };
+    const value = { ...opts?.value,
+      // Preserve the captured reference and full precision at first touch.
+      rot: edits.rotation.twistRef ? [...quatToEulerXYZ(edits.rotation.desired)] : updated,
+      ...(edits.rotation.twistRef ? { twist_ref: [...quatToEulerXYZ(edits.rotation.twistRef)] } : {}),
+    };
     if (opts) restored[opts.index] = value; else restored.push(value);
     next = replaceStep(next, stepIndex, restored);
   }

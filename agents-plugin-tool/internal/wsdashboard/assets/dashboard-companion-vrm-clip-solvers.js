@@ -25,7 +25,15 @@
     state.hasPole = state.hasFrame = true;
   }
   // The same lift and conditioning apply to clip IK and anchored desk wrists.
-  function shareTwist(lower, hand, axis, state, residual, share) {
+  function twistAllocation(lower, hand, axis, residual, bias) {
+    residual.copy(lower).invert().multiply(hand);
+    const p = residual.x * axis.x + residual.y * axis.y + residual.z * axis.z;
+    const gain = smoothstep(0.05, 0.2, Math.hypot(residual.w, p));
+    return gain * 0.5 * Math.sin(2 * Math.atan2(p, residual.w) - bias);
+  }
+  function shareTwist(lower, hand, axis, state, residual, share, reference) {
+    const bias = state?.twistBias || 0;
+    const referenceAlpha = reference ? twistAllocation(lower, reference, axis, residual, bias) : 0;
     residual.copy(lower).invert().multiply(hand);
     if (residual.w < 0) residual.set(-residual.x, -residual.y, -residual.z, -residual.w);
     const p = residual.x * axis.x + residual.y * axis.y + residual.z * axis.z;
@@ -51,7 +59,10 @@
     if (state && gain > 0) {
       state.twist = angle; state.twistBranch = branch; state.hasTwist = true;
     }
-    const alpha = gain * 0.5 * (angle - (state?.twistBias || 0));
+    // Fractional multiplication of a lifted angle turns a 2π branch into a
+    // physical π flip. Periodic allocation stays bounded and smooth at seams.
+    // setWorld below keeps the exact requested world hand orientation.
+    const alpha = gain * 0.5 * Math.sin(angle - bias) - referenceAlpha;
     lower.multiply(share.setFromAxisAngle(axis, alpha));
   }
 
@@ -262,6 +273,7 @@
     const neck = node("neck"), headBone = node("head");
     const arms = Object.create(null);
     const signature = ["ik:2"];
+    const twistReference = q();
     const restMatrix = new THREE.Matrix4(), restCross = v();
     const forward = v().set(0, 0, 1).applyQuaternion(boneBasis);
     for (const side of ["left", "right"]) {
@@ -507,7 +519,10 @@
       frames(bound, pole, l1, cos, d);
       rememberFrame(state, pole, qUpper, qLower);
       if (!target.rotation && !index && !palm) qHand.premultiply(local.copy(lowerFK).invert()).premultiply(qLower);
-      else shareTwist(qLower, qHand, bound.lowerAxis, state, local, twist);
+      else {
+        const reference = target.twistRef && twistReference.fromArray(target.twistRef).multiply(boneBasis);
+        shareTwist(qLower, qHand, bound.lowerAxis, state, local, twist, reference);
+      }
 
       setWorld(upper, qUpper, weight);
       setWorld(lower, qLower, weight);
@@ -573,5 +588,5 @@
 
   C.vrmDeskMotion = { createKeyboardReach, createDeskArmLock };
   C.createClipWorldSolvers = createWorldSolvers;
-  C.clipSolverVersion = 4;
+  C.clipSolverVersion = 5;
 })(window.WsCompanion);

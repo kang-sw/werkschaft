@@ -62,7 +62,7 @@ export type Look = "camera" | { yaw: ValueProgram; pitch: ValueProgram } | Value
 export type Cue = CueOptions & (
   | { kind: "bone"; name: string; angles: ValueProgram }
   | { kind: "hips"; position: ValueProgram; relative: boolean }
-  | { kind: "ik"; effector: Effector; target: ValueProgram | PinTarget; pole?: ValueProgram; palmIndex?: ValueProgram; palmLittle?: ValueProgram; palmAnchors?: readonly AnchorReference[]; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
+  | { kind: "ik"; effector: Effector; target: ValueProgram | PinTarget; pole?: ValueProgram; twistRef?: ValueProgram; palmIndex?: ValueProgram; palmLittle?: ValueProgram; palmAnchors?: readonly AnchorReference[]; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
   | { kind: "ik_off"; effector: Effector }
   | { kind: "prop"; name: string; placement: Placement; authoredTransform?: boolean; show?: boolean }
   | { kind: "look"; target: Look }
@@ -120,7 +120,7 @@ function reactiveCue(cue: Cue): boolean {
     case "bone": values.push(cue.angles); break;
     case "hips": values.push(cue.position); break;
     case "ik":
-      values.push(isPin(cue.target) ? undefined : cue.target, cue.pole, cue.split, cue.palmIndex, cue.palmLittle);
+      values.push(isPin(cue.target) ? undefined : cue.target, cue.pole, cue.twistRef, cue.split, cue.palmIndex, cue.palmLittle);
       break;
     case "prop":
       if (cue.placement.kind === "attach") values.push(cue.placement.position);
@@ -248,12 +248,13 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
         const target = raw[0] === "pin" ? (raw.length === 1 ? "pin" : { kind: "pin" as const, anchor: raw[1] as string }) : compileValue(raw);
         const pole = optionValue(options, "pole");
         const split = optionValue(options, "split");
+        const twistRef = optionValue(options, "twist_ref");
         const palmIndex = optionValue(options, "palm_index");
         const palmLittle = optionValue(options, "palm_little");
         const palmAnchors = [palmIndex, palmLittle].flatMap(node => node?.anchors ?? []);
         insert(`ik:${name}`, {
-          ...uses(cue, isPin(target) ? (target === "pin" ? undefined : target.anchor) : target, pole, split, palmIndex, palmLittle), kind: "ik", effector, target, pole,
-          palmIndex, palmLittle, palmAnchors,
+          ...uses(cue, isPin(target) ? (target === "pin" ? undefined : target.anchor) : target, pole, split, twistRef, palmIndex, palmLittle), kind: "ik", effector, target, pole,
+          palmIndex, palmLittle, palmAnchors, twistRef,
           split, tip: (options.tip as Tip | undefined) ?? "wrist",
           solver: (options.solver as Solver | undefined) ?? "two_bone", avoid: options.avoid !== false,
         });
