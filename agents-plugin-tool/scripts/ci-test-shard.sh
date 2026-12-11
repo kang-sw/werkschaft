@@ -37,7 +37,13 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-shard_deadline=$(( $(date +%s) + ${WS_SHARD_DEADLINE_SEC:-840} ))
+# Long jobs retain room for their existing 20-minute Go test timeout.
+shard_budget=840
+if [[ "${1:-}" == long || ( "${1:-}" == lite && "${2:-}" == long ) ]]; then
+  shard_budget=1320
+fi
+shard_budget="${WS_SHARD_DEADLINE_SEC:-$shard_budget}"
+shard_deadline=$(( $(date +%s) + shard_budget ))
 phase_tmp="$(mktemp -d)"
 trap 'rm -rf "$phase_tmp"' EXIT
 log_dir="${WS_SHARD_LOG_DIR:-$phase_tmp}"
@@ -118,7 +124,7 @@ select_pkg_list() {
   fi
 
   local packages
-  packages="$(go list ${lane_tag:+"$lane_tag"} ./... | LC_ALL=C sort)"
+  packages="$(list_packages)" || return $?
 
   local rest_unpinned=()
   local picked=()
@@ -261,9 +267,11 @@ shard_log() {
 supervise() {
   local label="$1" budget="$2" output="$3"
   shift 3
+  SUPERVISE_TIMED_OUT=0
   : >"$output"
   local remaining=$((shard_deadline - $(date +%s))) started=$SECONDS pid rc=0 winpid
   if (( remaining <= 0 )); then
+    SUPERVISE_TIMED_OUT=1
     shard_log "SHARD DEADLINE EXCEEDED before $label"
     return 124
   fi
@@ -273,6 +281,7 @@ supervise() {
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - started >= budget )); then
+      SUPERVISE_TIMED_OUT=1
       shard_log "WATCHDOG TIMEOUT $label pid=$pid"
       if (( $(date +%s) >= shard_deadline )); then
         shard_log "SHARD DEADLINE EXCEEDED during $label"
@@ -294,9 +303,14 @@ supervise() {
   return "$rc"
 }
 
+list_packages() {
+  supervise "package discovery" "$shard_budget" "$log_dir/package-discovery.log" go list ${lane_tag:+"$lane_tag"} ./... || return $?
+  LC_ALL=C sort "$log_dir/package-discovery.log"
+}
+
 run_go_phase() {
   local rc=0
-  supervise "package tests" "${WS_SHARD_DEADLINE_SEC:-840}" "$log_dir/packages.log" "$@" || rc=$?
+  supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
   cat "$log_dir/packages.log"
   exit "$rc"
 }
@@ -372,7 +386,8 @@ run_test_batches() {
   local tmp bin
   tmp="$phase_tmp/bin"
   mkdir -p "$tmp" || exit 1
-  bin="$tmp/shard.test$(go env GOEXE)" || exit 1
+  supervise "go env GOEXE" "$shard_budget" "$log_dir/go-env.log" go env GOEXE || return $?
+  bin="$tmp/shard.test$(cat "$log_dir/go-env.log")"
   local compile_rc=0
   supervise "compilation $pkg" "${WS_SHARD_COMPILATION_TIMEOUT_SEC:-240}" "$log_dir/compilation-${pkg##*/}.log" go test -c -o "$bin" "${go_args[@]}" "$pkg" || compile_rc=$?
   cat "$log_dir/compilation-${pkg##*/}.log"
@@ -400,7 +415,7 @@ run_test_batches() {
       else
         sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$batch_log"
       fi
-      if (( rc == 124 )) || grep -q 'panic: test timed out' "$batch_log"; then
+      if (( SUPERVISE_TIMED_OUT )) || grep -q 'panic: test timed out' "$batch_log"; then
         return 124
       fi
       (( status == 0 )) && status=$rc
@@ -446,7 +461,7 @@ run_pkg_shard() {
 verify_shards() {
   local lane="$1"
   local all_pkgs default_pkgs long_resolved
-  all_pkgs="$(go list ${lane_tag:+"$lane_tag"} ./... | LC_ALL=C sort)"
+  all_pkgs="$(list_packages)" || return $?
   default_pkgs="$(select_pkg_list all)"
 
   # Resolve the long group to full module paths for comparison.
