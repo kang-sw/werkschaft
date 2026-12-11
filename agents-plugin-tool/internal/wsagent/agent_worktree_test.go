@@ -472,6 +472,7 @@ func TestWorktreeActiveChildrenAndSpawnReleaseReservation(t *testing.T) {
 	// Direct child holds until grandchild reports, then receives grandchild's
 	// report as its next turn.
 	directProc.reply("waiting on nested")
+	eventually(t, "direct child holding nested turn", func() bool { return h.record(directID).HeldTurn != nil })
 	grandProc.reply("nested done")
 	eventually(t, "grandchild settled", func() bool { return h.state(grandID).Status == StatusIdle })
 	directProc.nextSent(t)
