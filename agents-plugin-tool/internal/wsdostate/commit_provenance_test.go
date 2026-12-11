@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,16 +117,31 @@ func holdProvenanceWriter(t *testing.T, path string) func() {
 		t.Fatal(err)
 	}
 	// Exec returning establishes the lock before the competing operation starts.
-	release := func() { db.Exec("ROLLBACK"); db.Close() }
+	release := onceRelease(func() { db.Exec("ROLLBACK"); db.Close() })
 	t.Cleanup(release)
 	return release
+}
+
+func onceRelease(fn func()) func() {
+	var once sync.Once
+	return func() { once.Do(fn) }
 }
 
 // Completion under a held lock proves one bounded attempt, rather than eventual
 // success after release. The helper budget includes a generous CI-scaled margin.
 func boundedProvenanceCall(t *testing.T, release func(), fn func() error) error {
+	return boundedProvenanceCallWithRelease(t, release, fn, true)
+}
+
+func boundedProvenanceCallKeepLock(t *testing.T, release func(), fn func() error) error {
+	return boundedProvenanceCallWithRelease(t, release, fn, false)
+}
+
+func boundedProvenanceCallWithRelease(t *testing.T, release func(), fn func() error, releaseOnReturn bool) error {
 	t.Helper()
-	defer release() // Release on a failed wait before caller defers close the registry.
+	if releaseOnReturn {
+		defer release()
+	}
 	done := make(chan struct{})
 	var err error
 	go func() { defer close(done); err = fn() }()
@@ -336,7 +352,7 @@ func TestReadCommitProvenanceOccupiedPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := func() { conn.Close() }
+	release := onceRelease(func() { conn.Close() })
 	defer release()
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
 	defer cancel()
@@ -372,7 +388,7 @@ func TestReadCommitProvenanceColdLockedSchema(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, DBName)+"-shm", nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	release := func() { db.Exec("ROLLBACK") }
+	release := onceRelease(func() { db.Exec("ROLLBACK") })
 	defer release()
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
 	defer cancel()
@@ -442,7 +458,7 @@ func TestGetOrOpenBoundedWaitSplitsWaitAndInitBudgets(t *testing.T) {
 		defer waitCancel()
 		openCtx, openCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer openCancel()
-		err := boundedProvenanceCall(t, release, func() error {
+		err := boundedProvenanceCallKeepLock(t, release, func() error {
 			_, err := r.GetOrOpenBoundedWait(waitCtx, openCtx, dir)
 			return err
 		})
