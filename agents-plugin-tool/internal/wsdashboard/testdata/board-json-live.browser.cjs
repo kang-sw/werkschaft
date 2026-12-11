@@ -175,6 +175,48 @@ function transportProbe(kind) {
     const deletionTab=await context.newPage();
     const deletion=await open(deletionTab);
     await deletion.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
+    // Exercise the shipped controller with a mounted, adopted real topic and
+    // protected patch, then remove it through each canonical input path.
+    await deletion.evaluate(async () => {
+      const mod = await import(document.querySelector('[data-board-json-module]').dataset.boardJsonModule);
+      const snapshot = window.__messages.find(m => m.event === 'board-json-snapshot').data;
+      for (const kind of ['delta', 'snapshot']) {
+        const ctrl = mod.createBoardJson({wsT:key=>key, isProtected:()=>true,
+          caps:{maxUnprotectedEntries:0,maxUnprotectedBytes:0}});
+        if (!ctrl.applySnapshot(snapshot).ok) throw new Error('baseline rejected');
+        const holder = document.createElement('div');
+        holder.innerHTML = ctrl.assembleTopic('alpha');
+        const section = holder.firstElementChild;
+        document.body.append(holder);
+        try {
+          if (!ctrl.adopt(section) || ctrl.stats().appliedCount !== 1) throw new Error('adoption failed');
+          const changed = structuredClone(snapshot.topics.alpha);
+          changed.th = 'aaaaaaaaaaaaaaaa';
+          const head = Object.values(changed.nodes).find(n => n.kind === 'head');
+          head.ref = 'release-test-head';
+          if (!ctrl.applyDelta({base_rev:ctrl.rev(),rev:'changed',topic_upserts:{alpha:changed},
+            content_dict:{'release-test-head':{hash:'release-test-head',kind:'node',html:'<header class="tophead">changed</header>'}}}).ok)
+            throw new Error('update rejected');
+          if (ctrl.patchTopic(section,'alpha').status !== 'deferred') throw new Error('patch must defer');
+          if (kind === 'delta') {
+            if (!ctrl.applyDelta({base_rev:ctrl.rev(),rev:'removed',topic_order:[],
+              topic_removes:ctrl.order()}).ok) throw new Error('removal rejected');
+          } else {
+            if (!ctrl.applySnapshot({...snapshot,rev:'removed',topics:{},topic_order:[]}).ok)
+              throw new Error('snapshot rejected');
+          }
+          if (ctrl.applied('alpha') || ctrl.stats().appliedCount !== 0 || ctrl.stats().protectedEntries !== 1)
+            throw new Error('removed topic retains applied pins');
+          // Reintroduce the name before retry: stale deferred work must not
+          // resurrect a patch against the old mounted section.
+          if (!ctrl.applySnapshot(snapshot).ok) throw new Error('reintroduction rejected');
+          if (Object.keys(ctrl.retryDeferred()).length) throw new Error('stale deferred section retained');
+          ctrl.applyDelta({base_rev:ctrl.rev(),rev:'gone-again',topic_order:[],topic_removes:ctrl.order()});
+          if (ctrl.patchTopic(section,'alpha').status !== 'fallback') throw new Error('missing-topic fallback');
+          if (Object.keys(ctrl.retryDeferred()).length || ctrl.stats().appliedCount) throw new Error('retry retains removed topic');
+        } finally { holder.remove(); }
+      }
+    });
     await draft(deletion);
     await update('delete');
     // The shared read guard may stage this deletion behind the pill when its
