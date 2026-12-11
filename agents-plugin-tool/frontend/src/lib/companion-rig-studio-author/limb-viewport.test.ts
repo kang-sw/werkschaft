@@ -72,7 +72,7 @@ function arm(s: Side): LimbHandle[] {
     { ...base, id: `wrist:${s}`, kind: "wrist", position: wrist },
     { ...base, id: `elbow:${s}`, kind: "elbow", position: [x(.45), 1.4, -.4], elbow, shoulder },
     { ...base, id: `swivel:${s}`, kind: "swivel", position: elbow, elbow, shoulder },
-    { ...base, id: `palm:${s}`, kind: "palm", position: wrist, rotation: [0, 0, 0, 1], elbow: [x(.45), 1.4, 0] },
+    { ...base, id: `palm:${s}`, kind: "palm", physicalWrist: wrist, position: wrist, rotation: [0, 0, 0, 1], elbow: [x(.45), 1.4, 0] },
     ...FINGERS.map((finger, i): LimbHandle => ({ ...base, id: `tip:${s}:${finger}`, kind: "fingertip", finger, position: [x(.8), 1.2 + i * .05, 0] })),
   ];
 }
@@ -322,10 +322,40 @@ for (const hand of ["left", "right"] as const) test("roll uses wrist minus elbow
   const { view, calls, set, limbs } = setup({}, "cue", true);
   set(hand, hand, false); view!.refresh();
   const palm = limbs.state().handles.find(h => h.id === `palm:${hand}`)!;
-  const wrist = limbs.state().handles.find(h => h.id === `wrist:${hand}`)!;
-  const axis = rollAxis(wrist.position, palm.elbow, palm.position, [0, 1, 0]);
+  // Simulate tip:index: the cyan effector target differs from the physical wrist.
+  const state = limbs.state;
+  limbs.state = () => ({ ...state(), handles: state().handles.map(h => h.kind === "wrist"
+    ? { ...h, position: [h.position[0], 2, .5] as Vec3 } : h) });
+  view!.refresh();
+  const axis = rollAxis(palm.physicalWrist!, palm.elbow, palm.position, [0, 1, 0]);
   const [x, y, z] = palm.position;
   view!.press(pickOf(palm.id, "roll", hand), side([x, y + 1, z]), camera([-1, 0, 0]));
   view!.drag(side([x, y + Math.cos(.3), z + Math.sin(.3)]), view!.lock(null, false), 10);
   near(moves(calls)[0]!.rotation!, palmRoll(palm.rotation!, axis, hand === "left" ? .3 : -.3));
 });
+
+
+for (const hand of ["left", "right"] as const) for (const knob of [-1, 1]) {
+  test("screen roll viewport crosses projected pivot continuously " + hand + knob, () => {
+    const { view, calls, set, limbs } = setup();
+    set(hand, hand, false);
+    const theta = Math.atan(2) - .01;
+    const rotation = [Math.sin(theta / 2), 0, 0, Math.cos(theta / 2)] as const;
+    const original = limbs.state;
+    limbs.state = () => ({ ...original(), handles: original().handles.map(h =>
+      h.kind === "palm" ? { ...h, rotation } : h) });
+    view!.refresh();
+    const palm = limbs.state().handles.find(h => h.id === `palm:${hand}`)!;
+    const [x, y] = palm.position;
+    const offsetY = Math.cos(theta) - knob * .5 * Math.sin(theta);
+    const ray = (dy: number) => raycaster([x, y + offsetY + dy, 5], [0, 0, -1]);
+    view!.press(pickOf(palm.id, "roll", hand), ray(0), camera([0, 0, -1]));
+    view!.drag(ray(0), view!.lock(null, false), 0);
+    assert.equal(moves(calls).length, 0, "stationary press stays a click");
+    const axis: Vec3 = [hand === "left" ? 1 : -1, 0, 0];
+    for (let px = 3; px <= 30; px++) {
+      view!.drag(ray(-px * .001), view!.lock(null, false), px);
+      near(moves(calls).at(-1)!.rotation!, palmRoll(rotation, axis, (hand === "left" ? 1 : -1) * px * .001));
+    }
+  });
+}
