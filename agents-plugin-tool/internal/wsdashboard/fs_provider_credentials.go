@@ -33,15 +33,26 @@ func providerCredentialPaths(cacheHome string) (dirs, files []string, err error)
 
 var errProviderCredentialPath = errors.New("the provider credential store is protected")
 
+// ErrProviderCredentialScanBudget reports an incomplete credential identity scan.
+// Search callers must propagate it rather than silently skip an ordinary path.
+var ErrProviderCredentialScanBudget = errors.New("provider credential identity scan budget exhausted")
+
 // ProviderCredentialProtection holds one file operation's view of the daemon's
 // credential store and the default and legacy locations it may have used.
 type ProviderCredentialProtection struct {
-	deny            *denySet
-	credentialFiles []string
-	identityErr     error
-	nativeBases     []string
-	nativeBudget    *int
-	nativeStat      func(string) (os.FileInfo, error)
+	deny             *denySet
+	credentialFiles  []string
+	identityErr      error
+	nativeBases      []string
+	nativeBudget     *int
+	nativeStat       func(string) (os.FileInfo, error)
+	nativeReady      bool
+	nativeIdentities []os.FileInfo
+	nativeDirs       []string
+	nativeErr        error
+	nativeScanned    bool
+	nativeScanErr    error
+	nativeEntries    []os.FileInfo
 }
 
 func NewProviderCredentialProtection() *ProviderCredentialProtection {
@@ -161,30 +172,54 @@ func (p *ProviderCredentialProtection) CheckOpened(file *os.File, info os.FileIn
 	return p.checkIdentityError()
 }
 
-// checkOpenedNative keeps native verification fresh after every open. A regular
-// single-link file cannot also have a credential name: verify that its current,
-// resolved name still identifies the handle before using that fact. A rename or
-// replacement must not turn a missing/stale ordinary name into a bypass.
-// Linked/uncountable files retain fresh base stats and scans, with one shared
-// operation budget rather than a new budget for every search candidate.
+// Native bases are refreshed lazily after the operation's first open. Every
+// handle, including a single-link file or directory, uses this fresh snapshot.
+// Only linked/uncountable regular files need the bounded directory snapshot;
+// ordinary workspace walks neither scan credential directories nor spend budget.
 func (p *ProviderCredentialProtection) checkOpenedNative(file *os.File, info os.FileInfo) error {
-	linked, linkErr := wsfs.HasMultipleLinks(file, info)
-	scan := info.Mode().IsRegular() && (linked || linkErr != nil)
-	if info.Mode().IsRegular() && !scan {
-		real, err := filepath.EvalSymlinks(file.Name())
-		if err != nil || p.DeniesName(real) {
+	if !p.nativeReady {
+		p.nativeReady = true
+		p.refreshNativeBases()
+	}
+	for _, current := range p.nativeIdentities {
+		if os.SameFile(info, current) {
 			return errProviderCredentialPath
 		}
-		current, err := os.Stat(real)
-		if err != nil || !os.SameFile(info, current) {
-			return errProviderCredentialPath
-		}
+	}
+	if p.nativeErr != nil {
+		return p.nativeErr
+	}
+	if !info.Mode().IsRegular() {
 		return nil
 	}
-	if p.nativeBudget == nil {
-		remaining := 4096
-		p.nativeBudget = &remaining
+	linked, linkErr := wsfs.HasMultipleLinks(file, info)
+	if !linked && linkErr == nil {
+		return nil
 	}
+	if !p.nativeScanned {
+		p.nativeScanned = true
+		if p.nativeBudget == nil {
+			remaining := 4096
+			p.nativeBudget = &remaining
+		}
+		if p.nativeScanErr == nil {
+			for _, dir := range p.nativeDirs {
+				if err := scanNativeCredentialDirectory(dir, &p.nativeEntries, p.nativeBudget, 0); err != nil {
+					p.nativeScanErr = err
+					break
+				}
+			}
+		}
+	}
+	for _, current := range p.nativeEntries {
+		if os.SameFile(info, current) {
+			return errProviderCredentialPath
+		}
+	}
+	return p.nativeScanErr
+}
+
+func (p *ProviderCredentialProtection) refreshNativeBases() {
 	stat := p.nativeStat
 	if stat == nil {
 		stat = os.Stat
@@ -196,40 +231,30 @@ func (p *ProviderCredentialProtection) checkOpenedNative(file *os.File, info os.
 		}
 		seen[base] = true
 		if networkPath(base) || deviceElement(base) {
-			if scan {
-				return errProviderCredentialPath
-			}
+			p.nativeScanErr = errProviderCredentialPath
 			continue
-		}
-		*p.nativeBudget--
-		if *p.nativeBudget < 0 {
-			return errProviderCredentialPath
 		}
 		current, err := stat(base)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
 		if err != nil {
-			return errProviderCredentialPath
+			p.nativeErr = errProviderCredentialPath
+			continue
 		}
-		if os.SameFile(info, current) {
-			return errProviderCredentialPath
-		}
-		if scan && current.IsDir() {
-			if err := scanNativeCredentialDirectory(base, info, p.nativeBudget, 0); err != nil {
-				return err
-			}
+		p.nativeIdentities = append(p.nativeIdentities, current)
+		if current.IsDir() {
+			p.nativeDirs = append(p.nativeDirs, base)
 		}
 	}
-	return nil
 }
 
-// Linked (or uncountable) regular files alone need directory identity scans.
-// Bound entries, depth and each directory read. An incomplete scan fails closed;
-// symlinked child directories also fail closed instead of escaping the budget.
-func scanNativeCredentialDirectory(dir string, target os.FileInfo, remaining *int, depth int) error {
+// Bound the operation's cached identities, depth and each directory read. An
+// incomplete scan fails closed; budget failures stay distinct from credentials.
+// Symlinked child directories fail closed instead of escaping the budget.
+func scanNativeCredentialDirectory(dir string, identities *[]os.FileInfo, remaining *int, depth int) error {
 	if depth >= 32 {
-		return errProviderCredentialPath
+		return ErrProviderCredentialScanBudget
 	}
 	directory, err := os.Open(dir)
 	if err != nil {
@@ -237,25 +262,23 @@ func scanNativeCredentialDirectory(dir string, target os.FileInfo, remaining *in
 	}
 	defer directory.Close()
 	for {
-		entries, readErr := directory.ReadDir(128)
+		entries, readErr := directory.ReadDir(min(128, max(1, *remaining+1)))
 		for _, entry := range entries {
-			*remaining--
-			if *remaining < 0 {
-				return errProviderCredentialPath
+			if *remaining <= 0 {
+				return ErrProviderCredentialScanBudget
 			}
+			*remaining--
 			name := filepath.Join(dir, entry.Name())
 			info, err := os.Stat(name)
 			if err != nil {
 				return errProviderCredentialPath
 			}
-			if os.SameFile(target, info) {
-				return errProviderCredentialPath
-			}
+			*identities = append(*identities, info)
 			if info.IsDir() {
 				if entry.Type()&os.ModeSymlink != 0 {
 					return errProviderCredentialPath
 				}
-				if err := scanNativeCredentialDirectory(name, target, remaining, depth+1); err != nil {
+				if err := scanNativeCredentialDirectory(name, identities, remaining, depth+1); err != nil {
 					return err
 				}
 			}

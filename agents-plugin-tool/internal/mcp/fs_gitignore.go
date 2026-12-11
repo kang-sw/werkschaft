@@ -220,6 +220,7 @@ func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 // Counters are shared with grep's content reads. Ignore inputs are type-5
 // project files, read at most once per visited scope during an action.
 type fsWalkOptions struct {
+	protectionErr              error
 	deadline                   time.Time
 	now                        func() time.Time
 	respectIgnore, directories bool
@@ -264,6 +265,10 @@ func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
 		return nil
 	}
 	info, err = fsCheckOpened(f, o.protection)
+	if errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+		o.protectionErr = err
+		return nil
+	}
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil
 	}

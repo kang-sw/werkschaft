@@ -1,10 +1,14 @@
 package wsdashboard
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 func TestProviderCredentialNativeRefreshAfterPathCheck(t *testing.T) {
@@ -29,21 +33,6 @@ func TestProviderCredentialNativeRefreshAfterPathCheck(t *testing.T) {
 			}
 			guard := NewFileCredentialProtection()
 			if err := guard.CheckPath(alias); err != nil {
-				t.Fatal(err)
-			}
-			// Reuse the operation guard after an earlier ordinary candidate.
-			earlier, err := os.Open(alias)
-			if err != nil {
-				t.Fatal(err)
-			}
-			earlierInfo, err := earlier.Stat()
-			if err != nil {
-				earlier.Close()
-				t.Fatal(err)
-			}
-			err = guard.CheckOpened(earlier, earlierInfo)
-			earlier.Close()
-			if err != nil {
 				t.Fatal(err)
 			}
 			staged := secret + ".staged"
@@ -110,67 +99,19 @@ func TestProviderCredentialNativeScanBudget(t *testing.T) {
 	if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	target, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var identities []os.FileInfo
 	remaining := 0
-	if err := scanNativeCredentialDirectory(dir, target, &remaining, 0); err == nil {
+	if err := scanNativeCredentialDirectory(dir, &identities, &remaining, 0); !errors.Is(err, ErrProviderCredentialScanBudget) {
 		t.Fatal("scan exceeded entry budget")
 	}
 	remaining = 10
-	if err := scanNativeCredentialDirectory(dir, target, &remaining, 32); err == nil {
+	if err := scanNativeCredentialDirectory(dir, &identities, &remaining, 32); !errors.Is(err, ErrProviderCredentialScanBudget) {
 		t.Fatal("scan exceeded depth budget")
 	}
 }
 
-// One guard represents one multi-file grep/glob operation.
-func TestProviderCredentialNativeMultiFileWork(t *testing.T) {
-	dir := t.TempDir()
-	guard := &ProviderCredentialProtection{deny: &denySet{loaded: true}}
-	for i := 0; i < 24; i++ {
-		guard.nativeBases = append(guard.nativeBases, filepath.Join(dir, fmt.Sprintf("credential-%d", i)))
-	}
-	stats := 0
-	guard.nativeStat = func(path string) (os.FileInfo, error) { stats++; return os.Stat(path) }
-	for i := 0; i < 64; i++ {
-		name := filepath.Join(dir, fmt.Sprintf("ordinary-%d", i))
-		if err := os.WriteFile(name, []byte("public"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		file, err := os.Open(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info, err := file.Stat()
-		if err != nil {
-			file.Close()
-			t.Fatal(err)
-		}
-		err = guard.CheckOpened(file, info)
-		file.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if stats != 0 {
-		t.Fatalf("64 ordinary files caused %d native base stats; want zero", stats)
-	}
-	t.Logf("64 files, 24 bases: native base stats before=1536, after=%d; directory scans=0", stats)
-}
-
-func TestProviderCredentialNativeOperationBudget(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "credential"), []byte("secret"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	name := filepath.Join(t.TempDir(), "ordinary")
-	if err := os.WriteFile(name, []byte("public"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(name, name+".alias"); err != nil {
-		t.Skip(err)
-	}
+func checkNativeOpened(t *testing.T, guard *ProviderCredentialProtection, name string) error {
+	t.Helper()
 	file, err := os.Open(name)
 	if err != nil {
 		t.Fatal(err)
@@ -180,22 +121,171 @@ func TestProviderCredentialNativeOperationBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	budget := 4 // Each check spends one base stat and one directory entry stat.
+	return guard.CheckOpened(file, info)
+}
+
+// One guard represents one multi-file grep/glob operation. The same base pass
+// must cover both sizes, with no budget spent on ordinary workspace directories.
+func TestProviderCredentialNativeMultiFileWork(t *testing.T) {
+	counts := []int{}
+	for _, count := range []int{10, 64} {
+		dir := t.TempDir()
+		budget := 0
+		guard := &ProviderCredentialProtection{deny: &denySet{loaded: true}, nativeBudget: &budget}
+		for i := 0; i < 24; i++ {
+			guard.nativeBases = append(guard.nativeBases, filepath.Join(dir, fmt.Sprintf("credential-%d", i)))
+		}
+		stats := 0
+		guard.nativeStat = func(path string) (os.FileInfo, error) { stats++; return os.Stat(path) }
+		for i := 0; i < count; i++ {
+			name := filepath.Join(dir, fmt.Sprintf("ordinary-%d", i))
+			if err := os.WriteFile(name, []byte("public"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkNativeOpened(t, guard, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := 0; i < 300; i++ {
+			name := filepath.Join(dir, fmt.Sprintf("directory-%d", i))
+			if err := os.Mkdir(name, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkNativeOpened(t, guard, name); err != nil {
+				t.Fatalf("directory %d: %v", i, err)
+			}
+		}
+		if stats != 24 || budget != 0 || guard.nativeScanned {
+			t.Fatalf("%d files + 300 directories: stats=%d, budget=%d, scanned=%v", count, stats, budget, guard.nativeScanned)
+		}
+		counts = append(counts, stats)
+		t.Logf("%d files + 300 directories, 24 bases: native stats=%d, directory scan entries=0", count, stats)
+	}
+	if counts[0] != counts[1] {
+		t.Fatalf("native base stats grew with file count: %v", counts)
+	}
+}
+
+func TestProviderCredentialNativeOperationBudget(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "credential")
+	if err := os.WriteFile(secret, []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(t.TempDir(), "ordinary")
+	if err := os.WriteFile(name, []byte("public"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "credential-alias")
+	if err := os.Link(secret, alias); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Link(name, name+".alias"); err != nil {
+		t.Skip(err)
+	}
+	budget := 1 // Only the credential entry consumes budget; base stats are separate.
 	guard := &ProviderCredentialProtection{deny: &denySet{loaded: true}, nativeBases: []string{dir}, nativeBudget: &budget}
-	for i := 0; i < 2; i++ {
-		if err := guard.CheckOpened(file, info); err != nil {
+	stats := 0
+	guard.nativeStat = func(path string) (os.FileInfo, error) { stats++; return os.Stat(path) }
+	for i := 0; i < 64; i++ {
+		if err := checkNativeOpened(t, guard, name); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkNativeOpened(t, guard, alias); !errors.Is(err, errProviderCredentialPath) {
+			t.Fatalf("credential alias: %v", err)
+		}
+	}
+	if budget != 0 || stats != 1 || len(guard.nativeEntries) != 1 {
+		t.Fatalf("remaining budget=%d, base stats=%d, cached entries=%d", budget, stats, len(guard.nativeEntries))
+	}
+}
+
+func TestProviderCredentialNativeBudgetExhaustion(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 3; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if budget != 0 {
-		t.Fatalf("remaining budget = %d", budget)
+	name := filepath.Join(t.TempDir(), "ordinary")
+	if err := os.WriteFile(name, []byte("public"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if err := guard.CheckOpened(file, info); err == nil {
-		t.Fatal("operation budget reset between files")
+	if err := os.Link(name, name+".alias"); err != nil {
+		t.Skip(err)
+	}
+	budget := 2
+	guard := &ProviderCredentialProtection{deny: &denySet{loaded: true}, nativeBases: []string{dir}, nativeBudget: &budget}
+	for i := 0; i < 2; i++ {
+		err := checkNativeOpened(t, guard, name)
+		if !errors.Is(err, ErrProviderCredentialScanBudget) || errors.Is(err, errProviderCredentialPath) {
+			t.Fatalf("scan exhaustion confused with protected path: %v", err)
+		}
+	}
+	if budget != 0 || len(guard.nativeEntries) != 2 {
+		t.Fatalf("exhausted scan repeated or exceeded cap: budget=%d, entries=%d", budget, len(guard.nativeEntries))
+	}
+	// Ordinary handles still need only the base snapshot after a failed scan.
+	if err := checkNativeOpened(t, guard, filepath.Dir(name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProviderCredentialNativeSymlinkCreatedAfterWarmup(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(map[bool]string{false: "created", true: "replaced"}[replace], func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("WS_CACHE_HOME", t.TempDir())
+			secret := filepath.Join(home, ".claude", ".credentials.json")
+			if err := os.MkdirAll(filepath.Dir(secret), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if replace {
+				if err := os.WriteFile(secret, []byte("old"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			name := filepath.Join(t.TempDir(), "ordinary")
+			if err := os.WriteFile(name, []byte("private"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			guard := NewFileCredentialProtection()
+			if err := guard.CheckPath(name); err != nil {
+				t.Fatal(err)
+			}
+			if replace {
+				if err := os.Remove(secret); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(name, secret); err != nil {
+				t.Skip(err)
+			}
+			file, err := os.Open(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if linked, err := wsfs.HasMultipleLinks(file, info); err != nil || linked {
+				t.Fatalf("fixture must be single-link: linked=%v, err=%v", linked, err)
+			}
+			if err := guard.CheckOpened(file, info); !errors.Is(err, errProviderCredentialPath) {
+				t.Fatalf("fresh native symlink identity accepted: %v", err)
+			}
+		})
 	}
 }
 
 func TestProviderCredentialNativeSingleLinkRename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows os.Open omits FILE_SHARE_DELETE; open handle cannot be renamed")
+	}
 	dir := t.TempDir()
 	name := filepath.Join(dir, "ordinary")
 	secret := filepath.Join(dir, "credential")
