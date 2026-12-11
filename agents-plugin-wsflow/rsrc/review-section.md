@@ -4,7 +4,7 @@
 
 ### Target
 
-- When given both a range (`base..head`) and a branch, the range wins; ranges make config optional.
+- When given both a range (`base..head`) and a branch, the range wins; ranges need no branch checkout and make config optional.
 - For a branch or no argument, read `ai-docs/_review.local.md` (else `{{.McpNamespace}}/playbook.read(name: "review-config")` first). Record the branch, fetch and check out per Remote, offer to restore afterwards, and review `<merge-base>..<head>`.
 - Run `{{.McpNamespace}}/git.diff(mode: "stat", range: "<base>..<head>")` over the resolved target range: stop on blocked paths and offer removal or abandonment; present checklist items together.
 - Set `Release gate: yes` **only** when invoked by Ship's gate; else `no`.

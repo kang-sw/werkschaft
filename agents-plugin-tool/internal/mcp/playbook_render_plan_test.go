@@ -10,9 +10,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
-// Rendering delegate-implementer from a top-level lead reserves the
-// delegation's write-once plan; these tests drive the real playbook.render
-// entry against the shipped rsrc tree in both product modes.
+// Rendering delegate-implementer from a top-level lead with an explicit
+// non-blank plan_stem reserves the delegation's write-once plan; without one
+// it reserves nothing. These tests drive the real playbook.render entry
+// against the shipped rsrc tree in both product modes.
 
 func setupPlanRenderServer(t *testing.T, namespace string) (*Server, string, string) {
 	t.Helper()
