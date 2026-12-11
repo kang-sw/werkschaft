@@ -6,10 +6,28 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
+
+// accumulateFinalReply appends one final reply block to the running turn
+// reply. A harness emits a turn's final text as several blocks — a report
+// before a tool call, then a sign-off — and a last-wins write would deliver
+// only the last one. Pure whitespace blocks are ignored so an empty final
+// event never erases what the turn already accumulated; distinct blocks join
+// with a blank line. The turn's own start and settlement own the resets.
+func (c *conv) accumulateFinalReply(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if c.reply == "" {
+		c.reply = text
+		return
+	}
+	c.reply += "\n\n" + text
+}
 
 func (c *conv) handle(ev Event) {
 	if ev.boundaryGate != nil {
@@ -93,7 +111,7 @@ func (c *conv) handle(ev Event) {
 			c.holdForLever(false)
 		}
 		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !(quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq) {
-			c.reply = ev.Live.Text
+			c.accumulateFinalReply(ev.Live.Text)
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
 			c.replayCompactionSeq(*ev.Live, ev.Seq)
