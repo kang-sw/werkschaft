@@ -65,7 +65,9 @@ func remoteGoCacheDir(root string) string { return filepath.Join(root, remoteGoC
 func remoteEnv(base []string, overrides map[string]string, root, common, work string) []string {
 	values := make(map[string]string, len(overrides)+3)
 	for k, v := range overrides {
-		values[k] = v
+		if !remotePayloadPrivateKey(k) {
+			values[k] = v
+		}
 	}
 	for key := range values {
 		for _, mandatory := range []string{"WS_SYS_LOCK_CACHE_PATH", "WS_SYS_LOCK_COMMON_DIR", "WS_SYS_LOCK_WORK_DIR"} {
@@ -116,6 +118,9 @@ func remoteEnv(base []string, overrides map[string]string, root, common, work st
 	out := make([]string, 0, len(base)+len(values))
 	for _, pair := range base {
 		key, _, _ := strings.Cut(pair, "=")
+		if remotePayloadPrivateKey(key) {
+			continue
+		}
 		found := false
 		for k := range values {
 			if strings.EqualFold(k, key) {

@@ -197,6 +197,18 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			}
 		}()
 	}
+	// Registered before session/touch defers so the claim outlives joined
+	// transfers and fetch, and promoted cleanup cannot race them.
+	var claim *remoteWorkspaceClaim
+	var promotedWork string
+	defer func() {
+		claim.release()
+		if promotedWork != "" {
+			if err := removeRemoteEphemeral(start, promotedWork); err != nil {
+				fmt.Fprintf(stderr, "ephemeral cleanup notice: %v\n", err)
+			}
+		}
+	}()
 	if err := remoteWorkspaceTouch(start, time.Now()); err != nil {
 		fmt.Fprintf(stderr, "workspace last-use notice: %v\n", err)
 	}
@@ -290,7 +302,41 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 		return nil
 	}
+	session.claimWorkspace = func() error {
+		// Hold and probe return above; explicit ephemeral never touches claims.
+		if start.SyncMode == wslockremote.SyncModeEphemeral {
+			return nil
+		}
+		session.mu.Lock()
+		breakaway := runtime.GOOS == "windows" && (session.jobBreakaway || start.JobBreakaway)
+		session.mu.Unlock()
+		var notice string
+		claim, notice = acquireRemoteWorkspaceClaim(start, breakaway)
+		if notice == "" {
+			return nil
+		}
+		promoted := start
+		promoted.SyncMode = wslockremote.SyncModeEphemeral
+		_, dir, err := remoteLayout(promoted)
+		if err != nil {
+			return remoteWorkerError{"layout", err}
+		}
+		promotedWork = dir
+		session.setWork(dir)
+		session.mu.Lock()
+		session.effectiveSyncMode = wslockremote.SyncModeEphemeral
+		session.mu.Unlock()
+		sendNotice(notice)
+		return nil
+	}
+	session.beforeGate = func() { claim.releaseProbe() }
 	session.prepare = func() error {
+		work := session.workDir()
+		cwd := work
+		if start.Cwd != "" {
+			cwd = filepath.Join(work, filepath.FromSlash(start.Cwd))
+		}
+		env := remoteEnv(os.Environ(), start.Env, start.RemoteRoot, common, work)
 		if err := setupRemoteLinks(work, start.RemoteLinks); err != nil {
 			return err
 		}
@@ -304,6 +350,22 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
 	failed := false
 	hooks := session.hooks()
+	hooks.StartPayload = func(p *wslock.StartGatePayload) {
+		if p.Env == nil {
+			p.Env = make(map[string]string)
+		}
+		if promotedWork != "" {
+			cwd := promotedWork
+			if start.Cwd != "" {
+				cwd = filepath.Join(promotedWork, filepath.FromSlash(start.Cwd))
+			}
+			p.Env["WS_SYS_LOCK_WORK_DIR"] = promotedWork
+			p.Env[remotePayloadRootEnv] = promotedWork
+			p.Env[remotePayloadCwdEnv] = cwd
+		} else if claim != nil {
+			p.Env[remotePayloadLockEnv] = claim.payloadLock
+		}
+	}
 	stopTelemetry := func() {}
 	defer func() { stopTelemetry() }()
 	beforeRun := hooks.BeforeRun
@@ -434,12 +496,34 @@ func lockRemotePayloadMain(argv []string, stdin io.Reader, stdout, stderr io.Wri
 		return 126
 	}
 	root, cwd := argv[0], argv[1]
+	payloadRoot, payloadCwd := os.Getenv(remotePayloadRootEnv), os.Getenv(remotePayloadCwdEnv)
+	if (payloadRoot == "") != (payloadCwd == "") {
+		fmt.Fprintln(stderr, "remote payload root and cwd overrides must both be set")
+		return 126
+	}
+	if payloadRoot != "" {
+		root, cwd = payloadRoot, payloadCwd
+	}
+	var claim *os.File
+	if path := os.Getenv(remotePayloadLockEnv); path != "" {
+		var err error
+		claim, err = remoteClaimLock(path, true)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 126
+		}
+		defer claim.Close()
+	}
 	if err := remotePayloadCwd(root, cwd); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 126
 	}
 	cmd := exec.Command(argv[3], argv[4:]...)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = cwd, stdin, stdout, stderr
+	cmd.Env = remoteWithoutPayloadPrivateEnv(os.Environ())
+	if claim != nil {
+		remotePayloadInheritClaim(cmd, claim)
+	}
 	err := cmd.Run()
 	if err == nil {
 		return 0
