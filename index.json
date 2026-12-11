@@ -476,9 +476,6 @@
         }
       }
     },
-    "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
-      "registered_at": "2026-12-09T07:33:33Z"
-    },
     "261210-bug-remote-room-mail-hotswap-silent-loss": {
       "registered_at": "2026-12-10T00:16:58Z"
     },
