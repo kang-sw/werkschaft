@@ -504,7 +504,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-11T11:34:45Z"
+        "touched_at": "2026-12-11T11:35:20Z",
+        "impl": {
+          "branch": "impl/develop/panic-pushy-lens"
+        }
       }
     },
     "261211-feat-daemon-shutdown-headerless-rejection": {
