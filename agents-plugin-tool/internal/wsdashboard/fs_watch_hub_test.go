@@ -405,10 +405,10 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 			h := newFileWatchHub()
 			clock := newFakeGuideClock()
 			h.clock = fileWatchTestClock{clock}
-			h.start = func(string, func(), func()) (func(), error) { return func() {}, nil }
+
 			entered, unblock, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			var once sync.Once
-			defer once.Do(func() { close(unblock) })
+
 			var stats atomic.Int32
 			h.lstat = func(string) (os.FileInfo, error) {
 				if stats.Add(1) == 1 {
@@ -418,13 +418,20 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 				}
 				return nil, nil
 			}
-			sub, release, err := h.subscribe("file")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer release()
+			// Drive event consumption explicitly. This regression targets stale
+			// stat callbacks; a background event loop must not install timers after
+			// the clock has advanced and the negative assertion has run.
+			sub := &fileWatchSubscription{change: make(chan struct{}, 1), end: make(chan string, 1)}
+			e := &fileWatchEntry{path: "file", subscribers: map[*fileWatchSubscription]bool{sub: true}, done: make(chan struct{})}
+			h.entries[e.path] = e
+			t.Cleanup(func() {
+				once.Do(func() { close(unblock) })
+				wstestutil.WaitSignal(t, "observation finished before removal", finished)
+				h.mu.Lock()
+				h.removeLocked(e)
+				h.mu.Unlock()
+			})
 			h.mu.Lock()
-			e := h.entries["file"]
 			pending := &fileWatchPending{timer: clock.AfterFunc(time.Hour, func() {})}
 			if expiry {
 				e.grace = pending
@@ -442,18 +449,29 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 			}()
 			wstestutil.WaitSignal(t, "old observation entered", entered)
 			e.generation.Add(1)
-			fileWatchSignal(e.changed)
-			wstestutil.Wait(t, "new event consumed", func() (bool, string) {
-				h.mu.Lock()
-				defer h.mu.Unlock()
-				return len(e.changed) == 0 && e.debounce != nil, "waiting for new event"
-			})
+			// Match run's consumed-event action while the old stat is blocked:
+			// retain an existing debounce, or create one when expiry was running.
+			h.mu.Lock()
+			if e.debounce == nil {
+				fresh := &fileWatchPending{}
+				e.debounce = fresh
+				fresh.timer = clock.AfterFunc(h.debounce, func() { h.burst(e, fresh) })
+			}
+			h.mu.Unlock()
 			once.Do(func() { close(unblock) })
 			wstestutil.WaitSignal(t, "old observation discarded", finished)
+			// Joining establishes the reschedule boundary. Advance invokes fresh
+			// stat callbacks synchronously, including callbacks within its window.
 			assertFileWatchQuiet(t, sub)
 			clock.Advance(h.debounce)
 			wstestutil.WaitSignal(t, "fresh observation change", sub.change)
-			clock.Advance(h.grace)
+			// Drain even the original fixture timer before checking for duplicates.
+			clock.Advance(time.Hour)
+			h.mu.Lock()
+			if e.debounce != nil || e.grace != nil {
+				t.Error("pending observation after timer drain")
+			}
+			h.mu.Unlock()
 			assertFileWatchQuiet(t, sub)
 		})
 	}
