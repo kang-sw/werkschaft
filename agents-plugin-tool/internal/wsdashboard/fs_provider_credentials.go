@@ -97,6 +97,24 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 	return p
 }
 
+// NewFileCredentialProtection protects provider and native harness credentials
+// without restricting unrelated dashboard or workflow cache files.
+func NewFileCredentialProtection() *ProviderCredentialProtection {
+	p := NewProviderCredentialProtection()
+	seen := make(map[string]bool)
+	for _, base := range p.deny.bases {
+		seen[base] = true
+	}
+	for _, base := range nativeCredentialBases(homeDirs()) {
+		if !seen[base] {
+			seen[base] = true
+			p.deny.bases = append(p.deny.bases, base)
+			p.deny.lower = append(p.deny.lower, strings.ToLower(base))
+		}
+	}
+	return p
+}
+
 // DeniesName checks a path without touching the filesystem, for directory walks.
 func (p *ProviderCredentialProtection) DeniesName(path string) bool {
 	name := credentialComparisonPath(path)

@@ -322,7 +322,7 @@ func fsReadJSON(path string, offset, byteOffset, limit, maxBytes int) (string, e
 		return "", errors.New("byte_offset must not be negative")
 	}
 	maxBytes = max(1, min(maxBytes, 262144))
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}
@@ -633,7 +633,7 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("bad pattern: %v", err)
 	}
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}
@@ -909,7 +909,7 @@ func fsList(path, glob string) (string, error) {
 		return "", globErr
 	}
 
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}
@@ -984,7 +984,7 @@ func fsListJSON(path, glob string) (string, error) {
 		return "", globErr
 	}
 
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}
@@ -1070,7 +1070,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		limit = 200
 	}
 	limit = min(limit, 2000)
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}
@@ -1243,7 +1243,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 	o.limit = min(o.limit, 1000)
 	o.before = max(0, min(o.before, 20))
 	o.after = max(0, min(o.after, 20))
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}
