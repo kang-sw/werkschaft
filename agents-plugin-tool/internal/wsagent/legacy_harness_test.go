@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type legacySourceBuilder struct {
@@ -103,8 +105,11 @@ func legacyHarnessCommand(t *testing.T, pkg, inner string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
-	cmd := exec.Command(filepath.Join(legacyHarness.dir, "bin", pkg+".test"+suffix),
-		"-test.v", "-test.count=1", "-test.run", "^"+inner+"$")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, filepath.Join(legacyHarness.dir, "bin", pkg+".test"+suffix),
+		"-test.timeout=90s", "-test.v", "-test.count=1", "-test.run", "^"+inner+"$")
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = filepath.Join(legacyHarness.dir, pkg)
 	return cmd
 }
@@ -169,8 +174,11 @@ func buildLegacyHarness() (string, error) {
 	}
 	// The playbook-meta inner body and pinned Record codecs are synchronous:
 	// JSON/reflection and file reads/writes only, with no goroutines or servers.
-	cmd := exec.Command("go", "test", "-mod=readonly", "-c", "-o", bin+string(os.PathSeparator),
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-c", "-o", bin+string(os.PathSeparator),
 		"./playbookmeta", "./tierbundle", "./router", "./writer")
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off")
 	output, err := cmd.CombinedOutput()
