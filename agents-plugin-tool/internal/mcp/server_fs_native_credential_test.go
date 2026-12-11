@@ -270,7 +270,7 @@ func TestFSNativeCredentialBudgetExhaustion(t *testing.T) {
 	}
 	err = guard.CheckOpened(file, info)
 	file.Close()
-	if !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+	if !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) || !strings.Contains(err.Error(), credentialDir) {
 		t.Fatalf("exhausted scan: %v", err)
 	}
 	for _, source := range []string{"match", "ignore-initial", "ignore-local"} {
@@ -335,5 +335,39 @@ func TestFSNativeCredentialBudgetExhaustion(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestServerFSManagedSlotHistory(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	root, err := wscred.DefaultSlotsRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	brain := filepath.Join(root, "agy", "test-slot", ".gemini", "antigravity-cli", "brain")
+	for i := 0; i < 4097; i++ {
+		mustWrite(t, brain, fmt.Sprint(i), "history")
+	}
+	ordinary := filepath.Join(fx.root, "ordinary.txt")
+	mustWrite(t, fx.root, "ordinary.txt", "public")
+	if err := os.Link(ordinary, ordinary+".alias"); err != nil {
+		t.Skip(err)
+	}
+	text, failed := fx.call("fs.read", map[string]any{"path": ordinary})
+	if failed || !strings.Contains(text, "public") {
+		t.Fatalf("ordinary: %v %s", failed, text)
+	}
+	secret := filepath.Join(filepath.Dir(brain), "antigravity-oauth-token")
+	mustWrite(t, filepath.Dir(secret), filepath.Base(secret), "private")
+	alias := filepath.Join(fx.root, "secret.txt")
+	if err := os.Link(secret, alias); err != nil {
+		t.Skip(err)
+	}
+	text, failed = fx.call("fs.read", map[string]any{"path": alias})
+	if !failed || !strings.Contains(text, "protected") {
+		t.Fatalf("credential: %v %s", failed, text)
 	}
 }

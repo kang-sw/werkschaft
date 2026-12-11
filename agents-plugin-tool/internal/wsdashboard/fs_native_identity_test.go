@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
@@ -218,7 +220,7 @@ func TestProviderCredentialNativeBudgetExhaustion(t *testing.T) {
 	guard := &ProviderCredentialProtection{deny: &denySet{loaded: true}, nativeBases: []string{dir}, nativeBudget: &budget}
 	for i := 0; i < 2; i++ {
 		err := checkNativeOpened(t, guard, name)
-		if !errors.Is(err, ErrProviderCredentialScanBudget) || errors.Is(err, errProviderCredentialPath) {
+		if !errors.Is(err, ErrProviderCredentialScanBudget) || !strings.Contains(err.Error(), dir) || errors.Is(err, errProviderCredentialPath) {
 			t.Fatalf("scan exhaustion confused with protected path: %v", err)
 		}
 	}
@@ -313,5 +315,85 @@ func TestProviderCredentialNativeSingleLinkRename(t *testing.T) {
 	}
 	if err := guard.CheckOpened(file, info); err == nil {
 		t.Fatal("replaced ordinary name hid renamed credential")
+	}
+}
+
+func TestProviderCredentialManagedSlots(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cache := t.TempDir()
+	t.Setenv("WS_CACHE_HOME", cache)
+	root, err := wscred.DefaultSlotsRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := NewFileCredentialProtection() // slots created after construction
+	for _, target := range []string{"codex/a/auth.json", "claude/a/.credentials.json", "pi-rpc/a/auth.json", "agy/a/.gemini/antigravity-cli/antigravity-oauth-token"} {
+		guard = NewFileCredentialProtection()
+		secret := filepath.Join(root, filepath.FromSlash(target))
+		if err := os.MkdirAll(filepath.Dir(secret), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(secret, []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		alias := filepath.Join(t.TempDir(), "alias")
+		if err := os.Link(secret, alias); err != nil {
+			t.Skip(err)
+		}
+		if err := checkNativeOpened(t, guard, alias); !errors.Is(err, errProviderCredentialPath) {
+			t.Fatalf("%s: %v", target, err)
+		}
+	}
+	brain := filepath.Join(root, "agy", "a", ".gemini", "antigravity-cli", "brain")
+	if err := os.MkdirAll(brain, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4097; i++ {
+		if err := os.WriteFile(filepath.Join(brain, fmt.Sprint(i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guard = NewFileCredentialProtection()
+	if !guard.DeniesName(filepath.Join(brain, "0")) {
+		t.Fatal("slot lexical denial lost")
+	}
+	name := filepath.Join(t.TempDir(), "ordinary")
+	if err := os.WriteFile(name, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(name, name+".alias"); err != nil {
+		t.Skip(err)
+	}
+	if err := checkNativeOpened(t, guard, name); err != nil {
+		t.Fatal(err)
+	}
+	for _, component := range []string{"agy/a/.gemini", "agy/a", "agy", "."} {
+		t.Run(component, func(t *testing.T) {
+			slots := t.TempDir()
+			link := filepath.Join(slots, filepath.FromSlash(component))
+			if component == "." {
+				link = filepath.Join(t.TempDir(), "slots")
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(root, link); err != nil {
+				t.Skip(err)
+			}
+			g := &ProviderCredentialProtection{deny: &denySet{loaded: true}, managedSlotRoots: []string{slots}}
+			if component == "." {
+				g.managedSlotRoots = []string{link}
+			}
+			if err := checkNativeOpened(t, g, name); !errors.Is(err, errProviderCredentialPath) {
+				t.Fatalf("symlink accepted: %v", err)
+			}
+		})
+	}
+	budget := 1
+	g := &ProviderCredentialProtection{deny: &denySet{loaded: true}, managedSlotRoots: []string{root}, nativeBudget: &budget}
+	if err := checkNativeOpened(t, g, name); !errors.Is(err, ErrProviderCredentialScanBudget) || !strings.Contains(err.Error(), root) {
+		t.Fatalf("budget: %v", err)
 	}
 }
