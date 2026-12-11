@@ -74,6 +74,19 @@
     boardJsonDowngrade();
     delete streamBaselines.board;
   }
+  // Lazy legacy-reader views of one canonical input. They live outside
+  // boardJsonReceive on purpose: a getter sharing its scope would retain that
+  // call's previous input (`old`) and delta, chaining every input received.
+  function boardJsonLazyTopic(render) {
+    var node = null;
+    return { enumerable: true, configurable: true,
+      get: function () { if (!node) node = frag(render()).firstElementChild; return node; },
+      set: function (n) { node = n; } };
+  }
+  function boardJsonLazyAfter(tail) {
+    var after = null;
+    return { get: function () { if (!after) after = Array.from(frag(tail).childNodes); return after; } };
+  }
   function boardJsonReceive(ev, snapshot) {
     if (!boardJsonCtrl) return null;
     var result = snapshot ? boardJsonCtrl.applySnapshot(ev) : boardJsonCtrl.applyDelta(ev);
@@ -102,17 +115,13 @@
       else {
         // Retain immutable canonical bytes, never formatted live DOM. Parsing is
         // deferred until a legacy reader (staging, restore, relay) needs this topic.
-        var render = boardJsonCtrl.captureTopic(name), node = null;
-        Object.defineProperty(topics, name, { enumerable: true, configurable: true,
-          get: function () { if (!node) node = frag(render()).firstElementChild; return node; },
-          set: function (n) { node = n; } });
+        Object.defineProperty(topics, name, boardJsonLazyTopic(boardJsonCtrl.captureTopic(name)));
       }
       afterHTML += t.after;
     });
-    var after = null, tail = afterHTML + boardJsonShell;
     var input = { boardJson: true, topics: topics, order: order, before: [], hashes: Object.create(null), rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old };
     order.forEach(function (name) { input.hashes[name] = boardJsonCtrl.topic(name).th; });
-    Object.defineProperty(input, "after", { get: function () { if (!after) after = Array.from(frag(tail).childNodes); return after; } });
+    Object.defineProperty(input, "after", boardJsonLazyAfter(afterHTML + boardJsonShell));
     boardJsonInput = input;
     return input;
   }

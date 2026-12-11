@@ -129,8 +129,9 @@ async function run(browser, transport, mode) {
     assert(frames>0,'real mounted frames required');
     assert(await page.locator('.history-gap[data-lazy]').count()>0,'history-heavy fixture has lazy gaps');
     assert(await page.locator('details.system-run').count()>0,'history-heavy fixture has folded system runs');
+    // Post-GC samples back the structural churn-flatness check below, so they
+    // are taken in every run; only their table row is opt-in.
     const heap = async () => {
-      if (!measured) return null;
       await cdp.send('HeapProfiler.collectGarbage');
       return (await cdp.send('Runtime.getHeapUsage')).usedSize;
     };
@@ -161,17 +162,19 @@ async function run(browser, transport, mode) {
       assert.equal(response.status,200);
       const server=await response.json();
       await page.waitForFunction(n=>window.__metricStream.board>n,before.stream);
-      // Legacy may stage while the reading anchor/editor is protected. Release
-      // via its existing control so both modes measure a visibly applied update.
+      // Either mode may stage: legacy while the reading anchor/editor is
+      // protected, both while an exposed row's shown bytes change (the
+      // read-state guard; a log append moves the visible `current` marker).
+      // Release via the existing control so both modes measure a visibly
+      // applied update, and report how many updates staged.
       await page.waitForFunction(old => {
         const section=document.querySelector('section.topic[data-topic="metrics-00"]');
         return section.getAttribute('data-th')!==old ||
           Array.from(document.querySelectorAll('.wb-oq-top .oq-updates')).some(el=>el.getClientRects().length>0);
       },before.hash);
-      if (mode==='legacy') {
-        const release=page.locator('.wb-oq-top .oq-updates');
-        if (await release.isVisible()) await release.evaluate(el=>el.click());
-      }
+      const release=page.locator('.wb-oq-top .oq-updates');
+      const staged=await release.isVisible();
+      if (staged) await release.evaluate(el=>el.click());
       await page.waitForFunction(old=>document.querySelector('section.topic[data-topic="metrics-00"]').getAttribute('data-th')!==old,before.hash);
       // Observe the applied DOM, after MutationObserver delivery and the layout
       // pass. This is a completion boundary, not an elapsed-time sleep.
@@ -201,7 +204,7 @@ async function run(browser, transport, mode) {
         bytes:wireBytes-bytes, inserted:after.dom.inserted-before.dom.inserted, mutations:after.dom.records-before.dom.records,
         renders:server.counts['render/topic-html']||0, ns:server.topic_ns,
         nodes:server.counts['render/node']||0, panels:server.counts['render/panel-body']||0,
-        patched:after.stats.patched-before.stats.patched, slow:after.stats.slow-before.stats.slow,
+        patched:after.stats.patched-before.stats.patched, slow:after.stats.slow-before.stats.slow, staged:staged?1:0,
         statsInserted:after.stats.inserted-before.stats.inserted,statsMutations:after.stats.mutations-before.stats.mutations
       });
     }
@@ -239,6 +242,11 @@ async function run(browser, transport, mode) {
   try {
     for(const transport of ['ws','sse']) {
       const json=await run(browser,transport,'json'), legacy=await run(browser,transport,'legacy');
+      // A retained input chain grows the JSON heap by about one topic per
+      // update. The same sustained churn must stay about as flat as legacy.
+      const churnGrowth=x=>x.heaps[2]-x.heaps[1];
+      assert(churnGrowth(json)<=Math.max(churnGrowth(legacy),0)+1.5*1024*1024,
+        transport+' JSON post-GC heap stays flat under sustained churn: '+json.heaps.join('/')+' vs legacy '+legacy.heaps.join('/'));
       for(const kind of ['log','metadata','item']) {
         const a=legacy.samples[kind],b=json.samples[kind],prefix=transport+' '+kind+' (N='+N+')';
         assert(avg(b,'bytes')<avg(a,'bytes'),prefix+' JSON delta bytes < legacy');
@@ -251,6 +259,7 @@ async function run(browser, transport, mode) {
         add(prefix+' observed inserted nodes/update',fmt(avg(a,'inserted')),fmt(avg(b,'inserted')));
         add(prefix+' DOM records/update',fmt(avg(a,'mutations')),fmt(avg(b,'mutations')));
         add(prefix+' render/node; panel-body calls/update',fmt(avg(a,'nodes'))+'; '+fmt(avg(a,'panels')),fmt(avg(b,'nodes'))+'; '+fmt(avg(b,'panels')));
+        add(prefix+' updates staged behind the pill',String(a.reduce((n,x)=>n+x.staged,0)),String(b.reduce((n,x)=>n+x.staged,0)));
         add(prefix+' stats patched/slow/inserted/mutations per update',
           ['patched','slow','statsInserted','statsMutations'].map(k=>fmt(avg(a,k))).join('/'),
           ['patched','slow','statsInserted','statsMutations'].map(k=>fmt(avg(b,k))).join('/'));
