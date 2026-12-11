@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsreview"
@@ -54,6 +55,44 @@ func TestBootstrapTemplateDeclaresNoBindingAnchor(t *testing.T) {
 					"(anchor=%q topics=%q); an unfilled section must parse as undeclared",
 					pkg, label, got.Anchor, got.Topics)
 			}
+		}
+	}
+}
+
+// An optional policy scaffold must leave fresh projects on the parser defaults;
+// column-0 examples would activate policy even inside an HTML comment.
+func TestBootstrapTemplateDeclaresNoReviewPolicy(t *testing.T) {
+	for pkg, path := range bootstrapTemplatePaths() {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: read template: %v", pkg, err)
+		}
+		source := string(raw)
+		if !strings.Contains(source, "<!-- Template Version: v0053 -->") {
+			t.Errorf("%s: template must carry v0053", pkg)
+		}
+		for label, body := range map[string]string{
+			"as shipped":        source,
+			"fresh-mode output": htmlCommentRE.ReplaceAllString(source, ""),
+		} {
+			t.Run(pkg+"/"+label, func(t *testing.T) {
+				anchor := strings.Index(body, "### Binding Anchor")
+				policy := strings.Index(body, "### Review Policy")
+				commit := strings.Index(body, "### Commit Rules")
+				if anchor < 0 || policy <= anchor || commit <= policy {
+					t.Error("Review Policy must follow Binding Anchor and precede Commit Rules")
+				}
+				if regexp.MustCompile(`(?m)^full-suite:`).MatchString(body) {
+					t.Error("unfilled template declares column-0 full-suite")
+				}
+				want := wsreview.AgentsReviewPolicy{
+					ReleaseBoundary:   wsreview.ReleaseBoundaryAbsent,
+					RendezvousBackend: wsreview.RendezvousBackendCanary,
+				}
+				if got := wsreview.ParseAgentsReviewPolicy(body); got != want {
+					t.Errorf("unfilled policy = %+v, want defaults %+v", got, want)
+				}
+			})
 		}
 	}
 }

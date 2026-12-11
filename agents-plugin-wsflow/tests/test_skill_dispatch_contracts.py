@@ -345,6 +345,93 @@ class SkillDispatchContractsTest(unittest.TestCase):
         plan = " ".join(implementer.split("## Plan\n", 1)[1].split("## Verify", 1)[0].split())
         self.assertIn("Applies only when this prompt ends with a `plan-path:` line.", plan)
 
+    def test_range_suite_reads_head_policy_and_dispatches_parallel_runner(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "Range scenario only; branch reviews are unchanged.",
+            "After pinning SHAs, read `full-suite:` from `### Review Policy` in "
+            "`git show <pinned head>:AGENTS.md`",
+            "A missing file, section, or key means `none`",
+            "That head declaration governs every SHA tested",
+            "no task-block field or caller override",
+            'playbook: "ops-runner", session_key: <your key>, authority: "workdir-write"',
+            "Launch `ops-runner` concurrently with the four read-only reviewers",
+            'authority: "read-only" for reviewers, "workdir-write" for `ops-runner` on hosted fallback',
+            "render `ops-runner` for native/fallback launches",
+            "Absent/`none` → no runner, `suite: none`",
+            "When a suite is declared, wait for all five terminal results before grading or stamping",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_proves_sha_without_checkout_mutation(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "assignment names the pinned SHA and declared value and gives the runner these rules",
+            "run the full suite that manual declares, including its prep steps, "
+            "not every command it lists",
+            "checkout's `git rev-parse HEAD` equals that SHA",
+            "no tracked modifications",
+            "re-check both after the run and report the tested SHA",
+            "A mismatch before or after → `not-run`",
+            "Never check out, reset, or commit",
+            "cleanup of command outputs follows the declared contract",
+            "arbitrary SHA (such as a remote runner) instead proves the tested SHA in its output",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_requires_per_sha_evidence_for_retry_and_prefix(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "On retry with an extended head, run the suite again at the new pinned head",
+            "reuse a prior suite pass only when the pinned head SHA is identical",
+            "passing suite at that stamp's end SHA",
+            "launch an `ops-runner` at `<cut>` in parallel with the fresh prefix reviewers",
+            "using the head's declaration and the same SHA proof",
+            "With an in-place contract the cut run is `not-run` by design",
+            "complete mandatory reviewer coverage AND a passing `<cut>` suite when declared",
+            "including a failed or `not-run` cut suite",
+            "report `eligible cut: none`, stamp only the full range `block`",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_failure_grading_and_report(self):
+        handler = " ".join(playbook_source("review-handler").split())
+        for phrase in (
+            "Critical finding with its own finding ID and no path",
+            "requiring `fix` → `block` under the ledger rules",
+            "never demote it as baseline-only",
+            "single labelled rerun failing then passing counts as suite `passed` "
+            "plus a `minor` follow-up naming the flaky test",
+            "failing both runs is reproducible failure",
+            "Head suite inability to execute (runner error, timeout, refusal, or `not-run`) → "
+            "`status: blocked` with no clearing stamp",
+            "Still write the full-range `block` when reviewer Critical/Important findings "
+            "already earn it and a valid block-ticket `ref` is present",
+            "one `suite:` line per SHA tested or skipped",
+            "suite: passed <sha> | failed <sha> <summary> | not-run <sha> <reason> | none",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, handler)
+
+    def test_range_suite_caller_precondition_and_relay(self):
+        lead = " ".join(playbook_source("lead-review").split())
+        for phrase in (
+            "For a range, when `AGENTS.md` `### Review Policy` declares a non-`none` `full-suite:`",
+            "commit or finish tracked edits so there are no tracked modifications before dispatch",
+            "set the range head to the review-track checkout's `git rev-parse HEAD`",
+            "an older explicit head would prove `not-run`",
+            "make no review-track commit until the handler reports",
+            "Relay findings, outcome, and the handler's `suite:` line(s)",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, lead)
+        task_block = lead.split("```text", 1)[1].split("```", 1)[0]
+        self.assertNotIn("suite", task_block.lower())
+        self.assertNotIn("full-suite", playbook_source("review-config"))
+
     def test_lead_skill_surface_is_collapsed(self):
         actual = {path.name for path in SKILLS_DIR.iterdir() if path.is_dir()}
         self.assertEqual(actual, EXPECTED_LEAD_SKILLS)
