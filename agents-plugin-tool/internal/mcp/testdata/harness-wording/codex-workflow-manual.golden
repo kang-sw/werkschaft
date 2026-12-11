@@ -220,8 +220,7 @@ Hand a bounded task to an executor and manage follow-ups.
 
 State outcome, input paths, authorized actions, settled constraints, verification, and return boundary; size by `### Choosing a tier`.
 
-- **Code, tests, mechanical docs, or config:** render `ws/playbook.render(name: "delegate-implementer:<size>", context: {plan_stem: <short kebab-case>})` with your lead `session_key` (use `delegate-implementer:design:<size>` when UI or interactive behavior dominates; keep logic, backend, and data on default). Pass `root_override` and the same hosted `worktree` for another checkout; launch with the returned prompt and tier (plus model and effort if needed) and **authority: "workdir-write"**.
-- Write the brief to the returned **plan-path before spawn** and leave it immutable; send later instructions via messages, and delete it if uncommitted.
+- **Code, tests, mechanical docs, or config:** **Bundled launch** `delegate-implementer[:design]:<size>` (use `:design` when UI or interactive behavior dominates; keep logic, backend, and data on default), `authority: "workdir-write"` (pass `worktree` for acquired checkouts), with the brief inline in `prompt` (keep briefs compact; cite file paths for lengthy detail).
 - **Commands, builds, tests, linters, assets, restarts, or Git inspection:** **Bundled launch** `ops-runner[:<size>]`, authority: "workdir-write"; commit or non-force push only if assigned. Flow-owned `git.*` stays lead-owned.
 - **Reader prose:** **Bundled launch** `prose-writer[:<size>]`, authority: "workdir-write"; split mixed tasks so code lands first and prose follows.
 - **Investigation:** **Bundled launch** `explore[:<size>]`, authority: "read-only", requiring cited sources and gaps.

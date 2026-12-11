@@ -141,8 +141,8 @@ class SkillDispatchContractsTest(unittest.TestCase):
             self.assertNotIn(banned, elevated)
         lead = playbook_source("lead-delegate")
         mutation = " ".join(lead.split("### Assignment", 1)[1].split("### Continuity", 1)[0].split())
-        for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>",
-                       "returned prompt and tier (plus model and effort if needed)", 'authority: "workdir-write"'):
+        for anchor in ("**Bundled launch** `delegate-implementer[:design]:<size>`",
+                       "with the brief inline in `prompt`", '`authority: "workdir-write"`'):
             self.assertIn(anchor, mutation)
 
     def test_bounded_prose_dispatch_preserves_write_and_return_boundaries(self):
@@ -235,8 +235,8 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertIn('**Bundled launch** `ops-runner[:<size>]`, authority: "workdir-write"', assignment)
         self.assertIn("commit or non-force push only if assigned", assignment)
         self.assertIn("Flow-owned `git.*` stays lead-owned", assignment)
-        self.assertIn("delegate-implementer:<size>", assignment)
-        self.assertIn('**authority: "workdir-write"**', assignment)
+        self.assertIn("delegate-implementer[:design]:<size>", assignment)
+        self.assertIn('`authority: "workdir-write"`', assignment)
         manual = " ".join(playbook_source("lead-workflow-manual").split())
         self.assertIn("including fallback and native host permissions", manual)
 
@@ -292,15 +292,58 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 self.assertIn(f'**Bundled launch** `{stem}`, authority: "{authority}"', " ".join(lead.split()))
         self.assertIn("bundled and fallback", lead)
 
-    def test_explicit_plan_flows_keep_render_and_report_uses_size(self):
+    def test_inline_implementer_dispatch_and_report_uses_size(self):
         lead = playbook_source("lead-delegate")
-        self.assertIn("context: {plan_stem:", lead)
-        self.assertIn("**plan-path before spawn** and leave it immutable", lead)
+        self.assertIn("**Bundled launch** `delegate-implementer[:design]:<size>`", lead)
+        self.assertIn("with the brief inline in `prompt`", lead)
+        self.assertNotIn("plan_stem", lead)
+        self.assertNotIn("plan-path", lead)
         self.assertIn("**Bundled launch** `delegate-report:<size>` with explicit assignment authority", lead)
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
         self.assertIn('playbook.render(name: "<playbook>"', elevated)
         self.assertIn("`delegate-implementer:<size>`", elevated)
         self.assertNotIn('playbook: "delegate-implementer', elevated)
+
+    def test_live_prototype_dispatches_inline_implementer(self):
+        mockup = playbook_source("lead-mockup")
+        live = " ".join(mockup.split("   - **For `live-prototype`", 1)[1].split(
+            "   - Wait for completion", 1)[0].split())
+        self.assertIn("**Bundled launch** `delegate-implementer:design[:<size>]`", live)
+        self.assertIn('`authority: "workdir-write"`, `worktree: <same acquired path>`', live)
+        self.assertIn("with the settled prototype brief inline in `prompt`", live)
+        self.assertNotIn("plan-path", mockup)
+        manual = playbook_source("lead-workflow-manual")
+        self.assertIn("**Bundled launch** means", manual)
+
+    def test_implementation_playbooks_share_verification_tempo(self):
+        rules = (
+            "**Iterate narrow:** During edit-debug loops, run only the tightest target "
+            "covering the change (single test/filter, single file, or typecheck).",
+            "**Verify touched scope once before handoff:** Before final commit/handoff, "
+            "run the build and test suite for each touched package or subsystem once "
+            "(plus a fast project-wide compile/typecheck when available, and any "
+            "caller-requested check). Leave full-repo regression suites to integration, "
+            "review sweeps, or CI unless explicitly requested.",
+            "**Keep tests independently runnable:** Every new or edited test must run "
+            "in isolation (single test/file filter) with self-contained setup and no "
+            "order or shared-state dependence.",
+        )
+        for path in (RSRC_DIR / "delegate-implementer" / "delegate-implementer.md",
+                     RSRC_DIR / "impl-playbook.md"):
+            body = " ".join(path.read_text(encoding="utf-8").split())
+            for rule in rules:
+                with self.subTest(path=path.name, rule=rule):
+                    self.assertIn(rule, body)
+
+    def test_inline_implementer_retains_review_contract_and_optional_plan(self):
+        implementer = playbook_source("delegate-implementer")
+        commit = " ".join(implementer.split("## Commit\n", 1)[1].split())
+        for phrase in ("`## AI Context`", "the assignment's governing constraints",
+                       "why the approach was chosen", "alternatives rejected"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, commit)
+        plan = " ".join(implementer.split("## Plan\n", 1)[1].split("## Verify", 1)[0].split())
+        self.assertIn("Applies only when this prompt ends with a `plan-path:` line.", plan)
 
     def test_lead_skill_surface_is_collapsed(self):
         actual = {path.name for path in SKILLS_DIR.iterdir() if path.is_dir()}
