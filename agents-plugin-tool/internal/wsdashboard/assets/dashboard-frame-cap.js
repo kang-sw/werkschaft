@@ -13,12 +13,18 @@
         if (frameShown(f) && !f.wbCapBlocked) boardLandingGuard.pending.set(f, 0);
       } else if (f.tagName === "IFRAME") {
         if (!f.wbMeasureGen) f.wbMeasureGen = ++frameMeasureClock;
-        if (f.wbMeasured !== f.wbMeasureGen) boardLandingGuard.pending.set(f, f.wbMeasureGen);
+        if (f.wbMeasured !== f.wbMeasureGen && f.wbRetired !== f.wbMeasureGen) boardLandingGuard.pending.set(f, f.wbMeasureGen);
       }
     });
   }
+  function boardLandingRelease() {
+    if (!boardLandingGuard) return;
+    boardLandingGuard = null;
+    // Defer eviction beyond height commits and unmount placeholder swaps.
+    if (frameCap.size > 12) frameCapSchedule();
+  }
   function boardLandingDrain() {
-    if (boardLandingGuard && !boardLandingGuard.pending.size) boardLandingGuard = null;
+    if (boardLandingGuard && !boardLandingGuard.pending.size) boardLandingRelease();
   }
   function boardLandingBegin(keys, lookup) {
     boardLandingGuard = { keys: new Set(keys), cards: new Map(), pending: new Map() };
@@ -27,7 +33,7 @@
     });
     boardLandingDrain();
   }
-  function boardLandingEnd() { boardLandingGuard = null; }
+  function boardLandingEnd() { boardLandingRelease(); }
   function boardLandingSync(lookup) {
     if (!boardLandingGuard) return;
     boardLandingGuard.keys.forEach(function (key) {
@@ -54,6 +60,9 @@
     }
   }
   function boardLandingRetire(el) {
+    // Terminal retirement belongs to the mount, even before the first landing.
+    // Placeholders can still legitimately enroll when scanned again.
+    if (el.tagName === "IFRAME") el.wbRetired = el.wbMeasureGen;
     if (boardLandingGuard) { boardLandingGuard.pending.delete(el); boardLandingDrain(); }
   }
   function boardLandingMeasured(f) {

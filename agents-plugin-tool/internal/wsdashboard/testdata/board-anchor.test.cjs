@@ -44,7 +44,7 @@ const shipped = anchorSrc + '\n' +
     'boardFullscreenPanel', 'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
     'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed']) +
   vars(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingGuard']) +
-  funcs(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingDrain', 'boardLandingRetire', 'boardLandingMeasured']) +
+  funcs(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingRelease', 'boardLandingDrain', 'boardLandingRetire', 'boardLandingMeasured']) +
   vars(framesSrc, ['frameSizes']) + funcs(framesSrc, ['queueFrameHeight', 'applyFrameHeights']);
 
 function simple(n, s) {

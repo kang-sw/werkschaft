@@ -231,3 +231,32 @@ test('landing sync follows stub hydration and card identity changes and drains d
   c.boardLandingBegin(['t:landing'], () => current);
   assert.equal(c.boardLandingState(), null, 'already measured frames require no protection');
 });
+
+for (const beforeLand of [true, false]) test('failed generation stays retired across navigation: before land=' + beforeLand, () => {
+  const h = harness(), c = h.c, topic = h.group({ 'data-topic': 'landing' }), f = h.frame(topic);
+  if (!beforeLand) c.boardLandingBegin(['t:landing'], () => topic);
+  f.fire('error');
+  assert.equal(c.boardLandingState(), null);
+  c.boardLandingBegin(['t:landing'], () => topic);
+  assert.equal(c.boardLandingState(), null, 'failed iframe cannot re-enroll');
+  const next = c.mountFrame(c.unmountFrame(f));
+  assert.ok(next.wbMeasureGen > f.wbMeasureGen);
+  c.boardLandingBegin(['t:landing'], () => topic);
+  assert.equal(c.boardLandingState().pending, 1, 'fresh mount must enroll');
+  c.boardLandingMeasured(next);
+  assert.equal(c.boardLandingState(), null);
+});
+
+for (const release of ['error', 'measured', 'end']) test('landing release resumes deferred cap reclaim: ' + release, () => {
+  const h = harness(), c = h.c, topic = h.group({ 'data-topic': 'landing' });
+  const frames = Array.from({ length: 15 }, () => h.frame(topic));
+  c.boardLandingBegin(['t:landing'], () => topic);
+  frames.forEach(f => h.viewport.report(f, false)); h.flush();
+  assert.equal(h.mounted().length, 15, 'guard protects offscreen mounts');
+  if (release === 'end') c.boardLandingEnd();
+  else frames.forEach(f => release === 'error' ? f.fire('error') : c.boardLandingMeasured(f));
+  assert.equal(c.boardLandingState(), null);
+  assert.equal(h.mounted().length, 15, 'release does not reclaim synchronously');
+  h.flush();
+  assert.equal(h.mounted().length, 12, 'queued reclaim needs no further input or IO event');
+});
