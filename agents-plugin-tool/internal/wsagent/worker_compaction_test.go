@@ -444,11 +444,14 @@ func TestWorkerOversizedInlinePromptPreservedAtLaunch(t *testing.T) {
 	}
 	holder := h.holder(worker.ID)
 	eventually(t, "full initial prompt dispatched", func() bool { return len(h.userInputs(holder)) == 1 })
-	if got := h.userInputs(holder)[0]; got != prompt {
-		t.Fatalf("launch prompt changed: got %d bytes, want %d", len(got), len(prompt))
+	if got := h.userInputs(holder)[0]; got != h.envelope(prompt) {
+		t.Fatalf("launch prompt changed: got %d bytes, want the enveloped %d-byte prompt", len(got), len(prompt))
 	}
+	// Recovery retention is bounded: a UTF-8-safe prefix plus the truncation
+	// marker, never the full oversized launch text.
 	retained := h.record(worker.ID).InitialPrompt
-	if retained == "" || len(retained) > wscompact.WorkerTaskBytes || !utf8.ValidString(retained) || !strings.HasPrefix(prompt, retained) {
-		t.Fatalf("invalid retained prefix: %d bytes", len(retained))
+	kept, marked := strings.CutSuffix(retained, "…")
+	if !marked || len(retained) > wscompact.WorkerTaskBytes || !utf8.ValidString(retained) || kept == "" || !strings.HasPrefix(prompt, kept) {
+		t.Fatalf("invalid retained prefix: %d bytes (marked %v)", len(retained), marked)
 	}
 }
