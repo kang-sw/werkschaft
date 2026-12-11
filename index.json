@@ -470,7 +470,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-11T08:46:00Z"
+        "touched_at": "2026-12-11T08:46:56Z",
+        "impl": {
+          "branch": "impl/develop/whole-rocky-sappy"
+        }
       }
     },
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
