@@ -504,17 +504,7 @@
       "registered_at": "2026-12-11T10:51:37Z"
     },
     "261211-feat-generic-ship-sublead-and-repo-ship-split": {
-      "registered_at": "2026-12-11T10:39:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-11T11:54:53Z",
-        "impl": {
-          "branch": "impl/develop/ashy-dab-nail"
-        }
-      }
+      "registered_at": "2026-12-11T10:39:10Z"
     },
     "261211-feat-session-rail-cross-workspace-move": {
       "registered_at": "2026-12-11T12:27:07Z"
