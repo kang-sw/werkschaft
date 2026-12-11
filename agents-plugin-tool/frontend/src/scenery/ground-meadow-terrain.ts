@@ -1,15 +1,16 @@
 import { runInitSync } from './init-tasks.ts';
 import { DEG, TAU, clamp, lerp, smoothstep, smax, mulberry32, createNoise2D, fbm2D, ridged2D } from './math-utils.ts';
-import type { Vec3 } from './types.ts';
+import type { SkyCameraState, Vec3 } from './types.ts';
+export const MEADOW_EYE_HEIGHT = 2.18;
 export const GRASS_COUNTS = Object.freeze({
   lite: 12000,
-  balanced: 24000,
+  balanced: 16500,
   high: 40000,
 });
 
 export const RIBBON_COUNTS = Object.freeze({
   lite: 4000,
-  balanced: 6400,
+  balanced: 4600,
   high: 8800,
 });
 
@@ -222,14 +223,18 @@ export function buildTerrainMesh(gl: WebGL2RenderingContext, hf: AlpineHeightfie
   return runInitSync(buildTerrainMeshSteps(gl, hf));
 }
 export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHeightfield) {
-  const NA = 340;
-  const WARP = 0.44;
+  // The host pans ±3 degrees around -Z. Cover even an ultrawide frustum
+  // with a margin and concentrate the old rear hemisphere on the ridgeline.
+  const NA = 448;
+  const extent = 100 * DEG;
+  const ridge = new Float32Array(NA + 1);
+  const eyeY = hf.H(0, 0) + MEADOW_EYE_HEIGHT;
   const th = new Float64Array(NA + 1);
   const sn = new Float64Array(NA + 1);
   const cs = new Float64Array(NA + 1);
   for (let j = 0; j <= NA; j++) {
     const u = (j / NA) * 2 - 1;
-    th[j] = Math.PI * (WARP * u + (1 - WARP) * u * u * u);
+    th[j] = extent * u;
     sn[j] = Math.sin(th[j]!);
     cs[j] = Math.cos(th[j]!);
   }
@@ -255,6 +260,9 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHei
       pos[o * 3 + 1] = h;
       pos[o * 3 + 2] = z;
       hgt[o] = h;
+      // Elevation slope as seen from the mirrored eye. Only terrain beyond
+      // the far shore contributes. The lake interpolates these same columns.
+      if (r > 820) ridge[j] = Math.max(ridge[j]!, (h + eyeY) / r);
     }
     if (i % 8 === 7 || i === NR - 1) yield 'meadow terrain heights';
   }
@@ -265,8 +273,8 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHei
     const i0 = Math.max(0, i - 1), i1 = Math.min(NR - 1, i + 1);
     const ia = Math.max(0, i - 2), ib = Math.min(NR - 1, i + 2);
     for (let j = 0; j < NC; j++) {
-      const jm = j === 0 ? NA - 1 : j - 1;
-      const jp = j === NA ? 1 : j + 1;
+      const jm = Math.max(0, j - 1);
+      const jp = Math.min(NA, j + 1);
       const o = i * NC + j;
       const a = (i * NC + jm) * 3, b = (i * NC + jp) * 3;
       const c = (i0 * NC + j) * 3, d = (i1 * NC + j) * 3;
@@ -280,9 +288,8 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHei
       nor[o * 3 + 1] = ny / l;
       nor[o * 3 + 2] = nz / l;
 
-      const ja = (j - 2 + NA) % NA, jb = (j + 2) % NA;
-      let dth = Math.abs(th[jb]! - th[ja]!);
-      if (dth > Math.PI) dth = TAU - dth;
+      const ja = Math.max(0, j - 2), jb = Math.min(NA, j + 2);
+      const dth = th[jb]! - th[ja]!;
       const sp = Math.max(radii[ib]! - radii[ia]!, radii[i]! * dth) * 0.5;
       const avg = (hgt[ia * NC + j]! + hgt[ib * NC + j]! + hgt[i * NC + ja]! + hgt[i * NC + jb]!) * 0.25;
       ao[o] = clamp(1 - ((avg - hgt[o]!) / Math.max(sp, 0.6)) * 1.45, 0.36, 1);
@@ -292,8 +299,9 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHei
 
   const idx = new Uint32Array((NR - 1) * NA * 6);
   let k = 0;
-  for (let i = 0; i < NR - 1; i++) {
-    for (let j = 0; j < NA; j++) {
+  // Contiguous spokes permit one indexed draw for the visible wedge.
+  for (let j = 0; j < NA; j++) {
+    for (let i = 0; i < NR - 1; i++) {
       const a = i * NC + j, b = a + 1, c = a + NC, d = c + 1;
       idx[k++] = a; idx[k++] = b; idx[k++] = c;
       idx[k++] = b; idx[k++] = d; idx[k++] = c;
@@ -326,7 +334,18 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHei
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
   gl.bindVertexArray(null);
 
-  return { vao, count: idx.length, buffers: [vboPos, vboNor, vboAO, ibo] };
+  return {
+    vao, count: idx.length, buffers: [vboPos, vboNor, vboAO, ibo],
+    skyline: { ridge, sn, cs },
+    visibleRange(camera: SkyCameraState) {
+      const { pitch, yaw } = camera;
+      const half = Math.atan2(camera.tanHalfX, Math.cos(pitch) - Math.abs(Math.sin(pitch)) * camera.tanHalfY);
+      const first = clamp(Math.floor((yaw - half + extent) * NA / (2 * extent)) - 1, 0, NA);
+      const last = clamp(Math.ceil((yaw + half + extent) * NA / (2 * extent)) + 1, first, NA);
+      const stride = (NR - 1) * 6;
+      return { count: (last - first) * stride, offset: first * stride * Uint32Array.BYTES_PER_ELEMENT };
+    },
+  };
 }
 
 // Builds opaque tapered 3-blade fanned grass clump (15 triangles) or single seedhead stalk (5 tris).
@@ -384,7 +403,7 @@ export function buildGrassInstances(gl: WebGL2RenderingContext, hf: AlpineHeight
   function fillBatch(count: number, isAccent: boolean) {
     const posData = new Float32Array(count * 4);
     const metaData = new Float32Array(count * 4);
-    const nearShare = isAccent ? 0.58 : 0.54;
+    const nearShare = isAccent ? 0.55 : 0.65;
     const nearN = Math.floor(count * nearShare);
 
     let placed = 0;
@@ -394,10 +413,10 @@ export function buildGrassInstances(gl: WebGL2RenderingContext, hf: AlpineHeight
       const isNear = placed < nearN;
       const uR = rng();
       const r = isNear
-        ? 0.9 + Math.pow(uR, 0.66) * 19.1
+        ? 3.8 + Math.pow(uR, 1.24) * 16.2
         : 16.0 + Math.pow(uR, 0.85) * 48.0;
       const uA = rng() * 2 - 1;
-      const az = (0.72 * uA + 0.28 * uA * uA * uA) * 102 * DEG;
+      const az = (0.47 * uA + 0.53 * uA * uA * uA) * 94 * DEG;
       const x = r * Math.sin(az);
       const z = -r * Math.cos(az);
       const y = hf.H(x, z);
@@ -407,7 +426,7 @@ export function buildGrassInstances(gl: WebGL2RenderingContext, hf: AlpineHeight
 
       const seed = rng();
       const yaw = rng() * TAU;
-      const hScale = isNear ? 0.42 + rng() * 0.38 : 0.46 + rng() * 0.42;
+      const hScale = isNear ? 0.32 + rng() * 0.34 : 0.40 + rng() * 0.38;
       const o = placed * 4;
       posData[o] = x;
       posData[o + 1] = y;
@@ -460,14 +479,14 @@ export function buildGrassInstances(gl: WebGL2RenderingContext, hf: AlpineHeight
   };
 }
 
-// Builds 100% opaque organic mounded 12-peak grass-tuft cluster ribbon (36 triangles, zero discard).
+// Builds 100% opaque organic mounded 6-peak grass-tuft cluster ribbon (18 triangles, zero discard).
 // Ends taper softly to zero height with deep serrated valleys so instances look like lush meadow hummocks, NEVER boxy bars!
 export function buildMeadowRibbonTemplate(gl: WebGL2RenderingContext) {
-  const segs = 12;
+  const segs = 6;
   const verts = [];
   const indices = [];
-  const peakRaw = [0.56, 0.88, 0.78, 1.04, 0.84, 1.08, 0.92, 1.05, 0.82, 0.94, 0.76, 0.52];
-  const valleyRaw = [0.00, 0.18, 0.24, 0.22, 0.28, 0.24, 0.30, 0.22, 0.26, 0.22, 0.18, 0.14, 0.00];
+  const peakRaw = [0.67, 0.95, 0.84, 1.08, 0.89, 0.62];
+  const valleyRaw = [0.00, 0.18, 0.24, 0.30, 0.22, 0.18, 0.00];
 
   // Bottom row (indices 0..segs)
   for (let i = 0; i <= segs; i++) {
@@ -484,7 +503,7 @@ export function buildMeadowRibbonTemplate(gl: WebGL2RenderingContext) {
     const arch = (1 - 4 * x * x) * 0.30;
     verts.push(x, valleyRaw[i]! * Math.pow(env, 0.45), arch, u);
   }
-  // 12 irregular pointed grass-blade cluster peaks rising from the mounded crown
+  // Irregular pointed grass-blade cluster peaks rising from the mounded crown
   const peakBase = 2 * (segs + 1);
   for (let i = 0; i < segs; i++) {
     const u = (i + 0.5 + (i % 2 === 0 ? -0.10 : 0.10)) / segs;
@@ -520,7 +539,7 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
   const metaData = new Float32Array(totalCount * 4);
   const kindData = new Float32Array(totalCount);
 
-  const nearSlopeTarget = Math.floor(totalCount * 0.68);
+  const nearSlopeTarget = Math.floor(totalCount * 0.53);
   const shoreReedTarget = Math.floor(totalCount * 0.18);
   const farShoreTarget = totalCount - nearSlopeTarget - shoreReedTarget;
 
@@ -533,7 +552,7 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
   while (zonePlaced < nearSlopeTarget && attempts < nearSlopeTarget * 8) {
     attempts++;
     const uR = rng();
-    const r = 14.0 + Math.pow(uR, 0.76) * 242.0;
+    const r = 22.0 + Math.pow(uR, 0.77) * 234.0;
     const uA = rng() * 2 - 1;
     const wideWing = rng() < 0.18;
     const maxDeg = wideWing ? 94 : 64;
@@ -547,8 +566,8 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
     if (n[1]! < 0.64) continue;
 
     const tDist = smoothstep(16, 220, r);
-    const w = lerp(1.95, 4.9, tDist) * (0.76 + rng() * 0.52);
-    const h = lerp(0.56, 1.18, tDist) * (0.76 + rng() * 0.52);
+    const w = lerp(1.31, 3.3, tDist) * (0.76 + rng() * 0.52);
+    const h = lerp(0.43, 0.78, tDist) * (0.76 + rng() * 0.52);
     const o = placed * 4;
     posData[o] = x; posData[o + 1] = y; posData[o + 2] = z; posData[o + 3] = rng();
     metaData[o] = n[0]!; metaData[o + 1] = n[2]!; metaData[o + 2] = w; metaData[o + 3] = h;
@@ -588,19 +607,21 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
   zonePlaced = 0;
   while (zonePlaced < farShoreTarget && attempts < farShoreTarget * 24) {
     attempts++;
-    const x = (rng() * 2 - 1) * 860;
-    const z = -340 - Math.pow(rng(), 0.74) * 760;
+    const x = (rng() * 2 - 1) * 565;
+    const z = -375 - Math.pow(rng(), 0.75) * 600;
     const s = hf.lakeS(x, z);
-    if (s < 1.004) continue;
-    if (z > -320 && Math.abs(x) < 250) continue;
+    if (s < 1.004 || s > 1.24) continue;
+    // Groves gather into uneven bands, leaving gaps along the water.
+    const grove = fbm2D(nzShore, x * 0.017, z * 0.021, 2);
+    if (grove < -0.23 || (s - 1) > 0.12 + grove * 0.27) continue;
     const y = hf.H(x, z);
     if (y < 0.12 || y > 58) continue;
     const n = hf.normalAt(x, z, 1.4);
     if (n[1]! < 0.60) continue;
 
-    const shoreBoost = smoothstep(1.22, 1.02, s);
-    const w = lerp(5.4, 9.6, shoreBoost) * (0.75 + rng() * 0.55);
-    const h = lerp(2.0, 4.4, shoreBoost) * (0.75 + rng() * 0.55);
+    const stand = smoothstep(-0.23, 0.56, grove);
+    const w = lerp(8, 16, stand) * (0.70 + rng() * 0.60);
+    const h = lerp(5, 17, stand) * (0.60 + rng() * 0.75);
     const o = placed * 4;
     posData[o] = x; posData[o + 1] = y; posData[o + 2] = z; posData[o + 3] = rng();
     metaData[o] = n[0]!; metaData[o + 1] = n[2]!; metaData[o + 2] = w; metaData[o + 3] = h;
@@ -641,28 +662,19 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
   return { vao, count: placed, indexCount: tpl.indexCount, buffers: [vboPos, vboMeta, vboKind] };
 }
 
-export function buildLakeMesh(gl: WebGL2RenderingContext) {
-  const NX = 44, NZ = 44;
-  const x0 = -500, x1 = 460, z0 = -860, z1 = -180;
-  const pos = new Float32Array((NX + 1) * (NZ + 1) * 3);
-  let p = 0;
-  for (let iz = 0; iz <= NZ; iz++) {
-    const z = lerp(z0, z1, iz / NZ);
-    for (let ix = 0; ix <= NX; ix++) {
-      pos[p++] = lerp(x0, x1, ix / NX);
-      pos[p++] = 0.0;
-      pos[p++] = z;
-    }
-  }
-  const idx = new Uint16Array(NX * NZ * 6);
-  let k = 0;
-  const row = NX + 1;
-  for (let iz = 0; iz < NZ; iz++) {
-    for (let ix = 0; ix < NX; ix++) {
-      const a = iz * row + ix, b = a + 1, c = a + row, d = c + 1;
-      idx[k++] = a; idx[k++] = c; idx[k++] = b;
-      idx[k++] = b; idx[k++] = c; idx[k++] = d;
-    }
+export function buildLakeMesh(gl: WebGL2RenderingContext, skyline: { ridge: Float32Array; sn: Float64Array; cs: Float64Array }) {
+  // The basin lies entirely inside this annular sector. Depth testing against
+  // the terrain cuts out the shoreline without a mask or a reflection pass.
+  const { ridge, sn, cs } = skyline;
+  const first = Math.floor(ridge.length * 0.14);
+  const last = ridge.length - 1 - first;
+  const pos = new Float32Array((last - first + 1) * 6);
+  const idx = new Uint16Array((last - first) * 6);
+  for (let j = first; j <= last; j++) {
+    const i = j - first;
+    pos.set([160 * sn[j]!, -160 * cs[j]!, ridge[j]!, 980 * sn[j]!, -980 * cs[j]!, ridge[j]!], i * 6);
+    const a = 2 * i;
+    if (j < last) idx.set([a, a + 1, a + 2, a + 2, a + 1, a + 3], i * 6);
   }
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);

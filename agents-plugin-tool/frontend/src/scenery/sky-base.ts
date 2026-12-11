@@ -21,11 +21,11 @@ function angleBetween(a: number[], b: number[]) {
 
 export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = {}, tasks: InitTasks = {}) {
   const profile = resolveSkyProfile(options.profile, options.tier ?? 1, options.enabledLayers);
-  return assembleSkyBase(gl, options, profile, runInitSync(buildSkyResources(gl, profile, tasks), tasks));
+  return assembleSkyBase(gl, options, profile, runInitSync(buildSkyResources(gl, profile, tasks, options.display), tasks));
 }
 export async function createSkyBaseAsync(gl: WebGL2RenderingContext, options: SkyOptions = {}, tasks: InitTasks = {}) {
   const profile = resolveSkyProfile(options.profile, options.tier ?? 1, options.enabledLayers);
-  return assembleSkyBase(gl, options, profile, await runInitAsync(buildSkyResources(gl, profile, tasks), tasks));
+  return assembleSkyBase(gl, options, profile, await runInitAsync(buildSkyResources(gl, profile, tasks, options.display), tasks));
 }
 
 function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profile: ReturnType<typeof resolveSkyProfile>, initialResources: SkyResources) {
@@ -128,7 +128,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
   }
 
   function build() {
-    res = runInitSync(buildSkyResources(gl, profile, {}));
+    res = runInitSync(buildSkyResources(gl, profile, {}, options.display));
     contextDirty = false;
     cold = true;
     ready = false;

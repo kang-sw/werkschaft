@@ -65,6 +65,22 @@ for (const [w, h, tier, cap, maxDpr] of [[2560, 1440, 2, 4_000_000, 1.5], [1920,
   });
 }
 
+for (const [width, height, limit, backing] of [
+  [420, 820, 8192, [840, 1640]],     // narrow, tier 1
+  [1440, 900, 8192, [2529, 1581]],   // tier 2 at the 4 MP ceiling
+  [420, 820, 2048, [525, 1025]],     // low-capability tier 1
+] as const) {
+  test(`meadow backing at DPR 2, ${width}×${height}, texture limit ${limit}`, () => {
+    const f = fixture(0, 0, false, limit);
+    f.view.devicePixelRatio = 2;
+    f.size(width, height);
+    f.frame(0);
+    assert.deepEqual([f.canvas.width, f.canvas.height], backing);
+    assert.equal(f.sky.getProfile().burstTiles, limit === 2048 ? 4 : 16);
+    f.host.dispose();
+  });
+}
+
 test('hysteresis cancels a hold, retains the same candidate deadline, and commits at 1500ms', () => {
   const f = fixture(); f.frame(0);
   const allocations = () => f.calls.filter(c => c.name === 'texStorage2D').length;

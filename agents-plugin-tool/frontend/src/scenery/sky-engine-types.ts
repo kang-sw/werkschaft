@@ -5,6 +5,8 @@ import type { seedOffsetsFor, archetypeTraits } from './sky-presets.ts';
 export interface SkyOptions extends Omit<WeatherStatePayload, 'seed'> {
   seed?: number | string;
   tier?: SkyTier;
+  /** Display-only overrides. Keep cloud generation and sampler bindings shared. */
+  display?: { backdropFragment: string; precipVertex: string };
   profile?: SkyQualityProfileId | Partial<SkyQualityProfile>;
   enabledLayers?: readonly SkyLayerName[];
   preset?: string;

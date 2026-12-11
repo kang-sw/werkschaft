@@ -164,9 +164,15 @@ const rotAz = (v:number[],a:number) => {const c=Math.cos(a),s=Math.sin(a);return
     gl.viewport(0, 0, unit.w, unit.h);
     gl.enable(gl.SCISSOR_TEST);
     let pixels = 0;
-    for (let k = stage.done; k < stage.done + n; k++) {
-      const x = (k % unit.cols) * TILE_W, y = Math.floor(k / unit.cols) * TILE_H;
-      const w = Math.min(TILE_W, unit.w - x), h = Math.min(TILE_H, unit.h - y);
+    // Adjacent tiles in a row share all uniforms and the same framebuffer.
+    // Keep the scheduler's tile accounting while submitting each strip once.
+    const end = stage.done + n;
+    for (let k = stage.done; k < end;) {
+      const column = k % unit.cols;
+      const run = Math.min(end - k, unit.cols - column);
+      const x = column * TILE_W, y = Math.floor(k / unit.cols) * TILE_H;
+      const w = Math.min(run * TILE_W, unit.w - x), h = Math.min(TILE_H, unit.h - y);
+      k += run;
       gl.scissor(x, y, w, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       pixels += w * h;

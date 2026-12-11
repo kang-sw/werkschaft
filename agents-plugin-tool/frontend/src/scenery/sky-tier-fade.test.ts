@@ -170,6 +170,26 @@ test('sync and async tier-2 cold starts allocate once and warm up with baseline 
   }
 });
 
+test('batching respects row breaks, clipped tiles and per-frame budgets', () => {
+  const {gl, calls} = fakeGL();
+  const layers = resolveSkyProfile().layers.map(layer => ({...layer, w: 145, h: 79}));
+  const sky = createSkyBase(gl, {profile: {layers, burstTiles: 4}, enabledLayers: ['cirrus'], morphTickMode: 'off'});
+  sky.setReducedMotion(true);
+  sky.stepBake(0, 0);
+  function bake() {
+    calls.length = 0;
+    sky.stepBake(0, 0);
+    const strips = calls.filter(c => c.name === 'scissor').slice(0, draws(calls).length);
+    return strips.map(c => c.args);
+  }
+  assert.deepEqual(bake(), [[0, 0, 145, 64], [0, 64, 64, 15]]);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 145 * 64 + 64 * 15);
+  assert.deepEqual(bake(), [[64, 64, 81, 15]]);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 81 * 15);
+  assert.equal(sky.isTransitioning(), false);
+  sky.dispose();
+});
+
 test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt, then settle in reduced motion', () => {
   for (const profile of ['full', 'rail-compact'] as const) {
     for (const dt of [0, 1 / 30, 1 / 6]) {
@@ -181,7 +201,7 @@ test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt,
         calls.length = 0;
         sky.stepBake(dt, ++frames * dt);
         const count = profile === 'full' ? 4 : 2;
-        assert.equal(draws(calls).length, count);
+        assert.equal(draws(calls).length, 1, 'aligned tiles share a horizontal strip');
         assert.equal(sky.getDebugInfo().bakePxThisFrame, count * 64 * 64);
         assert.equal(sky.getDebugInfo().compositePxThisFrame, 0);
       }
@@ -360,7 +380,7 @@ test('minor weather updates burst into S without previews; seed/resolved-archety
     assert.equal(sky.isTransitioning(), true, 'queued parameter change is visible before its first bake');
     sky.stepBake(0, 0);
     assert.equal(sky.getDebugInfo().bakePxThisFrame, 2 * 64 * 64, 'minor updates do not call previewAll');
-    assert.equal(draws(calls).length, 2);
+    assert.equal(draws(calls).length, 1, 'both cirrus tiles fit on one strip');
     assert.ok(uploads(calls, 'uQuality').every(c => c.args.slice(1).join() === '68,7,1'));
     settle(sky);
   }
@@ -410,7 +430,7 @@ test('weather-only changes inside the coverage tolerance rebake without previewi
   sky.applyWeatherState({...state, weather: 'overcast', coverage: 0.51});
   sky.stepBake(0, 0);
   assert.equal(sky.getDebugInfo().bakePxThisFrame, 4 * 64 * 64);
-  assert.equal(draws(calls).length, 4);
+  assert.equal(draws(calls).length, 1, 'four cirrus tiles fit on one strip');
   sky.dispose();
 });
 

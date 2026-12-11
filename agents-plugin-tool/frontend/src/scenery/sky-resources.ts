@@ -4,12 +4,12 @@ import type {InitTasks} from './init-tasks.ts';
 import {makeSolid, buildNoiseSteps, saveGL, restoreGL} from './sky-gl.ts';
 import {createUnitTargets} from './sky-tier.ts';
 import {SHADOW_UNIT} from './sky-presets.ts';
-import type {SkyResources} from './sky-engine-types.ts';
+import type {SkyOptions, SkyResources} from './sky-engine-types.ts';
 import type {resolveSkyProfile} from './sky-profile.ts';
 import {FULLSCREEN_VERTEX, SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT, HERO_FRAGMENT, PUFF_FRAGMENT,
   CIRRUS_FRAGMENT, SHADOW_FRAGMENT, DEBUG_LAYER_FRAGMENT, PRECIP_VERTEX, PRECIP_FRAGMENT} from './sky-shaders.ts';
 
-export function* buildSkyResources(context: WebGL2RenderingContext, profile: ReturnType<typeof resolveSkyProfile>, tasks: InitTasks): Generator<string, SkyResources, void> {
+export function* buildSkyResources(context: WebGL2RenderingContext, profile: ReturnType<typeof resolveSkyProfile>, tasks: InitTasks, display?: SkyOptions['display']): Generator<string, SkyResources, void> {
   if (!context || typeof context.texStorage3D !== 'function') {
     throw new Error('sky-base.js requires a WebGL2 context');
   }
@@ -28,9 +28,9 @@ export function* buildSkyResources(context: WebGL2RenderingContext, profile: Ret
       ['puff', FULLSCREEN_VERTEX, PUFF_FRAGMENT],
       ['cirrus', FULLSCREEN_VERTEX, CIRRUS_FRAGMENT],
       ['shadow', FULLSCREEN_VERTEX, SHADOW_FRAGMENT],
-      ['backdrop', SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT],
+      ['backdrop', SKY_BACKDROP_VERTEX, display?.backdropFragment ?? SKY_BACKDROP_FRAGMENT],
       ['debug', FULLSCREEN_VERTEX, DEBUG_LAYER_FRAGMENT],
-      ['precip', PRECIP_VERTEX, PRECIP_FRAGMENT],
+      ['precip', display?.precipVertex ?? PRECIP_VERTEX, PRECIP_FRAGMENT],
     ] as const) {
       made[key]! = yield* compileProgramSteps(gl, vs, fs, 'sky ' + key, tasks.parallelCompile);
       made.programs.push(made[key]!);

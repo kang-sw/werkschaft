@@ -490,7 +490,8 @@ void main() {
 // ---------------------------------------------------------------------------
 // Instanced 3D Weather Precipitation Pass (1 DC when raining/snowing, 0 DC when dry)
 // ---------------------------------------------------------------------------
-export const PRECIP_VERTEX = `#version 300 es
+export function precipitationVertex({ rainLength = 1, rainOpacity = 1, snowSize = 1 } = {}) {
+  return `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec2 aCorner; // (-1..1, -1..1) quad corners
@@ -568,7 +569,7 @@ void main() {
     float ang = t * (0.6 + fract(seed * 3.7)) + seed * 6.28318;
     float ca = cos(ang), sa = sin(ang);
     vec2 rCorner = vec2(aCorner.x * ca - aCorner.y * sa, aCorner.x * sa + aCorner.y * ca);
-    worldPos = worldCenter + (uCamRight * rCorner.x + uCamUp * rCorner.y) * sz;
+    worldPos = worldCenter + (uCamRight * rCorner.x + uCamUp * rCorner.y) * sz * ${snowSize.toFixed(3)};
   } else {
     // Crisp fine wind-slanted velocity-aligned rain streak billboard.
     vec3 streakAxis = normalize(-vel);
@@ -577,7 +578,8 @@ void main() {
     sideAxis = sLen > 1e-4 ? sideAxis / sLen : uCamRight;
     float halfW = max(0.0072 + 0.0045 * fract(seed * 9.3), dist * 0.00105);
     float halfL = (0.30 + 0.34 * fract(seed * 17.1)) * (0.85 + 0.35 * intensity) * mix(0.85, 1.25, smoothstep(4.0, 15.0, dist));
-    worldPos = worldCenter + sideAxis * (aCorner.x * halfW) + streakAxis * (aCorner.y * halfL);
+    worldPos = worldCenter + sideAxis * (aCorner.x * halfW) + streakAxis * (aCorner.y * halfL * ${rainLength.toFixed(3)});
+    vFade *= ${rainOpacity.toFixed(3)};
   }
 
   vUv = aCorner;
@@ -585,6 +587,8 @@ void main() {
   vType = pType;
   gl_Position = uViewProj * vec4(worldPos, 1.0);
 }`;
+}
+export const PRECIP_VERTEX = precipitationVertex();
 
 export const PRECIP_FRAGMENT = `#version 300 es
 precision highp float;
