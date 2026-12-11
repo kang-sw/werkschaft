@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsext"
 )
 
 // hostedTestProcessEnded reports whether pid has exited. On Linux, a killed
@@ -86,7 +88,7 @@ func TestHostedExecDetachedProcessIsOutsideTheGuarantee(t *testing.T) {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	if _, err := exec.LookPath("python3"); err != nil {
+	if _, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil); err != nil {
 		t.Fatalf("python3: %v", err)
 	}
 	fx := newHostedExecFixture(t, 10*time.Second)

@@ -852,7 +852,7 @@ func TestSupervisorCrashGiveUpAndManualRestart(t *testing.T) {
 }
 
 func TestSupervisorPythonRuntimeAdapterLaunchAndEnv(t *testing.T) {
-	if _, _, err := ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath); err != nil {
+	if _, _, err := ResolvePython(runtime.GOOS, os.Getenv, nil); err != nil {
 		t.Skipf("python3 unavailable in test environment: %v", err)
 	}
 	root := t.TempDir()

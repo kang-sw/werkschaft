@@ -53,6 +53,7 @@ type Options struct {
 	holderArgs      []string
 	startTimeout    time.Duration
 	lookPath        func(string) (string, error)
+	pythonProbe     func(string, []string) (bool, error)
 	start           func(exe string, args []string, dir string, breakaway bool) (*exec.Cmd, error)
 	breakaway       *bool
 	procStart       func(pid int) (time.Time, error)

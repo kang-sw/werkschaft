@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
@@ -81,7 +82,7 @@ func newHostedExecFixture(t *testing.T, window time.Duration) *hostedExecFixture
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	python, err := exec.LookPath("python3")
+	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Fatalf("the hosted exec tests need python3 for the session holder: %v", err)
 	}

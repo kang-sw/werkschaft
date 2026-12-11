@@ -7,12 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 )
 
 const defaultStartTimeout = 20 * time.Second
@@ -21,23 +22,14 @@ const defaultStartTimeout = 20 * time.Second
 
 // python resolves the interpreter a holder runs under.
 func (m *Manager) pythonForOS(goos string) (string, []string, error) {
-	if m.opts.lookPath == nil {
-		m.opts.lookPath = exec.LookPath
-	}
 	if m.opts.Python != "" {
 		return m.opts.Python, nil, nil
 	}
-	path, err := m.opts.lookPath("python3")
-	if err == nil {
-		return path, nil, nil
+	path, prefix, err := pythonresolve.Resolve(goos, os.Getenv, m.opts.lookPath, m.opts.pythonProbe)
+	if err != nil {
+		return "", nil, fmt.Errorf("no interpreter for the session holder: %w", err)
 	}
-	if goos == "windows" {
-		if pyPath, pyErr := m.opts.lookPath("py"); pyErr == nil {
-			return pyPath, []string{"-3"}, nil
-		}
-		return "", nil, fmt.Errorf("no interpreter for the session holder: %s is unset and neither python3 nor py is on PATH: %w", PythonEnv, err)
-	}
-	return "", nil, fmt.Errorf("no interpreter for the session holder: %s is unset and python3 is not on PATH: %w", PythonEnv, err)
+	return path, prefix, nil
 }
 
 // Launch starts a new holder for session (a JSON object the holder records
