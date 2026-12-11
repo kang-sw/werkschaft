@@ -669,7 +669,7 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		}
 		defer f.Close()
 		if _, err := fsCheckOpened(f, protection); err != nil {
-			if file == path {
+			if file == path || errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
 				return err
 			}
 			return nil
@@ -815,6 +815,9 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 	if o.respectIgnore {
 		var excluded bool
 		rules, excluded = o.initialIgnore(root)
+		if o.protectionErr != nil {
+			return o.protectionErr
+		}
 		if excluded {
 			return nil
 		}
@@ -837,7 +840,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 		}
 		if _, err := fsCheckOpened(f, protection); err != nil {
 			f.Close()
-			if dir == root {
+			if dir == root || errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
 				return err
 			}
 			continue
@@ -845,6 +848,10 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 		rules := current.rules
 		if o.respectIgnore {
 			local := o.readIgnore(filepath.Join(dir, ".gitignore"))
+			if o.protectionErr != nil {
+				f.Close()
+				return o.protectionErr
+			}
 			if len(local) > 0 {
 				rules = append(append([]fsIgnoreRule(nil), rules...), local...)
 			}
@@ -1103,6 +1110,9 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 			}
 			_, err = fsCheckOpened(f, protection)
 			f.Close()
+			if errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+				return err
+			}
 			if err != nil {
 				return nil
 			}
@@ -1299,7 +1309,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		}
 		defer f.Close()
 		if _, err := fsCheckOpened(f, protection); err != nil {
-			if file == path {
+			if file == path || errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
 				return err
 			}
 			return nil

@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +181,128 @@ func TestFSNativeDirectoryHardlinkReferencedTool(t *testing.T) {
 	resp := referencedCall(t, f, key, map[string]any{"path": "reference.txt"})
 	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "protected") {
 		t.Fatal(doResponseText(resp))
+	}
+}
+
+// More directories than the former per-base budget could cover must still be
+// completely searchable with one shared protection guard.
+func TestFSNativeCredentialWideWalk(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	mustWrite(t, filepath.Join(home, ".ssh"), "id_test", "private")
+	for i := 0; i < 300; i++ {
+		mustWrite(t, fx.root, fmt.Sprintf("dir-%03d/ordinary.txt", i), "public-needle")
+	}
+	guard := wsdashboard.NewFileCredentialProtection()
+	visited := 0
+	if err := fsWalk(fx.root, guard, func(path string, d fs.DirEntry) error {
+		if d.Name() == "ordinary.txt" {
+			visited++
+		}
+		return nil
+	}, func() { t.Error("walk capped") }); err != nil {
+		t.Fatal(err)
+	}
+	if visited != 300 {
+		t.Fatalf("walk visited %d files; want 300", visited)
+	}
+	for _, format := range []string{"text", "json"} {
+		offset := 0
+		if format == "text" {
+			// Text replies have a 4 KiB cap; page directly to the last match.
+			offset = 299
+		}
+		text, failed := fx.call("fs.grep", map[string]any{
+			"path": fx.root, "pattern": "public-needle", "format": format, "limit": 1000, "offset": offset,
+		})
+		if failed || !strings.Contains(text, "dir-299") {
+			t.Fatalf("grep failed to reach last directory: %v %s", failed, text)
+		}
+		if format == "json" {
+			result := decodeGrep(t, text)
+			if result.Truncated || result.ScanStopped || result.Matches == nil || len(*result.Matches) != 300 {
+				t.Fatalf("incomplete grep: %s", text)
+			}
+		}
+		text, failed = fx.call("fs.glob", map[string]any{
+			"path": fx.root, "pattern": "**/*.txt", "format": format, "limit": 1000, "offset": offset,
+		})
+		if failed || !strings.Contains(text, "dir-299") {
+			t.Fatalf("glob failed to reach last directory: %v %s", failed, text)
+		}
+		if format == "json" {
+			result := decodeGlob(t, text)
+			if result.Truncated || len(result.Entries) != 300 {
+				t.Fatalf("incomplete glob: %s", text)
+			}
+		}
+	}
+}
+
+// A real over-cap credential directory must yield an explicit error through
+// both grep variants and glob, including when a linked ignore file triggers it.
+func TestFSNativeCredentialBudgetExhaustion(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	credentialDir := filepath.Join(home, ".ssh")
+	for i := 0; i < 4097; i++ {
+		mustWrite(t, credentialDir, fmt.Sprintf("entry-%04d", i), "private")
+	}
+	root := filepath.Join(fx.root, "search")
+	name := filepath.Join(root, "child", "ordinary.txt")
+	mustWrite(t, filepath.Dir(name), filepath.Base(name), "public-needle")
+	if err := os.Link(name, filepath.Join(fx.root, "second-link")); err != nil {
+		t.Skip(err)
+	}
+	guard := wsdashboard.NewFileCredentialProtection()
+	file, err := os.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	err = guard.CheckOpened(file, info)
+	file.Close()
+	if !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+		t.Fatalf("exhausted scan: %v", err)
+	}
+	for _, source := range []string{"match", "ignore"} {
+		t.Run(source, func(t *testing.T) {
+			if source == "ignore" {
+				ignore := filepath.Join(root, ".gitignore")
+				mustWrite(t, root, ".gitignore", "*.tmp\n")
+				if err := os.Link(ignore, filepath.Join(fx.root, "ignore-link")); err != nil {
+					t.Skip(err)
+				}
+			}
+			if _, err := fsGrep(fx.root, root, "public-needle", ""); !errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+				t.Fatalf("legacy grep swallowed scan exhaustion: %v", err)
+			}
+			for _, format := range []string{"text", "json"} {
+				text, failed := fx.call("fs.read", map[string]any{"path": name, "format": format})
+				if !failed || !strings.Contains(text, wsdashboard.ErrProviderCredentialScanBudget.Error()) {
+					t.Fatalf("read swallowed scan exhaustion: %v %s", failed, text)
+				}
+				for _, tool := range []string{"fs.grep", "fs.glob"} {
+					args := map[string]any{"path": root, "format": format, "respect_gitignore": source == "ignore"}
+					if tool == "fs.grep" {
+						args["pattern"] = "public-needle"
+					} else {
+						args["pattern"] = "**/*.txt"
+					}
+					text, failed := fx.call(tool, args)
+					if !failed || !strings.Contains(text, wsdashboard.ErrProviderCredentialScanBudget.Error()) {
+						t.Fatalf("%s %s (%s): incomplete search reported success: %v %s", tool, format, source, failed, text)
+					}
+				}
+			}
+		})
 	}
 }
