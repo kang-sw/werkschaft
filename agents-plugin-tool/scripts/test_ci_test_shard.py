@@ -101,6 +101,26 @@ exit 2
                             go_prefix='case "$*" in test*) echo captured-output; exit 0 ;; esac\n')
         self.assertIn("watchdog=1320s", out)
 
+    def test_package_discovery_stderr_is_not_a_package(self):
+        out = self.run_case("", selector=["all"], go_prefix='''case "$*" in
+list*) echo "go: downloading example.org/mod v1.2.3" >&2; echo example.org/mod/internal/pkg; exit 0 ;;
+test*) echo captured-output; printf 'selected:%s\n' "$@"; exit 0 ;;
+esac
+''')
+        self.assertIn("selected:example.org/mod/internal/pkg", out)
+        self.assertNotIn("selected:go:", out)
+        self.assertNotIn("selected:downloading", out)
+
+    def test_go_env_and_test_discovery_stderr_are_not_parsed(self):
+        out = self.run_case("echo captured-output\n", go_prefix='''case "$*" in
+"env GOEXE") echo "go: downloading example.org/mod v1.2.3" >&2; echo .exe; exit 0 ;;
+*"-list ."*) echo "TestDiagnosticNotARealTest" >&2; printf 'TestA\nTestB\n'; exit 0 ;;
+"test -c"*) case "$4" in *shard.test.exe) ;; *) exit 9 ;; esac ;;
+esac
+''')
+        self.assertNotIn("batch 3 start", out)
+        self.assertIn("batch 2 start", out)
+
     def test_timeout_branch_never_waits(self):
         source = SCRIPT.read_text()
         timeout_branch = source.split('shard_log "WATCHDOG TIMEOUT', 1)[1].split('return 124', 1)[0]

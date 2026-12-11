@@ -221,7 +221,7 @@ select_pkg_test_names() {
   fi
   local listed discovery_rc=0
   local discovery_log="$log_dir/discovery-${pkg##*/}.log"
-  supervise "discovery $pkg" "${WS_SHARD_DISCOVERY_TIMEOUT_SEC:-180}" "$discovery_log" go test ${lane_tag:+"$lane_tag"} -list . "$pkg" || discovery_rc=$?
+  supervise_stdout "discovery $pkg" "${WS_SHARD_DISCOVERY_TIMEOUT_SEC:-180}" "$discovery_log" go test ${lane_tag:+"$lane_tag"} -list . "$pkg" || discovery_rc=$?
   listed="$(grep -E '^(Test|Example|Fuzz)' "$discovery_log" | LC_ALL=C sort)" || true
   (( discovery_rc == 0 )) || return "$discovery_rc"
   local names=()
@@ -303,8 +303,26 @@ supervise() {
   return "$rc"
 }
 
+# Machine-readable stdout must exclude Go's module-download diagnostics.
+# The supervisor still captures stderr in its own persistent phase log.
+capture_stdout() {
+  local output="$1"
+  shift
+  exec "$@" >"$output"
+}
+
+supervise_stdout() {
+  local label="$1" budget="$2" output="$3" rc=0
+  shift 3
+  local errors="${output%.log}.stderr.log"
+  : >"$output"
+  supervise "$label" "$budget" "$errors" capture_stdout "$output" "$@" || rc=$?
+  cat "$errors" >&2
+  return "$rc"
+}
+
 list_packages() {
-  supervise "package discovery" "$shard_budget" "$log_dir/package-discovery.log" go list ${lane_tag:+"$lane_tag"} ./... || return $?
+  supervise_stdout "package discovery" "$shard_budget" "$log_dir/package-discovery.log" go list ${lane_tag:+"$lane_tag"} ./... || return $?
   LC_ALL=C sort "$log_dir/package-discovery.log"
 }
 
@@ -386,7 +404,7 @@ run_test_batches() {
   local tmp bin
   tmp="$phase_tmp/bin"
   mkdir -p "$tmp" || exit 1
-  supervise "go env GOEXE" "$shard_budget" "$log_dir/go-env.log" go env GOEXE || return $?
+  supervise_stdout "go env GOEXE" "$shard_budget" "$log_dir/go-env.log" go env GOEXE || return $?
   bin="$tmp/shard.test$(cat "$log_dir/go-env.log")"
   local compile_rc=0
   supervise "compilation $pkg" "${WS_SHARD_COMPILATION_TIMEOUT_SEC:-240}" "$log_dir/compilation-${pkg##*/}.log" go test -c -o "$bin" "${go_args[@]}" "$pkg" || compile_rc=$?
