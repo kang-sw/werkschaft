@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
+import { createBoardJson } from "../board-json.ts";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -360,6 +362,93 @@ test("optional html fragments work and malformed fragments reject atomically wit
     assert.equal(state.dict().has("f_bad"), false, `bad frag not committed after ${tc.name}`);
     assert.equal(state.stats().dictEntries, beforeEntries, `dictEntries untouched after ${tc.name}`);
     assert.equal(renderBoard(state), beforeBoard, `board untouched after ${tc.name}`);
+  }
+});
+
+
+test("referenced node and slot roles reject atomically in snapshots and deltas", () => {
+  const cases: Array<{ name: string; mutate(s: BoardJsonSnapshot): void }> = [
+    ...["f_topic_a", "f_live", "f_head_a0"].map(ref => ({
+      name: "omitted html " + ref,
+      mutate(s: BoardJsonSnapshot) { delete s.content_dict[ref]!.html; },
+    })),
+    { name: "root is not section", mutate(s) { s.content_dict.f_topic_a!.html = "<div><wb-children></wb-children></div>"; } },
+    { name: "node has body kind", mutate(s) { s.content_dict.f_head_a0!.kind = "block"; } },
+    { name: "slot has node kind", mutate(s) { s.content_dict.f_slot_a0!.kind = "node"; } },
+    { name: "slot missing html", mutate(s) { delete s.content_dict.f_slot_a0!.html; } },
+    { name: "frame missing spec", mutate(s) { s.content_dict.f_slot_a0!.kind = "framed_doc"; } },
+  ];
+  for (const mode of ["snapshot", "delta"]) for (const c of cases) {
+    const state = createBoardJsonState();
+    const base = makeBaselineSnapshot();
+    assert.equal(state.applySnapshot(base).ok, true);
+    const board = renderBoard(state), entries = state.stats().dictEntries;
+    const originals = new Map(Object.keys(base.content_dict).map(ref => [ref, state.fragment(ref)]));
+    const incoming = structuredClone(base);
+    incoming.rev = "bj1:invalid";
+    incoming.topics.alpha!.nodes.topic!.children = ["live", "doc"];
+    incoming.topics.alpha!.nodes.live = { kind: "stream", ref: "f_live", match: ".history-live", children: ["head"] };
+    incoming.content_dict.f_live = frag("f_live", '<div class="history-live"><wb-children></wb-children></div>');
+    c.mutate(incoming);
+    const result = mode === "snapshot" ? state.applySnapshot(incoming) : state.applyDelta({
+      base_rev: base.rev, rev: incoming.rev, topic_upserts: incoming.topics, content_dict: incoming.content_dict,
+    });
+    assert.equal(result.ok, false, mode + ": " + c.name);
+    if (!result.ok) assert.equal(result.reason, "invalid_payload", c.name);
+    assert.equal(state.rev(), base.rev);
+    assert.equal(state.stats().dictEntries, entries);
+    for (const [ref, original] of originals) assert.equal(state.fragment(ref), original, ref);
+    assert.equal(state.fragment("f_live"), undefined);
+    assert.equal(renderBoard(state), board);
+  }
+});
+
+test("children markers are unique and framed body metadata may replace omitted html", () => {
+  const snap = makeBaselineSnapshot(), state = createBoardJsonState();
+  snap.content_dict.f_slot_a0 = {
+    hash: "f_slot_a0", kind: "framed_doc",
+    frame: { key: "doc", topic: "alpha", sandbox: "allow-scripts" },
+  };
+  assert.equal(state.applySnapshot(snap).ok, true);
+  snap.content_dict.f_topic_a!.html = '<section><wb-children></wb-children><wb-children></wb-children></section>';
+  assert.equal(state.applySnapshot(snap).ok, false);
+});
+
+
+test("adapter rejects malformed referenced html and reconnects without a revision", () => {
+  const adapter = fs.readFileSync(path.join(__dirname, "../../../internal/wsdashboard/assets/dashboard-board-json.js"), "utf8");
+  const stream = fs.readFileSync(path.join(__dirname, "../../../internal/wsdashboard/assets/dashboard-stream.js"), "utf8");
+  const start = stream.indexOf("    function onBoardJSON(");
+  const handler = stream.slice(start, stream.indexOf("    function onBoardTopics(", start));
+  for (const snapshot of [true, false]) {
+    let closed = 0, resumed: boolean | undefined;
+    const baselines: Record<string, unknown> = { board: "bj1:rev0" };
+    const context = vm.createContext({
+      window: {}, doc: { addEventListener() {} }, onSessionReset() {}, wsT: (key: string) => key,
+      shell: false, worktree: false, mode: "session", streamBaselines: baselines,
+      current: () => true, assetsSkewed: false, railNoteDisconnect() {},
+      st: { close() { closed++; } }, connected() {},
+      retry: (callback: () => void) => callback(), connect: (withoutBoard: boolean) => { resumed = withoutBoard; },
+      streamInputRecord() { assert.fail("invalid input reached region recording"); },
+      receiveRegion() { assert.fail("invalid input reached region application"); },
+    });
+    vm.runInContext(adapter + handler, context);
+    context.boardJsonModule = { createBoardJson };
+    context.boardJsonComposition = { isComposing: () => false };
+    vm.runInContext("boardJsonCreate()", context);
+    const ctrl = context.boardJsonCtrl as ReturnType<typeof createBoardJson>;
+    assert.equal(ctrl.applySnapshot(makeBaselineSnapshot()).ok, true);
+    assert.match(vm.runInContext("boardJsonQuery(false)", context) as string, /board_json_rev=/);
+    const bad = makeBaselineSnapshot();
+    bad.rev = "bj1:bad";
+    delete bad.content_dict.f_topic_a!.html;
+    context.payload = snapshot ? bad : { base_rev: "bj1:rev0", rev: bad.rev, topic_upserts: bad.topics, content_dict: bad.content_dict };
+    assert.doesNotThrow(() => vm.runInContext("onBoardJSON(payload, " + snapshot + ")", context));
+    assert.equal(vm.runInContext("boardJsonStats.rejections", context), 1);
+    assert.equal(closed, 1);
+    assert.equal(resumed, true);
+    assert.equal(baselines.board, undefined);
+    assert.equal(vm.runInContext("boardJsonQuery(false)", context), "&board_json_v1=1");
   }
 });
 

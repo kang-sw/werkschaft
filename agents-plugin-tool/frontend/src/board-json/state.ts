@@ -167,6 +167,9 @@ function validateFragmentEntry(key: string, value: unknown): string | null {
   if (value.html !== undefined && typeof value.html !== "string") {
     return `fragment ${key} html is not a string`;
   }
+  if (value.kind === "framed_doc" && value.frame === undefined) {
+    return `fragment ${key} framed_doc missing frame`;
+  }
   if (value.frame !== undefined) {
     if (!isRecord(value.frame)) {
       return `fragment ${key} frame is not an object`;
@@ -289,8 +292,21 @@ function validateTopicProjection(
         }
       }
     }
+    // Validate referenced markup by role before the canonical state can commit.
+    const frag = getFrag(node.ref)!;
+    if (frag.kind !== "node" || typeof frag.html !== "string") {
+      return { ok: false, reason: "invalid_payload", detail: `topic ${name} node ${key} requires node html` };
+    }
+    if (key === t.root && !/^\s*<section(?:\s[^>]*|)>[\s\S]*<\/section>\s*$/.test(frag.html)) {
+      return { ok: false, reason: "invalid_payload", detail: `topic ${name} root must be section markup` };
+    }
+    for (const ref of node.slots ?? []) {
+      const slot = getFrag(ref)!;
+      if (slot.kind === "node" || (slot.kind === "framed_doc" ? !slot.frame : typeof slot.html !== "string")) {
+        return { ok: false, reason: "invalid_payload", detail: `topic ${name} node ${key} invalid body slot ${ref}` };
+      }
+    }
     // Verify slot markers referenced in node markup resolve if present.
-    const frag = getFrag(node.ref);
     if (frag && typeof frag.html === "string" && frag.html.includes(SLOT_OPEN)) {
       let pos = 0;
       while (true) {
@@ -306,7 +322,7 @@ function validateTopicProjection(
         pos = end + SLOT_CLOSE.length;
       }
     }
-    if (frag && typeof frag.html === "string" && node.children && node.children.length > 0 && !frag.html.includes(CHILDREN_MARKER)) {
+    if (node.children && node.children.length > 0 && frag.html.split(CHILDREN_MARKER).length !== 2) {
       return { ok: false, reason: "invalid_topic", detail: `topic ${name} shell ${key} missing children marker` };
     }
   }
