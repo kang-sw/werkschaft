@@ -6,7 +6,7 @@ import type { Finger, Side } from "./fk-baseline.ts";
 import type { LimbHandle, LimbHandleId, LimbState, LimbTransactionController } from "./limb-transaction.ts";
 import {
   DRAG_THRESHOLD_PX, beginDrag, dragLock, dragPosition, extensionHandle, limbDisclosure, palmCrossbar, palmRoll,
-  palmStem, palmTilt, ringAngle, ringMode, rollAxis, ringBasis, swivelBasis, unwrapAngle, worldPerPixel,
+  palmStem, palmTilt, screenRingDrag, ringAngle, ringMode, rollAxis, ringBasis, swivelBasis, unwrapAngle, worldPerPixel,
 } from "./limb-handle-math.ts";
 import type { DragLock, DragSession, Ray, SwivelBasis } from "./limb-handle-math.ts";
 import { studioText } from "./inspector.ts";
@@ -291,8 +291,13 @@ export function createLimbViewport(o: LimbViewportOptions) {
         limbs.move(id, { position: target(position) });
       };
     };
-    const ring = (basis: SwivelBasis, apply: (angle: number) => void) => {
+    const ring = (basis: SwivelBasis, apply: (angle: number) => void, radius = 1, toward?: Vec3) => {
       const mode = ringMode(basis, g.press);
+      if (mode.plane === "screen") {
+        const angle = screenRingDrag(basis, g.press, g.forward, radius, toward);
+        g.apply = ray => { const a = angle(ray); if (a !== undefined) apply(a); };
+        return;
+      }
       let a0 = ringAngle(basis, g.press, g.forward, mode);
       let previous = a0;
       g.apply = ray => {
@@ -319,9 +324,22 @@ export function createLimbViewport(o: LimbViewportOptions) {
         const session = beginDrag(knob, g.press, g.forward);
         g.apply = (ray, lock) => limbs.move(id, { rotation: palmTilt(r0, sub(dragPosition(session, ray, lock), knob), g.forward, length) });
       } else {
-        const forearm = rollAxis(wrist.position, h.elbow, h.position, palmStem(r0));
+        const forearm = rollAxis(h.physicalWrist ?? wrist.position, h.elbow, h.position, palmStem(r0));
         const end = add(knob, scale(palmCrossbar(r0), length * .5));
-        ring(ringBasis(h.position, forearm, sub(end, h.position)), angle => limbs.move(id, { rotation: palmRoll(r0, forearm, angle) }));
+        const crossbar = scale(palmCrossbar(r0), length * .5);
+        // Compare both physical endpoints in the same ray geometry. Mixing a
+        // perspective plane hit with an unprojected stem can choose the opposite knob.
+        const distanceToPress = (point: Vec3) => {
+          const rel = sub(point, g.press.origin), direction = g.press.direction;
+          const norm2 = direction.reduce((sum, v) => sum + v * v, 0);
+          const t = Math.max(0, rel.reduce((sum, v, i) => sum + v * direction[i]!, 0) / norm2);
+          return Math.hypot(...sub(rel, scale(direction, t)));
+        };
+        const sign = distanceToPress(add(knob, crossbar)) <= distanceToPress(sub(knob, crossbar)) ? 1 : -1;
+        const toward = sub(add(knob, scale(crossbar, sign)), h.position);
+        ring(ringBasis(h.position, forearm, sub(end, h.position)),
+          angle => limbs.move(id, { rotation: palmRoll(r0, forearm, angle) }), length,
+          toward);
       }
     }
     return true;

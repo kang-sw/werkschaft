@@ -78,6 +78,25 @@ export function ringAngle(basis: SwivelBasis, ray: Ray, forward: Vec3, mode: Rin
   return Math.atan2(dot(flat, basis.v), dot(flat, basis.u));
 }
 
+/** Fixed screen tangent: displacement stays continuous even when the ring is edge-on.
+ * Use the physical knob offset for handedness, and a finite world radius for sensitivity. */
+export function screenRingDrag(basis: SwivelBasis, press: Ray, forward: Vec3, radius: number,
+  toward: Vec3 = basis.u): (ray: Ray) => number | undefined {
+  const normal = unit(forward, [0, 0, -1]);
+  const origin = rayPlane(press, basis.center, normal);
+  const projected = (v: Vec3) => sub(v, scale(normal, dot(v, normal)));
+  const velocity = projected(cross(basis.axis, toward));
+  const radial = origin ? sub(origin, basis.center) : projected(toward);
+  const fallback = cross(normal, projected(basis.axis));
+  const tangent = unit(length(velocity) > 1e-9 ? velocity
+    : length(radial) > 1e-9 ? cross(normal, radial) : fallback, perpendicular(normal));
+  const size = Math.max(1e-6, radius);
+  return ray => {
+    const hit = rayPlane(ray, basis.center, normal);
+    return origin && hit ? dot(sub(hit, origin), tangent) / size : undefined;
+  };
+}
+
 /** Nearest equivalent of `next` to `previous`, so a ring drag accumulates past ±π. */
 export function unwrapAngle(previous: number, next: number): number {
   return next + 2 * Math.PI * Math.round((previous - next) / (2 * Math.PI));

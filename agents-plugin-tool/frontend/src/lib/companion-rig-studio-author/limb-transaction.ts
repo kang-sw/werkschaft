@@ -1,5 +1,5 @@
 import { fingerIKAvailable } from "./finger-ik.ts";
-import { add, inverse, multiply, rotate, scale, sub } from "../companion-clip-v2/math.ts";
+import { IDENTITY, add, inverse, multiply, rotate, scale, sub } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { captureBaseline, FINGERS, fingerBones } from "./fk-baseline.ts";
@@ -27,6 +27,7 @@ export interface LimbHandle {
   readonly finger?: Finger;
   readonly position: Vec3;
   readonly rotation?: Quat;
+  readonly physicalWrist?: Vec3;
   readonly elbow?: Vec3;
   readonly shoulder?: Vec3;
   readonly owner: "cue" | "transient";
@@ -120,7 +121,7 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       const rotation = hand?.worldRotation;
       const base = { side, owner: owner ? "cue" as const : "transient" as const,
         ...(owner ? { ownerLabel: host.ownerLabel(owner) } : {}),
-        suspended: ownership[side].weight > 0, available: !!(upper && lower && hand), elbow: lower?.worldPosition, shoulder: upper?.worldPosition };
+        physicalWrist: hand?.worldPosition, suspended: ownership[side].weight > 0, available: !!(upper && lower && hand), elbow: lower?.worldPosition, shoulder: upper?.worldPosition };
       for (const kind of ["wrist", "elbow", "swivel", "palm"] as const) {
         out.push({ ...base, id: `${kind}:${side}`, kind, position: kind === "elbow" ? elbow ?? wrist : kind === "palm" ? palm : wrist, rotation });
       }
@@ -240,7 +241,8 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
           axisAngle(unit(sub(sample.point, upper.worldPosition)), target.angle)));
       }
       if (handle.kind === "palm" && target.rotation) {
-        const orientation = sample.rotation ?? cueHandRotation(hand.worldRotation, tx.baseline.vrm0);
+        // Without a sampled rotation playback has no cue base; introducing rot is absolute.
+        const orientation = sample.rotation ?? IDENTITY;
         edits.rotation = { desired: cueHandRotation(target.rotation, tx.baseline.vrm0), orientation };
         if (sample.palmIndex && sample.palmLittle) {
           const delta = multiply(target.rotation, inverse(handle.rotation ?? hand.worldRotation));

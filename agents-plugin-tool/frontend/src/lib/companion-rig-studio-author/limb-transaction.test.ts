@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { add, eulerXYZ } from "../companion-clip-v2/math.ts";
+import { IDENTITY, multiply, inverse, add, eulerXYZ } from "../companion-clip-v2/math.ts";
 import type { Vec3 } from "../companion-clip-v2/math.ts";
 import { captureBaseline } from "./fk-baseline.ts";
 import { limbFixture } from "./limb-fixture.test.ts";
@@ -235,4 +235,41 @@ test("fingertip availability rejects missing and degenerate anatomical rest fram
     assert.equal(handle.available, false);
     assert.equal(f.limbs.begin(handle.id), false);
   }
+});
+
+
+test("missing cue rotation writes absolute physical hand orientation for both VRM bases", async () => {
+  for (const vrm0 of [false, true]) for (const initial of [eulerXYZ([0, 180, 0]), IDENTITY, eulerXYZ([25, 70, -15])]) {
+    for (const delta of [[0, 0, 0], [.4, 0, 0], [0, .4, 0]] as Vec3[]) {
+      const f = await limbFixture([["ik", "hand_l", ["rel", "hips", .65, .4, .15], { dur: 0 }]]);
+      const original = f.S.stage!.getAuthorLimbContext!;
+      f.S.stage!.getAuthorLimbContext = () => {
+        const context = original()!, source = context.baseline;
+        return { ...context, baseline: { ...source, vrm0, bone(name: string) {
+          const bone = source.bone(name);
+          return bone && { ...bone, worldRotation: () => name === "leftHand" ? initial
+            : name === "leftLowerArm" ? eulerXYZ([30, 40, 20]) : bone.worldRotation() };
+        } } };
+      };
+      const desired = multiply(eulerXYZ(delta), initial);
+      assert.equal(f.limbs.begin("palm:left"), true);
+      f.limbs.move("palm:left", { rotation: desired });
+      const cue = f.overlay().steps.find(s => s[0] === "ik")!;
+      const rot = (cue[3] as { rot: Vec3 }).rot;
+      assert.ok(rot, "absolute rotation was written");
+      const physical = multiply(eulerXYZ(rot), vrm0 ? [0, 1, 0, 0] : IDENTITY);
+      const error = multiply(physical, inverse(desired));
+      assert.ok(Math.hypot(error[0], error[1], error[2]) < .00003, JSON.stringify({vrm0, delta, rot}));
+      f.limbs.end(false);
+    }
+  }
+});
+
+test("index owner exposes physical wrist separately from the effector target", async () => {
+  const f = await limbFixture([["ik", "hand_l", ["rel", "hips", .65, .4, .15], { dur: 0, tip: "index" }]]);
+  const b = captureBaseline(f.stage.limbContext()!.baseline);
+  const h = f.limbs.state().handles.find(h => h.id === "palm:left")!;
+  assert.deepEqual(h.physicalWrist, b.bones.leftHand!.worldPosition);
+  const wrist = f.limbs.state().handles.find(h => h.id === "wrist:left")!;
+  assert.notDeepEqual(wrist.position, h.physicalWrist);
 });
