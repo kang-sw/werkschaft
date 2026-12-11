@@ -23,6 +23,14 @@ import (
 
 // Uses the real page, projection, stream, history routes and frame lifecycle.
 func TestBoardJSONRichBrowser(t *testing.T) {
+	runBoardJSONRichBrowser(t, false)
+}
+
+func TestBoardHistoryGapRewriteBrowser(t *testing.T) {
+	runBoardJSONRichBrowser(t, true)
+}
+
+func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("requires Chromium and full-page fixture")
 	}
@@ -38,6 +46,7 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 	st := &wswhiteboard.State{}
 	tick := 0
 	history := false
+	var boardHTML string
 	apply := func(xml string) {
 		tick++
 		if _, problems := wswhiteboard.Apply(st, xml, wswhiteboard.Env{Now: time.Date(2026, 12, 1, 0, tick, 0, 0, time.UTC)}); len(problems) > 0 {
@@ -50,10 +59,18 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 		if op == "reset" || op == "sheet" || op == "closed" || op == "churn" {
 			history = false
 		}
+		rewriteIndex := 0
+		if strings.HasPrefix(op, "gap-rewrite-") {
+			fmt.Sscanf(op, "gap-rewrite-%d", &rewriteIndex)
+			op = "gap-rewrite"
+		}
 		switch op {
 		case "metadata":
 			st.Seq++
 			st.Topics[0].Recap = "Metadata changed"
+		case "gap-rewrite":
+			st.Topics[0].Entries[rewriteIndex].Text = "Rewritten history reader"
+			st.Seq++
 		case "rewrite":
 			tick++
 			st.Topics[0].Entries[1].Text = fmt.Sprintf("Rewritten exposed row %d", tick)
@@ -109,7 +126,7 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 			}
 		}
 		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{
-			Layout: wswhiteboard.LayoutFull, ReplyID: "boardsession", Location: time.UTC, LazyHistory: true,
+			Layout: wswhiteboard.LayoutFull, ReplyID: "boardsession", Location: time.UTC, LazyHistory: !gapRewrite,
 			FileText:    func(p string) string { return p },
 			ImageSrc:    func(p string) string { return ImageSrc(f.project, "boardsession", p) },
 			DocImageSrc: func(string) string { return "" },
@@ -124,6 +141,7 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 			return
 		}
 		regions.Board = template.HTML(projection.AssembleBoardHTML())
+		boardHTML = string(regions.Board)
 		raw, _ := json.Marshal(st)
 		var frozen wswhiteboard.State
 		if err := json.Unmarshal(raw, &frozen); err != nil {
@@ -147,13 +165,23 @@ func TestBoardJSONRichBrowser(t *testing.T) {
 	}
 	publish("reset")
 	controls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("op") == "source" {
+			mu.Lock()
+			defer mu.Unlock()
+			fmt.Fprint(w, boardHTML)
+			return
+		}
 		publish(r.URL.Query().Get("op"))
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer controls.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/board-json-rich.browser.cjs", f.base, controls.URL).CombinedOutput()
+	script := "testdata/board-json-rich.browser.cjs"
+	if gapRewrite {
+		script = "testdata/board-history-gap-rewrite.browser.cjs"
+	}
+	out, err := exec.CommandContext(ctx, node, script, f.base, controls.URL).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("rich board JSON: %v", err)
