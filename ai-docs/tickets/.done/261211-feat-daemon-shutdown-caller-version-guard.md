@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9fadd8a600c49aaf
 sage-review-completeness-reviewed: 9fadd8a600c49aaf
+completed: 2026-12-11
 ---
 
 # Add Caller-Version and Intent Guard on POST /shutdown
@@ -115,3 +116,63 @@ In downstream user environments where stale plugin caches or older binaries can 
   - Go `RequestShutdown` maps a `409` to the `(3049)` sentinel; both `Ensure` sites log it as a newer running daemon and leave it serving (both paths → `OutcomeRunning`; prepared-successor path also withholds successor admission).
   - Go `Ensure` sends the `(3042)` intent per path (upgrade, automatic equal-version replace, explicit `--replace`); Electron pre-drain sends `offer.version` + `pre-update-drain`.
   - Auth invariants preserved (`401` on invalid/missing bearer, LAN token rejected, `/shutdown/all` unaffected).
+
+### Result (c364df551b) - 2026-12-11
+
+Implemented Phase 1 in `c364df551b`; review-driven test repair is
+`b610244610`.
+
+- Go and Electron now send caller version and shutdown intent. Ensure preserves
+  the strict upgrade/automatic replacement mapping and reads explicit replacement
+  before its one-shot reset. Electron uses the offered successor version.
+- The authenticated ordinary shutdown route rejects older automated callers
+  with structured `409` JSON, warns and allows legacy blank/headerless callers,
+  and logs explicit overrides. Malformed versions reuse `CompareVersions`;
+  unknown intents remain strict and are logged.
+- `ShutdownRefusal` retains the decoded response and unwraps to
+  `ErrShutdownRefusedNewer`. Both Ensure paths return `OutcomeRunning` on
+  definite refusal; the prepared path denies successor admission.
+- Added policy, request serialization/classification, real-daemon health/race,
+  intent mapping, authentication, Full Quit independence, and Electron refusal
+  coverage. Updated every test cleanup caller for the required metadata argument.
+
+Compatibility remains **T0, patch-safe** in both directions. New writers are
+`agents-plugin-tool/internal/wsdashboard/client.go:59-63` and
+`agents-plugin-tool/desktop/electron/daemon-endpoint.cjs:260-264`.
+The old handler at `0dadc3da2b:agents-plugin-tool/internal/wsdashboard/daemon_http.go:282-296`
+reads no metadata and ignores these extra headers. Old Go/Electron callers at
+`0dadc3da2b:agents-plugin-tool/internal/wsdashboard/client.go:53-64` and
+`0dadc3da2b:agents-plugin-tool/desktop/electron/daemon-endpoint.cjs:260-265`
+emit no metadata; the new reader at
+`agents-plugin-tool/internal/wsdashboard/shutdown_policy.go:63-68` permits
+their requests with a warning. No persisted shape changes or recovery migration
+are involved. The incident's headerless legacy caller remains allowed until
+`261211-feat-daemon-shutdown-headerless-rejection` lands on `track/0.56`.
+
+Verification (all commands exited 0; **0 warnings** throughout):
+
+- From `agents-plugin-tool/`:
+  `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 5m ./internal/wsdashboard -run '^(TestShutdown|TestRequestShutdown|TestEnsure|TestFullStop|TestOrdinaryShutdown|TestLANTokenCannot)'`
+  — passed, including both real-daemon Ensure refusal paths.
+- `env -u WS_MCP_NAMESPACE go test -tags heavy,timing -run '^$' ./cmd/ws-mcp ./internal/wsagent`
+  — both downstream test packages compiled; intentionally no tests selected.
+- `go test -count=1 ./internal/wstestutil -run '^TestTestwaitRatchet$'`
+  — passed.
+- Focused Electron endpoint/cutover suites — 22 passed, 0 skipped, including
+  the assertion-placement repair.
+- From `agents-plugin-tool/desktop/`, `npm test` — 666 passed, 3 prerequisite
+  skips (one Chromium test without `WS_PLAYWRIGHT_MODULE`, two Windows-native
+  tests on macOS), 0 failures. An initial run failed because the worktree lacked
+  the declared `resedit` dependency; `npm ci --ignore-scripts --offline --no-audit --no-fund`
+  restored locked dependencies and the complete suite then passed.
+- `git diff --check` — passed.
+
+Independent lite correctness review: no Critical or Important findings; one
+Minor found callback assertions could be swallowed by `preDrainDaemon`.
+Fixed in `b610244610` by recording callback observations and asserting after
+the caught operation, then reran both affected and full Desktop suites.
+Independent performance review: clean; request-local comparison/decoding adds
+no filesystem access, timers, polling, caches, or process launches.
+Review artifacts: `1cbbcc80-01-findings.md` (correctness) and
+`64005e48-01-findings.md` (performance), under the session review-paths store.
+No unresolved findings or misleading documentation discovered.
