@@ -405,6 +405,10 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 			h := newFileWatchHub()
 			clock := newFakeGuideClock()
 			h.clock = fileWatchTestClock{clock}
+			stopped := make(chan struct{})
+			h.start = func(string, func(), func()) (func(), error) {
+				return func() { close(stopped) }, nil
+			}
 
 			entered, unblock, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -418,18 +422,31 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 				}
 				return nil, nil
 			}
-			// Drive event consumption explicitly. This regression targets stale
-			// stat callbacks; a background event loop must not install timers after
-			// the clock has advanced and the negative assertion has run.
-			sub := &fileWatchSubscription{change: make(chan struct{}, 1), end: make(chan string, 1)}
-			e := &fileWatchEntry{path: "file", subscribers: map[*fileWatchSubscription]bool{sub: true}, done: make(chan struct{})}
-			h.entries[e.path] = e
+			sub, release, err := h.subscribe("file")
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			e := h.entries["file"]
+			h.mu.Unlock()
+			var quiesceOnce sync.Once
+			quiesce := func() {
+				quiesceOnce.Do(func() {
+					// Once changed has been received, stopping and joining run proves
+					// that its entire event handler completed, including the no-op
+					// debounce branch which installs no observable timer.
+					close(e.done)
+					wstestutil.WaitSignal(t, "event loop stopped", stopped)
+					// run is joined. Give release an unused done channel so its normal
+					// entry removal can close it without closing the joined loop twice.
+					e.done = make(chan struct{})
+				})
+			}
 			t.Cleanup(func() {
 				once.Do(func() { close(unblock) })
 				wstestutil.WaitSignal(t, "observation finished before removal", finished)
-				h.mu.Lock()
-				h.removeLocked(e)
-				h.mu.Unlock()
+				quiesce()
+				release()
 			})
 			h.mu.Lock()
 			pending := &fileWatchPending{timer: clock.AfterFunc(time.Hour, func() {})}
@@ -449,15 +466,14 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 			}()
 			wstestutil.WaitSignal(t, "old observation entered", entered)
 			e.generation.Add(1)
-			// Match run's consumed-event action while the old stat is blocked:
-			// retain an existing debounce, or create one when expiry was running.
-			h.mu.Lock()
-			if e.debounce == nil {
-				fresh := &fileWatchPending{}
-				e.debounce = fresh
-				fresh.timer = clock.AfterFunc(h.debounce, func() { h.burst(e, fresh) })
-			}
-			h.mu.Unlock()
+			fileWatchSignal(e.changed)
+			wstestutil.Wait(t, "new event received", func() (bool, string) {
+				return len(e.changed) == 0, "waiting for run to receive the event"
+			})
+			// Keep the blocked stat outstanding until the real event handler has
+			// completed. No event-loop work can install timers after this barrier.
+			quiesce()
+			assertFileWatchQuiet(t, sub)
 			once.Do(func() { close(unblock) })
 			wstestutil.WaitSignal(t, "old observation discarded", finished)
 			// Joining establishes the reschedule boundary. Advance invokes fresh
