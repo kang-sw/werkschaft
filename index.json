@@ -513,6 +513,9 @@
         }
       }
     },
+    "261211-bug-board-navigation-anchor-scroll-stability": {
+      "registered_at": "2026-12-11T00:49:52Z"
+    },
     "261211-feat-daemon-shutdown-caller-version-guard": {
       "registered_at": "2026-12-10T18:19:02Z"
     },
