@@ -178,13 +178,18 @@ func RenderWorkerToolCatalog(env []string, root string, render HostedRender, key
 		return "", nil
 	}
 	entry, found := s.lookupSession(key)
-	_, explorer := s.boardExplorerFor(key, entry)
-	if s.codeModeBypassConnection() || s.codeModeBypassEntry(entry) || explorer {
+	if s.suppressRenderedToolCatalog(key, entry) {
 		return "", nil
 	}
 	s.prepareCodeModeAuthority(key, entry)
 	block, _, _ := s.codeModeCatalog(key, entry, found)
 	return block, nil
+}
+
+// Launch and restore must agree about whether executor guidance is callable.
+func (s *Server) suppressRenderedToolCatalog(key string, entry sessionEntry) bool {
+	_, explorer := s.boardExplorerFor(key, entry)
+	return s.codeModeBypassConnection() || s.codeModeBypassEntry(entry) || explorer
 }
 
 // RenderHostedRestoreBundle reads the current split session state and renders
@@ -213,7 +218,7 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 		if !found {
 			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
 		}
-		if !s.codeModeBypassEntry(entry) {
+		if !s.suppressRenderedToolCatalog(key, entry) {
 			s.prepareCodeModeAuthority(key, entry)
 			block, hash, surface := s.codeModeCatalog(key, entry, true)
 			catalog = block

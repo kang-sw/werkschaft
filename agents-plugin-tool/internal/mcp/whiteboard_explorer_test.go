@@ -411,6 +411,19 @@ func TestWorkerNarrowAllowlistCodeMode(t *testing.T) {
 						t.Fatalf("catalog = %q, %v", block, err)
 					}
 				}
+				for _, cause := range []string{"compaction", "restart"} {
+					bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, HostedRender{Harness: "codex", Worker: true}, key, cause, nil)
+					if err != nil {
+						t.Fatalf("%s restore: %v", cause, err)
+					}
+					wantCatalog := profile == "ordinary" && mode == "on"
+					if strings.Contains(bundle, "<tool-catalog") != wantCatalog {
+						t.Fatalf("%s restore catalog presence, want %v: %s", cause, wantCatalog, bundle)
+					}
+					if !wantCatalog && (strings.Contains(bundle, "ws/do") || strings.Contains(bundle, "ws/doc")) {
+						t.Fatalf("%s restore emitted executor guidance: %s", cause, bundle)
+					}
+				}
 				for _, tool := range s.filteredTools() {
 					name := tool["name"].(string)
 					if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool {
