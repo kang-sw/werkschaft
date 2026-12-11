@@ -3,9 +3,10 @@ package wsext
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -14,20 +15,9 @@ import (
 func TestPythonSDKTemplateSupervisor(t *testing.T) {
 	// Only absence of Python 3 is a skip; malformed templates, SDK imports, and
 	// failed protocol exchanges remain failures in every test lane.
-	var python string
-	for _, name := range []string{"python3", "python"} {
-		path, err := exec.LookPath(name)
-		if err != nil {
-			continue
-		}
-		raw, err := exec.Command(path, "-c", "import sys; print(sys.version_info.major)").Output()
-		if err == nil && strings.TrimSpace(string(raw)) == "3" {
-			python = path
-			break
-		}
-	}
-	if python == "" {
-		t.Skip("Python 3 interpreter is not installed")
+	python, _, err := ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	if err != nil {
+		t.Skipf("Python >= 3.10 interpreter is not installed: %v", err)
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
 	defer cancel()

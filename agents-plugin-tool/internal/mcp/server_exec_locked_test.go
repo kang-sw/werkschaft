@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -116,7 +117,7 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	if testing.Short() {
 		t.Skip("real controller and holder")
 	}
-	python, err := exec.LookPath("python3")
+	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,11 +12,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsext"
 )
 
 // These tests run real holders: the embedded script under the python3 (or
@@ -26,14 +29,11 @@ import (
 // testPython is the interpreter the tests run holders under.
 func testPython(t *testing.T) string {
 	t.Helper()
-	for _, name := range []string{"python3", "python"} {
-		if path, err := exec.LookPath(name); err == nil {
-			if out, err := exec.Command(path, "-c", "import sys; print(sys.version_info >= (3, 10))").Output(); err == nil && strings.TrimSpace(string(out)) == "True" {
-				return path
-			}
-		}
+	path, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	if err == nil {
+		return path
 	}
-	t.Skip("no python3 (3.10 or newer) on PATH")
+	t.Skipf("no Python >= 3.10 interpreter on PATH: %v", err)
 	return ""
 }
 
@@ -619,6 +619,7 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 	none := testManager(t, testHoldersDir(t), nil, func(o *Options) {
 		o.Python = ""
 		o.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+		o.pythonProbe = func(string, []string) (bool, error) { return false, nil }
 	})
 	_, err = none.historicalLaunch(json.RawMessage(`{"label":"lost"}`))
 	if err == nil || !strings.Contains(err.Error(), PythonEnv) || !strings.Contains(err.Error(), "python3") {
@@ -642,16 +643,18 @@ func TestInterpreterFallsBackToPyLauncherOnWindows(t *testing.T) {
 			return `C:\Windows\py.exe`, nil
 		}
 		return "", exec.ErrNotFound
-	}})
+	}, pythonProbe: func(string, []string) (bool, error) { return true, nil }})
 	exe, args, err := m.pythonForOS("windows")
-	if err != nil || exe != `C:\Windows\py.exe` || !slices.Equal(args, []string{"-3"}) || !slices.Equal(asked, []string{"python3", "py"}) {
+	if err != nil || exe != `C:\Windows\py.exe` || !slices.Equal(args, []string{"-3"}) || !slices.Equal(asked, []string{"python3", "py", "python"}) {
 		t.Fatalf("Windows resolver = %q %v %v; lookups %v", exe, args, err, asked)
 	}
 	asked = nil
+	m.opts.pythonProbe = func(string, []string) (bool, error) { return false, nil }
 	if _, _, err := m.pythonForOS("linux"); err == nil || !slices.Equal(asked, []string{"python3"}) {
 		t.Fatalf("Linux resolver error = %v; lookups %v", err, asked)
 	}
 	m.opts.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	m.opts.pythonProbe = func(string, []string) (bool, error) { return false, nil }
 	if _, _, err := m.pythonForOS("windows"); err == nil || !strings.Contains(err.Error(), PythonEnv) || !strings.Contains(err.Error(), "python3") || !strings.Contains(err.Error(), "py") {
 		t.Fatalf("Windows missing interpreter = %v", err)
 	}
