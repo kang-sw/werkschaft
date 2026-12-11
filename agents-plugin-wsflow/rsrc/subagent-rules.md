@@ -8,6 +8,8 @@ relevant sections into the prompt; delegates do not read this file directly.
 - Search directly for a known target. When an external harness owns delegation,
   use its native read-only exploration worker with a scoped English question and
   search boundaries; collect the answer, cited evidence, gaps, and follow-ups.
+- Over large Git-tracked repositories, prefer `git.search` when listed, or
+  narrow `fs.grep` by `path`/`glob`.
 - For hosted exploration, use
   `agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only")`
   when advertised (`explore` defaults to `explore:small`; use `explore:medium`

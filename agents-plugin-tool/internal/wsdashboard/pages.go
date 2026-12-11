@@ -25,13 +25,18 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
 // These are ordered source fragments, not independently loaded scripts or
 // stylesheets. Joining without separators preserves the original single IIFE,
 // declaration hoisting, initialization order, CSS cascade and asset identity.
+var railScriptFiles = []string{
+	"rail.js",
+	"rail-sources.js",
+}
+
 var dashboardScriptFiles = []string{
 	"dashboard-desktop-caps.js",
 	"dashboard.js",
@@ -90,7 +95,6 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-ucmd.js",
 	"dashboard-composer-restore.js",
 	"dashboard-composer-status.js",
-	"dashboard-ctx-breakdown.js",
 	"dashboard-exec-hud.js",
 	"dashboard-exec-hud-peek.js",
 	"dashboard-bg-exec-monitor.js",
@@ -104,6 +108,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-ticketmap-graph.js",
 	"dashboard-workpanel.js",
 	"dashboard-frame-inline.js",
+	"dashboard-frame-cap.js",
 	"dashboard-frames.js",
 	"dashboard-conversation-frames.js",
 	"dashboard-git.js",
@@ -112,6 +117,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-tracker.js",
 	"dashboard-tracker-palette.js",
 	"dashboard-tracker-support.js",
+	"dashboard-stream-input.js",
 	"dashboard-stream.js",
 	"dashboard-session-swap.js",
 	"dashboard-session-reset.js",
@@ -267,6 +273,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-preview-edit.css",
 	"dashboard-webcard-native.css",
 	"dashboard-preview-track.css",
+	"dashboard-preview-region.css",
 	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
@@ -280,7 +287,8 @@ var dashboardStyleFiles = []string{
 	"dashboard-rail.css",
 	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
-	"dashboard-ctx-breakdown.css",
+	"dashboard-context-bar.css",
+	"dashboard-session-usage.css",
 	"dashboard-rail-leads.css",
 	"dashboard-approval-fold.css",
 	"dashboard-rail-menu.css",
@@ -394,6 +402,7 @@ var previewScriptFiles = []string{
 	"preview.js",
 	"preview-edit-ui.js",
 	"preview-track.js",
+	"preview-region.js",
 	"preview-edit.js",
 }
 
@@ -565,12 +574,15 @@ type pageAssetsData struct {
 	TextFileFile       string
 	WrefHoverFile      string
 	TopbarGitDiffFile  string
+	ContextBarFile     string
+	SessionUsageFile   string
 	RailFolderDropFile string
 	BoardAuditFile     string
 	GallerySceneryFile string
 	RemoteChatFile     string
 	UserAlertFile      string
 	AlarmCommandFile   string
+	PreviewRegionFile  string
 	AlertHistoryFile   string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
@@ -751,9 +763,12 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	remoteChatName, _ := asset(remoteChatAssetFor(snap))
 	userAlertName, _ := asset(userAlertAssetFor(snap))
 	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
+	previewRegionName, _ := asset(previewRegionAssetFor(snap))
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
+	contextBarName, _ := asset(contextBarAssetFor(snap))
+	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
 	gallerySceneryName, _ := asset(gallerySceneryAssetFor(snap))
@@ -890,9 +905,12 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			RemoteChatFile:      remoteChatName,
 			UserAlertFile:       userAlertName,
 			AlarmCommandFile:    alarmCommandName,
+			PreviewRegionFile:   previewRegionName,
 			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
+			ContextBarFile:      contextBarName,
+			SessionUsageFile:    sessionUsageName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
 			GallerySceneryFile:  gallerySceneryName,

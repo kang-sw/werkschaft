@@ -508,7 +508,10 @@
   // it follows the bottom, holds a reading anchor, or runs a smooth jump. Its
   // pixel offset is never snapshotted and written back by scrollState.
   var convo = $("convo"), convoSwapping = 0;
-  var ConvoScroll = createConvoScroll();
+  var ConvoScroll = createConvoScroll(function () {
+    var box = entriesBox();
+    if (box && evictEntries(box)) histReset();
+  });
 
   // --- layout and tabs (live or saved session conversation) ----------------
   // A saved-history page shares tab/scroll handling, not live controls.

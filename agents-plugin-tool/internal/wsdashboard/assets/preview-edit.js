@@ -79,6 +79,7 @@
     var st = card && card._pvEdit;
     if (!st || st.viewOnly) return;
     var body = card.body;
+    regionTeardown(card, "edit");
     body.textContent = "";
     st.editor = null;
     syncBodyTabIndex(st);
@@ -537,6 +538,7 @@
   }
 
   function clearBody(card) {
+    regionTeardown(card, "clear");
     if (card.body.querySelectorAll) Array.prototype.forEach.call(card.body.querySelectorAll("video, audio"), function (media) {
       media.pause();
       media.removeAttribute("src");
@@ -643,10 +645,12 @@
       if (hooks.renderDiff) lastRenderDiff = hooks.renderDiff;
       unloadAllowed = false;
       sessionActive = true;
+      regionSessionBack();
     },
     unmount: function () {
       sessionActive = false;
       sessionEpoch++;
+      regionSessionLost();
       cards.list(KIND).forEach(stop);
       panes.forEach(function (pane) { pane.close(true); });
       panes = [];
@@ -674,23 +678,27 @@
       exit.setAttribute("aria-label", exit.title);
       header.appendChild(name); header.appendChild(path);
       (opts.leadingControls || []).forEach(function (control) { header.appendChild(control); });
-      var actionBar = opts.renderActions ? mk("span", "d-exp-acts") : null;
-      if (actionBar) header.appendChild(actionBar);
+      // Without renderActions the pane still carries the region-capture camera.
+      var actionBar = mk("span", "d-exp-acts");
+      actionBar.hidden = true;
+      header.appendChild(actionBar);
       header.appendChild(keep); header.appendChild(exit);
       var body = mk("div", "file-preview-body"), current = null, destroyed = false;
       el.appendChild(header); el.appendChild(body);
       el.hidden = true;
       var view = {
         kind: KIND, _isPane: true, el: el, body: body, paint: function () {}, actions: function (items) {
-          if (!actionBar) return;
           actionBar.textContent = "";
           items.forEach(function (action) {
+            if (!opts.renderActions && !(action && action._pvRegionAction)) return;
+            if (action && action.nodeType === 1) { actionBar.appendChild(action); return; }
             var button = mk("button", "ibtn"); button.type = "button";
             button.innerHTML = cards.icon(action.icon); button.title = action.title;
             button.setAttribute("aria-label", action.title);
             button.onclick = function () { action.run(view); };
             actionBar.appendChild(button);
           });
+          actionBar.hidden = !actionBar.firstChild;
         },
         title: function (v) { name.textContent = v.name; path.textContent = v.sub; path.title = v.sub; },
         close: function () { pane.close(); }
@@ -760,7 +768,7 @@
           keep.removeEventListener("click", onKeep);
           exit.removeEventListener("click", onExit);
           el.removeEventListener("keydown", onKey);
-          if (actionBar) actionBar.textContent = "";
+          actionBar.textContent = "";
         }
       };
       function onKeep() {

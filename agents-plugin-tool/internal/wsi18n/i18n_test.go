@@ -120,6 +120,7 @@ func TestResolveWithMatch(t *testing.T) {
 }
 
 func TestClientTableHoldsOnlyClientKeysWithEnglishFallback(t *testing.T) {
+	load() // This test also runs alone under focused client-key checks.
 	const key = ClientPrefix + "test.only.english"
 	tables[Default][key] = "x"
 	defer delete(tables[Default], key)

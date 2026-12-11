@@ -15,7 +15,19 @@ test("stage baseline refreshes normalized world matrices and caches rest distal 
   f.nodes.hips.quaternion.fromArray(eulerXYZ([10, 20, 30]));
   f.nodes.leftIndexDistal.quaternion.fromArray(eulerXYZ([70, 0, 0]));
   // No external scene.updateMatrixWorld: the adapter is responsible for fresh matrices.
-  const next = captureBaseline(limbBaseline(f.humanoid));
+  const posedSource = limbBaseline(f.humanoid);
+  assert.equal(posedSource.rest, source.rest);
+  const derived = captureBaseline({ ...posedSource, rest: undefined });
+  for (const side of ["left", "right"] as const) {
+    const cached = posedSource.rest![side]!, world = derived.hands[side]!;
+    const near = (a: readonly number[], b: readonly number[]) => a.forEach((v,i) => assert.ok(Math.abs(v-b[i]!) < 1e-12));
+    near(cached.palmNormal, world.palmNormal);
+    near(cached.across, world.across);
+    for (const finger of Object.keys(cached.fingers) as (keyof typeof cached.fingers)[]) {
+      cached.fingers[finger]!.segments.forEach((v,i) => near(v, world.fingers[finger]!.segments[i]!));
+    }
+  }
+  const next = captureBaseline(posedSource);
   assert.notDeepEqual(next.bones.leftHand!.worldPosition, first.bones.leftHand!.worldPosition);
   assert.deepEqual(next.tipOffsets, first.tipOffsets);
   assert.equal(limbBaseline(f.humanoid).tipOffsets, source.tipOffsets);

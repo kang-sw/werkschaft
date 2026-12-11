@@ -642,21 +642,27 @@
         if (Array.isArray(d.sel)) { try { ctext.setSelectionRange(d.sel[0], d.sel[1]); } catch (e) { /* out of range */ } }
       }
       if (ctext) {
+        var captureNums = {};
+        inlineRows("capture").forEach(function (r) {
+          var c = r.payload && r.payload.capture;
+          if (c && Number.isSafeInteger(c.image) && c.image > 0) captureNums[c.image] = true;
+        });
+        lost.forEach(function (n) { deleteMarkers(n); delete captureNums[n]; });
         (Array.isArray(d.refs) ? d.refs : []).forEach(function (p) {
-          if (!p || !p.ref || !markerNums(named)[p.n] || imgs.some(function (q) { return q.n === p.n; })) return;
+          if (!p || !p.ref || !(markerNums(named)[p.n] || captureNums[p.n]) || imgs.some(function (q) { return q.n === p.n; })) return;
           imgs.push({ name: p.name || p.ref, url: attachSrc(p.ref), data: null, ref: p.ref, n: p.n });
           imgSeq = Math.max(imgSeq, p.n);
         });
         var loose = [];
         // Another window's image never takes a number the draft names, even
         // one whose own image is gone: it comes back past all of them.
-        if (mine) Object.keys(markerNums(savedText + named)).concat(Array.isArray(d.lost) ? d.lost : []).forEach(function (n) { imgSeq = Math.max(imgSeq, +n || 0); });
+        if (mine) Object.keys(Object.assign(markerNums(savedText + named), captureNums)).concat(Array.isArray(d.lost) ? d.lost : []).forEach(function (n) { imgSeq = Math.max(imgSeq, +n || 0); });
         recoveredImages.filter(bound).concat(recoveredImages.filter(function (p) { return !bound(p); })).forEach(function (p) {
           var image = loadDraftImage(p), occupied = !bound(p) || imgs.some(function (other) { return other.n === p.n; });
           if (occupied) image.n = nextNum();
           // A paste may still belong to an open selection editor. Reattach
           // unreferenced blobs to the composer when restoring the session.
-          if (occupied || !markerNums(named)[p.n]) loose.push(image.n);
+          if (occupied || !(markerNums(named)[p.n] || captureNums[p.n])) loose.push(image.n);
           imgs.push(image);
           imgSeq = Math.max(imgSeq, image.n);
         });

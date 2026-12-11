@@ -779,7 +779,7 @@
         [...state.items.values()].find(it => it.kind === "clip" || it.kind === "vrma")?.key ||
         [...state.items.keys()][0] || "";
       if (S.author?.pack) {
-        await S.author.pack();
+        await S.author.pack(state.rev);
         if (gen !== bootGen) return;
       }
       S.stage = stage;

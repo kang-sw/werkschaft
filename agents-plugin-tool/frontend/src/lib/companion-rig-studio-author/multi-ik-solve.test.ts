@@ -5,9 +5,9 @@ import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import { captureBaseline, fingerBones, FINGERS } from "./fk-baseline.ts";
 import { solveManipulators } from "./multi-ik-solve.ts";
 import type { Manipulator } from "./multi-ik-solve.ts";
-import { fingertip, skeletonFixture } from "./multi-ik-fixture.ts";
+import { anatomicalFixture, fingertip, skeletonFixture } from "./multi-ik-fixture.ts";
 import { swing } from "./ik-geometry.ts";
-import { normalizedBoneRotation } from "./bone-gizmo.ts";
+import { fingerOracle } from "./finger-ik-fixture.ts";
 const off = { autoClavicle: false };
 const near = (a: readonly number[], b: readonly number[], eps = 1e-9) =>
   assert.ok(Math.hypot(...a.map((v, i) => v - b[i]!)) < eps, JSON.stringify([a, b]));
@@ -130,23 +130,16 @@ test("missing fingers or lower arm skip only their manipulators without mutation
   const result = solveManipulators(b, manipulators, { autoClavicle: true });
   assert.equal(result.skipped.length, 3); assert.equal(result.rotations.size, 0);
 });
-test("all five fingers reach planar anatomical curls with DIP=.65*PIP and compose with arm solves", () => {
+test("all five fingers reach feasible anatomical targets and compose with arm solves", () => {
   for (const side of ["left", "right"] as const) for (const finger of FINGERS) {
-    const f = skeletonFixture(), b = f.capture(), names = fingerBones(side, finger);
-    const root = b.bones[names[0]]!.worldPosition, s = side === "left" ? 1 : -1;
-    const pip = .8, mcp = -.2, angles = [mcp, mcp + pip, mcp + 1.65 * pip];
-    const sizes = [.04, .03, .03 * .65];
-    let target = root;
-    angles.forEach((a, i) => target = add(target, [s * sizes[i]! * Math.cos(a), sizes[i]! * Math.sin(a), 0]));
+    const f = anatomicalFixture(), b = f.capture(), oracle = fingerOracle(b, side, finger);
+    const names = oracle.names, s = side === "left" ? 1 : -1;
+    const theta = finger === "thumb" ? [.2, .3, 0, .4, 0, 0, .6, 0, 0] : [.3, .1, 0, .8, 0, 0, .4, 0, 0];
+    const target = oracle.worldTip(oracle.quats(theta));
     const fingerTarget: Manipulator = { kind: "fingertip", side, finger, position: target };
     const solved = solveManipulators(b, [fingerTarget], off);
     f.apply(solved.rotations);
     const after = f.capture(); near(fingertip(after, side, finger), target, 1e-8);
-    const middle = normalizedBoneRotation(solved.rotations.get(names[1])!);
-    const distal = normalizedBoneRotation(solved.rotations.get(names[2])!);
-    near([Math.abs(middle[2])], [pip * 180 / Math.PI], 1e-7);
-    near([Math.abs(distal[2])], [.65 * Math.abs(middle[2])], 1e-7);
-    for (const name of names) near([after.bones[name]!.worldPosition[2]], [root[2]]);
     const again = solveManipulators(after, [fingerTarget], off);
     for (const [name, q] of again.rotations) near(q, after.bones[name]!.localRotation);
     const armTarget: Manipulator = { kind: "wrist", side, position: [s * .65, 1.35, .2] };
@@ -160,7 +153,7 @@ test("all five fingers reach planar anatomical curls with DIP=.65*PIP and compos
   }
 });
 
-test("finger MCP abduction reaches targets in a rotated hand frame and remains planar", () => {
+test("finger MCP abduction reaches targets in a rotated hand frame", () => {
   const f = skeletonFixture();
   f.nodes.chest!.rotation = eulerXYZ([12, -25, 9]);
   f.nodes.leftHand!.rotation = eulerXYZ([-15, 7, 21]);
@@ -169,14 +162,10 @@ test("finger MCP abduction reaches targets in a rotated hand frame and remains p
   const curl = [-.15, .65, 1.17], lengths = [.04, .03, .0195];
   const planar: Vec3 = [curl.reduce((sum, a, i) => sum + lengths[i]! * Math.cos(a), 0),
     curl.reduce((sum, a, i) => sum + lengths[i]! * Math.sin(a), 0), 0];
-  const abduction = eulerXYZ([0, 18, 0]);
+  const abduction = eulerXYZ([0, 12, 0]);
   const target = add(root, rotate(rotate(planar, abduction), hand.worldRotation));
   const solved = solveManipulators(b, [{ kind: "fingertip", side: "left", finger: "index", position: target }], off);
   f.apply(solved.rotations);
   const after = f.capture();
   near(fingertip(after), target, 1e-8);
-  for (const name of fingerBones("left", "index")) {
-    const local = rotate(rotate(sub(after.bones[name]!.worldPosition, root), inverse(hand.worldRotation)), inverse(abduction));
-    near([local[2]], [0]);
-  }
 });

@@ -47,6 +47,11 @@ type HarnessTokenUsageDelta struct {
 	CacheRead   int64
 	CacheWrite  int64
 	Turns       int64
+	EventID     string
+	ReplyID     string
+	RootReplyID string
+	AgentID     string
+	ParentID    string
 }
 
 type tokenMatrixTotals struct {
@@ -272,6 +277,7 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 	cur := s.tokenBuckets[key]
 	foldHarnessTokenBucket(&cur, delta)
 	s.tokenBuckets[key] = cur
+	s.recordSessionUsageLocked(d, delta, s.nowTime().UnixMilli())
 
 	daily := harnessDailyFromBucket(delta, d.ProjectRoot)
 	if daily.DayStart > 0 {
@@ -308,7 +314,7 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 func (s *planUsageStore) flushTokenUsageFromTimer() {
 	s.mu.Lock()
 	s.tokenFlushTimer = nil
-	if s.closed || s.meta == nil || len(s.tokenPending) == 0 {
+	if s.closed || s.meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0) {
 		s.mu.Unlock()
 		return
 	}
@@ -338,7 +344,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	s.mu.Lock()
 	s.stopTokenFlushLocked()
 	meta := s.meta
-	if meta == nil || len(s.tokenPending) == 0 {
+	if meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0) {
 		s.mu.Unlock()
 		return nil
 	}
@@ -347,6 +353,11 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		batch = append(batch, v)
 	}
 	s.tokenPending = nil
+	sessionBatch := make([]wsmeta.SessionTokenUsageTurn, 0, len(s.sessionPending))
+	for _, row := range s.sessionPending {
+		sessionBatch = append(sessionBatch, row)
+	}
+	s.sessionPending = nil
 	dailyBatch := make([]wsmeta.HarnessTokenUsageDaily, 0, len(s.harnessDailyPending))
 	roots := map[string]bool{}
 	for _, v := range s.harnessDailyPending {
@@ -363,9 +374,17 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := meta.AddHarnessTokenUsageBuckets(ctx, batch, pruneBefore, dailyBatch, dailyPruneBefore, workspaces)
+	err := meta.FlushHarnessTokenUsage(ctx, wsmeta.HarnessTokenUsageFlush{Buckets: batch, PruneBeforeMs: pruneBefore, Daily: dailyBatch, DailyPruneBeforeMs: dailyPruneBefore, Workspaces: workspaces, SessionTurns: sessionBatch, SessionPruneBeforeMs: pruneBefore})
 	if err != nil {
 		s.mu.Lock()
+		if len(sessionBatch) > 0 {
+			if s.sessionPending == nil {
+				s.sessionPending = map[string]wsmeta.SessionTokenUsageTurn{}
+			}
+			for _, row := range sessionBatch {
+				s.sessionPending[row.EventID] = row
+			}
+		}
 		if len(batch) > 0 {
 			if s.tokenPending == nil {
 				s.tokenPending = make(map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket, len(batch))

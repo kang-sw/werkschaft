@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 46d59e0934f659ad
 sage-review-completeness-reviewed: 46d59e0934f659ad
+completed: 2026-12-11
 ---
 
 # Preview Card Region Capture, Floating Note Mention, and HTML DOM Lineage
@@ -134,9 +135,64 @@ sage-review-completeness-reviewed: 46d59e0934f659ad
 3. **Preview card region capture overlay & shared popover (`internal/wsdashboard/assets/preview.js` + CSS + i18n)**: camera button on `image` and `frame` cards (session explorer, session gallery, global gallery), crosshair drag + 8+1 handle resize/move box, image `<canvas>` cropper, Electron `capturePage(rect)` vs browser fallback with `(3341)` capture hygiene, `BoardPopupComposer.shared(...)` note popover with the `(3343)` additive content slot (`internal/wswhiteboard/assets/board-popup-composer.js` + `page-bpc.css`), `(3344)` camera-action availability, 11-locale i18n keys. Pure geometry/scale/lineage-sanitization logic lives in `agents-plugin-tool/frontend/src/preview-region-capture.ts` (+ `.test.ts`), lazy-imported as the generated `.mjs` by `preview.js` on first camera-mode open (`(3339)`).
 4. **Inline chat composer integration (`internal/wsdashboard/assets/capsules.js`, `dashboard-composer*.js|css`)**: `window.WsComposer.addPreviewRegionCapture(...)` routing optional image `File` through `addFiles` as a capsule-owned image counted by `allNums()` (`(3342)`) and inserting an inline `capture`-kind `wsc-capsule` mention badge (`(3338)`) into `div.wsc-editor` with click-to-edit note, the `(3338)` capsule/image removal lifecycle, and the `(3338)` deterministic `inlineSend()` block.
 
+### Result (3672c2e9dd) - 2026-12-11
+
+Landed on `impl/develop/thud-pound-carat` (`b30bfca530..3672c2e9dd`). The leaves shared one contract (spine S1–S6: rect units/scaling, lineage request/response, TS exports, composer API, capsule payload and send block, i18n/bundle placement).
+
+- **Electron shell** (`052ad45aa3`): `capture.cjs` `captureRect` scales a supplied integer page-CSS-px rect by `getZoomFactor()` with outward floor/ceil rounding (`(3340)`). The `{}` full-page path is unchanged. Preload forwards `{rect:{x,y,width,height}}` only for a plain-object rect. `capture.rect.v1` is added to `BASE_FEATURES`. Preload, capture, and main tests were updated.
+- **Capability DOM-lineage bridge** (`28c16916a7`): `fs_capability.go` adds the `(3336)` id-echo responder with the `(3337)` frame-side caps. HTML gets it before `</body>`. SVG gets an SVG-namespace `<script>` with a CDATA body, after `encoding/xml` validation; an unsafe SVG is served unmodified. CSP and sandbox are unchanged: no `allow-same-origin`, and `connect-src 'none'` stays. `fs_capability_lineage_test.go` covers the contract, the CSP, and XML well-formedness.
+- **Pure geometry module** (`41469c5875`, `5ec81ba1b2`): `frontend/src/preview-region-capture.ts` (+ `.test.ts`) provides rect clamp/adjust, outward rounding, intrinsic crop, capture scale, frame translation, and `(3337)` lineage sanitization. `5ec81ba1b2` re-applies the 3-class/120-char segment cap parent-side. The hashed `.mjs` is served through `preview_region_asset.go` and exposed as `data-preview-region-module` on the session and index pages (`(3339)` lazy import).
+- **Inline composer** (`e69f5ea7c1`): `WsComposer.addPreviewRegionCapture` and `WsComposer.openCaptureNote`, plus the `capture`-kind `wsc-capsule`. Its image is capsule-owned: counted by `allNums()`, with no `[Image #N]` marker text (`(3342)`). Removing the capsule drops its image, and removing the image downgrades the capsule to `image-removed`. The deterministic S5 `inlineSend()` block is implemented (`(3338)`). `BoardPopupComposer` gains the additive `target.content` slot (`.bpc-content`) and the plain-text `capture-note` kind, which refuses image paste (`(3343)`). All 11 locale tables are updated.
+- **Preview overlay** (`4a9d6a39c4`, `1f63f0ba66`): `assets/preview-region.js` and `dashboard-preview-region.css` are new bundle parts.
+  - Camera action on image and frame cards, hidden or disabled without a composer target (`(3344)`).
+  - Crosshair draw plus 8 handles and move.
+  - Image cards crop intrinsic pixels to PNG.
+  - Frame cards use Electron `capturePage(rect)` when the host has `capture.rect.v1`, otherwise the browser fallback badge.
+  - Frame lineage is correlated by pending id and capped.
+  - Native capture is serialized under a 2000 ms deadline with busy retry and cancellation, chrome is hidden during capture, and the latest-rect raster wins (`(3341)`).
+- **Review fixes** (`3672c2e9dd`): pointermove rendering is coalesced to one animation frame, with a read-then-write geometry snapshot. Capture clipping now walks every ancestor up to the document root, per axis, and across embedding frames. A cleared capture note stays cleared on reselect. The `.bpc-pop dashboard,whiteboard` CSS overlap is allowlisted with its rationale.
+
+Verification:
+- `cd agents-plugin-tool/desktop && npm test`: 667 tests, 664 pass, 0 fail, 3 skipped, at `052ad45aa3`. The desktop files are unchanged since then.
+- `cd agents-plugin-tool/frontend && npm run verify`: 2968 tests, 2965 pass, 0 fail, 3 skipped. `npm run build` built 55 bundles. `frontend/src` is unchanged since then.
+- At `3672c2e9dd`, with `WS_*`/`WERKSCHAFT_*` stripped (`env -i`):
+  - `go vet ./internal/wsdashboard` (default and `-tags browser`): clean.
+  - `go test -count=1 ./internal/wsdashboard`: ok (682.8s).
+  - `go test -race -count=1 ./internal/wsdashboard -run 'Capability|Lineage|PreviewRegion|Asset|SessionPage|Page'`: ok (161.9s).
+- At `1f63f0ba66`: `wswhiteboard` ok (299.8s) and `wsi18n` ok (6.8s). Neither package changed afterward.
+- Browser tests (`-tags browser`, Playwright 1.65.2), selector `PreviewRegion|ComposerCapture|BoardPopupComposer|PreviewEdit`: 22/22 region scenarios and 25/25 preview-edit scenarios pass, as do composer-capture and the live and standalone popup tests. Region coverage includes:
+  - image crop and HTML/SVG lineage
+  - stale or oversized replies dropped
+  - browser fallback badge and hidden chrome
+  - a rapid second adjustment winning
+  - ancestor clipping
+  - camera availability
+  - capsule and image removal lifecycle
+  - byte-identical serialization
+  - draft restore
+  - image paste refused in the note
+  - the existing whiteboard popover targets unchanged
+- Visual comparison: `/tmp/preview-region-leaf6/region-draw.png` and `/tmp/preview-region-leaf6/region-crop-note.png` vs `ai-docs/assets/mockups/261210/preview-region-capture/index.html`: match, except for two wording differences recorded below.
+
+Decisions:
+- Image cards emit no `DOM:` line (spine S5).
+- Global-gallery HTML cards render as source, because `classifyFSPreview` needs a session root, so they get no camera.
+- The rect chip reads `x, y · W×H unit`.
+- `TestSessionPageFollowsTheLanguageChoice` was repaired. Its "no `lang`" assertion went stale when base `df0c1c4138` intentionally added `lang`; it now asserts the locale matches `lang`.
+- The four pre-existing `Files*` browser harness failures (stubs missing `cards.icon`) are left alone. They are fixed on `develop` (`14404359c2`, `cfe594055d`).
+
+Minor visual drift, left open:
+- The note popover title is the file name; the mockup says "캡처 메모" ("capture note").
+- The Korean capsule badge reads "캡처" ("capture"); the mockup says "영역 멘션" ("region mention").
+
 ## Verification
 
 - Side-by-side visual & interaction comparison of the implemented overlay, floating `.bpc-pop` note popover, and capture flow against the approved mockup `ai-docs/assets/mockups/261210/preview-region-capture/index.html` (plus verifying the `(3312)` production delta: inline `wsc-capsule` mention badge mixed inside the chat editor flow).
 - `cd agents-plugin-tool/desktop && npm test` (preload, capture, native-bridges, main tests), with `capture.test.cjs` asserting the `(3340)` zoom scaling of a supplied rect and the unchanged `{}` full-page path.
 - `cd agents-plugin-tool/frontend && npm run verify` (`preview-region-capture.test.ts` covering rect clamp, intrinsic-pixel intersection, capture-scale derivation, and `(3337)` lineage sanitization).
 - `w5090` Go tests & `-race`: `internal/wsdashboard` (capability injection, CSP, asset/i18n integrity, browser tests covering image canvas crop, HTML iframe DOM lineage bridge, browser fallback badge, stale/superseded lineage responses dropped per `(3336)`, oversized lineage payloads capped per `(3337)`, capture-capsule removal dropping its image and image removal downgrading the capsule per `(3338)`, byte-identical inline `wsc-capsule` serialization naming `[Image #N]` once, the capsule-owned image surviving marker sync and draft restore and a removed linked image staying removed per `(3342)`, a rapid second adjustment yielding the latest-rect raster per `(3341)`, image paste refused in the capture note per `(3343)`, overlay chrome absent from the frame capture per `(3341)`, the camera action hidden/disabled without a composer target per `(3344)`, and existing whiteboard popover targets unchanged per `(3343)`) and `internal/wsi18n` (`keys_test.go`).
+
+
+## Resolution (2026-12-11)
+
+Phase 1 landed: Electron rect capture, capability DOM-lineage bridge, preview region overlay, inline composer capture capsule; lite review findings fixed.

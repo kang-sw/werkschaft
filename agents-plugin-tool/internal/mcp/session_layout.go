@@ -472,6 +472,7 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	}
 	// Drop any answer cached for a pruned key of the same name.
 	s.sublead.Delete(key)
+	s.boardExplorer.Delete(key)
 	s.policyParent.Delete(key)
 	s.playbookMarker.Delete(key)
 	s.clearLastTouched(key)

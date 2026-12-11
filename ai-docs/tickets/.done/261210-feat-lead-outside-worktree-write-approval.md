@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e6392e07f66effe7
 sage-review-completeness-reviewed: e6392e07f66effe7
+completed: 2026-12-11
 ---
 
 # Dashboard Approval Modal for Outside-Worktree `ws/fs.write` and `ws/fs.edit` on Top-Level Interactive Hosted Leads
@@ -136,3 +137,49 @@ Because `261210-feat-session-shared-scratchpad-dir` already restructures `server
     - Daemon state (`<cacheRoot>/dashboard/...`) and provider credential paths matched by `NewModelFileWriteProtection` are refused immediately with zero `ApprovalRequest`.
     - Symlink/reparse-point target escaping to a protected path or parent swap (TOCTOU) is rejected by `wsfs/files.go` + `wsfs/mutation_target.go`.
   - **Regression:** Existing `wsfs`, `mcp` (including scratchpad tests from `261210-feat-session-shared-scratchpad-dir` and `tools_golden`), `wsagent`, `werk`, and `wsdashboard` approval tests pass cleanly with `-race`.
+
+### Result (6465692666) - 2026-12-11
+
+**Landed** (`b30bfca530..6465692666` on `impl/develop/plot-duh-yarn`):
+
+- `8ec7c3f5e6` wsfs: `Files.ClassifyWrite` returns `WriteTargetDenied` / `WriteTargetInBoundary` / `WriteTargetOutside`. `Files.writable` reuses the same internal `classifyWrite`, so the check before the prompt and the check at mutation time share one guard order and cannot drift. `Files.ApprovedOutsideTarget` admits exactly one canonical target under workdir-write. It never admits a sibling, parent or child, and it never gets past the `.git`, Protection or link guards. Added `FileWriteSession.ApproveOutside`; when it is nil, the write is refused without a prompt.
+- `175ad3d4e2` mcp: `admitFileWrite` classifies a workdir-write call when `ApproveOutside` is wired.
+  - Denied: refused with zero prompts.
+  - Outside: the admission hold is released and the ws/do inner timer paused, then `ApproveOutside` prompts. It never reads or sets `doCall.approved`/`refusal` and never calls `binding.Approve`.
+  - On allow: the hold is reacquired and ctx and live authority re-checked. Read-only or revoked refuses; full proceeds with no approved target.
+  - The target is then re-classified. Denied refuses, InBoundary proceeds, and a changed canonical target refuses. Otherwise the exact target goes to `Files.ApprovedOutsideTarget` for the mutation, under the held authority.
+- `d9a7202ac0` werk: `Agent.ApproveOutsideFileCall` follows `permitMutation`'s barrier order: `approval_pending` (skipped on reask), ask, ctx and read-only re-check, `approval_dispatch`. It then marks the direct call explicit, or only that one inner call (`innerApproved`), so `recordMutation` admits it once. It never consults a prior `active.explicit` to skip the prompt.
+- `c4a72aecee` wsagent: added a daemon-owned `outsideWriteAnswers` registry and `conv.approveOutsideWrite`.
+  - Request ids are `fswrite-<hex>`. The preview is bounded to `{file_path, tool: ws/fs.*, bytes | edits}` with no raw content.
+  - The prompt is withdrawn when the call's ctx ends. Answers arrive through `/agents/<id>/approvals/<id>` via `answerApproval`.
+  - `daemonOwnedApproval` classifies the prompt in `clearApprovals` (`daemonApprovalsOnly`), the exec-cutover sweep, the AgY bypass sweep and both companion-permission loops. `recheckExecApprovals` still settles exec prompts only.
+  - `Record.topLevelInteractiveLead()` (`Lead && Parent == nil && CompanionRole == ""`) gates installation in `bindExternalLeadMCP` and `bindDurableMCP` (Werk goes through `outsideFileCallApprover`). Children, companions and unhosted bindings get no callback.
+  - The dashboard card renders through the existing `approvalText`; a railscript check was added and no JS changed.
+- `618de69406` (lite performance review fix): `Files.LexicallyInBoundary` lets the mcp classifier skip its filesystem pass for paths that lie under a write root as written. Ordinary in-worktree writes pay no extra Protection or EvalSymlinks scan. A worktree path that leaves the roots only through a link is still refused at mutation, with zero outside prompt.
+- `6465692666` (lite correctness review fix): Werk `invoke` now defers a correlated direct `fs.write`/`fs.edit` at workdir-write to admission. There it gets `ApproveFileCall` for an in-boundary target or the outside prompt otherwise, so an outside-target call gets exactly one prompt, per (3021). Read-only refusal and the full-authority, ws/do script, exec launch and uncorrelated paths are unchanged.
+
+**Verification** (Home Mac, `WS_*`/`WERKSCHAFT_*` stripped):
+
+- `go vet ./internal/{wsfs,mcp,werk,wsagent,wsdashboard}` and `go build ./...`: pass. gofmt is clean on the changed files.
+- `go test -race ./internal/wsfs`: ok.
+- `go test -race -timeout 30m ./internal/mcp`: ok at `175ad3d4e2` (1712s). Re-run at HEAD with `-timeout 40m`: ok (1418s).
+- `go test -race ./internal/werk`: ok at HEAD (28.1s). The new `direct_file_approval_test.go` drives `invoke` → correlated admission and asserts one prompt for outside writes, edits and reask, plus the in-boundary, read-only and full-authority cases.
+- `go test -race ./internal/wsagent`: ok at HEAD (367s).
+- `go test -race -run 'Rail|Approval' ./internal/wsdashboard`: ok.
+
+**Decisions:**
+
+- Werk direct file calls at workdir-write now ask at admission instead of before dispatch. The ticket's single-prompt rule needs this, and the admission hook `ApproveFileCall` already existed with the same barriers.
+- After an outside approval, full authority proceeds without an approved target. A re-classification that becomes InBoundary proceeds, and a changed target refuses.
+- A worktree link pointing outside the roots is refused without an outside prompt. This is the lexical prefilter, and it is consistent with the rule that symlink escapes stay rejected.
+- The preview reuses the existing `approvalText` (file_path, tool, byte or edit count), so no dashboard JS changed.
+
+**Omitted / residual:**
+
+- No end-to-end test through a live hosted process and the dashboard HTTP. Coverage is per layer: the mcp server with fake bindings, werk through `invoke`, and the wsagent conv broker and binding gate.
+- Werk restart behaviour is checked at the store level (OpenStore reload of the pending and dispatch barriers), not through a full recovered turn.
+- No dedicated test for provider-credential paths. The daemon-state path (`<cacheRoot>/dashboard`) is covered.
+- Earlier full-suite runs under heavy machine load produced unrelated failures that changed from run to run:
+  - wsagent: same-second expiry, `git rev-parse` "not a git repository", a `git` forkExec hang that stalled the suite into its 30m timeout, and one DATA RACE in `TestSwitchHarnessDurableRollbackPersistsDeferredRecordUpdate`, which passes 5/5 in isolation.
+  - wsdashboard: races at `lock_history.go:141` between companion tests and `loadLockProfiles`, plus a missing generated rig-studio asset.
+  - None of these stacks reference this diff. The final full wsagent run at HEAD passed.

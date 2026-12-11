@@ -18,6 +18,11 @@ async function until(page, what, fn, ms = 8000) {
 
 async function where(page, id) {
   return page.evaluate((rid) => {
+    // Persistence checks explicitly demand the otherwise lazy fold sources.
+    for (const group of document.querySelectorAll('#r-rail .wsbody, #r-rail .rwt')) {
+      window.WsRail.foldSource(group, 'arch');
+      window.WsRail.foldSource(group, 'del');
+    }
     const r = document.querySelector('#r-rail .rs[data-rid="' + rid + '"]');
     if (!r) return '';
     const fold = r.closest('.rended');

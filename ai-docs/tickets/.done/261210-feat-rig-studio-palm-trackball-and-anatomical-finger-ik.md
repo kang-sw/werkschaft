@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5e94dee1b8f26e00
+completed: 2026-12-11
 ---
 
 # Rig Studio view-independent palm trackball and strict anatomical finger/thumb IK constraints
@@ -129,6 +130,29 @@ During Rig Studio dogfooding (`ws-vrm-boy`, head-on camera facing the fingertips
   - Both left and right hands, transient FK mode and active IK cue retargeting mode.
 - From `agents-plugin-tool/frontend/`, run `npm run typecheck`, `npm test` (Node test runner), and `npm run build` separately (`agents-plugin-tool/frontend/package.json` scripts). Verify Go asset routes with `TestCompanionRigStudioAuthorAssetDevRoot` and `TestCompanionRigStudioAuthorModuleRoutes` in `agents-plugin-tool/internal/wsdashboard/companion_rig_studio_author_asset_test.go`.
 
+### Result (c13fd087cf) - 2026-12-11
+
+- `palmTilt(start, delta, forward, radius)` (`limb-handle-math.ts`) is now a view-independent trackball. Only the camera-plane part of the knob displacement counts. The rotation axis is `unit(cross(deltaScreen, forward))`, so horizontal drags rotate about camera up and vertical drags about camera right. The angle is `min(π, |deltaScreen| / stemLength)`, premultiplied in world space. A zero delta returns `start` exactly, and the gesture no longer uses a pivot point. `limb-viewport.ts` still applies axis/plane locks to the knob delta through `dragPosition`.
+- The shared ring closure (elbow swivel and palmRoll) now:
+  - locks `ringMode()` (`"ring"` when `|pressRay·axis| ≥ .05`, otherwise `"screen"`) once at press;
+  - passes the locked mode to every `ringAngle()` call;
+  - defers `a0` to the first valid sample, so the first emitted delta is exactly 0.
+- `rollAxis(wrist, elbow, palm, stem)` returns `unit(wrist − elbow)` and falls back to the palm direction and then the stem only when that is degenerate. palmRoll uses it. `cueHandRotation()`, `retargetIKCue()` and the transaction routing are unchanged.
+- Tests (`limb-handle-math.test.ts`, `limb-viewport.test.ts`, `limb-palm-frame.test.ts`) cover:
+  - head-on camera along the forearm, where horizontal and vertical drags give independent rotation axes, neither on X;
+  - identity on a stationary press;
+  - continuous, bounded rotation across the projected MCP pivot;
+  - undefined-press deferral and `.05` crossings in both directions, for roll and swivel;
+  - a roll axis equal to `wrist − elbow` with an offset MCP midpoint;
+  - left and right hands, with transient and cue-owned handles;
+  - real-fixture owned-cue writeback in VRM1 and VRM0 cue space.
+  The old point-swing tilt assertions were replaced because they encoded the superseded contract.
+- Verification:
+  - `npm run typecheck`: PASS.
+  - `npm test`: PASS (2982 passed, 3 Chromium/acceptance skips unrelated to this change).
+  - `npm run build`: PASS (bundle rebuilt).
+  - `go test ./internal/wsdashboard -run 'TestCompanionRigStudioAuthorAssetDevRoot|TestCompanionRigStudioAuthorModuleRoutes' -count=1` (WS_/WERKSCHAFT_ env stripped): PASS.
+
 ### Phase 2: Rest-relative anatomical 4-finger and dedicated Thumb IK constraints
 
 **Goals:**
@@ -149,3 +173,57 @@ During Rig Studio dogfooding (`ws-vrm-boy`, head-on camera facing the fingertips
   - Non-hand parent frame test verifying root local rotation uses captured `parentWorldRotation` rather than assuming `hand.worldRotation`.
   - VRM 0.x and VRM 1.0 basis preservation + unified Euler boundary test.
 - Full frontend build/unit suite + Rig Studio browser smoke verification (testing head-on palm tilt/roll and finger/thumb drags on externally supplied VRM `ws-vrm-boy.vrm` / `AvatarSample_M2.vrm` (not tracked under `agents-plugin-tool/`; provision before browser acceptance)).
+
+### Result (f3891c4df1) - 2026-12-11
+
+Commits: 1a6526c0f0 (type spine), 9d0ddf4c55 (rest capture), 69f5e36fdf (solver), b3270059e8 (browser smoke), f3891c4df1 (review fix).
+
+- **Rest frames (`fk-baseline.ts`, `limb-baseline.ts`):**
+  - `BaselineSnapshot.hands[side]` holds a `HandRest`: handedness (+1 left, −1 right), plus a unit `palmNormal` and an `across` axis (index → little) in the hand's rest-aligned frame.
+  - `HandRest.fingers[f].segments` holds rest child translations: middle in root, distal in middle, tip in distal.
+  - Both paths use one shared `deriveHandRest()`:
+    - `palmNormal = −handedness · unit(cross(unit(first + last knuckle), unit(last − first)))`. This gives palms-down for VRM1 and VRM0, left and right.
+    - `captureBaseline` derives the frame from pose-invariant local translations, or takes `BaselineSource.rest` when present.
+    - `limbBaseline` caches it once per humanoid from `node.position`, only when the finger roots are direct children of the hand. Otherwise capture derives it from world positions.
+  - Fewer than two knuckles leaves the side absent.
+- **Solver (`finger-ik.ts`; `solveFinger` in `multi-ik-solve.ts` delegates to it):**
+  - It solves in the captured root `parentWorldRotation` frame and writes local quaternions directly, so a non-hand parent is handled.
+  - Anatomical joint angles are the solver's coordinates, and output quaternions are composed only from axis-angle products. Clip Euler serialization stays at writeback.
+  - Each joint uses a right-handed frame (flexion F, splay S, rest direction D) with `q = R(F,b)·R(S,a)·R(D,c)`. Splay is the middle angle, so flexion up to 105° decodes uniquely.
+  - Four-finger bounds, in degrees:
+    - MCP: flexion [−15, 90], splay ±15·cos(max(0, flexion)), twist 0.
+    - PIP: [0, 105]. DIP: [0, 75]. Lateral bend and twist are 0 on both.
+  - Thumb:
+    - CMC: palmar abduction [0, 60] and flexion toward the little finger [−15, 55], with coupled pronation roll 0.4·abd + 0.3·max(0, flex). The roll sign turns the ulnar side toward −n′, so the pad faces the fingers. It is mirrored by handedness.
+    - MCP [−5, 55] and IP [−10, 75] are strict one-axis hinges, flexing toward 30° palmar from the ulnar direction.
+  - The optimizer is bounded projected Levenberg–Marquardt with an analytic Jacobian. The objective is tip error / chain length² + 1e-9 · |θ − θ_seed|²_W, where W prefers DIP ≈ .65·PIP.
+  - A bounded 5⁴ coarse escape search runs only for moves longer than 3% of chain length that the local solve leaves unreached.
+  - Seeds:
+    - `limb-transaction.ts` passes the last accepted solution as `SolveOptions.seed`. A finger without one seeds from the baseline.
+    - Bounds widen per solve to `[min(lo, θ_seed), max(hi, θ_seed)]`.
+    - Coupled splay widens only by the seed's excess over its envelope.
+    - Together these mean an out-of-range FK joint never moves further out and stays strict once back inside.
+  - An unchanged or already-converged goal returns the seed quaternions bit-exactly. This keeps the 5040-order transaction test exact.
+  - `fingerIKAvailable()` gates fingertip handle availability on a valid rest frame.
+- **Euler threshold:** `quaternionEulerXYZ()` in `bone-gizmo.ts` is the single XYZ extractor, with a clamped `m13` and the singular branch at |m13| ≥ 1 − 1e-12. Both `normalizedBoneRotation()` (VRM0 x/z conjugation kept) and `quatToEulerXYZ()` call it.
+- **Review fix (lite, Important):** locking the Phase 1 ring mode let a drag cross grazing incidence and flip roll or swivel by π. `RingMode` now records the side the press ray faced, and `ringAngle` skips samples from the other side, which holds the last angle.
+- **Tests:**
+  - `hand-rest.test.ts` and `limb-stage.test.ts` cover derivation, pose invariance, the cache and the Euler boundary.
+  - `finger-ik.test.ts` (71 tests) covers:
+    - all five fingers on both hands, for VRM1, VRM0 and a non-hand parent;
+    - targets behind the hand, through the palm, sideways and far away, which stay inside strict bounds with zero hinge bend/twist and come within a 5° brute-force grid optimum;
+    - reachable targets within 1e-8 m;
+    - thumb opposition versus an open thumb, with mirrored parity;
+    - 3 px continuity from a curled FK pose with DIP ≠ .65·PIP;
+    - an MCP baseline at −25° and the excess-splay case;
+    - bit-exact re-solve.
+  - Updated `multi-ik-solve.test.ts`: feasible-target reach replaces the superseded planar DIP = .65·PIP test, and the abduction test now uses 12°.
+  - Grazing-crossing tests for roll and swivel on both hands fail without the guard.
+  - The browser test gained head-on palm tilt and roll, plus index and thumb tip drags, for both hands.
+- **Verification:**
+  - `npm run typecheck`: PASS.
+  - `npm test`: PASS (3066 tests, 3063 passed, 0 failed, 3 existing Chromium acceptance skips).
+  - `npm run build`: PASS (54 bundles, 0 warnings).
+  - `go test ./internal/wsdashboard -run 'TestCompanionRigStudioAuthorAssetDevRoot|TestCompanionRigStudioAuthorModuleRoutes' -count=1` (WS_/WERKSCHAFT_ stripped): PASS.
+  - `go test -tags browser ./internal/wsdashboard -run '^TestCompanionRigStudioLimbHandlesBrowser$'` (Playwright 1.65.2, synthetic VRM): PASS, 21/21 scenarios.
+- **Not run:** browser acceptance on the real `ws-vrm-boy.vrm` / `AvatarSample_M2.vrm` avatars, which are not available on this machine. It is still open.

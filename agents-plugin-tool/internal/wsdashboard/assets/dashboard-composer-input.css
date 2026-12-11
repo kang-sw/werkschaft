@@ -245,3 +245,18 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .composer .cfoot-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; flex: none; min-width: 0; }
 .composer .cfoot-actions .cattach-foot { width: 24px; height: 24px; flex: none; border-radius: 6px; background: transparent; }
 .composer .cfoot-actions .cattach-foot:hover { background: var(--wb-wash); color: var(--wb-primary); }
+
+.wsc-capsule.wsc-capture { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; vertical-align: baseline; padding: 1px 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-fg); box-shadow: none; cursor: pointer; }
+.wsc-capture-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wsc-capture-camera { flex: none; font-size: 12px; }
+.wsc-capsule.wsc-capture.is-raster-omitted { color: var(--wb-muted-fg); background: var(--wb-muted); }
+.wsc-capture-remove { flex: none; border: 0; border-radius: 999px; padding: 0 3px; font: inherit; color: var(--wb-muted-fg); background: transparent; cursor: pointer; }
+.wsc-capture-remove:hover { color: var(--wb-fail); background: var(--wb-wash); }
+.capture-note-content { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 8px; background: var(--wb-muted); }
+.capture-note-chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.capture-note-chips > span { padding: 2px 7px; max-width: 100%; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); font: 10.5px/1.4 var(--wb-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capture-note-preview { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.capture-note-preview > img { width: 96px; max-height: 90px; object-fit: contain; border-radius: 7px; background: var(--wb-bg); }
+.capture-note-fallback { padding: 5px 8px; border-radius: 7px; font-size: 11px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); }
+.capture-note-lineage { min-width: 0; flex: 1; font: 10.5px/1.45 var(--wb-mono); color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.capture-note-lineage strong { display: block; margin-bottom: 3px; font-family: var(--wb-sans); color: var(--wb-primary); }

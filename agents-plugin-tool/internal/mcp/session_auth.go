@@ -216,7 +216,8 @@ type sessionStore struct {
 
 	// sublead memoizes each key's sub-lead marker read (key ->
 	// subleadCacheEntry); see subleadPlaybook.
-	sublead sync.Map
+	sublead       sync.Map
+	boardExplorer boardExplorerCache
 	// playbookMarker memoizes immutable render provenance, including absent markers.
 	playbookMarker sync.Map
 	// policyParent memoizes each key's policy-parent marker read (key ->

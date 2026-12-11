@@ -122,7 +122,8 @@
   // failures in a row (an older daemon without the route answers 404) it
   // stops until the stream opens again (boardStubStreamOpen). A stub whose
   // body already waits in the paced queue is not fetched again.
-  function boardStubLoadAll() {
+  // Evicted bodies are demand-only; idle prefetch would churn the LRU forever.
+  function boardStubLoadAll(includeEvicted, tried) {
     var st = stubSession();
     if (st.load) return st.load;
     if (st.fails >= STUB_FAILS) {
@@ -132,10 +133,11 @@
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
-      if (k !== null && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
+      if (k !== null && (!tried || !tried.has(k)) && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
+    if (tried) names.forEach(function (k) { tried.add(k); });
     var vpGen = BoardViewport.generation();
     var url = "/s/" + rid + "/board/topics?" + names.map(function (n) { return "name=" + encodeURIComponent(n); }).join("&");
     st.load = fetch(url, { credentials: "same-origin" }).then(function (r) {
@@ -146,7 +148,7 @@
       st.load = null; st.fails = 0;
       var n = boardStubInstall(ans && ans.topics || []);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
-      if (boardStubs().some(function (s) { var k = topicKey(s); return names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
+      if (boardStubs().some(function (s) { var k = topicKey(s); return (!virtualEvictedMeta.has(k) || st.want.has(k)) && names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
       return n;
     }, function () {
       if (stubState !== st || BoardViewport.generation() !== vpGen) return 0;
@@ -208,14 +210,14 @@
     var wanted = st.want.delete(t.name);
     st.filled++;
     if (!board || !board.contains(sec)) {
-      if (!sec.hasAttribute("data-overview-live")) { boardStubDocked(sec, node); return true; }
+      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); return true; }
       sec.removeAttribute("data-wb-stub");
-      virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
+      virtualInstallStub(t.name, node);
       vpInvVirtual(t.name);
       return sec;
     }
     sec.removeAttribute("data-wb-stub");
-    virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
+    virtualInstallStub(t.name, node);
     if (typeof wbUpdateInvalidateVirtual === "function") wbUpdateInvalidateVirtual(t.name);
     return wanted || (anchorSized.bounded && virtualIsNearNode(sec)) ? sec : true;
   }
@@ -325,23 +327,39 @@
   }
   // boardStubWait is the pending fill a jump to id waits for, the paced queue
   // flushed on arrival, or null when no stub is left to hold it.
-  function boardStubWait() {
-    if (!boardStubs().length) return null;
+  function boardStubWait(attempt) {
+    var tried = attempt && (attempt.stubTried || (attempt.stubTried = new Set()));
+    if (!boardStubs().some(function (s) { return !tried || !tried.has(topicKey(s)); })) return null;
+    if (attempt) attempt.stubPending = (attempt.stubPending || 0) + 1;
     var st = stubSession();
     if (st.wait) return st.wait;
-    var pending = st.wait = boardStubLoadAll().then(function (n) {
-      return stubCurrent(st, st.gen) ? (n || 0) + stubFlush() : 0;
+    var triedBefore = tried ? tried.size : 0;
+    var pending = st.wait = boardStubLoadAll(true, tried).then(function (n) {
+      return stubCurrent(st, st.gen) ? ((n || 0) + stubFlush() || (tried && tried.size > triedBefore ? 1 : 0)) : 0;
     });
     pending.then(function () { if (st.wait === pending) st.wait = null; });
     return pending;
+  }
+  // Explicit search drains distinct candidates; idle prefetch remains bounded.
+  function boardStubSearch() {
+    var attempt = {}, st = stubSession(), gen = st.gen, total = 0;
+    function drain() {
+      if (!stubCurrent(st, gen)) return Promise.resolve(total);
+      var pending = boardStubWait(attempt);
+      if (!pending) return Promise.resolve(total);
+      return pending.then(function (n) {
+        total += n || 0;
+        return n ? drain() : total;
+      });
+    }
+    return drain();
   }
   if (window.WsBoardVirtual) {
     var stubLazySearch = window.WsBoardVirtual.hydrateLazySearch;
     // Search reads collapsed bodies (searchRoots): stubs fill first.
     window.WsBoardVirtual.hydrateLazySearch = function () {
-      if (!boardStubs().length) return stubLazySearch();
-      return boardStubWait().then(function (n) {
-        return stubLazySearch().then(function (m) { return (n || 0) + (m || 0); });
+      return boardStubSearch().then(function (n) {
+        return stubLazySearch().then(function (m) { return n + (m || 0); });
       });
     };
     window.WsBoardVirtual.loadStubs = boardStubLoadAll;

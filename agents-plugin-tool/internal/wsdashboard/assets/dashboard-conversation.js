@@ -409,12 +409,14 @@
   // holds: its oldest entry is newer than box's newest, so entries between
   // them, missed while a stream was down, are in neither.
   function gapped(box, nbox) {
-    var last = box && box.lastElementChild;
-    while (last && (!last.getAttribute || !last.getAttribute("data-entry"))) last = last.previousElementSibling;
-    var first = nbox && nbox.firstElementChild;
-    while (first && (!first.getAttribute || !first.getAttribute("data-entry"))) first = first.nextSibling;
-    return !!(last && first && first.getAttribute("data-entry") > last.getAttribute("data-entry"));
+    var first = firstEntryEl(nbox);
+    return gappedKey(box, first && first.getAttribute("data-entry"));
   }
+  function gappedKey(box, oldest) {
+    var last = lastEntryEl(box);
+    return !!(last && oldest && oldest > last.getAttribute("data-entry"));
+  }
+
   // ENTRY_CAP bounds a conversation box while the user keeps it at the
   // bottom: three of the server's newest windows (its ring size, 50).
   // evictEntries drops the oldest entries past it and reports whether it
@@ -440,7 +442,7 @@
   }
   // Canonical transport inputs never come from the formatted, history-extended
   // live DOM. A full event establishes the shell and newest window; a delta
-  // must prove the same order and replace only complete single keyed rows.
+  // replaces complete single keyed rows and may advance the server window.
   var ENTRY_SLOT = /<!--ws-entry-row-(\d+)-->/g;
   function entryInputFull(html) {
     if (typeof html !== "string" || html.indexOf("<!--ws-entry-row-") >= 0) return null;
@@ -451,19 +453,19 @@
     if (Array.from(box.children).some(function (n) {
       var key = n.getAttribute("data-entry");
       if (!key || rows[key]) return true;
-      rows[key] = { html: n.outerHTML }; order.push(key);
+      rows[key] = { html: n.outerHTML, node: n }; order.push(key);
       n.replaceWith(doc.createComment("ws-entry-row-" + (order.length - 1)));
       return false;
     })) return null;
     var holder = doc.createElement("div"); holder.appendChild(src);
-    return { shell: holder.innerHTML, order: order, rows: rows };
+    return { shell: holder.innerHTML, order: order, rows: rows, shellNode: { node: holder }, entrySource: {} };
   }
   function entryRowNode(html, key) {
     if (typeof html !== "string" || html.indexOf("<!--ws-entry-row-") >= 0) return null;
     var src = frag(html), n = src.firstElementChild;
     return src.childNodes.length === 1 && n && n.getAttribute("data-entry") === key && !n.matches(".centries") && !n.querySelector(".centries") ? n : null;
   }
-  function entryInputPatch(base, ev) { return keyedInputPatch(base, ev, entryRowNode); }
+  function entryInputPatch(base, ev) { return entryInputDelta(base, ev); }
   function entryInputHTML(input) { return keyedInputHTML(input, ENTRY_SLOT); }
 
   // mergeEntriesRegion applies an entries region event: the title bar (its
@@ -479,12 +481,22 @@
       // have changed since page render (or an unparseable full). The swap owner
       // already bypasses this merge for equal hashes, preserving no-remount.
       if (next) next.order.forEach(function (key) {
-        if (!previous || (previous.rows[key] && previous.rows[key].html !== next.rows[key].html)) changed[key] = true;
+        if (!previous || !previous.rows[key] || previous.rows[key].html !== next.rows[key].html) changed[key] = true;
       });
-      if (box && next && previous && next.shell === previous.shell && keyedSame(next.order, previous.order)) {
+      // A full followed by a delta before this frame still owns gap detection.
+      // Only deltas descended from the displayed full can extend its history.
+      if (box && next && previous && ((next.delta && next.entrySource === previous.entrySource) || (next.shell === previous.shell && keyedSame(next.order, previous.order)))) {
+        if (next.shell !== previous.shell) {
+          var shell = next.shellNode && next.shellNode.node;
+          if (next.shellNode) next.shellNode.node = null;
+          if (!shell) { shell = doc.createElement("div"); shell.innerHTML = next.shell; }
+          var oldHead = el.querySelector(".thead"), newHead = shell.querySelector(".thead");
+          if (oldHead && newHead) { oldHead.replaceWith(newHead); fmtTimes(newHead); }
+        }
+        if (gappedKey(box, next.order[0])) { resetEntries(box); histReset(); }
         var incoming = doc.createElement("div"), have = entryKeys(box), floor = entryFloor(box);
         next.order.forEach(function (key) {
-          if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(entryRowNode(next.rows[key].html, key));
+          if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(keyedRowTake(next.rows[key], key, entryRowNode));
         });
         var inserted = mergeEntries(box, incoming, changed);
         inserted.forEach(sweepOutImgs); mermaid(inserted); math(inserted);
@@ -493,11 +505,10 @@
         emitAuditEvent("ws-entries-merged", { oldestAt: oldestA ? (oldestA.getAttribute("data-at") || "") : "", empty: !oldestA });
         return;
       }
-      html = next ? entryInputHTML(next) : html;
-      var src = frag(html), head = el.querySelector(".thead"), nhead = src.querySelector(".thead");
+      var src = next ? keyedInputNodes(next, "ws-entry-row-", entryRowNode) : frag(html), head = el.querySelector(".thead"), nhead = src.querySelector(".thead");
       var nbox = src.querySelector(".centries");
       if (!box || !nbox) {
-        el.innerHTML = html; restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
+        el.replaceChildren.apply(el, Array.from(src.childNodes)); restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
         var freshBox = entriesBox(), freshOld = firstEntryEl(freshBox);
         emitAuditEvent("ws-entries-merged", { oldestAt: freshOld ? (freshOld.getAttribute("data-at") || "") : "", empty: !freshOld });
         return;

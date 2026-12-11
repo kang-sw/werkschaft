@@ -28,7 +28,7 @@ async function pos(f,id,y=180,x=30){
 async function hasPos(f,id,y=180,x=30){await f.waitForFunction(({id,y,x})=>{const c=WsCards.list().find(c=>c.id===id);return c&&Math.abs(c.body.scrollTop-y)<2&&Math.abs(c.body.scrollLeft-x)<2;},{id,y,x});}
 async function child(f,id){const h=await f.locator('.bcard[data-card="'+id+'"] iframe').elementHandle();assert.ok(h);const fr=await h.contentFrame();await fr.waitForFunction(()=>document.readyState==='complete');return fr;}
 async function setFrame(fr){await fr.evaluate(()=>{window.scrollTo(70,420);document.querySelectorAll('.inner').forEach((el,i)=>{el.scrollTop=100+i;el.scrollLeft=20+i;el.dispatchEvent(new Event('scroll',{bubbles:false}));});});}
-async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2&&Math.abs(scrollX-70)<2&&document.querySelectorAll('.inner')[9].scrollTop===109);}
+async function hasFrame(fr){try{await fr.waitForFunction(()=>Math.abs(scrollY-420)<2&&Math.abs(scrollX-70)<2&&document.querySelectorAll('.inner')[9].scrollTop===109);}catch(e){console.error("Frame scroll diagnostic",await fr.evaluate(()=>({x:scrollX,y:scrollY,inner:[...document.querySelectorAll(".inner")].map(n=>n.scrollTop),ready:document.readyState})));throw e;}}
 // Page.evaluate has no default timeout for returned promises. Bound asynchronous
 // store probes so callback failures cannot consume the whole Go fixture budget.
 async function bounded(promise,label){
@@ -153,6 +153,52 @@ async function openFile(f,path,options={}){
   await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.scrollTop===180&&b.scrollLeft===30;});checks++;
   console.log('PASS (3) explorer inline preview A -> B -> A restores A');
   console.log('PASS explorer SPA reading state and different-file reset');
+  // Use the real preview card lifecycle with a body that scrolls independently.
+  let bodyFixture=true, shortBody=false;
+  await ctx.route(/\/fs\/(?:o?cap)\/.*\/scroll\.html(?:\?|$)/,r=>bodyFixture?r.fulfill({contentType:'text/html',body:
+   '<!doctype html><html><head><style>html{height:100%;overflow:hidden}body{margin:0;height:100%;overflow-y:auto}</style></head><body><div style="height:'+ (shortBody?'10':'5000') +'px">body scroll</div>'+bridge+'</body></html>'}):r.fallback());
+  await show(f,'p4');await cardReady(f,'p4');
+  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());
+  await cardReady(f,'p4');
+  let bodyFrame=await child(f,'p4');
+  assert.equal(await bodyFrame.evaluate(()=>getComputedStyle(document.body).overflowY),'auto');
+  await bodyFrame.evaluate(()=>{document.body.scrollTop=420;});
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.some(t=>t.y===420));
+  assert.equal(await bodyFrame.evaluate(()=>scrollY),0);
+  const refreshBody=async()=>{
+   await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());
+   await cardReady(f,'p4');
+   await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);
+   return child(f,'p4');
+  };
+  bodyFrame=await refreshBody();
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
+  shortBody=true;bodyFrame=await refreshBody();
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),0);
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
+  await f.evaluate(()=>{
+   window.clampedPassiveReports=0;
+   addEventListener('message',e=>{if(e.data?.wsPreviewScroll?.clamped)clampedPassiveReports++;});
+  });
+  await bodyFrame.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   delete document.hidden;
+   dispatchEvent(new Event('pagehide'));
+   dispatchEvent(new Event('scrollend'));
+   dispatchEvent(new Event('scroll'));
+  });
+  await f.waitForFunction(()=>clampedPassiveReports>=4);
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
+  shortBody=false;bodyFrame=await refreshBody();
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
+  await bodyFrame.evaluate(()=>{dispatchEvent(new WheelEvent('wheel'));document.body.scrollTop=180;});
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets[0]?.y===180);
+  // Clear the fixture target through user scroll before returning to window coverage.
+  await bodyFrame.evaluate(()=>{document.body.scrollTop=0;});
+  await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length);
+  bodyFixture=false;await refreshBody();checks+=3;
+  console.log('PASS independent body refresh, clamped deadline retains target, subsequent user scroll');
   console.log('STAGE HTML show');await show(f,'p4');await cardReady(f,'p4');console.log('STAGE HTML ready');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);console.log('STAGE HTML scroll');
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length===8);checks++;
   await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[data-pv-refresh]').click();});
@@ -196,6 +242,12 @@ async function openFile(f,path,options={}){
   // lifecycle hooks and verify the replacement frame inherits its reading state.
   await f.evaluate(()=>{
    window.scrollBindings=new Map();
+   window.ordinaryCapTrace=[];
+   const lifecycle=WsPanelCard.frameLifecycle;
+   WsPanelCard.frameLifecycle=(frame,unmount)=>{
+    if(frame.closest('#ordinary-scroll'))ordinaryCapTrace.push({unmount,eviction:!!frame.wbCapEvicting,mounted:document.querySelectorAll('iframe.doc-frame').length});
+    return lifecycle(frame,unmount);
+   };
    const bind=WsCards.frameBind,unbind=WsCards.frameUnbind;
    WsCards.frameBind=(c,f)=>{for(const [old,owner] of scrollBindings)if(owner===c)scrollBindings.delete(old);scrollBindings.set(f,c);return bind(c,f);};
    WsCards.frameUnbind=(c,f)=>{for(const [old,owner] of scrollBindings)if(owner===c&&(!f||old===f))scrollBindings.delete(old);return unbind(c,f);};
@@ -211,12 +263,20 @@ async function openFile(f,path,options={}){
   await f.locator('#ordinary-scroll iframe').waitFor({state:'attached'});
   ordinaryHandle=await f.locator('#ordinary-scroll iframe').elementHandle();
   let ordinary=await ordinaryHandle.contentFrame();await ordinary.waitForFunction(()=>document.readyState==='complete');await setFrame(ordinary);
-  await f.waitForFunction(()=>document.querySelector('#ordinary-scroll iframe').wbScrollCard?._panelFrameScroll?.y===420);
+  // The bridge sends a leading root/first-target report, then batches the
+  // complete nested-target LRU in rAF. A fold must wait for that acknowledgement
+  // before unbinding the old frame, otherwise it snapshots a partial report.
+  await f.waitForFunction(()=>{
+   const state=document.querySelector('#ordinary-scroll iframe').wbScrollCard?._panelFrameScroll;
+   return state?.y===420 && state.x===70 && state.targets.length===8 && state.targets.at(-1).y===109;
+  });
   await f.locator('#ordinary-scroll details').evaluate(el=>el.open=false);
   await f.locator('#ordinary-scroll div.mockup-frame').waitFor({state:'attached'});
   await f.locator('#ordinary-scroll details').evaluate(el=>el.open=true);
   await f.locator('#ordinary-scroll iframe').waitFor({state:'attached'});
-  ordinary=await (await f.locator('#ordinary-scroll iframe').elementHandle()).contentFrame();await hasFrame(ordinary);
+  ordinary=await (await f.locator('#ordinary-scroll iframe').elementHandle()).contentFrame();
+  console.log('ORDINARY CAP TRACE',JSON.stringify(await f.evaluate(()=>ordinaryCapTrace)));
+  await hasFrame(ordinary);
   await f.locator('#ordinary-scroll').evaluate(el=>{el.parentNode.moveBefore(el,el.parentNode.firstElementChild);});
   await hasFrame(ordinary);
   for(let i=0;i<4;i++){
@@ -225,7 +285,9 @@ async function openFile(f,path,options={}){
   }
   await f.locator('#ordinary-scroll').evaluate(el=>el.remove());
   await f.waitForFunction(()=>[...scrollBindings.keys()].every(f=>f.isConnected));checks++;
-  console.log('PASS ordinary unpinned mockup fold/unmount/remount');
+  const capTrace=await f.evaluate(()=>ordinaryCapTrace);
+  assert.equal(capTrace.filter(x=>x.eviction).length,0,'ordinary mockup restoration has no cap eviction');
+  console.log('PASS ordinary unpinned mockup fold/unmount/remount; cap evictions=0, peak mounted='+Math.max(...capTrace.map(x=>x.mounted)));
   let panelRev=1;
   await ctx.route('**/topic?*',r=>r.fulfill({json:{topics:[{name:'scroll-test',html:'<section class="topic" data-topic="scroll-test">'+article(true,panelRev)+article(false,panelRev)+'</section>'}]}}));
   await f.evaluate(html=>{const box=document.createElement('section');box.className='topic';box.dataset.topic='scroll-test';box.innerHTML=html;document.querySelector('#r-board').append(box);for(const a of box.querySelectorAll('article'))WsPanelCard.toggle(a.dataset.panel,'scroll-test',a);},article(true,1)+article(false,1));

@@ -356,10 +356,17 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
 	base := tools()
+	explorer := false
+	if applyMarker {
+		_, explorer = s.boardExplorerFor(s.connectionSessionKey(), markerEntry)
+	}
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
 		if !s.toolSchemaVisible(name) {
+			continue
+		}
+		if applyMarker && (name == whiteboardReadReferencedTool && !explorer || explorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call") {
 			continue
 		}
 		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
@@ -393,6 +400,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// Advertised to a hosted lead whose start-time snapshot enabled
 			// conv_history_access (the original five), and to companion-work
 			// (every read tool but conv.reveal, plus the read-only peeks).
+			continue
+		}
+		if name == whiteboardExploreTool && (!s.agentListed() || s.workerForwards()) {
 			continue
 		}
 		if isAgentTool(name) {
@@ -479,6 +489,16 @@ func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bo
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if entry.scope == roleLeaf && entry.parent != "" && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call" {
+		// Denial needs only the immutable marker. Validate the live parent once
+		// in whiteboardToolAccess when admitting one of the two board reads.
+		if boardKey, marked := s.sessions.boardExplorerBoardKey(key); marked && boardKey == entry.parent {
+			return nil, "board explorer sessions may only query the board and read referenced files"
+		}
+	}
+	if name == whiteboardExploreTool && !entry.isTopLevelLead() {
+		return nil, whiteboardLeadOnlyDenial(name)
+	}
 	if name == sessionCallUserTool && !entry.isTopLevelLead() {
 		return nil, "session.call_user requires a top-level lead session key"
 	}
@@ -532,7 +552,19 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 // every other spawned session is denied. subleadBoardFor memoizes marker reads,
 // so callers do not reopen the marker file on the interactive path.
 func (s *Server) whiteboardToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
-	if !isWhiteboardTool(name) || entry.isTopLevelLead() {
+	if !isWhiteboardTool(name) {
+		return nil, ""
+	}
+	if board, ok := s.boardExplorerFor(key, entry); ok {
+		if isBoardExplorerTool(name) {
+			return board, ""
+		}
+		return nil, whiteboardLeadOnlyDenial(name)
+	}
+	if name == whiteboardReadReferencedTool {
+		return nil, "whiteboard.read_referenced requires a board explorer session"
+	}
+	if entry.isTopLevelLead() {
 		return nil, ""
 	}
 	board, marked := s.subleadBoardFor(key, entry)

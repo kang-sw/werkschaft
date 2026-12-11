@@ -78,7 +78,7 @@
 .sb { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; min-width: 0; font-size: 12.5px; line-height: 1.3; padding: 0 2px; }
 .sb .i { width: 13px; height: 13px; }
 .sb-top { position: relative; flex-wrap: nowrap; padding: 0 2px; }
-.sb-ctx { --c: var(--wb-primary); display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 100%; position: relative; cursor: help; }
+.sb-ctx { --c: var(--wb-primary); display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 100%; position: relative; cursor: pointer; }
 .sb-ctx.warn { --c: var(--wb-warn); }
 .sb-ctx.d-hot { --c: var(--wb-hot); }
 .sb-ctx.crit { --c: var(--wb-fail); }
@@ -94,17 +94,11 @@
 .sb-segment { min-width: 0; background: var(--k); }
 .sb-bar .m-soft { position: absolute; pointer-events: none; z-index: 2; transform: translateX(-50%); }
 .sb-bar .m-soft { top: 0; bottom: 0; width: 2px; background: var(--wb-card); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-fg) 26%, transparent); }
-/* Secondary compaction milestones remain in the context tooltip. */
 .sb-ctx.warn .sb-bar, .sb-ctx.d-hot .sb-bar, .sb-ctx.crit .sb-bar { box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 85%, transparent), 0 0 4px color-mix(in srgb, var(--c) 65%, transparent), 0 0 9px color-mix(in srgb, var(--c) 35%, transparent); }
 .sb-tok, .sb-cache { flex: none; font: 600 11.5px/1 var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sb-native { opacity: .82; }
-.ctx-tip { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 40; width: max-content; min-width: 210px; max-width: min(280px, calc(100vw - 24px)); padding: 8px 10px; border-radius: 9px; background: var(--wb-fg); color: var(--wb-card); box-shadow: var(--wb-shadow-hi); font: 11.5px/1.45 var(--wb-sans); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .12s ease; }
-.sb-top:hover .ctx-tip, .sb-top:focus-within .ctx-tip { opacity: 1; visibility: visible; }
-.ctx-tip-grid { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-variant-numeric: tabular-nums; }
-.ctx-tip-grid span:nth-child(odd) { opacity: .78; }
-.ctx-tip-grid span:nth-child(even) { text-align: right; font-family: var(--wb-mono); font-weight: 700; }
 @container (max-width: 360px) { .sb-native { display: none; } .sb-pct { font-size: 14.5px; } }
-@media (prefers-reduced-motion: reduce) { .sb-bar .fill, .ctx-tip { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .sb-bar .fill { transition: none; } }
 
 /* ===== tabs ===== */
 .tabbar { display: flex; gap: 3px; background: var(--wb-muted); border-radius: 999px; padding: 3px; width: fit-content; }

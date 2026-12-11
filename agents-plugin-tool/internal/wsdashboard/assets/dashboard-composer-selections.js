@@ -153,6 +153,18 @@
     boardPopup = window.BoardPopupComposer.shared({
       document: doc, window: window, t: wsT,
       attachEditor: function (ta, target, api) {
+        if (target.kind === "capture-note") {
+          // Native textarea: no rich input adapters, file listeners, or marker insertion.
+          function changeNote() { api.onChange(); }
+          ta.addEventListener("input", changeNote);
+          return {
+            el: ta,
+            getValue: function () { return ta.value; },
+            setValue: function (v) { ta.value = v; },
+            focus: function () { ta.focus(); },
+            destroy: function () { ta.removeEventListener("input", changeNote); }
+          };
+        }
         var input = window.WsInput && window.WsInput.attach(ta, {
           keymap: "newline-only", voice: false,
           features: { markdown: true, capsules: true, mentions: true, topics: true, slash: true,
@@ -204,6 +216,7 @@
         return voice;
       },
       renderImages: function (container, target) {
+        if (target.kind === "capture-note") { mimgs = null; return; }
         mimgs = container;
         imgRenderSignature = "";
         renderImgs();
@@ -236,6 +249,7 @@
     boardPopup.getElement().addEventListener("drop", function (e) {
       var files = imageFiles(e.dataTransfer);
       if (!files.length) return;
+      if (boardPopup.currentTarget().kind === "capture-note") { e.preventDefault(); return; }
       e.preventDefault(); e.stopPropagation();
       addFiles(files, boardPopup.getTextarea());
       boardPopup.refreshAttachments();
@@ -504,3 +518,102 @@
       return !!(mpend && mpend.frame && root && root.contains && root.contains(mpend.frame));
     }
   };
+
+  // Capture notes use the shared popup but carry no board-note persistence.
+  function openCaptureNote(target) {
+    var popup = ensureBoardPopup(), finished = false;
+    if (popup.isOpen()) popup.close("switch");
+    function finish(apply, value) {
+      if (finished) return;
+      finished = true;
+      if (apply) { if (typeof target.onApply === "function") target.onApply(value); }
+      else if (typeof target.onCancel === "function") target.onCancel(value);
+    }
+    var noteTarget = {
+      key: target.key, kind: "capture-note", title: target.title, content: target.content,
+      value: typeof target.value === "string" ? target.value : "", anchorRect: target.anchorRect,
+      applyLabel: target.applyLabel || wsT("js.composer.capture.apply"),
+      placeholder: wsT("js.composer.capture.placeholder"),
+      onApply: function (state) { finish(true, state.text); },
+      onClose: function (state) { finish(false, state.reason); },
+      onDiscard: function () { finish(false, "discard"); }
+    };
+    popup.open(noteTarget);
+    var current = popup.currentTarget();
+    return { close: function (reason) {
+      if (!finished && popup.currentTarget() === current) popup.close(reason || "close");
+    } };
+  }
+  function addPreviewRegionCapture(spec) {
+    if (!rid) return { ok: false, reason: "no-session" };
+    var edit = inlineEditor();
+    if (!edit || !spec || typeof spec !== "object" || typeof spec.note !== "string" ||
+        (spec.image != null && (!(spec.image instanceof Blob) || spec.image.type !== "image/png" || !spec.image.size || spec.raster !== "ok")) ||
+        (spec.image == null && ["browser-fallback", "capture-failed"].indexOf(spec.raster) < 0) ||
+        (spec.card === "image" ? spec.lineageState !== "none" : ["ok", "unavailable"].indexOf(spec.lineageState) < 0)) return { ok: false, reason: "invalid" };
+    var c = boundedCapture(Object.assign({}, spec, { image: null }));
+    if (!c || spec.lineageState === "ok" && !c.lineage) return { ok: false, reason: "invalid" };
+    var wasHeld = holdSync, row;
+    holdSync = true;
+    try {
+      if (spec.image) {
+        var added = addFiles([spec.image], ctext, { capsule: true });
+        if (!added.length) return { ok: false, reason: "invalid" };
+        c.image = added[0]; c.raster = "ok";
+      }
+      row = edit.insertCapsule("capture", { anchor: "[capture:" + c.path + "]", capture: c });
+    } finally { holdSync = wasHeld; }
+    if (!row) return { ok: false, reason: "invalid" };
+    syncMarkers(); renderImgs(); queueDraft();
+    return { ok: true, key: row.key };
+  }
+  function captureNoteContent(c) {
+    var content = doc.createElement("div"), chips = doc.createElement("div");
+    content.className = "capture-note-content"; chips.className = "capture-note-chips";
+    [c.path, c.rect.x + ", " + c.rect.y + " · " + c.rect.width + "×" + c.rect.height + " " + (c.card === "image" ? "px" : "css px")].forEach(function (text) {
+      var chip = doc.createElement("span"); chip.textContent = text; chip.title = text; chips.appendChild(chip);
+    });
+    content.appendChild(chips);
+    var preview = doc.createElement("div"); preview.className = "capture-note-preview";
+    var image = imgs.find(function (it) { return it.n === c.image; });
+    if (image) {
+      var thumbnail = doc.createElement("img"); thumbnail.src = image.url;
+      thumbnail.alt = wsT("js.composer.capture.thumbnail"); preview.appendChild(thumbnail);
+    } else {
+      var fallback = doc.createElement("span"); fallback.className = "capture-note-fallback";
+      var rasterKeys = { "browser-fallback": "js.composer.capture.browser-fallback",
+        "capture-failed": "js.composer.capture.capture-failed", "image-removed": "js.composer.capture.image-removed" };
+      fallback.textContent = wsT(rasterKeys[c.raster] || rasterKeys["capture-failed"]); preview.appendChild(fallback);
+    }
+    if (c.card === "frame") {
+      var lineage = doc.createElement("div"); lineage.className = "capture-note-lineage";
+      var title = doc.createElement("strong"); title.textContent = wsT("js.composer.capture.lineage"); lineage.appendChild(title);
+      var chain = doc.createElement("div");
+      chain.textContent = c.lineage ? c.lineage.chain.concat(c.lineage.target).join(" > ") : wsT("js.composer.capture.unavailable");
+      lineage.appendChild(chain);
+      if (c.lineage && c.lineage.text) { var text = doc.createElement("div"); text.textContent = c.lineage.text; lineage.appendChild(text); }
+      preview.appendChild(lineage);
+    }
+    content.appendChild(preview);
+    return content;
+  }
+  if (ctext) ctext.addEventListener("wsc:capture-edit", function (e) {
+    var row = inlineRows("capture").find(function (r) { return r.key === e.detail.key; });
+    var c = row && boundedCapture(row.payload.capture);
+    if (!c) return;
+    openCaptureNote({
+      key: "capture-note:" + row.key, title: c.path.split(/[\\/]/).pop(), content: captureNoteContent(c), value: c.note,
+      anchorRect: e.detail.rect, applyLabel: wsT("js.composer.capture.apply"),
+      onApply: function (note) {
+        // The thumbnail or capsule may have been removed while editing.
+        var latest = inlineRows("capture").find(function (r) { return r.key === row.key; });
+        if (!latest) return;
+        inlineEditor().upsert("capture", row.key, Object.assign({}, latest.payload,
+          { capture: Object.assign({}, latest.payload.capture, { note: note }) }));
+        queueDraft();
+      }
+    });
+  });
+  window.WsComposer = Object.assign(window.WsComposer || {}, {
+    addPreviewRegionCapture: addPreviewRegionCapture, openCaptureNote: openCaptureNote
+  });

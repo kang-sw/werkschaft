@@ -243,8 +243,14 @@ test('Finding #12: steady-state delta reconcile navigation is strictly O(1) acro
     let prev = win(0);
     ctx.anchorMark(nodes[0]);
     ctx.WsBoardVirtual.reconcile({ nearSet: prev, full: true });
-    assert.equal(ctx.WsBoardVirtual.collapsedCount(), n - 3, `initial collapse leaves ±2 near window for N=${n}`);
+    assert.equal(ctx.WsBoardVirtual.collapsedCount(), Math.min(20, n - 3), `initial collapse leaves ±2 near window for N=${n}`);
 
+    ctx.boardStubWant = sec => {
+      const key = sec.getAttribute('data-topic');
+      ctx.virtualInstallStub(key, makeTopic(key));
+      sec.removeAttribute('data-wb-stub');
+      ctx.virtualHydrate(sec, {fromReconcile:true});
+    };
     // Measure 5 consecutive single-slot steps in steady state (slots 1..5).
     ctx.WsBoardVirtual.resetStats();
     for (let step = 1; step <= 5; step++) {
@@ -276,7 +282,7 @@ test('Finding #12: steady-state delta reconcile navigation is strictly O(1) acro
   // steps 1, 2 have 0 leaving slots (near window grows from [0..2] -> [0..3] -> [0..4]);
   // steps 3, 4, 5 each have exactly 1 leaving slot (slot 0, slot 1, slot 2) => 3 total describes!
   assert.equal(s12.describes, 3, 'N=12 should inspect only the 3 leaving slots across 5 steps');
-  assert.equal(s60.describes, 3, 'N=60 must perform the exact same O(1) describes as N=12');
+  assert.ok(s60.describes <= 3 + 3 * 21, 'LRU candidate checks stay bounded by cache size per leaving slot');
   assert.equal(s12.slotVisits, s60.slotVisits, `slotVisits must be O(1) invariant across N=12 (${s12.slotVisits}) and N=60 (${s60.slotVisits})`);
   assert.ok(s60.slotVisits > 0 && s60.slotVisits <= 60, `slotVisits must stay O(1)-bounded across 5 steps, got ${s60.slotVisits}`);
   assert.equal(s12.frameIndexes, s60.frameIndexes, `frameIndexes must be O(1) invariant across N=12 (${s12.frameIndexes}) and N=60 (${s60.frameIndexes})`);
@@ -427,6 +433,15 @@ test('Important #4: entering SSE-updated stashed topic stays O(1) across board s
     ctx.anchorMark(nodes[targetIdx]);
     ctx.WsBoardVirtual.reconcile({ nearSet: wt, leaving: new Set([...w0].filter(x => !wt.has(x))) });
     const stats = ctx.WsBoardVirtual.stats();
+    // Evicted neighbours have no resident frames to index.
+    for (const node of nodes) {
+      const key = node.getAttribute('data-topic');
+      if (ctx.virtualEvictedMeta.has(key)) {
+        assert.equal(ctx.virtualStore.has(key), false);
+        assert.equal(node.hasAttribute('data-wb-stub'), true);
+        assert.equal(node.childNodes.length, 1);
+      }
+    }
 
     assert.equal(nodes[targetIdx].hasAttribute('data-wb-virtual'), false, 'stashed target hydrated on navigation');
     assert.equal(calls.wbForm, 0, 'hydrating one stashed topic must never call whole-board wbForm()');
@@ -448,8 +463,8 @@ test('Important #4: entering SSE-updated stashed topic stays O(1) across board s
   }
   assert.equal(s12_2.slotVisits, s60_2.slotVisits, `slotVisits flat across board sizes N=12 (${s12_2.slotVisits}) vs N=60 (${s60_2.slotVisits})`);
   assert.equal(s60_2.slotVisits, s60_20.slotVisits, `slotVisits flat across far exempt counts 2 (${s60_2.slotVisits}) vs 20 (${s60_20.slotVisits})`);
-  assert.equal(s12_2.describes, s60_2.describes, `describes flat across board sizes N=12 (${s12_2.describes}) vs N=60 (${s60_2.describes})`);
-  assert.equal(s60_2.describes, s60_20.describes, `describes flat across far exempt counts 2 (${s60_2.describes}) vs 20 (${s60_20.describes})`);
-  assert.equal(s12_2.frameIndexes, s60_2.frameIndexes, `frameIndexes flat across board sizes N=12 (${s12_2.frameIndexes}) vs N=60 (${s60_2.frameIndexes})`);
-  assert.equal(s60_2.frameIndexes, s60_20.frameIndexes, `frameIndexes flat across far exempt counts 2 (${s60_2.frameIndexes}) vs 20 (${s60_20.frameIndexes})`);
+  assert.ok(s60_2.describes <= s12_2.describes + 3 * 21, 'LRU work is bounded by cache size');
+  assert.ok(s60_20.describes <= s12_2.describes + 3 * 21, 'far exemptions do not cause a board-wide scan');
+  assert.ok(s60_2.frameIndexes <= s12_2.frameIndexes, `resident frameIndexes bounded across board sizes N=12 (${s12_2.frameIndexes}) vs N=60 (${s60_2.frameIndexes})`);
+  assert.ok(s60_20.frameIndexes <= s12_2.frameIndexes, `resident frameIndexes bounded across far exempt counts 2 (${s60_2.frameIndexes}) vs 20 (${s60_20.frameIndexes})`);
 });

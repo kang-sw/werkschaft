@@ -6,10 +6,29 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
+
+// accumulateFinalReply appends one final reply block to the running turn
+// reply. A harness emits a turn's final text as several blocks — a report
+// before a tool call, then a sign-off — and a last-wins write would deliver
+// only the last one. Pure whitespace blocks are ignored so an empty final
+// event never erases what the turn already accumulated; distinct blocks join
+// with a blank line. The turn's own start and settlement own the resets.
+func (c *conv) accumulateFinalReply(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if c.reply == "" {
+		c.reply = text
+		return
+	}
+	c.reply += "\n\n" + text
+}
 
 func (c *conv) handle(ev Event) {
 	if ev.boundaryGate != nil {
@@ -41,7 +60,7 @@ func (c *conv) handle(ev Event) {
 		c.r.opts.OnCompanionFilesWritten(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey)
 	}
 	if !quiet && len(ev.TokenUsages) > 0 {
-		c.emitTokenUsages(ev.TokenUsages)
+		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
 	}
 	switch {
 	case ev.LineEnd:
@@ -93,7 +112,7 @@ func (c *conv) handle(ev Event) {
 			c.holdForLever(false)
 		}
 		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !(quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq) {
-			c.reply = ev.Live.Text
+			c.accumulateFinalReply(ev.Live.Text)
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
 			c.replayCompactionSeq(*ev.Live, ev.Seq)
@@ -434,8 +453,9 @@ func (c *conv) handle(ev Event) {
 	}
 }
 
-// changed tells the daemon a lead's state outside its live snapshot moved
-func (c *conv) emitTokenUsages(deltas []TokenUsageDelta) {
+var tokenUsageDeliveryCounter atomic.Uint64
+
+func (c *conv) emitTokenUsages(seq uint64, deltas []TokenUsageDelta) {
 	fn := c.r.opts.OnTokenUsage
 	if fn == nil {
 		return
@@ -444,7 +464,7 @@ func (c *conv) emitTokenUsages(deltas []TokenUsageDelta) {
 	if c.r.opts.Now != nil {
 		now = c.r.opts.Now
 	}
-	for _, d := range deltas {
+	for i, d := range deltas {
 		d.ProjectRoot = c.rec.Root
 		if d.Harness == "" {
 			d.Harness = c.rec.Backend
@@ -462,10 +482,55 @@ func (c *conv) emitTokenUsages(deltas []TokenUsageDelta) {
 		if !ok || norm.Harness == "" || norm.Model == "" {
 			continue
 		}
+		norm.ReplyID = c.rec.ReplyID
+		norm.AgentID = c.rec.ReplyID
+		norm.ParentID = ""
+		if c.rec.Parent != nil {
+			norm.ParentID = c.rec.Parent.ReplyID
+		}
+		norm.RootReplyID = c.tokenUsageRootReplyID()
+		if seq > 0 {
+			norm.EventID = fmt.Sprintf("%s:%s:%d:%d", c.rec.ReplyID, c.rec.HolderID, seq, i)
+		} else {
+			norm.EventID = fmt.Sprintf("%s:d:%d:%d", c.rec.ReplyID, norm.At.UnixMilli(), tokenUsageDeliveryCounter.Add(1))
+		}
 		fn(norm)
 	}
 }
 
+// tokenUsageRootReplyID never locks another conversation during emission.
+// Resident parent edges are immutable; cold edges are already indexed under r.mu.
+func (c *conv) tokenUsageRootReplyID() string {
+	root := c.rec.ReplyID
+	if c.rec.Parent == nil {
+		return root
+	}
+	id := c.rec.Parent.ReplyID
+	seen := map[string]bool{root: true}
+	c.r.mu.Lock()
+	defer c.r.mu.Unlock()
+	for id != "" && !seen[id] {
+		seen[id] = true
+		root = id
+		if ancestor := c.r.convs[id]; ancestor != nil {
+			id = ancestor.tokenUsageParentID
+			continue
+		}
+		var parent *ParentRef
+		if rec, ok := c.r.closed[id]; ok {
+			parent = rec.Parent
+		} else if summary, ok := c.r.closedIndex[id]; ok {
+			parent = summary.state.Parent
+		}
+		if parent == nil {
+			break
+		}
+		id = parent.ReplyID
+	}
+	return root
+}
+
+// changed tells the daemon a lead's state outside its live snapshot moved
 // (pending approvals, the reported mode, the background task count).
 func (c *conv) changed(quiet bool) {
 	if !quiet {

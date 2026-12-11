@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -95,6 +96,8 @@ type Server struct {
 	leadDelegationGate *LeadDelegationGate
 	leadGateIdentity   leadGateIdentity
 	leadGateArtifacts  leadGateArtifacts
+	// whiteboardExploreTimer injects the sync window for deterministic tests.
+	whiteboardExploreTimer func(time.Duration) (<-chan time.Time, func())
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost

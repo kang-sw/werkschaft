@@ -103,6 +103,8 @@ func (s *sessionStore) subleadPlaybook(key string) (string, bool) {
 
 // subleadBoard is a marked sub-lead admitted to its top-level lead's board.
 type subleadBoard struct {
+	// explorer selects non-touching reads and never grants sub-lead writes.
+	explorer bool
 	// callerKey retains source-read authority when dispatch targets the owner's board.
 	callerKey string
 	// author is the marker's playbook name, the attribution of every log

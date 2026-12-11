@@ -9,4 +9,9 @@ function convoFrameAllowed() { return false; }
 function convoFrameSwap() {}
 function convoFramesSync() {}
 function convoFrameHeights() {}
+function frameCapCanMount() { return true; }
+function frameCapMount() {}
+function frameCapUnmount() {}
+function frameCapBand() {}
+function frameCapVisible() {}
 `

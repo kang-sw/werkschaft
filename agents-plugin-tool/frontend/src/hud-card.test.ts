@@ -83,3 +83,11 @@ test("model: state text, stats and overflow", () => {
   assert.equal(m.done, 3);
   assert.equal(m.failed, 1);
 });
+
+test("usage line: native rows omit it, non-native rows keep a dash slot until usage arrives", () => {
+  assert.equal(cardModel(node({ native: true, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cacheHitPct: 0, usd: 0.1, priced: true } }), deps).usage, null);
+  const absent = cardModel(node(), deps).usage;
+  assert.deepEqual([absent?.tokens, absent?.usd], ["\u2191 \u2014 / \u2193 \u2014", "\u2014"]);
+  const have = cardModel(node({ usage: { input: 12300, output: 4100, cacheRead: 35000, cacheWrite: 5000, cacheHitPct: 71.2, usd: 0.42, priced: false } }), deps).usage;
+  assert.deepEqual([have?.tokens, have?.cache, have?.usd], ["\u2191 12.3K / \u2193 4.1K", "js.agentusage.cache(71)", "~$0.42+"]);
+});

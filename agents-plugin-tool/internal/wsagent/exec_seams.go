@@ -295,7 +295,8 @@ func (c *conv) withdrawExecApproval(id string) {
 
 // recheckExecApprovals settles every waiting exec approval once the live
 // mode runs exec calls without a prompt. It runs in the loop, after each
-// permission change.
+// permission change. Outside-write prompts require an answer even in full mode;
+// admission re-verifies their authority after that answer.
 func (c *conv) recheckExecApprovals() {
 	if len(c.execAnswers) == 0 || !c.execImmediate() {
 		return
@@ -307,12 +308,11 @@ func (c *conv) recheckExecApprovals() {
 	}
 }
 
-// execApprovalsOnly returns the waiting prompts that are daemon-owned exec
-// approvals, oldest first.
-func (c *conv) execApprovalsOnly() []ApprovalRequest {
+// daemonApprovalsOnly returns the waiting daemon-owned prompts, oldest first.
+func (c *conv) daemonApprovalsOnly() []ApprovalRequest {
 	var out []ApprovalRequest
 	for _, a := range c.approvals {
-		if _, ok := c.execAnswers[a.ID]; ok {
+		if c.daemonOwnedApproval(a.ID) {
 			out = append(out, a)
 		}
 	}

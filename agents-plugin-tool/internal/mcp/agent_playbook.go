@@ -53,7 +53,10 @@ func parseAgentPlaybookSpawn(args map[string]any, item bool) (wsagent.AgentPlayb
 			return req, fmt.Errorf("%s: give cwd or worktree, not both", spawnPlaybookTool)
 		}
 	}
-	_, err := req.Validate()
+	ref, err := req.Validate()
+	if err == nil && ref.Stem == whiteboardExplorePlaybook {
+		err = fmt.Errorf("use whiteboard.explore to launch a board explorer")
+	}
 	return req, err
 }
 
@@ -93,6 +96,7 @@ type inlinePlaybookRender struct {
 	role            string
 	webResearchOnly bool
 	topLevelLead    bool
+	boardExplorer   bool   // only whiteboard.explore may set this
 	group           string // explicit tier group from the spec; "" keeps the playbook's role
 }
 
@@ -121,6 +125,10 @@ func requirePlaybookSize(name, group, size string) error {
 }
 
 func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+	return s.renderAgentPlaybookForExplorer(caller, ref, resolve, false)
+}
+
+func (s *Server) renderAgentPlaybookForExplorer(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error), explorer bool) (wsagent.AgentPlaybook, error) {
 	key := caller.PolicyKey
 	resources, err := s.resolveRsrcRoot("")
 	if err != nil {
@@ -150,7 +158,7 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 		}
 	}
 	entry, found := s.lookupSession(key)
-	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead()}
+	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead(), boardExplorer: explorer}
 	body, _, err := renderPlaybookBodyForCaller(s, key, profile, resources, ref.Stem, context,
 		caller.Config, "", "", lang.Value, overrides, ref.Size, false, &inline)
 	if err != nil {
@@ -168,6 +176,9 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 // Harness overlays may also declare tier metadata. A stable tier on an
 // overlay can reuse the binding already resolved for it.
 func (r *inlinePlaybookRender) loadPlaybook(name, harness, override string, load func(string) (wsrsrc.LoadedPlaybook, error)) (pb wsrsrc.LoadedPlaybook, destination, size string, err error) {
+	if name == whiteboardExplorePlaybook && !r.boardExplorer {
+		return pb, "", "", fmt.Errorf("use whiteboard.explore to launch a board explorer")
+	}
 	seen := map[string]bool{}
 	var lastTier string
 	for {

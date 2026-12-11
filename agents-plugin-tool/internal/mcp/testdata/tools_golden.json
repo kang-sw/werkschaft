@@ -799,7 +799,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Heavy jobs; fast: exec.shell/run. cmd=Bash (any OS) XOR exe+args. profile: SSH (exec.lock_profiles). sync_*,fetch_*,hold need profile; fetch_dest needs fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths (and fetch_dest) root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots if needed; priority=user jumps queue; job_breakaway=Windows.",
+    "description": "Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=exec.lock_profiles. sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (noise-sensitive benchmarks/full-machine timing or unavoidable OOM only); priority=user first; job_breakaway=Windows.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -1057,7 +1057,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file, 25 seconds). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.",
+    "description": "Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file, 25 seconds). For broad searches over large Git-tracked trees, narrow path or glob, or use git.search when listed. respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -2921,6 +2921,80 @@
     "name": "whiteboard.query"
   },
   {
+    "description": "Top-level lead only. A small read-only explorer reads your board and cited files, returning an English Summary, exact whiteboard.query commands, and Gaps. Prefer over whiteboard.query for broad sweeps; use whiteboard.query for known panel/entry/id fetches. Waits up to wait_sec, then returns async with agent_id; the report arrives by mail. Sync calls block ws/do; call directly or use async: true when batching.",
+    "inputSchema": {
+      "properties": {
+        "async": {
+          "description": "Return status async at once; the report arrives by mail.",
+          "type": "boolean"
+        },
+        "format": {
+          "description": "\"json\" for the structured result; text when omitted.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "What to find or reconstruct on the board.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "topic": {
+          "description": "Optional topic hint.",
+          "type": "string"
+        },
+        "wait_sec": {
+          "description": "Seconds to wait for an inline answer, 0..60; default 30. 0 acts as async: true.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session_key",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "name": "whiteboard.explore"
+  },
+  {
+    "description": "Board explorer only. Read a verbatim board-cited file (topics, panels, log, items, linked tickets) or a file under a cited mockup index.html directory. Images return image content; other files return UTF-8 text.",
+    "inputSchema": {
+      "properties": {
+        "byte_offset": {
+          "description": "Byte position within line offset; resume with next_byte_offset.",
+          "type": "integer"
+        },
+        "format": {
+          "description": "\"json\" for content plus cursor fields; text when omitted.",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "Text bytes per call; default 16384, max 65536 (2000 lines max).",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Lines to skip; default 0. Resume with next_offset.",
+          "type": "integer"
+        },
+        "path": {
+          "description": "The path as the board cites it; relative paths resolve against the lead's worktree root.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "whiteboard.read_referenced"
+  },
+  {
     "description": "Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.",
     "inputSchema": {
       "properties": {
@@ -3225,7 +3299,7 @@
     "name": "tracker.ui"
   },
   {
-    "description": "Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.",
+    "description": "Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.",
     "inputSchema": {
       "properties": {
         "command": {

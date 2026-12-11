@@ -321,6 +321,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.planUsage.credentials = d.credentials
 		d.planUsage.resolveAgy = opts.AgyCommand
 		d.planUsage.onAgyChange = d.refreshAccountView
+		d.planUsage.setSessionUsageWarmHook(d.sessionUsageWarmed)
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
 		startPricing(d.planUsage)

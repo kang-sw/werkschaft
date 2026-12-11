@@ -408,6 +408,8 @@
     if (!dialEl || dialEl.hidden || !dialCards.length || dialScrubbing) return;
     if (typeof pos !== "number" || !isFinite(pos)) return;
     var clamped = Math.max(0, Math.min(dialCards.length - 1, pos));
+    var idx = Math.max(0, Math.min(dialCards.length - 1, Math.round(pos)));
+    if (idx !== dialActive) boardDialMark(dialCards[idx]);
     dialApplyTrack(clamped);
     dialUpdateVtiers(clamped, dialVtierPos);
   }

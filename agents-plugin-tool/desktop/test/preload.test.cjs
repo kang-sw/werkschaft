@@ -290,6 +290,18 @@ test('bounded requests: notify clips and times out, drag checks the ticket, capt
   assert.deepEqual(plain(await refusing.exposed.wsDaemonNativeCapture.capture()), { ok: false, error: 'screenshot_unavailable' });
 });
 
+test('capture forwards a plain rect and sends an empty payload otherwise', async () => {
+  const h = load({ invoke: () => Promise.resolve({ ok: true }) });
+  const rect = Object.create(null);
+  Object.assign(rect, { x: 1, y: 2, width: 30, height: 40, ignored: true });
+  await h.exposed.wsDaemonNativeCapture.capture({ rect });
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAPTURE, { rect: { x: 1, y: 2, width: 30, height: 40 } }]);
+  for (const opts of [undefined, null, 1, 'capture', { rect: null }, { rect: [] }, { rect: 'capture' }]) {
+    await h.exposed.wsDaemonNativeCapture.capture(opts);
+    assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAPTURE, {}], JSON.stringify(opts));
+  }
+});
+
 test('the browser bridge sends { op, ...fields } and forwards states with an id', () => {
   const h = load();
   const browser = h.exposed.wsDaemonNativeBrowser;

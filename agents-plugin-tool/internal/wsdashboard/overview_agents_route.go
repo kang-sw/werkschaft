@@ -40,6 +40,7 @@ type overviewAgentGit struct {
 	Behind   *int   `json:"behind,omitempty"`
 }
 type overviewAgentItem struct {
+	Usage             *agentUsageSummary   `json:"usage,omitempty"`
 	ReplyID           string               `json:"replyId"`
 	Label             string               `json:"label"`
 	Role              string               `json:"role,omitempty"`
@@ -393,6 +394,7 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 		}
 		item.RSSBytes = p.d.holderTrace.cachedRSS(holder)
 	}
+	item.Usage = p.d.planUsage.cachedAgentUsage(id, 0)
 	return item, active
 }
 

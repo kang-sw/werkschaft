@@ -91,7 +91,9 @@ func (r *Runner) launchBatchItem(caller AgentCaller, item AgentBatchItem, render
 	var err error
 	switch {
 	case item.Playbook != nil && item.Spawn == nil:
-		res, err = r.agentSpawnPlaybook(caller, *item.Playbook, render, member)
+		playbook := *item.Playbook
+		playbook.Owned = nil // Batch members always use ordinary report ownership.
+		res, err = r.agentSpawnPlaybook(caller, playbook, render, member)
 	case item.Spawn != nil && item.Playbook == nil:
 		res, err = r.agentSpawn(caller, *item.Spawn, nil, member)
 	default:

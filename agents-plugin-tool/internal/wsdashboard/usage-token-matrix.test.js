@@ -38,6 +38,19 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
       return child;
     }
     get firstChild() { return this.children[0] || null; }
+    get classList() {
+      const el = this;
+      const names = () => (el.className || '').split(/\s+/).filter(Boolean);
+      return {
+        contains: name => names().includes(name),
+        toggle(name, force) {
+          const has = names().includes(name);
+          const want = force === undefined ? !has : !!force;
+          if (want !== has) el.className = want ? names().concat(name).join(' ') : names().filter(n => n !== name).join(' ');
+          return want;
+        }
+      };
+    }
     removeAttribute(name) { delete this.attributes[name]; }
     setAttribute(key, value) { this.attributes[key] = String(value); if (key === 'class') this.className = String(value); }
     getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attributes, key) ? this.attributes[key] : null; }
@@ -657,4 +670,41 @@ test('token view attributes follow active mode and clear on close', async () => 
     targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), null));
     pop.open(); await flush();
   }
+});
+
+test('hostless tokenViewD hands out View D without fetch, timers, or document listeners', async () => {
+  const env = makeEnv({ now });
+  let fetches = 0, intervals = 0;
+  env.window.fetch = () => { fetches++; return Promise.resolve({ ok: true, json: () => Promise.resolve({}) }); };
+  env.window.setInterval = () => { intervals++; };
+  const kit = env.window.WsUsage.tokenViewD(env.doc);
+  await flush();
+  assert.equal(fetches, 0);
+  assert.equal(intervals, 0);
+  assert.deepEqual(Object.keys(env.doc.events), []);
+  assert.deepEqual([...kit.harnesses.map(def => def.id).slice(0, 2)], ['claude', 'codex']);
+
+  const host = env.doc.createElement('div'), checks = env.doc.createElement('div');
+  const defs = kit.harnesses.slice(0, 2);
+  const table = kit.table({ host, checks, defs, pricing: { source: 'models.dev', asOf: '2026-11-01T00:00:00Z' },
+    state: { sortKey: 'total', descending: true, showZero: true, expanded: new Set() } });
+  const priced = { input: 100, output: 50, cacheRead: 300, cacheWrite: 50, turns: 2,
+    pricedUSD: 0.5, pricedTokens: 500, unpricedTokens: 0, unmatchedModelRows: 0 };
+  const unpriced = { input: 40, output: 10, cacheRead: 0, cacheWrite: 0, turns: 1,
+    pricedUSD: 0, pricedTokens: 0, unpricedTokens: 50, unmatchedModelRows: 1 };
+  const totals = kit.blankTotals();
+  kit.addTotals(totals, priced);
+  kit.addTotals(totals, unpriced);
+  table.paint([
+    { def: defs[0], window: { totals: priced, models: [] } },
+    { def: defs[1], window: { totals: unpriced, models: [] } }
+  ], totals, 'Total');
+  assert.equal(nodes(host, 'th').length, 10);
+  assert.equal(nodes(checks, '.up-tv-d-checks').length, 1);
+  assert.deepEqual(nodes(host, '.up-tv-d-row').map(row => row.getAttribute('data-harness')), ['claude', 'codex']);
+  assert.equal(table.priceText(unpriced, false), '—');
+  assert.equal(table.priceText(priced, false), '$0.50');
+  assert.equal(table.coverageText(totals), '90.9%');
+  const note = kit.priceNote(host, { source: 'models.dev', asOf: '2026-11-01T00:00:00Z' });
+  assert.equal(note.className, 'd-price-note');
 });

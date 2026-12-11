@@ -205,6 +205,9 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		done:         make(chan struct{}),
 		settleC:      make(chan struct{}),
 	}
+	if rec.Parent != nil {
+		c.tokenUsageParentID = rec.Parent.ReplyID
+	}
 	// A rehydrated owner's next turn must not reuse its last charged
 	// generation. Counters remain memory-only across parking and revival.
 	r.webResearch.mu.Lock()

@@ -4,6 +4,11 @@ package wsdashboard
 
 import "testing"
 
+func TestRailRowsStructuredSignalsAndNodeCache(t *testing.T) {
+	runNodeTestSuite(t, "frontend-rail-row-signals.test.js")
+	runNodeTestSuite(t, "testdata/rail-hold-dot.test.cjs")
+}
+
 // Real dispatch/reconnect/hidden-region code, with a small typed input stub.
 // Chromium exercises the real input parser and keyed DOM merger separately.
 func TestRailRowsClientRecovery(t *testing.T) {
@@ -40,7 +45,7 @@ check("only newest complete input applies",applied[1],["rail","two",{value:"ABC"
 s.msg("rail-rows",{hash:"invalid",valid:false});
 check("untrusted delta closes stream without applying",[s.closed,applied.length],[true,2]);
 advance(0);
-check("reconnect retains other hashes and opts in",sockets[1].url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("rail.old,head.kept")+"&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1");
+check("reconnect retains other hashes and opts in",sockets[1].url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("rail.old,head.kept")+"&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&rowdelta=2&display=1");
 // The new connection cannot use the previous one's canonical row baseline.
 sockets[1].msg("rail-rows",{hash:"premature",valid:true,add:"bad"});
 check("delta before first full is rejected",[sockets[1].closed,applied.length],[true,2]);

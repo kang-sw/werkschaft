@@ -300,8 +300,8 @@ func (c *conv) allowAgyBypassPending() {
 		return
 	}
 	for _, approval := range slices.Clone(c.approvals) {
-		if _, daemon := c.execAnswers[approval.ID]; daemon {
-			// The process never asked: recheckExecApprovals settles it.
+		if c.daemonOwnedApproval(approval.ID) {
+			// The waiting daemon call owns this answer, never the process.
 			continue
 		}
 		if c.cutoverRejects(approval.Tool) {

@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var doc = document, topicPickers = [], rawPasteArmed = false, rawPasteActive = false;
-  var kinds = { skill: true, topic: true, answer: true, "topic-note": true, mention: true, ticket: true, pick: true, console: true, panel: true, selection: true, mailbox: true };
+  var kinds = { skill: true, topic: true, answer: true, "topic-note": true, mention: true, ticket: true, pick: true, console: true, capture: true, panel: true, selection: true, mailbox: true };
   function wbTopicTarget(name) {
     if (typeof name !== "string" || !name) return "";
     var bytes;
@@ -495,6 +495,33 @@
       var start = point(selection[0]), end = point(selection[1]), r = doc.createRange(), sel = window.getSelection();
       r.setStart(start[0], start[1]); r.setEnd(end[0], end[1]); sel.removeAllRanges(); sel.addRange(r);
     }
+    function paintCapture(chip, payload) {
+      var c = payload && payload.capture || {}, r = c.rect || {};
+      var name = typeof c.path === "string" ? c.path.split(/[\\/]/).pop() : "";
+      var label = name + " · " + (Number.isSafeInteger(r.width) ? r.width : 0) + "×" + (Number.isSafeInteger(r.height) ? r.height : 0);
+      chip.classList.toggle("is-raster-omitted", !c.image);
+      chip.textContent = "";
+      var camera = doc.createElement("span"); camera.className = "wsc-capture-camera";
+      camera.setAttribute("aria-hidden", "true"); camera.textContent = "📷"; chip.appendChild(camera);
+      var text = doc.createElement("span"); text.className = "wsc-capture-label"; text.textContent = label; chip.appendChild(text);
+      var remove = doc.createElement("button"); remove.type = "button"; remove.className = "wsc-capture-remove";
+      remove.tabIndex = -1;
+      remove.title = typeof window.wsT === "function" ? window.wsT("js.composer.capture.remove") : "Remove capture";
+      remove.setAttribute("aria-label", remove.title); remove.textContent = "×"; chip.appendChild(remove);
+      remove.addEventListener("mousedown", function (e) { e.preventDefault(); e.stopPropagation(); });
+      remove.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation(); api.remove("capture", chip.getAttribute("data-wsc-key"));
+      });
+    }
+    // Delegate by key, so DOM snapshots and note/image updates keep editing live.
+    editor.addEventListener("click", function (e) {
+      var chip = e.target.closest && e.target.closest(".wsc-capture");
+      if (!chip || !editor.contains(chip) || e.target.closest(".wsc-capture-remove")) return;
+      var sel = window.getSelection();
+      if (sel && !sel.isCollapsed) return;
+      field.dispatchEvent(new CustomEvent("wsc:capture-edit", { bubbles: true,
+        detail: { key: chip.getAttribute("data-wsc-key"), rect: chip.getBoundingClientRect().toJSON() } }));
+    });
     function capsule(kind, id, label, key, payload) {
       var chip = doc.createElement("span"); chip.className = "wsc-capsule wsc-" + kind;
       chip.setAttribute("contenteditable", "false");
@@ -505,6 +532,7 @@
       }
       syncNavAttrs(chip, kind, id, key, payload);
       chip.textContent = (kind === "skill" ? "/" : kind === "topic" ? "#" : "") + label;
+      if (kind === "capture") paintCapture(chip, payload);
       return chip;
     }
     function render() {
@@ -842,6 +870,7 @@
               chip.setAttribute("data-wsc-label", label);
               chip.textContent = (kind === "skill" ? "/" : kind === "topic" ? "#" : "") + label;
             }
+            if (kind === "capture") paintCapture(chip, mark.payload);
             changed(before, "update");
             return mark;
           }

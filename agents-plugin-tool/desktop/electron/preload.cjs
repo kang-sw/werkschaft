@@ -203,8 +203,19 @@ function installNotify() {
 // capture-bridge.js.
 function installCapture() {
   const unavailable = { ok: false, error: 'screenshot_unavailable' };
-  const capture = () => request(CHANNELS.CAPTURE, {}, 15000, { ok: false, error: 'timeout' }, unavailable,
+  const isPlainObject = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === null || Object.getPrototypeOf(prototype) === null;
+  };
+  const capture = (opts) => {
+    const rect = opts && isPlainObject(opts.rect) ? opts.rect : null;
+    const payload = rect ? {
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    } : {};
+    return request(CHANNELS.CAPTURE, payload, 15000, { ok: false, error: 'timeout' }, unavailable,
     (result) => (result && typeof result === 'object' ? result : unavailable));
+  };
   expose('wsDaemonNativeCapture', Object.freeze({ capture }));
   try { document.dispatchEvent(new CustomEvent('ws-daemon-native-capture-ready')); } catch (e) {}
 }

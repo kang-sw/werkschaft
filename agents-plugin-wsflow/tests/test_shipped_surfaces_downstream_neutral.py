@@ -16,7 +16,9 @@ a real future leak is diagnosable from CI output alone.
 """
 
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Optional
@@ -104,6 +106,35 @@ def git_tracked_files(repo_root: Path):
         check=True,
     ).stdout
     return set(line for line in out.splitlines() if line)
+
+
+def has_git_checkout(repo_root: Path) -> bool:
+    """True when repo_root itself is a git checkout.
+
+    Probes the `.git` entry directly instead of running git: a normal repo
+    carries `.git/` as a directory, a linked worktree or submodule carries it
+    as a pointer file, and `exists()` covers both. Because the check never
+    asks git, an enclosing parent repository cannot spoof a plain directory
+    into passing, and no filesystem fallback walk is needed.
+    """
+    return (repo_root / ".git").exists()
+
+
+def require_git_checkout(repo_root: Path):
+    """Skip cleanly when repo_root is not a git checkout or git is missing.
+
+    Called from setUpClass before any git command. Non-git synced workspaces
+    (for example a remote build workspace that excludes `.git`) cannot answer
+    the tracked-file questions the guard needs, so the suite reports a skip;
+    real checkouts proceed untouched, and because git_tracked_files keeps
+    check=True, unexpected git errors still raise loudly there.
+    """
+    if not has_git_checkout(repo_root):
+        raise unittest.SkipTest(
+            f"requires a git checkout at {repo_root} (.git absent)"
+        )
+    if shutil.which("git") is None:
+        raise unittest.SkipTest("git executable not available on PATH")
 
 
 def iter_ticket_stems(tracked):
@@ -408,6 +439,7 @@ def classify_line(
 class ShippedSurfacesDownstreamNeutralTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        require_git_checkout(REPO_ROOT)
         cls.tracked = git_tracked_files(REPO_ROOT)
         cls.ticket_stems = iter_ticket_stems(cls.tracked)
         cls.ticket_date_prefixes = {
@@ -531,6 +563,69 @@ class ShippedSurfacesDownstreamNeutralTest(unittest.TestCase):
                 if reason:
                     failures.append(f"{path}:{lineno}: {reason}")
         self.assertEqual(failures, [], "\n" + "\n".join(failures))
+
+
+class GitCheckoutGuardTest(unittest.TestCase):
+    """Regression tests for the non-git skip guard above.
+
+    This class never skips: the guard machinery is meaningful in a git
+    checkout, a linked worktree, and a non-git synced workspace alike.
+    """
+
+    def test_has_git_checkout_requires_own_dot_git(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # A directory without its own .git is not a checkout, even when
+            # it sits next to a directory that is one: the probe must not
+            # walk up to an enclosing repository.
+            repo = tmp_path / "repo"
+            repo.mkdir()
+            (repo / ".git").mkdir()
+            plain = tmp_path / "plain"
+            plain.mkdir()
+            self.assertFalse(has_git_checkout(plain))
+            self.assertTrue(has_git_checkout(repo))
+
+    def test_has_git_checkout_accepts_dot_git_file(self):
+        # Linked git worktrees and submodules carry .git as a pointer file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".git").write_text("gitdir: /elsewhere/worktrees/x\n")
+            self.assertTrue(has_git_checkout(root))
+
+    def test_require_git_checkout_skips_non_git_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(unittest.SkipTest):
+                require_git_checkout(Path(tmp))
+
+    def test_main_class_guard_state_matches_checkout(self):
+        # The guard must only ever skip the git-dependent class. Run its
+        # suite in-process and assert on the skip ledger for whichever
+        # environment this run is in.
+        suite = unittest.TestLoader().loadTestsFromTestCase(
+            ShippedSurfacesDownstreamNeutralTest
+        )
+        result = unittest.TestResult()
+        suite.run(result)
+        git_checkout_available = (
+            has_git_checkout(REPO_ROOT) and shutil.which("git") is not None
+        )
+        if git_checkout_available:
+            # A real checkout runs every main-class test; nothing may skip.
+            self.assertEqual(
+                result.skipped,
+                [],
+                f"main class skipped in a git checkout: {result.skipped}",
+            )
+            self.assertGreater(result.testsRun, 0)
+        else:
+            # A non-git synced workspace reports a clean skip instead of
+            # erroring on the missing checkout.
+            self.assertTrue(
+                result.skipped,
+                "expected the git-dependent class to skip cleanly",
+            )
+            self.assertEqual(result.errors, [], f"{result.errors}")
 
 
 if __name__ == "__main__":
