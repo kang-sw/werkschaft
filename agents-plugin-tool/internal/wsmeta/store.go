@@ -46,6 +46,9 @@ const (
 	// still holds the database in locking_mode=EXCLUSIVE.
 	OpenRetryBound = 2 * time.Second
 
+	// OpenInitializationBound allows cold DDL and filesystem scanning to finish.
+	OpenInitializationBound = 30 * time.Second
+
 	// CheckpointIdle is how long the store must see no write before its
 	// background checkpoint folds the WAL into the database, away from any
 	// interactive action. wal_autocheckpoint is off.
@@ -153,18 +156,20 @@ func Open(dir string, opts Options) (*Store, error) {
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
 	s := &Store{dir: dir, path: path, db: db, opts: opts}
-	ctx, cancel := context.WithTimeout(context.Background(), OpenRetryBound)
+	ctx, cancel := context.WithTimeout(context.Background(), OpenInitializationBound)
 	defer cancel()
-	// locking_mode is first: WAL then keeps its index in heap memory and
+	// Initialization has headroom independent of the bounded busy retries.
+	// busy_timeout precedes any operation that can encounter another daemon.
+	// locking_mode precedes WAL: WAL then keeps its index in heap memory and
 	// never creates the -shm file, and no other process can open the
 	// database while this daemon holds it.
 	for _, stmt := range []string{
+		`PRAGMA busy_timeout=100`,
 		`PRAGMA locking_mode=EXCLUSIVE`,
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=NORMAL`,
 		`PRAGMA wal_autocheckpoint=0`,
 		fmt.Sprintf("PRAGMA journal_size_limit=%d", JournalSizeLimit),
-		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
 		if err := retry(ctx, func() error { _, err := db.ExecContext(driverCtx(ctx), stmt); return err }); err != nil {
@@ -207,8 +212,8 @@ func (s *Store) openError(stage string, err error) error {
 	if errors.Is(err, ErrNewerSchema) {
 		return fmt.Errorf("wsmeta %s: %w", s.path, err)
 	}
-	if isBusy(err) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("wsmeta %s is busy after %s (another daemon holds it); retry after it exits: %w", s.path, OpenRetryBound, err)
+	if isBusy(err) {
+		return fmt.Errorf("wsmeta %s is busy (another daemon may hold it); retry after it exits: %w", s.path, err)
 	}
 	return fmt.Errorf("wsmeta %s: %s: %w", s.path, stage, err)
 }
