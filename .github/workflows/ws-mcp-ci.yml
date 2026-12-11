@@ -251,11 +251,28 @@ jobs:
           path: agents-plugin-tool/internal
 
       - name: Run tests
+        timeout-minutes: 18
         env:
+          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
           WS_TEST_EMBEDDED_PACKAGES: "1"
           WS_REQUIRE_FRONTEND_BUILD: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
         run: bash scripts/ci-test-shard.sh ${{ matrix.args }}
+
+      - name: Dump shard watchdog logs on failure
+        if: failure() || cancelled()
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          logs="$RUNNER_TEMP/ci-shard-logs"
+          if [[ -d "$logs" ]]; then
+            cat "$logs/shard.log" || true
+            latest=$(ls -t "$logs"/*.log | sed '/\/shard[.]log$/d' | head -n 1) || true
+            tail -n 120 "$latest" || true
+            for log in "$logs"/*.log; do
+              awk '/^=== RUN/ {active[$3]=1} /--- (PASS|FAIL|SKIP):/ {delete active[$3]} END {for (test in active) print "=== RUN " test " (no completion recorded)"}' "$log"
+            done
+          fi
 
   lite:
     name: go test (ubuntu-latest, lite)

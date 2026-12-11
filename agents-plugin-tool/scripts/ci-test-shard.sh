@@ -37,6 +37,11 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+shard_deadline=$(( $(date +%s) + ${WS_SHARD_DEADLINE_SEC:-840} ))
+phase_tmp="$(mktemp -d)"
+trap 'rm -rf "$phase_tmp"' EXIT
+log_dir="${WS_SHARD_LOG_DIR:-$phase_tmp}"
+mkdir -p "$log_dir"
 
 # Synced checkouts can retain stale gitignored assets from earlier runs, so a
 # standalone run generates them on the test host before Go embeds them;
@@ -196,7 +201,7 @@ run_packages() {
     [[ -z "$pkg" ]] && continue
     pkgs+=("$pkg")
   done <<< "$selected"
-  exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+  run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
 }
 
 # Print top-level test names for `<pkg> I N` (one per line).
@@ -208,10 +213,10 @@ select_pkg_test_names() {
     echo "invalid shard selector: $pkg $index $count" >&2
     exit 2
   fi
-  local listed started=$SECONDS discovery_rc=0
-  shard_log "discovery $pkg start"
-  listed="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)" || discovery_rc=$?
-  shard_log "discovery $pkg end rc=$discovery_rc elapsed=$((SECONDS - started))s"
+  local listed discovery_rc=0
+  local discovery_log="$log_dir/discovery-${pkg##*/}.log"
+  supervise "discovery $pkg" "${WS_SHARD_DISCOVERY_TIMEOUT_SEC:-180}" "$discovery_log" go test ${lane_tag:+"$lane_tag"} -list . "$pkg" || discovery_rc=$?
+  listed="$(grep -E '^(Test|Example|Fuzz)' "$discovery_log" | LC_ALL=C sort)" || true
   (( discovery_rc == 0 )) || return "$discovery_rc"
   local names=()
   local name
@@ -244,7 +249,56 @@ test_bool_flags=" benchmem failfast fullpath short v "
 
 # Diagnostics go to stderr so discovery's captured stdout remains test names.
 shard_log() {
-  echo "[ci-test-shard] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >&2
+  local marker="[ci-test-shard] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
+  echo "$marker" >&2
+  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
+    echo "$marker" >>"$log_dir/shard.log"
+  fi
+}
+
+# File-backed output prevents descendants retaining stdout from blocking us.
+# Timeout cleanup never waits for a stuck child or for taskkill.
+supervise() {
+  local label="$1" budget="$2" output="$3"
+  shift 3
+  : >"$output"
+  local remaining=$((shard_deadline - $(date +%s))) started=$SECONDS pid rc=0 winpid
+  if (( remaining <= 0 )); then
+    shard_log "SHARD DEADLINE EXCEEDED before $label"
+    return 124
+  fi
+  (( budget > remaining )) && budget=$remaining
+  shard_log "$label start watchdog=${budget}s"
+  "$@" >"$output" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if (( SECONDS - started >= budget )); then
+      shard_log "WATCHDOG TIMEOUT $label pid=$pid"
+      if (( $(date +%s) >= shard_deadline )); then
+        shard_log "SHARD DEADLINE EXCEEDED during $label"
+      fi
+      if [[ -r "/proc/$pid/winpid" ]]; then
+        read -r winpid <"/proc/$pid/winpid" || true
+        taskkill //F //T //PID "$winpid" </dev/null >/dev/null 2>&1 &
+      fi
+      kill -KILL "$pid" 2>/dev/null || true
+      tail -n 120 "$output" >&2
+      grep '^=== RUN' "$output" | tail -n 20 >&2 || true
+      shard_log "$label end rc=124 elapsed=$((SECONDS - started))s"
+      return 124
+    fi
+    sleep 1
+  done
+  wait "$pid" || rc=$?
+  shard_log "$label end rc=$rc elapsed=$((SECONDS - started))s"
+  return "$rc"
+}
+
+run_go_phase() {
+  local rc=0
+  supervise "package tests" "${WS_SHARD_DEADLINE_SEC:-840}" "$log_dir/packages.log" "$@" || rc=$?
+  cat "$log_dir/packages.log"
+  exit "$rc"
 }
 
 # Accept Go's compound h/m/s durations, including fractional and subsecond units.
@@ -272,6 +326,8 @@ duration_seconds() {
 # flags), then run it from PKG's directory, as go test does, over batches of
 # NAMEs whose ^(...)$ regex stays within max_run_bytes. Every batch runs; the
 # exit status is the first failing batch's.
+run_binary() { cd "$1" && shift && exec "$@"; }
+
 run_test_batches() {
   local pkg="$1"
   shift
@@ -283,13 +339,14 @@ run_test_batches() {
   shift
   local go_args=("$@")
   local test_args=(-test.paniconexit0)
-  local arg name timeout=6m
+  local arg name timeout=6m verbose=0
   while (( $# > 0 )); do
     arg="$1"
     shift
     name="${arg#-}"
     name="${name#-}"
     name="${name%%=*}"
+    [[ "$name" == v && "$arg" != *=false ]] && verbose=1
     if [[ "$name" == timeout ]]; then
       if [[ "$arg" == *=* ]]; then timeout="${arg#*=}"; else timeout="${1:-}"; fi
     fi
@@ -311,19 +368,19 @@ run_test_batches() {
   done
 
   # Callers run this under `||`, where set -e is off: check each step.
+  (( verbose )) || test_args+=("-test.v")
   local tmp bin
-  tmp="$(mktemp -d)" || exit 1
-  trap 'rm -rf "$tmp"' EXIT
+  tmp="$phase_tmp/bin"
+  mkdir -p "$tmp" || exit 1
   bin="$tmp/shard.test$(go env GOEXE)" || exit 1
-  local started=$SECONDS compile_rc=0
-  shard_log "compilation $pkg start"
-  go test -c -o "$bin" "${go_args[@]}" "$pkg" || compile_rc=$?
-  shard_log "compilation $pkg end rc=$compile_rc elapsed=$((SECONDS - started))s"
+  local compile_rc=0
+  supervise "compilation $pkg" "${WS_SHARD_COMPILATION_TIMEOUT_SEC:-240}" "$log_dir/compilation-${pkg##*/}.log" go test -c -o "$bin" "${go_args[@]}" "$pkg" || compile_rc=$?
+  cat "$log_dir/compilation-${pkg##*/}.log"
   (( compile_rc == 0 )) || exit "$compile_rc"
   local timeout_s
   timeout_s="$(duration_seconds "$timeout")" || exit 2
   # Even an explicit Go timeout of zero must not disable the external bound.
-  local watchdog_s=$(( (timeout_s > 0 ? timeout_s : 360) + 60 ))
+  local watchdog_s="${WS_SHARD_BATCH_TIMEOUT_SEC:-$(( (timeout_s > 0 ? timeout_s : 360) + 60 ))}"
 
   local status=0 batch="" batches=0 rc
   local total="${#names[@]}"
@@ -334,35 +391,18 @@ run_test_batches() {
     if [[ -n "$batch" ]] && { [[ -z "$name" ]] || (( ${#batch} + ${#name} + 5 > max_run_bytes )); }; then
       batches=$((batches + 1))
       echo "ci-test-shard: $pkg batch $batches ($(( ${#batch} + 4 )) B regex)" >&2
-      local batch_log="$tmp/batch-$batches.log" pid expired=0 winpid
-      started=$SECONDS
-      shard_log "$pkg batch $batches start timeout=$timeout watchdog=${watchdog_s}s"
-      (cd "$pkg" && exec "$bin" "${test_args[@]}" -test.run="^($batch)\$") >"$batch_log" 2>&1 &
-      pid=$!
-      while kill -0 "$pid" 2>/dev/null; do
-        if (( SECONDS - started >= watchdog_s )); then
-          expired=1
-          shard_log "WATCHDOG TIMEOUT $pkg batch $batches pid=$pid"
-          ps -ef >&2 || true
-          if [[ -r "/proc/$pid/winpid" ]]; then
-            winpid="$(cat "/proc/$pid/winpid")"
-            taskkill //F //T //PID "$winpid" >&2 || true
-          fi
-          kill -KILL "$pid" 2>/dev/null || true
-          break
-        fi
-        sleep 1
-      done
+      local batch_log="$log_dir/batch-${pkg##*/}-$batches.log"
       rc=0
-      wait "$pid" || rc=$?
-      cat "$batch_log"
-      shard_log "$pkg batch $batches end rc=$rc elapsed=$((SECONDS - started))s"
-      if (( expired )) || grep -q 'panic: test timed out' "$batch_log"; then
-        rm -rf "$tmp"
-        trap - EXIT
+      supervise "$pkg batch $batches" "$watchdog_s" "$batch_log" run_binary "$pkg" "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
+      if (( rc != 0 || verbose )); then
+        tail -n 120 "$batch_log"
+        if (( rc != 0 )); then grep '^=== RUN' "$batch_log" | tail -n 20 || true; fi
+      else
+        sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$batch_log"
+      fi
+      if (( rc == 124 )) || grep -q 'panic: test timed out' "$batch_log"; then
         return 124
       fi
-      rm -f "$batch_log"
       (( status == 0 )) && status=$rc
       batch=""
     fi
@@ -372,7 +412,7 @@ run_test_batches() {
     i=$((i + 1))
   done
   rm -rf "$tmp"
-  trap - EXIT
+  trap 'rm -rf "$phase_tmp"' EXIT
   return "$status"
 }
 
@@ -384,7 +424,7 @@ run_pkg_shard() {
     local count="$2"
     shift 2
     local selected
-    selected="$(select_pkg_test_names "$pkg" "$index" "$count")"
+    selected="$(select_pkg_test_names "$pkg" "$index" "$count")" || exit $?
     local picked=()
     local name
     while IFS= read -r name; do
@@ -394,7 +434,7 @@ run_pkg_shard() {
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
-      exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
+      run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
     run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 6m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
