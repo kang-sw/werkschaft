@@ -273,6 +273,17 @@ func (w *lockWakes) lease(lease *wslock.Lease) {
 func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if m.Lane != "" {
+		w.body.Lane = m.Lane
+	}
+	if m.RequestedLane != "" {
+		w.body.RequestedLane = m.RequestedLane
+	}
+	// Resolution happens once per attempt, so the flag is sticky: controller-made
+	// cancel controls (zero Control) must not clear it.
+	if m.LaneFallback {
+		w.body.LaneFallback = true
+	}
 	if m.Tier != "" {
 		w.body.Tier = m.Tier
 	}
@@ -310,6 +321,9 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		Holder        json.RawMessage                      `json:"holder"`
 		Lanes         json.RawMessage                      `json:"lanes"`
 
+		Lane                string `json:"lane,omitempty"`
+		RequestedLane       string `json:"requested_lane,omitempty"`
+		LaneFallback        bool   `json:"lane_fallback,omitempty"`
 		Tier                string `json:"tier,omitempty"`
 		BaseCapacity        int    `json:"base_capacity,omitempty"`
 		Capacity            int    `json:"capacity,omitempty"`
@@ -324,6 +338,15 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		GuardProcess        string `json:"guard_process,omitempty"`
 	}
 	_ = json.Unmarshal(w.body.Remote, &last)
+	if m.Lane != "" {
+		last.Lane = m.Lane
+	}
+	if m.RequestedLane != "" {
+		last.RequestedLane = m.RequestedLane
+	}
+	if m.LaneFallback {
+		last.LaneFallback = true
+	}
 	if len(m.DeclaredLanes) > 0 {
 		last.DeclaredLanes = m.DeclaredLanes
 	}

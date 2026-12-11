@@ -409,3 +409,142 @@ func TestLockViewWave2aCapacityParityMultiSlotAndExclusive(t *testing.T) {
 		t.Fatalf("queued = %+v", v.Queued)
 	}
 }
+
+func TestLockRoutesFallbackFenceAndQueuedCancel(t *testing.T) {
+	lockActionJSON := func(domain, profile string) string {
+		data, _ := json.Marshal(lockAction{Domain: domain, Lane: "default", Profile: profile})
+		return string(data)
+	}
+	root := t.TempDir()
+	holder, _ := publishDashboardHolder(t, root, "default")
+	p, err := wslockview.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	svc := &cancelLockService{routeLockService: &routeLockService{wakeLockService: wakeLockService{p}}}
+	d := &Daemon{}
+	d.SetLockService(svc)
+	remote := uuid.NewString()
+	p.Track(remote, execjob.LockMeta{ExecID: "exec_remote", Owner: "lead", Lane: "default", Profile: "build"})
+	if err = p.Wake(wslockview.WakeMeta{Domain: remote, Lane: "default", Profile: "build", Details: wslockview.Details{RequestedLane: "heavy", LaneFallback: true}, Remote: json.RawMessage(`{"state":"queued","position":2,"lanes":{"default":{}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Wake(wslockview.WakeMeta{Domain: holder.Identity().Domain, Lane: "default", Details: wslockview.Details{RequestedLane: "heavy", LaneFallback: true}}); err != nil {
+		t.Fatal(err)
+	}
+	w := lockRequest(d, http.MethodGet, "/api/locks", "", "127.0.0.1:12", "")
+	var view locksView
+	if err = json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !view.CanFence || view.Summary.Active != 1 || view.Summary.RemoteActive != 0 || view.Summary.Queued != 1 || len(view.Active) != 1 || len(view.Queued) != 1 || len(view.Hosts) != 2 || view.History == nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	a := view.Active[0]
+	if a.Lane != "default" || a.RequestedLane != "heavy" || !a.LaneFallback {
+		t.Fatal(a)
+	}
+	q := view.Queued[0]
+	if q.Lane != "default" || q.RequestedLane != "heavy" || !q.LaneFallback {
+		t.Fatal(q)
+	}
+	remoteAction, _ := json.Marshal(lockAction{Domain: q.AttemptID, Lane: q.Lane, Profile: q.Profile})
+	if w := lockRequest(d, http.MethodPost, "/api/locks/fence", string(remoteAction), "127.0.0.1:12", "http://127.0.0.1"); w.Code != 204 || svc.fenced.Lane != "default" {
+		t.Fatal(w.Code, svc.fenced)
+	}
+	if a.Liveness != "alive" || a.AttemptID != holder.Identity().Domain || a.PID == 0 || a.State != "running" || a.SeenAt == 0 || !a.External {
+		t.Fatal(a)
+	}
+	for _, key := range []string{"ID", "Identity", "Liveness"} {
+		if strings.Contains(w.Body.String(), `"`+key+`"`) {
+			t.Fatal("protocol fields leaked", w.Body.String())
+		}
+	}
+	waiting := make(chan struct{})
+	var once sync.Once
+	domain := dashboardLockDomain(t)
+	l, err := wslock.New(filepath.Join(root, "default"), wslock.Options{Event: func(e wslock.Event) {
+		if e.Kind == "waiting" {
+			once.Do(func() { close(waiting) })
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _, _ = l.Acquire(ctx, domain); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		wstestutil.WaitSignal(t, "queued fixture joined", done)
+		_ = l.Close()
+	})
+	wstestutil.WaitSignal(t, "queued fixture published", waiting)
+	id := domain.Identity().Domain
+	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 409, "not_cancelable")
+	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(holder.Identity().Domain, ""), "127.0.0.1:12", "http://127.0.0.1"), 409, "not_queued")
+	if err := p.Wake(wslockview.WakeMeta{Domain: id, Lane: "default", Details: wslockview.Details{RequestedLane: "heavy", LaneFallback: true}}); err != nil {
+		t.Fatal(err)
+	}
+	p.Track(id, execjob.LockMeta{ExecID: "exec_waiter", Owner: "lead", Lane: "default"})
+	queuedState, err := p.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queuedAction string
+	for _, it := range d.locksView(queuedState, nil).Queued {
+		if it.AttemptID == id {
+			if it.Lane != "default" || it.RequestedLane != "heavy" || !it.LaneFallback {
+				t.Fatal(it)
+			}
+			raw, _ := json.Marshal(lockAction{Domain: it.AttemptID, Lane: it.Lane, Profile: it.Profile})
+			queuedAction = string(raw)
+		}
+	}
+	if queuedAction == "" {
+		t.Fatal("missing local fallback waiter")
+	}
+	w = lockRequest(d, http.MethodPost, "/api/locks/cancel", queuedAction, "127.0.0.1:12", "http://127.0.0.1")
+	if w.Code != 204 || svc.canceled != id {
+		t.Fatal(w.Code, w.Body.String(), svc.canceled)
+	}
+	w = lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(remote, "build"), "127.0.0.1:12", "http://127.0.0.1")
+	assertLockCode(t, w, 409, "not_queued")
+	if svc.canceled != id {
+		t.Fatal("remote Dequeue reached the stop service", svc.canceled)
+	}
+	state, _ := p.State()
+	for _, queued := range d.locksView(state, nil).Queued {
+		if queued.Profile != "" && queued.Cancelable {
+			t.Fatal("remote Dequeue is enabled", queued)
+		}
+	}
+	// The route snapshot still says queued; the atomic admission boundary
+	// reports that acquisition won before cancellation reached it.
+	svc.cancelErr = wslock.ErrNotQueued
+	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 409, "not_queued")
+
+	stateForFence, err := p.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range d.locksView(stateForFence, nil).Active {
+		if it.AttemptID == holder.Identity().Domain {
+			body, _ := json.Marshal(lockAction{Domain: it.AttemptID, Lane: it.Lane})
+			if w := lockRequest(d, http.MethodPost, "/api/locks/fence", string(body), "127.0.0.1:12", "http://127.0.0.1"); w.Code != 204 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		}
+	}
+	requestedDir, err := wslock.LaneDir(root, "heavy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(requestedDir); !os.IsNotExist(err) {
+		t.Fatalf("requested lane directory exists: %v", err)
+	}
+	d.SetLockService(svc.routeLockService)
+	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 503, "unavailable")
+	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(uuid.NewString(), ""), "127.0.0.1:12", "http://127.0.0.1"), 404, "not_found")
+}

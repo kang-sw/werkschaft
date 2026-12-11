@@ -119,3 +119,81 @@ func TestLockWakeWave2aFieldsProjectionAndHistory(t *testing.T) {
 		t.Fatalf("history entry=%+v", e)
 	}
 }
+
+func TestLockWakeLaneFallbackProjectionAndHistory(t *testing.T) {
+	for _, profile := range []string{"", "build"} {
+		t.Run("profile="+profile, func(t *testing.T) {
+			d, p, h, root := lockHistoryFixture(t)
+			id := uuid.NewString()
+			if profile == "" {
+				holder, _ := publishDashboardHolder(t, root, "default")
+				id = holder.Identity().Domain
+			}
+			p.Track(id, execjob.LockMeta{ExecID: "exec_fallback", Owner: "lead", Lane: "default", Profile: profile})
+			send := func(event, requested string, fallback bool) int {
+				raw, _ := json.Marshal(map[string]any{"domain": id, "lane": "default", "profile": profile, "event": event, "requested_lane": requested, "lane_fallback": fallback, "remote": map[string]any{"state": "running", "holder": map[string]any{"pid": 51}}})
+				return releaseLockWake(t, d, string(raw)).Code
+			}
+			if code := send("running", "../bad", true); code != 400 {
+				t.Fatal(code)
+			}
+			if code := send("running", "heavy", true); code != 204 {
+				t.Fatal(code)
+			}
+			w := lockRequest(d, http.MethodGet, "/api/locks", "", "127.0.0.1:12", "")
+			var view locksView
+			if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, a := range view.Active {
+				if a.AttemptID != id {
+					continue
+				}
+				found = true
+				if a.Lane != "default" || !(a.Slot == "default" || strings.HasPrefix(a.Slot, "default#")) || a.RequestedLane != "heavy" || !a.LaneFallback {
+					t.Fatalf("item=%+v", a)
+				}
+			}
+			if !found {
+				t.Fatalf("missing fallback: %s", w.Body.String())
+			}
+			if strings.Contains(w.Body.String(), `"lane":"heavy"`) {
+				t.Fatal(w.Body.String())
+			}
+			if code := send("released", "heavy", true); code != 204 {
+				t.Fatal(code)
+			}
+			e := h.Snapshot().Entries[0]
+			if e.Lane != "default" || e.RequestedLane != "heavy" || !e.LaneFallback {
+				t.Fatal(e)
+			}
+			state, err := p.State()
+			if err != nil {
+				t.Fatal(err)
+			}
+			hist := d.locksView(state, nil).History
+			if len(hist) != 1 || hist[0].RequestedLane != "heavy" || !hist[0].LaneFallback || hist[0].Lane != "default" {
+				t.Fatal(hist)
+			}
+		})
+	}
+}
+
+func TestLockWakeLaneFallbackLenientMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		requested string
+		fallback  bool
+		want      string
+	}{{"heavy", false, ""}, {"", true, ""}} {
+		d, _, h, _ := lockHistoryFixture(t)
+		raw, _ := json.Marshal(map[string]any{"domain": uuid.NewString(), "lane": "default", "event": "released", "requested_lane": tc.requested, "lane_fallback": tc.fallback})
+		if w := releaseLockWake(t, d, string(raw)); w.Code != 204 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		e := h.Snapshot().Entries[0]
+		if e.RequestedLane != tc.want || e.LaneFallback != tc.fallback {
+			t.Fatal(e)
+		}
+	}
+}

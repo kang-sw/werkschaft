@@ -419,6 +419,59 @@ func TestStoreElasticMetadataSurvivesBaselineWriter(t *testing.T) {
 	}
 }
 
+func TestStoreLaneFallbackSurvivesBaselineWriter(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	path := filepath.Join(t.TempDir(), StoreName)
+	clock := WithClock(func() time.Time { return now })
+	s, err := Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entry(now)
+	e.RequestedLane, e.LaneFallback = "heavy", true
+	if _, _, err := s.Record(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e.RequestedLane, e.LaneFallback = "", false
+	e.Owner, e.ReleaseTiming = "baseline enrichment", true
+	second := entry(now.Add(time.Second))
+	for _, legacy := range []Entry{e, second} {
+		raw, err := json.Marshal(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(baselineHistoryUpsert, legacy.AttemptID, legacy.FinishedAt, legacy.ReleaseTiming, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got := s.Snapshot().Entries
+	if len(got) != 2 {
+		t.Fatal(got)
+	}
+	if got[1].AttemptID != e.AttemptID || got[1].RequestedLane != "heavy" || !got[1].LaneFallback || got[1].Owner != e.Owner || !got[1].ReleaseTiming {
+		t.Fatal(got[1])
+	}
+	if got[0].AttemptID != second.AttemptID || got[0].RequestedLane != "" || got[0].LaneFallback {
+		t.Fatal(got[0])
+	}
+}
+
 func TestStoreMigratesBaselineSchemaInPlace(t *testing.T) {
 	now := time.Unix(1800000000, 0)
 	path := filepath.Join(t.TempDir(), StoreName)
@@ -507,5 +560,36 @@ func TestStoreSevenDayBoundary(t *testing.T) {
 	rows := s.Snapshot().Entries
 	if len(rows) != 2 || rows[1].AttemptID != cutoff.AttemptID {
 		t.Fatal(rows)
+	}
+}
+
+func TestStoreLaneFallbackMergeSticky(t *testing.T) {
+	now := time.Now()
+	for _, reverse := range []bool{false, true} {
+		s, err := Open(filepath.Join(t.TempDir(), StoreName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := entry(now)
+		fallback := e
+		fallback.RequestedLane = "heavy"
+		fallback.LaneFallback = true
+		a, b := fallback, e
+		if reverse {
+			a, b = b, a
+		}
+		if _, _, err = s.Record(a); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := s.Record(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.RequestedLane != "heavy" || !got.LaneFallback {
+			t.Fatal(got)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

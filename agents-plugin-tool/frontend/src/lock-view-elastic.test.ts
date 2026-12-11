@@ -59,6 +59,7 @@ function fixture(lang = 'en') {
     lkT: tr,
     lkEl: makeNode,
   });
+  vm.runInContext(block('dashboard-locks.js', '// --- lk pure helpers', '// --- end lk pure helpers'), env);
   vm.runInContext(block('dashboard-locks-view.js', '// --- lk elastic helpers', '// --- end lk elastic helpers'), env);
   vm.runInContext(block('dashboard-locks-view.js', '  function lkAppendBadges(', '  // --- end lk badges'), env);
   return { env, tr };
@@ -129,5 +130,5 @@ test('lkHostGroup and lkTipShow wire to elastic capacity and badge helpers', () 
   const viewSrc = readFileSync(new URL('dashboard-locks-view.js', assets), 'utf8');
   assert.match(viewSrc, /if \(lkIsElasticSlot\(sl\)\) top\.appendChild\(lkEl\("span", "lk-badge is-elastic", lkT\("js\.lk\.badge\.elastic"\)\)\)/);
   assert.match(viewSrc, /y\.appendChild\(lkEl\("div", "lk-slot-capline"\)\)\.appendChild\(lkEl\("span", "lk-slot-cap",\s*lkSlotCapText\(sl,\s*null,\s*caps\[sl\.lane \|\| sl\.key\]\)\)/);
-  assert.match(viewSrc, /if\s*\(it\.priority === "user" \|\| it\.exclusive \|\| it\.job_breakaway \|\| lkIsElasticTier\(it\)\)/);
+  assert.match(viewSrc, /if\s*\(it\.priority === "user" \|\| it\.exclusive \|\| it\.job_breakaway \|\| lkIsElasticTier\(it\)\s*\|\|\s*lkFallbackLane\(it\)\)/);
 });

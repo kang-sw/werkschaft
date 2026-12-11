@@ -16,6 +16,9 @@ type HoldEntry struct {
 	RemoteRoot string `json:"remote_root"`
 	Lane       string `json:"lane"`
 	LeaseID    string `json:"lease_id"`
+	// EffectiveLane is the pool lane the hold's worker reported on its held
+	// state control (additive; absent from older entries, compare by Lane).
+	EffectiveLane string `json:"effective_lane,omitempty"`
 }
 
 // ParseHoldContext fails closed: only an array of complete hold identities is valid.
@@ -37,6 +40,14 @@ func ParseHoldContext(raw string) ([]HoldEntry, error) {
 			return nil, fmt.Errorf("invalid %s: %w", HoldContextEnv, err)
 		}
 		e.Lane = lane
+		effective := e.EffectiveLane
+		if effective == "" {
+			effective = lane
+		}
+		e.EffectiveLane, err = wslock.NormalizeLane(effective)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s: %w", HoldContextEnv, err)
+		}
 	}
 	return entries, nil
 }
@@ -74,12 +85,43 @@ func CheckHoldNesting(entries []HoldEntry, host, remoteRoot, lane string) error 
 		if err != nil {
 			return err
 		}
-		if e.Host == host && e.RemoteRoot == remoteRoot && activeLane == lane {
+		effectiveLane, err := holdEffectiveLane(e)
+		if err != nil {
+			return err
+		}
+		if e.Host == host && e.RemoteRoot == remoteRoot && (activeLane == lane || effectiveLane == lane) {
 			e.Lane = activeLane
 			return &HoldNestingError{Entry: e}
 		}
 	}
 	return nil
+}
+
+// CheckEffectiveHoldNesting compares pool identities after resolution. The caller
+// filters entries to the target host and remote root before sending them.
+func CheckEffectiveHoldNesting(entries []HoldEntry, effectiveLane string) error {
+	lane, err := wslock.NormalizeLane(effectiveLane)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		active, err := holdEffectiveLane(e)
+		if err != nil {
+			return err
+		}
+		if active == lane {
+			return &HoldNestingError{Entry: e}
+		}
+	}
+	return nil
+}
+
+func holdEffectiveLane(e HoldEntry) (string, error) {
+	lane := e.EffectiveLane
+	if lane == "" {
+		lane = e.Lane
+	}
+	return wslock.NormalizeLane(lane)
 }
 
 func CheckHoldNestingEnv(environ []string, host, remoteRoot, lane string) error {

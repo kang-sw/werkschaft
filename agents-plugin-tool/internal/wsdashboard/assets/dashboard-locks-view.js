@@ -106,6 +106,24 @@
       l.appendChild(lkEl("i", "lk-leg-sw " + p[0]));
       l.appendChild(document.createTextNode(lkT(p[1])));
     });
+    var af = E.analyzeForm = m.appendChild(lkEl("form", "lk-analyze"));
+    af.id = "lk-analyze-form";
+    af.setAttribute("aria-label", lkT("js.lk.analyze.label"));
+    var ai = E.analyzeInput = af.appendChild(lkEl("input", "lk-analyze-input"));
+    ai.id = "lk-analyze-input";
+    ai.type = "text";
+    ai.placeholder = lkT("js.lk.analyze.placeholder");
+    ai.setAttribute("aria-label", lkT("js.lk.analyze.label"));
+    ai.addEventListener("input", function () { if (!lk.analyzeBusy) lkAnalyzeStatus(""); });
+    var ab = E.analyzeBtn = af.appendChild(lkEl("button", "lk-analyze-btn", lkT("js.lk.analyze.btn")));
+    ab.id = "lk-analyze-btn";
+    ab.type = "submit";
+    var as = E.analyzeStatus = af.appendChild(lkEl("span", "lk-analyze-status"));
+    as.id = "lk-analyze-status";
+    as.setAttribute("role", "status");
+    as.setAttribute("aria-live", "polite");
+    as.hidden = true;
+    af.addEventListener("submit", function (e) { e.preventDefault(); lkAnalyzeSubmit(); });
     E.banner = m.appendChild(lkEl("div", "lk-banner"));
     E.banner.id = "lk-banner";
     E.banner.setAttribute("role", "status");
@@ -716,6 +734,13 @@
         nameEl.textContent = slotLbl;
       }
       if (lkIsElasticSlot(sl)) top.appendChild(lkEl("span", "lk-badge is-elastic", lkT("js.lk.badge.elastic"))).setAttribute("data-lk-badge", "elastic");
+      var leadFb = lead ? lkFallbackText(lead) : "";
+      if (leadFb) {
+        var rfb = top.appendChild(lkEl("span", "lk-badge is-fallback", leadFb));
+        rfb.setAttribute("data-lk-badge", "fallback");
+        rfb.setAttribute("data-requested-lane", lkFallbackLane(lead));
+        rfb.title = leadFb;
+      }
       var sub = top.appendChild(lkEl("span", "lk-slot-sub", retired ? lkT("js.lk.retired.slot") : lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
       if (multi && isHead && !retired) y.appendChild(lkEl("div", "lk-slot-capline")).appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
       if (lead) {
@@ -1015,6 +1040,14 @@
       elb.setAttribute("data-lk-badge", "elastic");
       added++;
     }
+    var fbText = lkFallbackText(it);
+    if (fbText) {
+      var fbb = parent.appendChild(lkEl("span", "lk-badge is-fallback", fbText));
+      fbb.setAttribute("data-lk-badge", "fallback");
+      fbb.setAttribute("data-requested-lane", lkFallbackLane(it));
+      fbb.title = fbText;
+      added++;
+    }
     return added;
   }
   // --- end lk badges
@@ -1052,8 +1085,8 @@
     var bar = tr.appendChild(lkBtn("lk-bar is-hist out-" + (x.outcome || "fail") + (narrow ? " is-narrow" : "") + (lk.sel === x.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "history", x, h.name) ? "" : " is-dimmed")));
     bar.style.left = g.left.toFixed(3) + "%";
     bar.style.width = width.toFixed(3) + "%";
-    var stem = lkSessionLeadLabel(x);
-    bar.setAttribute("aria-label", h.name + " " + x.slot + " " + stem + " " + lkStatusText("history", x));
+    var stem = lkSessionLeadLabel(x), hFb = lkFallbackText(x);
+    bar.setAttribute("aria-label", h.name + " " + x.slot + (hFb ? " " + hFb : "") + " " + stem + " " + lkStatusText("history", x));
     if (lkIsTimeout(x)) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
     lkAppendBadges(bar, x, true);
     bar.appendChild(lkBarLabel(x, "lk-bar-lbl"));
@@ -1067,7 +1100,8 @@
     var bar = tr.appendChild(lkBtn("lk-bar is-running st-" + st + (a.exclusive ? " is-excl" : "") + (g.clipped ? " is-clipped-left" : "") + (g.tail ? "" : " is-no-tail") + (lk.sel === a.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "active", a, h.name) ? "" : " is-dimmed")));
     bar.style.left = g.left.toFixed(3) + "%";
     bar.style.width = g.width.toFixed(3) + "%";
-    bar.setAttribute("aria-label", h.name + " " + a.slot + " " + lkStatusText("active", a) + " " + lkSessionLeadLabel(a));
+    var aFb = lkFallbackText(a);
+    bar.setAttribute("aria-label", h.name + " " + a.slot + (aFb ? " " + aFb : "") + " " + lkStatusText("active", a) + " " + lkSessionLeadLabel(a));
     var solid = bar.appendChild(lkEl("div", "lk-run-solid-bg")), cap = a.timeout_sec || 0;
     solid.style.width = g.split.toFixed(3) + "%";
     var fill = solid.appendChild(lkEl("div", "lk-run-prog")).appendChild(lkEl("div", "lk-run-prog-fill"));
@@ -1130,8 +1164,9 @@
     else {
       var ul = P.appendChild(lkEl("div", "lk-q-list"));
       list.forEach(function (q) {
-        var qs = lkSessionLeadLabel(q), qsub = lkItemSub(q), qfull = lkSessionFullChain(q);
-        var r = ul.appendChild(lkBtn("lk-qrow" + (sel === q.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "queued", q, h.name) ? "" : " is-dimmed"), q.cwd ? qfull + " — " + q.cwd : qfull));
+        var qs = lkSessionLeadLabel(q), qsub = lkItemSub(q), qfull = lkSessionFullChain(q), qfb = lkFallbackText(q);
+        var qTitle = (q.cwd ? qfull + " — " + q.cwd : qfull) + (qfb ? " — " + qfb : "");
+        var r = ul.appendChild(lkBtn("lk-qrow" + (sel === q.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "queued", q, h.name) ? "" : " is-dimmed"), qTitle));
         r.setAttribute("data-lk-id", q.attempt_id);
         r.appendChild(lkEl("span", "lk-qrow-title", qs));
         if (qsub) r.appendChild(lkEl("span", "lk-qrow-sub", qsub));
@@ -1154,7 +1189,7 @@
     var hd = T.appendChild(lkEl("div", "lk-tip-hd"));
     hd.appendChild(lkEl("span", null, lkItemPlace(it, h.name)));
     hd.appendChild(lkEl("span", "lk-st " + lkStatusCls(kind, it), lkStatusText(kind, it)));
-    if (it.priority === "user" || it.exclusive || it.job_breakaway || lkIsElasticTier(it)) {
+    if (it.priority === "user" || it.exclusive || it.job_breakaway || lkIsElasticTier(it) || lkFallbackLane(it)) {
       var tb = T.appendChild(lkEl("div", "lk-tip-badges"));
       lkAppendBadges(tb, it, false);
     }
@@ -1297,6 +1332,8 @@
     var code = cmd.appendChild(lkEl("code", null, lkCmdDisplay(it.command)));
     code.title = (it.cwd ? "[" + it.cwd + "] " : "") + it.command;
     cmd.appendChild(lkCopyIcoBtn(lkT("js.lk.d.copy")));
+    var fbLane = lkFallbackLane(it);
+    if (fbLane) lkDStrip(main, "is-keep", fbLane, lkT("js.lk.lane.fallback")).setAttribute("data-lk-fallback", "true");
     var notice = it.notice || it.reason;
     if (notice) lkDStrip(main, kind === "history" && it.outcome === "fail" ? "is-note" : "is-info", "", lkT("js.lk.tip.notice", notice)).setAttribute("data-lk-notice", "true");
     if (lkIsTimeout(it)) lkDStrip(main, "is-note", lkT("js.lk.out.timeout"), lkT("js.lk.d.timeout.note", cap ? lkMMSS(cap) : "-"));

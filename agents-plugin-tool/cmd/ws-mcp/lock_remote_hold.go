@@ -106,8 +106,9 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 		}
 	}
 	code := runLockControllerCore(ctx, lockControllerOptions{
-		Workspace: remoteWorkspaceIdentity(start),
-		Lane:      start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive,
+		DisableLaneFallback: !wslockremote.HasFeature(start.Features, wslockremote.FeatureLaneFallback),
+		Workspace:           remoteWorkspaceIdentity(start),
+		Lane:                start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive,
 		LockRoot: root, ProfileFile: profile, Stdout: io.Discard, Stderr: diagnostic,
 	}, nil, hooks)
 	if failed || r.hasProtocolFailure() {
@@ -147,7 +148,7 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 		}
 	}
 	raw, err = wslockremote.AppendHoldContext(raw, wslockremote.HoldEntry{
-		Profile: opts.Remote.Profile, Host: profile.Host, RemoteRoot: profile.RemoteRoot, Lane: opts.Lane, LeaseID: held.HoldLeaseID,
+		Profile: opts.Remote.Profile, Host: profile.Host, RemoteRoot: profile.RemoteRoot, Lane: opts.Lane, EffectiveLane: held.Lane, LeaseID: held.HoldLeaseID,
 	})
 	if err != nil {
 		return nil, err

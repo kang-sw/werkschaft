@@ -579,6 +579,7 @@ type pageAssetsData struct {
 	SessionUsageFile   string
 	RailFolderDropFile string
 	BoardAuditFile     string
+	LockTraceFile      string
 	BoardJSONFile      string
 	GallerySceneryFile string
 	RemoteChatFile     string
@@ -773,6 +774,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
+	lockTraceName, _ := asset(lockTraceAssetFor(snap))
 	boardJSONName, _ := asset(boardJSONAssetFor(snap))
 	gallerySceneryName, _ := asset(gallerySceneryAssetFor(snap))
 	settingsTransferName, _ := asset(settingsTransferAssetFor(snap))
@@ -916,6 +918,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			SessionUsageFile:    sessionUsageName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
+			LockTraceFile:       lockTraceName,
 			BoardJSONFile:       boardJSONName,
 			GallerySceneryFile:  gallerySceneryName,
 			TransferFile:        settingsTransferName,

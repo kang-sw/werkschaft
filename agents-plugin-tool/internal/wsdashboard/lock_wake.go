@@ -45,6 +45,10 @@ type LockWakeBody struct {
 	Exclusive    bool                `json:"exclusive,omitempty"`
 	Priority     string              `json:"priority,omitempty"`
 	JobBreakaway bool                `json:"job_breakaway,omitempty"`
+	// Lane is always the effective pool lane. RequestedLane/LaneFallback are
+	// additive and set only when an undeclared CLI lane fell back to "default".
+	RequestedLane string `json:"requested_lane,omitempty"`
+	LaneFallback  bool   `json:"lane_fallback,omitempty"`
 }
 
 // SendLockWake uses the machine-wake bearer path: loopback only, no Origin.

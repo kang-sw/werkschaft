@@ -277,6 +277,65 @@ func (p Profile) EffectiveLane(lane string) (cfg EffectiveConfig, notice string)
 	return cfg, strings.Join(notices, "; ")
 }
 
+// DefaultLane is the lane an undeclared CLI lane falls back to when the profile
+// declares it.
+const DefaultLane = "default"
+
+// LaneResolution names the physical lock pool a requested lane resolves to.
+type LaneResolution struct {
+	// Requested is the caller's lane after NormalizeLane (verbatim up to case).
+	Requested string
+	// Lane is the effective pool lane: the lock directory, the capacity source,
+	// and the value of every existing `lane` field (lock wake, remote state,
+	// history, /api/locks). It equals Requested unless Fallback is set.
+	Lane string
+	// Fallback reports that Requested has no declared spelling while the
+	// profile declares DefaultLane, so Lane is DefaultLane and shares its pool.
+	Fallback bool
+	// Config is Lane's effective configuration (EffectiveLane(Lane)).
+	Config EffectiveConfig
+}
+
+// Declares reports whether the profile has a lane key whose NormalizeLane
+// spelling equals lane's. Invalid lane names declare nothing.
+func (p Profile) Declares(lane string) bool {
+	normalized, err := NormalizeLane(lane)
+	if err != nil {
+		return false
+	}
+	for key := range p.Lanes {
+		if candidate, err := NormalizeLane(key); err == nil && candidate == normalized {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveLane selects the pool for a requested lane. A lane without a declared
+// spelling falls back to the declared DefaultLane's whole configuration and lock
+// directory; a profile that is missing, empty, malformed, or lacks DefaultLane
+// never falls back, so every lane keeps its own exclusive pool. The notice joins
+// the fallback notice with Lane's validation notices.
+func (p Profile) ResolveLane(lane string) (LaneResolution, string) {
+	requested, err := NormalizeLane(lane)
+	if err != nil {
+		cfg, notice := p.EffectiveLane(lane)
+		return LaneResolution{Requested: lane, Lane: lane, Config: cfg}, notice
+	}
+	res := LaneResolution{Requested: requested, Lane: requested}
+	var notices []string
+	if requested != DefaultLane && !p.Declares(requested) && p.Declares(DefaultLane) {
+		res.Lane, res.Fallback = DefaultLane, true
+		notices = append(notices, fmt.Sprintf("wslock: lane %q is not declared in the lane profile; using lane %q", requested, DefaultLane))
+	}
+	cfg, notice := p.EffectiveLane(res.Lane)
+	res.Config = cfg
+	if notice != "" {
+		notices = append(notices, notice)
+	}
+	return res, strings.Join(notices, "; ")
+}
+
 // Effective resolves the effective slot concurrency and any validation notice
 // for lane. Callers that also need QoS or JobObject settings should use
 // EffectiveLane.

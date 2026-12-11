@@ -613,6 +613,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					return lockError(opts.Stderr, 3, err)
 				}
 				start.Transport = syncDrivers[0].Name()
+				if wslockremote.HasFeature(m.Features, wslockremote.FeatureLaneFallback) {
+					start.Features = append(start.Features, wslockremote.FeatureLaneFallback)
+				}
 				if remoteTelemetryRun(start) {
 					start.Features = append(start.Features, wslockremote.FeatureTelemetry)
 				}
@@ -641,6 +644,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				wakes.notice(m.Text)
 				fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+strings.Join(strings.Fields(m.Text), " "))
 			case wslockremote.ControlError:
+				if m.Code == "hold_nesting" {
+					return lockError(opts.Stderr, 2, errors.New(m.Text))
+				}
 				code := 3
 				if m.Code == "protocol" && phase == "queued" {
 					code = 2

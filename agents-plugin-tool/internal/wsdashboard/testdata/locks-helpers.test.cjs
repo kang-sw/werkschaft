@@ -1967,3 +1967,46 @@ test('lock view reads: the closed pill reads history=0 into lk.pill, the open mo
   assert.equal(env.lkTrig.getAttribute('data-state'), 'error');
   assert.equal(env.lk.busy, false);
 });
+
+test('fallback label helpers, requested_lane search, fold-hidden predicate, UTF-8 base64, and reply validation', () => {
+  const fbItem = { host_id: 'local', lane: 'default', slot: 'default', requested_lane: 'heavy', lane_fallback: true, command: 'go test ./...' };
+  const normalItem = { host_id: 'local', lane: 'default', slot: 'default', command: 'go test ./...' };
+  assert.equal(ctx.lkFallbackLane(fbItem), 'heavy');
+  assert.equal(ctx.lkFallbackLane(normalItem), '');
+  assert.equal(ctx.lkFallbackLane({ lane_fallback: true, requested_lane: '' }), '');
+  assert.equal(ctx.lkFallbackText(fbItem, k => k === 'js.lk.lane.fallback' ? 'not in lane profile (default fallback)' : k), 'heavy · not in lane profile (default fallback)');
+  assert.equal(ctx.lkFallbackText(fbItem, k => k === 'js.lk.lane.fallback' ? '프로필 미등록 (default 폴백)' : k), 'heavy · 프로필 미등록 (default 폴백)');
+  assert.equal(ctx.lkFallbackText(normalItem, k => k), '');
+
+  // lkMatch searches requested_lane so filtering by an undeclared requested lane finds fallback items.
+  assert.equal(ctx.lkMatch('all', 'heavy', 'active', fbItem, 'Local'), true);
+  assert.equal(ctx.lkMatch('all', 'heavy', 'active', normalItem, 'Local'), false);
+
+  // lkIsSlotHidden matches lkHostGroup / lkRetiredFold semantics.
+  const view = {
+    hosts: [
+      { id: 'local', slots: [{ key: 'default', lane: 'default' }, { key: 'legacy', lane: 'legacy', retired: true }] },
+      { id: 'oldbox', retired: true, slots: [{ key: 'default', lane: 'default', retired: true }] },
+    ],
+  };
+  assert.equal(ctx.lkIsSlotHidden(view, {}, 'local', 'default'), false);
+  assert.equal(ctx.lkIsSlotHidden(view, {}, 'local', 'legacy'), true);
+  assert.equal(ctx.lkIsSlotHidden(view, { local: true }, 'local', 'legacy'), false);
+  assert.equal(ctx.lkIsSlotHidden(view, {}, 'local', null), false);
+  assert.equal(ctx.lkIsSlotHidden(view, {}, 'oldbox', 'default'), true);
+  assert.equal(ctx.lkIsSlotHidden(view, {}, 'oldbox', null), true);
+  assert.equal(ctx.lkIsSlotHidden(view, { oldbox: true }, 'oldbox', 'default'), false);
+
+  // UTF-8 base64 handles non-Latin1 strings without losing characters.
+  const utf8Ctx = vm.createContext({ TextEncoder, btoa });
+  vm.runInContext(extractBlock(modelSrc, /\/\/ --- lk pure helpers/, /\/\/ --- end lk pure helpers/), utf8Ctx);
+  const sample = '# Lock Monitor Trace\n프로필 미등록 (default 폴백) — 🚀';
+  const encoded = utf8Ctx.lkEncodeUtf8Base64(sample);
+  assert.equal(Buffer.from(encoded, 'base64').toString('utf8'), sample);
+
+  // Strict reply shape check mirrors POST /s/<rid>/message.
+  assert.equal(ctx.lkAnalyzeValidReply({ id: '20261211T120000.123456789Z-abcdef01', textFiles: 1 }), true);
+  assert.equal(ctx.lkAnalyzeValidReply({ id: '20261211T120000.123456789Z-abcdef01', textFiles: 0 }), false);
+  assert.equal(ctx.lkAnalyzeValidReply({ id: 'not-an-id', textFiles: 1 }), false);
+  assert.equal(ctx.lkAnalyzeValidReply(null), false);
+});
