@@ -29,6 +29,8 @@ checkout's agents-plugin-wsflow package, as its launcher would set them.
 On Windows, daemon reloads can delegate the starter outside the current Job
 through WMI; WS_DEV_DAEMON_OUT_OF_JOB=0|1 overrides the automatic selection.
 """
+from __future__ import annotations
+
 import argparse
 import base64
 import ctypes
@@ -345,6 +347,13 @@ def _needs_windows_out_of_job_launch() -> bool:
         return False
 
 
+def _daemon_start_process_kwargs() -> dict:
+    """Detach the direct daemon-start child from this worker's POSIX session."""
+    if os.name == "posix":
+        return {"start_new_session": True}
+    return {}
+
+
 class _WindowsLaunchJob:
     """Own the delegated starter until it exits, while allowing daemon breakaway."""
 
@@ -520,6 +529,7 @@ def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path =
             errors="replace",
             timeout=timeout,
             check=False,
+            **_daemon_start_process_kwargs(),
         )
     for line in proc.stderr.splitlines():
         print(f"daemon-start: {line}")
