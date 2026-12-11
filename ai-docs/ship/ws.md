@@ -147,7 +147,9 @@ For a pre-flight or post-cut CI failure needing a code/test fix:
    freshly fetched `origin/develop`. Delegate implementation to
    `delegate-implementer`, then obtain independent `code-review-lite` CLEAR.
    Children never push, tag, promote or publish. Release the fix worktree,
-   retaining its branch and review report for the handoff.
+   retaining its branch and review report for the handoff. When Main Lead
+   works from another clone, push `impl/develop/<fix>` (a non-target branch)
+   so it can fetch the branch.
 2. Return `blocked` with a concise Ready-to-Merge packet: `branch`, `base/head
    SHA`, `review report path`, `verification summary`. The launching Lead
    lands it if Main Lead, otherwise forwards it to Main Lead and relays the
@@ -213,9 +215,8 @@ only after exact-SHA CI GREEN, Final Gate approval and main promotion.
 `git push origin v<version>`, release watch, merge-back handoff and scoped cleanup.
 The launching Lead reviews the post-cut delta and relays Owner's explicit
 approval: `Approved: <release-head SHA>; scope: <publish sequence>` matching
-that sequence. Main Lead relays approval directly when it launched the
-sublead; otherwise Main Lead's approval confirmation returns through the
-launching peer Lead, matching the packet route.
+that sequence. Main Lead relays it when it launched the sublead; otherwise
+the launching peer Lead forwards it, matching the packet route.
 Any change to `<release-head>` before the last publish push voids approval;
 rerun affected checks and CI, and return for fresh approval of the new head.
 
@@ -240,7 +241,8 @@ rerun affected checks and CI, and return for fresh approval of the new head.
    Resolve conflicts there and recheck the release contract. Repeat if develop
    moved, until fetched `origin/develop` is an ancestor of the release branch.
    These post-publication merge commits do not change the shipped head or tag.
-2. Return `blocked` with a merge-back packet (branch, base/head SHA, conflict
+2. Push `release/<version>` with the merge-back commits, then return
+   `blocked` with a merge-back packet (branch, base/head SHA, conflict
    resolutions and verification summary) for the launching Lead to land or
    forward to Main Lead. Main Lead merges it into `develop` from the shared
    checkout and pushes `origin develop`, confirming the landed SHA. If develop
