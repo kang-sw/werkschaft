@@ -191,6 +191,7 @@
   "entry.whiteboard.reply.about": "Frage, auf die diese Antwort eingeht",
   "entry.whiteboard.reply.cut": "Antwort hier gekürzt — den vollständigen Text zeigt der Whiteboard-Eintrag",
   "entry.whiteboard.topic": "Thema",
+  "entry.whiteboard.topic.mention": "Dieses Thema in der Nachricht erwähnen",
   "entry.whiteboard.truncated": "Einige Änderungen oder Werte wurden in dieser gespeicherten Ansicht ausgelassen.",
   "entry.whiteboard.unavailable": "Details nicht verfügbar oder nicht unterstützt. Gespeicherter Text:",
   "file.copied": "Kopiert.",

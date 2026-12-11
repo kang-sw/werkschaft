@@ -191,6 +191,7 @@
   "entry.whiteboard.reply.about": "Domanda a cui risponde questa risposta",
   "entry.whiteboard.reply.cut": "Risposta troncata qui — apri la voce della lavagna per il testo completo",
   "entry.whiteboard.topic": "Argomento",
+  "entry.whiteboard.topic.mention": "Menziona questo argomento nel messaggio",
   "entry.whiteboard.truncated": "Alcune modifiche o valori sono stati omessi da questa proiezione salvata.",
   "entry.whiteboard.unavailable": "Dettagli non disponibili o non supportati. Testo salvato:",
   "file.copied": "Copiato.",
