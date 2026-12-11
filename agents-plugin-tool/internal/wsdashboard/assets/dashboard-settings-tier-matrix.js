@@ -277,8 +277,15 @@
       }
       if (!cb || !cb.reloadModels) { btn.disabled = true; return btn; }
       btn.title = tr("js.settings.tier_routing.reload_models_hint");
-      sync(cb.modelReloadState());
-      if (cb.onModelReload) cb.onModelReload(sync, function () { return !btn.isConnected; });
+      // A fresh render mirrors an in-flight refresh, otherwise starts idle.
+      sync(cb.modelReloadState() === "loading" ? "loading" : "");
+      // The page builds this block before inserting it: only gone once it was
+      // attached and later detached (same latch as the combobox hooks).
+      var seen = false;
+      if (cb.onModelReload) cb.onModelReload(sync, function () {
+        if (btn.isConnected) seen = true;
+        return seen && !btn.isConnected;
+      });
       return btn;
     }
 
