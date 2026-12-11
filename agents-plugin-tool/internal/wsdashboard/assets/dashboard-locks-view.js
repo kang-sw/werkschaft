@@ -1078,6 +1078,41 @@
     span.addEventListener("click", function () { lkSelect(it.attempt_id, lkOrigin(".lk-excl-span", "data-lk-excl-for", it.attempt_id)); });
   }
 
+  // Caller intent ("why this lock"). FROZEN CONTRACT: GET /api/locks items carry
+  // `call_reason` (string, caller-supplied via exec.locked reason); `lock_reason`
+  // is accepted as an alias. `reason`/`notice` stay the OUTCOME text (timeout,
+  // fence, failure) and never feed this helper.
+  // TODO(fe-exec-locked-reason): the preview synthesis below is prototype-only;
+  // delete lkPreviewReason (and the `is-preview` styling) once the backend
+  // populates call_reason. Disable now with localStorage lk.previewReason = "0".
+  function lkPreviewReason(it) {
+    var c = String(it.command || "");
+    if (!c) return "";
+    if (/go test[^|;&]*-race/.test(c)) return "wsdashboard -race 검증";
+    if (/go test/.test(c)) return "변경 패키지 단위 테스트 확인";
+    if (/go (build|vet)/.test(c)) return "빌드·정적 검사로 컴파일 회귀 확인";
+    if (/playwright/.test(c)) return "브라우저 E2E 회귀 검증";
+    if (/node .*build|npm|esbuild|tsc/.test(c)) return "프런트엔드 번들 재생성";
+    if (/git /.test(c)) return "저장소 상태 확인";
+    var first = c.replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ");
+    return first ? first + " 실행" : "";
+  }
+  function lkReasonOf(it) {
+    var r = it && (it.call_reason || it.lock_reason);
+    if (r) return { text: String(r), preview: false };
+    var on = true;
+    try { on = window.localStorage.getItem("lk.previewReason") !== "0"; } catch (e) { on = true; }
+    var p = on && it ? lkPreviewReason(it) : "";
+    return { text: p, preview: !!p };
+  }
+  function lkReasonEl(it, cls) {
+    var r = lkReasonOf(it);
+    if (!r.text) return null;
+    var e = lkEl("span", cls + (r.preview ? " is-preview" : ""), r.text);
+    e.title = r.text;
+    return e;
+  }
+
   function lkHistBar(tr, x, h, b) {
     var start = x.started_at || x.enqueued_at || x.finished_at, g = lkSpanGeom(start, x.finished_at || start, b, lk.tw);
     if (!g) return;
@@ -1087,10 +1122,13 @@
     bar.style.width = width.toFixed(3) + "%";
     var stem = lkSessionLeadLabel(x), hFb = lkFallbackText(x);
     bar.setAttribute("aria-label", h.name + " " + x.slot + (hFb ? " " + hFb : "") + " " + stem + " " + lkStatusText("history", x));
-    if (lkIsTimeout(x)) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
-    lkAppendBadges(bar, x, true);
-    bar.appendChild(lkBarLabel(x, "lk-bar-lbl"));
-    if (width >= 3.6) bar.appendChild(lkEl("span", "lk-bar-dur", lkDur(x.duration_ms)));
+    var r1 = bar.appendChild(lkEl("div", "lk-bar-r1"));
+    if (lkIsTimeout(x)) r1.appendChild(lkEl("span", "lk-bar-124", "124"));
+    lkAppendBadges(r1, x, true);
+    r1.appendChild(lkBarLabel(x, "lk-bar-lbl"));
+    if (width >= 3.6) r1.appendChild(lkEl("span", "lk-bar-dur", lkDur(x.duration_ms)));
+    var hr = lkReasonEl(x, "lk-bar-r2");
+    if (hr) bar.appendChild(hr);
     lkBarEvents(bar, "history", x, h);
   }
   function lkRunBar(tr, a, h, b) {
@@ -1116,8 +1154,9 @@
     top.appendChild(lkEl("i", "lk-run-dot"));
     top.appendChild(lkBarLabel(a, "lk-run-addr"));
     lkAppendBadges(top, a, true);
-    var meta = c.appendChild(lkEl("div", "lk-run-meta")), sub = lkItemSub(a);
-    if (sub) meta.appendChild(lkEl("span", "lk-run-sub", sub));
+    var meta = c.appendChild(lkEl("div", "lk-run-meta")), sub = lkItemSub(a), ar = lkReasonEl(a, "lk-run-reason");
+    if (ar) meta.appendChild(ar);
+    else if (sub) meta.appendChild(lkEl("span", "lk-run-sub", sub));
     lkLive(meta.appendChild(lkEl("span", "lk-run-time")), started, cap, "time");
     lkBarEvents(bar, "active", a, h);
   }
@@ -1194,6 +1233,13 @@
       lkAppendBadges(tb, it, false);
     }
     T.appendChild(lkTreeEl(it, "lk-tip-tree"));
+    var tr0 = lkReasonOf(it);
+    if (tr0.text) {
+      var tq = T.appendChild(lkEl("div", "lk-tip-reason" + (tr0.preview ? " is-preview" : "")));
+      tq.setAttribute("data-lk-call-reason", "true");
+      tq.appendChild(lkEl("span", "lk-reason-k", "Reason")); // TODO(i18n): wire a js.lk.* key with the backend change
+      tq.appendChild(lkEl("span", "lk-reason-v", tr0.text));
+    }
     if (it.cwd) T.appendChild(lkEl("div", "lk-tip-cwd", it.cwd));
     var m = T.appendChild(lkEl("div", "lk-tip-meta"));
     if (kind === "active") {
@@ -1326,6 +1372,13 @@
       v.appendChild(lkEl("span", "lk-d-chip is-" + tone, lkStatusText(kind, it)));
       var exitChip = lkInspExit(it);
       v.appendChild(lkEl("span", exitChip.cls, exitChip.text));
+    }
+    var dr = lkReasonOf(it);
+    if (dr.text) {
+      var rb = main.appendChild(lkEl("div", "lk-d-reason" + (dr.preview ? " is-preview" : "")));
+      rb.setAttribute("data-lk-call-reason", "true");
+      rb.appendChild(lkEl("span", "lk-reason-k", "Reason")); // TODO(i18n): wire a js.lk.* key with the backend change
+      rb.appendChild(lkEl("span", "lk-reason-v", dr.text));
     }
     var cmd = main.appendChild(lkEl("div", "lk-d-cmd"));
     cmd.appendChild(lkEl("span", "lk-d-prompt", "$"));
