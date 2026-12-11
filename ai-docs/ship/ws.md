@@ -164,9 +164,10 @@ For a pre-flight or post-cut CI failure needing a code/test fix:
 
 ## Pre-Final-Gate CI
 
-Run after Pre-flight and before Final Gate. Only the non-target
-`release/<version>` staging push below is authorized before approval;
-`main` and every tag push wait for Final Gate approval.
+Run after Pre-flight and before Final Gate. Before approval, only two
+non-target pushes are authorized: the `release/<version>` staging push below
+and the cross-clone `impl/develop/<fix>` push in Fix handoff step 1. `main`
+and every tag push wait for Final Gate approval.
 
 1. `git push --force-with-lease origin release/<version>`.
    To replace a confirmed abandoned attempt, first fetch its remote branch and
