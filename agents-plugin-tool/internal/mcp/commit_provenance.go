@@ -12,7 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// commitProvenanceDeadline bounds connection acquisition and cold store open.
+// commitProvenanceDeadline bounds acquisition and writing after initialization.
 // Statement lock waits also use wsdostate.CommitProvenanceBusyTimeout.
 const commitProvenanceDeadline = 300 * time.Millisecond
 
@@ -43,14 +43,17 @@ func (s *Server) assembleCommitProvenance(key, root string) wsprovenance.Provena
 // A failed single attempt never changes the Git tool's result.
 func (s *Server) recordCommitProvenance(root, sha string, p wsprovenance.Provenance) {
 	p.CreatedAt = s.sessions.clock().UTC().Format(time.RFC3339)
-	ctx, cancel := context.WithTimeout(context.Background(), commitProvenanceDeadline)
+	// Cold initialization gets headroom for Windows scanners; lock waits remain short.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	dir, err := wsstate.CloneProjectDir(s.stateOptions(), root)
 	if err == nil {
 		store, openErr := s.doStateStores().GetOrOpenBounded(ctx, dir)
 		err = openErr
 		if err == nil {
-			err = store.RecordCommitProvenance(ctx, sha, p)
+			writeCtx, writeCancel := context.WithTimeout(context.Background(), commitProvenanceDeadline)
+			defer writeCancel()
+			err = store.RecordCommitProvenance(writeCtx, sha, p)
 		}
 	}
 	if err != nil {

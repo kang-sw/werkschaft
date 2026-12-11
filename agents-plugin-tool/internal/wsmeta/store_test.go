@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -359,5 +360,13 @@ func TestOpenResolvesARelativeRoot(t *testing.T) {
 	}
 	if _, ok := snap.Labels["a"]; !ok {
 		t.Fatalf("label under the relative root not imported: %+v", snap.Labels)
+	}
+}
+
+func TestOpenDeadlineDoesNotClaimContention(t *testing.T) {
+	s := &Store{path: "metadata.sqlite"}
+	err := s.openError("migrate", context.DeadlineExceeded)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "migrate") || strings.Contains(err.Error(), "busy") {
+		t.Fatalf("misleading initialization error: %v", err)
 	}
 }

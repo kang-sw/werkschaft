@@ -493,6 +493,7 @@ type Runner struct {
 	hiredByReqMu       sync.Mutex
 	hiredByReq         map[string]string // request-id -> reply-id (when meta != nil)
 	durableRecords     *wsmeta.Store
+	durableRecordsErr  error
 	durableProjections sync.Map   // reply-id -> last published projection digest
 	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
 	piPurgeMu          sync.Mutex
