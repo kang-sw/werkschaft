@@ -40,6 +40,8 @@ type ProviderCredentialProtection struct {
 	credentialFiles []string
 	identityErr     error
 	nativeBases     []string
+	nativeBudget    *int
+	nativeStat      func(string) (os.FileInfo, error)
 }
 
 func NewProviderCredentialProtection() *ProviderCredentialProtection {
@@ -159,12 +161,34 @@ func (p *ProviderCredentialProtection) CheckOpened(file *os.File, info os.FileIn
 	return p.checkIdentityError()
 }
 
-// checkOpenedNative refreshes native identities after open: native writers do
-// not retain generations, so the pre-open deny-set snapshot is insufficient.
+// checkOpenedNative keeps native verification fresh after every open. A regular
+// single-link file cannot also have a credential name: verify that its current,
+// resolved name still identifies the handle before using that fact. A rename or
+// replacement must not turn a missing/stale ordinary name into a bypass.
+// Linked/uncountable files retain fresh base stats and scans, with one shared
+// operation budget rather than a new budget for every search candidate.
 func (p *ProviderCredentialProtection) checkOpenedNative(file *os.File, info os.FileInfo) error {
 	linked, linkErr := wsfs.HasMultipleLinks(file, info)
 	scan := info.Mode().IsRegular() && (linked || linkErr != nil)
-	remaining := 4096
+	if info.Mode().IsRegular() && !scan {
+		real, err := filepath.EvalSymlinks(file.Name())
+		if err != nil || p.DeniesName(real) {
+			return errProviderCredentialPath
+		}
+		current, err := os.Stat(real)
+		if err != nil || !os.SameFile(info, current) {
+			return errProviderCredentialPath
+		}
+		return nil
+	}
+	if p.nativeBudget == nil {
+		remaining := 4096
+		p.nativeBudget = &remaining
+	}
+	stat := p.nativeStat
+	if stat == nil {
+		stat = os.Stat
+	}
 	seen := make(map[string]bool)
 	for _, base := range p.nativeBases {
 		if seen[base] {
@@ -177,7 +201,11 @@ func (p *ProviderCredentialProtection) checkOpenedNative(file *os.File, info os.
 			}
 			continue
 		}
-		current, err := os.Stat(base)
+		*p.nativeBudget--
+		if *p.nativeBudget < 0 {
+			return errProviderCredentialPath
+		}
+		current, err := stat(base)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
@@ -188,7 +216,7 @@ func (p *ProviderCredentialProtection) checkOpenedNative(file *os.File, info os.
 			return errProviderCredentialPath
 		}
 		if scan && current.IsDir() {
-			if err := scanNativeCredentialDirectory(base, info, &remaining, 0); err != nil {
+			if err := scanNativeCredentialDirectory(base, info, p.nativeBudget, 0); err != nil {
 				return err
 			}
 		}
