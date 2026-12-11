@@ -208,8 +208,11 @@ select_pkg_test_names() {
     echo "invalid shard selector: $pkg $index $count" >&2
     exit 2
   fi
-  local listed
-  listed="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
+  local listed started=$SECONDS discovery_rc=0
+  shard_log "discovery $pkg start"
+  listed="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)" || discovery_rc=$?
+  shard_log "discovery $pkg end rc=$discovery_rc elapsed=$((SECONDS - started))s"
+  (( discovery_rc == 0 )) || return "$discovery_rc"
   local names=()
   local name
   while IFS= read -r name; do
@@ -239,6 +242,31 @@ max_run_bytes="${CI_TEST_SHARD_MAX_RUN_BYTES:-4000}"
 test_value_flags=" bench benchtime blockprofile blockprofilerate count coverprofile cpu cpuprofile fuzz fuzzminimizetime fuzztime list memprofile memprofilerate mutexprofile mutexprofilefraction outputdir parallel run shuffle skip timeout trace "
 test_bool_flags=" benchmem failfast fullpath short v "
 
+# Diagnostics go to stderr so discovery's captured stdout remains test names.
+shard_log() {
+  echo "[ci-test-shard] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >&2
+}
+
+# Accept Go's compound h/m/s durations, including fractional and subsecond units.
+duration_seconds() {
+  awk -v d="$1" 'BEGIN {
+    total=0
+    while (match(d, /^([0-9]+([.][0-9]*)?|[.][0-9]+)(ns|us|µs|ms|s|m|h)/)) {
+      part=substr(d,1,RLENGTH); n=part+0
+      sub(/^([0-9]+([.][0-9]*)?|[.][0-9]+)/, "", part)
+      scale=1
+      if (part=="h") scale=3600
+      if (part=="m") scale=60
+      if (part=="ms") scale=.001
+      if (part=="us" || part=="µs") scale=.000001
+      if (part=="ns") scale=.000000001
+      total+=n*scale; d=substr(d,RLENGTH+1)
+    }
+    if (d!="" && d!="0") exit 2
+    printf "%.0f\n", int(total)+(total>int(total))
+  }'
+}
+
 # run_test_batches PKG NAME... -- GO_TEST_ARGS...: compile PKG's test binary
 # once with GO_TEST_ARGS (build flags and vet apply; go test -c ignores test
 # flags), then run it from PKG's directory, as go test does, over batches of
@@ -255,13 +283,16 @@ run_test_batches() {
   shift
   local go_args=("$@")
   local test_args=(-test.paniconexit0)
-  local arg name
+  local arg name timeout=6m
   while (( $# > 0 )); do
     arg="$1"
     shift
     name="${arg#-}"
     name="${name#-}"
     name="${name%%=*}"
+    if [[ "$name" == timeout ]]; then
+      if [[ "$arg" == *=* ]]; then timeout="${arg#*=}"; else timeout="${1:-}"; fi
+    fi
     if [[ "$arg" != -* ]]; then
       continue
     elif [[ "$name" == json ]]; then
@@ -284,7 +315,15 @@ run_test_batches() {
   tmp="$(mktemp -d)" || exit 1
   trap 'rm -rf "$tmp"' EXIT
   bin="$tmp/shard.test$(go env GOEXE)" || exit 1
-  go test -c -o "$bin" "${go_args[@]}" "$pkg" || exit $?
+  local started=$SECONDS compile_rc=0
+  shard_log "compilation $pkg start"
+  go test -c -o "$bin" "${go_args[@]}" "$pkg" || compile_rc=$?
+  shard_log "compilation $pkg end rc=$compile_rc elapsed=$((SECONDS - started))s"
+  (( compile_rc == 0 )) || exit "$compile_rc"
+  local timeout_s
+  timeout_s="$(duration_seconds "$timeout")" || exit 2
+  # Even an explicit Go timeout of zero must not disable the external bound.
+  local watchdog_s=$(( (timeout_s > 0 ? timeout_s : 360) + 60 ))
 
   local status=0 batch="" batches=0 rc
   local total="${#names[@]}"
@@ -295,8 +334,36 @@ run_test_batches() {
     if [[ -n "$batch" ]] && { [[ -z "$name" ]] || (( ${#batch} + ${#name} + 5 > max_run_bytes )); }; then
       batches=$((batches + 1))
       echo "ci-test-shard: $pkg batch $batches ($(( ${#batch} + 4 )) B regex)" >&2
+      local batch_log="$tmp/batch-$batches.log" pid expired=0 winpid
+      started=$SECONDS
+      shard_log "$pkg batch $batches start timeout=$timeout watchdog=${watchdog_s}s"
+      (cd "$pkg" && exec "$bin" "${test_args[@]}" -test.run="^($batch)\$") >"$batch_log" 2>&1 &
+      pid=$!
+      while kill -0 "$pid" 2>/dev/null; do
+        if (( SECONDS - started >= watchdog_s )); then
+          expired=1
+          shard_log "WATCHDOG TIMEOUT $pkg batch $batches pid=$pid"
+          ps -ef >&2 || true
+          if [[ -r "/proc/$pid/winpid" ]]; then
+            winpid="$(cat "/proc/$pid/winpid")"
+            taskkill //F //T //PID "$winpid" >&2 || true
+          fi
+          kill -KILL "$pid" 2>/dev/null || true
+          break
+        fi
+        sleep 1
+      done
       rc=0
-      (cd "$pkg" && "$bin" "${test_args[@]}" -test.run="^($batch)\$") || rc=$?
+      wait "$pid" || rc=$?
+      cat "$batch_log"
+      shard_log "$pkg batch $batches end rc=$rc elapsed=$((SECONDS - started))s"
+      if (( expired )) || grep -q 'panic: test timed out' "$batch_log" ||
+        { (( rc != 0 && timeout_s > 0 && SECONDS - started >= timeout_s )); }; then
+        rm -rf "$tmp"
+        trap - EXIT
+        return 124
+      fi
+      rm -f "$batch_log"
       (( status == 0 )) && status=$rc
       batch=""
     fi
@@ -331,7 +398,7 @@ run_pkg_shard() {
       exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
-    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 10m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 6m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
   run_packages "$pkg" "$@"

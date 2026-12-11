@@ -615,6 +615,8 @@ func initGitDirect(t *testing.T, root string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init failed: %v\n%s", err, string(out))
 	}
+	runGit(t, root, "config", "gc.auto", "0")
+	runGit(t, root, "config", "maintenance.auto", "false")
 	runGit(t, root, "config", "core.autocrlf", "false")
 	runGit(t, root, "config", "user.email", "test@example.com")
 	runGit(t, root, "config", "user.name", "Test User")

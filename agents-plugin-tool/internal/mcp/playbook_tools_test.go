@@ -89,6 +89,8 @@ func initGitRepoAt(t *testing.T, dir string) {
 	t.Helper()
 	cmds := [][]string{
 		{"git", "init", dir},
+		{"git", "-C", dir, "config", "gc.auto", "0"},
+		{"git", "-C", dir, "config", "maintenance.auto", "false"},
 		{"git", "-C", dir, "config", "user.email", "test@test.com"},
 		{"git", "-C", dir, "config", "user.name", "Test"},
 	}

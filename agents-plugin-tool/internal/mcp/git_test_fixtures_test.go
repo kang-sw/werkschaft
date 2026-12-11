@@ -136,10 +136,8 @@ func copyTestTreeErr(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if err := copyTestTreeErr(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
-			return err
-		}
+	if err := copyTestTreeEntries(src, dst, entries); err != nil {
+		return err
 	}
 	if createPerm != origPerm {
 		if err := os.Chmod(dst, origPerm); err != nil {
@@ -147,6 +145,38 @@ func copyTestTreeErr(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// A directory snapshot may contain transient Git maintenance locks that vanish.
+func copyTestTreeEntries(src, dst string, entries []os.DirEntry) error {
+	for _, entry := range entries {
+		if err := copyTestTreeErr(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestCopyTestTree(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	missing := filepath.Join(src, "missing")
+	if err := copyTestTreeErr(missing, dst); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing root: %v", err)
+	}
+	child := filepath.Join(src, "maintenance.lock")
+	if err := os.WriteFile(child, []byte("lock"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyTestTreeEntries(src, dst, entries); err != nil {
+		t.Fatalf("vanished child: %v", err)
+	}
 }
 
 // testGitEnvKey builds a cache key capturing environment variables and config
