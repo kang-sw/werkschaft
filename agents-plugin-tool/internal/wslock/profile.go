@@ -68,6 +68,42 @@ type Profile struct {
 	Lanes map[string]LaneProfile `json:"lanes"`
 }
 
+// DeclaredLane is one lane's declared lock capacity as a host's profile
+// resolves it: Capacity is EffectiveConfig.Capacity() (elastic.max_slots for an
+// elastic lane, else max_concurrent) and BaseCapacity is max_concurrent for an
+// elastic lane only (zero, and omitted on the wire, for a static lane).
+type DeclaredLane struct {
+	Capacity     int `json:"capacity"`
+	BaseCapacity int `json:"base_capacity,omitempty"`
+}
+
+// DeclaredLanes resolves every lane the profile declares plus the built-in
+// "default" lane, keyed by canonical (NormalizeLane) name. It is the single
+// source of lane canonicalization and the Capacity()/base rule shared by the
+// local Locks view and the remote declared-lane relay. Names that fail
+// normalization are skipped; equivalent spellings collapse onto one entry.
+func (p Profile) DeclaredLanes() map[string]DeclaredLane {
+	out := map[string]DeclaredLane{}
+	add := func(lane string) {
+		if _, ok := out[lane]; ok {
+			return
+		}
+		cfg, _ := p.EffectiveLane(lane)
+		d := DeclaredLane{Capacity: cfg.Capacity()}
+		if cfg.Elastic != nil {
+			d.BaseCapacity = cfg.MaxConcurrent
+		}
+		out[lane] = d
+	}
+	add("default")
+	for name := range p.Lanes {
+		if norm, err := NormalizeLane(name); err == nil {
+			add(norm)
+		}
+	}
+	return out
+}
+
 // ProfilePath resolves the per-PC profile from the OS user home, never HOME or
 // USERPROFILE. It does not create or read the file.
 func ProfilePath() (string, error) {

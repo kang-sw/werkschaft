@@ -879,6 +879,68 @@ test('multi-slot labels, placement strings, and exclusive sibling coverage', () 
   assert.equal(viewCtx.lkExclCovers({ lane: 'excl', slot: 'excl#0', slots: [0], exclusive: false }, { key: 'excl#1', lane: 'excl', slot_index: 1, capacity: 2 }), false);
 });
 
+test('lane tone assignment: fixed semantic tones, canonicalization, determinism, and custom range', () => {
+  const viewCtx = vm.createContext({ lkT: k => k });
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  const N = viewCtx.LK_LANE_TONES;
+  assert.ok(Number.isInteger(N) && N >= 6, 'palette has at least 6 tones: ' + N);
+  // Fixed semantic tones and empty/missing fallback.
+  assert.equal(viewCtx.lkLaneTone('default'), 0);
+  assert.equal(viewCtx.lkLaneTone('parallel'), 1);
+  assert.equal(viewCtx.lkLaneTone('lite'), 2);
+  assert.equal(viewCtx.lkLaneTone(''), 0);
+  assert.equal(viewCtx.lkLaneTone('   '), 0);
+  assert.equal(viewCtx.lkLaneTone(null), 0);
+  assert.equal(viewCtx.lkLaneTone(undefined), 0);
+  // Canonicalization matches trim + ASCII lowercase.
+  assert.equal(viewCtx.lkLaneTone('  DEFAULT '), 0);
+  assert.equal(viewCtx.lkLaneTone('Parallel'), 1);
+  assert.equal(viewCtx.lkLaneTone('\tLiTe\n'), 2);
+  assert.equal(viewCtx.lkLaneTone('Custom-Lane'), viewCtx.lkLaneTone('  custom-lane '));
+  // Custom lanes (including Object.prototype property names) stay deterministic and in 3..N-1.
+  const seen = new Set();
+  for (const name of ['solo', 'heavy', 'multi', 'gpu', 'bench', 'nightly', 'lane-01', 'lane-02', 'lane-03', 'constructor', '__proto__', 'toString', 'valueOf']) {
+    const t1 = viewCtx.lkLaneTone(name);
+    const t2 = viewCtx.lkLaneTone(name);
+    assert.equal(t1, t2, name + ' is deterministic');
+    assert.ok(Number.isInteger(t1) && t1 >= 3 && t1 < N, `${name} tone ${t1} must stay in 3..${N - 1}`);
+    seen.add(t1);
+  }
+  assert.ok(seen.size >= 2, 'custom lanes distribute across custom palette tones');
+});
+
+test('out-of-range shrunk-slot rows: detection, labels, placement, and exclusive coverage', () => {
+  const viewCtx = vm.createContext({ lkT: k => k });
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  // lkIsOutOfRange detects slot_index >= capacity, including capacity 1.
+  assert.equal(viewCtx.lkIsOutOfRange(null), false);
+  assert.equal(viewCtx.lkIsOutOfRange({ key: 'solo', lane: 'solo', capacity: 1 }), false);
+  assert.equal(viewCtx.lkIsOutOfRange({ key: 'solo#0', lane: 'solo', slot_index: 0, capacity: 1 }), false);
+  assert.equal(viewCtx.lkIsOutOfRange({ key: 'solo#1', lane: 'solo', slot_index: 1, capacity: 1 }), true);
+  assert.equal(viewCtx.lkIsOutOfRange({ key: 'solo#1', lane: 'solo', slot_index: 1 }), true, 'missing capacity defaults to 1');
+  assert.equal(viewCtx.lkIsOutOfRange({ key: 'parallel#1', lane: 'parallel', slot_index: 1, capacity: 2 }), false);
+  assert.equal(viewCtx.lkIsOutOfRange({ key: 'parallel#2', lane: 'parallel', slot_index: 2, capacity: 2 }), true);
+  assert.equal(viewCtx.lkIsOutOfRange({ key: 'parallel#4', lane: 'parallel', slot_index: 4, capacity: 2 }), true);
+  // lkSlotLabel formats out-of-range capacity-1 rows as <lane> · #<idx> while keeping active single-slot raw keys.
+  assert.equal(viewCtx.lkSlotLabel({ key: 'solo#1', lane: 'solo', slot_index: 1, capacity: 1 }), 'solo · #1');
+  assert.equal(viewCtx.lkSlotLabel({ key: 'parallel#4', lane: 'parallel', slot_index: 4, capacity: 2 }), 'parallel · #4');
+  assert.equal(viewCtx.lkSlotLabel({ key: 'solo', lane: 'solo', capacity: 1 }), 'solo');
+  assert.equal(viewCtx.lkSlotLabel({ key: 'multi#0', lane: 'multi', slot_index: 0, capacity: 3 }), 'multi · #0');
+  // lkExclCovers admits out-of-range rows even when capacity == 1.
+  const soloExcl = { lane: 'solo', slot: 'solo', slots: [0, 1], exclusive: true };
+  assert.equal(viewCtx.lkExclCovers(soloExcl, { key: 'solo#1', lane: 'solo', slot_index: 1, capacity: 1 }), true);
+  assert.equal(viewCtx.lkExclCovers(soloExcl, { key: 'solo#2', lane: 'solo', slot_index: 2, capacity: 1 }), false, 'unlisted slot index stays uncovered');
+  assert.equal(viewCtx.lkExclCovers({ lane: 'solo', slot: 'solo', exclusive: true }, { key: 'solo#1', lane: 'solo', slot_index: 1, capacity: 1 }), true, 'empty slots list covers all lane rows');
+  assert.equal(viewCtx.lkExclCovers(soloExcl, { key: 'solo', lane: 'solo', capacity: 1 }), false, 'active single-slot row without index is not covered');
+  assert.equal(viewCtx.lkExclCovers(soloExcl, { key: 'other#1', lane: 'other', slot_index: 1, capacity: 1 }), false, 'other lane is unaffected');
+  assert.equal(viewCtx.lkExclCovers({ lane: 'solo', slot: 'solo', slots: [0, 1], exclusive: false }, { key: 'solo#1', lane: 'solo', slot_index: 1, capacity: 1 }), false);
+  // lkItemPlace formats out-of-range non-exclusive items as host · lane · #idx.
+  assert.equal(viewCtx.lkItemPlace({ slot: 'solo#1', lane: 'solo', slot_index: 1, capacity: 1 }, 'w5090'), 'w5090 · solo · #1');
+  assert.equal(viewCtx.lkItemPlace({ slot: 'parallel#4', lane: 'parallel', slot_index: 4, capacity: 2 }, 'w5090'), 'w5090 · parallel · #4');
+  assert.equal(viewCtx.lkItemPlace({ slot: 'solo', lane: 'solo', slot_index: 1, capacity: 1, exclusive: true }, 'w5090'), 'w5090 · solo');
+  assert.equal(viewCtx.lkItemPlace({ slot: 'solo', lane: 'solo', capacity: 1 }, 'w5090'), 'w5090 · solo');
+});
+
 test('worker path stem labels replace commands on collapsed surfaces', () => {
   const viewCtx = vm.createContext({});
   vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);

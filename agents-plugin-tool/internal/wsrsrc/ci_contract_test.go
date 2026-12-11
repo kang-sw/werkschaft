@@ -21,6 +21,27 @@ func TestCITestShardSelection(t *testing.T) {
 		t.Skip("bash unavailable")
 	}
 	t.Setenv("CI_TEST_SHARD_PREPARED_ASSETS", "")
+	// Model an outer CI shard's log directory. Nested shard commands must use
+	// their own temporary logs and leave the outer writer's files untouched.
+	outerLogs := t.TempDir()
+	t.Setenv("WS_SHARD_LOG_DIR", outerLogs)
+	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "")
+	t.Cleanup(func() {
+		entries, err := os.ReadDir(outerLogs)
+		if err != nil || len(entries) != 0 {
+			t.Errorf("nested shards touched outer log directory: entries=%v, err=%v", entries, err)
+		}
+	})
+	shardEnv := func() []string {
+		var env []string
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(strings.ToUpper(entry), "WS_SHARD_") {
+				env = append(env, entry)
+			}
+		}
+		return env
+	}
+
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0755); err != nil {
 		t.Fatal(err)
@@ -95,7 +116,7 @@ fi
 	run := func(args ...string) []string {
 		t.Helper()
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
-		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 		if err := os.WriteFile(logPath, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -195,7 +216,7 @@ fi
 	}
 	for _, args := range [][]string{{"lite", "verify"}, {"lite"}, {"lite", "unknown"}, {"lite", "lite", "all"}} {
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
-		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.CombinedOutput()
 		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "invalid lite selector:") {
 			t.Fatalf("%v = %v, %s; want invalid selector exit 2", args, err, out)
@@ -208,7 +229,7 @@ fi
 		{"lite", "wsdashboard", "1", "2", "--tags=heavy,browser"},
 	} {
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
-		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.CombinedOutput()
 		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "build tags are set by the full or lite selector") {
 			t.Fatalf("%v = %v, %s; want build tag rejection exit 2", args, err, out)
@@ -271,7 +292,7 @@ fi
 		{"lite", "mcp+unknown"}, {"lite", "mcp+rest", "0", "2"},
 	} {
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
-		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.CombinedOutput()
 		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "selector") {
 			t.Fatalf("%v = %v, %s; want joined selector exit 2", args, err, out)
@@ -322,7 +343,7 @@ fi
 				t.Fatal(err)
 			}
 			cmd := exec.Command(bash, path, "mcp")
-			cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			calls, readErr := os.ReadFile(logPath)
 			if readErr != nil {
@@ -412,6 +433,17 @@ fi
 	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, guard := range []string{
+		"timeout-minutes: 18",
+		"WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs",
+		"name: Dump shard watchdog logs on failure",
+		"if: failure() || cancelled()",
+		"timeout-minutes: 2",
+	} {
+		if !strings.Contains(string(workflow), guard) {
+			t.Errorf("missing shard watchdog guard %q", guard)
+		}
 	}
 	// The test-matrix job selects from a JSON array in full_matrix='[...]'.
 	_, matrixText, ok := strings.Cut(string(workflow), "full_matrix='")
@@ -513,7 +545,7 @@ fi
 				t.Fatal(err)
 			}
 			cmd := exec.Command(bash, path, "mcp")
-			cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 43 {
 				t.Fatalf("generator failure = %v, want exit 43: %s", err, out)
@@ -534,7 +566,7 @@ fi
 
 	t.Setenv("FAIL_LIST", "1")
 	cmd := exec.Command(bash, path, "all", "-list", ".")
-	cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if err := cmd.Run(); err == nil {
 		t.Fatal("failed package inventory must fail selection, not report a partial pass")
 	}

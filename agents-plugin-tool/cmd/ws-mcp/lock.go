@@ -269,7 +269,7 @@ type lockControllerHooks struct {
 	Notice     func(string)
 	Fail       func(int, error)
 	Event      func(wslock.Event)
-	Configured func(capacity, baseCapacity int, jobBreakaway bool)
+	Configured func(capacity, baseCapacity int, jobBreakaway bool, declared map[string]wslock.DeclaredLane)
 	Acquired   func(*wslock.Lease)
 	Waiting    func(context.Context, *wslock.Lock) func()
 	BeforeRun  func(context.Context) error
@@ -418,7 +418,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	wakes.configure(effective.Capacity(), effectiveBreakaway, notice, baseCapacity)
 	if hooks.Configured != nil {
-		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway)
+		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway, profile.DeclaredLanes())
 	}
 	if notice != "" {
 		if hooks.Notice != nil {

@@ -7,6 +7,7 @@ sage-review-completeness-reviewed: 6d6a09f041a5fb71
 related:
   261210-feat-exec-locked-adaptive-elastic-pool: landed in develop @ b728e9d091; its (3291) makes an elastic lane's declared capacity max_slots with base_capacity max_concurrent, and its (3285) single MCP pool leaves multi-lane hosts to CLI --lane users and multi-lane profiles; this ticket reconciles as the second to land
   261210-feat-exec-locks-7d-history-and-retired-slot-fold: sibling; its (3319) case 2 routes out-of-range shrunk-slot history to collapsed retired rows, superseding this ticket's former modulo fold ((3328)=a); whichever lands second reconciles
+completed: 2026-12-11
 ---
 
 # Locks Window Remote Declared-Lane Capacity Relay and Per-Lane Visual Separation
@@ -152,3 +153,34 @@ Owner decision `(3136)=a` approved a lightweight T0 backend + frontend improveme
      - Verify multi-lane host (`parallel` 2 slots + `lite` 4 slots) renders distinct deterministic `data-lane-tone` attributes/colors, lane-boundary divider, lane-scoped shading, and zero console/page errors in both dark and light themes.
      - Verify an idle remote host whose declared elastic `default` (base 2, max 6) shows the `base 2 · max 6` lane-head chip (`js.lk.slot.cap_elastic`) next to the lane tone, with no running job.
    - Run `GOOS=windows GOARCH=amd64 go vet ./internal/wslock/... ./internal/wslockremote/... ./internal/wslockview/... ./internal/wsdashboard/... ./cmd/ws-mcp/...` and `go test -count=1 ./internal/wsi18n/...`.
+
+### Result (01d886993f) - 2026-12-11
+
+Landed on `impl/develop/chive-chop-elope` in four commits (`b0d10ee11e..01d886993f`):
+
+- `e5cbf762fa`: spine. Adds `wslock.DeclaredLane{capacity, base_capacity}` and `Profile.DeclaredLanes()`, which always includes built-in `default`. Capacity is `EffectiveConfig.Capacity()`, and `base_capacity` (`max_concurrent`) is set only for elastic lanes. Also adds the additive `Control.declared_lanes` and `RemoteProfile.declared_lanes` fields (T0, `omitempty`).
+- `48ba2de424`: relay and retention. The remote worker relays its `DeclaredLanes()` table on its state controls and queued controls. `/locks/wake` carries the table into `wslockview.Projector.Wake`, which keeps one normalized table per configured profile; non-positive capacities are skipped and values are clamped to `MaxLaneSlots`. `SetConfiguredProfiles` (wired from `SetLockProfiles` and `SetLockService`) removes tables for deleted profiles and publishes a new revision only when something was removed (3528). `remoteState` gives idle declared profiles an empty `Attempts`. `configuredLocalLanes` now uses the same helper (3525).
+- `53c1cd50b9`: shared layout (3527). `activeLockSlotLayout` seeds declared remote lanes. After every max-wins source, history included, it caps each declared lane at `clamp(max(declared capacity, maxActiveSlotIndex+1))`; only an active attempt's `SlotIndex` can raise the cap. `locksView` takes the declared base, or drops the base when a lane is declared static (3524). Non-exclusive history whose recorded index (`SlotIndex`, else `Slots[0]`) is `>= visibleSlots` keeps that index and lands on a sparse `<lane>#<idx>` row placed after the lane's active rows (`SlotIndex >= Capacity`, no `BaseCapacity`), even when capacity is 1. Exclusive `Slots` never create rows (3356).
+- `01d886993f`: frontend (3521)=a. `lkLaneTone` maps `default`→0, `parallel`→1 and `lite`→2; other lanes hash (FNV-1a over the canonical lane name) into tones 3..5. The tones are built from theme tokens and avoid `--wb-fail`/`--wb-hot` and `--ring-think`/`--wb-ph-think`. Every row gets `data-lane` and `data-lane-tone`. A row that starts a new lane within its section gets an `is-lane-break` divider. Shading alternates within each lane and restarts at the next one (`is-lane-alt`, replacing the global `nth-child(even)` rule). Each lane has a tinted accent bar and a lane-name pill. `lkIsOutOfRange` (`slot_index >= capacity`) is independent of `multi`, so out-of-range rows get `data-slot-index`, the `<lane> · #<idx>` label, exclusive-span coverage and the `host · lane · #idx` placement text. No new i18n strings.
+
+Decisions:
+
+- Second-to-land reconciliation with `261210-feat-exec-locks-7d-history-and-retired-slot-fold`, confirmed by the lead.
+  - Out-of-range rows are emitted with `retired: true` and go into the landed retired fold; no separate fold is added.
+  - On a remote host that has relayed a `DeclaredLanes` table, an undeclared lane keeps its history-derived rows and capacity (3526), but its rows at or above its live capacity are retired. If the lane is not live, all of its rows are retired.
+  - Active rows of declared lanes never retire.
+  - Hosts without a table, and the local path (`localCurrent`), are unchanged.
+- The lane-name pill wraps only the lane name and keeps the existing `.lk-slot-name` text, so no strings or selectors changed. The palette has 6 tones.
+
+Verification on w5090:
+
+- Final integrated job at `01d886993f`:
+  - Asset build and `go build ./...`: exit 0.
+  - `GOOS=windows GOARCH=amd64 go vet ./internal/wslock/... ./internal/wslockremote/... ./internal/wslockview/... ./internal/wsdashboard/... ./cmd/ws-mcp/...`: exit 0.
+  - `go test -count=1 -timeout=30m ./internal/wsi18n/... ./internal/wslock/... ./internal/wslockremote/... ./internal/wslockview/... ./internal/wsdashboard/...`: all `ok`, 0 FAIL lines, 0 warning lines.
+- Browser run (`go test -tags browser ./internal/wsdashboard -run 'TestLocks.*Browser|TestFrontendLocksNodeSuite'`): exit 0. This includes the new `TestLocksDeclaredLanesBrowser` in dark and light themes, and 68/68 Node helper tests.
+- `npm run --prefix frontend verify`: 3145 passed.
+- `cmd/ws-mcp`: the filtered lock-controller race suite passed (49) at `48ba2de424`. No later commit touches `cmd/ws-mcp`.
+- Dark and light screenshots were inspected; they are kept untracked under `ai-docs/assets/captures/declared-lanes-leaf3/`.
+
+Review (lite): `code-review-lite` and `code-review-performance:medium` found no issues.

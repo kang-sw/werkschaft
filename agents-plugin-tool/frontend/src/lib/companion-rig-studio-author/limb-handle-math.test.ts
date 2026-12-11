@@ -1,3 +1,4 @@
+import { screenRingDrag, ringBasis } from "./limb-handle-math.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { multiply, rotate, sub } from "../companion-clip-v2/math.ts";
@@ -129,4 +130,37 @@ test("head-on trackball has independent axes, exact rest and continuous pivot cr
   allFinite(palmRoll(start, [0, 0, 0], NaN));
   const rolled = palmRoll(start, [1, 0, 0], .5);
   near(palmCrossbar(rolled), rotate(palmCrossbar(start), axisAngle([1, 0, 0], .5)));
+});
+
+
+test("side-on screen roll crosses y=0 smoothly for both hands and knobs through full turns", () => {
+  const theta = Math.atan(2) - .01;
+  for (const hand of [-1, 1]) for (const knob of [-1, 1]) {
+    const axis: Vec3 = [hand, 0, 0];
+    const offset: Vec3 = [0, Math.cos(theta) - knob * .5 * Math.sin(theta),
+      Math.sin(theta) + knob * .5 * Math.cos(theta)];
+    const basis = ringBasis([0, 0, 0], axis, offset);
+    const ray = (y: number) => ({ origin: [0, y, 5] as Vec3, direction: [0, 0, -1] as Vec3 });
+    assert.equal(ringMode(basis, ray(.002)).plane, "screen");
+    const angle = screenRingDrag(basis, ray(.002), [0, 0, -1], .04, offset);
+    assert.equal(angle(ray(.002)), 0);
+    let previous = 0;
+    for (let px = 3; px <= 1000; px++) {
+      const a = angle(ray(.002 - px * .001))!;
+      assert.ok(Number.isFinite(a));
+      assert.ok(Math.abs(a - previous) < .076);
+      assert.equal(Math.sign(a - previous), Math.sign(hand * offset[2]));
+      previous = a;
+    }
+    assert.ok(Math.abs(previous) > 2 * Math.PI);
+  }
+});
+
+test("vanishing projected knob radius has a finite fixed tangent", () => {
+  const b = ringBasis([0, 0, 0], [1, 0, 0], [0, 0, 1]);
+  const ray = (y: number) => ({ origin: [0, y, 5] as Vec3, direction: [0, 0, -1] as Vec3 });
+  const a = screenRingDrag(b, ray(0), [0, 0, -1], .04, [0, 0, 0]);
+  assert.equal(a(ray(0)), 0);
+  assert.ok(Math.abs(a(ray(.001))!) < .03);
+  assert.ok(Math.abs(a(ray(-.001))!) < .03);
 });

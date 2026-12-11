@@ -772,3 +772,56 @@ test("lazy transport captures keep immutable topic bytes after canonical replace
   assert.equal(render?.(), html);
   assert.notEqual(ctrl.assembleTopic("alpha"), html);
 });
+
+
+test("topic-removal churn releases applied pins and bounds entry and byte retention", () => {
+  for (const size of [32, 12_000]) {
+    const state = createBoardJsonState();
+    const base = makeBaselineSnapshot();
+    base.topics = {}; base.topic_order = [];
+    assert.equal(state.applySnapshot(base).ok, true);
+    for (let i = 0; i < 650; i++) {
+      const name = "closed-" + i, root = "root-" + i, head = "head-" + i;
+      assert.equal(state.applyDelta({
+        base_rev: state.rev()!, rev: "add-" + i, topic_order: [name],
+        topic_upserts: { [name]: makeTopic(name, "aaaaaaaaaaaaaaaa", root, head) },
+        content_dict: {
+          [root]: frag(root, '<section class="topic"><wb-children></wb-children></section>'),
+          [head]: frag(head, '<header>' + "x".repeat(size) + '</header>'),
+        },
+      }).ok, true);
+      state.markApplied(name, state.topic(name)!);
+      assert.equal(state.applyDelta({base_rev: state.rev()!, rev: "remove-" + i,
+        topic_order: [], topic_removes: [name]}).ok, true);
+      assert.equal(state.applied(name), undefined);
+      const stats = state.stats();
+      assert.equal(stats.appliedCount, 0);
+      assert.equal(stats.protectedEntries, 1, "only the shell remains protected");
+      assert(stats.unprotectedEntries <= 512);
+      assert(stats.unprotectedBytes <= 4 * 1024 * 1024);
+      assert(stats.dictEntries <= 513);
+    }
+    assert(state.stats().evictions > 0);
+  }
+});
+
+test("snapshot drops absent applied topics while retaining surviving older projections", () => {
+  const state = createBoardJsonState({maxUnprotectedEntries: 0});
+  const base = makeBaselineSnapshot();
+  assert.equal(state.applySnapshot(base).ok, true);
+  state.markApplied("alpha", state.topic("alpha")!);
+  const survivor = state.applied("alpha");
+  const next = makeBaselineSnapshot();
+  next.rev = "next";
+  next.topics.alpha = makeTopic("alpha", "aaaaaaaaaaaaaaaa", "f_topic_a", "new_head");
+  next.content_dict.new_head = frag("new_head", "<header>new</header>");
+  assert.equal(state.applySnapshot(next).ok, true);
+  assert.equal(state.applied("alpha"), survivor);
+  assert.equal(state.dict().has("f_head_a0"), true);
+  next.rev = "empty"; next.topics = {}; next.topic_order = [];
+  assert.equal(state.applySnapshot(next).ok, true);
+  assert.equal(state.applied("alpha"), undefined);
+  assert.equal(state.stats().appliedCount, 0);
+  assert.equal(state.stats().protectedEntries, 1);
+  assert.equal(state.dict().has("f_head_a0"), false);
+});

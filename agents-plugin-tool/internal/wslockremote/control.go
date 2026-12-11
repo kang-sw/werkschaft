@@ -3,7 +3,13 @@ package wslockremote
 import (
 	"encoding/json"
 	"slices"
+
+	"github.com/kang-sw/devenv/internal/wslock"
 )
+
+// DeclaredLane is one entry of Control.DeclaredLanes: a remote host's declared
+// lane capacity (and elastic base) from its sys_lock_profile.json.
+type DeclaredLane = wslock.DeclaredLane
 
 // Feature tokens advertised in ControlHello.Features. Every token is additive
 // (T0): a controller checks the token before sending start and fails with an
@@ -243,4 +249,11 @@ type Control struct {
 	RequestedLane string      `json:"requested_lane,omitempty"` // state: verbatim (normalized) requested lane
 	LaneFallback  bool        `json:"lane_fallback,omitempty"`  // state: Lane is the "default" fallback pool
 	HoldEntries   []HoldEntry `json:"hold_entries,omitempty"`   // start: active holds on this host and remote root
+
+	// Declared lane table (T0 additive; older controllers and daemons ignore
+	// it). The worker sends its host's sys_lock_profile.json lanes, keyed by
+	// canonical lane name and always including "default", on state wakes
+	// (queued and phase transitions) so the Locks view can size idle and
+	// shrunk lanes without waiting for history to expire.
+	DeclaredLanes map[string]DeclaredLane `json:"declared_lanes,omitempty"` // state
 }

@@ -114,7 +114,10 @@ func TestLockMetricsGuards(t *testing.T) {
 
 func TestLockMetricsPillAndReuse(t *testing.T) {
 	d, s, c := metricsFixture(t)
-	d.SetLockService(metricsForbiddenService{})
+	// Arm the read-path sentinel after service attachment; attachment now
+	// legitimately consults the projector to propagate configured profiles.
+	forbidden := LockService(metricsForbiddenService{})
+	d.lockService.Store(&forbidden)
 	first := metricsAnswer(t, d, "")
 	if first.Scope != "pill" || first.Local.Status != "ok" || first.Local.CPUPct != 12.3 || first.Local.MemPct != 25 || first.Local.MemUsedBytes != 128 || first.Local.MemTotalBytes != 512 || first.Hosts != nil || first.Local.DiskReadBps != 0 || first.Local.DiskWriteBps != 0 || first.Local.DiskUnavailableReason != "" {
 		t.Fatalf("pill = %+v", first)

@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).with_name("ci-test-shard.sh").resolve()
 
 
 class ShardBoundaryTest(unittest.TestCase):
-    def run_case(self, body, timeout="1s", expected=0):
+    def run_case(self, body, timeout="1s", expected=0, extra_env=None, go_prefix="", selector=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "internal/wsagent").mkdir(parents=True)
@@ -20,7 +20,7 @@ class ShardBoundaryTest(unittest.TestCase):
             target.write_bytes(SCRIPT.read_bytes())
             (root / "binary").write_text("#!/bin/bash\n" + body)
             go = root / "go"
-            go.write_text("""#!/bin/bash
+            go.write_text("#!/bin/bash\n" + go_prefix + """
 case "$*" in
   "env GOEXE") exit 0 ;;
   *"-list ."*) printf 'TestA\nTestB\n'; exit 0 ;;
@@ -33,13 +33,25 @@ exit 2
                        FIXTURE_ROOT=tmp, PYTHON_BIN="/usr/bin/true",
                        CI_TEST_SHARD_PREPARED_ASSETS="",
                        CI_TEST_SHARD_MAX_RUN_BYTES="10")
+            env.update(WS_SHARD_BATCH_TIMEOUT_SEC="4", WS_SHARD_LOG_DIR=str(root / "logs"))
+            env.update(extra_env or {})
             try:
                 out = subprocess.run(
-                    ["/bin/bash", str(target), "wsagent", "0", "1", "-timeout", timeout],
+                    ["/bin/bash", str(target)] + (selector or ["wsagent", "0", "1"]) + ["-timeout", timeout],
                     env=env, capture_output=True, text=True, timeout=75)
                 self.assertEqual(out.returncode, expected, out.stdout + out.stderr)
-                self.assertIn("captured-output", out.stdout)
+                if not go_prefix and expected != 124:
+                    self.assertIn("captured-output", out.stdout)
+                logs = root / "logs"
+                self.assertTrue((logs / "shard.log").exists())
+                if selector is None:
+                    self.assertTrue(list(logs.glob("discovery-*.log")))
                 self.assertIn("elapsed=", out.stderr)
+                if not go_prefix and "compilation" in out.stderr:
+                    self.assertTrue(list(logs.glob("compilation-*.log")))
+                if "batch 1 start" in out.stderr:
+                    self.assertTrue(list(logs.glob("batch-*.log")))
+
                 return out.stdout + out.stderr
             finally:
                 pidfile = root / "grandchild"
@@ -64,9 +76,84 @@ exit 2
         self.assertIn("batch 2 start", out)
         self.assertNotIn("WATCHDOG TIMEOUT", out)
 
+    def test_ordinary_exit_124_continues(self):
+        out = self.run_case("echo captured-output\nexit 124\n", expected=124)
+        self.assertIn("batch 2 start", out)
+        self.assertNotIn("WATCHDOG TIMEOUT", out)
+
+    def test_go_env_deadline(self):
+        out = self.run_case("", expected=124,
+                            extra_env={"WS_SHARD_DEADLINE_SEC": "4"},
+                            go_prefix='case "$*" in "env GOEXE") sleep 120 ;; esac\n')
+        self.assertIn("SHARD DEADLINE EXCEEDED", out)
+        self.assertIn("WATCHDOG TIMEOUT go env GOEXE", out)
+        self.assertNotIn("compilation", out)
+
+    def test_go_list_deadline(self):
+        out = self.run_case("", expected=124, selector=["all"],
+                            extra_env={"WS_SHARD_DEADLINE_SEC": "2"},
+                            go_prefix='case "$*" in list*) sleep 120 ;; esac\n')
+        self.assertIn("SHARD DEADLINE EXCEEDED", out)
+        self.assertIn("WATCHDOG TIMEOUT package discovery", out)
+
+    def test_long_default_budget(self):
+        out = self.run_case("", selector=["long"],
+                            go_prefix='case "$*" in test*) echo captured-output; exit 0 ;; esac\n')
+        self.assertIn("watchdog=1320s", out)
+
+    def test_package_discovery_stderr_is_not_a_package(self):
+        out = self.run_case("", selector=["all"], go_prefix='''case "$*" in
+list*) echo "go: downloading example.org/mod v1.2.3" >&2; echo example.org/mod/internal/pkg; exit 0 ;;
+test*) echo captured-output; printf 'selected:%s\n' "$@"; exit 0 ;;
+esac
+''')
+        self.assertIn("selected:example.org/mod/internal/pkg", out)
+        self.assertNotIn("selected:go:", out)
+        self.assertNotIn("selected:downloading", out)
+
+    def test_go_env_and_test_discovery_stderr_are_not_parsed(self):
+        out = self.run_case("echo captured-output\n", go_prefix='''case "$*" in
+"env GOEXE") echo "go: downloading example.org/mod v1.2.3" >&2; echo .exe; exit 0 ;;
+*"-list ."*) echo "TestDiagnosticNotARealTest" >&2; printf 'TestA\nTestB\n'; exit 0 ;;
+"test -c"*) case "$4" in *shard.test.exe) ;; *) exit 9 ;; esac ;;
+esac
+''')
+        self.assertNotIn("batch 3 start", out)
+        self.assertIn("batch 2 start", out)
+
+    def test_timeout_branch_never_waits(self):
+        source = SCRIPT.read_text()
+        timeout_branch = source.split('shard_log "WATCHDOG TIMEOUT', 1)[1].split('return 124', 1)[0]
+        self.assertNotIn('wait ', timeout_branch)
+
+    def test_deadline(self):
+        out = self.run_case("echo captured-output\nsleep 120\n", expected=124,
+                            extra_env={"WS_SHARD_DEADLINE_SEC": "3"})
+        self.assertIn("SHARD DEADLINE EXCEEDED", out)
+        self.assertNotIn("batch 2 start", out)
+
+    def test_discovery_timeout(self):
+        out = self.run_case("", expected=124,
+                            extra_env={"WS_SHARD_DISCOVERY_TIMEOUT_SEC": "2"},
+                            go_prefix='case "$*" in *"-list ."*) sleep 120 ;; esac\n')
+        self.assertIn("WATCHDOG TIMEOUT discovery", out)
+        self.assertNotIn("compilation", out)
+
+    def test_compilation_timeout(self):
+        out = self.run_case("", expected=124,
+                            extra_env={"WS_SHARD_COMPILATION_TIMEOUT_SEC": "2"},
+                            go_prefix='case "$*" in "test -c"*) sleep 120 ;; esac\n')
+        self.assertIn("WATCHDOG TIMEOUT compilation", out)
+        self.assertNotIn("batch 1 start", out)
+
+    def test_passing_verbose_capture_stays_concise(self):
+        out = self.run_case("echo captured-output\necho '=== RUN TestA'\necho '--- PASS: TestA'\n")
+        self.assertNotIn("=== RUN", out)
+
     def test_watchdog(self):
-        out = self.run_case("echo captured-output\nwhile :; do :; done\n", expected=124)
+        out = self.run_case('echo captured-output\necho "=== RUN TestHung"\ntrap "" TERM\nsleep 120 &\necho $! >> "$FIXTURE_ROOT/grandchild"\nwhile :; do :; done\n', expected=124)
         self.assertIn("WATCHDOG TIMEOUT", out)
+        self.assertIn("=== RUN TestHung", out)
         self.assertNotIn("batch 2 start", out)
 
 
