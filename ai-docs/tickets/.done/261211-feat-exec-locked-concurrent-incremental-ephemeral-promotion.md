@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8f4b302debe50244
 sage-review-design-reviewed: 8f4b302debe50244
+completed: 2026-12-11
 ---
 
 # Auto-Promote Concurrent Same-Worktree `exec.locked` Incremental Jobs to Ephemeral
