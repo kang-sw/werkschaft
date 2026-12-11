@@ -55,7 +55,7 @@
     const S = {
       scope: pageScope === "project" ? "project" : "global", view: null, loading: !unsupported, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, drag: null,
-      seq: 0, saving: false, flash: "", late: false
+      seq: 0, saving: false, flash: "", late: false, modelReload: ""
     };
     const sc = () => S.scopes[S.scope];
     const card = el("section", "sgroup tr-card");
@@ -307,6 +307,27 @@
       else toast(tr("js.settings.tier_routing.toast.saved", scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel(), s.revision), "ok");
       await refresh();
     }
+    async function reloadModels() {
+      if (S.modelReload === "loading") return;
+      S.modelReload = "loading";
+      renderHeader();
+      try {
+        const response = await fetch("/support/choices/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          credentials: "same-origin",
+          cache: "no-store"
+        });
+        if (!response.ok) throw new Error("model choices refresh failed");
+        await response.json();
+        await window.WsSettingsCombobox.reloadChoices();
+        S.modelReload = "success";
+      } catch (error) {
+        S.modelReload = "error";
+      }
+      if (!disposed) renderHeader();
+    }
     function projectLabel() { return ctx.workspaceName || tr("js.settings.tier_routing.prec.project"); }
 
     // ---- selection, hover, drop
@@ -546,6 +567,23 @@
         transfer.dataset.tierTransfer = "1";
         acts.append(transfer);
       }
+      const reloadModelsButton = btn("btn ghost tr-reload-models", tr("js.settings.tier_routing.reload_models"), reloadModels);
+      reloadModelsButton.dataset.tierReloadModels = "1";
+      if (S.modelReload === "loading") {
+        reloadModelsButton.textContent = tr("js.settings.tier_routing.reload_models.loading");
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models.loading");
+        reloadModelsButton.disabled = true;
+        reloadModelsButton.setAttribute("aria-busy", "true");
+      } else if (S.modelReload === "success") {
+        reloadModelsButton.textContent = tr("js.settings.tier_routing.reload_models.success");
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models.success");
+      } else if (S.modelReload === "error") {
+        reloadModelsButton.textContent = tr("js.settings.tier_routing.reload_models.error");
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models.error");
+      } else {
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models_hint");
+      }
+      acts.append(reloadModelsButton);
       if (editable) {
         const project = S.scope === "project", has = M.norm(sc().cur) !== null;
         const reset = btn("btn ghost reset-scope", tr(project ? "js.settings.tier_routing.reset_project" : "js.settings.tier_routing.reset_all"), resetScope);
