@@ -35,6 +35,44 @@ test('Tier Routing reload models refreshes daemon choices and reports localized 
     enTable['js.settings.tier_routing.reload_models.error']);
 });
 
+test('Capability Tier Matrix header reload button shares one refresh and state with Tier Routing', async () => {
+  const f = await mountEditor({choices: {harnesses: []}});
+  const sandbox = f.win;
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
+  const doc = f.doc;
+  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+  const matrix = f.win.WsSettingsTierMatrix.create({
+    el, tr: k => enTable[k] || k,
+    button: (cls, text, fn) => { const b = el('button', cls, text); b.addEventListener('click', fn); return b; },
+    append: (p, ...c) => { c.forEach(x => p.append(x)); return p; },
+    buckets: new Map(), rows: {}
+  });
+  const host = el('div'); doc.body.append(host);
+  const mBtn = matrix.reloadModelsButton(); host.append(mBtn);
+  assert.equal(mBtn.dataset.tierMatrixReloadModels, '1');
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models']);
+  assert.equal(mBtn.title, enTable['js.settings.tier_routing.reload_models_hint']);
+  mBtn.click();
+  assert.equal(f.choiceRefreshes.length, 1);
+  assert.equal(mBtn.disabled, true);
+  assert.equal(mBtn.getAttribute('aria-busy'), 'true');
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models.loading']);
+  assert.equal(f.card.querySelector('[data-tier-reload-models="1"]').disabled, true, 'routing button mirrors in-flight state');
+  f.card.querySelector('[data-tier-reload-models="1"]').click();
+  assert.equal(f.choiceRefreshes.length, 1, 'no duplicate request while in flight');
+  await tick();
+  assert.equal(mBtn.disabled, false);
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models.success']);
+  assert.equal(f.card.querySelector('[data-tier-reload-models="1"]').textContent, enTable['js.settings.tier_routing.reload_models.success']);
+  // A disconnected button stops receiving updates (no leaked listener work).
+  host.remove();
+  f.card.querySelector('[data-tier-reload-models="1"]').click();
+  await tick();
+  assert.equal(f.choiceRefreshes.length, 2);
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models.success']);
+});
+
 test('role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)" across EN and KO', async () => {
   for (const [label, table, wantFollow, wantCaller] of [
     ['en', enTable, 'Inherit default (*)', 'Caller (no pointer)'],

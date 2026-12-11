@@ -107,6 +107,50 @@ var WsSettingsCombobox = (function () {
     });
   }
 
+  // Shared manual "Reload Models" flow: one in-flight request and one state
+  // visible to every header button (Tier Routing and Capability Tier Matrix).
+  var modelReload = { state: "", pending: null, listeners: [] };
+
+  function notifyModelReload() {
+    modelReload.listeners = modelReload.listeners.filter(function (l) { return !l.gone(); });
+    modelReload.listeners.slice().forEach(function (l) { try { l.fn(modelReload.state); } catch (_) {} });
+  }
+
+  function reloadModels() {
+    if (modelReload.pending) return modelReload.pending;
+    modelReload.state = "loading";
+    notifyModelReload();
+    modelReload.pending = fetch("/support/choices/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      credentials: "same-origin",
+      cache: "no-store"
+    }).then(function (response) {
+      if (!response.ok) throw new Error("model choices refresh failed");
+      return response.json();
+    }).then(function () {
+      return reloadChoices();
+    }).then(function () {
+      modelReload.state = "success";
+    }, function () {
+      modelReload.state = "error";
+    }).then(function () {
+      modelReload.pending = null;
+      notifyModelReload();
+      return modelReload.state;
+    });
+    return modelReload.pending;
+  }
+
+  function modelReloadState() { return modelReload.state; }
+
+  function onModelReload(fn, gone) {
+    if (typeof fn !== "function" || typeof gone !== "function") return;
+    modelReload.listeners = modelReload.listeners.filter(function (l) { return !l.gone(); });
+    modelReload.listeners.push({ fn: fn, gone: gone });
+  }
+
   function onChoicesLoaded(fn) {
     if (choicesData) return;
     if (waiters.indexOf(fn) < 0) waiters.push(fn);
@@ -619,6 +663,9 @@ var WsSettingsCombobox = (function () {
     loadChoices: loadChoices,
     invalidateChoices: invalidateChoices,
     reloadChoices: reloadChoices,
+    reloadModels: reloadModels,
+    modelReloadState: modelReloadState,
+    onModelReload: onModelReload,
     subscribe: subscribe,
     backendOptions: backendOptions,
     modelOptions: modelOptions,
@@ -631,6 +678,7 @@ var WsSettingsCombobox = (function () {
       invalidateChoices();
       waiters = [];
       refreshHooks = [];
+      modelReload = { state: "", pending: null, listeners: [] };
       if (activeClose) activeClose();
     }
   };

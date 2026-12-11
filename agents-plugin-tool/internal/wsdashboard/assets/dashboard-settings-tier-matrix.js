@@ -259,6 +259,29 @@
       return group;
     }
 
+    // Header "Reload Models" button; shares one in-flight request and state with Tier Routing.
+    function reloadModelsButton() {
+      var cb = window.WsSettingsCombobox;
+      var btn = button("btn ghost tier-reload-models", tr("js.settings.tier_routing.reload_models"), function () {
+        if (cb && cb.reloadModels) cb.reloadModels();
+      });
+      btn.dataset.tierMatrixReloadModels = "1";
+      function sync(state) {
+        var key = "js.settings.tier_routing.reload_models";
+        if (state === "loading" || state === "success" || state === "error") key += "." + state;
+        btn.textContent = tr(key);
+        btn.title = tr(state ? key : key + "_hint");
+        btn.disabled = state === "loading";
+        if (state === "loading") btn.setAttribute("aria-busy", "true");
+        else btn.removeAttribute("aria-busy");
+      }
+      if (!cb || !cb.reloadModels) { btn.disabled = true; return btn; }
+      btn.title = tr("js.settings.tier_routing.reload_models_hint");
+      sync(cb.modelReloadState());
+      if (cb.onModelReload) cb.onModelReload(sync, function () { return !btn.isConnected; });
+      return btn;
+    }
+
     function renderTier(entries, spec) {
       var scope = getScope();
       var selection = getSelection();
@@ -308,7 +331,8 @@
         tabBar.append(tab);
       });
 
-      var top = append(el("div", "tier-group-head"), append(el("div", "tier-head-top"), heading), tabBar);
+      var reload = reloadModelsButton();
+      var top = append(el("div", "tier-group-head"), append(el("div", "tier-head-top"), heading, reload), tabBar);
       var activeBar = el("div", "tier-active-bar");
       var activeBarBadge = el("span", "hb");
       activeBarBadge.setAttribute("aria-hidden", "true");
@@ -570,6 +594,7 @@
     return {
       isTierUnconfigured: isTierUnconfigured,
       renderTier: renderTier,
+      reloadModelsButton: reloadModelsButton,
       tierRoutingRow: tierRoutingRow,
       tierAliasesBanner: tierAliasesBanner
     };
