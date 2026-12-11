@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bd988985cbb1f554
 sage-review-completeness-reviewed: bd988985cbb1f554
+completed: 2026-12-11
 ---
 
 # Elevate ship-handler to a generic delegating release sublead and split repo ship policy into ai-docs/ship/ws.md
