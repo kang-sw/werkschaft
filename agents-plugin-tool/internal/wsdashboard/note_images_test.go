@@ -62,6 +62,7 @@ var warns = [];
 function noteWarn(t) { warns.push(t); }
 var rid = "s1";
 function inlineEditor() { return null; }
+function inlineRows(kind) { var edit = inlineEditor(); return edit ? edit.ordered().filter(function (r) { return r.kind === kind; }) : []; }
 
 var ctext = new El("textarea"), cimgs = new El("div", "cimgs"), board = new El("div");
 ctext.selectionStart = ctext.selectionEnd = 0;

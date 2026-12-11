@@ -634,6 +634,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
     convoFrameSwap() {}, convoFrameHeights() {},
     // Isolate height lifecycle from cap eviction; every mount is admitted.
     frameCapCanMount: () => true, frameCapMount() {},
+    frameMeasureClock: 0, boardLandingMounted() {}, boardLandingMeasured() {}, boardLandingRetire() {},
     boardReturnTimer: 1,
     frameSizes: new Map(),
     frameSizeFrame: 0, window: {},

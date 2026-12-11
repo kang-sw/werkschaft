@@ -63,6 +63,8 @@ function harness() {
     }
   };
   ctx.window = ctx;
+  ctx.ctext = null;
+  ctx.inlineRows = () => [];
   vm.createContext(ctx);
   const run = code => vm.runInContext(code, ctx);
   run(source('dashboard-session-scope'));

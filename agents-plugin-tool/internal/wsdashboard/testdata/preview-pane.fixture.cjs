@@ -32,7 +32,7 @@ async function answer(r, body) { r.resolve({ ok: true, json: () => body }); awai
   effects = [];
   var focusAtClose = [];
   var el = new El('section'), pane = api.createPane(el, hadFocus => { closed++; effects.push('closed'); focusAtClose.push(hadFocus); });
-  var header = el.children[0], body = el.children[1], keep = header.children[2], exit = header.children[3];
+  var header = el.children[0], body = el.children[1], keep = header.children.find(c => c.className === "btn"), exit = header.children.find(c => c.className === "ibtn");
   check('pane starts memory-only and hidden without registering another kind', [pane.current(), pane.close(), el.hidden, closed, registrations], [null, null, true, 0, 1]);
   var options = { root: '/other', line: 3, answer: { kind: 'text', text: 'one\ntwo\nthree' } };
   pane.open('src/same.md', options); await settle();

@@ -71,7 +71,7 @@ function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(wan
 var window = { WsToast: { show: function (t, o) { toasts.push([t, (o && o.kind) || "info"]); } } };
 function wsT(k, a) { return a === undefined ? k : k + ":" + a; }
 var bselections = [], mpend = null;
-function allNums() { return {}; }
+function allNums() { var nums = {}; imgs.forEach(function (p) { nums[p.n] = true; }); return nums; }
 var answer = [true, { id: "20261122T000000.000000000Z-00000001" }];
 function post(route, body, done) { done(answer[0], answer[1]); }
 var ctext = { value: "", focus: function () {} }, imgs = [], imgSeq = 0, bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false, chips = {}, interrupting = false, interruptedTurn = null, cmdSel = null;

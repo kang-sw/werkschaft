@@ -70,7 +70,7 @@ function setup(opts = {}) {
     sendText: () => c.ctext.value,
     outboxInFlight: () => false,
     bselections: [],
-    inlineEditor: () => false,
+    allNums: () => ({}), inlineRows: () => [], inlineEditor: () => false,
     selectionPrefix: () => "",
     chipList: () => [],
     topicNotes: () => [],
