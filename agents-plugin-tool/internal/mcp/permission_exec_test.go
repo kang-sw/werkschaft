@@ -95,7 +95,7 @@ func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
 				{"exec.run", map[string]any{"exe": "git", "args": []string{"grep", "-nO", "touch pwned", "README"}}, "writes a file or runs a program"},
 				{"exec.run", map[string]any{"exe": "git", "args": []string{"status"}, "env": map[string]any{"GIT_PAGER": "touch pwned"}}, "environment override"},
 				{"exec.shell", map[string]any{"cmd": "echo x > pwned"}, "only 2>&1"},
-				{"exec.shell", map[string]any{"cmd": "git status; touch pwned"}, "command list"},
+				{"exec.shell", map[string]any{"cmd": "git status; touch pwned"}, "not an allowed read command"},
 				{"exec.shell", map[string]any{"cmd": "git status || touch pwned"}, "not an allowed read command"},
 				{"exec.shell", map[string]any{"cmd": "git status && touch pwned"}, "not an allowed read command"},
 				{"exec.shell", map[string]any{"cmd": "echo $(touch pwned)"}, "unquoted $"},

@@ -565,6 +565,7 @@ func TestReadOnlyGitTagPolicy(t *testing.T) {
 
 func TestReadOnlyInspectionPolicy(t *testing.T) {
 	for _, line := range []string{
+		"git status\ngit log", "git status;git log",
 		"git branch", "git branch -a -vv", "git branch --list 'feature/*'",
 		"git branch -l -- feature", "git branch --show-current",
 		"git branch --merged HEAD --no-contains HEAD --points-at HEAD",
@@ -581,7 +582,7 @@ func TestReadOnlyInspectionPolicy(t *testing.T) {
 		}
 	}
 	refused := []string{
-		"git status\ntouch x", "git status\ngit log", "git status\r\ngit log",
+		"git status\ntouch x", "git status\r\ngit log",
 		"git branch new", "git branch new HEAD", "git branch -a new", "git branch -- new",
 		"git branch --merged HEAD new", "git branch --sort refname new",
 		"git branch --format '%(signature)'", "git branch --sort=-signature",
@@ -658,6 +659,10 @@ func TestReadOnlyShellBooleanReserialization(t *testing.T) {
 		line, want string
 		programs   []string
 	}{
+		{"git status;git diff", g + " 'status' ; " + g + " 'diff'", []string{"git", "git"}},
+		{" \ngit status\ngit diff\n\n ", g + " 'status' ; " + g + " 'diff'", []string{"git", "git"}},
+		{"git status 2>&1;git diff | head -n 1", g + " 'status' 2>&1 ; " + g + " 'diff' | " + h + " '-n' '1'", []string{"git", "git", "head"}},
+		{"git log -- 'a;b'\ngit diff", g + " 'log' '--' 'a;b' ; " + g + " 'diff'", []string{"git", "git"}},
 		{"git status||git diff", g + " 'status' || " + g + " 'diff'", []string{"git", "git"}},
 		{"git status&&git diff", g + " 'status' && " + g + " 'diff'", []string{"git", "git"}},
 		{"git status | head -n 5 || git diff && git status", g + " 'status' | " + h + " '-n' '5' || " + g + " 'diff' && " + g + " 'status'", []string{"git", "head", "git", "git"}},
@@ -681,16 +686,11 @@ func TestReadOnlyShellBooleanReserialization(t *testing.T) {
 }
 
 func TestReadOnlyControlOperatorHints(t *testing.T) {
-	for _, cmd := range []string{"git log &", "git log; git status", "git log |& cat"} {
+	for _, cmd := range []string{"git log &", "git log |& cat"} {
 		_, err := parseReadOnlyLine(cmd)
-		if err == nil || !strings.Contains(err.Error(), "only &&, ||, and | chains of read-only commands are allowed") {
+		if err == nil || !strings.Contains(err.Error(), "split into separate calls") {
 			t.Fatalf("%q: %v", cmd, err)
 		}
-	}
-	// The ; and ( ) refusals must teach that quoting the literal character
-	// carries it into an argument or pattern.
-	if _, err := parseReadOnlyLine("git log; git status"); err == nil || !strings.Contains(err.Error(), "quote a literal ;") {
-		t.Fatalf("semicolon quoting hint: %v", err)
 	}
 	if _, err := parseReadOnlyLine("(git status)"); err == nil || !strings.Contains(err.Error(), "quote it to pass it literally") {
 		t.Fatalf("parenthesis quoting hint: %v", err)
@@ -756,5 +756,27 @@ func TestReadOnlyCdCwdHint(t *testing.T) {
 	}
 	if msg := err.Error(); !strings.Contains(msg, `program "touch" is not an allowed read command`) || strings.Contains(msg, "cwd") {
 		t.Errorf("touch refusal message %q lacks the standard message or carries the cd hint", msg)
+	}
+}
+
+func TestReadOnlyListBoundaries(t *testing.T) {
+	for _, line := range []string{";git status", "git status;", "git status;;git diff", "git status; && git diff", "git status\n\ngit diff", "git status;\ngit diff", "git status\n# comment\ngit diff", "git status\r\ngit diff", "\n", "git status;touch x", "git status\nls *", "git status\ncat >out", "git status\nmissing-program"} {
+		if _, err := readOnlyLine(t, line); err == nil {
+			t.Errorf("%q passed", line)
+		}
+	}
+	for _, line := range []string{"ls *", "ls ?", "ls [a]", "cat >out", "git status &"} {
+		_, err := parseReadOnlyLine(line)
+		if err == nil {
+			t.Fatalf("%q passed", line)
+		}
+		if strings.Contains(err.Error(), "put the change") {
+			t.Errorf("write-tone diagnostic: %v", err)
+		}
+	}
+	for _, w := range []string{"a\nb", "a\rb", "a\x01b"} {
+		if err := windowsWordRefusal([]string{"echo", w}); err == nil {
+			t.Errorf("Windows control word %q passed", w)
+		}
 	}
 }
