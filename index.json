@@ -463,19 +463,6 @@
     "261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard": {
       "registered_at": "2026-12-09T08:08:26Z"
     },
-    "261209-feat-lock-monitor-trace-dump-and-lane-fallback": {
-      "registered_at": "2026-12-09T13:28:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-11T08:46:56Z",
-        "impl": {
-          "branch": "impl/develop/whole-rocky-sappy"
-        }
-      }
-    },
     "261210-bug-remote-room-mail-hotswap-silent-loss": {
       "registered_at": "2026-12-10T00:16:58Z"
     },
@@ -511,7 +498,14 @@
       "registered_at": "2026-12-11T11:15:02Z"
     },
     "261211-feat-daemon-shutdown-caller-version-guard": {
-      "registered_at": "2026-12-10T18:19:02Z"
+      "registered_at": "2026-12-10T18:19:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-11T11:34:45Z"
+      }
     },
     "261211-feat-daemon-shutdown-headerless-rejection": {
       "registered_at": "2026-12-11T11:28:44Z"
