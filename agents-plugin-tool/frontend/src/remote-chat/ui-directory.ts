@@ -1,7 +1,8 @@
-import { applyHostColor, createHostColorPicker } from "./host-colors.ts";
+import { applyHostColor, createHostColorPicker, hostColor } from "./host-colors.ts";
 import type { HostColors } from "./host-colors.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { contactActivityCounts, createActivityBadges } from "./ui-activity.ts";
+import { renderSessionAvatar } from "./session-avatar.ts";
 import { harnessShort, memberKey, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 import type { ContactSession, HostRecord, RemoteLayoutMode } from "./types.ts";
@@ -32,9 +33,11 @@ export function createDirectory(doc: Document, layout: RemoteLayoutMode, t: Tran
     const badge = el(doc, "span", "rc-hb"); const dot = el(doc, "span", "rc-ab-remote-dot");
     const name = el(doc, "span", "rc-ab-label"); const activity = createActivityBadges(doc, t, true); const tags = el(doc, "span", "rc-badge");
     const meta = repoBranch(doc);
-    line.append(badge, name, activity.element, tags); row.append(line, meta.element);
+    const avatar = el(doc, "span", "rc-avatar rc-ab-avatar is-svg");
+    line.append(avatar, badge, name, activity.element, tags); row.append(line, meta.element);
     rows.set(row, (contact, local) => {
       current = contact;
+      renderSessionAvatar(doc, avatar, { hostId: contact.host_id, sessionReplyId: contact.session_reply_id, colors: colors.get() }, 24);
       setText(badge, harnessShort(contact.harness)); badge.title = contact.harness;
       if (local && contact.binding_mode === "remote_bound") badge.append(dot);
       else dot.remove();
@@ -73,7 +76,9 @@ export function createDirectory(doc: Document, layout: RemoteLayoutMode, t: Tran
           label = `${h.is_local ? t("이 PC") : h.host_name} · ${entries.length}`;
           warning = h.status === "unpaired" || h.status === "revoked" ? ` · ${t("재페어링 필요")}` : "";
           renderHeader();
-          reconcileKeyedChildren(list, entries, memberKey, createRow, (row, entry) => rows.get(row)?.(entry, h.is_local));
+          // The color rides in the item so the keyed version changes when the host color does.
+          const color = hostColor(h.host_id, colors.get());
+          reconcileKeyedChildren(list, entries.map((entry) => ({ entry, color })), ({ entry }) => memberKey(entry), createRow, (row, { entry }) => rows.get(row)?.(entry, h.is_local));
         } });
         return section;
       }, (section, { host, entries }) => hosts.get(section)?.update(host, entries));

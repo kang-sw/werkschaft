@@ -10,6 +10,7 @@ import { setConversationPushMuted } from "./push-prefs.ts";
 import { icon, iconButton } from "./ui-icons.ts";
 import { button, el, markdown, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { createRoomModeControl, isDaemonRoom, messageStatus } from "./ui-room-mode.ts";
+import { clearSessionAvatar, renderSessionAvatar } from "./session-avatar.ts";
 import { harnessShort, memberContact, memberContext, memberKey, memberSessionPath, roomTitle } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 
@@ -137,7 +138,7 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
     top.append(title, pushMuted, activity.element, badge); const body = el(doc, "span", "rc-conv-body");
     body.append(top, context, preview);
     if (railDragDrop) body.append(el(doc, "span", "rc-conv-drop-cue", t("이 채팅방에 추가")));
-    const avatar = el(doc, "span", "rc-avatar", room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, broker.listContacts(), t).slice(0, 1));
+    const avatar = el(doc, "span", room.conv_kind === "group" ? "rc-avatar" : "rc-avatar is-svg", room.conv_kind === "group" ? String(room.members.length) : "");
     row.append(avatar, body);
     views.set(row, { title, context, badge, pushMuted, activity: activity.update, preview, avatar }); return row;
   }
@@ -152,7 +153,9 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
     function update(row: HTMLButtonElement, item: typeof items[number]) {
       const v = views.get(row)!;
       const hostId = item.room.conv_kind === "dm" ? item.room.members[0]?.host_id : undefined;
-      applyHostColor(v.avatar, hostId, data.colors); applyHostColor(v.badge, hostId, data.colors);
+      if (hostId) { const member = item.room.members[0]; renderSessionAvatar(doc, v.avatar, { hostId, sessionReplyId: member?.session_reply_id, convId: item.room.conv_id, colors: data.colors }, 34); }
+      else applyHostColor(v.avatar, undefined, data.colors);
+      applyHostColor(v.badge, hostId, data.colors);
       setText(v.title, item.title); setText(v.context, item.context); setText(v.preview, item.preview);
       v.activity(item.activity);
       v.pushMuted.hidden = !item.room.push_muted; v.pushMuted.title = t("알림이 음소거됨"); v.pushMuted.setAttribute("aria-label", v.pushMuted.title);
@@ -332,8 +335,10 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     setText(title, `${roomTitle(room, data.contacts, t)}${room.conv_kind === "group" ? ` · ${room.members.length}${t("명")}` : ""}`);
     setText(subtitle, room.read_only ? t("종료됨 (읽기 전용)") : room.conv_kind === "dm" && room.members[0] ? memberContext(room.members[0], data.contacts, data.hosts) : "");
     headerActivity.update(room.read_only ? { subagents: 0, bgTasks: 0 } : sumActivityCounts(room.members, data.contacts));
-    applyHostColor(avatar, room.conv_kind === "dm" ? room.members[0]?.host_id : undefined, data.colors);
-    setText(avatar, room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, data.contacts, t).slice(0, 1));
+    const dmHost = room.conv_kind === "dm" ? room.members[0]?.host_id : undefined;
+    avatar.classList?.toggle("is-svg", !!dmHost);
+    if (dmHost) renderSessionAvatar(doc, avatar, { hostId: dmHost, sessionReplyId: room.members[0]?.session_reply_id, convId: room.conv_id, colors: data.colors }, 28);
+    else { clearSessionAvatar(avatar); applyHostColor(avatar, undefined, data.colors); setText(avatar, room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, data.contacts, t).slice(0, 1)); }
     mute.title = t(room.muted ? "음소거 해제" : "음소거"); mute.setAttribute("aria-label", mute.title); mute.setAttribute("aria-pressed", String(room.muted));
     pushMute.title = t(room.push_muted ? "알림 음소거 해제" : "알림 음소거"); pushMute.setAttribute("aria-label", pushMute.title); pushMute.setAttribute("aria-pressed", String(!!room.push_muted));
     const group = room.conv_kind === "group";

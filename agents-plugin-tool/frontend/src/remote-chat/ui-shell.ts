@@ -28,6 +28,12 @@ export function parseDragPayload(raw: string): DragPayload | null {
   } catch { return null; }
 }
 
+/** Touch devices must not get the on-screen keyboard just from opening a room. */
+export function shouldAutoFocusComposer(mode: MountedRemoteChat["mode"], win: Pick<Window, "matchMedia"> | null | undefined): boolean {
+  if (mode === "mobile") return false;
+  try { return !win?.matchMedia?.("(pointer: coarse)")?.matches; } catch { return true; }
+}
+
 export function mountRemoteChat(element: HTMLElement, options: MountOptions, mode: MountedRemoteChat["mode"]): MountedRemoteChat {
   const doc = element.ownerDocument; const broker = options.broker; const t = translator(options);
   const capabilities: RemoteHostCapabilities = {
@@ -85,7 +91,8 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     }
     selected = id; shell.dataset.pane = "chat";
     if (!(keepAddressBook && layout === "tablet")) openTab("chats", false);
-    syncActive(); render(); chat.scrollToBottom(); chat.input.focus();
+    syncActive(); render(); chat.scrollToBottom();
+    if (shouldAutoFocusComposer(mode, doc.defaultView) && !chat.input.disabled) chat.input.focus();
   }
   const modals = createModals(root, resolvedOptions, mode, t, select);
   const attachmentUI = createAttachmentUI(doc, t, broker, modals);

@@ -8,6 +8,8 @@ import { RemoteChatBroker } from "./broker.ts";
 import { encodeBase64URL, formatPWAPairURL, generateX25519KeyPair } from "./crypto.ts";
 import { MemoryStore } from "./storage.ts";
 import { createServe } from "./ui-serve.ts";
+import { shouldAutoFocusComposer } from "./ui-shell.ts";
+import { sessionAvatarSpec } from "./session-avatar.ts";
 import { translator } from "./ui-strings.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, MountOptions, ServeStatusView } from "./types.ts";
 
@@ -546,4 +548,42 @@ test("group member spinners patch independently and host colors reach every surf
   const color = labeled(f.element, "사용자 지정 색상"); color.value = "#112233"; color.dispatchEvent(new Event("input")); await drain(f.broker);
   assert.equal(f.broker.getHostColors().pc, "#112233");
   labeled(f.element, "자동 색상 복원").click(); await drain(f.broker); assert.deepEqual(f.broker.getHostColors(), {});
+});
+
+test("composer auto-focus is skipped for mobile mode and coarse pointers", () => {
+  const win = (coarse: boolean) => ({ matchMedia: (query: string) => ({ matches: coarse && query === "(pointer: coarse)" }) }) as unknown as Window;
+  assert.equal(shouldAutoFocusComposer("mobile", win(false)), false);
+  assert.equal(shouldAutoFocusComposer("desktop", win(true)), false);
+  assert.equal(shouldAutoFocusComposer("desktop", win(false)), true);
+  assert.equal(shouldAutoFocusComposer("desktop", null), true);
+});
+
+test("room entry from Chat list and Address Book only focuses the composer with a fine pointer", async (t) => {
+  for (const [mode, coarse, focused] of [["mobile", false, false], ["desktop", true, false], ["desktop", false, true]] as const) {
+    const f = await fixture(t, mode);
+    const raw = f.raw as unknown as { activeElement: unknown; defaultView: { matchMedia: (q: string) => unknown } };
+    const base = raw.defaultView.matchMedia;
+    raw.defaultView.matchMedia = (query: string) => query === "(pointer: coarse)" ? { matches: coarse } : base(query);
+    raw.activeElement = null; find(f.element, ".rc-conv-item").click(); await drain(f.broker);
+    assert.equal(raw.activeElement !== null, focused, `${mode}/${coarse} chat list`);
+    f.view.openTab("addressbook"); if (mode === "mobile") find(f.element, ".rc-ab-toggle").click();
+    raw.activeElement = null; find(f.element, ".rc-ab-session-row").click(); await drain(f.broker);
+    assert.equal(raw.activeElement !== null, focused, `${mode}/${coarse} address book`);
+  }
+});
+
+test("DM avatars share one signature across list, header and Address Book; groups keep the count badge", async (t) => {
+  const f = await fixture(t, "desktop");
+  const spec = sessionAvatarSpec({ hostId: contact.host_id, sessionReplyId: contact.session_reply_id });
+  const sig = (node: ReturnType<typeof find>) => [node.dataset.avatarShape, node.dataset.avatarStyle, node.dataset.avatarMotif].join("/");
+  const want = [spec.shape, spec.style, spec.motif].join("/");
+  find(f.element, ".rc-conv-item").click(); await drain(f.broker);
+  assert.equal(sig(find(find(f.element, ".rc-conv-item"), ".rc-av-svg")), want);
+  assert.equal(sig(find(find(f.element, ".rc-chat-header"), ".rc-av-svg")), want);
+  assert.equal(sig(find(find(f.element, ".rc-ab-session-row"), ".rc-av-svg")), want);
+  const peer = { ...contact, session_reply_id: "peer", session_label: "Peer" };
+  await f.store.putContact(peer); await f.broker.reloadFromStore();
+  await f.broker.createConversation([contact, peer], "Group"); await drain(f.broker);
+  const badges = f.element.querySelectorAll(".rc-conv-item").map((row) => find(row, ".rc-avatar")).filter((a) => a.textContent === "2");
+  assert.equal(badges.length, 1); assert.equal(badges[0]!.querySelectorAll(".rc-av-svg").length, 0);
 });
