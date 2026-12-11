@@ -57,6 +57,8 @@ export interface SkyTarget {
   fbo:WebGLFramebuffer;
   w:number;
   h:number;
+  halfFloat:boolean;
+  snapshot?:SkySnapshot;
 }
 
 export interface SkySnapshot {
@@ -72,7 +74,12 @@ export interface SkySnapshot {
   base:number;
   quality:string;
   scroll:number;
-  theta:number;
+  bakedPhase:number;
+  timestamp:number;
+  refAltitude:number;
+  light:Vec3;
+  atmosphere:Vec3;
+  shadowPhases:[number, number];
 }
 
 export interface SkyUnit {
@@ -112,6 +119,10 @@ export interface SkyResources {
   precipInstBuf:WebGLBuffer | null;
   fallbackLayer:WebGLTexture | null;
   fallbackShadow:WebGLTexture | null;
+  transmittance:SkyProgram;
+  multiple:SkyProgram;
+  skyView:SkyProgram;
+  air: {trans:SkyTarget; multi:SkyTarget; view:SkyTarget; staged:SkyTarget};
   hero:SkyProgram;
   puff:SkyProgram;
   cirrus:SkyProgram;
@@ -137,7 +148,7 @@ export interface SkyDrawContext {
   sunW:number[];
   simTime:number;
   windVec:number[];
-  shadowShift:number[][];
+
   lightning:number;
   locCache:WeakMap<WebGLProgram, Record<string, WebGLUniformLocation|null>>;
   currentPalette():SkyPalette;

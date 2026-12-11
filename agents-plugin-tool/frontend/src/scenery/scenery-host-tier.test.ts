@@ -76,7 +76,7 @@ for (const [width, height, limit, backing] of [
     f.size(width, height);
     f.frame(0);
     assert.deepEqual([f.canvas.width, f.canvas.height], backing);
-    assert.equal(f.sky.getProfile().burstTiles, limit === 2048 ? 4 : 16);
+    assert.equal(f.sky.getProfile().burstTiles, width === 1440 ? 9 : 4);
     f.host.dispose();
   });
 }
@@ -134,10 +134,10 @@ for (const asyncInit of [false, true]) {
     assert.equal(f.host.isReady(), true);
     assert.equal(f.host.getStats().tier, 2);
     const storage = f.calls.filter(c => c.name === 'texStorage2D');
-    assert.equal(storage.length, 12);
-    assert.equal(f.calls.filter(c => c.name === 'createFramebuffer').length, 13);
+    assert.equal(storage.length, 16);
+    assert.equal(f.calls.filter(c => c.name === 'createFramebuffer').length, 17);
     assert.equal(storage.filter(c => c.args[3] === 4096 && c.args[4] === 1024).length, 3);
-    assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 2);
+    assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 4);
     assert.equal(f.host.getStats().frames, 1);
     assert.equal(f.timers.size, 0);
     f.host.dispose();
@@ -157,7 +157,7 @@ test('async creation uses presentation delivered during its initial yield', asyn
   const f = fixture(2560, 1440, true, 8192, [8192, 8192], false, true);
   for (let i = 0; i < 2000 && !f.host.isReady(); i++) await Promise.resolve();
   assert.equal(f.host.isReady(), true); assert.equal(f.host.getStats().tier, 2);
-  assert.equal(f.calls.filter(c => c.name === 'texStorage2D').length, 12);
-  assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 2);
+  assert.equal(f.calls.filter(c => c.name === 'texStorage2D').length, 16);
+  assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 4);
   f.host.dispose();
 });

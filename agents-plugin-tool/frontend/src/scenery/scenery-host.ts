@@ -63,7 +63,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     input.pointerX = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * .5 + .5;
     input.pointerY = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * .5 + .5;
     input.pointerActive = true;
-    // Mark recent pointer interaction for active 30/6fps pacing without waking a suspended loop.
+    // Mark recent pointer interaction for active/idle pacing without waking a suspended loop.
     lastActivityMs = clock; idle = false; lastSlot = -1;
   }
   function detachPointer() {
@@ -188,7 +188,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       frames, fpsMode: visible() && (!reduced || packs.pending() || !!sky?.isTransitioning()) ? fpsMode() : 0, idle, seed: s.seed,
       archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'), width, height, pack: packs.pack() };
   }
-  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : 30, cadence?.active ? cadence.fps : 0); }
+  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() ? 60 : 30, cadence?.active ? cadence.fps : 0); }
   Object.defineProperty(canvas, '__wsSceneryStats', { configurable: true, get: getStats });
   let stats: SceneryInitStats = emptyStats();
   function emptyStats(): SceneryInitStats {
@@ -246,8 +246,6 @@ export function mount(options: HostOptions): SceneryHostHandle {
     // and leave profile tiers in charge of subsequent hysteresis and allocation.
     const skyOptions = () => ({
       tier: initialTier(), display: GALLERY_DISPLAY,
-      // One 1024 × 64 strip per refinement frame on capable hardware.
-      profile: hiResSupported ? { burstTiles: 16 } : undefined,
     });
     const registry = options.registry ?? defaultGroundRegistry, groundId = options.groundId ?? DEFAULT_GROUND_ID;
     if (options.asyncInit) {
@@ -263,6 +261,15 @@ export function mount(options: HostOptions): SceneryHostHandle {
           })(), tasks);
           nextSky = await createSkyBaseAsync(context, skyOptions(), tasks);
           if (cancelled()) throw new InitCancelled();
+          // Submit the offscreen preview before building terrain so Metal can
+          // specialize the volume pipelines while the CPU generates the mesh.
+          // finish() reapplies the latest weather if input changed during init.
+          const initial = state();
+          nextSky.applyWeatherState({...initial.weatherState, seed: initial.seed, archetype: initial.archetype});
+          nextSky.setRuntimeBlend(initial);
+          const previewStart = performance.now();
+          nextSky.stepBake(0, 0);
+          tasks.onStage?.({name: 'sky preview', ms: performance.now() - previewStart});
           nextGround = registry.createAsync ? await registry.createAsync(groundId, context, tasks) :
             await runInitAsync((function* () { return registry.create(groundId, context); })(), tasks);
           if (cancelled()) throw new InitCancelled();

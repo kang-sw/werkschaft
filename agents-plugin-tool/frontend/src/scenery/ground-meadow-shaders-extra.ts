@@ -260,9 +260,7 @@ void main() {
   vec3 refl = reflectedRock;
   if (mountain < 1.0) {
     vec3 up = vec3(R.x, abs(R.y), R.z);
-    vec3 sky = valleySky(up, dot(up, uSunDir));
-    vec4 cloud = cloudLayerSample(1, atan(up.x, -up.z), asin(min(up.y, 1.0)));
-    sky = mix(sky, uCloudAmbTop, cloud.a * uCloudsEnabled);
+    vec3 sky = sampleBakedSky(up);
     refl = mix(sky, reflectedRock, mountain);
   }
 
@@ -278,11 +276,12 @@ void main() {
   vec3 col = mix(body, refl, F) * (1.0 - 0.42 * bank);
 
   // Broken path of light, narrow along the azimuth of the key.
-  float rs = clamp(dot(R, uSunDir), 0.0, 1.0);
-  float alignment = dot(R.xz, uSunDir.xz) * inversesqrt(max(1e-6, dot(R.xz, R.xz) * dot(uSunDir.xz, uSunDir.xz)));
+  vec3 key = normalize(mix(uSunDir, uMoonDir, smoothstep(0.05, 0.5, uAtmosphereExt.z)));
+  float rs = clamp(dot(R, key), 0.0, 1.0);
+  float alignment = dot(R.xz, key.xz) * inversesqrt(max(1e-6, dot(R.xz, R.xz) * dot(key.xz, key.xz)));
   float path = exp(-145.0 * max(0.0, 1.0 - alignment));
   float glints = smoothstep(0.10, 0.63, ripple + swell) / (1.0 + 0.18 * pixel);
-  float low = 1.0 - smoothstep(0.16, 0.48, uSunDir.y);
+  float low = 1.0 - smoothstep(0.16, 0.48, key.y);
   col += uSunColor * cloudSh * (1.0 - 0.88 * uAtmosphereExt.y)
        * (pow(rs, 680.0) * (0.18 + glints) + path * (0.07 + glints) * (0.29 * low + 0.40 * uAtmosphereExt.z));
   if (lightning > 0.001) {

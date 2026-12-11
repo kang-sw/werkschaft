@@ -1,11 +1,7 @@
-import {clamp, lerp, mod, smoothstep} from './math-utils.ts';
-import {MAX_HEROES, LAYER_COUNT} from './sky-shaders.ts';
-
-import {PRESET_DATA, PUFF_LAYERS, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H} from './sky-presets.ts';
-
-
-
-import type {SkyParams, SkyResources, SkySnapshot, SkyUnit, SkyProgram} from './sky-engine-types.ts';
+import {clamp, mod} from './math-utils.ts';
+import {updateAtmosphere} from './sky-atmosphere.ts';
+import {PRESET_DATA, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H} from './sky-presets.ts';
+import type {SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import type {BakeSize} from './sky-tier.ts';
 import {buildSeededComposition} from './sky-composition.ts';
 import type {SeededComposition} from './sky-composition.ts';
@@ -18,13 +14,14 @@ interface SnapshotContext {
   readonly sunW: number[];
   readonly evo: number;
   theta: number[];
-  omega: number[];
+  readonly timestamp: number;
+  readonly light: Vec3;
   effectiveCloudBase(): number;
   resolvedArchetype(): string;
 }
 
 export function createSkySnapshots(ctx: SnapshotContext) {
-  const {params, theta, omega, effectiveCloudBase, resolvedArchetype} = ctx;
+  const {params, theta, effectiveCloudBase, resolvedArchetype} = ctx;
   const compCache = new Map<string, SeededComposition>();
   function compFor(snap: SkySnapshot) {
     const covBucket = Math.round(clamp(snap.coverage, 0, 1) * 12);
@@ -42,7 +39,12 @@ export function createSkySnapshots(ctx: SnapshotContext) {
   }
 
   function makeSnap(index: number, quality: string, lead: number) {
-    const thetaAt = index < LAYER_COUNT ? mod(theta[index]! + omega[index]! * lead, ctx.profile.layers[index]!.period) : 0;
+    // Snap the atlas origin to an integer column. Only morphology is
+    // extrapolated. Both banks then interpolate identical adjacent rays.
+    function phase(i: number) {
+      const layer = ctx.profile.layers[i]!;
+      return Math.round(-theta[i]! * layer.w / layer.period) / layer.w;
+    }
     const rArch = resolvedArchetype();
     return {
       preset: params.preset,
@@ -57,7 +59,12 @@ export function createSkySnapshots(ctx: SnapshotContext) {
       base: effectiveCloudBase(),
       quality,
       scroll: mod((ctx.evo + lead) * RISE_SPEED, 8000),
-      theta: thetaAt,
+      bakedPhase: index < 4 ? phase(index) : 0,
+      shadowPhases: [phase(1), phase(3)] as [number, number],
+      timestamp: ctx.timestamp,
+      light: ctx.light,
+      atmosphere: [params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor] as Vec3,
+      refAltitude: params.refAltitudeM,
     };
   }
 
@@ -66,86 +73,56 @@ export function createSkySnapshots(ctx: SnapshotContext) {
 }
 
 
-export function createSkyBakeSetup(gl: WebGL2RenderingContext, ctx: {res:SkyResources|null;params:SkyParams;compFor(snap:SkySnapshot):SeededComposition}) {
-const rotAz = (v:number[],a:number) => {const c=Math.cos(a),s=Math.sin(a);return [v[0]!*c-v[2]!*s,v[1]!,v[2]!*c+v[0]!*s];};
-  function setCommon(prog: SkyProgram, unit: SkyUnit, snap: SkySnapshot, q: number[], size?: BakeSize) {
-    const u = prog.u, P = PRESET_DATA[snap.preset]! || PRESET_DATA.summer!;
-    const L = unit.spec;
-    gl.useProgram(prog.program);
-    if (u.uNoise!) gl.uniform1i(u.uNoise!, 0);
-    if (u.uRes!) gl.uniform2f(u.uRes!, size?.w ?? unit.w, size?.h ?? unit.h);
-    if (u.uScroll!) gl.uniform1f(u.uScroll!, snap.scroll);
-    if (u.uRefAltitude!) gl.uniform1f(u.uRefAltitude!, ctx.params.refAltitudeM);
-    if (u.uOptics!) gl.uniform4f(u.uOptics!, P.heroAmp, P.localAmp, P.viewSigma, P.lightSigma);
-    if (u.uQuality!) gl.uniform3i(u.uQuality!, q[0]!, q[1]!, q[2]!);
-    if (u.uHazePerM!) gl.uniform1f(u.uHazePerM!, P.hazePerM);
-    if (u.uSeedOffset!) {
-      const sOff = snap.seedOff;
-      gl.uniform4f(u.uSeedOffset!, sOff.uv[0]!, sOff.uv[1]!, sOff.uv[2]!, sOff.azPhase);
-    }
-    if (u.uMacroParams!) {
-      const tr = snap.traits;
-      gl.uniform4f(u.uMacroParams!, snap.coverage, tr.deckBoost, tr.coalesce, tr.cirrusBoost);
-    }
-    if (L) {
-      if (u.uPeriod!) gl.uniform1f(u.uPeriod!, L.period);
-      if (u.uElRange!) gl.uniform2f(u.uElRange!, L.el[0]!, L.el[1]!);
-      if (u.uTexelRad!) gl.uniform1f(u.uTexelRad!, size?.texelRad ?? unit.texelRad);
-    }
-    return P;
-  }
-
+export function createSkyBakeSetup(gl: WebGL2RenderingContext, ctx: {
+  res: SkyResources | null;
+  compFor(snap: SkySnapshot): SeededComposition;
+}) {
   function setupUnit(unit: SkyUnit, snap: SkySnapshot, q: number[], size?: BakeSize) {
-    const i = unit.index;
-    const sOff = snap.seedOff;
+    const res = ctx.res!;
+    const i = unit.index, layer = unit.spec;
+    const prog = i === 1 ? res.hero : i === 3 ? res.puff : i === 0 ? res.cirrus : res.shadow;
+    const u = prog.u;
+    const P = PRESET_DATA[snap.preset] ?? PRESET_DATA.summer!;
+    if (i !== 4) {
+      const atlas = updateAtmosphere(gl, res, snap, true);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, atlas.tex);
+    }
+    gl.useProgram(prog.program);
     const tr = snap.traits;
-    if (i === 1) {
-      const prog = ctx.res!.hero, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      const c = ctx.compFor(snap);
-      if (u.uLocal!) gl.uniform4f(u.uLocal!, snap.base, P.puffRadius, P.aspect, snap.coverage);
-      if (u.uAlphaScale!) gl.uniform1f(u.uAlphaScale!, smoothstep(0.0, 0.12, snap.coverage));
-      if (u.uHeroCount!) gl.uniform1i(u.uHeroCount!, c.heroCount);
-      if (u.uHeroA!) gl.uniform4fv(u.uHeroA!, c.heroA);
-      if (u.uHeroB!) gl.uniform4fv(u.uHeroB!, c.heroB);
-      if (u.uHeroC!) gl.uniform4fv(u.uHeroC!, c.heroC);
-      if (u.uLobes!) gl.uniform4fv(u.uLobes!, c.lobes);
-      const period = unit.spec!.period;
-      const suns = new Float32Array(MAX_HEROES * 3);
-      for (let h = 0; h < c.heroCount; h++) {
-        const k = Math.round(-(c.heroAz[h]! + snap.theta) / period);
-        suns.set(rotAz(snap.sunW, -(snap.theta + k * period)), h * 3);
-      }
-      if (u.uHeroSun!) gl.uniform3fv(u.uHeroSun!, suns);
-      if (u.uVeil!) gl.uniform4fv(u.uVeil!, c.veil);
-      if (u.uVeilY!) gl.uniform1f(u.uVeilY!, c.veilY);
-      if (u.uBank!) gl.uniform1f(u.uBank!, P.bank * tr.bankScale * lerp(0.55, 1.35, smoothstep(0.15, 0.90, snap.coverage)));
-    } else if (i === 3) {
-      const cfg = PUFF_LAYERS[i]!;
-      const prog = ctx.res!.puff, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      const pOff = sOff.puff3;
-      const effCov = clamp(snap.coverage * cfg.cov * lerp(0.88, 1.30, tr.coalesce), 0, 1);
-      if (u.uLocal!) gl.uniform4f(u.uLocal!, snap.base, P.puffRadius, P.aspect, effCov);
-      if (u.uAlphaScale!) gl.uniform1f(u.uAlphaScale!, 1);
-      if (u.uField!) gl.uniform4f(u.uField!, cfg.fs, cfg.seed[0]! + pOff[0]!, cfg.seed[1]! + pOff[1]!, cfg.slice);
-      if (u.uSunW!) gl.uniform3fv(u.uSunW!, snap.sunW);
-      if (u.uSculpt) gl.uniform1f(u.uSculpt, smoothstep(0.50, 0.95, snap.coverage));
-    } else if (i === 0) {
-      const prog = ctx.res!.cirrus, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      if (u.uLocal!) gl.uniform4f(u.uLocal!, snap.base, P.puffRadius, P.aspect, snap.coverage);
-      if (u.uAlphaScale!) gl.uniform1f(u.uAlphaScale!, lerp(0.58, 1.15, clamp(snap.coverage / 0.6, 0, 1)));
-      if (u.uCirrus!) gl.uniform4f(u.uCirrus!, P.cirrus, 0.13, 0.71, 0);
+    // Optimized-out uniforms have no entry in the active-uniform cache.
+    gl.uniform1i(u.uNoise ?? null, 0);
+    gl.uniform1i(u.uSkyView ?? null, 1);
+    gl.uniform1f(u.uEncoded ?? null, unit.B.halfFloat ? 0 : 1);
+    gl.uniform1f(u.uAirEncoded ?? null, res.air.view.halfFloat ? 0 : 1);
+    gl.uniform2f(u.uRes ?? null, size?.w ?? unit.w, size?.h ?? unit.h);
+    gl.uniform1f(u.uScroll ?? null, snap.scroll);
+    gl.uniform1f(u.uRefAltitude ?? null, snap.refAltitude);
+    gl.uniform3i(u.uQuality ?? null, q[0]!, q[1]!, q[2]!);
+    gl.uniform3fv(u.uSunW ?? null, snap.sunW);
+    gl.uniform3fv(u.uLight ?? null, snap.light);
+    gl.uniform3fv(u.uAir ?? null, snap.atmosphere);
+    gl.uniform3fv(u.uSeedOffset ?? null, snap.seedOff.uv);
+    gl.uniform4f(u.uMacroParams ?? null, snap.coverage, tr.deckBoost, tr.coalesce, tr.cirrusBoost);
+    gl.uniform1f(u.uBase ?? null, snap.base);
+    gl.uniform1f(u.uCirrus ?? null, P.cirrus);
+    gl.uniform1f(u.uSculpt ?? null, clamp((snap.coverage - 0.5) / 0.45, 0, 1));
+    if (layer) {
+      gl.uniform1f(u.uBakedPhase!, snap.bakedPhase);
+      gl.uniform1f(u.uPeriod!, layer.period);
+      gl.uniform2f(u.uElRange!, layer.el[0], layer.el[1]);
+      gl.uniform1f(u.uTexelRad ?? null, size?.texelRad ?? unit.texelRad);
     } else {
-      const prog = ctx.res!.shadow, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      if (u.uLocal!) gl.uniform4f(u.uLocal!, snap.base, P.puffRadius, P.aspect, snap.coverage);
-      if (u.uSunW!) gl.uniform3fv(u.uSunW!, snap.sunW);
-      if (u.uShadowExtentM!) gl.uniform1f(u.uShadowExtentM!, ctx.res!.profile.shadowExtentM);
-      if (u.uShadowK!) gl.uniform4f(u.uShadowK!, clamp(snap.coverage * 2.2, 0, 1), P.shadowSigma, P.shadowSigma, 0);
-      if (u.uSeedG!) gl.uniform4f(u.uSeedG!, PUFF_LAYERS[2]!.seed[0]! + sOff.puff2[0]!, PUFF_LAYERS[2]!.seed[1]! + sOff.puff2[1]!, PUFF_LAYERS[2]!.fs, 0);
-      if (u.uSeedB!) gl.uniform4f(u.uSeedB!, PUFF_LAYERS[3]!.seed[0]! + sOff.puff3[0]!, PUFF_LAYERS[3]!.seed[1]! + sOff.puff3[1]!, PUFF_LAYERS[3]!.fs, 0);
+      gl.uniform1f(u.uShadowExtentM!, res.profile.shadowExtentM);
+      gl.uniform2fv(u.uShadowPhase!, snap.shadowPhases);
+    }
+    if (i === 1 || i === 4) {
+      const c = ctx.compFor(snap);
+      gl.uniform1i(u.uHeroCount!, c.heroCount);
+      gl.uniform4fv(u.uHeroA!, c.heroA);
+      gl.uniform4fv(u.uHeroB!, c.heroB);
+      gl.uniform4fv(u.uHeroC!, c.heroC);
+      gl.uniform4fv(u.uLobes!, c.lobes);
     }
   }
 
