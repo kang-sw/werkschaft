@@ -18,6 +18,8 @@ test('Tier Routing reload models refreshes daemon choices and reports localized 
   assert.equal(reload.textContent, enTable['js.settings.tier_routing.reload_models.loading']);
   assert.equal(f.choiceRefreshes.length, 1);
   assert.equal(f.choiceRefreshes[0].method, 'POST');
+  assert.equal(f.choiceRefreshes[0].headers['Content-Type'], 'application/json');
+  assert.equal(f.choiceRefreshes[0].body, '{}');
   assert.equal(f.choiceRefreshes[0].credentials, 'same-origin');
   assert.equal(f.choiceRefreshes[0].cache, 'no-store');
   await tick();

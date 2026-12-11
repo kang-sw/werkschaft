@@ -314,6 +314,8 @@
       try {
         const response = await fetch("/support/choices/refresh", {
           method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
           credentials: "same-origin",
           cache: "no-store"
         });

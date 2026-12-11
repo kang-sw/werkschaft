@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"context"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func manualRefreshFixture(t *testing.T, mode string) (*Support, *codexProbeTestServer) {
@@ -75,6 +76,20 @@ func TestSupportManualRefreshMethod(t *testing.T) {
 		if w.Code != 405 {
 			t.Fatalf("%s: %d", method, w.Code)
 		}
+	}
+}
+
+func TestSupportManualRefreshRequiresJSON(t *testing.T) {
+	s, srv := manualRefreshFixture(t, "")
+	req := httptest.NewRequest(http.MethodPost, "/support/choices/refresh", strings.NewReader("{}"))
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || srv.startedCount() != 0 {
+		t.Fatalf("headerless POST: status=%d probes=%d", w.Code, srv.startedCount())
+	}
+	w = postModelRefresh(s)
+	if w.Code != http.StatusOK || srv.startedCount() != 1 {
+		t.Fatalf("JSON POST: status=%d probes=%d", w.Code, srv.startedCount())
 	}
 }
 func TestSupportManualRefreshCoalesces(t *testing.T) {
