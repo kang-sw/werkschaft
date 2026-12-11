@@ -424,7 +424,10 @@
   function regionClipAncestors(s, r, node, w) {
     for (var el = node.parentElement; r && el; el = el.parentElement) {
       var cs = w.getComputedStyle(el), clipX = cs.overflowX !== "visible", clipY = cs.overflowY !== "visible";
-      if (!clipX && !clipY) continue;
+      // A fixed preview escapes the layout ancestors above its surface.
+      // Keep its own clip; viewport/frame projection bounds the surface.
+      var fixed = cs.position === "fixed";
+      if (!clipX && !clipY) { if (fixed) break; continue; }
       var b = el.getBoundingClientRect();
       var sx = el.offsetWidth ? b.width / el.offsetWidth : 1, sy = el.offsetHeight ? b.height / el.offsetHeight : 1;
       r = s.mod.intersectRect(r, {
@@ -433,6 +436,7 @@
         width: clipX ? el.clientWidth * sx : r.width,
         height: clipY ? el.clientHeight * sy : r.height
       });
+      if (fixed) break;
     }
     return r;
   }

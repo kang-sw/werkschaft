@@ -645,6 +645,12 @@ const tests = {
     assert.equal(await p.locator('.bc-in').evaluate(el => getComputedStyle(el).zIndex), '70');
     await startCamera(p);
     const img = await rectOf(p, '.pv-img img');
+    frameOffset = await tab.locator('iframe.sframe.on').boundingBox();
+    const hit = await p.evaluate(el => {
+      const r = el.querySelector('.pv-img img').getBoundingClientRect();
+      return el.querySelector('.pv-rc-layer').contains(document.elementFromPoint(r.x + 20, r.y + 20));
+    });
+    assert(hit, 'drag starts on the capture overlay above the maximized preview');
     await select(p, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
     const stacking = await note().evaluate(el => {
       const r = el.getBoundingClientRect();
