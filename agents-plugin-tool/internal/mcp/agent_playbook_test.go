@@ -652,3 +652,19 @@ func TestAgentPlaybookFreshReaderAuditDefaultsAndExplicitContext(t *testing.T) {
 		}
 	}
 }
+
+// Subleads require render-minted lead scope, so bundled launch must reject the
+// real release playbook before starting a child.
+func TestSpawnPlaybookRefusesPackagedShipHandlerSublead(t *testing.T) {
+	useResourceFixture(t, "../../../agents-plugin-wsflow/rsrc")
+	f := newDynamicRouterSpawnFixture(t)
+	raw := callToolOnce(t, f.server, 2, spawnPlaybookTool, map[string]any{
+		"session_key": f.key,
+		"playbook":    "ship-handler",
+		"authority":   "workdir-write",
+		"prompt":      "Run the configured release.",
+	})
+	if !toolIsError(t, raw) || !strings.Contains(toolText(t, raw), "playbook.render") {
+		t.Fatalf("packaged ship-handler must require explicit render: %s", raw)
+	}
+}

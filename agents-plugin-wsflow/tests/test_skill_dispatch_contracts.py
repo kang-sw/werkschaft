@@ -169,22 +169,65 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 'Prefer `{{.McpNamespace}}/agent.spawn_playbook` when advertised, with `authority: "workdir-write"`',
             ),
             "lead-ship": (
+                "Config: <path>. Pinned gate SHA: <sha> | none. Cut point: <sha> | none.",
                 "Resolves: <follow-up ids> | none. Lead steps: <step names> | none.",
-                'there, run `prose-writer` in the release checkout (`authority: "workdir-write"`)',
-                "and return the result to resume the handler.",
+                "Lead results: <step>: <result> | none.",
+            ),
+            "ship-handler": (
+                'release checkout with `authority: "workdir-write"`',
+                'release prose → `prose-writer:<size>`',
+                "Children never push, tag, promote, or publish; you run those.",
             ),
         }
         for name, phrases in contracts.items():
             for phrase in phrases:
                 with self.subTest(name=name, phrase=phrase):
                     self.assertIn(" ".join(phrase.split()), " ".join(body(name).split()))
-        ship = body("lead-ship")
-        self.assertLess(ship.index("Lead steps: <step names> | none."),
-                        ship.index("and return the result to resume the handler."))
-        self.assertIn("Lead steps:", body("ship-handler"))
-        self.assertIn("Lead handoff", body("ship-handler"))
-        self.assertIn("stop (`blocked`)", body("ship-handler"))
-        self.assertIn("delegates: false", body("ship-handler").split("---", 2)[1])
+        handler = body("ship-handler")
+        self.assertIn("Lead steps:", handler)
+        self.assertIn("stop `blocked`", handler)
+        head = handler.split("---", 2)[1].splitlines()
+        for field in ("delegates: true", "role: sublead", "tier: large",
+                      "tier-role: ship-handler", "tier-parent: orchestrate:*",
+                      "  - delegate-report"):
+            self.assertIn(field, head)
+
+    def test_lead_ship_renders_and_continues_release_sublead(self):
+        ship = playbook_source("lead-ship")
+        normalized = " ".join(ship.split())
+        for anchor in (
+            '{{.McpNamespace}}/playbook.render(name: "ship-handler"',
+            'system_prompt_path: <rendered-path>',
+            'Read <rendered-path> as your system prompt.',
+            'Continue the same handler on every return',
+            '{{.McpNamespace}}/mailbox.send',
+            'Approved: <release-head SHA>; scope: <publish sequence>',
+            'integration conflict resolutions',
+            'Lead-only publish fallback',
+            'release source tip equals the approved SHA',
+            'root_override', 'worktree', 'Resume:', 'resume:',
+            'An approval never carries over',
+        ):
+            self.assertIn(anchor, normalized)
+        self.assertNotIn('agent.spawn_playbook(playbook: "ship-handler"', normalized)
+        stops = " ".join(ship.split("## Stops", 1)[1].split("## Output", 1)[0].split())
+        for anchor in ("Final Gate approval for the exact release head",
+                       "except the non-target staging pushes",
+                       "before its Final Gate", "`ship-handler` runs"):
+            self.assertIn(anchor, stops)
+
+    def test_ship_config_keeps_optional_lifecycle_sections_and_step_ownership(self):
+        config = playbook_source("ship-config")
+        normalized = " ".join(config.split())
+        for anchor in ("lead or release sublead", "`**Lead:**`",
+                       "dedicated checkout", "files and languages",
+                       "non-target staging branch", "exact release head",
+                       "order the config states", "Omit sections that do not apply."):
+            self.assertIn(anchor, normalized)
+        template = config.split("```markdown", 1)[1].split("```", 1)[0]
+        self.assertLess(template.index("## Build"), template.index("## Tag"))
+        self.assertIn("## Release Notes", template)
+        self.assertIn("approved release head", template)
 
     def test_command_delegation_routes_before_hand_edits_with_write_authority(self):
         lead = playbook_source("lead-delegate")
@@ -200,7 +243,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
     def test_hosted_playbook_dispatch_is_discovery_guarded(self):
         stems = (
             "lead-audit-doc", "lead-coauthor-paged-document", "lead-delegate", "lead-mockup", "lead-review",
-            "lead-run", "lead-ship", "lead-ticket", "review-handler", "ticket-handler",
+            "lead-run", "lead-ticket", "review-handler", "ticket-handler",
         )
         paths = [RSRC_DIR / stem / f"{stem}.md" for stem in stems]
         for path in paths:

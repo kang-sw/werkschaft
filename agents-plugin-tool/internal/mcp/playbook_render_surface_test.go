@@ -942,3 +942,33 @@ func TestRenderKeyBlockWordingFollowsCallerAndRole(t *testing.T) {
 		})
 	}
 }
+
+// The packaged release sublead needs lead scope and its sublead marker in both
+// launch modes; hosted callers get split-key wording and native callers one key.
+func TestRenderPackagedShipHandlerSubleadKey(t *testing.T) {
+	useResourceFixture(t, "../../../agents-plugin-wsflow/rsrc")
+	for _, tc := range []struct {
+		name, initialize, want, notWant string
+	}{
+		{"hosted", codexInitDaemon,
+			"Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope.",
+			"Use this key in all ws tool calls."},
+		{"native", codexInitNative, "Use this key in all ws tool calls.", "spawn key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := daemonRenderFixture(t)
+			body := renderedBody(t, f.s, f.leadKey, "ship-handler", tc.initialize)
+			if !strings.Contains(body, tc.want) || strings.Contains(body, tc.notWant) {
+				t.Fatalf("incorrect release sublead credential wording: want %q, not %q", tc.want, tc.notWant)
+			}
+			key := extractSplicedKey(t, body)
+			entry, ok := f.s.sessions.lookup(key)
+			if !ok || entry.scope != roleLead || entry.parent != f.leadKey {
+				t.Fatalf("release sublead key = %+v, found=%v; want lead scope with caller parent", entry, ok)
+			}
+			if playbook, ok := f.s.sessions.subleadPlaybook(key); !ok || playbook != "ship-handler" {
+				t.Fatalf("sublead marker = %q, found=%v; want ship-handler", playbook, ok)
+			}
+		})
+	}
+}

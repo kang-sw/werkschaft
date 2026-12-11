@@ -4,8 +4,11 @@ kind: print
 
 # Ship
 
-Release a configured project. The gate and the publish decision stay with
-you and the user; a `ship-handler` worker runs the mechanical steps.
+Release a configured project. The release gate and the Final Gate approval
+(the user's publish confirmation for one exact release head) stay with you
+and the user. A `ship-handler` release sublead runs the release from the
+config, delegating its fixes and release prose, stops at the Final Gate, then
+publishes and runs post-ship once you relay approval.
 
 ## Config
 
@@ -74,47 +77,69 @@ review-track tip to the candidate SHA before starting a review.
 
 ## Execute
 
-1. Spawn a ship handler with the task block below.
+1. Render `{{.McpNamespace}}/playbook.render(name: "ship-handler",
+   session_key: <your key>)` (`ship-handler:<size>` overrides the tier).
+   This sublead playbook is excluded from `agent.spawn_playbook`; always
+   use the explicit render.
 
    <!-- ws:hosted-only:start -->
-   When current discovery advertises the tool, call
-   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ship-handler",
-   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
-   On a capability miss use the workflow manual's bundled launch fallback.
+   Launch `{{.McpNamespace}}/agent.spawn(tier: <returned tier>, authority:
+   "workdir-write", system_prompt_path: <rendered-path>, prompt: <task block below>)`.
    <!-- ws:hosted-only:end -->
 
-   For native delegation or the hosted fallback, call
-   `{{.McpNamespace}}/playbook.render(name: "ship-handler", session_key:
-   <your key>)` and launch per the workflow manual's `### Spawning helpers`.
+   Native: launch per the workflow manual's `### Spawning helpers`, starting
+   the prompt with `Read <rendered-path> as your system prompt.`
 
    ```text
    Config: <path>. Pinned gate SHA: <sha> | none. Cut point: <sha> | none.
    Resolves: <follow-up ids> | none. Lead steps: <step names> | none.
+   Lead results: <step>: <result> | none.
    ```
 
-   It runs the config's non-publish steps and returns version, tag, and each command's exit status and verification summary. `blocked` on a step that needs a
-   capability only you hold, such as a lead-only tool → run that step, send
-   its output to the same agent, and it continues from there.
-   List any reader-facing release prose step in `Lead steps:`; when `blocked`
-   there, run `prose-writer` in the release checkout (`authority: "workdir-write"`)
-   and return the result to resume the handler.
-2. For a gated release, compare the prepared head with the pinned SHA. Review
-   any post-cut source or behavior delta, including integration conflict
-   resolutions, before declaring the publish SHA. Confirm the version, tag,
-   publish targets and SHA with the user, plus the cut and release branch
-   for a cut-point release. Wait for explicit approval.
-3. Publish per the config. Re-check the prepared source branch tip right
-   before promotion. If it moved, stop and review the delta and obtain
-   approval for the new publish SHA. For a cut-point release use the
-   config's Promote step at the confirmed SHA.
-4. Push the tag when the config's `Tag` section asks; the step-2
-   confirmation covers that push. Run the post-ship steps; a cut-point
-   release runs the config's Merge back.
+   `Lead steps:` names config steps needing a capability or authority only
+   you hold that the config does not already mark `**Lead:**`. Settle any
+   Lead-owned steps you can before launch (such as a recorded user choice)
+   and pass them as `Lead results:`.
+2. Continue the same handler on every return; never spawn a new one while it
+   can continue. Hosted: `{{.McpNamespace}}/mailbox.send` to its address;
+   native: continue the same subagent.
+   - `blocked` at a Lead step → run the named step per the config; at a
+     handoff → run, land, or forward the handoff as the config asks. Send the
+     result so the handler continues.
+   - `ask-user` at the Final Gate → for a gated release, first compare its
+     `<release-head>` with the pinned SHA and review any post-cut source or
+     behavior delta, including integration conflict resolutions, before
+     declaring the publish SHA. For every release, confirm version, tag,
+     publish targets and SHA with the user, plus the cut and release branch
+     for a cut-point release. Wait for explicit approval, then send
+     `Approved: <release-head SHA>; scope: <publish sequence>`, using the
+     sequence the handler listed.
+   - Other `ask-user` → ask the user and relay the answer.
+   - Head moved after approval → repeat the delta review and approval for
+     the new SHA.
+3. Lead-only publish fallback: when the config marks a Promote, Publish,
+   tag-push, or Post-ship step `**Lead:**`, or you list it in `Lead steps:`,
+   the handler stops `blocked` there. Run it per the config: re-check that
+   the release source tip equals the approved SHA right before promotion;
+   moved → stop, review the delta, and get approval for the new SHA. A
+   cut-point release uses the config's Promote at the approved SHA. Push the
+   tag when the config's Tag asks; a cut-point release's Post-ship runs
+   Merge back. Send the result so the handler continues.
+4. Relaunch only when the same handler cannot continue (native flow ended,
+   daemon restart, lost handle). Add `Resume:` from the last report's
+   `resume:` field. For a usable unreleased release checkout, render with
+   `root_override` and launch with `worktree` set to that checkout. If it
+   is unusable, release it with `{{.McpNamespace}}/worktree.release(path: ...)`,
+   keep the release branch, and relaunch from your checkout with checkout
+   `none` in `Resume:`. An approval never carries over: re-relay it for the
+   exact current head.
 
 ## Stops
 
-The release-gate decision; the publish confirmation; any other push of a tag
-or branch.
+Stop for the release-gate decision, the Final Gate approval for the exact
+release head, and any other push of a tag or branch, except the non-target
+staging pushes a config declares before its Final Gate, which `ship-handler`
+runs.
 
 ## Output
 

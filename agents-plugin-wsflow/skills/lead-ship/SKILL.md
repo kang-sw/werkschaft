@@ -1,6 +1,6 @@
 ---
 name: lead-ship
-description: Ship, release, publish, tag, or deploy a configured project from its `ai-docs/ship` config. The release gate and the publish confirmation stay with the lead and the user; the mechanical steps go to a delegate.
+description: Ship, release, publish, tag, or deploy a configured project from its `ai-docs/ship` config. The release gate and Final Gate approval stay with the lead and the user; a delegating release sublead runs the release, stops at the Final Gate, and publishes once approved.
 ---
 
 <ws-preload playbook="lead-ship">
