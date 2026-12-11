@@ -12,6 +12,8 @@ function harness(noIO = false) {
   const listeners = {}, boots = [], raf = [], observers = [], mutations = [], lifecycle = [];
   class El {
     constructor(tag, attrs = {}) { this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.nodeType = 1; this.children = []; this.style = {}; this.open = true; this.contentWindow = {}; }
+    addEventListener(name, fn, options) { (this.events ||= new Map()).set(name, { fn, once: options?.once }); }
+    fire(name) { const event = this.events?.get(name); if (event?.once) this.events.delete(name); event?.fn(); }
     getBoundingClientRect() { return this.rect || { width: 100, height: 100, left: 0, right: 100, top: 2000, bottom: 2100 }; }
     get isConnected() { return this === body || !!this.parentNode?.isConnected; }
     get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); }
@@ -46,6 +48,7 @@ function harness(noIO = false) {
     entriesBox: () => box, swapBoot: false, shHidden: false, frameWins: new Map(), frameSizes: new Map(),
     ConvoScroll: { captureAnchor: () => ({}), restoreAnchor() {} }, setTimeout, clearTimeout,
     WsPanelCard: { frameLifecycle(f, unmount) { lifecycle.push([f, unmount]); } },
+    anchorOwner: f => f?.closest('section[data-topic]'), anchorId: n => n ? 't:' + n.getAttribute('data-topic') : null,
     isMockupFrame: f => f.hasAttribute('data-mockup-src'), mockupObserver: null,
     trackMockup() {}, wakeFrames() {}, frameNear: () => true, mountFramesPaced: n => n.querySelectorAll('div.doc-frame').forEach(c.mountFrame),
   };
@@ -167,4 +170,64 @@ test('without IO, a real viewport entry remounts while ordinary scans stay block
   h.event('scroll'); h.flush();
   assert.equal(h.lifecycle.filter(x => !x[1]).length, 14);
   assert.equal(h.mounted().length, 12);
+});
+
+test('landing guard holds bounded keys through placeholder mounts and retires after the height commit', () => {
+  const h = harness(), c = h.c, topic = h.group({ 'data-topic': 'landing' });
+  const p = c.doc.createElement('div'); p.setAttribute('class', 'doc-frame'); p.setAttribute('data-srcdoc', '<p>x</p>'); topic.appendChild(p);
+  c.boardLandingBegin(['t:landing'], () => topic);
+  assert.equal(c.boardLandingState().pending, 1); assert.equal(c.boardLandingHoldsKey('t:other'), false);
+  const f = c.mountFrame(p);
+  assert.equal(c.boardLandingState().pending, 1); assert.equal(c.boardLandingHolds(f), true);
+  assert.ok(f.wbMeasureGen > 0); assert.equal(f.wbMeasured, undefined);
+  h.viewport.report(f, false);
+  assert.equal(c.frameCapProtected(f, c.frameCap.get(f)), true, 'stale offscreen IO cannot evict the landing');
+  let committed = false;
+  c.BoardScroll = { beginUpdate: () => ({}), applyGeometryDelta() {}, commitUpdate() { assert.equal(c.boardLandingState().pending, 1); committed = true; } };
+  c.convoFrameHeights = () => {}; c.boardKeep = () => null; c.postTheme = () => {};
+  const measured = c.boardLandingMeasured;
+  c.boardLandingMeasured = f => { assert.equal(committed, true, 'retirement follows commitUpdate'); measured(f); };
+  c.frameSizes.set(f, 350);
+  vm.runInContext(func('applyFrameHeights'), c); c.applyFrameHeights();
+  assert.equal(f.wbMeasured, f.wbMeasureGen); assert.equal(c.boardLandingState(), null);
+  const p2 = c.unmountFrame(f), next = c.mountFrame(p2);
+  assert.ok(next.wbMeasureGen > f.wbMeasureGen, 'each remount owns a fresh generation');
+  c.boardLandingBegin(['t:landing'], () => topic);
+  assert.equal(c.boardLandingState().pending, 1, 'an old committed height cannot release a remount');
+  c.boardLandingEnd(); assert.equal(c.boardLandingState(), null);
+});
+
+for (const retire of ['error', 'unmount', 'skip', 'end']) test('landing guard retires a never-measured frame on ' + retire, () => {
+  const h = harness(), c = h.c, topic = h.group({ 'data-topic': 'landing' }), f = h.frame(topic);
+  c.boardLandingBegin(['t:landing'], () => topic);
+  assert.equal(c.boardLandingState().pending, 1);
+  if (retire === 'error') f.fire('error');
+  if (retire === 'unmount') c.unmountFrame(f);
+  if (retire === 'skip') {
+    const p = c.unmountFrame(f);
+    c.boardLandingBegin(['t:landing'], () => topic);
+    topic.hidden = true;
+    Object.assign(c, { mountList: [p], mountTask: true, mountTimer: 0, performance: { now: () => 0 } });
+    vm.runInContext(func('mountSlice'), c); c.mountSlice();
+  }
+  if (retire === 'end') c.boardLandingEnd();
+  assert.equal(c.boardLandingState(), null); assert.equal(c.boardLandingHoldsKey('t:landing'), false);
+});
+
+test('landing sync follows stub hydration and card identity changes and drains disconnected entries', () => {
+  const h = harness(), c = h.c, stub = h.group({ 'data-topic': 'landing', 'data-wb-stub': '1' });
+  let current = stub;
+  c.boardLandingBegin(['t:landing'], () => current);
+  assert.equal(c.boardLandingState().pending, 1);
+  const f = h.frame(stub); stub.removeAttribute('data-wb-stub');
+  c.boardLandingSync(() => current);
+  assert.equal(c.boardLandingState().pending, 1, 'hydration transfers readiness to the mount');
+  const replacement = h.group({ 'data-topic': 'landing' }), next = h.frame(replacement);
+  stub.parentNode.children = stub.parentNode.children.filter(n => n !== stub); stub.parentNode = null;
+  current = replacement; c.boardLandingSync(() => current);
+  assert.equal(c.boardLandingState().pending, 1); assert.equal(c.boardLandingHolds(next), true);
+  c.boardLandingMeasured(f); assert.equal(c.boardLandingState().pending, 1, 'an obsolete generation cannot release the replacement');
+  c.boardLandingMeasured(next); assert.equal(c.boardLandingState(), null);
+  c.boardLandingBegin(['t:landing'], () => current);
+  assert.equal(c.boardLandingState(), null, 'already measured frames require no protection');
 });

@@ -1,3 +1,69 @@
+  // --- landing guard -------------------------------------------------------
+  // Only the landing viewport is protected, until each initial mount commits
+  // a height or explicitly retires. Destination ownership outlives this guard.
+  var boardLandingGuard = null, frameMeasureClock = 0;
+  function boardLandingScan(card) {
+    if (!card) return;
+    if (card.hasAttribute("data-wb-virtual") || card.hasAttribute("data-wb-stub")) {
+      boardLandingGuard.pending.set(card, "hydrate"); return;
+    }
+    q(".doc-frame[data-srcdoc]", card).forEach(function (f) {
+      if (f.classList.contains("doc-frame-next") || isMockupFrame(f)) return;
+      if (f.tagName === "DIV") {
+        if (frameShown(f) && !f.wbCapBlocked) boardLandingGuard.pending.set(f, 0);
+      } else if (f.tagName === "IFRAME") {
+        if (!f.wbMeasureGen) f.wbMeasureGen = ++frameMeasureClock;
+        if (f.wbMeasured !== f.wbMeasureGen) boardLandingGuard.pending.set(f, f.wbMeasureGen);
+      }
+    });
+  }
+  function boardLandingDrain() {
+    if (boardLandingGuard && !boardLandingGuard.pending.size) boardLandingGuard = null;
+  }
+  function boardLandingBegin(keys, lookup) {
+    boardLandingGuard = { keys: new Set(keys), cards: new Map(), pending: new Map() };
+    boardLandingGuard.keys.forEach(function (key) {
+      var card = lookup(key); boardLandingGuard.cards.set(key, card); boardLandingScan(card);
+    });
+    boardLandingDrain();
+  }
+  function boardLandingEnd() { boardLandingGuard = null; }
+  function boardLandingSync(lookup) {
+    if (!boardLandingGuard) return;
+    boardLandingGuard.keys.forEach(function (key) {
+      var card = lookup(key);
+      if (card !== boardLandingGuard.cards.get(key)) {
+        boardLandingGuard.cards.set(key, card); boardLandingScan(card);
+      }
+    });
+    boardLandingGuard.pending.forEach(function (gen, el) {
+      if (!el.isConnected) boardLandingGuard.pending.delete(el);
+      else if (gen === "hydrate" && !el.hasAttribute("data-wb-virtual") && !el.hasAttribute("data-wb-stub")) {
+        boardLandingGuard.pending.delete(el); boardLandingScan(el);
+      }
+    });
+    boardLandingDrain();
+  }
+  function boardLandingHolds(el) {
+    return !!(boardLandingGuard && boardLandingGuard.keys.has(anchorId(anchorOwner(el))));
+  }
+  function boardLandingHoldsKey(key) { return !!(boardLandingGuard && boardLandingGuard.keys.has(key)); }
+  function boardLandingMounted(p, f) {
+    if (boardLandingGuard && (boardLandingGuard.pending.has(p) || boardLandingHolds(f))) {
+      boardLandingGuard.pending.delete(p); boardLandingGuard.pending.set(f, f.wbMeasureGen);
+    }
+  }
+  function boardLandingRetire(el) {
+    if (boardLandingGuard) { boardLandingGuard.pending.delete(el); boardLandingDrain(); }
+  }
+  function boardLandingMeasured(f) {
+    f.wbMeasured = f.wbMeasureGen;
+    if (boardLandingGuard && boardLandingGuard.pending.get(f) === f.wbMeasureGen) boardLandingRetire(f);
+  }
+  function boardLandingState() {
+    return boardLandingGuard ? { keys: Array.from(boardLandingGuard.keys), pending: boardLandingGuard.pending.size } : null;
+  }
+
   // One soft cap spans board, conversation and gallery document frames.
   // Records never retain an evicted iframe; its ordinary placeholder owns
   // height and the existing card lifecycle owns scroll restoration.
@@ -63,6 +129,7 @@
     // clipped scrollers. Without IO, use the viewport box as a fallback.
     if (r.visible !== false && frameCapIO) return true;
     if (!frameCapIO && frameCapViewport(f)) return true;
+    if (typeof boardLandingHolds === "function" && boardLandingHolds(f)) return true;
     if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement ||
         (typeof mpend !== "undefined" && mpend && mpend.frame === f)) return true;
     if (f.closest('[data-docked], [data-overview-live], [data-max], [data-has-panel-max], .overview-preview-stage, .bcard[data-active], section.topic[data-active]')) return true;
