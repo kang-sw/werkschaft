@@ -464,7 +464,14 @@
       "registered_at": "2026-12-09T08:08:26Z"
     },
     "261209-feat-lock-monitor-trace-dump-and-lane-fallback": {
-      "registered_at": "2026-12-09T13:28:59Z"
+      "registered_at": "2026-12-09T13:28:59Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-11T08:46:00Z"
+      }
     },
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
       "registered_at": "2026-12-09T07:33:33Z",
