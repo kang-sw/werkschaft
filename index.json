@@ -517,17 +517,7 @@
       "registered_at": "2026-12-10T18:19:02Z"
     },
     "261211-feat-exec-locked-concurrent-incremental-ephemeral-promotion": {
-      "registered_at": "2026-12-11T00:48:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-11T03:28:23Z",
-        "impl": {
-          "branch": "impl/develop/dawn-expel-rumor"
-        }
-      }
+      "registered_at": "2026-12-11T00:48:49Z"
     }
   }
 }
