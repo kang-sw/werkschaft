@@ -23,6 +23,13 @@ import (
 //     lock-remote-payload adapter re-takes it without close-on-exec, so every
 //     payload descendant inherits it (Unix flock) and an orphaned payload of a
 //     dead worker keeps the directory contended until its last process exits.
+//     This fencing only covers descendants that keep inherited fd 3 open: a
+//     detached/daemonized grandchild that closes inherited descriptors (Python
+//     subprocess defaults to close_fds=True) can outlive the primary worker and
+//     continue writing after the worker releases the payload lock. Standard
+//     build/test children are reaped by process-group teardown; detached or
+//     escaped processes remain the accepted limitation (Owner Decision (3027)=a,
+//     reaffirming Decision (3551)).
 //     On Windows LockFileEx locks are not inherited; the domain Job object's
 //     KILL_ON_JOB_CLOSE leaves no orphan instead, and job_breakaway jobs (which
 //     escape that Job) never claim the shared directory.
