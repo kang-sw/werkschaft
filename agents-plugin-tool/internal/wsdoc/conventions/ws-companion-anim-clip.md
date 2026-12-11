@@ -64,7 +64,7 @@ object is accepted only with the exact keys in that row.
 | `bone` | boneName, x:S, y:S, z:S | `dur ease` |
 | `pose` | {boneName:[x:S,y:S,z:S], ...} | `dur ease` |
 | `hips` | position:P or V, optional rotation:V | `dur ease arc via offset` |
-| `ik` | effector, target:P, ["pin"], or ["pin",anchorName] | `dur ease w rot rot_of aim pole palm_index palm_little split tip solver avoid arc via offset` |
+| `ik` | effector, target:P, ["pin"], or ["pin",anchorName] | `dur ease w rot rot_of aim pole twist_ref palm_index palm_little split tip solver avoid arc via offset` |
 | `ik_off` | effector | `dur ease` |
 | `prop` | propId, placement | `show dur ease pos rot rot_of aim offset w arc via` |
 | `look` | "camera", P, or ["dir",yaw:S,pitch:S] | `dur ease w` |
@@ -107,6 +107,7 @@ Reflex channels are `blink saccade lipsync spring`; states are `auto on off`.
 | `ease` | `linear ease_in ease_out ease_in_out ease_out_back spring step`. |
 | `w split` | S; runtime clamps to 0..1. Default weight 1, split 0.5. |
 | `rot arc offset pos` | V. Rot is Euler XYZ degrees; arc is a world displacement added as 4u(1-u) times arc. |
+| `twist_ref` | V. Absolute cue-world Euler XYZ degrees used as the reference for conditioned forearm twist allocation. |
 | `aim pole via` | P. Via is a quadratic control point; pole is an elbow world point. |
 | `rot_of id` | Non-empty literal string (anchor or blend handle). |
 | `tip` | `wrist index` (default wrist). |
@@ -126,6 +127,12 @@ nudge in the captured grip basis), props use placement rotation, hips use hips
 anchor rotation. Without a basis IK uses world axes. Preserve those
 expressions when changing an offset. `look` has no offset option, and
 `pole` is a Point value with no dedicated offset option.
+`twist_ref` is coupled to `rot`: first-touch wrist/palm authoring writes the
+absolute cue-world reference alongside the full-precision `rot`, so update or
+drop both when editing or removing that rotation. During solving, the
+reference's conditioned twist allocation is subtracted from forearm twist;
+omitting `twist_ref` retains absolute sharing. It is independent of `rot_of`
+and `aim`.
 
 Blend references are local clip keys or
 `std:<group>/<name>` (each segment matches `[a-z][a-z0-9_-]*`).

@@ -138,14 +138,20 @@ Paths below are relative to `agents-plugin-tool/`.
 
 ## Commands and lanes
 
-Run from `agents-plugin-tool/`. Prepare embedded inputs with
-`node frontend/build.mjs --install` and
-`python3 scripts/generate-package-assets.py` before module-wide verification.
-Existing frontend verification is `npm run --prefix frontend verify`.
-The review-sweep full suite is `node frontend/build.mjs --install`, then
-`python3 scripts/generate-package-assets.py`, then
-`env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify` from
-`agents-plugin-tool/`; timing lanes and Windows vet stay opt-in.
+Run from `agents-plugin-tool/`. The review-sweep full suite runs these five
+commands in order:
+
+```bash
+node frontend/build.mjs --install
+npm run --prefix frontend verify
+python3 scripts/generate-package-assets.py
+env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify
+env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh lite all
+```
+
+The build, frontend verification, asset generation, and both shard lanes provide
+module-wide review evidence; heavy/long `-race` suites, timing lanes, and
+Windows vet remain release-gate, CI, or opt-in checks.
 
 ```bash
 env -u WS_MCP_NAMESPACE -u CI go test -count=1 -short ./internal/wstestutil
