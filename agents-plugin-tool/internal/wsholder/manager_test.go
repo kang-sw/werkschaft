@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 )
 
 // These tests run real holders: the embedded script under the python3 (or
@@ -29,8 +29,11 @@ import (
 // testPython is the interpreter the tests run holders under.
 func testPython(t *testing.T) string {
 	t.Helper()
-	path, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	path, prefix, err := pythonresolve.Resolve(runtime.GOOS, os.Getenv, exec.LookPath, nil)
 	if err == nil {
+		if len(prefix) != 0 {
+			t.Skipf("Python launcher requires prefix args %v", prefix)
+		}
 		return path
 	}
 	t.Skipf("no Python >= 3.10 interpreter on PATH: %v", err)

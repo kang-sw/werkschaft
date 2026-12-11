@@ -24,6 +24,9 @@ func TestResolvePythonExplicitOverrideWins(t *testing.T) {
 }
 
 func TestResolvePythonSkipsOlderPathCandidate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell shim")
+	}
 	oldDir := t.TempDir()
 	newDir := t.TempDir()
 	writePythonShim(t, filepath.Join(oldDir, "python3"), "3\n9\n")

@@ -22,9 +22,6 @@ const defaultStartTimeout = 20 * time.Second
 
 // python resolves the interpreter a holder runs under.
 func (m *Manager) pythonForOS(goos string) (string, []string, error) {
-	if explicit := strings.TrimSpace(os.Getenv(pythonresolve.Env)); explicit != "" {
-		return explicit, nil, nil
-	}
 	if m.opts.Python != "" {
 		return m.opts.Python, nil, nil
 	}

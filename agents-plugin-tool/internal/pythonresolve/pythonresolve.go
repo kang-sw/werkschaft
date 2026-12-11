@@ -3,16 +3,22 @@
 package pythonresolve
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 const Env = "WS_MCP_HOLDER_PYTHON"
+
+const probeTimeout = 3 * time.Second
 
 type Probe func(path string, prefixArgs []string) (bool, error)
 
@@ -23,7 +29,8 @@ func Resolve(goos string, getenv func(string) string, lookPath func(string) (str
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if lookPath == nil {
+	defaultLookPath := lookPath == nil
+	if defaultLookPath {
 		lookPath = exec.LookPath
 	}
 	if explicit := strings.TrimSpace(getenv(Env)); explicit != "" {
@@ -41,11 +48,12 @@ func Resolve(goos string, getenv func(string) string, lookPath func(string) (str
 	pathEntries := strings.Split(getenv("PATH"), pathSep)
 	candidates := make([]candidate, 0, len(names)*(len(pathEntries)+1)+2)
 	seen := map[string]bool{}
-	add := func(path string, prefix []string, source string) {
-		if strings.TrimSpace(path) == "" || seen[path] {
+	add := func(path string, prefix []string) {
+		key := normalizePath(path, goos)
+		if strings.TrimSpace(path) == "" || seen[key] {
 			return
 		}
-		seen[path] = true
+		seen[key] = true
 		candidates = append(candidates, candidate{path: path, prefixArgs: prefix})
 	}
 
@@ -55,25 +63,27 @@ func Resolve(goos string, getenv func(string) string, lookPath func(string) (str
 	for _, name := range names {
 		path, err := lookPath(name)
 		if err == nil {
-			add(path, launcherPrefix(name), name)
+			add(path, launcherPrefix(name))
 		}
 	}
-	for _, name := range names {
-		for _, dir := range pathEntries {
-			if dir == "" {
-				continue
-			}
-			for _, path := range pathCandidates(dir, name, goos, getenv("PATHEXT")) {
-				if executable(path, goos) {
-					add(path, launcherPrefix(name), name)
+	if defaultLookPath {
+		for _, name := range names {
+			for _, dir := range pathEntries {
+				if dir == "" {
+					continue
+				}
+				for _, path := range pathCandidates(dir, name, goos, getenv("PATHEXT")) {
+					if executable(path, goos) {
+						add(path, launcherPrefix(name))
+					}
 				}
 			}
 		}
 	}
-	if goos != "windows" {
+	if defaultLookPath && goos == "darwin" {
 		for _, path := range []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3"} {
 			if executable(path, goos) {
-				add(path, nil, "macOS fallback")
+				add(path, nil)
 			}
 		}
 	}
@@ -101,7 +111,7 @@ func Resolve(goos string, getenv func(string) string, lookPath func(string) (str
 	if goos == "windows" {
 		return "", nil, fmt.Errorf("no Python >= 3.10 interpreter found: %s is unset and none of %s is usable on PATH%s", Env, checked, detail)
 	}
-	return "", nil, fmt.Errorf("no Python >= 3.10 interpreter found: %s is unset and no usable %s was found on PATH or standard macOS locations%s", Env, checked, detail)
+	return "", nil, fmt.Errorf("no Python >= 3.10 interpreter found: %s is unset and no usable %s was found on PATH%s", Env, checked, detail)
 }
 
 type candidate struct {
@@ -117,16 +127,31 @@ func launcherPrefix(name string) []string {
 }
 
 func pathCandidates(dir, name, goos, pathext string) []string {
-	paths := []string{filepath.Join(dir, name)}
-	if goos == "windows" {
-		exts := strings.Split(strings.ToLower(pathext), ";")
-		for _, ext := range exts {
-			if ext != "" && !strings.HasSuffix(strings.ToLower(name), ext) {
-				paths = append(paths, filepath.Join(dir, name+ext))
-			}
+	if goos != "windows" {
+		return []string{filepath.Join(dir, name)}
+	}
+	if pathext == "" {
+		pathext = ".COM;.EXE;.BAT;.CMD"
+	}
+	paths := make([]string, 0, 4)
+	if filepath.Ext(name) != "" {
+		paths = append(paths, filepath.Join(dir, name))
+		return paths
+	}
+	for _, ext := range strings.Split(strings.ToLower(pathext), ";") {
+		if ext != "" {
+			paths = append(paths, filepath.Join(dir, name+ext))
 		}
 	}
 	return paths
+}
+
+func normalizePath(path, goos string) string {
+	path = filepath.Clean(path)
+	if goos == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
 }
 
 func executable(path, goos string) bool {
@@ -140,23 +165,70 @@ func executable(path, goos string) bool {
 	return info.Mode()&0111 != 0
 }
 
+type probeCacheKey struct {
+	path       string
+	prefixArgs string
+	mtime      int64
+	size       int64
+}
+
+type probeCacheValue struct {
+	ok  bool
+	err error
+}
+
+var defaultProbeCache = struct {
+	sync.Mutex
+	values map[probeCacheKey]probeCacheValue
+}{values: make(map[probeCacheKey]probeCacheValue)}
+
 func probePython(path string, prefixArgs []string) (bool, error) {
+	var key probeCacheKey
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		key = probeCacheKey{
+			path:       normalizePath(path, runtime.GOOS),
+			prefixArgs: strings.Join(prefixArgs, "\x00"),
+			mtime:      info.ModTime().UnixNano(),
+			size:       info.Size(),
+		}
+		defaultProbeCache.Lock()
+		cached, ok := defaultProbeCache.values[key]
+		defaultProbeCache.Unlock()
+		if ok {
+			return cached.ok, cached.err
+		}
+	}
+	finish := func(ok bool, err error) (bool, error) {
+		if key.path != "" {
+			defaultProbeCache.Lock()
+			defaultProbeCache.values[key] = probeCacheValue{ok: ok, err: err}
+			defaultProbeCache.Unlock()
+		}
+		return ok, err
+	}
+
 	args := append(append([]string(nil), prefixArgs...), "-c", "import sys; print(sys.version_info[0]); print(sys.version_info[1])")
-	out, err := exec.Command(path, args...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, args...).Output()
+	if ctx.Err() != nil {
+		return finish(false, fmt.Errorf("Python version probe timed out after %s: %w", probeTimeout, ctx.Err()))
+	}
 	if err != nil {
-		return false, err
+		return finish(false, err)
 	}
 	lines := strings.Fields(string(out))
 	if len(lines) < 2 {
-		return false, errors.New("version probe returned no major/minor version")
+		return finish(false, errors.New("version probe returned no major/minor version"))
 	}
 	major, err := strconv.Atoi(lines[0])
 	if err != nil {
-		return false, fmt.Errorf("invalid Python major version %q", lines[0])
+		return finish(false, fmt.Errorf("invalid Python major version %q", lines[0]))
 	}
 	minor, err := strconv.Atoi(lines[1])
 	if err != nil {
-		return false, fmt.Errorf("invalid Python minor version %q", lines[1])
+		return finish(false, fmt.Errorf("invalid Python minor version %q", lines[1]))
 	}
-	return major > 3 || (major == 3 && minor >= 10), nil
+	ok := major > 3 || (major == 3 && minor >= 10)
+	return finish(ok, nil)
 }
