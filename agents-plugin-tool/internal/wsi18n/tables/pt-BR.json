@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "Volta a dormir no painel. O e-mail na fila é então entregue.",
   "js.lead.wb_only": "Criar apenas para quadro branco",
   "js.lead.wb_only.hint": "Inicia a nova sessão no modo apenas quadro branco (recolhe respostas simples nas gavetas de turno).",
+  "js.lk.call_reason": "Motivo",
   "js.lk.axis": "Host / slot",
   "js.lk.badge.elastic": "elástico",
   "js.lk.breakaway": "desvinculado",

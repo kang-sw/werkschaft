@@ -1078,38 +1078,15 @@
     span.addEventListener("click", function () { lkSelect(it.attempt_id, lkOrigin(".lk-excl-span", "data-lk-excl-for", it.attempt_id)); });
   }
 
-  // Caller intent ("why this lock"). FROZEN CONTRACT: GET /api/locks items carry
-  // `call_reason` (string, caller-supplied via exec.locked reason); `lock_reason`
-  // is accepted as an alias. `reason`/`notice` stay the OUTCOME text (timeout,
-  // fence, failure) and never feed this helper.
-  // TODO(fe-exec-locked-reason): the preview synthesis below is prototype-only;
-  // delete lkPreviewReason (and the `is-preview` styling) once the backend
-  // populates call_reason. Disable now with localStorage lk.previewReason = "0".
-  function lkPreviewReason(it) {
-    var c = String(it.command || "");
-    if (!c) return "";
-    if (/go test[^|;&]*-race/.test(c)) return "wsdashboard -race 검증";
-    if (/go test/.test(c)) return "변경 패키지 단위 테스트 확인";
-    if (/go (build|vet)/.test(c)) return "빌드·정적 검사로 컴파일 회귀 확인";
-    if (/playwright/.test(c)) return "브라우저 E2E 회귀 검증";
-    if (/node .*build|npm|esbuild|tsc/.test(c)) return "프런트엔드 번들 재생성";
-    if (/git /.test(c)) return "저장소 상태 확인";
-    var first = c.replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ");
-    return first ? first + " 실행" : "";
-  }
+  // Caller intent stays separate from outcome text in reason/notice.
   function lkReasonOf(it) {
-    var r = it && (it.call_reason || it.lock_reason);
-    if (r) return { text: String(r), preview: false };
-    var on = true;
-    try { on = window.localStorage.getItem("lk.previewReason") !== "0"; } catch (e) { on = true; }
-    var p = on && it ? lkPreviewReason(it) : "";
-    return { text: p, preview: !!p };
+    return it && it.call_reason ? String(it.call_reason) : "";
   }
   function lkReasonEl(it, cls) {
     var r = lkReasonOf(it);
-    if (!r.text) return null;
-    var e = lkEl("span", cls + (r.preview ? " is-preview" : ""), r.text);
-    e.title = r.text;
+    if (!r) return null;
+    var e = lkEl("span", cls, r);
+    e.title = r;
     return e;
   }
 
@@ -1234,11 +1211,11 @@
     }
     T.appendChild(lkTreeEl(it, "lk-tip-tree"));
     var tr0 = lkReasonOf(it);
-    if (tr0.text) {
-      var tq = T.appendChild(lkEl("div", "lk-tip-reason" + (tr0.preview ? " is-preview" : "")));
+    if (tr0) {
+      var tq = T.appendChild(lkEl("div", "lk-tip-reason"));
       tq.setAttribute("data-lk-call-reason", "true");
-      tq.appendChild(lkEl("span", "lk-reason-k", "Reason")); // TODO(i18n): wire a js.lk.* key with the backend change
-      tq.appendChild(lkEl("span", "lk-reason-v", tr0.text));
+      tq.appendChild(lkEl("span", "lk-reason-k", lkT("js.lk.call_reason")));
+      tq.appendChild(lkEl("span", "lk-reason-v", tr0));
     }
     if (it.cwd) T.appendChild(lkEl("div", "lk-tip-cwd", it.cwd));
     var m = T.appendChild(lkEl("div", "lk-tip-meta"));
@@ -1374,11 +1351,11 @@
       v.appendChild(lkEl("span", exitChip.cls, exitChip.text));
     }
     var dr = lkReasonOf(it);
-    if (dr.text) {
-      var rb = main.appendChild(lkEl("div", "lk-d-reason" + (dr.preview ? " is-preview" : "")));
+    if (dr) {
+      var rb = main.appendChild(lkEl("div", "lk-d-reason"));
       rb.setAttribute("data-lk-call-reason", "true");
-      rb.appendChild(lkEl("span", "lk-reason-k", "Reason")); // TODO(i18n): wire a js.lk.* key with the backend change
-      rb.appendChild(lkEl("span", "lk-reason-v", dr.text));
+      rb.appendChild(lkEl("span", "lk-reason-k", lkT("js.lk.call_reason")));
+      rb.appendChild(lkEl("span", "lk-reason-v", dr));
     }
     var cmd = main.appendChild(lkEl("div", "lk-d-cmd"));
     cmd.appendChild(lkEl("span", "lk-d-prompt", "$"));

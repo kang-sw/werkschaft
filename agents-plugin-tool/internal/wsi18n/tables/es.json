@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "Vuelve a dormida en el panel. Entonces se entrega el correo en cola.",
   "js.lead.wb_only": "Crear solo para pizarra",
   "js.lead.wb_only.hint": "Inicia la nueva sesión en modo solo pizarra (pliega las respuestas normales en cajones de turno).",
+  "js.lk.call_reason": "Motivo",
   "js.lk.axis": "Host / ranura",
   "js.lk.badge.elastic": "elástico",
   "js.lk.breakaway": "desacoplado",

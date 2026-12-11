@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "レールのスリープ状態に戻ります。溜まったメールはそのとき配信します。",
   "js.lead.wb_only": "ホワイトボード専用で作成",
   "js.lead.wb_only.hint": "新しいセッションをホワイトボード専用モードで開始します（通常の応答をターンドロワーに折りたたみます）。",
+  "js.lk.call_reason": "実行理由",
   "js.lk.axis": "ホスト / スロット",
   "js.lk.badge.elastic": "弾性",
   "js.lk.breakaway": "分離許可",

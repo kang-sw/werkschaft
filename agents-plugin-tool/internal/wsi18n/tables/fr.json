@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "Revient en veille dans le panneau. Le courrier en attente est alors livré.",
   "js.lead.wb_only": "Créer en mode tableau blanc uniquement",
   "js.lead.wb_only.hint": "Démarre la nouvelle session en mode tableau blanc uniquement (replie les réponses simples dans les tiroirs de tour).",
+  "js.lk.call_reason": "Motif",
   "js.lk.axis": "Hôte / emplacement",
   "js.lk.badge.elastic": "élastique",
   "js.lk.breakaway": "détachement",

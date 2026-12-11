@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "Torna in sospensione nel pannello. La posta in coda viene allora consegnata.",
   "js.lead.wb_only": "Crea in modalità solo lavagna",
   "js.lead.wb_only.hint": "Avvia la nuova sessione in modalità solo lavagna (raggruppa le risposte semplici nei cassetti del turno).",
+  "js.lk.call_reason": "Motivo",
   "js.lk.axis": "Host / slot",
   "js.lk.badge.elastic": "elastico",
   "js.lk.breakaway": "distacco",

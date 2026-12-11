@@ -2220,8 +2220,6 @@
 }
 .lk-bar-r2 { padding-left: 1px; }
 .lk-run-reason { flex: 1 1 auto; }
-.lk-bar-r2.is-preview,
-.lk-run-reason.is-preview { font-style: italic; opacity: .72; }
 @container (max-width: 60px) { .lk-bar-r2 { display: none; } }
 
 .lk-tip-reason,
@@ -2248,5 +2246,3 @@
   overflow-wrap: anywhere;
 }
 .lk-d-reason .lk-reason-v { font-size: 12.5px; }
-.lk-tip-reason.is-preview .lk-reason-v,
-.lk-d-reason.is-preview .lk-reason-v { font-style: italic; opacity: .85; }

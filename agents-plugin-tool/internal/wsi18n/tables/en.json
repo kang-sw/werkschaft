@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "Back to asleep in the rail. Queued mail is then delivered.",
   "js.lead.wb_only": "Create as whiteboard-only",
   "js.lead.wb_only.hint": "Start the new session with whiteboard-only mode enabled (folds plain replies into turn drawers).",
+  "js.lk.call_reason": "Reason",
   "js.lk.axis": "Host / slot",
   "js.lk.badge.elastic": "elastic",
   "js.lk.breakaway": "breakaway",

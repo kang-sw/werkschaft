@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "Zurück in den Ruhezustand in der Leiste. Wartende Mails werden dann zugestellt.",
   "js.lead.wb_only": "Als Nur-Whiteboard erstellen",
   "js.lead.wb_only.hint": "Neue Sitzung im Nur-Whiteboard-Modus starten (klappt normale Antworten in Zug-Schubladen ein).",
+  "js.lk.call_reason": "Grund",
   "js.lk.axis": "Host / Slot",
   "js.lk.badge.elastic": "elastisch",
   "js.lk.breakaway": "Ausbruch",

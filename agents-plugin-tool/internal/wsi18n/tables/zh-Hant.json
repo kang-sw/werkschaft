@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "回到側欄的休眠狀態。屆時投遞排隊的郵件。",
   "js.lead.wb_only": "建立為僅白板模式",
   "js.lead.wb_only.hint": "以僅白板模式啟動新工作階段（將一般回覆摺疊至回合抽屜）。",
+  "js.lk.call_reason": "執行原因",
   "js.lk.axis": "主機 / 槽位",
   "js.lk.badge.elastic": "彈性",
   "js.lk.breakaway": "允許脫離",

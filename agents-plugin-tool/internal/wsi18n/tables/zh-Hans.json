@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "回到侧栏的休眠状态。届时投递排队的邮件。",
   "js.lead.wb_only": "创建为仅白板模式",
   "js.lead.wb_only.hint": "以仅白板模式启动新会话（将普通回复折叠进回合抽屉）。",
+  "js.lk.call_reason": "执行原因",
   "js.lk.axis": "主机 / 槽位",
   "js.lk.badge.elastic": "弹性",
   "js.lk.breakaway": "允许脱离",

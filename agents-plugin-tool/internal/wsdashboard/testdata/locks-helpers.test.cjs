@@ -2010,3 +2010,20 @@ test('fallback label helpers, requested_lane search, fold-hidden predicate, UTF-
   assert.equal(ctx.lkAnalyzeValidReply({ id: 'not-an-id', textFiles: 1 }), false);
   assert.equal(ctx.lkAnalyzeValidReply(null), false);
 });
+
+test('caller reason uses only call_reason and renders literal text without preview storage', () => {
+  const viewCtx = vm.createContext({
+    lkEl: (tag, cls, text) => ({ tag, cls, text }),
+    window: { get localStorage() { throw new Error('reason must not read storage'); } },
+  });
+  vm.runInContext(extractBlock(viewSrc, /  function lkReasonOf\(/, /  function lkHistBar\(/), viewCtx);
+  for (const item of [null, {}, { command: 'go test -race ./...' },
+    { call_reason: '', lock_reason: 'alias', reason: 'timeout', notice: 'failed' }]) {
+    assert.equal(viewCtx.lkReasonOf(item), '');
+    assert.equal(viewCtx.lkReasonEl(item, 'lk-bar-r2'), null);
+  }
+  const text = '<img src=x onerror=alert(1)> 한글 & details';
+  assert.equal(viewCtx.lkReasonOf({ call_reason: text, reason: 'timeout' }), text);
+  const el = viewCtx.lkReasonEl({ call_reason: text }, 'lk-bar-r2');
+  assert.deepEqual({ ...el }, { tag: 'span', cls: 'lk-bar-r2', text, title: text });
+});

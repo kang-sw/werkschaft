@@ -2226,6 +2226,7 @@
   "js.lead.unarchive.note": "레일의 잠듦 상태로 돌아갑니다. 쌓인 메일은 그때 전달합니다.",
   "js.lead.wb_only": "화이트보드 전용으로 만들기",
   "js.lead.wb_only.hint": "새 세션을 화이트보드 전용 모드로 시작합니다(일반 응답을 턴 서랍으로 접습니다).",
+  "js.lk.call_reason": "실행 이유",
   "js.lk.axis": "호스트 / 슬롯",
   "js.lk.badge.elastic": "탄력",
   "js.lk.breakaway": "분리 허용",
