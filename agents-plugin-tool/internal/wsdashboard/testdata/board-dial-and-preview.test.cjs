@@ -470,6 +470,33 @@ test('dial rotary vernier structure, card-kind SVGs, smooth scroll, and 0-write 
   assert.equal(track.style.transform, 'translate3d(0, -22.00px, 0)');
 });
 
+test('dial scroll recenters the pooled window in both directions', () => {
+  const { ctx, dom, grid, cards } = buildDialContext(
+    Array.from({ length: 30 }, (_, i) => ({ topic: 't' + i })), { active: 18 });
+  const track = grid.children[1].querySelector('.d-board-dial-track');
+  const pool = track.children.slice();
+  for (const idx of [8, 24, 0, 29]) {
+    dom.stats.reads = 0;
+    ctx.boardDialScroll(idx);
+    const dot = track.children.find(d => d.getAttribute('data-idx') === String(idx));
+    assert.ok(dot, 'centered item remains in the window');
+    assert.equal(dot.getAttribute('data-icon'), 'topic');
+    assert.ok(dot.querySelector('.d-board-dial-ic svg path'), 'speech bubble SVG present');
+    assert.equal(dot.getAttribute('data-vtier'), '0');
+    assert.equal(dot.getAttribute('aria-current'), 'true');
+    assert.equal(track.style.transform, 'translate3d(0, ' + (-idx * 22).toFixed(2) + 'px, 0)');
+    assert.deepEqual(track.children, pool, 'window reuses all 18 buttons');
+    assert.equal(dom.stats.reads, 0);
+    dom.stats.writes = 0;
+    ctx.boardDialScroll(idx);
+    assert.equal(dom.stats.writes, 0, 'unchanged position writes no attributes');
+  }
+  ctx.boardDialScroll(8.25);
+  assert.equal(track.style.transform, 'translate3d(0, -181.50px, 0)');
+  ctx.boardDialMark(cards[9]);
+  assert.equal(track.children.find(d => d.getAttribute('data-idx') === '9').getAttribute('aria-current'), 'true');
+});
+
 test('dial scrub >18 freezes window, throttles aligns to 1 rAF/frame, defers flush to pointerup', () => {
   const specs = Array.from({ length: 24 }, (_, i) => ({ topic: 't' + i }));
   const { dom, grid } = buildDialContext(specs, { active: 10, pending: true });
