@@ -1,8 +1,11 @@
 package wswhiteboard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html/template"
+	"io"
 	"strconv"
 	"strings"
 )
@@ -231,6 +234,39 @@ func (p *pageData) captureRender(kind string, render func() (template.HTML, erro
 	return nr, err
 }
 
+// writeNodeHTML hashes assembled immutable pieces without allocating a rich
+// section string. The legacy th still reads every byte in the changed topic;
+// SHA-256 cannot reuse a digest when bytes are inserted before retained bodies.
+func writeNodeHTML(out io.Writer, t TopicProjection, fragments map[string]RenderedFragment, key string) {
+	n := t.Nodes[key]
+	html := fragments[n.Ref].HTML
+	before, after, children := strings.Cut(html, BoardJSONChildren)
+	writeSlots := func(raw string) {
+		for {
+			at, end, replacement := len(raw), 0, ""
+			for _, ref := range n.Slots {
+				marker := BoardJSONSlotOpen + ref + BoardJSONSlotClose
+				if i := strings.Index(raw, marker); i >= 0 && i < at {
+					at, end, replacement = i, i+len(marker), fragments[ref].HTML
+				}
+			}
+			io.WriteString(out, raw[:at])
+			if end == 0 {
+				return
+			}
+			io.WriteString(out, replacement)
+			raw = raw[end:]
+		}
+	}
+	writeSlots(before)
+	if children {
+		for _, child := range n.Children {
+			writeNodeHTML(out, t, fragments, child)
+		}
+		writeSlots(after)
+	}
+}
+
 func (p *pageData) projectTopic(t TopicView, reuse NodeReuse) (TopicProjectionUnit, error) {
 	previous, prevMath := p.Mermaid, p.hasMath
 	p.Mermaid, p.hasMath = false, false
@@ -251,9 +287,10 @@ func (p *pageData) projectTopic(t TopicView, reuse NodeReuse) (TopicProjectionUn
 	}
 	b.topic.After = string(after)
 	b.topic.Mermaid, b.topic.Math = p.Mermaid, p.hasMath
-	section := assembleNode(b.topic, b.fragments, b.topic.Root)
-	sum := projectionHashBytes(section + string(after))
-	b.topic.Th = sum[:16]
+	hasher := sha256.New()
+	writeNodeHTML(hasher, b.topic, b.fragments, b.topic.Root)
+	io.WriteString(hasher, string(after))
+	b.topic.Th = hex.EncodeToString(hasher.Sum(nil))[:16]
 	// Bodies prepared for history that the templates omitted are not retained.
 	refs := map[string]bool{}
 	topicFragmentRefs(b.topic, refs)
@@ -262,5 +299,6 @@ func (p *pageData) projectTopic(t TopicView, reuse NodeReuse) (TopicProjectionUn
 			delete(b.fragments, ref)
 		}
 	}
-	return TopicProjectionUnit{Projection: b.topic, Fragments: b.fragments, Mermaid: p.Mermaid, Math: p.hasMath}, nil
+	p.observeRender("project/topic-digest")
+	return TopicProjectionUnit{Projection: b.topic, digest: projectionHash(b.topic), Fragments: b.fragments, Mermaid: p.Mermaid, Math: p.hasMath}, nil
 }

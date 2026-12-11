@@ -76,11 +76,11 @@ func assertBoardParity(t *testing.T, v View, reuse BoardJSONReuse) *BoardProject
 		topicFragmentRefs(topic, refs)
 		assertNodeMatches(t, b, topic)
 	}
-	if len(refs) != len(b.Fragments) {
-		t.Fatalf("dictionary retains unreferenced fragments: refs %d dict %d", len(refs), len(b.Fragments))
+	if len(refs) != len(b.Fragments()) {
+		t.Fatalf("dictionary retains unreferenced fragments: refs %d dict %d", len(refs), len(b.Fragments()))
 	}
 	for ref := range refs {
-		if _, ok := b.Fragments[ref]; !ok {
+		if _, ok := b.Fragment(ref); !ok {
 			t.Fatalf("missing fragment %s", ref)
 		}
 	}
@@ -130,7 +130,7 @@ func TestBoardJSONParityAndLegacyBytes(t *testing.T) {
 			t.Fatal("unconverted doc bytes changed")
 		}
 		found := false
-		for _, f := range b.Fragments {
+		for _, f := range b.Fragments() {
 			if f.Kind == FragmentFramedDoc {
 				found = true
 				if f.Frame == nil || f.Frame.Key != "topic:rich" || f.Frame.Sandbox != frameSandbox {
@@ -232,7 +232,7 @@ func assertNodeMatches(t *testing.T, b *BoardProjection, topic TopicProjection) 
 		if len(roots) != 1 {
 			t.Fatalf("%s node %s selector %q matched %d children", topic.Name, key, node.Match, len(roots))
 		}
-		f := b.Fragments[node.Ref]
+		f, _ := b.Fragment(node.Ref)
 		if len(node.Slots) > 0 {
 			fragment, err := xhtml.Parse(strings.NewReader(f.HTML))
 			if err != nil {
@@ -360,7 +360,7 @@ func TestBoardJSONWarmMutationAndDelta(t *testing.T) {
 		t.Fatalf("append delta %+v", d)
 	}
 	for hash := range d.ContentDict {
-		if _, ok := base.Fragments[hash]; ok {
+		if _, ok := base.Fragment(hash); ok {
 			t.Fatal("delta resent retained fragment")
 		}
 	}

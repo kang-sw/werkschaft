@@ -343,7 +343,7 @@ func assertGoldenFeatureCoverage(t *testing.T, proj *wswhiteboard.BoardProjectio
 			}
 		}
 	}
-	for _, frag := range proj.Fragments {
+	for _, frag := range proj.Fragments() {
 		switch frag.Kind {
 		case wswhiteboard.FragmentFramedDoc:
 			hasFramedDoc = true

@@ -2,8 +2,6 @@ package mcp
 
 import (
 	"container/list"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -256,21 +254,9 @@ func (src *DashboardSessionSource) renderBoardJSONFor(snap *wsdevassets.Snapshot
 		incarnation = ` data-board-incarnation="` + template.HTMLEscapeString(meta.LoadedAt) + `"`
 	}
 	marker := fmt.Sprintf(`<template data-history-images="%s"%s></template>`, boardWatchStamp(images), incarnation)
-	// ProjectBoardFor just allocated this board and its dictionary. Topic maps
-	// and fragments remain immutable; the source extends only its new shell.
-	shell := projection.Fragments[projection.Shell.Ref]
-	delete(projection.Fragments, shell.Hash)
-	shell.HTML += marker
-	raw, _ := json.Marshal(struct {
-		Kind, HTML string
-		Frame      *wswhiteboard.FramedDocSpec
-	}{shell.Kind, shell.HTML, shell.Frame})
-	sum := sha256.Sum256(raw)
-	shell.Hash = hex.EncodeToString(sum[:])
-	projection.Fragments[shell.Hash] = shell
-	projection.Shell.Ref = shell.Hash
-	sum = sha256.Sum256([]byte(projection.Rev + "\x00" + shell.Hash))
-	projection.Rev = wswhiteboard.BoardJSONRevPrefix + hex.EncodeToString(sum[:])
+	// Shell extension returns a local copy; topic fragment maps stay shared.
+	shell, _ := projection.Fragment(projection.Shell.Ref)
+	projection = projection.WithShellHTML(shell.HTML + marker)
 	out.regions, out.projection = regions, projection
 	return out, true
 }

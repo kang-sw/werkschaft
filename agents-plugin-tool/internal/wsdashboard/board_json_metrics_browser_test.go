@@ -4,8 +4,6 @@ package wsdashboard
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -204,22 +202,8 @@ func TestBoardJSONMetricsBrowser(t *testing.T) {
 			}
 			// Match DashboardSessionSource.renderBoardJSONFor: its marker is a
 			// shell-owned root and participates in shell/revision identity.
-			shell := projection.Fragments[projection.Shell.Ref]
-			delete(projection.Fragments, shell.Hash)
-			shell.HTML += marker
-			raw, err := json.Marshal(struct {
-				Kind, HTML string
-				Frame      *wswhiteboard.FramedDocSpec
-			}{shell.Kind, shell.HTML, shell.Frame})
-			if err != nil {
-				return nil, err
-			}
-			sum := sha256.Sum256(raw)
-			shell.Hash = hex.EncodeToString(sum[:])
-			projection.Fragments[shell.Hash] = shell
-			projection.Shell.Ref = shell.Hash
-			sum = sha256.Sum256([]byte(projection.Rev + "\x00" + shell.Hash))
-			projection.Rev = wswhiteboard.BoardJSONRevPrefix + hex.EncodeToString(sum[:])
+			shell, _ := projection.Fragment(projection.Shell.Ref)
+			projection = projection.WithShellHTML(shell.HTML + marker)
 			regions.Board = template.HTML(projection.AssembleBoardHTML())
 			page.Board, page.BoardProjection = regions, projection
 			if op != "reset" && counts["render/topic-html"] != 0 {
