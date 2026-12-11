@@ -234,6 +234,8 @@ func TestLockRemoteWakeLaneFallback(t *testing.T) {
 	w := &lockWakes{changed: make(chan struct{}, 1), body: wsdashboard.LockWakeBody{Lane: "heavy", Profile: "p"}}
 	w.remote("queued", wslockremote.Control{State: "queued", Lane: "default", RequestedLane: "heavy", LaneFallback: true})
 	w.remote("running", wslockremote.Control{State: "running", Lane: "default", RequestedLane: "heavy", LaneFallback: true})
+	// Controller-made cancel controls carry no lane fields; they must not clear the pair.
+	w.remote("canceled", wslockremote.Control{State: "canceled"})
 	var last wslockremote.Control
 	if err := json.Unmarshal(w.body.Remote, &last); err != nil {
 		t.Fatal(err)

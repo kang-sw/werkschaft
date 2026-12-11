@@ -279,7 +279,11 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	if m.RequestedLane != "" {
 		w.body.RequestedLane = m.RequestedLane
 	}
-	w.body.LaneFallback = m.LaneFallback
+	// Resolution happens once per attempt, so the flag is sticky: controller-made
+	// cancel controls (zero Control) must not clear it.
+	if m.LaneFallback {
+		w.body.LaneFallback = true
+	}
 	if m.Tier != "" {
 		w.body.Tier = m.Tier
 	}
@@ -339,7 +343,9 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	if m.RequestedLane != "" {
 		last.RequestedLane = m.RequestedLane
 	}
-	last.LaneFallback = m.LaneFallback
+	if m.LaneFallback {
+		last.LaneFallback = true
+	}
 	if m.Tier != "" {
 		last.Tier = m.Tier
 	}
