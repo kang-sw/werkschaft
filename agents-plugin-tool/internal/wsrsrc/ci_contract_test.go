@@ -413,6 +413,17 @@ fi
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, guard := range []string{
+		"timeout-minutes: 18",
+		"WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs",
+		"name: Dump shard watchdog logs on failure",
+		"if: failure() || cancelled()",
+		"timeout-minutes: 2",
+	} {
+		if !strings.Contains(string(workflow), guard) {
+			t.Errorf("missing shard watchdog guard %q", guard)
+		}
+	}
 	// The test-matrix job selects from a JSON array in full_matrix='[...]'.
 	_, matrixText, ok := strings.Cut(string(workflow), "full_matrix='")
 	if matrixText, _, ok = strings.Cut(matrixText, "'"); !ok {
