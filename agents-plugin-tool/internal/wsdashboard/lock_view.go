@@ -310,6 +310,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		}
 		host(id)
 		a := lockTimelineItem{AttemptID: domain, HostID: id, Slot: lane, Lane: lane, State: state,
+			RequestedLane: details.RequestedLane, LaneFallback: details.LaneFallback,
 			Command: details.Command, Cwd: details.Cwd, ShortLabel: lockShortLabel(details.Command),
 			ExecID: execID, Owner: owner, Profile: profile, SeenAt: seenAt, External: external, Liveness: "unknown",
 			StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt, TimeoutSec: details.TimeoutSec,
@@ -462,6 +463,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 			slots = append([]int(nil), e.Slots...)
 		}
 		a := lockTimelineItem{AttemptID: e.AttemptID, HostID: h.ID, Slot: e.Lane, Lane: e.Lane, State: e.Outcome,
+			RequestedLane: e.RequestedLane, LaneFallback: e.LaneFallback,
 			SlotIndex: slotIdx, Slots: slots, Tier: e.Tier, Capacity: e.Capacity, Exclusive: e.Exclusive, Priority: e.Priority, JobBreakaway: e.JobBreakaway,
 			External: e.External, PID: e.PID, ShortLabel: e.ShortLabel, Command: e.Command, Cwd: e.Cwd, ExecID: e.ExecID, Owner: e.Owner, Profile: profile,
 			LockHistoryFields: &LockHistoryFields{Outcome: e.Outcome, ExitCode: e.ExitCode, Signal: e.Signal, FinishedAt: e.FinishedAt, FetchStatus: e.FetchStatus, Reason: e.Reason}, StartedAt: e.StartedAt, EnqueuedAt: e.EnqueuedAt,

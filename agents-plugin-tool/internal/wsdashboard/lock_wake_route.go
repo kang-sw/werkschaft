@@ -93,9 +93,12 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := uuid.Parse(body.Domain)
-	if err != nil || id == uuid.Nil || id.String() != body.Domain || wslock.ValidateLane(body.Lane) != nil || body.Profile != "" && wslockremote.ValidateProfileName(body.Profile) != nil {
+	if err != nil || id == uuid.Nil || id.String() != body.Domain || wslock.ValidateLane(body.Lane) != nil || body.RequestedLane != "" && wslock.ValidateLane(body.RequestedLane) != nil || body.Profile != "" && wslockremote.ValidateProfileName(body.Profile) != nil {
 		http.Error(w, "invalid lock domain or lane", http.StatusBadRequest)
 		return
+	}
+	if !body.LaneFallback {
+		body.RequestedLane = ""
 	}
 	svc := d.LockService()
 	if svc == nil || svc.LockProjection() == nil {
@@ -118,6 +121,7 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 			slotIdx = &idx
 		}
 		e := wslockhistory.Entry{AttemptID: body.Domain, HostID: body.Profile, Lane: body.Lane,
+			RequestedLane: body.RequestedLane, LaneFallback: body.LaneFallback,
 			Outcome: body.Outcome, ExitCode: body.ExitCode, Signal: body.Signal, Command: body.Command, Cwd: body.Cwd,
 			EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, FinishedAt: body.FinishedAt,
 			TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, FetchStatus: body.FetchStatus, ReleaseTiming: true, Reason: body.Notice,
@@ -139,7 +143,7 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = p.Wake(wslockview.WakeMeta{
-		Details:  wslockview.Details{Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
+		Details:  wslockview.Details{RequestedLane: body.RequestedLane, LaneFallback: body.LaneFallback, Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
 		Domain:   body.Domain,
 		Lane:     body.Lane,
 		Event:    body.Event,

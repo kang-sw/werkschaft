@@ -217,6 +217,7 @@ func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, 
 			slotIdx = &idx
 		}
 		return wslockhistory.Entry{AttemptID: b.Domain, HostID: b.Profile, Lane: b.Lane, Outcome: wslock.OutcomeFenced, External: true, PID: pid, Owner: "unknown external",
+			RequestedLane: details.RequestedLane, LaneFallback: details.LaneFallback,
 			Command: details.Command, Cwd: details.Cwd, StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt,
 			TimeoutSec: details.TimeoutSec, SyncDirs: details.SyncDirs, FetchPaths: details.FetchPaths,
 			Capacity: capacity, SlotIndex: slotIdx, Slots: append([]int(nil), slots...), Exclusive: exclusive, Priority: priority, JobBreakaway: details.JobBreakaway}
