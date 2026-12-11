@@ -109,21 +109,33 @@ func copyTestTree(t *testing.T, src, dst string) {
 }
 
 func copyTestTreeErr(src, dst string) error {
+	return copyTestTreeNode(src, dst, false)
+}
+
+func copyTestTreeNode(src, dst string, child bool) error {
+	// Only reads of a vanished source child are optional. Destination writes
+	// must propagate their errors even when they also report ErrNotExist.
+	sourceError := func(err error) error {
+		if child && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	info, err := os.Lstat(src)
 	if err != nil {
-		return err
+		return sourceError(err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := os.Readlink(src)
 		if err != nil {
-			return err
+			return sourceError(err)
 		}
 		return os.Symlink(target, dst)
 	}
 	if !info.IsDir() {
 		data, err := os.ReadFile(src)
 		if err != nil {
-			return err
+			return sourceError(err)
 		}
 		return os.WriteFile(dst, data, info.Mode().Perm())
 	}
@@ -134,7 +146,7 @@ func copyTestTreeErr(src, dst string) error {
 	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
-		return err
+		return sourceError(err)
 	}
 	if err := copyTestTreeEntries(src, dst, entries); err != nil {
 		return err
@@ -150,7 +162,7 @@ func copyTestTreeErr(src, dst string) error {
 // A directory snapshot may contain transient Git maintenance locks that vanish.
 func copyTestTreeEntries(src, dst string, entries []os.DirEntry) error {
 	for _, entry := range entries {
-		if err := copyTestTreeErr(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := copyTestTreeNode(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), true); err != nil {
 			return err
 		}
 	}
@@ -170,6 +182,9 @@ func TestCopyTestTree(t *testing.T) {
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := copyTestTreeEntries(src, filepath.Join(dst, "missing", "parent"), entries); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing destination parent: %v", err)
 	}
 	if err := os.Remove(child); err != nil {
 		t.Fatal(err)

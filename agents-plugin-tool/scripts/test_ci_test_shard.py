@@ -58,6 +58,12 @@ exit 2
                             expected=124)
         self.assertNotIn("batch 2 start", out)
 
+    def test_ordinary_failure_at_timeout_boundary(self):
+        out = self.run_case(
+            "echo captured-output\nsleep 1\nexit 7\n", expected=7)
+        self.assertIn("batch 2 start", out)
+        self.assertNotIn("WATCHDOG TIMEOUT", out)
+
     def test_watchdog(self):
         out = self.run_case("echo captured-output\nwhile :; do :; done\n", expected=124)
         self.assertIn("WATCHDOG TIMEOUT", out)

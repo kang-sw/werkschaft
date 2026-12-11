@@ -357,8 +357,7 @@ run_test_batches() {
       wait "$pid" || rc=$?
       cat "$batch_log"
       shard_log "$pkg batch $batches end rc=$rc elapsed=$((SECONDS - started))s"
-      if (( expired )) || grep -q 'panic: test timed out' "$batch_log" ||
-        { (( rc != 0 && timeout_s > 0 && SECONDS - started >= timeout_s )); }; then
+      if (( expired )) || grep -q 'panic: test timed out' "$batch_log"; then
         rm -rf "$tmp"
         trap - EXIT
         return 124
