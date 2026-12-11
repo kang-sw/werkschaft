@@ -3,12 +3,12 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/mcp"
-	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
@@ -25,7 +25,7 @@ func agentMCPCommand(root, _ string) (wsagent.MCPCommand, error) {
 		return wsagent.MCPCommand{}, err
 	}
 	launcher := filepath.Join(cmd.Plugin, "bin", "ws-mcp-launcher.py")
-	python, prefix, err := agentMCPPython(os.Getenv(wsholder.PythonEnv), goruntime.GOOS == "windows", nil)
+	python, prefix, err := agentMCPPython(os.Getenv(wsholder.PythonEnv), goruntime.GOOS == "windows", exec.LookPath)
 	if err != nil {
 		return wsagent.MCPCommand{}, err
 	}
@@ -96,15 +96,6 @@ func hostedMCPCommand(root string) (wsagent.MCPCommand, error) {
 // Windows, where python3 may be a Store alias), else uses the harness configs'
 // python3 command, with the Windows Python launcher as a fallback.
 func agentMCPPython(preferred string, windows bool, lookPath func(string) (string, error)) (string, []string, error) {
-	if lookPath == nil {
-		getenv := func(key string) string {
-			if key == wsholder.PythonEnv {
-				return preferred
-			}
-			return os.Getenv(key)
-		}
-		return pythonresolve.Resolve(goruntime.GOOS, getenv, nil, nil)
-	}
 	if preferred = strings.TrimSpace(preferred); preferred != "" {
 		path, err := lookPath(preferred)
 		if err != nil {
