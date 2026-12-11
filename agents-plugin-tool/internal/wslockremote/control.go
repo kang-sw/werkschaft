@@ -46,6 +46,13 @@ const (
 	// on the (Size, Mtime) quick-check, the stateless 2 s racy-mtime wire bump,
 	// and on-demand candidate hashing.
 	FeatureTarLazyHash = "tar_lazy_hash"
+	// FeatureLaneFallback: the worker resolves an undeclared start Lane to the
+	// build host's declared "default" pool (wslock.Profile.ResolveLane) only
+	// when the start control's Features carry this token, reports the effective
+	// pool on state controls (Lane, RequestedLane, LaneFallback), and honors
+	// start HoldEntries. Older controllers never opt in, so their wake lane
+	// always names the directory a worker actually opened.
+	FeatureLaneFallback = "lane_fallback"
 )
 
 // Control transports selectable through Profile.ControlTransport.
@@ -229,4 +236,11 @@ type Control struct {
 	// and still sync into WorkDir). Set only on the syncing state when the worker
 	// promoted an incremental request to a private ephemeral workspace.
 	EffectiveSyncMode string `json:"effective_sync_mode,omitempty"` // state "syncing": ephemeral
+
+	// CLI unconfigured-lane fallback (T0 additive; older peers ignore them).
+	// On state controls Lane carries the effective pool lane; on start it stays
+	// the requested lane. RequestedLane/LaneFallback are set only for a fallback.
+	RequestedLane string      `json:"requested_lane,omitempty"` // state: verbatim (normalized) requested lane
+	LaneFallback  bool        `json:"lane_fallback,omitempty"`  // state: Lane is the "default" fallback pool
+	HoldEntries   []HoldEntry `json:"hold_entries,omitempty"`   // start: active holds on this host and remote root
 }

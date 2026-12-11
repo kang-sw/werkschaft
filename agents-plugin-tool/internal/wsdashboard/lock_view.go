@@ -84,11 +84,16 @@ func (d *Daemon) configuredLocalLanes() map[string]int {
 // Timestamps are Unix milliseconds; zero means not observed/reported yet.
 // session_address exists only for active items and is derived from the RAM index.
 // session_path is additive and RAM-derived for every list (see lockSessionPath).
+// requested_lane/lane_fallback are additive (omitempty): lane is the effective
+// "default" pool an undeclared CLI lane fell back to, requested_lane the lane
+// the caller asked for; slot keys always follow lane.
 type lockTimelineItem struct {
 	AttemptID      string   `json:"attempt_id"`
 	HostID         string   `json:"host_id"`
 	Slot           string   `json:"slot"`
 	Lane           string   `json:"lane"`
+	RequestedLane  string   `json:"requested_lane,omitempty"`
+	LaneFallback   bool     `json:"lane_fallback,omitempty"`
 	SlotIndex      *int     `json:"slot_index,omitempty"`
 	Slots          []int    `json:"slots,omitempty"`
 	Tier           string   `json:"tier,omitempty"`

@@ -16,6 +16,9 @@ type HoldEntry struct {
 	RemoteRoot string `json:"remote_root"`
 	Lane       string `json:"lane"`
 	LeaseID    string `json:"lease_id"`
+	// EffectiveLane is the pool lane the hold's worker reported on its held
+	// state control (additive; absent from older entries, compare by Lane).
+	EffectiveLane string `json:"effective_lane,omitempty"`
 }
 
 // ParseHoldContext fails closed: only an array of complete hold identities is valid.

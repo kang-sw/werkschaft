@@ -272,6 +272,10 @@ type lockControllerHooks struct {
 	Acquired   func(*wslock.Lease)
 	Waiting    func(context.Context, *wslock.Lock) func()
 	BeforeRun  func(context.Context) error
+	// Resolved runs once right after lane resolution, before the supervisor
+	// domain starts or any waiting record exists. A non-nil error fails the
+	// attempt (remote workers refuse hold nesting on the effective lane here).
+	Resolved func(wslock.LaneResolution) error
 	// StartPayload amends the private start-gate handoff after BeforeRun
 	// succeeded, immediately before the gate opens (e.g. a late-bound workdir).
 	StartPayload      func(*wslock.StartGatePayload)

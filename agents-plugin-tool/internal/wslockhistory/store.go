@@ -64,6 +64,12 @@ type Entry struct {
 	Priority      string              `json:"priority,omitempty"`
 	JobBreakaway  bool                `json:"job_breakaway,omitempty"`
 	ReleaseTiming bool                `json:"-"`
+	// Lane is the effective pool lane. RequestedLane/LaneFallback record an
+	// undeclared CLI lane that fell back to "default"; like Tier/BaseCapacity
+	// they persist in additive defaulted lock_history columns because an older
+	// binary's baseline rewrite of the entry JSON drops unknown fields.
+	RequestedLane string `json:"requested_lane,omitempty"`
+	LaneFallback  bool   `json:"lane_fallback,omitempty"`
 }
 type Snapshot struct {
 	Revision uint64

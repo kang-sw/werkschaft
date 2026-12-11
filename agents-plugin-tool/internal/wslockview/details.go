@@ -16,6 +16,10 @@ type Details struct {
 	SyncDirs     []string `json:"sync_dirs,omitempty"`
 	FetchPaths   []string `json:"fetch_paths,omitempty"`
 	JobBreakaway bool     `json:"job_breakaway,omitempty"`
+	// RequestedLane/LaneFallback come from the controller wake: the attempt's
+	// lane is the "default" pool it fell back to from this undeclared lane.
+	RequestedLane string `json:"requested_lane,omitempty"`
+	LaneFallback  bool   `json:"lane_fallback,omitempty"`
 }
 
 func (d Details) clone() Details {
