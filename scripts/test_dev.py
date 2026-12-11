@@ -33,7 +33,14 @@ class DaemonStartDetachmentTest(unittest.TestCase):
         process.poll.return_value = 0
         with mock.patch.object(dev.subprocess, "Popen", return_value=process) as popen:
             self.assertEqual(dev.run_daemon_start(None, Path("staged"), 123), {"outcome": "started"})
-        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        if os.name == "posix":
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        else:
+            self.assertNotIn("start_new_session", popen.call_args.kwargs)
+
+    def test_daemon_start_omits_posix_detachment_on_windows(self):
+        with mock.patch.object(dev.os, "name", "nt"):
+            self.assertEqual(dev._daemon_start_process_kwargs(), {})
 
 
 class OutputBufferingTest(unittest.TestCase):
@@ -217,7 +224,10 @@ class SeedPackageTest(unittest.TestCase):
         with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
             self.assertEqual(dev.run_daemon_start(self.launcher, self.built, 123), {"outcome": "started"})
         self.assertEqual(run.call_args.args[0], [str(self.built), "daemon-start", "--replace", "--build-time", "123"])
-        self.assertTrue(run.call_args.kwargs["start_new_session"])
+        if os.name == "posix":
+            self.assertTrue(run.call_args.kwargs["start_new_session"])
+        else:
+            self.assertNotIn("start_new_session", run.call_args.kwargs)
 
     def test_rerun_identical_or_changed_content_uses_only_daemon_start_for_the_drain(self):
         digest = self.launcher.sha256_file(self.built)
