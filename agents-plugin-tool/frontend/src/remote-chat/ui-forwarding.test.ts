@@ -50,12 +50,14 @@ test("custom host color updates DM list avatar, badge, header, sender label and 
     session_reply_id: "agent", handle: "", text: "hello", ts: "" });
   await f.broker.setHostColor("pc", "#abcdef"); await drain(f.broker);
   const colored = all(f.element).filter(node => node.dataset.hostColored === "true");
-  for (const cls of ["rc-avatar", "rc-badge", "rc-msg-row", "rc-ab-host"]) {
+  for (const cls of ["rc-badge", "rc-msg-row", "rc-ab-host"]) {
     const matches = colored.filter(node => node.className.split(" ").includes(cls));
     assert.ok(matches.length, cls);
     matches.forEach(node => assert.equal((node.style as unknown as Record<string, string>)["--rc-host-color"], "#abcdef"));
   }
-  assert.equal(colored.filter(node => node.className.split(" ").includes("rc-avatar")).length, 2);
+  const svgs = all(f.element).filter(node => node.className === "rc-av-svg");
+  assert.equal(svgs.length, 3); // list, header and address-book session avatars
+  svgs.forEach(node => assert.equal(node.dataset.avatarColor, "#abcdef", String(node.parent?.className) + "/" + String(node.parent?.parent?.className)));
   await f.broker.setHostColor("pc"); await drain(f.broker);
-  assert.notEqual((find(f.element, ".rc-avatar").style as unknown as Record<string, string>)["--rc-host-color"], "#abcdef");
+  all(f.element).filter(node => node.className === "rc-av-svg").forEach(node => assert.notEqual(node.dataset.avatarColor, "#abcdef"));
 });

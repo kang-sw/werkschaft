@@ -27,13 +27,13 @@ export const css = `
 .rc-color-custom input {width:32px;height:25px;padding:0;border:0}
 
 .rc-root,[data-theme="dark"] .rc-root,.rc-root[data-theme="dark"] {
- --wb-bg:#141518;--wb-surface-0:#111216;--wb-surface-1:#1e2024;--wb-surface-2:#24262b;--wb-surface-3:#2b2d32;--wb-surface-4:#32353d;
+ --wb-avatar-cutout:#111216;--wb-avatar-ring-mix:#fff;--wb-avatar-ring-cutout:#1e2024;--wb-bg:#141518;--wb-surface-0:#111216;--wb-surface-1:#1e2024;--wb-surface-2:#24262b;--wb-surface-3:#2b2d32;--wb-surface-4:#32353d;
  --wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;--wb-subtle-fg:#767b84;--wb-accent:#7aa2ff;--wb-accent-fg:#0c1424;--wb-danger:#f0797e;--wb-success:#6cc39a;--wb-primary:#7aa2ff;--wb-primary-fg:#0c1424;--wb-ok:#6cc39a;--wb-fail:#f0797e;--wb-warn:#e0a36c;
  --wb-well:#16181c;
  color-scheme:dark;
 }
 [data-theme="light"] .rc-root,.rc-root[data-theme="light"] {
- --wb-bg:#f3f3f0;--wb-surface-0:#e7e7e2;--wb-surface-1:#fff;--wb-surface-2:#f6f6f3;--wb-surface-3:#e9e8e3;--wb-surface-4:#dcdce0;
+ --wb-avatar-cutout:#fff;--wb-avatar-ring-mix:#111216;--wb-avatar-ring-cutout:#fff;--wb-bg:#f3f3f0;--wb-surface-0:#e7e7e2;--wb-surface-1:#fff;--wb-surface-2:#f6f6f3;--wb-surface-3:#e9e8e3;--wb-surface-4:#dcdce0;
  --wb-fg:#1b1d21;--wb-muted-fg:#5f646b;--wb-subtle-fg:#7b8088;--wb-accent:#2b62d9;--wb-accent-fg:#fff;--wb-danger:#c0262d;--wb-success:#1d7348;--wb-warn:#c27a00;--wb-primary:#2b62d9;--wb-primary-fg:#fff;--wb-ok:#1d7348;--wb-fail:#c0262d;
  --wb-well:#ecece8;
  color-scheme:light;
@@ -181,6 +181,16 @@ export const css = `
   background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-surface-2));
   color: var(--wb-primary);
 }
+
+.rc-avatar.is-svg {
+  background: none;
+  border-radius: 0;
+  color: inherit;
+}
+
+.rc-avatar.is-svg > .rc-av-svg { display: block; flex: none; }
+
+.rc-ab-avatar { width: 24px; height: 24px; }
 
 .rc-avatar.is-group {
   background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-surface-2));
