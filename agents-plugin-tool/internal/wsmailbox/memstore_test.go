@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // memFixture is one cache root (and config home) for the memory store.
@@ -601,9 +602,12 @@ func TestMemStoreReadersSeeMemoryOnlyMailAndNeverTheStaleFiles(t *testing.T) {
 func TestMemStoreHeldRingDoesNotStallOtherRootsOrRepeatTheWait(t *testing.T) {
 	held := newMemFixture(t)
 	other := newMemFixture(t)
-	prev := persistentLockWait
-	persistentLockWait = time.Second
-	t.Cleanup(func() { persistentLockWait = prev })
+	prev, prevNow := persistentLockWait, storeNow
+	// Allow the unrelated operation a full CI wait budget before the lock timeout.
+	persistentLockWait = 30 * time.Second
+	now := storeNow()
+	storeNow = func() time.Time { return now }
+	t.Cleanup(func() { persistentLockWait, storeNow = prev, prevNow })
 	other.open()
 	if err := os.MkdirAll(held.ring, 0o755); err != nil {
 		t.Fatal(err)
@@ -612,29 +616,67 @@ func TestMemStoreHeldRingDoesNotStallOtherRootsOrRepeatTheWait(t *testing.T) {
 	if locked, err := holder.TryLock(); err != nil || !locked {
 		t.Fatalf("hold the ring: %v %v", locked, err)
 	}
-	defer holder.Unlock() //nolint:errcheck
 	EnablePersistent()
-
 	failed := make(chan error, 1)
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		_, err := held.paths.Store().LoadReply()
 		failed <- err
 	}()
-	time.Sleep(100 * time.Millisecond) // the open is waiting on the ring
-	start := time.Now()
-	other.send("lead", "not stalled")
-	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Fatalf("another root's call took %v behind the held ring's open", d)
+	// Release before joining even when an assertion fails.
+	t.Cleanup(func() {
+		_ = holder.Unlock()
+		wstestutil.WaitSignal(t, "held open joined", finished)
+	})
+	var op *opening
+	wstestutil.Wait(t, "held root opening", func() (bool, string) {
+		registryMu.Lock()
+		defer registryMu.Unlock()
+		op = openings[held.ring]
+		if op == nil {
+			return false, "no opening registered"
+		}
+		select {
+		case <-op.done:
+			return false, "opening already completed"
+		default:
+			return true, "opening in flight under held file lock"
+		}
+	})
+	sent := make(chan struct{})
+	go func() { defer close(sent); other.send("lead", "not stalled") }()
+	t.Cleanup(func() { _ = holder.Unlock(); wstestutil.WaitSignal(t, "other send joined", sent) })
+	wstestutil.WaitSignal(t, "other root send while ring held", sent)
+	select {
+	case <-op.done:
+		t.Fatal("held open completed before other root send")
+	default:
 	}
-	if err := <-failed; err == nil || !strings.Contains(err.Error(), "held by another process") {
-		t.Fatalf("the held ring's open: %v", err)
+	wstestutil.WaitFor(t, 45*time.Second, "held open timeout", func() (bool, string) {
+		select {
+		case err := <-failed:
+			if err == nil || !strings.Contains(err.Error(), "held by another process") {
+				t.Fatalf("the held ring's open: %v", err)
+			}
+			return true, "lock timeout returned"
+		default:
+			return false, "still opening"
+		}
+	})
+	// With the clock fixed inside the retry window, releasing the lock makes
+	// any accidental reopen succeed. The cached failure must still be returned.
+	if err := holder.Unlock(); err != nil {
+		t.Fatal(err)
 	}
-	start = time.Now()
-	if _, err := held.paths.Store().LoadReply(); err == nil {
-		t.Fatal("a call inside the retry window succeeded on a held ring")
+	if _, err := held.paths.Store().LoadReply(); err != op.err {
+		t.Fatalf("retry returned %v, want cached failure %v", err, op.err)
 	}
-	if d := time.Since(start); d > 200*time.Millisecond {
-		t.Fatalf("a call inside the retry window waited %v again", d)
+	registryMu.Lock()
+	same := openings[held.ring] == op
+	registryMu.Unlock()
+	if !same {
+		t.Fatal("retry replaced the failed opening")
 	}
 }
 
