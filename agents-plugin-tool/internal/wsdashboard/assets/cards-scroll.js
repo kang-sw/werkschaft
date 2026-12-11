@@ -124,7 +124,7 @@
         if (m.wsPreviewRestoreDone && !pending.cancelled) {
           // A deadline can expire before async content supplies the saved range.
           // Keep that target for the next refresh; later user scroll reports replace it.
-          if (!m.state || !m.state.clamped) c[p + "Scroll"] = cleanFrame(m.state || pending);
+          c[p + "Scroll"] = cleanFrame(m.state && !m.state.clamped ? m.state : pending);
           c[p + "Pending"] = null;
         }
       }

@@ -42,10 +42,6 @@ const (
 	// database carrying a newer version is refused before any write.
 	SchemaVersion = 1
 
-	// OpenRetryBound covers the brief overlap while a draining predecessor
-	// still holds the database in locking_mode=EXCLUSIVE.
-	OpenRetryBound = 2 * time.Second
-
 	// OpenInitializationBound allows cold DDL and filesystem scanning to finish.
 	OpenInitializationBound = 30 * time.Second
 

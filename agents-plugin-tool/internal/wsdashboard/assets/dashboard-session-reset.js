@@ -13,7 +13,7 @@
   function resetSession() {
     boardSwapGen++;
     sessionEpoch++;
-    document.dispatchEvent(new CustomEvent("ws-session-reset"));
+    if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("ws-session-reset"));
     if (typeof stopMainStream === "function") stopMainStream();
     if (typeof mainPaused !== "undefined") mainPaused = false;
     // Nothing the old session drafted is saved again under the next one:

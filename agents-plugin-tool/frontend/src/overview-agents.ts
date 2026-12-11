@@ -264,17 +264,50 @@ function contextRing(pct: number): HTMLElement {
   wrap.append(svg, el("span", "d-ov-ctx-pct", m.pct + "%")); return wrap;
 }
 
+const WARM_FAST_DELAYS_MS = [60, 150, 350, 800, 1500];
+const WARM_SLOW_DELAY_MS = 2000;
+const WARM_MAX_POLLS = 20;
+
+function nextWarmDelayMs(attempt: number): number | null {
+  if (attempt < 0 || attempt >= WARM_MAX_POLLS) return null;
+  return attempt < WARM_FAST_DELAYS_MS.length ? WARM_FAST_DELAYS_MS[attempt]! : WARM_SLOW_DELAY_MS;
+}
+
 export function createController(options: ControllerOptions) {
   let data: OverviewAgentsResponse = { owner: "", canControl: false, topics: {} };
   let entered = false, mode: "side" | "inline" = "inline", gutterWidth = 0;
-  let pendingRefresh = false;
+  let pendingRefresh = false, urgentRefresh = false;
   let request: AbortController | null = null, generation = 0, etag = "", lastFetch = 0;
   let fetchTimer: ReturnType<typeof setTimeout> | undefined, ticker: ReturnType<typeof setInterval> | undefined;
+  let warmTargetId = "", warmAttempt = 0, warmRequested = false, warmTimer: ReturnType<typeof setTimeout> | undefined;
   let resize: ResizeObserver | null = null, fitFrame = 0, observed: HTMLElement | null = null;
   const signatures = new WeakMap<HTMLElement, string>();
   let pop: HTMLElement | null = null, opener: HTMLElement | null = null;
   let selection: { topic: string; id?: string; back: boolean } | null = null, popSignature = "";
   const itemsByID = new Map<string, OverviewAgentItem>();
+
+  function clearWarmTimer() {
+    if (warmTimer) clearTimeout(warmTimer);
+    warmTimer = undefined;
+  }
+  function resetWarmState() {
+    warmTargetId = ""; warmAttempt = 0; warmRequested = false; clearWarmTimer();
+  }
+  function selectedColdId(): string {
+    const id = selection?.id;
+    if (!id) return "";
+    const item = itemsByID.get(id);
+    return item && item.usage == null ? id : "";
+  }
+  function ensureSelectedUsage() {
+    const coldId = selectedColdId();
+    if (!coldId) { resetWarmState(); return; }
+    if (coldId === warmTargetId) return;
+    warmTargetId = coldId; warmAttempt = 0; warmRequested = false; clearWarmTimer();
+    if (!entered || !options.isActive() || document.hidden) return;
+    if (request) { pendingRefresh = true; urgentRefresh = true; return; }
+    void fetchData();
+  }
 
   function elapsed(item: OverviewAgentItem): HTMLElement {
     const node = el("span", "d-ov-elapsed", formatElapsed(computeAgentElapsedMs(item, Date.now())));
@@ -293,7 +326,7 @@ export function createController(options: ControllerOptions) {
       if (selection?.topic === topic && selection.id === id) { closePopover(); return; }
       const inPopover = !!pop?.contains(node);
       if (!inPopover) { opener?.setAttribute("aria-expanded", "false"); opener = node; }
-      selection = { topic, id, back: inPopover && !!selection?.back }; popSignature = ""; renderPopover(true);
+      selection = { topic, id, back: inPopover && !!selection?.back }; popSignature = ""; renderPopover(true); ensureSelectedUsage();
     });
   }
   function ribbon(item: OverviewAgentItem, topic: string): HTMLButtonElement {
@@ -520,7 +553,7 @@ export function createController(options: ControllerOptions) {
   }
   function closePopover(restoreFocus = true): boolean {
     if (!pop) return false;
-    pop.remove(); pop = null; selection = null; popSignature = ""; syncExpanded();
+    pop.remove(); pop = null; selection = null; popSignature = ""; resetWarmState(); syncExpanded();
     if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
     opener = null; return true;
   }
@@ -559,7 +592,7 @@ export function createController(options: ControllerOptions) {
     const header = el("div", "d-ov-pop-head");
     if (selection.back) {
       const back = button("d-ov-pop-back", t("js.overview.agents.pop.back")); back.dataset.ovAction = "back";
-      back.addEventListener("click", () => { selection = { topic: selection!.topic, back: false }; popSignature = ""; renderPopover(true); });
+      back.addEventListener("click", () => { selection = { topic: selection!.topic, back: false }; popSignature = ""; renderPopover(true); ensureSelectedUsage(); });
       header.append(back);
     }
     header.append(el("strong", "d-ov-pop-title", item?.label || t("js.overview.agents.pop.ended_list_title", group.ended.length)));
@@ -575,7 +608,7 @@ export function createController(options: ControllerOptions) {
         if (ended.model) row.append(el("span", "d-ov-model", ended.model));
         if (ended.lastTurn?.error || ended.lastTurn?.summary) row.append(el("span", "d-ov-pop-snippet", ended.lastTurn.error || ended.lastTurn.summary));
         row.addEventListener("click", () => {
-          selection = { topic: selection!.topic, id: ended.replyId, back: true }; popSignature = ""; renderPopover(true);
+          selection = { topic: selection!.topic, id: ended.replyId, back: true }; popSignature = ""; renderPopover(true); ensureSelectedUsage();
         });
         list.append(row);
       }
@@ -662,30 +695,51 @@ export function createController(options: ControllerOptions) {
     if (event.key === "Escape" && pop) { event.preventDefault(); event.stopImmediatePropagation(); closePopover(); }
   }
   async function fetchData() {
-    fetchTimer = undefined;
+    if (fetchTimer) { clearTimeout(fetchTimer); fetchTimer = undefined; }
+    clearWarmTimer();
     if (!entered || !options.isActive() || document.hidden) return;
     if (request) { pendingRefresh = true; return; }
-    pendingRefresh = false;
+    pendingRefresh = false; urgentRefresh = false;
+    const coldId = selectedColdId();
+    if (coldId && coldId !== warmTargetId) { warmTargetId = coldId; warmAttempt = 0; warmRequested = false; }
+    const requestedWarmId = coldId && !warmRequested ? coldId : "";
     const controller = new AbortController(); request = controller;
     const token = ++generation; lastFetch = Date.now();
+    let canRetryWarm = false;
     try {
-      const response = await fetch("/s/" + encodeURIComponent(options.rid) + "/board/overview-agents", {
+      const url = "/s/" + encodeURIComponent(options.rid) + "/board/overview-agents"
+        + (requestedWarmId ? "?selected=" + encodeURIComponent(requestedWarmId) : "");
+      const response = await fetch(url, {
         credentials: "same-origin", cache: "no-cache", signal: controller.signal,
         headers: etag ? { "If-None-Match": etag } : {},
       });
       if (token !== generation || !entered) return;
-      if (response.status === 304) return;
+      if (response.status === 304) {
+        if (requestedWarmId && requestedWarmId === warmTargetId) warmRequested = true;
+        canRetryWarm = true;
+        return;
+      }
       if (!response.ok) return;
+      if (requestedWarmId && requestedWarmId === warmTargetId) warmRequested = true;
       const payload = parseOverviewAgentsPayload(await response.json());
       if (token !== generation || !entered || !payload) return;
       data = payload; etag = response.headers.get("ETag") || ""; refreshRows();
+      canRetryWarm = true;
     } catch { /* An old daemon or a cancelled session leaves ordinary Overview usable. */ }
     finally {
       if (token === generation) {
         request = null;
-        if (pendingRefresh && entered && options.isActive() && !document.hidden) {
+        const stillActive = entered && options.isActive() && !document.hidden;
+        const nextCold = selectedColdId();
+        if (!nextCold) resetWarmState();
+        if (pendingRefresh && stillActive) {
           pendingRefresh = false;
-          if (!fetchTimer) fetchTimer = setTimeout(fetchData, Math.max(0, 1000 - (Date.now() - lastFetch)));
+          const immediate = urgentRefresh || (nextCold !== "" && !warmRequested);
+          urgentRefresh = false;
+          if (!fetchTimer) fetchTimer = setTimeout(fetchData, immediate ? 0 : Math.max(0, 1000 - (Date.now() - lastFetch)));
+        } else if (canRetryWarm && stillActive && nextCold && nextCold === warmTargetId) {
+          const delay = nextWarmDelayMs(warmAttempt++);
+          if (delay !== null) warmTimer = setTimeout(() => { warmTimer = undefined; void fetchData(); }, delay);
         }
       }
     }
@@ -697,8 +751,18 @@ export function createController(options: ControllerOptions) {
   }
   function visibility() {
     syncTicker();
-    if (document.hidden) { request?.abort(); request = null; generation++; pendingRefresh = false; if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined; }
-    else { notifyChanged(); scheduleFit(); }
+    if (document.hidden) {
+      request?.abort(); request = null; generation++; pendingRefresh = false; urgentRefresh = false;
+      if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined; clearWarmTimer();
+    } else {
+      if (selectedColdId() && warmAttempt < WARM_MAX_POLLS) {
+        if (fetchTimer) { clearTimeout(fetchTimer); fetchTimer = undefined; }
+        void fetchData();
+      } else {
+        notifyChanged();
+      }
+      scheduleFit();
+    }
   }
   function enter() {
     if (entered) return; entered = true;
@@ -715,8 +779,9 @@ export function createController(options: ControllerOptions) {
     syncTicker(); refreshRows(); void fetchData();
   }
   function exit() {
-    entered = false; generation++; request?.abort(); request = null; pendingRefresh = false;
+    entered = false; generation++; request?.abort(); request = null; pendingRefresh = false; urgentRefresh = false;
     if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined;
+    resetWarmState();
     if (ticker) clearInterval(ticker); ticker = undefined;
     if (fitFrame) cancelAnimationFrame(fitFrame); fitFrame = 0;
     resize?.disconnect(); resize = null; observed = null;

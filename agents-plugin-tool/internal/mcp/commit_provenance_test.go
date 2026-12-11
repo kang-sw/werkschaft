@@ -482,3 +482,86 @@ func TestCommitProvenanceTrailerModes(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitProvenanceBoundedDuringConcurrentOrdinaryOpen(t *testing.T) {
+	for _, op := range []string{"commit", "merge"} {
+		t.Run(op, func(t *testing.T) {
+			root, branch := mergeFixture(t, "develop")
+			f := newCommitProvenanceFixture(t, root)
+			// Seed do-state.db outside the registry so an ordinary GetOrOpen
+			// stalls on the held SQLite writer lock rather than initializing cold.
+			seed, err := wsdostate.Open(f.dir, wsdostate.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := seed.Close(); err != nil {
+				t.Fatal(err)
+			}
+			release := holdCommitProvenanceWriter(t, f.dir)
+			registry := f.s.doStateStores()
+			openDone := make(chan struct{})
+			var opened *wsdostate.Store
+			var openErr error
+			go func() {
+				defer close(openDone)
+				opened, openErr = registry.GetOrOpen(f.dir)
+			}()
+			t.Cleanup(func() {
+				release()
+				wstestutil.WaitSignal(t, "ordinary open joined", openDone)
+			})
+			wstestutil.Wait(t, "ordinary open registered", func() (bool, string) {
+				return registry.Opening(f.dir), "waiting for in-flight ordinary open"
+			})
+
+			var sha string
+			if op == "commit" {
+				mustWrite(t, root, "shared.txt", "commit during concurrent ordinary open\n")
+				resp := boundedCommitProvenance(t, release, func() response {
+					return f.s.handleGitCommit(context.Background(), json.RawMessage("1"), f.commitArgs(branch, "shared.txt", "json"), nil)
+				})
+				var result wsgit.CommitResult
+				if err := json.Unmarshal([]byte(provisioningResponseOK(t, "bounded commit", resp)), &result); err != nil {
+					t.Fatal(err)
+				}
+				if result.Hash == "" || len(result.Warnings) != 0 {
+					t.Fatalf("Git commit failed: %+v", result)
+				}
+				sha = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+				if sha != result.Hash {
+					t.Fatalf("result=%+v head=%s", result, sha)
+				}
+			} else {
+				resp := boundedCommitProvenance(t, release, func() response {
+					return f.s.handleGitMerge(context.Background(), json.RawMessage("1"), map[string]any{
+						"session_key": f.key, "branch": branch, "target": "develop",
+						"strategy": "merge", "title": "test: provenance merge during ordinary open",
+						"ai_context": []any{"Keep merge response bounded when ordinary open contends."}, "format": "json",
+					}, nil)
+				})
+				var result implMergeResult
+				if err := json.Unmarshal([]byte(provisioningResponseOK(t, "bounded merge", resp)), &result); err != nil {
+					t.Fatal(err)
+				}
+				if result.Status != "merged" || result.Commit == "" {
+					t.Fatalf("Git merge failed: %+v", result)
+				}
+				sha = result.Commit
+			}
+
+			if registry.Existing(f.dir) != nil || !registry.Opening(f.dir) {
+				t.Fatalf("ordinary open should still be blocked: existing=%p opening=%v", registry.Existing(f.dir), registry.Opening(f.dir))
+			}
+			f.requireWarnings(t, 1)
+
+			release()
+			wstestutil.WaitSignal(t, "ordinary open completes after release", openDone)
+			if openErr != nil || opened == nil || registry.Existing(f.dir) != opened {
+				t.Fatalf("ordinary open: %p %v", opened, openErr)
+			}
+			if rows := f.rows(t, sha); len(rows) != 0 {
+				t.Fatalf("bounded provenance unexpectedly recorded rows: %+v", rows)
+			}
+		})
+	}
+}

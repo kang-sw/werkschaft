@@ -1,18 +1,24 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -44,9 +50,9 @@ func overviewFixture(t *testing.T) (*Daemon, *overviewSource, *overviewHost) {
 	d := &Daemon{dir: t.TempDir(), source: agentSessions{inner: src}, agents: host, index: x, snapshots: &SnapshotCache{}}
 	return d, src, host
 }
-func overviewRequest(t *testing.T, d *Daemon, method, id, etag string, local bool) *httptest.ResponseRecorder {
+func overviewRequestPath(t *testing.T, d *Daemon, method, path, etag string, local bool) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequest(method, "http://localhost/s/"+id+"/board/overview-agents", nil)
+	r := httptest.NewRequest(method, "http://localhost"+path, nil)
 	r.RemoteAddr = "127.0.0.1:1234"
 	if !local {
 		r.RemoteAddr = "192.0.2.5:1234"
@@ -59,6 +65,10 @@ func overviewRequest(t *testing.T, d *Daemon, method, id, etag string, local boo
 		t.Fatalf("overview file operations=%d", delta)
 	}
 	return w
+}
+func overviewRequest(t *testing.T, d *Daemon, method, id, etag string, local bool) *httptest.ResponseRecorder {
+	t.Helper()
+	return overviewRequestPath(t, d, method, "/s/"+id+"/board/overview-agents", etag, local)
 }
 func overviewAnswer(t *testing.T, w *httptest.ResponseRecorder) overviewAgentsResponse {
 	t.Helper()
@@ -316,5 +326,144 @@ func TestOverviewAgentsSortTieBreaks(t *testing.T) {
 	}
 	if got := ids(group.Ended); !reflect.DeepEqual(got, []string{"last", "new", "old"}) {
 		t.Fatal(got)
+	}
+}
+
+func TestOverviewAgentsPassiveListStaysCacheOnlyAndSelectedWarmsSingleAgent(t *testing.T) {
+	s, _, clock := sessionUsageFixture(t, wsmeta.Options{})
+	now := clock.Load()
+	for _, tc := range []struct {
+		id    string
+		input int64
+	}{
+		{"endedtarget", 42},
+		{"endedsibling", 99},
+		{"outsideboard", 77},
+		{"childtarget", 18},
+	} {
+		s.recordTokenUsage(sessionUsageDelta(tc.id, tc.id+"ev", now, tc.input))
+	}
+	if err := s.flushTokenUsage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Clear in-memory usage entries to model a daemon restart / cache eviction.
+	s.mu.Lock()
+	s.sessionUsage = sessionUsageCache{}
+	s.mu.Unlock()
+
+	var warms atomic.Int32
+	warmed := make(chan string, 4)
+	s.setSessionUsageWarmHook(func(id string) {
+		warms.Add(1)
+		warmed <- id
+	})
+
+	d, src, host := overviewFixture(t)
+	d.planUsage = s
+	src.links["work"] = []wswhiteboard.TopicAgentLink{
+		{ReplyID: "parentactive", Role: "impl"},
+		{ReplyID: "endedtarget", Role: "review"},
+		{ReplyID: "endedsibling", Role: "explore"},
+	}
+	for i := 0; i < sessionUsageViewedCap+10; i++ {
+		id := fmt.Sprintf("endedbulk%d", i)
+		src.links["bulk"] = append(src.links["bulk"], wswhiteboard.TopicAgentLink{ReplyID: id})
+	}
+	host.records = map[string]AgentRecordSnapshot{
+		"parentactive": {Status: "running"},
+		"endedtarget":  {ClosedAt: testNow.Format(time.RFC3339)},
+		"endedsibling": {ClosedAt: testNow.Add(-time.Minute).Format(time.RFC3339)},
+		"childtarget":  {Status: "running"},
+	}
+	d.snapshots.SetLive(d.dir, "parentactive", wslive.Snapshot{
+		Agents: []wslive.Agent{{ReplyID: "childtarget", Status: "running"}},
+	})
+
+	// Passive listing, HEAD, invalid ID, and off-board ?selected= must perform zero warms.
+	passive := overviewRequest(t, d, http.MethodGet, "owner", "", true)
+	passiveETag := passive.Header().Get("ETag")
+	ans := overviewAnswer(t, passive)
+	for _, item := range append(append([]overviewAgentItem{}, ans.Topics["work"].Active...), ans.Topics["work"].Ended...) {
+		if item.Usage != nil {
+			t.Fatalf("passive list exposed cold usage: %+v", item)
+		}
+	}
+	for _, path := range []string{
+		"/s/owner/board/overview-agents",
+		"/s/owner/board/overview-agents?selected=endedtarget",
+	} {
+		method := http.MethodGet
+		if strings.Contains(path, "selected=") {
+			method = http.MethodHead
+		}
+		if w := overviewRequestPath(t, d, method, path, "", true); w.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d", method, path, w.Code)
+		}
+	}
+	for _, bad := range []string{"outsideboard", "../bad", "missing"} {
+		if w := overviewRequestPath(t, d, http.MethodGet, "/s/owner/board/overview-agents?selected="+bad, passiveETag, true); w.Code != http.StatusNotModified {
+			t.Fatalf("unexpected status for selected=%s: %d", bad, w.Code)
+		}
+	}
+	s.probes.Wait()
+	s.mu.Lock()
+	entries, admissions := len(s.sessionUsage.entries), len(s.sessionUsage.rewarmAfter)
+	s.mu.Unlock()
+	if warms.Load() != 0 || entries != 0 || admissions != 0 {
+		t.Fatalf("passive/invalid requests warmed: warms=%d entries=%d admissions=%d", warms.Load(), entries, admissions)
+	}
+
+	// Explicit selection of a single cold ended agent triggers one bounded warm.
+	firstSel := overviewRequestPath(t, d, http.MethodGet, "/s/owner/board/overview-agents?selected=endedtarget", passiveETag, true)
+	if firstSel.Code != http.StatusNotModified {
+		t.Fatalf("initial cold select=%d want 304", firstSel.Code)
+	}
+	gotID := ""
+	timer1 := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer timer1.Stop()
+	select {
+	case gotID = <-warmed:
+	case <-timer1.C:
+		t.Fatal("timed out waiting for selected agent warm")
+	}
+	s.probes.Wait()
+	if gotID != "endedtarget" || warms.Load() != 1 {
+		t.Fatalf("warmed=%q count=%d", gotID, warms.Load())
+	}
+
+	// Follow-up request invalidates ETag and returns totals only for endedtarget.
+	warmResp := overviewRequestPath(t, d, http.MethodGet, "/s/owner/board/overview-agents?selected=endedtarget", passiveETag, true)
+	warmAns := overviewAnswer(t, warmResp)
+	if warmResp.Header().Get("ETag") == passiveETag {
+		t.Fatal("warmed usage did not invalidate ETag")
+	}
+	byID := map[string]overviewAgentItem{}
+	for _, item := range append(warmAns.Topics["work"].Active, warmAns.Topics["work"].Ended...) {
+		byID[item.ReplyID] = item
+	}
+	if byID["endedtarget"].Usage == nil || byID["endedtarget"].Usage.Input != 42 {
+		t.Fatalf("endedtarget usage=%+v", byID["endedtarget"].Usage)
+	}
+	if byID["endedsibling"].Usage != nil || byID["parentactive"].Usage != nil {
+		t.Fatalf("sibling or parent warmed unexpectedly: sibling=%+v parent=%+v", byID["endedsibling"].Usage, byID["parentactive"].Usage)
+	}
+
+	// Selecting an active child only warms that child and surfaces it on overviewAgentChild.
+	overviewRequestPath(t, d, http.MethodGet, "/s/owner/board/overview-agents?selected=childtarget", "", true)
+	timer2 := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer timer2.Stop()
+	select {
+	case gotID = <-warmed:
+	case <-timer2.C:
+		t.Fatal("timed out waiting for selected child warm")
+	}
+	s.probes.Wait()
+	if gotID != "childtarget" || warms.Load() != 2 {
+		t.Fatalf("child warmed=%q count=%d", gotID, warms.Load())
+	}
+	childAns := overviewAnswer(t, overviewRequestPath(t, d, http.MethodGet, "/s/owner/board/overview-agents", "", true))
+	children := childAns.Topics["work"].Active[0].Children
+	if len(children) != 1 || children[0].Usage == nil || children[0].Usage.Input != 18 {
+		t.Fatalf("child usage=%+v", children)
 	}
 }

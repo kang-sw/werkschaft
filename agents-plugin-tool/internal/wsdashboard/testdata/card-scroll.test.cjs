@@ -315,3 +315,28 @@ test('default boundaries preserve saved instance until restore, then top reset c
     assert.equal(store.has(key),false);
   }
 });
+
+test('cold clamped frame completion retains target for refresh until user scroll',()=>{
+  for(const kind of ['preview','panel']){
+    const {c,listeners}=runtime(),frame={contentWindow:{postMessage(){}}},card={kind};
+    const prefix=kind==='panel'?'_panelFrame':'_previewFrame';
+    c.frameRestore(card,{docPath:'index.html',y:420,targets:[{sel:'body',y:420}]});
+    c.frameBind(card,frame);
+    const send=data=>listeners.message({source:frame.contentWindow,data});
+    send({wsPreviewReady:1,docPath:'index.html'});
+    assert.equal(card[prefix+'Scroll'],undefined,'cold card has no captured fallback');
+    send({wsPreviewRestoreDone:true,gen:card[prefix+'Pending'].gen,docPath:'index.html',
+      state:{docPath:'index.html',y:180,clamped:true,targets:[]}});
+    assert.equal(card[prefix+'Pending'],null);
+    assert.equal(c.frameState(card).y,420);
+    send({wsPreviewScroll:{docPath:'index.html',y:180,clamped:true}});
+    assert.equal(c.frameState(card).targets[0].y,420);
+    c.frameUnbind(card);c.frameBind(card,frame);
+    assert.equal(card[prefix+'Pending'].y,420,'refresh replays original target');
+    send({wsPreviewReady:1,docPath:'index.html'});
+    send({wsPreviewRestoreDone:true,gen:card[prefix+'Pending'].gen,docPath:'index.html',
+      state:{docPath:'index.html',y:180,clamped:true}});
+    send({wsPreviewScroll:{docPath:'index.html',y:90,targets:[]}});
+    assert.equal(c.frameState(card).y,90,'user scroll replaces clamped target');
+  }
+});

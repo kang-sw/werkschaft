@@ -173,7 +173,16 @@ async function openFile(f,path,options={}){
   };
   bodyFrame=await refreshBody();
   assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
-  shortBody=true;bodyFrame=await refreshBody();
+  shortBody=true;
+  await f.evaluate(()=>{
+   const c=WsCards.list().find(c=>c.id==='p4');
+   c.acts.querySelector('button[data-pv-refresh]').click();
+   // A cold reopened card likewise holds its saved position only in Pending.
+   c._previewFrameScroll=null;
+  });
+  await cardReady(f,'p4');
+  await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);
+  bodyFrame=await child(f,'p4');
   assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),0);
   assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
   await f.evaluate(()=>{
@@ -190,9 +199,8 @@ async function openFile(f,path,options={}){
   });
   await f.waitForFunction(()=>clampedPassiveReports>=4);
   assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
-  shortBody=false;bodyFrame=await refreshBody();
-  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
-  await bodyFrame.evaluate(()=>{dispatchEvent(new WheelEvent('wheel'));document.body.scrollTop=180;});
+  // Grow the same document so restoreClamped remains set until user input.
+  await bodyFrame.evaluate(()=>{document.body.firstElementChild.style.height='5000px';dispatchEvent(new WheelEvent('wheel'));document.body.scrollTop=180;});
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets[0]?.y===180);
   // Clear the fixture target through user scroll before returning to window coverage.
   await bodyFrame.evaluate(()=>{document.body.scrollTop=0;});

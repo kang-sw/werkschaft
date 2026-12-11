@@ -441,6 +441,28 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
     if (shots) await page.locator('.d-ov-agent-pop').screenshot({ path: shots + '/overview-usage-absent.png' });
   });
 
+  await t.test('cold ended inspector selection requests ?selected= warm and updates to totals', async sub => {
+    const page = await harness(sub);
+    const seen = [];
+    let warmed = false;
+    await page.route('http://overview.test/s/overview-test/board/overview-agents*', route => {
+      const url = new URL(route.request().url());
+      seen.push(url.search);
+      if (url.searchParams.get('selected') === 'ended-0') {
+        warmed = true;
+        return route.fulfill({ status: 304, body: '' });
+      }
+      const next = agentData();
+      if (warmed) {
+        next.topics['topic-1'].ended[0].usage = { input: 12300, output: 4100, cacheRead: 35000, cacheWrite: 5000, cacheHitPct: 71.2, usd: 0.42, priced: true };
+      }
+      return route.fulfill({ json: next });
+    });
+    await page.locator(row('topic-1') + ' .d-ov-echip:not([hidden])').first().click();
+    await page.waitForFunction(() => document.querySelector('.d-ov-usage')?.textContent === '↑ 12.3K / ↓ 4.1K · Cache 71% · ~$0.42');
+    assert.deepEqual(seen, ['?selected=ended-0', '']);
+  });
+
   await t.test('reduced motion, global animation pause, and legible dark/light tonal surfaces', async sub => {
     const page = await harness(sub);
     const animation = () => page.locator(active + ' .d-ov-status-dot').evaluate(n => {
