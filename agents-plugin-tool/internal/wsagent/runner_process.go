@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -426,7 +427,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		instrBytes := 0
 		var err error
 		catalog := ""
-		if len(def.WSTools) > 0 && c.r.opts.WorkerToolCatalog != nil {
+		if slices.Contains(def.WSTools, "do") && c.r.opts.WorkerToolCatalog != nil {
 			var catalogErr error
 			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
 			if catalogErr != nil {

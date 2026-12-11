@@ -347,8 +347,8 @@ func leadToolNames(version string, getenv func(string) string) []string {
 }
 
 func (s *Server) filteredTools() []map[string]any {
-	hostedEntry, _ := s.hostedSessionEntry()
-	return s.filteredToolsFor(hostedEntry, true)
+	_, entry, _ := s.connectionSessionEntry()
+	return s.filteredToolsFor(entry, true)
 }
 
 func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []map[string]any {

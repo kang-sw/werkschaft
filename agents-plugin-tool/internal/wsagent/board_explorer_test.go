@@ -48,6 +48,12 @@ func TestBoardExplorerWorkerLaunchIsolation(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				h, _ := agentHarness(t, func(o *Options) {
+					o.WorkerToolCatalog = func(_, _, _ string, _ []string, _ PermissionLevel, _ bool) (string, error) {
+						if explorer {
+							t.Error("explorer requested code-mode catalog")
+						}
+						return "", nil
+					}
 					o.Config.CacheHome = t.TempDir()
 					o.DaemonMCP = func(string) (MCPCommand, error) { return MCPCommand{Env: map[string]string{}}, nil }
 					o.Backends[backend] = BackendRegistration{Backend: nil, WorkerCapable: true, WorkerProfile: AgentWorkerProfile(backend), WorkerHTTPMCP: true, Permission: builtinPermission(backend), Lifecycle: builtinLifecycle(backend)}
@@ -112,7 +118,12 @@ func TestBoardExplorerWorkerLaunchIsolation(t *testing.T) {
 						}
 					}
 					if backend == BackendCodex {
-						cfg := codexThreadConfig(spec)
+						cfg := codexThreadConfigWithDisabledMCP(spec, []string{"external"})
+						if explorer {
+							if cfg["web_search"] != "disabled" || cfg["features"].(map[string]any)["apps"] != false || cfg["features"].(map[string]any)["plugins"] != false || cfg["mcp_servers"].(map[string]any)["external"].(map[string]any)["enabled"] != false {
+								t.Fatalf("explorer isolation = %v", cfg)
+							}
+						}
 						features, _ := cfg["features"].(map[string]any)
 						if (features["shell_tool"] == false) != want {
 							t.Fatalf("features = %v", features)
@@ -163,4 +174,15 @@ func TestCloseAfterReportRecordIsOptional(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"close_after_report":true}`), &rec); err != nil || !rec.CloseAfterReport {
 		t.Fatalf("record = %+v, %v", rec, err)
 	}
+}
+
+func TestSupportSkipsWorkerToolCatalog(t *testing.T) {
+	sh := newSupportHarness(t)
+	sh.config.WorkerToolCatalog = func(_, _, _ string, _ []string, _ PermissionLevel, _ bool) (string, error) {
+		t.Error("support profile requested code-mode catalog")
+		return "<tool-catalog>unexpected</tool-catalog>", nil
+	}
+	sh.restart()
+	sh.send("alpha", "hello")
+	sh.claude.waitProc(t, 0)
 }

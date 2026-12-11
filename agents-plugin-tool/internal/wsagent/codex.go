@@ -171,7 +171,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	env := codexEnv(spec)
 	args := append(pre, "app-server")
 	var disableMCP []string
-	if spec.Ephemeral || spec.WebResearchOnly || (spec.Lead != nil && spec.Lead.RigStudio) {
+	if spec.Ephemeral || spec.WebResearchOnly || boardExplorerSpec(spec) || (spec.Lead != nil && spec.Lead.RigStudio) {
 		// Disable plugin MCP servers, codex_apps connectors, and every user
 		// MCP server declared in $CODEX_HOME/config.toml before app-server
 		// initialization so none connect or expose tools to ephemeral turns.
@@ -495,7 +495,7 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 			"wsflow": map[string]any{"url": spec.MCPSession.URL, "enabled": false},
 		},
 	}
-	if spec.Lead != nil && spec.Lead.RigStudio {
+	if boardExplorerSpec(spec) || spec.Lead != nil && spec.Lead.RigStudio {
 		config["features"] = map[string]any{"shell_tool": false, "apps": false, "plugins": false}
 		config["web_search"] = "disabled"
 		servers := config["mcp_servers"].(map[string]any)
