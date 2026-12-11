@@ -52,7 +52,7 @@ func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.
 		t.Fatalf("refused daemon touched the endpoint file: %+v", again)
 	}
 
-	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep); err != nil {
+	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitExit(t, first, 10*time.Second); err != nil {
@@ -139,7 +139,7 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &stores) != nil || stores.Rev == nil || stores.Stores == nil || len(stores.Stores) != 0 {
 		t.Fatalf("GET /tracker/stores = %d %s", resp.StatusCode, body)
 	}
-	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep); err != nil {
+	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitExit(t, daemon, 10*time.Second); err != nil {
@@ -273,7 +273,7 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	if ep, err := wsdashboard.ReadEndpoint(dir); err != nil || ep.PID != newEp.PID || ep.Token != newEp.Token {
 		t.Fatalf("older same-version binary replaced newer daemon (ping-pong): %+v, %v", ep, err)
 	}
-	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, newEp); err != nil {
+	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, newEp, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -375,6 +375,6 @@ func TestServeKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
 	if err := waitExit(t, serve, 10*time.Second); err != nil {
 		t.Fatalf("serve exit: %v", err)
 	}
-	_ = wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, oldEp)
+	_ = wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, oldEp, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual})
 	_ = waitExit(t, old, 10*time.Second)
 }

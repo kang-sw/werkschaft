@@ -32,12 +32,12 @@ test('pre-update drain compares live full version and preserves newer daemons', 
     ['0.54.2', '0.55.0', true], ['0.55.0+x', '0.55.0+y', true], ['unknown', '0.55.0', true],
   ]) {
     const calls = [];
-    const updater = new ShellUpdater({ paths: {}, shellVersion: '0.55.0',
+    const updater = new ShellUpdater({ paths: {}, shellVersion: '0.53.0',
       discoverDaemon: async () => { calls.push('health'); return { version: running,
-        shutdown: async () => calls.push('shutdown'), waitStopped: async ms => calls.push(ms) }; },
+        shutdown: async meta => calls.push(['shutdown', meta]), waitStopped: async ms => calls.push(ms) }; },
     });
     await updater.preDrainDaemon(offer);
-    assert.deepEqual(calls, drains ? ['health', 'shutdown', 45000] : ['health'], running);
+    assert.deepEqual(calls, drains ? ['health', ['shutdown', { callerVersion: offer, intent: 'pre-update-drain' }], 45000] : ['health'], running);
   }
   const updater = new ShellUpdater({ paths: {}, discoverDaemon: async () => { throw new Error('unavailable'); } });
   await updater.preDrainDaemon('0.55.0');
@@ -60,4 +60,20 @@ test('existing Tauri and pre-cutover Electron profiles survive identity setup', 
   assert.equal(assigned.sessionData, path.join(userData, 'electron'));
   assert.equal(paths.userData, userData);
   for (const name of sentinels) assert.equal(fs.readFileSync(path.join(userData, name), 'utf8'), name);
+});
+
+test('pre-update drain logs a refusal and leaves the daemon serving', async () => {
+  const logs = [];
+  const updater = new ShellUpdater({ paths: {}, shellVersion: '0.53.0', log: text => logs.push(text),
+    discoverDaemon: async () => ({ version: '0.55.6',
+      shutdown: async meta => {
+        assert.deepEqual(meta, { callerVersion: '0.55.7', intent: 'pre-update-drain' });
+        throw new Error('409 Conflict');
+      },
+      waitStopped: async () => assert.fail('a refused drain must not wait for shutdown'),
+    }),
+  });
+  await updater.preDrainDaemon('0.55.7');
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /Could not pre-drain/);
 });

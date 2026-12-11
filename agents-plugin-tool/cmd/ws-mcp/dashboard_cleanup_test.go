@@ -135,7 +135,7 @@ func stopDashboardTestDaemon(t *testing.T, ep wsdashboard.Endpoint, identity str
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 2*time.Second)))
-	if err := wsdashboard.RequestShutdown(ctx, dashboardTestClient, ep); err != nil {
+	if err := wsdashboard.RequestShutdown(ctx, dashboardTestClient, ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Logf("daemon %d graceful shutdown: %v", ep.PID, err)
 	}
 	cancel()
