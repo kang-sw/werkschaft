@@ -303,6 +303,13 @@
       return (!admit || admit(p)) && (!w || !w.rendered || w.rendered(p)) && (!p.classList.contains("doc-frame") || !p.closest(".entry-panel"));
     });
   }
+  // Inert history pages compared by bytes. A row hydrated from one is mounted
+  // but absent from the shown rows, so only unchanged pages may skip the
+  // exposure check: a rewrite inside a page must still stage a reader of it.
+  function boardSameInert(a, b) {
+    var x = q("template", a), y = q("template", b);
+    return x.length === y.length && x.every(function (t, i) { return t.innerHTML === y[i].innerHTML; });
+  }
   function boardPanelKey(n) { return n.id || n.getAttribute("data-key") || n.getAttribute("data-entry") || n.getAttribute("data-doc-key"); }
   function boardPanelMap(list) {
     var m = new Map();
@@ -321,8 +328,10 @@
     // exposed panel remain blockers so their scroll/input protections stay put.
     var before = incoming && boardPanelNodes(old, true), after = incoming && boardPanelNodes(incoming, true);
     // Metadata-only updates cannot change any exposed row. Avoid measuring
-    // the board viewport when the canonical shown bytes are all unchanged.
-    if (incoming && before.length === after.length && before.every(function (p, i) { return p.outerHTML === after[i].outerHTML; })) return [];
+    // the board viewport when the canonical shown bytes and the inert history
+    // pages (the source of hydrated rows) are all unchanged.
+    if (incoming && before.length === after.length && before.every(function (p, i) { return p.outerHTML === after[i].outerHTML; }) &&
+      boardSameInert(old, incoming)) return [];
     var max = live.querySelector(".entry-panel[data-max]");
     function follows(p) {
       var owner = p.closest("[data-panel]");
