@@ -143,6 +143,7 @@ function createWorld(count = 24, options = {}) {
     },
   };
   c = { queueMicrotask(fn) { microtasks.push(fn); }, console, document, doc: document, root: html, location: { pathname: '/s/x', search: '', hash: '' }, innerHeight: 800,
+    CSS: { escape: value => String(value).replace(/[^a-zA-Z0-9_-]/g, ch => "\\" + ch) },
     Date: { now: () => now }, performance: { now: () => now }, setTimeout(f, ms = 0) { timers.set(++next, { f, at: now + ms }); return next; }, clearTimeout: id => timers.delete(id),
     requestAnimationFrame(f) { frames.set(++next, f); return next; }, cancelAnimationFrame: id => frames.delete(id),
     addEventListener: listen, removeEventListener(t, f) { listeners.get(t)?.delete(f); }, ResizeObserver: RO, MutationObserver: MO,

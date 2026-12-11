@@ -74,12 +74,12 @@ function createBoardViewportModel(o) {
   return m;
 }
 
-// Pure frame plan; one scroll write: jump > held anchor > clamp. The held
+// Pure frame plan; one scroll write: jump > destination > held anchor > clamp. The held
 // anchor (hold) moved by its card's model shift plus its own shift inside the
 // card: the scroll follows it, whatever changed above it.
 function vpComputeFrame(m, input) {
-  var { top: seen, viewH, inset, pending, jump, hold, nextFree, nodes } = input;
-  var eps = VP_RESIZE_EPS, top = seen, write = false, behavior = "instant", force = false, why = "geometry", clearJump = false, armJump = false;
+  var { top: seen, viewH, inset, pending, jump, dest, hold, nextFree, nodes } = input;
+  var eps = VP_RESIZE_EPS, top = seen, write = false, behavior = "instant", force = false, why = "geometry", clearJump = false, clearDest = false, armJump = false;
   const moved = t => Math.abs(t - seen), indexOf = key => (key && m.indexByKey.has(key) ? m.indexByKey.get(key) : -1);
   if (pending.size) {
     var batch = [];
@@ -99,6 +99,10 @@ function vpComputeFrame(m, input) {
     } else if (input.ended) { top = target; write = moved(top) >= eps; why = jump.why || "jump"; clearJump = true; }
     // Late layout moved the target under a glide: retarget it, never snap at its end.
     else if (Math.abs(target - jump.targetTop) >= eps && moved(target) >= eps) { top = jump.targetTop = target; write = force = armJump = true; behavior = "smooth"; why = jump.why || "jump"; }
+  } else if (dest) {
+    var di = indexOf(dest.key);
+    if (di < 0) clearDest = true;
+    else if (vpN(dest.relative)) { top = m.clampScroll(m.cardY(di) + dest.relative - dest.offset); write = moved(top) >= eps; }
   } else {
     var delta = hold && hold.index >= 0 ? m.cardY(hold.index) - hold.cardY + hold.shift : 0;
     if (nextFree && Math.abs(delta) >= eps) { top = m.clampScroll(seen + delta); write = moved(top) >= eps; }
@@ -109,7 +113,7 @@ function vpComputeFrame(m, input) {
   var mount = !nextFree ? all : input.settled && input.isFree && input.mountEnd >= input.mountStart ? { start: input.mountStart, end: vpMn(input.mountEnd, nodes.length - 1) } : m.mountRange(top, viewH, input.isFree ? input.mountStart : 0, input.isFree ? input.mountEnd : -1);
   for (var i = mount.start; i <= mount.end; i++) if (nodes[i]) mountedSet.add(nodes[i]);
   input.mounted.forEach(n => { if (!mountedSet.has(n)) leaving.add(n); });
-  return { top, write, behavior, force, why, clearJump, armJump, visible, mount, mountedSet, leaving, topVisible: nodes.length ? m.readingIndex(top, viewH, inset) : -1 };
+  return { top, write, behavior, force, why, clearJump, clearDest, armJump, visible, mount, mountedSet, leaving, topVisible: nodes.length ? m.readingIndex(top, viewH, inset) : -1 };
 }
 
 // Thin ResizeObserver adapter: inner cards only. A delivery runs the frame's

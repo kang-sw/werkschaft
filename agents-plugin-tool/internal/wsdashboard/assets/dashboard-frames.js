@@ -105,6 +105,8 @@
       if (isMockup) {
         f.setAttribute("src", p.getAttribute("data-mockup-src") || "");
       } else {
+        f.wbMeasureGen = ++frameMeasureClock;
+        f.addEventListener("error", function () { boardLandingRetire(f); }, { once: true });
         // The shared frame assets go in as inline text (dashboard-frame-inline.js);
         // data-srcdoc itself stays the server's small document.
         var sd = p.getAttribute("data-srcdoc") || "";
@@ -130,6 +132,7 @@
         frameWins.set(f.contentWindow, f);
         if (typeof virtualStats !== "undefined") virtualStats.frameIndexes++;
       }
+      if (!isMockup) boardLandingMounted(p, f);
       frameCapMount(f);
       return f;
     } finally {
@@ -178,6 +181,7 @@
       while (mountList.length && performance.now() - t < 8) {
         var p = mountList.shift();
         if (frameShown(p) && frameNear(p)) { mountFrame(p); jCount++; }
+        else boardLandingRetire(p);
       }
       mountTask = mountList.length > 0;
       if (mountTask) mountTimer = setTimeout(mountSlice, 0);
@@ -370,6 +374,7 @@
   // a board swap left for its first height (wbKeep, wbGrow), which the
   // frame mounted again takes; it is marked as unmounted (wbUnmounted).
   function unmountFrame(f) {
+    boardLandingRetire(f);
     if (window.WsPanelCard) window.WsPanelCard.frameLifecycle(f, true);
     var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
     var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
@@ -748,6 +753,7 @@
     } finally {
       if (kept && kept.h.end) kept.h.end();
       if (update) BoardScroll.commitUpdate(update);
+      batch.forEach(function (_, f) { boardLandingMeasured(f); });
       if (window.WsPanelCard) batch.forEach(function (_, f) { window.WsPanelCard.frameLifecycle(f, false); });
       if (jTok) WsJank.end(jTok, { count: jCount });
     }
@@ -832,10 +838,10 @@
       if (window.wbCardFind && window.wbCardFind.setHoveredFrame) window.wbCardFind.setHoveredFrame(m.on ? f : null, f);
     } else if (m.wbDoc === "wheel") {
       var wdy = num(m.dy), wdx = num(m.dx), wmode = num(m.mode);
-      if (Math.abs(wdy) > Math.abs(wdx) && typeof anchorCancelProg === "function") {
+      if (Math.abs(wdy) > Math.abs(wdx)) {
         var wheelCol = $("bcol");
         // Forwarded board intent bypasses native inner-scroller filtering.
-        if (wheelCol && wheelCol.contains(f)) anchorCancelProg({ type: "wheel", target: wheelCol, deltaY: wdy, deltaX: wdx });
+        if (wheelCol && wheelCol.contains(f)) BoardScroll.input({ type: "wheel", target: wheelCol, deltaY: wdy, deltaX: wdx });
       }
       var gal = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
       if (gal && gal.contains(f)) {

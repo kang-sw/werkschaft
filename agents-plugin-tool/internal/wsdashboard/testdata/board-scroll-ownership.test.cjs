@@ -219,3 +219,112 @@ test('non-free title navigation and frame fallback instrument the actual outer s
     assert.equal(b.last,'jump'); assert.equal(writes,before+1);
   `,c);
 });
+
+function destinationWorld(smooth = false) {
+  const w = require('./board-scroll-update-harness.cjs').createWorld(24), c = w.c;
+  w.select(7);
+  const card = c.anchorCards()[7], target = card.querySelector('p'), off = w.offset(target);
+  c.BoardViewport.land(target, w.top + off - 300, smooth, off); w.drain();
+  return Object.assign(w, { card, target });
+}
+
+test('instant destination stays sticky, suppresses center capture and follows late geometry without timers', () => {
+  const w = destinationWorld(), c = w.c;
+  assert.equal(c.BoardViewport.destination().key, 't:t7');
+  assert.equal(c.BoardViewport.destination().targetId, 'read-t7');
+  assert.equal(c.BoardViewport.destination().selector, '[data-entry="entry-t7"]');
+  w.resetStats();
+  c.boardReadingCapture = () => assert.fail('destination must suppress center-line held capture');
+  const tx = c.BoardViewport.beginUpdate('late-geometry');
+  w.card.querySelector('[data-before]').h += 130;
+  c.BoardViewport.commitUpdate(tx); w.drain();
+  assert.equal(w.offset(w.target), 300);
+  w.advance(10000); w.drain();
+  w.card.querySelector('[data-before]').h += 60; w.resize(w.card); w.drain();
+  assert.equal(w.offset(w.target), 300); assert.equal(w.timers.size, 0);
+  assert.equal(c.BoardViewport.reading().key, 't:t7');
+});
+
+for (const by of ['targetId', 'selector', 'visible-selector']) test('destination re-resolves by ' + by + ' after its fallback node is replaced', () => {
+  const w = destinationWorld(), c = w.c, replacement = w.createCard('t7');
+  if (by !== 'targetId') replacement.querySelector('p').removeAttribute('id');
+  if (by === 'visible-selector') {
+    const live = replacement.querySelector('p');
+    const hidden = live.cloneNode(true); hidden.hidden = true; live.parentNode.insertBefore(hidden, live);
+    const cssHidden = live.cloneNode(true); cssHidden.style.display = 'none'; live.parentNode.insertBefore(cssHidden, live);
+    const details = w.el('details'); details.appendChild(live.cloneNode(true)); live.parentNode.insertBefore(details, live);
+    const foreign = w.el('p', { attrs: { id: 'read-t7' } }); w.body.appendChild(foreign);
+  }
+  replacement.querySelector('[data-before]').h += 125;
+  const nextTarget = by === 'visible-selector' ? replacement.querySelectorAll('p').find(n => !n.hidden && n.style.display !== 'none' && n.parentNode.tagName !== 'DETAILS') : replacement.querySelector('p'), tx = c.BoardViewport.beginUpdate('morph');
+  w.card.replaceWith(replacement);
+  c.BoardViewport.invalidate(c.VP_DIRTY.order | c.VP_DIRTY.geometry, false);
+  c.BoardViewport.commitUpdate(tx); w.drain();
+  assert.equal(w.target.isConnected, false); assert.equal(w.offset(nextTarget), 300);
+  replacement.querySelector('[data-before]').h += 45; w.resize(replacement); w.drain();
+  assert.equal(w.offset(nextTarget), 300, 'the resolved fallback stays live');
+});
+
+test('filtered input, still select, hidden state, unsignalled motion and a no-op jump preserve destination', () => {
+  const w = destinationWorld(), c = w.c, b = c.BoardScroll;
+  for (const event of [
+    { type: 'wheel', ctrlKey: true, deltaY: 20 }, { type: 'wheel', deltaX: 30, deltaY: 0 },
+    { type: 'keydown', key: 'ArrowDown', target: { tagName: 'INPUT' } },
+    { type: 'keydown', key: ' ', target: { isContentEditable: true } },
+    { type: 'wheel', deltaY: 20, target: { wbScrollOwner: true } },
+  ]) { assert.equal(b.input(event), false); assert.ok(c.BoardViewport.destination()); }
+  assert.equal(b.jump(w.top, { knownTop: w.top }), false);
+  c.BoardViewport.select(w.card, { still: true });
+  c.doc.hidden = true; c.BoardViewport.flush(); c.doc.hidden = false;
+  w.bcol.scrollTop += 8; c.BoardViewport.flush();
+  assert.ok(c.BoardViewport.destination()); assert.equal(w.offset(w.target), 300);
+});
+
+for (const end of ['wheel', 'pointer', 'key', 'foreign-scroll', 'echo-mismatch', 'goTop', 'setTop', 'select', 'new-land', 'reset', 'suspend', 'dispose', 'card-removed', 'flow']) {
+  test('destination ownership ends on ' + end, () => {
+    const w = destinationWorld(), c = w.c, b = c.BoardScroll;
+    const old = c.BoardViewport.destination();
+    let ends = 0;
+    const endGuard = c.boardLandingEnd; c.boardLandingEnd = () => { ends++; endGuard(); };
+    if (end === 'wheel') b.input({ type: 'wheel', deltaY: 20 });
+    if (end === 'pointer') b.input({ type: 'pointerdown', button: 0 });
+    if (end === 'key') b.input({ type: 'keydown', key: 'ArrowDown', target: w.bcol });
+    if (end === 'foreign-scroll') { w.advance(451); w.native(w.top + 35); w.drain(); }
+    if (end === 'echo-mismatch') { w.native(w.top + 35); w.drain(); }
+    if (end === 'goTop') b.jump(0);
+    if (end === 'setTop') b.set(0, 'geometry');
+    if (end === 'select') c.BoardViewport.select(c.anchorCards()[10]);
+    if (end === 'new-land') { const n = c.anchorCards()[10].querySelector('p'); c.BoardViewport.land(n, w.top + w.offset(n) - 250, false, w.offset(n)); }
+    if (end === 'reset') b.reset();
+    if (end === 'suspend') b.suspend();
+    if (end === 'dispose') b.dispose();
+    if (end === 'card-removed') { w.card.remove(); c.BoardViewport.invalidate(c.VP_DIRTY.order, true); }
+    if (end === 'flow') { w.bcol.oy = 'visible'; c.BoardViewport.invalidate(c.VP_DIRTY.viewport, true); }
+    assert.ok(ends > 0, 'ownership explicitly releases its guard');
+    if (end === 'new-land') { assert.notEqual(c.BoardViewport.destination().key, old.key); assert.equal(c.BoardViewport.destination().offset, 250); }
+    else assert.equal(c.BoardViewport.destination(), null);
+  });
+}
+
+test('smooth jump deadman hands off to the sticky destination before later heights', () => {
+  const w = destinationWorld(true), c = w.c;
+  assert.equal(c.BoardScroll.state(), 'JUMPING');
+  w.advance(2000); w.drain();
+  assert.equal(c.BoardScroll.state(), 'READING'); assert.ok(c.BoardViewport.destination());
+  assert.equal(w.offset(w.target), 300);
+  w.card.querySelector('[data-before]').h += 90; w.resize(w.card); w.drain();
+  assert.equal(w.offset(w.target), 300); assert.equal(w.timers.size, 0);
+});
+
+test('destination starts a viewport-bounded guard and user ownership releases never-height frames', () => {
+  const w = destinationWorld(), c = w.c;
+  const f = w.frame(w.card); f.setAttribute('data-srcdoc', '<p>never reports</p>');
+  const off = w.offset(w.target);
+  c.BoardViewport.land(w.target, w.top, false, off); w.drain();
+  const state = c.boardLandingState(), visible = c.BoardViewport.visibleNodes().map(c.anchorId);
+  assert.ok(state.pending > 0); assert.deepEqual([...state.keys].sort(), [...new Set(['t:t7', ...visible])].sort());
+  c.BoardScroll.input({ type: 'wheel', ctrlKey: true, deltaY: 30 });
+  assert.ok(c.boardLandingState(), 'filtered input keeps a pending landing protected');
+  c.BoardScroll.input({ type: 'wheel', deltaY: 30 });
+  assert.equal(c.BoardViewport.destination(), null); assert.equal(c.boardLandingState(), null);
+});

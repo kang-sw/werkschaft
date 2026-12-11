@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4e879d8a376b8e5b
 sage-review-completeness-reviewed: 4e879d8a376b8e5b
+completed: 2026-12-11
 ---
 
 # Fix Whiteboard Navigation Scroll Bounce Across Asynchronous Card and Frame Expansion
@@ -100,3 +101,44 @@ Verification expectations:
   6. Reclaim protection is released when destination ownership ends even if a protected frame never reports height.
   7. A smooth jump whose `armDeadman` fires keeps the destination pinned afterwards.
 - Remote verification on `w5090` in one job (`ulimit -n 65536`, frontend build + package assets, then `go test -tags browser -count=1 ./internal/wsdashboard -run 'TestBoardScrollUpdateBoundary|TestBoardCenterAnchor|TestBoardHoldScroll'`, `go test -count=1 ./internal/wsdashboard -run 'TestBoardScrollControllerContracts'` for the `.cjs` controller suites, and `npm test` in `agents-plugin-tool/frontend` for `board-jump.test.ts`).
+
+### Result (f053c9904a) - 2026-12-11
+
+Landed on `impl/develop/oboe-cope-audio` (`6cb29b5f1c..f053c9904a`; commits `a32cb09ea2`, `e4a4789166`, `1995dc0a4a`, `f053c9904a`).
+
+- **Sticky destination (`dashboard-board-gesture.js`, `dashboard-board-scroll.js`):** `BoardViewport.land` records a destination descriptor `{key, targetId, selector, fallbackNode, offset}`. MEASURE re-resolves it every frame: first the live node, then `targetId`, then a selector scoped to the card that skips hidden or closed-`<details>` duplicates. An unresolved placeholder keeps the last relative offset until it hydrates.
+  - **Frame planning:** `vpComputeFrame` has a destination branch between the jump branch and the held anchor. It plans an instant, non-forced write to `cardY + relative - offset`. While the destination is active, the center-line `held` anchor is never captured, including in `beginUpdate`.
+  - **What ends ownership:** accepted user input, foreign scroll attribution (from `onScroll` or the frame's echo-mismatch check), `goTop`, a non-still select, a new `land`, `clearRuntime`/`reset`/`suspend`/`dispose`, the card leaving the board, and the board leaving free mode.
+  - **Deadman:** `armDeadman` now only retires the glide phase and hands the position to the destination.
+  - **Test accessor:** `BoardViewport.destination()` exposes the descriptor.
+- **Landing guard (`dashboard-frame-cap.js`, `dashboard-frames.js`, one line in `dashboard-board-virtual.js`):** the first frame that processes a land registers the destination card and the cards visible at the target top. Their pending frames get per-mount measurement generations (`wbMeasureGen`).
+  - **What it blocks:** `frameCapProtected` and `virtualReclaim` (one isolated `boardLandingHoldsKey` skip line) do not evict guarded content.
+  - **How generations retire:** a height apply followed by `commitUpdate`, an iframe `error`, unmount, or a mount-slice skip. Retirement is terminal per mount generation (`wbRetired`); a remount gets a fresh generation.
+  - **Release:** the guard is released when its pending entries drain or when ownership ends, whichever comes first. Release schedules a deferred frame-cap reclaim when more than 12 frames are loaded. No settle timers were added and no caps were disabled.
+- **Forwarded iframe wheel fix (`dashboard-frames.js`):** forwarded iframe `wheel` messages called `anchorCancelProg`, which is defined nowhere in the repo. That was dead code at base, so a wheel over an iframe never cancelled ownership. They now route through the existing `BoardScroll.input`, and the gesture filters are unchanged. A controller test stub that injected the obsolete hook was corrected.
+- **Tests:**
+  - `board-viewport-nav-bounce.browser.cjs`: scenarios 1–7 at both viewport sizes. They use the shipped pill `.oq-seg` handler, `navigate`, `jump` and silent iframe mounts through opt-in extensions in `board-scroll-update-boundary-fixture.cjs`.
+  - `board-scroll-ownership.test.cjs` and `board-scroll-controller.test.cjs`: destination lifecycle and filtered versus accepted input.
+  - `frame-cap.test.cjs`: generations, error before the first land, land → error → second land, remount, and automatic reclaim from 15 frames back to 12.
+  - `board-jump.test.ts`: the clicked item reaches `anchor.land` after stub hydration.
+
+Verification (w5090, `ws/exec.locked`):
+
+- **Integrated run at `f053c9904a`:** frontend build and package assets, then `go test -tags browser -count=1 ./internal/wsdashboard -run 'TestBoard.*Contracts|TestFrameCapClient|TestBoardVirtual|TestBoardScrollUpdateBoundary|TestBoardCenterAnchor|TestBoardReadingRestore|TestBoardScrollStability'`. 17/17 Go suites passed with 0 failures and 0 skips.
+- **Frontend `npm test`** (Playwright enabled): 3115 passed, 0 failed, 0 skipped. 0 warnings.
+- **Stability:** `-count=3` on `TestBoardScrollUpdateBoundaryBrowser` passed 3/3, with all 14 new scenario cases passing in 4 total runs (at `1995dc0a4a`).
+- **Baseline check:** with the production assets from `6cb29b5f1c` overlaid, scenarios 1 and 2 fail at both viewport sizes, drifting 308px and 289px.
+- **Pre-existing failures:** `TestBoardHoldScrollBrowser` (the `.n` chip at `board-hold-scroll.browser.cjs:61`) and `TestBoardScrollP1FixesBrowser` (`outerReads=1` at `:440`) fail identically at base `6cb29b5f1c` in an isolated w5090 checkout. They are out of scope for this ticket.
+
+Decisions:
+
+- **Contract runners:** they require the `browser` build tag, so the controller `.cjs` suites ran under `-tags browser` and not the plain `go test` named above.
+- **Untouched files:** `dashboard-board-anchor.js` and `dashboard-board-mount.js` are unchanged. The descriptor re-resolves across hydration and whole-section replacement without hooks there.
+- **Center-anchor fixture:** its `reading()` helper now hands off through a real accepted wheel event after navigation. No assertion values changed.
+- **Hidden-card records:** `virtualReclaim` has no deferred trigger. Records retained above its cap stay limited to the landing keys and are reclaimed on the next existing trigger (store insert, search end, or the `boardJump` `finally`).
+- **Review:** lite review (correctness plus performance) raised two Important guard findings: re-enrolment of failed generations and no reclaim after release. Both were fixed in `f053c9904a` with regression tests.
+
+
+## Resolution (2026-12-11)
+
+Sticky BoardViewport destination descriptor + per-mount landing guard; browser scenarios 1-7 (f053c9904a).
