@@ -3,10 +3,11 @@ title: "락 모니터 시야 트레이스 덤프·현재 세션 분석 요청 �
 related:
   261210-feat-exec-locked-adaptive-elastic-pool: "landed in develop b728e9d091; (3285)=a routes every MCP exec.locked call to the single default pool and leaves (2660)/(2665) governing CLI `ws-mcp lock --lane`; (3291) fixes the elastic lane capacity this fallback inherits"
   261209-feat-locks-remote-declared-lanes-and-lane-visual-separation: "sibling in ready/; both extend lockControllerHooks.Configured, the remote worker state wslockremote.Control, and lock_view.go slot layout. Whichever lands second reconciles DeclaredLanes with fallback rows: an undeclared lane is never a declared lane and its rows land on default slot rows"
-  261210-feat-exec-locks-7d-history-and-retired-slot-fold: "sibling in ready/; its (3331) fixes trace-dump visibility of collapsed retired rows and its (3332) may add a history-free `GET /api/locks?history=0` pill fetch. Whichever lands second reconciles lkHostGroup and the trace serializer"
+  261210-feat-exec-locks-7d-history-and-retired-slot-fold: "landed in develop 7cc496023e/7dd9fa8723 before this ticket's base, so the trace serializer applies its (3331) collapsed-fold exclusion directly; its (3331) fixes trace-dump visibility of collapsed retired rows and its (3332) may add a history-free `GET /api/locks?history=0` pill fetch. Whichever lands second reconciles lkHostGroup and the trace serializer"
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b84e909665dd4332
+completed: 2026-12-11
 ---
 
 # Lock Monitor Visible Trace Dump to Active Session and Unconfigured Lane Default Fallback
@@ -118,3 +119,44 @@ Since develop `b728e9d091` (261210-feat-exec-locked-adaptive-elastic-pool), MCP 
    - Run Go tests on the remote build host through `ws/exec.locked(profile: 'w5090', sync_mode: 'incremental', sync_dirs: ['agents-plugin-tool', 'scripts', '.github', 'agents-plugin-wsflow', '.agents', '.claude-plugin', 'ai-docs', 'AGENTS.md', 'CLAUDE.md'])` (no `lane` argument; MCP routes every call to the single `default` pool per 261210 (3285)=a; never run routine `go test` locally), with `WS_*` stripped. In the same job, run `ulimit -n 65536 2>/dev/null || true; cd agents-plugin-tool && node frontend/build.mjs --install && python3 scripts/generate-package-assets.py` before the dashboard and `cmd/ws-mcp` suites, and for browser tests export `WS_PLAYWRIGHT_MODULE=$HOME/ws-build/devenv-playwright/node_modules/playwright` and `PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright`. Packages: `go test -race ./internal/wslock ./internal/wslockview ./internal/wslockhistory ./internal/wslockremote`, `go test -race -run 'Lock' ./cmd/ws-mcp`, and targeted `go test -race -run 'TestLock' ./internal/wsdashboard`.
    - Add and run targeted frontend/JS unit or browser tests verifying: (a) visible-row filtering matches rendered rows, including the (3331) collapsed-fold exclusion once both tickets have landed, (b) an unconfigured lane item renders on a `default` slot row with its verbatim name + fallback note, (c) submitting the inline prompt sends `POST /s/<rid>/message` with prompt + base64 `textFiles` trace dump to the active session, (d) an empty prompt submit posts the localized default analysis prompt (equal to the placeholder) with the dump (3512), and (e) a view with zero visible rows posts nothing and shows the inline notice (3513).
    - Run `go vet ./internal/wslock ./internal/wslockview ./internal/wslockhistory ./internal/wslockremote ./internal/wsdashboard ./cmd/ws-mcp` and `GOOS=windows go vet` on the same packages.
+
+### Result (9d89d6b) - 2026-12-11
+
+- **Landed:**
+  - `c34ed41` spine:
+    - `wslock.DefaultLane`, `LaneResolution`, `Profile.Declares` and `Profile.ResolveLane`. The profile falls back only when it declares `default` and the requested lane has no declared spelling; a missing, empty, or malformed profile never falls back (2665).
+    - Additive `omitempty` fields `RequestedLane`/`LaneFallback` on `wslockremote.Control`, the lock wake body, `wslockhistory.Entry`, `wslockview.Details`, and `lockTimelineItem`.
+    - `Control.HoldEntries`, `HoldEntry.EffectiveLane`, and `lockControllerHooks.Resolved`.
+  - `eff9031` controller core:
+    - The profile now loads before `LaneDir`. `ResolveLane` selects `default`'s lock directory and `EffectiveConfig`, and emits `wslock: lane %q is not declared in the lane profile; using lane %q`.
+    - Every existing `lane` field carries the effective pool lane, so Fence/Cancel and slot keys stay on `default`.
+    - Remote: the worker advertises the `lane_fallback` start feature and the controller opts in. The worker reports the effective and requested lane on a state control right after resolution, and keys the queued snapshot by the effective lane. An older controller that does not opt in keeps the ad-hoc lane.
+    - Hold nesting (3511)=b: the pre-SSH `CheckHoldNesting` also matches `EffectiveLane`. The start control carries `HoldEntries` filtered by host and remote root. The worker's `Resolved` hook runs `CheckEffectiveHoldNesting` before any supervisor or waiting record exists; `remoteLockCode` maps the refusal to `hold_nesting` and the controller exits 2. `--hold` records the effective lane.
+  - `18e8616`: `lockWakes.remote` keeps `lane_fallback` sticky across controller-made zero-value stop/cancel controls.
+  - `b97513a` history and dashboard:
+    - `lock_history` gains additive defaulted columns `requested_lane`/`lane_fallback`; `user_version` is unchanged and merge/upsert keep the fallback pair.
+    - Wake ingestion validates the requested lane and clears it when there is no fallback.
+    - `GET /api/locks` items, history rows, and external Fence entries carry the pair on `default` slot keys.
+    - `ai-docs/manuals/release-compatibility.md` row 50 (T0).
+  - `b64e6a1` Lock Monitor:
+    - Rows and tooltips show the verbatim requested lane with a localized default-fallback note.
+    - Inline Analyze prompt bar whose placeholder is the localized default analysis prompt.
+    - Pure TS serializer `frontend/src/lock-trace-dump.ts` (`buildLockTraceDump`), served content-hashed at `/s/lock-trace-dump-<hash>.mjs` through `data-lock-trace-module` and lazily imported.
+    - Visible rows apply `lkMatch`, the time window, and the (3331) collapsed-fold exclusion. Excluded rows are counted in the header. The dump includes lane `capacity`/`base_capacity`, row `tier`, and fallback notices.
+    - Delivery is `POST /s/<rid>/message` with the prompt plus `[Text #1]` and base64 `textFiles` `lock-monitor-trace.md`. An empty prompt sends the placeholder prompt (3512). Zero visible rows show the inline notice and post nothing (3513). A missing `rid` and in-flight double submits are guarded.
+    - 10 `js.lk.*` keys across all 11 locale tables.
+  - `9d89d6b`: the serializer renders each history block once, stops at the byte budget, and joins output once.
+- **Verification:** run on w5090 via `ws/exec.locked` with `WS_*` stripped (`exec_speak-ideology-genetics`, overall exit 0, no failures).
+  - frontend `build.mjs --install`, `generate-package-assets.py`, and `npm run verify`.
+  - `go vet` and `GOOS=windows go vet` on wslock, wslockview, wslockhistory, wslockremote, wsdashboard, cmd/ws-mcp, and wsi18n.
+  - `go test -race` on wslock, wslockview, wslockhistory, wslockremote, and wsi18n: ok.
+  - `go test -race -timeout=30m -run Lock ./cmd/ws-mcp`: ok (548.9s).
+  - Full `go test -race -timeout=60m ./internal/wsdashboard`: ok (2090.3s).
+  - Browser `-run 'TestFrontendLocksNodeSuite|TestLocks'`, including `TestLocksTraceDumpBrowser`: ok (184.9s).
+  - That job synced `b64e6a1`. The TypeScript-only repair `9d89d6b` was re-verified on w5090: build, `npm run verify` 3154/3154, and `TestLocksTraceDumpBrowser|TestLockTrace` passed with 0 skips.
+- **Decisions:**
+  - Remote queued Cancel stays refused by the existing `not_queued` contract. Tests cover remote Fence targeting `default` and local Fence/Cancel on fallback rows, instead of remote queued Cancel.
+  - Remote fallback is gated by the `lane_fallback` start feature, so mixed versions never disagree on the pool lane.
+  - The dump body is English; UI strings are localized. `session_address` is left out of the dump.
+  - The serializer first budgets exact untruncated framing, so every document that fits is kept byte-for-byte. On overflow it drops the oldest cached history blocks against worst-case omission framing.
+- **Review (lite):** `code-review-lite` was clean. `code-review-performance` found one Important issue (unbounded history serialization), fixed in `9d89d6b`.
