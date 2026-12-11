@@ -2,6 +2,15 @@
 
 `exec.locked` serializes heavy builds, tests, and contending jobs through a per-host lock pool. Every MCP `exec.locked` call runs in the `default` pool; the tool schema omits `lane`, and any legacy `lane` argument is accepted and ignored. Omit `profile` for local execution under the local host's `default` pool, or pass `profile` (a named SSH target in `exec.lock_profiles`) to sync files, run under the remote host's `default` pool, and optionally fetch artifacts.
 
+## Call Contract
+
+- **Payload and mode:** exactly one non-whitespace `cmd` (Bash on every OS) or `exe`; `args` requires `exe`. `mode: "hold"` reserves the remote slot while its payload runs locally. Scope holds to active work and release promptly; never hold a slot while idle. It requires `profile` and forbids `sync_dirs`, `sync_excludes`, `sync_mode`, `fetch_paths`, `fetch_dest`, and `job_breakaway`.
+- **Sync and fetch:** `sync_*` and `fetch_*` require `profile`; `fetch_dest` also requires `fetch_paths`. Paths are root-relative. `fetch_dest: "."` and `"./"` normalize to the empty worktree-root prefix; both still require `profile` and `fetch_paths`.
+- **Sync mode:** `sync_mode: "incremental"` (default) reuses the remote workspace and transfers changes; use it for repeated builds and tests. `"ephemeral"` uses a fresh workspace that is removed after the run; use it for clean, isolated verification.
+- **Bounds:** `max_bytes` is an integer preview limit (default `4096`, max `65536`); `timeout_sec` is an integer `0..604800` (`0` disables timeout); `eta` is a Go duration string such as `"1h30m"`.
+- **Working directory:** Relative `cwd` resolves from the session root. For remote locked runs, it maps into the synced remote workspace and must stay inside the session root (`remote cwd must be inside session root`). Unlocked remote probes (`exec.shell`/`exec.run` with `profile`) use the existing remote workspace without syncing or creating it; if that workspace is missing, an omitted `cwd` falls back to the remote root, while a supplied subdirectory `cwd` errors.
+- **Reply lines:** base execution lines are followed by `lock_state`, queued-only `queue_position`, hold-only `mode`, and applicable `profile`, non-normal `priority`, true `exclusive`/`job_breakaway`, `eta`, and positive `timeout_sec` lines. Ended jobs add `lock_outcome`, `fetch_status`, and `fetch_error:` when fetch fails. `fetch_error:` is T0 additive. A non-empty `lock_notice:` remains alongside output, including when a fetch error occurs.
+
 #### Remote SSH Profiles (`exec.lock_profiles`)
 
 Configure SSH targets via `ws/config.tune` with `key: "exec.lock_profiles"`, `scope: "global"` (global-only, lead `session_key` required), and `value` as a JSON-encoded string. Profile names match `^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$` (`"local"` is reserved). Writes reject unknown fields and `null` values.
