@@ -100,7 +100,10 @@ the main checkout. The sublead acquires, owns and releases its worktree with
    the CI-parity environment documented in
    [ws-mcp](../manuals/ws-mcp.md#development-verification), without Playwright.
    Per `pref.local-and-thinkpad-verify-before-ci`, require `CI=1` pre-verification
-   on Mac, ThinkPad Windows and OrbStack Linux before freezing the branch.
+   on Mac, ThinkPad Windows and OrbStack Linux before freezing the branch,
+   including the tiered release-preflight suite and `WS_SHARD_LOG_DIR` isolation
+   in [testing](../manuals/testing.md#tiered-2-vcpu-contention-stress) and
+   [Host and environment isolation](../manuals/testing.md#host-and-environment-isolation).
    Baseline drift needing a code fix uses Fix handoff; Main Lead lands it on
    `develop`, then the launching Lead revalidates the eligible cut. If the cut
    changes before freezing, release the provisional checkout and reacquire
@@ -125,8 +128,10 @@ the main checkout. The sublead acquires, owns and releases its worktree with
    `git diff --name-only <prev-tag>..HEAD -- agents-plugin-tool/`.
    Run targeted `go test -tags=heavy` for those packages (include affected
    consumers when shared inputs change), plus `GOOS=windows go vet ./...`
-   from `agents-plugin-tool`. Full local shard execution is optional;
-   exact-SHA CI below is the authoritative full Ubuntu + Windows gate.
+   from `agents-plugin-tool`. Complete the
+   [release-preflight](../manuals/testing.md#tiered-2-vcpu-contention-stress)
+   verification before triggering production CI; exact-SHA CI below remains the
+   authoritative full Ubuntu + Windows gate.
 9. From `agents-plugin-tool`, require
    `go test -count=1 -run TestReleaseNotes ./internal/wsdashboard`
    for 11-locale parity and copy hygiene.
@@ -165,9 +170,15 @@ For a pre-flight or post-cut CI failure needing a code/test fix:
 ## Pre-Final-Gate CI
 
 Run after Pre-flight and before Final Gate. Before approval, only two
-non-target pushes are authorized: the `release/<version>` staging push below
-and the cross-clone `impl/develop/<fix>` push in Fix handoff step 1. `main`
-and every tag push wait for Final Gate approval.
+non-target branch destinations are authorized for pushing: the
+`release/<version>` staging push below and the cross-clone
+`impl/develop/<fix>` push in Fix handoff step 1. `main` and every tag push wait
+for Final Gate approval.
+
+**2-Run CI Cap:** A release attempt allows at most **2 production CI runs**:
+Run 1 on `<release-head>` after full local 3-OS preflight, and at most one
+Fix-handoff cherry-pick, staging re-push, and rerun (Run 2) if Run 1 uncovers a
+genuine issue. Never use production CI as an iterative debugging loop.
 
 1. `git push --force-with-lease origin release/<version>`.
    To replace a confirmed abandoned attempt, first fetch its remote branch and
@@ -187,8 +198,23 @@ and every tag push wait for Final Gate approval.
    With **yes**, also confirm both named Ubuntu/Windows long legs exist and
    succeeded: the verdict requires them only when `long_tests=true` was
    dispatched, so a reused run must have been dispatched with long tests.
-   Failed, cancelled, timed-out, or missing verdict stops publication;
-   use Fix handoff for failures needing code fixes.
+   A failed, cancelled, timed-out, or missing verdict stops publication:
+   - **Run 1 failure:** resolve via Fix handoff, update `<release-head>`, and
+     re-push `release/<version>` for at most Run 2.
+   - **Run 2 failure (no blind Run 3):** do NOT launch a 3rd CI run blindly.
+     Dispatch an `xlarge` read-only `explore` investigation to disprove whether
+     the failure affects the shipped production binary or runtime.
+     - **Eligible exception scope:** only pure test-code defects (`*_test.*`)
+       and CI harness/script defects excluded from shipped production binaries
+       (e.g., `agents-plugin-tool/scripts/ci-test-shard.sh`,
+       `.github/workflows/`) qualify, under the exact same rigorous disproof bar
+       (source-backed evidence proving shipped binaries and runtime are
+       completely unaffected).
+     - **Gate rule:** if `xlarge explore` cannot prove 100% test-only or
+       CI-harness-only isolation, halt the release and fix properly. Even when
+       `xlarge explore` proves complete isolation, NEVER auto-bypass the gate:
+       escalate to Final Gate with the full disproof report attached and
+       require explicit Owner approval to publish.
 
 ## Build
 
@@ -205,19 +231,26 @@ installer compatibility and native acceptance.
 ## Tag
 
 Format: runtime.json's `v<version>` on `<release-head>`. Push: yes, in Publish
-only after exact-SHA CI GREEN, Final Gate approval and main promotion.
+only after CI Gate clearance (exact-SHA CI GREEN, or Owner-approved Run 2
+disproof exception), Final Gate approval and main promotion.
 
 ## Publish
 
-**Final Gate:** strictly after GHA CI GREEN on exact `<release-head>`, return
-`ask-user` to the launching Lead showing version, tag, cut, branch, exact
-`<release-head>`, CI run and remaining sequence: main ff-only promotion,
+**Final Gate:** strictly after GHA CI GREEN on exact `<release-head>`—or under
+the Run 2 failure exception with the full `xlarge explore` disproof report
+attached alongside the failed Run 2 link—return `ask-user` to the launching Lead
+showing version, tag, cut, branch, exact `<release-head>`, CI run (plus any
+Run 2 disproof report), and remaining sequence: main ff-only promotion,
 `git tag v<version> <release-head>`, `git push origin main`,
 `git push origin v<version>`, release watch, merge-back handoff and scoped cleanup.
 The launching Lead reviews the post-cut delta and relays Owner's explicit
 approval: `Approved: <release-head SHA>; scope: <publish sequence>` matching
 that sequence. Main Lead relays it when it launched the sublead; otherwise
 the launching peer Lead forwards it, matching the packet route.
+Even when `xlarge explore` proves a Run 2 failure is 100% test-only or
+CI-harness-only, NEVER auto-bypass Final Gate: explicit Owner approval is
+required to proceed with publishing (otherwise halt the release and fix
+properly).
 Any change to `<release-head>` before the last publish push voids approval;
 rerun affected checks and CI, and return for fresh approval of the new head.
 
