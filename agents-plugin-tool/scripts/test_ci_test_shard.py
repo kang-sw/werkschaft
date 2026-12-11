@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).with_name("ci-test-shard.sh").resolve()
 
 
 class ShardBoundaryTest(unittest.TestCase):
-    def run_case(self, body, timeout="1s", expected=0, extra_env=None, go_prefix=""):
+    def run_case(self, body, timeout="1s", expected=0, extra_env=None, go_prefix="", selector=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "internal/wsagent").mkdir(parents=True)
@@ -37,14 +37,15 @@ exit 2
             env.update(extra_env or {})
             try:
                 out = subprocess.run(
-                    ["/bin/bash", str(target), "wsagent", "0", "1", "-timeout", timeout],
+                    ["/bin/bash", str(target)] + (selector or ["wsagent", "0", "1"]) + ["-timeout", timeout],
                     env=env, capture_output=True, text=True, timeout=75)
                 self.assertEqual(out.returncode, expected, out.stdout + out.stderr)
                 if not go_prefix and expected != 124:
                     self.assertIn("captured-output", out.stdout)
                 logs = root / "logs"
                 self.assertTrue((logs / "shard.log").exists())
-                self.assertTrue(list(logs.glob("discovery-*.log")))
+                if selector is None:
+                    self.assertTrue(list(logs.glob("discovery-*.log")))
                 self.assertIn("elapsed=", out.stderr)
                 if not go_prefix and "compilation" in out.stderr:
                     self.assertTrue(list(logs.glob("compilation-*.log")))
@@ -74,6 +75,31 @@ exit 2
             "echo captured-output\nsleep 1\nexit 7\n", expected=7)
         self.assertIn("batch 2 start", out)
         self.assertNotIn("WATCHDOG TIMEOUT", out)
+
+    def test_ordinary_exit_124_continues(self):
+        out = self.run_case("echo captured-output\nexit 124\n", expected=124)
+        self.assertIn("batch 2 start", out)
+        self.assertNotIn("WATCHDOG TIMEOUT", out)
+
+    def test_go_env_deadline(self):
+        out = self.run_case("", expected=124,
+                            extra_env={"WS_SHARD_DEADLINE_SEC": "4"},
+                            go_prefix='case "$*" in "env GOEXE") sleep 120 ;; esac\n')
+        self.assertIn("SHARD DEADLINE EXCEEDED", out)
+        self.assertIn("WATCHDOG TIMEOUT go env GOEXE", out)
+        self.assertNotIn("compilation", out)
+
+    def test_go_list_deadline(self):
+        out = self.run_case("", expected=124, selector=["all"],
+                            extra_env={"WS_SHARD_DEADLINE_SEC": "2"},
+                            go_prefix='case "$*" in list*) sleep 120 ;; esac\n')
+        self.assertIn("SHARD DEADLINE EXCEEDED", out)
+        self.assertIn("WATCHDOG TIMEOUT package discovery", out)
+
+    def test_long_default_budget(self):
+        out = self.run_case("", selector=["long"],
+                            go_prefix='case "$*" in test*) echo captured-output; exit 0 ;; esac\n')
+        self.assertIn("watchdog=1320s", out)
 
     def test_timeout_branch_never_waits(self):
         source = SCRIPT.read_text()
