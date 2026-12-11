@@ -46,7 +46,7 @@ func TestHoldContextParseAppendAndNesting(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, err = ParseHoldContext(raw)
-	if err != nil || len(entries) != 2 || entries[0].LeaseID != "lease" || entries[1] != second {
+	if err != nil || len(entries) != 2 || entries[0].LeaseID != "lease" || entries[1] != (HoldEntry{Profile: second.Profile, Host: second.Host, RemoteRoot: second.RemoteRoot, Lane: second.Lane, EffectiveLane: second.Lane, LeaseID: second.LeaseID}) {
 		t.Fatal(entries, err)
 	}
 }
@@ -64,5 +64,49 @@ func TestHoldContextMalformed(t *testing.T) {
 				t.Fatal("guard ignored malformed context")
 			}
 		})
+	}
+}
+
+func TestHoldContextEffectiveLane(t *testing.T) {
+	for _, effective := range []string{"", "DEFAULT"} {
+		e := HoldEntry{Profile: "p", Host: "h", RemoteRoot: "/r", Lane: "heavy", EffectiveLane: effective, LeaseID: "lease"}
+		raw, err := AppendHoldContext("", e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := ParseHoldContext(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "default"
+		if effective == "" {
+			want = "heavy"
+		}
+		if entries[0].EffectiveLane != want {
+			t.Fatal(entries)
+		}
+		for _, lane := range []string{"heavy", want} {
+			var nested *HoldNestingError
+			if err := CheckHoldNesting(entries, "h", "/r", lane); !errors.As(err, &nested) {
+				t.Fatal(lane, err)
+			}
+		}
+		var nested *HoldNestingError
+		if err := CheckEffectiveHoldNesting(entries, want); !errors.As(err, &nested) {
+			t.Fatal(err)
+		}
+		if err := CheckEffectiveHoldNesting(entries, "light"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Entries from older controllers omit effective_lane and compare by lane.
+	if err := CheckEffectiveHoldNesting([]HoldEntry{{Lane: "default"}}, "default"); err == nil {
+		t.Fatal("legacy entry ignored")
+	}
+	if err := CheckEffectiveHoldNesting(nil, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseHoldContext(`[{"profile":"p","host":"h","remote_root":"/r","lane":"heavy","effective_lane":"../bad","lease_id":"l"}]`); err == nil {
+		t.Fatal("accepted invalid effective lane")
 	}
 }

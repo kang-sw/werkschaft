@@ -273,6 +273,13 @@ func (w *lockWakes) lease(lease *wslock.Lease) {
 func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if m.Lane != "" {
+		w.body.Lane = m.Lane
+	}
+	if m.RequestedLane != "" {
+		w.body.RequestedLane = m.RequestedLane
+	}
+	w.body.LaneFallback = m.LaneFallback
 	if m.Tier != "" {
 		w.body.Tier = m.Tier
 	}
@@ -309,6 +316,9 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		Holder   json.RawMessage `json:"holder"`
 		Lanes    json.RawMessage `json:"lanes"`
 
+		Lane                string `json:"lane,omitempty"`
+		RequestedLane       string `json:"requested_lane,omitempty"`
+		LaneFallback        bool   `json:"lane_fallback,omitempty"`
 		Tier                string `json:"tier,omitempty"`
 		BaseCapacity        int    `json:"base_capacity,omitempty"`
 		Capacity            int    `json:"capacity,omitempty"`
@@ -323,6 +333,13 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		GuardProcess        string `json:"guard_process,omitempty"`
 	}
 	_ = json.Unmarshal(w.body.Remote, &last)
+	if m.Lane != "" {
+		last.Lane = m.Lane
+	}
+	if m.RequestedLane != "" {
+		last.RequestedLane = m.RequestedLane
+	}
+	last.LaneFallback = m.LaneFallback
 	if m.Tier != "" {
 		last.Tier = m.Tier
 	}

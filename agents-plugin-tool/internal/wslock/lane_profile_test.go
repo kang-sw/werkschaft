@@ -181,3 +181,61 @@ func TestProfileEffectiveLane(t *testing.T) {
 		t.Fatalf("invalid lane = (%+v, %q), want defaults + error notice", badCfg, badNotice)
 	}
 }
+
+func TestProfileResolveLane(t *testing.T) {
+	for _, tc := range []struct {
+		name, data, requested, lane string
+		fallback, loadNotice        bool
+	}{
+		{"static", `{"lanes":{"default":{"max_concurrent":3,"nice":7,"cpu_affinity":"all","job_breakaway":true}}}`, "heavy", "default", true, false},
+		{"elastic", `{"lanes":{"default":{"max_concurrent":2,"elastic":{"max_slots":6,"nice_step":3},"nice":7,"cpu_affinity":"p_cores","job_breakaway":true}}}`, "heavy", "default", true, false},
+		{"declared", `{"lanes":{"default":{},"heavy":{"max_concurrent":4}}}`, "heavy", "heavy", false, false},
+		{"case_alias", `{"lanes":{"DEFAULT":{},"HEAVY":{"max_concurrent":4}}}`, "HeAvY", "heavy", false, false},
+		{"default", `{"lanes":{"default":{}}}`, "default", "default", false, false},
+		{"default_undeclared", `{}`, "default", "default", false, false},
+		{"missing", "", "heavy", "heavy", false, false},
+		{"empty", `{}`, "heavy", "heavy", false, false},
+		{"empty_lanes", `{"lanes":{}}`, "heavy", "heavy", false, false},
+		{"malformed", `{"lanes":{"default":{}},`, "heavy", "heavy", false, true},
+		{"wrong_shape", `{"lanes":{"default":{"max_concurrent":"two"}}}`, "heavy", "heavy", false, true},
+		{"without_default", `{"lanes":{"light":{}}}`, "heavy", "heavy", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "profile.json")
+			if tc.name != "missing" {
+				if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, loadNotice := LoadProfile(path)
+			if (loadNotice != "") != tc.loadNotice {
+				t.Fatalf("load notice=%q", loadNotice)
+			}
+			res, notice := p.ResolveLane(tc.requested)
+			if res.Lane != tc.lane || res.Fallback != tc.fallback || res.Requested != strings.ToLower(tc.requested) {
+				t.Fatalf("resolution=%+v", res)
+			}
+			want, _ := p.EffectiveLane(tc.lane)
+			if !reflect.DeepEqual(res.Config, want) {
+				t.Fatalf("config=%+v want=%+v", res.Config, want)
+			}
+			if tc.fallback {
+				if !strings.Contains(notice, `"heavy"`) || !strings.Contains(notice, `"default"`) {
+					t.Fatal(notice)
+				}
+				capacity, base, affinity := 3, 3, CPUAffinityAll
+				if tc.name == "elastic" {
+					capacity, base, affinity = 6, 2, CPUAffinityPCores
+				}
+				if res.Config.Capacity() != capacity || res.Config.MaxConcurrent != base || res.Config.Nice != 7 || res.Config.CPUAffinity != affinity || !res.Config.JobBreakaway {
+					t.Fatalf("config=%+v", res.Config)
+				}
+				if tc.name == "elastic" && (res.Config.Elastic == nil || res.Config.SlotNice(2) != 13) {
+					t.Fatal(res.Config)
+				}
+			} else if notice != "" {
+				t.Fatal(notice)
+			}
+		})
+	}
+}

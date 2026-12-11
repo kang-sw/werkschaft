@@ -250,6 +250,28 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		PruneTTLHours: p.EffectivePruneTTLHours(), PruneMaxBytes: p.PruneMaxBytes,
 		Excludes: excludes, SyncDriver: p.EffectiveSyncDriver(), SymlinkPolicy: p.EffectiveSymlinkPolicy(), StdinOpen: opts.Stdin != nil}
+	if !opts.Remote.Probe {
+		environ := opts.Env
+		if environ == nil {
+			environ = os.Environ()
+		}
+		raw := ""
+		for _, v := range environ {
+			k, value, _ := strings.Cut(v, "=")
+			if strings.EqualFold(k, wslockremote.HoldContextEnv) {
+				raw = value
+			}
+		}
+		entries, err := wslockremote.ParseHoldContext(raw)
+		if err != nil {
+			return p, s, err
+		}
+		for _, e := range entries {
+			if e.Host == p.Host && e.RemoteRoot == p.RemoteRoot {
+				s.HoldEntries = append(s.HoldEntries, e)
+			}
+		}
+	}
 	s.GuardProcesses = append([]string(nil), p.GuardProcesses...)
 	s.GuardOverrideFile = p.GuardOverrideFile
 	if !opts.Remote.Hold {

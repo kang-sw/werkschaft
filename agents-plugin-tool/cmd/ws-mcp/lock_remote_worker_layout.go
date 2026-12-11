@@ -189,6 +189,10 @@ func remoteGoFlagsTrimpath(flags string) bool {
 }
 
 func remoteLockCode(err error) string {
+	var nested *wslockremote.HoldNestingError
+	if errors.As(err, &nested) {
+		return "hold_nesting"
+	}
 	if errors.Is(err, wslock.ErrAccessDenied) || errors.Is(err, os.ErrPermission) {
 		return "access_denied"
 	}

@@ -28,6 +28,7 @@ type lockControllerOptions struct {
 	Remote                                   lockRemoteOptions
 	Lane, ETA, Domain, LockRoot, ProfileFile string
 	Priority                                 string
+	DisableLaneFallback                      bool
 	Exclusive, JobBreakaway                  bool
 	Executable, Cwd                          string
 	Env                                      []string
@@ -337,10 +338,6 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			return fail(2, err)
 		}
 	}
-	laneDir, err := wslock.LaneDir(opts.LockRoot, opts.Lane)
-	if err != nil {
-		return fail(2, err)
-	}
 	if opts.ProfileFile == "" {
 		opts.ProfileFile, err = wslock.ProfilePath()
 		if err != nil {
@@ -348,7 +345,25 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		}
 	}
 	profile, loadNotice := wslock.LoadProfile(opts.ProfileFile)
-	effective, laneNotice := profile.EffectiveLane(opts.Lane)
+	var res wslock.LaneResolution
+	var laneNotice string
+	if opts.DisableLaneFallback {
+		res = wslock.LaneResolution{Requested: opts.Lane, Lane: opts.Lane}
+		res.Config, laneNotice = profile.EffectiveLane(opts.Lane)
+	} else {
+		res, laneNotice = profile.ResolveLane(opts.Lane)
+	}
+	opts.Lane = res.Lane
+	if hooks.Resolved != nil {
+		if err := hooks.Resolved(res); err != nil {
+			return fail(2, err)
+		}
+	}
+	laneDir, err := wslock.LaneDir(opts.LockRoot, res.Lane)
+	if err != nil {
+		return fail(2, err)
+	}
+	effective := res.Config
 	effectiveBreakaway := effective.JobBreakaway || opts.JobBreakaway
 	notice := joinLockNotices(loadNotice, laneNotice)
 	if opts.Executable == "" {
@@ -372,6 +387,12 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}()
 
 	wakes := newLockWakes(opts, notice)
+	if res.Fallback {
+		wakes.mu.Lock()
+		wakes.body.RequestedLane = res.Requested
+		wakes.body.LaneFallback = true
+		wakes.mu.Unlock()
+	}
 	defer wakes.close()
 	cmd := exec.Command(opts.Executable, append([]string{"lock-supervisor", "--"}, opts.Payload...)...)
 	cmd.Dir, cmd.Env = opts.Cwd, opts.Env
