@@ -502,6 +502,9 @@
     },
     "261211-feat-session-rail-cross-workspace-move": {
       "registered_at": "2026-12-11T12:27:07Z"
+    },
+    "261212-feat-companion-canonical-model-picker": {
+      "registered_at": "2026-12-11T23:11:15Z"
     }
   }
 }
