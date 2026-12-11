@@ -691,6 +691,11 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					localDone = heldLocal.done
 				case "syncing":
 					syncPlan.RemoteWorkdir = m.WorkDir
+					// A worker that promoted a concurrent incremental job reports the
+					// private workdir above; drivers and WS_SYNC_MODE hooks follow it.
+					if m.EffectiveSyncMode == wslockremote.SyncModeEphemeral {
+						syncPlan.SyncMode = m.EffectiveSyncMode
+					}
 					if start.TimeoutSec > 0 {
 						syncPlan.Deadline = time.Now().Add(time.Duration(start.TimeoutSec) * time.Second)
 					}

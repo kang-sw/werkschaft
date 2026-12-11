@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8f4b302debe50244
 sage-review-design-reviewed: 8f4b302debe50244
+completed: 2026-12-11
 ---
 
 # Auto-Promote Concurrent Same-Worktree `exec.locked` Incremental Jobs to Ephemeral
@@ -97,3 +98,21 @@ Verification expectations:
   5. Payload-side late binding: a promoted job's payload process runs with cwd and `WS_SYS_LOCK_WORK_DIR` inside the promoted ephemeral directory, never the shared incremental directory.
   6. Remote prune regression tests confirm claim and payload lock files under `.ws-prune/` do not interfere with prune sweeps or crash-TTL reclamation.
 - Remote verification via `w5090` (`go test -race -count=1 ./cmd/ws-mcp/... ./internal/wslock/... ./internal/wslockremote/... ./internal/mcp/...`).
+
+### Result (d2da520c06) - 2026-12-11
+
+- **Landed:**
+  - Spine `8819bca0df`: additive `wslockremote.Control.EffectiveSyncMode` (`effective_sync_mode`, syncing frame only, T0); `lockControllerHooks.StartPayload` mutates the `wslock.StartGatePayload` right before the gate opens; the controller applies only `ephemeral` to `syncPlan.SyncMode` / `WS_SYNC_MODE`; `remoteWorkspaceSidecar` factored out of `remoteWorkspaceTouch` (shared `.ws-prune` ensure + `remotePruneConfined` checks); claim contracts in `cmd/ws-mcp/lock_remote_claim.go`.
+  - Implementation `152e55b887` (+ comment fix `a083fb3907`): non-blocking claim locks (Unix `flock` with `O_NOFOLLOW`, `O_CLOEXEC` except the adapter; Windows no-follow `CreateFile` + `LockFileEx`, reparse/non-regular refused). After the preSyncCheck guard and before the syncing window, the worker takes `.ws-prune/<WorktreeKey>__<Lane>.inuse.lock`, then probes `.inuse.payload.lock`; contention, claim I/O errors, or (on Windows) effective `job_breakaway` promote through `remoteLayout(ephemeral)`, update `r.work` under the run mutex, send the `ControlNotice`, and mark the syncing frame `effective_sync_mode: "ephemeral"`. The probe is released right before the gate opens; the claim is released and the promoted dir removed in a worker defer that runs after session close and fetch. The promoted workdir/cwd is late-bound through start-gate env (`WS_SYS_LOCK_WORK_DIR` plus private `WS_LOCK_REMOTE_PAYLOAD_ROOT` / `_CWD`); an unpromoted job's adapter re-takes the payload lock non-blocking from private `WS_LOCK_REMOTE_PAYLOAD_LOCK`, exits 126 on contention, and on Unix hands it to the payload as fd 3 (`cmd.ExtraFiles`). Private keys are stripped from the payload env and from `remoteEnv`.
+  - Tests `d2da520c06`: 17 tests (`TestRemoteClaim*`, `TestPruneRemoteClaim*`, controller effective-mode propagation through a real external sync hook, `Control` JSON round-trip/omitempty) covering verification items 1-6, including three-worker disjoint promotion with post-fetch cleanup, explicit-ephemeral bypass, cancel/prepare-failure release, adapter contention/override/private env, Unix fd-3 descendant inheritance and orphan contention, prune accounting, and Windows-only breakaway promotion and worker-death containment.
+- **Verification:**
+  - w5090 `go test -race -count=1 -timeout=60m ./cmd/ws-mcp/... ./internal/wslock/... ./internal/wslockremote/... ./internal/mcp/...`: `cmd/ws-mcp` ok (1242.9s), `internal/wslock` ok (48.2s), `internal/wslockremote` ok (102.6s), `internal/mcp/toolgen` ok; `internal/mcp` failed only `TestHarnessWordingGolden`, which is pre-existing at base `6cb29b5f1c` (explore wording changed in `426962b68a` without a golden update; fixed on `develop` by `b79650b2b9`) and outside this diff. No data-race reports.
+  - Local Windows-only exception: `go test -count=1 -run '^TestRemoteClaimWindows' ./cmd/ws-mcp/` 3 passes; `GOOS=windows|linux|darwin go vet ./cmd/ws-mcp/` clean, 0 warnings.
+  - Review (lite): `code-review-lite` and `code-review-performance:medium`, both clean with no findings.
+- **Decisions:**
+  - Decision `(3553)` is realized through the existing `StartGatePayload.Env` map (merged case-insensitively by the supervisor), so `internal/wslock` needed no new field.
+  - Claim I/O errors promote instead of failing the job; the claim is taken before the probe so a contended job never touches the payload lock.
+  - Promoted jobs keep the supervisor cwd in the shared dir; only the adapter changes into the promoted dir (the shared dir exists and stays live-shielded).
+  - A concurrent incremental job that also skips sync is promoted to an empty ephemeral dir, as scoped.
+  - Unix inheritance uses `cmd.ExtraFiles` (fd 3) because `exec.Cmd` only guarantees standard descriptors and `ExtraFiles` to the child.
+- **Known unrelated failure:** `agents-plugin-tool/internal/werk/direct_file_approval_test.go:30,34` trips `TestWindowsTestStaticGuards` (raw `filepath.EvalSymlinks(t.TempDir())`); pre-existing, not touched here.
