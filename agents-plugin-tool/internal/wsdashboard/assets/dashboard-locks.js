@@ -213,7 +213,7 @@
     if (filter === "fail" && !(kind === "history" && (o === "fail" || o === "timeout"))) return false;
     q = (q || "").trim().toLowerCase();
     if (!q) return true;
-    var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.lane, it.notice, it.reason, it.priority === "user" ? "user" : "", it.exclusive ? "exclusive" : "", it.job_breakaway ? "breakaway" : "", it.exit_code != null ? "exit " + it.exit_code : ""];
+    var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.lane, it.requested_lane, it.notice, it.reason, it.priority === "user" ? "user" : "", it.exclusive ? "exclusive" : "", it.job_breakaway ? "breakaway" : "", it.exit_code != null ? "exit " + it.exit_code : ""];
     if (kind !== "history") parts.push(it.session_address);
     var sp = it.session_path;
     if (sp) parts.push(sp.root_dir, sp.branch, sp.worktree, sp.lead_label, (sp.subagents || []).join("\n"));
@@ -233,6 +233,40 @@
     var t = 0;
     list.forEach(function (q) { if (q.enqueued_at && (!t || q.enqueued_at < t)) t = q.enqueued_at; });
     return t;
+  }
+  function lkFallbackLane(it) {
+    return it && it.lane_fallback && it.requested_lane ? String(it.requested_lane) : "";
+  }
+  function lkFallbackText(it, t) {
+    var req = lkFallbackLane(it);
+    if (!req) return "";
+    var tr = t || (typeof lkT === "function" ? lkT : function (k) { return k; });
+    return req + " · " + tr("js.lk.lane.fallback");
+  }
+  // Matches lkHostGroup / lkRetiredFold: true when a slot row (or every row of
+  // a retired-only host) is hidden inside a collapsed retired fold.
+  function lkIsSlotHidden(view, folds, hostId, slotKey) {
+    var hosts = view && view.hosts || [], h = null, i;
+    for (i = 0; i < hosts.length; i++) if (hosts[i] && hosts[i].id === hostId) { h = hosts[i]; break; }
+    if (!h || (folds && folds[h.id])) return false;
+    if (h.retired) return true;
+    if (slotKey == null) return false;
+    var slots = h.slots || [];
+    for (i = 0; i < slots.length; i++) if (slots[i] && slots[i].key === slotKey) return !!slots[i].retired;
+    return false;
+  }
+  var LK_MSG_ID_RE = /^[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[0-9a-f]{8}$/;
+  function lkAnalyzeValidReply(res) {
+    return !!(res && typeof res === "object" && typeof res.id === "string" && LK_MSG_ID_RE.test(res.id) && res.textFiles === 1);
+  }
+  function lkEncodeUtf8Base64(text) {
+    var bytes = typeof encodeUTF8 === "function" ? encodeUTF8(text) : new TextEncoder().encode(String(text || ""));
+    if (typeof bytesToBase64 === "function") return bytesToBase64(bytes);
+    var out = "", i;
+    for (i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 0x8000, bytes.length)));
+    if (typeof btoa === "function") return btoa(out);
+    if (typeof Buffer === "function") return Buffer.from(bytes).toString("base64");
+    return "";
   }
   // --- end lk pure helpers
 
@@ -479,7 +513,8 @@
   // live: whichever landed last. folds: host id -> true while its retired
   // slot fold is expanded (collapsed by default).
   var lk = { view: null, pill: null, live: null, folds: Object.create(null), rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
-    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false };
+    metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false,
+    analyzeBusy: false, traceModUrl: "", traceModPromise: null };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
   function lkEl(tag, cls, text) {
@@ -726,6 +761,125 @@
     b.textContent = text || "";
     lkAttr(b, "data-tone", tone || "warn");
   }
+  function lkAnalyzeStatus(text, tone) {
+    var s = lk.E && lk.E.analyzeStatus;
+    if (!s) return;
+    s.hidden = !text;
+    s.textContent = text || "";
+    lkAttr(s, "data-tone", tone || "");
+  }
+  function lkAnalyzeSync() {
+    var E = lk.E;
+    if (!E || !E.analyzeBtn) return;
+    E.analyzeBtn.disabled = !!lk.analyzeBusy;
+    lkAttr(E.analyzeBtn, "aria-busy", String(!!lk.analyzeBusy));
+    lkSetText(E.analyzeBtn, lkT(lk.analyzeBusy ? "js.lk.analyze.sending" : "js.lk.analyze.btn"));
+  }
+  function lkLoadTraceModule(modUrl) {
+    if (lk.traceModPromise && lk.traceModUrl === modUrl) return lk.traceModPromise;
+    lk.traceModUrl = modUrl;
+    lk.traceModPromise = import(modUrl).catch(function (err) {
+      if (lk.traceModUrl === modUrl) { lk.traceModPromise = null; lk.traceModUrl = ""; }
+      throw err;
+    });
+    return lk.traceModPromise;
+  }
+  function lkAnalyzeSubmit() {
+    var E = lk.E;
+    if (!E || lk.analyzeBusy) return;
+    if (typeof assetsSkewed !== "undefined" && assetsSkewed) {
+      lkAnalyzeStatus(lkT("js.textfile.skew.reload"), "warn");
+      return;
+    }
+    var rid = (document.documentElement.getAttribute("data-rid") || "").trim();
+    if (!rid) {
+      lkAnalyzeStatus(lkT("js.lk.analyze.nosession"), "fail");
+      return;
+    }
+    var view = lk.view;
+    if (!view || view.error) {
+      lkAnalyzeStatus(lkT("js.lk.analyze.empty"), "warn");
+      return;
+    }
+    var modUrl = (document.documentElement.getAttribute("data-lock-trace-module") || "").trim();
+    if (!modUrl) {
+      lkAnalyzeStatus(lkT("js.lk.analyze.modfail"), "fail");
+      return;
+    }
+    lk.analyzeBusy = true;
+    lkAnalyzeSync();
+    lkAnalyzeStatus(lkT("js.lk.analyze.sending"), "info");
+    lkLoadTraceModule(modUrl).then(function (mod) {
+      if (!mod || typeof mod.buildLockTraceDump !== "function") {
+        lkAnalyzeStatus(lkT("js.lk.analyze.modfail"), "fail");
+        return;
+      }
+      var curView = lk.view;
+      if (!curView || curView.error) {
+        lkAnalyzeStatus(lkT("js.lk.analyze.empty"), "warn");
+        return;
+      }
+      var b = lkCurView();
+      var dump = mod.buildLockTraceDump({
+        view: curView,
+        filter: lk.filter,
+        q: lk.q,
+        from: b.viewStart,
+        to: b.viewEnd,
+        follow: b.follow,
+        sel: lk.sel,
+        now: b.now,
+        match: function (kind, item, hostName) { return lkMatch(lk.filter, lk.q, kind, item, hostName); },
+        hidden: function (hostId, slotKey) { return lkIsSlotHidden(curView, lk.folds, hostId, slotKey); }
+      });
+      if (!dump || !dump.rows) {
+        lkAnalyzeStatus(lkT("js.lk.analyze.empty"), "warn");
+        return;
+      }
+      var raw = E.analyzeInput ? E.analyzeInput.value : "";
+      var prompt = raw.trim() || lkT("js.lk.analyze.placeholder");
+      var body = {
+        utcOffsetMinutes: -new Date().getTimezoneOffset(),
+        text: prompt + "\n\n[Text #1]",
+        chips: [],
+        topics: [],
+        mentions: [],
+        textFiles: [{ name: dump.name || "lock-monitor-trace.md", data: lkEncodeUtf8Base64(dump.text), n: 1 }]
+      };
+      return fetch("/s/" + encodeURIComponent(rid) + "/message", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        if (!r.ok) {
+          return r.text().catch(function () { return ""; }).then(function (txt) {
+            return { ok: false, error: (txt || "").trim() || ("HTTP " + r.status) };
+          });
+        }
+        return r.json().catch(function () { return null; }).then(function (res) {
+          if (lkAnalyzeValidReply(res)) return { ok: true };
+          return { ok: false, error: "unexpected response" };
+        });
+      }, function (err) {
+        return { ok: false, error: (err && err.message) || "network error" };
+      }).then(function (outcome) {
+        if (outcome.ok) {
+          if (E.analyzeInput) E.analyzeInput.value = "";
+          lkAnalyzeStatus(lkT("js.lk.analyze.sent"), "ok");
+        } else {
+          lkAnalyzeStatus(lkT("js.lk.analyze.fail", outcome.error), "fail");
+        }
+      });
+    }, function () {
+      lkAnalyzeStatus(lkT("js.lk.analyze.modfail"), "fail");
+    }).catch(function (err) {
+      lkAnalyzeStatus(lkT("js.lk.analyze.fail", (err && err.message) || "error"), "fail");
+    }).then(function () {
+      lk.analyzeBusy = false;
+      lkAnalyzeSync();
+    });
+  }
   // Open the holder's session page. The modal closes first: an in-page route
   // change would otherwise leave it covering the new view.
   function lkJump(it) {
@@ -776,6 +930,8 @@
     lk.E.backdrop.hidden = false;
     lkAttr(lkTrig, "aria-expanded", "true");
     lkBanner("");
+    if (!lk.analyzeBusy) lkAnalyzeStatus("");
+    lkAnalyzeSync();
     lkRender();
     lkLoad();
     lkTimerSync();

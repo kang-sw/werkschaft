@@ -323,6 +323,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "lock-trace-dump-") {
+		if name, data := lockTraceAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "board-json-") {
 		if name, data := boardJSONAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

@@ -328,3 +328,11 @@ func TestLocksTelemetryBrowser(t *testing.T) {
 	t.Setenv("WS_LOCKS_TELEMETRY_ONLY", "1")
 	TestLocksTimelineBrowser(t)
 }
+
+// TestLocksTraceDumpBrowser verifies fallback lane annotations, the inline
+// Analyze bar, visible-row trace serialization, and POST /s/<rid>/message
+// submission in Chromium.
+func TestLocksTraceDumpBrowser(t *testing.T) {
+	t.Setenv("WS_LOCKS_TRACE_DUMP_ONLY", "1")
+	TestLocksTimelineBrowser(t)
+}

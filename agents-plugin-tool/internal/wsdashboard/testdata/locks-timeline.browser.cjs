@@ -33,7 +33,7 @@ const IDLE = { rev: 1, can_fence: true, summary: { active: 0, remote_active: 0, 
     { id: 'builder', name: 'builder', domain: 'remote', status: 'idle', slots: [{ key: 'heavy', lane: 'heavy' }, { key: 'light', lane: 'light' }] }],
   active: [], queued: [], history: [] };
 
-async function openPage(browser, { theme, vp, idle, metrics, lang = 'en' }) {
+async function openPage(browser, { theme, vp, idle, metrics, locksView, lang = 'en' }) {
   const context = await browser.newContext({ viewport: VP[vp], colorScheme: theme, permissions: ['clipboard-read', 'clipboard-write'] });
   await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }, { name: 'ws_dashboard_lang', value: lang, url: base }]);
   await context.addInitScript(() => {
@@ -55,6 +55,10 @@ async function openPage(browser, { theme, vp, idle, metrics, lang = 'en' }) {
   await context.route('**/*', route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== base) return route.abort();
+    if (locksView && url.pathname === '/api/locks' && req.method() === 'GET') {
+      const payload = typeof locksView === 'function' ? locksView(url.searchParams) : locksView;
+      return route.fulfill({ json: payload, headers: { 'Cache-Control': 'no-store' } });
+    }
     if (idle && url.pathname === '/api/locks' && req.method() === 'GET') return route.fulfill({ json: IDLE, headers: { 'Cache-Control': 'no-store' } });
     if (metrics && url.pathname === '/api/locks/metrics') {
       return route.fulfill({ status: metrics.status, json: metrics.payload || {}, headers: { 'Cache-Control': 'no-store' } });
@@ -1043,9 +1047,297 @@ async function mockupShots(browser) {
   }
 }
 
+async function traceDumpRun(browser) {
+  const now = Date.now(), min = 60000;
+  const fixture = {
+    rev: 9,
+    can_fence: true,
+    summary: { active: 1, remote_active: 0, queued: 1, has_suspect: false, has_fencing: false },
+    hosts: [
+      {
+        id: 'local',
+        name: 'Local',
+        domain: 'local',
+        status: 'online',
+        slots: [
+          { key: 'default', lane: 'default', capacity: 1 },
+          { key: 'legacy', lane: 'legacy', capacity: 1, retired: true },
+        ],
+      },
+      {
+        id: 'oldbox',
+        name: 'oldbox',
+        domain: 'remote',
+        status: 'idle',
+        retired: true,
+        slots: [{ key: 'default', lane: 'default', capacity: 1, retired: true }],
+      },
+    ],
+    active: [
+      {
+        attempt_id: 'att-active-fb',
+        host_id: 'local',
+        slot: 'default',
+        lane: 'default',
+        requested_lane: 'heavy',
+        lane_fallback: true,
+        state: 'running',
+        enqueued_at: now - 8 * min,
+        started_at: now - 6 * min,
+        command: 'go test ./pkg/alpha',
+        cwd: '/work/alpha',
+        owner: 'livesession',
+        exec_id: 'exec_fb_run',
+      },
+    ],
+    queued: [
+      {
+        attempt_id: 'att-queued-fb',
+        host_id: 'local',
+        slot: 'default',
+        lane: 'default',
+        requested_lane: 'heavy',
+        lane_fallback: true,
+        state: 'queued',
+        queue_position: 1,
+        enqueued_at: now - 3 * min,
+        command: 'go test ./pkg/beta',
+        cwd: '/work/alpha',
+        owner: 'livesession',
+        exec_id: 'exec_fb_q',
+      },
+    ],
+    history: [
+      {
+        attempt_id: 'att-hist-match',
+        host_id: 'local',
+        slot: 'default',
+        lane: 'default',
+        requested_lane: 'gpu',
+        lane_fallback: true,
+        outcome: 'pass',
+        exit_code: 0,
+        enqueued_at: now - 40 * min,
+        started_at: now - 38 * min,
+        finished_at: now - 30 * min,
+        duration_ms: 8 * min,
+        command: 'go test ./pkg/gamma',
+        cwd: '/work/alpha',
+      },
+      {
+        attempt_id: 'att-hist-dim',
+        host_id: 'local',
+        slot: 'default',
+        lane: 'default',
+        outcome: 'fail',
+        exit_code: 1,
+        enqueued_at: now - 25 * min,
+        started_at: now - 24 * min,
+        finished_at: now - 20 * min,
+        duration_ms: 4 * min,
+        command: 'npm run lint',
+        cwd: '/work/other',
+      },
+      {
+        attempt_id: 'att-hist-retired-slot',
+        host_id: 'local',
+        slot: 'legacy',
+        lane: 'legacy',
+        outcome: 'pass',
+        exit_code: 0,
+        started_at: now - 50 * min,
+        finished_at: now - 45 * min,
+        duration_ms: 5 * min,
+        command: 'go test ./pkg/legacy',
+        cwd: '/work/alpha',
+      },
+      {
+        attempt_id: 'att-hist-retired-host',
+        host_id: 'oldbox',
+        slot: 'default',
+        lane: 'default',
+        outcome: 'pass',
+        exit_code: 0,
+        started_at: now - 55 * min,
+        finished_at: now - 51 * min,
+        duration_ms: 4 * min,
+        command: 'go test ./pkg/oldbox',
+        cwd: '/work/alpha',
+      },
+    ],
+  };
+
+  // Run English full suite (a)-(e), double-submit guard, Backquote guard, no-session guard.
+  const enPage = await openPage(browser, { theme: 'dark', vp: 'desktop', locksView: fixture, lang: 'en' });
+  try {
+    const { page, errors, T } = enPage;
+    assert.deepEqual(errors, [], 'trace-dump en: initialization');
+    const posted = [];
+    let holdPost = null;
+    await page.route('**/s/*/message', async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const body = JSON.parse(req.postData() || '{}');
+      posted.push({ path: url.pathname, body });
+      if (holdPost) {
+        const waiter = holdPost;
+        holdPost = null;
+        await waiter.promise;
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: '20261211T120000.000000001Z-abcdef01', merged: false, textFiles: 1, steered: false }),
+      });
+    });
+
+    await openModal(page);
+    await checkModalFit(page, 'desktop', 'trace-dump en');
+
+    // (b) Fallback item renders on the default slot row (no phantom heavy row) with verbatim requested_lane + fallback note.
+    const fbNoteEn = await T('js.lk.lane.fallback');
+    assert.equal(await page.locator('.lk-slot-row[data-lane="heavy"]').count(), 0, 'no phantom heavy row');
+    assert.equal(await page.locator('.lk-slot-row[data-slot="default"]').count(), 1, 'default slot row exists');
+    const rowLabelText = await page.locator('.lk-slot-row[data-slot="default"] .lk-slot-label').textContent();
+    assert.ok(rowLabelText.includes('heavy') && rowLabelText.includes(fbNoteEn), 'slot row label annotates fallback: ' + rowLabelText);
+    const activeBarText = await page.locator('.lk-bar[data-lk-id="att-active-fb"]').textContent();
+    assert.ok(activeBarText.includes('heavy') && activeBarText.includes(fbNoteEn), 'active bar annotates fallback: ' + activeBarText);
+    const histBarText = await page.locator('.lk-bar[data-lk-id="att-hist-match"]').textContent();
+    assert.ok(histBarText.includes('gpu') && histBarText.includes(fbNoteEn), 'history bar annotates fallback: ' + histBarText);
+
+    // Hover tooltip shows fallback note.
+    await page.locator('.lk-bar[data-lk-id="att-active-fb"]').hover();
+    await page.waitForFunction(() => !document.querySelector('.lk-tl-tip').hidden);
+    const tipText = await page.locator('.lk-tl-tip').textContent();
+    assert.ok(tipText.includes('heavy') && tipText.includes(fbNoteEn), 'tooltip annotates fallback: ' + tipText);
+
+    // Queued popover row shows fallback note.
+    await page.locator('.lk-host-qbadge[data-host-qbadge="local"]').click();
+    await page.waitForFunction(() => !document.querySelector('.lk-q-popover').hidden);
+    const qRowText = await page.locator('.lk-qrow[data-lk-id="att-queued-fb"]').textContent();
+    assert.ok(qRowText.includes('heavy') && qRowText.includes(fbNoteEn), 'queued row annotates fallback: ' + qRowText);
+
+    // Detail panel shows fallback note.
+    await page.locator('.lk-qrow[data-lk-id="att-queued-fb"]').click();
+    await page.waitForFunction(() => document.querySelector('#lk-modal').getAttribute('data-detail') === 'open');
+    const detailText = await page.locator('#lk-detail').textContent();
+    assert.ok(detailText.includes('heavy') && detailText.includes(fbNoteEn), 'detail panel annotates fallback: ' + detailText);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('#lk-modal').getAttribute('data-detail') === 'closed');
+
+    // Backquote while analyze input is focused must NOT close the modal.
+    const analyzeInput = page.locator('#lk-analyze-input');
+    await analyzeInput.focus();
+    await page.keyboard.press('Backquote');
+    assert.equal(await page.locator('#lk-backdrop').evaluate(el => el.hidden), false, 'Backquote inside analyze input keeps modal open');
+
+    // (a) + (c) Filter + query, collapsed retired folds excluded, switched data-rid targeted.
+    await page.locator('#lk-search').fill('go test');
+    await page.waitForFunction(() => document.querySelector('.lk-bar[data-lk-id="att-hist-dim"]')?.classList.contains('is-dimmed'));
+    // Confirm retired folds remain collapsed.
+    assert.equal(await page.locator('.lk-bar[data-lk-id="att-hist-retired-slot"]').count(), 0, 'retired slot fold collapsed');
+    assert.equal(await page.locator('.lk-bar[data-lk-id="att-hist-retired-host"]').count(), 0, 'retired host fold collapsed');
+
+    const renderedIds = await page.evaluate(() => [...document.querySelectorAll('.lk-bar:not(.is-dimmed)')].map(el => el.getAttribute('data-lk-id')).sort());
+    assert.deepEqual(renderedIds, ['att-active-fb', 'att-hist-match'], 'rendered non-dimmed timeline bars');
+
+    // Switch data-rid on <html> before submit to prove live active-session targeting.
+    await page.evaluate(() => document.documentElement.setAttribute('data-rid', 'switched-session-rid'));
+    await analyzeInput.fill('Find slow tests please');
+
+    // Also verify double-submit guard while the first POST is pending.
+    let releaseFirst;
+    holdPost = { promise: new Promise(r => { releaseFirst = r; }) };
+    await page.locator('#lk-analyze-btn').click();
+    await page.waitForFunction(() => document.querySelector('#lk-analyze-btn').disabled === true);
+    assert.equal(await page.locator('#lk-analyze-btn').getAttribute('aria-busy'), 'true');
+    // Attempt a second submit while in flight: must be ignored.
+    await page.evaluate(() => document.querySelector('#lk-analyze-form').dispatchEvent(new Event('submit', { cancelable: true })));
+    releaseFirst();
+
+    const sentText = await T('js.lk.analyze.sent');
+    await page.waitForFunction(want => document.querySelector('#lk-analyze-status')?.textContent === want, sentText);
+    assert.equal(await analyzeInput.inputValue(), '', 'input cleared after send');
+    assert.equal(posted.length, 1, 'double-submit sent only one request');
+    assert.equal(posted[0].path, '/s/switched-session-rid/message');
+    assert.equal(posted[0].body.text, 'Find slow tests please\n\n[Text #1]');
+    assert.deepEqual(posted[0].body.chips, []);
+    assert.deepEqual(posted[0].body.topics, []);
+    assert.deepEqual(posted[0].body.mentions, []);
+    assert.equal(posted[0].body.textFiles.length, 1);
+    assert.equal(posted[0].body.textFiles[0].name, 'lock-monitor-trace.md');
+    assert.equal(posted[0].body.textFiles[0].n, 1);
+    const decoded = Buffer.from(posted[0].body.textFiles[0].data, 'base64').toString('utf8');
+    const dumpIds = [...decoded.matchAll(/attempt=`([^`]+)`/g)].map(m => m[1]).sort();
+    assert.deepEqual(dumpIds, ['att-active-fb', 'att-hist-match', 'att-queued-fb'], 'dump matches rendered non-dimmed bars + queued row, excluding dimmed and collapsed retired folds');
+    assert.match(decoded, /- excluded_dimmed: 1/);
+    assert.doesNotMatch(decoded, /att-hist-dim|att-hist-retired-slot|att-hist-retired-host/);
+    assert.match(decoded, /requested_lane=`heavy` \(not in lane profile; default fallback\)/);
+
+    // (e) Zero visible rows posts nothing and shows inline notice.
+    await page.locator('#lk-search').fill('__no_matching_item__');
+    await page.waitForFunction(() => document.querySelectorAll('.lk-bar:not(.is-dimmed)').length === 0);
+    await page.locator('#lk-analyze-btn').click();
+    const emptyText = await T('js.lk.analyze.empty');
+    await page.waitForFunction(want => document.querySelector('#lk-analyze-status')?.textContent === want, emptyText);
+    assert.equal(posted.length, 1, 'zero visible rows sends nothing');
+
+    // Missing data-rid posts nothing and shows no-session error.
+    await page.locator('#lk-search').fill('');
+    await page.evaluate(() => document.documentElement.setAttribute('data-rid', ''));
+    await page.locator('#lk-analyze-btn').click();
+    const noSessText = await T('js.lk.analyze.nosession');
+    await page.waitForFunction(want => document.querySelector('#lk-analyze-status')?.textContent === want, noSessText);
+    assert.equal(posted.length, 1, 'missing rid sends nothing');
+
+    assert.deepEqual(errors, [], 'trace-dump en: no page errors');
+  } finally { await enPage.context.close(); }
+
+  // (d) Korean locale: empty input posts localized default prompt equal to placeholder, and fallback note uses exact Korean copy.
+  const koPage = await openPage(browser, { theme: 'light', vp: 'desktop', locksView: fixture, lang: 'ko' });
+  try {
+    const { page, errors, T } = koPage;
+    assert.deepEqual(errors, [], 'trace-dump ko: initialization');
+    const posted = [];
+    await page.route('**/s/*/message', async route => {
+      posted.push({ path: new URL(route.request().url()).pathname, body: JSON.parse(route.request().postData() || '{}') });
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: '20261211T120000.000000002Z-12345678', merged: false, textFiles: 1, steered: false }),
+      });
+    });
+
+    await openModal(page);
+    const fbNoteKo = await T('js.lk.lane.fallback');
+    assert.equal(fbNoteKo, '프로필 미등록 (default 폴백)');
+    const barKo = await page.locator('.lk-bar[data-lk-id="att-active-fb"]').textContent();
+    assert.ok(barKo.includes('heavy') && barKo.includes(fbNoteKo), 'ko active bar fallback note: ' + barKo);
+
+    const placeholder = await page.locator('#lk-analyze-input').getAttribute('placeholder');
+    assert.equal(placeholder, await T('js.lk.analyze.placeholder'));
+    assert.ok(placeholder.length > 0);
+    await page.locator('#lk-analyze-input').fill('   ');
+    await page.locator('#lk-analyze-input').press('Enter');
+    const sentKo = await T('js.lk.analyze.sent');
+    await page.waitForFunction(want => document.querySelector('#lk-analyze-status')?.textContent === want, sentKo);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].body.text, placeholder + '\n\n[Text #1]');
+    assert.equal(posted[0].body.textFiles.length, 1);
+    const decodedKo = Buffer.from(posted[0].body.textFiles[0].data, 'base64').toString('utf8');
+    assert.match(decodedKo, /# Lock Monitor Trace/);
+    assert.deepEqual(errors, [], 'trace-dump ko: no page errors');
+  } finally { await koPage.context.close(); }
+  console.log('PASS locks trace-dump: fallback annotation (en/ko), visible-row dump, switched rid, default prompt, zero-visible notice, double-submit guard, Backquote guard');
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    if (process.env.WS_LOCKS_TRACE_DUMP_ONLY) {
+      await traceDumpRun(browser);
+      return;
+    }
     if (process.env.WS_LOCKS_TELEMETRY_ONLY) {
       await telemetryRun(browser, 'dark');
       await telemetryRun(browser, 'light');
