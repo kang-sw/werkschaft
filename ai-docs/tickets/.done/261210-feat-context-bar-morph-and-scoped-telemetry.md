@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 2f6b1506bb70c066
+completed: 2026-12-11
 ---
 
 # Interactive morphing context bar, 4-layer scoped telemetry, and Agent Tree HUD badge usage summary
@@ -208,6 +209,49 @@ Verified against HEAD 5277915941 on 2026-12-10 using Git object reads (this docu
   - Compatibility tests verifying old `harness_token_usage_*` tables remain untouched, additive JSON fields are `omitempty`, and `GET /s/{replyID}/usage` returns explicit `scope` and handles unknown/empty sessions cleanly.
 - From `agents-plugin-tool/`, run `go test -race` on modified packages (`./internal/wsagent`, `./internal/wsmeta`, `./internal/wsdashboard`) and `go vet ./...`; use `ws/exec.locked` for the multi-package race checks per the current execution policy.
 
+### Result (a72910c9b8) - 2026-12-11
+
+**Landed:** `45c3d0d9f9..a72910c9b8`, plus the review fix `305a830047`. The release-compatibility record is in `92595936a1`.
+- **`wsagent` identity:** `TokenUsageDelta` now carries `ReplyID`, `RootReplyID`, `AgentID`, `ParentID` and `EventID` for every harness. `AgentID` equals `ReplyID` for runner conversations. The root is resolved from immutable resident parent IDs plus the closed index under `r.mu`, so no ancestor conversation lock is taken (`89853a0282`). Global bucket aggregation is unchanged.
+- **`wsmeta` ledger:** `session_token_usage_turns` is a T0 additive table, and `harness_token_usage_*` is untouched. The flush transaction applies 35-day retention, folding expired turns into `carry:<reply>:<harness>:<account>:<model>` rows. Carry rows never enter rolling windows.
+  - Indexes: reply- and root-leading, plus `idx_session_token_usage_parent` and a partial `idx_session_token_usage_expiry`. The expiry index skips carry rows and has a no-expiry probe.
+  - `LoadSessionTokenUsageSnapshot` returns SQL aggregate totals plus a bounded 5h row window of at most 16,384 rows. On overflow it omits the optional cold projection instead of publishing partial totals.
+  - Also added: `LoadSessionTokenUsageChildren` and `LoadSessionTokenUsageEventIDs`.
+- **`wsdashboard` hot cache:** RAM-first, capped at 256 idle / 1280 total entries, 32 MiB and 8192 recent event IDs, with a 60s rewarm cooldown. Render paths never read SQLite. A cold miss starts an async single-flight warm, built outside `mu`, whose completion wakes the page and its ancestors.
+- **Projections:**
+  - `ContextBar.SelfCumulative`, `SelfRolling5h` and `SelfRolling5hBins` (20 × 15-minute bins).
+  - `HUDNode.Usage` and `overviewAgentItem.Usage` as `agentUsageSummary` (input, output, cacheRead, cacheWrite, cacheHitPct, usd, priced). Native rows get no usage.
+  - `GET /s/{replyID}/usage` returns `scope:"session_tree"`, `rootReplyId`, `descendantCount`, `self` and a recursive View D `treeMatrix` with rolling 5h/24h/7d plus the additive `activeSessionsRolling` and `hourlyCount`. Descendants are found by walking ledger parent edges iteratively, so retained closed and ledger-only middle subtrees count.
+
+**Verification:**
+- `go test -race ./internal/wsmeta/...`: PASS.
+- Full `go test -race -timeout 75m ./internal/wsdashboard/`: no data races. Its only failures are environmental or pre-existing at `b30bfca530`, plus the CSS class collision fixed in `fb74f444d4` (see Phase 2):
+  - `TestSessionPageFollowsTheLanguageChoice`: stale at `df0c1c4138`.
+  - `TestCommandModalFileOpBudget`: embedded workflow packages are not generated on this host.
+- `go vet ./...`: PASS.
+- `go test -race ./internal/wsagent/ ./internal/wsmeta/... ./cmd/ws-mcp/` (final tree): `wsmeta` ok. The failures are all environmental, in files this branch does not touch:
+  - `TestPermissionHTTPRegistryAbsentAndLegacy` and `TestDowngradeLegacyWriterSlotProvenance` fail under `-race` load (one with `git rev-parse: not a git repository`) and pass when rerun alone.
+  - `TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild`: embedded workflow packages are not generated on this host.
+- The tests cover:
+  - identity propagation and `event_id` dedup
+  - cumulative vs rolling 5h, 24h and 7d bounds, and `activeSessions`
+  - the carry fold leaving `cumulative` unchanged across a prune
+  - pricing parity with `/rail/usage`, with unknown models landing in `unpricedTokens`
+  - omission before warm, then fill after warm
+  - recursive trees, including closed and ledger-only middle subtrees, excluding siblings
+  - zero SQLite reads on warm renders
+  - expiry index use and the window bound
+  - concurrent pending and persisted redelivery
+  - unknown or empty sessions at the endpoint
+
+**Decisions:**
+- `AgentID == ReplyID`.
+- `EventID` on the delta for ledger identity.
+- Lock-free ancestry.
+- Additive `activeSessionsRolling`, `hourlyCount` and `SelfRolling5hBins`.
+- The overflow policy: a window cap that omits the projection, never partial totals.
+- Release-compatibility row 48, graded T0 patch-safe. Turns recorded under an older daemon are missing from the ledger and only show as absent usage.
+
 ### Phase 2: Morphing bottom status bar, View D session-tree click modal, and HUD/Overview 1-line usage summary
 
 **Goals:**
@@ -229,3 +273,82 @@ Verified against HEAD 5277915941 on 2026-12-10 using Git object reads (this docu
   - `이 세션 단독` hover label vs `현재 세션 + 하위 N개 재귀 집계` modal badge and absence of any `세션 트리별` toggle.
   - Compact 1-line usage summary visible without clipping in both `#hud-tooltip` and `.d-ov-agent-pop`, and clean fallback when usage is absent.
   - SSE stream updates do not close or reset an open View D modal; compact composer `.sb-ctx` and mini-frame emitter remain intact.
+
+### Result (fb74f444d4) - 2026-12-11
+
+**Landed:** `639d9471da..fb74f444d4`:
+- P2-A morph bar: `639d9471da`, `fc8d6b6e7d`.
+- P2-B modal: `97f6e532a0..e041acfb43`.
+- P2-C usage line: `05c90b802a`.
+- Review fixes: `3be64dcfff` (scrub readout), `fb74f444d4` (CSS class collision).
+- Harness fix: `e5bbef06d0`.
+
+**Morphing bar** (`frontend/src/context-bar-morph.ts`, `lib/context-bar-morph{,-layout}.ts`, `assets/dashboard-context-bar.css`):
+- The open state lives on the persistent `#r-ctx` (`.sb-open`, `.sb-instant`, `.sb-scrub`). A MutationObserver keeps it across SSE swaps.
+- The reveal stays inside the fixed 32px `.sb-top` with `pointer-events:none`.
+- A 0.44s morph produces the 30px bar-pie with inline WCAG labels, alternating elbow-leader callouts, and a high-fill in-fill chip.
+- Scrubbing re-plans the readout with the resting gutter rule. If it doesn't fit, it uses the chip or keeps the resting readout, so it never clips.
+- The 64px `이 세션 단독` strip (누적 / 최근 5시간 with a 20-bin sparkline) is bound to `ContextBar.Self*`.
+- Compact composer mode keeps the ring with no reveal. Clicking its `.sb-ctx` opens the modal.
+
+**Retired:**
+- the `.ctx-tip` hover and the click donut
+- `dashboard-ctx-breakdown.js`
+- the `Tip*` fields, `ctxBreakdown`, `ctxBreakdownHTML` and `ctx-bd-src`
+- `ctx_breakdown_browser_test.go` and `testdata/ctx-breakdown.browser.cjs`
+
+`dashboard-ctx-breakdown.css` was renamed to `dashboard-context-bar.css`. `ctxBreakdownView` is kept.
+
+**Spine:** the `ws:session-usage-open` CustomEvent (`frontend/src/lib/session-usage-events.ts`) carries the reply ID from `.sb-top[data-reply-id]`.
+
+**View D modal** (`frontend/src/session-usage-modal.ts`, `lib/session-usage-modal{,-model}.ts`, `assets/dashboard-session-usage.css`):
+- Mounted on `body`, outside `#r-ctx`.
+- Fetches `GET /s/{replyID}/usage` on open and on manual refresh; there is no polling.
+- Shows the badge `현재 세션 + 하위 N개 재귀 집계`, the `세션 전체 / 5H / 24H / 7D` range controls, KPIs and a sparkline. 5H and 24H use hourly bins and 7D uses 7×24h. There is no `세션 트리별` toggle.
+- Handles 404, empty and error states.
+- Reuses View D through the hostless `WsUsage.tokenViewD(doc)`, and adds 27 `js.ssu.*` keys.
+
+**HUD/Overview 1-line usage** (`frontend/src/lib/agent-usage-line.ts`, shared by `hud-card.ts` and `overview-agents.ts`):
+- Format: `↑ in / ↓ out · 캐시 n% · ~$x`. Partial pricing shows `~$x+`, unpriced shows `—`, and tiny amounts show `<$0.01`.
+- Non-native rows without usage show `—` placeholders in the same slot. Native rows omit the line.
+- `dashboard-hud.js` and the Overview `parseItem` now pass `usage` through. Adds 5 `js.agentusage.*` keys.
+
+**Verification:**
+- **Frontend:**
+  - `npm run typecheck`: OK.
+  - `npm test`: 2980 pass, 0 fail, 3 skipped.
+  - `node build.mjs --check` and `npm run build`: OK, 56 bundles.
+- **Targeted browser tests** (Chromium, with `WS_PLAYWRIGHT_MODULE` set): all PASS.
+  - `TestContextBarMorphBrowser` at 1280/960/760 checks:
+    - the 32px hover boundary
+    - `pointer-events`
+    - callout overlap and crossing
+    - high-fill and scrub readout fit
+    - the hover label vs the modal badge, and no tree toggle
+    - SSE swaps keeping the modal open
+    - the compact `.sb-ctx`
+  - `TestSessionUsageModalBrowser`.
+  - `TestHUDCardBrowser`: 3/3 after the harness fix.
+  - `TestOverviewRelatedAgentsBrowser`, `TestConvoComposerLayoutBrowser` and `TestComposerControlsAndMeterBrowser`.
+- **Visual comparison against `ai-docs/assets/mockups/261210/context-bar-telemetry-overhaul/index.html`:**
+  - `/tmp/bulge-p2a-captures/impl-{1280,960,760}.png` vs `mock-*.png`: match, apart from the intended self-only strip text and data.
+  - `/tmp/bulge-p2b-captures/ssu-impl-*.png` vs `ssu-mock-*.png`: match.
+- **HUD card captures:** `/tmp/bulge-p2c-captures/compare-*.png` (card vs the 261209 HUD hover mockup) show the usage line beneath the context bar.
+- **Full `-tags browser` sweep of `internal/wsdashboard`** (672 tests): 142 failures. Every one reproduced with an identical first error at base `b30bfca530` in a pooled checkout. Causes include `/api/locks` 503, missing embedded workflow packages, and existing geometry and console-error assertions. None comes from this branch.
+
+**Review (lite):** `code-review-lite`, `code-review-performance`, and a frontend coverage pass. Fixes:
+- Important, ledger-only subtree discovery: fixed in `305a830047`.
+- Important ×2, retention full-table scan and unbounded cold warm: fixed in `305a830047`.
+- Important, scrub readout clipping: fixed in `3be64dcfff`.
+- Minor, stale release-compatibility row 23: fixed in `92595936a1`.
+
+**Integration fixes:**
+- `TestHUDCardBrowser` hit a pre-existing live `#r-tree` swap about 1.8s after load, which happens even with session usage disabled. The harness now also retries when the projected row vanishes mid-hover (`e5bbef06d0`).
+- The new `.now` and `.sep` classes collided with the tracker and whiteboard stylesheets. They are now `sb-now` and `sb-sep` (`fb74f444d4`).
+
+**Not done:** the legacy non-frontend HUD fallback card does not render the usage line. Only the TypeScript `hud-card.ts` card does.
+
+
+## Resolution (2026-12-11)
+
+Session token ledger + /s/{replyID}/usage, morphing context bar with self-only strip, View D session-tree modal, and HUD/Overview usage line landed with lite review fixes.
