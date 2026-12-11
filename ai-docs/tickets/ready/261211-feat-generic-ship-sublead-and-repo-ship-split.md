@@ -134,3 +134,26 @@ Update the canonical `wsflow` release playbooks/templates, separate repository-s
      - `pytest agents-plugin-wsflow/tests/test_skill_dispatch_contracts.py agents-plugin-wsflow/tests/test_shipped_surfaces_downstream_neutral.py` passes.
      - `go test -race ./internal/wsrsrc/... ./internal/wspackage/... ./internal/mcp/... ./internal/wsi18n/...` passes (iterate narrow during edits, run touched packages once before handoff).
      - `ws/tickets.verify` and `ai-docs/manuals/wsflow-mirroring.md` manifest/asset checks pass cleanly.
+
+### Result (8e91272) - 2026-12-11
+
+- **Landed (`73cfbb5efd..8e91272`):**
+  - `ship-handler` is a generic delegating release sublead (`role: sublead`, `delegates: true`, `tier: large`; keeps `kind: render`, `tier-role: ship-handler`, `tier-parent: orchestrate:*`, `includes: [delegate-report]`; adds `variables: [SpawnIdiom]`). It acquires its own checkout, runs pre-flight through exact-head CI, stops at the Final Gate, and publishes only after an `Approved: <release-head>; scope: <publish sequence>` relay on the same handle. Pre-approval pushes are limited to non-target branches a pre-Final-Gate step names, and stops follow a closed `ask-user`/`blocked` list (a5b47b6, 0a9b772, 64853a7).
+  - `lead-ship` launches it via `playbook.render` → `agent.spawn` (hosted `workdir-write`), continues the same handle for delta review and approval, and relaunches with `Resume:`. `SKILL.md`, `ship-config` (questions, authority paragraph, template), the guide Ship bullet and all 11 wsi18n description tables were updated to match (f2f3de9).
+  - `ai-docs/ship/ws.md` alone carries the repo multi-authority rules: the sublead-owned pooled `release/<version>` worktree, Main Lead as sole `develop` owner, `impl/develop/<fix>` Ready-to-Merge packets with cherry-pick after landing, exact-SHA CI GREEN before the Final Gate, post-approval ff-only promotion/tag/push/release watch, and the merge-back packet (d6a919e, 38ff949, c8375d2).
+  - Tests: tier inventory → `large`; Python dispatch contracts; prose dispatch render; no-plan plus no-delegates-marker absence; real packaged `ship-handler` hosted/native key block and sublead marker; `agent.spawn_playbook` refusal; `ship-handler` added to the SpawnIdiom render sites (8e91272). `manifest.json` regenerated.
+- **Verification:**
+  - `python3 -m unittest` for 42 dispatch-contract and downstream-neutral tests: pass (at f2f3de9; shipped rsrc unchanged since). `pytest` is not installed here.
+  - Claude mod suite: 850 pass / 0 fail. `generate-package-assets.py --check`, manifest regeneration, `go vet`, `gofmt` and `git diff --check`: pass, 0 warnings (at f2f3de9).
+  - `go test -race -count=1 ./internal/wsrsrc/... ./internal/wspackage/... ./internal/wsi18n/...`: ok, 0 warnings (at 8e91272).
+  - `go test -race -count=1 -timeout 40m ./internal/mcp/...` (at 8e91272) took about 20.5 minutes, so the default 10-minute timeout is too short. Everything passes except:
+    - three pre-existing environment failures that fail identically on base `73cfbb5efd`: `TestWerkReadOnlyWorkerResolvesGitFromHelloEnv`, `TestScopedFileToolsLeaveExternalHardLinkUnchanged` and `TestModelFileToolsKeepDaemonStateReadOnly`;
+    - `TestMergeSizeWarningRules`, which hit a transient git child-process segfault and passes on targeted rerun.
+  - The run emitted 0 compiler/vet warnings; the 8 `warning` grep hits are test names.
+  - `code-review-lite` raised one Important finding: the pre-approval push allowance in `ws.md` conflicted with the cross-clone fix push. It was fixed in c8375d2. `code-review-performance`: clean.
+- **Decisions:**
+  - Added a `Lead results:` task-block line, so Lead-owned steps settled before launch (such as the ws long-test choice) reach the sublead without a `blocked` round trip.
+  - `lead-workflow-manual` is unchanged: it already routes spawn-excluded playbooks through explicit render then spawn.
+  - The `ship-config` template gains an optional `## Release Notes` section and orders Build before Tag.
+  - wsi18n: the Korean description is translated and other locales carry the English text, per the existing `TestPlaybookDescriptions` convention.
+  - Fresh-reader audits of `ship-handler` and `lead-ship`: meaning-preserving clarity fixes were applied. Findings that targeted unchanged Config/Release gate/Output sections, or that proposed policy changes, were classified out of scope.
