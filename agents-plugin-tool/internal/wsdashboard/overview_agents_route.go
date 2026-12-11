@@ -394,7 +394,7 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 		}
 		item.RSSBytes = p.d.holderTrace.cachedRSS(holder)
 	}
-	item.Usage = p.d.planUsage.agentUsage(id, 0)
+	item.Usage = p.d.planUsage.cachedAgentUsage(id, 0)
 	return item, active
 }
 

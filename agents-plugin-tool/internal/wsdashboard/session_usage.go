@@ -231,6 +231,11 @@ func (s *planUsageStore) setSessionUsageWarmHook(fn func(replyID string)) {
 
 // sessionSelfUsage performs no SQLite or file I/O, including on a cold miss.
 func (s *planUsageStore) sessionSelfUsage(replyID string, nowMs int64) (sessionSelfUsageView, bool) {
+	return s.sessionSelfUsageLookup(replyID, nowMs, true)
+}
+
+// sessionSelfUsageLookup admits cold loads only for targeted projections.
+func (s *planUsageStore) sessionSelfUsageLookup(replyID string, nowMs int64, warm bool) (sessionSelfUsageView, bool) {
 	if s == nil || replyID == "" {
 		return sessionSelfUsageView{}, false
 	}
@@ -238,6 +243,12 @@ func (s *planUsageStore) sessionSelfUsage(replyID string, nowMs int64) (sessionS
 	defer s.mu.Unlock()
 	if nowMs <= 0 {
 		nowMs = s.nowTime().UnixMilli()
+	}
+	if !warm {
+		e := s.sessionUsage.entries[replyID]
+		if e == nil || !e.warm {
+			return sessionSelfUsageView{}, false
+		}
 	}
 	e := s.sessionUsage.entry(replyID)
 	if s.meta == nil {
