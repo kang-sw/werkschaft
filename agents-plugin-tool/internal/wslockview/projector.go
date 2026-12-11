@@ -89,6 +89,7 @@ type Projector struct {
 	rootListings      uint64
 	lanes             map[string]observer
 	own               map[string]execjob.LockMeta
+	reapPending       map[string]bool
 	fenced            map[string]bool
 	wakes             map[string]WakeMeta
 	wakeSeq           map[string]uint64
@@ -179,6 +180,9 @@ func (p *Projector) Untrack(domain string) {
 		p.lastErr = p.refresh()
 		return
 	}
+	if p.reapPending == nil {
+		p.reapPending = make(map[string]bool)
+	}
 	var err error
 	// Discover lanes first, including records from a reattached controller.
 	err = p.refresh()
@@ -186,6 +190,9 @@ func (p *Projector) Untrack(domain string) {
 		_, e := l.ReapIfDead(context.Background(), domain)
 		err = errors.Join(err, e)
 	}
+	// A stop can precede OS death/Job rundown. Retry only observed retired
+	// domains on later refreshes, once the supervisor is proven dead.
+	p.reapPending[domain] = true
 	delete(p.own, domain)
 	delete(p.wakes, domain)
 	delete(p.wakeSeq, domain)
@@ -416,6 +423,22 @@ func (p *Projector) refresh() error {
 		if e != nil {
 			return e
 		}
+		reaped := false
+		for _, raw := range snap.Attempts {
+			if p.reapPending[raw.ID] && raw.Liveness == wslock.Dead {
+				removed, reapErr := l.ReapIfDead(context.Background(), raw.ID)
+				if reapErr != nil {
+					return reapErr
+				}
+				reaped = reaped || removed
+			}
+		}
+		if reaped {
+			snap, e = l.Snapshot(context.Background())
+			if e != nil {
+				return e
+			}
+		}
 		lane := Lane{Name: name, Capacity: max(1, snap.Capacity), Holders: []Attempt{}, Waiters: []Attempt{}}
 		for _, raw := range snap.Attempts {
 			seen[raw.ID] = true
@@ -480,6 +503,11 @@ func (p *Projector) refresh() error {
 		}
 		if len(lane.Holders)+len(lane.Waiters) > 0 {
 			next.Lanes = append(next.Lanes, lane)
+		}
+	}
+	for domain := range p.reapPending {
+		if !seen[domain] {
+			delete(p.reapPending, domain)
 		}
 	}
 	next.Remote = p.remoteState()
