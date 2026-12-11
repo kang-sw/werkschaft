@@ -52,7 +52,7 @@ async function fixture(scale = 1, vrm0 = false) {
 
 test("state factories copy deeply, stateless equals fresh, signature uses immutable rest offsets", async () => {
   const f = await fixture(), { solver, target, reset, world, C } = f;
-  assert.equal(C.clipSolverVersion, 4);
+  assert.equal(C.clipSolverVersion, 5);
   const state = solver.createArmState(), copy = solver.createArmState();
   const signature = solver.restSignature;
   target.rotation = new f.THREE.Quaternion().setFromEuler(new f.THREE.Euler(.2, .3, -.4)).toArray();
@@ -73,7 +73,7 @@ test("state factories copy deeply, stateless equals fresh, signature uses immuta
   assert.notEqual(C.createClipWorldSolvers(f.THREE, { scene: f.nodes.hips.parent, humanoid: f.humanoid }, f.basis).restSignature, signature);
 });
 
-test("multi-turn residual twist crosses both principal cuts with continuous half allocation and input bias", async () => {
+test("multi-turn residual twist allocation is periodic, bounded and continuous with input bias", async () => {
   const { THREE, solver, target, reset, world, axis, finite } = await fixture();
   const state = solver.createArmState();
   solver.arm(target, 1, undefined, state);
@@ -88,14 +88,15 @@ test("multi-turn residual twist crosses both principal cuts with continuous half
     const lower = world("rightLowerArm");
     assert.ok(world("rightHand").angleTo(new THREE.Quaternion().fromArray(target.rotation)) < 1e-7);
     assert.ok(Math.abs(state.twist - theta) < 1e-9);
-    assert.ok(lower.angleTo(base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, theta / 2))) < 1e-7);
+    assert.ok(lower.angleTo(base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, Math.sin(theta) / 2))) < 1e-7);
+    assert.ok(lower.angleTo(base) <= .5 + 1e-7, "bounded allocation");
     if (previous) maxDelta = Math.max(maxDelta, previous.angleTo(lower));
     previous = lower; finite();
   }
   assert.ok(maxDelta < .009, "half-angle increment: " + maxDelta);
   state.twistBias = .6;
   reset(); solver.arm(target, 1, undefined, state);
-  const expected = base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, (state.twist - .6) / 2));
+  const expected = base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, Math.sin(state.twist - .6) / 2));
   assert.ok(world("rightLowerArm").angleTo(expected) < 1e-7);
   assert.equal(state.twistBias, .6);
 });
@@ -264,4 +265,30 @@ test("arm and desk-lock hot paths allocate no Three scratch objects", async () =
     for (let i = 0; i < 100; i++) { reset(); solver.arm(target, 1, undefined, state); }
   }
   assert.equal(allocations, created);
+});
+
+test("sleepy_deep desk_reach/index -> two_bone/wrist winding cannot invert the incoming forearm", async () => {
+  const { THREE, solver, target, reset, axis, world } = await fixture();
+  const state = solver.createArmState();
+  solver.arm(target, 1, undefined, state);
+  const base = new THREE.Quaternion().fromArray(state.lower);
+  // Residual sweep measured during canonical replay of sleepy_deep steps[8]->[19].
+  const from = -150.57 * Math.PI / 180, to = -309.103 * Math.PI / 180;
+  for (let i = 0; i <= 41; i++) {
+    reset();
+    const theta = from + (to - from) * i / 41;
+    const rotation = base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, theta));
+    solver.arm({ ...target, solver: "two_bone", tip: "wrist", rotation: rotation.toArray(),
+      blendFrom: { ...target, solver: "desk_reach", tip: "index" }, blendAlpha: i / 41 }, 1, undefined, state);
+  }
+  assert.equal(state.twistBranch, -1, "fixture actually crosses the principal cut");
+  assert.ok(Math.abs(state.twist - to) < 1e-8);
+  const lower = world("rightLowerArm");
+  assert.ok(lower.angleTo(base) <= .5 + 1e-7, "allocation stays within 28.65 degrees");
+  const expected = base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, .5 * Math.sin(to)));
+  assert.ok(lower.angleTo(expected) < 1e-7);
+  reset();
+  solver.arm({ ...target, rotation: base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, to)).toArray() },
+    1, undefined, solver.createArmState());
+  assert.ok(lower.angleTo(world("rightLowerArm")) < 1e-7, "winding-independent endpoint");
 });
