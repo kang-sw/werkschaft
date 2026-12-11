@@ -192,6 +192,11 @@ func dashboardCommand(args []string) {
 			CacheRead:   delta.CacheRead,
 			CacheWrite:  delta.CacheWrite,
 			Turns:       1,
+			EventID:     delta.EventID,
+			ReplyID:     delta.ReplyID,
+			RootReplyID: delta.RootReplyID,
+			AgentID:     delta.AgentID,
+			ParentID:    delta.ParentID,
 		})
 	}
 	// Bound once the mailbox sweep and tracker hooks start; Close calls them

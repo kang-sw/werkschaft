@@ -95,7 +95,6 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-ucmd.js",
 	"dashboard-composer-restore.js",
 	"dashboard-composer-status.js",
-	"dashboard-ctx-breakdown.js",
 	"dashboard-exec-hud.js",
 	"dashboard-exec-hud-peek.js",
 	"dashboard-bg-exec-monitor.js",
@@ -288,7 +287,8 @@ var dashboardStyleFiles = []string{
 	"dashboard-rail.css",
 	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
-	"dashboard-ctx-breakdown.css",
+	"dashboard-context-bar.css",
+	"dashboard-session-usage.css",
 	"dashboard-rail-leads.css",
 	"dashboard-approval-fold.css",
 	"dashboard-rail-menu.css",
@@ -574,6 +574,8 @@ type pageAssetsData struct {
 	TextFileFile       string
 	WrefHoverFile      string
 	TopbarGitDiffFile  string
+	ContextBarFile     string
+	SessionUsageFile   string
 	RailFolderDropFile string
 	BoardAuditFile     string
 	GallerySceneryFile string
@@ -765,6 +767,8 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
+	contextBarName, _ := asset(contextBarAssetFor(snap))
+	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
 	gallerySceneryName, _ := asset(gallerySceneryAssetFor(snap))
@@ -905,6 +909,8 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
+			ContextBarFile:      contextBarName,
+			SessionUsageFile:    sessionUsageName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
 			GallerySceneryFile:  gallerySceneryName,

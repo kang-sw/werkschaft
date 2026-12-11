@@ -30,8 +30,9 @@ type HUDView struct {
 
 // HUDNode is one node in the compact horizontal org-chart HUD.
 type HUDNode struct {
-	TierBundle string     `json:"tier_bundle,omitempty"`
-	Badge      *TierBadge `json:"badge,omitempty"`
+	Usage      *agentUsageSummary `json:"usage,omitempty"`
+	TierBundle string             `json:"tier_bundle,omitempty"`
+	Badge      *TierBadge         `json:"badge,omitempty"`
 
 	TierRank    string    `json:"tierRank,omitempty"`
 	TierSource  string    `json:"tierSource,omitempty"`

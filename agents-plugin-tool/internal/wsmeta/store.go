@@ -618,6 +618,28 @@ var schema = []string{
 		PRIMARY KEY (bucket_start, harness, account_key, model)
 	)`,
 
+	// Type 4 cold queried history. T0 additive: SchemaVersion stays 1;
+	// older binaries preserve this table. Never reimport or preload into Snapshot.
+	`CREATE TABLE IF NOT EXISTS session_token_usage_turns (
+        event_id TEXT PRIMARY KEY,
+        ts_ms INTEGER NOT NULL,
+        root_reply_id TEXT NOT NULL,
+        reply_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        parent_id TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        account_key TEXT NOT NULL,
+        model TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        cache_read_tokens INTEGER NOT NULL,
+        cache_write_tokens INTEGER NOT NULL,
+        turns INTEGER NOT NULL
+    )`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_reply_ts ON session_token_usage_turns (reply_id, ts_ms)`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_root_ts ON session_token_usage_turns (root_reply_id, ts_ms)`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_parent ON session_token_usage_turns (parent_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_expiry ON session_token_usage_turns (ts_ms) WHERE ` + sessionUsageNonCarry,
 	// Daily usage is type 4 queried history, independent of legacy import.
 	// T0 additive tables: SchemaVersion stays 1; older binaries ignore and
 	// preserve these tables. Do not add them to keyedTables: reimport must

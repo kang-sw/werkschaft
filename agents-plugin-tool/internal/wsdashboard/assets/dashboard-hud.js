@@ -173,7 +173,8 @@
         contextTokens: Number(node.contextTokens) || 0, contextWindow: Number(node.contextWindow) || 0,
         contextSoft: Number(node.contextSoft) || 0, contextLevel: node.contextLevel || "", contextText: node.contextText || "",
         compacting: !!node.compacting, compactions: Number(node.compactions) || 0, compactOrigin: node.compactOrigin || "",
-        tierBundle: node.tier_bundle || "", badge: node.badge || null
+        tierBundle: node.tier_bundle || "", badge: node.badge || null,
+        usage: node.usage && typeof node.usage === "object" ? node.usage : null
     });
     hudBundleBadge(emb, entry.data);
     entry.el = btn;

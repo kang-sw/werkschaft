@@ -72,14 +72,17 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     }
    }
   }
-  // Both exact milestone values remain reachable through the context tooltip.
-  await page.locator('#composer .sb-ctx').focus();
-  await page.locator('#composer .ctx-tip').waitFor({ state: 'visible' });
-  const tooltip = await page.locator('#composer .ctx-tip').innerText();
-  assert.match(tooltip, /133,333/);
-  assert.match(tooltip, /156,667/);
+  // The retired tooltip is gone; hovering the 32px row reveals the morphed
+  // bar with its soft/hard threshold labels instead (decision 2698).
+  assert.equal(await page.locator('#composer .ctx-tip').count(), 0);
+  await tab.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('#composer .sb-top').hover();
+  await page.waitForFunction(() => document.getElementById('r-ctx').classList.contains('sb-open'));
+  assert.match(await page.locator('#composer .sb-th.soft').innerText(), /110K/);
+  assert.match(await page.locator('#composer .sb-th.hard').innerText(), /180K/);
+  await tab.mouse.move(0, 0);
   // Regression for consumers that previously searched within #composer.
   assert.ok(await page.locator('#composer > .cbadges #sbadge').count());
-  console.log('conversation/composer geometry: dark/light, 1280/760/420, status row visible/empty, milestone tooltip PASS');
+  console.log('conversation/composer geometry: dark/light, 1280/760/420, status row visible/empty, reveal thresholds PASS');
  } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

@@ -41,6 +41,10 @@ func (b BandView) Empty() bool {
 // ContextBar is the context usage bar, scaled to ws compaction hard point when
 // available or the native context window otherwise.
 type ContextBar struct {
+	// Self-only telemetry; nil until the session hot cache is warm.
+	SelfCumulative    *tokenMatrixTotals
+	SelfRolling5h     *tokenMatrixTotals
+	SelfRolling5hBins []int64
 	// Known reports a known current token count; without one the bar shows "?".
 	Known bool
 	// Percent is the rounded unclamped percent; Fill is clamped 0..100 for
@@ -71,27 +75,28 @@ type ContextBar struct {
 	FloatColor    string
 	FloatTitleKey string
 	FloatTitleArg string
-	// Tip breakdown values for .ctx-tip.
-	TipCurrent string
-	TipSoft    string
-	TipM1      string
-	TipM2      string
-	TipHard    string
-	TipNative  string
-	// Breakdown is the click popover's chart (pageview_ctxbreakdown.go); nil
+	// Raw scale figures the morphing bar reads from data attributes
+	// (frontend/src/context-bar-morph.ts): the current tokens (0 when
+	// unknown), the soft and hard compaction points and the native window;
+	// each 0 when absent.
+	UsedTokens, SoftTokens, HardTokens, WindowTokens int64
+	// Threshold captions shown inside the revealed bar ("200K", "300K",
+	// "1.0M"); empty when the figure is absent.
+	SoftText, HardText, WindowText string
+	// Breakdown is the bar's segment source (pageview_ctxbreakdown.go); nil
 	// when the snapshot carries none (hover cards).
 	Breakdown *CtxBreakdownView
 }
 
 // LimitChip is retained for compatibility with BandView callers.
 type LimitChip struct {
-	Kind, Name string
-	Percent    int
-	Level      string
-	ResetsAt   int64
+	Kind, Name             string
+	Percent                int
+	Level                  string
+	ResetsAt               int64
 	ResetFormat, ResetText string
-	WindowSec  int64
-	Both, Hi   bool
+	WindowSec              int64
+	Both, Hi               bool
 }
 
 // bandView builds the band from a snapshot.
@@ -213,14 +218,12 @@ func contextBar(c wslive.UsageContext) *ContextBar {
 		} else {
 			bar.Level = level(bar.Percent)
 		}
-		bar.TipCurrent = commafy(cur)
 	} else if c.Tokens != nil && c.Percent != nil {
 		bar.Known = true
 		bar.Percent = int(math.Round(*c.Percent))
 		bar.Fill = min(max(bar.Percent, 0), 100)
 		bar.FillWidth = strconv.FormatFloat(float64(bar.Fill), 'f', 1, 64)
 		bar.Level = level(bar.Percent)
-		bar.TipCurrent = commafy(*c.Tokens)
 	}
 
 	curText, targetText := "?", "?"
@@ -237,20 +240,20 @@ func contextBar(c wslive.UsageContext) *ContextBar {
 	} else {
 		bar.FullTokens = bar.Tokens
 	}
-	if soft > 0 {
-		bar.TipSoft = tokenCount(soft)
+	if c.Tokens != nil {
+		bar.UsedTokens = max(*c.Tokens, 0)
 	}
-	if m1 > 0 && m2 > 0 {
-		bar.TipM1 = tokenCount(m1)
-		bar.TipM2 = tokenCount(m2)
+	bar.SoftTokens, bar.HardTokens, bar.WindowTokens = max(soft, 0), max(hard, 0), max(c.Window, 0)
+	if soft > 0 {
+		bar.SoftText = tokenCount(soft)
 	}
 	if hard > 0 {
-		bar.TipHard = tokenCount(hard)
+		bar.HardText = tokenCount(hard)
 	}
 	if c.Window > 0 {
-		bar.TipNative = tokenCount(c.Window)
+		bar.WindowText = tokenCount(c.Window)
 	} else if denom > 0 {
-		bar.TipNative = tokenCount(denom)
+		bar.WindowText = tokenCount(denom)
 	}
 	bar.Breakdown = ctxBreakdownView(c.Breakdown)
 	if c.CacheHit != nil {
