@@ -177,6 +177,16 @@ function transportProbe(kind) {
     await deletion.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
     await draft(deletion);
     await update('delete');
+    // The shared read guard may stage this deletion behind the pill when its
+    // changed rows are exposed (observed in this fresh tab: pending=1,
+    // data-board-held=moved, old bytes kept). The draft must survive the hold,
+    // and the user's pill release must still reach keyed conflict deferral.
+    await deletion.waitForFunction(()=>window.__wsBoardJsonStats.deltas>=1 &&
+      (window.wbPill?.pending>0 || document.querySelector('.wb-csr-conflict')));
+    if (await deletion.evaluate(()=>!document.querySelector('.wb-csr-conflict') && window.wbPill.pending>0)) {
+      assert.equal(await deletion.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft','draft survives the staged deletion');
+      await deletion.evaluate(()=>window.wbPill.apply());
+    }
     await deletion.locator('.wb-csr-conflict').waitFor({state:'attached'}).catch(async error=>{
       console.error('deletion diagnostics',await deletion.evaluate(()=>({
         stats:window.__wsBoardJsonStats, messages:window.__messages.slice(-6),

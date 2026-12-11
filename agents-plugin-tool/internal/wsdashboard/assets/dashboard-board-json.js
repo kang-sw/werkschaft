@@ -125,6 +125,16 @@
     if (!boardJsonActive || !boardJsonCtrl || !section || section.hasAttribute("data-wb-virtual")) return false;
     return boardJsonCtrl.adopt(section);
   }
+  // The legacy whole-topic editor hold sources (boardStageSnap): keyed
+  // patching protects these itself, so no legacy swap may replace them.
+  function boardJsonEditorHeld(name, section) {
+    var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+    var target = popup && popup.isOpen() ? popup.currentTarget() : null;
+    if ((target && target.topic === name) || (editing() && a && section.contains(a))) return true;
+    return !!(window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) {
+      return entry.key.indexOf("mention:") !== 0 && entry.topic === name && entry.text.trim();
+    }));
+  }
   function boardJsonForget(name) { if (boardJsonCtrl) boardJsonCtrl.forgetApplied(name); }
   boardJsonStats.cache = function () { return boardJsonCtrl && boardJsonCtrl.stats(); };
   function boardJsonAdoptAll() {
@@ -187,8 +197,10 @@
         var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
         var history = window.wbHistory && before && after && before.entries_order.join("\n") !== after.entries_order.join("\n") ? window.wbHistory.capture(section) : null;
         // The history lifecycle owns loaded pages and system-run boundaries.
-        // Preserve its canonical replay when membership crosses either one.
-        if (history && (history.some(function (saved) { return saved.loaded.length || saved.pending.length; }) ||
+        // Preserve its canonical replay when membership crosses either one,
+        // unless an editor, popup or note draft owns the topic: a legacy swap
+        // would clobber it, so keyed protection and conflict deferral win.
+        if (history && !boardJsonEditorHeld(name, section) && (history.some(function (saved) { return saved.loaded.length || saved.pending.length; }) ||
           before.entries_order.some(function (key) { return !after.entries[key]; }))) {
           boardJsonStats.slowReasons.history++; unpatched[name] = true; fallback = true; return;
         }
