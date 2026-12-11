@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -165,7 +166,9 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		}
 		jobBreakaway = v
 	}
+	reason, _ := args["reason"].(string)
 	return &execjob.LockSpec{
+		CallReason:   normalizeLockedReason(reason),
 		Mode:         mode,
 		SyncMode:     syncMode,
 		Lane:         "default",
@@ -181,6 +184,17 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		Priority:     priority,
 		JobBreakaway: jobBreakaway,
 	}, nil
+}
+
+// normalizeLockedReason keeps caller intent on one line and bounds its UTF-8 bytes.
+func normalizeLockedReason(reason string) string {
+	reason = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(reason, ""), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}), " ")
+	if len(reason) > 512 {
+		reason = strings.TrimSpace(strings.ToValidUTF8(reason[:512], ""))
+	}
+	return reason
 }
 
 // formatHostedLock adds nothing for unlocked jobs, preserving their replies.
@@ -227,6 +241,9 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	}
 	if v.LockNotice != "" {
 		fmt.Fprintf(b, "lock_notice: %s\n", v.LockNotice)
+	}
+	if v.CallReason == "" {
+		b.WriteString("hint: pass reason with a brief explanation of why this job needs the lock.\n")
 	}
 }
 

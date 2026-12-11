@@ -2908,6 +2908,7 @@ Use `exec.locked` (which schedules jobs on a single adaptive elastic pool and ha
 
 **Arguments** (`lockedLaunchSpec` in `agents-plugin-tool/internal/mcp/server_exec_locked.go` and `02_execution.d.ts`):
 
+- **Caller intent:** Always pass a brief `reason` explaining why the lock is needed. It remains optional for existing callers; omission or a blank value appends one `hint:` line without failing. Whitespace and control characters collapse to spaces, and the value is trimmed to 512 UTF-8 bytes. The dashboard exposes it as `call_reason`, separate from completion `reason` and `notice`.
 - **Payload:** exactly one of `cmd` (runs Bash, even on Windows hosts) or `exe` (both non-whitespace); `args` requires `exe`.
 - **Mode:** `mode` is `"run"` (default) or `"hold"`. `"hold"` requires `profile` (`<profile>`) and forbids `sync_dirs`, `sync_excludes`, `fetch_paths`, `fetch_dest`, `sync_mode`, and `job_breakaway`.
 - **Remote profile & sync/fetch:** `sync_dirs`, `sync_excludes`, `fetch_paths`, and `sync_mode` (`"incremental"` | `"ephemeral"`) require `profile` (a configured `exec.lock_profiles` entry). `fetch_dest` requires `fetch_paths` and `profile`. All `sync_dirs`, `fetch_paths`, and `fetch_dest` paths are root-relative.
@@ -2931,6 +2932,7 @@ Use `exec.locked` (which schedules jobs on a single adaptive elastic pool and ha
 9. `timeout_sec: <n>` (only when `> 0`)
 10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
 11. `lock_notice: <notice>` (when non-empty)
+12. `hint: pass reason ...` (when caller intent is empty; additive, no failure)
 
 `fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 

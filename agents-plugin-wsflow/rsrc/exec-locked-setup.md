@@ -4,6 +4,8 @@
 
 ## Call Contract
 
+Always pass `reason` with a brief explanation of why the job needs the lock, such as resource contention or a long test run. Caller intent appears separately from completion outcomes. Older calls without it still succeed and receive a hint; whitespace and controls collapse to spaces and the value is bounded to 512 UTF-8 bytes.
+
 - **Payload and mode:** exactly one non-whitespace `cmd` (Bash on every OS) or `exe`; `args` requires `exe`. `mode: "hold"` reserves the remote slot while its payload runs locally. Scope holds to active work and release promptly; never hold a slot while idle. It requires `profile` and forbids `sync_dirs`, `sync_excludes`, `sync_mode`, `fetch_paths`, `fetch_dest`, and `job_breakaway`.
 - **Sync and fetch:** `sync_*` and `fetch_*` require `profile`; `fetch_dest` also requires `fetch_paths`. Paths are root-relative. `fetch_dest: "."` and `"./"` normalize to the empty worktree-root prefix; both still require `profile` and `fetch_paths`.
 - **Sync mode:** `sync_mode: "incremental"` (default) reuses the remote workspace and transfers changes; use it for repeated builds and tests. `"ephemeral"` uses a fresh workspace that is removed after the run; use it for clean, isolated verification.
@@ -66,7 +68,7 @@ await ws.config.tune({
   value: JSON.stringify([".git", ".git/", "**/node_modules/", "dist/"])
 });
 // Per-call additions combine with configured excludes:
-await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], sync_excludes: ["tmp/"], cmd: "make test", session_key: sessionKey });
+await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], sync_excludes: ["tmp/"], reason: "Serialize the full test build", cmd: "make test", session_key: sessionKey });
 ```
 
 #### SSH & Remote Binary Prerequisites
@@ -136,11 +138,11 @@ An `exec.locked` call nested inside an active `mode: "hold"` on the same `host` 
 Run a quick local and remote smoke test via `ws/do`:
 
 ```javascript
-await ws.exec.locked({ cmd: "echo ok", session_key: sessionKey });
-await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], cmd: "echo ok", session_key: sessionKey });
+await ws.exec.locked({ reason: "Verify local lock admission", cmd: "echo ok", session_key: sessionKey });
+await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], reason: "Verify remote lock admission", cmd: "echo ok", session_key: sessionKey });
 ```
 
-Confirm replies report `lane: default`, `lock_outcome: pass`, and no unexpected `lock_notice` warnings (CLI runs emit notices as `ws-mcp lock: notice: wslock: ...` on stderr). In the dashboard Locks view, active elastic lanes display `base <N> · max <M>` and an `elastic` badge on slots acquired above `max_concurrent`.
+Confirm replies report `lock_state: done`, `lock_outcome: pass`, and no unexpected `lock_notice` warnings (CLI runs emit notices as `ws-mcp lock: notice: wslock: ...` on stderr). In the dashboard Locks view, active elastic lanes display `base <N> · max <M>` and an `elastic` badge on slots acquired above `max_concurrent`.
 
 | Symptom | Cause / Fix |
 |---|---|

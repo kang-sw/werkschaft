@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -37,7 +38,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 			t.Fatalf("%s must be integer", field)
 		}
 	}
-	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"reason", "sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -395,5 +396,85 @@ func TestExecLockedFetchErrorFormatting(t *testing.T) {
 				t.Fatalf("line order: %s", out)
 			}
 		}
+	}
+}
+
+func TestExecLockedReasonNormalization(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"single line", "  Run full tests  ", "Run full tests"},
+		{"controls", "  Heavy\n\tbuild\x00needs\r\nserialization\u200bnow ", "Heavy build needs serialization now"},
+		{"unicode", "  리소스\u00a0경합  ", "리소스 경합"},
+		{"blank", " \n\t\x00\u200b", ""},
+		{"bounded ASCII", strings.Repeat("a", 513), strings.Repeat("a", 512)},
+		{"bounded UTF8", strings.Repeat("가", 180), strings.Repeat("가", 170)},
+		{"invalid UTF8", "test\xff run", "test run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := lockedLaunchSpec(map[string]any{"exe": "echo", "reason": tc.input})
+			if err != nil || spec.CallReason != tc.want || !utf8.ValidString(spec.CallReason) || len(spec.CallReason) > 512 {
+				t.Fatalf("spec=%+v err=%v want=%q", spec, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestExecLockedCallReason(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real controller and holder")
+	}
+	binary := filepath.Join(t.TempDir(), "ws-mcp")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", binary, "../../cmd/ws-mcp")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	for _, tc := range []struct {
+		name, reason, want string
+		omitted            bool
+	}{
+		{name: "supplied", reason: "  Serialize\nheavy\tverification\x00run  ", want: "Serialize heavy verification run"},
+		{name: "blank", reason: " \t\n\x00"},
+		{name: "omitted", omitted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newLockedMCPFixture(t, binary)
+			args := map[string]any{"exe": "echo", "args": []string{"ok"}}
+			if !tc.omitted {
+				args["reason"] = tc.reason
+			}
+			out, bad := fx.call("exec.locked", args)
+			if bad || !strings.Contains(out, "status: exited 0") || !strings.Contains(out, "lock_outcome: pass") {
+				t.Fatalf("launch=%v %s", bad, out)
+			}
+			id := lineValue(t, execIDLine, out)
+			v, err := fx.hosted.Get("lead", id)
+			if err != nil || v.CallReason != tc.want {
+				t.Fatalf("hosted intent=%+v err=%v want=%q", v, err, tc.want)
+			}
+			if strings.Contains(out, "hint: pass reason ") != (tc.want == "") {
+				t.Fatalf("soft-required hint=%s", out)
+			}
+		})
+	}
+}
+
+func TestExecLockedReasonHintPreservesOutcomeNotice(t *testing.T) {
+	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{
+		LockDomain: "domain", LockOutcome: wslock.OutcomeFail,
+		LockNotice: "resource notice", EndedAt: 1,
+	}, LockState: "done"}
+	var b strings.Builder
+	formatHostedLock(&b, v)
+	want := "lock_state: done\nlock_outcome: fail\nlock_notice: resource notice\nhint: pass reason with a brief explanation of why this job needs the lock.\n"
+	if b.String() != want {
+		t.Fatalf("reply=%q want=%q", b.String(), want)
+	}
+	v.CallReason = "Serialize heavy verification"
+	b.Reset()
+	formatHostedLock(&b, v)
+	if b.String() != strings.Split(want, "hint:")[0] {
+		t.Fatalf("supplied intent changed outcome/notice=%q", b.String())
 	}
 }

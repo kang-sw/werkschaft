@@ -114,11 +114,15 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=exec.lock_profiles. sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (noise-sensitive benchmarks/full-machine timing or unavoidable OOM only); priority=user first; job_breakaway=Windows.
+     * Light: exec.shell/run. Always pass reason explaining why the lock is needed. cmd=Bash/any OS XOR exe+args. profile=exec.lock_profiles. sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (noise-sensitive benchmarks/full-machine timing or unavoidable OOM only); priority=user first; job_breakaway=Windows.
      * @tier 0
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
+      /**
+       * Always pass a brief explanation of why this job needs the lock (caller intent, not its result). Whitespace/control characters collapse to spaces; trimmed to 512 UTF-8 bytes. Optional for older callers; omitted/blank values succeed with a hint.
+       */
+      reason?: string;
       mode?: "run" | "hold";
       sync_mode?: "incremental" | "ephemeral";
       session_key: string;
