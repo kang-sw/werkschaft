@@ -1,5 +1,6 @@
 """Regression tests for importing the launcher on Python 3.9."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -54,6 +55,7 @@ print("launcher import ok")
     def test_proxy_cache_root_resolves_existing_and_falls_back_for_missing_paths(self):
         probe_code = """
 import importlib.util
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -68,8 +70,28 @@ with tempfile.TemporaryDirectory() as temp:
     existing = root / "existing"
     existing.mkdir()
     missing = root / "missing"
-    print(module.proxy_cache_root({"WS_CACHE_HOME": str(existing)}))
-    print(module.proxy_cache_root({"WS_CACHE_HOME": str(missing)}))
+    symlinked = root / "symlinked"
+    broken = root / "broken"
+    loop_a = root / "loop-a"
+    loop_b = root / "loop-b"
+    try:
+        symlinked.symlink_to(existing, target_is_directory=True)
+        broken.symlink_to(root / "missing-target")
+        loop_a.symlink_to(loop_b)
+        loop_b.symlink_to(loop_a)
+    except (OSError, NotImplementedError):
+        print("SYMLINKS_UNAVAILABLE")
+        raise SystemExit(0)
+    print(json.dumps({
+        "expected_resolved": str(existing.resolve()),
+        "resolved": str(module.proxy_cache_root({"WS_CACHE_HOME": str(symlinked)})),
+        "missing": str(module.proxy_cache_root({"WS_CACHE_HOME": str(missing)})),
+        "expected_missing": str(missing),
+        "broken": str(module.proxy_cache_root({"WS_CACHE_HOME": str(broken)})),
+        "expected_broken": str(broken),
+        "loop": str(module.proxy_cache_root({"WS_CACHE_HOME": str(loop_a)})),
+        "expected_loop": str(loop_a),
+    }))
 """
         for interpreter in self.python_interpreters():
             with self.subTest(interpreter=interpreter):
@@ -80,10 +102,13 @@ with tempfile.TemporaryDirectory() as temp:
                     check=False,
                 )
                 self.assertEqual(probed.returncode, 0, probed.stderr)
-                lines = probed.stdout.splitlines()
-                self.assertEqual(len(lines), 2)
-                self.assertEqual(Path(lines[0]).name, "existing")
-                self.assertEqual(Path(lines[1]).name, "missing")
+                if probed.stdout.strip() == "SYMLINKS_UNAVAILABLE":
+                    self.skipTest(f"{interpreter} cannot create symlinks")
+                result = json.loads(probed.stdout)
+                self.assertEqual(result["resolved"], result["expected_resolved"])
+                self.assertEqual(result["missing"], result["expected_missing"])
+                self.assertEqual(result["broken"], result["expected_broken"])
+                self.assertEqual(result["loop"], result["expected_loop"])
 
 
 if __name__ == "__main__":
