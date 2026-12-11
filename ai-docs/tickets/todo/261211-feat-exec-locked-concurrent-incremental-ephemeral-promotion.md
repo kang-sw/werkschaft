@@ -18,6 +18,17 @@ Because remote lanes admit multiple concurrent slots (e.g., elastic capacity >= 
 
 - **Concurrent same-worktree `incremental` auto-promotion (`(3530)=b`):** When a remote `exec.locked` job using `sync_mode: "incremental"` enters a workspace already occupied by another active job for the same remote incremental directory, automatically promote the incoming job to an isolated `sync_mode: "ephemeral"` directory instead of racing on the shared directory.
   - Rejected: `(3530)=a` per-workspace serialization lock blocking the 2nd job; `(3530)=c` per-slot incremental directory replication (`<WorktreeKey>__<Lane>__slotN`, multiplies build-cache footprint by slot count); `(3530)=d` hard error refusing concurrent incremental requests.
+- **Auto-promotion surfacing via existing `ControlNotice` chain only (`(3534)=a`):** Surface auto-promotion through the existing `ControlNotice` -> `lock_notice:` response line / stderr / wake notice only (e.g., `sync_mode promoted: incremental -> ephemeral (concurrent workspace job active)`) with zero MCP schema or dashboard UI change.
+  - Rejected: `(3534)=b` additive `effective_sync_mode` field in `formatHostedLock`, `LockWakeBody`, and Locks window badges.
+- **Remote-worker-side atomic per-workspace `flock` claim (`(3535)=ok`):** Use remote-worker-side non-blocking `TryLock` on a per-workspace marker file under `<RemoteRoot>/Projects/<Project>/.ws-prune/<WorktreeKey>__<Lane>.inuse.lock` so multi-host and CLI callers targeting the same remote root share one atomic claim keyed by the resolved remote directory without wslock ticket-tie races (`internal/wslock/lock.go`), with OS flock release on worker exit or crash.
+  - Rejected: client-side local flock or wslock snapshot inspection.
+- **Acquire workspace claim after wslock slot admission (`(3536)=ok`):** Acquire `TryLock` in `BeforeRun` right after slot admission (holding it until after fetch completes) rather than at worker startup before queueing, so waiting jobs do not pin the incremental directory while idle; on `TryLock` contention, allocate `.ws-ephemeral/<WorktreeKey>__<Lane>__<rand>` on demand and defer `removeRemoteEphemeral`.
+  - Rejected: acquiring the claim before slot admission.
+- **Propagate additive `effective_sync_mode: "ephemeral"` on `syncing` control state frame (`(3537)=ok`):** Include an additive optional `effective_sync_mode` field on the `syncing` control state frame so controller `syncPlan.SyncMode` and external sync driver `WS_SYNC_MODE` (`internal/wslockremote/sync_sftp.go`, `internal/wslockremote/syncdriver.go`) match the promoted ephemeral directory while older controllers ignore unknown JSON fields (`internal/wslockremote/control.go`).
+  - Rejected: leaving controller `syncPlan.SyncMode` as `"incremental"` while `RemoteWorkdir` points to an ephemeral directory.
+- **Reuse existing ephemeral prune shielding and exclude claim lock files under `.ws-prune/` (`(3538)=ok`):** Keep `remoteWorkspaceTouch`, live-set workspace-identity shielding, and 24h crash TTL while storing claim lock files under `.ws-prune/` excluded from workspace deletion and size accounting so it remains compatible with `261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard`.
+  - Rejected: introducing a separate claim GC sweep.
+- **Compatibility tier T0 transparent and full `incremental` scope (`(3539)=ok`):** Tier `T0` per `ai-docs/manuals/release-compatibility.md` (no MCP tool schema change; additive `effective_sync_mode` on `syncing` frame is ignored by older controllers at `internal/wslockremote/control.go`; older remote workers continue existing behavior). Applies to both default and explicit `incremental` requests across 2nd, 3rd, … concurrent jobs; explicit `sync_mode: "ephemeral"` bypasses the incremental claim entirely.
 
 ## Constraints
 
@@ -29,36 +40,14 @@ Because remote lanes admit multiple concurrent slots (e.g., elastic capacity >= 
 - **Out-of-scope modes:** `mode: "hold"` and `probe` continue to reject `sync_mode`/sync/fetch, and read-only sessions continue to reject `sync_dirs`.
 - **Verification environment:** Routine Go tests run remotely on `w5090` via `ws/exec.locked(profile: "w5090", ...)` (never routine local `go test` on Windows under AhnLab V3).
 
-## Open Decision Queue
-
-Last ID: (3539)
-
-- (3534) [open] [policy] Auto-promotion surfacing to callers and dashboard UI
-  - Context: Today `formatHostedLock` (`internal/mcp/server_exec_locked.go`) and `LockWakeBody` (`internal/wsdashboard/lock_wake.go`) carry `lock_notice` / `Notice` via the existing `ControlNotice` -> stderr -> wake chain, and neither exposes a dedicated `sync_mode` field.
-  - Option a: Surface auto-promotion through the existing `ControlNotice` -> `lock_notice:` response line / stderr / wake notice only (zero MCP schema or dashboard UI change).
-  - Option b: Add an additive `effective_sync_mode` field to `formatHostedLock`, `LockWakeBody`, and Locks window job badges (T0/T1 additive; expands dashboard UI scope).
-  - Recommendation: a — callers and logs immediately see why a job ran in ephemeral mode (e.g., `sync_mode promoted: incremental -> ephemeral (concurrent workspace job active)`) with zero schema or UI churn.
-
-- (3535) [open] [technical] Remote-worker-side atomic per-workspace flock claim over client-side flock or wslock snapshot inspection
-  - Remote-worker-side non-blocking `TryLock` on a per-workspace marker file under `<RemoteRoot>/Projects/<Project>/.ws-prune/<WorktreeKey>__<Lane>.inuse.lock` over client-side local flock or wslock snapshot inspection — covers multi-host and CLI callers targeting the same remote root without wslock ticket-tie races (`internal/wslock/lock.go`), keys by the actual resolved remote directory, and relies on OS flock release on worker exit or crash.
-
-- (3536) [open] [technical] Acquire the incremental workspace claim after wslock slot admission (in `BeforeRun` before `syncing`) over acquiring before queueing
-  - Acquire `TryLock` in `BeforeRun` right after slot admission (holding it until after fetch completes) over acquiring at worker startup before slot admission — prevents long-queued waiting jobs from pinning the incremental directory while idle; when `TryLock` fails, allocate `.ws-ephemeral/<WorktreeKey>__<Lane>__<rand>` on demand and defer `removeRemoteEphemeral`.
-
-- (3537) [open] [technical] Propagate `effective_sync_mode: "ephemeral"` on the `syncing` control state frame so controller `syncPlan.SyncMode` and `WS_SYNC_MODE` match
-  - Additive optional `effective_sync_mode` field on the `syncing` state frame over leaving controller `syncPlan.SyncMode` as `"incremental"` while `RemoteWorkdir` points to an ephemeral directory — keeps SFTP full-pack (`internal/wslockremote/sync_sftp.go`) and external sync driver `WS_SYNC_MODE` (`internal/wslockremote/syncdriver.go`) consistent while older controllers ignore unknown JSON fields (`internal/wslockremote/control.go`).
-
-- (3538) [open] [technical] Reuse existing ephemeral prune shielding, 24h crash TTL, and last-use touch while excluding claim lock files from workspace deletion and size accounting
-  - Keep `remoteWorkspaceTouch` and live-set workspace-identity shielding, and store claim lock files under `.ws-prune/` excluded from workspace deletion and size accounting over introducing a separate claim GC sweep — stays compatible with `261209-feat-exec-locked-remote-storage-watermark-lru-and-df-guard`.
-
-- (3539) [open] [announced] Compatibility tier T0 transparent, scope covering both default and explicit `incremental` requests (2nd, 3rd, ... concurrent jobs), with explicit `ephemeral` untouched
-  - Cited `ai-docs/manuals/release-compatibility.md` and Owner `(3530)=b`: no MCP tool schema change (`sync_mode` already exists), worker promotion reuses existing `.ws-ephemeral` + `WorkDir` + `ControlNotice`, older controllers ignore additive `effective_sync_mode` (`internal/wslockremote/control.go`), and older remote workers simply continue existing behavior; explicit `sync_mode: "ephemeral"` bypasses the incremental claim entirely.
-
 ## Phases
 
 ### Phase 1: Concurrent incremental workspace claim, on-demand ephemeral promotion, and tests
 
-Prevent concurrent same-worktree remote `incremental` jobs from sharing `<RemoteRoot>/Projects/<Project>/<WorktreeKey>__<Lane>` by promoting incoming overlapping jobs to isolated `ephemeral` directories once the Open Decision Queue items `(3534)`–`(3539)` are settled.
+Prevent concurrent same-worktree remote `incremental` jobs from sharing `<RemoteRoot>/Projects/<Project>/<WorktreeKey>__<Lane>`:
+1. **Remote-worker claim & on-demand ephemeral promotion (`cmd/ws-mcp/`):** In `BeforeRun` right after wslock slot admission, attempt non-blocking `TryLock` on `<RemoteRoot>/Projects/<Project>/.ws-prune/<WorktreeKey>__<Lane>.inuse.lock` for default or explicit `incremental` requests (skipping the claim for explicit `ephemeral`). Hold the claim until fetch completes. On contention, allocate `.ws-ephemeral/<WorktreeKey>__<Lane>__<rand>` on demand, defer `removeRemoteEphemeral`, emit a `ControlNotice` (`sync_mode promoted: incremental -> ephemeral (concurrent workspace job active)`), and send additive `effective_sync_mode: "ephemeral"` on the `syncing` control state frame.
+2. **Controller & prune integration (`internal/wslockremote/`):** Update the controller to apply additive `effective_sync_mode` from the `syncing` frame to `syncPlan.SyncMode` and `WS_SYNC_MODE`, preserve `remoteWorkspaceTouch` / live-set shielding / 24h crash TTL, and ensure `.ws-prune/*.inuse.lock` claim files are excluded from workspace deletion and size accounting.
+3. **Tests:** Verify single incremental reuse, 2–3 concurrent incremental jobs getting disjoint ephemeral directories with post-fetch cleanup, explicit ephemeral bypass, crash/cancel claim release, and prune coexistence.
 
 Verification expectations:
 - Unit and integration tests under `agents-plugin-tool/cmd/ws-mcp/` and `agents-plugin-tool/internal/wslockremote/` proving:
