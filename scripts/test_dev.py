@@ -36,6 +36,27 @@ class DaemonStartDetachmentTest(unittest.TestCase):
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
 
 
+class OutputBufferingTest(unittest.TestCase):
+    def test_redirected_streams_flush_lines_and_unsupported_streams_are_safe(self):
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        stderr = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        self.addCleanup(stdout.close)
+        self.addCleanup(stderr.close)
+
+        self.assertFalse(stdout.isatty())
+        self.assertFalse(stderr.isatty())
+        dev.configure_line_buffering(stdout)
+        dev.configure_line_buffering(stderr)
+        stdout.write("build complete\n")
+        stderr.write("health confirmed\n")
+        self.assertEqual(stdout.buffer.getvalue(), b"build complete\n")
+        self.assertEqual(stderr.buffer.getvalue(), b"health confirmed\n")
+
+        # StringIO and similar caller-provided streams do not expose
+        # reconfigure; configuring output must remain harmless for them.
+        dev.configure_line_buffering(io.StringIO())
+
+
 class SeedPackageTest(unittest.TestCase):
     def setUp(self):
         self.launcher = dev.load_launcher()
