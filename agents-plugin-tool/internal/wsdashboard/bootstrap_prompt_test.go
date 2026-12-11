@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -223,10 +224,10 @@ func startPlainBootstrapFixture(t *testing.T) *bootstrapFixture {
 	return startBootstrapFixtureAt(t, top, gitNoRepo)
 }
 
-func startBootstrapFixtureAt(t *testing.T, top, state string) *bootstrapFixture {
+func startBootstrapFixtureAt(t *testing.T, top, state string, extra ...func(*DaemonOptions)) *bootstrapFixture {
 	t.Helper()
 	b := &bootstrapFixture{top: top, state: state}
-	f := startPageFixture(t, func(o *DaemonOptions) {
+	options := append([]func(*DaemonOptions){func(o *DaemonOptions) {
 		o.noGitBadge = false
 		o.gitRead = func(root string) GitBadge {
 			// Only a readable repository reports a top level; a failed read here
@@ -241,7 +242,8 @@ func startBootstrapFixtureAt(t *testing.T, top, state string) *bootstrapFixture 
 			ReplyID: "leadsession", Project: b.top, Harness: "codex", Hosted: true,
 			RegisteredAt: time.Now().UTC().Format(time.RFC3339), HeartbeatAt: time.Now().UTC().Format(time.RFC3339),
 		})
-	})
+	}}, extra...)
+	f := startPageFixture(t, options...)
 	b.pageFixture = f
 	waitFor(t, "the hosted lead to be indexed", func() bool { _, ok := f.d.Index().Session("leadsession"); return ok })
 	release := f.d.git.watch(b.top)
@@ -742,15 +744,17 @@ func TestBootstrapStaleVersionDetectionAndZeroExtraIO(t *testing.T) {
 }
 
 func TestBootstrapStaleAlarmOff(t *testing.T) {
-	b := startBootstrapFixture(t)
+	var alarmOff atomic.Bool
+	alarmOff.Store(true)
+	b := startBootstrapFixtureAt(t, t.TempDir(), gitOK, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{
+			LoadBootstrapAlarmOff: alarmOff.Load,
+		}
+	})
 	b.d.bootstrap.mu.Lock()
 	b.d.bootstrap.shippedVersion = func() (int, bool) { return 52, true }
 	b.d.bootstrap.mu.Unlock()
 
-	alarmOff := true
-	b.d.config = &ConfigBackend{
-		LoadBootstrapAlarmOff: func() bool { return alarmOff },
-	}
 	b.d.loadBootstrapAlarm()
 
 	// Unbootstrapped repo STILL shows when bootstrap_alarm == "off".
@@ -765,7 +769,7 @@ func TestBootstrapStaleAlarmOff(t *testing.T) {
 	if a = b.answer(t, "leadsession", ""); a.Show {
 		t.Fatalf("stale prompt must be suppressed when bootstrap_alarm == off, got %+v", a)
 	}
-	alarmOff = false
+	alarmOff.Store(false)
 	b.d.loadBootstrapAlarm()
 	a = b.answer(t, "leadsession", "")
 	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion == nil || *a.InstalledVersion != 50 || a.ShippedVersion != 52 {
