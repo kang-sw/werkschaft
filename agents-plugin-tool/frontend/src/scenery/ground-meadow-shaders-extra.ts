@@ -1,13 +1,13 @@
 import { GALLERY_NOISE, GALLERY_LIGHT } from './gallery-atmosphere.ts';
 import { SKY_BASE_GLSL } from './sky-shaders.ts';
-import { MEADOW_COMMON_GLSL } from './ground-meadow-shaders.ts';
+import { MEADOW_COMMON_GLSL, MEADOW_WIND } from './ground-meadow-shaders.ts';
 export const RIBBON_VS = `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec4 aVert;     // x: local X (-0.5..0.5), y: height (0..1.08), z: arch Z, w: peak phase (0..1)
 layout(location = 1) in vec4 aInstPos;  // xyz: world root position, w: seed (0..1)
 layout(location = 2) in vec4 aInstMeta; // x: terrain N.x, y: terrain N.z, z: width (m), w: height (m)
-layout(location = 3) in float aInstKind;// 0.0: hillside meadow, 1.0: lakeside reed/sedge, 2.0: far-shore meadow bank
+layout(location = 3) in float aInstKind;// 0.0: hillside meadow, 1.0: lakeside reed/sedge, 2.0: distant evergreens
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -23,6 +23,7 @@ out float vGust;
 out float vKind;
 
 ${GALLERY_NOISE}
+${MEADOW_WIND}
 
 void main() {
   vec3 root = aInstPos.xyz;
@@ -42,11 +43,13 @@ void main() {
   vec3 tN = vec3(aInstMeta.x, sqrt(max(1.0 - aInstMeta.x * aInstMeta.x - aInstMeta.y * aInstMeta.y, 0.08)), aInstMeta.y);
   float slopeRight = clamp(-(right.x * tN.x + right.z * tN.z) / max(tN.y, 0.30), -0.78, 0.78);
 
-  // Gentle near fade-in (< 17m) + smooth far fade-out at outer hillside wing (> 230m) so isolated cards never sit stranded.
-  float nearRamp = aInstKind > 0.5 ? 1.0 : smoothstep(21.0, 43.0, dist);
-  float wingFade = aInstKind > 0.5 ? 1.0 : (1.0 - smoothstep(235.0, 315.0, dist));
-  float width = aInstMeta.z * mix(0.48, 1.0, smoothstep(50.0, 200.0, dist));
-  float height = aInstMeta.w * nearRamp * wingFade;
+  // Narrow peaks overlap the last blades, then blend into the bank.
+  float width = aInstMeta.z * mix(0.41, 1.0, smoothstep(50.0, 200.0, dist));
+  float height = aInstMeta.w;
+  if (aInstKind < 0.5) {
+    width *= mix(0.89, 0.56, smoothstep(85.0, 225.0, dist));
+    height *= smoothstep(14.0, 38.0, dist) * (1.79 - 0.97 * smoothstep(93.0, 251.0, dist));
+  }
   float variation = mHash(vec2(seed * 4096.0, aVert.w * 36.0));
   float h = aVert.y * (0.51 + 0.72 * variation);
   float hNorm = clamp(h, 0.0, 1.0);
@@ -57,12 +60,7 @@ void main() {
   float t = uWindVec.w;
   vec2 wDir = spd > 0.05 ? uWindVec.xy / spd : vec2(0.85, -0.52);
   vec2 wPerp = vec2(-wDir.y, wDir.x);
-  float along = dot(root.xz, wDir);
-  float across = dot(root.xz, wPerp);
-  float warp = mVnoise(root.xz * 0.035 - wDir * t * 0.08) * 3.4;
-  float g1 = sin(along * 0.145 - t * (0.85 + spd * 0.24) + warp);
-  float g2 = sin(along * 0.062 + across * 0.048 - t * (0.45 + spd * 0.13) + 1.7);
-  float gust = clamp(0.5 + 0.34 * g1 + 0.22 * g2, 0.0, 1.0);
+  float gust = meadowWindWave(root.xz, uWindVec);
 
   float peakWave = sin(t * (2.2 + spd * 0.22) + seed * 37.0 + aVert.w * 7.5) * 0.65
                  + sin(t * (3.9 + spd * 0.30) + aVert.w * 13.0) * 0.35;
@@ -73,7 +71,10 @@ void main() {
   if (aInstKind > 1.5) windDisp *= 0.035;
   float xWorld = (aVert.x + (variation - 0.5) * 0.067) * width;
   float archWorld = aVert.z * min(width * 0.22, 0.85);
-  float sinkBase = -0.22 * max(height, 0.4);
+  // Break the common horizontal base of neighbouring peaks. Vary
+  // burial per root as well as per peak so the tufts taper into snow.
+  float burial = aInstKind < 0.5 ? 0.20 + 0.17 * variation + 0.11 * seed : 0.22;
+  float sinkBase = -burial * max(height, 0.4);
   vec3 worldPos = root
                 + right * xWorld
                 + fwd * archWorld
@@ -119,6 +120,9 @@ void main() {
   // Blend 82% terrain normal so overlapping tuft clusters melt seamlessly into the hillside with zero horizontal bar edges!
   vec3 n = normalize(mix(bN, normalize(vTerrainN), 0.82));
 
+  // Attenuate the internal ribs as their period approaches a pixel.
+  float phase = vU * 56.0 + vSeed * 29.0 + vH * 2.6;
+  float ribWeight = 1.0 - smoothstep(1.3, 3.1, fwidth(phase));
   if (vKind > 1.5) {
     // Distant evergreens share the sedge mesh. Keep their wind response
     // small and pick up rim light only on the exposed crowns.
@@ -132,8 +136,7 @@ void main() {
     return;
   }
 
-  // Internal fine vertical blade-rib micro-shading; soft root AO (0.74) melts seamlessly into nearMeadowCol (no dark base dashes!).
-  float bladeRib = 0.5 + 0.5 * sin(vU * 56.0 + vSeed * 29.0 + vH * 2.6);
+  float bladeRib = 0.5 + 0.5 * sin(phase) * ribWeight;
   float clumpVar = 0.90 + 0.20 * fract(vSeed * 11.37);
   float ao = mix(0.74, 1.0, pow(clamp(vH, 0.0, 1.0), 1.15)) * (0.91 + 0.16 * bladeRib);
 
@@ -157,7 +160,7 @@ void main() {
 
   // Match terrain snowdrift + upper-tip frost dusting so mid-field ribbons melt seamlessly into snowy hillsides.
   float driftNoise = snowCov > 0.0 ? mFbm2Lo(vWorld.xz * 0.016 + vec2(5.1, -3.4)) : 0.0;
-  float frostMask = snowCov * (0.55 + 0.25 * smoothstep(0.15, 0.81, vH) + 0.20 * driftNoise);
+  float frostMask = snowCov * (0.65 + 0.20 * smoothstep(0.15, 0.81, vH) + 0.15 * driftNoise);
   alb = mix(alb, vec3(0.76, 0.82, 0.89), frostMask * 0.86);
   float dryWet = wetness * (1.0 - frostMask);
   alb *= mix(1.0, 0.70, dryWet * 0.80);
@@ -183,6 +186,12 @@ void main() {
   }
 
   col *= mix(vec3(0.66, 0.77, 0.89), vec3(0.31, 0.59, 0.86), uAtmosphereExt.z);
+  if (vKind < 0.5) {
+    // Dust the same exposed tips as the snowfield beneath them.
+    float cover = smoothstep(42.0, 195.0, length(vWorld - uCamPos));
+    vec3 powder = vec3(0.73, 0.81, 0.94) * (0.83 * uAmbientColor + uSunColor * (0.49 * ndl * cloudSh));
+    col = mix(col, powder, snowCov * cover * 0.62);
+  }
   col = applyAerialPerspective(col, vWorld, uCamPos);
   oFrag = vec4(galleryGrade(col), 1.0);
 }`;

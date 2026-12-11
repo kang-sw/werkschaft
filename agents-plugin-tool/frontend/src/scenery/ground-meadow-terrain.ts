@@ -4,7 +4,7 @@ import type { SkyCameraState, Vec3 } from './types.ts';
 export const MEADOW_EYE_HEIGHT = 2.18;
 export const GRASS_COUNTS = Object.freeze({
   lite: 12000,
-  balanced: 16500,
+  balanced: 14200,
   high: 40000,
 });
 
@@ -112,9 +112,13 @@ export function createAlpineHeightfield() {
       const wz = b / (a + b + 1e-6);
       const dd = (s - 1) * (hw * (1 - wz) + LAKE_HL * wz);
       const frontMask = smoothstep(-360, -130, z) * (1 - smoothstep(220, 760, Math.abs(x)));
-      // Smooth concave alpine meadow hillside sloping from ~25m at camera down to the calm valley lake.
+      // Keep the middle slope visible over the near grass. Easing both
+      // ends of this grade hides most of the meadow behind the first rise.
+      const slope = 1 - smax(1 - dd / 225, 0, 0.035);
+      const grade = lerp(Math.pow(smoothstep(0, 225, dd), 1.42),
+        slope * (1 + 0.16 * (1 - slope)), frontMask * smoothstep(18, 76, dd));
       const meadowRise = 2.4 * smoothstep(0, 18, dd)
-        + 23.0 * Math.pow(smoothstep(0, 225, dd), 1.42) * (0.42 + 0.58 * frontMask)
+        + 23.0 * grade * (0.42 + 0.58 * frontMask)
         + 64 * (1 - Math.exp(-Math.max(dd - 190, 0) / 680)) * (1 - 0.72 * frontMask);
       // Organic rolling alpine hillocks so the meadow crest curves gracefully left-to-right (never a ruler line).
       const shoulder = (1.6 * Math.sin(x * 0.024 - 0.5) + 0.9 * Math.cos(x * 0.052 + z * 0.018))
@@ -348,13 +352,14 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHei
   };
 }
 
-// Builds opaque tapered 3-blade fanned grass clump (15 triangles) or single seedhead stalk (5 tris).
+// Keep both bends on the lead blade and seedheads. A single bend on each
+// shorter leaf brings the clump down to eleven triangles.
 export function buildBladeTemplate(gl: WebGL2RenderingContext, bladeCount: number) {
   const verts = [];
   const subs = [];
   const indices = [];
-  const hs = [0.0, 0.34, 0.68, 1.0];
-  const bends = [0.0, 0.08, 0.24, 0.44];
+  const tall = [[0, 0], [0.34, 0.08], [0.68, 0.24]] as const;
+  const short = [[0, 0], [0.58, 0.18]] as const;
   const subAngles = bladeCount === 3 ? [0.0, 1.05, 2.15] : [0.0];
   const subHeights = bladeCount === 3 ? [1.0, 0.86, 0.72] : [1.0];
   const subOffsets = bladeCount === 3 ? [-0.6, 0.55, 0.05] : [0.0];
@@ -366,18 +371,21 @@ export function buildBladeTemplate(gl: WebGL2RenderingContext, bladeCount: numbe
     const subH = subHeights[b]!;
     const subOff = subOffsets[b]!;
     const bendSign = bendSigns[b]!;
-    for (let s = 0; s < 3; s++) {
-      verts.push(-0.5, hs[s]!, bends[s]! * bendSign, subYaw);
-      subs.push(subH, subOff);
-      verts.push(0.5, hs[s]!, bends[s]! * bendSign, subYaw);
-      subs.push(subH, subOff);
+    for (const [height, bend] of b === 0 ? tall : short) {
+      const i = verts.length / 4;
+      // Width depends only on the template row. Bake the taper once.
+      const plume = 1.5 * Math.sin(clamp((height - 0.62) / 0.38, 0, 1) * Math.PI);
+      const taper = bladeCount === 1
+        ? lerp(1 - 0.65 * height, plume, smoothstep(0.62, 0.72, height))
+        : (1 - height) ** 0.74;
+      verts.push(-0.5 * taper, height, bend * bendSign, subYaw, 0.5 * taper, height, bend * bendSign, subYaw);
+      subs.push(subH, subOff, subH, subOff);
+      if (i > baseV) indices.push(i - 2, i - 1, i, i - 1, i + 1, i);
     }
-    verts.push(0.0, hs[3]!, bends[3]! * bendSign, subYaw);
+    const tip = verts.length / 4;
+    verts.push(0, 1, 0.44 * bendSign, subYaw);
     subs.push(subH, subOff);
-
-    indices.push(baseV + 0, baseV + 1, baseV + 2, baseV + 1, baseV + 3, baseV + 2);
-    indices.push(baseV + 2, baseV + 3, baseV + 4, baseV + 3, baseV + 5, baseV + 4);
-    indices.push(baseV + 4, baseV + 5, baseV + 6);
+    indices.push(tip - 2, tip - 1, tip);
   }
 
   const vboVert = gl.createBuffer();
@@ -400,23 +408,18 @@ export function buildGrassInstances(gl: WebGL2RenderingContext, hf: AlpineHeight
   const mainCount = totalCount - accentCount;
   const rng = mulberry32(8191);
 
-  function fillBatch(count: number, isAccent: boolean) {
+  function fillBatch(count: number) {
     const posData = new Float32Array(count * 4);
     const metaData = new Float32Array(count * 4);
-    const nearShare = isAccent ? 0.55 : 0.65;
-    const nearN = Math.floor(count * nearShare);
 
     let placed = 0;
-    let attempts = 0;
-    while (placed < count && attempts < count * 5) {
-      attempts++;
-      const isNear = placed < nearN;
-      const uR = rng();
-      const r = isNear
-        ? 3.8 + Math.pow(uR, 1.24) * 16.2
-        : 16.0 + Math.pow(uR, 0.85) * 48.0;
+    // Stratify front to back for early depth rejection. A continuous
+    // radial distribution avoids a density step at the edge of the lawn.
+    for (let i = 0; i < count; ++i) {
+      const uR = (i + rng()) / count;
+      const r = 5.8 + 102.2 * uR / (1 + 5 * (1 - uR));
       const uA = rng() * 2 - 1;
-      const az = (0.47 * uA + 0.53 * uA * uA * uA) * 94 * DEG;
+      const az = (0.45 * uA + 0.55 * uA ** 9) * 90 * DEG;
       const x = r * Math.sin(az);
       const z = -r * Math.cos(az);
       const y = hf.H(x, z);
@@ -426,7 +429,7 @@ export function buildGrassInstances(gl: WebGL2RenderingContext, hf: AlpineHeight
 
       const seed = rng();
       const yaw = rng() * TAU;
-      const hScale = isNear ? 0.32 + rng() * 0.34 : 0.40 + rng() * 0.38;
+      const hScale = (0.32 + rng() * 0.36) * (1 + 0.30 * smoothstep(13, 42, r));
       const o = placed * 4;
       posData[o] = x;
       posData[o + 1] = y;
@@ -470,8 +473,8 @@ export function buildGrassInstances(gl: WebGL2RenderingContext, hf: AlpineHeight
     return { vao, count: batch.count, indexCount: tpl.indexCount, buffers: [vboPos, vboMeta] };
   }
 
-  const mainBatch = fillBatch(mainCount, false);
-  const accentBatch = fillBatch(accentCount, true);
+  const mainBatch = fillBatch(mainCount);
+  const accentBatch = fillBatch(accentCount);
   return {
     main: makeInstVao(mainTpl, mainBatch),
     accent: makeInstVao(accentTpl, accentBatch),
@@ -602,7 +605,7 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
     zonePlaced++;
   }
 
-  // Zone C: Far lake shore & lateral valley meadow-bank / willow-shrub silhouettes visible across the water.
+  // Zone C: Evergreens and the low grassy fringe across the lake.
   attempts = 0;
   zonePlaced = 0;
   while (zonePlaced < farShoreTarget && attempts < farShoreTarget * 24) {
@@ -611,21 +614,22 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
     const z = -375 - Math.pow(rng(), 0.75) * 600;
     const s = hf.lakeS(x, z);
     if (s < 1.004 || s > 1.24) continue;
-    // Groves gather into uneven bands, leaving gaps along the water.
+    // Keep low tufts along the exposed waterline between the groves.
     const grove = fbm2D(nzShore, x * 0.017, z * 0.021, 2);
-    if (grove < -0.23 || (s - 1) > 0.12 + grove * 0.27) continue;
+    const fringe = grove < -0.23 || (s - 1) > 0.12 + grove * 0.27;
+    if (fringe && s > 1.047) continue;
     const y = hf.H(x, z);
     if (y < 0.12 || y > 58) continue;
     const n = hf.normalAt(x, z, 1.4);
     if (n[1]! < 0.60) continue;
 
     const stand = smoothstep(-0.23, 0.56, grove);
-    const w = lerp(8, 16, stand) * (0.70 + rng() * 0.60);
-    const h = lerp(5, 17, stand) * (0.60 + rng() * 0.75);
+    const w = (fringe ? 10 : lerp(8, 16, stand)) * (0.70 + rng() * 0.60);
+    const h = (fringe ? 2.8 : lerp(5, 17, stand)) * (0.60 + rng() * 0.75);
     const o = placed * 4;
     posData[o] = x; posData[o + 1] = y; posData[o + 2] = z; posData[o + 3] = rng();
     metaData[o] = n[0]!; metaData[o + 1] = n[2]!; metaData[o + 2] = w; metaData[o + 3] = h;
-    kindData[placed] = 2.0;
+    kindData[placed] = fringe ? 0.0 : 2.0;
     placed++;
     zonePlaced++;
   }
