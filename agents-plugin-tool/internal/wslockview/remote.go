@@ -36,11 +36,15 @@ type RemoteAttempt struct {
 
 // RemoteProfile groups own attempts with the latest worker lanes snapshot.
 // Remote lanes never contribute to local Lanes or Counts.
+// DeclaredLanes is the host's latest relayed sys_lock_profile.json lane table
+// (nil until a wake carrying declared_lanes arrives in this daemon process). A
+// profile with a retained table is emitted even with zero attempts.
 type RemoteProfile struct {
-	Profile   string          `json:"profile"`
-	Lanes     json.RawMessage `json:"lanes,omitempty"`
-	Attempts  []RemoteAttempt `json:"attempts"`
-	Connected bool            `json:"connected"`
+	Profile       string                         `json:"profile"`
+	Lanes         json.RawMessage                `json:"lanes,omitempty"`
+	Attempts      []RemoteAttempt                `json:"attempts"`
+	Connected     bool                           `json:"connected"`
+	DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes,omitempty"`
 }
 
 func (p *Projector) remoteState() []RemoteProfile {
