@@ -550,6 +550,9 @@ export function createBoardJsonState(caps?: BoardJsonCaps): BoardJsonState {
       canonicalTopics.set(name, incomingTopics[name]!);
       canonicalTopicRefs.set(name, nextTopicRefs.get(name)!);
     }
+    for (const name of appliedTopics.keys()) {
+      if (!canonicalTopics.has(name)) releaseApplied(name);
+    }
     currentRev = snapshot.rev;
     currentShell = snapshot.board_shell;
     currentOrder = orderCheck.order;
@@ -677,6 +680,7 @@ export function createBoardJsonState(caps?: BoardJsonCaps): BoardJsonState {
 
     const removedTopics: string[] = [];
     for (const name of removes) {
+      releaseApplied(name);
       const prevRefs = canonicalTopicRefs.get(name);
       if (prevRefs) {
         decRefSet(prevRefs);
@@ -725,15 +729,21 @@ export function createBoardJsonState(caps?: BoardJsonCaps): BoardJsonState {
     evictUnprotected();
   }
 
-  function forgetApplied(name: string): boolean {
+  // Batch release with canonical updates before enforcing the cache caps.
+  function releaseApplied(name: string): boolean {
     const prevRefs = appliedTopicRefs.get(name);
     if (!appliedTopics.delete(name)) return false;
     if (prevRefs) {
       decRefSet(prevRefs);
       appliedTopicRefs.delete(name);
     }
-    evictUnprotected();
     return true;
+  }
+
+  function forgetApplied(name: string): boolean {
+    const removed = releaseApplied(name);
+    evictUnprotected();
+    return removed;
   }
 
   function clearApplied(): void {

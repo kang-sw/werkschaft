@@ -124,6 +124,7 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
     const prev = state.applied(name);
     if (!next || !prev) {
       deferredSections.delete(name);
+      if (!next) state.forgetApplied(name);
       return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0 };
     }
     if (
@@ -171,8 +172,22 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
   }
 
   return {
-    applySnapshot: (snapshot) => state.applySnapshot(snapshot),
-    applyDelta: (delta) => state.applyDelta(delta),
+    applySnapshot(snapshot) {
+      const result = state.applySnapshot(snapshot);
+      if (result.ok) {
+        for (const name of deferredSections.keys()) {
+          if (!state.topic(name)) deferredSections.delete(name);
+        }
+      }
+      return result;
+    },
+    applyDelta(delta) {
+      const result = state.applyDelta(delta);
+      if (result.ok) {
+        for (const name of delta.topic_removes ?? []) deferredSections.delete(name);
+      }
+      return result;
+    },
     rev: () => state.rev(),
     shell: () => state.shell(),
     order: () => state.order(),
@@ -252,6 +267,7 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
         }
         if (!state.topic(name)) {
           // Topic was removed while deferred; caller reconciles board order.
+          state.forgetApplied(name);
           deferredSections.delete(name);
           continue;
         }
