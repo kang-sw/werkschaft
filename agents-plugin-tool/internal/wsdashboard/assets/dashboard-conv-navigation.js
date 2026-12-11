@@ -247,13 +247,16 @@
   // The paired card's bar folds only the faded preview; the reply band stays.
   function pairToggleClick(e) {
     var t = e.target, box = entriesBox();
-    var bar = t && t.closest && t.closest("button.wbupdate-pair-bar");
-    var pair = bar && bar.closest(".wbupdate-pair");
-    if (!pair || !box || !box.contains(pair) || e.button !== 0) return;
+    var hit = t && t.closest && t.closest("button.wbupdate-pair-bar, button.wbupdate-pair-expand-bar");
+    var pair = hit && hit.closest(".wbupdate-pair");
+    var bar = pair && pair.querySelector(":scope > button.wbupdate-pair-bar");
+    if (!pair || !bar || !box || !box.contains(pair) || e.button !== 0) return;
     e.preventDefault();
     var open = bar.getAttribute("aria-expanded") !== "true";
     var tok = typeof ConvoScroll === "object" ? ConvoScroll.captureAnchor() : null;
     bar.setAttribute("aria-expanded", open ? "true" : "false");
+    var xbar = pair.querySelector(":scope > .wbupdate-pair-expand-bar");
+    if (xbar) xbar.setAttribute("aria-expanded", open ? "true" : "false");
     pair.toggleAttribute("data-open", open);
     if (tok) ConvoScroll.restoreAnchor(tok, true);
   }

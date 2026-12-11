@@ -7767,6 +7767,7 @@
   "wb.hold": "보류",
   "wb.none": "없음",
   "wb.note": "메모",
+  "wb.panel.click_to_expand": "눌러서 펼치기",
   "wb.panel.diff.against": "v{0} 대비",
   "wb.panel.diff.note": "{0} 대비 변경을 본문에 표시하고 있습니다.",
   "wb.panel.diff.off": "비교 끄기",

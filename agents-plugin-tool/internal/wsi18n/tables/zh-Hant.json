@@ -7767,6 +7767,7 @@
   "wb.hold": "暫緩處理",
   "wb.none": "無",
   "wb.note": "備註",
+  "wb.panel.click_to_expand": "點擊展開",
   "wb.panel.diff.against": "對比 v{0}",
   "wb.panel.diff.note": "正在本文中顯示相較 {0} 的變更。",
   "wb.panel.diff.off": "關閉對比",

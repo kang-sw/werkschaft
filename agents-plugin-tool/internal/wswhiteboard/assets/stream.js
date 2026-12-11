@@ -40,6 +40,8 @@
     p.toggleAttribute('data-open', open);
     var head = p.querySelector(':scope > .entry-panel-head');
     if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var xbar = p.querySelector(':scope > .wb-panel-expand-bar');
+    if (xbar) xbar.setAttribute('aria-expanded', open ? 'true' : 'false');
     body.hidden = !open;
     if (p._wbToggleQueued) return;
     p._wbToggleQueued = true;

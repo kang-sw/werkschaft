@@ -7767,6 +7767,7 @@
   "wb.hold": "暂缓处理",
   "wb.none": "无",
   "wb.note": "备注",
+  "wb.panel.click_to_expand": "点击展开",
   "wb.panel.diff.against": "对比 v{0}",
   "wb.panel.diff.note": "正在正文中显示相较 {0} 的更改。",
   "wb.panel.diff.off": "关闭对比",

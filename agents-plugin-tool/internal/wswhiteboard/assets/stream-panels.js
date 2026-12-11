@@ -240,7 +240,7 @@
   // A paired card's header is a real button: Enter and Space arrive as its
   // click, and the tools beside it never reach this handler.
   document.addEventListener('click', function (e) {
-    var head = e.target.closest && e.target.closest('button.entry-panel-head'), panel = head && head.parentElement;
+    var head = e.target.closest && e.target.closest('button.entry-panel-head, button.wb-panel-expand-bar'), panel = head && head.parentElement;
     if (!panel || !panel.matches('div.entry-panel') || panel.classList.contains('msg')) return;
     // A maximized card stays open until its d-min restores it, as a
     // maximized <details> keeps its summary from folding.

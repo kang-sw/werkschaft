@@ -291,3 +291,42 @@ func TestReplyPairSSRRangeWalk(t *testing.T) {
 		t.Fatal("range walk loaded history")
 	}
 }
+
+func TestPanelExpandBarSSR(t *testing.T) {
+	// Paired card: a sibling button after the reply band, outside the header.
+	_, out := pairMarkup(t, []Entry{pairingReply("e1", "p1", "e2", 1), pairingPanel("e2", "p1", "analysis", 1)}, "ko")
+	bars := pairNodes(t, out, "class", "wb-panel-expand-bar")
+	if len(bars) != 1 || bars[0].Data != "button" || bars[0].Parent.Data != "div" {
+		t.Fatalf("paired card needs one button expand bar, got %d", len(bars))
+	}
+	if !strings.Contains(out, `<span class="wb-peb-glyph" aria-hidden="true">▾</span>눌러서 펼치기</button>`) {
+		t.Fatal("paired bar markup/localized label missing")
+	}
+	if strings.Index(out, `class="wb-pair-reply"`) > strings.Index(out, `class="wb-panel-expand-bar"`) {
+		t.Fatal("bar must follow the reply band")
+	}
+	// Standalone native details: the bar lives inside the summary because a
+	// closed <details> hides everything outside it.
+	_, plain := pairMarkup(t, []Entry{pairingPanel("e2", "p1", "analysis", 1)}, "en")
+	if !strings.Contains(plain, `<span class="wb-panel-expand-bar" aria-hidden="true"><span class="wb-peb-glyph">▾</span>Click to expand</span></summary>`) {
+		t.Fatal("standalone panel summary lacks the expand bar")
+	}
+	// A message-only panel has no body to expand.
+	msg := pairingPanel("e2", "p1", "analysis", 1)
+	msg.Text = ""
+	_, none := pairMarkup(t, []Entry{msg}, "en")
+	if strings.Contains(none, "wb-panel-expand-bar\"") {
+		t.Fatal("body-less panel must not offer expansion")
+	}
+	// CSS hides the bar once the panel opens.
+	cssBytes, err := whiteboardTestAsset("page-stream.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(cssBytes)
+	for _, want := range []string{".entry-panel[open] > summary > .wb-panel-expand-bar", ".entry-panel[data-open] > .wb-panel-expand-bar"} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("css missing %q", want)
+		}
+	}
+}

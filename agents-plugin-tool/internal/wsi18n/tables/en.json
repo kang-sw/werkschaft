@@ -7767,6 +7767,7 @@
   "wb.hold": "Hold for later",
   "wb.none": "none",
   "wb.note": "note",
+  "wb.panel.click_to_expand": "Click to expand",
   "wb.panel.diff.against": "vs v{0}",
   "wb.panel.diff.note": "Showing changes since {0} in the body.",
   "wb.panel.diff.off": "Turn off comparison",

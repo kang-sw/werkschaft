@@ -7767,6 +7767,7 @@
   "wb.hold": "Zurückstellen",
   "wb.none": "keine",
   "wb.note": "Notiz",
+  "wb.panel.click_to_expand": "Zum Aufklappen klicken",
   "wb.panel.diff.against": "ggü. v{0}",
   "wb.panel.diff.note": "Änderungen seit {0} werden im Inhalt angezeigt.",
   "wb.panel.diff.off": "Vergleich ausschalten",

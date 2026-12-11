@@ -7767,6 +7767,7 @@
   "wb.hold": "Metti in sospeso",
   "wb.none": "nessuno",
   "wb.note": "nota",
+  "wb.panel.click_to_expand": "Fai clic per espandere",
   "wb.panel.diff.against": "vs v{0}",
   "wb.panel.diff.note": "Le modifiche da {0} sono mostrate nel contenuto.",
   "wb.panel.diff.off": "Disattiva confronto",

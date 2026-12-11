@@ -7767,6 +7767,7 @@
   "wb.hold": "Mettre en attente",
   "wb.none": "aucun",
   "wb.note": "note",
+  "wb.panel.click_to_expand": "Cliquer pour développer",
   "wb.panel.diff.against": "vs v{0}",
   "wb.panel.diff.note": "Les modifications depuis {0} sont affichées dans le contenu.",
   "wb.panel.diff.off": "Désactiver la comparaison",

@@ -7767,6 +7767,7 @@
   "wb.hold": "保留にする",
   "wb.none": "なし",
   "wb.note": "メモ",
+  "wb.panel.click_to_expand": "クリックして展開",
   "wb.panel.diff.against": "v{0} と比較",
   "wb.panel.diff.note": "{0} からの変更を本文に表示しています。",
   "wb.panel.diff.off": "比較を終了",

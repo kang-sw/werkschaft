@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -216,5 +217,25 @@ func TestConversationReplyPairAssetsAndBudget(t *testing.T) {
 		if !strings.Contains(string(js), want) {
 			t.Errorf("navigation asset missing %q", want)
 		}
+	}
+}
+
+func TestConversationReplyPairExpandBar(t *testing.T) {
+	effects := append(pairPanel("e2", "p1", "panel recap", "preview body text"), pairedReply("e3", "answer", "p1", "e2"))
+	html := effectHTML(t, effects...)
+	band := strings.Index(html, `<div class="wbupdate-pair-band">`)
+	bar := strings.Index(html, `<button type="button" class="wbupdate-pair-expand-bar" aria-expanded="true">`)
+	body := strings.Index(html, `<div class="wbupdate-pair-body">`)
+	if band < 0 || bar <= band || body <= bar || !strings.Contains(html, "Click to expand</button>") {
+		t.Fatalf("want band, expand bar, body in order (%d %d %d): %s", band, bar, body, html)
+	}
+	// Nothing folds without a preview, so no bar is offered.
+	plain := effectHTML(t, append(pairPanel("e2", "p1", "recap only", ""), pairedReply("e3", "answer", "p1", "e2"))...)
+	if strings.Contains(plain, "wbupdate-pair-expand-bar\"") {
+		t.Fatalf("a panel without a preview has nothing to expand: %s", plain)
+	}
+	css, err := os.ReadFile("assets/dashboard-conv-turns.css")
+	if err != nil || !strings.Contains(string(css), ".wbupdate-pair[data-open] > .wbupdate-pair-expand-bar { display: none; }") {
+		t.Fatalf("css must hide the bar while open: %v", err)
 	}
 }

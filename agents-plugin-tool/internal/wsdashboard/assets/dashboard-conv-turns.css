@@ -443,3 +443,8 @@
 @media (prefers-reduced-motion: reduce) {
   .wbupdate-rechip, .wbupdate-pair > button.wbupdate-pair-bar, .wbupdate-pair-chev { transition: none; }
 }
+.wbupdate-pair-expand-bar { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; width: 100%; min-height: 28px; margin: 0; padding: 4px 10px; border: 0; border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-card)); color: var(--wb-muted-fg); font: 600 11.5px/1.2 var(--wb-sans); cursor: pointer; transition: background .14s ease, color .14s ease; }
+.wbupdate-pair-expand-bar:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-fg); }
+.wbupdate-pair-expand-bar:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wbupdate-pair[data-open] > .wbupdate-pair-expand-bar { display: none; }
+@media (prefers-reduced-motion: reduce) { .wbupdate-pair-expand-bar { transition: none; } }

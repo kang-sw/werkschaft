@@ -487,3 +487,11 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
   flex: 0 1 25%;
   max-width: 25%;
 }
+/* Collapsed-panel expand strip: one quiet tonal row, hidden once the panel opens. */
+.wb-panel-expand-bar { display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; width: 100%; min-height: 28px; margin: 0; padding: 4px 10px; border: 0; border-radius: 0 0 8px 8px; background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-card)); color: var(--wb-muted-fg); font: 600 11.5px/1.2 var(--wb-sans); cursor: pointer; transition: background .14s ease, color .14s ease; }
+.wb-panel-expand-bar:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-fg); }
+.wb-panel-expand-bar:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wb-peb-glyph { font-size: 12px; line-height: 1; }
+.entry-panel > summary > .wb-panel-expand-bar { grid-column: 1 / -1; border-radius: 0 0 8px 8px; }
+.entry-panel[open] > summary > .wb-panel-expand-bar, .entry-panel[data-open] > .wb-panel-expand-bar, .entry-panel[data-max] .wb-panel-expand-bar { display: none; }
+@media (prefers-reduced-motion: reduce) { .wb-panel-expand-bar { transition: none; } }
