@@ -64,16 +64,20 @@ test('existing Tauri and pre-cutover Electron profiles survive identity setup', 
 
 test('pre-update drain logs a refusal and leaves the daemon serving', async () => {
   const logs = [];
+  let metadata;
+  let waited = false;
   const updater = new ShellUpdater({ paths: {}, shellVersion: '0.53.0', log: text => logs.push(text),
     discoverDaemon: async () => ({ version: '0.55.6',
       shutdown: async meta => {
-        assert.deepEqual(meta, { callerVersion: '0.55.7', intent: 'pre-update-drain' });
+        metadata = meta;
         throw new Error('409 Conflict');
       },
-      waitStopped: async () => assert.fail('a refused drain must not wait for shutdown'),
+      waitStopped: async () => { waited = true; },
     }),
   });
   await updater.preDrainDaemon('0.55.7');
+  assert.deepEqual(metadata, { callerVersion: '0.55.7', intent: 'pre-update-drain' });
+  assert.equal(waited, false, 'a refused drain must not wait for shutdown');
   assert.equal(logs.length, 1);
   assert.match(logs[0], /Could not pre-drain/);
 });
