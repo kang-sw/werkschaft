@@ -325,7 +325,13 @@ async function landed(page,index=2,late=false) {
 // The reader looks at selector: it lands on the band's 50% line, so it (or the
 // innermost element of it there) is what the center anchor holds.
 async function reading(page,selector) {
-  await page.evaluate(selector=>{window.__reading=selector;__fixture.toLine(document.querySelector(selector));},selector);
+  await page.evaluate(selector=>{
+    window.__reading=selector;__fixture.toLine(document.querySelector(selector));
+    // This helper establishes user reading after navigation. Keep toLine's
+    // sticky destination intact for navigation tests that call it directly.
+    document.getElementById('bcol').dispatchEvent(new WheelEvent('wheel',{deltaY:1,bubbles:true}));
+    WsBoardViewport.flush();
+  },selector);
   await frames(page,4);
   assert.ok(await page.evaluate(selector=>{const c=__fixture.capture();return !!c&&document.querySelector(selector).contains(c.chain[0].node);},selector),selector+' is on the center line');
 }

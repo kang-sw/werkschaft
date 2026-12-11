@@ -245,11 +245,18 @@ test('instant destination stays sticky, suppresses center capture and follows la
   assert.equal(c.BoardViewport.reading().key, 't:t7');
 });
 
-for (const by of ['targetId', 'selector']) test('destination re-resolves by ' + by + ' after its fallback node is replaced', () => {
+for (const by of ['targetId', 'selector', 'visible-selector']) test('destination re-resolves by ' + by + ' after its fallback node is replaced', () => {
   const w = destinationWorld(), c = w.c, replacement = w.createCard('t7');
-  if (by === 'selector') replacement.querySelector('p').removeAttribute('id');
+  if (by !== 'targetId') replacement.querySelector('p').removeAttribute('id');
+  if (by === 'visible-selector') {
+    const live = replacement.querySelector('p');
+    const hidden = live.cloneNode(true); hidden.hidden = true; live.parentNode.insertBefore(hidden, live);
+    const cssHidden = live.cloneNode(true); cssHidden.style.display = 'none'; live.parentNode.insertBefore(cssHidden, live);
+    const details = w.el('details'); details.appendChild(live.cloneNode(true)); live.parentNode.insertBefore(details, live);
+    const foreign = w.el('p', { attrs: { id: 'read-t7' } }); w.body.appendChild(foreign);
+  }
   replacement.querySelector('[data-before]').h += 125;
-  const nextTarget = replacement.querySelector('p'), tx = c.BoardViewport.beginUpdate('morph');
+  const nextTarget = by === 'visible-selector' ? replacement.querySelectorAll('p').find(n => !n.hidden && n.style.display !== 'none' && n.parentNode.tagName !== 'DETAILS') : replacement.querySelector('p'), tx = c.BoardViewport.beginUpdate('morph');
   w.card.replaceWith(replacement);
   c.BoardViewport.invalidate(c.VP_DIRTY.order | c.VP_DIRTY.geometry, false);
   c.BoardViewport.commitUpdate(tx); w.drain();

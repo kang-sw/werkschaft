@@ -75,10 +75,21 @@ function describeTarget(n, card) {
 }
 function resolveTarget(d, card) {
   if (!card || vpHas(card, "data-wb-offwindow") || vpHas(card, "data-wb-stub") || vpHas(card, "data-wb-virtual")) return null;
+  // A closed details descendant can still have client rects. Match only a
+  // drawn candidate inside this card, even when hidden duplicates precede it.
+  const drawn = n => {
+    if (!n?.isConnected || !card.contains(n) || !n.getClientRects().length) return false;
+    for (var p = n; p && p !== card; p = p.parentElement) {
+      if (p.hidden || (p !== n && p.tagName === "DETAILS" && !p.open && !(n.closest("summary") && p.contains(n.closest("summary"))))) return false;
+      var style = getComputedStyle(p);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    return true;
+  };
   var n = d.fallbackNode;
-  if (n?.isConnected && card.contains(n) && n.getClientRects().length) return n;
+  if (drawn(n)) return n;
   n = d.targetId ? doc.getElementById(d.targetId) : null;
-  if (!n || !card.contains(n)) n = d.selector ? card.querySelector(d.selector) : null;
+  if (!drawn(n)) n = d.selector ? Array.from(card.querySelectorAll(d.selector)).find(drawn) || null : null;
   if (n) d.fallbackNode = n;
   return n;
 }
