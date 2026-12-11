@@ -536,7 +536,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-11T03:27:22Z"
+        "touched_at": "2026-12-11T03:28:23Z",
+        "impl": {
+          "branch": "impl/develop/dawn-expel-rumor"
+        }
       }
     }
   }
