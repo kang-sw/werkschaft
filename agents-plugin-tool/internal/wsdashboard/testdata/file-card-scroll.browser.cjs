@@ -176,6 +176,20 @@ async function openFile(f,path,options={}){
   shortBody=true;bodyFrame=await refreshBody();
   assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),0);
   assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
+  await f.evaluate(()=>{
+   window.clampedPassiveReports=0;
+   addEventListener('message',e=>{if(e.data?.wsPreviewScroll?.clamped)clampedPassiveReports++;});
+  });
+  await bodyFrame.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   delete document.hidden;
+   dispatchEvent(new Event('pagehide'));
+   dispatchEvent(new Event('scrollend'));
+   dispatchEvent(new Event('scroll'));
+  });
+  await f.waitForFunction(()=>clampedPassiveReports>=4);
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
   shortBody=false;bodyFrame=await refreshBody();
   assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
   await bodyFrame.evaluate(()=>{dispatchEvent(new WheelEvent('wheel'));document.body.scrollTop=180;});
