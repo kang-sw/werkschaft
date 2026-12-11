@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeAgentStatus, formatElapsed, computeAgentElapsedMs, formatBytes, contextRingMetrics,
-  shortRoleLabel, fitEndedRow, parseOverviewAgentsPayload,
+  shortRoleLabel, fitEndedRow, parseOverviewAgentsPayload, createController,
 } from "./overview-agents.ts";
 import type { OverviewAgentItem } from "./overview-agents.ts";
+import { TestDocument, TestElement } from "./ws-view/test-dom.ts";
 
 const item = (extra: Partial<OverviewAgentItem> = {}): OverviewAgentItem =>
   ({ replyId: "worker", label: "Worker", status: "running", href: "/s/worker", ...extra });
@@ -138,4 +139,231 @@ test("overview payload keeps a valid usage summary and drops a malformed one", (
   assert.deepEqual(parsed[0]!.usage, usage);
   assert.equal(parsed[1]!.usage, undefined);
   assert.equal(parsed[2]!.usage, undefined);
+});
+
+class OverviewElement extends TestElement {
+  private readonly rawData: Record<string, string> = {};
+  readonly dataset: Record<string, string> = new Proxy(this.rawData, {
+    set: (target, prop: string, value: string) => {
+      target[prop] = String(value);
+      super.setAttribute("data-" + prop.replace(/[A-Z]/g, m => "-" + m.toLowerCase()), String(value));
+      return true;
+    },
+    deleteProperty: (target, prop: string) => {
+      delete target[prop];
+      super.removeAttribute("data-" + prop.replace(/[A-Z]/g, m => "-" + m.toLowerCase()));
+      return true;
+    },
+  });
+  scrollWidth = 60;
+  title = "";
+  href = "";
+  type = "";
+  disabled = false;
+  override get classList() {
+    const base = super.classList;
+    return {
+      ...base,
+      add: (name: string) => { if (!base.contains(name)) this.className = (this.className ? this.className + " " : "") + name; },
+    };
+  }
+  append(...nodes: (TestElement | string)[]) {
+    for (const n of nodes) {
+      if (typeof n === "string") {
+        const text = new OverviewElement("#TEXT", this.ownerDocument);
+        text.textContent = n;
+        this.appendChild(text);
+      } else {
+        this.appendChild(n);
+      }
+    }
+  }
+  remove() { this.parentNode?.removeChild(this); }
+  replaceChildren(...nodes: (TestElement | string)[]) {
+    for (const c of [...this.children]) this.removeChild(c);
+    this.append(...nodes);
+  }
+  override getBoundingClientRect() { return { ...this.rect, x: this.rect.left, y: this.rect.top, toJSON: () => ({}) }; }
+  focus() { (this.ownerDocument as unknown as { activeElement: TestElement }).activeElement = this; }
+  override setAttribute(name: string, value: string) {
+    super.setAttribute(name, value);
+    if (name.startsWith("data-")) {
+      const camel = name.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+      this.dataset[camel] = String(value);
+    }
+  }
+  click() {
+    for (const fn of this.listeners.get("click") || []) {
+      fn({ target: this, relatedTarget: null, key: "", defaultPrevented: false, stopped: false,
+        preventDefault() {}, stopPropagation() { this.stopped = true; } });
+    }
+  }
+}
+
+function createOverviewControllerEnv(t: test.TestContext) {
+  const doc = new TestDocument();
+  doc.createElement = (tag: string) => new OverviewElement(tag, doc);
+  const fullDoc = Object.assign(doc, {
+    body: new OverviewElement("body", doc),
+    activeElement: null as TestElement | null,
+    hidden: false,
+    createTextNode(text: string) {
+      const node = new OverviewElement("#TEXT", doc);
+      node.textContent = text;
+      return node;
+    },
+    createElementNS(_ns: string, tag: string) { return new OverviewElement(tag, doc); },
+  });
+  const winListeners = new Map<string, Set<() => void>>();
+  const win = {
+    innerWidth: 1440, innerHeight: 900,
+    addEventListener(type: string, fn: () => void) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type)!.add(fn);
+    },
+    removeEventListener(type: string, fn: () => void) { winListeners.get(type)?.delete(fn); },
+  };
+  const requests: string[] = [];
+  let handler: (url: string, init?: RequestInit) => Response | Promise<Response> = () => new Response("{}", { status: 200 });
+  const prev = {
+    document: globalThis.document,
+    window: globalThis.window,
+    Node: globalThis.Node,
+    fetch: globalThis.fetch,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  Object.assign(globalThis, {
+    document: fullDoc,
+    window: win,
+    Node: OverviewElement,
+    fetch: (url: string | URL | Request, init?: RequestInit) => {
+      const s = String(url);
+      requests.push(s);
+      return Promise.resolve(handler(s, init));
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+  });
+  const list = new OverviewElement("div", doc);
+  const gutter = new OverviewElement("div", doc);
+  const card = new OverviewElement("div", doc);
+  list.appendChild(gutter);
+  list.appendChild(card);
+  const overlay = {
+    panel: new OverviewElement("div", doc).dom,
+    scroll: new OverviewElement("div", doc).dom,
+    list: list.dom,
+    rows: new Map([["t1", { row: new OverviewElement("div", doc).dom, gutter: gutter.dom, card: card.dom, topic: "t1" }]]),
+  };
+  const ctrl = createController({
+    rid: "owner",
+    getOverlay: () => overlay,
+    isActive: () => true,
+    openSession: () => {},
+    jumpToTopic: () => {},
+    canControl: () => false,
+  });
+  t.after(() => {
+    try { ctrl.exit(); } finally { Object.assign(globalThis, prev); }
+  });
+  return {
+    doc: fullDoc, list, requests, ctrl,
+    setFetch(fn: typeof handler) { handler = fn; },
+    async waitFor<T>(fn: () => T | null | undefined, label: string): Promise<T> {
+      for (let i = 0; i < 100; i++) {
+        const value = fn();
+        if (value) return value;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      throw new Error("timed out waiting for " + label);
+    },
+  };
+}
+
+test("inspector selection requests single cold agent warm and updates to eventual totals", async t => {
+  const env = createOverviewControllerEnv(t);
+  const coldPayload = {
+    owner: "owner", canControl: false,
+    topics: {
+      t1: {
+        active: [{ replyId: "warm-active", label: "Warm Active", status: "running",
+          usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, cacheHitPct: 0, usd: 0.01, priced: true } }],
+        ended: [
+          { replyId: "cold-1", label: "Cold Ended", status: "done" },
+          { replyId: "cold-2", label: "Cold Sibling", status: "done" },
+        ],
+      },
+    },
+  };
+  const warmedPayload = {
+    owner: "owner", canControl: false,
+    topics: {
+      t1: {
+        active: coldPayload.topics.t1.active,
+        ended: [
+          { replyId: "cold-1", label: "Cold Ended", status: "done",
+            usage: { input: 12300, output: 4100, cacheRead: 35000, cacheWrite: 5000, cacheHitPct: 71.2, usd: 0.42, priced: true } },
+          { replyId: "cold-2", label: "Cold Sibling", status: "done" },
+        ],
+      },
+    },
+  };
+  let cold1WarmRequested = false;
+  let followups = 0;
+  env.setFetch(url => {
+    if (url.endsWith("/board/overview-agents?selected=cold-1")) {
+      cold1WarmRequested = true;
+      return new Response(null, { status: 304 });
+    }
+    if (cold1WarmRequested && url.endsWith("/board/overview-agents")) {
+      followups++;
+      if (followups === 1) return new Response(null, { status: 304 });
+      return new Response(JSON.stringify(warmedPayload), { status: 200, headers: { ETag: '"w2"' } });
+    }
+    return new Response(JSON.stringify(coldPayload), { status: 200, headers: { ETag: '"w1"' } });
+  });
+  env.ctrl.onLayoutMode("side", 400);
+  env.ctrl.enter();
+  const warmChip = await env.waitFor(
+    () => env.list.querySelector('[data-ov-agent-id="warm-active"]') as unknown as OverviewElement | null,
+    "initial overview chips",
+  );
+  assert.deepEqual(env.requests, ["/s/owner/board/overview-agents"]);
+
+  // Opening an already-warm agent sends no extra selected warm request.
+  warmChip.click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(env.requests.length, 1);
+  env.ctrl.closePopover();
+
+  // Opening a cold ended agent sends one ?selected= warm request, then passive polls until totals arrive.
+  const coldChip = env.list.querySelector('[data-ov-agent-id="cold-1"]') as unknown as OverviewElement;
+  coldChip.click();
+  const usageNode = () => env.doc.body.querySelector(".d-ov-usage")?.textContent;
+  assert.equal(usageNode(), "↑ — / ↓ — · Cache — · —");
+  await env.waitFor(() => (usageNode() === "↑ 12.3K / ↓ 4.1K · Cache 71% · ~$0.42" ? true : null), "warmed usage");
+  assert.deepEqual(env.requests, [
+    "/s/owner/board/overview-agents",
+    "/s/owner/board/overview-agents?selected=cold-1",
+    "/s/owner/board/overview-agents",
+    "/s/owner/board/overview-agents",
+  ]);
+
+  // No further follow-up requests run after totals arrive.
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(env.requests.length, 4);
+
+  // Ended-list drilldown also requests ?selected= for a cold item, and closing cancels retries.
+  env.ctrl.closePopover();
+  env.setFetch(() => new Response(null, { status: 304 }));
+  const summaryBtn = env.list.querySelector(".d-ov-ended-summary") as unknown as OverviewElement;
+  summaryBtn.click();
+  const coldRow = env.doc.body.querySelectorAll(".d-ov-pop-ended-row")[1] as unknown as OverviewElement;
+  coldRow.click();
+  await env.waitFor(() => (env.requests.at(-1) === "/s/owner/board/overview-agents?selected=cold-2" ? true : null), "ended-list selected warm");
+  env.ctrl.closePopover();
+  const afterClose = env.requests.length;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(env.requests.length, afterClose);
 });

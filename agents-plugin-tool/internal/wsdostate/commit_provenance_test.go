@@ -296,7 +296,7 @@ func TestRegistryClosesLateOpenedStore(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		_, err = r.getOrOpen(context.Background(), dir, func(dir string) (*Store, error) {
+		_, err = r.getOrOpen(context.Background(), context.Background(), dir, func(dir string) (*Store, error) {
 			s, openErr := Open(dir, Options{})
 			late = s
 			close(entered)
@@ -383,4 +383,79 @@ func TestReadCommitProvenanceColdLockedSchema(t *testing.T) {
 	if err == nil {
 		t.Fatal("locked schema read unexpectedly succeeded")
 	}
+}
+
+func TestGetOrOpenBoundedWaitSplitsWaitAndInitBudgets(t *testing.T) {
+	t.Run("self_owned_cold_open_ignores_wait_budget", func(t *testing.T) {
+		r := NewDoStateStores(Options{})
+		t.Cleanup(func() {
+			if err := r.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		dir := t.TempDir()
+		waitCtx, waitCancel := context.WithCancel(context.Background())
+		waitCancel()
+		openCtx, openCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer openCancel()
+		s, err := r.GetOrOpenBoundedWait(waitCtx, openCtx, dir)
+		if err != nil {
+			t.Fatalf("self-owned cold open failed with cancelled waitCtx: %v", err)
+		}
+		if r.Existing(dir) != s {
+			t.Fatalf("Existing=%p, want %p", r.Existing(dir), s)
+		}
+		// Verify getOrOpen checks openCtx rather than waitCtx when no open is in flight.
+		dir2 := t.TempDir()
+		var observedDeadline bool
+		s2, err := r.getOrOpen(waitCtx, openCtx, dir2, func(d string) (*Store, error) {
+			_, observedDeadline = openCtx.Deadline()
+			return openStore(openCtx, d, r.opts, CommitProvenanceBusyTimeout, singleAttempt)
+		})
+		if err != nil || !observedDeadline || s2 == nil {
+			t.Fatalf("getOrOpen s2=%p observedDeadline=%v err=%v", s2, observedDeadline, err)
+		}
+	})
+
+	t.Run("concurrent_ordinary_open_uses_wait_budget", func(t *testing.T) {
+		dir := t.TempDir()
+		s := provenanceStore(t, dir)
+		s.Close()
+		release := holdProvenanceWriter(t, filepath.Join(dir, DBName))
+		r := NewDoStateStores(Options{})
+		t.Cleanup(func() { r.Close() })
+		done := make(chan struct{})
+		var opened *Store
+		var openErr error
+		go func() {
+			defer close(done)
+			opened, openErr = r.GetOrOpen(dir)
+		}()
+		t.Cleanup(func() {
+			release()
+			wstestutil.WaitSignal(t, "ordinary open joined", done)
+		})
+		wstestutil.Wait(t, "ordinary open registered", func() (bool, string) {
+			return r.Opening(dir), "waiting for in-flight open"
+		})
+		waitCtx, waitCancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
+		defer waitCancel()
+		openCtx, openCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer openCancel()
+		err := boundedProvenanceCall(t, release, func() error {
+			_, err := r.GetOrOpenBoundedWait(waitCtx, openCtx, dir)
+			return err
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("wait behind ordinary open = %v, want %v", err, context.DeadlineExceeded)
+		}
+		if r.Existing(dir) != nil || !r.Opening(dir) {
+			t.Fatalf("ordinary open should remain in flight: existing=%p opening=%v", r.Existing(dir), r.Opening(dir))
+		}
+		release()
+		wstestutil.WaitSignal(t, "ordinary open completes after release", done)
+		if openErr != nil || opened == nil || r.Existing(dir) != opened {
+			t.Fatalf("ordinary open: %p %v", opened, openErr)
+		}
+	})
 }

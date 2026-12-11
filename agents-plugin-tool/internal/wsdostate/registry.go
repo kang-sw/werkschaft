@@ -37,14 +37,15 @@ type openCall struct {
 }
 
 func (r *DoStateStores) GetOrOpen(projectDir string) (*Store, error) {
-	return r.getOrOpen(context.Background(), projectDir, func(dir string) (*Store, error) {
+	return r.getOrOpen(context.Background(), context.Background(), projectDir, func(dir string) (*Store, error) {
 		return Open(dir, r.opts)
 	})
 }
 
 // getOrOpen coordinates only callers for the same directory. Disk I/O and
-// SQLite retries must never hold the registry mutex.
-func (r *DoStateStores) getOrOpen(ctx context.Context, projectDir string, open func(string) (*Store, error)) (*Store, error) {
+// SQLite retries must never hold the registry mutex. waitCtx bounds waiting on
+// another caller's in-flight open; openCtx bounds starting a self-owned open.
+func (r *DoStateStores) getOrOpen(waitCtx, openCtx context.Context, projectDir string, open func(string) (*Store, error)) (*Store, error) {
 	dir, err := canonicalDir(projectDir)
 	if err != nil {
 		return nil, err
@@ -66,14 +67,19 @@ func (r *DoStateStores) getOrOpen(ctx context.Context, projectDir string, open f
 		}
 		if call := r.opening[dir]; call != nil {
 			r.mu.Unlock()
+			if err := waitCtx.Err(); err != nil {
+				return nil, err
+			}
 			select {
 			case <-call.done:
 				continue
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			case <-waitCtx.Done():
+				return nil, waitCtx.Err()
+			case <-openCtx.Done():
+				return nil, openCtx.Err()
 			}
 		}
-		if err := ctx.Err(); err != nil {
+		if err := openCtx.Err(); err != nil {
 			r.mu.Unlock()
 			return nil, err
 		}
@@ -96,6 +102,20 @@ func (r *DoStateStores) getOrOpen(ctx context.Context, projectDir string, open f
 		}
 		return s, err
 	}
+}
+
+// Opening reports whether an open for projectDir is currently in flight.
+func (r *DoStateStores) Opening(projectDir string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return false
+	}
+	dir, err := canonicalDir(projectDir)
+	if err != nil {
+		return false
+	}
+	return r.opening[dir] != nil
 }
 
 // Existing only inspects the registry; it never probes the filesystem.
