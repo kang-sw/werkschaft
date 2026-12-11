@@ -161,6 +161,10 @@ type planUsageStore struct {
 	tokenPending       map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket
 	tokenFlushTimer    *time.Timer
 	tokenFlushDebounce time.Duration
+	// Session telemetry is Type 4 queried history; only bounded hot state lives here.
+	sessionUsage    sessionUsageCache
+	sessionPending  map[string]wsmeta.SessionTokenUsageTurn
+	sessionWarmHook func(string)
 	// Daily history and workspace attribution are guarded by mu. Callbacks are
 	// configured before use; flushes serialize commits and cache publication.
 	usageFlushMu          sync.Mutex

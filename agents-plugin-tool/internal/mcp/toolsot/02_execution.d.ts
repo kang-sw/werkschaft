@@ -288,7 +288,7 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file, 25 seconds). respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
+     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file, 25 seconds). For broad searches over large Git-tracked trees, narrow path or glob, or use git.search when listed. respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
      * @tier 2
      * @brief Search text files with optional context, file/count modes, and structured paging.
      */

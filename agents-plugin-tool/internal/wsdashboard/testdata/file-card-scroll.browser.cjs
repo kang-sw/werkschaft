@@ -153,6 +153,52 @@ async function openFile(f,path,options={}){
   await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.scrollTop===180&&b.scrollLeft===30;});checks++;
   console.log('PASS (3) explorer inline preview A -> B -> A restores A');
   console.log('PASS explorer SPA reading state and different-file reset');
+  // Use the real preview card lifecycle with a body that scrolls independently.
+  let bodyFixture=true, shortBody=false;
+  await ctx.route(/\/fs\/(?:o?cap)\/.*\/scroll\.html(?:\?|$)/,r=>bodyFixture?r.fulfill({contentType:'text/html',body:
+   '<!doctype html><html><head><style>html{height:100%;overflow:hidden}body{margin:0;height:100%;overflow-y:auto}</style></head><body><div style="height:'+ (shortBody?'10':'5000') +'px">body scroll</div>'+bridge+'</body></html>'}):r.fallback());
+  await show(f,'p4');await cardReady(f,'p4');
+  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());
+  await cardReady(f,'p4');
+  let bodyFrame=await child(f,'p4');
+  assert.equal(await bodyFrame.evaluate(()=>getComputedStyle(document.body).overflowY),'auto');
+  await bodyFrame.evaluate(()=>{document.body.scrollTop=420;});
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.some(t=>t.y===420));
+  assert.equal(await bodyFrame.evaluate(()=>scrollY),0);
+  const refreshBody=async()=>{
+   await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());
+   await cardReady(f,'p4');
+   await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);
+   return child(f,'p4');
+  };
+  bodyFrame=await refreshBody();
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
+  shortBody=true;bodyFrame=await refreshBody();
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),0);
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
+  await f.evaluate(()=>{
+   window.clampedPassiveReports=0;
+   addEventListener('message',e=>{if(e.data?.wsPreviewScroll?.clamped)clampedPassiveReports++;});
+  });
+  await bodyFrame.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   delete document.hidden;
+   dispatchEvent(new Event('pagehide'));
+   dispatchEvent(new Event('scrollend'));
+   dispatchEvent(new Event('scroll'));
+  });
+  await f.waitForFunction(()=>clampedPassiveReports>=4);
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
+  shortBody=false;bodyFrame=await refreshBody();
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
+  await bodyFrame.evaluate(()=>{dispatchEvent(new WheelEvent('wheel'));document.body.scrollTop=180;});
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets[0]?.y===180);
+  // Clear the fixture target through user scroll before returning to window coverage.
+  await bodyFrame.evaluate(()=>{document.body.scrollTop=0;});
+  await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length);
+  bodyFixture=false;await refreshBody();checks+=3;
+  console.log('PASS independent body refresh, clamped deadline retains target, subsequent user scroll');
   console.log('STAGE HTML show');await show(f,'p4');await cardReady(f,'p4');console.log('STAGE HTML ready');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);console.log('STAGE HTML scroll');
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length===8);checks++;
   await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[data-pv-refresh]').click();});

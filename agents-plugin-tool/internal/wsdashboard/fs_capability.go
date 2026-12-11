@@ -473,7 +473,7 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
   ["ws_preview", "_", "t", "v", "cb", "ts"].forEach(function (key) { query.delete(key); });
   query.sort();
   var docPath = location.pathname.replace(/^\/s\/[^/]+\/fs\/(?:cap|ocap|mock)\/[^/]+\//, "") + (query.size ? "?" + query.toString() : "");
-  var targets = [], pending = null, cancelledGen = null, raf = 0, settle = 0, deadline = 0, ro = null, mo = null, reachedAt = 0;
+  var targets = [], pending = null, cancelledGen = null, raf = 0, settle = 0, deadline = 0, ro = null, mo = null, reachedAt = 0, restoreClamped = false;
   function post(m) { parent.postMessage(m, "*"); }
   function selector(el) {
     var parts = [], depth = 0;
@@ -487,7 +487,7 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
     return null;
   }
   function remember(el) {
-    if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body || el === document.scrollingElement) return;
+    if (!el || el.nodeType !== 1 || el === document.scrollingElement) return;
     var sel = selector(el); if (!sel) return;
     targets = targets.filter(function (t) { return t.sel !== sel; });
     if (el.scrollLeft || el.scrollTop) targets.push({ sel: sel, x: el.scrollLeft, y: el.scrollTop });
@@ -499,12 +499,12 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
       if (!el || !(el.scrollLeft || el.scrollTop)) return false;
       t.x = el.scrollLeft; t.y = el.scrollTop; return true;
     });
-    return { docPath: docPath, x: window.scrollX, y: window.scrollY, targets: targets.slice(), clamped: !!clamped, settled: !pending && document.readyState === "complete" };
+    return { docPath: docPath, x: window.scrollX, y: window.scrollY, targets: targets.slice(), clamped: !!clamped, settled: !clamped && !pending && document.readyState === "complete" };
   }
   function report(e) {
     if (pending) return;
     if (e) remember(e.target);
-    if (!raf) { post({ wsPreviewScroll: state(false) }); raf = requestAnimationFrame(function () { raf = 0; if (!pending) post({ wsPreviewScroll: state(false) }); }); }
+    if (!raf) { post({ wsPreviewScroll: state(restoreClamped) }); raf = requestAnimationFrame(function () { raf = 0; if (!pending) post({ wsPreviewScroll: state(restoreClamped) }); }); }
   }
   function apply() {
     if (!pending) return;
@@ -533,8 +533,9 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
   function finish() {
     if (!pending) return;
     apply(); targets = (pending.targets || []).slice(-8);
-    var done = pending; pending = null; disconnect();
-    post({ wsPreviewRestoreDone: true, gen: done.gen, docPath: docPath, state: state(false) });
+    var clamped = !reached(), done = pending; pending = null; disconnect();
+    restoreClamped = clamped;
+    post({ wsPreviewRestoreDone: true, gen: done.gen, docPath: docPath, state: state(clamped) });
   }
   function replay() {
     if (!pending) return;
@@ -558,7 +559,7 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
   function flush() {
     if (pending) return;
     if (raf) cancelAnimationFrame(raf); raf = 0;
-    post({ wsPreviewScroll: state(false) });
+    post({ wsPreviewScroll: state(restoreClamped) });
   }
   window.addEventListener("scrollend", flush);
   window.addEventListener("pagehide", function () { flush(); disconnect(); });
@@ -571,11 +572,14 @@ const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener
     var m = e.data && e.data.wsPreviewRestoreScroll;
     if (e.source !== parent || !m || m.docPath !== docPath || m.gen === cancelledGen) return;
     if (pending && pending.gen === m.gen) { replay(); return; }
-    disconnect(); reachedAt = 0; pending = m; replay();
+    disconnect(); reachedAt = 0; restoreClamped = false; pending = m; replay();
   });
   ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
     window.addEventListener(type, function (e) {
       if (type === "keydown" && (e.ctrlKey || e.metaKey || e.altKey || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"].indexOf(e.key) < 0)) return;
+      // Passive layout and lifecycle reports must retain a timed-out target.
+      // User input releases it, including input arriving after the deadline.
+      restoreClamped = false;
       if (!pending) return;
       var old = pending; cancelledGen = old.gen; pending = null;
       disconnect();
@@ -673,7 +677,14 @@ func (d *Daemon) serveCapabilityFile(w http.ResponseWriter, r *http.Request, f i
 			return
 		}
 	} else if (isHTMLCapExt(ext) || ext == ".svg") && wantsPreviewZoomBridge(r) {
-		if data, ok := readViewable(f, info); ok {
+		if isHTMLCapExt(ext) && info.Size() > fileViewMax {
+			var err error
+			content, err = spliceLargePreviewHTML(f, info.Size())
+			if err != nil {
+				fsNotFound(w)
+				return
+			}
+		} else if data, ok := readViewable(f, info); ok {
 			if ext == ".svg" {
 				content = bytes.NewReader(injectPreviewSVGLineage(data, previewLineageResponder))
 			} else {

@@ -395,9 +395,12 @@ func TestTransportHeartbeatTimeoutReconnectAndCancellation(t *testing.T) {
 	transportEvent(t, transport, TransportEventConnected)
 	transportEvent(t, transport, TransportEventDisconnected)
 	transportEvent(t, transport, TransportEventConnected)
-	if dials.Load() < 2 {
-		t.Fatal("no reconnect")
-	}
+	// The client can finish the upgrade and emit Connected before the server
+	// handler is scheduled. Observe the independent server-side boundary too.
+	wstestutil.Wait(t, "server observed reconnect", func() (bool, string) {
+		n := dials.Load()
+		return n >= 2, fmt.Sprintf("server sessions: %d", n)
+	})
 	cancel()
 	wstestutil.WaitSignal(t, "canceled supervisor joined", transport.done)
 	if transport.Status().State != ConnDisconnected {

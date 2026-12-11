@@ -46,6 +46,9 @@ const (
 	// still holds the database in locking_mode=EXCLUSIVE.
 	OpenRetryBound = 2 * time.Second
 
+	// OpenInitializationBound allows cold DDL and filesystem scanning to finish.
+	OpenInitializationBound = 30 * time.Second
+
 	// CheckpointIdle is how long the store must see no write before its
 	// background checkpoint folds the WAL into the database, away from any
 	// interactive action. wal_autocheckpoint is off.
@@ -153,18 +156,20 @@ func Open(dir string, opts Options) (*Store, error) {
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
 	s := &Store{dir: dir, path: path, db: db, opts: opts}
-	ctx, cancel := context.WithTimeout(context.Background(), OpenRetryBound)
+	ctx, cancel := context.WithTimeout(context.Background(), OpenInitializationBound)
 	defer cancel()
-	// locking_mode is first: WAL then keeps its index in heap memory and
+	// Initialization has headroom independent of the bounded busy retries.
+	// busy_timeout precedes any operation that can encounter another daemon.
+	// locking_mode precedes WAL: WAL then keeps its index in heap memory and
 	// never creates the -shm file, and no other process can open the
 	// database while this daemon holds it.
 	for _, stmt := range []string{
+		`PRAGMA busy_timeout=100`,
 		`PRAGMA locking_mode=EXCLUSIVE`,
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=NORMAL`,
 		`PRAGMA wal_autocheckpoint=0`,
 		fmt.Sprintf("PRAGMA journal_size_limit=%d", JournalSizeLimit),
-		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
 		if err := retry(ctx, func() error { _, err := db.ExecContext(driverCtx(ctx), stmt); return err }); err != nil {
@@ -207,8 +212,8 @@ func (s *Store) openError(stage string, err error) error {
 	if errors.Is(err, ErrNewerSchema) {
 		return fmt.Errorf("wsmeta %s: %w", s.path, err)
 	}
-	if isBusy(err) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("wsmeta %s is busy after %s (another daemon holds it); retry after it exits: %w", s.path, OpenRetryBound, err)
+	if isBusy(err) {
+		return fmt.Errorf("wsmeta %s is busy (another daemon may hold it); retry after it exits: %w", s.path, err)
 	}
 	return fmt.Errorf("wsmeta %s: %s: %w", s.path, stage, err)
 }
@@ -618,6 +623,28 @@ var schema = []string{
 		PRIMARY KEY (bucket_start, harness, account_key, model)
 	)`,
 
+	// Type 4 cold queried history. T0 additive: SchemaVersion stays 1;
+	// older binaries preserve this table. Never reimport or preload into Snapshot.
+	`CREATE TABLE IF NOT EXISTS session_token_usage_turns (
+        event_id TEXT PRIMARY KEY,
+        ts_ms INTEGER NOT NULL,
+        root_reply_id TEXT NOT NULL,
+        reply_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        parent_id TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        account_key TEXT NOT NULL,
+        model TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        cache_read_tokens INTEGER NOT NULL,
+        cache_write_tokens INTEGER NOT NULL,
+        turns INTEGER NOT NULL
+    )`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_reply_ts ON session_token_usage_turns (reply_id, ts_ms)`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_root_ts ON session_token_usage_turns (root_reply_id, ts_ms)`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_parent ON session_token_usage_turns (parent_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_session_token_usage_expiry ON session_token_usage_turns (ts_ms) WHERE ` + sessionUsageNonCarry,
 	// Daily usage is type 4 queried history, independent of legacy import.
 	// T0 additive tables: SchemaVersion stays 1; older binaries ignore and
 	// preserve these tables. Do not add them to keyedTables: reimport must

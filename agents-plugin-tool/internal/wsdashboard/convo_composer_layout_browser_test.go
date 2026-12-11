@@ -36,7 +36,7 @@ func TestConvoComposerLayoutBrowser(t *testing.T) {
 	f.src.set("livesession", SessionData{HasBoard: true, Fingerprint: "layout-context", SnapshotUpdatedAt: now})
 	f.d.Index().Refresh()
 	_, html := get(t, f.base+"/s/livesession?frame=1")
-	if !strings.Contains(html, "133,333") {
+	if !strings.Contains(html, `data-soft="110000"`) {
 		t.Fatal("seeded context meter missing from production page")
 	}
 	// The subprocess owns Chromium and joins it before fixture cleanup.
