@@ -12,9 +12,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// commitProvenanceDeadline bounds connection acquisition and cold store open.
-// Statement lock waits also use wsdostate.CommitProvenanceBusyTimeout.
-const commitProvenanceDeadline = 300 * time.Millisecond
+const (
+	// commitProvenanceDeadline bounds waiting on an in-flight store open and
+	// writing after initialization. Statement lock waits also use
+	// wsdostate.CommitProvenanceBusyTimeout.
+	commitProvenanceDeadline = 300 * time.Millisecond
+
+	// commitProvenanceOpenDeadline bounds self-owned cold store initialization on
+	// slow hosts such as Windows security scanners.
+	commitProvenanceOpenDeadline = 30 * time.Second
+)
 
 func (s *Server) assembleCommitProvenance(key, root string) wsprovenance.Provenance {
 	rec, found, _ := s.lookupAgentRecord(key)
@@ -43,14 +50,20 @@ func (s *Server) assembleCommitProvenance(key, root string) wsprovenance.Provena
 // A failed single attempt never changes the Git tool's result.
 func (s *Server) recordCommitProvenance(root, sha string, p wsprovenance.Provenance) {
 	p.CreatedAt = s.sessions.clock().UTC().Format(time.RFC3339)
-	ctx, cancel := context.WithTimeout(context.Background(), commitProvenanceDeadline)
-	defer cancel()
 	dir, err := wsstate.CloneProjectDir(s.stateOptions(), root)
 	if err == nil {
-		store, openErr := s.doStateStores().GetOrOpenBounded(ctx, dir)
+		// Waiting behind another caller's open stays short; self-owned cold init
+		// gets headroom for Windows scanners while SQLite lock waits remain bounded.
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), commitProvenanceDeadline)
+		defer waitCancel()
+		openCtx, openCancel := context.WithTimeout(context.Background(), commitProvenanceOpenDeadline)
+		defer openCancel()
+		store, openErr := s.doStateStores().GetOrOpenBoundedWait(waitCtx, openCtx, dir)
 		err = openErr
 		if err == nil {
-			err = store.RecordCommitProvenance(ctx, sha, p)
+			writeCtx, writeCancel := context.WithTimeout(context.Background(), commitProvenanceDeadline)
+			defer writeCancel()
+			err = store.RecordCommitProvenance(writeCtx, sha, p)
 		}
 	}
 	if err != nil {

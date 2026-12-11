@@ -239,7 +239,9 @@ func TestNativeFirstOtherHarnessesUnchanged(t *testing.T) {
 // because wsagent cannot reach playbook.render.
 func TestAgyLeadRenderedTierSpawnsAsReturnedOrClaudeChild(t *testing.T) {
 	f := newHostedKeyFixture(t)
-	dir, err := NewServer(f.root, "test").dashboard.stateDir()
+	server := NewServer(f.root, "test")
+	t.Cleanup(server.Close)
+	dir, err := server.dashboard.stateDir()
 	if err != nil {
 		t.Fatal(err)
 	}

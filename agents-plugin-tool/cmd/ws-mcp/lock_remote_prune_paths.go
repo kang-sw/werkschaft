@@ -90,27 +90,12 @@ func remoteWorkspaceIdentity(s wslockremote.Control) *wslock.Workspace {
 // Last use is a type-5 interprocess sidecar outside every sync driver's root.
 // Payloads need no marker handling and full-root sync cannot remove this file.
 func remoteWorkspaceTouch(s wslockremote.Control, now time.Time) error {
-	dir := filepath.Join(s.RemoteRoot, "Projects", s.Project, ".ws-prune")
-	parent := filepath.Dir(dir)
-	// Check project ancestry before creating the sidecar directory.
-	info, err := os.Lstat(parent)
+	dir, err := remoteWorkspaceSidecar(s)
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(parent, info) {
-		return fmt.Errorf("unsafe workspace project")
-	}
-	if err := remotePruneConfined(s.RemoteRoot, filepath.Join(parent, s.WorktreeKey+"__"+s.Lane)); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-		return err
-	}
-	if err := remotePruneConfined(s.RemoteRoot, dir); err != nil {
-		return err
-	}
 	path := filepath.Join(dir, s.WorktreeKey+"__"+s.Lane)
-	info, err = os.Lstat(path)
+	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -125,6 +110,32 @@ func remoteWorkspaceTouch(s wslockremote.Control, now time.Time) error {
 		return fmt.Errorf("unsafe last-use marker %q", path)
 	}
 	return os.Chtimes(path, now, now)
+}
+
+// remoteWorkspaceSidecar returns the project's confined .ws-prune directory,
+// creating it when absent. It holds last-use markers and workspace claim locks;
+// prune never collects or sizes it (remotePruneCandidates skips dot names).
+func remoteWorkspaceSidecar(s wslockremote.Control) (string, error) {
+	dir := filepath.Join(s.RemoteRoot, "Projects", s.Project, ".ws-prune")
+	parent := filepath.Dir(dir)
+	// Check project ancestry before creating the sidecar directory.
+	info, err := os.Lstat(parent)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(parent, info) {
+		return "", fmt.Errorf("unsafe workspace project")
+	}
+	if err := remotePruneConfined(s.RemoteRoot, filepath.Join(parent, s.WorktreeKey+"__"+s.Lane)); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	if err := remotePruneConfined(s.RemoteRoot, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 func remoteWorkspaceLastUse(root, project, name string, fallback time.Time) (time.Time, error) {

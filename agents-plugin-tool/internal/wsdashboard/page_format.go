@@ -110,8 +110,11 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"firstPaint": firstPaintStyle,
 		// repoURL is the Settings footer's link to the ws repository.
 		"repoURL": func() string { return "https://github.com/" + releaseRepository },
-		// ctxBreakdown is the context meter's click-popover source (pageview_ctxbreakdown.go).
-		"ctxBreakdown": func(bar *ContextBar) (template.HTML, error) { return ctxBreakdownHTML(lang, bar) },
+		// Context bar segment captions (pageview_ctxbreakdown.go): the
+		// category label, the share ("24%", "<1%"), and approximate tokens.
+		"ctxLabel":  func(key string) string { return ctxCategoryLabel(lang, key) },
+		"ctxPct":    pctText,
+		"ctxApprox": approxTokens,
 	}
 }
 

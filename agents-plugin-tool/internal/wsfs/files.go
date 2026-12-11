@@ -56,6 +56,13 @@ type Files struct {
 	// ScratchBase is the canonical cache root ScratchWriteRoot was built
 	// under; a ScratchWriteRoot not inside it is ignored.
 	ScratchBase string
+	// ApprovedOutsideTarget is the one canonical target the operator approved
+	// for this call outside every write root (FileWriteSession.ApproveOutside);
+	// "" is none. It admits only a workdir-write call whose target resolves
+	// to exactly this path: never a sibling, parent or child, and never past
+	// the Git metadata, Protection or link guards, which run first. It is
+	// call-scoped and never stored as a write root.
+	ApprovedOutsideTarget string
 	// Written, when set, receives each committed mutation's canonical target
 	// and net byte delta (new size minus prior size, prior absent as zero).
 	Written func(target string, delta int64)
@@ -130,86 +137,161 @@ func realPath(p string) (string, error) {
 	}
 }
 
-// writable resolves path for a write and enforces the authority.
+// WriteTargetClass is where a write's resolved target stands against the
+// call's authority and write roots (Files.ClassifyWrite).
+type WriteTargetClass int
+
+const (
+	// WriteTargetDenied: refused whatever the operator answers: no write
+	// authority, a read-only call outside its scratch folder, Git metadata, a
+	// Protection-refused path, a path that does not resolve (a dangling or
+	// looping link among them), or a workdir-write call with no root.
+	WriteTargetDenied WriteTargetClass = iota
+	// WriteTargetInBoundary: the target lies where the call may write: any
+	// target under full authority, the scratch folder, the worktree root, or
+	// a granted write root.
+	WriteTargetInBoundary
+	// WriteTargetOutside: a workdir-write call whose target passed every hard
+	// guard but lies outside every write root. Only a one-shot operator
+	// approval of exactly that target (Files.ApprovedOutsideTarget) admits it.
+	WriteTargetOutside
+)
+
+// ClassifyWrite resolves path for a write and places it against f's
+// authority and write roots with the guard order every write uses: Git
+// metadata (lexical), Protection, link resolution, Git metadata (canonical),
+// Protection (canonical), then the root comparison. It ignores
+// ApprovedOutsideTarget. The canonical target is returned for
+// WriteTargetInBoundary and WriteTargetOutside; err is nil for
+// WriteTargetInBoundary, and otherwise the refusal a write without an
+// approval returns. It takes a fresh Protection policy, as each write does.
+func (f *Files) ClassifyWrite(path string) (string, WriteTargetClass, error) {
+	var protection FileProtection
+	if f.Protection != nil {
+		protection = f.Protection()
+	}
+	return f.classifyWrite(path, protection)
+}
+
+// LexicallyInBoundary reports, without touching the filesystem, whether path
+// as written (ResolvePath) lies under Root, a granted write root, or the
+// scratch write root. A caller may skip ClassifyWrite for such a path: the
+// mutation's own check still resolves it, so a path that leaves those roots
+// only through a link stays refused there and is never offered for approval.
+func (f *Files) LexicallyInBoundary(path string) bool {
+	p, err := f.ResolvePath(path)
+	if err != nil || !filepath.IsAbs(p) {
+		return false
+	}
+	if filepath.IsAbs(f.Root) && within(filepath.Clean(f.Root), p) {
+		return true
+	}
+	for _, root := range f.ExtraWriteRoots {
+		if filepath.IsAbs(root) && within(filepath.Clean(root), p) {
+			return true
+		}
+	}
+	scratch := filepath.Clean(f.ScratchWriteRoot)
+	return filepath.IsAbs(f.ScratchWriteRoot) && filepath.IsAbs(f.ScratchBase) &&
+		strictlyWithin(filepath.Clean(f.ScratchBase), scratch) && strictlyWithin(scratch, p)
+}
+
+// writable resolves path for a write and enforces the authority. It shares
+// classifyWrite with ClassifyWrite, so a pre-approval check and the
+// mutation-time check cannot drift apart.
 func (f *Files) writable(path string, protection FileProtection) (string, error) {
+	target, class, err := f.classifyWrite(path, protection)
+	switch class {
+	case WriteTargetInBoundary:
+		return target, nil
+	case WriteTargetOutside:
+		// The operator approved this one canonical target for this one call;
+		// any other resolution, a sibling or a swapped parent included, stays
+		// outside.
+		if f.Authority == AuthorityWorkdirWrite && f.ApprovedOutsideTarget != "" && target == f.ApprovedOutsideTarget {
+			return target, nil
+		}
+	}
+	return "", err
+}
+
+func (f *Files) classifyWrite(path string, protection FileProtection) (string, WriteTargetClass, error) {
 	scratch := ""
 	if filepath.IsAbs(f.ScratchWriteRoot) && filepath.IsAbs(f.ScratchBase) && strictlyWithin(filepath.Clean(f.ScratchBase), filepath.Clean(f.ScratchWriteRoot)) {
 		scratch = filepath.Clean(f.ScratchWriteRoot)
 	}
+	denied := func(err error) (string, WriteTargetClass, error) { return "", WriteTargetDenied, err }
 	switch f.Authority {
 	case AuthorityReadOnly:
 		if scratch == "" {
-			return "", errors.New("this session is read-only: it may not edit or write files")
+			return denied(errors.New("this session is read-only: it may not edit or write files"))
 		}
 	case AuthorityWorkdirWrite, AuthorityFull:
 	default:
-		return "", fmt.Errorf("this session has no write authority (%q)", string(f.Authority))
+		return denied(fmt.Errorf("this session has no write authority (%q)", string(f.Authority)))
 	}
 	p, err := f.ResolvePath(path)
 	if err != nil {
-		return "", err
+		return denied(err)
 	}
 	if err := checkGitMetadata(p); err != nil {
-		return "", err
+		return denied(err)
 	}
 	if protection != nil {
 		if err := protection.CheckPath(p); err != nil {
-			return "", err
+			return denied(err)
 		}
 	}
 	realTarget, err := realPath(p)
 	if err != nil {
-		return "", fmt.Errorf("resolve %s: %v", path, err)
+		return denied(fmt.Errorf("resolve %s: %v", path, err))
 	}
 	if err := checkGitMetadata(realTarget); err != nil {
-		return "", err
+		return denied(err)
 	}
 	if protection != nil && realTarget != p {
 		if err := protection.CheckPath(realTarget); err != nil {
-			return "", err
+			return denied(err)
 		}
 	}
 	if f.Authority == AuthorityFull {
-		return realTarget, nil
+		return realTarget, WriteTargetInBoundary, nil
 	}
 	if scratch != "" && strictlyWithin(scratch, realTarget) && checkScratchBoundary(f.ScratchBase, scratch) == nil {
-		return realTarget, nil
+		return realTarget, WriteTargetInBoundary, nil
 	}
 	if f.Authority == AuthorityReadOnly {
-		return "", fmt.Errorf("this session is read-only: it may write only inside its own scratch folder %s", scratch)
+		return denied(fmt.Errorf("this session is read-only: it may write only inside its own scratch folder %s", scratch))
 	}
 	root := f.Root
 	if root == "" {
-		return "", errors.New("workdir-write needs the session's worktree root, and none is set")
+		return denied(errors.New("workdir-write needs the session's worktree root, and none is set"))
 	}
 	realRoot, err := realPath(root)
 	if err != nil {
-		return "", fmt.Errorf("resolve the worktree root: %v", err)
+		return denied(fmt.Errorf("resolve the worktree root: %v", err))
 	}
 	if within(realRoot, realTarget) {
-		return realTarget, nil
+		return realTarget, WriteTargetInBoundary, nil
 	}
 	// Extra roots are the canonical boundaries stored at grant time; they are
 	// compared as stored, never re-resolved, so replacing a granted directory
 	// with a link cannot move the boundary.
 	for _, root := range f.ExtraWriteRoots {
 		if filepath.IsAbs(root) && within(filepath.Clean(root), realTarget) {
-			return realTarget, nil
+			return realTarget, WriteTargetInBoundary, nil
 		}
 	}
-	if scratch != "" {
-		if len(f.ExtraWriteRoots) > 0 {
-			return "", fmt.Errorf("%s is outside the session worktree, granted write roots, and scratch folder %s", path, scratch)
-		}
-		return "", fmt.Errorf("%s is outside the session's worktree and scratch folder %s; workdir-write may write inside them only", path, scratch)
+	outside := fmt.Errorf("%s is outside the session's worktree; workdir-write may write inside it only", path)
+	switch {
+	case scratch != "" && len(f.ExtraWriteRoots) > 0:
+		outside = fmt.Errorf("%s is outside the session worktree, granted write roots, and scratch folder %s", path, scratch)
+	case scratch != "":
+		outside = fmt.Errorf("%s is outside the session's worktree and scratch folder %s; workdir-write may write inside them only", path, scratch)
+	case len(f.ExtraWriteRoots) > 0:
+		outside = fmt.Errorf("%s is outside the session worktree and granted write roots", path)
 	}
-	if len(f.ExtraWriteRoots) > 0 {
-		return "", fmt.Errorf("%s is outside the session worktree and granted write roots", path)
-	}
-	if !within(realRoot, realTarget) {
-		return "", fmt.Errorf("%s is outside the session's worktree; workdir-write may write inside it only", path)
-	}
-	return realTarget, nil
+	return realTarget, WriteTargetOutside, outside
 }
 
 // within reports whether target is root or lies under it.

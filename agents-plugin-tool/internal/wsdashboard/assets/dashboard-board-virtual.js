@@ -115,6 +115,7 @@
     for (var pair of virtualStore) {
       if (virtualStore.size <= 20) break;
       var key = pair[0], r = pair[1], sec = virtualFindTopic(key);
+      if (typeof boardLandingHoldsKey === "function" && boardLandingHoldsKey("t:" + key)) continue;
       var roots = (r.children || []).concat(r.stashed ? [r.stashed] : []);
       if (!sec || virtualIsItemExempt(virtualDescribeNode(sec), sec) || virtualHasAskItem(sec) ||
           roots.some(function (n) { return virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasHeldFrame(n) || !!n.querySelector(".xterm, .tm-host, [data-max]"))); })) continue;

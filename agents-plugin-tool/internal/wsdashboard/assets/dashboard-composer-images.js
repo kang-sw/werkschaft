@@ -55,6 +55,10 @@
     var nums = markerNums(text.join("\n"));
     bselections.forEach(function (s) { s.images.forEach(function (n) { nums[n] = true; }); });
     if (mpend) (mpend.images || []).forEach(function (n) { nums[n] = true; });
+    inlineRows("capture").forEach(function (r) {
+      var c = r.payload && r.payload.capture;
+      if (c && Number.isSafeInteger(c.image) && c.image > 0) nums[c.image] = true;
+    });
     return nums;
   }
   // nextNum is a number no image, dropped image, or marker of this draft
@@ -173,6 +177,11 @@
   // note. The stray chips go first: each field edit re-syncs the images,
   // which a marker left in a stray chip would bring back.
   function deleteMarkers(n) {
+    inlineRows("capture").forEach(function (r) {
+      var c = r.payload && r.payload.capture;
+      if (c && c.image === n) inlineEditor().upsert("capture", r.key,
+        Object.assign({}, r.payload, { capture: Object.assign({}, c, { image: null, raster: "image-removed" }) }));
+    });
     bselections.forEach(function (s) { s.images = s.images.filter(function (k) { return k !== n; }); });
     if (mpend) mpend.images = (mpend.images || []).filter(function (k) { return k !== n; });
     var src = "\\[Image #" + n + "\\] ?";
@@ -206,11 +215,12 @@
   }
   // addFiles attaches image files, their markers going in at el's cursor
   // (the composer's by default).
-  function addFiles(files, el) {
+  function addFiles(files, el, target) {
+    var capsuleOwned = !!(target && target.capsule);
     var owner = el === mnote ? mpend : null;
     if (el === mnote && (!owner || owner.rid !== rid)) return;
     if (owner) lockMention();
-    var allowText = (!el || el === ctext) && typeof attachDroppedTextFiles === "function";
+    var allowText = !capsuleOwned && (!el || el === ctext) && typeof attachDroppedTextFiles === "function";
     var refused = "", added = [], textCandidates = [];
     files.forEach(function (f) {
       if (!IMG_TYPES[f.type]) {
@@ -234,10 +244,11 @@
       rd.readAsDataURL(f);
     });
     renderImgs();
-    if (!owner) insertMarkers(added, el);
+    if (!owner && !capsuleOwned) insertMarkers(added, el);
     queueDraft();
     if (refused) noteWarn(wsT("js.img.refused", refused));
     if (textCandidates.length) return attachDroppedTextFiles(textCandidates, el || ctext);
+    if (capsuleOwned) return added;
   }
   function dropImg(it) {
     var i = imgs.indexOf(it);

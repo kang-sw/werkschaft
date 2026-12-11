@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"reflect"
 	"strings"
 	"sync"
@@ -410,6 +412,23 @@ func TestMiniRestartRecoveryAndMissingMapping(t *testing.T) {
 }
 
 func TestMiniUnavailableAndStateHasZeroFileOperations(t *testing.T) {
+	// FileIOCounters is process-global; sibling fixtures can retain background
+	// writers. Isolate the complete regression without relaxing its I/O guard.
+	const isolated = "WS_TEST_MINI_IO_ISOLATED"
+	if os.Getenv(isolated) != "1" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestMiniUnavailableAndStateHasZeroFileOperations$", "-test.v")
+		cmd.Env = append(os.Environ(), isolated+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("isolated mini I/O test:\n%s", out)
+		if err != nil {
+			t.Fatalf("isolated mini I/O test: %v", err)
+		}
+		return
+	}
 	ctx := context.Background()
 	f := newMiniFixture(t)
 	a := f.lead(t, BackendClaude)

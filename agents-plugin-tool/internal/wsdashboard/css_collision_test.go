@@ -48,6 +48,7 @@ var allowedCSSOverlaps = map[string]string{
 	"pending dashboard,whiteboard":           "dashboard-conv-turns.css and page-fold.css scope pending reply chips; dashboard-rail-leads.css scopes pending permission rows",
 
 	"wsv-view dashboard,whiteboard":        "compact conversation layout intentionally sizes the shared whiteboard ws-view renderer inside lead message bubbles",
+	"bpc-pop dashboard,whiteboard":         "region capture hides the shared BoardPopupComposer capture-note popover while the preview frame is captured",
 	"wb-tbar-actions dashboard,whiteboard": "dashboard decorates the shared whiteboard topic action wrapper",
 	"d-max dashboard,whiteboard":           "shared dashboard maximize control in whiteboard panel headers",
 	"d-zoom-grp dashboard,whiteboard":      "shared dashboard zoom control in whiteboard panel headers",

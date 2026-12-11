@@ -405,10 +405,14 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 			h := newFileWatchHub()
 			clock := newFakeGuideClock()
 			h.clock = fileWatchTestClock{clock}
-			h.start = func(string, func(), func()) (func(), error) { return func() {}, nil }
+			stopped := make(chan struct{})
+			h.start = func(string, func(), func()) (func(), error) {
+				return func() { close(stopped) }, nil
+			}
+
 			entered, unblock, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			var once sync.Once
-			defer once.Do(func() { close(unblock) })
+
 			var stats atomic.Int32
 			h.lstat = func(string) (os.FileInfo, error) {
 				if stats.Add(1) == 1 {
@@ -422,9 +426,29 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer release()
 			h.mu.Lock()
 			e := h.entries["file"]
+			h.mu.Unlock()
+			var quiesceOnce sync.Once
+			quiesce := func() {
+				quiesceOnce.Do(func() {
+					// Once changed has been received, stopping and joining run proves
+					// that its entire event handler completed, including the no-op
+					// debounce branch which installs no observable timer.
+					close(e.done)
+					wstestutil.WaitSignal(t, "event loop stopped", stopped)
+					// run is joined. Give release an unused done channel so its normal
+					// entry removal can close it without closing the joined loop twice.
+					e.done = make(chan struct{})
+				})
+			}
+			t.Cleanup(func() {
+				once.Do(func() { close(unblock) })
+				wstestutil.WaitSignal(t, "observation finished before removal", finished)
+				quiesce()
+				release()
+			})
+			h.mu.Lock()
 			pending := &fileWatchPending{timer: clock.AfterFunc(time.Hour, func() {})}
 			if expiry {
 				e.grace = pending
@@ -443,17 +467,27 @@ func TestFileWatchNewEventWinsBlockedStat(t *testing.T) {
 			wstestutil.WaitSignal(t, "old observation entered", entered)
 			e.generation.Add(1)
 			fileWatchSignal(e.changed)
-			wstestutil.Wait(t, "new event consumed", func() (bool, string) {
-				h.mu.Lock()
-				defer h.mu.Unlock()
-				return len(e.changed) == 0 && e.debounce != nil, "waiting for new event"
+			wstestutil.Wait(t, "new event received", func() (bool, string) {
+				return len(e.changed) == 0, "waiting for run to receive the event"
 			})
+			// Keep the blocked stat outstanding until the real event handler has
+			// completed. No event-loop work can install timers after this barrier.
+			quiesce()
+			assertFileWatchQuiet(t, sub)
 			once.Do(func() { close(unblock) })
 			wstestutil.WaitSignal(t, "old observation discarded", finished)
+			// Joining establishes the reschedule boundary. Advance invokes fresh
+			// stat callbacks synchronously, including callbacks within its window.
 			assertFileWatchQuiet(t, sub)
 			clock.Advance(h.debounce)
 			wstestutil.WaitSignal(t, "fresh observation change", sub.change)
-			clock.Advance(h.grace)
+			// Drain even the original fixture timer before checking for duplicates.
+			clock.Advance(time.Hour)
+			h.mu.Lock()
+			if e.debounce != nil || e.grace != nil {
+				t.Error("pending observation after timer drain")
+			}
+			h.mu.Unlock()
 			assertFileWatchQuiet(t, sub)
 		})
 	}

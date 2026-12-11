@@ -394,6 +394,7 @@ function buildComposerFixture() {
     splitSelectionText: s => ({ text: s, groups: [], cuts: [] }),
     sendText: () => ctext.value,
     inlineEditor: () => null,
+    inlineRows: () => [],
     grow() {},
     clearMentions() {},
     shiftMentions() {},

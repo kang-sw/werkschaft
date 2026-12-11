@@ -252,7 +252,7 @@ test('forwarded card iframe wheel cancels smooth jump through the board owner', 
   const reads = w.reads;
   vm.runInNewContext(source.slice(start, end), {
     m: { dy: 20, dx: 0, mode: 0 }, num: Number, f,
-    $: () => w.col, anchorCancelProg: e => w.b.input(e),
+    $: () => w.col, BoardScroll: w.b,
   });
   assert.equal(w.reads, reads);
   assert.equal(w.b.state(), 'GESTURING');
@@ -353,3 +353,17 @@ for (const measured of [false, true]) {
     }
   });
 }
+
+test('destination frame follows card Y plus relative minus offset before a held anchor', () => {
+  const { ctx: c, nodes } = world(12), m = c.BoardViewport.model();
+  const target = m.cardY(5) + 95 - 210;
+  const input = { top: target - 60, viewH: 800, inset: 0, pending: new Map(), gen: 1, heightCache: new Map(),
+    dest: { key: 't:t5', relative: 95, offset: 210 }, hold: { index: 2, cardY: 0, shift: 999 },
+    nextFree: true, isFree: true, mountStart: 0, mountEnd: -1, nodes, mounted: new Set() };
+  const f = c.vpComputeFrame(m, input);
+  assert.equal(f.top, target); assert.equal(f.write, true); assert.equal(f.force, false);
+  assert.equal(f.behavior, 'instant'); assert.equal(f.why, 'geometry');
+  assert.equal(c.vpComputeFrame(m, { ...input, top: target + 0.25 }).write, false, 'epsilon suppresses writes');
+  assert.equal(c.vpComputeFrame(m, { ...input, dest: { ...input.dest, key: 'gone' } }).clearDest, true);
+  assert.equal(c.vpComputeFrame(m, { ...input, dest: { ...input.dest, relative: NaN } }).write, false, 'unresolved first measurement holds still');
+});

@@ -8,6 +8,41 @@
       return { topic: entry.topic, value: entry.note, voiceInput: !!entry.voiceInput };
     }) : [];
   }
+  // Classic and synchronous: restored drafts need no preview-module import.
+  function captureSingleLine(value, cap) {
+    return typeof value === "string" ? value.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim().slice(0, cap) : "";
+  }
+  function captureSegment(value) {
+    return captureSingleLine(value, Infinity).split(".").slice(0, 4).join(".").slice(0, 120);
+  }
+  function boundedCapture(raw) {
+    if (!raw || typeof raw !== "object" || (raw.card !== "image" && raw.card !== "frame")) return null;
+    var path = typeof raw.path === "string" ? raw.path.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "").slice(0, 4096) : "";
+    if (!/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path)) return null;
+    var r = raw.rect;
+    if (!r || !["x", "y", "width", "height"].every(function (k) { return Number.isSafeInteger(r[k]) && r[k] >= 0; }) || !r.width || !r.height) return null;
+    var lineage = null, l = raw.lineage;
+    if (l && typeof l === "object" && typeof l.target === "string") {
+      var target = captureSegment(l.target);
+      if (target) lineage = { chain: (Array.isArray(l.chain) ? l.chain : []).filter(function (v) { return typeof v === "string"; })
+        .map(captureSegment).filter(Boolean).slice(-12), target: target, text: captureSingleLine(l.text, 200) };
+    }
+    var image = Number.isSafeInteger(raw.image) && raw.image > 0 && raw.image <= 999999 ? raw.image : null;
+    var raster = image ? "ok" : ["browser-fallback", "capture-failed", "image-removed"].indexOf(raw.raster) >= 0 ? raw.raster : "capture-failed";
+    return { path: path, card: raw.card, rect: { x: r.x, y: r.y, width: r.width, height: r.height }, image: image, raster: raster,
+      lineage: raw.card === "frame" ? lineage : null, lineageState: raw.card === "image" ? "none" : lineage ? "ok" : "unavailable",
+      note: typeof raw.note === "string" ? raw.note.replace(/\r\n?/g, "\n").trim() : "" };
+  }
+  function captureBlock(payload) {
+    var c = boundedCapture(payload);
+    if (!c) return "";
+    var r = c.rect, omitted = { "browser-fallback": "browser fallback", "capture-failed": "capture failed", "image-removed": "image removed" };
+    var ref = c.image ? "[Image #" + c.image + "]" : "[raster omitted: " + omitted[c.raster] + "]";
+    var lines = ["Preview capture: " + c.path + " (" + c.card + ", " + r.width + "x" + r.height + " at " + r.x + "," + r.y + " " + (c.card === "image" ? "px" : "css px") + ") " + ref];
+    if (c.card === "frame") lines.push(c.lineage ? "DOM: " + c.lineage.chain.concat(c.lineage.target).join(" > ") + (c.lineage.text ? ' "' + c.lineage.text + '"' : "") : "DOM: (lineage unavailable)");
+    if (c.note) lines.push("Note: " + c.note);
+    return lines.join("\n");
+  }
   function inlineSend() {
     var win = typeof window !== "undefined" ? window : null;
     var strip = win && win.WsInput && win.WsInput.stripMentions;
@@ -27,6 +62,9 @@
       var p = r.payload || {}, anchor = raw.slice(r.start, r.end);
       if (r.kind === "answer" || r.kind === "topic-note") {
         if (hasProse || rows.some(function (x) { return x.kind !== "answer" && x.kind !== "topic-note"; })) text += anchor;
+      } else if (r.kind === "capture") {
+        var block = captureBlock(p.capture);
+        if (block) text += "\n\n" + block + "\n\n";
       } else if (r.kind === "mention" && p.selectionKey) {
         var s = bselections.filter(function (x) { return x.key === p.selectionKey; })[0] || p.selection;
         if (s) { text += "\n\n" + selectionBlock(sendSel(s)) + "\n\n"; usedSelections[p.selectionKey] = true; }
@@ -188,7 +226,8 @@
     var t = inlineData ? inlineData.text : selectionPrefix(groups.map(sendSel)) + sendText().replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), list = chipList(), notes = inlineData ? inlineData.notes : topicNoteEntries(), said = inlineData ? inlineData.mentions : bmentions.slice();
     var committed = {};
     groups.forEach(function (s) { s.images.forEach(function (n) { committed[n] = true; }); });
-    var pics = imgs.filter(function (p) { return !mpend || (mpend.images || []).indexOf(p.n) < 0 || committed[p.n]; });
+    var owned = allNums();
+    var pics = imgs.filter(function (p) { return owned[p.n] && (!mpend || (mpend.images || []).indexOf(p.n) < 0 || committed[p.n]); });
     var wp = inlineData ? inlineData.picks : wpicks.slice(), wc = inlineData ? inlineData.consoles : wconsoles.slice();
     var closing = closeRequests.map(function (r) { return { ref: r, topic: r.topic, reason: strip && r.mentions && r.mentions.length ? strip(r.reason, r.mentions) : r.reason }; });
     var txtAttachments = typeof textRefs !== "undefined" ? textRefs.slice() : [];

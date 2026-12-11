@@ -149,13 +149,12 @@
 :root[data-compact="1"] .composer .cvox { width: 24px; height: 24px; border-radius: 50%; }
 /* the long model name gives way first; the short effort pill keeps its label */
 :root[data-compact="1"] .composer[data-cc-tier="narrow"] > .cfoot { gap: 2px; }
-:root[data-compact="1"] .composer .sb-ctx { cursor: help; gap: 4px; min-width: 0; flex: none; }
+:root[data-compact="1"] .composer .sb-ctx { cursor: pointer; gap: 4px; min-width: 0; flex: none; }
 :root[data-compact="1"] .composer .sb-ctx > :is(.sb-bar-wrap, .sb-tok, .sb-cache) { display: none; }
 :root[data-compact="1"] .composer .sb-ctx > .sb-pct:not(.cc-pct) { display: none; }
 :root[data-compact="1"] .composer .sb-ctx > .cc-pct { display: inline; }
 /* narrow tier (< 345px): ring only; must follow and out-rank the rule above */
 :root[data-compact="1"] .composer.ccomp-real[data-cc-tier="narrow"] .sb-ctx > .cc-pct { display: none; }
-:root[data-compact="1"] .composer .ctx-tip { bottom: calc(100% + 6px); right: 0; left: auto; }
 
 /* the subagent HUD island floats top-right over the log instead of a bar above the card */
 :root[data-compact="1"] .dgrid .convo-shell > .agisland { position: absolute !important; top: 8px !important; right: 10px !important; left: auto !important; bottom: auto !important; margin: 0; max-width: calc(100% - 16px); z-index: 16; }

@@ -15,7 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 )
 
-var version = "0.55.6-dev"
+var version = "0.55.7-dev"
 var sourceCommit = "dev"
 
 func main() {

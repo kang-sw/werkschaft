@@ -26,7 +26,7 @@ const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations,
 
 type codeCatalogKey struct {
 	Role                                                                               toolRole
-	TopLevelLead, WhiteboardAllowed                                                    bool
+	TopLevelLead, WhiteboardAllowed, BoardExplorer                                     bool
 	CompanionRole, CompanionPosture                                                    string
 	ReadOnly, NoAgent, AgentListed, WorkerForwards, CompactSummary, UserCommandsListed bool
 	ExecCutover                                                                        string
@@ -52,6 +52,7 @@ type codeModeCatalogCache struct {
 	// catalog render; subsequent catalog and surface paths read only memory.
 	support            map[string]string
 	whiteboard         map[string]bool
+	explorer           map[string]bool
 	whiteboardPrepared map[string]bool
 	renderCount        uint64
 }
@@ -80,7 +81,7 @@ func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	whiteboardPrepared := s.codeCatalog.whiteboardPrepared[key]
 	s.codeCatalog.mu.RUnlock()
 	if !whiteboardPrepared {
-		_, refusal := s.whiteboardToolAccess("whiteboard.query", key, entry)
+		board, refusal := s.whiteboardToolAccess("whiteboard.query", key, entry)
 		s.codeCatalog.mu.Lock()
 		if s.codeCatalog.whiteboard == nil {
 			s.codeCatalog.whiteboard = map[string]bool{}
@@ -88,6 +89,10 @@ func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 		if s.codeCatalog.whiteboardPrepared == nil {
 			s.codeCatalog.whiteboardPrepared = map[string]bool{}
 		}
+		if s.codeCatalog.explorer == nil {
+			s.codeCatalog.explorer = map[string]bool{}
+		}
+		s.codeCatalog.explorer[key] = board != nil && board.explorer && refusal == ""
 		s.codeCatalog.whiteboard[key] = refusal == ""
 		s.codeCatalog.whiteboardPrepared[key] = true
 		s.codeCatalog.mu.Unlock()
@@ -120,6 +125,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	forward := s.codeModeWorkerForwards
 	s.codeCatalog.mu.RLock()
 	whiteboardAllowed := s.codeCatalog.whiteboard[key]
+	explorer := s.codeCatalog.explorer[key]
 	trackerSupportKey := s.codeCatalog.support[key]
 	s.codeCatalog.mu.RUnlock()
 	posture := ""
@@ -142,7 +148,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		}
 	}
 	ck := codeCatalogKey{
-		Role: entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed,
+		Role: entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed, BoardExplorer: explorer,
 		CompanionRole: entry.companionRole, CompanionPosture: posture,
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
@@ -226,7 +232,16 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
 			continue
 		}
-		if isWhiteboardTool(name) && !ck.WhiteboardAllowed {
+		if ck.BoardExplorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call" {
+			continue
+		}
+		if name == whiteboardReadReferencedTool && !ck.BoardExplorer {
+			continue
+		}
+		if name == whiteboardExploreTool && (!ck.TopLevelLead || !ck.AgentListed || ck.WorkerForwards) {
+			continue
+		}
+		if isWhiteboardTool(name) && (!ck.WhiteboardAllowed || ck.BoardExplorer && !isBoardExplorerTool(name)) {
 			continue
 		}
 		if (isTrackerTool(name) || isWikiTool(name) || name == trackerShowTool || name == trackerUITool) && !ck.TopLevelLead && !support[name] {

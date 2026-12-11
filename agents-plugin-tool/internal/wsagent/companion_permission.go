@@ -140,7 +140,7 @@ func (c *conv) settleCompanionPending() {
 		return
 	}
 	for _, a := range slices.Clone(c.approvals) {
-		if _, daemon := c.execAnswers[a.ID]; daemon {
+		if c.daemonOwnedApproval(a.ID) {
 			continue
 		}
 		err := c.settleCompanionApproval(a)
@@ -148,10 +148,10 @@ func (c *conv) settleCompanionPending() {
 			c.dropApproval(a.ID, false)
 			continue
 		}
-		// Drop all non-exec approvals and fail closed so no unanswerable
+		// Drop all process approvals and fail closed so no unanswerable
 		// prompt stays parked to wedge the companion turn or watchdogs.
 		for _, rem := range slices.Clone(c.approvals) {
-			if _, daemon := c.execAnswers[rem.ID]; !daemon {
+			if !c.daemonOwnedApproval(rem.ID) {
 				c.dropApproval(rem.ID, false)
 			}
 		}

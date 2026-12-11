@@ -100,14 +100,14 @@ async function openFile(f,path,options={}){
   let holdImage=false,releaseImage,imageEntered;
   const holdNextImage=()=>{holdImage=true;return new Promise(resolve=>imageEntered=resolve);};
   await ctx.route('**/slow.svg',async r=>{if(holdImage){imageEntered();await new Promise(resolve=>releaseImage=resolve);}try{await r.continue();}catch{/* old frame can be disposed during the held load */}});
-  const tab=await ctx.newPage(),errors=[];tab.on('pageerror',e=>errors.push(e.message));
+  const tab=await ctx.newPage(),errors=[];tab.on('pageerror',e=>{errors.push(e.message);console.error('PAGEERROR',e.stack);});
   await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
   let f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
   await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
   for(let i=0;i<4;i++){
    const id='p'+i;await show(f,id);await cardReady(f,id);
    await pos(f,id);
-   await f.evaluate(id=>{const c=WsCards.list('preview').find(c=>c.id===id);c.k.viewState(c);c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();},id);
+   await f.evaluate(id=>{const c=WsCards.list('preview').find(c=>c.id===id);c.k.viewState(c);c.acts.querySelector('button[data-pv-refresh]').click();},id);
    await cardReady(f,id);await hasPos(f,id);checks++;console.log('STAGE reload',id);
    await f.evaluate(id=>WsCards.list('preview').find(c=>c.id===id).fold(true),id);
    await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id).k.viewState(WsCards.list().find(c=>c.id===id)).scrollTop===180,id);
@@ -153,9 +153,63 @@ async function openFile(f,path,options={}){
   await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.scrollTop===180&&b.scrollLeft===30;});checks++;
   console.log('PASS (3) explorer inline preview A -> B -> A restores A');
   console.log('PASS explorer SPA reading state and different-file reset');
+  // Use the real preview card lifecycle with a body that scrolls independently.
+  let bodyFixture=true, shortBody=false;
+  await ctx.route(/\/fs\/(?:o?cap)\/.*\/scroll\.html(?:\?|$)/,r=>bodyFixture?r.fulfill({contentType:'text/html',body:
+   '<!doctype html><html><head><style>html{height:100%;overflow:hidden}body{margin:0;height:100%;overflow-y:auto}</style></head><body><div style="height:'+ (shortBody?'10':'5000') +'px">body scroll</div>'+bridge+'</body></html>'}):r.fallback());
+  await show(f,'p4');await cardReady(f,'p4');
+  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());
+  await cardReady(f,'p4');
+  let bodyFrame=await child(f,'p4');
+  assert.equal(await bodyFrame.evaluate(()=>getComputedStyle(document.body).overflowY),'auto');
+  await bodyFrame.evaluate(()=>{document.body.scrollTop=420;});
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.some(t=>t.y===420));
+  assert.equal(await bodyFrame.evaluate(()=>scrollY),0);
+  const refreshBody=async()=>{
+   await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());
+   await cardReady(f,'p4');
+   await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);
+   return child(f,'p4');
+  };
+  bodyFrame=await refreshBody();
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),420);
+  shortBody=true;
+  await f.evaluate(()=>{
+   const c=WsCards.list().find(c=>c.id==='p4');
+   c.acts.querySelector('button[data-pv-refresh]').click();
+   // A cold reopened card likewise holds its saved position only in Pending.
+   c._previewFrameScroll=null;
+  });
+  await cardReady(f,'p4');
+  await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);
+  bodyFrame=await child(f,'p4');
+  assert.equal(await bodyFrame.evaluate(()=>document.body.scrollTop),0);
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
+  await f.evaluate(()=>{
+   window.clampedPassiveReports=0;
+   addEventListener('message',e=>{if(e.data?.wsPreviewScroll?.clamped)clampedPassiveReports++;});
+  });
+  await bodyFrame.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   delete document.hidden;
+   dispatchEvent(new Event('pagehide'));
+   dispatchEvent(new Event('scrollend'));
+   dispatchEvent(new Event('scroll'));
+  });
+  await f.waitForFunction(()=>clampedPassiveReports>=4);
+  assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll.targets[0].y),420);
+  // Grow the same document so restoreClamped remains set until user input.
+  await bodyFrame.evaluate(()=>{document.body.firstElementChild.style.height='5000px';dispatchEvent(new WheelEvent('wheel'));document.body.scrollTop=180;});
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets[0]?.y===180);
+  // Clear the fixture target through user scroll before returning to window coverage.
+  await bodyFrame.evaluate(()=>{document.body.scrollTop=0;});
+  await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length);
+  bodyFixture=false;await refreshBody();checks+=3;
+  console.log('PASS independent body refresh, clamped deadline retains target, subsequent user scroll');
   console.log('STAGE HTML show');await show(f,'p4');await cardReady(f,'p4');console.log('STAGE HTML ready');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);console.log('STAGE HTML scroll');
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length===8);checks++;
-  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});
+  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[data-pv-refresh]').click();});
   await cardReady(f,'p4');await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);fr=await child(f,'p4');await hasFrame(fr);checks++;
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'p4');await cardReady(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
@@ -169,7 +223,7 @@ async function openFile(f,path,options={}){
   console.log('PASS opaque HTML root/nested LRU scroll across reload, SPA and F5');
   // Keep an iframe load open at a fixture boundary, then snapshot while pending.
   const imageSeen=holdNextImage();
-  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});await imageSeen;
+  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[data-pv-refresh]').click();});await imageSeen;
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending?.y===420);
   fr=await (await f.locator('.bcard[data-card="p4"] iframe').elementHandle()).contentFrame();
   await fr.waitForFunction(()=>document.readyState==='interactive'&&document.documentElement.scrollHeight-innerHeight<420);
@@ -177,7 +231,7 @@ async function openFile(f,path,options={}){
   assert.equal(await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending.y),420,'pre-image clamp cannot replace target');checks++;
   await swap(f,'livepeer');holdImage=false;releaseImage();await swap(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   const cancelImage=holdNextImage();
-  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click());await cancelImage;
+  await f.evaluate(()=>WsCards.list().find(c=>c.id==='p4').acts.querySelector('button[data-pv-refresh]').click());await cancelImage;
   fr=await (await f.locator('.bcard[data-card="p4"] iframe').elementHandle()).contentFrame();
   await fr.waitForFunction(()=>document.readyState==='interactive');
   await fr.evaluate(()=>dispatchEvent(new WheelEvent('wheel',{deltaY:1})));

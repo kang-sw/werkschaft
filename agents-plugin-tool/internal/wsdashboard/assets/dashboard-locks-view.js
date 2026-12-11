@@ -700,8 +700,9 @@
       var dotCls = "lk-slot-dot" + (lead ? (lead.suspected || lead.state === "fencing" ? " suspect" : " busy") : exclCover ? " excl" : "");
       top.appendChild(lkEl("span", dotCls));
       top.appendChild(lkEl("span", "lk-slot-name", lkSlotLabel(sl)));
+      if (lkIsElasticSlot(sl)) top.appendChild(lkEl("span", "lk-badge is-elastic", lkT("js.lk.badge.elastic"))).setAttribute("data-lk-badge", "elastic");
       var sub = top.appendChild(lkEl("span", "lk-slot-sub", retired ? lkT("js.lk.retired.slot") : lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
-      if (multi && isHead && !retired) sub.appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
+      if (multi && isHead && !retired) y.appendChild(lkEl("div", "lk-slot-capline")).appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
       if (lead) {
         var sm = y.appendChild(lkEl("div", "lk-slot-m"));
         sm.hidden = true;
@@ -916,6 +917,11 @@
     if (base > 0 && base < cap) return tr("js.lk.slot.cap_elastic", base, cap);
     return tr("js.lk.slot.cap", cap);
   }
+  // A row is elastic when its index lies beyond the lane's base capacity.
+  function lkIsElasticSlot(sl) {
+    var base = Number(sl && sl.base_capacity) || 0;
+    return base > 0 && sl.slot_index != null && Number(sl.slot_index) >= base;
+  }
   function lkIsElasticTier(it) {
     return !!(it && it.tier === "elastic");
   }
@@ -966,7 +972,9 @@
       bb.setAttribute("data-lk-badge", "breakaway");
       added++;
     }
-    if (lkIsElasticTier(it)) {
+    // Compact bars stay clean: the elastic marker lives on the slot label
+    // (lkIsElasticSlot). Tooltip/detail keep the tier for inspection.
+    if (!compact && lkIsElasticTier(it)) {
       var elb = parent.appendChild(lkEl("span", "lk-badge is-elastic", lkT("js.lk.badge.elastic")));
       elb.setAttribute("data-lk-badge", "elastic");
       added++;

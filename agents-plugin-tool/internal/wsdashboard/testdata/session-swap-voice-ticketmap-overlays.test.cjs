@@ -270,15 +270,3 @@ test('link menu reset drops old actions and guards pending outside path resoluti
   w.c.rid = 'new'; callback(true, { view: '/s/new/fs/oview/token' });
   assert.equal(closed, 1); assert.equal(navigated, 0);
 });
-
-test('context breakdown reset closes popover, cancels frame and rearms observer on new region', () => {
-  const w = world(); let observes = 0, disconnects = 0;
-  w.c.MutationObserver = w.win.MutationObserver = class { observe() { observes++; } disconnect() { disconnects++; } };
-  let region = w.el('div', 'r-ctx'); w.run('dashboard-ctx-breakdown.js');
-  const pop = w.c.cbdPopover(); pop.hidden = false; w.c.cbd.open = true; region.classList.add('cbd-open');
-  w.c.cbdPlaceSoon(); assert.equal(w.frames.size, 1); w.reset();
-  assert.equal(pop.hidden, true); assert.equal(w.c.cbd.open, false); assert.equal(w.frames.size, 0);
-  assert.equal(region.classList.contains('cbd-open'), false); assert.equal(disconnects, 1);
-  region.remove(); region = w.el('div', 'r-ctx'); w.boot(); w.boot();
-  assert.equal(w.c.cbd.watched, region); assert.equal(observes, 2);
-});

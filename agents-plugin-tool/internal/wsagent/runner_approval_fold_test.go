@@ -122,10 +122,13 @@ func TestRootEscalationRunnerLiveNonceAndTimeout(t *testing.T) {
 	for _, timeout := range []bool{false, true} {
 		t.Run(map[bool]string{false: "allow", true: "timeout"}[timeout], func(t *testing.T) {
 			h, root, child, proc, clock := rootFoldHarness(t)
-			rootBefore, childBefore := root.record(), child.record()
 			authorityBefore := rootFoldAuthority(t, h.runner, root, child)
 			rootFoldFixture(t, child, "claude-2.1.332-classifier-can-use-tool.jsonl", false)
 			a := rootFoldPending(t, h, root)
+			// Publication can precede the rest of the actor step's record writes.
+			h.quiesce(root.id)
+			h.quiesce(child.id)
+			rootBefore, childBefore := root.record(), child.record()
 			if a.SourceConvID != child.id || a.SourceLabel != "bounded child" || a.DecisionReasonType != "classifier" || a.DecisionReason == "" || a.Nonce == "" || a.DeadlineAt != clock.Now().Add(90*time.Second).UnixMilli() || a.EscalationKind != EscalationPendingOperation {
 				t.Fatalf("metadata %+v", a)
 			}
@@ -155,8 +158,22 @@ func TestRootEscalationRunnerLiveNonceAndTimeout(t *testing.T) {
 			if len(proc.snapshot()) != 1 || len(h.state(root.id).Approvals) != 0 {
 				t.Fatal("decision settled more than once")
 			}
-			if !reflect.DeepEqual(rootBefore, root.record()) || !reflect.DeepEqual(childBefore, child.record()) {
-				t.Fatal("one-shot answer mutated conversation record")
+			for _, pair := range []struct {
+				name          string
+				before, after Record
+			}{{"root", rootBefore, root.record()}, {"child", childBefore, child.record()}} {
+				before, after := reflect.ValueOf(pair.before), reflect.ValueOf(pair.after)
+				if !reflect.DeepEqual(pair.before.unknown, pair.after.unknown) {
+					t.Errorf("%s record unknown fields changed: before=%+v after=%+v", pair.name, pair.before.unknown, pair.after.unknown)
+				}
+				for i := 0; i < before.NumField(); i++ {
+					if !before.Type().Field(i).IsExported() {
+						continue
+					}
+					if !reflect.DeepEqual(before.Field(i).Interface(), after.Field(i).Interface()) {
+						t.Errorf("%s record field %s changed: before=%+v after=%+v", pair.name, before.Type().Field(i).Name, before.Field(i).Interface(), after.Field(i).Interface())
+					}
+				}
 			}
 			if !reflect.DeepEqual(authorityBefore, rootFoldAuthority(t, h.runner, root, child)) {
 				t.Fatal("answer changed permission store or capability grants")

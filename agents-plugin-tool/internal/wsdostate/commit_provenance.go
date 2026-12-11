@@ -57,8 +57,15 @@ func (s *Store) RecordCommitProvenance(ctx context.Context, commitSHA string, p 
 
 // GetOrOpenBounded uses a short busy timeout and no retries for a cold store.
 func (r *DoStateStores) GetOrOpenBounded(ctx context.Context, projectDir string) (*Store, error) {
-	return r.getOrOpen(ctx, projectDir, func(dir string) (*Store, error) {
-		return openStore(ctx, dir, r.opts, CommitProvenanceBusyTimeout, singleAttempt)
+	return r.GetOrOpenBoundedWait(ctx, ctx, projectDir)
+}
+
+// GetOrOpenBoundedWait bounds waiting on an in-flight open with waitCtx while
+// giving a self-owned cold initialization openCtx, using a short busy timeout
+// and no retries.
+func (r *DoStateStores) GetOrOpenBoundedWait(waitCtx, openCtx context.Context, projectDir string) (*Store, error) {
+	return r.getOrOpen(waitCtx, openCtx, projectDir, func(dir string) (*Store, error) {
+		return openStore(openCtx, dir, r.opts, CommitProvenanceBusyTimeout, singleAttempt)
 	})
 }
 

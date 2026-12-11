@@ -12,6 +12,7 @@ function make(data) {
   list.push(c); kinds.preview.open(c); return c;
 }
 var window = { WsCards: {
+  icon: name => '<svg data-icon="' + name + '"></svg>',
   register: (name, kind) => kinds[name] = kind,
   list: () => list,
   open: (kind, data) => make(data),

@@ -14,7 +14,11 @@ const { chromium } = require(pwPath);
 
 const WSD = path.join(__dirname, '../assets');
 const WSW = path.join(__dirname, '../../wswhiteboard/assets');
-const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
+const read = (dir, name) => {
+  // Optional baseline overlay is test-only; ordinary suites always use WSD.
+  const overlay = dir === WSD && process.env.WS_BOARD_NAV_ASSETS && path.join(process.env.WS_BOARD_NAV_ASSETS, name);
+  return fs.readFileSync(overlay && fs.existsSync(overlay) ? overlay : path.join(dir, name), 'utf8');
+};
 function shipped(dir, file, name) {
   const source = read(dir, file), start = source.indexOf('  function ' + name + '(');
   assert.ok(start >= 0, name);
@@ -70,6 +74,13 @@ function bootstrap(opts = {}) {
     .map(f => read(WSD, f)).join('');
   return `(function () {
     var doc = document;
+    ${opts.deadman ? `
+    var nativeTimeout=window.setTimeout.bind(window);
+    window.setTimeout=function(fn,ms){
+      if(ms===2000){window.__fireDeadman=function(){fn();window.__deadmanFired=true;};return nativeTimeout(function(){},60000);}
+      return nativeTimeout(fn,ms);
+    };
+    ` : ''}
     function $(id) { return doc.getElementById(id); }
     function q(s, box) { return Array.prototype.slice.call((box || doc).querySelectorAll(s)); }
     function region(name) { return doc.querySelector('[data-region="' + name + '"]'); }
@@ -187,6 +198,24 @@ function boundarySource(opts = {}) {
       capture:function(){return {};}, prepare:function(){}, restore:function(){},
       init:function(){window.wbForm();}, refreshImages:function(){}
     });
+    ${opts.navigation ? `
+    ${shipped(WSW,'stream-navigation.js','resolveTarget')}
+    ${shipped(WSW,'stream-navigation.js','navigate')}
+    window.wbHistory.navigate=navigate;
+    // Extract the shipped handler, keeping its target map and apply adapter.
+    // This exercises .oq-seg -> navigate -> kit.jump -> WsBoardAnchor.land.
+    var d=doc, st={}, target={top:{},bot:{}}, pills={};
+    ${shipped(WSW,'pill.js','click')}
+    window.__pill=function(n){
+      target.bot.item=n;
+      var b=doc.createElement('button');b.className='oq-seg';b.setAttribute('data-k','item');
+      b.style.cssText='position:fixed;right:0;top:0;z-index:9999';b.textContent='Unresolved';
+      b.onclick=click('bot');doc.body.appendChild(b);return b;
+    };
+    window.addEventListener('message',function(e){
+      if(e.data&&e.data.fixtureReady){var f=docFrame(e.source);if(f)f.dataset.ready='1';}
+    });
+    ` : ''}
     window.__trace=[];window.__writes=[];window.__ro=[];
     var nativeSet=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
     var col=$('bcol'), nativeTo=col.scrollTo.bind(col);
@@ -207,6 +236,38 @@ function boundarySource(opts = {}) {
     anchorSettle=function(){var out=originalSettle.apply(null,arguments);observe();return out;};
     window.__fixture={
       kit:kit,
+      ${opts.navigation ? `
+      landing:function(){return typeof boardLandingState==='function'?boardLandingState():null;},
+      destination:function(){return typeof BoardViewport.destination==='function'?BoardViewport.destination():null;},
+      remount:function(id){var n=$(id),p=n.tagName==='IFRAME'?unmountFrame(n):n;frameCapRelease(p);p.removeAttribute('data-ready');return mountFrame(p);},
+      unmount:function(id){return unmountFrame($(id));},
+      // Replay a stale negative IO report before reclamation, as on first landing.
+      reclaimFrames:function(){frameCap.forEach(function(r){r.visible=false;});frameCapReclaim();return frameCap.size;},
+      capSize:function(){return frameCap.size;},
+      reclaimRecords:function(keys){
+        virtualStore.clear();
+        keys.forEach(function(k){var n=$(k);virtualStore.set(k,{children:[],stashed:n.cloneNode(true),history:null});});
+        var before=virtualStore.size;virtualReclaim();
+        return {before:before,after:virtualStore.size,retained:Array.from(virtualStore.keys())};
+      },
+      replace:function(i,height,stub){
+        var old=$('topic-'+i),n=old.cloneNode(true),tok=BoardViewport.beginUpdate('fixture-replace');
+        try {
+          n.querySelector('.spacer').style.height=height+'px';
+          n.querySelector('.reading-line').style.height=(height/2)+'px';
+          if(stub){
+            var body=n.querySelector('.tbody');n.removeChild(body);
+            virtualStore.set('topic-'+i,{children:[body],history:null,scrollTop:0});
+            n.setAttribute('data-wb-virtual','1');
+          }
+          old.replaceWith(n);anchorSettle(null);
+          if(stub)virtualHydrate(n);
+        } finally {BoardViewport.commitUpdate(tok);}
+        return old.isConnected;
+      },
+      pill:function(id){return window.__pill($(id));},
+      ` : ''}
+
       saveReading:function(){boardReadingSave();return boardReadingStore(null);},
       readingSaved:function(){return boardReadingStore(null);},
       restoreReading:function(){return boardReadingRestore();},
@@ -237,6 +298,14 @@ function boundarySource(opts = {}) {
       suspend:function(){shHidden=true;BoardScroll.suspend();},
       reveal:function(){shHidden=false;window.WsBoardAnchor.reveal();},
       frame:function(topic,key,kind){
+        ${opts.navigation ? `
+        var p=doc.createElement('div');p.className='doc-frame';
+        p.setAttribute('data-doc',key);p.setAttribute('data-doc-key',key);
+        p.setAttribute('data-sandbox','allow-scripts');
+        p.style.cssText='height:40px;width:100%;border:0;display:block';
+        p.setAttribute('data-srcdoc','<body style="margin:0"><script>onmessage=e=>{if(e.data.grow)parent.postMessage({wbDoc:"height",docKey:'+JSON.stringify(key)+',height:e.data.grow},"*");if(e.data.wheel)parent.postMessage({wbDoc:"wheel",docKey:'+JSON.stringify(key)+',dy:30,dx:0,mode:0},"*")};parent.postMessage({fixtureReady:true},"*");<\/script>Frame</body>');
+        doc.querySelector(topic+' .before').appendChild(p);return mountFrame(p);
+        ` : ''}
         var f=doc.createElement('iframe');f.className='doc-frame'+(kind==='mockup'?' mockup-frame':'');
         f.setAttribute('data-doc',key);f.setAttribute('data-doc-key',key);
         if(kind==='mockup')f.setAttribute('data-mockup-src','about:blank');
@@ -325,7 +394,13 @@ async function landed(page,index=2,late=false) {
 // The reader looks at selector: it lands on the band's 50% line, so it (or the
 // innermost element of it there) is what the center anchor holds.
 async function reading(page,selector) {
-  await page.evaluate(selector=>{window.__reading=selector;__fixture.toLine(document.querySelector(selector));},selector);
+  await page.evaluate(selector=>{
+    window.__reading=selector;__fixture.toLine(document.querySelector(selector));
+    // This helper establishes user reading after navigation. Keep toLine's
+    // sticky destination intact for navigation tests that call it directly.
+    document.getElementById('bcol').dispatchEvent(new WheelEvent('wheel',{deltaY:1,bubbles:true}));
+    WsBoardViewport.flush();
+  },selector);
   await frames(page,4);
   assert.ok(await page.evaluate(selector=>{const c=__fixture.capture();return !!c&&document.querySelector(selector).contains(c.chain[0].node);},selector),selector+' is on the center line');
 }

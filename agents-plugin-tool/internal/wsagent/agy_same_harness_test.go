@@ -289,6 +289,9 @@ func TestAgyParentedWorkerRecordWakesWithOrWithoutStamp(t *testing.T) {
 	parent, pp := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
 	child, cp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "nested", Tier: "agy.small", Authority: "read-only"})
 	pp.reply("parent done")
+	// The parent must hold its completed turn for the live child before
+	// the child reports; otherwise both completions can settle together.
+	eventually(t, "parent turn held for child", func() bool { return h.record(parent).HeldTurn != nil })
 	cp.reply("child done")
 	// The child's report reaches its parent, as a turn of its own, before
 	// either sleeps.

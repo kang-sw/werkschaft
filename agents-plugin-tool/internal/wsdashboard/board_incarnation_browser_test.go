@@ -18,6 +18,7 @@ func TestComposerBoardIncarnation(t *testing.T) {
 	runNode(t, "composer incarnation", selectionCodecSource(t)+composerToastPrelude+composerSendSource(t, src)+composerFunc(t, src, "boardDraft")+outboxDOM+`
 var sending = false, boardIncarnation = "rendered-old", rid = "session", draftTimer = null;
 function inlineEditor() { return null; }
+function inlineRows(kind) { var edit = inlineEditor(); return edit ? edit.ordered().filter(function (r) { return r.kind === kind; }) : []; }
 // This fixture has no popup or voice-provenance source.
 function commitOpenMention() {}
 function recomputeVoiceInput() {}
@@ -74,6 +75,7 @@ func TestComposerRestoredAnswerIncarnation(t *testing.T) {
 	runNode(t, "restored answer incarnation", composerToastPrelude+composerFunc(t, src, "restoreHeldNow")+`
 var boardIncarnation = "2026-11-18T00:00:00.000Z", MARKER = "image ([0-9]+)";
 function inlineEditor() { return null; }
+function inlineRows(kind) { var edit = inlineEditor(); return edit ? edit.ordered().filter(function (r) { return r.kind === kind; }) : []; }
 function noteWarn() {}
 function splitSelectionText(text) { return { text: text, groups: [] }; }
 function markerNums() { return {}; }

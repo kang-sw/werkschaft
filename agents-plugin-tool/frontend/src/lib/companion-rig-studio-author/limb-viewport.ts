@@ -6,7 +6,7 @@ import type { Finger, Side } from "./fk-baseline.ts";
 import type { LimbHandle, LimbHandleId, LimbState, LimbTransactionController } from "./limb-transaction.ts";
 import {
   DRAG_THRESHOLD_PX, beginDrag, dragLock, dragPosition, extensionHandle, limbDisclosure, palmCrossbar, palmRoll,
-  palmStem, palmTilt, ringAngle, ringBasis, swivelBasis, unwrapAngle, worldPerPixel,
+  palmStem, palmTilt, ringAngle, ringMode, rollAxis, ringBasis, swivelBasis, unwrapAngle, worldPerPixel,
 } from "./limb-handle-math.ts";
 import type { DragLock, DragSession, Ray, SwivelBasis } from "./limb-handle-math.ts";
 import { studioText } from "./inspector.ts";
@@ -292,13 +292,15 @@ export function createLimbViewport(o: LimbViewportOptions) {
       };
     };
     const ring = (basis: SwivelBasis, apply: (angle: number) => void) => {
-      const a0 = ringAngle(basis, g.press, g.forward) ?? 0;
+      const mode = ringMode(basis, g.press);
+      let a0 = ringAngle(basis, g.press, g.forward, mode);
       let previous = a0;
       g.apply = ray => {
-        const a = ringAngle(basis, ray, g.forward);
+        const a = ringAngle(basis, ray, g.forward, mode);
         if (a === undefined) return;
-        previous = unwrapAngle(previous, a);
-        apply(previous - a0);
+        if (a0 === undefined) a0 = previous = a;
+        else previous = unwrapAngle(previous!, a);
+        apply(previous! - a0);
       };
     };
     const part = g.pick.part;
@@ -315,9 +317,9 @@ export function createLimbViewport(o: LimbViewportOptions) {
       const knob = add(h.position, scale(palmStem(r0), length));
       if (part === "tilt") {
         const session = beginDrag(knob, g.press, g.forward);
-        g.apply = (ray, lock) => limbs.move(id, { rotation: palmTilt(r0, h.position, knob, dragPosition(session, ray, lock)) });
+        g.apply = (ray, lock) => limbs.move(id, { rotation: palmTilt(r0, sub(dragPosition(session, ray, lock), knob), g.forward, length) });
       } else {
-        const forearm = unit(sub(h.position, h.elbow ?? wrist.position), palmStem(r0));
+        const forearm = rollAxis(wrist.position, h.elbow, h.position, palmStem(r0));
         const end = add(knob, scale(palmCrossbar(r0), length * .5));
         ring(ringBasis(h.position, forearm, sub(end, h.position)), angle => limbs.move(id, { rotation: palmRoll(r0, forearm, angle) }));
       }

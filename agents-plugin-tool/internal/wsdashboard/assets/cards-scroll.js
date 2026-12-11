@@ -122,7 +122,10 @@
       if (pending && pending.gen === m.gen && pending.docPath === m.docPath) {
         if (m.wsPreviewRestoreCancel) { pending.cancelled = true; c._viewInput = (c._viewInput || 0) + 1; }
         if (m.wsPreviewRestoreDone && !pending.cancelled) {
-          c[p + "Scroll"] = cleanFrame(m.state || pending); c[p + "Pending"] = null;
+          // A deadline can expire before async content supplies the saved range.
+          // Keep that target for the next refresh; later user scroll reports replace it.
+          c[p + "Scroll"] = cleanFrame(m.state && !m.state.clamped ? m.state : pending);
+          c[p + "Pending"] = null;
         }
       }
     });

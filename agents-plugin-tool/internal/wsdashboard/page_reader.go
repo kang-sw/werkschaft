@@ -20,6 +20,7 @@ import (
 // memory, and the daemon's caches serve unchanged files, which only skips
 // reads; stream_cache.go, entry_files.go, file_cache.go.)
 type pageReader struct {
+	planUsage   *planUsageStore
 	miniSession func(string) bool
 	tiers       *hudTierCache
 	badges      *tierBadgeCache
@@ -455,6 +456,8 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)), injectedPromptBytes)
 	view := buildSessionView(in)
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
+	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
+	r.planUsage.projectHUDUsage(view.Tree.HUD.Roots, r.clock().UnixMilli())
 	if r.tiers != nil {
 		r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, r.clock(), func(id string) string {
 			if r.index != nil {
@@ -641,7 +644,7 @@ func (d *Daemon) pages() pageReader {
 	if d.config != nil {
 		opts = d.config.Options
 	}
-	return pageReader{miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
+	return pageReader{planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
 }
 
 // pagesIn is pages reading in the viewer's language.

@@ -378,10 +378,11 @@ func TestAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T) {
 			rawTools, _ := result["tools"].([]any)
 			// The exec and fs.* tools are on the allowlist but listed only on
 			// a trusted binding to a conversation started under the exec
-			// cutover; this launcher connection has none.
+			// cutover; this launcher connection has none. Referenced-file
+			// reads also stay hidden because this worker is not a board explorer.
 			want := 0
 			for _, name := range wsagent.AgentWSTools {
-				if !strings.HasPrefix(name, "exec.") && !strings.HasPrefix(name, "fs.") {
+				if !strings.HasPrefix(name, "exec.") && !strings.HasPrefix(name, "fs.") && name != "whiteboard.read_referenced" {
 					want++
 				}
 			}
@@ -401,9 +402,14 @@ func TestAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T) {
 				t.Fatalf("%s worker must not list call", backend)
 			}
 
+			for _, hidden := range []string{"whiteboard.read_referenced", "whiteboard_read_referenced", "whiteboard.explore", "whiteboard_explore"} {
+				if _, listed := byName[hidden]; listed {
+					t.Fatalf("%s non-explorer worker listed %s", backend, hidden)
+				}
+			}
 			isAgy := backend == wsagent.BackendAgy
 			for _, canonical := range wsagent.AgentWSTools {
-				if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") {
+				if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || canonical == "whiteboard.read_referenced" {
 					continue
 				}
 				wantName := canonical

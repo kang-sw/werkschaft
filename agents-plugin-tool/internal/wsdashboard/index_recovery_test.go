@@ -145,8 +145,12 @@ func TestSessionIndexPruneFailureAndCrashOrphan(t *testing.T) {
 			register(t, dir, "pruneindex", project, now.Add(-time.Hour))
 			ageRegistration(t, dir, "pruneindex")
 			x := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), SessionIndex: meta})
+			t.Cleanup(x.Close)
 			x.Refresh()
+			x.Settle()
 			snap := loadIndexSnapshot(t, meta)
+			// The crashed process must be offline before its registration disappears.
+			x.Close()
 			original := removeSessionDir
 			t.Cleanup(func() { removeSessionDir = original })
 			if fail {
@@ -164,14 +168,15 @@ func TestSessionIndexPruneFailureAndCrashOrphan(t *testing.T) {
 			} else {
 				// Simulate a crash after successful filesystem removal, before the metadata
 				// callback: deliberately leave the SQLite row present.
-				if count != 1 || callbacks != 1 || len(loadIndexSnapshot(t, meta).SessionIndex) != 1 {
-					t.Fatal("crash fixture not orphaned")
+				if rows := len(loadIndexSnapshot(t, meta).SessionIndex); count != 1 || callbacks != 1 || rows != 1 {
+					t.Fatalf("crash fixture not orphaned: count=%d callbacks=%d metadata rows=%d", count, callbacks, rows)
 				}
 				cold := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), SessionIndex: meta})
+				t.Cleanup(cold.Close)
 				cold.HydrateFromSnapshot(snap)
 				cold.Refresh()
-				if len(cold.Sessions()) != 0 || len(loadIndexSnapshot(t, meta).SessionIndex) != 0 {
-					t.Fatal("crash orphan not self-healed")
+				if sessions, rows := len(cold.Sessions()), len(loadIndexSnapshot(t, meta).SessionIndex); sessions != 0 || rows != 0 {
+					t.Fatalf("crash orphan not self-healed: sessions=%d metadata rows=%d", sessions, rows)
 				}
 			}
 		})

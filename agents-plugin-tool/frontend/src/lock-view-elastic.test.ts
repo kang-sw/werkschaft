@@ -88,17 +88,31 @@ test('lkIsElasticTier matches only tier === "elastic"', () => {
   assert.equal(env.lkIsElasticTier(undefined), false);
 });
 
-test('lkAppendBadges adds tonal elastic badge only for elastic tier in compact and full views', () => {
+test('lkIsElasticSlot flags rows at or beyond base capacity only', () => {
+  const { env } = fixture('en');
+  assert.equal(env.lkIsElasticSlot({ base_capacity: 2, slot_index: 2 }), true);
+  assert.equal(env.lkIsElasticSlot({ base_capacity: 2, slot_index: 5 }), true);
+  assert.equal(env.lkIsElasticSlot({ base_capacity: 2, slot_index: 1 }), false);
+  assert.equal(env.lkIsElasticSlot({ base_capacity: 2, slot_index: 0 }), false);
+  assert.equal(env.lkIsElasticSlot({ base_capacity: 0, slot_index: 3 }), false);
+  assert.equal(env.lkIsElasticSlot({ slot_index: 3 }), false);
+  assert.equal(env.lkIsElasticSlot({ base_capacity: 2 }), false);
+  assert.equal(env.lkIsElasticSlot(null), false);
+});
+
+test('lkAppendBadges never adds the elastic badge to compact bars; full views keep the tier', () => {
   for (const [lang, wantLabel] of [['en', 'elastic'], ['ko', '탄력']] as const) {
     const { env } = fixture(lang);
     for (const compact of [true, false]) {
       const elasticHost = makeNode('div', 'host');
-      assert.equal(env.lkAppendBadges(elasticHost, { tier: 'elastic' }, compact), 1);
-      assert.equal(elasticHost.children.length, 1);
-      const badge = elasticHost.children[0]!;
-      assert.equal(badge.cls, 'lk-badge is-elastic');
-      assert.equal(badge.attrs['data-lk-badge'], 'elastic');
-      assert.equal(badge.text, wantLabel);
+      assert.equal(env.lkAppendBadges(elasticHost, { tier: 'elastic' }, compact), compact ? 0 : 1);
+      assert.equal(elasticHost.children.length, compact ? 0 : 1);
+      if (!compact) {
+        const badge = elasticHost.children[0]!;
+        assert.equal(badge.cls, 'lk-badge is-elastic');
+        assert.equal(badge.attrs['data-lk-badge'], 'elastic');
+        assert.equal(badge.text, wantLabel);
+      }
 
       const baseHost = makeNode('div', 'host');
       assert.equal(env.lkAppendBadges(baseHost, { tier: 'base' }, compact), 0);
@@ -113,6 +127,7 @@ test('lkAppendBadges adds tonal elastic badge only for elastic tier in compact a
 
 test('lkHostGroup and lkTipShow wire to elastic capacity and badge helpers', () => {
   const viewSrc = readFileSync(new URL('dashboard-locks-view.js', assets), 'utf8');
-  assert.match(viewSrc, /lkEl\("span",\s*"lk-slot-cap",\s*lkSlotCapText\(sl,\s*null,\s*caps\[sl\.lane \|\| sl\.key\]\)\)/);
+  assert.match(viewSrc, /if \(lkIsElasticSlot\(sl\)\) top\.appendChild\(lkEl\("span", "lk-badge is-elastic", lkT\("js\.lk\.badge\.elastic"\)\)\)/);
+  assert.match(viewSrc, /y\.appendChild\(lkEl\("div", "lk-slot-capline"\)\)\.appendChild\(lkEl\("span", "lk-slot-cap",\s*lkSlotCapText\(sl,\s*null,\s*caps\[sl\.lane \|\| sl\.key\]\)\)/);
   assert.match(viewSrc, /if\s*\(it\.priority === "user" \|\| it\.exclusive \|\| it\.job_breakaway \|\| lkIsElasticTier\(it\)\)/);
 });

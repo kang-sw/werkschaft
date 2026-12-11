@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,16 +117,31 @@ func holdProvenanceWriter(t *testing.T, path string) func() {
 		t.Fatal(err)
 	}
 	// Exec returning establishes the lock before the competing operation starts.
-	release := func() { db.Exec("ROLLBACK"); db.Close() }
+	release := onceRelease(func() { db.Exec("ROLLBACK"); db.Close() })
 	t.Cleanup(release)
 	return release
+}
+
+func onceRelease(fn func()) func() {
+	var once sync.Once
+	return func() { once.Do(fn) }
 }
 
 // Completion under a held lock proves one bounded attempt, rather than eventual
 // success after release. The helper budget includes a generous CI-scaled margin.
 func boundedProvenanceCall(t *testing.T, release func(), fn func() error) error {
+	return boundedProvenanceCallWithRelease(t, release, fn, true)
+}
+
+func boundedProvenanceCallKeepLock(t *testing.T, release func(), fn func() error) error {
+	return boundedProvenanceCallWithRelease(t, release, fn, false)
+}
+
+func boundedProvenanceCallWithRelease(t *testing.T, release func(), fn func() error, releaseOnReturn bool) error {
 	t.Helper()
-	defer release() // Release on a failed wait before caller defers close the registry.
+	if releaseOnReturn {
+		defer release()
+	}
 	done := make(chan struct{})
 	var err error
 	go func() { defer close(done); err = fn() }()
@@ -221,34 +237,45 @@ func TestRegistryOrdinaryOpenDoesNotBlockBoundedOrExisting(t *testing.T) {
 			s.Close()
 			release := holdProvenanceWriter(t, filepath.Join(dir, DBName))
 			r := NewDoStateStores(Options{})
-			t.Cleanup(func() { r.Close() })
 			done := make(chan struct{})
+			var closed, bounded, checked chan struct{}
+			defer func() {
+				release()
+				wstestutil.WaitSignal(t, "ordinary open joined", done)
+				if closed != nil {
+					wstestutil.WaitSignal(t, "registry close while open blocked", closed)
+				}
+				if bounded != nil {
+					wstestutil.WaitSignal(t, "bounded waiter joined", bounded)
+				}
+				if checked != nil {
+					wstestutil.WaitSignal(t, "other project joined", checked)
+				}
+				if err := r.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 			var opened *Store
 			var openErr error
 			go func() {
 				defer close(done)
 				opened, openErr = r.GetOrOpen(dir)
 			}()
-			t.Cleanup(func() {
-				release()
-				wstestutil.WaitSignal(t, "ordinary open joined", done)
-			})
 			wstestutil.Wait(t, "ordinary open registered", func() (bool, string) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
 				return r.opening[dir] != nil, "waiting for in-flight map entry"
 			})
 			if closeDuringOpen {
-				closed := make(chan struct{})
+				closed = make(chan struct{})
 				go func() { r.Close(); close(closed) }()
 				wstestutil.WaitSignal(t, "registry close while open blocked", closed)
 			} else {
 				ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
 				defer cancel()
-				bounded := make(chan struct{})
+				bounded = make(chan struct{})
 				var err error
 				go func() { _, err = r.GetOrOpenBounded(ctx, dir); close(bounded) }()
-				t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "bounded waiter joined", bounded) })
 				wstestutil.WaitFor(t, 2300*time.Millisecond, "bounded waiter deadline", func() (bool, string) {
 					select {
 					case <-bounded:
@@ -261,14 +288,13 @@ func TestRegistryOrdinaryOpenDoesNotBlockBoundedOrExisting(t *testing.T) {
 					t.Fatalf("bounded waiter: %v", err)
 				}
 				other := t.TempDir()
-				checked := make(chan struct{})
+				checked = make(chan struct{})
 				var otherStore, existingA, existingB *Store
 				go func() {
 					otherStore, err = r.GetOrOpenBounded(context.Background(), other)
 					existingA, existingB = r.Existing(dir), r.Existing(other)
 					close(checked)
 				}()
-				t.Cleanup(func() { release(); wstestutil.WaitSignal(t, "other project joined", checked) })
 				wstestutil.WaitSignal(t, "other project and registry reads under held writer", checked)
 				if err != nil || otherStore == nil || existingB != otherStore || existingA != nil {
 					t.Fatalf("other=%p existingA=%p existingB=%p err=%v", otherStore, existingA, existingB, err)
@@ -296,7 +322,7 @@ func TestRegistryClosesLateOpenedStore(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		_, err = r.getOrOpen(context.Background(), dir, func(dir string) (*Store, error) {
+		_, err = r.getOrOpen(context.Background(), context.Background(), dir, func(dir string) (*Store, error) {
 			s, openErr := Open(dir, Options{})
 			late = s
 			close(entered)
@@ -336,7 +362,7 @@ func TestReadCommitProvenanceOccupiedPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := func() { conn.Close() }
+	release := onceRelease(func() { conn.Close() })
 	defer release()
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
 	defer cancel()
@@ -372,7 +398,7 @@ func TestReadCommitProvenanceColdLockedSchema(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, DBName)+"-shm", nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	release := func() { db.Exec("ROLLBACK") }
+	release := onceRelease(func() { db.Exec("ROLLBACK") })
 	defer release()
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
 	defer cancel()
@@ -383,4 +409,79 @@ func TestReadCommitProvenanceColdLockedSchema(t *testing.T) {
 	if err == nil {
 		t.Fatal("locked schema read unexpectedly succeeded")
 	}
+}
+
+func TestGetOrOpenBoundedWaitSplitsWaitAndInitBudgets(t *testing.T) {
+	t.Run("self_owned_cold_open_ignores_wait_budget", func(t *testing.T) {
+		r := NewDoStateStores(Options{})
+		defer func() {
+			if err := r.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		dir := t.TempDir()
+		waitCtx, waitCancel := context.WithCancel(context.Background())
+		waitCancel()
+		openCtx, openCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer openCancel()
+		s, err := r.GetOrOpenBoundedWait(waitCtx, openCtx, dir)
+		if err != nil {
+			t.Fatalf("self-owned cold open failed with cancelled waitCtx: %v", err)
+		}
+		if r.Existing(dir) != s {
+			t.Fatalf("Existing=%p, want %p", r.Existing(dir), s)
+		}
+		// Verify getOrOpen checks openCtx rather than waitCtx when no open is in flight.
+		dir2 := t.TempDir()
+		var observedDeadline bool
+		s2, err := r.getOrOpen(waitCtx, openCtx, dir2, func(d string) (*Store, error) {
+			_, observedDeadline = openCtx.Deadline()
+			return openStore(openCtx, d, r.opts, CommitProvenanceBusyTimeout, singleAttempt)
+		})
+		if err != nil || !observedDeadline || s2 == nil {
+			t.Fatalf("getOrOpen s2=%p observedDeadline=%v err=%v", s2, observedDeadline, err)
+		}
+	})
+
+	t.Run("concurrent_ordinary_open_uses_wait_budget", func(t *testing.T) {
+		dir := t.TempDir()
+		s := provenanceStore(t, dir)
+		s.Close()
+		release := holdProvenanceWriter(t, filepath.Join(dir, DBName))
+		r := NewDoStateStores(Options{})
+		t.Cleanup(func() { r.Close() })
+		done := make(chan struct{})
+		var opened *Store
+		var openErr error
+		go func() {
+			defer close(done)
+			opened, openErr = r.GetOrOpen(dir)
+		}()
+		t.Cleanup(func() {
+			release()
+			wstestutil.WaitSignal(t, "ordinary open joined", done)
+		})
+		wstestutil.Wait(t, "ordinary open registered", func() (bool, string) {
+			return r.Opening(dir), "waiting for in-flight open"
+		})
+		waitCtx, waitCancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
+		defer waitCancel()
+		openCtx, openCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer openCancel()
+		err := boundedProvenanceCallKeepLock(t, release, func() error {
+			_, err := r.GetOrOpenBoundedWait(waitCtx, openCtx, dir)
+			return err
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("wait behind ordinary open = %v, want %v", err, context.DeadlineExceeded)
+		}
+		if r.Existing(dir) != nil || !r.Opening(dir) {
+			t.Fatalf("ordinary open should remain in flight: existing=%p opening=%v", r.Existing(dir), r.Opening(dir))
+		}
+		release()
+		wstestutil.WaitSignal(t, "ordinary open completes after release", done)
+		if openErr != nil || opened == nil || r.Existing(dir) != opened {
+			t.Fatalf("ordinary open: %p %v", opened, openErr)
+		}
+	})
 }

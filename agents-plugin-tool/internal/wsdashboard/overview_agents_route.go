@@ -22,14 +22,15 @@ type overviewTopicAgents struct {
 	Ended  []overviewAgentItem `json:"ended"`
 }
 type overviewAgentChild struct {
-	ReplyID     string `json:"replyId"`
-	Label       string `json:"label"`
-	Role        string `json:"role,omitempty"`
-	Status      string `json:"status"`
-	Phase       string `json:"phase,omitempty"`
-	Tool        string `json:"tool,omitempty"`
-	StartedAtMs int64  `json:"startedAtMs,omitempty"`
-	Href        string `json:"href"`
+	ReplyID     string             `json:"replyId"`
+	Label       string             `json:"label"`
+	Role        string             `json:"role,omitempty"`
+	Status      string             `json:"status"`
+	Phase       string             `json:"phase,omitempty"`
+	Tool        string             `json:"tool,omitempty"`
+	StartedAtMs int64              `json:"startedAtMs,omitempty"`
+	Usage       *agentUsageSummary `json:"usage,omitempty"`
+	Href        string             `json:"href"`
 }
 type overviewAgentGit struct {
 	Repo     string `json:"repo,omitempty"`
@@ -40,6 +41,7 @@ type overviewAgentGit struct {
 	Behind   *int   `json:"behind,omitempty"`
 }
 type overviewAgentItem struct {
+	Usage             *agentUsageSummary   `json:"usage,omitempty"`
 	ReplyID           string               `json:"replyId"`
 	Label             string               `json:"label"`
 	Role              string               `json:"role,omitempty"`
@@ -75,7 +77,9 @@ type overviewAgentItem struct {
 
 // handleOverviewAgents reads only resident board, record, index and telemetry
 // caches. In particular a nil SnapshotCache must never use lastKnown's disk
-// fallback, and a missing git/RSS sample must never start a producer.
+// fallback, and a missing git/RSS sample must never start a producer. An
+// explicit GET ?selected=<replyID> triggers a bounded warm for that single
+// projected agent only; passive listing remains cache-only.
 func (d *Daemon) handleOverviewAgents(w http.ResponseWriter, r *http.Request, replyID string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -91,10 +95,16 @@ func (d *Daemon) handleOverviewAgents(w http.ResponseWriter, r *http.Request, re
 		http.NotFound(w, r)
 		return
 	}
+	selectedID := ""
+	if r.Method == http.MethodGet {
+		if cand := strings.TrimSpace(r.URL.Query().Get("selected")); ValidReplyID(cand) {
+			selectedID = cand
+		}
+	}
 	out := overviewAgentsResponse{Owner: replyID, CanControl: localViewer(r), Topics: map[string]overviewTopicAgents{}}
 	links := boardTopicAgents(d.source, replyID)
 	if len(links) > 0 {
-		p := overviewProjection{d: d, local: localViewer(r), ownerRoot: owner.Project, rows: map[string]wslive.Agent{}, records: map[string]AgentRecordSnapshot{}, snaps: map[string]*wslive.Snapshot{}, projects: map[string]string{}}
+		p := overviewProjection{d: d, local: localViewer(r), ownerRoot: owner.Project, selectedID: selectedID, rows: map[string]wslive.Agent{}, records: map[string]AgentRecordSnapshot{}, snaps: map[string]*wslive.Snapshot{}, projects: map[string]string{}}
 		if host, ok := d.agents.(AgentMetadataHost); ok {
 			p.host = host
 		}
@@ -164,14 +174,15 @@ type overviewHeadWriter struct{ http.ResponseWriter }
 func (w overviewHeadWriter) Write(raw []byte) (int, error) { return len(raw), nil }
 
 type overviewProjection struct {
-	d         *Daemon
-	host      AgentMetadataHost
-	local     bool
-	ownerRoot string
-	rows      map[string]wslive.Agent
-	records   map[string]AgentRecordSnapshot
-	snaps     map[string]*wslive.Snapshot
-	projects  map[string]string
+	d          *Daemon
+	host       AgentMetadataHost
+	local      bool
+	ownerRoot  string
+	selectedID string
+	rows       map[string]wslive.Agent
+	records    map[string]AgentRecordSnapshot
+	snaps      map[string]*wslive.Snapshot
+	projects   map[string]string
 }
 
 func (p *overviewProjection) snapshot(id string) *wslive.Snapshot {
@@ -393,6 +404,11 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 		}
 		item.RSSBytes = p.d.holderTrace.cachedRSS(holder)
 	}
+	if p.selectedID != "" && id == p.selectedID {
+		item.Usage = p.d.planUsage.agentUsage(id, 0)
+	} else {
+		item.Usage = p.d.planUsage.cachedAgentUsage(id, 0)
+	}
 	return item, active
 }
 
@@ -462,7 +478,7 @@ func (p *overviewProjection) children(parent string) []overviewAgentChild {
 		if !active {
 			continue
 		}
-		out = append(out, overviewAgentChild{ReplyID: id, Label: item.Label, Status: item.Status, Phase: item.Phase, Tool: item.Tool, StartedAtMs: item.StartedAtMs, Href: item.Href})
+		out = append(out, overviewAgentChild{ReplyID: id, Label: item.Label, Status: item.Status, Phase: item.Phase, Tool: item.Tool, StartedAtMs: item.StartedAtMs, Usage: item.Usage, Href: item.Href})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]

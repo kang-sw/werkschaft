@@ -166,7 +166,7 @@ func init() {
 		if mode == "mismatch" {
 			hello.Version = 2
 		}
-		if mode == "transfer-tune" {
+		if mode == "transfer-tune" || mode == "claim-effective-mode" {
 			hello.Features = remoteWorkerFeatures(runtime.GOOS)
 		}
 		_ = c.SendControl(hello)
@@ -176,6 +176,11 @@ func init() {
 				if path := os.Getenv("LOCK_CONTROLLER_START"); path != "" {
 					body, _ := json.Marshal(start)
 					_ = os.WriteFile(path, body, 0600)
+				}
+				if mode == "claim-effective-mode" {
+					remoteClaimControllerProtocolFixture(c)
+					_ = c.Close()
+					os.Exit(0)
 				}
 				if mode == "telemetry" {
 					remoteTelemetryProtocolFixture(c, start)

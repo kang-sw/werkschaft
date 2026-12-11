@@ -857,6 +857,9 @@
         }
       };
     }
+    // A hostless mount (WsUsage.tokenViewD) only hands out View D's table
+    // and formatting: no fetch, interval, or document listener.
+    if (!host) return { tokenViewD: tokenViewDKit };
     refresh(false);
     // Only connected, visible pages trigger periodic queries. The daemon
     // coalesces viewers and does no background polling with no page open.
@@ -870,4 +873,7 @@
     }
     return { sync: drawFooter, makePopover: makePopover };
   } };
+  // tokenViewD(doc) gives another surface (the session telemetry modal) View
+  // D's table, price note, and token formatting without mounting the handle.
+  window.WsUsage.tokenViewD = function (doc) { return window.WsUsage.mount(doc, null).tokenViewD; };
 })(window);

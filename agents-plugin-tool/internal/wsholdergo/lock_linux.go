@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -23,8 +24,36 @@ func platformLock(ctx context.Context, path string, wait bool, observe Observer)
 			f.Close()
 		}
 	}()
+	// Acquire before allocating wait machinery. Inotify's per-UID instance
+	// quota is shared with other processes and also reports EMFILE.
+	try := func() error {
+		l := unix.Flock_t{Type: unix.F_WRLCK, Whence: io.SeekStart}
+		return unix.FcntlFlock(uintptr(fd), unix.F_SETLK, &l)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	err = try()
+	if err == nil {
+		ok = true
+		return f, nil
+	}
+	if !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EAGAIN) {
+		return nil, err
+	}
+	if !wait {
+		return nil, errLockBusy
+	}
 	watch, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
+		if errors.Is(err, unix.EMFILE) || errors.Is(err, unix.ENFILE) {
+			observe.emit("coordination", "lock_watch_ready")
+			err = waitLockWithoutWatch(ctx, try)
+			if err == nil {
+				ok = true
+				return f, nil
+			}
+		}
 		return nil, err
 	}
 	defer unix.Close(watch)
@@ -34,6 +63,14 @@ func platformLock(ctx context.Context, path string, wait bool, observe Observer)
 	}
 	wake, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
 	if err != nil {
+		if errors.Is(err, unix.EMFILE) || errors.Is(err, unix.ENFILE) {
+			observe.emit("coordination", "lock_watch_ready")
+			err = waitLockWithoutWatch(ctx, try)
+			if err == nil {
+				ok = true
+				return f, nil
+			}
+		}
 		return nil, err
 	}
 	defer unix.Close(wake)
@@ -98,6 +135,31 @@ func platformLock(ctx context.Context, path string, wait bool, observe Observer)
 			if retry {
 				break
 			}
+		}
+	}
+}
+
+// Resource exhaustion must not prevent an existing lock from eventually
+// releasing. Only this exceptional path retries kernel locking on a timer;
+// it retains the already-open inode and performs no file reads or opens.
+func waitLockWithoutWatch(ctx context.Context, try func() error) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := try()
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EAGAIN) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
 		}
 	}
 }

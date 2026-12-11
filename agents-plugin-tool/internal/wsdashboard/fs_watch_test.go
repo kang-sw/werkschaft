@@ -62,7 +62,7 @@ func TestFSWatchRefusals(t *testing.T) {
 		})
 	}
 	for _, path := range []string{"../outside.txt", outside, "missing.txt", ".", "folder", "clip.mp4", "song.mp3", "paper.pdf", "change.diff", "change.patch", "binary.txt", "invalid.txt", "big.txt"} {
-		if !strings.Contains(path, "/") && path != "." && path != "missing.txt" && path != "folder" {
+		if !filepath.IsAbs(path) && !strings.Contains(filepath.ToSlash(path), "/") && path != "." && path != "missing.txt" && path != "folder" {
 			content := "content"
 			if path == "binary.txt" {
 				content = "bad\x00text"

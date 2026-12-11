@@ -96,7 +96,6 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-ucmd.js",
 	"dashboard-composer-restore.js",
 	"dashboard-composer-status.js",
-	"dashboard-ctx-breakdown.js",
 	"dashboard-exec-hud.js",
 	"dashboard-exec-hud-peek.js",
 	"dashboard-bg-exec-monitor.js",
@@ -275,6 +274,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-preview-edit.css",
 	"dashboard-webcard-native.css",
 	"dashboard-preview-track.css",
+	"dashboard-preview-region.css",
 	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
@@ -288,7 +288,8 @@ var dashboardStyleFiles = []string{
 	"dashboard-rail.css",
 	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
-	"dashboard-ctx-breakdown.css",
+	"dashboard-context-bar.css",
+	"dashboard-session-usage.css",
 	"dashboard-rail-leads.css",
 	"dashboard-approval-fold.css",
 	"dashboard-rail-menu.css",
@@ -402,6 +403,7 @@ var previewScriptFiles = []string{
 	"preview.js",
 	"preview-edit-ui.js",
 	"preview-track.js",
+	"preview-region.js",
 	"preview-edit.js",
 }
 
@@ -573,6 +575,8 @@ type pageAssetsData struct {
 	TextFileFile       string
 	WrefHoverFile      string
 	TopbarGitDiffFile  string
+	ContextBarFile     string
+	SessionUsageFile   string
 	RailFolderDropFile string
 	BoardAuditFile     string
 	BoardJSONFile      string
@@ -580,6 +584,7 @@ type pageAssetsData struct {
 	RemoteChatFile     string
 	UserAlertFile      string
 	AlarmCommandFile   string
+	PreviewRegionFile  string
 	AlertHistoryFile   string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
@@ -760,9 +765,12 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	remoteChatName, _ := asset(remoteChatAssetFor(snap))
 	userAlertName, _ := asset(userAlertAssetFor(snap))
 	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
+	previewRegionName, _ := asset(previewRegionAssetFor(snap))
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
+	contextBarName, _ := asset(contextBarAssetFor(snap))
+	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
 	boardJSONName, _ := asset(boardJSONAssetFor(snap))
@@ -900,9 +908,12 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			RemoteChatFile:      remoteChatName,
 			UserAlertFile:       userAlertName,
 			AlarmCommandFile:    alarmCommandName,
+			PreviewRegionFile:   previewRegionName,
 			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
+			ContextBarFile:      contextBarName,
+			SessionUsageFile:    sessionUsageName,
 			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
 			BoardJSONFile:       boardJSONName,

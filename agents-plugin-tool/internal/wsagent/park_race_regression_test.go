@@ -443,6 +443,7 @@ func TestExpiryAbortsOnSameSecondCompletedTurn(t *testing.T) {
 	h, _ = agentHarness(t, func(o *Options) {
 		o.Now = clk.Now
 		o.ChildWaitingDays = 2
+		o.heartbeat = time.Hour
 		o.beforeExpiryCascade = func(id string) {
 			if id == rootID && ranOnce.CompareAndSwap(false, true) {
 				n := h.backend.startCount()
@@ -952,7 +953,10 @@ func TestResidentMailWatchDoesNotLeakOnRapidCloseOrPark(t *testing.T) {
 		// stops its resident Mail.Watch, and installs a working parked watch.
 		eventually(t, "child re-parked with working parked watch", func() bool {
 			parkedActive, _, cbs := mail.counts()
-			return h.runner.isParked(a) && !h.runner.residentConv(a) && parkedActive == 1 && len(cbs) >= 2
+			// Parking publishes its registry state before the retiring loop's
+			// deferred resident-watch cleanup runs. Wait for that cleanup too.
+			resActive, resStopped := mail.residentCounts()
+			return h.runner.isParked(a) && !h.runner.residentConv(a) && parkedActive == 1 && len(cbs) >= 2 && resActive == 0 && resStopped >= 2
 		})
 		resActive, resStopped := mail.residentCounts()
 		if resActive != 0 || resStopped < 2 {

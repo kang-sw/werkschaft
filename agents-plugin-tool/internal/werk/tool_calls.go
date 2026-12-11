@@ -136,10 +136,13 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 	}
 	correlated, hasCorrelation := a.cfg.WS.(correlatedWSTools)
 	// The hosted launch resolves the program and working directory before
-	// asking the loop for approval. Other effects are gated before dispatch.
+	// asking the loop for approval. Scoped files choose approval at admission.
 	var explicit bool
 	var err error
-	if !hasCorrelation || canonicalExecLaunch(e.ws) == "" {
+	// Correlated scoped files ask once at admission, where MCP can choose
+	// the in-boundary grant or the outside-target prompt.
+	deferFileApproval := hasCorrelation && canonicalFileTool(e.ws) != "" && a.cfg.Approve != nil && a.Authority() == AuthorityWorkdirWrite
+	if !deferFileApproval && (!hasCorrelation || canonicalExecLaunch(e.ws) == "") {
 		explicit, err = a.permitMutation(ctx, c, approvalTool(e.ws), args, false)
 		if err != nil {
 			if ctx.Err() != nil {

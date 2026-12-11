@@ -94,6 +94,17 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		err = r.Validate("")
 	}
 	if err == nil {
+		if r.PID != cmd.Process.Pid {
+			// A replacement image forwarded an already-running generation. It
+			// owns no service; join it before its executable can be replaced or
+			// removed on Windows. Control EOF releases its bootstrap cleanup.
+			closeAll()
+			select {
+			case <-exited:
+			case <-ctx.Done():
+				return Record{}, ctx.Err()
+			}
+		}
 		// Publication won, even when cancellation raced readiness. Leave the
 		// detached service intact; the caller handles hash mismatch or cancel.
 		return r, nil

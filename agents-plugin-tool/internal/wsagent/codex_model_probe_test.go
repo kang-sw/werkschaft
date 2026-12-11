@@ -43,7 +43,7 @@ func init() {
 	os.Exit(0)
 }
 
-func codexProbeChildNotify(ev codexProbeTestEvent, waitAck bool) {
+func codexProbeChildNotify(ev codexProbeTestEvent) {
 	addr := strings.TrimSpace(os.Getenv(envCodexProbeAddr))
 	if addr == "" {
 		return
@@ -54,10 +54,10 @@ func codexProbeChildNotify(ev codexProbeTestEvent, waitAck bool) {
 	}
 	defer conn.Close()
 	_ = json.NewEncoder(conn).Encode(ev)
-	if waitAck {
-		var buf [1]byte
-		_, _ = conn.Read(buf[:])
-	}
+	// Acknowledgement orders separate connections by child emission, even
+	// when the server schedules their handlers in a different order.
+	var buf [1]byte
+	_, _ = conn.Read(buf[:])
 }
 
 func runCodexProbeTestChild() {
@@ -67,7 +67,7 @@ func runCodexProbeTestChild() {
 		Args:        append([]string(nil), os.Args[1:]...),
 		CodexHome:   os.Getenv("CODEX_HOME"),
 		HasMCPToken: os.Getenv(EnvMCPSessionToken) != "",
-	}, mode == "hold_start")
+	})
 
 	if mode == "hang_init" {
 		// Drain stdin and stay blocked without responding until killed by parent cancel/timeout.
@@ -99,7 +99,7 @@ func runCodexProbeTestChild() {
 			Kind:   "rpc",
 			Method: req.Method,
 			ID:     id,
-		}, false)
+		})
 
 		switch req.Method {
 		case "initialize":
@@ -114,7 +114,7 @@ func runCodexProbeTestChild() {
 				if !sc.Scan() {
 					return
 				}
-				codexProbeChildNotify(codexProbeTestEvent{Kind: "declined_server_req", Method: sc.Text()}, false)
+				codexProbeChildNotify(codexProbeTestEvent{Kind: "declined_server_req", Method: sc.Text()})
 			}
 			fmt.Printf(`{"id":%s,"result":{"userAgent":"codex-fake/1.0"}}`+"\n", string(req.ID))
 
@@ -127,7 +127,7 @@ func runCodexProbeTestChild() {
 				continue
 			}
 			if mode == "hold_models" {
-				codexProbeChildNotify(codexProbeTestEvent{Kind: "gate_models"}, true)
+				codexProbeChildNotify(codexProbeTestEvent{Kind: "gate_models"})
 			}
 			switch mode {
 			case "models_error":
@@ -147,11 +147,11 @@ func runCodexProbeTestChild() {
 			}
 
 		case "thread/start", "turn/start":
-			codexProbeChildNotify(codexProbeTestEvent{Kind: "unexpected_chat", Method: req.Method}, false)
+			codexProbeChildNotify(codexProbeTestEvent{Kind: "unexpected_chat", Method: req.Method})
 		}
 	}
 
-	codexProbeChildNotify(codexProbeTestEvent{Kind: "exited", SawEOF: true}, false)
+	codexProbeChildNotify(codexProbeTestEvent{Kind: "exited", SawEOF: true})
 }
 
 type codexProbeTestServer struct {
@@ -201,8 +201,8 @@ func startCodexProbeTestServer(t *testing.T) *codexProbeTestServer {
 					s.evCh <- ev
 					if holdCh != nil {
 						<-holdCh
-						_, _ = c.Write([]byte{'1'})
 					}
+					_, _ = c.Write([]byte{'1'})
 				}
 			}(conn)
 		}

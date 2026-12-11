@@ -32,7 +32,32 @@ function fixture({ layout = 'auto', width = 1920, live = true, worktree = '', co
       insertBefore(n, before) { if (n.parentNode) n.parentNode.removeChild(n); this.children.splice(this.children.indexOf(before), 0, n); n.parentNode = this; },
       get firstChild() { return this.children[0]; },
       removeChild(n) { this.children.splice(this.children.indexOf(n), 1); n.parentNode = null; },
-      querySelector(selector) { return selector === '.fq' ? search : null; },
+      querySelector(selector) {
+        if (selector === '.fq') return search;
+        for (const child of this.children) {
+          if (selector.startsWith('.') && child.classList.contains(selector.slice(1))) return child;
+          const found = child.querySelector(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      get classList() {
+        const el = this;
+        return {
+          contains(c) { return (el.className || '').split(/\s+/).includes(c); },
+          add(...names) { el.className = [...new Set([...(el.className || '').split(/\s+/).filter(Boolean), ...names])].join(' '); },
+          remove(...names) { el.className = (el.className || '').split(/\s+/).filter(c => c && !names.includes(c)).join(' '); },
+          toggle(c, force) { const on = force === undefined ? !this.contains(c) : !!force; if (on) this.add(c); else this.remove(c); return on; }
+        };
+      },
+      get innerHTML() { return this.html || ''; },
+      set innerHTML(value) {
+        this.html = value; this.children = [];
+        // Materialize the refresh control's classed descendants.
+        for (const match of value.matchAll(/<(\w+)\b[^>]*class="([^"]+)"[^>]*>/g)) {
+          const child = node(match[1]); child.className = match[2]; this.appendChild(child);
+        }
+      },
       contains(n) { return this === n || this.children.some(child => child.contains(n)); },
       get textContent() { return this.text || this.children.map(child => child.textContent).join(''); },
       set textContent(value) {
@@ -386,7 +411,7 @@ test('pane keep and toolbar durable intent close both surfaces before revealing 
     let opened;
     c.window.WsPreview.open = (path, options) => { opened = { path, options }; revealBoard(); };
     owners[2].hooks.preview('a.txt', { answer: { kind: 'text', text: 'a' } }); await settle();
-    if (intent === 'keep-button') pane.el.firstChild.children[2].fire('click');
+    if (intent === 'keep-button') pane.el.firstChild.querySelector('.btn').fire('click');
     else owners[2].hooks.preview('a.txt', { keep: true });
     assert.equal(opened.path, 'a.txt'); assert.equal(opened.options.keep, true);
     assert.equal(opened.options.answer, undefined, 'promotion revalidates capabilities');

@@ -1,10 +1,12 @@
 import { normalizeAlertCommand, attachCommandHold, type AlertCommand } from "./lib/user-alert-command.ts";
 import { createAlertSynthesizer, defaultTimers } from "./lib/user-alert-sound.ts";
 import type { AlertSynthesizer, AlertSynthesizerOptions, TimerHost } from "./lib/user-alert-sound.ts";
-export { createAlertSynthesizer, ALARM_CADENCE_INTERVAL_MS, ALARM_AUTO_STOP_MS } from "./lib/user-alert-sound.ts";
+export { createAlertSynthesizer, ALARM_CADENCE_INTERVAL_MS, ALARM_AUTO_STOP_MS, ALARM_MAX_BURSTS } from "./lib/user-alert-sound.ts";
 export type { AlertSynthesizer, AlertSynthesizerOptions, AudioParamLike, AudioGainNodeLike, AudioOscillatorNodeLike, AudioContextLike, TimerHost } from "./lib/user-alert-sound.ts";
 import { alertLocale, relativeAlertTime, buildAlertItem, alertNotificationBody, normalizeAlertAddress } from "./lib/user-alert-address.ts";
 import type { AlertAddress } from "./lib/user-alert-address.ts";
+import { readAlertSoundEnabled, subscribeAlertSoundEnabled } from "./lib/user-alert-sound-pref.ts";
+export { ALERT_SOUND_PREF_KEY, ALERT_SOUND_PREF_EVENT, readAlertSoundEnabled, writeAlertSoundEnabled, subscribeAlertSoundEnabled } from "./lib/user-alert-sound-pref.ts";
 
 // User-directed alert delivery (`call_user` / alarm fires):
 // - Zero-asset WebAudio chime ("normal") and repeating alarm cadence ("alarm")
@@ -198,6 +200,10 @@ export interface UserAlertControllerOptions {
   createChannel?: (name: string) => BroadcastChannelLike | null;
   addStorageListener?: (listener: (ev: { key: string | null; newValue: string | null }) => void) => () => void;
   synthesizer?: AlertSynthesizer;
+  /** Browser-local sound preference reader; defaults to localStorage (ON when unset). */
+  soundEnabled?: () => boolean;
+  /** Subscribes to preference changes (same tab and cross-tab); returns an unsubscribe. */
+  subscribeSoundEnabled?: (cb: (enabled: boolean) => void) => () => void;
   nativeNotify?: () => NativeNotifyBridge | null;
   browserNotification?: () => BrowserNotificationCtor | null;
   focusWindow?: () => void;
@@ -321,6 +327,9 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
   const createChannel = options.createChannel ?? defaultCreateChannel;
   const addStorageListener = options.addStorageListener ?? defaultAddStorageListener;
   const synth = options.synthesizer ?? createAlertSynthesizer({ timers });
+  const soundEnabled = options.soundEnabled ?? (() => readAlertSoundEnabled(storage));
+  const subscribeSoundEnabled =
+    options.subscribeSoundEnabled ?? ((cb: (enabled: boolean) => void) => subscribeAlertSoundEnabled(cb, undefined, storage));
   const nativeNotify =
     options.nativeNotify ??
     (() => ((globalThis as unknown as { werkschaftNotify?: NativeNotifyBridge }).werkschaftNotify ?? null));
@@ -565,10 +574,13 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
 
     // Explicit call_user alerts are never suppressed by notifViewed(rid):
     // in-page alert bar and WebAudio always fire for the claiming tab.
-    if (alert.urgency === "alarm") {
-      synth.playAlarm(alert.alert_id);
-    } else {
-      synth.playNormal();
+    // The browser-local mute only gates sound; banner, history, and OS cues stay.
+    if (soundEnabled()) {
+      if (alert.urgency === "alarm") {
+        synth.playAlarm(alert.alert_id);
+      } else {
+        synth.playNormal();
+      }
     }
 
     // OS-level attention cues fire only when the page/window is unfocused or hidden.
@@ -852,6 +864,10 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
 
   initCrossTab();
 
+  const soundCleanup = subscribeSoundEnabled((enabled) => {
+    if (!disposed && !enabled) synth.stopAll();
+  });
+
   function receiveAlert(raw: unknown): Promise<boolean> {
     if (disposed || isSecondaryWindow()) return Promise.resolve(false);
     const alert = normalizeUserAlert(raw);
@@ -976,6 +992,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     wonAlerts.clear();
     remoteClaims.clear();
     synth.dispose();
+    soundCleanup();
     if (channelCleanup) {
       channelCleanup();
       channelCleanup = null;

@@ -38,6 +38,7 @@ export interface TimerHost {
 
 export const ALARM_CADENCE_INTERVAL_MS = 4500;
 export const ALARM_AUTO_STOP_MS = 120000;
+export const ALARM_MAX_BURSTS = 3;
 
 interface ToneSpec {
   freq: number;
@@ -111,6 +112,7 @@ export interface AlertSynthesizerOptions {
   registerGestureUnlock?: (onGesture: () => void) => () => void;
   alarmIntervalMs?: number;
   alarmMaxDurationMs?: number;
+  alarmMaxBursts?: number;
 }
 
 export interface AlertSynthesizer {
@@ -128,6 +130,7 @@ export function createAlertSynthesizer(options: AlertSynthesizerOptions = {}): A
   const registerGestureUnlock = options.registerGestureUnlock ?? defaultRegisterGestureUnlock;
   const alarmIntervalMs = options.alarmIntervalMs ?? ALARM_CADENCE_INTERVAL_MS;
   const alarmMaxDurationMs = options.alarmMaxDurationMs ?? ALARM_AUTO_STOP_MS;
+  const alarmMaxBursts = Math.max(1, Math.floor(options.alarmMaxBursts ?? ALARM_MAX_BURSTS));
 
   let ctx: AudioContextLike | null = null;
   let ctxFailed = false;
@@ -137,6 +140,7 @@ export function createAlertSynthesizer(options: AlertSynthesizerOptions = {}): A
   interface AlarmRun {
     interval: unknown;
     autoStop: unknown;
+    bursts: number;
   }
   const activeAlarms = new Map<string, AlarmRun>();
 
@@ -261,23 +265,27 @@ export function createAlertSynthesizer(options: AlertSynthesizerOptions = {}): A
 
     const shouldPlay = () => activeAlarms.has(alertId);
     const interval = timers.setInterval(() => {
-      if (disposed || !activeAlarms.has(alertId)) {
+      const run = activeAlarms.get(alertId);
+      if (disposed || !run) {
         stop(alertId);
         return;
       }
+      run.bursts += 1;
       playBurst(ALARM_CADENCE_TONES, shouldPlay);
+      if (run.bursts >= alarmMaxBursts) stop(alertId);
     }, alarmIntervalMs);
 
     const autoStop = timers.setTimeout(() => {
       stop(alertId);
     }, alarmMaxDurationMs);
 
-    activeAlarms.set(alertId, { interval, autoStop });
+    activeAlarms.set(alertId, { interval, autoStop, bursts: 1 });
     const playedImmediately = playBurst(ALARM_CADENCE_TONES, shouldPlay);
     if (ctxFailed) {
       stop(alertId);
       return false;
     }
+    if (alarmMaxBursts <= 1) stop(alertId);
     return playedImmediately;
   }
 

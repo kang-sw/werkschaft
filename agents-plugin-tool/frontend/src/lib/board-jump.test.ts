@@ -111,3 +111,61 @@ for (const cancel of ['boardJump("topic-aa")', 'cancelBoardJump()']) {
     assert.equal(pages, 1, "stale result must not retry or navigate");
   });
 }
+
+for (const optionalHelpers of [false, true]) {
+  test(`stub hydration lands the clicked item with optional helpers ${optionalHelpers ? "present" : "absent"}`, async () => {
+    const frames = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+    const boardJump = frames.slice(frames.indexOf("  function boardJump("), frames.indexOf("  function captureBoardHistory("));
+    const navigation = readFileSync(new URL("../../../internal/wswhiteboard/assets/stream-navigation.js", import.meta.url), "utf8");
+    const view = readFileSync(new URL("../../../internal/wswhiteboard/assets/stream-view.js", import.meta.url), "utf8");
+    // Execute shipped navigate -> jump -> land, with geometry/services supplied
+    // by this stub. Replacing these functions with forwarding mocks would miss
+    // the card-vs-item regression this test is meant to detect.
+    function extract(text: string, name: string, indent: string) {
+      const start = text.indexOf(`${indent}function ${name}(`);
+      assert.ok(start >= 0, name);
+      return text.slice(start, text.indexOf(`\n${indent}}`, start) + indent.length + 2);
+    }
+    const card = { id: "topic-aa", querySelector: () => null, closest: () => null };
+    const item = { id: "item-9", tagName: "DIV", parentNode: null,
+      classList: { contains: () => false }, closest: (selector: string) => selector === '.topic' ? card : null,
+      matches: () => false, getBoundingClientRect: () => ({ top: 540, height: 30, bottom: 570 }) };
+    const col = { id: "bcol", scrollTop: 300, clientTop: 0, clientHeight: 800, scrollHeight: 4000,
+      getBoundingClientRect: () => ({ top: 20, bottom: 820 }) };
+    let hydrated = false, waits = 0, reclaimed = 0;
+    let release!: (n: number) => void;
+    const gate = new Promise<number>(resolve => { release = resolve; });
+    const landed: unknown[] = [], selected: unknown[] = [];
+    const viewport = viewportStub();
+    const anchor = { owner: () => card, select: (n: unknown) => { selected.push(n); }, free: () => true,
+      land: (n: unknown) => { landed.push(n); return true; } };
+    const history = { loadTarget: () => null };
+    const context = {
+      window: { wbHistory: history, WsBoardAnchor: anchor },
+      win: { WsBoardAnchor: anchor }, doc: { body: { classList: { contains: () => false } } },
+      document: { getElementById: () => null },
+      grid: false, $: () => hydrated ? item : null, boardBoxes: () => [{}], inBoard: () => true,
+      BoardViewport: viewport.BoardViewport, boardQ: () => [],
+      boardStubWait: (attempt: {stubPending?: number}) => {
+        waits++; attempt.stubPending = 1; return gate;
+      },
+      sessions: new Map(), scrollerOf: () => col, viewport: () => ({top:20,bottom:820}),
+      keep: () => ({}), getComputedStyle: () => ({position:'static'}),
+      ...(optionalHelpers ? { virtualHydrateForTarget: () => {}, virtualHydrateLazyTopics: () => false,
+        virtualReclaim: () => { reclaimed++; } } : {}),
+    };
+    runInNewContext(boardJump + '\n' +
+      ['resolveTarget', 'navigate'].map(n => extract(navigation,n,'  ')).join('\n') + '\n' +
+      ['centeredTop', 'jump'].map(n => extract(view,n,'    ')).join('\n') +
+      ';var kit={jump:jump};window.wbHistory.navigate=navigate;boardJump("item-9");', context);
+    assert.equal(waits,1,'missing item waits for stub hydration');
+    assert.deepEqual(landed,[],'no card-top fallback while stub is pending');
+    hydrated = true; release(1);
+    for (let i=0;i<10;i++) await Promise.resolve();
+    assert.deepEqual(selected,[card],'navigation selects owning card');
+    assert.deepEqual(landed,[item],'shipped jump hands exact item to anchor.land');
+    assert.equal(reclaimed,optionalHelpers ? 1 : 0,'typeof-guarded reclaim after async retry');
+    assert.deepEqual(viewport.commits,viewport.tokens,'both attempts commit their own batch');
+    assert.equal(viewport.tokens.length,2);
+  });
+}

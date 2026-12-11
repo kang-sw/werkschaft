@@ -716,3 +716,8 @@
 
 .bpc-mic[data-state="recording"] { background: var(--wb-muted); color: var(--wb-fail); }
 :root:not([data-theme="light"]) .bpc-mic[data-state="recording"] { color: var(--wb-fail); }
+
+/* Optional target content; legacy targets create no slot. */
+.bpc-content { min-width: 0; overflow-wrap: anywhere; }
+.bpc-pop[data-kind="capture-note"] { border-radius: 10px; }
+.bpc-pop[data-kind="capture-note"] .bpc-well { background: var(--wb-bg); }

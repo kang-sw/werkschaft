@@ -69,6 +69,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "message" || sub == "cancel" || sub == "steer" || sub == "steer-all" || sub == "interrupt" {
 		d.handleInboxWrite(w, r, replyID, sub)
 		return
+	} else if sub == "usage" {
+		d.handleSessionUsage(w, r, replyID)
+		return
 	} else if sub == "board/audit" {
 		d.handleBoardAudit(w, r, replyID)
 		return
@@ -290,6 +293,18 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "context-bar-morph-") {
+		if name, data := contextBarAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "session-usage-modal-") {
+		if name, data := sessionUsageModalAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "rail-folder-drop-") {
 		if name, data := railFolderDropAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
@@ -334,6 +349,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "alarm-command-") {
 		if name, data := alarmCommandAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "preview-region-capture-") {
+		if name, data := previewRegionAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}

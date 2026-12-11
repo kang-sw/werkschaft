@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,6 +77,25 @@ type auditAlarmTimer struct {
 }
 
 func TestAlarmBoardSnapshotNoActivityIO(t *testing.T) {
+	// FileIOCounters is process-global; unrelated fixtures can retain background
+	// writers after returning. Run this regression in a fresh process instead of
+	// weakening its zero-I/O assertion or serializing only cooperating tests.
+	const isolated = "WS_TEST_ALARM_IO_ISOLATED"
+	if os.Getenv(isolated) != "1" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestAlarmBoardSnapshotNoActivityIO$", "-test.v")
+		cmd.Env = append(os.Environ(), isolated+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("isolated alarm I/O test:\n%s", out)
+		if err != nil {
+			t.Fatalf("isolated alarm I/O test: %v", err)
+		}
+		return
+	}
+
 	f := newWhiteboardFixture(t)
 	boards := f.s.sessions.boards
 	var boardOps int
@@ -149,8 +169,20 @@ func TestAlarmBoardSnapshotNoActivityIO(t *testing.T) {
 	storeOps := store.Ops()
 	boardSQLiteOps := boardOps
 	watcher.OnLeadIdle(lead, wsalarm.IdleSnapshot{Root: f.root, RingDir: dir})
-	if len(timers) != 0 || snapshots != 0 || store.Ops() != storeOps || wsstate.FileIOCounters()["file_io_total"] != fileOps || boardOps != boardSQLiteOps {
-		t.Fatal("no-alarm idle path touched storage")
+	if len(timers) != 0 {
+		t.Errorf("no-alarm timers: before=0 after=%d", len(timers))
+	}
+	if snapshots != 0 {
+		t.Errorf("no-alarm snapshots: before=0 after=%d", snapshots)
+	}
+	if got := store.Ops(); got != storeOps {
+		t.Errorf("no-alarm store operations: before=%d after=%d", storeOps, got)
+	}
+	if got := wsstate.FileIOCounters()["file_io_total"]; got != fileOps {
+		t.Errorf("no-alarm file I/O: before=%d after=%d", fileOps, got)
+	}
+	if boardOps != boardSQLiteOps {
+		t.Errorf("no-alarm board operations: before=%d after=%d", boardSQLiteOps, boardOps)
 	}
 	if got := readDue(); !got.Equal(due) {
 		t.Fatalf("no-alarm idle renewed lease: %v -> %v", due, got)

@@ -560,10 +560,12 @@ test('search flushes queued stubs so their bodies are searchable', async () => {
   await flush();
   assert.ok(stubsLeft(w) > 0);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a queued stub has no body to search');
+  w.ctx.WsBoardVirtual.beginSearch();
   const n = await w.ctx.WsBoardVirtual.hydrateLazySearch();
   assert.ok(n > 0);
-  assert.ok(w.ctx.virtualStore.size <= 20);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 1);
+  w.ctx.WsBoardVirtual.endSearch();
+  assert.ok(w.ctx.virtualStore.size <= 20);
   assert.equal(w.calls.fetches.length, 1);
 });
 
@@ -891,22 +893,26 @@ for (const [destination, entryIds] of [[0,false], [64,false], [64,true], [999,fa
   assert.equal(c.boardJump.attempt.stubPending, 0);
 });
 
-test('palette hydration keeps body and entry rows for more than twenty collapsed topics', async () => {
-  const all = Array.from({length: 36}, (_, i) => `palette${i}`);
-  const w = world(all, 26, {paletteTerms:true}), c = w.ctx;
-  for (const n of w.nodes.slice(0, 26)) c.virtualCollapse(n);
+for (const historyFetch of [false, true]) test('palette drains over 128 evictions; history=' + historyFetch, async () => {
+  const all = Array.from({length: 170}, (_, i) => `palette${i}`);
+  const w = world(all, 160, {paletteTerms:true}), c = w.ctx;
+  for (const n of w.nodes.slice(0, 160)) c.virtualCollapse(n);
   assert.ok(c.virtualEvictedMeta.has('palette3'), 'selected hit starts LRU-evicted');
-  assert.ok(stub(w.nodes[35]), 'fixture also includes server stubs');
+  assert.ok(stub(w.nodes[169]), 'fixture also includes server stubs');
   const palette = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
   c.boardQ = s => w.board.querySelectorAll(s);
   c.q = (s, root) => root ? root.querySelectorAll(s) : [];
   c.framed = false;
   c.root = w.board;
-  c.wbHistoryFetch = true;
+  c.wbHistoryFetch = historyFetch;
   vm.runInContext(palette.slice(palette.indexOf('  function paletteText('), palette.indexOf('  function tkMount(')), c);
   c.WsBoardPaletteBridge.beginSearch?.();
   c.WsBoardPaletteBridge.beginSearch?.();
   const rows = await c.WsBoardPaletteBridge.hydrate();
+  const batches = w.calls.fetches.map(url => new URL(url, 'http://x').searchParams.getAll('name'));
+  assert.ok(batches.length >= 3, 'search reaches beyond two batches');
+  assert.ok(batches.every(names => names.length <= 64), 'requests stay bounded');
+  assert.equal(new Set(batches.flat()).size, batches.flat().length, 'each body fetched once');
   for (const name of all) {
     assert.ok(rows.some(r => r.kind === 'board-body' && r.title === `body-${name}`), `body row ${name}`);
     assert.ok(rows.some(r => r.kind === 'board-entry' && r.title === `entry-${name}`), `entry row ${name}`);

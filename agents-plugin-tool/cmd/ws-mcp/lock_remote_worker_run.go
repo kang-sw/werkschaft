@@ -18,6 +18,9 @@ type remoteRun struct {
 	c                         *wslockremote.Conn
 	start                     wslockremote.Control
 	work                      string
+	effectiveSyncMode         string
+	claimWorkspace            func() error
+	beforeGate                func()
 	cancel                    context.CancelFunc
 	mu                        sync.Mutex
 	phase                     string
@@ -49,6 +52,18 @@ func newRemoteRun(ctx context.Context, c *wslockremote.Conn, s wslockremote.Cont
 		stop: make(chan struct{}), run: make(chan struct{}, 1), finish: make(chan struct{}, 1), events: make(chan struct{}, 1)}
 	go r.route()
 	return r
+}
+
+func (r *remoteRun) setWork(work string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.work = work
+}
+
+func (r *remoteRun) workDir() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.work
 }
 
 func remoteReset(c *wslockremote.Conn, req wslockremote.Control, reason string) {
@@ -84,7 +99,7 @@ func (r *remoteRun) route() {
 				if allowed {
 					r.active.Add(1)
 				}
-				transferCtx := r.transferCtx
+				transferCtx, work := r.transferCtx, r.work
 				r.mu.Unlock()
 				if !allowed {
 					remoteReset(r.c, req, "open outside transfer window")
@@ -92,7 +107,7 @@ func (r *remoteRun) route() {
 				}
 				go func() {
 					defer r.active.Done()
-					err := (wslockremote.Workspace{Root: r.work, RemoteLinkRoots: wslockremote.RemoteLinkRoots(r.start.RemoteLinks), Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					err := (wslockremote.Workspace{Root: work, RemoteLinkRoots: wslockremote.RemoteLinkRoots(r.start.RemoteLinks), Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
 					if err != nil && req.Kind != "tar_pull" {
 						r.mu.Lock()
 						if r.transferErr == nil {
@@ -129,6 +144,11 @@ func (r *remoteRun) route() {
 
 func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockremote.Control {
 	r.mu.Lock()
+	work := r.work
+	effectiveSyncMode := ""
+	if phase == "syncing" {
+		effectiveSyncMode = r.effectiveSyncMode
+	}
 	baseCapacity, tier := r.baseCapacity, r.tier
 	capacity, slot, exclusive, priority, jobBreakaway := r.capacity, r.slot, r.exclusive, r.priority, r.jobBreakaway
 	slots := append([]int(nil), r.slots...)
@@ -144,13 +164,14 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 		jobBreakaway = r.start.JobBreakaway
 	}
 	return wslockremote.Control{
-		Type:        wslockremote.ControlState,
-		State:       phase,
-		WorkDir:     r.work,
-		HoldLeaseID: r.start.Domain,
-		Code:        code,
-		Outcome:     outcome,
-		Capacity:    capacity, BaseCapacity: baseCapacity, Tier: tier,
+		Type:              wslockremote.ControlState,
+		State:             phase,
+		WorkDir:           work,
+		EffectiveSyncMode: effectiveSyncMode,
+		HoldLeaseID:       r.start.Domain,
+		Code:              code,
+		Outcome:           outcome,
+		Capacity:          capacity, BaseCapacity: baseCapacity, Tier: tier,
 		Slot:         slot,
 		Slots:        slots,
 		Exclusive:    exclusive,
@@ -262,6 +283,11 @@ func (r *remoteRun) hooks() lockControllerHooks {
 					return err
 				}
 			}
+			if r.claimWorkspace != nil {
+				if err := r.claimWorkspace(); err != nil {
+					return err
+				}
+			}
 			if err := r.window(ctx, "syncing", nil, "", r.run); err != nil {
 				return err
 			}
@@ -269,6 +295,9 @@ func (r *remoteRun) hooks() lockControllerHooks {
 				if err := r.prepare(); err != nil {
 					return remoteWorkerError{"payload", err}
 				}
+			}
+			if r.beforeGate != nil {
+				r.beforeGate()
 			}
 			r.mu.Lock()
 			r.phase = "running"

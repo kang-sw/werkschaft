@@ -55,7 +55,18 @@ type FileWriteSession struct {
 	// Approve waits for the operator when a scoped model call needs a grant.
 	// Call it outside HoldAuthority before retrying admission.
 	Approve func(context.Context, FileCall) error
-	Record  func(context.Context, FileCall) error
+	// ApproveOutside asks the operator, once, to allow one workdir-write file
+	// call whose canonical target (Files.ClassifyWrite WriteTargetOutside)
+	// lies outside every write root; target is that canonical path. It is
+	// set only for a top-level interactive hosted lead; nil refuses such a
+	// write with no prompt. Every call prompts afresh: it never reads or sets
+	// a ws/do approval cache or Approve's grants, and an allow admits only
+	// that target for that call (Files.ApprovedOutsideTarget), never a write
+	// root. Call it outside the authority hold, then re-admit and re-classify
+	// before writing. On a durable lead it also stands as that call's
+	// mutation approval, so Approve is not asked for the same call.
+	ApproveOutside func(ctx context.Context, call FileCall, target string) error
+	Record         func(context.Context, FileCall) error
 	// Grants returns the session's current parent-granted reach, read from
 	// daemon memory only; nil is none.
 	Grants func() CapabilityGrants

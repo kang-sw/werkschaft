@@ -27,8 +27,10 @@ func harnessExtensionRegistrations() map[string]wsagent.BackendRegistration {
 
 func registryServer(t *testing.T, regs map[string]wsagent.BackendRegistration) *Server {
 	t.Helper()
-	return NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test",
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test",
 		AgentBackends: wsagent.NewRunner(wsagent.Options{Backends: regs})})
+	t.Cleanup(s.Close)
+	return s
 }
 
 // TestInitializeDetectionAcrossHarnesses: clientInfo detection for all four

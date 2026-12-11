@@ -63,6 +63,8 @@ function harness() {
     }
   };
   ctx.window = ctx;
+  ctx.ctext = null;
+  ctx.inlineRows = () => [];
   vm.createContext(ctx);
   const run = code => vm.runInContext(code, ctx);
   run(source('dashboard-session-scope'));
@@ -658,4 +660,18 @@ test('aborted pre-reset reload is suppressed after a successor swap boots', asyn
   assert.equal(c.pendingCancelRestores.get('s1').size, 1);
   h.reset(); h.boot('s1'); await tick();
   assert.equal(restored.length, 1, 'the origin boot restores the queued payload once');
+});
+
+test('session reset tolerates absent document and broadcasts before disposal',()=>{
+  for(const withDocument of [false,true]){
+    const h=harness(),c=h.ctx,calls=[];
+    c.boardSwapGen=0;
+    c.resetSessionDoc=c.resetSessionCommands=c.resetSessionComposer=c.resetSessionState=()=>{};
+    c.BoardViewport={reset(){}};
+    c.sessionDispose=()=>calls.push('dispose');
+    if(withDocument)c.document={dispatchEvent:event=>calls.push(event.type)};
+    h.run(extractFn(source('dashboard-session-reset'),'resetSession'));
+    c.resetSession();
+    assert.deepEqual(calls,withDocument?['ws-session-reset','dispose']:['dispose']);
+  }
 });
