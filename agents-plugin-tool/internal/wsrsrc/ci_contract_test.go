@@ -130,7 +130,13 @@ fi
 				t.Fatalf("%v: discovery/execution requires %s: %s", args, wantTag, call)
 			}
 		}
-		return strings.Split(strings.TrimSpace(string(out)), "\n")
+		var linesOut []string
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if !strings.HasPrefix(line, "[ci-test-shard]") {
+				linesOut = append(linesOut, line)
+			}
+		}
+		return linesOut
 	}
 
 	wantRest := []string{
@@ -358,11 +364,11 @@ fi
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
-		"build:-count=1", "build:-timeout", "build:10m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"build:-count=1", "build:-timeout", "build:6m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=10m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=6m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=10m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=6m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
 	}
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
@@ -383,7 +389,7 @@ fi
 			if lite && line == "build:-tags=browser" {
 				want = append(want, "build:-short")
 			}
-			if lite && line == "-test.timeout=10m" {
+			if lite && line == "-test.timeout=6m" {
 				want = append(want, "-test.short")
 			}
 		}

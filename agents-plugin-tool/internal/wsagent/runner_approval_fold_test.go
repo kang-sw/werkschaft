@@ -125,9 +125,20 @@ func TestRootEscalationRunnerLiveNonceAndTimeout(t *testing.T) {
 			authorityBefore := rootFoldAuthority(t, h.runner, root, child)
 			rootFoldFixture(t, child, "claude-2.1.332-classifier-can-use-tool.jsonl", false)
 			a := rootFoldPending(t, h, root)
-			// Publication can precede the rest of the actor step's record writes.
-			h.quiesce(root.id)
-			h.quiesce(child.id)
+			// Holder callbacks run independently of actor task quiescence.
+			for _, c := range []*conv{root, child} {
+				if rec := c.record(); rec.HolderID != "" {
+					h.sync(c.id, rec.HolderID)
+					delivered := make(chan struct{})
+					h.holders.mu.Lock()
+					h.holders.holders[rec.HolderID].stream.push(func() { close(delivered) })
+					h.holders.mu.Unlock()
+					wait(t, "holder callbacks drained", delivered)
+					// Cursor-only lines persist lazily; flush before comparing records.
+					c.do(func() { c.persistSeq() })
+				}
+				h.quiesce(c.id)
+			}
 			rootBefore, childBefore := root.record(), child.record()
 			if a.SourceConvID != child.id || a.SourceLabel != "bounded child" || a.DecisionReasonType != "classifier" || a.DecisionReason == "" || a.Nonce == "" || a.DeadlineAt != clock.Now().Add(90*time.Second).UnixMilli() || a.EscalationKind != EscalationPendingOperation {
 				t.Fatalf("metadata %+v", a)

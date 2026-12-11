@@ -420,7 +420,10 @@ func TestMiniUnavailableAndStateHasZeroFileOperations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(exe, "-test.run=^TestMiniUnavailableAndStateHasZeroFileOperations$", "-test.v")
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "-test.timeout=90s", "-test.run=^TestMiniUnavailableAndStateHasZeroFileOperations$", "-test.v")
+		cmd.WaitDelay = 5 * time.Second
 		cmd.Env = append(os.Environ(), isolated+"=1")
 		out, err := cmd.CombinedOutput()
 		t.Logf("isolated mini I/O test:\n%s", out)
