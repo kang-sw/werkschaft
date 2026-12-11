@@ -429,6 +429,8 @@ func TestStoreLaneFallbackSurvivesBaselineWriter(t *testing.T) {
 	}
 	e := entry(now)
 	e.RequestedLane, e.LaneFallback = "heavy", true
+	e.CallReason = "validate the caller change"
+	e.Reason = "completed"
 	if _, _, err := s.Record(e); err != nil {
 		t.Fatal(err)
 	}
@@ -441,6 +443,7 @@ func TestStoreLaneFallbackSurvivesBaselineWriter(t *testing.T) {
 	}
 	defer db.Close()
 	e.RequestedLane, e.LaneFallback = "", false
+	e.CallReason = ""
 	e.Owner, e.ReleaseTiming = "baseline enrichment", true
 	second := entry(now.Add(time.Second))
 	for _, legacy := range []Entry{e, second} {
@@ -464,10 +467,10 @@ func TestStoreLaneFallbackSurvivesBaselineWriter(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatal(got)
 	}
-	if got[1].AttemptID != e.AttemptID || got[1].RequestedLane != "heavy" || !got[1].LaneFallback || got[1].Owner != e.Owner || !got[1].ReleaseTiming {
+	if got[1].AttemptID != e.AttemptID || got[1].CallReason != "validate the caller change" || got[1].Reason != "completed" || got[1].RequestedLane != "heavy" || !got[1].LaneFallback || got[1].Owner != e.Owner || !got[1].ReleaseTiming {
 		t.Fatal(got[1])
 	}
-	if got[0].AttemptID != second.AttemptID || got[0].RequestedLane != "" || got[0].LaneFallback {
+	if got[0].AttemptID != second.AttemptID || got[0].CallReason != "" || got[0].RequestedLane != "" || got[0].LaneFallback {
 		t.Fatal(got[0])
 	}
 }
@@ -591,5 +594,73 @@ func TestStoreLaneFallbackMergeSticky(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestStoreCallReasonRoundTripMergeAndReads(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	for _, reverse := range []bool{false, true} {
+		t.Run(map[bool]string{false: "caller-first", true: "outcome-first"}[reverse], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), StoreName)
+			clock := WithClock(func() time.Time { return now })
+			s, err := Open(path, clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			caller := entry(now)
+			caller.CallReason = strings.Repeat("界", 171)
+			outcome := caller
+			outcome.CallReason = ""
+			outcome.Reason = "execution timed out"
+			outcome.Outcome = wslock.OutcomeTimeout
+			a, b := caller, outcome
+			if reverse {
+				a, b = b, a
+			}
+			if _, _, err := s.Record(a); err != nil {
+				t.Fatal(err)
+			}
+			got, changed, err := s.Record(b)
+			if err != nil || !changed || got.CallReason != strings.Repeat("界", 170) || got.Reason != outcome.Reason || got.Outcome != outcome.Outcome {
+				t.Fatal(got, changed, err)
+			}
+			before, rev := s.Ops(), s.Revision()
+			conflict := b
+			conflict.CallReason = "replacement intent"
+			if got, changed, err := s.Record(conflict); err != nil || changed || got.CallReason != strings.Repeat("界", 170) {
+				t.Fatal(got, changed, err)
+			}
+			for i := 0; i < 100; i++ {
+				_ = s.Snapshot()
+				_ = s.Revision()
+			}
+			if s.Ops() != before || s.Revision() != rev {
+				t.Fatal("no-op or reads touched store")
+			}
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded Entry
+			if err := json.Unmarshal(raw, &decoded); err != nil || decoded.CallReason != got.CallReason {
+				t.Fatal(decoded, err)
+			}
+			var legacy Entry
+			if err := json.Unmarshal([]byte("{\"reason\":\"legacy outcome\"}"), &legacy); err != nil || legacy.CallReason != "" || legacy.Reason != "legacy outcome" {
+				t.Fatal(legacy, err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := Open(path, clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if rows := reopened.Snapshot().Entries; len(rows) != 1 || !reflect.DeepEqual(rows[0], got) {
+				t.Fatal(rows, got)
+			}
+		})
 	}
 }

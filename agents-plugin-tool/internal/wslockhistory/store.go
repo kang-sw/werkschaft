@@ -54,6 +54,7 @@ type Entry struct {
 	SyncDirs      []string            `json:"sync_dirs"`
 	FetchPaths    []string            `json:"fetch_paths"`
 	FetchStatus   *wslock.FetchStatus `json:"fetch_status"`
+	CallReason    string              `json:"call_reason,omitempty"` // Caller intent, independent of the outcome Reason.
 	Reason        string              `json:"reason,omitempty"`
 	Tier          string              `json:"tier,omitempty"`
 	BaseCapacity  int                 `json:"base_capacity,omitempty"`
@@ -124,7 +125,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 	}
 	if version == 0 {
 		if err = s.transaction(func(tx *sql.Tx) error {
-			_, e := tx.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL, tier TEXT NOT NULL DEFAULT '', base_capacity INTEGER NOT NULL DEFAULT 0, requested_lane TEXT NOT NULL DEFAULT '', lane_fallback INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=1")
+			_, e := tx.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL, tier TEXT NOT NULL DEFAULT '', base_capacity INTEGER NOT NULL DEFAULT 0, requested_lane TEXT NOT NULL DEFAULT '', lane_fallback INTEGER NOT NULL DEFAULT 0, call_reason TEXT NOT NULL DEFAULT ''); PRAGMA user_version=1")
 			return e
 		}); err != nil {
 			return fail(err)
@@ -151,6 +152,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 			return err
 		}
 		for _, column := range []struct{ name, definition string }{
+			{"call_reason", "TEXT NOT NULL DEFAULT ''"},
 			{"tier", "TEXT NOT NULL DEFAULT ''"},
 			{"base_capacity", "INTEGER NOT NULL DEFAULT 0"},
 			{"requested_lane", "TEXT NOT NULL DEFAULT ''"},
@@ -166,7 +168,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 	}); err != nil {
 		return fail(err)
 	}
-	rows, err := db.Query("SELECT entry,release_timing,tier,base_capacity,requested_lane,lane_fallback FROM lock_history ORDER BY finished_at,attempt_id")
+	rows, err := db.Query("SELECT entry,release_timing,tier,base_capacity,requested_lane,lane_fallback,call_reason FROM lock_history ORDER BY finished_at,attempt_id")
 	if err != nil {
 		return fail(err)
 	}
@@ -178,12 +180,16 @@ func Open(path string, opts ...Option) (*Store, error) {
 		var baseCapacity int
 		var requestedLane string
 		var laneFallback bool
-		if err = rows.Scan(&raw, &release, &tier, &baseCapacity, &requestedLane, &laneFallback); err == nil {
+		var callReason string
+		if err = rows.Scan(&raw, &release, &tier, &baseCapacity, &requestedLane, &laneFallback, &callReason); err == nil {
 			err = json.Unmarshal([]byte(raw), &e)
 		}
 		if err != nil {
 			_ = rows.Close()
 			return fail(err)
+		}
+		if callReason != "" {
+			e.CallReason = callReason
 		}
 		if tier != "" {
 			e.Tier = tier
@@ -264,6 +270,7 @@ func normalize(e Entry) (Entry, error) {
 	e.Cwd = bounded(e.Cwd, 4096)
 	e.ShortLabel = bounded(e.ShortLabel, 160)
 	e.Reason = bounded(e.Reason, 2048)
+	e.CallReason = bounded(e.CallReason, 512)
 	e.TimeoutSec = max(0, min(e.TimeoutSec, wslock.MaxTimeoutSec))
 	e.EnqueuedAt = max(0, e.EnqueuedAt)
 	e.StartedAt = max(0, e.StartedAt)
@@ -349,6 +356,7 @@ func merge(old, next Entry) Entry {
 	fill(&out.Cwd, next.Cwd)
 	fill(&out.ShortLabel, next.ShortLabel)
 	fill(&out.Reason, next.Reason)
+	fill(&out.CallReason, next.CallReason)
 	fill(&out.RequestedLane, next.RequestedLane)
 	out.LaneFallback = old.LaneFallback || next.LaneFallback
 	if out.ExitCode == nil {
@@ -516,7 +524,7 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 		return e, false, err
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry,tier,base_capacity,requested_lane,lane_fallback) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET finished_at=excluded.finished_at,release_timing=excluded.release_timing,entry=excluded.entry,tier=excluded.tier,base_capacity=excluded.base_capacity,requested_lane=excluded.requested_lane,lane_fallback=excluded.lane_fallback", e.AttemptID, e.FinishedAt, e.ReleaseTiming, string(raw), e.Tier, e.BaseCapacity, e.RequestedLane, e.LaneFallback); err != nil {
+		if _, err := tx.Exec("INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry,tier,base_capacity,requested_lane,lane_fallback,call_reason) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET finished_at=excluded.finished_at,release_timing=excluded.release_timing,entry=excluded.entry,tier=excluded.tier,base_capacity=excluded.base_capacity,requested_lane=excluded.requested_lane,lane_fallback=excluded.lane_fallback,call_reason=excluded.call_reason", e.AttemptID, e.FinishedAt, e.ReleaseTiming, string(raw), e.Tier, e.BaseCapacity, e.RequestedLane, e.LaneFallback, e.CallReason); err != nil {
 			return err
 		}
 		return deleteEntries(tx, dropped)
