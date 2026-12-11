@@ -215,6 +215,45 @@ test("fallback notice, requested_lane, elastic base_capacity/capacity, and tier 
   assert.match(out.text, /- selected: `fb-1`/);
 });
 
+test("declared fallback lanes retain capacity while out-of-range history follows the retired fold", () => {
+  const view: LockViewSnapshot = {
+    hosts: [{
+      id: "w5090", name: "w5090", domain: "remote", status: "connected",
+      slots: [
+        ...Array.from({ length: 6 }, (_, i) => ({
+          key: `default#${i}`, lane: "default", slot_index: i, capacity: 6, base_capacity: 2,
+        })),
+        { key: "solo", lane: "solo", capacity: 1 },
+        { key: "solo#1", lane: "solo", slot_index: 1, capacity: 1, retired: true },
+      ],
+    }],
+    active: [{
+      attempt_id: "fallback", host_id: "w5090", slot: "default#0", lane: "default",
+      requested_lane: "heavy", lane_fallback: true, started_at: BASE - MIN,
+    }],
+    history: [{
+      attempt_id: "out-of-range", host_id: "w5090", slot: "solo#1", lane: "solo",
+      outcome: "pass", started_at: BASE - 10 * MIN, finished_at: BASE - 5 * MIN,
+    }],
+  };
+  const collapsed = buildLockTraceDump(makeInput({
+    view, hidden: (host, slot) => host === "w5090" && slot === "solo#1",
+  }));
+  assert.equal(collapsed.rows, 1);
+  assert.equal(collapsed.excluded, 0);
+  assert.match(collapsed.text, /attempt=`fallback`/);
+  assert.match(collapsed.text, /lane=`default` \| requested_lane=`heavy` \(not in lane profile; default fallback\)/);
+  assert.doesNotMatch(collapsed.text, /attempt=`out-of-range`/);
+  assert.match(collapsed.text, /lane `default`: capacity=6, base_capacity=2 \(elastic\)/);
+  assert.match(collapsed.text, /lane `solo`: capacity=1, retired_slots=1/);
+
+  const expanded = buildLockTraceDump(makeInput({ view }));
+  assert.equal(expanded.rows, 2);
+  assert.equal(expanded.excluded, 0);
+  assert.match(expanded.text, /attempt=`out-of-range`/);
+  assert.match(expanded.text, /lane `solo`: capacity=1, retired_slots=1/);
+});
+
 test("zero visible rows returns rows === 0", () => {
   const view: LockViewSnapshot = {
     hosts: [{ id: "local", name: "local", domain: "local", status: "idle", slots: [{ key: "default", lane: "default", capacity: 1 }] }],

@@ -24,6 +24,51 @@ func recordLockViewHistory(t *testing.T, history *wslockhistory.Store, entry wsl
 	return entry.AttemptID
 }
 
+func TestLockViewDeclaredLaneFallbackRows(t *testing.T) {
+	d, p, history, _ := lockHistoryFixture(t)
+	idx := 4
+	id := recordLockViewHistory(t, history, wslockhistory.Entry{
+		Lane: "default", RequestedLane: "heavy", LaneFallback: true,
+		Capacity: 6, BaseCapacity: 2, SlotIndex: &idx,
+	})
+	activeID := uuid.NewString()
+	if err := p.Wake(wslockview.WakeMeta{
+		Domain: activeID, Profile: "builder", Lane: "default", Event: "running",
+		Details: wslockview.Details{RequestedLane: "heavy", LaneFallback: true},
+		Remote:  []byte(`{"state":"running","lane":"default","requested_lane":"heavy","lane_fallback":true,"capacity":6,"base_capacity":2,"slot":1,"slots":[1],"declared_lanes":{"default":{"capacity":6,"base_capacity":2},"lite":{"capacity":4}}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := p.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := d.locksView(state, nil)
+	rows := hostSlotsByID(v.Hosts, "builder")
+	want := []string{"default#0", "default#1", "default#2", "default#3", "default#4", "default#5", "lite#0", "lite#1", "lite#2", "lite#3"}
+	if !reflect.DeepEqual(slotKeys(rows), want) {
+		t.Fatalf("rows=%+v, want=%v", rows, want)
+	}
+	for _, row := range rows {
+		if row.Retired || row.Lane == "default" && (row.BaseCapacity != 2 || row.Capacity != 6) {
+			t.Fatalf("row=%+v", row)
+		}
+	}
+	if len(v.Active) != 1 || len(v.History) != 1 {
+		t.Fatalf("active=%+v history=%+v", v.Active, v.History)
+	}
+	for _, tc := range []struct {
+		item     lockTimelineItem
+		id, slot string
+	}{
+		{v.Active[0], activeID, "default#1"}, {v.History[0], id, "default#4"},
+	} {
+		if tc.item.AttemptID != tc.id || tc.item.Slot != tc.slot || tc.item.Lane != "default" || tc.item.RequestedLane != "heavy" || !tc.item.LaneFallback {
+			t.Fatalf("item=%+v, want id=%s slot=%s", tc.item, tc.id, tc.slot)
+		}
+	}
+}
+
 func TestLockViewDeclaredRemoteSparseHistoryAndIdle(t *testing.T) {
 	d, _, history, _ := lockHistoryFixture(t)
 	recorded := map[string]int{}

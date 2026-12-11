@@ -216,7 +216,7 @@ func TestLockRemoteLaneFallbackQueuedSnapshot(t *testing.T) {
 		if err := json.Unmarshal(queued.Lanes, &lanes); err != nil {
 			t.Fatal(err)
 		}
-		if len(lanes) != 1 || lanes["default"].Capacity != 1 || queued.Lane != "default" || queued.RequestedLane != "heavy" || !queued.LaneFallback {
+		if len(queued.DeclaredLanes) != 1 || queued.DeclaredLanes["default"].Capacity != 1 || len(lanes) != 1 || lanes["default"].Capacity != 1 || queued.Lane != "default" || queued.RequestedLane != "heavy" || !queued.LaneFallback {
 			t.Fatalf("queued=%+v lanes=%v", queued, lanes)
 		}
 		break
@@ -224,7 +224,10 @@ func TestLockRemoteLaneFallbackQueuedSnapshot(t *testing.T) {
 	holder.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
 	holder.control(t, wslockremote.ControlExit)
 	holder.wait(t, 0)
-	p.state(t, "held")
+	held := p.state(t, "held")
+	if len(held.DeclaredLanes) != 1 || held.DeclaredLanes["default"].Capacity != 1 || held.Lane != "default" || held.RequestedLane != "heavy" || !held.LaneFallback {
+		t.Fatalf("held=%+v", held)
+	}
 	p.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
 	p.control(t, wslockremote.ControlExit)
 	p.wait(t, 0)
@@ -233,14 +236,14 @@ func TestLockRemoteLaneFallbackQueuedSnapshot(t *testing.T) {
 func TestLockRemoteWakeLaneFallback(t *testing.T) {
 	w := &lockWakes{changed: make(chan struct{}, 1), body: wsdashboard.LockWakeBody{Lane: "heavy", Profile: "p"}}
 	w.remote("queued", wslockremote.Control{State: "queued", Lane: "default", RequestedLane: "heavy", LaneFallback: true})
-	w.remote("running", wslockremote.Control{State: "running", Lane: "default", RequestedLane: "heavy", LaneFallback: true})
+	w.remote("queued", wslockremote.Control{State: "queued", Lane: "default", RequestedLane: "heavy", LaneFallback: true, DeclaredLanes: map[string]wslock.DeclaredLane{"default": {Capacity: 6, BaseCapacity: 2}}})
 	// Controller-made cancel controls carry no lane fields; they must not clear the pair.
 	w.remote("canceled", wslockremote.Control{State: "canceled"})
 	var last wslockremote.Control
 	if err := json.Unmarshal(w.body.Remote, &last); err != nil {
 		t.Fatal(err)
 	}
-	if w.body.Lane != "default" || w.body.RequestedLane != "heavy" || !w.body.LaneFallback || last.Lane != "default" || last.RequestedLane != "heavy" || !last.LaneFallback {
+	if len(last.DeclaredLanes) != 1 || last.DeclaredLanes["default"].Capacity != 6 || last.DeclaredLanes["default"].BaseCapacity != 2 || w.body.Lane != "default" || w.body.RequestedLane != "heavy" || !w.body.LaneFallback || last.Lane != "default" || last.RequestedLane != "heavy" || !last.LaneFallback {
 		t.Fatalf("body=%+v remote=%+v", w.body, last)
 	}
 }
