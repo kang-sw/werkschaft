@@ -1793,14 +1793,18 @@ func TestHostedIDOfAPendingDeleteIsNotReused(t *testing.T) {
 	fx.store.mu.Unlock()
 	fx.launchFinished() // drops the oldest job; its delete fails
 	var first HostedJobRow
-	fx.h.mu.Lock()
-	for id := range fx.h.deleting {
-		first, _ = fx.store.row(id)
-	}
-	fx.h.mu.Unlock()
-	if first.ID == "" {
-		t.Fatalf("no job is pending delete")
-	}
+	// Wait for the terminal prune and failed delete, not merely process exit.
+	eventuallyExec(t, "the failed delete's reserved ID", func() bool {
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		for id, tomb := range fx.h.deleting {
+			if tomb.claim == 0 {
+				first, _ = fx.store.row(id)
+				return first.ID != ""
+			}
+		}
+		return false
+	})
 	keys := []string{strings.TrimPrefix(first.ID, "exec_"), "fresh-new-key"}
 	defer func(old func() (string, error)) { newExecKey = old }(newExecKey)
 	newExecKey = func() (string, error) {
@@ -1988,14 +1992,19 @@ func TestHostedCompetingRetriesNeverDeleteAReusedID(t *testing.T) {
 	fx.store.mu.Unlock()
 	fx.launchFinished() // drops one job; its delete fails
 	var reused string
-	fx.h.mu.Lock()
-	for id := range fx.h.deleting {
-		reused = id
-	}
-	fx.h.mu.Unlock()
-	if reused == "" {
-		t.Fatal("no job is pending delete")
-	}
+	// Completion opens before terminal pruning. A released claim proves the
+	// failed delete finished before this test installs its competing retry.
+	eventuallyExec(t, "a failed delete ready for competing retries", func() bool {
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		for id, tomb := range fx.h.deleting {
+			if tomb.claim == 0 {
+				reused = id
+				return true
+			}
+		}
+		return false
+	})
 
 	// The first retry's delete waits inside the store until the second
 	// launch either reached the store for the same id (a retry of an id
