@@ -467,7 +467,14 @@
       "registered_at": "2026-12-09T13:28:59Z"
     },
     "261209-feat-locks-remote-declared-lanes-and-lane-visual-separation": {
-      "registered_at": "2026-12-09T07:33:33Z"
+      "registered_at": "2026-12-09T07:33:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-11T08:45:55Z"
+      }
     },
     "261210-bug-remote-room-mail-hotswap-silent-loss": {
       "registered_at": "2026-12-10T00:16:58Z"
@@ -499,9 +506,6 @@
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
       "registered_at": "2026-12-10T11:01:20Z"
-    },
-    "261210-feat-ws-whiteboard-partial-csr-hybrid": {
-      "registered_at": "2026-12-10T14:41:30Z"
     },
     "261211-feat-daemon-shutdown-caller-version-guard": {
       "registered_at": "2026-12-10T18:19:02Z"
