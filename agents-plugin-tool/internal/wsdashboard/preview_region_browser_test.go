@@ -42,7 +42,7 @@ func TestPreviewRegionBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, scenario := range []string{
-		"presence", "hidden", "session_loss", "draw_clamp", "crop", "escape", "frame", "narrow",
+		"capture_note_above_preview", "presence", "hidden", "session_loss", "draw_clamp", "crop", "escape", "frame", "narrow",
 		"frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
 		"frame_electron", "frame_busy", "frame_busy_timeout", "frame_cancel", "frame_legacy",
 		"coalesced_drag", "clear_note", "frame_clip", "frame_embed_clip",
@@ -638,6 +638,29 @@ const tests = {
     assert(sent.text.includes('[raster omitted: browser fallback]'), sent.text);
   },
 
+  async capture_note_above_preview() {
+    const p = await openSession(pngName);
+    await p.evaluate(el => el.setAttribute('data-max', ''));
+    await frames();
+    assert.equal(await p.locator('.bc-in').evaluate(el => getComputedStyle(el).zIndex), '70');
+    await startCamera(p);
+    const img = await rectOf(p, '.pv-img img');
+    frameOffset = await tab.locator('iframe.sframe.on').boundingBox();
+    const hit = await p.evaluate(el => {
+      const r = el.querySelector('.pv-img img').getBoundingClientRect();
+      return el.querySelector('.pv-rc-layer').contains(document.elementFromPoint(r.x + 20, r.y + 20));
+    });
+    assert(hit, 'drag starts on the capture overlay above the maximized preview');
+    await select(p, img.x + 20, img.y + 20, img.x + 90, img.y + 80);
+    const stacking = await note().evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      return { z: Number(getComputedStyle(el).zIndex),
+        onTop: el.contains(document.elementFromPoint(cx, cy)) };
+    });
+    assert(stacking.z >= 75, 'capture note uses selection layer: ' + JSON.stringify(stacking));
+    assert(stacking.onTop, 'capture note receives hits above the layer-70 preview: ' + JSON.stringify(stacking));
+  },
   async presence() {
     let c = await openSession(pngName);
     await camera(c).waitFor({ state: 'visible' });
