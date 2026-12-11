@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>새 세션 · 기존 Claude 채팅에서 이어받기 (목업)</title>
+<style>
+:root {
+  --wb-bg:#141518; --wb-card:#1e2024; --wb-muted:#2b2d32; --wb-topic:#2a2d33;
+  --wb-fg:#e7e7e4; --wb-muted-fg:#a2a6ad; --wb-primary:#7aa2ff; --wb-primary-fg:#0c1424;
+  --wb-ok:#6cc39a; --wb-warn:#e0a36c; --wb-fail:#f0797e;
+  --wb-line:color-mix(in srgb,var(--wb-fg) 16%,transparent);
+  --wb-wash:color-mix(in srgb,var(--wb-fg) 6%,transparent);
+  --wb-shadow:0 1px 2px rgb(0 0 0/.5),0 2px 8px rgb(0 0 0/.3);
+  --wb-shadow-hi:0 2px 4px rgb(0 0 0/.55),0 8px 22px rgb(0 0 0/.4);
+  --wb-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+  --wb-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --well:#16181c; --s2:color-mix(in srgb,var(--wb-muted) 88%,var(--wb-card));
+  --s3:color-mix(in srgb,var(--wb-fg) 9%,var(--wb-muted));
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--wb-bg);color:var(--wb-fg);font:13px/1.45 var(--wb-sans);min-height:100vh}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:1.5px solid var(--wb-primary);outline-offset:1px}
+svg.i{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* mockup control bar (outside the product UI) */
+.mbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 16px;background:var(--wb-card);box-shadow:var(--wb-shadow);position:sticky;top:0;z-index:100}
+.mbar .tag{font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--wb-warn);background:color-mix(in srgb,var(--wb-warn) 14%,transparent);padding:3px 9px;border-radius:999px}
+.mbar .lbl{color:var(--wb-muted-fg);font-size:12px}
+.seg{display:inline-flex;gap:3px;padding:3px;border-radius:9px;background:var(--well)}
+.seg button{padding:5px 12px;border-radius:7px;color:var(--wb-muted-fg);font-weight:600;font-size:12.5px;white-space:nowrap}
+.seg button:hover{background:var(--wb-wash);color:var(--wb-fg)}
+.seg button.on{background:var(--s3);color:var(--wb-fg);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--wb-primary) 60%,transparent)}
+
+.stage{position:relative;min-height:880px;padding:24px 12px 40px;display:flex;justify-content:center;align-items:flex-start;overflow:hidden}
+.scrim{position:absolute;inset:0;background:color-mix(in srgb,#000 42%,transparent);z-index:10}
+.scrim[hidden],.pk[hidden]{display:none}
+
+/* ---- New Session modal ---- */
+.ns{position:relative;width:min(760px,100%);background:var(--wb-card);border-radius:16px;padding:20px;box-shadow:var(--wb-shadow-hi),inset 0 0 0 1px var(--wb-line);display:grid;gap:18px 22px;grid-template-columns:minmax(0,5fr) minmax(0,4fr);grid-template-areas:"hd tier" "cta cta" "har har" "mod eff" "adv adv"}
+.ns h2{margin:0;font-size:18px;font-weight:800;letter-spacing:-.01em;line-height:1.25}
+.loc{display:flex;gap:6px;align-items:center;margin-top:3px;color:var(--wb-muted-fg);font-size:12px;white-space:nowrap;overflow:hidden}
+.loc b{font-weight:600;color:var(--wb-fg)} .loc .sep{opacity:.5}
+.loc .path{font-family:var(--wb-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis}
+.hd{grid-area:hd;min-width:0} .tier{grid-area:tier;align-self:center;padding-right:34px}
+.x{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:50%;color:var(--wb-muted-fg);font-size:19px;display:inline-flex;align-items:center;justify-content:center}
+.x:hover{background:var(--wb-wash);color:var(--wb-fg)}
+.pill-sel{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 12px;background:var(--s2);border-radius:999px;font-weight:600;color:var(--wb-fg)}
+.pill-sel:hover{background:var(--s3)}
+.cta{grid-area:cta;display:flex;flex-direction:column;gap:10px}
+.btn-start{width:100%;display:flex;align-items:center;justify-content:center;gap:12px;padding:13px 18px;border-radius:12px;background:var(--wb-primary);color:var(--wb-primary-fg);font-weight:800;font-size:15px;box-shadow:var(--wb-shadow)}
+.btn-start:hover{filter:brightness(1.07)}
+.btn-start .sub{font-weight:600;font-size:12.5px;opacity:.78;font-variant-numeric:tabular-nums}
+.name{width:100%;padding:9px 12px;border-radius:10px;background:var(--well);border:0;color:var(--wb-fg);font:inherit}
+.name::placeholder{color:var(--wb-muted-fg)}
+.lbl2{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--wb-muted-fg);margin-bottom:6px}
+.har{grid-area:har} .mod{grid-area:mod} .eff{grid-area:eff}
+.har .seg{display:flex;width:100%;padding:4px;border-radius:12px}
+.har .seg button{flex:1;padding:8px 6px;border-radius:9px;font-size:13px}
+.sel{width:100%;padding:9px 12px;border-radius:10px;background:var(--s2);border:0;color:var(--wb-fg);font:inherit;appearance:none}
+.eff .row{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;background:var(--s2)}
+.eff input[type=range]{flex:1;accent-color:var(--wb-primary)}
+.eff .val{min-width:44px;text-align:right;font-weight:700;color:var(--wb-primary)}
+
+.adv{grid-area:adv;background:var(--well);border-radius:12px;padding:14px 16px;display:grid;gap:12px}
+.adv .top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.adv .top .t{font-weight:700} .adv .top .t small{color:var(--wb-muted-fg);font-weight:500;margin-left:8px}
+.sw-row{display:flex;flex-wrap:wrap;gap:10px 22px}
+.sw{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;user-select:none}
+.sw i{width:30px;height:17px;border-radius:999px;background:var(--wb-muted);position:relative;transition:.15s}
+.sw i::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:var(--wb-muted-fg);transition:.15s}
+.sw.on i{background:color-mix(in srgb,var(--wb-primary) 70%,var(--wb-muted))}
+.sw.on i::after{left:15px;background:#fff}
+.hint{color:var(--wb-muted-fg);font-size:12px}
+.adv .bot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.disc{display:inline-flex;gap:6px;align-items:center;color:var(--wb-muted-fg);font-size:12.5px;padding:4px 6px;border-radius:6px}
+.disc:hover{background:var(--wb-wash);color:var(--wb-fg)}
+.disc em{font-style:normal;background:var(--wb-muted);padding:1px 8px;border-radius:999px;font-size:11.5px}
+.btn-sec{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:8px;background:var(--s3);color:var(--wb-fg);font-weight:600;font-size:12.5px;white-space:nowrap}
+.btn-sec:hover{background:color-mix(in srgb,var(--wb-primary) 16%,var(--s3))}
+.btn-sec .i{color:var(--wb-primary)}
+
+/* ---- Picker sub-modal ---- */
+.pk{position:absolute;z-index:20;top:28px;left:50%;transform:translateX(-50%);width:min(1020px,calc(100% - 24px));background:var(--wb-card);border-radius:16px;box-shadow:var(--wb-shadow-hi),inset 0 0 0 1px var(--wb-line);display:flex;flex-direction:column;max-height:820px}
+.pk.single{width:min(640px,calc(100% - 24px))}
+.pk-hd{padding:18px 20px 12px;position:relative}
+.pk-hd h3{margin:0;font-size:17px;font-weight:800}
+.src{margin-top:4px;color:var(--wb-muted-fg);font-size:12px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.src code{font-family:var(--wb-mono);font-size:11.5px;color:var(--wb-fg);background:var(--well);padding:1px 7px;border-radius:5px}
+.src .lnk{color:var(--wb-primary);padding:1px 6px;border-radius:5px}
+.src .lnk:hover{background:var(--wb-wash)}
+.manual{margin:0 20px 8px;padding:12px;border-radius:10px;background:var(--well);display:grid;gap:8px}
+.manual[hidden]{display:none}
+.manual .r{display:flex;gap:8px}
+.manual input{flex:1;padding:8px 11px;border-radius:8px;background:var(--wb-card);border:0;color:var(--wb-fg);font:12.5px var(--wb-mono)}
+.tools{display:flex;gap:10px;align-items:center;padding:0 20px 10px}
+.search{flex:1;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;background:var(--well);color:var(--wb-muted-fg)}
+.search input{flex:1;border:0;background:none;color:var(--wb-fg);font:inherit;outline:0}
+.cnt{color:var(--wb-muted-fg);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.body{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:0 20px;min-height:0;flex:1}
+.pk:not(.single) .body{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+.list{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rowc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;text-align:left;padding:9px 11px;border-radius:7px;width:100%}
+.rowc:hover{background:var(--wb-wash)}
+.rowc.sel{background:color-mix(in srgb,var(--wb-primary) 13%,transparent);box-shadow:inset 2.5px 0 0 var(--wb-primary)}
+.rowc .p{grid-column:1/-1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;font-weight:600}
+.rowc .m{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;color:var(--wb-muted-fg);font-size:11.5px;font-variant-numeric:tabular-nums}
+.rowc .id{font-family:var(--wb-mono)}
+.big{font-size:11px;font-weight:700;color:var(--wb-warn);background:color-mix(in srgb,var(--wb-warn) 14%,transparent);padding:1px 8px;border-radius:999px}
+.pager{display:flex;justify-content:center;align-items:center;gap:12px;padding:10px 0 4px;font-variant-numeric:tabular-nums;color:var(--wb-muted-fg)}
+.pager button{padding:5px 12px;border-radius:7px;background:var(--wb-muted);color:var(--wb-fg);font-weight:600;font-size:12.5px}
+.pager button:hover:not(:disabled){background:var(--s3)}
+.pager button:disabled{opacity:.4;cursor:default}
+.prev{background:var(--well);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-height:340px;max-height:540px;overflow:auto}
+.prev .ph{color:var(--wb-muted-fg);margin:auto;text-align:center;max-width:240px}
+.prev .pt{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.prev .pt b{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--wb-muted-fg)}
+.turn{padding:9px 11px;border-radius:10px;font-size:12.5px;max-width:94%}
+.turn.u{background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-card));align-self:flex-end}
+.turn.a{background:var(--wb-card)}
+.turn small{display:block;color:var(--wb-muted-fg);font-size:11px;margin-bottom:2px;font-weight:700}
+.note{color:var(--wb-muted-fg);font-size:11.5px;display:flex;gap:6px;align-items:flex-start;margin-top:auto}
+.empty{grid-column:1/-1;text-align:center;padding:28px 10px;color:var(--wb-muted-fg);display:grid;gap:10px;justify-items:center}
+.empty b{color:var(--wb-fg);font-size:14px}
+.pk-ft{margin-top:12px;padding:12px 20px;background:var(--well);border-radius:0 0 16px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pk-ft .tgt{flex:1;min-width:200px;font-size:12px;color:var(--wb-muted-fg)}
+.chip{display:inline-flex;gap:6px;align-items:center;background:var(--wb-muted);color:var(--wb-fg);padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600}
+.btn-ghost{padding:8px 14px;border-radius:8px;color:var(--wb-muted-fg);font-weight:600}
+.btn-ghost:hover{background:var(--wb-wash);color:var(--wb-fg)}
+.btn-pri{padding:9px 18px;border-radius:9px;background:var(--wb-primary);color:var(--wb-primary-fg);font-weight:800}
+.btn-pri:hover:not(:disabled){filter:brightness(1.07)}
+.btn-pri:disabled{background:var(--wb-muted);color:var(--wb-muted-fg);cursor:default}
+
+/* progress / done */
+.run{padding:6px 20px 22px;display:grid;gap:14px}
+.steps{display:grid;gap:6px}
+.st{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:9px;background:var(--well);color:var(--wb-muted-fg)}
+.st .d{width:16px;height:16px;border-radius:50%;background:var(--wb-muted);flex:none;display:grid;place-items:center;font-size:10px;color:var(--wb-primary-fg)}
+.st.act{color:var(--wb-fg);background:color-mix(in srgb,var(--wb-primary) 10%,var(--well))}
+.st.act .d{background:conic-gradient(var(--wb-primary) 0 70%,var(--wb-muted) 0);animation:spin 1s linear infinite}
+.st.ok{color:var(--wb-fg)} .st.ok .d{background:var(--wb-ok)}
+@keyframes spin{to{transform:rotate(1turn)}}
+.bar{height:5px;border-radius:99px;background:var(--wb-muted);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--wb-primary);transition:width .4s}
+.card{background:var(--well);border-radius:12px;padding:14px;display:grid;gap:10px}
+.card pre{margin:0;white-space:pre-wrap;font:12px/1.55 var(--wb-mono);color:var(--wb-fg);background:var(--wb-card);padding:11px 13px;border-radius:9px}
+.card .ok{color:var(--wb-ok);font-weight:800}
+.card .path{font-family:var(--wb-mono);color:var(--wb-primary)}
+
+@media (max-width:860px){
+  .pk:not(.single) .body{grid-template-columns:minmax(0,1fr)}
+  .prev{min-height:180px}
+}
+@media (max-width:760px){
+  .ns{grid-template-columns:1fr;grid-template-areas:"hd" "tier" "cta" "har" "mod" "eff" "adv"}
+  .tier{padding-right:0}
+}
+</style>
+</head>
+<body>
+
+<div class="mbar" role="toolbar" aria-label="목업 미리보기 컨트롤">
+  <span class="tag">목업 미리보기 컨트롤 · 제품 UI 아님</span>
+  <span class="lbl">비교:</span>
+  <div class="seg" id="variantSeg">
+    <button data-v="A" class="on">A안: 우측 경량 미리보기 패널 포함</button>
+    <button data-v="B">B안: 단일 목록 전용 (미리보기 없음)</button>
+    <button data-v="E">빈 상태 / 매칭 없음</button>
+  </div>
+  <button class="btn-sec" id="resetAll">전체 초기화</button>
+</div>
+
+<div class="stage" id="stage">
+  <!-- 새 세션 -->
+  <section class="ns" aria-label="새 세션">
+    <button class="x" aria-label="닫기">×</button>
+    <div class="hd">
+      <h2>새 세션</h2>
+      <div class="loc"><svg class="i" viewBox="0 0 24 24"><path d="M6 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9"/></svg><b>devenv</b><span class="sep">·</span><span>develop</span><span class="sep">·</span><span class="path">/Users/kang-sw/devenv</span></div>
+    </div>
+    <div class="tier"><button class="pill-sel"><span>수동 (항목별로 선택)</span><svg class="i" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
+
+    <div class="cta">
+      <button class="btn-start" id="startBtn"><span>시작하기</span><span class="sub" id="startSub">Claude · opus · high</span></button>
+      <input class="name" placeholder="세션 이름 (선택)" aria-label="세션 이름 (선택)">
+    </div>
+
+    <div class="har"><div class="lbl2">하네스</div>
+      <div class="seg" id="harSeg">
+        <button data-h="claude" class="on">Claude</button><button data-h="agy">agy</button><button data-h="codex">codex</button><button data-h="pi-rpc">pi-rpc</button><button data-h="werk">werk</button>
+      </div></div>
+    <div class="mod"><div class="lbl2">모델</div><select class="sel" id="modelSel"></select></div>
+    <div class="eff"><div class="lbl2">추론 강도</div><div class="row"><input type="range" id="effR" min="0" max="3" value="2" aria-label="추론 강도"><span class="val" id="effV">high</span></div></div>
+
+    <div class="adv">
+      <div class="top"><span class="t">권한 수준<small>플러그인·기본</small></span></div>
+      <div class="sw-row">
+        <label class="sw on" data-k="wb"><i></i>화이트보드 전용으로 만들기</label>
+        <label class="sw" data-k="hist"><i></i>전체 대화 기록 접근 권한</label>
+        <label class="sw" data-k="dc"><i></i>대시보드 제어·<span id="dcState">끔</span></label>
+      </div>
+      <div class="hint">화이트보드 전용 세션은 코드를 수정하지 않고 보드와 문서만 다룹니다. 권한 수준이 도구 허용 범위를 결정합니다.</div>
+      <div class="bot">
+        <button class="disc"><span>▸ 고급: 네이티브 권한 모드</span><em>권한 수준이 결정</em></button>
+        <button class="btn-sec" id="openPicker"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>기존 Claude 채팅에서 이어받기</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="scrim" id="scrim" hidden></div>
+
+  <!-- picker -->
+  <section class="pk" id="pk" hidden role="dialog" aria-label="기존 Claude 채팅에서 이어받기">
+    <div class="pk-hd">
+      <button class="x" id="pkX" aria-label="닫기">×</button>
+      <h3>기존 Claude 채팅에서 이어받기</h3>
+      <div class="src"><span>대상 작업공간 <code>/Users/kang-sw/devenv</code></span><span id="srcHint">자동 탐지 <code>~/.claude/projects/-Users-kang-sw-devenv</code> · <span id="srcCnt">27</span>개 대화</span><button class="lnk" id="manToggle">수동 파일 경로 / 세션 ID 입력</button></div>
+    </div>
+    <div class="manual" id="manual" hidden>
+      <div class="hint">목록에 없으면 .jsonl 파일 경로 또는 세션 ID를 직접 입력하세요.</div>
+      <div class="r"><input id="manIn" placeholder="~/.claude/projects/…/3f9a1c2e-….jsonl 또는 3f9a1c2e"><button class="btn-sec" id="manUse">사용</button></div>
+    </div>
+    <div id="pkMain">
+      <div class="tools"><label class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" placeholder="첫 프롬프트 또는 세션 ID로 검색" aria-label="검색"></label><span class="cnt" id="cnt"></span></div>
+      <div class="body" id="body"></div>
+      <div class="pager" id="pager"></div>
+    </div>
+    <div id="pkRun" class="run" hidden></div>
+    <div class="pk-ft" id="pkFt">
+      <div class="tgt" id="tgt"></div>
+      <button class="btn-ghost" id="cancel">취소</button>
+      <button class="btn-pri" id="go" disabled>압축해서 이어받기</button>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ---------- inline mock adapter (mirrors a future GET /api/claude-sessions + /preview contract) ---------- */
+const PROMPTS = [
+ "대시보드 새 세션 모달에서 하네스 전환 시 모델 목록이 초기화되는 버그 확인해줘",
+ "wsflow ticket lease가 detached HEAD에서 거부되는 이유를 정리하고 고칠 방법 제안",
+ "Rig Studio 팔 IK가 180도 뒤집히는 현상 원인 분석해 줘",
+ "Refactor the whiteboard panel snapshot to stream large mockup folders lazily",
+ "release-gate sweep 결과를 요약하고 남은 followup 티켓 후보를 뽑아줘",
+ "ko.json 번역 키 누락 검사 스크립트를 만들고 CI에 붙이는 방법",
+ "Why does go test -race flake in wsdashboard SSE tests? Give a bounded-wait fix",
+ "컴패니언 스티커 pop() 앵커가 화면 밖으로 나갈 때 클램프 처리하는 설계",
+ "Draft a migration plan for sharding the tracker event store by month",
+ "exec.locked 적응형 풀 동작을 신규 팀원용 문서로 풀어서 설명해줘",
+ "Codex CLI 핸드오프 체크포인트 포맷이 Claude 쪽과 어떻게 다른지 비교",
+ "dashboard-style 토큰으로 설정 화면 목업 만들어줘 (라이트/다크 둘 다)",
+ "Investigate high memory usage in the daemon after 6h idle; heap profile attached",
+ "세션 레일 드래그 리사이즈 시 220~360px 클램프가 안 먹는 문제",
+ "Write release notes for 0.55.2 focusing on forward-compat parser changes",
+ "pi-rpc 하네스 연결 끊김 시 재시도 백오프 정책 검토해줘",
+ "에이전트 mailbox 순서 보장이 깨지는 레이스 컨디션 재현 테스트 작성",
+ "Summarize the playbook override layering and where machine vs repo notes win",
+ "원격 SSH 프로파일에서 exec.shell 타임아웃이 무시되는 것 같아",
+ "Rebase impl branch onto main and resolve conflicts in ws.md split ticket",
+ "VRM 클립 V2 스키마에서 센티넬 기본값이 누락될 때 폴백 규칙",
+ "make the exec HUD node tooltips keyboard accessible; propose a11y diff",
+ "Windows 네이티브 빌드에서 symlink 스냅샷이 실패하는 경로 정리",
+ "worktree pool 고갈 시 대기열 UX를 어떻게 보여줄지 아이디어 3가지",
+ "Compare SQLite WAL vs append-only ring for the tracker hot path",
+ "티켓 frontmatter 검증 에러 메시지를 한국어로 자연스럽게 다듬어줘",
+ "처음 보는 레포인데 아키텍처 개요부터 훑어줘"
+];
+const SIZES = [420,610,780,1180,1650,2300,3100,3900,4600,5300,6800,7400,8900,10400,12100,13800,15500,17200,18900,20400,21800,22600,23200,23800,24300,24800,950]; // KB
+const AGES = ["방금 전","12분 전","40분 전","2시간 전","5시간 전","어제","어제","2일 전","3일 전","4일 전","5일 전","6일 전","1주 전","1주 전","8일 전","9일 전","10일 전","2주 전","2주 전","16일 전","3주 전","3주 전","24일 전","4주 전","5주 전","6주 전","2개월 전"];
+const HEX="0123456789abcdef";
+const rid=n=>{let s="",x=n*2654435761>>>0;for(let i=0;i<8;i++){x=(x*1103515245+12345)>>>0;s+=HEX[(x>>>16)&15]}return s};
+const SESSIONS = PROMPTS.map((p,i)=>({id:rid(i+7)+"-"+rid(i+31).slice(0,4),prompt:p,age:AGES[i],kb:SIZES[i]}));
+const fmtSize=kb=>kb>=1024?(kb/1024).toFixed(1)+" MB":kb+" KB";
+const mockApi={
+  async list({q="",page=1,per=8}={}){
+    await new Promise(r=>setTimeout(r,120));
+    const f=SESSIONS.filter(s=>!q||(s.prompt+s.id).toLowerCase().includes(q.toLowerCase()));
+    return {total:f.length,pages:Math.max(1,Math.ceil(f.length/per)),page,items:f.slice((page-1)*per,page*per)};
+  },
+  async preview(id){ // tail ~64KB, last turns
+    await new Promise(r=>setTimeout(r,260));
+    const s=SESSIONS.find(x=>x.id===id);
+    return [
+      {r:"u",t:s.prompt},
+      {r:"a",t:"관련 코드를 확인했습니다. 원인은 상태 초기화 시점이 렌더 이후로 밀리는 데 있고, 두 군데를 함께 고쳐야 합니다."},
+      {r:"u",t:"좋아, 그럼 테스트도 같이 추가해줘. 기존 동작은 깨지 않게."},
+      {r:"a",t:"회귀 테스트 2건을 추가하고 로컬에서 통과를 확인했습니다. 변경 파일 3개, 후속으로 문서 한 줄만 남았습니다."},
+      {r:"u",t:"문서는 내가 볼게. 마지막으로 남은 위험요소만 정리해줘."}
+    ];
+  },
+  async importSession(id){return {snapshot:"~/.ws/imports/claude/"+id+".jsonl",mode:"0600"}}
+};
+
+/* ---------- state ---------- */
+const HAR={claude:["opus","sonnet","haiku"],agy:["gemini-3-pro","gemini-3-flash"],codex:["gpt-5-codex","gpt-5.1"],"pi-rpc":["local-default","qwen3-coder"],werk:["auto","werk-large"]};
+const HL={claude:"Claude",agy:"agy",codex:"codex","pi-rpc":"pi-rpc",werk:"werk"};
+const EFF=["low","medium","high","xhigh"];
+const S={h:"claude",model:"opus",eff:2,wb:true,hist:false,dc:false,variant:"A",q:"",page:1,sel:null,busy:false};
+const $=id=>document.getElementById(id);
+
+function syncNS(){
+  const m=$("modelSel");m.innerHTML=HAR[S.h].map(x=>`<option ${x===S.model?"selected":""}>${x}</option>`).join("");
+  $("effV").textContent=EFF[S.eff];
+  $("startSub").textContent=`${HL[S.h]} · ${S.model} · ${EFF[S.eff]}`;
+  document.querySelectorAll("#harSeg button").forEach(b=>b.classList.toggle("on",b.dataset.h===S.h));
+  document.querySelectorAll(".sw").forEach(l=>l.classList.toggle("on",S[l.dataset.k]));
+  $("dcState").textContent=S.dc?"켬":"끔";
+  $("tgt").innerHTML=`대상: <span class="chip">${HL[S.h]} · ${S.model} · ${EFF[S.eff]}${S.wb?" · 화이트보드 전용":""}</span>`;
+}
+$("harSeg").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.h=b.dataset.h;S.model=HAR[S.h][0];syncNS()};
+$("modelSel").onchange=e=>{S.model=e.target.value;syncNS()};
+$("effR").oninput=e=>{S.eff=+e.target.value;syncNS()};
+document.querySelectorAll(".sw").forEach(l=>l.onclick=()=>{S[l.dataset.k]=!S[l.dataset.k];syncNS()});
+
+/* ---------- picker ---------- */
+const esc=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+async function render(){
+  const pk=$("pk");pk.classList.toggle("single",S.variant!=="A");
+  const body=$("body");
+  const empty=S.variant==="E";
+  const r=empty?{total:0,pages:1,page:1,items:[]}:await mockApi.list({q:S.q,page:S.page});
+  $("srcCnt").textContent=empty?0:27;
+  $("cnt").textContent=empty?"0개":`${r.total}개 일치`;
+  if(!r.items.length){
+    body.style.gridTemplateColumns="1fr";
+    body.innerHTML=`<div class="empty"><svg class="i" style="width:28px;height:28px" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><b>${empty?"이 작업공간에서 Claude 대화를 찾지 못했습니다":"검색과 일치하는 대화가 없습니다"}</b><span>Claude Code는 대화를 <code style="font-family:var(--wb-mono)">~/.claude/projects/-Users-kang-sw-devenv</code> 아래에 저장합니다. 다른 경로에서 실행했거나 정리된 경우 파일 경로나 세션 ID를 직접 입력하세요.</span><button class="btn-sec" id="openMan">수동 파일 경로 / 세션 ID 입력</button></div>`;
+    $("openMan").onclick=()=>{$("manual").hidden=false;$("manIn").focus()};
+    $("pager").innerHTML="";S.sel=null;upd();return;
+  }
+  body.style.gridTemplateColumns="";
+  const list=r.items.map(s=>`<button class="rowc ${S.sel===s.id?"sel":""}" data-id="${s.id}"><span class="p">${esc(s.prompt)}</span><span class="m"><span>${s.age}</span><span>${fmtSize(s.kb)}</span>${s.kb>5120?'<span class="big">대용량 · 자동 경량 압축</span>':""}<span class="id">${s.id.slice(0,8)}</span></span></button>`).join("");
+  body.innerHTML=`<div class="list">${list}</div>`+(S.variant==="A"?`<aside class="prev" id="prev"><div class="ph">대화를 선택하면 끝부분 경량 미리보기를 불러옵니다.</div></aside>`:"");
+  $("pager").innerHTML=`<button id="pp" ${r.page<=1?"disabled":""}>이전</button><span>${r.page} / ${r.pages}</span><button id="pn" ${r.page>=r.pages?"disabled":""}>다음</button>`;
+  $("pp").onclick=()=>{S.page--;render()};$("pn").onclick=()=>{S.page++;render()};
+  body.querySelectorAll(".rowc").forEach(b=>b.onclick=()=>{S.sel=b.dataset.id;body.querySelectorAll(".rowc").forEach(x=>x.classList.toggle("sel",x===b));upd();if(S.variant==="A")loadPrev(S.sel)});
+  if(S.variant==="A"&&S.sel&&r.items.some(i=>i.id===S.sel))loadPrev(S.sel);
+  upd();
+}
+async function loadPrev(id){
+  const p=$("prev");if(!p)return;
+  p.innerHTML=`<div class="ph">미리보기 불러오는 중…</div>`;
+  const t=await mockApi.preview(id);
+  if(S.sel!==id||!$("prev"))return;
+  const s=SESSIONS.find(x=>x.id===id);
+  $("prev").innerHTML=`<div class="pt"><b>마지막 대화</b><span class="id" style="font-family:var(--wb-mono);color:var(--wb-muted-fg);font-size:11.5px">${id.slice(0,8)} · ${fmtSize(s.kb)}</span></div>`+t.map(x=>`<div class="turn ${x.r}"><small>${x.r==="u"?"사용자":"Claude"}</small>${esc(x.t)}</div>`).join("")+`<div class="note"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg><span>끝 ~64KB 경량 미리보기 · 원본 스냅샷 경로를 새 세션에 함께 전달</span></div>`;
+}
+function upd(){$("go").disabled=!S.sel||S.busy}
+function openPk(){S.sel=null;S.page=1;S.q="";$("q").value="";showMain();$("scrim").hidden=false;$("pk").hidden=false;render()}
+function closePk(){$("scrim").hidden=true;$("pk").hidden=true}
+function showMain(){$("pkMain").hidden=false;$("pkRun").hidden=true;$("pkFt").hidden=false;S.busy=false}
+$("openPicker").onclick=openPk;$("pkX").onclick=closePk;$("cancel").onclick=closePk;$("scrim").onclick=closePk;
+let qt;$("q").oninput=e=>{clearTimeout(qt);qt=setTimeout(()=>{S.q=e.target.value;S.page=1;render()},150)};
+$("manToggle").onclick=()=>{$("manual").hidden=!$("manual").hidden};
+$("manUse").onclick=()=>{const v=$("manIn").value.trim();if(!v)return;S.sel=(SESSIONS.find(s=>v.includes(s.id.slice(0,8)))||SESSIONS[0]).id;upd();$("manUse").textContent="선택됨 ✓"};
+$("variantSeg").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.variant=b.dataset.v;S.sel=null;S.page=1;document.querySelectorAll("#variantSeg button").forEach(x=>x.classList.toggle("on",x===b));$("scrim").hidden=false;$("pk").hidden=false;showMain();render()};
+$("resetAll").onclick=()=>{S.variant="A";document.querySelectorAll("#variantSeg button").forEach(x=>x.classList.toggle("on",x.dataset.v==="A"));closePk()};
+
+/* ---------- import run ---------- */
+const STEPS=["원본 스냅샷 복사 (0600)","경량 다이제스트 추출","Ephemeral 압축 요약 생성","새 세션 부팅 완료"];
+$("go").onclick=async()=>{
+  if(!S.sel)return;S.busy=true;upd();
+  const s=SESSIONS.find(x=>x.id===S.sel);
+  $("pkMain").hidden=true;$("pkFt").hidden=true;const run=$("pkRun");run.hidden=false;
+  const draw=(i,pct)=>run.innerHTML=`<div class="steps">${STEPS.map((t,k)=>`<div class="st ${k<i?"ok":k===i?"act":""}"><span class="d">${k<i?"✓":""}</span>${t}${k===1&&s.kb>5120?` <span class="big">${fmtSize(s.kb)} → 약 64 KB</span>`:""}</div>`).join("")}</div><div class="bar"><i style="width:${pct}%"></i></div>`;
+  const imp=await mockApi.importSession(s.id);
+  for(let i=0;i<STEPS.length;i++){draw(i,(i+1)*25-12);await new Promise(r=>setTimeout(r,i===2?1300:800))}
+  draw(4,100);
+  run.innerHTML+=`<div class="card"><div class="ok">✓ 새 세션이 준비되었습니다 — ${HL[S.h]} · ${S.model} · ${EFF[S.eff]}${S.wb?" · 화이트보드 전용":""}</div>
+  <div class="lbl2" style="margin:0">첫 메시지로 주입된 핸드오프</div>
+  <pre>[이어받기] 이전 Claude 대화(${s.id.slice(0,8)})를 이어서 진행합니다.
+
+## 요약
+- 시작 요청: ${esc(s.prompt)}
+- 진행: 원인 분석 → 수정 → 회귀 테스트 2건 추가 완료
+- 남은 일: 문서 한 줄, 잔여 위험요소 정리
+
+## 원본 (읽기 전용)
+세부 맥락이 필요하면 아래 스냅샷을 직접 읽으세요. 수정하지 마세요.
+<span class="path">${imp.snapshot}</span> (mode ${imp.mode})</pre>
+  <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn-ghost" id="again">다시 보기</button><button class="btn-pri" id="fin">세션 열기</button></div></div>`;
+  $("again").onclick=()=>{S.sel=null;showMain();render()};
+  $("fin").onclick=closePk;
+};
+
+syncNS();
+</script>
+</body>
+</html>
