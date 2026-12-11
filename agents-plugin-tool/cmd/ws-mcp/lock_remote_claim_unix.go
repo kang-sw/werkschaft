@@ -43,10 +43,13 @@ func remoteClaimLock(path string, inherit bool) (*os.File, error) {
 	return f, nil
 }
 
-// os/exec closes arbitrary descriptors even without CLOEXEC. ExtraFiles maps
-// this shared open-file description to fd 3 in the payload, without CLOEXEC,
-// so descendants that outlive the adapter keep the flock until their last
-// reference closes. The adapter also keeps its own reference through cmd.Run.
+// exec.Cmd only guarantees Stdin/Stdout/Stderr and ExtraFiles to the child, so
+// the lock is passed explicitly: ExtraFiles maps this shared open-file
+// description to fd 3 in the payload, without CLOEXEC, and descendants that
+// outlive the adapter keep the flock until their last reference closes. (The
+// inherit=true original descriptor may also leak as a duplicate reference to
+// the same description, which is harmless.) The adapter keeps its own
+// reference through cmd.Run.
 func remotePayloadInheritClaim(cmd *exec.Cmd, claim *os.File) {
 	cmd.ExtraFiles = []*os.File{claim}
 }
