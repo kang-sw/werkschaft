@@ -1,7 +1,9 @@
 package wsgit
 
 import (
+	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -141,5 +143,68 @@ func TestTruncateDiffResultSmallDenseShrinksAndPassthrough(t *testing.T) {
 	small := TruncateDiffResult(DiffResult{Mode: "full", Output: "hello\n"})
 	if small.Truncated || small.OutputBytes != 0 || small.Output != "hello\n" {
 		t.Errorf("small result changed: %+v", small)
+	}
+}
+
+func TestTruncateDiffResultModeHint(t *testing.T) {
+	for _, mode := range []string{"", DiffModeStat, DiffModeFull} {
+		for _, output := range []string{strings.Repeat("line\n", 10000), strings.Repeat("\x01", 8000)} {
+			got := TruncateDiffResult(DiffResult{Mode: mode, Output: output})
+			if !got.Truncated || !strings.Contains(got.Output, "paths") {
+				t.Fatalf("mode %q: missing truncation hint", mode)
+			}
+			if strings.Contains(got.Output, "mode=\"stat\"") != (mode == DiffModeFull) {
+				t.Errorf("mode %q: wrong hint: %s", mode, got.Output[len(got.Output)-100:])
+			}
+			if len(got.Output) > DiffOutputByteLimit || encodedDiffSize(got) > DiffJSONByteLimit {
+				t.Errorf("mode %q: transport cap exceeded", mode)
+			}
+		}
+	}
+}
+
+func TestClientDiffStatUntrackedEntryCap(t *testing.T) {
+	var entries strings.Builder
+	for i := 104; i >= 0; i-- {
+		fmt.Fprintf(&entries, "dir-%03d/\x00", i)
+	}
+	runner := &sequenceRunner{outs: [][]byte{[]byte("tracked first\n"), []byte(entries.String())}}
+	got, err := (Client{Runner: runner}).Diff(context.Background(), "/repo", DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got.Output, "tracked first\n\nUntracked files:\n  dir-000/") ||
+		strings.Count(got.Output, "(untracked directory)") != 100 ||
+		strings.Contains(got.Output, "dir-100/") ||
+		!strings.Contains(got.Output, "... and 5 more untracked entries; pass paths to inspect") {
+		t.Fatalf("wrong bounded summary: %s", got.Output)
+	}
+}
+
+func TestClientDiffScopedStatPreservesIndividualFiles(t *testing.T) {
+	for _, path := range []string{"notes", "notes/nested/new.md"} {
+		runner := &sequenceRunner{outs: [][]byte{nil, []byte("notes/nested/new.md\x00")}}
+		got, err := (Client{Runner: runner}).Diff(context.Background(), "/repo", DiffOptions{Mode: DiffModeStat, Paths: []string{path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Output != "Untracked files:\n  notes/nested/new.md\n" {
+			t.Fatalf("path %q: %s", path, got.Output)
+		}
+		want := []string{"ls-files", "--others", "--exclude-standard", "-z", "--", path}
+		if !reflect.DeepEqual(runner.calls[1].args, want) {
+			t.Fatalf("path %q: args %v", path, runner.calls[1].args)
+		}
+	}
+}
+
+func TestClientDiffStatRangeExcludesUntracked(t *testing.T) {
+	runner := &sequenceRunner{outs: [][]byte{[]byte("tracked stat\n")}}
+	got, err := (Client{Runner: runner}).Diff(context.Background(), "/repo", DiffOptions{Mode: DiffModeStat, Range: "HEAD~1..HEAD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Output != "tracked stat\n" || len(runner.calls) != 1 {
+		t.Fatalf("range diff: %+v, calls %v", got, runner.calls)
 	}
 }
