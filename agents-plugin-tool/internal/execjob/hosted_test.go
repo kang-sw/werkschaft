@@ -499,7 +499,7 @@ func newFastRetireFixture(t *testing.T, window time.Duration) *hostedFixture {
 // open builds a Hosted over the fixture's store, as a daemon start does.
 func (fx *hostedFixture) open(window time.Duration) {
 	fx.t.Helper()
-	opts := HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now}
+	opts := HostedOptions{MaxHistoryJobs: HostedMaxJobs - 1, Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now}
 	if fx.fastRetire {
 		opts.RetireRetryMin, opts.RetireRetryMax = time.Millisecond, 4*time.Millisecond
 	}

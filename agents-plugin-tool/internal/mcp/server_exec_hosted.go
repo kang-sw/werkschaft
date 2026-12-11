@@ -524,7 +524,7 @@ func hostedStatus(v execjob.HostedView) string {
 // notice's established wording.
 func hostedExecError(err error) error {
 	if errors.Is(err, execjob.ErrExecEvicted) {
-		return fmt.Errorf("exec job was evicted from retained history (cap %d); its output is no longer retained", execjob.HostedMaxJobs)
+		return fmt.Errorf("exec job was evicted from retained history (resident budget or retention ceiling); its output is no longer retained")
 	}
 	return err
 }

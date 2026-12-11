@@ -22,9 +22,14 @@ func admitRetentionJob(t *testing.T, h *Hosted, owner, id string, ended, started
 		h.mu.Unlock()
 	}
 	h.mu.Lock()
-	n := len(h.jobs)
+	n := 0
+	for _, have := range h.jobs {
+		if have.row.Terminal() {
+			n++
+		}
+	}
 	h.mu.Unlock()
-	if n > HostedMaxJobs {
+	if n > h.opts.MaxHistoryJobs+1 {
 		t.Fatalf("retained %d jobs, cap %d", n, HostedMaxJobs)
 	}
 }
@@ -107,4 +112,94 @@ func TestHostedRetentionRunningProtected(t *testing.T) {
 	if v, _, err := fx.h.Tail("quiet", "running", 0); err != nil || v.State != HostedRunning {
 		t.Fatalf("running job: %+v, %v", v, err)
 	}
+}
+
+// Small injected byte budgets cover policy without allocating large output.
+func TestHostedRetentionByteBudget(t *testing.T) {
+	t.Run("more than 200", func(t *testing.T) {
+		fx := newHostedFixture(t, time.Second)
+		fx.h.opts.MaxHistoryJobs = HostedMaxHistoryJobs
+		fx.h.opts.MaxResidentBytes = 4 << 20
+		for i := 0; i < 250; i++ {
+			admitRetentionJob(t, fx.h, "owner", fmt.Sprint(i), int64(i), int64(i), true)
+		}
+		if len(fx.h.jobs) != 250 {
+			t.Fatalf("retained %d jobs", len(fx.h.jobs))
+		}
+	})
+	t.Run("quiet owner floor and oldest noisy eviction", func(t *testing.T) {
+		fx := newHostedFixture(t, time.Second)
+		fx.h.opts.MaxHistoryJobs = HostedMaxHistoryJobs
+		fx.h.opts.MinOwnerRetained = 2
+		for i := 0; i < 2; i++ {
+			admitRetentionJob(t, fx.h, "quiet", fmt.Sprintf("q%d", i), int64(i), 1, true)
+		}
+		fx.h.opts.MaxResidentBytes = 6 * fx.h.residentBytesLocked(fx.h.jobs["q0"])
+		for i := 0; i < 20; i++ {
+			admitRetentionJob(t, fx.h, "busy", fmt.Sprintf("b%02d", i), int64(i+10), 1, true)
+		}
+		for _, id := range []string{"q0", "q1", "b19"} {
+			if fx.h.jobs[id] == nil {
+				t.Fatalf("lost recent job %s", id)
+			}
+		}
+		if fx.h.jobs["b00"] != nil {
+			t.Fatal("old noisy job retained")
+		}
+	})
+	t.Run("hard budget overrides floor preserving guards", func(t *testing.T) {
+		fx := newHostedFixture(t, time.Second)
+		fx.h.opts.MaxHistoryJobs = HostedMaxHistoryJobs
+		fx.h.opts.MinOwnerRetained = 10
+		for i := 0; i < 6; i++ {
+			admitRetentionJob(t, fx.h, fmt.Sprint(i), fmt.Sprint(i), int64(i), 1, true)
+		}
+		fx.h.jobs["0"].row.State = HostedRunning
+		fx.h.jobs["1"].holderPinned = true
+		fx.h.jobs["2"].row.Notice = NoticePending
+		fx.h.opts.MaxResidentBytes = 4 * fx.h.residentBytesLocked(fx.h.jobs["0"])
+		fx.h.pruneBeforeAdmit()
+		for _, id := range []string{"0", "1", "2"} {
+			if fx.h.jobs[id] == nil {
+				t.Fatalf("evicted guarded %s", id)
+			}
+		}
+		if fx.h.jobs["3"] != nil {
+			t.Fatal("old protected history survived hard budget")
+		}
+		var used int64
+		for _, j := range fx.h.jobs {
+			used += fx.h.residentBytesLocked(j)
+		}
+		if used > fx.h.opts.MaxResidentBytes {
+			t.Fatalf("resident bytes %d exceed %d", used, fx.h.opts.MaxResidentBytes)
+		}
+	})
+	t.Run("running admission cap", func(t *testing.T) {
+		fx := newHostedFixture(t, time.Second)
+		for i := 0; i < HostedMaxJobs; i++ {
+			admitRetentionJob(t, fx.h, "owner", fmt.Sprint(i), 0, 1, false)
+		}
+		j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "owner", State: HostedRunning}, out: fx.h.rings.NewJob()}
+		defer fx.h.rings.Release(j.out)
+		if err := fx.h.admit(j); err == nil {
+			t.Fatal("admitted over active cap")
+		}
+	})
+	t.Run("terminal save prunes immediately", func(t *testing.T) {
+		fx := newHostedFixture(t, time.Second)
+		admitRetentionJob(t, fx.h, "owner", "old", 1, 1, true)
+		admitRetentionJob(t, fx.h, "owner", "new", 2, 2, true)
+		fx.h.opts.MaxResidentBytes = fx.h.residentBytesLocked(fx.h.jobs["new"])
+		j := fx.h.jobs["new"]
+		fx.h.mu.Lock()
+		row, rev := fx.h.snapLocked(j)
+		fx.h.mu.Unlock()
+		if err := fx.h.save(j, row, rev); err != nil {
+			t.Fatal(err)
+		}
+		if fx.h.jobs["old"] != nil {
+			t.Fatal("terminal save left old history above budget")
+		}
+	})
 }

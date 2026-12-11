@@ -81,6 +81,9 @@ type tombstone struct {
 // HostedOptions configures Hosted. Holders, Store and Sessions are
 // required.
 type HostedOptions struct {
+	// Resident history policy overrides; zero selects the defaults.
+	MaxResidentBytes                 int64
+	MaxHistoryJobs, MinOwnerRetained int
 	// LockBinary is the native controller executable. LockRoot and
 	// LockProfileFile optionally isolate the shared lock root and lane profile.
 	// Locks is a display-only projection; the holder owns the controller.
@@ -219,6 +222,15 @@ type hostedJob struct {
 func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.Holders == nil || opts.Store == nil || opts.Sessions == nil {
 		return nil, errors.New("hosted exec needs holders, a store, and sessions")
+	}
+	if opts.MaxResidentBytes <= 0 {
+		opts.MaxResidentBytes = HostedMaxResidentBytes
+	}
+	if opts.MaxHistoryJobs <= 0 {
+		opts.MaxHistoryJobs = HostedMaxHistoryJobs
+	}
+	if opts.MinOwnerRetained <= 0 {
+		opts.MinOwnerRetained = HostedMinOwnerRetained
 	}
 	if opts.Log == nil {
 		opts.Log = io.Discard
@@ -860,6 +872,9 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	publishCleanup := false
 	defer func() {
 		j.saveMu.Unlock()
+		if row.Terminal() {
+			h.pruneBeforeAdmit()
+		}
 		if publishCleanup {
 			h.runningChanged()
 		}

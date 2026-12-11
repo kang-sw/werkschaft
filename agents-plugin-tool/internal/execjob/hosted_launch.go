@@ -508,25 +508,11 @@ func (h *Hosted) admit(j *hostedJob) error {
 		return errIDTaken
 	}
 	running, held := 0, 0
-	var finished []*hostedJob
-	finishedByOwner := make(map[string]int)
 	for _, have := range h.jobs {
-		if have.row.Terminal() {
-			finishedByOwner[have.row.Owner]++
-		}
-		switch {
-		case !have.row.Terminal():
+		if !have.row.Terminal() {
 			running++
-		case have.holderPinned || h.retiring[have.row.ID] > 0:
-			// A holder of it may still write its exit copy: it stays, and
-			// counts toward the cap, until that holder is gone.
+		} else if have.holderPinned || h.retiring[have.row.ID] > 0 {
 			held++
-		case have.row.Notice == NoticePending || have.delivering || stopNoticeOwedLocked(have):
-			// Its notice (the completion notice, or a user-stop notice not
-			// recorded yet or deferred by a handed-off session) is still
-			// owed; it stays until delivered.
-		default:
-			finished = append(finished, have)
 		}
 	}
 	if running >= HostedMaxJobs {
@@ -557,53 +543,8 @@ func (h *Hosted) admit(j *hostedJob) error {
 	}
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
-	var dropped []*hostedJob
-	var ids []string
-	// The dropped jobs' tombstones are this prune's from the start: no
-	// retry deletes their rows before forget has fenced their writes.
-	drop := h.claimLocked()
-	// The bare reserved ids take room under the cap as job rows do.
-	if over := len(h.jobs) + orphans - HostedMaxJobs; over > 0 {
-		sort.Slice(finished, func(a, b int) bool {
-			if x, y := finished[a], finished[b]; x.row.EndedAt != y.row.EndedAt {
-				return x.row.EndedAt < y.row.EndedAt
-			}
-			if x, y := finished[a].row.StartedAt, finished[b].row.StartedAt; x != y {
-				return x < y
-			}
-			return finished[a].row.ID < finished[b].row.ID
-		})
-		// The batch fits the tombstones' room under the job cap, so even a
-		// failed bulk delete parks no more than the cap; jobs left over
-		// go at a later launch.
-		room := max(HostedMaxJobs-len(h.deleting), 0)
-		// Recompute the largest owner's share after every removal. The
-		// age-sorted candidates break equal-share ties deterministically.
-		// Counts include protected terminal jobs, but only eligible jobs go.
-		for n := min(over, len(finished), room); n > 0; n-- {
-			victim := 0
-			for i := 1; i < len(finished); i++ {
-				if finishedByOwner[finished[i].row.Owner] > finishedByOwner[finished[victim].row.Owner] {
-					victim = i
-				}
-			}
-			old := finished[victim]
-			finishedByOwner[old.row.Owner]--
-			finished = append(finished[:victim], finished[victim+1:]...)
-			delete(h.jobs, old.row.ID)
-			h.recordEvictedLocked(old.row.ID, old.row.Owner)
-			if h.byHolder[old.row.HolderID] == old {
-				delete(h.byHolder, old.row.HolderID)
-			}
-			h.deleting[old.row.ID] = &tombstone{holder: old.row.HolderID, claim: drop}
-			h.rings.Release(old.out)
-			dropped = append(dropped, old)
-			ids = append(ids, old.row.ID)
-		}
-	}
+	dropped, ids, drop := h.pruneHistoryLocked()
 	h.mu.Unlock()
-	// Deferred, so a panicking OnRunning still fences the dropped jobs
-	// and settles their claim.
 	defer h.forget(dropped, ids, drop)
 	h.runningChanged()
 	return nil
