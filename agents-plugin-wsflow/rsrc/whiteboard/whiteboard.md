@@ -7,7 +7,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 ## Rules
 
-- Post one decision per `wb:add`; never bundle asks into a panel or item. Route unrelated reports to a matching topic or new stem, never onto the active topic.
+- Post one decision per `wb:add`; never bundle asks into a panel or item. Keep one subject and ongoing workstream per topic; reuse an open topic only when both match. Route a distinct question, proposal, report, or hotfix to a matching topic or new stem, never onto the active topic by default; when unsure, open a new stem.
 - Before a settled topic idles or closes, post an item proposing the next action and owner, or log a follow-up that has already started.
 - **Never close a feature, fix, or ticketed topic before its implementation merges and the user confirms a final `check`:** keep it open in `waiting` (e.g. `on="ticket:<stem>"`) or `implementing` across discussion, ticketing, and `ready/` promotion; when the work merges, transition to `awaiting-confirmation` with a `check` summarizing the landed change, and `wb:close` only after the user answers it.
 - Close (`wb:close`) directly (with no open asks) only when cancelled, folded into another topic (log the destination), requested via `<wb:close-request>`, or a pure one-off report with no follow-up work. **Never close a blocked, queued, or waiting topic**; use `<wb:state value="waiting" on="..."/>`.
@@ -18,7 +18,7 @@ Shared live workspace between a top-level lead and user: **topics** track subjec
 
 ## Commands
 
-`wb:topic` groups `wb:panel`, `wb:log`, `wb:reply`, `wb:add`, `wb:state`, `wb:eta`, and `wb:close`. Stems use `[a-z0-9-]` (≤40 chars); `label` renames. Match open topics via `{{.McpNamespace}}/whiteboard.query` before opening a stem. Content reopens closed topics; `wb:close` withdraws open items, so put answers and a closing `wb:log` first.
+`wb:topic` groups `wb:panel`, `wb:log`, `wb:reply`, `wb:add`, `wb:state`, `wb:eta`, and `wb:close`. Stems use `[a-z0-9-]` (≤40 chars); `label` renames. Match open topics by subject via `{{.McpNamespace}}/whiteboard.query`; if none fits, open a new stem (or reopen a closed topic only when its subject matches). Content reopens closed topics; `wb:close` withdraws open items, so put answers and a closing `wb:log` first.
 
 ```xml
 <!-- ? = optional (omit ? in real XML); pick one target for relate/unrelate and id/ids -->
