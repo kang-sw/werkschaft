@@ -237,34 +237,45 @@ func TestRegistryOrdinaryOpenDoesNotBlockBoundedOrExisting(t *testing.T) {
 			s.Close()
 			release := holdProvenanceWriter(t, filepath.Join(dir, DBName))
 			r := NewDoStateStores(Options{})
-			t.Cleanup(func() { r.Close() })
 			done := make(chan struct{})
+			var closed, bounded, checked chan struct{}
+			defer func() {
+				release()
+				wstestutil.WaitSignal(t, "ordinary open joined", done)
+				if closed != nil {
+					wstestutil.WaitSignal(t, "registry close while open blocked", closed)
+				}
+				if bounded != nil {
+					wstestutil.WaitSignal(t, "bounded waiter joined", bounded)
+				}
+				if checked != nil {
+					wstestutil.WaitSignal(t, "other project joined", checked)
+				}
+				if err := r.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 			var opened *Store
 			var openErr error
 			go func() {
 				defer close(done)
 				opened, openErr = r.GetOrOpen(dir)
 			}()
-			t.Cleanup(func() {
-				release()
-				wstestutil.WaitSignal(t, "ordinary open joined", done)
-			})
 			wstestutil.Wait(t, "ordinary open registered", func() (bool, string) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
 				return r.opening[dir] != nil, "waiting for in-flight map entry"
 			})
 			if closeDuringOpen {
-				closed := make(chan struct{})
+				closed = make(chan struct{})
 				go func() { r.Close(); close(closed) }()
 				wstestutil.WaitSignal(t, "registry close while open blocked", closed)
 			} else {
 				ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 300*time.Millisecond))
 				defer cancel()
-				bounded := make(chan struct{})
+				bounded = make(chan struct{})
 				var err error
 				go func() { _, err = r.GetOrOpenBounded(ctx, dir); close(bounded) }()
-				t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "bounded waiter joined", bounded) })
 				wstestutil.WaitFor(t, 2300*time.Millisecond, "bounded waiter deadline", func() (bool, string) {
 					select {
 					case <-bounded:
@@ -277,14 +288,13 @@ func TestRegistryOrdinaryOpenDoesNotBlockBoundedOrExisting(t *testing.T) {
 					t.Fatalf("bounded waiter: %v", err)
 				}
 				other := t.TempDir()
-				checked := make(chan struct{})
+				checked = make(chan struct{})
 				var otherStore, existingA, existingB *Store
 				go func() {
 					otherStore, err = r.GetOrOpenBounded(context.Background(), other)
 					existingA, existingB = r.Existing(dir), r.Existing(other)
 					close(checked)
 				}()
-				t.Cleanup(func() { release(); wstestutil.WaitSignal(t, "other project joined", checked) })
 				wstestutil.WaitSignal(t, "other project and registry reads under held writer", checked)
 				if err != nil || otherStore == nil || existingB != otherStore || existingA != nil {
 					t.Fatalf("other=%p existingA=%p existingB=%p err=%v", otherStore, existingA, existingB, err)
@@ -404,11 +414,11 @@ func TestReadCommitProvenanceColdLockedSchema(t *testing.T) {
 func TestGetOrOpenBoundedWaitSplitsWaitAndInitBudgets(t *testing.T) {
 	t.Run("self_owned_cold_open_ignores_wait_budget", func(t *testing.T) {
 		r := NewDoStateStores(Options{})
-		t.Cleanup(func() {
+		defer func() {
 			if err := r.Close(); err != nil {
 				t.Error(err)
 			}
-		})
+		}()
 		dir := t.TempDir()
 		waitCtx, waitCancel := context.WithCancel(context.Background())
 		waitCancel()
