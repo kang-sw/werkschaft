@@ -145,19 +145,29 @@ commands in order:
 node frontend/build.mjs --install
 npm run --prefix frontend verify
 python3 scripts/generate-package-assets.py
-env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify
-env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh lite all
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT bash scripts/ci-test-shard.sh verify
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
 ```
+
+Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
+golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives aggregate `lite all`
+enough budget beyond the 840s single-CI-shard default.
 
 The build, frontend verification, asset generation, and both shard lanes provide
 module-wide review evidence; heavy/long `-race` suites, timing lanes, and
 Windows vet remain release-gate, CI, or opt-in checks.
 
+For focused local correctness checks, run:
+
 ```bash
 env -u WS_MCP_NAMESPACE -u CI go test -count=1 -short ./internal/wstestutil
 env -u WS_MCP_NAMESPACE CI=1 go test -count=1 -short ./internal/wstestutil
 env -u WS_MCP_NAMESPACE go test -short -race -count=1 ./internal/wstestutil
-env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify
+```
+
+For the Windows vet lane, run:
+
+```bash
 env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
 ```
 
