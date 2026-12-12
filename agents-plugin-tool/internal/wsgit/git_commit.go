@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -107,6 +109,30 @@ func (c Client) Commit(ctx context.Context, root string, opts CommitOptions) (Co
 	}
 	preStatus := ParseStatus(preStatusOut)
 	opts.Paths = expandCommitPathsForTicketMoves(preStatus, opts.Paths)
+	// Probe merge state only for pre-existing outside-grant staging, before
+	// mutating the index. Ordinary commits need no additional Git calls.
+	for _, file := range preStatus.ChangedFiles {
+		if file.IndexStatus == "" || file.IndexStatus == "." || pathInCommitSet(file.Path, opts.Paths) || (file.OldPath != "" && pathInCommitSet(file.OldPath, opts.Paths)) {
+			continue
+		}
+		out, err := runner.RunGit(ctx, root, "rev-parse", "--git-path", "MERGE_HEAD")
+		if err != nil {
+			return CommitResult{}, err
+		}
+		mergeFile := strings.TrimSpace(string(out))
+		if mergeFile == "" {
+			return CommitResult{}, fmt.Errorf("no readable merge state")
+		}
+		if !filepath.IsAbs(mergeFile) {
+			mergeFile = filepath.Join(root, mergeFile)
+		}
+		if _, err := os.ReadFile(mergeFile); errors.Is(err, os.ErrNotExist) {
+			return CommitResult{}, fmt.Errorf("refusing to commit unrelated staged path %q; unstage the unrelated path or include it in paths", file.Path)
+		} else if err != nil {
+			return CommitResult{}, fmt.Errorf("cannot read MERGE_HEAD: %w", err)
+		}
+		break
+	}
 	if candidates := vanishedTicketMoveSources(preStatus, opts.Paths); len(candidates) > 0 {
 		indexed, err := indexedPaths(ctx, runner, root, candidates)
 		if err != nil {
@@ -116,7 +142,7 @@ func (c Client) Commit(ctx context.Context, root string, opts CommitOptions) (Co
 	}
 	for _, args := range stagingCommandsForCommit(opts.Paths, preStatus, opts.SparseScopeActive) {
 		if _, err := runner.RunGit(ctx, root, args...); err != nil {
-			return CommitResult{}, err
+			return CommitResult{}, diagnoseIndexLock(ctx, runner, root, err)
 		}
 	}
 	statusOut, err := runner.RunGit(ctx, root, StatusArgs()...)
@@ -188,7 +214,7 @@ func (c Client) Commit(ctx context.Context, root string, opts CommitOptions) (Co
 	// Match Git's non-editing whitespace cleanup while preserving Markdown
 	// headings even when the caller configured commit.cleanup=strip.
 	if _, err := runner.RunGit(ctx, root, "commit", "-m", message, "--cleanup=whitespace"); err != nil {
-		return CommitResult{}, err
+		return CommitResult{}, diagnoseIndexLock(ctx, runner, root, err)
 	}
 	hashOut, err := runner.RunGit(ctx, root, "rev-parse", "HEAD")
 	if err != nil {

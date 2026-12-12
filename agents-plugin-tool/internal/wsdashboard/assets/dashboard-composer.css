@@ -208,9 +208,9 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .composer-sleep-dialog button:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 3px; }
 
 /* Retained hidden surfaces must not keep compositor animations alive. */
-:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *,
-:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *::before,
-:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *::after { animation-play-state: paused !important; }
+:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow]) *,
+:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow]) *::before,
+:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow]) *::after { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
   .spin, .istop { animation-play-state: paused !important; }
 }

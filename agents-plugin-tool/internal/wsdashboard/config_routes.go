@@ -23,15 +23,17 @@ import (
 // ConfigBackend connects the dashboard to the daemon-owned catalog and
 // session store. Session keys returned internally are never response fields.
 type ConfigBackend struct {
-	Catalog            *wsconfigservice.Catalog
-	Options            wsconfig.Options
-	Structured         map[string]json.RawMessage
-	Session            func(Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool)
-	OrchestrateWarning func(string) string
-	IsLead             func(Registration) bool
-	Changed            func(string)
-	LoadCompanion      func() (CompanionConfig, error)
-	LoadWeather        func() (wsweather.Config, error)
+	HarnessInstructionHarnesses func() []string
+	HarnessInstructionsChanged  func()
+	Catalog                     *wsconfigservice.Catalog
+	Options                     wsconfig.Options
+	Structured                  map[string]json.RawMessage
+	Session                     func(Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool)
+	OrchestrateWarning          func(string) string
+	IsLead                      func(Registration) bool
+	Changed                     func(string)
+	LoadCompanion               func() (CompanionConfig, error)
+	LoadWeather                 func() (wsweather.Config, error)
 	// LoadAuditLimits reads the audit store knobs once at daemon start,
 	// clamped to a valid set with one warning per change.
 	LoadAuditLimits func() (wsauditstore.Limits, []string, error)

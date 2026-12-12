@@ -81,18 +81,19 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 		ToolNameScheme: ToolNameSchemeSanitize,
 		Lifecycle: LifecyclePolicy{
 			// Durable compaction waits for a quiescent boundary.
-			ComposedLeadInstructions: true,
-			LeadHTTPMCP:              true,
-			RestoreUsage:             true,
-			ExecReadTools:            true,
-			FileWriteTools:           true,
-			WebFetchTool:             true,
-			WebResearchTool:          true,
-			ReadOnlyNoExec:           true,
-			DaemonOnlyTools:          true,
-			LeadCompactionWSOnly:     true,
-			WorkerCompactionWSOnly:   true,
-			EphemeralNoScratchCwd:    true,
+			ResumeReappliesInstructions: true, // cfg.Instructions is applied to every request, including resume.
+			ComposedLeadInstructions:    true,
+			LeadHTTPMCP:                 true,
+			RestoreUsage:                true,
+			ExecReadTools:               true,
+			FileWriteTools:              true,
+			WebFetchTool:                true,
+			WebResearchTool:             true,
+			ReadOnlyNoExec:              true,
+			DaemonOnlyTools:             true,
+			LeadCompactionWSOnly:        true,
+			WorkerCompactionWSOnly:      true,
+			EphemeralNoScratchCwd:       true,
 		},
 		// The harness has no native process tools: shell goes through the
 		// ws exec tools, so every worker runs under the exec cutover (which

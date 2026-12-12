@@ -54,6 +54,27 @@ func blankDoArgument(value any) bool {
 	return ok && strings.TrimSpace(str) == ""
 }
 
+// doFSReadDefaultMaxBytes leaves room below wsdo.MaxReturnBytes for JSON
+// escaping and fs.read's continuation metadata. Direct MCP keeps its 65536
+// byte default; this smaller default applies only when ws/do omits the budget.
+const doFSReadDefaultMaxBytes = 24 << 10
+
+func doFSReadNeedsDefault(value any, present bool) bool {
+	if !present {
+		return true
+	}
+	switch value := value.(type) {
+	case float64:
+		return value <= 0
+	case int:
+		return value <= 0
+	case int64:
+		return value <= 0
+	default:
+		return false
+	}
+}
+
 func doArguments(canonical string, args map[string]any, outerKey string) map[string]any {
 	args = maps.Clone(args)
 	if args == nil {
@@ -64,6 +85,10 @@ func doArguments(canonical string, args map[string]any, outerKey string) map[str
 	}
 	if blankDoArgument(args["format"]) && shouldAutoInjectJSONFormat(canonical) {
 		args["format"] = "json"
+	}
+	_, hasMaxBytes := args["max_bytes"]
+	if canonical == "fs.read" && args["format"] == "json" && doFSReadNeedsDefault(args["max_bytes"], hasMaxBytes) {
+		args["max_bytes"] = doFSReadDefaultMaxBytes
 	}
 	return args
 }
@@ -456,6 +481,12 @@ func doPreview(text string, keys ...string) string {
 func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, state *doCallState, collectors ...*doImages) wsdo.CallResult {
 	started := time.Now()
 	callID := fmt.Sprintf("do-%d-%d", seq, req.Step)
+	parentID, _ := meta[mcpframe.ToolCallIDMeta].(string)
+	if strings.TrimSpace(parentID) != "" {
+		parentID = wsaudit.NormalizeID(parentID)
+	} else {
+		parentID = ""
+	}
 	innerKey, _ := args["session_key"].(string)
 	input, _ := json.Marshal(args)
 	preview := doPreview(string(input), callerKey, innerKey)
@@ -477,7 +508,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		ev.Subkind, ev.CallID = canonical, callID
 		// Only provider-supplied identity joins the outer harness audit row.
 		// The synthetic do execution id is local and proves no such relation.
-		ev.ParentID, _ = meta[mcpframe.ToolCallIDMeta].(string)
+		ev.ParentID = parentID
 		ev.Meta = map[string]any{"parent_tool": "do", "line": req.Line, "step": req.Step, "finally": req.Finally}
 		if isFSWriteTool(canonical) && state != nil {
 			ev.Meta["mutation_id"] = fmt.Sprintf("%s#%d", state.id, req.Step)
@@ -504,7 +535,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	if ls := s.live.existing(callerKey); ls != nil {
 		now := time.Now().UnixMilli()
 		ls.mu.Lock()
-		ls.state.RecordDoSubCall(callID, canonical, preview, started.UnixMilli(), now, failed)
+		ls.state.RecordDoSubCall(callID, parentID, canonical, preview, started.UnixMilli(), now, failed)
 		snap := ls.state.Snapshot(now)
 		ls.mu.Unlock()
 		if ls.slot != nil {

@@ -485,6 +485,10 @@
         S.brainFrame.className = "ws-cm-frame";
         S.brainFrame.setAttribute("title", t("js.companion.messenger.title", "Companion"));
         S.brainFrame.addEventListener("load", () => {
+          try {
+            if (S.brainFrame?.contentWindow?.location?.href === "about:blank") return;
+          } catch (_) { /* cross-origin or unloading */ }
+          S.brainFrameLoaded = true;
           syncTheme(currentTheme());
           syncAppearance();
           syncBrainVisibility(S.openState);
@@ -497,6 +501,7 @@
         clearBrainControls();
         S.brainAgentState = null;
         S.brainClosed = false;
+        S.brainFrameLoaded = false;
         S.mountedBrainRid = replyId;
         S.brainFrame.src = src;
         S.brainFrame.setAttribute("src", src);
@@ -645,7 +650,8 @@
         // Settings still owns the outer focus chain. Focus both levels.
         if (S.settingsFocusPending && S.brainFrame) {
           S.brainFrame.focus?.();
-          S.settingsFocusPending = false;
+          try { S.brainFrame.contentWindow?.focus?.(); } catch (_) { /* unloading */ }
+          if (S.brainFrameLoaded !== false) S.settingsFocusPending = false;
         }
         postToBrainFrame({ wsShell: "companion-focus" });
       }

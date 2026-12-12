@@ -357,7 +357,7 @@ module.exports = async function runMiniSuite(ctx) {
 
   // 9. Mini-frame real session features: tool turns, <ws:view>, live streaming, stop, digest, WS reconnect.
   await focusMiniBody();
-  assert(await miniFrame.locator('#r-entries .d-turn').count() >= 1, 'initial mini transcript renders .d-turn tool turn');
+  assert(await miniFrame.locator('#r-entries details.turnline').count() >= 1, 'initial mini transcript renders a flat turn footer');
   const miniDocFrameLoc = miniFrame.locator('#r-entries iframe.doc-frame').first();
   await miniDocFrameLoc.waitFor({ state: 'visible' });
   const miniDocFrame = await content(miniDocFrameLoc);
@@ -399,10 +399,10 @@ module.exports = async function runMiniSuite(ctx) {
   await tab.waitForFunction(n => window.__miniEvents.settled.length > n, settledBeforeStop);
 
   // Live settled reply + new tool turn + context meter update.
-  const turnsBefore = await miniFrame.locator('#r-entries .d-turn').count();
+  const turnsBefore = await miniFrame.locator('#r-entries details.turnline').count();
   assert.equal((await fetch(`${ctrl}/mini/settle?rid=${encodeURIComponent(miniA)}`)).status, 204);
   await miniFrame.locator('#r-entries').filter({ hasText: 'Settled live reply alpha-live-03' }).waitFor();
-  await miniFrame.waitForFunction(n => document.querySelectorAll('#r-entries .d-turn').length > n, turnsBefore);
+  await miniFrame.waitForFunction(n => document.querySelectorAll('#r-entries details.turnline').length > n, turnsBefore);
   await tab.waitForFunction(() => window.__miniBridge.getLastState()?.contextPct === 55);
 
   // Live digest-sent notification.

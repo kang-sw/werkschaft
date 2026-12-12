@@ -168,3 +168,31 @@ func TestFSIgnoreBoundedReads(t *testing.T) {
 		}
 	})
 }
+
+func TestFSPathPatternMaxDepth(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		want    int
+	}{
+		{"*", 1}, {"a/*/b", 3}, {"{*.go,a/b/*.go}", 3},
+		{"{**,foo}", 0}, {"**/*.go", 0}, {"**", 0},
+		{".*", 1}, {"", 1}, {"a/", 2}, {"/", 2},
+		{`a\/b`, 2}, {`\*\*/x`, 2}, {`\{x\}/y`, 2},
+		{"[{}*,]/[!a-z]", 2}, {"[]a]/x", 2},
+		{"{a/b,c}/{d,e/f}", 4}, {"prefix{**,foo}/x", 0},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			re, err := fsPathPattern(tc.pattern, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fsPathPatternMaxDepth(re); got != tc.want {
+				t.Fatalf("depth=%d want %d", got, tc.want)
+			}
+		})
+	}
+	// Nested braces remain rejected by the matching compiler.
+	if _, err := fsPathPattern("{a,{b,c}}", true); err == nil {
+		t.Fatal("nested braces accepted")
+	}
+}

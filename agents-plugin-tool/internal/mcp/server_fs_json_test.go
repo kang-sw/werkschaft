@@ -206,6 +206,72 @@ func TestFSReadJSONRefusalsAndTextParity(t *testing.T) {
 	}
 }
 
+func TestDoFSReadDefaultBudgetKeepsJSONMetadata(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	enableCatalogMode(t, fx.s, fx.key)
+	// A quote-heavy template line is deliberately larger than the ws/do-safe
+	// budget. Its repeated HTML attributes exercise JSON escaping without
+	// making the test depend on a generated dashboard asset path.
+	line := strings.Repeat(`<div class="card" data-kind="template" data-value="quoted">`, 1200)
+	content := line + "\n" + strings.Repeat("<span class=\"row\">template\n</span>\n", 2000)
+	mustWrite(t, fx.root, "template.html", content)
+	wantHash := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
+
+	resp := runDo(t, fx.s, fx.key, `return ws.fs.read({path:"template.html",format:"json"});`)
+	result, ok := doValue(t, resp).(map[string]any)
+	if !ok {
+		t.Fatalf("omitted max_bytes result = %T", doValue(t, resp))
+	}
+	if result["truncated"] != true {
+		t.Fatalf("omitted max_bytes result is not truncated: %+v", result)
+	}
+	if got, ok := result["content"].(string); !ok || len(got) != doFSReadDefaultMaxBytes {
+		t.Fatalf("omitted max_bytes content length = %v, want %d", result["content"], doFSReadDefaultMaxBytes)
+	}
+	if got, ok := result["next_offset"].(float64); !ok || got != 0 {
+		t.Fatalf("next_offset = %v, want 0", result["next_offset"])
+	}
+	if got, ok := result["next_byte_offset"].(float64); !ok || got != float64(doFSReadDefaultMaxBytes) {
+		t.Fatalf("next_byte_offset = %v, want %d", result["next_byte_offset"], doFSReadDefaultMaxBytes)
+	}
+	if result["sha256"] != wantHash {
+		t.Fatalf("sha256 = %v, want %s", result["sha256"], wantHash)
+	}
+	resp = runDo(t, fx.s, fx.key, `return typeof ws.fs.read({path:"template.html"});`)
+	if got := doValue(t, resp); got != "string" {
+		t.Fatalf("text fs.read return type = %v, want string", got)
+	}
+
+	// An explicit 64 KiB budget remains available to scripts that consume the
+	// object internally and return only a small derived value.
+	resp = runDo(t, fx.s, fx.key, `const result = ws.fs.read({path:"template.html",format:"json",max_bytes:65536});
+return [result.content.length, result.truncated, result.next_byte_offset];`)
+	got, ok := doValue(t, resp).([]any)
+	if !ok || len(got) != 3 || got[0] != float64(65536) || got[1] != true || got[2] != float64(65536) {
+		t.Fatalf("explicit max_bytes result = %v", got)
+	}
+
+	// A non-positive budget is treated like an omitted budget inside ws/do.
+	resp = runDo(t, fx.s, fx.key, `const result = ws.fs.read({path:"template.html",format:"json",max_bytes:0});
+return result.content.length;`)
+	if got := doValue(t, resp); got != float64(doFSReadDefaultMaxBytes) {
+		t.Fatalf("zero max_bytes result = %v, want %d", got, doFSReadDefaultMaxBytes)
+	}
+
+	// Direct MCP retains the established 64 KiB default.
+	text, failed := fx.call("fs.read", map[string]any{"path": "template.html", "format": "json"})
+	if failed {
+		t.Fatalf("direct fs.read failed: %s", text)
+	}
+	var direct fsReadJSONResult
+	if err := json.Unmarshal([]byte(text), &direct); err != nil {
+		t.Fatalf("direct fs.read returned invalid JSON: %v", err)
+	}
+	if len(direct.Content) != 65536 || !direct.Truncated || direct.NextByteOffset == nil || *direct.NextByteOffset != 65536 || direct.SHA256 != wantHash {
+		t.Fatalf("direct default changed: %+v", direct)
+	}
+}
+
 func TestFSListJSONShapeGlobAndBounds(t *testing.T) {
 	fx := newFSFixture(t, "codex")
 	mustWrite(t, fx.root, "docs/b.md", "bb")

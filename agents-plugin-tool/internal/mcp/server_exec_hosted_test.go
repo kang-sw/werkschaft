@@ -696,7 +696,7 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 			args["from_byte"] = 0
 		}
 		text, bad := fx.call("exec.tail", args)
-		if !bad || !strings.Contains(text, "evicted from retained history (resident budget or retention ceiling)") || !strings.Contains(text, "output is no longer retained") {
+		if !bad || !strings.Contains(text, "evicted from retained history") || !strings.Contains(text, "finished history jobs ") || !strings.Contains(text, "> limit 20") || !strings.Contains(text, "output is no longer retained") {
 			t.Fatalf("owner: %v %s", bad, text)
 		}
 		fx.s.conversation = "other"

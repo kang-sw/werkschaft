@@ -172,7 +172,10 @@ func (d *Daemon) handleHiringFlag(w http.ResponseWriter, r *http.Request, replyI
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, 200, meta)
+		writeJSON(w, 200, struct {
+			HiringMetadata
+			Locked string `json:"locked,omitempty"`
+		}{meta, hiringLock(d.regLive(reg, d.hireClock()), meta, d.hireParent(replyID))})
 		return
 	}
 	var req struct {
@@ -189,7 +192,7 @@ func (d *Daemon) handleHiringFlag(w http.ResponseWriter, r *http.Request, replyI
 		http.Error(w, "session index is not ready", http.StatusServiceUnavailable)
 		return
 	}
-	if *req.Enabled && (!d.regLive(reg, d.hireClock()) || meta.Hired || d.hireParent(replyID) != "") {
+	if *req.Enabled && hiringLock(d.regLive(reg, d.hireClock()), meta, d.hireParent(replyID)) != "" {
 		http.Error(w, "hiring cannot be enabled for an ended, nested, or hired session", 409)
 		return
 	}

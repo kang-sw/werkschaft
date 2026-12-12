@@ -327,6 +327,16 @@ func dashboardCommand(args []string) {
 	if packageErr == nil {
 		settings, packageErr = mcp.DashboardConfigBackend(packageName, wsconfig.Options{}, sessions, agents.RefreshAmbient, agents.HarnessAvailability, agents.BackendRegistrations())
 	}
+	if settings != nil {
+		settings.HarnessInstructionsChanged = agents.HarnessInstructionsChanged
+		settings.HarnessInstructionHarnesses = func() []string {
+			var names []string
+			for name := range agents.BackendRegistrations() {
+				names = append(names, name)
+			}
+			return names
+		}
+	}
 	if packageErr != nil {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)
 	}
@@ -413,6 +423,7 @@ func dashboardCommand(args []string) {
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
+		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnCacheGC: func(ctx context.Context) {

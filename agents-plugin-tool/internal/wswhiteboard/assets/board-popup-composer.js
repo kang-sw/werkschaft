@@ -269,6 +269,10 @@
         mentions: patch.mentions !== undefined ? cloneMentions(patch.mentions) : (prev ? cloneMentions(prev.mentions) : []),
         updatedAt: patch.updatedAt != null ? Number(patch.updatedAt) : Date.now()
       };
+      if (prev && prev.kind === entry.kind && prev.topic === entry.topic && prev.id === entry.id &&
+          prev.text === entry.text && prev.voiceInput === entry.voiceInput &&
+          JSON.stringify(prev.capsules) === JSON.stringify(entry.capsules) &&
+          JSON.stringify(prev.mentions) === JSON.stringify(entry.mentions)) return copyEntry(prev);
       map[key] = entry;
       var copied = copyEntry(entry);
       emit({ type: "set", key: String(key), entry: copied });
@@ -416,6 +420,11 @@
       opts = opts || {};
 
       var popup = sharedByDoc ? sharedByDoc.get(doc) : doc.__wsBoardPopupComposer;
+      if (popup && popup._composing) {
+        if (!popup._deferredPills) popup._deferredPills = new Map();
+        popup._deferredPills.set(root, opts);
+        return;
+      }
       var active = popup && popup.isOpen() && popup.currentTarget();
       var activeKey = hasOwn(opts, "activeKey") ? opts.activeKey : active ? active.key : "";
       var maxLen = opts.maxPreviewLen || 84;
@@ -508,7 +517,32 @@
           }
           continue;
         }
-        var btn = doc.createElement("button");
+        var btn = su.existingBtn;
+        if (btn && btn.classList && btn.classList.contains("bpc-pending-pill") && btn.getAttribute("data-bpc-key") === su.key) {
+          if (btn.getAttribute("data-bpc-sig") !== su.sig) btn.setAttribute("data-bpc-sig", su.sig);
+          if (btn.getAttribute("title") !== su.title) btn.setAttribute("title", su.title);
+          if (btn.getAttribute("aria-label") !== su.title) btn.setAttribute("aria-label", su.title);
+          if (su.kind) { if (btn.getAttribute("data-kind") !== su.kind) btn.setAttribute("data-kind", su.kind); }
+          else if (btn.hasAttribute("data-kind")) btn.removeAttribute("data-kind");
+          var text = btn.querySelector(".bpc-pill-text");
+          if (text && text.textContent !== su.preview) text.textContent = su.preview;
+          var meta = btn.querySelector(".bpc-pill-meta");
+          if (!su.metaText && meta) btn.removeChild(meta);
+          if (su.metaText) {
+            if (!meta) { meta = doc.createElement("span"); meta.className = "bpc-pill-meta"; btn.insertBefore(meta, text); }
+            if (meta.textContent !== su.metaText) meta.textContent = su.metaText;
+          }
+          var vox = btn.querySelector(".bpc-pill-vox");
+          if (!su.hasVox && vox) btn.removeChild(vox);
+          if (su.hasVox && !vox) {
+            vox = doc.createElement("span"); vox.className = "bpc-pill-vox";
+            var label = tFn("js.bpc.pill.voice", "Voice input");
+            vox.setAttribute("title", label); vox.setAttribute("aria-label", label);
+            vox.appendChild(createSvgIcon(doc, "i-mic")); btn.appendChild(vox);
+          }
+          continue;
+        }
+        btn = doc.createElement("button");
         btn.setAttribute("type", "button");
         btn.className = "bpc-pending-pill";
         btn.setAttribute("data-bpc-key", su.key);
@@ -589,6 +623,8 @@
     this._pendingVoiceCommit = false;
     this._nudgeTimer = null;
     this._rafId = 0;
+    this._inputUiRafId = 0;
+    this._inputUiPending = false;
     this._listenersBound = false;
 
     this.setHooks(options);
@@ -844,10 +880,12 @@
   BoardPopupComposer.prototype._bindStaticEvents = function () {
     var self = this;
 
-    var composing = false;
-    this._flowEl.addEventListener("compositionstart", function () { composing = true; });
-    this._flowEl.addEventListener("compositionend", function () { composing = false; });
-    this._onInput = function () {
+    var handledInputs = new WeakSet();
+    this._flowEl.addEventListener("compositionstart", function () { self._composing = true; });
+    this._flowEl.addEventListener("compositionend", function () { self._composing = false; self._onInput(); self._flushDeferredPills(); });
+    this._onInput = function (e) {
+      if (e && handledInputs.has(e)) return;
+      if (e) handledInputs.add(e);
       var jank = window.WsJank, tok = jank ? jank.begin("input", { op: "div:oninput", target: self._flowEl }, true) : null;
       try {
         self._pendingVoiceCommit = false;
@@ -909,7 +947,7 @@
         if (typeof e.preventDefault === "function") e.preventDefault();
         if (typeof e.stopPropagation === "function") e.stopPropagation();
       }
-      if (!composing) self.apply();
+      if (!self._composing) self.apply();
     };
     this._applyBtn.addEventListener("click", this._onApplyClick);
 
@@ -924,7 +962,7 @@
 
     this._onDocKeyDown = function (e) {
       if (!self._isOpen || !e) return;
-      if (composing || e.isComposing || e.keyCode === 229 || e.key === "Process") return;
+      if (self._composing || e.isComposing || e.keyCode === 229 || e.key === "Process") return;
 
       if (e.key === "Escape") {
         if (ACTIVE_VOICE_STATES[self._voiceState]) {
@@ -1021,7 +1059,21 @@
     }
   };
 
+  BoardPopupComposer.prototype._flushDeferredPills = function () {
+    var pending = this._deferredPills;
+    this._deferredPills = null;
+    var store = this._store;
+    if (pending) pending.forEach(function (opts, root) { store.syncPills(root, opts); });
+  };
+
   BoardPopupComposer.prototype._teardownHandles = function () {
+    if (this._inputUiRafId) {
+      this._win.cancelAnimationFrame(this._inputUiRafId);
+      this._inputUiRafId = 0;
+    }
+    this._inputUiPending = false;
+    this._composing = false;
+    this._flushDeferredPills();
     if (this._voiceHandle && typeof this._voiceHandle.destroy === "function") {
       try {
         this._voiceHandle.destroy();
@@ -1113,14 +1165,22 @@
   };
 
   BoardPopupComposer.prototype._syncTextAndGrow = function () {
-    this._syncHasText();
-    this._autoGrow();
+    if (this._composing || this._inputUiPending) return;
+    this._inputUiPending = true;
+    var self = this;
+    this._inputUiRafId = this._win.requestAnimationFrame(function () {
+      self._inputUiRafId = 0;
+      self._inputUiPending = false;
+      if (!self._isOpen || self._composing || self._destroyed) return;
+      self._syncHasText();
+      self._autoGrow();
+    });
   };
 
   BoardPopupComposer.prototype._syncHasText = function () {
     var activeVoice = !!ACTIVE_VOICE_STATES[this._voiceState];
     var hasText = this._hasDraftContent() || activeVoice;
-    this._el.setAttribute("data-has-text", hasText ? "1" : "0");
+    if (this._el.getAttribute("data-has-text") !== (hasText ? "1" : "0")) this._el.setAttribute("data-has-text", hasText ? "1" : "0");
   };
 
   BoardPopupComposer.prototype._autoGrow = function () {
@@ -1287,8 +1347,8 @@
         flowEl: this._flowEl,
         scrollEl: this._scrollEl,
         key: target.key,
-        onChange: function () {
-          self._onInput();
+        onChange: function (e) {
+          self._onInput(e);
         },
         getVoiceInput: function () {
           return self.getVoiceInput();

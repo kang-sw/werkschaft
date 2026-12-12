@@ -3,6 +3,7 @@ package execjob
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,7 +51,7 @@ func TestHostedEvictedHistory(t *testing.T) {
 func TestHostedEvictedBound(t *testing.T) {
 	h := &Hosted{}
 	for i := 0; i < hostedEvictedCap+10; i++ {
-		h.recordEvictedLocked(fmt.Sprint(i), "lead")
+		h.recordEvictedLocked(fmt.Sprint(i), "lead", "test limit")
 	}
 	if len(h.evicted) != hostedEvictedCap || len(h.evictedIDs) != hostedEvictedCap {
 		t.Fatalf("unbounded eviction records: %d/%d", len(h.evicted), len(h.evictedIDs))
@@ -61,11 +62,44 @@ func TestHostedEvictedBound(t *testing.T) {
 		}
 	}
 	// Reusing an ID and pruning it again must outlive its original slot.
-	h.recordEvictedLocked("10", "other")
+	h.recordEvictedLocked("10", "other", "test limit")
 	for i := 0; i < hostedEvictedCap-1; i++ {
-		h.recordEvictedLocked(fmt.Sprintf("new-%d", i), "lead")
+		h.recordEvictedLocked(fmt.Sprintf("new-%d", i), "lead", "test limit")
 	}
-	if h.evicted["10"] != "other" {
+	if h.evicted["10"].owner != "other" {
 		t.Fatal("old FIFO slot erased reused ID")
+	}
+}
+
+func TestHostedEvictionNumericReasons(t *testing.T) {
+	for _, mode := range []string{"bytes", "history", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			fx := newHostedFixture(t, time.Second)
+			admitRetentionJob(t, fx.h, "lead", "old", 1, 1, true)
+			h := fx.h
+			h.mu.Lock()
+			used := h.residentBytesLocked(h.jobs["old"])
+			h.opts.MaxResidentBytes = used + 1
+			h.opts.MaxHistoryJobs = 10
+			if mode != "history" {
+				h.opts.MaxResidentBytes = used - 1
+			}
+			if mode != "bytes" {
+				h.opts.MaxHistoryJobs = 0
+			}
+			dropped, ids, claim := h.pruneHistoryLocked()
+			h.mu.Unlock()
+			h.forget(dropped, ids, claim)
+			_, err := h.Get("lead", "old")
+			if !errors.Is(err, ErrExecEvicted) {
+				t.Fatal(err)
+			}
+			if mode != "history" && !strings.Contains(err.Error(), fmt.Sprintf("resident bytes %d > limit %d", used, used-1)) {
+				t.Fatal(err)
+			}
+			if mode != "bytes" && !strings.Contains(err.Error(), "finished history jobs 1 > limit 0") {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -310,25 +310,24 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     await grip('corner').dblclick();
     await page.waitForTimeout(80);
 
-    // phone-wide sheet (<= 640px): a full-width sheet from 8px under the
-    // top-right launcher chip down to 12px above the 26px #shell-bottom, no
-    // caret, no grips, whatever size was persisted
+    // phone-wide sheet (<= 640px): a full-width sheet below the topbar down to
+    // 12px above the 26px #shell-bottom, no caret, no grips, whatever desktop
+    // size was persisted (launcher now floats at the lower left).
     await drag('corner', 80, -60);
     near((await popBox()).width, 440, 2, 'a desktop size is persisted before the sheet check');
     const assertSheet = async (label) => {
       const s = await page.evaluate(() => {
         const pop = document.querySelector('#companion-messenger'), bb = pop.getBoundingClientRect();
         const vis = sel => [...pop.querySelectorAll(sel)].some(el => getComputedStyle(el).display !== 'none');
-        const fab = document.querySelector('#companion-narrow-entry').getBoundingClientRect();
+        const toph = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--toph')) || 36;
         return { l: bb.left, t: bb.top, r: bb.right, b: bb.bottom, h: bb.height, caret: vis('.ws-cm-caret'), grips: vis('.ws-cm-grip'),
-          fab: { l: fab.left, r: fab.right, t: fab.top, b: fab.bottom }, vw: innerWidth, vh: innerHeight };
+          toph, vw: innerWidth, vh: innerHeight };
       });
       near(s.l, 12, 1, label + ': sheet left margin'); near(s.vw - s.r, 12, 1, label + ': sheet right margin');
       near(s.vh - s.b, 38, 1, label + ': the sheet ends 12px above #shell-bottom');
-      near(s.t, s.fab.b + 8, 1, label + ': the sheet starts 8px under the launcher chip');
+      near(s.t, s.toph + 60, 2, label + ': the sheet preserves its mobile top inset below the topbar');
       assert.equal(s.caret, false, label + ': no desktop caret');
       assert.equal(s.grips, false, label + ': no resize grips');
-      assert.ok(s.t >= s.fab.b - 1 || s.r <= s.fab.l || s.l >= s.fab.r, label + ': the sheet does not cover the launcher chip ' + JSON.stringify(s));
       return s;
     };
     await page.setViewportSize({ width: 500, height: 600 });

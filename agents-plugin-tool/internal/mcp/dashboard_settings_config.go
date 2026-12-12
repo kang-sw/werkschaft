@@ -192,6 +192,7 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 	// The pool is visible in config.show and resolved by worktree tools.
 	// It has no config.tune writer, so the settings sheet can inspect it.
 	rules = append(rules, wsconfigservice.Rule{Key: wsconfig.ItemWorktreePool, Type: "string", Default: defaults[wsconfig.ItemWorktreePool], ReadOnly: true})
+	rules = append(rules, wsconfigservice.Rule{Key: wsconfig.HarnessInstructionsPrefix + "*", Type: "object", Structured: true, GlobalOnly: true})
 	add(preferenceKnobEntry("preference.*"))
 	add(worktreeProfileKnobEntry("*"))
 	add(agentProfileKnobEntry("*"))

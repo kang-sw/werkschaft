@@ -144,7 +144,7 @@ func (r worktreeListResult) text() string {
 	return b.String()
 }
 
-const worktreeListConcurrency = 4
+const worktreeListConcurrency = 12
 
 // listPoolWorktrees enumerates the worktrees release treats as owned (see
 // ownedPoolRoots), skipping the primary worktree and prunable records whose
@@ -211,7 +211,18 @@ schedule:
 	return res, nil
 }
 
+// Every per-worktree probe, including the admin-dir fallback, is read-only.
+type worktreeListReadOnlyRunner struct{ wsgit.Runner }
+
+func (r worktreeListReadOnlyRunner) RunGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	if len(args) == 0 || args[0] != "--no-optional-locks" {
+		args = append([]string{"--no-optional-locks"}, args...)
+	}
+	return r.Runner.RunGit(ctx, dir, args...)
+}
+
 func describePoolWorktree(ctx context.Context, runner wsgit.Runner, e worktreeEntry, keyMtime keyRecordMtimeFunc, runtime ...worktreeListRuntime) worktreeListEntry {
+	runner = worktreeListReadOnlyRunner{runner}
 	out := worktreeListEntry{Path: e.Path}
 	if !e.Detached && e.Branch != "" {
 		branch := strings.TrimPrefix(e.Branch, "refs/heads/")

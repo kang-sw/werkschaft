@@ -130,10 +130,23 @@ Inspect Tier-2 tools below via `{{.McpNamespace}}/doc`:
 
 Call `{{.McpNamespace}}/session.call_user` (`{{.McpNamespace}}/doc`) when attention is needed (`urgency: "normal"` or `"alarm"`); attach a one-shot `command` only from an open hosted lead, and pass `alarm_id` only for a verified `<ws:alarm-check>`. On `<ws:alarm-check>`, verify against the full conversation and workspace state; on a false positive, reply briefly or stay quiet without `call_user`. Do not wait for `call_user.command`: when the user runs it, its completion wakes you once with the result (repeating your original request if your context may have changed since); `register_user_command` runs still arrive as next-turn receipts.
 
+- **Stops (immediate sweep or any `git.merge`):** launch failure (`worktree.acquire` error, pool exhaustion, lease-head mismatch, or refused spawn); a handler report other than `status: done` with `outcome: clear` (`fix`, `judgment`, `ask-user`, or `blocked`, including suite failure, `not-run`, runner timeout/cancellation, or coverage gap); handler loss (turn ended without a well-formed report or child found inactive without a report, including on host restore); `review.stamp` or `git.commit` refusal; `review_watermark_diverged`; any `git.merge` status other than `merged`; or a sweep stall per `{{.SkillNamespace}}:lead-review` (`### Immediate sweep`).
+- **Mandatory stop escalation (top-level lead only):** on every stop, record state, reason, and range or stem via `{{.McpNamespace}}/whiteboard.update` **and** call `{{.McpNamespace}}/session.call_user(urgency: "normal")`, then resume on the user's reply. If either surface is absent from discovery or its call fails, still perform the other and state the stop, the reason, and which surface failed with its error in the turn-end message. Agenda or notes never count as escalation; never continue as if escalated. Any other agent reports the stop to its lead.
+- **Not stops:** a handoff arriving while a sweep is in flight, a serial merge sequenced after its sweep, or a release gate waiting on an in-flight sweep — these stay visible via the in-flight whiteboard record without `session.call_user`.
+
 ### Peer leads
 
 - Mail opening with `[{{.McpNamespace}} note: from a peer lead session ...]` comes from a lead with your workflow authority that answers to its own user: ask it for outcomes as a fellow lead (it chooses the route, may push back, and owns the work it runs) and answer its requests the same way, never as its worker.
 - Find peer sessions via `{{.McpNamespace}}/mailbox.workspace_peers` or `{{.McpNamespace}}/conv.sessions` (`id:<reply-id>` addresses), or `{{.McpNamespace}}/mailbox.lookup_peers` for named inboxes (`{{.McpNamespace}}/doc`).
+
+### Hiring hosted peers
+
+- **Requesting (`{{.McpNamespace}}/session.request_hire`, `{{.McpNamespace}}/doc`):** only as an owner-enabled top-level lead, for parallel, separable work that would otherwise queue behind you—never for work a worker or subagent can handle. Hired peers cannot hire.
+- **Arguments:** `reason` explains the request to the owner; `recovery_context` (at most 16 KiB) must stand on its own after compaction to explain why you asked and what the peer is for (the outcome mail echoes it); optional `label`, `harness`, `model`, and `effort` only prefill owner controls.
+- **Nonblocking outcome:** the call returns a request id at once—do not wait or poll; continue other work. The owner approves (possibly with a different harness, model, or effort), rejects, or the request expires after 30 minutes; the outcome (`approved`, `rejected`, `expired`, or `withdrawn`) arrives by mail.
+- **Approved peer:** an approved peer is an ordinary top-level session shown nested under you (in your worktree). You receive its approval/creation mail but no turn reports, and you cannot stop or close it; coordinate over normal mailbox (`{{.McpNamespace}}/mailbox.send`).
+- **Roster and load (`{{.McpNamespace}}/session.roster`):** lists the sessions nested under you (`mailbox`, `harness`, `model`, `label`, idle/busy state, running subagents, last activity). Assign new work to the least-loaded peer, and rebalance when a peer has more than three unstarted items.
+- **Strengths:** no strengths field exists; when the owner tells you what a peer is good at, keep it in your own agenda (`{{.McpNamespace}}/agenda.set`).
 
 <!-- ws:full-only:start -->
 ### User commands
@@ -144,7 +157,7 @@ On `<ws:ucmd-add>` or for repeatable shell commands, register or withdraw a dash
 ### Git
 
 - Prefer `{{.McpNamespace}}/git.*`; use native Git only for unsupported operations or read-only diagnosis. Flow-owned `git.*` stays lead-owned.
-- Merge via `{{.McpNamespace}}/git.merge` with release gates. Resolve `review_watermark` refusals via the three recovery routes returned in the `git.merge` refusal diagnostic (review sweep + stamp, approved debt-reset bootstrap stamp, or approved single-merge override); never replan around it.
+- Merge via `{{.McpNamespace}}/git.merge` with release gates. On `review_watermark_sweep`, run the immediate sweep per `{{.SkillNamespace}}:lead-review` (`### Immediate sweep`). On an explicit `require` refusal (`review_watermark`), escalate as a stop, then on the user's reply resolve via the three recovery routes returned in the diagnostic (review sweep + stamp, approved debt-reset bootstrap stamp, or approved single-merge override); never replan around it. Any `git.merge` result other than `merged` and any `review_watermark_diverged` diagnostic are stops; escalate per `### User alerts and alarms`.
 - Root `HEAD` on `impl/*` is worker-owned (banner names parent). For housekeeping meanwhile, acquire a `housekeeping` worktree on `<parent>`, commit with its key, and release **before** parent checkout or merge.
 - Acquire checkouts via `worktree.acquire` (`full` unless a profile below fits; `housekeeping` is `ai-docs`-only and cannot build; reuse needs the same profile). Never run `git worktree add` or native switches; relay `nudge` entries (user owns removal).
 - Non-leaf write agents own pooled checkouts. Reuse children at unreleased paths or release via ancestor `worktree.release(path)`; `force` is root-lead-only.

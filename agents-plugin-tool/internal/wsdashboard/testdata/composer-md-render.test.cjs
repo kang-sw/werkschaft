@@ -74,6 +74,15 @@ function createDomEnv({ forbidLayoutReads = false } = {}) {
       this.childNodes.push(child);
       return child;
     }
+    insertBefore(child, reference) {
+      if (child === reference) return child;
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = reference === null ? this.childNodes.length : this.childNodes.indexOf(reference);
+      assert.ok(idx >= 0);
+      child.parentNode = this;
+      this.childNodes.splice(idx, 0, child);
+      return child;
+    }
     removeChild(child) {
       const idx = this.childNodes.indexOf(child);
       if (idx >= 0) {

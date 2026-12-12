@@ -180,6 +180,7 @@ type DaemonOptions struct {
 	// the local-only audit routes and rail event (ephemeral_calls.go); nil
 	// hides the surface and returns 404 on its routes.
 	EphemeralCalls EphemeralCallLogSource
+	ClaudeImport   ClaudeImportBridge
 	// AccountChanged invalidates processes bound to account credentials.
 	AccountChanged func()
 	// CardBound reports whether replyID is bound to a subordinate whiteboard
@@ -731,14 +732,16 @@ type Daemon struct {
 	// (rail_layout.go).
 	layout *railLayoutStore
 	// hireMu serializes proposal decisions, flag changes, and rail nesting.
-	hireMu     sync.Mutex
-	hireNow    func() time.Time
-	hireAfter  func(time.Duration) (<-chan time.Time, func())
-	hireRead   func() ([]HireProposal, error)
-	hireInLoop bool // guarded by hireMu
-	hireWake   chan struct{}
-	hireDone   chan struct{}
-	pollDone   chan struct{}
+	hirePendingMu sync.RWMutex // leaf lock: never acquire hireMu while held
+	hirePending   map[string][]RailHirePending
+	hireMu        sync.Mutex
+	hireNow       func() time.Time
+	hireAfter     func(time.Duration) (<-chan time.Time, func())
+	hireRead      func() ([]HireProposal, error)
+	hireInLoop    bool // guarded by hireMu
+	hireWake      chan struct{}
+	hireDone      chan struct{}
+	pollDone      chan struct{}
 	// beforeUnlock is DaemonOptions.BeforeUnlock.
 	beforeUnlock func()
 	endLog       func()
@@ -756,6 +759,8 @@ type Daemon struct {
 	// not wired (ephemeral_calls.go).
 	accountChangedHook func()
 	ephemeralCalls     EphemeralCallLogSource
+	claudeImport       ClaudeImportBridge
+	claudeImports      *claudeImportJobs
 	fullStopMu         sync.Mutex
 	fullStopAccepted   bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring

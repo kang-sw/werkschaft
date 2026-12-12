@@ -500,3 +500,24 @@ func TestValidateExecutionProgramControlFlow(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateScriptSizeHint(t *testing.T) {
+	_, ds, err := Validate(strings.Repeat(" ", 32769), nil, Limits{})
+	if err == nil || len(ds) == 0 {
+		t.Fatal("oversized script accepted")
+	}
+	for _, want := range []string{"script exceeds 32768 byte limit", "blobs", `ws.blob("KEY")`, "split"} {
+		if !strings.Contains(ds[0].Message, want) {
+			t.Fatalf("missing %q: %s", want, ds[0].Message)
+		}
+	}
+}
+
+func TestValidateBackticksInQuotedStrings(t *testing.T) {
+	for _, code := range []string{"return 'a`b';", "return \"a`b\";", "ws.tick({text: '```js'});", "return `template`;"} {
+		_, ds, err := Validate(code, nil, Limits{})
+		if err != nil {
+			t.Fatalf("%q refused: %v / %+v", code, err, ds)
+		}
+	}
+}

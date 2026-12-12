@@ -88,7 +88,11 @@ type SessionView struct {
 	// Model and Effort are the session's resolved display values for the
 	// composer footer strip.
 	Model, Effort string
-	Version       string
+	// HarnessInstructions is the live process's harness/model instruction
+	// status (current, pending, unknown); nil when no process runs or the
+	// session does not compose harness instructions.
+	HarnessInstructions *AgentHarnessInstructionsStatus
+	Version             string
 	// Lang is the page language (wsi18n); empty renders the default. LangPref
 	// is the language the browser chose in the gear menu, empty when it
 	// follows the browser. Both are set per request, never by the builders.
@@ -500,10 +504,8 @@ type ConversationView struct {
 	Generating *wslive.GeneratingView
 	// ToolGap is the lead's finished tool calls since its last conversation
 	// entry, shown as a live tools row until the ring takes it.
-	ToolGap *wslive.ToolSummary
-	// LiveTurnSummary is the active turn's collapsed live header in r-convlive
-	// aggregating any flushed open-span RingTools plus ToolGap and TurnAddedTokens.
-	LiveTurnSummary *TurnSummaryView
+	ToolGap   *wslive.ToolSummary
+	LiveTools *auditToolsCtx
 	// Users and Mails count the user messages and mail lines.
 	Users, Mails int
 	// Subagents counts the running subagents for the composer's badge.

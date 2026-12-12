@@ -65,9 +65,9 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     // Add a real tool typography row to verify monospace chrome follows code font.
     await session.evaluate(() => {
       const row = document.createElement('div');
-      row.className = 'toolsline';
+      row.className = 'au-tools';
       const tool = document.createElement('span');
-      tool.className = 'tool';
+      tool.className = 'au-tool';
       tool.textContent = 'Read fixture';
       row.append(tool);
       document.querySelector('.convo').append(row);
@@ -154,7 +154,7 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
       },
       code: async exp => {
         await waitFont(session, '.convo code', exp);
-        await waitFont(session, '.toolsline .tool', exp);
+        await waitFont(session, '.au-tools .au-tool', exp);
         await waitFont(settings, '[data-font-sample="code"] .sample-code-block', exp);
       },
       term: async exp => {

@@ -823,8 +823,11 @@ func TestDocToolDirectReadOnlyExec(t *testing.T) {
 		var detail map[string]any
 		docJSON(t, s, key, map[string]any{"tool": name}, &detail)
 	}
-	resp := runDo(t, s, key, "return ws.exec.shell({cmd:'git log'});")
-	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "ChildSafeWSTools") {
+	// Discovery uses a zero-value host; check admission without executing it.
+	// Real checked inner launches are covered by TestDoImmutableReadOnlyExecParity.
+	resp := s.preDispatchCheck(context.Background(), doRequest(json.RawMessage("1"),
+		"exec.shell", map[string]any{"session_key": key, "cmd": "git log"}, nil))
+	if responseIsError(resp) {
 		t.Fatal(doResponseText(resp))
 	}
 	s.exec = nil

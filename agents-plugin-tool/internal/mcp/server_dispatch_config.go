@@ -145,6 +145,9 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 		return toolTextResponse(id, "", fmt.Errorf("config.tune: agents.tier only supports project or global scope; got %q", explicitScope))
 	}
 	reset, _ := args["reset"].(bool)
+	if strings.HasPrefix(entry.Key, wsconfig.HarnessInstructionsPrefix) {
+		return toolTextResponse(id, "", fmt.Errorf("config.tune: use the Settings page to edit harness and model instructions one level at a time"))
+	}
 	if entry.Structured {
 		text, err := s.tuneStructured(entry, args["value"], sessionKey, explicitScope, reset)
 		return toolTextResponse(id, text, err)

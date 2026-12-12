@@ -216,6 +216,9 @@ func TestLockRemoteLaneFallbackQueuedSnapshot(t *testing.T) {
 		if err := json.Unmarshal(queued.Lanes, &lanes); err != nil {
 			t.Fatal(err)
 		}
+		if d := queued.DeclaredLanes["default"]; d.CapacityKnown == nil || !*d.CapacityKnown || !queued.CapacityKnown {
+			t.Fatalf("queued evidence: %+v", queued)
+		}
 		if len(queued.DeclaredLanes) != 1 || queued.DeclaredLanes["default"].Capacity != 1 || len(lanes) != 1 || lanes["default"].Capacity != 1 || queued.Lane != "default" || queued.RequestedLane != "heavy" || !queued.LaneFallback {
 			t.Fatalf("queued=%+v lanes=%v", queued, lanes)
 		}

@@ -573,6 +573,52 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   assert.ok(calls.includes('popups')); assert.ok(calls.includes('frame'));
 });
 
+for (const action of ['reset', 'close', 'destroy']) {
+  test('popup ' + action + ' cancels pending input UI frames', () => {
+    const h = harness(), c = h.ctx;
+    h.run(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/board-popup-composer.js'), 'utf8'));
+    const popup = new c.BoardPopupComposer({ document: h.doc, window: c });
+    popup.open({ key: 'old', value: 'old draft', preventFocus: true });
+    const frame = popup._inputUiRafId;
+    assert.ok(h.frames.has(frame), 'open schedules input UI work');
+    popup._syncTextAndGrow();
+    assert.equal(popup._inputUiRafId, frame, 'input work coalesces');
+    popup[action]();
+    assert.equal(h.frames.size, 0);
+    assert.equal(popup._inputUiRafId, 0);
+    assert.equal(popup._inputUiPending, false);
+    const syncHasText = popup._syncHasText, autoGrow = popup._autoGrow;
+    popup._syncHasText = popup._autoGrow = () => assert.fail('closed popup UI work');
+    h.flushFrames();
+    popup._syncHasText = syncHasText; popup._autoGrow = autoGrow;
+    if (action !== 'destroy') {
+      popup.open({ key: 'new', value: 'new draft', preventFocus: true });
+      assert.ok(h.frames.has(popup._inputUiRafId), 'reopen schedules fresh input work');
+      popup.destroy();
+    }
+  });
+}
+
+test('popup target switch replaces the old input UI frame and settles once', () => {
+  const h = harness(), c = h.ctx;
+  h.run(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/board-popup-composer.js'), 'utf8'));
+  const popup = new c.BoardPopupComposer({ document: h.doc, window: c });
+  popup.open({ key: 'old', value: 'old draft', preventFocus: true });
+  const oldFrame = popup._inputUiRafId;
+  popup.open({ key: 'new', value: 'new draft', preventFocus: true });
+  assert.equal(h.frames.has(oldFrame), false);
+  assert.ok(h.frames.has(popup._inputUiRafId));
+  assert.equal(h.frames.size, 1, 'only the new target has pending work');
+  let updates = 0;
+  popup._syncHasText = () => { updates++; assert.equal(popup.currentTarget().key, 'new'); };
+  popup._autoGrow = () => {};
+  h.flushFrames();
+  assert.equal(updates, 1);
+  assert.equal(popup._inputUiRafId, 0);
+  assert.equal(popup._inputUiPending, false);
+  popup.destroy();
+});
+
 test('duplicate idle empty-rid abort preserves one pending reload', async () => {
   const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };

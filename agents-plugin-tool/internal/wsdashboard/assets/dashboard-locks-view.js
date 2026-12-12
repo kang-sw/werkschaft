@@ -139,6 +139,7 @@
     E.pop.setAttribute("role", "dialog");
     E.pop.hidden = true;
     E.tip = m.appendChild(lkEl("div", "lk-tl-tip"));
+    E.tip.id = "lk-tip";
     E.tip.setAttribute("role", "tooltip");
     E.tip.hidden = true;
     // The detail panel stays folded until a bar or queue row is picked: a slim
@@ -173,7 +174,7 @@
     document.addEventListener("keydown", function (e) {
       if (!lk.open || e.key !== "Escape") return;
       e.stopPropagation();
-      if (!E.pop.hidden) lkQClose(); else if (lk.det) lkDetailClose(true, true); else lkClose(true);
+      if (!E.tip.hidden) lkTipHide(); else if (!E.pop.hidden) lkQClose(); else if (lk.det) lkDetailClose(true, true); else lkClose(true);
     }, true);
     sc.addEventListener("scroll", lkTipHide, { passive: true });
     // Ctrl+wheel (a trackpad pinch arrives the same way) zooms the timescale;
@@ -360,7 +361,7 @@
     });
     return r;
   }
-  function lkHostOf(id) { var d = lk.view; return (d && d.hosts || []).filter(function (h) { return h.id === id; })[0] || { id: id, name: id }; }
+  function lkHostOf(id) { var d = lk.view; return (d && d.hosts || []).filter(function (h) { return (h.aliases || [h.id]).indexOf(id) >= 0; })[0] || { id: id, name: id }; }
   function lkStatusText(kind, it) {
     var c = lkStatusCls(kind, it);
     if (kind === "queued") return it.queue_position ? lkT("js.lk.st.queued", it.queue_position) : lkT("js.lk.st.queued.np");
@@ -403,7 +404,7 @@
     lkRenderTimeline();
     if (restoreFocus !== false && inside && origin) {
       var o = E.modal.querySelector(origin);
-      if (o && o.focus) { o.focus(); return true; }
+      if (o && o.focus) { lk.suppressTip = true; o.focus(); lk.suppressTip = false; return true; }
     }
     if (restoreFocus !== false && inside) E.modal.focus();
     return true;
@@ -459,7 +460,8 @@
   function lkHostM(id) {
     var m = lk.metrics;
     if (!m) return null;
-    return m.hosts && m.hosts[id] || (id === "local" && m.local) || null;
+    var h = lk.view && lk.view.hosts.filter(function (x) { return x.id === id; })[0];
+    return h && h.aliases && window.WsLockPool ? window.WsLockPool.poolMetric(h, m.hosts || {}) || (id === "local" && m.local) || null : m.hosts && m.hosts[id] || (id === "local" && m.local) || null;
   }
   function lkMetricsPatch() {
     var E = lk.E;
@@ -636,27 +638,42 @@
   }
 
   function lkHostGroup(v, h, b, ticks, nowPct) {
-    var act = v.active.filter(function (a) { return a.host_id === h.id; }), hist = v.history.filter(function (x) { return x.host_id === h.id; });
+    var act = v.active.filter(function (a) { return (h.aliases || [h.id]).indexOf(a.host_id) >= 0; }), hist = v.history.filter(function (x) { return (h.aliases || [h.id]).indexOf(x.host_id) >= 0; });
     var queued = lkHostQueued(v, h.id), oldest = lkOldest(queued), wait = lkHMS(oldest ? lkSec(b.now - oldest) : 0);
     var gone = !!h.retired, g = lkEl("section", "lk-host-group" + (gone ? " is-retired" : "")), hd = g.appendChild(lkEl("div", "lk-host-hd"));
     g.setAttribute("aria-label", h.name);
     g.setAttribute("data-host", h.id);
+    if (h.queue_id) g.setAttribute("data-queue-id", h.queue_id);
     if (gone) g.setAttribute("data-retired", "true");
     hd.appendChild(lkEl("span", "lk-host-dot"));
-    hd.appendChild(lkEl("strong", "lk-host-name", h.name));
-    hd.appendChild(lkEl("span", "lk-host-domain" + (h.domain === "remote" ? " remote" : ""), lkT(h.domain === "remote" ? "js.lk.remote" : "js.lk.local")));
-    hd.appendChild(lkEl("span", "lk-host-stat" + (queued.length ? " has-q" : ""), lkT("js.lk.host.stat", act.length)));
-    hd.appendChild(lkEl("span", "lk-host-note", gone ? lkT("js.lk.retired.host") : lkT(LK_KEY[h.status === "connected" || h.status === "online" ? h.status : "idle"])));
+    var head = hd.appendChild(lkEl("div", "lk-host-headmain"));
+    head.appendChild(hd.firstChild);
+    head.appendChild(lkEl("strong", "lk-host-name", h.shared ? lkT("js.lk.pool.shared") : h.name));
+    head.appendChild(lkEl("span", "lk-host-domain" + (h.domain === "remote" ? " remote" : ""), lkT(h.domain === "remote" ? "js.lk.remote" : "js.lk.local")));
+    head.appendChild(lkEl("span", "lk-host-stat" + (queued.length ? " has-q" : ""), lkT("js.lk.host.stat", act.length)));
+    head.appendChild(lkEl("span", "lk-host-note", gone ? lkT("js.lk.retired.host") : lkT(h.queue_id ? (h.shared ? "js.lk.pool.verified.shared" : "js.lk.pool.verified") : "js.lk.pool.unverified")));
+    head.appendChild(lkEl("span", "lk-host-connection", gone ? "" : lkT(h.status === "connected" ? "js.lk.status.connected" : h.status === "online" ? "js.lk.status.online" : "js.lk.tele.disconnected")));
+    if (h.shared) {
+      var names = hd.appendChild(lkEl("div", "lk-host-names"));
+      h.profile_names.forEach(function (name, i) { if (i) names.appendChild(lkEl("span", "lk-host-join", "+")); names.appendChild(lkEl("strong", null, name)); });
+    }
     // The graph row stays (hidden while the host has no telemetry) so the
     // metrics patch finds it on every group.
     lkGraphBuild(g, h, b, ticks, nowPct);
     var col = g.appendChild(lkEl("div", "lk-host-body")).appendChild(lkEl("div", "lk-slots-col"));
-    var fold = lkRetiredFold(h, hist), rows = (h.slots || []).filter(function (sl) { return !fold.keys[sl.key]; });
+    var fold = lkRetiredFold(h, hist), rows = (h.slots || []).filter(function (sl) {
+      return !fold.keys[sl.key] && (sl.capacity_known === true || act.some(function (a) { return a.slot === sl.key; }) || hist.some(function (x) { return x.slot === sl.key; }));
+    });
+    if (h.capacity_known !== true && !gone) {
+      var unknown = col.appendChild(lkEl("div", "lk-slot-unknown"));
+      unknown.appendChild(lkEl("div", "lk-slot-label lk-capacity-unknown", lkT("js.lk.slot.unverified")));
+      unknown.appendChild(lkEl("div", "lk-unknown-context", lkT("js.lk.slot.state.unverified")));
+    }
     lkSlotRows(col, rows, false, lkLaneCounts(rows), act, hist, h, b, ticks, nowPct);
     if (fold.n) lkRetiredFoldRow(col, h, fold, act, hist, b, ticks, nowPct);
     // A retired host holds and queues nothing, so it has no queue badge.
     if (gone) return g;
-    var qb = hd.appendChild(lkBtn("lk-host-qbadge", queued.length ? lkT("js.lk.qb", h.name, queued.length, wait) : lkT("js.lk.qb.empty", h.name)));
+    var qb = head.appendChild(lkBtn("lk-host-qbadge", queued.length ? lkT("js.lk.qb", h.name, queued.length, wait) : lkT("js.lk.qb.empty", h.name)));
     qb.setAttribute("data-host-qbadge", h.id);
     qb.setAttribute("data-empty", String(!queued.length));
     qb.setAttribute("aria-haspopup", "dialog");
@@ -741,8 +758,8 @@
         rfb.setAttribute("data-requested-lane", lkFallbackLane(lead));
         rfb.title = leadFb;
       }
-      var sub = top.appendChild(lkEl("span", "lk-slot-sub", retired ? lkT("js.lk.retired.slot") : lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT("js.lk.slot.idle")));
-      if (multi && isHead && !retired) y.appendChild(lkEl("div", "lk-slot-capline")).appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
+      var sub = top.appendChild(lkEl("span", "lk-slot-sub", retired ? lkT("js.lk.retired.slot") : lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT(sl.capacity_known === true ? "js.lk.slot.idle" : "js.lk.slot.state.unverified")));
+      if (multi && isHead && !retired && sl.capacity_known === true) y.appendChild(lkEl("div", "lk-slot-capline")).appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
       if (lead) {
         var sm = y.appendChild(lkEl("div", "lk-slot-m"));
         sm.hidden = true;
@@ -769,6 +786,15 @@
 
   function lkBarEvents(bar, kind, it, h) {
     bar.setAttribute("data-lk-id", it.attempt_id);
+    bar.setAttribute("aria-controls", "lk-detail");
+    bar.setAttribute("aria-expanded", String(lk.det && lk.sel === it.attempt_id));
+    bar.setAttribute("aria-label", (bar.getAttribute("aria-label") || "") + " · " + lkT("js.lk.profile.requested") + ": " + (it.profile || lkT("js.lk.local")) + " · " + (it.call_reason || lkItemSub(it)));
+    bar.addEventListener("focus", function () {
+      if (lk.suppressTip) return;
+      var r = bar.getBoundingClientRect(); lkTipShow({ clientX: r.left, clientY: r.top }, kind, it, h);
+      bar.setAttribute("aria-describedby", "lk-tip");
+    });
+    bar.addEventListener("blur", lkTipHide);
     bar.addEventListener("mouseenter", function (e) { lkTipShow(e, kind, it, h); });
     bar.addEventListener("mousemove", lkTipMove);
     bar.addEventListener("mouseleave", lkTipHide);
@@ -1116,8 +1142,8 @@
     top.appendChild(lkEl("i", "lk-run-dot"));
     top.appendChild(lkBarLabel(a, "lk-run-addr"));
     lkAppendBadges(top, a, true);
-    var meta = c.appendChild(lkEl("div", "lk-run-meta")), sub = lkItemSub(a);
-    if (sub) meta.appendChild(lkEl("span", "lk-run-sub", sub));
+    var meta = c.appendChild(lkEl("div", "lk-run-meta")), sub = a.call_reason || lkItemSub(a);
+    if (sub) meta.appendChild(lkEl("span", "lk-run-sub" + (a.call_reason ? " is-reason" : " is-fallback"), sub));
     lkLive(meta.appendChild(lkEl("span", "lk-run-time")), started, cap, "time");
     lkBarEvents(bar, "active", a, h);
   }
@@ -1164,8 +1190,8 @@
     else {
       var ul = P.appendChild(lkEl("div", "lk-q-list"));
       list.forEach(function (q) {
-        var qs = lkSessionLeadLabel(q), qsub = lkItemSub(q), qfull = lkSessionFullChain(q), qfb = lkFallbackText(q);
-        var qTitle = (q.cwd ? qfull + " — " + q.cwd : qfull) + (qfb ? " — " + qfb : "");
+        var qs = lkSessionLeadLabel(q), qsub = q.call_reason || lkItemSub(q), qfull = lkSessionFullChain(q), qfb = lkFallbackText(q);
+        var qTitle = lkT("js.lk.profile.requested") + ": " + (q.profile || lkT("js.lk.local")) + " · " + qsub + " · " + (q.cwd ? qfull + " — " + q.cwd : qfull) + (qfb ? " — " + qfb : "");
         var r = ul.appendChild(lkBtn("lk-qrow" + (sel === q.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "queued", q, h.name) ? "" : " is-dimmed"), qTitle));
         r.setAttribute("data-lk-id", q.attempt_id);
         r.appendChild(lkEl("span", "lk-qrow-title", qs));
@@ -1194,6 +1220,10 @@
       lkAppendBadges(tb, it, false);
     }
     T.appendChild(lkTreeEl(it, "lk-tip-tree"));
+    var profileRow = T.appendChild(lkEl("div", "lk-tip-profile-row"));
+    profileRow.appendChild(lkEl("span", "lk-tip-key", lkT("js.lk.profile.requested")));
+    profileRow.appendChild(lkEl("span", "lk-tip-profile", it.profile || lkT("js.lk.local")));
+    T.appendChild(lkEl("div", "lk-tip-call-reason", lkT(it.call_reason ? "js.lk.reason.execution" : "js.lk.reason.context") + ": " + (it.call_reason || lkItemSub(it))));
     if (it.cwd) T.appendChild(lkEl("div", "lk-tip-cwd", it.cwd));
     var m = T.appendChild(lkEl("div", "lk-tip-meta"));
     if (kind === "active") {
@@ -1293,7 +1323,7 @@
     lkAppendBadges(hd, it, false);
     if (it.external) hd.appendChild(lkEl("span", "lk-badge is-ext", lkT("js.lk.external")));
     if (it.pid) hd.appendChild(lkEl("span", "lk-d-chip", "PID " + it.pid));
-    if ((it.capacity || 1) > 1) hd.appendChild(lkEl("span", "lk-d-chip", lkT("js.lk.slot.cap", it.capacity)));
+    if (h.capacity_known === true && (it.capacity || 1) > 1) hd.appendChild(lkEl("span", "lk-d-chip", lkT("js.lk.slot.cap", it.capacity)));
     hd.appendChild(lkEl("span", "lk-d-spacer"));
     hd.appendChild(lkEl("kbd", "lk-d-kbd", "Esc"));
     hd.appendChild(lkEl("span", "lk-d-fold", lkT("js.lk.d.fold")));
@@ -1303,6 +1333,8 @@
     // Identity (session + worktree) and the timing fields each form one dim
     // card, so the metadata reads as two grouped blocks instead of bare cells.
     var gId = lkDCard(g), gTime = lkDCard(g);
+    lkDCell(gId, lkT("js.lk.profile.requested")).appendChild(lkEl("span", "lk-d-requested-profile", it.profile || lkT("js.lk.local")));
+    lkDCell(gTime, lkT("js.lk.reason.execution"), true).appendChild(lkEl("span", "lk-d-call-reason" + (it.call_reason ? "" : " lk-d-mute"), it.call_reason || lkT("js.lk.reason.context") + ": " + lkItemSub(it)));
     lkDSession(lkDCell(gId, lkT(kind === "queued" ? "js.lk.d.f.requester" : "js.lk.d.f.session"), true), it);
     v = lkDCell(gId, lkT("js.lk.d.f.worktree"));
     v.appendChild(lkEl("span", "lk-d-mono", it.cwd ? lkShortPath(it.cwd) : "-")).title = it.cwd || "";
