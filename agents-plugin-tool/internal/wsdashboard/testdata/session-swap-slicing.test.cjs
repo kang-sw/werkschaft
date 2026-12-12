@@ -229,3 +229,32 @@ test('applySwapContent yields deferred bootSession steps in 6 ms slices and canc
   assert.ok(w2.spans.some(s => s.op === 'boot-steps' && s.cancelled));
   assert.ok(w2.spans.some(s => s.op === 'boot-hooks' && s.cancelled));
 });
+
+
+test('observer card hits prioritize the budgeted queue and only an explicit target opens synchronously', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../assets/cards-mount.js'), 'utf8');
+  const frames = [], opened = [];
+  let now = 0, observer;
+  const c = { opt: {}, mountEpoch: 1, CARD_SLICE_MS: 6,
+    cardNow: () => now, requestAnimationFrame: fn => frames.push(fn),
+    viewRestoreCard() {}, unitOf: el => el.card,
+    IntersectionObserver: function(cb) { observer = cb; this.observe = () => {}; this.unobserve = () => {}; }
+  };
+  vm.createContext(c);
+  vm.runInContext(source.slice(source.indexOf('  var deferredCardQueue'), source.indexOf('  function add(')), c);
+  const cards = Array.from({length: 10}, (_, id) => {
+    const card = {id, _deferredOpen:true, k:{open() { opened.push(id); now += 4; }}, paint(){}};
+    card.el = {card, removeAttribute(){}}; return card;
+  });
+  c.deferredCardQueue = cards.slice();
+  cards.forEach(c.observeDeferredCard);
+  observer(cards.slice(5).map(card => ({isIntersecting:true, target:card.el})));
+  assert.deepEqual(opened, [], 'observer never constructs cards synchronously');
+  frames.shift()();
+  assert.deepEqual(opened, [5, 6], 'visible hits lead and stop after the 6 ms slice');
+  c.finishInteractionTarget({closest: sel => sel === '.bcard[data-card]' ? cards[9].el : null});
+  assert.deepEqual(opened, [5, 6, 9], 'explicit interaction completes its own target');
+  c.mountEpoch++;
+  frames.shift()();
+  assert.deepEqual(opened, [5, 6, 9], 'new generation abandons queued cards');
+});

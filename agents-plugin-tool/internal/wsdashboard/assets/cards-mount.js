@@ -86,8 +86,14 @@
     if (!activeRefs || !activeRefs.size) return;
     for (var i = 0; i < cards.length; i++) {
       var c = cards[i];
-      if (c._deferredOpen && activeRefs.has(refOf(c))) finishCard(c);
+      if (c._deferredOpen && activeRefs.has(refOf(c))) c._deferredPriority = true;
     }
+    prioritizeDeferredCards();
+  }
+  function prioritizeDeferredCards() {
+    deferredCardQueue = deferredCardQueue.filter(function (c) { return c._deferredPriority; }).concat(
+      deferredCardQueue.filter(function (c) { return !c._deferredPriority; }));
+    scheduleDeferredCards(mountEpoch);
   }
   function observeDeferredCard(c) {
     if (!c || !c.el || typeof IntersectionObserver !== "function") return;
@@ -98,9 +104,10 @@
         for (var i = 0; i < entries.length; i++) {
           if (!entries[i].isIntersecting) continue;
           var u = unitOf(entries[i].target);
-          if (u && u._deferredOpen) finishCard(u);
+          if (u && u._deferredOpen) u._deferredPriority = true;
           else if (cardViewportIO) { try { cardViewportIO.unobserve(entries[i].target); } catch (e) {} }
         }
+        prioritizeDeferredCards();
       }, { rootMargin: "200px 0px" });
     }
     try { cardViewportIO.observe(c.el); } catch (e) {}
