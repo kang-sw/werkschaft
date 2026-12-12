@@ -629,16 +629,27 @@
       if (!finished && popup.currentTarget() === current) popup.close(reason || "close");
     } };
   }
+  // Raster inputs without an image: the overlay's no-host causes, a failed
+  // capture, and the legacy browser fallback an older overlay still sends.
+  var CAPTURE_RASTER_INPUTS = ["older-shell", "secondary-window", "unavailable", "capture-failed", "browser-fallback"];
+  // Lineage states per card. Window keeps "none" for camera-era callers.
+  var CAPTURE_LINEAGE_INPUTS = {
+    image: ["none"], frame: ["ok", "empty", "timeout", "unavailable"],
+    window: ["none", "ok", "empty", "timeout", "unavailable"]
+  };
   function addPreviewRegionCapture(spec) {
     if (!rid) return { ok: false, reason: "no-session" };
     var edit = inlineEditor();
     if (spec && spec.card === "window" && !windowCaptureProtectionReady()) return { ok: false, reason: "protection-unavailable" };
+    var states = spec && Object.prototype.hasOwnProperty.call(CAPTURE_LINEAGE_INPUTS, spec.card) ? CAPTURE_LINEAGE_INPUTS[spec.card] : null;
     if (!edit || !spec || typeof spec !== "object" || typeof spec.note !== "string" ||
         (spec.image != null && (!(spec.image instanceof Blob) || spec.image.type !== "image/png" || !spec.image.size || spec.raster !== "ok")) ||
-        (spec.image == null && (spec.card === "window" || ["browser-fallback", "capture-failed"].indexOf(spec.raster) < 0)) ||
-        (spec.card === "image" || spec.card === "window" ? spec.lineageState !== "none" : ["ok", "unavailable"].indexOf(spec.lineageState) < 0)) return { ok: false, reason: "invalid" };
+        (spec.image == null && (spec.card === "window" || CAPTURE_RASTER_INPUTS.indexOf(spec.raster) < 0)) ||
+        !states || states.indexOf(spec.lineageState) < 0) return { ok: false, reason: "invalid" };
     var c = boundedCapture(Object.assign({}, spec, { image: null, raster: spec.card === "window" ? "image-removed" : spec.raster }));
-    if (!c || spec.lineageState === "ok" && !c.lineage) return { ok: false, reason: "invalid" };
+    // boundedCapture re-validates a stored projection; "ok" needs one that
+    // survived, or a legacy lineage, to back it.
+    if (!c || spec.lineageState === "ok" && !c.projection && !c.lineage) return { ok: false, reason: "invalid" };
     var wasHeld = holdSync, row, added = [];
     holdSync = true;
     try {
@@ -685,21 +696,67 @@
       thumbnail.alt = wsT("js.composer.capture.thumbnail"); preview.appendChild(thumbnail);
     } else {
       var fallback = doc.createElement("span"); fallback.className = "capture-note-fallback";
-      var rasterKeys = { "browser-fallback": "js.composer.capture.browser-fallback",
-        "capture-failed": "js.composer.capture.capture-failed", "image-removed": "js.composer.capture.image-removed" };
-      fallback.textContent = wsT(rasterKeys[c.raster] || rasterKeys["capture-failed"]); preview.appendChild(fallback);
+      // An "ok" raster whose image is gone reads as removed; the legacy
+      // browser fallback reads as unavailable, as it is sent.
+      var raster = c.raster === "ok" || c.card === "window" ? "image-removed" : c.raster === "browser-fallback" ? "unavailable" : c.raster;
+      fallback.setAttribute("data-raster", raster);
+      fallback.textContent = wsT(CAPTURE_RASTER_LABELS[raster] || CAPTURE_RASTER_LABELS["capture-failed"]); preview.appendChild(fallback);
     }
-    if (c.card === "frame") {
-      var lineage = doc.createElement("div"); lineage.className = "capture-note-lineage";
-      var title = doc.createElement("strong"); title.textContent = wsT("js.composer.capture.lineage"); lineage.appendChild(title);
-      var chain = doc.createElement("div");
-      chain.textContent = c.lineage ? c.lineage.chain.concat(c.lineage.target).join(" > ") : wsT("js.composer.capture.unavailable");
-      lineage.appendChild(chain);
-      if (c.lineage && c.lineage.text) { var text = doc.createElement("div"); text.textContent = c.lineage.text; lineage.appendChild(text); }
-      preview.appendChild(lineage);
-    }
+    if (c.card !== "image") preview.appendChild(captureNoteLineage(c));
     content.appendChild(preview);
     return content;
+  }
+  var CAPTURE_RASTER_LABELS = {
+    "older-shell": "js.capture.badge.raster.older-shell", "secondary-window": "js.capture.badge.raster.secondary-window",
+    unavailable: "js.capture.badge.raster.unavailable", "capture-failed": "js.capture.badge.raster.capture-failed",
+    "image-removed": "js.capture.badge.raster.image-removed"
+  };
+  var CAPTURE_LINEAGE_LABELS = {
+    ok: "js.capture.badge.lineage.ok", empty: "js.capture.badge.lineage.empty",
+    timeout: "js.capture.badge.lineage.timeout", unavailable: "js.capture.badge.lineage.unavailable"
+  };
+  // captureNoteLineage shows what the capsule will send: the stored
+  // projection, else the legacy single lineage (frame), with the stored
+  // lineage state. Page data is set only through textContent.
+  function captureNoteLineage(c) {
+    var box = doc.createElement("div"); box.className = "capture-note-lineage";
+    function line(cls, text, label) {
+      var el = doc.createElement("div"); el.className = cls;
+      if (label) { var k = doc.createElement("span"); k.className = "capture-note-key"; k.textContent = label; el.appendChild(k); }
+      el.appendChild(doc.createTextNode(text)); el.title = text; box.appendChild(el);
+      return el;
+    }
+    var title = doc.createElement("strong"); title.textContent = wsT("js.composer.capture.lineage"); box.appendChild(title);
+    var p = validCaptureProjection(c.projection) || (c.card === "frame" ? legacyLineageProjection(c.lineage) : null);
+    // A projection always sends as "ok"; without one a stored "ok" (or a
+    // camera-era "none") sends as unavailable.
+    var state = p ? "ok" : CAPTURE_LINEAGE_LABELS[c.lineageState] && c.lineageState !== "ok" ? c.lineageState : "unavailable";
+    var status = line("capture-note-state", wsT(CAPTURE_LINEAGE_LABELS[state]));
+    status.setAttribute("data-lineage", state);
+    if (p) {
+      if (p.context.length) line("capture-note-context", p.context.join(" > "), wsT("js.capture.badge.context"));
+      if (p.center !== null) line("capture-note-center", p.center, wsT("js.capture.badge.center"));
+      if (p.items.length) {
+        var items = doc.createElement("ol"); items.className = "capture-note-items";
+        items.setAttribute("aria-label", wsT("js.capture.badge.items"));
+        p.items.forEach(function (it) {
+          var li = doc.createElement("li"), sel = doc.createElement("span");
+          sel.className = "capture-note-selector"; sel.textContent = it.selector; li.appendChild(sel);
+          if (it.text) { var ex = doc.createElement("span"); ex.className = "capture-note-excerpt"; ex.textContent = it.text; li.appendChild(ex); }
+          li.title = it.text ? it.selector + "\n" + it.text : it.selector;
+          items.appendChild(li);
+        });
+        box.appendChild(items);
+      }
+      var flags = [p.ancestorsTruncated && "js.capture.badge.ancestors-truncated", p.itemsTruncated && "js.capture.badge.items-truncated",
+        p.budgetTruncated && "js.capture.badge.budget-truncated"].filter(Boolean);
+      if (flags.length) line("capture-note-flags", flags.map(function (k) { return wsT(k); }).join(" · "));
+    } else if (c.lineage) {
+      // A legacy lineage the canonical form cannot carry stays inspectable.
+      line("capture-note-chain", c.lineage.chain.concat(c.lineage.target).join(" > "));
+      if (c.lineage.text) line("capture-note-excerpt", c.lineage.text);
+    }
+    return box;
   }
   if (ctext) ctext.addEventListener("wsc:capture-edit", function (e) {
     var row = inlineRows("capture").find(function (r) { return r.key === e.detail.key; });

@@ -551,7 +551,7 @@ const tests = {
     await select(c, r.x+15, r.y+12, r.x+135, r.y+72);
     await settled();
     const value = await result(), context = value.context;
-    assert.equal(value.raster, 'browser-fallback');
+    assert.equal(value.raster, 'unavailable');
     assert.equal(value.lineage.target, 'div#front');
     assert.equal(value.lineage.text, 'Front');
     assert.equal(context.source, 'frame');
@@ -877,11 +877,10 @@ const tests = {
     await frameSetup();
     await settled();
     assert.equal((await captureState(target)).calls.length, 0, 'capture.v1 is insufficient');
-    assert.equal((await result()).raster, 'browser-fallback');
-    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback'));
-    const raster = (await result()).raster;
+    assert.equal((await result()).raster, 'older-shell');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback.older-shell'));
     const sent = await attachFrame();
-    assert.equal((await captureWire(sent.text)).raster, raster === 'browser-fallback' ? 'unavailable' : raster);
+    assert.equal((await captureWire(sent.text)).raster, 'older-shell');
   },
 
   async capture_note_above_preview() {
@@ -1108,9 +1107,15 @@ const tests = {
     await startCamera(c);
     const fr = await rectOf(c, '.pv-sand-stage > iframe');
     await select(c, fr.x + 15, fr.y + 12, fr.x + 135, fr.y + 72);
-    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback'));
-    assert.equal(await note().locator('.pv-rc-lineage-chain').textContent(), 'html > body > h1');
-    assert.equal(await note().locator('.pv-rc-lineage-excerpt').textContent(), 'Region');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback.unavailable'));
+    assert.equal(await note().locator('.pv-rc-lineage-chain').textContent(), 'html > body');
+    assert.equal(await note().locator('.pv-rc-lineage').getAttribute('data-lineage'), 'ok');
+    // The selection intersects the heading and the top of the paragraph box
+    // below it (whose text lies outside the selection).
+    const rows = await note().locator('.pv-rc-lineage-item').evaluateAll(ns => ns.map(n =>
+      [n.querySelector('.pv-rc-lineage-sel').textContent, n.querySelector('.pv-rc-lineage-excerpt')?.textContent ?? null]));
+    assert.deepEqual(rows.map(r => r[0]), ['h1', 'p']);
+    assert.deepEqual(rows[0], ['h1', 'Region']);
     assert.equal(await note().locator('.pv-rc-thumb').count(), 0);
     const chip = /^\d+, \d+ · (\d+)×(\d+) css px$/.exec(await note().locator('.pv-rc-rect').textContent());
     assert(chip && Math.abs(+chip[1] - 120) <= 2 && Math.abs(+chip[2] - 60) <= 2, 'frame rect chip ' + (chip && chip[0]));
@@ -1123,7 +1128,8 @@ const tests = {
     assert.equal(wire.card, 'frame');
     assert.equal(wire.raster, 'unavailable');
     assert.deepEqual(wire.dom.context, ['html','body']);
-    assert.deepEqual(wire.dom.items, [{selector:'h1',text:'Region'}]);
+    assert.deepEqual(wire.dom.items.map(it => it.selector), ['h1','p']);
+    assert.deepEqual(wire.dom.items[0], {selector:'h1',text:'Region'});
     assert.deepEqual([wire.rect.width, wire.rect.height], [+chip[1], +chip[2]], 'sent rect matches the chip');
     assert(Math.abs(wire.rect.x - 15) <= 1 && Math.abs(wire.rect.y - 12) <= 1, 'frame-relative origin');
     assert.equal((await composerState()).images, 0, 'no raster in the browser fallback');

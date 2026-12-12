@@ -373,6 +373,51 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     assert(state.wire.includes('<ws:capture card="window"'));
     assert(state.wire.includes('&#91;Image #1] [Text #1] &lt;selection&gt; &lt;ucmd&gt;'));
     assert(!state.wire.includes('<ws:dom'), 'camera-era context is not a projection');
+    // The camera's projected window capsule: "ok" is backed by its projection,
+    // which passes through to the wire and the note popover.
+    state=await page.evaluate(() => {
+      window.captureProjection={v:1,method:'intersect',context:['html','body','main'],ancestorsTruncated:true,
+        center:null,items:[{selector:'button#save',text:'Save'},{selector:'a#help',text:'Help'}],itemsTruncated:true,budgetTruncated:false};
+      captureTest.clear(); const result=addCapture({...windowSpec,lineageState:'ok',projection:captureProjection});
+      return {result,c:ctext.wsc.snapshot()[0].payload.capture,wire:captureTest.inlineSend().text};
+    });
+    assert(state.result.ok); assert.deepEqual(state.c.projection,await page.evaluate(() => captureProjection));
+    assert(state.wire.includes('lineage-state="ok"'),state.wire);
+    assert(state.wire.includes('<ws:item selector="button#save">Save</ws:item>'),state.wire);
+    await page.locator('.wsc-capture-label').click();
+    await page.locator('.bpc-pop[data-kind="capture-note"]').waitFor({state:'visible'});
+    assert.equal(await page.locator('.bpc-content .capture-note-state').getAttribute('data-lineage'),'ok');
+    assert.equal(await page.locator('.bpc-content .capture-note-context').evaluate(n => n.lastChild.textContent),'html > body > main');
+    assert.deepEqual(await page.locator('.bpc-content .capture-note-items > li').evaluateAll(ns => ns.map(n =>
+      [n.querySelector('.capture-note-selector').textContent,n.querySelector('.capture-note-excerpt').textContent])),
+      [['button#save','Save'],['a#help','Help']]);
+    assert.equal(await page.locator('.bpc-content .capture-note-flags').count(),1);
+    await page.locator('.bpc-input').press('Escape');
+    // "ok" with neither a valid projection nor a legacy lineage is refused.
+    for (const spec of [{card:'window',lineageState:'ok'},{card:'window',lineageState:'ok',projection:{v:2}},
+      {card:'frame',lineage:null,lineageState:'ok'},{card:'frame',lineage:null,lineageState:'ok',projection:{v:1}}]) {
+      state=await page.evaluate(spec => {
+        captureTest.clear(); const base=spec.card==='window'?windowSpec:{};
+        return {result:addCapture({...base,...spec}),rows:ctext.wsc.snapshot().length};
+      },spec);
+      assert.deepEqual(state,{result:{ok:false,reason:'invalid'},rows:0},JSON.stringify(spec));
+    }
+    // Frame no-host causes and lineage outcomes are accepted as sent.
+    for (const [raster,lineageState] of [['older-shell','empty'],['secondary-window','timeout'],['unavailable','unavailable'],['capture-failed','empty']]) {
+      state=await page.evaluate(([raster,lineageState]) => {
+        captureTest.clear(); const result=addCapture({image:null,raster,lineage:null,lineageState});
+        return {result:result.ok,wire:captureTest.inlineSend().text};
+      },[raster,lineageState]);
+      assert(state.result,raster); assert(state.wire.includes('raster="'+raster+'" lineage-state="'+lineageState+'"'),state.wire);
+    }
+    await page.locator('.wsc-capture-label').click();
+    await page.locator('.bpc-pop[data-kind="capture-note"]').waitFor({state:'visible'});
+    assert.equal(await page.locator('.bpc-content .capture-note-fallback').getAttribute('data-raster'),'capture-failed');
+    assert.equal(await page.locator('.bpc-content .capture-note-state').getAttribute('data-lineage'),'empty');
+    assert.equal(await page.locator('.bpc-content .capture-note-items').count(),0);
+    await page.locator('.bpc-input').press('Escape');
+    // The protected-store control below needs the camera-era window fixture.
+    await page.evaluate(() => { captureTest.clear(); addCapture(windowSpec); });
     state=await page.evaluate(async () => {
       if (!await wsSaveSessionDraft()) throw new Error('window fixture did not commit');
       const before=await captureTest.protectedRow(),draft=captureTest.snapshot().d;
