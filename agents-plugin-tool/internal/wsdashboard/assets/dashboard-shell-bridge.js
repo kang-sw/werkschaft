@@ -544,12 +544,24 @@
         var mo = new MutationObserver(queue);
         if (top) new MutationObserver(queueHead).observe(top, { subtree: true, childList: true, attributes: true, characterData: true });
         mo.observe(root, { attributes: true, attributeFilter: ["style", "data-pincol"] });
-        mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["open", "hidden", "class"] });
+        mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
         // A second observe() of the same node on one observer replaces its
         // options, so the body's direct children (a popover appended already
         // shown) need their own observer.
-        new MutationObserver(function () { bindToastObserver(); queue(); }).observe(doc.body, { childList: true });
+        new MutationObserver(function () { bindToastObserver(); bindModalBack(); queue(); }).observe(doc.body, { childList: true });
         bindToastObserver();
+        // The session telemetry modal opens by a class toggle, which the
+        // body's open/hidden filter misses; watch only that backdrop's class
+        // (not every class change on the page).
+        var modalObserver = new MutationObserver(queue);
+        function bindModalBack() {
+          q(".ssu-back").forEach(function (el) {
+            if (el.__wsDimBound) return;
+            el.__wsDimBound = true;
+            modalObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+          });
+        }
+        bindModalBack();
       }
       window.addEventListener("resize", queueHead);
       window.addEventListener("scroll", function () { send("scroll", { y: Math.round(window.scrollY) }); });

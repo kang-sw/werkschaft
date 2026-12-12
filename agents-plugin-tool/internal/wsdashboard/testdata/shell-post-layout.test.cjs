@@ -235,4 +235,39 @@ for (const mode of ['absent', false, true]) {
   }
 }
 
+// Session telemetry modal: its backdrop opens by a class toggle. Only that
+// backdrop's class is observed; unrelated class churn queues nothing.
+{
+  const bodyChildren = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.childList && !opts.subtree));
+  assert.ok(bodyChildren, 'body child-list observer exists');
+  const modalObs = c.observers.find(o => o.nodes.length === 0 || o.nodes.every(([, opts]) => opts && opts.attributeFilter && opts.attributeFilter.length === 1 && opts.attributeFilter[0] === 'class'));
+  assert.ok(modalObs, 'modal class observer exists');
+  run('flush(); reads = []; writes = [];');
+  const back = {getClientRects: () => [{}]};
+  run('overlays = [];');
+  c.overlays.push(back);
+  bodyChildren.fn([]); // the modal is appended to body
+  run('flush();');
+  const watched = modalObs.nodes.find(([n]) => n === back);
+  assert.ok(watched, 'the appended .ssu-back is observed');
+  assert.deepEqual(Array.from(watched[1].attributeFilter), ['class']);
+  assert.equal(watched[1].subtree, undefined, 'only the backdrop itself, no subtree');
+  bodyChildren.fn([]); run('flush();');
+  assert.equal(modalObs.nodes.filter(([n]) => n === back).length, 1, 'a backdrop is bound once');
+  // Unrelated class churn never reaches post: the body attribute observer has no class filter.
+  const bodyAttr = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter));
+  assert.ok(!Array.from(bodyAttr.nodes.find(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter)[1].attributeFilter).includes('class'));
+  assert.equal(c.frames.size, 0, 'nothing queued by unrelated class changes');
+  // Open: the class toggle schedules one post whose dim is the backdrop alpha.
+  modalObs.fn([]); modalObs.fn([]);
+  assert.equal(c.frames.size, 1, 'open toggle schedules one frame');
+  run('flush();');
+  assert.equal(run('posts[posts.length - 1][1].dim'), 0.5, 'open .ssu-back dims the shell');
+  assert.ok(Array.from(c.overlaySelectors).some(s => s.includes('.ssu-back.open')), 'dim() queries .ssu-back.open');
+  // Close: the backdrop leaves the open set, dim clears.
+  run('overlays = [];');
+  modalObs.fn([]); run('flush();');
+  assert.equal(run('posts[posts.length - 1][1].dim'), 0, 'closing clears the dim');
+}
+
 console.log('shell post layout: cached header, closed-overlay fast path, frame coalescing and open/close geometry passed');
