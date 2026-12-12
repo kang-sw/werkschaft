@@ -506,6 +506,9 @@
     "261212-bug-audit-readpage-archive-storm-and-raw-cap-trap": {
       "registered_at": "2026-12-12T04:56:12Z"
     },
+    "261212-bug-daemon-hotpath-cache-alloc-and-tracker-poll": {
+      "registered_at": "2026-12-12T04:56:14Z"
+    },
     "261212-bug-whiteboard-scroll-and-switch-layout-batching": {
       "registered_at": "2026-12-12T03:26:51Z",
       "lease": {
