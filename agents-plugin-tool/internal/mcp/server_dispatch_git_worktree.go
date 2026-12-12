@@ -62,7 +62,7 @@ func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) re
 		// control bytes inflate up to 6x when encoded) until the compact
 		// result encoding fits; a JSON string is strictly smaller than that
 		// encoding, so the text branch is bounded by the same call. The
-		// truncated fields point the caller at paths or mode="stat".
+		// truncation notice suggests alternatives based on mode and path count.
 		result = wsgit.TruncateDiffResult(result)
 	}
 	if wantsJSON(args) {
