@@ -388,3 +388,80 @@ func TestLiveRingSessionSeedsRetainedCallIDs(t *testing.T) {
 		})
 	}
 }
+
+// Intake returns only after completed calls have reached the synchronous ring barrier.
+func TestLiveRingClaudeRunningCalls(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			f := ringBarrierFixture(t)
+			batch := ringBarrierBatch(1, "first", "second")
+			calls := batch["calls"].([]any)
+			delete(batch, "endedAt")
+			delete(calls[1].(map[string]any), "endedAt")
+			batch["running"] = map[string]any{"toolName": "Read", "startedAt": 100, "done": 1, "othersRunning": 0}
+			batch["usage"] = map[string]any{"input": 5, "output": 60}
+			if legacy {
+				delete(batch, "calls")
+			}
+			send := func() {
+				t.Helper()
+				got := intake(t, f.server, f.keyA, map[string]any{"kind": "agent", "batches": []any{batch}})
+				if !strings.HasPrefix(got, "ok: 1 of 1 events applied") {
+					t.Fatal(got)
+				}
+			}
+			send()
+			dir := f.sessionDir(f.replyA)
+			records := readLiveRing(t, dir)
+			if legacy {
+				if len(records) != 0 {
+					t.Fatalf("legacy running ring = %+v", records)
+				}
+			} else {
+				ringBarrierWant(t, dir, "first")
+				ls := f.server.live.existing(f.keyA)
+				ls.mu.Lock()
+				snap := ls.state.Snapshot(250)
+				ls.mu.Unlock()
+				gap := snap.Lead.ToolGap
+				if gap == nil || gap.Calls != 1 || len(gap.Batches) != 1 || len(gap.Batches[0].CallArgs) != 1 || gap.Batches[0].CallArgs[0].ID != "second" {
+					t.Fatalf("in-flight snapshot = %+v", gap)
+				}
+			}
+			batch["endedAt"] = 300
+			delete(batch, "running")
+			calls[1].(map[string]any)["endedAt"] = 250
+			if legacy {
+				for _, c := range calls {
+					delete(c.(map[string]any), "id")
+					c.(map[string]any)["argsPreview"] = "file_path: test"
+				}
+			}
+			batch["calls"] = calls
+			send()
+			send() // Replayed ended batches must not duplicate either call or usage.
+			records = readLiveRing(t, dir)
+			if len(records) != 2 {
+				t.Fatalf("ended ring = %+v", records)
+			}
+			usageEntries := 0
+			for _, rec := range records {
+				if rec.Kind != wslive.RingTools || rec.Tools == nil || rec.Tools.Calls != 1 {
+					t.Fatalf("not a single-call entry: %+v", rec)
+				}
+				if rec.Tools.Usage != nil {
+					usageEntries++
+					if rec.Tools.Usage.Input != 5 || rec.Tools.Usage.Output != 60 {
+						t.Fatalf("usage = %+v", rec.Tools.Usage)
+					}
+				}
+			}
+			if usageEntries != 1 {
+				t.Fatalf("usage entries = %d", usageEntries)
+			}
+			if !legacy {
+				ringBarrierWant(t, dir, "first", "second")
+			}
+		})
+	}
+}

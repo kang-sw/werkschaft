@@ -125,7 +125,7 @@ async function started(opts: { key?: string | undefined } = {}) {
 const kinds = (events: DashboardEvent[]) => events.map((e) => e.kind)
 const lastLead = (events: DashboardEvent[]) => events.filter((e) => e.kind === 'agent' && e.agentId === undefined).at(-1)
 const lastAgent = (events: DashboardEvent[], id: string) => events.filter((e) => e.kind === 'agent' && e.agentId === id).at(-1)
-type View = { seq: number; toolNames: string[]; callCount: number; failed: number; endedAt?: number; running?: Record<string, unknown>; generating?: Record<string, unknown> }
+type View = { calls?: { id?: string; name: string; failed: boolean; endedAt?: number }[]; seq: number; toolNames: string[]; callCount: number; failed: number; endedAt?: number; running?: Record<string, unknown>; generating?: Record<string, unknown> }
 const batches = (e: DashboardEvent | undefined) => ((e?.batches as View[] | undefined) ?? [])
 
 describe('pure helpers', () => {
@@ -397,11 +397,11 @@ describe('the feed', () => {
       failed: 0,
       startedAt: expect.any(Number),
       endedAt: expect.any(Number),
-      calls: [{ name: 'Bash', startedAt: expect.any(Number), endedAt: expect.any(Number), failed: false, argsPreview: 'command: ls' }],
+      calls: [{ id: 'u1', name: 'Bash', startedAt: expect.any(Number), endedAt: expect.any(Number), failed: false, argsPreview: 'command: ls' }],
     })
   })
 
-  test('a finished batch carries each call\'s name, clocks, failed flag, and argument preview and the step\'s tokens; a running one neither', async () => {
+  test('a finished batch carries each call\'s name, clocks, failed flag, and argument preview and the step\'s tokens; including while running', async () => {
     const { h, dash, after } = await started()
     dash.turnStarted(undefined)
     dash.stepBegan(undefined, 't/0')
@@ -423,19 +423,38 @@ describe('the feed', () => {
     })
     let view = batches(lastLead(events))[0] as View & { calls?: unknown; usage?: unknown }
     expect(view.running).toBeDefined()
-    expect(view.calls).toBeUndefined()
-    expect(view.usage).toBeUndefined()
+    expect(view.calls).toEqual([
+      { id: 'u1', name: 'Read', startedAt: t0, endedAt: t0, failed: false, argsPreview: 'file_path: /secret' },
+      { id: 'u2', name: 'Read', startedAt: t0, endedAt: t0, failed: true },
+      { id: 'u3', name: 'Bash', startedAt: t0, failed: false, argsPreview: 'command: rm -rf x' },
+    ])
+    expect(view.running).toEqual({ toolName: 'Bash', argsPreview: 'command: rm -rf x', startedAt: t0, done: 2, othersRunning: 0 })
+    expect(view.usage).toEqual({ input: 5, output: 60, cacheRead: 9000, cacheWrite: 0 })
     h.now += 700
     const t3 = h.now
     events = await after(() => dash.toolEnded(undefined, 'u3', false))
     view = batches(lastLead(events))[0] as View & { calls?: unknown; usage?: unknown }
     // A call with no arguments sends no preview, so the server's row stays as an older adapter's.
     expect(view.calls).toEqual([
-      { name: 'Read', startedAt: t0, endedAt: t0, failed: false, argsPreview: 'file_path: /secret' },
-      { name: 'Read', startedAt: t0, endedAt: t0, failed: true },
-      { name: 'Bash', startedAt: t0, endedAt: t3, failed: false, argsPreview: 'command: rm -rf x' },
+      { id: 'u1', name: 'Read', startedAt: t0, endedAt: t0, failed: false, argsPreview: 'file_path: /secret' },
+      { id: 'u2', name: 'Read', startedAt: t0, endedAt: t0, failed: true },
+      { id: 'u3', name: 'Bash', startedAt: t0, endedAt: t3, failed: false, argsPreview: 'command: rm -rf x' },
     ])
     expect(view.usage).toEqual({ input: 5, output: 60, cacheRead: 9000, cacheWrite: 0 })
+  })
+
+  test('unsafe call IDs are omitted without changing call order', async () => {
+    const { dash, after } = await started()
+    dash.turnStarted(undefined)
+    dash.stepBegan(undefined, 'ids')
+    const ids = ['safe', 'x'.repeat(256), '', 'sha256:abc', 'x'.repeat(257), 'é', String.fromCharCode(10), '"', String.fromCharCode(92), '<', '>', '&']
+    const events = await after(() => {
+      ids.forEach((id, i) => dash.toolBegan(undefined, id, 'T' + i, {}))
+    })
+    const calls = batches(lastLead(events))[0]?.calls
+    expect(calls?.map((c) => c.name)).toEqual(ids.map((_, i) => 'T' + i))
+    expect(calls?.map((c) => c.id)).toEqual(['safe', 'x'.repeat(256), ...ids.slice(2).map(() => undefined)])
+    expect(calls?.every((c) => !c.failed && c.endedAt === undefined)).toBe(true)
   })
 
   test('a finished call\'s argument preview is capped like the running one and never carries a session key', async () => {
