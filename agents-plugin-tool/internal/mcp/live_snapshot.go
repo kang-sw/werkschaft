@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -186,7 +187,8 @@ type liveSession struct {
 	// again and the hub replaces it on the next intake.
 	stopped bool
 	// admitted is attachment-scoped proof; stop/finish revoke it.
-	admitted bool
+	admitted     bool
+	rowAdmission *atomic.Bool
 	// The hosted flush clock: dirty reports a change since the last file
 	// write, flushNow a turn end since it, and lastFlush is its time.
 	dirty, flushNow bool
@@ -652,15 +654,36 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 	return toolTextResponse(id, b.String(), nil)
 }
 
+// admitLiveSession uses the hosting daemon's serialization directly rather
+// than sending an HTTP request back to that same daemon.
+func (s *Server) admitLiveSession(dir, key string) error {
+	if s.registrationAdmission(key, dir) != nil {
+		return nil
+	}
+	if host, ok := s.live.host.(interface {
+		PromoteSession(context.Context, string) (bool, error)
+	}); ok {
+		_, err := host.PromoteSession(context.Background(), wsmailbox.ReplyID(key))
+		return err
+	}
+	return currentLiveSeams().admit(context.Background(), filepath.Dir(filepath.Dir(dir)), wsmailbox.ReplyID(key), sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent})
+}
+
 // attachLiveSession obtains admission before any registration lock or ring slot
 // can create hot storage. Subsequent batches reuse the attached generation.
 func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSession, bool, error) {
 	s.live.attachMu.Lock()
 	defer s.live.attachMu.Unlock()
 	old := s.live.existing(key)
+	if old != nil && !old.hasAdmission() {
+		old.stop()
+	}
+	proof := s.registrationAdmission(key, dir)
 	if old == nil || old.dir != dir || old.isStopped() || !old.hasAdmission() {
-		if err := currentLiveSeams().admit(context.Background(), filepath.Dir(filepath.Dir(dir)), wsmailbox.ReplyID(key), sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
-			return nil, false, err
+		if proof == nil {
+			if err := s.admitLiveSession(dir, key); err != nil {
+				return nil, false, err
+			}
 		}
 	}
 	var releaseRow func()
@@ -681,6 +704,9 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 	}
 	ls, created := s.live.session(key, dir, entry.root, func() { s.dashboardNudge(key) }, func() bool { return s.liveSessionActive(key, dir) }, s.debugEvent)
 	if created {
+		ls.mu.Lock()
+		ls.rowAdmission = proof
+		ls.mu.Unlock()
 		if s.summaryCapable(ls) {
 			ls.owner = func() (func(), error) { return s.lockSummaryOwner(ls) }
 			ls.publish = func(snap wslive.Snapshot) { s.publishSummaryOwned(ls, snap) }
@@ -696,12 +722,15 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 func (ls *liveSession) hasAdmission() bool {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	return ls.admitted
+	return ls.admitted && (ls.rowAdmission == nil || ls.rowAdmission.Load())
 }
 
 func (ls *liveSession) revokeAdmission() {
 	ls.mu.Lock()
 	ls.admitted = false
+	if ls.rowAdmission != nil {
+		ls.rowAdmission.Store(false)
+	}
 	ls.mu.Unlock()
 }
 
@@ -970,7 +999,7 @@ func (s *Server) appendLiveRing(sessionKey, dir string, slot wsdashboard.HostedS
 	// without an owning live attachment to revoke it.
 	attached := s.live.existing(sessionKey)
 	if attached == nil || attached.dir != dir || attached.isStopped() || !attached.hasAdmission() {
-		if err := currentLiveSeams().admit(context.Background(), filepath.Dir(filepath.Dir(dir)), wsmailbox.ReplyID(sessionKey), sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
+		if err := s.admitLiveSession(dir, sessionKey); err != nil {
 			s.debugEvent("dashboard.ring_admission_error", map[string]any{"error": err.Error()})
 			return false
 		}

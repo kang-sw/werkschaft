@@ -3,6 +3,11 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +16,7 @@ import (
 
 func TestLiveAdmissionBatchesAndReopen(t *testing.T) {
 	f := newLiveFixture(t, true)
+	revokeFixtureRegistrationAdmission(f)
 	fastLive(t, time.Hour)
 	var admissions atomic.Int32
 	previous := setLiveSeams(func(s *liveSeams) {
@@ -52,6 +58,7 @@ func TestLiveAdmissionBatchesAndReopen(t *testing.T) {
 
 func TestLiveAdmissionFailureDoesNotAttach(t *testing.T) {
 	f := newLiveFixture(t, true)
+	revokeFixtureRegistrationAdmission(f)
 	previous := setLiveSeams(func(s *liveSeams) {
 		s.admit = func(context.Context, string, string, ...sessionHotOptions) error {
 			return errors.New("admission refused")
@@ -69,6 +76,7 @@ func TestLiveAdmissionFailureDoesNotAttach(t *testing.T) {
 
 func TestLiveAdmissionSummaryCallbacksReuseProof(t *testing.T) {
 	f, _ := newSummaryIntakeFixture(t)
+	revokeFixtureRegistrationAdmission(f)
 	fastLive(t, time.Hour)
 	var admissions atomic.Int32
 	previous := setLiveSeams(func(s *liveSeams) {
@@ -107,6 +115,7 @@ func TestLiveAdmissionSummaryCallbacksReuseProof(t *testing.T) {
 
 func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
 	f := newLiveFixture(t, true)
+	revokeFixtureRegistrationAdmission(f)
 	fastLive(t, time.Hour)
 	var admissions, writes atomic.Int32
 	refused := true
@@ -151,5 +160,97 @@ func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
 	}
 	if admissions.Load() != before+1 {
 		t.Fatal("stopped attachment retained ring proof")
+	}
+}
+
+func TestLiveAdmissionFullyHangingDaemonWaitsOncePerAttachment(t *testing.T) {
+	f := newLiveFixture(t, true)
+	revokeFixtureRegistrationAdmission(f)
+	fastLive(t, time.Hour)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	daemon := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+		<-release
+	}))
+	defer daemon.Close()
+	defer close(release)
+	ep := wsdashboard.Endpoint{PID: os.Getpid(), Token: "test"}
+	if _, err := fmt.Sscanf(daemon.URL, "http://127.0.0.1:%d", &ep.Port); err != nil {
+		t.Fatal(err)
+	}
+	f.server.endpoint = func() (wsdashboard.Endpoint, bool) { return ep, true }
+	entry, ok := f.server.intakeSession(f.keyA)
+	if !ok {
+		t.Fatal("missing fixture session")
+	}
+	dir := f.sessionDir(f.replyA)
+	for generation := 0; generation < 2; generation++ {
+		before := calls.Load()
+		start := time.Now()
+		// Exercise registration followed by ring attachment within one continuous
+		// server lifecycle, without callToolWithKey's per-call teardown.
+		f.server.dashboardTouch(f.keyA, f.root, false)
+		ls, _, err := f.server.attachLiveSession(f.keyA, dir, entry)
+		elapsed := time.Since(start)
+		if err != nil || ls == nil {
+			t.Fatalf("attachment failed: %v", err)
+		}
+		// The production admission deadline is 2s; allow 1s scheduler overhead.
+		if elapsed > 3*time.Second {
+			t.Fatalf("registration + attachment took %v, want one 2s admission budget", elapsed)
+		}
+		after := calls.Load()
+		if after-before != 1 {
+			t.Fatalf("attachment used %d HTTP requests, want one hanging request", after-before)
+		}
+		for i := 0; i < 20; i++ {
+			got, created, err := f.server.attachLiveSession(f.keyA, dir, entry)
+			if err != nil || got != ls || created {
+				t.Fatalf("batch attachment changed: %v", err)
+			}
+		}
+		if calls.Load() != after {
+			t.Fatal("attached batches repeated hanging admission")
+		}
+		ls.stop()
+	}
+}
+
+func revokeFixtureRegistrationAdmission(f liveFixture) {
+	if proof := f.server.registrationAdmission(f.keyA, f.sessionDir(f.replyA)); proof != nil {
+		proof.Store(false)
+	}
+}
+
+type admissionLiveHost struct {
+	fakeLiveHost
+	promotes atomic.Int32
+}
+
+func (h *admissionLiveHost) PromoteSession(context.Context, string) (bool, error) {
+	h.promotes.Add(1)
+	return false, nil
+}
+func TestLiveAdmissionUsesInProcessHost(t *testing.T) {
+	f := newLiveFixture(t, true)
+	revokeFixtureRegistrationAdmission(f)
+	fastLive(t, time.Hour)
+	host := &admissionLiveHost{fakeLiveHost: fakeLiveHost{serve: true}}
+	f.server.live.host = host
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error {
+			t.Error("in-process host used HTTP admission")
+			return errors.New("unexpected HTTP admission")
+		}
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	for i := 0; i < 20; i++ {
+		if out := intake(t, f.server, f.keyA); !strings.Contains(out, "ok:") {
+			t.Fatal(out)
+		}
+	}
+	if got := host.promotes.Load(); got != 1 {
+		t.Fatalf("in-process admissions = %d, want 1", got)
 	}
 }
