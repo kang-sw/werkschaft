@@ -51,9 +51,8 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
             "equals the single checkout's `HEAD`",
             "`Stamp: track`",
             "Sequence later review-track merges",
-            "never refuse them",
-            'worktree.acquire(base: <landed SHA>, profile: "full", target_branch: <fresh scratch branch naming the SHA>, format: "json")',
-            "verify the returned `head` equals `<landed SHA>`",
+            'worktree.acquire(base: <range head>, profile: "full", target_branch: <fresh scratch branch naming the SHA>, format: "json")',
+            "verify the returned `head` equals `<range head>`",
             "launch-failure stop",
             "`worktree: <path>`",
             "`Stamp: return`",
@@ -68,10 +67,14 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
             "at most one official immediate sweep per review track",
             "whiteboard.update",
             "status visibility, not an escalation",
+            "if `whiteboard.update` is unavailable, keep the in-flight record in the agenda instead",
+            "clear that record when the sweep's stamp commits or when the user resolves or abandons its stop",
+            "Commit the handler-written ledger before escalating any handler-outcome stop",
+            "the ledger on the current track tip before escalating the handler-outcome stop",
             "launch nothing and are not recorded as pending",
             "holds the slot until the user resolves it",
             "**Re-review**",
-            "append them in order via `{{.McpNamespace}}/review.stamp`",
+            "append each returned line in order via `{{.McpNamespace}}/review.stamp`",
             "(pinned full SHAs) in the review-track checkout",
             "`{{.McpNamespace}}/git.commit` the ledger on the current track tip",
             "`review.stamp` or `git.commit` refusal is a stop",
@@ -103,6 +106,9 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
             "`Release gate: yes`",
             "waits for that sweep to stamp or stop",
             "reviews from the resulting frontier",
+            "After a stop, the gate proceeds on the user's reply",
+            "its range from the unchanged frontier replaces the stopped sweep",
+            "clear that sweep's slot and in-flight record and release any pooled checkout it holds",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, sweep)
@@ -111,7 +117,7 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
         for phrase in (
             "immediate sweep is in flight on the review track",
             "report the wait in your ship reply",
-            "resulting frontier once that sweep stamps or stops",
+            "(`{{.SkillNamespace}}:lead-review` waits for it)",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, ship_gate)
@@ -125,7 +131,7 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
             "later report is still processed",
             "one more 7200 s bound",
             "host restore finding an immediate sweep in flight with a live handler is a stall stop",
-            "On a capability miss (no `agent.spawn_batch`)",
+            "Without `agent.spawn_batch` (not advertised or a capability miss)",
             "use **Bundled launch**",
             "full stop escalation per `### User alerts and alarms`",
             "this sweep has no stall bound",
@@ -133,6 +139,20 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, sweep)
+
+    def test_stall_batch_sentences_are_hosted_only(self):
+        source = playbook_source("lead-review")
+        lines = source.splitlines()
+        start_marker = "<!-- ws:hosted-only:start -->"
+        end_marker = "<!-- ws:hosted-only:end -->"
+        self.assertIn(start_marker, lines)
+        self.assertIn(end_marker, lines)
+        start = source.index(start_marker)
+        end = source.index(end_marker, start)
+        block = source[start:end]
+        self.assertIn("agent.spawn_batch(collect: true, timeout_sec: 7200)", block)
+        self.assertIn("A host restore finding an immediate sweep in flight with a live handler is a stall stop.", block)
+        self.assertNotIn("agent.spawn_batch(collect: true, timeout_sec: 7200)", source[:start] + source[end:])
 
     def test_review_handler_stamp_return_no_stamp_and_ordered_lines(self):
         intro = section_text("review-handler", "# Review Handler", "## Inputs")
@@ -201,15 +221,15 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
     def test_lead_workflow_manual_a3_stops_and_non_stops(self):
         alerts = section_text("lead-workflow-manual", "### User alerts and alarms", "### Peer leads")
         for phrase in (
-            "**Stops (sweep or merge):**",
+            "**Stops (immediate sweep or any `git.merge`):**",
             "launch failure (`worktree.acquire` error, pool exhaustion, lease-head mismatch, or refused spawn)",
-            "handler outcome other than `clear` (`fix`, `judgment`, `ask-user`, or `blocked`",
+            "a handler report other than `status: done` with `outcome: clear` (`fix`, `judgment`, `ask-user`, or `blocked`",
             "suite failure, `not-run`, runner timeout/cancellation, or coverage gap",
             "handler loss (turn ended without a well-formed report or child found inactive without a report, including on host restore)",
             "`review.stamp` or `git.commit` refusal",
             "`review_watermark_diverged`",
             "any `git.merge` status other than `merged`",
-            "a sweep stall (`### Immediate sweep`)",
+            "a sweep stall per `{{.SkillNamespace}}:lead-review` (`### Immediate sweep`)",
             "**Not stops:**",
             "handoff arriving while a sweep is in flight",
             "serial merge sequenced after its sweep",
@@ -229,7 +249,7 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
             "state the stop, the reason, and which surface failed with its error in the turn-end message",
             "Agenda or notes never count as escalation",
             "never continue as if escalated",
-            "Workers and handlers report to their lead and never call `session.call_user`.",
+            "Any other agent reports the stop to its lead.",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, alerts)

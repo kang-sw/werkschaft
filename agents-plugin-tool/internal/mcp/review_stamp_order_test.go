@@ -47,7 +47,19 @@ func TestReviewStampOrdering(t *testing.T) {
 					t.Fatalf("want %q: %s", want, out)
 				}
 				if strings.Contains(want, "refused") {
-					for _, recovery := range []string{"re-running the sweep from the current frontier", "review.marker", "user's approval", "debt-reset bootstrap", "nothing written"} {
+					hints := map[string]string{
+						"superseded":                    "The frontier already covers this head; drop this stamp.",
+						"off-track":                     "Stamp from the review-track checkout whose HEAD contains this head.",
+						"gap":                           "Re-run the sweep from the current frontier (review.marker shows it).",
+						"diverged":                      "Re-run the sweep from the current frontier (review.marker shows it).",
+						"frontier-regressing bootstrap": "Bootstrap at or after the frontier head.",
+						"unresolvable object":           "Make the object and ledger locally readable, then retry, or re-run the sweep from the current frontier (review.marker shows it).",
+					}
+					hint := hints[strings.TrimPrefix(want, "review.stamp refused: ")]
+					if hint == "" {
+						t.Fatalf("missing hint for %q", want)
+					}
+					for _, recovery := range []string{hint, "Otherwise, only on the user's approval, record a debt-reset bootstrap: review.stamp(base: <frontier head>, head: <track tip>, verdict: \"bootstrap\", ref: \"debt-reset\").", "nothing written"} {
 						if !strings.Contains(out, recovery) {
 							t.Fatalf("missing recovery %q: %s", recovery, out)
 						}

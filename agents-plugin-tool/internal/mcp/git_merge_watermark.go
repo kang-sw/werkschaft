@@ -61,7 +61,7 @@ func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner
 		return &implMergeDiagnostic{
 			Code: "review_watermark_diverged", Classification: "advisory",
 			Reason:     fmt.Sprintf("Review watermark due after this merge landed, but ledger frontier head %s is not an ancestor of landed commit %s (rewritten or squashed history, or an uninspectable object); no sweep range can be stamped.", frontier, commit),
-			Resolution: fmt.Sprintf("Stop and ask the user. Only on their approval, record a debt-reset bootstrap with review.stamp(base: %s, head: %s, verdict: \"bootstrap\", ref: \"debt-reset\") on %s and commit it; a reset accepts the range unreviewed, including at the release gate. Merges are not refused.", frontier, commit, track),
+			Resolution: fmt.Sprintf("Stop and ask the user. Only on their approval, record a debt-reset bootstrap with review.stamp(base: %s, head: %s, verdict: \"bootstrap\", ref: \"debt-reset\") on %s and commit it; a reset accepts the range unreviewed, including at the release gate.", frontier, commit, track),
 		}
 	}
 	reason := fmt.Sprintf("Review watermark due after this merge landed: %d merges, %d net lines behind %s (thresholds: %d merges / %d lines).", status.MergesBehind, status.LinesBehind, track, status.MergesThreshold, status.LinesThreshold)
@@ -70,6 +70,6 @@ func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner
 	}
 	return &implMergeDiagnostic{
 		Code: "review_watermark_sweep", Classification: "advisory", Reason: reason,
-		Resolution: fmt.Sprintf("Run an immediate official range sweep over %s..%s now (full SHAs; %s is this merge). Serial: run lead-review over that range before the next review-track merge or commit. Parallel worktree mode: review a pooled worktree pinned at %s with Stamp: return while merges continue. Commit the ledger stamp on %s. Merges are not refused.", frontier, commit, commit, commit, track),
+		Resolution: fmt.Sprintf("Unless an immediate sweep is already in flight on %s (then launch nothing), run an immediate range sweep over %s..%s (full SHAs; %s is this merge). Serial: run lead-review over that range before the next review-track merge or commit. Parallel route or parallel-worktree mode: review a pooled worktree pinned at %s with Stamp: return while merges continue. Commit the ledger stamp on %s.", track, frontier, commit, commit, commit, track),
 	}
 }

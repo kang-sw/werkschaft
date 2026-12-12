@@ -13,7 +13,20 @@ import (
 // It never writes; BootstrapWith deliberately bypasses this stamp-only guard.
 func CheckStampOrder(ctx context.Context, runner wsgit.Runner, root string, e Entry) (duplicate bool, err error) {
 	refuse := func(shape string, detail any) (bool, error) {
-		return false, fmt.Errorf("review.stamp refused: %s (%v); nothing written. Recover by re-running the sweep from the current frontier (review.marker shows it) or, only on the user's approval, a debt-reset bootstrap stamp.", shape, detail)
+		hint := ""
+		switch shape {
+		case "superseded":
+			hint = "The frontier already covers this head; drop this stamp."
+		case "off-track":
+			hint = "Stamp from the review-track checkout whose HEAD contains this head."
+		case "gap", "diverged":
+			hint = "Re-run the sweep from the current frontier (review.marker shows it)."
+		case "frontier-regressing bootstrap":
+			hint = "Bootstrap at or after the frontier head."
+		case "unresolvable object":
+			hint = "Make the object and ledger locally readable, then retry, or re-run the sweep from the current frontier (review.marker shows it)."
+		}
+		return false, fmt.Errorf("review.stamp refused: %s (%v); nothing written. %s Otherwise, only on the user's approval, record a debt-reset bootstrap: review.stamp(base: <frontier head>, head: <track tip>, verdict: \"bootstrap\", ref: \"debt-reset\").", shape, detail, hint)
 	}
 	raw, err := os.ReadFile(LedgerPath(root))
 	if err != nil && !os.IsNotExist(err) {

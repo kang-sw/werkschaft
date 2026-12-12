@@ -181,7 +181,7 @@ func (s *CheckpointStatus) nudged(text string) {
 		return
 	}
 	if s.Mode == WatermarkNudge {
-		text = strings.Replace(text, "consider running a sweep", "run an immediate official range sweep now; merges into the review track are not refused", 1)
+		text = strings.Replace(text, "consider running a sweep", "run an immediate range sweep unless one is already in flight on this track", 1)
 	}
 	if s.Mode == WatermarkRequire {
 		text = strings.Replace(text, "consider running a sweep", "git.merge into the review track is refused; run a sweep", 1)

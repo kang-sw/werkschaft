@@ -569,12 +569,12 @@ func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
 	mustWrite(t, root, filepath.Join("ai-docs", "_review.local.md"), "## Checkpoint Nudge\nmerges: 2\nlines: 5000\nexclude: generated/**\n")
 
 	wantAdvisory := fmt.Sprintf(
-		"review watermark is 2 merges, 2 net lines behind main (thresholds: 2 merges / 5000 lines); run an immediate official range sweep now; merges into the review track are not refused (lead-review range: %s..main).",
+		"review watermark is 2 merges, 2 net lines behind main (thresholds: 2 merges / 5000 lines); run an immediate range sweep unless one is already in flight on this track (lead-review range: %s..main).",
 		frontierHead,
 	)
 
 	if mode == "require" {
-		wantAdvisory = strings.Replace(wantAdvisory, "run an immediate official range sweep now; merges into the review track are not refused", "git.merge into the review track is refused; run a sweep", 1)
+		wantAdvisory = strings.Replace(wantAdvisory, "run an immediate range sweep unless one is already in flight on this track", "git.merge into the review track is refused; run a sweep", 1)
 	}
 
 	stemStale := "260101-feat-review-watermark-parity-stale"
@@ -669,7 +669,7 @@ func TestReviewWatermarkNudgeEffectiveModes(t *testing.T) {
 				t.Fatalf("off=%s", text)
 			}
 		case "nudge":
-			if !strings.Contains(text, "run an immediate official range sweep now") {
+			if !strings.Contains(text, "run an immediate range sweep unless one is already in flight on this track") {
 				t.Fatalf("nudge=%s", text)
 			}
 		case "require":

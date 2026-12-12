@@ -46,7 +46,7 @@ func TestReviewMarkerWatermarkTextAndJSON(t *testing.T) {
 				}
 				want := prefix
 				if state == "due" && mode != "off" {
-					action := "run an immediate official range sweep now; merges into the review track are not refused"
+					action := "run an immediate range sweep unless one is already in flight on this track"
 					if mode == "require" {
 						action = "git.merge into the review track is refused; run a sweep"
 					}
@@ -102,7 +102,7 @@ func TestReviewMarkerWatermarkUsesCommittedTrackTip(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := callToolWithKey(t, server, 3, key, "review.marker", nil)
-	if !strings.Contains(text, "review-watermark:") || !strings.Contains(text, "run an immediate official range sweep now") || !strings.Contains(text, "behind main") {
+	if !strings.Contains(text, "review-watermark:") || !strings.Contains(text, "run an immediate range sweep unless one is already in flight on this track") || !strings.Contains(text, "behind main") {
 		t.Fatalf("committed track debt hidden by feature/working-tree frontier: %s", text)
 	}
 	bootstrap := callToolWithKey(t, server, 4, key, "review.marker", map[string]any{"bootstrap": true})

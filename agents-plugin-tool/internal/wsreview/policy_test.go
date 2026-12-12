@@ -64,7 +64,7 @@ func TestCheckpointPolicyModesAndLegacy(t *testing.T) {
 					t.Fatalf("off nudged: %+v", st)
 				}
 			} else if mode == WatermarkNudge {
-				if !strings.Contains(text, "run an immediate official range sweep now") || strings.Contains(text, "debt-reset") {
+				if !strings.Contains(text, "run an immediate range sweep unless one is already in flight on this track") || strings.Contains(text, "debt-reset") {
 					t.Fatalf("nudge=%s", text)
 				}
 			} else {

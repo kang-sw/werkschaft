@@ -195,7 +195,7 @@ func TestReviewLedgerEffectivePolicy(t *testing.T) {
 			if st.Nudge != (mode != "off") {
 				t.Fatalf("nudge=%+v", st)
 			}
-			if mode == "nudge" && !strings.Contains(st.NudgeText, "run an immediate official range sweep now") {
+			if mode == "nudge" && !strings.Contains(st.NudgeText, "run an immediate range sweep unless one is already in flight on this track") {
 				t.Fatalf("nudge=%+v", st)
 			}
 			if mode == "require" && !strings.Contains(st.NudgeText, "git.merge into the review track is refused") {
