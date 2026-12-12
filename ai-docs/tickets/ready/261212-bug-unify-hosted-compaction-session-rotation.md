@@ -130,6 +130,62 @@ request/coalesce
 - `go test -race -count=1 ./internal/wsagent/... ./internal/wscompact/... ./internal/mcp/...` (using `-timeout 40m` for `./internal/mcp/...`) passes with zero flakes.
 - `go vet ./...` passes cleanly.
 
+### Result (1f98cb9f45) - 2026-12-13
+
+Landed on `impl/develop/hurt-putt-ebook` (`b439a88497..1f98cb9f45`):
+- **Unified rotation (scope 1, 4)** in `645e484f97`.
+  - `compactIdle` now sets `req.rotate` for every summary-less ws-managed request.
+  - The role/trigger `wantsNativeFirst` split is gone.
+  - `ws/compact` reports ws-managed queuing for every ws-mode session.
+  - The dashboard `/compact` on a ws worker stages a direct rotation; ws leads keep their Stage-1 steer.
+  - Explicit `lead_mode=native` / `worker_mode=native` and durable Werk are unchanged.
+- **Static prompt dedup (scope 2)** in `645e484f97`.
+  - `restoreInstructionsText` returns no worker `c.systemPrompt` while `compactRotated`, because `startWorker` re-installs it.
+  - `coldRestartPendingAccountSlot` marks its restore as a fresh launch.
+  - Native-mode in-place compaction on a `PromptPersists=false` harness still re-sends the prompt.
+  - `wscompact` ring dialog reconstruction and `HasPostCutDelta` drop leading `<ws-restore>` scaffolding from prior recovery messages and keep any real input that follows.
+- **Native auto-compaction reconcile (scope 3)** in `4f934f23f3` and `082e15b2fa`, mainly `compaction_native_reconcile.go`.
+  - On a ws-managed session, a non-rotated `CompactEnd` no longer queues a restore or static prompt into the retained thread.
+  - It no longer drops a queued crossing request, and it does not bump `compactTurnRotations`.
+  - Instead it coalesces into or stages one `nativeReconcile` rotation at the earliest safe tool boundary (`cutAtToolBoundary` / `consumeCompactCut`), holding a worker's parent report while a continuation is owed.
+  - A natural or failed turn end drops only the resume intent that reconciliation itself added (`reconcileOwnsResume`); a caller's explicit `ws/compact` resume survives.
+  - Uncuttable but steerable harnesses get one lean session-key note.
+  - Reconcile requests bypass the auto no-delta drop and a second Stage-1 steer, and let the queued rotation own pending account-slot replacement.
+- **Dead code removed** in `1f98cb9f45`: the now-unreachable native-first fallback machinery (`nativeCompactFallback`, `recoverNativeCompaction`, `stageNativeFallbackRotation`, `fromNativeNoShrink`, `withoutNewestRingCompact`, `compactRecoveryHold`). Lead `native_fallback_percent` Stage-1 deferral is kept.
+- **Tests (scope 5).**
+  - New:
+    - `TestWSWorkerSummarylessCompactRotatesAcrossHarnesses` (Codex/Claude/AGY/Pi-RPC)
+    - `TestNativeWorkerModeInPlaceCompactionResendsStaticPrompt`
+    - `TestWSLeadAutoCompactionRotates`
+    - `TestWSManualLeadSummarylessCompactRotates`
+    - `TestWSWorkerDashboardCompactRotates`
+    - `TestColdRestartAccountSlotNoStaticPromptDuplication`
+    - `TestWSRotationPreservesNestedToolEnvelopeCut`
+    - `TestWSRotationCommitsPendingAccountSlot`
+    - `TestWSRotationDeliversMailArrivingDuringRotation`
+    - `TestRingDialogExcludesPriorRecoveryMessages`
+    - the `TestWSNativeAutoCompaction*` family (mid-turn single rotation, natural end without resume, coalescing, lean note, coalesced explicit resume survives)
+    - `TestNativeModeAutoCompactionStillRestoresInPlace`
+    - `TestWSUsageDropCompactionSchedulesRotation`
+  - Native-first-only tests were rewritten for direct rotation or pinned to explicit native mode.
+  - Tests asserting only removed behavior were deleted: `TestCompactionNativeDuplicateSummaryPreservesRecovery`, `TestCompactionNativeRecoveryCompanionCrashNotification`, `TestCompactionNativeResetClearsFallback`, and native-first timeout/EOF/holder-exit subcases.
+
+Verification:
+- `go build ./...` and `go vet ./...` (module-wide, from `agents-plugin-tool/`) are clean. `TestTestwaitRatchet` passes. Every named test passes in isolation.
+- `go test -race -count=1 -parallel 4 -timeout 40m -skip '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent/... ./internal/wscompact/...`: `wscompact` ok (125s).
+- `wsagent` (348s) had one failure, `TestDeleteIdleWorktreeExecJobs`, which is unchanged on this branch. Its forked `git config` child hit a ThreadSanitizer runtime `CHECK failed` (`tsan_rtl.cpp:94`) and exited 66. It passes `-race -count=5` in isolation.
+- No `DATA RACE` reports.
+
+Known pre-existing exceptions, outside this ticket:
+- `TestCommonCodeHasNoHarnessNameBranch` already fails on base: the `"pi:"` reseed lookup in `spawn_live.go` from `b9469c415c` exceeds its allowlist. It is skipped by the upstream lead's instruction; that test and `spawn_live.go`'s literals are left untouched. The c29c0d27d9 allowlist bump was reverted in 6964820641.
+- Full default-parallel `wsagent` race runs can hang on the darwin `forkExec` + `wsstate.CloneProjectDir` mutex stall. That is fixed separately on `impl/develop/fix-wsstate-clone-dir-mutex`, hence `-parallel 4`.
+- Isolated passes of `TestWerkInterruptAbortsTheTurnAndTheSessionStays` and `TestChildWaitingExpiryRetriesAfterFailedClose` were observed after one-off full-run failures.
+- `./internal/mcp/...` race is folded into the Phase 2 integrated run, because Phase 1 changed no `internal/mcp` files.
+
+Decisions:
+- T0: only runtime-only request flags (`nativeReconcile`, `reconcileOwnsResume`); no new persisted fields or arguments.
+- Real native `CompactEnd` events keep `cmpCount` / `cmpLast` telemetry.
+
 ### Phase 2: Post-Rotation Floor Warning Counter, Restore Budget, and Observability
 
 Builds sequentially on Phase 1's unified rotation pipeline to close the remaining runaway-token vectors without adding redundant multi-cycle floor-rise state machines.
