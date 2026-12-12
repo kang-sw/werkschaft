@@ -40,7 +40,11 @@ func HasPostCutDelta(records []wslive.RingRecord) bool {
 		e := rec.RingEntry
 		switch e.Kind {
 		case wslive.RingUser, wslive.RingReply:
-			if strings.TrimSpace(e.Text) != "" {
+			text := e.Text
+			if e.Kind == wslive.RingUser {
+				text = ringUserWithoutRestore(text)
+			}
+			if strings.TrimSpace(text) != "" {
 				return true
 			}
 		case wslive.RingTools:
@@ -112,6 +116,7 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 		case wslive.RingCompact:
 			lastReply = -1
 		case wslive.RingUser:
+			e.Text = ringUserWithoutRestore(e.Text)
 			observeText(e.Text, true)
 			if strings.TrimSpace(e.Text) != "" {
 				items = append(items, DialogItem{
@@ -243,4 +248,21 @@ func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogI
 		})
 	}
 	return items
+}
+
+// ringUserWithoutRestore removes prior recovery scaffolding before projecting
+// history. Keep any real input following the bundle; a truncated restore has
+// no remaining user input to recover.
+func ringUserWithoutRestore(text string) string {
+	for {
+		trimmed := strings.TrimSpace(text)
+		if !strings.HasPrefix(trimmed, "<ws-restore>") && !strings.HasPrefix(trimmed, "<ws-restore ") {
+			return text
+		}
+		_, tail, closed := strings.Cut(trimmed, "</ws-restore>")
+		if !closed {
+			return ""
+		}
+		text = strings.TrimSpace(tail)
+	}
 }

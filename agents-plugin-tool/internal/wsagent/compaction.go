@@ -393,7 +393,7 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 		dest.compactPending, dest.compactCutResume = req, false
 		dest.armCompactBoundary(req.selfQueued)
 		dest.publishCompaction(false)
-		usesRotation := lead != nil || forceRotate || (wsWorker && !dest.canNativeCompact())
+		usesRotation := lead != nil || forceRotate || dest.wsManagedCompaction()
 		if usesRotation {
 			out = CompactResult{"queued", "ws-managed compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
 		} else {
@@ -1132,7 +1132,7 @@ func (c *conv) compactIdle() bool {
 					c.releaseHeld()
 					return false
 				}
-				// Stage 1 steer failed to dispatch; fall through to Stage 2 native /compact.
+				// Stage 1 steer failed to dispatch; fall through to Stage 2 compaction.
 				req.stage1 = false
 			} else {
 				c.compactStage1Active = true
@@ -1170,20 +1170,10 @@ func (c *conv) compactIdle() bool {
 		c.compactOrigin = trigger
 		_, acceptsSummary := c.proc.(leadSummaryCompactor)
 		useNativeFirst := false
-		if !acceptsSummary && req.target == nil && !req.forceRotate && !pendingAccountSwitch && !pinnedAccountSwitch &&
-			c.wsManagedCompaction() && req.lead == nil {
-			wantsNativeFirst := c.wsManagedWorkerCompaction() || (c.wsManagedLeadCompaction() && req.auto)
-			if wantsNativeFirst && c.canNativeCompact() && !zeroDelta {
-				// Stage 1 fallback: try native compaction first while keeping
-				// the session alive; failure, timeout, exit, or no-shrink
-				// escalates to Stage 2 rotateExternalSession.
-				useNativeFirst = true
-				req.rotate = false
-			} else if !c.canNativeCompact() || (wantsNativeFirst && zeroDelta) {
-				// Bypass gate: backend lacks native compaction for this role,
-				// or zero post-cut delta skips native-first to rotate with carryover.
-				req.rotate = true
-			}
+		if !acceptsSummary && req.target == nil && req.lead == nil && c.wsManagedCompaction() {
+			// A fresh session installs static instructions once and keeps prior
+			// recovery messages out of the harness's retained native history.
+			req.rotate = true
 		}
 		if (req.lead != nil || req.rotate) && (!acceptsSummary || pendingAccountSwitch || pinnedAccountSwitch) {
 			rotated, err := c.rotateExternalSession(req, trigger)
@@ -2492,6 +2482,10 @@ func (c *conv) restoreInstructionsText() string {
 		if !c.compactRotated || !c.r.lifecycle(c.rec.Backend).ComposedLeadInstructions {
 			return c.leadManual(c.record())
 		}
+		return ""
+	}
+	// startWorker re-installs static instructions on every fresh launch.
+	if c.compactRotated {
 		return ""
 	}
 	if c.systemPrompt == "" && c.rec.SystemPrompt && c.dir != "" {
