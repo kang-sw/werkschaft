@@ -188,7 +188,7 @@ func scanSince(opts Options, since string, tickets bool) string {
 // queryScan handles default, path, and text-query modes: scan all of HEAD plus
 // every ticket, filter, rank, and group.
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
-	commits, truncated, err := scanCommits(ctx, runner, root, "", scanSince(opts, since, true))
+	commits, truncated, err := scanCommits(ctx, runner, root, "", scanSince(opts, since, true), scanPathspecs(opts))
 	if err != nil {
 		return Result{}, err
 	}
@@ -208,7 +208,7 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 
 // queryPickaxe handles pickaxe mode: a `git log -S` scan, commit records only.
 func queryPickaxe(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
-	commits, truncated, err := scanCommits(ctx, runner, root, opts.Pickaxe, scanSince(opts, since, false))
+	commits, truncated, err := scanCommits(ctx, runner, root, opts.Pickaxe, scanSince(opts, since, false), nil)
 	if err != nil {
 		return Result{}, err
 	}

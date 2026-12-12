@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createModel } from "./exec-hud-model.ts";
+import { attention as attentionOf, createModel, displayState } from "./exec-hud-model.ts";
 import type { Changes, ExecHudModel, Job, Scope } from "./exec-hud-model.ts";
 import { groupJobs, nextCrossingMs } from "./hud-exec-badges.ts";
 
@@ -31,7 +31,7 @@ function push(m: ExecHudModel, jobs: Job[], patch: Partial<Changes> = {}) {
 // Deliberately simple full-scan oracle: no production eligibility or ordering helpers.
 function reference(rows: readonly Job[], scope: Scope, now: number, dismissed: Set<string>, stopping: Set<string>) {
   const all = rows.filter(j => scope === "owner" || j.origin === "agent");
-  const attention = (j: Job) => j.state === "lost" || j.state === "failed" ||
+  const attention = (j: Job) => j.state === "lost" || j.state === "failed" || j.state === "timed_out" ||
     (j.state === "exited" && (j.exit_code !== 0 || j.signal != null)) ||
     (j.state === "running" && stopping.has(j.id)) ||
     (j.state === "stopped" && j.stopped_by_user && j.origin !== "user" && ["failed", "closed"].includes(j.stop_notice ?? ""));
@@ -334,6 +334,15 @@ test("folded severity excludes drawn failures and prefers attention then live ov
   assert.equal(liveLead.first!.id, "pin");
   assert.equal(liveLead.lead!.id, "live");
   assert.equal(liveLead.worst, null);
+});
+
+test("timed_out is its own attention-worthy display state and folds as a failure, not a warning", () => {
+  const timedOut = row("t", { state: "timed_out", ended_at: NOW - 1, error: "timed out after timeout_sec=30" });
+  assert.equal(displayState(timedOut), "timed_out");
+  assert.equal(attentionOf(timedOut), true);
+  assert.equal(seed("owner", [timedOut]).strip(NOW, 0, 0).worst, "fail");
+  const lost = row("l", { state: "lost", ended_at: NOW - 1 });
+  assert.equal(seed("owner", [lost]).strip(NOW, 0, 0).worst, "warn");
 });
 
 test("peek exposes selected sync completion without admitting it to ordinary order or strip", () => {

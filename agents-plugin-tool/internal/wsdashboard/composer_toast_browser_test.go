@@ -26,7 +26,11 @@ func composerFunc(t *testing.T, src, name string) string {
 	case "restoreHeld":
 		siblings = []string{"hasWindowCapture", "restoreWindowCaptureHeld", "windowCaptureProtectionReady"}
 	case "restoreHeldNow":
-		siblings = []string{"returnedWindowCaptureSlots"}
+		siblings = []string{"returnedWindowCaptureSlots", "returnedCaptureSlots"}
+	case "returnedWindowCaptureSlots":
+		siblings = []string{"returnedCaptureSlots"}
+	case "hasWindowCapture", "returnedCaptureSlots":
+		block = mustAsset(t, "dashboard-bundles.js") + block
 	}
 	for _, sibling := range siblings {
 		block = composerFunc(t, src, sibling) + block

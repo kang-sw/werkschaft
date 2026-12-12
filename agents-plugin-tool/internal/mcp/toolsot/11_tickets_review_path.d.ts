@@ -5,7 +5,7 @@ declare namespace ws {
      * Discovery paginated by offset and limit; ticket_stem alone resolves any status or errors.
      * @returnShape ({ stem: string; path: string; status: string; title?: string; parent?: string; related?: Record<string, string>; plans?: (string)[]; skeletons?: (string)[]; completed?: string; dropped?: string; result_present: boolean; unresolved_phases?: (string)[]; phases?: ({ heading: string; result_present: boolean; })[]; matching_snippets?: (string)[]; mentions_ticket_stem?: boolean; route_facts_present?: boolean; route_facts?: Record<string, string>; hidden?: boolean; blocked_by?: (string)[]; dispatch_blocked?: { blocking_stem: string; reason: string; }; blocked_headings?: (string)[]; assignee?: (string)[]; assignee_gate?: { current_email?: string; assign_any: boolean; assigned_to_current: boolean; warning?: string; }; ownership?: { level: string; email?: string; track?: string; worktree?: string; phase?: string; touched_at?: string; impl_branch?: string; impl_branch_exists?: boolean; lease_stale?: boolean; provisional?: boolean; origin_closed?: boolean; index_state?: string; cache_age_seconds?: number; }; })[] | { stem: string; path: string; status: string; title?: string; parent?: string; related?: Record<string, string>; plans?: (string)[]; skeletons?: (string)[]; completed?: string; dropped?: string; result_present: boolean; unresolved_phases?: (string)[]; phases?: ({ heading: string; result_present: boolean; })[]; matching_snippets?: (string)[]; mentions_ticket_stem?: boolean; route_facts_present?: boolean; route_facts?: Record<string, string>; hidden?: boolean; blocked_by?: (string)[]; dispatch_blocked?: { blocking_stem: string; reason: string; }; blocked_headings?: (string)[]; assignee?: (string)[]; assignee_gate?: { current_email?: string; assign_any: boolean; assigned_to_current: boolean; warning?: string; }; ownership?: { level: string; email?: string; track?: string; worktree?: string; phase?: string; touched_at?: string; impl_branch?: string; impl_branch_exists?: boolean; lease_stale?: boolean; provisional?: boolean; origin_closed?: boolean; index_state?: string; cache_age_seconds?: number; }; }
      * @tier 1
-     * @brief Find tickets; ticket_stem alone resolves any status.
+     * @brief Find tickets; ticket_stem resolves any status.
      */
     function query(args: {
       /**
@@ -63,7 +63,7 @@ declare namespace ws {
        * Keep unleased or your tickets; drop those closed on origin (ownership index on).
        */
       unleased_or_mine?: boolean;
-    }): Record<string, unknown>;
+    }): Record<string, unknown>[] | Record<string, unknown>;
   }
 }
 

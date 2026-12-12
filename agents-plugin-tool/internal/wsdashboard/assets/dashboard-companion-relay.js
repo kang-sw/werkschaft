@@ -45,7 +45,7 @@
         return cleanEnum(voice.detectVoiceSource(null, { window: window, document: doc }), VALID_SOURCES, "browser");
       }
       try {
-        if (window.WsVoiceNative?.isDesktop?.() || window.WsDesktopCaps?.present?.() ||
+        if (window.WsVoiceNative?.isDesktop?.() || (window.werkschaftSecondary !== true && window.WsDesktopCaps?.present?.()) ||
             window.werkschaftDesktop || window.chrome?.webview ||
             /Werkschaft\//i.test(window.navigator?.userAgent || "")) {
           return "desktop";

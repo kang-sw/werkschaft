@@ -126,7 +126,24 @@ func companionLeadUserProse(text string) string {
 			if s := p.Selection; s != nil {
 				mentions, typed = s.Mentions, s.Comment
 			} else {
-				mentions, typed = wsinbox.ParseMentions(p.Text)
+				if strings.Contains(p.Text, "<wb:selection") {
+					own = keep(own, p.Text)
+					continue
+				}
+				for _, cp := range wsinbox.ParseCaptures(p.Text) {
+					if cp.Capture != nil {
+						own = keep(own, cp.Capture.Note)
+					} else if cp.Opaque {
+						own = keep(own, cp.Text)
+					} else {
+						ms, prose := wsinbox.ParseMentions(cp.Text)
+						for _, m := range ms {
+							quoted = keep(quoted, m.Text)
+						}
+						own = keep(own, prose)
+					}
+				}
+				continue
 			}
 			for _, m := range mentions {
 				quoted = keep(quoted, m.Text)

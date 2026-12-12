@@ -65,7 +65,7 @@ func TestHarnessInstructionsTransfer(t *testing.T) {
 		t.Fatal(project, err)
 	}
 	incoming.Records[0].Scope = wsconfig.ScopeProject
-	if _, _, err := c.prepareTransfer(wsconfig.ScopeGlobal, incoming.Records[0]); err == nil {
+	if _, _, err := c.prepareTransfer(wsconfig.ScopeGlobal, incoming.Records[0], wsconfig.Config{}); err == nil {
 		t.Fatal("project source accepted")
 	}
 	// An exporter without this catalog family continues to diagnose the key.

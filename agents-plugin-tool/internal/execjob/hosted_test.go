@@ -106,6 +106,7 @@ type fakeExecHolders struct {
 	spawnErr error
 	inputErr error
 	replays  []string
+	onReplay func(string)
 	// incomplete is the listing's Incomplete flag; onScan runs in Scan
 	// (a test completes the census there).
 	incomplete bool
@@ -273,8 +274,12 @@ func (f *fakeExecHolders) Scan() {
 
 func (f *fakeExecHolders) Replay(id string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.replays = append(f.replays, id)
+	hook := f.onReplay
+	f.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	return nil
 }
 
@@ -477,7 +482,8 @@ type hostedFixture struct {
 	// milliseconds (HostedOptions.RetireRetryMin and RetireRetryMax).
 	fastRetire bool
 	// now is the next open's HostedOptions.Now (nil: the wall clock).
-	now func() time.Time
+	now           func() time.Time
+	deadlineAfter func(time.Duration, func()) func() bool
 }
 
 func newHostedFixture(t *testing.T, window time.Duration) *hostedFixture {
@@ -499,7 +505,7 @@ func newFastRetireFixture(t *testing.T, window time.Duration) *hostedFixture {
 // open builds a Hosted over the fixture's store, as a daemon start does.
 func (fx *hostedFixture) open(window time.Duration) {
 	fx.t.Helper()
-	opts := HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now}
+	opts := HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now, DeadlineAfter: fx.deadlineAfter}
 	if fx.fastRetire {
 		opts.RetireRetryMin, opts.RetireRetryMax = time.Millisecond, 4*time.Millisecond
 	}

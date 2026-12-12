@@ -263,7 +263,7 @@ func TestComposerOutboxCancel(t *testing.T) {
 	if notes == "" {
 		t.Fatal("dashboard.js holds no noteWarn / noteOk pair")
 	}
-	runNode(t, "composer outbox cancel", selectionCodecSource(t)+composerToastPrelude+notes+"var sending = false;\n"+composerSendSource(t, src)+composerFunc(t, src, "cancelHeld")+outboxDOM+outboxActsDOM+`
+	runNode(t, "composer outbox cancel", selectionCodecSource(t)+composerToastPrelude+notes+"var sending = false, rid = null;\n"+composerSendSource(t, src)+composerFunc(t, src, "cancelHeld")+outboxDOM+outboxActsDOM+`
 ctext.value = "one"; sendMessage();
 check("an acknowledged send's bubble carries the held buttons", actsOf(bubbleOf("20261122T000000.000000000Z-00000001").children[0]), [["btn mini hsteer", "20261122T000000.000000000Z-00000001"], ["btn mini hcancel", "20261122T000000.000000000Z-00000001"]]);
 cancelAnswer = [true, { id: "20261122T000000.000000000Z-00000001", text: "one" }];

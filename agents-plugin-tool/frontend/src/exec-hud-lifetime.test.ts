@@ -91,6 +91,28 @@ for (const scope of ["owner", "subtree"] as const) {
       assert.deepEqual(full(m, absent).removed, []);
       assert.equal(m.isDismissed("j"), true);
     });
+    test(label + ": a timed_out output read arriving during the full list dominates its running row", () => {
+      const m = seed(scope, legacy);
+      const list = m.issueList(), read = m.issueRead("j");
+      m.applyRead(read, { state: "timed_out", ended_at: 50, written: 4000, error: "timed out after timeout_sec=30" });
+      const fresh = row({ started_at: 30 }), body = legacy ? { jobs: [fresh] } : delta([fresh], true);
+      const u = m.applyList(list, 200, body);
+      assert.deepEqual(u.removed, []);
+      assert.equal(m.get("j")?.state, "timed_out");
+      assert.equal(m.get("j")?.written, 4000);
+      assert.equal(m.get("j")?.error, "timed out after timeout_sec=30");
+    });
+    test(label + ": a timed_out terminal lifetime dominates a same-lifetime complete snapshot and keeps its error", () => {
+      const old = row({ state: "timed_out", ended_at: 40, written: 4000, async: true, error: "timed out after timeout_sec=30" });
+      const m = seed(scope, legacy, old);
+      m.dismiss("j");
+      const u = full(m, row({ started_at: 30, owner_label: "new" }));
+      assert.deepEqual(u.removed, []);
+      assert.equal(m.get("j")?.state, "timed_out");
+      assert.equal(m.get("j")?.written, 4000);
+      assert.equal(m.get("j")?.error, "timed out after timeout_sec=30");
+      assert.equal(m.isDismissed("j"), true);
+    });
     test(label + ": terminal dominance survives a same-lifetime complete snapshot", () => {
       const old = row({ state: "exited", exit_code: 17, ended_at: 40, written: 4000, async: true });
       const m = seed(scope, legacy, old);

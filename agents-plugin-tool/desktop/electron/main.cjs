@@ -557,7 +557,9 @@ function isDashboardSender(event) {
   return policy.isDashboardFrame({ isMainWindow: true, isMainFrame: !frame.parent, frameUrl: frame.url, pin: state.pin });
 }
 
-function isAudioDuckSender(event) {
+const isAudioDuckSender = (event) => isCaptureSender(event);
+
+function isCaptureSender(event) {
   const frame = event?.senderFrame;
   if (!frame || !alive(event.sender) || frame !== event.sender.mainFrame) return false;
   return policy.isAudioDuckFrame({
@@ -645,7 +647,7 @@ async function start() {
   const native = optional('native-bridges');
   if (native) {
     bridges = native.installNativeBridges({
-      ipcMain, isDashboardSender, isAudioDuckSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
+      ipcMain, isDashboardSender, isAudioDuckSender, isCaptureSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
       Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
       getWindows: allHandles, getCards: () => state.main?.cards, screen: electron.screen,

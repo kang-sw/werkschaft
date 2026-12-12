@@ -402,3 +402,20 @@ func TestStudioCaptureStaysOutOfRuntimeInventory(t *testing.T) {
 		t.Fatal("role-gated studio.capture must stay out of the shipped runtime inventory")
 	}
 }
+
+func TestTicketsQueryCatalogSignature(t *testing.T) {
+	meta, ok := ToolCatalogMetadata("tickets.query")
+	if !ok || meta.ReturnType != "Record<string, unknown>[] | Record<string, unknown>" {
+		t.Fatalf("ticket discovery/point signature: %+v", meta)
+	}
+	var queryTools []map[string]any
+	for _, tool := range tools() {
+		if tool["name"] == "tickets.query" {
+			queryTools = append(queryTools, tool)
+		}
+	}
+	rendered := RenderBriefCatalog(queryTools, BriefCatalogOptions{Tiers: []ToolTier{ToolTierCore}, Aliases: map[string]string{"tickets.query": "tickets_query"}})
+	if !strings.Contains(rendered, "function tickets_query(") || !strings.Contains(rendered, "): Record<string, unknown>[] | Record<string, unknown>;") {
+		t.Fatal(rendered)
+	}
+}

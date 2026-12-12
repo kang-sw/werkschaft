@@ -14,9 +14,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-const wantHostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`."
+const wantHostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
 
-const wantHostedReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Continue a hosted child with ws `mailbox.send`."
+const wantHostedReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Continue a hosted child with ws `mailbox.send`. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
 
 // TestSubagentSteerFollowsPolicyAndCatalog: the native-subagent line goes
 // to a session under the removal policy (a lead, an agent.spawn worker)
@@ -310,7 +310,7 @@ func TestAgentChildPromptCarriesTheSteer(t *testing.T) {
 	text := instructionsOf(t, h.backend.start(0))
 	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.record(a).Root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
-		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report. " +
+		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Your final message at turn end is delivered to your parent automatically; use `mailbox.send` only for mid-turn updates or non-final questions while continuing work, never to duplicate or replace your final report. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool. " +
 		"Never use the native `Agent` tool. " + wantHostedReadOnlySpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
 	scratch := h.runner.scratchBinding(h.record(a))
 	if !h.backend.start(0).ScratchWrites {

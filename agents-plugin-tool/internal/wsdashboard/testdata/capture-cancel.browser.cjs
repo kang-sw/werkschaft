@@ -203,7 +203,12 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
    await f.journals(a,0);const b=await f.open();await f.restored(b);assert.equal((await f.snapshot(b)).images.length,1);
    assert.equal(f.sourceReads(sourcePath),durableReads,'no original source read on second reopen');
    const count=f.sourceReads(sourcePath),postsBefore=f.posts.length,ack=await f.send(a);assert.equal(f.posts.length,postsBefore+1,'one resend');assert.notEqual(ack.id,res.id);assert.equal(f.posts.at(-1).images.length,1);assert.equal(Buffer.from(f.posts.at(-1).images[0].data,'base64').length,70);assert.equal(digest(Buffer.from(f.posts.at(-1).images[0].data,'base64')),pngHash);
-   assert.equal(f.posts.at(-1).text.includes(canonical(9)),true,'canonical image number preserved');
+   assert.equal(f.posts.at(-1).images[0].n,9,'canonical image number preserved');
+   assert(f.posts.at(-1).text.includes('<ws:capture card="window" rect="0,0,1x1" raster="attached" image="9" lineage-state="unavailable">\n<ws:note>cancel-private-note</ws:note>\n</ws:capture>'),
+     'legacy cancellation resends a canonical envelope bound to the original PNG');
+   // The badge keeps its thumbnail inert until the receipt details open.
+   await a.frame.locator('.msg[data-entry="'+ack.id+'"] .icapsule-capture').click();
+   await a.frame.locator('#icapsule-pop img').waitFor({state:'visible'});
    const preview=await f.preview();assert.equal(preview.ackID,ack.id);assert.equal(preview.n,9);assert.notEqual(preview.path,sourcePath);
    const cleaned=await a.frame.evaluate(async()=>{const d=await cancelProbe.data('livesession');return !d.record?.active&&!Object.keys(d.record?.deliveries||{}).length&&!d.journals.length;});assert.equal(cleaned,true,'acknowledged send and cancel cleanup');
    // One materialization fetch is required; the seed's lazy thumbnail can

@@ -172,11 +172,15 @@ function page(state, rid = 'A') {
   const dashboard = source('dashboard');
   run(dashboard.slice(dashboard.indexOf('  var store = null;'), dashboard.indexOf('  var STAGE_FILL_KEY')) +
     '\nvar railStore = { load: load, save: save };');
-  for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) run(source(name));
+  for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) {
+    // Rail state is loaded without a mounted document; references need its listener stub.
+    if (name === 'dashboard-composer-references') c.document = c.doc;
+    run(source(name));
+  }
   const swap = source('dashboard-session-swap');
   run(fn(swap, 'swapStepBegin') + String.fromCharCode(10) + fn(swap, 'swapStep'));
   run(fn(swap, 'swapCapable') + '\n' + swap.slice(swap.indexOf('  function prepareCancelLeave('), swap.indexOf('  function applySwap(')));
-  run(fn(source('dashboard-composer-delivery'), 'hasWindowCapture') + fn(source('dashboard-composer-delivery'), 'returnedWindowCaptureSlots'));
+  run(fn(source('dashboard-composer-delivery'), 'hasWindowCapture') + fn(source('dashboard-composer-delivery'), 'returnedCaptureSlots') + fn(source('dashboard-composer-delivery'), 'returnedWindowCaptureSlots'));
   run(fn(source('dashboard-composer-input'), 'post') + '\n' + fn(source('dashboard-composer-delivery'), 'cancelEntry'));
   c.composerInputEpoch = 0;
   return {

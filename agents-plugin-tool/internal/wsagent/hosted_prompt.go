@@ -95,7 +95,7 @@ const hostedSpawnPlaybookSteer = "Use ws `agent.spawn_playbook` for bundled play
 
 const hostedRawSpawnSteer = " Use ws `agent.spawn` for raw prompts and the explicit render path."
 
-const hostedMailboxSteer = " Continue a hosted child with ws `mailbox.send`."
+const hostedMailboxSteer = " Continue a hosted child with ws `mailbox.send`. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
 
 const hostedSpawnSteer = hostedSpawnPlaybookSteer + hostedRawSpawnSteer + hostedMailboxSteer
 

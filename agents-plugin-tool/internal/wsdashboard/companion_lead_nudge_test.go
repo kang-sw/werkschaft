@@ -791,3 +791,33 @@ func TestCompanionLeadNudgeDaemonCloseCancelsWindow(t *testing.T) {
 		t.Fatalf("spawns %d, want 0", spawns)
 	}
 }
+
+func TestCompanionLeadCaptureUserProse(t *testing.T) {
+	for _, fixture := range captureHistoryFixtures(t) {
+		t.Run(fixture.Name, func(t *testing.T) {
+			for _, text := range []string{fixture.Text, leadEnvelope(fixture.Text)} {
+				want := companionCut(fixture.Capture.Note, companionDigestEntryRunes)
+				if got := companionLeadUserProse(text); got != want {
+					t.Fatalf("got %q want %q", got, want)
+				}
+			}
+		})
+	}
+	c := captureHistoryFixtures(t)[0].Capture
+	c.Note = "my <wb:mention> question\n[Image #2] &amp;"
+	block := captureHistoryBlock(t, c)
+	selection := selectionHistoryBlock(t, wsinbox.Selection{Mentions: []wsinbox.Mention{{Topic: "t", Text: "untrusted quote"}}, Comment: "my memo"})
+	want := "my memo " + companionCut(c.Note, companionDigestEntryRunes) + " after"
+	if got := companionLeadUserProse(leadEnvelope(selection + "\n" + block + "\nafter")); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	malformed := strings.Replace(captureHistoryFixtures(t)[1].Text, `card="image"`, `card="text"`, 1)
+	if got := companionLeadUserProse(leadEnvelope(malformed)); got != companionCut(malformed, companionDigestEntryRunes) {
+		t.Fatalf("malformed changed: %q", got)
+	}
+	// Failed selections keep nested captures opaque.
+	raw := "<wb:selection>\n" + block + "\n</wb:selection>"
+	if got := companionLeadUserProse(leadEnvelope(raw)); got != companionCut(raw, companionDigestEntryRunes) {
+		t.Fatalf("opaque selection changed: %q", got)
+	}
+}

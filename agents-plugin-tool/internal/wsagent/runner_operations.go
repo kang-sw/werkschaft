@@ -2,6 +2,7 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -1026,12 +1028,12 @@ func (r *Runner) SetSettings(id string, model, effort *string) (State, error) {
 	if effort != nil && *effort != "" && !effortPattern.MatchString(*effort) {
 		return State{}, badRequest("effort %q must be a lowercase word", *effort)
 	}
-	return r.act(id, func(c *conv) error {
-		if err := c.checkModelSetting(model); err != nil {
+	return r.companionChoiceAct(context.Background(), id, model != nil || effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+		commit, err := c.prepareCompanionSettings(model, effort, save)
+		if err != nil {
 			return err
 		}
-		c.setSettings(model, effort)
-		return nil
+		return commit()
 	})
 }
 

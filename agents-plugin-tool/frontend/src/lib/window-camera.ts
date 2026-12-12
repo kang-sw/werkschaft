@@ -6,6 +6,10 @@ import type {
   CaptureContext, CaptureEvent, CaptureResponder, CaptureTarget, FrozenDOM, FrozenWindow, WindowCamera, WindowSource,
 } from "./window-capture-contract.ts";
 
+import { projectCaptureContext, captureLineageState } from "./capture-projection.ts";
+import type { CaptureProjection } from "./capture-projection.ts";
+import type { CaptureLineageState } from "./window-capture-contract.ts";
+
 import { CHROME_SELECTOR, COLLECT_DEADLINE_MS, CONTEXT_MAX_NODES, collectFrozenDOM, regionContext, validSize, validSnapshot } from "./capture-context.ts";
 import type { CollectGuards } from "./capture-context.ts";
 export {
@@ -420,8 +424,8 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
 // --- frame overlay ----------------------------------------------------------
 
 export type CaptureSpec = {
-  card: "window"; rect: Rect; image: Blob; raster: "ok"; lineage: null; lineageState: "none"; note: string;
-  context: CaptureContext;
+  card: "window"; rect: Rect; image: Blob; raster: "ok"; lineage: null; lineageState: CaptureLineageState; note: string;
+  context: CaptureContext; projection: CaptureProjection | null;
 };
 export type ComposerLike = {
   openCaptureNote(target: {
@@ -764,8 +768,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       if (closed) return;
       const res = result && resultAt === resultSeq ? result : null;
       if (!res) { invalid = true; render(); return; }
+      const projection = projectCaptureContext(res.context);
+      // Partial also covers unavailable frames and bounded work, so it cannot
+      // prove a deadline elapsed. Only complete zero-hit replies mean empty.
+      const lineageState = captureLineageState(projection, {
+        answered: !res.context.partial, hits: res.context.hits.length,
+      });
       const out = composer.addPreviewRegionCapture({
-        card: "window", rect: res.rect, image: res.image, raster: "ok", lineage: null, lineageState: "none", note: text, context: res.context,
+        card: "window", rect: res.rect, image: res.image, raster: "ok", lineage: null, lineageState, note: text,
+        context: res.context, projection,
       });
       if (out && out.ok) { close("applied"); return; }
       if (out && out.reason === "no-session") { o.toast(t("js.camera.apply.nosession")); close("no-session"); return; }

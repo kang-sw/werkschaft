@@ -14,17 +14,25 @@ import (
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
+type stopCause uint8
+
+const (
+	stopByAgent stopCause = iota
+	stopByUser
+	stopByDeadline
+)
+
 // stop ends j's process group through its holder and waits for the end. A
 // job whose process was not handed to its holder yet ends at once (Launch
 // then never spawns it); one whose hand-over runs is waited for first. An
-// error means the holder did not go and the job may still run. byUser marks
-// the stop as the user's own (the HUD's): the first stop to set stopping
+// error means the holder did not go and the job may still run. cause records
+// whether the stop came from the agent, user, or deadline: the first stop to set stopping
 // decides it, and the job is marked stopped-by-user only where this stop's
 // intent ends it as stopped (endLocked). Only one stop at a time asks the
 // holder: one that finds a stop's holder stop in flight joins it and gets its
 // outcome, so a failed attempt clears stopping and the intent once and a stop
 // after it decides afresh.
-func (h *Hosted) stop(j *hostedJob, byUser bool) error {
+func (h *Hosted) stop(j *hostedJob, cause stopCause) error {
 	h.mu.Lock()
 	if a := j.stopAttempt; a != nil {
 		// A stop is already asking the holder: this one joins it, and sees
@@ -50,7 +58,8 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		return h.finishStopAttempt(j, a, h.fenceStoppedLockHUD(j))
 	}
 	if !j.stopping {
-		j.stopIntent = byUser
+		j.stopIntent = cause == stopByUser
+		j.timeoutIntent = cause == stopByDeadline
 	}
 	h.captureLockStopLocked(j)
 	j.stopping = true
@@ -59,7 +68,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		if holder != "" {
 			delete(h.byHolder, holder)
 		}
-		j.row.State = HostedStopped
+		j.row.State = stoppedStateLocked(j)
 		if j.row.StartedAt == 0 {
 			j.row.StartedAt = h.opts.Now().UnixMilli()
 		}
@@ -113,7 +122,7 @@ func (h *Hosted) finishStopAttempt(j *hostedJob, a *stopAttempt, err error) erro
 		// The holder did not go: the job may still run, and nothing marks
 		// it as stopped. Cleared here, once, with the attempt, so a stop
 		// that follows starts afresh and its own intent stands.
-		j.stopping, j.stopIntent = false, false
+		j.stopping, j.stopIntent, j.timeoutIntent = false, false, false
 		j.lockStopOutcome = ""
 	}
 	a.err = err
@@ -179,12 +188,13 @@ func (h *Hosted) stopHolderOf(j *hostedJob) error {
 		return fmt.Errorf("stop exec job %s: %w; retry once a scan reads every holder", j.row.ID, err)
 	}
 	// The holder is gone and its exit record did not arrive first.
-	j.row.State = HostedStopped
+	j.row.State = stoppedStateLocked(j)
 	h.endLocked(j)
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
 	h.save(j, row, rev)
+	h.deliver(j)
 	return nil
 }
 
@@ -194,7 +204,7 @@ func (h *Hosted) Stop(owner, id string) (HostedView, error) {
 	if err != nil {
 		return HostedView{}, err
 	}
-	if err := h.stop(j, false); err != nil {
+	if err := h.stop(j, stopByAgent); err != nil {
 		return h.view(j, 0), err
 	}
 	return h.view(j, 0), nil
@@ -494,7 +504,7 @@ func (h *Hosted) StopOwner(owner string) error {
 	h.mu.Unlock()
 	var errs []error
 	for _, j := range jobs {
-		if err := h.stop(j, false); err != nil {
+		if err := h.stop(j, stopByAgent); err != nil {
 			errs = append(errs, err)
 		}
 	}

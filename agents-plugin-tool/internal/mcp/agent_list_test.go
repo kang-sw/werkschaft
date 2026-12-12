@@ -106,3 +106,33 @@ func TestAgentListCompactAndFull(t *testing.T) {
 		t.Errorf("compact JSON = %s (%v)", compactText, err)
 	}
 }
+
+func TestDoAgentListDefaultsToCompactJSON(t *testing.T) {
+	agents := newFakePiAgents()
+	agents.agent.children = childListFixture(18, 1)
+	f := agentLeadFixture(t, wsManifests(), agents)
+
+	value := doValue(t, runDo(t, f.server, f.key, `return ws.agent_list();`))
+	compact, ok := value.(map[string]any)
+	if !ok {
+		t.Fatalf("ws.agent_list() = %T, want compact summary object: %v", value, value)
+	}
+	active, ok := compact["active"].([]any)
+	if !ok || len(active) != 1 {
+		t.Fatalf("active = %v, want one active child", compact["active"])
+	}
+	recent, ok := compact["recent_inactive"].([]any)
+	if !ok || len(recent) != recentInactiveLimit {
+		t.Fatalf("recent_inactive = %v, want %d children", compact["recent_inactive"], recentInactiveLimit)
+	}
+	omitted, ok := compact["omitted_by_state"].(map[string]any)
+	if !ok || len(omitted) == 0 || compact["hint"] == nil {
+		t.Fatalf("omitted_by_state/hint = %v/%v, want omitted counts and full-list hint", compact["omitted_by_state"], compact["hint"])
+	}
+
+	full := doValue(t, runDo(t, f.server, f.key, `return ws.agent_list({full:true});`))
+	children, ok := full.([]any)
+	if !ok || len(children) != len(agents.agent.children) {
+		t.Fatalf("ws.agent_list({full:true}) = %T with %d children, want full array of %d: %v", full, len(children), len(agents.agent.children), full)
+	}
+}

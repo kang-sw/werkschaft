@@ -20,6 +20,7 @@ anything unsettled. Edit only the assigned ticket file; do not commit.
    `{{.McpNamespace}}/tickets.query(fields: ["path", "stem", "status", "title", "unresolved_phases"], limit: 100, format: "json")` (advancing
    `offset` by 100 while 100 rows return); read in full only tickets whose
    title or unresolved phases overlap this work.
+   Discovery JSON returns a bare array of ticket objects.
    Process each projected page separately to stay below the 49 KB return
    cap; continue pagination until fewer than 100 rows return.
    Point-resolve via

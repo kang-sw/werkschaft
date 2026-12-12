@@ -91,6 +91,7 @@ function makeEl(tag, attrs = {}, children = []) {
     matches(sel) {
       if (sel.includes('section.topic') && el.tagName === 'SECTION' && el.classList.contains('topic')) return true;
       if (sel.includes('.card.policy') && el.classList.contains('policy') && el.id.startsWith('item-')) return true;
+      if (sel === '.wb-asks' && el.classList.contains('wb-asks')) return true;
       if (sel.includes('.tophead') && el.classList.contains('tophead')) return true;
       if (sel === 'details' && el.tagName === 'DETAILS') return true;
       return false;
@@ -113,6 +114,7 @@ function makeEl(tag, attrs = {}, children = []) {
           let hit = false;
           if (sel === 'details') hit = c.tagName === 'DETAILS';
           else if (sel === 'details, div.entry-panel[data-key]') hit = c.tagName === 'DETAILS' || (c.tagName === 'DIV' && c.classList.contains('entry-panel') && c.hasAttribute('data-key'));
+          else if (sel === '.wb-asks') hit = c.classList.contains('wb-asks');
           else if (sel === '[data-max]') hit = c.hasAttribute('data-max');
           else if (sel === '.xterm, .tm-host') hit = c.classList.contains('xterm') || c.classList.contains('tm-host');
           else if (sel === 'iframe.doc-frame') hit = c.tagName === 'IFRAME' && c.classList.contains('doc-frame');
@@ -149,7 +151,7 @@ function makeTopic(name, opts = {}) {
   body.appendChild(det);
   const children = [head, body];
   if (opts.withTerm) children.push(makeEl('div', { class: 'xterm' }));
-  if (opts.withAsk) children.push(makeEl('div', { class: 'tbody' }, [makeEl('div', { class: 'card policy', id: `item-${name}` })]));
+  if (opts.withAsk) children.push(makeEl('div', { class: 'tbody wb-asks' }, [makeEl('div', { class: 'card policy', id: `item-${name}` })]));
   return makeEl('section', {
     class: 'topic',
     id: `topic-${name}`,
@@ -360,7 +362,7 @@ test('virtualCollapse releases only removed children before storing and tolerate
 test('virtualStore LRU evicts scalar state, routes stubs and restores through the install path', () => {
   const nodes = Array.from({length: 23}, (_, i) => makeTopic('lru' + i));
   const {ctx, calls} = loadVirtualWorld(nodes);
-  ctx.anchorMark(nodes[22]);
+  ctx.virtualIsNearNode = () => false; // This test exercises the idle LRU only.
   for (let i=0; i<20; i++) ctx.virtualCollapse(nodes[i], null, {preScrollTop: 77});
   // Refresh the oldest record with a stream stash.
   ctx.virtualStashUpdate(nodes[0], makeTopic('lru0'));
@@ -410,12 +412,13 @@ test('virtualStore LRU preserves ask and item-exempt records, including protecte
 test('palette close reclaims oldest unprotected records and preserves protected overflow', () => {
   const nodes = Array.from({length: 24}, (_, i) => makeTopic('search' + i, {withAsk: i === 0}));
   const {ctx} = loadVirtualWorld(nodes);
+  ctx.virtualIsNearNode = () => false;
   ctx.WsBoardVirtual.beginSearch();
   for (const n of nodes) ctx.virtualCollapse(n);
   nodes[1].setAttribute('data-test-docked', '1');
   assert.equal(ctx.virtualStore.size, 24);
   ctx.WsBoardVirtual.endSearch();
-  assert.equal(ctx.virtualStore.size, 20);
+  assert.equal(ctx.virtualStore.size, 22, '20 idle records plus two protected records');
   assert.ok(ctx.virtualStore.has('search0'), 'ask-held body survives close');
   assert.ok(ctx.virtualStore.has('search1'), 'item-exempt body survives close');
   assert.ok(ctx.virtualEvictedMeta.has('search2'), 'oldest eligible body is reclaimed');
@@ -427,4 +430,50 @@ test('palette close reclaims oldest unprotected records and preserves protected 
   }
   ctx.WsBoardVirtual.endSearch();
   assert.equal(ctx.virtualStore.size, 24, 'close never evicts protected overflow');
+});
+
+
+test('idle LRU excludes protected, wanted, hydrating, mounted and newly inserted records', () => {
+  const nodes = Array.from({length: 48}, (_, i) => makeTopic('protected' + i, {withAsk: i < 21}));
+  const {ctx} = loadVirtualWorld(nodes);
+  ctx.virtualIsNearNode = () => false;
+  for (const n of nodes.slice(0, 21)) ctx.virtualCollapse(n);
+  // A wanted topic can fill despite more protected bodies than the old cap.
+  const wanted = nodes[21], key = 'protected21';
+  wanted.setAttribute('data-wb-virtual', '1');
+  ctx.stubState = {want: new Set([key]), mount: []};
+  ctx.virtualInstallStub(key, makeTopic(key));
+  assert.equal(ctx.virtualStore.has(key), true);
+  assert.equal(ctx.virtualHydrate(wanted), true);
+  assert.equal(wanted.hasAttribute('data-wb-virtual'), false);
+  assert.equal(wanted.children.length, 2);
+  assert.equal(ctx.stubState.want.has(key), false);
+  for (const n of nodes.slice(22, 45)) ctx.virtualCollapse(n);
+  // Keep older bodies via each independent working-set owner.
+  ctx.stubState.want.add('protected25');
+  ctx.stubState.mount.push(nodes[26]);
+  ctx.virtualHydrating = nodes[27];
+  ctx.virtualIsNearNode = n => n === nodes[28];
+  // A retained record must also survive when its section is already mounted.
+  nodes[29].removeAttribute('data-wb-virtual');
+  ctx.virtualCollapse(nodes[45]);
+  ctx.virtualCollapse(nodes[46]);
+  ctx.virtualCollapse(nodes[47]);
+  for (const i of [25, 26, 27, 28, 29, 47]) assert.ok(ctx.virtualStore.has('protected' + i), 'protected record ' + i);
+  for (let i = 0; i < 21; i++) assert.ok(ctx.virtualStore.has('protected' + i));
+  assert.ok(ctx.virtualEvictedMeta.size > 0, 'idle bodies still reclaim');
+});
+
+test('historical answer rows do not protect idle bodies forever; live ask stacks and metadata do', () => {
+  const nodes = Array.from({length: 25}, (_, i) => makeTopic('history' + i));
+  nodes[0].appendChild(makeEl('div', {class:'card policy', id:'item-100'}));
+  nodes[1].setAttribute('data-open-asks', 'true');
+  nodes[2].appendChild(makeEl('div', {class:'wb-asks'}));
+  const {ctx} = loadVirtualWorld(nodes);
+  ctx.virtualIsNearNode = () => false;
+  for (const n of nodes) ctx.virtualCollapse(n);
+  assert.equal(ctx.virtualEvictedMeta.has('history0'), true, 'history-only body is evictable');
+  assert.equal(ctx.virtualStore.has('history1'), true, 'open ask metadata protects even an empty stack');
+  assert.equal(ctx.virtualStore.has('history2'), true, 'live controls protect their detached body');
+  assert.equal(ctx.virtualStore.size, 22);
 });

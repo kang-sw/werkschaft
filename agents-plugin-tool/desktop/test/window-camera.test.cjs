@@ -52,7 +52,7 @@ function setup(t, platform = 'linux') {
   const bridges = installNativeBridges({
     ipcMain: ipc, getMainWindow: () => main, getWindows: () => windows, getCards: () => cards,
     isDashboardSender: e => e.sender === main.webContents,
-    isAudioDuckSender: e => windows.some(w => w.webContents === e.sender),
+    isCaptureSender: e => windows.some(w => w.webContents === e.sender),
     runtime, screen, timers, platform,
   });
   t.after(() => bridges.dispose());
@@ -89,7 +89,7 @@ test('only eligible tracked documents can be listed and armed, and controls stay
     assert.equal(await ipc.invoke(C.CAMERA_ARM, event(main), req), false);
   }
   for (const [channel, payload, refusal] of [
-    [C.CAPTURE, {}, { ok: false, error: 'screenshot_unavailable' }],
+    [C.CAPTURE, { extra: true }, { ok: false, error: 'bad_request' }],
     [C.DRAG, {}, { ok: false, error: 'drag_unavailable' }], [C.NOTIFY, {}, false], [C.DAEMON_INFO, undefined, null],
   ]) assert.deepEqual(await ipc.invoke(channel, event(aux), payload), refusal);
   assert.equal(await arm(aux), true);

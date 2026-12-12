@@ -9,6 +9,18 @@
   var REGION_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
   var REGION_ABS = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
   var regionModule = null, regionSeq = 0, regionLineageSeq = 0, regionLive = [];
+  // Literal key maps keep every notice discoverable by the locale key sweep.
+  var REGION_RASTER_NOTICE = {
+    "older-shell": "js.preview.capture.fallback.older-shell",
+    "secondary-window": "js.preview.capture.fallback.secondary-window",
+    "unavailable": "js.preview.capture.fallback.unavailable",
+    "capture-failed": "js.preview.capture.rasterfailed"
+  };
+  var REGION_LINEAGE_NOTICE = {
+    empty: "js.preview.capture.lineage.empty",
+    timeout: "js.preview.capture.lineage.timeout",
+    unavailable: "js.preview.capture.lineage.unavailable"
+  };
 
   function regionLoad() {
     if (!regionModule) {
@@ -168,39 +180,71 @@
     s.work = job;
     return job;
   }
+  // regionLineage resolves the frame's reply as { outcome, lineage, context }:
+  // "answered" for a correlated reply, "timeout" when the job deadline
+  // elapsed first, and "unavailable" for a frame that cannot be asked or a
+  // failed post (the message listener ignores uncorrelated replies).
   function regionLineage(s, job, rect) {
     var item = regionFrameItem(s);
-    if (!item || !s.mod.previewFrame(item.frame)) return Promise.resolve(null);
+    if (!item || !s.mod.previewFrame(item.frame)) return Promise.resolve({ outcome: "unavailable", lineage: null, context: null });
     var request;
     var answer = new Promise(function (resolve) {
       request = {
         id: ++regionLineageSeq,
-        finish: function (lineage) {
+        finish: function (reply) {
           if (s.lineagePending === request) s.lineagePending = null;
-          resolve(lineage);
+          resolve(reply);
         }
       };
       s.lineagePending = request;
       try { item.frame.contentWindow.postMessage({ wsPreviewLineage: { id: request.id, rect: rect } }, "*"); }
-      catch (e) { request.finish(null); }
+      catch (e) { request.finish({ outcome: "unavailable", lineage: null, context: null }); }
     });
-    return job.wait(answer).then(function (lineage) {
+    return job.wait(answer).then(function (reply) {
       request.finish(null);
-      return lineage;
+      // A null settles only through the job signal (deadline) or an
+      // invalidation; the latter never publishes, so a current job timed out.
+      return reply || { outcome: job.current() ? "timeout" : "unavailable", lineage: null, context: null };
     });
   }
-  // The bridge can live on the outer shell rather than the session iframe.
-  // Cross-origin parents cannot be inspected and end the same-origin walk.
-  function regionCaptureHost() {
-    for (var w = window; w;) {
+  // regionLineageOutcome is the captureLineageState input for a reply. Only
+  // a complete, valid context proves an answer: a partial one can stem from
+  // nested frames or node bounds as well as the collector deadline.
+  function regionLineageOutcome(reply) {
+    var c = reply && reply.outcome === "answered" ? reply.context : null;
+    return { timedOut: !!reply && reply.outcome === "timeout", answered: !!c && !c.partial, hits: c ? c.hits.length : 0 };
+  }
+  // regionLineageView projects a frame result's context (or, without hits,
+  // its legacy single lineage) and derives the lineage state from it.
+  function regionLineageView(s, res) {
+    var projection = (res.context && s.mod.projectCaptureContext(res.context)) || s.mod.legacyLineageProjection(res.lineage || null) || null;
+    return { projection: projection, lineageState: s.mod.captureLineageState(projection, res.lineageOutcome || {}) };
+  }
+  // regionCaptureClassify finds the native capture host for start, or why
+  // there is none, across the accessible same-origin ancestors (the bridge
+  // can live on the outer shell rather than the session iframe). Priority:
+  // a valid host (capture.rect.v1 with a callable bridge), then a secondary
+  // window without capture.rect.v1, then an older shell (a declaration or a
+  // capture.v1 bridge without capture.rect.v1), else "unavailable" (a plain
+  // browser or a bridge that is not ready). Reading a cross-origin parent
+  // throws and ends the walk. caps is the WsDesktopCaps API.
+  function regionCaptureClassify(start, caps) {
+    var secondary = false, older = false;
+    for (var w = start; w;) {
       try {
-        if (window.WsDesktopCaps && window.WsDesktopCaps.forWindow(w).has("capture.rect.v1") &&
-            w.wsDaemonNativeCapture && typeof w.wsDaemonNativeCapture.capture === "function") return w;
+        var isSecondary = w.werkschaftSecondary === true, c = caps ? caps.forWindow(w) : null;
+        var rect = !!(c && c.has("capture.rect.v1"));
+        if (rect && w.wsDaemonNativeCapture && typeof w.wsDaemonNativeCapture.capture === "function") return { host: w, cause: "ok" };
+        if (!rect && isSecondary) secondary = true;
+        if (!rect && c && (c.present() || c.has("capture.v1"))) older = true;
         if (w === w.parent) break;
         w = w.parent;
       } catch (e) { break; }
     }
-    return null;
+    return { host: null, cause: secondary ? "secondary-window" : older ? "older-shell" : "unavailable" };
+  }
+  function regionCaptureHost() {
+    return regionCaptureClassify(window, window.WsDesktopCaps || null);
   }
   function regionCaptureRect(s, host, pageRect) {
     return regionProjectRect(s, pageRect, host);
@@ -258,22 +302,25 @@
   function regionFrameProduce(s) {
     var pageRect = s.rect(), visible = regionVisibleRect(s);
     pageRect = pageRect && visible && s.mod.intersectRect(pageRect, visible);
-    var host = regionCaptureHost(), projection = host && pageRect && regionCaptureRect(s, host, pageRect);
+    var found = regionCaptureHost(), host = found.host, projection = host && pageRect && regionCaptureRect(s, host, pageRect);
     if (host) pageRect = projection && projection.pageRect;
     var selection = pageRect && s.spec.measure(s, pageRect, null, true);
     if (!selection) return Promise.resolve(null);
     // Keep the legacy integer rect, but never enlarge the snippet boundary.
     var rect = s.mod.outwardInt(selection);
     var job = regionWork(s);
-    var out = { rect: rect, image: null, raster: host ? "capture-failed" : "browser-fallback", rasterPending: !!host, lineage: null, lineageState: "unavailable", lineagePending: true };
+    var out = { rect: rect, image: null, raster: host ? "capture-failed" : found.cause, rasterPending: !!host, lineage: null, lineageState: "unavailable", lineagePending: true, projection: null };
     function publish() {
       if (job.current()) regionSetResult(s, out);
     }
-    var lineage = regionLineage(s, job, selection).then(function (value) {
+    var lineage = regionLineage(s, job, selection).then(function (reply) {
       out.lineagePending = false;
-      out.lineage = value && value.lineage;
-      out.context = value && value.context || s.mod.regionContext(null, rect, "frame");
-      out.lineageState = out.lineage ? "ok" : "unavailable";
+      out.lineage = reply.lineage || null;
+      out.context = reply.context || s.mod.regionContext(null, rect, "frame");
+      out.lineageOutcome = regionLineageOutcome(reply);
+      var view = regionLineageView(s, out);
+      out.projection = view.projection;
+      out.lineageState = view.lineageState;
       publish();
     });
     var raster = host ? regionLiveCapture(s, job, host, rect).then(function (value) {
@@ -379,8 +426,11 @@
         var p = s.lineagePending, item = regionFrameItem(s);
         if (!p || !item || e.origin !== "null" || e.source !== item.frame.contentWindow) return;
         var response = s.mod.parseLineageResponse(e.data);
+        // An uncorrelated reply (malformed, or a superseded request's) is
+        // ignored: page script can post anything, and it must not preempt
+        // the genuine reply. A request no reply answers ends as a timeout.
         if (!response || response.id !== p.id) return;
-        p.finish({ lineage: response.lineage, context: s.mod.validFrameContext(e.data.wsPreviewLineage.context) });
+        p.finish({ outcome: "answered", lineage: response.lineage, context: s.mod.validFrameContext(e.data.wsPreviewLineage.context) });
       });
       regionListen(s, s.anchor, "load", function () {
         regionInvalidate(s);
@@ -680,20 +730,58 @@
       var omitted = mk("div", "pv-rc-omitted");
       omitted.setAttribute("data-raster", res.rasterPending ? "pending" : res.raster);
       omitted.innerHTML = '<svg class="li" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>';
-      omitted.appendChild(mk("span", "", res.rasterPending ? wsT("js.loading") : res.raster === "browser-fallback" ? wsT("js.preview.capture.fallback") : wsT("js.preview.capture.rasterfailed")));
+      omitted.appendChild(mk("span", "", res.rasterPending ? wsT("js.loading") : wsT(REGION_RASTER_NOTICE[res.raster] || "js.preview.capture.rasterfailed")));
       row.appendChild(omitted);
     }
     if (s.kind === "frame") row.appendChild(regionLineageBox(res));
     c.appendChild(row);
     return c;
   }
+  // regionLineageBox renders the lineage state and, once answered, the
+  // projected context chain, centre, and items; while pending or without a
+  // projection it shows the legacy single lineage. Page data is set only
+  // through textContent (mk).
   function regionLineageBox(res) {
     var box = mk("div", "pv-rc-lineage"), head = mk("div", "pv-rc-lineage-head"), l = res.lineage;
-    box.setAttribute("data-lineage", res.lineageState);
+    var p = !res.lineagePending && res.projection;
+    box.setAttribute("data-lineage", res.lineagePending ? "pending" : res.lineageState);
     head.appendChild(mk("span", "pv-rc-lineage-lbl", wsT("js.preview.capture.lineage")));
-    if (l) head.appendChild(mk("span", "pv-rc-lineage-count", wsT("js.preview.capture.lineage.count", String(l.chain.length + 1))));
+    if (p) head.appendChild(mk("span", "pv-rc-lineage-count", wsT("js.preview.capture.lineage.items", String(p.items.length))));
+    else if (l) head.appendChild(mk("span", "pv-rc-lineage-count", wsT("js.preview.capture.lineage.count", String(l.chain.length + 1))));
     box.appendChild(head);
-    var chain = mk("div", "pv-rc-lineage-chain", l ? l.chain.concat(l.target).join(" > ") : res.lineagePending ? wsT("js.loading") : wsT("js.preview.capture.lineage.unavailable"));
+    var chain;
+    if (p) {
+      if (p.context.length) {
+        chain = mk("div", "pv-rc-lineage-chain", (p.ancestorsTruncated ? "… > " : "") + p.context.join(" > "));
+        chain.title = chain.textContent;
+        box.appendChild(chain);
+      }
+      if (p.center !== null) {
+        var center = mk("div", "pv-rc-lineage-center");
+        center.appendChild(mk("span", "pv-rc-lineage-key", wsT("js.capture.badge.center")));
+        center.appendChild(mk("span", "pv-rc-lineage-sel", p.center));
+        center.title = p.center;
+        box.appendChild(center);
+      }
+      if (p.items.length) {
+        var items = mk("ol", "pv-rc-lineage-items");
+        items.setAttribute("aria-label", wsT("js.capture.badge.items"));
+        p.items.forEach(function (it) {
+          var li = mk("li", "pv-rc-lineage-item");
+          li.appendChild(mk("span", "pv-rc-lineage-sel", it.selector));
+          if (it.text) li.appendChild(mk("span", "pv-rc-lineage-excerpt", it.text));
+          li.title = it.text ? it.selector + "\n" + it.text : it.selector;
+          items.appendChild(li);
+        });
+        box.appendChild(items);
+      }
+      var flags = [p.ancestorsTruncated && "js.capture.badge.ancestors-truncated", p.itemsTruncated && "js.capture.badge.items-truncated",
+        p.budgetTruncated && "js.capture.badge.budget-truncated"].filter(Boolean);
+      if (flags.length) box.appendChild(mk("div", "pv-rc-lineage-flags", flags.map(function (k) { return wsT(k); }).join(" · ")));
+      return box;
+    }
+    chain = mk("div", "pv-rc-lineage-chain", l ? l.chain.concat(l.target).join(" > ") : res.lineagePending ? wsT("js.loading") :
+      wsT(REGION_LINEAGE_NOTICE[res.lineageState] || "js.preview.capture.lineage.unavailable"));
     chain.title = chain.textContent;
     box.appendChild(chain);
     if (l && l.text) box.appendChild(mk("div", "pv-rc-lineage-excerpt", l.text));
@@ -754,7 +842,14 @@
         path: regionPath(s.card), card: s.kind, rect: res.rect, image: res.image, raster: res.raster,
         lineage: res.lineage, lineageState: res.lineageState, note: text
       };
-      if (s.kind === "frame") spec.context = res.context;
+      if (s.kind === "frame") {
+        // Project at Apply, beside the unchanged legacy fields; the stored
+        // projection and state are read, never recomputed, at send.
+        var view = regionLineageView(s, res);
+        spec.context = res.context;
+        spec.lineageState = view.lineageState;
+        if (view.projection) spec.projection = view.projection;
+      }
       var out = window.WsComposer.addPreviewRegionCapture(spec);
       if (out && out.ok) { regionTeardown(s.card, "applied"); return; }
       if (out && out.reason === "no-session") {

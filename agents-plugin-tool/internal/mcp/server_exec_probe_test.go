@@ -24,7 +24,7 @@ func TestExecProbeArguments(t *testing.T) {
 			t.Fatalf("accepted %s wrong type", field)
 		}
 	}
-	for _, timeout := range []any{-1, 3601, 1.5} {
+	for _, timeout := range []any{-1, 9223372037, 1e30, 1.5} {
 		if _, err := probeLaunchSpec("exec.run", map[string]any{"profile": "builder", "exe": "status", "timeout_sec": timeout}); err == nil {
 			t.Fatalf("accepted timeout %v", timeout)
 		}
@@ -119,7 +119,7 @@ func TestExecProbeHostedWriteLaunch(t *testing.T) {
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900071, fx.root, nil))
 
 	for _, name := range []string{"exec.run", "exec.shell"} {
-		args := map[string]any{"profile": "builder"}
+		args := map[string]any{"profile": "builder", "timeout_sec": 604801}
 		if name == "exec.run" {
 			args["exe"] = "target-only-status"
 		} else {
@@ -147,7 +147,7 @@ func TestExecProbeHostedWriteLaunch(t *testing.T) {
 			continue
 		}
 		remote[row.Tool] = true
-		if row.ProbeProfile != "builder" || row.LockDomain != "" || row.LockState != "" {
+		if row.ProbeProfile != "builder" || row.LockDomain != "" || row.LockState != "" || row.DeadlineAt != 0 || row.Timeout() != 0 {
 			t.Fatalf("row: %+v", row)
 		}
 	}
@@ -160,7 +160,7 @@ func TestExecProbeRemoteForms(t *testing.T) {
 	setupRemoteLockProfiles(t, `{"builder":{"host":"build-host","remote_root":"/build","default_timeout_sec":45}}`)
 	for _, name := range []string{"exec.shell", "exec.run"} {
 		t.Run(name, func(t *testing.T) {
-			payload := map[string]any{"profile": "builder", "lane": "parallel", "timeout_sec": 3600}
+			payload := map[string]any{"profile": "builder", "lane": "parallel", "timeout_sec": 604801}
 			if name == "exec.shell" {
 				payload["cmd"] = "status"
 			} else {
@@ -168,7 +168,7 @@ func TestExecProbeRemoteForms(t *testing.T) {
 				payload["args"] = []string{"--short"}
 			}
 			spec, err := probeLaunchSpec(name, payload)
-			if err != nil || spec.Lane != "parallel" || spec.TimeoutSec != 3600 {
+			if err != nil || spec.Lane != "parallel" || spec.TimeoutSec != 604801 {
 				t.Fatalf("%+v %v", spec, err)
 			}
 			delete(payload, "timeout_sec")
@@ -196,7 +196,7 @@ func TestExecProbeRemoteForms(t *testing.T) {
 func TestExecProbeRequiresProfileAndRejectsMixedForm(t *testing.T) {
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead", Exec: func() *execjob.Hosted { return new(execjob.Hosted) }})
 	for _, name := range []string{"exec.shell", "exec.run"} {
-		for _, field := range []string{"lane", "timeout_sec"} {
+		for _, field := range []string{"lane"} {
 			args := map[string]any{field: 0}
 			reply := s.callHostedExec(context.Background(), json.RawMessage(`1`), name, args, nil)
 			raw, _ := json.Marshal(reply)

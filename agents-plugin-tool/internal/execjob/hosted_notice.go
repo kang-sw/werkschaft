@@ -113,6 +113,8 @@ func endText(row HostedJobRow) string {
 	switch row.State {
 	case HostedRunning:
 		return "is running"
+	case HostedTimedOut:
+		return "timed out after timeout_sec=" + TimeoutSeconds(row.Timeout())
 	case HostedStopped:
 		return "was stopped"
 	case HostedFailed:

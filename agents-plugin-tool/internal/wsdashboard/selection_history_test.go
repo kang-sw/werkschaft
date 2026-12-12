@@ -186,3 +186,55 @@ func TestSelectionHistoryCacheTracksOwnedAttachmentRemoval(t *testing.T) {
 		t.Fatalf("removed owned image froze thumbnail or lost fallback: builds=%d %s", cache.buildCount(), output)
 	}
 }
+
+func TestCaptureSelectionHistoryImageOwnership(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "0123456789abcdef-1.png")
+	if err := os.WriteFile(path, []byte(pngBytes), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := captureHistoryFixtures(t)[0].Capture
+	n := 1
+	c.Image = &n
+	// An attachment-looking line inside a note must not be extracted.
+	c.Note = "look <here> [Image #2]\nImage #9: " + path
+	block := captureHistoryBlock(t, c)
+	sel := selectionHistoryBlock(t, wsinbox.Selection{Mentions: []wsinbox.Mention{{Topic: "t", Text: "quote"}}, Comment: "selection memo", Images: []int{1}})
+	for _, text := range []string{block + "\n" + block + "\n" + sel, sel + "\n" + block + "\n" + block} {
+		for _, held := range []bool{true, false} {
+			entry := wsinbox.Entry{Parts: []string{text}, Images: []string{path}, ImageNums: []int{1}}
+			output := selectionHistoryRender(t, entry, dir, held, nil)
+			if strings.Count(output, `class="icapsule icapsule-capture"`) != 2 || len(selectionCapsuleHTMLs(t, output)) != 1 {
+				t.Fatalf("mixed badges lost: %s", output)
+			}
+			if strings.Count(output, `src="/s/self/attachment/0123456789abcdef-1.png"`) != 1 {
+				t.Fatalf("thumbnail duplicated/missing: %s", output)
+			}
+			if strings.Contains(output, `class="imgtag"`) && strings.Contains(output, `>#9</span>`) {
+				t.Fatal("note extracted attachment")
+			}
+			if strings.Count(output, html.EscapeString(c.Note)) != 2 {
+				t.Fatalf("note altered: %s", output)
+			}
+		}
+	}
+}
+
+func TestCaptureHistoryMalformedAndLegacyLiteral(t *testing.T) {
+	valid := captureHistoryFixtures(t)[1].Text
+	malformed := strings.Replace(valid, `card="image"`, `card="text"`, 1)
+	legacy := "Preview capture: /p.html (frame, 10x10 at 0,0 css px)\nDOM: html > body\nNote: why?"
+	for _, raw := range []string{malformed, "<ws:capture>\n" + valid + "\n</ws:capture>", legacy} {
+		for _, held := range []bool{true, false} {
+			output := selectionHistoryRender(t, wsinbox.Entry{Parts: []string{raw}}, t.TempDir(), held, nil)
+			if strings.Contains(output, `icapsule-capture`) || !strings.Contains(output, html.EscapeString(raw)) {
+				t.Fatalf("literal changed: %s", output)
+			}
+		}
+	}
+	// A malformed sibling is literal while the independent canonical one renders.
+	output := selectionHistoryRender(t, wsinbox.Entry{Parts: []string{malformed + "\n" + valid}}, t.TempDir(), false, nil)
+	if strings.Count(output, `class="icapsule icapsule-capture"`) != 1 || !strings.Contains(output, html.EscapeString(malformed)) {
+		t.Fatalf("sibling changed: %s", output)
+	}
+}
