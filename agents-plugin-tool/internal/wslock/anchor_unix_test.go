@@ -312,4 +312,29 @@ func TestAnchorExecutableFormat(t *testing.T) {
 		}
 		anchorCode(t, a, 0)
 	})
+	// An unreadable header defers to the kernel: execute-only binaries run.
+	t.Run("execute-only", func(t *testing.T) {
+		truePath, err := exec.LookPath("true")
+		if err != nil {
+			t.Skip("no true(1) binary")
+		}
+		data, err := os.ReadFile(truePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := anchorTestSpec(t, "unused")
+		path := filepath.Join(s.Dir, "payload")
+		if err := os.WriteFile(path, data, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0111); err != nil {
+			t.Fatal(err)
+		}
+		s.Argv = []string{path}
+		a := newTestAnchor(t, s)
+		if err := a.Admit(StartGatePayload{}); err != nil {
+			t.Fatal(err)
+		}
+		anchorCode(t, a, 0)
+	})
 }

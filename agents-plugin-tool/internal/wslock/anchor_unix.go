@@ -205,11 +205,12 @@ func (a *unixAnchor) Close() error { return errors.Join(a.Abort(), a.Domain.Clos
 
 // Read only the kernel header: a shell exec otherwise interprets ENOEXEC text
 // as shell source, unlike exec.Cmd.Start. Unknown Linux headers may belong to
-// a registered binfmt handler (including WSL interop).
+// a registered binfmt handler (including WSL interop). An unreadable header
+// (for example an execute-only binary) is left to the kernel's own exec check.
 func anchorExecutableFormat(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return nil
 	}
 	var header [4]byte
 	n, readErr := io.ReadFull(f, header[:])
