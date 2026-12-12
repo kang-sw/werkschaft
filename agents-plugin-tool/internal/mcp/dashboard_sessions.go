@@ -466,7 +466,7 @@ retry:
 		return
 	}
 	sess.cancelUnregisterLocked()
-	if sess.reg.ReplyID != "" && !sess.idle {
+	if sess.reg.ReplyID != "" && !sess.idle && sess.admissionDir == dir && sess.admission != nil && sess.admission.Load() {
 		d.mu.Unlock()
 		return
 	}

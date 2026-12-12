@@ -597,6 +597,9 @@ func TestDashboardUnregisterDoesNotHoldLockOrRaceReenable(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case wsdashboard.MetaSessionPromotePath:
+			http.NotFound(w, r) // Legacy fixture has no admission route.
+			return
 		case "/health":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"service":"ws-dashboard","pid":1,"version":"test"}`))

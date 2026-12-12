@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -113,5 +114,23 @@ func TestArchiveHotAdmissionCooldown(t *testing.T) {
 	}
 	if len(buildArchiveGroups(facts, a.now())) != 1 {
 		t.Fatal("expired cooldown still excludes ended row")
+	}
+}
+
+// A 200 location=missing reply permits writer creation, so it must protect an
+// old hot copy that reappeared since the missing catalog observation as well.
+func TestArchiveMissingAdmissionCooldown(t *testing.T) {
+	a, g := archiveFixture(t)
+	ctx := context.Background()
+	shadowOK(t, a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{{ReplyID: "a", Location: wsmeta.ArchiveMissing}}, nil))
+	_, err := a.Promote(ctx, "a")
+	if !errors.Is(err, ErrArchiveMissing) {
+		t.Fatalf("missing admission=%v", err)
+	}
+	if !a.recentAdmission("a") {
+		t.Fatal("missing/create admission lacks cooldown")
+	}
+	if err := a.archiveGroup(ctx, archiveGroup{ID: g.ID, Members: g.Members[:1]}); !errors.Is(err, ErrArchiveBusy) {
+		t.Fatalf("missing admission allowed racing archive: %v", err)
 	}
 }

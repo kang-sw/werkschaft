@@ -30,6 +30,8 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	if r.Location == wsmeta.ArchiveMissing {
+		// The meta route admits missing IDs for creation too.
+		a.admissions.Store(id, a.now())
 		return false, ErrArchiveMissing
 	}
 	if r.Location != wsmeta.ArchiveArchived {
@@ -37,6 +39,7 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	if !validArchiveBucket(r.BucketDate) {
+		a.admissions.Store(id, a.now())
 		return false, ErrArchiveMissing
 	}
 	hot, cold := SessionDir(a.dir, id), ArchivedSessionDir(a.dir, r.BucketDate, id)
@@ -49,6 +52,7 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	if !archiveExists(cold) {
+		a.admissions.Store(id, a.now())
 		r.Location = wsmeta.ArchiveMissing
 		return false, errors.Join(ErrArchiveMissing, a.put(ctx, r))
 	}
