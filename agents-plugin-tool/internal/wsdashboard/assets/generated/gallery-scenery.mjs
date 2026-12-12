@@ -11657,6 +11657,7 @@ function mount(options) {
     input.pointerActive = true;
     lastActivityMs = clock;
     idle = false;
+    precipOnly = false;
     lastSlot = -1;
   }
   function detachPointer() {
@@ -11680,11 +11681,12 @@ function mount(options) {
     }
   }
   let started = false;
-  let clock = 0, lastActivityMs = 0, idle = false, lastSlot = -1, lastMode = 0;
+  let clock = 0, lastActivityMs = 0, idle = false, precipOnly = false, lastSlot = -1, lastMode = 0;
   let drewLastTick = false, lastDrawWallMs = 0;
   const activity = () => {
     lastActivityMs = clock;
     idle = false;
+    precipOnly = false;
     lastSlot = -1;
     drewLastTick = false;
     wake();
@@ -11816,7 +11818,7 @@ function mount(options) {
   }
   function fpsMode() {
     const cadence = packs.cadence();
-    return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() ? 60 : 30, cadence?.active ? cadence.fps : 0);
+    return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() && !precipOnly ? 60 : 30, cadence?.active ? cadence.fps : 0);
   }
   Object.defineProperty(canvas, "__wsSceneryStats", { configurable: true, get: getStats });
   let stats = emptyStats();
@@ -12013,8 +12015,11 @@ function mount(options) {
     }
     clock = time;
     const env = sky2?.getEnvironmentFrame();
-    const held = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky2?.isTransitioning() || !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > 0.01);
-    idle = !held && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5e3));
+    const motion = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky2?.isTransitioning();
+    const precip = !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > 0.01);
+    const unattended = !motion && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5e3));
+    precipOnly = unattended && precip;
+    idle = unattended && !precip;
     const mode = fpsMode(), slot = Math.floor(time * mode / 1e3 + 1e-7);
     const wall = performance.now();
     if (drewLastTick && wall - lastDrawWallMs >= 50) {
@@ -12072,6 +12077,7 @@ function mount(options) {
       if (resized || themed) {
         lastActivityMs = clock;
         idle = false;
+        precipOnly = false;
         lastSlot = -1;
         drewLastTick = false;
       }
