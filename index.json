@@ -35,7 +35,14 @@
       "registered_at": "2026-09-24T10:38:33Z"
     },
     "260925-bug-windows-remote-timeout-leaves-child-processes": {
-      "registered_at": "2026-09-25T02:03:47Z"
+      "registered_at": "2026-09-25T02:03:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:42:57Z"
+      }
     },
     "260926-bug-parallel-workers-collide-on-shared-git-stash": {
       "registered_at": "2026-09-26T04:40:03Z"
