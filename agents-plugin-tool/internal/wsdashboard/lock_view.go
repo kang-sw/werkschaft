@@ -25,6 +25,7 @@ type localLockLaneCache struct {
 	expires     time.Time
 	bases       map[string]int
 	lanes       map[string]int
+	known       map[string]bool
 	now         func() time.Time
 	profilePath func() (string, error)
 	loadProfile func(path string) (wslock.Profile, string)
@@ -50,17 +51,20 @@ func (d *Daemon) configuredLocalLanes() map[string]int {
 		resolvePath = wslock.ProfilePath
 	}
 	var profile wslock.Profile
+	var notice string
 	if path, err := resolvePath(); err == nil && path != "" {
 		load := c.loadProfile
 		if load == nil {
 			load = wslock.LoadProfile
 		}
-		profile, _ = load(path)
+		profile, notice = load(path)
 	}
 	c.bases = map[string]int{}
+	c.known = map[string]bool{}
 	lanes := map[string]int{}
 	for name, declared := range profile.DeclaredLanes() {
 		lanes[name] = max(1, declared.Capacity)
+		c.known[name] = notice == "" && profile.ValidatedLaneCapacity(name)
 		if declared.BaseCapacity > 0 {
 			c.bases[name] = declared.BaseCapacity
 		}
@@ -98,6 +102,7 @@ type lockTimelineItem struct {
 	State          string   `json:"state"`
 	ShortLabel     string   `json:"short_label"`
 	Command        string   `json:"command"`
+	CallReason     string   `json:"call_reason,omitempty"`
 	Cwd            string   `json:"cwd"`
 	SessionAddress string   `json:"session_address,omitempty"`
 	PID            int      `json:"pid"`
@@ -147,12 +152,13 @@ type LockHistoryFields struct {
 // Other rows keep history-expanded Capacity and metrics-compatible slot keys;
 // the browser's lane-head capacity label counts non-retired rows.
 type lockSlotView struct {
-	Key          string `json:"key"`
-	Lane         string `json:"lane"`
-	SlotIndex    *int   `json:"slot_index,omitempty"`
-	BaseCapacity int    `json:"base_capacity,omitempty"`
-	Capacity     int    `json:"capacity,omitempty"`
-	Retired      bool   `json:"retired,omitempty"`
+	CapacityKnown bool   `json:"capacity_known,omitempty"`
+	Key           string `json:"key"`
+	Lane          string `json:"lane"`
+	SlotIndex     *int   `json:"slot_index,omitempty"`
+	BaseCapacity  int    `json:"base_capacity,omitempty"`
+	Capacity      int    `json:"capacity,omitempty"`
+	Retired       bool   `json:"retired,omitempty"`
 }
 
 // lockHostView.Retired (additive, omitempty) marks a remote host derived only
@@ -160,12 +166,14 @@ type lockSlotView struct {
 // the host has no active or queued attempt. Every slot row of a retired host is
 // retired too. Local never retires.
 type lockHostView struct {
-	ID      string         `json:"id"`
-	Name    string         `json:"name"`
-	Domain  string         `json:"domain"`
-	Status  string         `json:"status"`
-	Retired bool           `json:"retired,omitempty"`
-	Slots   []lockSlotView `json:"slots"`
+	QueueID       string         `json:"queue_id,omitempty"`
+	CapacityKnown bool           `json:"capacity_known,omitempty"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Domain        string         `json:"domain"`
+	Status        string         `json:"status"`
+	Retired       bool           `json:"retired,omitempty"`
+	Slots         []lockSlotView `json:"slots"`
 }
 type lockSummaryView struct {
 	Active       int  `json:"active"`
@@ -271,6 +279,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 	}
 	d.localLockLanes.mu.Lock()
 	bases["local"] = d.localLockLanes.bases
+	localKnown := d.localLockLanes.known
 	d.localLockLanes.mu.Unlock()
 	host := func(id string) *lockHostView {
 		if id == "" {
@@ -301,7 +310,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		}
 		return p
 	}
-	host("local")
+	host("local").QueueID = s.QueueID
 	profileNames := d.lockProfiles.Load()
 	currentHosts := map[string]bool{}
 	if names := profileNames; names != nil {
@@ -322,7 +331,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		host(id)
 		a := lockTimelineItem{AttemptID: domain, HostID: id, Slot: lane, Lane: lane, State: state,
 			RequestedLane: details.RequestedLane, LaneFallback: details.LaneFallback,
-			Command: details.Command, Cwd: details.Cwd, ShortLabel: lockShortLabel(details.Command),
+			Command: details.Command, CallReason: details.CallReason, Cwd: details.Cwd, ShortLabel: lockShortLabel(details.Command),
 			ExecID: execID, Owner: owner, Profile: profile, SeenAt: seenAt, External: external, Liveness: "unknown",
 			StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt, TimeoutSec: details.TimeoutSec,
 			JobBreakaway: details.JobBreakaway,
@@ -413,6 +422,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 	}
 	for _, g := range s.Remote {
 		h := host(g.Profile)
+		h.QueueID = g.QueueID
 		if len(g.Attempts) > 0 {
 			currentHosts[h.ID] = true
 		}
@@ -573,6 +583,20 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 			for _, idx := range indices {
 				idx := idx
 				h.Slots = append(h.Slots, lockSlotView{Key: fmt.Sprintf("%s#%d", name, idx), Lane: name, SlotIndex: &idx, Capacity: cap, Retired: true})
+			}
+		}
+		// Numeric layout and routing remain the legacy contract. Verification is
+		// separate so the browser never mistakes a min-1 fallback for idle capacity.
+		h.CapacityKnown = !h.Retired && len(h.Slots) > 0
+		for i := range h.Slots {
+			row := &h.Slots[i]
+			if id == lockMetricsLocalHost {
+				row.CapacityKnown = localKnown[row.Lane]
+			} else if declared, ok := layout.declaredLane(id, row.Lane); ok {
+				row.CapacityKnown = declared.Capacity > 0 && declared.Capacity <= wslock.MaxLaneSlots && declared.BaseCapacity >= 0 && declared.BaseCapacity <= declared.Capacity
+			}
+			if !row.Retired && !row.CapacityKnown {
+				h.CapacityKnown = false
 			}
 		}
 		v.Hosts = append(v.Hosts, *h)
