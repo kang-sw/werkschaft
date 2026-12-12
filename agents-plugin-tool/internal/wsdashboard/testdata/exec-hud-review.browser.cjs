@@ -280,27 +280,35 @@ async function run(browser, { lang, scheme }) {
     await closePeek(page, view);
   });
 
-  // I4: Escape in the HUD does not close the real drawer; the drawer's own Escape still does.
+  // I4: HUD Escape leaves real command search open; the modal editor's Escape still closes it.
   await sect('I4', async () => {
     await setJobs([J('exec_e1', 'sleep 300')]);
     await view.waitForSelector('.xchip[data-xid="exec_e1"]');
     await openChip(view, 'exec_e1');
     await view.click('.xpeek [data-xact="pin"]');
     // A pinned frame popover sits above shell pointer targets. Activate the
-    // real search control by keyboard to exercise drawer Escape independently.
+    // real search control by keyboard to exercise modal Escape independently.
     await page.locator('#tkqs').focus();
     await page.keyboard.press('Enter');
-    await view.waitForSelector('.drawer.open', { state: 'attached' });
+    const modal = page.locator('#cq-modal');
+    await modal.waitFor({state:'visible'});
     await view.locator('.xp-tab[aria-selected="true"]').focus();
+    assert.ok((await focusInfo(view)).inPeek, 'I4: pinned peek has keyboard focus');
+    await view.evaluate(() => {
+      window.hudEscapeReachedDocument = false;
+      document.addEventListener('keydown', function check(e) {
+        if (e.key !== 'Escape') return;
+        window.hudEscapeReachedDocument = true;
+        document.removeEventListener('keydown', check, true);
+      }, true);
+    });
     await page.keyboard.press('Escape');
     await view.waitForSelector('.xpeek', { state: 'hidden' });
-    assert.equal(await view.locator('.drawer.open').count(), 1, 'I4: the HUD Escape leaves the drawer open');
-    await sleep(150);
-    await view.evaluate(() => document.querySelector('.xchip[data-xid="exec_e1"]').focus());
-    await view.evaluate(() => { const sh = document.getElementById('shandle'); if (sh) sh.blur(); const qi = document.getElementById('tkqin'); if (qi) qi.blur(); });
-    await view.evaluate(() => { const c = document.querySelector('.xchip[data-xid="exec_e1"]'); if (c) c.blur(); document.body.focus(); });
-    await page.keyboard.press('Escape');
-    await view.waitForFunction(() => !document.querySelector('.drawer.open'), null, { timeout: 4000 });
+    assert.equal(await view.evaluate(() => window.hudEscapeReachedDocument), false, 'I4: HUD Escape consumed before document capture');
+    assert.equal(await modal.isVisible(), true, 'I4: HUD Escape leaves command search open');
+    await modal.locator('.wsc-editor').press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+    console.log('I4 modal escape verified',tag);
   });
 
   // I5: the keyboard survives a confirmation timeout, an end under the confirmation, and a fold.

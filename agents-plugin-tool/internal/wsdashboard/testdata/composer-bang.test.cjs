@@ -110,10 +110,12 @@ async function open(t, pre, opts) {
     const scriptNames = ['dashboard-composer-exec.js', 'dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js'];
     if (opts && opts.hud) scriptNames.push('dashboard-animation.js', 'dashboard-exec-hud.js');
     scriptNames.push('dashboard-composer-keyboard.js');
-    const files = scriptNames.map(read).join('\n');
-    await page.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); if (typeof xoModel !== "undefined" && xoModel) xoModel.dismiss(id); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
+    const sessionScope = opts && opts.session ? read('dashboard-session-scope.js') + slice(read('dashboard-session-reset.js'), '  function resetSessionCommands()', '  // The next session') : '';
+    const files = sessionScope + scriptNames.map(read).join('\n');
+    await page.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, owner: xoGet, refresh: xoRefresh, pending: function () { return Object.keys(histPending); }, reset: function () { sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks); resetSessionCommands(); rid = "next"; }, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); if (typeof xoModel !== "undefined" && xoModel) xoModel.dismiss(id); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
   };
   await page.goto('http://fx.test/');
+  if (opts && opts.clock) await page.clock.install();
   await mount();
   // The theme is the root's data-theme (dark by default), never the OS media.
   const setLight = () => page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
@@ -524,6 +526,183 @@ test('exec jobs history retries a rejected fetch and JSON body', { skip }, async
   }, tag, { timeout: 8000 });
   assert.equal(await page.evaluate(() => window.__jobsReads), 3);
   assert.deepEqual(errs, []);
+});
+
+
+// These scenarios run the complete classic composer script, including its private
+// admission timestamp WeakMap, against the same generated owner model as the HUD.
+test('shared model history admits cached terminals and timestamped reused IDs while the strip is inactive', { skip }, async t => {
+  const cwd = '/worktrees/shared';
+  const priorCwd = '/worktrees/prior';
+  const tag = fnv1a32Base36(cwd);
+  const priorTag = fnv1a32Base36(priorCwd);
+  const { page, type, errs } = await open(t, `
+    window.__slots = { rev: "1.1.${tag}", token: "tok", commands: [] };
+    window.__reads = [];
+    window.__replies = [];
+    window.__cached = { id: "cached", command: "cached-command", cwd: ${JSON.stringify(cwd)}, origin: "user", state: "exited", exit_code: 7, started_at: 1000 };
+    window.__prior = { id: "reused", command: "same-command", cwd: ${JSON.stringify(priorCwd)}, origin: "user", state: "exited", exit_code: 99, started_at: 1000 };
+    window.__replacement = { id: "reused", command: "same-command", cwd: ${JSON.stringify(cwd)}, origin: "user", state: "running", started_at: 2000 };
+    const fixtureFetch = window.fetch;
+    window.fetch = function (url, options) {
+      if (!String(url).includes("/exec/")) return fixtureFetch(url, options);
+      window.__reads.push(String(url));
+      const reply = window.__replies.shift();
+      if (!reply) throw new Error("unexpected owner request: " + url);
+      return Promise.resolve(reply());
+    };
+    window.__replies.push(() => Response.json({ cursor: "cache", reset: true, upserts: [window.__cached, window.__prior,
+      { id: "seed", command: "seed", cwd: ${JSON.stringify(cwd)}, state: "exited", exit_code: 0 }], removed: [] }));
+    window.__cexecPost = (body, res) => {
+      const cached = body.text === "!cached-command";
+      if (body.text === "!new-async") return res({ id: body.submission_id, command: "new-async", phase: "running", token: "tok" }, 202);
+      return res({ id: body.submission_id, command: body.text.slice(1), phase: "async", exec_id: cached ? "cached" : "reused", started_at: cached ? 1000 : 2000, token: "tok" });
+    };
+  `, { clock: true });
+  // A separate pending command seeds a complete cache without enabling the strip.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws:cexec-admitted', { detail: {
+    submission_id: 'seed', command: 'seed', exec_id: 'seed', origin: 'cexec'
+  } })));
+  await page.waitForFunction(() => window.__t.owner().size === 3 && !window.__t.pending().length);
+  assert.equal(await page.locator('.xgroup').count(), 0, 'history-only refresh never mounts the strip');
+  await type('!cached-command');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem('ws.cexec.history.' + key)).rows.some(r => r.cmd === 'cached-command' && r.exit === 7), tag);
+  assert.equal(await page.evaluate(() => window.__reads.length), 1, 'already cached terminal admission needs no extra list request');
+
+  // Same command and ID, different trusted card.started_at. A 304 cannot verify
+  // the old job's cwd/exit; only the matching replacement delta can do so.
+  await page.evaluate(() => window.__replies.push(() => new Response(null, { status: 304 })));
+  await type('!same-command');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__reads.length === 2 && window.__t.pending().includes('reused'));
+  await page.waitForFunction(() => window.__replies.length === 0);
+  assert.equal(await page.evaluate(() => window.__t.owner().get('reused').exit_code), 99, '304 preserves complete cached state');
+  assert.equal(await page.evaluate(key => localStorage.getItem('ws.cexec.history.' + key), priorTag), null, 'mismatched timestamp never records prior cwd');
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem('ws.cexec.history.' + key)).rows.some(r => r.cmd === 'same-command'), tag), false, 'mismatched cached terminal never supplies exit 99');
+  await page.evaluate(() => window.__replies.push(() => Response.json({ cursor: 'replacement', reset: false, removed: ['reused'], upserts: [window.__replacement] })));
+  await page.clock.runFor(1200);
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem('ws.cexec.history.' + key)).rows.some(r => r.cmd === 'same-command'), tag);
+  let row = await page.evaluate(key => JSON.parse(localStorage.getItem('ws.cexec.history.' + key)).rows.find(r => r.cmd === 'same-command'), tag);
+  assert.equal(row.exit, undefined, 'replacement records running admission under verified cwd');
+  assert.equal(await page.evaluate(() => window.__t.owner().size), 3, 'replacement delta retains unrelated cached jobs');
+  await page.evaluate(() => window.__replies.push(() => new Response(null, { status: 304 })));
+  await page.clock.runFor(1600);
+  await page.waitForFunction(() => window.__reads.length === 4);
+  assert.equal(await page.evaluate(() => window.__t.owner().get('cached').exit_code), 7, '304 retains unrelated terminal cache');
+  assert.deepEqual(await page.evaluate(() => window.__t.pending()), ['reused'], '304 keeps running history pending');
+  await page.evaluate(() => window.__replies.push(() => Response.json({ cursor: 'done', reset: false, removed: [], upserts: [{ ...window.__replacement, state: 'exited', exit_code: 0 }] })));
+  await page.clock.runFor(2000);
+  await page.waitForFunction(() => !window.__t.pending().length);
+  row = await page.evaluate(key => JSON.parse(localStorage.getItem('ws.cexec.history.' + key)).rows.find(r => r.cmd === 'same-command'), tag);
+  assert.equal(row.exit, 0, 'matching replacement captures its own terminal exit');
+
+  // A new async submission is admitted by the ordinary per-card poll. Its job
+  // arrives only in the next owner delta, with the strip still absent.
+  await page.evaluate(cwd => {
+    window.__onPoll = (id, _n, res) => res({ id, command: 'new-async', phase: 'async', exec_id: 'new-async', started_at: 3000 });
+    window.__replies.push(() => Response.json({ cursor: 'async', reset: false, removed: [], upserts: [
+      { id: 'new-async', command: 'new-async', cwd, origin: 'user', state: 'exited', exit_code: 3, started_at: 3000 }
+    ] }));
+  }, cwd);
+  await type('!new-async');
+  await page.keyboard.press('Enter');
+  await page.clock.runFor(1200);
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem('ws.cexec.history.' + key)).rows.some(r => r.cmd === 'new-async' && r.exit === 3), tag);
+  assert.equal(await page.locator('.xgroup').count(), 0, 'pending polling stays active without a HUD strip');
+  assert.deepEqual(await page.evaluate(() => window.__reads), [
+    '/s/fx/exec/changes', '/s/fx/exec/changes?cursor=cache', '/s/fx/exec/changes?cursor=cache',
+    '/s/fx/exec/changes?cursor=replacement', '/s/fx/exec/changes?cursor=replacement', '/s/fx/exec/changes?cursor=done'
+  ], 'history shares one cursor and preserves it through 304');
+  for (const admission of await page.evaluate(() => window.__admitted)) {
+    assert.deepEqual(Object.keys(admission).sort(), ['command', 'exec_id', 'origin', 'submission_id'], 'private timing never changes the four-key public admission event');
+  }
+  assert.equal(await page.evaluate(key => localStorage.getItem('ws.cexec.history.' + key), priorTag), null);
+  assert.deepEqual(errs, []);
+  console.log('SHARED_MODEL_HISTORY verified cached timestamp-reuse async 304 inactive');
+});
+
+test('history session boundary ignores a held owner delta and delayed real admission', { skip }, async t => {
+  const cwd = '/worktrees/boundary';
+  const tag = fnv1a32Base36(cwd);
+  const { page, type, errs } = await open(t, `
+    window.__slots = { rev: "1.1.${tag}", token: "tok", commands: [] };
+    const fixtureFetch = window.fetch;
+    window.fetch = function (url, options) {
+      if (String(url).includes("/exec/changes")) return new Promise(resolve => {
+        window.__releaseDelta = () => resolve(Response.json({ cursor: "old", reset: true, removed: [], upserts: [
+          { id: "old", command: "old", cwd: ${JSON.stringify(cwd)}, state: "exited", exit_code: 8 }
+        ] }));
+      });
+      return fixtureFetch(url, options);
+    };
+    window.__cexecPost = (body, res) => new Promise(resolve => {
+      window.__releaseAdmission = () => resolve(res({ id: body.submission_id, command: "delayed", phase: "async", exec_id: "delayed", started_at: 1000 }));
+    });
+  `, { session: true, clock: true });
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws:cexec-admitted', { detail: {
+    submission_id: 'old', command: 'old', exec_id: 'old', origin: 'cexec'
+  } })));
+  await page.waitForFunction(() => window.__releaseDelta);
+  await type('!delayed');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__releaseAdmission);
+  // Both operations entered their real fetch boundary before reset.
+  await page.evaluate(() => {
+    window.__oldModel = window.__t.owner();
+    window.__t.reset();
+    window.__releaseDelta();
+    window.__releaseAdmission();
+  });
+  // Drain promise continuations and bounded poll clocks without wall-clock sleeps.
+  await page.clock.runFor(35000);
+  assert.equal(await page.evaluate(() => window.__oldModel.size), 0, 'reset invalidates and clears the previous model');
+  assert.equal(await page.evaluate(() => window.__t.owner().size), 0, 'late owner delta cannot fill the next session');
+  assert.equal(await page.evaluate(() => window.__admitted.length), 1, 'delayed POST cannot emit an admission after reset');
+  assert.deepEqual(await page.evaluate(() => window.__t.pending()), [], 'session reset cancels history polling');
+  assert.equal(await page.evaluate(key => localStorage.getItem('ws.cexec.history.' + key), tag), null, 'neither stale operation records history');
+  assert.deepEqual(errs, []);
+  console.log('HISTORY_BOUNDARY verified held-delta delayed-admission');
+});
+
+
+test('history legacy fallback refusal cancels polls and transient failure remains bounded', { skip }, async t => {
+  // Each status has its own page: a refusal remains terminal only for that load.
+  for (const status of [404, 403, 0]) {
+    const { page, errs } = await open(t, `
+      window.__ownerReads = [];
+      const fixtureFetch = window.fetch;
+      window.fetch = function (url, options) {
+        if (!String(url).includes("/exec/")) return fixtureFetch(url, options);
+        window.__ownerReads.push(String(url));
+        if (String(url).includes("/changes")) return Promise.resolve(new Response(null, { status: 404 }));
+        return ${status} ? Promise.resolve(new Response(null, { status: ${status} })) : Promise.reject(new TypeError("offline"));
+      };
+    `, { clock: true });
+    const admit = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('ws:cexec-admitted', { detail: {
+      submission_id: 'missing', command: 'missing', exec_id: 'missing', origin: 'cexec'
+    } })));
+    await admit();
+    await page.waitForFunction(() => window.__ownerReads.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.__ownerReads), ['/s/fx/exec/changes', '/s/fx/exec/jobs'], 'one initial delta probe then legacy fallback');
+    if (status) {
+      await page.waitForFunction(() => !window.__t.pending().length);
+      await admit();
+      await page.clock.runFor(35000);
+      assert.equal(await page.evaluate(() => window.__ownerReads.length), 2, '404/403 cancels polling and ignores later admissions for this load');
+    } else {
+      await page.clock.runFor(35000);
+      await page.waitForFunction(() => !window.__t.pending().length);
+      const reads = await page.evaluate(() => window.__ownerReads);
+      assert.ok(reads.length > 2 && reads.length <= 22, 'network retry is positive and bounded by history poll limit: ' + reads.length);
+      assert.equal(reads.filter(url => url.endsWith('/changes')).length, 1, 'legacy network retry never reprobes changes');
+      const settled = reads.length;
+      await page.clock.runFor(35000);
+      assert.equal(await page.evaluate(() => window.__ownerReads.length), settled, 'no requests after retry budget expires');
+    }
+    assert.deepEqual(errs, []);
+  }
+  console.log('HISTORY_FALLBACK verified 404 403 network bounded cancellation');
 });
 
 test('origin verification, refusal/unknown/retry, binding switches, missing HUD job, and worktree isolation', { skip }, async t => {

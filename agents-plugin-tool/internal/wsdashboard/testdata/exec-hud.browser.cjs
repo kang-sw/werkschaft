@@ -561,33 +561,33 @@ async function run(browser, { lang, scheme, full }) {
       await ctx.close();
     }
     // the list read answers 404 (what a LAN viewer gets from the localhost-only route): the page asked
-    // exactly once, mounted no HUD, and never asks again this load.
+    // /changes once then /jobs once, mounts no HUD, and never asks again this load.
     {
       await post('/jobs', [J('exec_lan', 'sleep 100')]);
       const { ctx, view, errors, requests } = await openPage(browser, { lang: 'en', scheme: 'light', list404: true });
       await sleep(1500);
       assert.equal(await hudShown(view), false, '404 on the list: no HUD');
-      assert.deepEqual(requests, ['GET /s/livesession/exec/jobs'], '404 on the list: asked once: ' + requests);
+      assert.deepEqual(requests, ['GET /s/livesession/exec/changes', 'GET /s/livesession/exec/jobs'], '404 on the list: one sequential probe and fallback: ' + requests);
       assert.deepEqual(errors.filter(e => e.startsWith('pageerror')), []);
       await post('/bump');
       await post('/bump');
       await sleep(600);
-      assert.equal(requests.length, 1, '404 on the list: later events are not read: ' + requests);
+      assert.equal(requests.length, 2, '404 on the list: later events are not read: ' + requests);
       await ctx.close();
     }
     // the service is unbound (a lead that closed): the daemon still announces its revision on connect, the
-    // route answers 404 for the missing service, and the page asks exactly once, mounts nothing, asks no more.
+    // routes answer 404 for the missing service: one /changes probe, one /jobs fallback, no more requests.
     {
       await post('/set', { unbind: true });
       const { ctx, view, errors, requests } = await openPage(browser, { lang: 'en', scheme: 'light' });
       await sleep(1500);
       assert.equal(await hudShown(view), false, 'unbound service: no HUD');
-      assert.deepEqual(requests, ['GET /s/livesession/exec/jobs'], 'unbound service: asked once: ' + requests);
+      assert.deepEqual(requests, ['GET /s/livesession/exec/changes', 'GET /s/livesession/exec/jobs'], 'unbound service: one sequential probe and fallback: ' + requests);
       assert.deepEqual(errors.filter(e => e.startsWith('pageerror')), []);
       await post('/bump');
       await post('/bump');
       await sleep(600);
-      assert.equal(requests.length, 1, 'unbound service: later events are not read: ' + requests);
+      assert.equal(requests.length, 2, 'unbound service: later events are not read: ' + requests);
       await ctx.close();
       await post('/set', { bind: true });
     }
