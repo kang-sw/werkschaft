@@ -54,9 +54,29 @@
   function swapCapable() {
     return !!(framed && !(typeof compact !== "undefined" && compact) && !worktree && (mode === "live" || mode === "history") && root.getAttribute("data-kind") && window.fetch && window.history && history.replaceState);
   }
-  // The shell asks before it sends swap: a page holding a draft is left the
-  // usual way (the leave prompt), never swapped.
-  if (swapCapable()) window.wsCanSwapSession = function () { return !holdsDraft(); };
+  var SWAP_GATE_MS = 2500;
+  // Keep the sync capability for older shells and the ready bridge.
+  if (swapCapable()) {
+    window.wsCanSwapSession = function () { return !holdsDraft(); };
+    window.wsPrepareSessionSwap = function () {
+      var timer;
+      var flush = Promise.resolve().then(function () {
+        return window.wsPrepareSessionLeave({ status: true });
+      }).then(function (status) {
+        if (!status || status.saved !== true || status.needsDecision || draftUnsaved || outboxUnsent()) return false;
+        if (window.WsPreview && window.WsPreview.hasDirty && window.WsPreview.hasDirty()) return false;
+        if (window.BoardPopupComposer && window.BoardPopupComposer.shared().isOpen()) return false;
+        var answers = status.answers || {};
+        return !(window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) {
+          if (!entry.text.trim()) return false;
+          var key = entry.key.indexOf("item:") === 0 ? entry.key.slice(5) : entry.key.indexOf("topic:") === 0 ? "t:" + entry.key.slice(6) : entry.key;
+          return !answers[key] || answers[key].note !== entry.text;
+        }));
+      });
+      return Promise.race([flush, new Promise(function (resolve) { timer = setTimeout(function () { resolve(false); }, SWAP_GATE_MS); })])
+        .catch(function () { return false; }).then(function (ok) { clearTimeout(timer); return ok === true; });
+    };
+  }
   function prepareCancelLeave() {
     var gen = swapGen;
     return waitForCancelLeave(function () {
@@ -105,12 +125,19 @@
     shStaged = true;
     if (typeof cancelRestoreBooted !== "undefined") cancelRestoreBooted = false;
     var saved = null, live = null;
-    try { if (typeof saveDraft === "function") saved = saveDraft(); } catch (e) { /* a failed save never keeps the old session */ }
+    try { if (typeof saveDraft === "function") saved = saveDraft(); } catch (e) { return fail(); }
     try { if (window.wsSaveSessionView) window.wsSaveSessionView(); } catch (e) { /* storage denied */ }
     // The draft's write reads rid when it runs: the old session ends once it
     // has (or after a bound, so a stuck store never holds the swap).
     var url = "/s/" + encodeURIComponent(m.rid) + "/fragment?frame=1" + (m.anchor ? "&anchor=" + encodeURIComponent(m.anchor) : "") + "&kind=" + encodeURIComponent(root.getAttribute("data-kind") || "");
-    Promise.race([Promise.resolve(saved).catch(function () {}), new Promise(function (r) { setTimeout(r, 1500); })]).then(function fetchSwapFragment() {
+    var saveTimer;
+    new Promise(function (resolve, reject) {
+      saveTimer = setTimeout(function () { reject(new Error("draft save timeout")); }, 1500);
+      Promise.resolve(saved).then(function (ok) {
+        clearTimeout(saveTimer);
+        if (ok === false) reject(new Error("draft save failed")); else resolve();
+      }, function (error) { clearTimeout(saveTimer); reject(error); });
+    }).then(function fetchSwapFragment() {
       if (gen !== swapGen) return null;
       swapReset = true;
       swapStep("resetSession", resetSession);

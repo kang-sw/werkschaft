@@ -35,7 +35,7 @@ const probe = () => {
     const C = window[name];
     if (!C) continue;
     const P = C.prototype, observe = P.observe, unobserve = P.unobserve, disconnect = P.disconnect;
-    P.observe = function (t, o) { let s = O.get(this); if (!s) O.set(this, s = new Set()); s.add(t); return observe.call(this, t, o); };
+    P.observe = function (t, o) { let s = O.get(this); if (!s) O.set(this, s = new Set()); s.add(t); if (t.id === 'bcol') this.__bcolStack = name + ' ' + new Error().stack; return observe.call(this, t, o); };
     if (unobserve) P.unobserve = function (t) { const s = O.get(this); if (s) s.delete(t); return unobserve.call(this, t); };
     P.disconnect = function () { O.delete(this); return disconnect.call(this); };
   }
@@ -47,7 +47,8 @@ const probe = () => {
     let listeners = 0, observed = 0;
     L.forEach(t => { if (live(t)) listeners++; });
     O.forEach(s => s.forEach(t => { if (live(t)) observed++; }));
-    return { listeners, observed, intervals: I.size, elements: document.getElementsByTagName('*').length, docFrames: document.querySelectorAll('iframe.doc-frame').length };
+    const observedTargets = []; O.forEach((s, o) => s.forEach(t => { if (live(t)) observedTargets.push(t.tagName + "#" + t.id + "." + t.className + (t.id === "bcol" ? o.__bcolStack : "")); }));
+    return { observedTargets, listeners, observed, intervals: I.size, elements: document.getElementsByTagName('*').length, docFrames: document.querySelectorAll('iframe.doc-frame').length };
   };
 };
 
@@ -331,6 +332,7 @@ const probe = () => {
     for (const k of ['listeners', 'elements']) assert.ok(b2[k] <= b1[k], 'a second visit to B grows no ' + k + ' (' + b1[k] + ' -> ' + b2[k] + ')');
     for (const k of ['observed', 'intervals', 'docFrames']) assert.equal(b2[k], b1[k], 'a second visit to B keeps its ' + k);
     assert.deepEqual(pick(a3), pick(a2), 'a second A -> B -> A cycle leaks nothing');
+    console.log('OBSERVED DIFF ' + JSON.stringify({before:a1.observedTargets,after:a2.observedTargets}));
     for (const k of ['listeners', 'observed', 'intervals', 'docFrames']) assert.ok(a2[k] <= a1[k], 'A -> B -> A leaks no ' + k + ' (' + a1[k] + ' -> ' + a2[k] + ')');
     assert.ok(a2.elements <= a1.elements, 'A -> B -> A grows no elements (' + a1.elements + ' -> ' + a2.elements + ')');
     assert.deepEqual(a2.state.open.slice().sort(), aOpen.slice().sort(), 'A\'s open state, as A left it, is A\'s again');
@@ -426,6 +428,13 @@ const probe = () => {
       }, id);
       shellTrace.push(state);
     };
+    await shell.evaluate(() => {
+      window.__originalFrame = document.querySelector('#frames > iframe.on');
+      window.__originalWindow = window.__originalFrame.contentWindow;
+      const t = window.__originalWindow.document.getElementById('ctext');
+      t.value = 'durable shell draft';
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     let seen = false;
     for (const id of ['livepeer', 'livesession', 'livepeer', 'boardsession', 'livesession']) {
       await go(id);
@@ -441,6 +450,15 @@ const probe = () => {
           messages: await shell.evaluate(() => window.__swapMessages) }));
       }
       assert.equal(identity, seen ? undefined : 'shell-original', id + (seen ? ' loaded after the fallback' : ' swapped in place, no reload'));
+      if (!seen) {
+        assert.equal(await shell.evaluate(() => {
+          const el = document.querySelector('#frames > iframe.on');
+          return el === window.__originalFrame && el.contentWindow === window.__originalWindow;
+        }), true, 'saved draft preserves frame element and window identity');
+        if (id === 'livesession') {
+          await shell.waitForFunction(() => document.querySelector('#frames > iframe.on').contentDocument.getElementById('ctext').value === 'durable shell draft');
+        }
+      }
     }
     assert.equal(await shell.evaluate(() => window.__maxFrames), 1, 'never two session frames');
     assert.deepEqual(errors, []);
