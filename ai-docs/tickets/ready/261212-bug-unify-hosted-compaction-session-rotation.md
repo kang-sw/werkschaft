@@ -205,3 +205,69 @@ Builds sequentially on Phase 1's unified rotation pipeline to close the remainin
 **Verification:**
 - Every Scope item 4 test exists as a named test and passes.
 - `go test -race -count=1 ./internal/wsagent/... ./internal/wscompact/... ./internal/wslive/... ./internal/mcp/...` (with `-timeout 40m` for `./internal/mcp/...`) and `go vet ./...` pass cleanly.
+
+### Result (6ebb3138ff) - 2026-12-13
+
+Landed on `impl/develop/hurt-putt-ebook` (`4024b6c997..6ebb3138ff`):
+- **Floor warning counter and advisory (scope 1, 2)** in `93a6220927`, mainly `compaction_floor.go`.
+  - A ws-managed rotation arms a one-shot `compactFloorCheck`.
+  - Restore delivery acceptance (`acceptPendingCompactionNote`) advances it. The first positive usage sample after delivery is the only reading for that rotation, so later growth within a turn never counts. An unknown `contextWindow` skips the check.
+  - A reading `>= 55%` increments the monotonic `cmpWarn` and writes a `KindSystem` audit event with subkind `compaction_floor_high`.
+  - Every 5th warning also writes `compaction_floor_warning` and a log line. For a hosted worker, it sends an async parent advisory via `deliverSupervisorAlert`; a lead gets no mail. The session keeps running.
+  - Healthy readings touch no files.
+  - The counter is an additive `compactionWarnings,omitempty` field through the wslive agent row, snapshot extra, dashboard overview, and HUD projections. `spawn_live` re-seeds it raise-only from a held restored row without re-emitting an advisory.
+- **Restore agenda cap (scope 2)** in `1c0078ac22`.
+  - `renderRestoreAgenda` (`internal/mcp/workflow_manual.go`) caps the hosted `<ws-restore>` agenda section at 8 KiB of compact JSON.
+  - `implement` is reserved first; the remaining keys are filled greedily in alphabetical order.
+  - Dropped keys and their sizes are listed in the `note: agenda section capped at 8192 bytes for this restore; omitted keys: ... Read them in full with workflow_state.` marker.
+  - The session key stays in the bundle header, and `workflow_state` stays uncapped and pretty-printed.
+- **Observability (scope 3):** `beginTurn` already publishes the delivered restore bytes on the continuation turn, so this phase only adds regression coverage. `TestRotationTelemetryReportsDeliveredRestoreBytes` pins `CompactionBytes` to the delivered bundle and the rotation count to one step per rotation.
+- **Harness-switch fix** in `6ebb3138ff`: `finishExternalSessionRotation` arms the floor check only when `req.target == nil`.
+  - On a harness switch, calling `wsManagedCompaction()` re-populated the compaction-mode cache that the switch had just cleared, which broke `TestSwitchHarnessIdleLeadAndPostSwitchState`.
+- **Tests (scope 4):**
+  - `wsagent`:
+    - `TestCompactionWarningHealthyRotationsNeverCount`
+    - `TestCompactionFloorCheckSkippedWithoutContextWindow`
+    - `TestCompactionFloorCheckReadsFirstUsageAfterRestoreDelivery`
+    - `TestCompactionWarningEventAndAdvisoryAtMultiplesOfFive`
+    - `TestCompactionWarningSessionKeepsRunningAfterAdvisory`
+    - `TestCompactionWarningCounterPersistsAcrossCompactResumeAndRestart`
+    - `TestRotationTelemetryReportsDeliveredRestoreBytes`
+    - `TestCompactionFloorHealthyObservationTouchesNoFiles`
+  - `wslive`: `TestAgentRowCompactionWarningsRoundTrip`.
+  - `mcp`:
+    - `TestHostedRestoreBundleCapsOversizedAgenda`
+    - `TestHostedRestoreBundleImplementAloneExceedsCap`
+    - `TestWorkflowStateAgendaRenderStaysUncapped`
+    - `TestHostedRestoreBundleSmallAgendaHasNoMarker`
+  - The dashboard overview and HUD projection tests were extended.
+
+Verification:
+- Static and targeted checks pass:
+  - `go build ./...` and `go vet ./...` are clean.
+  - Each new named test passes in isolation.
+  - After `6ebb3138ff`, `go test -race -count=3` of `TestSwitchHarnessIdleLeadAndPostSwitchState` plus the floor, warning, and telemetry tests is ok.
+- Package runs used `go test -race -count=1 -parallel 4 -timeout 40m`:
+  - `wscompact`: ok (126s).
+  - `wslive`: ok (35s).
+  - `mcp` (1336s): one failure, `TestToolCatalogTiersAndBudget`. The full lead catalog is 30011 bytes against a 30000 budget. It fails the same way when run alone, and this branch changes no tool definitions.
+  - `wsagent` after `6ebb3138ff` (344s; scan test skipped): one failure, `TestRootEscalationRunnerLiveNonceAndTimeout`. The root `HolderSeq` changed 2→3 around a lazy holder-cursor flush. It passes `-race -count=8` in isolation, and no non-test change on this branch touches `HolderSeq` or `persistSeq`.
+  - The earlier pre-fix `wsagent` run also failed `TestClaudeChildNativeAutoAttachRecovery` (`git rev-parse`: not a repository). It passes `-race -count=3` in isolation.
+  - None of these four packages reported a `DATA RACE`.
+- `wsdashboard`: the extended overview and HUD tests pass. The failures below all reproduce with `-count=3` in isolation and reference no compaction-warning, overview-agent, or HUD symbols:
+  - Audit time-bomb fixtures, from `auditBase` 2026-11-20 with 7-day retention: `TestAuditLiveRingCutAndStaleCursors` and `TestAuditLiveStoredTruncBody`.
+  - Other audit tests: `TestAuditCaptureKeepsUpDuringALongSearch` and `TestAuditSessionSeenDoesNotPreloadRings`.
+  - `TestBoardJSONGoldenParity`: stale whiteboard golden.
+  - `TestDevLiveRigStudioErrors`: the untracked generated `companion-rig-studio-author.mjs` is not built in this worktree.
+  - A `DATA RACE` in `TestCompanionLeadNudgeDaemonCloseCancelsWindow` (`companion_lead_nudge_test.go:755` vs `lock_history.go:146`).
+- Reviews of `b439a88497..1c0078ac22`:
+  - `code-review-lite`: CLEAN (0/0/0).
+  - `code-review-performance`: CLEAN, with two optional Minor notes that were not applied: a `<ws-restore` substring pre-check in `wscompact/ring.go`, and `renderRestoreAgenda` building omitted sections before the budget check.
+  - The `6ebb3138ff` one-line guard landed after review.
+
+Decisions:
+- T0 compatibility:
+  - `compactionWarnings` is additive and `omitempty`. Old readers ignore it, and new readers default it to 0.
+  - An old daemon's fixed-struct snapshot rewrite (`snapshot_throttle.go`, `wslive.ReadSnapshot`) can drop the field, restarting the counter at 0. That is held-telemetry loss accepted by (2781); no preservation of unknown fields by old writers is claimed.
+  - The new audit subkinds are additive `KindSystem` events. There are no new tool arguments, config keys, or persisted `Record` fields.
+- Floor-check scope: the check reads exactly one sample per ws rotation, after restore delivery. Harness-switch rotations do not arm it.
