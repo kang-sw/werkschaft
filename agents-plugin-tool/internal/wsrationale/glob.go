@@ -308,3 +308,31 @@ func expandBraces(pattern string) ([]string, error) {
 	}
 	return expand(pattern, 0)
 }
+
+// scanPathspecs selects a superset of matching paths. Text ranking needs the
+// global corpus. Complex globs use a literal prefix or fall back to a global
+// scan; user syntax is never interpreted as Git magic. Ticket records still
+// inherit matching paths from the selected commits in buildRecords.
+func scanPathspecs(opts Options) []string {
+	if len(tokenize(opts.Query)) > 0 {
+		return nil
+	}
+	var specs []string
+	for _, g := range compileGlobs(opts.Paths) {
+		prefix := g.trimmed
+		if g.hasMeta {
+			prefix = g.literalPrefix
+		}
+		if prefix == "" || strings.ContainsRune(prefix, 0) || strings.ContainsRune(prefix, 92) {
+			return nil
+		}
+		// Git normalizes dot and empty segments, unlike the post-scan matcher.
+		for _, seg := range strings.Split(prefix, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return nil
+			}
+		}
+		specs = append(specs, ":(top,literal)"+prefix)
+	}
+	return specs
+}

@@ -49,7 +49,7 @@ type rawCommit struct {
 // scanCommits runs a bounded `git log` (optionally a pickaxe `-S` scan) and
 // parses the sentinel stream into raw commits, newest first. truncated is true
 // when history exceeds the scan cap.
-func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since string) (commits []rawCommit, truncated bool, err error) {
+func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since string, pathspecs []string) (commits []rawCommit, truncated bool, err error) {
 	args := []string{
 		"log",
 		"--date=short",
@@ -73,6 +73,11 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 	}
 	if pickaxe != "" {
 		args = append(args, "-S"+pickaxe)
+	}
+	if len(pathspecs) > 0 {
+		// Retain merges and all changed paths for record output and exclusion.
+		args = append(args, "--full-history", "--full-diff", "--")
+		args = append(args, pathspecs...)
 	}
 	out, err := runner.RunGit(ctx, root, args...)
 	if err != nil {
