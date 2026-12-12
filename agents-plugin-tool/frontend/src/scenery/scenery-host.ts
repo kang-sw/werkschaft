@@ -64,7 +64,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     input.pointerY = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * .5 + .5;
     input.pointerActive = true;
     // Mark recent pointer interaction for active/idle pacing without waking a suspended loop.
-    lastActivityMs = clock; idle = false; lastSlot = -1;
+    lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1;
   }
   function detachPointer() {
     if (!pointerAttached) return;
@@ -83,9 +83,9 @@ export function mount(options: HostOptions): SceneryHostHandle {
     }
   }
   let started = false;
-  let clock = 0, lastActivityMs = 0, idle = false, lastSlot = -1, lastMode = 0;
+  let clock = 0, lastActivityMs = 0, idle = false, precipOnly = false, lastSlot = -1, lastMode = 0;
   let drewLastTick = false, lastDrawWallMs = 0;
-  const activity = () => { lastActivityMs = clock; idle = false; lastSlot = -1; drewLastTick = false; wake(); };
+  const activity = () => { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; wake(); };
   let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending: number | null = null;
   let override = retained === null ? null : { ...retained }, userSeed: number | undefined;
   let weatherDirty = true, appliedSeed: number | undefined;
@@ -188,7 +188,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       frames, fpsMode: visible() && (!reduced || packs.pending() || !!sky?.isTransitioning()) ? fpsMode() : 0, idle, seed: s.seed,
       archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'), width, height, pack: packs.pack() };
   }
-  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() ? 60 : 30, cadence?.active ? cadence.fps : 0); }
+  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() && !precipOnly ? 60 : 30, cadence?.active ? cadence.fps : 0); }
   Object.defineProperty(canvas, '__wsSceneryStats', { configurable: true, get: getStats });
   let stats: SceneryInitStats = emptyStats();
   function emptyStats(): SceneryInitStats {
@@ -346,9 +346,12 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (!started) { started = true; lastActivityMs = time; }
     clock = time;
     const env = sky?.getEnvironmentFrame();
-    const held = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning() ||
-      !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > .01);
-    idle = !held && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5000));
+    const motion = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning();
+    const precip = !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > .01);
+    const unattended = !motion && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5000));
+    // Preserve idle's dry-loop meaning; weather alone retains animation at 30 fps.
+    precipOnly = unattended && precip;
+    idle = unattended && !precip;
     const mode = fpsMode(), slot = Math.floor(time * mode / 1000 + 1e-7);
     const wall = performance.now();
     // After a frame that stalled past 50ms wall time (e.g. software WebGL /
@@ -390,7 +393,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       if (value.height !== undefined) { rawH = value.height; height = Math.max(1, rawH); }
       scheduleTierCheck();
       if (dragging()) center();
-      if (resized || themed) { lastActivityMs = clock; idle = false; lastSlot = -1; drewLastTick = false; }
+      if (resized || themed) { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; }
       wake(resized || themed);
     },
     setPointer,
