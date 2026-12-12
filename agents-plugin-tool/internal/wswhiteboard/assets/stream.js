@@ -204,9 +204,9 @@
       list.forEach(function (h) {
         h._wbHistoryPending.slice().forEach(function (op) { progress(h, op); });
       });
+      fillBatch(list.filter(function (h) { return h._wbHistoryFilling; }));
       var pending = initialOps; initialOps = null;
       progressBatch(pending);
-      fillBatch(list.filter(function (h) { return h._wbHistoryFilling; }));
       initialSnap = null;
       list.forEach(function (h) {
         if (!h._wbHistoryPending.length && !h._wbHistoryFilling && !h.querySelector('.history-gap[data-lazy]')) {

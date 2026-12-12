@@ -138,3 +138,33 @@ test('restore captures every anchor before row mutations and batches pending mea
   assert.equal(h.keepEvents.filter(e => e.type === 'apply').length, 6);
   assert.deepEqual(h.stat.scrollJumps, [], 'restoring rows preserves reading reservations');
 });
+
+
+test('mixed pending and filling histories share one resume admission transaction', () => {
+  const h = createHarness(), cost = instrument(h);
+  const board = h.mount('<div id="bcol">' + ['pending', 'filling'].map(name =>
+    topicHtml(name, {gapRows: makeRowsRange(1, 3), gapCount: 3, anchor: 4})).join('') + '</div>');
+  h.window.wbHistory.init(board);
+  const histories = board.querySelectorAll('.wb-history');
+  const a = histories[0], b = histories[1];
+  a._wbHistoryPending.push({gap: a.querySelector('.history-gap'), direction: 'up',
+    fallback: null, height: 20, row: null});
+  assert.equal(b._wbHistoryPending.length, 0);
+  assert.equal(b._wbHistoryFilling, true);
+  cost.clear(); h.keepEvents.length = 0;
+  h.stepFrame();
+  for (const history of histories) {
+    assert.equal(history.querySelectorAll('.timeline-row').length, 4, 'both histories admit in the same frame');
+    assert.equal(history._wbHistoryPending.length, 0);
+  }
+  const firstInsert = cost.trace.findIndex(e => e[0] === 'insert');
+  assert.ok(firstInsert >= 0);
+  assert.equal(cost.trace.slice(0, firstInsert).filter(e => e[0] === 'capture').length, 2,
+    'one admission transaction captures both anchors before inserting either history');
+  const firstRead = cost.trace.findIndex((e, i) => i > firstInsert && e[0] === 'read');
+  assert.equal(new Set(cost.trace.slice(firstInsert, firstRead)
+    .filter(e => e[0] === 'insert').map(e => e[1].closest('.wb-history'))).size, 2,
+    'both histories insert before the shared measurement phase');
+  assert.equal(h.keepEvents.filter(e => e.type === 'start').length, 2);
+  assert.equal(h.keepEvents.filter(e => e.type === 'apply').length, 2);
+});
