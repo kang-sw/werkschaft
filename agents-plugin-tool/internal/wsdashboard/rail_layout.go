@@ -329,8 +329,9 @@ func statRailFile(file string) railFileStamp {
 // schema, is never written over: the rail keeps the copy last read, and
 // every op fails.
 type railLayoutStore struct {
-	file string
-	meta *wsmeta.Store
+	file     string
+	meta     *wsmeta.Store
+	archived func(context.Context, []string) (map[string]bool, error)
 
 	mu        sync.Mutex
 	doc       *railLayoutDoc
@@ -583,10 +584,16 @@ func (s *railLayoutStore) apply(req railLayoutRequest, f railFacts, loaded bool)
 		if reason := applyRailLayoutOp(next, req, f, loaded); reason != "" {
 			return railLayoutAnswer{Reason: reason, Gen: s.gen}, nil
 		}
+		// One bounded lookup serves membership and the transactional shadow writer.
+		archived, lookupErr := s.archivedFor(context.Background(), doc, next)
 		if loaded {
-			pruneRailLayout(next, f)
+			keep := archived
+			if lookupErr != nil {
+				keep = railLayoutIDs(doc, next) // uncertain membership must never prune
+			}
+			pruneRailLayout(next, f, keep)
 		}
-		changed, err := s.writePatchLocked(doc, next)
+		changed, err := s.writeShadowPatchLocked(doc, next, archived)
 		if err != nil {
 			return railLayoutAnswer{Reason: layoutStore, Gen: s.gen}, err
 		}
@@ -1184,12 +1191,25 @@ func layoutImport(doc *railLayoutDoc, f railFacts, req railLayoutRequest) string
 // with every link to it. A workspace left with nothing (and no field this
 // version does not know) goes too. Only a write against an index that has
 // read the whole registry prunes.
-func pruneRailLayout(doc *railLayoutDoc, f railFacts) {
-	known := func(id string) bool { _, ok := f.rows[id]; return ok }
+func pruneRailLayout(doc *railLayoutDoc, f railFacts, retained ...map[string]bool) {
+	known := func(id string) bool {
+		_, ok := f.rows[id]
+		return ok || (len(retained) > 0 && retained[0][id])
+	}
+	keepScope := map[string]bool{}
+	if len(retained) > 0 {
+		for path, w := range doc.Workspaces {
+			for id := range railLayoutIDs(&railLayoutDoc{Workspaces: map[string]*railLayoutWS{path: w}}) {
+				if retained[0][id] {
+					keepScope[path] = true
+				}
+			}
+		}
+	}
 	keep := func(ids []string) []string {
 		return slices.DeleteFunc(ids, func(id string) bool { return !known(id) })
 	}
-	doc.WorkspaceOrder = slices.DeleteFunc(doc.WorkspaceOrder, func(p string) bool { return !f.ws[p] })
+	doc.WorkspaceOrder = slices.DeleteFunc(doc.WorkspaceOrder, func(p string) bool { return !f.ws[p] && !keepScope[p] })
 	for path, w := range doc.Workspaces {
 		w.Order, w.Stars = keep(w.Order), keep(w.Stars)
 		for p, kids := range w.Children {
