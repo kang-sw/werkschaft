@@ -91,15 +91,16 @@ type fsEntry struct {
 // own spelling and Sep the host's path separator: an entry's absolute path,
 // which the row menu copies, is Abs + Sep + its name.
 type fsListAnswer struct {
-	Root    string    `json:"root"`
-	Name    string    `json:"name"`
-	Session bool      `json:"session"`
-	Dir     string    `json:"dir"`
-	Abs     string    `json:"abs"`
-	Sep     string    `json:"sep"`
-	Repo    bool      `json:"repo"`
-	More    bool      `json:"more,omitempty"`
-	Entries []fsEntry `json:"entries"`
+	Root         string    `json:"root"`
+	Name         string    `json:"name"`
+	Session      bool      `json:"session"`
+	Dir          string    `json:"dir"`
+	Abs          string    `json:"abs"`
+	Sep          string    `json:"sep"`
+	Repo         bool      `json:"repo"`
+	More         bool      `json:"more,omitempty"`
+	Entries      []fsEntry `json:"entries"`
+	MarksPending bool      `json:"marksPending,omitempty"`
 }
 
 // fsPreviewAnswer is the preview route's answer. Kind picks what the card
@@ -501,6 +502,8 @@ func (d *Daemon) handleFSRoutes(w http.ResponseWriter, r *http.Request, replyID,
 		d.handleFSRoots(w, r, replyID)
 	case sub == "list":
 		d.handleFSList(w, r, replyID)
+	case sub == "git-marks":
+		d.handleFSGitMarks(w, r, replyID)
 	case sub == "source":
 		d.handleFSSource(w, r, replyID)
 	case sub == "watch":
@@ -593,7 +596,11 @@ func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID st
 		return
 	}
 	started = timing.Start()
-	allowGit := d.listingGitAllowed(full)
+	pending := r.URL.Query().Get("marks") == "0"
+	allowGit := false
+	if !pending {
+		allowGit = d.listingGitAllowed(full)
+	}
 	timing.End("gitallow", started, "")
 	entries, more, repo, err := listDirEntriesTimed(full, read, allowGit, timing)
 	if err != nil {
@@ -628,7 +635,7 @@ func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID st
 	timing.End("links", started, "")
 	clean := filepath.Clean(root)
 	writeFSJSON(w, !session, fsListAnswer{Root: filepath.ToSlash(clean), Name: filepath.Base(clean), Session: session,
-		Dir: filepath.ToSlash(rel), Abs: full, Sep: string(filepath.Separator), Repo: repo, More: more, Entries: entries})
+		Dir: filepath.ToSlash(rel), Abs: full, Sep: string(filepath.Separator), Repo: repo, More: more, Entries: entries, MarksPending: pending})
 }
 
 // fsURL is a file browser read route's URL for the file rel under the

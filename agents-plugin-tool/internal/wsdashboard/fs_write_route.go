@@ -218,6 +218,7 @@ func (d *Daemon) handleFSWrite(w http.ResponseWriter, r *http.Request, replyID s
 			return
 		}
 	}
+	defer d.beginFSGitMarksWrite()()
 	for i, s := range srcs {
 		var created string
 		err := ctx.Err()

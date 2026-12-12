@@ -12,7 +12,7 @@ func fragmentCompositionTiming(t *ServerTiming, regions regionSet, pr pageRender
 		return
 	}
 	sizes := make([]string, 0, 16)
-	for _, name := range []string{"head", "git", "tree", "entries", "convlive", "ctx", "cmds", "sline", "board", "panels", "rail"} {
+	for _, name := range []string{"head", "git", "tree", "entries", "convlive", "ctx", "cmds", "sline", "board", "panels", "sessions", "mode"} {
 		if r, ok := regions[name]; ok {
 			sizes = append(sizes, name+"="+strconv.Itoa(len(r.content())))
 		}
@@ -20,7 +20,10 @@ func fragmentCompositionTiming(t *ServerTiming, regions regionSet, pr pageRender
 	board := string(regions[regionBoard].HTML)
 	stubs := strings.Count(board, ` data-wb-stub="1"`)
 	topics := strings.Count(board, `<section class="topic`)
-	asks := strings.Count(board, ` data-open-asks="true"`)
+	// Count individual open policy/check/ack controls, including held ones.
+	// The topic-level data-open-asks flag counts topics, not questions.
+	asks := strings.Count(board, `<div class="card policy`) +
+		strings.Count(board, `<div class="ckrow`) + strings.Count(board, `<div class="arow`)
 	// A missing keyed split forces the full-region fallback. No additional
 	// HTML parsing is performed merely to diagnose this condition.
 	fallback := pr.board == nil && len(pr.regions[regionBoard].HTML) > 0 ||

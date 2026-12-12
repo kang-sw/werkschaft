@@ -285,6 +285,7 @@ func (d *Daemon) handleFSUpload(w http.ResponseWriter, r *http.Request, replyID 
 		http.Error(w, err.Error(), status)
 		return
 	}
+	defer d.beginFSGitMarksWrite()()
 	u := &uploader{dest: dest, tops: map[string]string{}}
 	fail := func(err error, status int) {
 		u.rollback()

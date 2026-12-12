@@ -40,3 +40,14 @@ func TestSwitchAuxTiming(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchCompositionCountsAsks(t *testing.T) {
+	tmr := &ServerTiming{}
+	board := `<section class="topic" data-open-asks="true"><div class="card policy"></div><div class="ckrow wb-held"></div><div class="arow"></div></section><section class="topic" data-wb-stub="1"></section>`
+	regions := regionSet{regionBoard: newRegion(board), regionEntries: newRegion("한글")}
+	fragmentCompositionTiming(tmr, regions, pageRender{}, 123)
+	h := tmr.String()
+	if !strings.Contains(h, "topics=1,stubs=1,asks=3,fallback=false") || !strings.Contains(h, "entries=6") || !strings.Contains(h, `jbytes;dur=0.00;desc="123"`) {
+		t.Fatal(h)
+	}
+}
