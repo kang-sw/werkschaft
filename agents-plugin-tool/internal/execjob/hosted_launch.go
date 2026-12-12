@@ -545,9 +545,8 @@ func (h *Hosted) admit(j *hostedJob) error {
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
 	dropped, ids, drop := h.pruneHistoryLocked()
-	// If guards or owner floors alone exceed the history safety ceiling,
-	// keep their records and apply admission backpressure instead of allowing
-	// pending notices or many quiet owners to grow startup history forever.
+	// If eligibility guards alone exceed the history safety ceiling, keep
+	// their records and apply admission backpressure until guards clear.
 	history := 0
 	for _, have := range h.jobs {
 		if have.row.Terminal() {
