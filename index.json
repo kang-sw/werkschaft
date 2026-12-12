@@ -578,7 +578,14 @@
       "registered_at": "2026-12-01T10:16:03Z"
     },
     "261201-research-companion-sandbox-state-machine-and-optimize-skill": {
-      "registered_at": "2026-12-01T13:05:51Z"
+      "registered_at": "2026-12-01T13:05:51Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:45:22Z"
+      }
     },
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
