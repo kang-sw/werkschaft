@@ -295,6 +295,16 @@ func (d *Daemon) poll(interval time.Duration) {
 	}
 	phase := wsstate.BeginStartupPhase()
 	d.index.RefreshCounted(phase)
+	d.syncMailboxActiveSessions()
+	d.syncCatalogLiveRoots()
+	// Readiness is the membership/roster barrier. Cold hydration is already
+	// joined separately by Index; synchronous archive recovery/reconciliation
+	// can wait on archive/index work after that worker starts, so it must not
+	// delay this signal. Explicit action promotion still runs recoverID under
+	// the archive owner before adopting a session.
+	if d.initialRefreshDone != nil {
+		close(d.initialRefreshDone)
+	}
 	archiveCtx, archiveCancel := context.WithCancel(context.Background())
 	archiveStopped := make(chan struct{})
 	defer close(archiveStopped)
@@ -313,11 +323,6 @@ func (d *Daemon) poll(interval time.Duration) {
 	}()
 	if err := d.archive.start(archiveCtx); err != nil {
 		fmt.Fprintf(d.log, "dashboard: archive recovery: %v\n", err)
-	}
-	d.syncMailboxActiveSessions()
-	d.syncCatalogLiveRoots()
-	if d.initialRefreshDone != nil {
-		close(d.initialRefreshDone)
 	}
 	phase.Log(d.log, "dashboard", "initial_index_refresh")
 	d.scheduleConvBackfill()

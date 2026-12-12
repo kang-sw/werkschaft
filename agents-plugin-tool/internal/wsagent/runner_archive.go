@@ -27,13 +27,6 @@ func (r *Runner) SetArchiveLocator(fn func(string) []string) {
 }
 
 func (r *Runner) promoteUnknown(id string) (bool, error) {
-	r.mu.Lock()
-	_, closed := r.closedRecordLocked(id)
-	known := r.convs[id] != nil || closed || r.parked[id]
-	r.mu.Unlock()
-	if known {
-		return false, nil
-	}
 	r.archiveHooksMu.RLock()
 	fn := r.archivePromoter
 	r.archiveHooksMu.RUnlock()
@@ -187,7 +180,7 @@ func (r *Runner) AdoptArchived(id string) error {
 	if r.durableProcess(rec.Backend) {
 		rec = durableHistoryProjection(rec)
 	}
-	if rec.ClosedAt != "" || rec.handedOff() || rec.Backend == BackendPi {
+	if rec.ClosedAt != "" || rec.handedOff() || r.archiveClosedBackend(rec.Backend) {
 		r.loadClosed(rec)
 	} else {
 		r.loadParked(rec)

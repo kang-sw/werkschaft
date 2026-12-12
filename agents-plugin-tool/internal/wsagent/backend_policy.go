@@ -125,6 +125,10 @@ func (p PermissionPolicy) quality(level PermissionLevel, active string) string {
 // that differs between harnesses. Every field is runtime-only registration
 // data; the zero value asks for none of it.
 type LifecyclePolicy struct {
+	// ArchiveAsClosed marks a backend whose records are terminal history even
+	// when the legacy record omitted ClosedAt. Retired backend aliases may be
+	// supplied through archiveClosedBackend below.
+	ArchiveAsClosed bool
 	// TerminalSummaries marks a backend whose hosted lead publishes reasoning
 	// summaries from its terminal bridge: the runner starts and projects them,
 	// and a terminal session's ws-mcp accepts the summaries its bridge pushes.
@@ -409,6 +413,15 @@ func (r *Runner) internalPrompt(rec Record) bool {
 
 func (r *Runner) lifecycle(backend string) LifecyclePolicy {
 	return r.opts.Backends[backend].Lifecycle
+}
+
+// archiveClosedBackend centralizes archive classification for registered
+// backends and legacy aliases that no longer have a live registration.
+func (r *Runner) archiveClosedBackend(backend string) bool {
+	if r != nil && r.lifecycle(backend).ArchiveAsClosed {
+		return true
+	}
+	return TierRuntimeHarness(backend) != backend
 }
 
 // LeadCompactionWSOnly reports whether harness's backend descriptor forces
