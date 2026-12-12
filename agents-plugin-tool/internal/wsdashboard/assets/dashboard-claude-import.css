@@ -662,11 +662,11 @@
 }
 .ci-step-active .ci-step-dot {
   background: conic-gradient(var(--wb-primary) 0 70%, var(--wb-muted) 0);
-  animation: ci-spin 1s linear infinite;
+  animation: ci-spin 1s steps(8, end) infinite;
 }
 @keyframes ci-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
-  .ci-step-active .ci-step-dot { animation: none; }
+  .ci-step-active .ci-step-dot { animation: none !important; }
 }
 .ci-step-done {
   color: var(--wb-fg);

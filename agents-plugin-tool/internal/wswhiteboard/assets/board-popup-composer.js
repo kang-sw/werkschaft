@@ -623,6 +623,8 @@
     this._pendingVoiceCommit = false;
     this._nudgeTimer = null;
     this._rafId = 0;
+    this._inputUiRafId = 0;
+    this._inputUiPending = false;
     this._listenersBound = false;
 
     this.setHooks(options);
@@ -1065,6 +1067,11 @@
   };
 
   BoardPopupComposer.prototype._teardownHandles = function () {
+    if (this._inputUiRafId) {
+      this._win.cancelAnimationFrame(this._inputUiRafId);
+      this._inputUiRafId = 0;
+    }
+    this._inputUiPending = false;
     this._composing = false;
     this._flushDeferredPills();
     if (this._voiceHandle && typeof this._voiceHandle.destroy === "function") {
@@ -1161,9 +1168,10 @@
     if (this._composing || this._inputUiPending) return;
     this._inputUiPending = true;
     var self = this;
-    this._win.requestAnimationFrame(function () {
+    this._inputUiRafId = this._win.requestAnimationFrame(function () {
+      self._inputUiRafId = 0;
       self._inputUiPending = false;
-      if (self._composing || self._destroyed) return;
+      if (!self._isOpen || self._composing || self._destroyed) return;
       self._syncHasText();
       self._autoGrow();
     });
