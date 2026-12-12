@@ -158,3 +158,50 @@ func TestHarnessInstructionsMergeAndGlobalOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalHarnessInstructionsSnapshotMemo(t *testing.T) {
+	opts := Options{ConfigHome: t.TempDir()}
+	edit := HarnessInstructionEdit{Harness: "codex", Model: "exact", Action: HarnessInstructionSet, Text: "first"}
+	if err := UpdateGlobalHarnessInstructions(opts, edit); err != nil {
+		t.Fatal(err)
+	}
+	first, err := GlobalHarnessInstructions(opts, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := GlobalHarnessInstructions(opts, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reflect.ValueOf(first.Models).Pointer() != reflect.ValueOf(again.Models).Pointer() {
+		t.Fatal("model map reparsed")
+	}
+	edit.Text = "second"
+	if err := UpdateGlobalHarnessInstructions(opts, edit); err != nil {
+		t.Fatal(err)
+	}
+	next, err := GlobalHarnessInstructions(opts, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Models["exact"].Effective != "second" || first.Models["exact"].Effective != "first" {
+		t.Fatal("snapshot not replaced immutably", first, next)
+	}
+}
+
+func TestGlobalHarnessInstructionsMalformedSnapshotMemo(t *testing.T) {
+	opts := Options{ConfigHome: t.TempDir()}
+	path, err := GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRawFile(t, path, `{"structured_overrides":{"agent.harness_instructions.codex":{"text":3}}}`)
+	first, firstErr := GlobalHarnessInstructions(opts, "codex")
+	again, againErr := GlobalHarnessInstructions(opts, "codex")
+	if firstErr == nil || firstErr != againErr {
+		t.Fatal("malformed entry reparsed", firstErr, againErr)
+	}
+	if first.Level.Effective != ShippedHarnessInstruction("codex") || again.Level != first.Level {
+		t.Fatal("lost shipped fallback", first, again)
+	}
+}

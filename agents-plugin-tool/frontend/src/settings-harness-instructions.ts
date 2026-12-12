@@ -75,7 +75,7 @@ export function normalizeLevel(raw: Partial<HarnessInstructionLevel> | null | un
 
 export function normalizeHarnessItem(raw: Partial<HarnessInstructionsItem> | null | undefined): HarnessInstructionsItem {
   const harness = typeof raw?.harness === "string" ? raw.harness : "";
-  const models: Record<string, HarnessInstructionLevel> = {};
+  const models: Record<string, HarnessInstructionLevel> = Object.create(null);
   if (raw?.models && typeof raw.models === "object") {
     for (const [id, entry] of Object.entries(raw.models)) {
       models[id] = normalizeLevel(entry);

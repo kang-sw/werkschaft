@@ -180,15 +180,40 @@ func ValidateHarnessInstructionsValue(harness string, raw json.RawMessage) error
 	return err
 }
 
-// GlobalHarnessInstructions reads harness's value from the global file's
-// cached snapshot (no file I/O while the snapshot is current) and parses it.
+type cachedHarnessInstructions struct {
+	value HarnessInstructions
+	err   error
+}
+
+// GlobalHarnessInstructions reads the global snapshot without repeated parsing.
+// The returned value, including its Models map, is shared and immutable.
 // Only the global layer is read: no narrower scope can change this family.
 func GlobalHarnessInstructions(opts Options, harness string) (HarnessInstructions, error) {
-	cfg, err := loadGlobalConfig(opts)
+	path, err := GlobalPath(opts)
 	if err != nil {
 		return shippedOnlyHarnessInstructions(harness), err
 	}
-	return ParseHarnessInstructions(harness, cfg.StructuredOverrides[HarnessInstructionsKey(harness)])
+	snap, err := configSnapshot(path)
+	if err != nil {
+		return shippedOnlyHarnessInstructions(harness), fmt.Errorf("read global ws config %s: %w", path, err)
+	}
+	snap.globalOnce.Do(func() { snap.global = reconcileGlobal(cloneConfig(snap.cfg)) })
+	raw, stored := snap.global.StructuredOverrides[HarnessInstructionsKey(harness)]
+	// Do not admit arbitrary absent names into the snapshot's bounded cache.
+	if _, shipped := shippedHarnessInstructions[harness]; !stored && !shipped {
+		return ParseHarnessInstructions(harness, nil)
+	}
+	snap.harnessMu.Lock()
+	defer snap.harnessMu.Unlock()
+	if cached, ok := snap.harnessInstructions[harness]; ok {
+		return cached.value, cached.err
+	}
+	value, err := ParseHarnessInstructions(harness, raw)
+	if snap.harnessInstructions == nil {
+		snap.harnessInstructions = make(map[string]cachedHarnessInstructions)
+	}
+	snap.harnessInstructions[harness] = cachedHarnessInstructions{value, err}
+	return value, err
 }
 
 // GlobalHarnessInstructionValues returns every stored value of the family in

@@ -332,3 +332,40 @@ test("mountHarnessInstructionsSettings renders read-only with Edit in Global out
   assert.equal(addForms.length, 0);
   handle.destroy();
 });
+
+test("prototype-named model IDs survive normalization and editor controls", async () => {
+  const item = normalizeHarnessItem({
+    harness: "codex",
+    models: JSON.parse('{"__proto__":{"text":"proto","has_text":true},"constructor":{"text":"ctor","has_text":true}}'),
+  });
+  assert.deepEqual(sortedModelEntries(item.models).map(([id]) => id), ["__proto__", "constructor"]);
+  const doc = new FakeDoc();
+  const posts: unknown[] = [];
+  const handle = mountHarnessInstructionsSettings({
+    host: doc.root as unknown as HTMLElement,
+    scope: "global",
+    tr: (k) => k,
+    statusText: (c) => c,
+    request: async (_path, body) => {
+      if (body) { posts.push(body); return item; }
+      return { harnesses: [item] };
+    },
+  });
+  await flush();
+  for (const id of ["__proto__", "constructor"]) {
+    const block = doc.root.findAll((el) => el.dataset.hiModel === id)[0];
+    assert.ok(block);
+    const textarea = block.findAll((el) => el.dataset.hiTextarea === "1")[0];
+    assert.ok(textarea);
+    assert.equal(textarea.value, id === "__proto__" ? "proto" : "ctor");
+    textarea.value = `edited ${id}`;
+    textarea.dispatch("input");
+    assert.equal(handle.hasDrafts(), true);
+    const save = block.findAll((el) => el.dataset.hiAction === "set")[0];
+    assert.ok(save);
+    save.click();
+    await flush();
+    assert.deepEqual(posts.at(-1), { harness: "codex", model: id, action: "set", text: `edited ${id}` });
+  }
+  handle.destroy();
+});
