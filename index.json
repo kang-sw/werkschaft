@@ -510,7 +510,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T04:04:13Z"
+        "touched_at": "2026-12-12T04:04:37Z",
+        "impl": {
+          "branch": "impl/develop/wham-tummy-maker"
+        }
       }
     },
     "261212-bug-wslock-domain-proc-churn-and-payload-result-isolation": {
