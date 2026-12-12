@@ -115,7 +115,7 @@ reviewed: <head SHA>
 suite: passed <sha> | failed <sha> <summary> | not-run <sha> <reason> | none
 eligible cut: <cleared full or prefix SHA> | none
 open findings: <IDs> | none
-stamps: <base>..<head> <pass|concern|block> [<ref>] (full SHAs, ordered, one per line; in Stamp: return mode, the exact calls for the lead to stamp) | none
+stamps: <base>..<head> <pass|concern|block> [<ref>] (full SHAs, ordered, one per line; in Stamp: return mode, the lines the lead passes to review.stamp, in order) | none
 uncleared: <base>..<head> | none
 followups: <level> <path>:<line> <one-line summary>, one per baseline-only or deferred Minor finding | none
 blocker: <what stopped you> | none

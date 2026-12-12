@@ -63,8 +63,8 @@ review-track tip to the candidate SHA before starting a review.
    with unresolved findings stay ineligible even past the ledger frontier.
    With a usable frontier, review any remaining range from the frontier head to
    the candidate SHA in release-gate mode; if an immediate sweep is in flight on
-   the review track, report the wait in your ship reply and let the release-gate
-   review proceed from the resulting frontier once that sweep stamps or stops.
+   the review track, report the wait in your ship reply (`{{.SkillNamespace}}:lead-review`
+   waits for it).
    An empty range makes the frontier the
    eligible cut; if review finds no later cut, the frontier stays an earlier
    option.
