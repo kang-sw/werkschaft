@@ -784,3 +784,46 @@ func TestBoundedFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestSinceScanCap(t *testing.T) {
+	oldCap := scanCap
+	scanCap = 3
+	t.Cleanup(func() { scanCap = oldCap })
+	for _, pickaxe := range []string{"", "TOKEN"} {
+		t.Run("pickaxe="+pickaxe, func(t *testing.T) {
+			root := initRepo(t)
+			add := func(date string, n int) {
+				commitFixture(t, root, date, map[string]string{"a.txt": strings.Repeat("TOKEN\n", n)},
+					fmt.Sprintf("change %d\n\n## AI Context\n- decision %d\n", n, n))
+			}
+			for i := 1; i <= 4; i++ {
+				add("2026-01-01", i)
+			}
+			add("2026-12-04", 5) // Inside the cushion, outside the exact bound.
+			add("2026-12-05", 6)
+			// Author-local boundary date, with committer timestamp two days earlier.
+			cmd := exec.Command("git", "commit", "--amend", "--no-edit", "--date=2026-12-05T00:00:00+1400")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2026-12-03T00:00:00-1200")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("amend: %v: %s", err, out)
+			}
+			check := func(since string, wantCount int, truncated bool) {
+				t.Helper()
+				res := query(t, root, Options{Since: since, Pickaxe: pickaxe})
+				if totalRecords(res) != wantCount || res.Truncated != truncated || containsOmit(res.Omitted, "truncated at 3") != truncated {
+					t.Fatalf("since %q: records=%d truncated=%v omitted=%v", since, totalRecords(res), res.Truncated, res.Omitted)
+				}
+			}
+			check("", 3, true)
+			check("2026-12-05", 1, false)
+			add("2026-12-06", 7)
+			add("2026-12-07", 8)
+			add("2026-12-08", 9)
+			check("2026-12-05", 3, true)
+			if _, err := Query(context.Background(), wsgit.ExecRunner{}, root, Options{Since: "--all", Pickaxe: pickaxe}); err == nil {
+				t.Fatal("malformed since accepted")
+			}
+		})
+	}
+}
