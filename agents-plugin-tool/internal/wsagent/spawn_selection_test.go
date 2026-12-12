@@ -128,3 +128,59 @@ func TestSeedSpawnRowsKnownIntermediateProtectsOmittedAncestor(t *testing.T) {
 		t.Fatalf("protected ancestry = %v, want %v", got, want)
 	}
 }
+
+func TestSeedSpawnRowsEvictedParentReentersForDescendant(t *testing.T) {
+	r := NewRunner(Options{})
+	parent := &conv{r: r, rec: Record{ReplyID: "parent"}, live: newLiveWriter(t.TempDir(), "parent-key", "pi", r.opts.Now, io.Discard)}
+	r.convs["parent"] = parent
+	add := func(id, p, created string) *conv {
+		c := &conv{r: r, rec: Record{ReplyID: id, WSKey: id + "-key", CreatedAt: created, Parent: &ParentRef{Kind: ParentConversation, ReplyID: p}}}
+		r.convs[id] = c
+		r.indexChildLocked(c.rec)
+		return c
+	}
+	add("old", "parent", "a")
+	seed := func() { parent.spawnDirty = true; parent.spawnNext = time.Time{}; parent.seedSpawnRows() }
+	seed()
+	for i := 0; i < wslive.FinishedAgentCap; i++ {
+		add(fmt.Sprintf("s%02d", i), "parent", "b")
+	}
+	seed()
+	if parent.live.st.HasAgent("pi:old") {
+		t.Fatal("old parent not evicted")
+	}
+	leaf := add("leaf", "old", "c")
+	leaf.turn = true
+	seed()
+	if !parent.live.st.HasAgent("pi:old") || !parent.live.st.HasAgent("pi:leaf") {
+		t.Fatal("protected ancestry did not reenter")
+	}
+	seed()
+	if !parent.live.st.HasAgent("pi:old") {
+		t.Fatal("restored ancestor dropped on reseed")
+	}
+}
+
+func TestSeedSpawnRowsGloballyNewestIdleGrandchild(t *testing.T) {
+	r := NewRunner(Options{})
+	parent := &conv{r: r, rec: Record{ReplyID: "parent"}, live: newLiveWriter(t.TempDir(), "parent-key", "pi", r.opts.Now, io.Discard)}
+	r.convs["parent"] = parent
+	add := func(id, p, created string) {
+		c := &conv{r: r, rec: Record{ReplyID: id, WSKey: id + "-key", CreatedAt: created, Parent: &ParentRef{Kind: ParentConversation, ReplyID: p}}}
+		r.convs[id] = c
+		r.indexChildLocked(c.rec)
+	}
+	add("old", "parent", "a")
+	add("newest", "old", "z")
+	for i := 0; i < wslive.FinishedAgentCap; i++ {
+		add(fmt.Sprintf("s%02d", i), "parent", "b")
+	}
+	parent.spawnDirty = true
+	parent.seedSpawnRows()
+	if !parent.live.st.HasAgent("pi:newest") {
+		t.Fatal("globally newest idle grandchild omitted")
+	}
+	if parent.live.st.HasAgent("pi:s00") {
+		t.Fatal("older sibling displaced newer grandchild")
+	}
+}

@@ -15,25 +15,11 @@ func (st *State) EvictSpawnRows(ids []string) bool {
 	if len(drop) == 0 {
 		return false
 	}
-	identities := make([]Agent, 0, len(st.agents))
-	for _, a := range st.agents {
-		identities = append(identities, Agent{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind})
-		if a.kind == AgentKindPi && a.replyID != "" {
-			if st.spawnReplies == nil {
-				st.spawnReplies = map[string]string{}
-			}
-			st.spawnReplies[a.replyID] = a.id
+	st.refreshSpawnAliases()
+	for alias, target := range st.spawnAliases {
+		if drop[target] {
+			delete(st.agents, alias)
 		}
-	}
-	for i, j := range spawnAgentTargets(identities, st.spawnAliases) {
-		if !drop[identities[j].ID] {
-			continue
-		}
-		if st.spawnAliases == nil {
-			st.spawnAliases = map[string]string{}
-		}
-		st.spawnAliases[identities[i].ID] = identities[j].ID
-		delete(st.agents, identities[i].ID)
 	}
 	for id := range drop {
 		delete(st.agents, id)
@@ -43,4 +29,12 @@ func (st *State) EvictSpawnRows(ids []string) bool {
 	}
 	st.trimEvicted()
 	return true
+}
+
+// RestoreSpawnRows clears stale-event fences only for rows selected from the
+// daemon's current records. Native replay events cannot authorize re-entry.
+func (st *State) RestoreSpawnRows(ids []string) {
+	for _, id := range ids {
+		st.unmarkEvicted(id)
+	}
 }

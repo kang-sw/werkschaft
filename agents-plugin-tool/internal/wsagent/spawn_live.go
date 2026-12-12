@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -238,7 +239,21 @@ func (c *conv) seedSpawnRows() {
 	// fills another full window with older rows on each refresh. Protected
 	// children and their ancestors do not consume the idle budget.
 	extraFinished := 0
-	for i := len(tree) - 1; i >= 0 && extraFinished < wslive.FinishedAgentCap; i-- {
+	idleOrder := make([]int, len(tree))
+	for i := range tree {
+		idleOrder[i] = i
+	}
+	sort.Slice(idleOrder, func(i, j int) bool {
+		a, b := tree[idleOrder[i]], tree[idleOrder[j]]
+		if a.CreatedAt != b.CreatedAt {
+			return a.CreatedAt > b.CreatedAt
+		}
+		return a.ID > b.ID
+	})
+	for _, i := range idleOrder {
+		if extraFinished == wslive.FinishedAgentCap {
+			break
+		}
 		if protectedKeep[i] || tree[i].Status == StatusClosed {
 			continue
 		}
@@ -287,6 +302,9 @@ func (c *conv) seedSpawnRows() {
 					st.Compactions, st.CompactOrigin = row.Compactions, row.CompactOrigin
 				}
 			}
+			// This is an authoritative current selection, including ancestors
+			// whose own status remains idle after a descendant wakes.
+			c.live.st.RestoreSpawnRows([]string{spawnAgentID(st.ID)})
 			events = append(events, SpawnAgentEvents(st, rec.WSKey)...)
 		}
 	}
