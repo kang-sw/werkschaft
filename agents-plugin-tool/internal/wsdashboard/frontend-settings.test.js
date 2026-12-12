@@ -186,6 +186,7 @@ test("settings panel includes all active companion keys and skips deprecated row
   const method = read("dashboard-settings.js").match(/\n  function sectionEntries\(name\) \{[\s\S]*?\n  \}/)[0];
   const keys = catalog.filter(spec => spec.key.startsWith("dashboard.companion_")).map(spec => spec.key);
   const sectionEntries = vm.runInNewContext(method + "\nsectionEntries", {
+    window: {},
     snapshot: {entries: keys.map(key => ({key}))},
     specFor: key => specs.get(key),
     adapters: ["claude", "pi", "agy", "dashboard"]
@@ -196,8 +197,11 @@ test("settings panel includes all active companion keys and skips deprecated row
     "dashboard.companion_body_tier", "dashboard.companion_director",
     "dashboard.companion_level", "dashboard.companion_pack",
     "dashboard.companion_soul", "dashboard.companion_soul_dir",
-    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_stage_scene_view", "dashboard.companion_window_mode", "dashboard.companion_work_tier"
+    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_stage_scene_view", "dashboard.companion_window_mode", "dashboard.companion_work_binding", "dashboard.companion_work_tier"
   ]);
+  // The private Work binding is a catalog row for config inspection only: the
+  // Companion panel renders explicit keys, so it never becomes a visible row.
+  assert.doesNotMatch(read("dashboard-settings-companion.js") + read("dashboard-settings-companion-agents.js"), /companion_work_binding/);
   const legacyModal = catalog.filter(spec => spec.surface === "companion-modal");
   assert.deepEqual(legacyModal, [], "retired companion-modal surface has no remaining rows");
   // Legacy keys stay declared for compatibility and count toward no Settings tab.
@@ -210,7 +214,10 @@ test("settings panel includes all active companion keys and skips deprecated row
     "dashboard.companion_eyes", "dashboard.companion_attachments", "dashboard.companion_palette"
   ]);
   const companionDeprecated = deprecated.filter(key => key.startsWith("dashboard.companion_"));
-  assert.equal(keys.length, shown.length + companionDeprecated.length);
+  // Companion-prefixed keys owned by another section (Appearance's Messenger
+  // theme) are counted there, not here.
+  const companionSection = keys.filter(key => specs.get(key).section === "companion");
+  assert.equal(companionSection.length, shown.length + companionDeprecated.length);
 });
 
 test("settings links and frames keep the exact inspection identifiers", () => {

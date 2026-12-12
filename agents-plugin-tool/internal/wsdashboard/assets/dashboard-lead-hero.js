@@ -459,8 +459,17 @@
   // lmenuHero owns presentation and staging; its adapter owns choices, gates,
   // immediate picks, and confirmed changes. It returns
   // {el, draw, open(focus), reset, back, focus}.
+  // Optional adapter capabilities (absent for ordinary sessions):
+  // requiresModel(harness) refuses the harness-default row (else the choices'
+  // model_providers say so); presets() lists {value,label,sub,harness,model,
+  // effort,available} rows shown inside the card, presetCurrent() names the
+  // saved one ("" for a direct choice), choosePreset(value, done) saves one;
+  // isDirect() false lets the saved model or effort be re-picked as a direct
+  // choice; status() answers {pending, error, note} for the saved choice.
+  // commit's fifth argument {explicitModel} tells a picked model (the
+  // harness default included) from the target profile's fallback.
   function lmenuHero(o) {
-    var H = { backend: "", target: "", tModel: "", tEffort: "", err: "", pillSig: null, mOff: true, eOff: true };
+    var H = { backend: "", target: "", tModel: "", tEffort: "", tPicked: false, preset: "", err: "", pillSig: null, preSig: null, mOff: true, eOff: true };
     function hname(k) { return typeof permHarness === "function" ? permHarness(k) : k; }
     function text(node, t) { if (node.textContent !== t) node.textContent = t; }
     var el = mk("section", "lmenu-card lmenu-hero");
@@ -479,6 +488,13 @@
     bar.setAttribute("aria-description", wsT("js.hswitch.pick"));
     var none = hs.appendChild(mk("p", "lmenu-hs-none", wsT("js.hswitch.none")));
     none.hidden = true;
+    var pre = el.appendChild(mk("div", "lmenu-field lmenu-presets"));
+    pre.setAttribute("data-hs-presets", "1");
+    pre.hidden = true;
+    pre.appendChild(mk("div", "lmenu-flbl-row")).appendChild(mk("span", "lmenu-flbl", wsT("js.lmenu.presets")));
+    var preList = pre.appendChild(mk("div", "lmenu-preset-list"));
+    preList.setAttribute("role", "radiogroup");
+    preList.setAttribute("aria-label", wsT("js.lmenu.presets"));
     var stack = el.appendChild(mk("div", "lmenu-hero-stack"));
     var mf = stack.appendChild(mk("div", "lmenu-field"));
     var mfl = mf.appendChild(mk("div", "lmenu-flbl-row"));
@@ -514,9 +530,63 @@
     errLine.setAttribute("aria-live", "polite");
     errLine.setAttribute("data-hs-error", "1");
     errLine.hidden = true;
+    var stLine = el.appendChild(mk("p", "lmenu-hs-status"));
+    stLine.setAttribute("aria-live", "polite");
+    stLine.setAttribute("data-hs-status", "1");
+    stLine.hidden = true;
 
     function clearTarget() {
-      H.target = H.tModel = H.tEffort = "";
+      H.target = H.tModel = H.tEffort = H.preset = "";
+      H.tPicked = false;
+    }
+    function needsModel(harness) {
+      if (o.requiresModel) return !!o.requiresModel(harness);
+      var h = typeof supHarness === "function" ? supHarness(harness) : null;
+      return !!(h && (Array.isArray(h.model_providers) || h.model_notice));
+    }
+    function presetList() {
+      var list = o.presets ? o.presets() : null;
+      return Array.isArray(list) ? list : [];
+    }
+    function presetCurrent() { return o.presetCurrent ? String(o.presetCurrent() || "") : ""; }
+    // A preset on another harness is reachable only where a switch is.
+    function presetReachable(p, cur, targets) {
+      if (!p || p.available === false) return false;
+      var h = String(p.harness || "");
+      return !h || h === cur || targets.some(function (t) { return String(t.harness) === h && t.available; });
+    }
+    function presetLabel(value) {
+      var p = presetList().filter(function (x) { return x.value === value; })[0];
+      return p ? String(p.label || p.value) : value;
+    }
+    function drawPresets(cur, targets, off) {
+      var list = presetList();
+      lmenuHide(pre, !list.length);
+      if (!list.length) return;
+      var sig = list.map(function (p) { return p.value + "\u0001" + (p.label || "") + "\u0001" + (p.sub || ""); }).join("\n");
+      if (H.preSig !== sig) {
+        H.preSig = sig;
+        preList.textContent = "";
+        list.forEach(function (p) {
+          var b = preList.appendChild(rpBtn("lmenu-preset", ""));
+          b.textContent = "";
+          b.setAttribute("role", "radio");
+          b.setAttribute("data-hs-preset", String(p.value));
+          b.appendChild(mk("span", "lmenu-preset-name", String(p.label || p.value)));
+          if (p.sub) b.appendChild(mk("span", "lmenu-preset-sub", String(p.sub)));
+          b.title = String(p.label || p.value) + (p.sub ? " — " + p.sub : "");
+          b.addEventListener("click", function () { pickPreset(p.value); });
+        });
+      }
+      var on = H.target ? H.preset : presetCurrent();
+      Array.prototype.forEach.call(preList.children, function (b, i) {
+        var p = list[i], checked = String(!!on && p.value === on);
+        if (b.getAttribute("aria-checked") !== checked) b.setAttribute("aria-checked", checked);
+        var tab = checked === "true" || (!on && i === 0) ? 0 : -1;
+        if (b.tabIndex !== tab) b.tabIndex = tab;
+        var disabled = off || !presetReachable(p, cur, targets);
+        if (b.disabled !== disabled) b.disabled = disabled;
+      });
     }
     // drawPills lists the session's harness (tinted) and the targets in the
     // choices' order; the one the fields describe is checked.
@@ -566,6 +636,7 @@
         drawPills(cur, targets, off);
         lmenuHide(none, true);
       }
+      drawPresets(cur, targets, off);
       lmenuClass(el, "has-target", hasT);
       text(tText, hasT ? o.strings.title : wsT("js.lmenu.hero.model"));
       tTip.set(wsT(hasT ? "js.hswitch.desc" : "js.lmenu.hero.model.tip"));
@@ -577,10 +648,12 @@
       var entries = o.models(harness, provider), models = entries.map(function (m) { return String(m.id); });
       var mval = hasT ? H.tModel : String(st.model || ""), evalue = hasT ? H.tEffort : String(st.effort || "");
       var efforts = o.efforts(harness, mval, provider);
-      if (hasT && H.tEffort && efforts.indexOf(H.tEffort) < 0) H.tEffort = evalue = "";
+      // A staged preset keeps its server-resolved effort as listed.
+      if (hasT && !H.preset && H.tEffort && efforts.indexOf(H.tEffort) < 0) H.tEffort = evalue = "";
+      if (hasT && H.preset && H.tEffort && efforts.length && efforts.indexOf(H.tEffort) < 0) efforts = efforts.concat([H.tEffort]);
       H.mOff = off || !models.length;
       H.eOff = off || !efforts.length;
-      var items = harness === "werk" ? [] : [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
+      var items = needsModel(harness) ? [] : [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
       models.forEach(function (m) {
         var entry = entries.filter(function (en) { return String(en.id) === m; })[0];
         var lbl = entry && entry.display_name || "";
@@ -601,7 +674,7 @@
       if (hasT) {
         text(fCur, hname(cur) + " → ");
         text(fTgt, hname(H.target));
-        text(fRest, " · " + (H.tModel || wsT("js.sup.default")) + (H.tEffort ? " · " + H.tEffort : ""));
+        text(fRest, " · " + (H.preset ? presetLabel(H.preset) : (H.tModel || wsT("js.sup.default")) + (H.tEffort ? " · " + H.tEffort : "")));
         var full = fCur.textContent + fTgt.textContent + fRest.textContent;
         if (flow.title !== full) flow.title = full;
       }
@@ -612,9 +685,40 @@
       lmenuHide(warning, !warning.textContent);
       var disabled = off || gated || !H.target || !targets.length;
       if (go.disabled !== disabled) go.disabled = disabled;
-      text(errLine, H.err);
-      lmenuHide(errLine, !H.err);
+      var s = (o.status && o.status()) || {};
+      var errText = H.err || String(s.error || "");
+      text(errLine, errText);
+      lmenuHide(errLine, !errText);
+      var note = s.pending ? wsT("js.lmenu.choice.saving") : String(s.note || "");
+      text(stLine, note);
+      lmenuHide(stLine, !note);
+      lmenuClass(stLine, "is-pending", !!s.pending);
     }
+    function pickPreset(value) {
+      var st = o.selection(), gates = o.gates(), targets = o.targets();
+      var p = presetList().filter(function (x) { return x.value === value; })[0];
+      if (!st || !p || !o.choosePreset || gates.inFlight || !gates.canControl || gates.isChild) return;
+      var cur = String(st.harness || ""), h = String(p.harness || "");
+      if (!presetReachable(p, cur, targets)) return;
+      picker.close(false);
+      H.err = "";
+      if (!h || h === cur) {
+        clearTarget();
+        if (value !== presetCurrent()) o.choosePreset(value, completed);
+        draw();
+        if (o.onResize) o.onResize();
+        return;
+      }
+      if (H.preset === value) return;
+      clearTarget();
+      H.target = h;
+      H.preset = value;
+      H.tModel = String(p.model || "");
+      H.tEffort = String(p.effort || "");
+      draw();
+      if (o.onResize) o.onResize();
+    }
+    function direct() { return !o.isDirect || !!o.isDirect(); }
     function pickTarget(k) {
       var st = o.selection();
       var gates = o.gates(), entry = o.targets().filter(function (h) { return h.harness === k; })[0];
@@ -634,20 +738,23 @@
       if (!st || H.mOff) return;
       if (H.target) {
         H.tModel = id;
+        H.tPicked = true;
+        H.preset = "";
         draw();
         return;
       }
-      if (id !== String(st.model || "")) o.apply({ model: id });
+      if (id !== String(st.model || "") || !direct()) o.apply({ model: id });
     }
     function pickEffort(v) {
       var st = o.selection();
       if (!st || H.eOff) return;
       if (H.target) {
         H.tEffort = v;
+        if (H.preset) { H.tPicked = true; H.preset = ""; }
         draw();
         return;
       }
-      if (v !== String(st.effort || "")) o.apply({ effort: v });
+      if (v !== String(st.effort || "") || !direct()) o.apply({ effort: v });
     }
     eRst.addEventListener("click", function () { if (!H.eOff) pickEffort(""); });
     bar.addEventListener("keydown", function (e) {
@@ -671,7 +778,8 @@
       draw();
       if (go.disabled) return;
       picker.close(false);
-      o.commit(H.target, H.mOff ? "" : H.tModel, H.eOff ? "" : H.tEffort, completed);
+      if (H.preset && o.choosePreset) o.choosePreset(H.preset, completed);
+      else o.commit(H.target, H.mOff ? "" : H.tModel, H.eOff ? "" : H.tEffort, completed, { explicitModel: H.tPicked && !H.mOff });
       draw();
     });
     // open starts the harness switch afresh (no target picked), the focus

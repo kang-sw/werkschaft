@@ -98,7 +98,19 @@
   function mount(ctx, host) {
     var t = ctx.t, el = ctx.el, button = ctx.button;
     var st = { disposed: false, loading: true, packs: [], active: "", level: "off", busy: false, feedback: null, ready: "", official: { state: "idle", text: "" }, officialId: "", byoId: "" };
-    var agents = { data: null, loading: false, error: false, seq: 0, saving: false, values: {} };
+    var agents = { data: null, loading: false, error: false, seq: 0, saving: false, values: {}, channel: null };
+    // A Brain choice saved in the Messenger's picker re-reads this step's
+    // readback while it stays open; the older one shows until then.
+    try {
+      if (typeof window.BroadcastChannel === "function") {
+        agents.channel = new window.BroadcastChannel("ws-companion-choice");
+        agents.channel.onmessage = function () {
+          if (st.disposed || agents.saving) return;
+          loadAgents();
+          render(); // marks the kept readback as re-reading
+        };
+      }
+    } catch (_) { agents.channel = null; }
     var root = el("div", "wob-step wob-vrm");
     root.setAttribute("data-onboarding-step", "vrm");
     host.appendChild(root);
@@ -225,6 +237,82 @@
         render();
       });
     }
+    function agentReadback(id, res) {
+      var kind = "", text = t("js.settings.companion.agents.loading");
+      if (agents.error) {
+        kind = "warn";
+        text = t("js.settings.companion.agents.load_failed");
+      } else if (res) {
+        kind = !res.available ? "fail" : res.fallback_reason ? "warn" : "ok";
+        text = res.available
+          ? [res.harness, res.model || t("js.settings.companion.agents.default_model"), res.effort].filter(Boolean).join(" · ")
+          : t("js.settings.companion.agents.unavailable");
+      }
+      // A re-read keeps the last readback, marked as refreshing.
+      var refreshing = !!(res && agents.loading && !agents.error);
+      var pill = el("span", "wob-agent-readback" + (kind ? " " + kind : "") + (refreshing ? " is-pending" : ""), text);
+      pill.setAttribute("data-companion-agent-readback", id);
+      pill.setAttribute("role", "status");
+      if (refreshing) pill.setAttribute("aria-busy", "true");
+      if (res && res.bundle) pill.title = res.bundle;
+      return pill;
+    }
+    // The shell's link to the Messenger's model picker, when this step is
+    // framed by a shell whose Messenger is mounted (a click opens it).
+    function pickerHost() {
+      try {
+        var host = window.parent && window.parent !== window ? window.parent.WsCompanionPicker : null;
+        return host && typeof host.open === "function" && typeof host.available === "function" && host.available() ? host : null;
+      } catch (_) { return null; }
+    }
+    // The saved choice behind the readback: direct, a listed preset, or auto.
+    // The stored selector is never shown (it may be a private pairing marker).
+    function workSource(res, options) {
+      if (!res || agents.error) return "";
+      if (res.direct) return t("js.settings.companion.agents.direct");
+      var configured = typeof res.configured === "string" ? res.configured.trim().toLowerCase() : "";
+      var hit = !res.fallback_reason && configured && configured !== "auto" && options.find(function (o) {
+        return o && o.kind !== "auto" && o.value === configured;
+      });
+      if (!hit) return t("js.settings.companion.agents.auto");
+      return hit.kind === "alias" && hit.target ? hit.value + " → " + hit.target : hit.value;
+    }
+    function workRow(row, role, res, options) {
+      row.classList.add("wob-agent-readonly");
+      row.setAttribute("data-companion-agent-readonly", "1");
+      row.appendChild(el("span", "wob-agent-label", t(role[2])));
+      row.appendChild(el("p", "wob-tier-note", t(role[3])));
+      var line = el("div", "wob-agent-line");
+      var source = workSource(res, options);
+      if (source) {
+        var src = el("span", "wob-agent-source", source);
+        src.setAttribute("data-companion-agent-source", "work");
+        line.appendChild(src);
+      }
+      line.appendChild(agentReadback("work", res));
+      var host = pickerHost();
+      if (host) {
+        var open = button("wob-link-pill", t("js.settings.companion.agents.open_picker"), function () { host.open(); });
+        open.setAttribute("data-companion-agent-open", "work");
+        line.appendChild(open);
+      }
+      row.appendChild(line);
+      if (!agents.error && res && res.fallback_reason) {
+        var reason = el("p", "wob-tier-note", t("js.settings.companion.agents.fallback", res.fallback_reason));
+        reason.setAttribute("data-companion-agent-fallback", "work");
+        row.appendChild(reason);
+      }
+      if (!agents.error && res && res.available === true && !res.direct && options.length === 1 &&
+          (options[0].kind === "auto" || options[0].value === "auto")) {
+        var hint = el("p", "wob-tier-note", t("js.onboarding.vrm.agents_default_hint"));
+        hint.setAttribute("data-onboarding-agent-default", "work");
+        var settings = button("wob-link", t("js.onboarding.view_in_settings"), function () { ctx.openSettings("/settings?section=tiers"); });
+        settings.setAttribute("data-onboarding-agent-settings", "work");
+        hint.appendChild(settings);
+        row.appendChild(hint);
+      }
+      return row;
+    }
     function agentControls() {
       if (!agents.data && !agents.loading && !agents.error && !agents.saving) loadAgents();
       var section = tier("agents", "js.settings.companion.agents.title", false);
@@ -240,6 +328,15 @@
         var id = role[0], key = role[1], current = agents.values[id] || "";
         var row = el("div", "wob-agent");
         row.setAttribute("data-companion-agent-role", id);
+        if (id === "work") {
+          // The Brain choice reads back only; its picker lives in the Messenger.
+          var work = agents.data && agents.data.work;
+          section.appendChild(workRow(row, role, work, options));
+          // Only an explicit choice (direct or a preset) is consent; auto is not.
+          var explicit = work && (work.direct || (!work.fallback_reason && normalizedTier(work.configured)));
+          if (explicit && work.available && work.harness === "agy") terms = true;
+          return;
+        }
         var label = el("label", "wob-agent-label", t(role[2]));
         var select = el("select", "wob-agent-select");
         select.setAttribute("data-onboarding-agent", id);
@@ -268,21 +365,7 @@
         row.appendChild(label);
         row.appendChild(el("p", "wob-tier-note", t(role[3])));
         var res = agents.data && agents.data[id];
-        var kind = "", text = t("js.settings.companion.agents.loading");
-        if (agents.error) {
-          kind = "warn";
-          text = t("js.settings.companion.agents.load_failed");
-        } else if (res) {
-          kind = !res.available ? "fail" : res.fallback_reason ? "warn" : "ok";
-          text = res.available
-            ? [res.harness, res.model || t("js.settings.companion.agents.default_model"), res.effort].filter(Boolean).join(" · ")
-            : t("js.settings.companion.agents.unavailable");
-        }
-        var pill = el("span", "wob-agent-readback" + (kind ? " " + kind : ""), text);
-        pill.setAttribute("data-companion-agent-readback", id);
-        pill.setAttribute("role", "status");
-        if (res && res.bundle) pill.title = res.bundle;
-        row.appendChild(pill);
+        row.appendChild(agentReadback(id, res));
         if (!agents.error && res && res.fallback_reason) {
           var reason = el("p", "wob-tier-note", t("js.settings.companion.agents.fallback", res.fallback_reason));
           reason.setAttribute("data-companion-agent-fallback", id);
@@ -736,7 +819,7 @@
     load();
     loadWeather();
     return {
-      dispose: function () { st.disposed = true; agents.seq++; root.remove(); },
+      dispose: function () { st.disposed = true; agents.seq++; if (agents.channel) agents.channel.close(); root.remove(); },
       handleFile: handleFile,
       official: official,
       setLevel: setLevel

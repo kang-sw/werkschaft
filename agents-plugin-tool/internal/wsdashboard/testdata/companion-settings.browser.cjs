@@ -180,6 +180,16 @@ async function shot(page, name) {
     assert.equal(generalState.capDisabled, true, 'hourly cap gated when director=rules');
     assert.equal(generalState.overflow, false, 'zero horizontal overflow on Companion General');
     await shot(page, 'companion-settings-dashboard');
+    // The Brain choice reads back only (its picker lives in the Messenger);
+    // the Body keeps its select at the avatar level.
+    const brainRow = panel.locator('.cs-agent-readonly[data-companion-agent-role="work"][data-companion-agent-readonly="1"]');
+    await brainRow.locator('[data-companion-agent-readback="work"]').waitFor();
+    assert.equal(await brainRow.locator('select').count(), 0, 'no Brain select');
+    assert.equal(await brainRow.locator('button:not([data-companion-agent-open])').count(), 0, 'no Brain provenance reset');
+    assert.match(await brainRow.locator('[data-companion-agent-source="work"]').textContent(), /auto/i);
+    assert.match(await brainRow.locator('[data-companion-agent-readback="work"]').textContent(), /claude.*claude-medium/);
+    assert.doesNotMatch(await brainRow.textContent(), /companion_work_binding|js\.settings\./, 'no raw marker or key');
+    assert.equal(await panel.locator('[data-companion-agent-role="body"] select').count(), 1, 'the Body select stays');
     // The stage scene rows live on the Scenery page, not on Companion General.
     assert.equal(await panel.locator('[data-config-key="dashboard.companion_stage_scene"]').count(), 0, 'Companion General carries no scene row');
     await sframe.locator('[data-settings-section="scenery"]').click();

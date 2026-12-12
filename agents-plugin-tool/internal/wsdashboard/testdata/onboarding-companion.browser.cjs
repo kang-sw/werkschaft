@@ -9,9 +9,17 @@ module.exports = async function companionStep({ page, home, checkNoOverflow, sho
       body: { configured: 'auto', harness: 'claude', model: '', available: true },
       options: [{ value: 'auto', kind: 'auto' }]
     } } }));
+    // Home never reads the Soul or wakes the Messenger; the Brain link only
+    // opens the Messenger's picker on a click.
+    const soulReads = [];
+    page.on('request', req => { if (/\/api\/companion\/soul/.test(new URL(req.url()).pathname)) soulReads.push(req.url()); });
     const agentsVisible = async (avatar) => {
       await home.locator('[data-companion-agent-readback="work"].ok').waitFor();
-      assert.equal(await home.locator('[data-onboarding-agent="work"]').isVisible(), true);
+      const work = home.locator('[data-companion-agent-role="work"][data-companion-agent-readonly="1"]');
+      assert.equal(await work.isVisible(), true, 'the Brain choice reads back only');
+      assert.equal(await home.locator('[data-onboarding-agent="work"]').count(), 0, 'no Brain select in the Guide');
+      assert.match(await home.locator('[data-companion-agent-source="work"]').textContent(), /auto/i);
+      assert.doesNotMatch(await work.textContent(), /companion_work_binding|js\.settings\./, 'no raw marker or key');
       assert.equal(await home.locator('[data-onboarding-agent="body"]').count(), avatar ? 1 : 0);
       assert.equal(await home.locator('[data-onboarding-persona]').isVisible(), true);
       assert.equal(await home.locator('[data-onboarding-persona-note]').count(), avatar ? 1 : 0);
@@ -75,7 +83,15 @@ module.exports = async function companionStep({ page, home, checkNoOverflow, sho
     assert.equal(await home.locator('[data-onboarding-persona]').isVisible(), true);
     assert.equal(await home.locator('.wob-tier[data-tier="avatar"]').getAttribute('data-dim'), '1', 'the VRM picker stays collapsed and muted');
     await agentsVisible(false);
+    assert.equal(await page.evaluate(() => !!(window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen())), false, 'Step 3 never opens the Messenger by itself');
     await bothThemes('f2-step2-messenger');
+    const pickerLink = home.locator('[data-companion-agent-open="work"]');
+    if (await pickerLink.count()) {
+      await pickerLink.click();
+      await page.waitForFunction(() => window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen(), null, { timeout: 5000 });
+      await page.evaluate(() => window.WsCompanionMessenger.close());
+      await page.waitForFunction(() => !window.WsCompanionMessenger.isOpen());
+    }
     await home.locator('[data-onboarding-open-messenger]').click();
     await page.waitForFunction(() => window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen(), null, { timeout: 5000 });
     await page.evaluate(() => window.WsCompanionMessenger.close());
@@ -114,5 +130,6 @@ module.exports = async function companionStep({ page, home, checkNoOverflow, sho
     assert.ok(value('dashboard.companion_pack'), 'the uploaded pack is the active one');
     await agentsVisible(true);
     await bothThemes('live-ch3-wide');
+    assert.deepEqual(soulReads, [], 'Step 3 never reads the Soul');
 
 };

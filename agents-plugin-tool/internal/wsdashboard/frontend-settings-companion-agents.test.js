@@ -36,12 +36,14 @@ const readback = (overrides = {}) => ({
   ...overrides
 });
 
-function setup({ values = {}, layers = {}, scope = "global", editable = true, matches = () => true, respond } = {}) {
+function setup({ values = {}, layers = {}, scope = "global", editable = true, matches = () => true, respond, parent, channels } = {}) {
   const fetches = [], writes = [];
   let answer = respond || (() => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback() }) }));
   const win = {};
+  if (parent) win.parent = parent;
   const context = vm.createContext({
     window: win,
+    ...(channels ? { BroadcastChannel: class { constructor(name) { this.name = name; channels.push(this); } } } : {}),
     fetch: async url => { fetches.push(String(url)); return answer(); },
     Option: class { constructor(text, value, _d, selected) { this.tagName = "OPTION"; this.textContent = text; this.value = value; this.selected = !!selected; } }
   });
@@ -107,8 +109,7 @@ test("an unlisted value stays selected as custom and the fallback reason is show
   assert.match(pillFor(h.root, "body").className, /\bwarn\b/);
   const reason = byData(h.root, "companionAgentFallback", "body")[0];
   assert.equal(reason.textContent, "js.settings.companion.agents.fallback:\"agy.small\": not registered; using auto");
-  const work = selectFor(h.root, "work");
-  assert.ok(work.children.find(o => o.value === "brain").selected, "a listed alias is selected as itself");
+  assert.equal(byData(h.root, "companionAgentRole", "work")[0].all().find(c => c.tagName === "SELECT"), undefined, "the Brain row has no selector");
   assert.equal(pillFor(h.root, "work").textContent, "js.settings.companion.agents.unavailable");
   assert.match(pillFor(h.root, "work").className, /\bfail\b/);
 });
@@ -116,18 +117,74 @@ test("an unlisted value stays selected as custom and the fallback reason is show
 test("choosing a value saves it at once and refreshes the readback", async () => {
   const h = setup();
   await tick();
-  const work = selectFor(h.root, "work");
-  work.value = "codex.medium";
-  work.listeners.change[0]();
+  let body = selectFor(h.root, "body");
+  body.value = "codex.medium";
+  body.listeners.change[0]();
   await tick();
   await tick();
-  assert.deepEqual(h.writes, [{ key: WORK, action: "set", value: "codex.medium" }]);
+  assert.deepEqual(h.writes, [{ key: BODY, action: "set", value: "codex.medium" }]);
   assert.equal(h.fetches.length, 2, "the readback reloads after the save");
-  const body = selectFor(h.root, "body");
+  body = selectFor(h.root, "body");
   body.value = "";
   body.listeners.change[0]();
   await tick();
   assert.deepEqual(h.writes[1], { key: BODY, action: "reset", value: "" }, "auto at global scope resets");
+});
+
+test("the Brain row reads back only: no selector, provenance or reset, and names the saved choice without a raw selector", async () => {
+  const cases = [
+    [{ configured: "", harness: "claude", tier: "medium", model: "claude-medium", available: true }, "js.settings.companion.agents.auto"],
+    [{ configured: "brain", harness: "codex", tier: "large", model: "codex-large", effort: "high", available: true }, "brain → codex.large"],
+    [{ direct: true, configured: "", harness: "codex", model: "", effort: "high", available: true }, "js.settings.companion.agents.direct"],
+    // A private pairing marker (or any unlisted selector) is never shown.
+    [{ configured: "companion-work-binding:abc123", harness: "claude", tier: "medium", available: true }, "js.settings.companion.agents.auto"],
+    [{ configured: "", harness: "claude", tier: "medium", available: true, fallback_reason: "pairing inactive; using auto" }, "js.settings.companion.agents.auto"]
+  ];
+  for (const [work, source] of cases) {
+    const provenance = new Set();
+    const h = setup({ values: { [WORK]: "companion-work-binding:abc123" }, respond: () => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback({ work }) }) }) });
+    h.ctx.renderKeyProvenance = entry => { provenance.add(entry.key); return { node: element("span"), drawer: element("div") }; };
+    await tick();
+    h.ctx.rerender();
+    const row = byData(h.root, "companionAgentRole", "work")[0];
+    assert.equal(row.dataset.companionAgentReadonly, "1");
+    assert.equal(row.all().find(c => c.tagName === "SELECT" || c.tagName === "BUTTON"), undefined, "no selector, reset or picker link outside the Messenger");
+    assert.deepEqual([...provenance], [BODY], "only the Body row asks for provenance");
+    assert.equal(byData(row, "companionAgentSource", "work")[0].textContent, source);
+    const text = JSON.stringify(row.all().map(c => c.textContent));
+    assert.doesNotMatch(text, /companion-work-binding|abc123/, "no raw selector or marker");
+    assert.equal(byData(row, "companionAgentFallback", "work").length, work.fallback_reason ? 1 : 0);
+  }
+});
+
+test("the Brain row links to the Messenger picker on a click and refreshes when a choice is saved", async () => {
+  const opened = [], channels = [];
+  const parent = { WsCompanionPicker: { available: () => true, open: () => opened.push(1) } };
+  const h = setup({ parent, channels });
+  await tick();
+  assert.deepEqual(opened, [], "rendering never opens the Messenger");
+  const [button] = byData(h.root, "companionAgentOpen", "work");
+  assert.equal(button.tagName, "BUTTON");
+  assert.equal(button.textContent, "js.settings.companion.agents.open_picker");
+  button.listeners.click[0]();
+  assert.deepEqual(opened, [1]);
+  assert.equal(channels.length, 1);
+  assert.equal(channels[0].name, "ws-companion-choice");
+  h.ctx.rerender();
+  assert.equal(channels.length, 1, "one channel per page");
+  h.setAnswer(() => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback({ work: { direct: true, harness: "codex", model: "gpt", effort: "high", available: true } }) }) }));
+  channels[0].onmessage({ data: { saved: true } });
+  const pending = pillFor(h.root, "work");
+  assert.equal(pending.textContent, "claude · claude-medium", "the stale readback stays while re-reading");
+  assert.match(pending.className, /\bis-pending\b/);
+  assert.equal(pending.attrs["aria-busy"], "true");
+  await tick();
+  assert.equal(h.fetches.length, 2);
+  assert.equal(pillFor(h.root, "work").textContent, "codex · gpt · high");
+  assert.equal(byData(h.root, "companionAgentSource", "work")[0].textContent, "js.settings.companion.agents.direct");
+  const hidden = setup({ parent: { WsCompanionPicker: { available: () => false, open() {} } } });
+  await tick();
+  assert.equal(byData(hidden.root, "companionAgentOpen").length, 0, "no link when the Messenger cannot open");
 });
 
 test("both tier keys are global-only: a project scope is read-only and never writes or pins auto", async () => {
@@ -136,13 +193,12 @@ test("both tier keys are global-only: a project scope is read-only and never wri
   // global scope (disabled_reason global_only); the selectors follow it.
   const h = setup({ scope: "project", editable: false, layers: { [BODY]: globalLayer, [WORK]: globalLayer } });
   await tick();
-  for (const role of ["body", "work"]) {
-    const select = selectFor(h.root, role);
-    assert.ok(select.disabled, role + " selector is disabled at project scope");
-    select.value = "";
-    select.listeners.change[0]();
-    await tick();
-  }
+  const select = selectFor(h.root, "body");
+  assert.ok(select.disabled, "body selector is disabled at project scope");
+  select.value = "";
+  select.listeners.change[0]();
+  await tick();
+  assert.equal(byData(h.root, "companionAgentRole", "work")[0].dataset.companionAgentReadonly, "1", "the Brain row is read-only in every scope");
   assert.deepEqual(h.writes, []);
 });
 
@@ -249,13 +305,18 @@ test("the agy consumer-terms notice shows once while either role launches on agy
   ]);
   const respond = () => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback({ options: agyOptions }) }) });
   const notices = h => byData(h.root, "companionAgentTerms");
+  const agyWork = () => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback({ options: agyOptions, work: { configured: "far", harness: "agy", tier: "medium", model: "agy-medium", available: true } }) }) });
   const none = setup({ values: { [BODY]: "claude.small", [WORK]: "brain" }, respond });
   await tick();
   assert.equal(notices(none).length, 0, "no notice without agy");
   assert.equal(notices(setup({ respond })).length, 0, "auto never shows it");
+  const autoOnAgy = setup({ respond: () => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback({ options: agyOptions, work: { configured: "", harness: "agy", available: true } }) }) }) });
+  await tick();
+  assert.equal(notices(autoOnAgy).length, 0, "auto landing on agy is not consent");
 
-  for (const values of [{ [BODY]: "agy.small" }, { [WORK]: "Far" }, { [BODY]: "agy.small", [WORK]: "agy.small" }]) {
-    const h = setup({ values, respond });
+  // The read-only Brain row follows what it launches on (its readback).
+  for (const [values, answer] of [[{ [BODY]: "agy.small" }, respond], [{}, agyWork], [{ [BODY]: "agy.small" }, agyWork]]) {
+    const h = setup({ values, respond: answer });
     await tick();
     const found = notices(h);
     assert.equal(found.length, 1, JSON.stringify(values));
@@ -283,10 +344,10 @@ test("the agy consumer-terms notice shows once while either role launches on agy
   // Choosing agy and then leaving it moves the notice with the saved value.
   const live = setup({ respond });
   await tick();
-  live.ctx.byKey.get(WORK).value = "agy.small";
+  live.ctx.byKey.get(BODY).value = "agy.small";
   live.ctx.rerender();
   assert.equal(notices(live).length, 1);
-  live.ctx.byKey.get(WORK).value = "";
+  live.ctx.byKey.get(BODY).value = "";
   live.ctx.rerender();
   assert.equal(notices(live).length, 0);
 });

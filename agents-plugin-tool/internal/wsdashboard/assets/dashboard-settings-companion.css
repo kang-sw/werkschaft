@@ -1305,3 +1305,8 @@
   font-size: 11.5px;
   word-break: break-word;
 }
+/* The Brain (work) row reads back only: the saved choice's source, its
+   readback, and a link to the Messenger's picker, wrapping on narrow panes. */
+.cs-agent-source { flex: 0 1 auto; min-width: 0; max-width: 100%; font-size: 11.5px; font-weight: 700; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.cs-agent-open { flex: none; white-space: nowrap; }
+.cs-agent-readback.is-pending { opacity: .7; }

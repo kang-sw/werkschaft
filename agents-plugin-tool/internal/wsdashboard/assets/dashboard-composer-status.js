@@ -584,7 +584,14 @@
   }
   if (typeof compact !== "undefined" && compact && window.parent && window.parent !== window) {
     window.addEventListener("message", function (e) {
-      if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.wsCompanionCompact !== "interrupt") return;
+      if (e.origin !== location.origin || e.source !== window.parent || !e.data) return;
+      // The Messenger asks its Brain frame to show the model picker
+      // (dashboard-leads.js owns it); it never opens on its own.
+      if (e.data.wsCompanionCompact === "open-picker") {
+        if (typeof companionRequestPicker === "function") companionRequestPicker();
+        return;
+      }
+      if (e.data.wsCompanionCompact !== "interrupt") return;
       function completed(ok, error, pending) {
         var result = { wsCompanionCompact: "interrupt-result", rid: String(rid || ""), ok: !!ok, error: error || "" };
         if (pending) result.pending = true;

@@ -127,6 +127,17 @@
 .lmenu-hero .lmenu-hs-go:focus-visible { outline: 1.5px solid var(--wb-fg); outline-offset: 2px; }
 .lmenu-hero .lmenu-hs-go:disabled { background: var(--lm-s2); color: var(--wb-muted-fg); box-shadow: none; opacity: .65; cursor: not-allowed; }
 .lmenu-hero .lmenu-hs-err { margin: 0; font-size: 11.5px; color: var(--wb-fail); overflow-wrap: anywhere; }
+.lmenu-hero .lmenu-hs-status { margin: 0; font-size: 11px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.lmenu-hero .lmenu-hs-status.is-pending { color: var(--wb-primary); font-weight: 600; }
+/* Companion Brain presets: a bounded radio list inside the shared card */
+.lmenu-hero .lmenu-preset-list { display: grid; gap: 2px; min-width: 0; max-height: 150px; padding: 3px; border-radius: 10px; background: var(--lm-s2); overflow-y: auto; overscroll-behavior: contain; }
+.lmenu-hero .lmenu-preset { display: flex; align-items: baseline; gap: 8px; min-width: 0; width: 100%; border: 0; border-radius: 7px; padding: 6px 8px; background: transparent; color: var(--wb-fg); text-align: left; cursor: pointer; transition: background-color .08s; }
+.lmenu-hero .lmenu-preset:hover:not(:disabled) { background: var(--lm-wash); }
+.lmenu-hero .lmenu-preset[aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); color: var(--wb-primary); }
+.lmenu-hero .lmenu-preset:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.lmenu-hero .lmenu-preset:disabled { opacity: .5; cursor: not-allowed; }
+.lmenu-hero .lmenu-preset-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--wb-mono); }
+.lmenu-hero .lmenu-preset-sub { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10.5px var(--wb-sans); color: var(--wb-muted-fg); }
 
 
 .harness-popover { position: fixed; z-index: var(--z-popovers, 60); box-sizing: border-box; padding: 6px; border-radius: 16px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); overflow-y: auto; overscroll-behavior: contain; font: 12px/1.4 var(--wb-sans); }

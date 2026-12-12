@@ -779,6 +779,23 @@
   }
 
   if (shell) {
+    // The Companion Brain picker lives in the Messenger's session frame;
+    // Settings and the Guide only link to it, on a user's click. A Settings
+    // modal too narrow to dock the Messenger beside it closes first.
+    window.WsCompanionPicker = {
+      available: function () {
+        var m = window.WsCompanionMessenger;
+        return !!(m && typeof m.openPicker === "function" && typeof m.isMounted === "function" && m.isMounted());
+      },
+      open: function () {
+        var m = window.WsCompanionMessenger;
+        if (!window.WsCompanionPicker.available()) return false;
+        if (m.openPicker()) return true;
+        if (!shSettingsEntry) return false;
+        shCloseSettings();
+        return !!m.openPicker();
+      }
+    };
     window.WsShellHost = {
       activeLead: function () {
         var ent = typeof shOn !== "undefined" ? shOn : null;

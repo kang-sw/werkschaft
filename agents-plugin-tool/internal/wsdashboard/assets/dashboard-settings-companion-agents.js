@@ -10,14 +10,30 @@
   var ROUTE = "/api/companion/agents";
   var ROLES = [
     { id: "body", key: "dashboard.companion_body_tier", hint: "js.settings.companion.agents.body_hint" },
-    { id: "work", key: "dashboard.companion_work_tier", hint: "js.settings.companion.agents.work_hint" }
+    { id: "work", key: "dashboard.companion_work_tier", hint: "js.settings.companion.agents.work_hint", readOnly: true }
   ];
   var AUTO = "auto";
   // The harness whose supported ACP usage note the lead modal shows
   // (dashboard-new-session.js shows js.lead.agy.terms for the same name).
   var TERMS_HARNESS = "agy";
 
-  var state = { data: null, loading: false, error: "", seq: 0 };
+  var state = { data: null, loading: false, error: "", seq: 0, rerender: null, channel: null };
+
+  // A choice saved in the Messenger's picker tells every open Settings view
+  // to read the readback again (the stale one stays shown until then).
+  var CHANNEL = "ws-companion-choice";
+  function listen(ctx) {
+    state.rerender = ctx.rerender;
+    if (state.channel || typeof BroadcastChannel !== "function") return;
+    try {
+      state.channel = new BroadcastChannel(CHANNEL);
+      state.channel.onmessage = function () {
+        if (!state.rerender) return;
+        refresh(state.rerender);
+        state.rerender(); // marks the kept readback as re-reading
+      };
+    } catch (e) { state.channel = null; }
+  }
 
   function load(rerender) {
     if (state.loading) return;
@@ -86,9 +102,12 @@
       kind = !res.available ? "fail" : res.fallback_reason ? "warn" : "ok";
       text = readbackText(ctx.tr, res);
     }
-    var pill = ctx.el("span", "cs-pill cs-agent-readback" + (kind ? " " + kind : ""), text);
+    // A refresh keeps the last readback on screen, marked as re-reading.
+    var refreshing = !!(res && state.loading && !state.error);
+    var pill = ctx.el("span", "cs-pill cs-agent-readback" + (kind ? " " + kind : "") + (refreshing ? " is-pending" : ""), text);
     pill.dataset.companionAgentReadback = role.id;
     pill.setAttribute("role", "status");
+    if (refreshing) pill.setAttribute("aria-busy", "true");
     if (res && res.bundle) pill.title = res.bundle;
     return pill;
   }
@@ -124,10 +143,72 @@
     return select;
   }
 
+  // The picker in the Companion Messenger's session owns the Brain choice;
+  // a framed Settings links there on a click, a standalone page cannot.
+  function pickerHost() {
+    try {
+      var host = window.parent && window.parent !== window ? window.parent.WsCompanionPicker : null;
+      return host && typeof host.open === "function" && typeof host.available === "function" && host.available() ? host : null;
+    } catch (e) { return null; }
+  }
+
+  // workSource names the saved choice behind the readback: a direct pick,
+  // a listed preset, or auto (also after a fallback). The stored selector
+  // is never shown, so a private pairing marker cannot leak here.
+  function workSource(tr, res) {
+    if (!res || state.error) return "";
+    if (res.direct) return tr("js.settings.companion.agents.direct");
+    var configured = normalized(res.configured);
+    var options = state.data && Array.isArray(state.data.options) ? state.data.options : [];
+    var hit = !res.fallback_reason && configured && configured !== AUTO && options.find(function (option) {
+      return option && option.kind !== "auto" && option.value === configured;
+    });
+    if (!hit) return tr("js.settings.companion.agents.auto");
+    return hit.kind === "alias" && hit.target ? hit.value + " → " + hit.target : hit.value;
+  }
+
+  // The Brain (work) row reads back only: no selector, provenance marker or
+  // reset, just the saved choice and a link to the picker that changes it.
+  function renderWorkRole(ctx, role, spec) {
+    var row = ctx.el("div", "cs-agent-row cs-agent-readonly");
+    row.dataset.configKey = role.key;
+    row.dataset.companionAgentRole = role.id;
+    row.dataset.companionAgentReadonly = "1";
+    var titles = ctx.append(ctx.el("div", "cs-agent-titles"),
+      ctx.el("span", "cs-agent-label", ctx.tr(spec.label)),
+      ctx.el("span", "cs-agent-hint", ctx.tr(role.hint)));
+    row.append(ctx.append(ctx.el("div", "cs-agent-head"), titles));
+    var res = state.data && state.data[role.id];
+    var control = ctx.el("div", "cs-agent-control");
+    var source = workSource(ctx.tr, res);
+    if (source) {
+      var src = ctx.el("span", "cs-agent-source", source);
+      src.dataset.companionAgentSource = role.id;
+      control.append(src);
+    }
+    control.append(readbackPill(ctx, role));
+    var host = pickerHost();
+    if (host) {
+      var open = ctx.el("button", "cs-btn soft-pri sm cs-agent-open", ctx.tr("js.settings.companion.agents.open_picker"));
+      open.type = "button";
+      open.dataset.companionAgentOpen = role.id;
+      open.addEventListener("click", function () { host.open(); });
+      control.append(open);
+    }
+    row.append(control);
+    if (res && res.fallback_reason && !state.error) {
+      var reason = ctx.el("p", "cs-agent-reason", ctx.tr("js.settings.companion.agents.fallback", res.fallback_reason));
+      reason.dataset.companionAgentFallback = role.id;
+      row.append(reason);
+    }
+    return row;
+  }
+
   function renderRole(ctx, role) {
     var entry = ctx.byKey.get(role.key);
     var spec = ctx.specFor(role.key);
     if (!entry || !spec || !ctx.matches(entry, spec)) return null;
+    if (role.readOnly) return renderWorkRole(ctx, role, spec);
     var canEdit = ctx.editable(entry, spec);
     var row = ctx.el("div", "cs-agent-row");
     row.dataset.configKey = role.key;
@@ -168,6 +249,13 @@
   // when either listed role is set to launch on it.
   function termsNotice(ctx, roles) {
     var used = roles.some(function (role) {
+      if (role.readOnly) {
+        // Only an explicit choice (direct or a preset) is consent; auto is not.
+        var res = state.data && state.data[role.id];
+        var configured = res ? normalized(res.configured) : "";
+        var explicit = res && (res.direct || (!res.fallback_reason && configured && configured !== AUTO));
+        return !!(explicit && res.available && res.harness === TERMS_HARNESS);
+      }
       var entry = ctx.byKey.get(role.key);
       return entry && valueHarness(currentValue(ctx, entry)) === TERMS_HARNESS;
     });
@@ -179,6 +267,7 @@
   }
 
   function render(ctx) {
+    listen(ctx);
     var shown = [], rows = [];
     ROLES.forEach(function (role) {
       var row = renderRole(ctx, role);
@@ -202,6 +291,7 @@
   // the Brain card and the Puppeteer (body) role in the avatar-only Body card.
   function renderRoleBlock(ctx, id) {
     var role = ROLES.find(function (item) { return item.id === id; });
+    listen(ctx);
     var row = role ? renderRole(ctx, role) : null;
     if (!row) return null;
     if (!state.data && !state.loading && !state.error) load(ctx.rerender);

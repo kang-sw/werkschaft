@@ -780,6 +780,18 @@ const afterRerender = h.content.querySelector(targetSelector);
 assert.ok(afterRerender && afterRerender.classList.contains("krow-jump"), `${key} preserves highlight across async companion rerender`);
 }
 });
+test("the private Companion Brain binding is never a search hit", async () => {
+assert.ok(catalog.some(spec => spec.key === "dashboard.companion_work_binding"), "the catalog serves the binding");
+const h = await mountSettings({withCompanion: true});
+for (const query of ["dashboard.companion_work_binding", "companion_work", "binding"]) {
+h.typeSearch(query);
+assert.equal(h.content.querySelectorAll("[data-search-hit-key='dashboard.companion_work_binding']").length, 0, `${query} finds no binding hit`);
+const hits = Array.from(h.content.querySelectorAll(".search-hit"), el => el.textContent).join("\n");
+assert.doesNotMatch(hits, /companion_work_binding/, `${query} hits never show the raw key`);
+}
+h.typeSearch("dashboard.companion_work_tier");
+assert.ok(h.content.querySelector("[data-search-hit-key='dashboard.companion_work_tier']"), "the work tier stays searchable");
+});
 test("all 11 locales provide every Phase 2 subgroup and search i18n key", () => {
 const locales = ["de", "en", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"];
 const keys = [

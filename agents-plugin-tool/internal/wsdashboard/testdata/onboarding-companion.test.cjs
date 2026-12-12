@@ -81,7 +81,7 @@ test("Companion explains itself and offers off/messenger/avatar; below avatar th
   assert.ok(q(p, "[data-onboarding-persona]"));
   assert.match(q(p, ".wob-tier[data-tier=avatar]").text(), /vrm\.messenger_cast_note/);
   assert.equal(q(p, ".wob-tier[data-tier=avatar]").hasAttribute("inert"), true, "the cast stays muted at the messenger level");
-  assert.deepEqual(plain(p.channels.map((c) => c.sent[0])), [{ type: "companion-packs-changed", pack: "" }]);
+  assert.deepEqual(plain(p.channels.filter((c) => c.name === "ws-companion-packs").map((c) => c.sent[0])), [{ type: "companion-packs-changed", pack: "" }]);
 
   seg("avatar").click();
   await flush();
@@ -167,7 +167,7 @@ test("Official cast installs the first official pack and turns the companion on 
   assert.equal(q(p, ".wob-pack[data-pack=wren]").getAttribute("data-active"), "1");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|3,3");
-  assert.deepEqual(plain(p.channels.map((c) => [c.name, c.sent[0], c.closed])), [["ws-companion-packs", { type: "companion-packs-changed", pack: "wren" }, true]]);
+  assert.deepEqual(plain(p.channels.filter((c) => c.name === "ws-companion-packs").map((c) => [c.name, c.sent[0], c.closed])), [["ws-companion-packs", { type: "companion-packs-changed", pack: "wren" }, true]]);
   q(p, "[data-onboarding-level=messenger]").click();
   await flush();
   assert.equal(!!q(p, "[data-onboarding-ready=avatar]"), false, "leaving the avatar level retracts \"Wren is your companion now\"");
@@ -298,9 +298,9 @@ const agentData = (extra) => ({ resolved_agents: Object.assign({
   options: [{ value: "auto", kind: "auto" }, { value: "codex.large", kind: "harness", harness: "codex", model: "gpt-5", effort: "high" },
     { value: "agy.small", kind: "harness", harness: "agy", model: "gemini" }]
 }, extra) });
-function agentPage({ level = "messenger", work = "auto", body = "auto", pack = "", data = agentData(), overrides = {} } = {}) {
+function agentPage({ level = "messenger", work = "auto", body = "auto", pack = "", data = agentData(), overrides = {}, parent } = {}) {
   let opened = "";
-  const p = open({ routes: Object.assign({
+  const p = open({ parent, routes: Object.assign({
     "GET /api/config/snapshot": snap([{ key: LEVEL, value: level }, { key: WORK, value: work }, { key: BODY, value: body }, { key: PACK, value: pack }]),
     [AGENTS]: data
   }, overrides), build: (_doc, win) => { win.wsOpenSettings = (href) => { opened = href; }; } });
@@ -322,82 +322,91 @@ function noBrainOrSoul(p) {
   assert.equal(p.log.some(c => /brain|warm|\/api\/companion\/soul/.test(c.url)), false);
 }
 
-test("Step 3 shows live Brain binding, saves explicit global tier and resets auto without losing selection", async () => {
-  let value = "auto", gets = 0;
-  const p = agentPage({ overrides: {
-    [AGENTS]: () => { gets++; return agentData({ work: resolution({ configured: value, harness: value === "auto" ? "claude" : "codex" }) }); },
-    "POST /api/config/set": (_url, opts) => { value = JSON.parse(opts.body).value; return { ok: true }; },
-    "POST /api/config/reset": () => { value = "auto"; return { ok: true }; }
-  } });
+test("Step 3 reads the live Brain choice back only and opens the Messenger picker only on a click", async () => {
+  let picks = 0;
+  const parent = { WsCompanionPicker: { available: () => true, open: () => { picks++; } } };
+  const p = agentPage({ parent, work: "companion-work-binding:abc123", data: agentData({
+    work: resolution({ configured: "codex.large", harness: "codex", model: "gpt-5" })
+  }) });
   await flush();
-  assert.ok(agentSelect(p));
+  assert.equal(agentSelect(p), null, "the Brain row has no selector");
   assert.equal(agentSelect(p, "body"), null);
-  assert.match(readback(p).text(), /claude · sonnet · high/);
+  const row = q(p, "[data-companion-agent-role=work]");
+  assert.equal(row.getAttribute("data-companion-agent-readonly"), "1");
+  assert.match(readback(p).text(), /codex · gpt-5 · high/);
   assert.equal(readback(p).classList.contains("ok"), true);
-  assert.equal(agentSelect(p).value, "");
-  await changeAgent(p, "codex.large");
-  assert.deepEqual(sets(p).at(-1), { scope: "global", key: WORK, value: "codex.large" });
-  assert.equal(agentSelect(p).value, "codex.large");
-  assert.equal(gets, 2);
-  assert.match(readback(p).text(), /codex/);
-  assert.equal(NS(p).controller().state.snapshot.entries.find(e => e.key === WORK).value, "codex.large");
-  await changeAgent(p, "");
-  assert.deepEqual(fetches(p, "/api/config/reset").at(-1), { scope: "global", key: WORK });
-  assert.equal(agentSelect(p).value, "");
-  assert.equal(gets, 3);
+  assert.equal(q(p, "[data-companion-agent-source=work]").text(), "codex.large");
+  assert.doesNotMatch(row.text(), /companion-work-binding|abc123/, "never the raw selector or marker");
+  assert.equal(picks, 0, "Step 3 never opens the Messenger by itself");
+  q(p, "[data-companion-agent-open=work]").click();
+  assert.equal(picks, 1);
+  assert.deepEqual(sets(p), [], "Step 3 writes no Brain config");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
   q(p, "[data-onboarding-persona]").click();
   assert.equal(p.opened(), "/settings?section=companion_soul");
   noBrainOrSoul(p);
+  const standalone = agentPage();
+  await flush();
+  assert.equal(q(standalone, "[data-companion-agent-open]"), null, "no picker link without a shell Messenger");
+  assert.equal(q(standalone, "[data-companion-agent-source=work]").text(), "js.settings.companion.agents.auto");
+  const unavailable = agentPage({ parent: { WsCompanionPicker: { available: () => false, open() { picks++; } } } });
+  await flush();
+  assert.equal(q(unavailable, "[data-companion-agent-open]"), null);
 });
 
-test("stale initial and post-save readbacks cannot revert a selection or publish over a later save", async () => {
-  const old = deferred(), refresh = deferred(), write = deferred();
+test("a choice saved in the Messenger refreshes Step 3; stale readbacks cannot publish over it", async () => {
+  const old = deferred(), later = deferred();
   let gets = 0;
   const p = agentPage({ overrides: {
-    [AGENTS]: () => { gets++; return gets === 1 ? old.promise : gets === 2 ? refresh.promise : agentData({ work: resolution({ configured: "agy.small", harness: "agy" }) }); },
-    "POST /api/config/set": () => write.promise
+    [AGENTS]: () => {
+      gets++;
+      if (gets === 1) return old.promise;
+      if (gets === 2) return agentData({ work: resolution({ direct: true, configured: "", harness: "codex", model: "", effort: "high" }) });
+      return later.promise;
+    }
   } });
   await flush();
-  // No options have loaded; the current explicit config is still editable.
-  const select = agentSelect(p);
-  const option = p.doc.createElement("option"); option.value = "codex.large"; select.appendChild(option);
-  await changeAgent(p, "codex.large");
-  assert.equal(agentSelect(p).disabled, true);
+  assert.equal(readback(p).text(), "js.settings.companion.agents.loading");
+  const channel = p.channels.find(c => c.name === "ws-companion-choice");
+  assert.ok(channel, "Step 3 listens for saved choices");
+  channel.onmessage({ data: { saved: true } }); await flush();
+  assert.equal(gets, 2);
+  assert.equal(readback(p).text(), "codex · js.settings.companion.agents.default_model · high");
+  assert.equal(q(p, "[data-companion-agent-source=work]").text(), "js.settings.companion.agents.direct");
   old.resolve(agentData()); await flush();
-  assert.equal(agentSelect(p).value, "codex.large");
-  assert.equal(readback(p).text(), "js.settings.companion.agents.loading", "stale initial GET was ignored");
-  write.resolve({ ok: true }); await flush();
-  assert.equal(agentSelect(p).value, "codex.large", "refresh in flight preserves saved choice");
-  const agy = p.doc.createElement("option"); agy.value = "agy.small"; agentSelect(p).appendChild(agy);
-  await changeAgent(p, "agy.small");
-  assert.equal(agentSelect(p).value, "agy.small");
-  assert.match(readback(p).text(), /agy/);
-  refresh.resolve(agentData({ work: resolution({ configured: "auto", harness: "stale" }) })); await flush();
-  assert.equal(agentSelect(p).value, "agy.small");
-  assert.doesNotMatch(readback(p).text(), /stale/);
-  assert.equal(sets(p).length, 2);
+  assert.match(readback(p).text(), /^codex/, "the superseded initial GET is ignored");
+  channel.onmessage({ data: { saved: true } }); await flush();
+  assert.match(readback(p).text(), /^codex/, "the previous readback stays while re-reading");
+  assert.equal(readback(p).classList.contains("is-pending"), true);
+  assert.equal(readback(p).getAttribute("aria-busy"), "true");
+  later.resolve(agentData()); await flush();
+  assert.match(readback(p).text(), /^claude · sonnet/);
+  assert.equal(readback(p).classList.contains("is-pending"), false);
+  NS(p).open("workflow"); await flush();
+  assert.equal(channel.closed, true, "leaving Step 3 closes its channel");
   noBrainOrSoul(p);
 });
 
 test("a failed global binding save rolls back and keeps the existing readback usable", async () => {
-  const p = agentPage({ work: "codex.large", overrides: { "POST /api/config/set": { status: 500, body: { error: "disk" } } } });
+  const p = agentPage({ level: "avatar", body: "codex.large", overrides: { "POST /api/config/set": { status: 500, body: { error: "disk" } } } });
   await flush();
-  await changeAgent(p, "agy.small");
-  assert.equal(agentSelect(p).value, "codex.large");
-  assert.equal(agentSelect(p).disabled, false);
+  await changeAgent(p, "agy.small", "body");
+  assert.equal(agentSelect(p, "body").value, "codex.large");
+  assert.equal(agentSelect(p, "body").disabled, false);
   assert.match(q(p, ".wob-feedback").text(), /save_failed/);
   assert.equal(p.log.filter(c => c.url === AGENTS).length, 1, "a failed write does not pretend to refresh");
   noBrainOrSoul(p);
 });
 
 test("missing bindings remain selectable with unavailable and fallback readbacks; completion stays non-blocking", async () => {
-  const p = agentPage({ work: "missing.large", data: agentData({
+  const p = agentPage({ level: "avatar", pack: "alice", work: "missing.large", body: "missing.small", data: agentData({
     work: resolution({ configured: "missing.large", available: false, fallback_reason: "missing slot" })
   }) });
   await flush();
-  assert.equal(agentSelect(p).value, "missing.large");
-  assert.match(agentSelect(p).options.find(o => o.value === "missing.large").text(), /custom/);
+  assert.equal(agentSelect(p), null);
+  assert.equal(q(p, "[data-companion-agent-source=work]").text(), "js.settings.companion.agents.auto", "a fallback launches on auto");
+  assert.equal(agentSelect(p, "body").value, "missing.small");
+  assert.match(agentSelect(p, "body").options.find(o => o.value === "missing.small").text(), /custom/);
   assert.equal(readback(p).classList.contains("fail"), true);
   assert.match(readback(p).text(), /unavailable/);
   assert.match(q(p, "[data-companion-agent-fallback=work]").text(), /missing slot/);
@@ -433,9 +442,9 @@ test("auto-only default-model guidance follows role availability and links Tiers
 test("agy terms show once for visible explicit harness, alias or bundle bindings, never auto", async () => {
   for (const opts of [
     { work: "agy.small", body: "agy.small", level: "avatar" },
-    { work: "custom-alias", data: agentData({ options: [{ value: "custom-alias", kind: "alias", target: "agy.small", harness: "agy" }] }) },
-    { work: "smart-bundle", data: agentData({ options: [{ value: "smart-bundle", kind: "bundle", harness: "agy" }] }) },
-    { work: "agy.missing", data: agentData({ options: [{ value: "auto", kind: "auto" }] }) }
+    { data: agentData({ work: resolution({ configured: "custom-alias", harness: "agy" }), options: [{ value: "custom-alias", kind: "alias", target: "agy.small", harness: "agy" }] }) },
+    { data: agentData({ work: resolution({ configured: "smart-bundle", harness: "agy" }), options: [{ value: "smart-bundle", kind: "bundle", harness: "agy" }] }) },
+    { data: agentData({ work: resolution({ direct: true, configured: "", harness: "agy" }), options: [{ value: "auto", kind: "auto" }] }) }
   ]) {
     const p = agentPage(opts); await flush();
     assert.equal(qa(p, "[data-companion-agent-terms]").length, 1);
@@ -444,6 +453,7 @@ test("agy terms show once for visible explicit harness, alias or bundle bindings
   for (const opts of [
     { body: "agy.small" }, // hidden body is irrelevant in messenger mode
     { data: agentData({ work: resolution({ harness: "agy" }) }) }, // auto is not explicit consent
+    { data: agentData({ work: resolution({ configured: "agy.small", harness: "agy", fallback_reason: "pairing inactive" }) }) }, // a fallback is auto
     { level: "off", work: "agy.small" }
   ]) {
     const p = agentPage(opts); await flush();
@@ -457,7 +467,7 @@ test("avatar has both roles between choice and cards, independent persona guidan
       work: resolution({ available: false, fallback_reason: "offline" })
     }) });
     await flush();
-    assert.ok(agentSelect(p, "work")); assert.ok(agentSelect(p, "body"));
+    assert.ok(q(p, "[data-companion-agent-role=work][data-companion-agent-readonly]")); assert.ok(agentSelect(p, "body"));
     const tiers = q(p, ".wob-vrm").children.filter(n => n.classList.contains("wob-tier")).map(n => n.dataset.tier);
     assert.deepEqual(tiers.slice(0, 4), ["about", "enable", "agents", "official"]);
     assert.equal(agentSelect(p, "body").value, "agy.small");
@@ -474,11 +484,12 @@ test("avatar has both roles between choice and cards, independent persona guidan
 });
 
 test("older-daemon 404 degrades to load_failed and preserves custom selections, persona and VRM import", async () => {
-  const p = agentPage({ level: "avatar", work: "custom.large", data: { status: 404, body: { error: "upgrade_required" } }, overrides: {
+  const p = agentPage({ level: "avatar", work: "custom.large", body: "custom.small", data: { status: 404, body: { error: "upgrade_required" } }, overrides: {
     "POST /api/companion/packs/import-vrm": { id: "alice", name: "Alice" }
   } });
   await flush();
-  assert.equal(agentSelect(p).value, "custom.large");
+  assert.equal(agentSelect(p, "body").value, "custom.small");
+  assert.equal(q(p, "[data-companion-agent-source=work]"), null, "no saved-choice name without a readback");
   assert.equal(readback(p).classList.contains("warn"), true);
   assert.equal(readback(p).text(), "js.settings.companion.agents.load_failed");
   assert.ok(q(p, "[data-onboarding-persona]"));

@@ -184,9 +184,12 @@
         target: function () { return lead.st; }, current: current, tr: wsT, warn: noteWarn,
         enable: function (id) {
           return new Promise(function (resolve, reject) {
+            var stateEpoch = typeof leadEpoch === "number" ? leadEpoch : null;
             railPost("/agents/" + encodeURIComponent(id) + "/settings", { computer_use_access: true }, function (status, value, text) {
               if (status !== 200 || !value.computer_use_access) { reject(new Error(leadErr(status, text))); return; }
-              if (rid === id) { lead.st = value; leadDraw(); }
+              // A model choice settled meanwhile: read again, never publish over it.
+              if (rid === id && stateEpoch !== null && stateEpoch !== leadEpoch) leadFetch();
+              else if (rid === id) { lead.st = value; leadDraw(); }
               resolve(value);
             });
           });

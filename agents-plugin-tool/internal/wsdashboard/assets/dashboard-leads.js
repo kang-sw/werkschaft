@@ -28,18 +28,23 @@
   // or handed to a terminal.
   function leadGone(st) { return !st || st.status === "closed" || st.status === "handed_off"; }
   function leadCan() { var st = lead.st; return !!(st && st.can_control && !leadGone(st)); }
+  // leadEpoch advances when a model choice starts and when it settles; a
+  // state read or action answer begun under another epoch may predate the
+  // accepted choice, so it reads again instead of publishing over it.
+  var leadEpoch = 0;
   // leadFetch reads the viewed session's state and draws it; a read asked
   // for while one is in flight runs once after it.
   function leadFetch() {
     if ((!hostedPage && !handedPage) || !window.fetch) return;
     if (lead.busy) { lead.again = true; return; }
     lead.busy = true;
-    var live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
+    var live = typeof sessionCurrent === "function" ? sessionCurrent() : null, epoch = leadEpoch;
     tkFetch("/agents/" + encodeURIComponent(rid), undefined, function (status, v) {
       if (live && !live()) {
         return;
       }
       lead.busy = false;
+      if (epoch !== leadEpoch) { lead.again = false; leadFetch(); return; }
       // A daemon that no longer runs the session answers 404: the page then
       // shows it as any session it only watches.
       if (status === 200 && v.id) { lead.st = v; lead.gone = false; }
@@ -201,10 +206,12 @@
       C.busy = true;
       err.hidden = true;
       sync();
+      var epoch = leadEpoch;
       railPost("/agents/" + encodeURIComponent(rid) + "/approvals/" + encodeURIComponent(String(a.id)), body, function (st, v, s) {
         C.busy = false;
         sync();
-        if (st === 200 && v.id) { apAnswered(a, behavior, body.message, el); lead.st = v; leadDraw(); return; }
+        // A switch or newer read since the post owns lead.st; refetch instead.
+        if (st === 200 && v.id) { apAnswered(a, behavior, body.message, el); if (epoch === leadEpoch) lead.st = v; else leadFetch(); leadDraw(); return; }
         // A folded card refused (403) or settled elsewhere (409) ends here.
         if (F && (st === 403 || st === 409)) { F.settle(wsT(st === 403 ? "js.ap.fold.refused" : "js.ap.fold.late")); leadFetch(); return; }
         if (st === 409) { leadFetch(); return; }
@@ -332,10 +339,12 @@
     quotaState.busy = true;
     quotaDraw(lead.st);
     var url = "/agents/" + encodeURIComponent(rid) + (kind === "cancel" ? "/quota-continuation/cancel" : "/quota-continuation");
+    var epoch = leadEpoch;
     railPost(url, {}, function (st, v, s) {
       quotaState.busy = false;
       if (st === 200 && v && v.id) {
-        lead.st = v;
+        if (epoch === leadEpoch) lead.st = v;
+        else leadFetch();
         leadDraw();
         quotaToast(wsT(kind === "cancel" ? "js.quota.cancelled_toast" : "js.quota.scheduled_toast"), "info");
         return;
@@ -507,7 +516,7 @@
 
   // The footer trigger stays outside swapped regions.
   var composerTrigger = $("composer-harness"), composerRequest = false, composerGeneration = 0;
-  var composerAdapter = hostedHarnessAdapter({
+  var composerBase = hostedHarnessAdapter({
     getState: function () { return lead.st; },
     getId: function () { return rid; },
     isBusy: function () { return composerRequest; },
@@ -518,22 +527,228 @@
       if (composerRequest || leadActions.has(id)) return;
       composerRequest = true;
       leadActions.add(id);
+      leadEpoch++;
       composerSync(lead.st);
       railPost("/agents/" + encodeURIComponent(id) + "/settings", body, function (status, v, txt) {
         leadActions.delete(id);
         if (gen !== composerGeneration) return;
+        leadEpoch++;
         composerRequest = false;
         if (status === 200 && v && v.id) { lead.st = v; lead.gone = false; }
         else { toast(leadErr(status, txt)); leadFetch(); }
         leadDraw();
       });
     },
-    onStart: function () { composerSync(lead.st); },
-    onDone: function () {},
-    onUpdated: function (id, v, gen) { if (id === rid && gen === composerGeneration) { lead.st = v; lead.gone = false; leadDraw(); } },
-    onError: function (id, status, msg, gen) { if (gen === composerGeneration) leadFetch(); },
+    onStart: function () {
+      leadEpoch++;
+      companionPick.switching = companionOn();
+      if (companionPick.switching) { companionPick.error = ""; companionPick.lost = false; }
+      composerSync(lead.st);
+    },
+    onDone: function () { leadEpoch++; },
+    onUpdated: function (id, v, gen) {
+      if (id !== rid || gen !== composerGeneration) return;
+      var was = companionPick.switching;
+      companionPick.switching = false;
+      // A Companion switch answered without the role cannot be shown as
+      // the saved Brain choice; read the session again instead.
+      if (was && v.companion_role !== "companion-work") {
+        companionPick.lost = true;
+        companionPick.error = wsT("js.lmenu.choice.err.role");
+        leadFetch();
+        leadDraw();
+        return;
+      }
+      lead.st = v;
+      lead.gone = false;
+      if (was) companionSaved();
+      leadDraw();
+    },
+    onError: function (id, status, msg, gen) {
+      if (gen !== composerGeneration) return;
+      companionPick.switching = false;
+      leadFetch();
+    },
     onResize: harnessPopoverPlace
   });
+
+  // Compact Companion Brain choice. Only a served State naming the
+  // companion-work role saves through /companion-choice (an older daemon
+  // lacks the role and keeps the ordinary session controls). Presets and
+  // the saved readback come from /api/companion/agents.
+  var companionPick = { pending: false, switching: false, lost: false, error: "", data: null, seq: 0, loading: false, want: false };
+  function companionOn() {
+    return typeof compact !== "undefined" && !!compact && !!(lead.st && lead.st.companion_role === "companion-work");
+  }
+  function companionWork() { var d = companionPick.data; return d && d.work && typeof d.work === "object" ? d.work : null; }
+  function companionLoad() {
+    if (!companionOn()) return;
+    var seq = ++companionPick.seq, gen = composerGeneration;
+    companionPick.loading = true;
+    tkFetch("/api/companion/agents", undefined, function (status, v) {
+      if (seq !== companionPick.seq || gen !== composerGeneration) return;
+      companionPick.loading = false;
+      if (status === 200 && v && v.resolved_agents && typeof v.resolved_agents === "object") companionPick.data = v.resolved_agents;
+      harnessPopoverDraw();
+      harnessPopoverPlace();
+    });
+  }
+  // companionSaved reloads the saved readback and tells open Settings and
+  // Guide views to read theirs again.
+  function companionSaved() {
+    companionLoad();
+    try {
+      if (typeof BroadcastChannel === "function") {
+        var ch = new BroadcastChannel("ws-companion-choice");
+        ch.postMessage({ saved: true });
+        ch.close();
+      }
+    } catch (e) { /* no channel: views refresh when reopened */ }
+  }
+  function companionBindingText(item) {
+    return [permHarnessName(item.harness), item.model || wsT("js.lmenu.model.harness_default"), item.provider, item.effort].filter(Boolean).join(" · ");
+  }
+  function permHarnessName(h) { return h ? (typeof permHarness === "function" ? permHarness(String(h)) : String(h)) : ""; }
+  function companionPresets() {
+    var d = companionPick.data, opts = d && Array.isArray(d.options) ? d.options : [];
+    return opts.filter(function (op) { return op && typeof op.value === "string" && op.value; }).map(function (op) {
+      var name = op.kind === "auto" ? wsT("js.lmenu.choice.auto") : op.kind === "alias" && op.target ? op.value + " → " + op.target : op.value;
+      return {
+        value: op.value, label: name, sub: op.harness ? companionBindingText(op) : "",
+        harness: String(op.harness || ""), model: String(op.model || ""), effort: String(op.effort || ""),
+        available: !!op.harness
+      };
+    });
+  }
+  function companionPresetCurrent() {
+    var w = companionWork();
+    if (!w || w.direct) return "";
+    var cur = String(w.configured || "").toLowerCase() || "auto";
+    return companionPresets().some(function (p) { return p.value === cur; }) ? cur : "auto";
+  }
+  // companionModelProvider names the provider of a picked model among the
+  // entries the card lists for that provider (model IDs can repeat across a
+  // portable harness's providers): the session's own provider on its
+  // harness, a target's listed entries otherwise; a portable harness keeps
+  // the listing's provider. The default model has none.
+  function companionModelProvider(harness, model, provider) {
+    if (!model) return "";
+    var m = composerBase.models(harness, provider).filter(function (en) { return String(en.id) === model; })[0];
+    if (m && m.provider) return String(m.provider);
+    var h = supHarness(harness);
+    return m && provider && h && Array.isArray(h.model_providers) ? String(provider) : "";
+  }
+  // An entry without a provider runs on the portable harness's default
+  // route, as leadModelEntries reads it.
+  function companionEffProvider(harness, provider) {
+    if (provider) return String(provider);
+    var h = supHarness(harness);
+    return h && Array.isArray(h.model_providers) ? "openrouter" : "";
+  }
+  // companionPost saves one Brain choice: a {preset} or an exact direct
+  // {harness, model, provider?, effort?} whose empty model is the harness
+  // default. Only an answer carrying the role is published as saved.
+  function companionPost(body, done) {
+    var gen = composerGeneration, id = rid;
+    if (composerRequest || leadActions.has(id)) return;
+    composerRequest = true;
+    leadActions.add(id);
+    leadEpoch++;
+    companionPick.pending = true;
+    companionPick.error = "";
+    companionPick.lost = false;
+    composerSync(lead.st);
+    railPost("/agents/" + encodeURIComponent(id) + "/companion-choice", body, function (status, v, txt) {
+      leadActions.delete(id);
+      if (gen !== composerGeneration) return;
+      leadEpoch++;
+      composerRequest = false;
+      companionPick.pending = false;
+      var msg = "";
+      if (!(status === 200 && v && v.id)) msg = status === 409 || status === 422 ? harnessSwitchErr(status, txt) : leadErr(status, txt);
+      else if (v.companion_role !== "companion-work") { msg = wsT("js.lmenu.choice.err.role"); companionPick.lost = true; }
+      if (msg) {
+        companionPick.error = msg;
+        if (done) done(msg, true);
+        leadFetch();
+      } else {
+        lead.st = v;
+        lead.gone = false;
+        companionSaved();
+        if (done) done("", true);
+      }
+      leadDraw();
+    });
+  }
+  function companionGates() { var g = composerBase.gates(); return !g.inFlight && g.canControl && !g.isChild ? g : null; }
+  // The status line: saving, then a saved choice the session does not run
+  // yet (an import awaiting its launch) apart from the accepted live one.
+  function companionStatus() {
+    if (!companionOn()) return null;
+    if (companionPick.pending || companionPick.switching) return { pending: true };
+    if (companionPick.error) return { error: companionPick.error };
+    var w = companionWork(), st = lead.st;
+    if (!w || companionPick.loading || !st || !w.available) return {};
+    var wp = companionEffProvider(w.harness, w.provider), sp = companionEffProvider(st.backend, st.provider);
+    var same = String(w.harness || "") === String(st.backend || "") && String(w.model || "") === String(st.model || "") &&
+      String(w.effort || "") === String(st.effort || "") && (!wp || !sp || wp === sp);
+    return same ? {} : { note: wsT("js.lmenu.choice.pending", companionBindingText(w)) };
+  }
+  var composerAdapter = Object.assign({}, composerBase, {
+    presets: function () { return companionOn() ? companionPresets() : null; },
+    presetCurrent: function () { return companionOn() ? companionPresetCurrent() : ""; },
+    isDirect: function () { var w = companionOn() ? companionWork() : null; return !w || !!w.direct; },
+    status: companionStatus,
+    choosePreset: function (value, done) {
+      var g = companionGates(), sel = composerBase.selection();
+      if (!companionOn() || !value || !g) return;
+      var p = companionPresets().filter(function (x) { return x.value === value; })[0];
+      if (!p || (p.harness && p.harness !== sel.harness && g.turnBusy)) return;
+      companionPost({ preset: value }, done);
+    },
+    apply: function (body) {
+      if (!companionOn()) { composerBase.apply(body); return; }
+      if (!companionGates()) return;
+      var sel = composerBase.selection(), harness = sel.harness;
+      var model = Object.prototype.hasOwnProperty.call(body, "model") ? String(body.model || "") : sel.model;
+      var provider = Object.prototype.hasOwnProperty.call(body, "model") ? companionModelProvider(harness, model, sel.provider) : sel.provider;
+      var effort = Object.prototype.hasOwnProperty.call(body, "effort") ? String(body.effort || "") : sel.effort;
+      if (effort && composerBase.efforts(harness, model, provider).indexOf(effort) < 0) effort = "";
+      var out = { harness: harness, model: model };
+      if (provider) out.provider = provider;
+      if (effort) out.effort = effort;
+      companionPost(out);
+    },
+    commit: function (target, model, effort, done, extra) {
+      // The target profile's fallback stays the ordinary switch; a picked
+      // model (the harness default included) is an exact direct choice.
+      if (!companionOn() || !(extra && extra.explicitModel)) { composerBase.commit(target, model, effort, done); return; }
+      var g = companionGates();
+      if (!g || g.turnBusy || !composerBase.targets().some(function (h) { return h.harness === target && h.available; })) return;
+      var out = { harness: target, model: String(model || "") }, provider = companionModelProvider(target, out.model, "");
+      if (provider) out.provider = provider;
+      if (effort) out.effort = effort;
+      companionPost(out, done);
+    },
+    load: function (refresh) { composerBase.load(refresh); companionLoad(); }
+  });
+  // The parent Messenger asks for the picker (Settings and the Guide link
+  // here): it opens once the session state has loaded, never toggling closed.
+  function companionOpenPicker() {
+    if (!companionPick || !companionPick.want || !composerTrigger) return;
+    if (!lead.st) { if (!lead.gone) leadFetch(); return; }
+    companionPick.want = false;
+    if (composerTrigger.disabled || composerTrigger.hidden) return;
+    if (harnessPopover && !harnessPopover.el.hidden && harnessPopover.trigger === composerTrigger) return;
+    harnessPopoverOpen(composerTrigger, composerAdapter);
+  }
+  // Asked by the parent Messenger through the compact frame's message
+  // listener (dashboard-composer-status.js); compact frames only.
+  function companionRequestPicker() {
+    if (typeof compact === "undefined" || !compact) return;
+    companionPick.want = true;
+    companionOpenPicker();
+  }
   function composerSync(st) {
     if (!composerTrigger) return;
     var gone = (st && (leadGone(st) || !st.lead)) || (!st && lead.gone);
@@ -564,6 +779,7 @@
     }
     if (gone || !can) harnessPopoverClose(false);
     else harnessPopoverDraw();
+    companionOpenPicker();
   }
   if (composerTrigger) composerTrigger.addEventListener("click", function () {
     if (!composerTrigger.disabled) harnessPopoverOpen(composerTrigger, composerAdapter);
@@ -576,6 +792,11 @@
     compactLeadStale = false;
     composerGeneration++;
     composerRequest = false;
+    companionPick.pending = companionPick.switching = companionPick.lost = companionPick.loading = companionPick.want = false;
+    companionPick.error = "";
+    companionPick.data = null;
+    companionPick.seq++;
+    leadEpoch++;
     harnessPopoverClose(false);
     var apbox = $("apbox");
     if (apbox) { apbox.textContent = ""; apbox.hidden = true; }
