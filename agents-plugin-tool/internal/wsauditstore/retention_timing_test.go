@@ -59,7 +59,7 @@ func TestRetentionOperationMeasurements(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer closeFile(f)
-		gz, err := gzip.NewReader(archiveReader{f})
+		gz, err := gzip.NewReader(retentionReader{f})
 		if err != nil {
 			t.Fatal(err)
 		}

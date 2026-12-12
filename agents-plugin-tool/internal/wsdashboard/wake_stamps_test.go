@@ -21,6 +21,7 @@ func TestWakeStampAndSnapshotUnchangedFilesAreNotOpened(t *testing.T) {
 	ids := []string{"sessiona", "sessionb", "sessionc"}
 	for _, id := range ids {
 		index.sessions[id] = &indexEntry{session: Session{Registration: Registration{ReplyID: id, HeartbeatAt: now.UTC().Format(time.RFC3339)}}}
+		index.publishRowsForTest()
 		if err := os.MkdirAll(SessionDir(dir, id), 0700); err != nil {
 			t.Fatal(err)
 		}

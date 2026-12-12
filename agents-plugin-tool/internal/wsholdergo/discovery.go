@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -78,6 +79,9 @@ var currentExecutable struct {
 }
 
 func CurrentExecutableIdentity(observe Observer) (ExecutableIdentity, error) {
+	if p, sum := wsexecidentity.Current(); sum != "" {
+		return ExecutableIdentity{p, sum}, nil
+	}
 	currentExecutable.Do(func() {
 		p, err := os.Executable()
 		if err == nil {

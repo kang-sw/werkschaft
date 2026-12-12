@@ -158,11 +158,10 @@
     function style(n, key, value) {
       if (n.style.getPropertyValue(key) !== value) n.style.setProperty(key, value);
     }
-    function update() {
-      frame = 0;
-      if (!opt) return;
+    function readMetrics() {
+      if (!opt) return null;
       var faceRect = face.getBoundingClientRect();
-      if (!faceRect.width) return;
+      if (!faceRect.width) return null;
       var s = cachedScroller || (cachedScroller = scroller(board) || doc.scrollingElement), main = s === doc.scrollingElement;
       // Document boards share the viewport with the fixed drawer handles.
       // Keep the face below them, rather than raising the
@@ -183,26 +182,47 @@
         var key = Math.round((r.top + r.bottom) * 2) / 4;
         rows[key] = 44;
       });
-      var wrapped = Object.keys(rows).length > 1;
-      var keys = Object.keys(rows), reserved = 6 + Math.max(0, keys.length - 1) * 6;
+      var keys = Object.keys(rows), wrapped = keys.length > 1, reserved = 6 + Math.max(0, keys.length - 1) * 6;
       keys.forEach(function (key) { reserved += rows[key]; });
-      var height = faceRect.height;
       var fit = toolbar.getAttribute ? toolbar.getAttribute("data-toolbar-fit") : null;
-      var narrow = fit === "dropdown" || fit === "tight";
+      return {
+        s: s, inset: inset, floating: floating, wrapped: wrapped, reserved: reserved,
+        height: faceRect.height, bottom: faceRect.bottom,
+        narrow: fit === "dropdown" || fit === "tight"
+      };
+    }
+    function applyMetrics(m) {
+      if (!m || !opt) return;
       // All geometry above, all writes below; ResizeObserver settles a face
       // whose dimensions change when floating or wrapping changes.
-      style(toolbar, "--toolbar-top", inset + "px");
-      if (toolbar.hasAttribute("data-floating") !== floating) toolbar.toggleAttribute("data-floating", floating);
-      if (toolbar.hasAttribute("data-wrapped-actions") !== wrapped) toolbar.toggleAttribute("data-wrapped-actions", wrapped);
-      style(toolbar, "--toolbar-reserved", (floating && !narrow ? reserved : height) + "px");
+      style(toolbar, "--toolbar-top", m.inset + "px");
+      if (toolbar.hasAttribute("data-floating") !== m.floating) toolbar.toggleAttribute("data-floating", m.floating);
+      if (toolbar.hasAttribute("data-wrapped-actions") !== m.wrapped) toolbar.toggleAttribute("data-wrapped-actions", m.wrapped);
+      style(toolbar, "--toolbar-reserved", (m.floating && !m.narrow ? m.reserved : m.height) + "px");
       // The rail already exposes a host inset; include the lower hit extension.
-      style(doc.getElementById("bcol") || board, "--wb-rail-inset", (inset + height + 6) + "px");
-      if (scrollBox && scrollBox !== s) scrollBox.style.removeProperty("scroll-padding-top");
-      scrollBox = s;
-      style(s, "scroll-padding-top", (inset + height + 6) + "px");
-      if (maxed && maxed.files) style(maxed.el, "--files-top", Math.max(52, faceRect.bottom + 8) + "px");
+      style(doc.getElementById("bcol") || board, "--wb-rail-inset", (m.inset + m.height + 6) + "px");
+      if (scrollBox && scrollBox !== m.s) scrollBox.style.removeProperty("scroll-padding-top");
+      scrollBox = m.s;
+      style(m.s, "scroll-padding-top", (m.inset + m.height + 6) + "px");
+      if (maxed && maxed.files) style(maxed.el, "--files-top", Math.max(52, m.bottom + 8) + "px");
     }
-    function queue() { if (!frame) frame = requestAnimationFrame(update); }
+    function update() {
+      frame = 0;
+      applyMetrics(readMetrics());
+    }
+    function queue() {
+      if (frame) return;
+      if (window.wsReadPhase && window.wsWritePhase) {
+        frame = 1;
+        window.wsReadPhase(function () {
+          frame = 0;
+          var m = readMetrics();
+          if (m) window.wsWritePhase(function () { applyMetrics(m); });
+        });
+        return;
+      }
+      frame = requestAnimationFrame(update);
+    }
     function resized() { cachedScroller = null; queue(); }
     function onScroll(e) {
       var t = e && e.target;
@@ -358,11 +378,13 @@
       if (stateUI.trigger.hidden !== !narrow) stateUI.trigger.hidden = !narrow;
     }
   }
-  function toolbarRowFits(face, row) {
+  function toolbarRowFits(face, row, preActsRect) {
     var faceRect = face.getBoundingClientRect();
     if (!faceRect.width) return true;
-    var acts = row.querySelector(".board-acts");
-    var actsRect = acts ? acts.getBoundingClientRect() : null;
+    var actsRect = preActsRect !== undefined ? preActsRect : (function () {
+      var acts = row.querySelector(".board-acts");
+      return acts ? acts.getBoundingClientRect() : null;
+    })();
     if (stateUI && stateUI.root.isConnected && !stateUI.inline.hidden) {
       var metaRect = stateUI.meta.getBoundingClientRect();
       var pipeRect = stateUI.pipeline.getBoundingClientRect();
@@ -457,8 +479,8 @@
     function measure() {
       if (seq !== toolbarFitSeq || toolbar !== current) return;
       var width = toolbar.getBoundingClientRect().width;
-      var acts = row.querySelector(".board-acts"), actsWidth = acts ? acts.getBoundingClientRect().width : 0;
-      var fits = !width || index === modes.length - 1 || toolbarRowFits(face, row);
+      var acts = row.querySelector(".board-acts"), actsRect = acts ? acts.getBoundingClientRect() : null, actsWidth = actsRect ? actsRect.width : 0;
+      var fits = !width || index === modes.length - 1 || toolbarRowFits(face, row, actsRect);
       var sig = toolbarContentSig(), popApply = fits ? readStatePop() : null;
       window.wsWritePhase(function () {
         if (seq !== toolbarFitSeq || toolbar !== current) return;
@@ -828,8 +850,8 @@
     settle(board, p.board, fixed, new Set(p.pins));
     sweepGallery(built); cvSweep(cvBuilt);
     p.pins.concat(p.board).forEach(function (n) { var name = topicName(n); if (name !== null && topics[name]) topics[name].el = n; });
+    decorate(null, true);
     paintGallery();
-    decorate();
     } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("dock", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
 

@@ -66,10 +66,14 @@ func installPTY(t *testing.T, h *Hub, cache string, digit string, starter core.S
 }
 
 func installPTYWithOptions(t *testing.T, h *Hub, cache string, digit string, starter core.Starter, observe core.Observer, configure ...func(*core.Options)) (*core.Service, *generation, *core.Manager) {
+	return installGenerationWithOptions(t, h, cache, digit, "pty", starter, observe, configure...)
+}
+
+func installGenerationWithOptions(t *testing.T, h *Hub, cache, digit, kind string, starter core.Starter, observe core.Observer, configure ...func(*core.Options)) (*core.Service, *generation, *core.Manager) {
 	t.Helper()
 	ready, ended := make(chan struct{}), make(chan struct{})
 	var recordPath string
-	endpoint := core.Endpoint{ID: strings.Repeat(digit, 32), Kind: "pty", ProtocolVersion: 1, BinaryHash: strings.Repeat(digit, 64), Token: strings.Repeat("a", 64)}
+	endpoint := core.Endpoint{ID: strings.Repeat(digit, 32), Kind: kind, ProtocolVersion: 1, BinaryHash: strings.Repeat(digit, 64), Token: strings.Repeat("a", 64)}
 	options := core.Options{Endpoint: endpoint, Starter: starter, Hooks: core.Hooks{
 		Ready:   func(context.Context, core.Endpoint) error { close(ready); return nil },
 		Cleanup: func(context.Context, core.Endpoint) error { return os.Remove(recordPath) },
@@ -91,8 +95,11 @@ func installPTYWithOptions(t *testing.T, h *Hub, cache string, digit string, sta
 	_, portText, _ := net.SplitHostPort(svc.Endpoint().Address)
 	port, _ := strconv.Atoi(portText)
 	safe := false
-	record := core.Record{Schema: 1, ID: endpoint.ID, PID: 9999, Port: port, Token: endpoint.Token, Kind: "pty", ProtocolVersion: 1, BinaryHash: endpoint.BinaryHash, StartedAt: time.Now().UTC().Format(time.RFC3339Nano), StartTicks: 1, RestartSafe: &safe}
-	dir := filepath.Join(cache, "holders-go", "pty")
+	record := core.Record{Schema: 1, ID: endpoint.ID, PID: 9999, Port: port, Token: endpoint.Token, Kind: kind, ProtocolVersion: 1, BinaryHash: endpoint.BinaryHash, StartedAt: time.Now().UTC().Format(time.RFC3339Nano), StartTicks: 1, RestartSafe: &safe}
+	dir := filepath.Join(cache, "holders-go")
+	if kind == "pty" {
+		dir = filepath.Join(dir, "pty")
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +112,17 @@ func installPTYWithOptions(t *testing.T, h *Hub, cache string, digit string, sta
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := core.NewManager(core.EnsureOptions{Kind: "pty", CacheDir: cache, Observe: observe, Executable: core.ExecutableIdentity{Path: exe, Hash: endpoint.BinaryHash}})
+	manager, err := core.NewManager(core.EnsureOptions{Kind: kind, CacheDir: cache, Observe: observe, Executable: core.ExecutableIdentity{Path: exe, Hash: endpoint.BinaryHash}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.opts.PTY = manager
+	if kind == "pty" {
+		h.opts.PTY = manager
+	} else {
+		h.opts.Core = manager
+	}
 	ctx, stop := callContext()
-	g, err := h.ensureManager(ctx, manager, "pty")
+	g, err := h.ensureManager(ctx, manager, kind)
 	stop()
 	if err != nil {
 		t.Fatal(err)

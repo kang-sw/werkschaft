@@ -158,7 +158,7 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	b.full = true
 	b.display, b.displayProjection = display, nil
 	b.displayRead.Store(nil)
-	b.entryLookup, b.entryIndex, b.inputTopics = nil, nil, nil
+	b.entryLookup, b.inputTopics = nil, nil
 	b.holds = map[int]boardItemHold{}
 	b.setMockupIndexLocked(rows, bundles)
 	b.armCheckpointLocked()

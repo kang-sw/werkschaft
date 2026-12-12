@@ -1,4 +1,33 @@
 /* ===== conversation ===== */
+/* Sumi five-tier surface palette (Option A, subtle wash). Light theme inherits host tokens. */
+:root {
+  --sumi-stage: var(--wb-bg);
+  --sumi-wb-a: #647ba3;
+  --sumi-spawn-a: #7c89a6;
+  --sumi-mail-a: #5b6e82;
+  --sumi-user: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+  --sumi-lead: var(--wb-card);
+  --sumi-board: color-mix(in srgb, var(--sumi-wb-a) 11%, var(--wb-card));
+  --sumi-title: var(--wb-technical);
+  --sumi-spawn: var(--wb-fg);
+  --sumi-mail: var(--wb-muted-fg);
+  --sumi-tool: var(--wb-muted-fg);
+  --sumi-indent: 18px;
+  --sumi-height: 25px;
+}
+:root:not([data-theme="light"]),
+:root[data-theme="dark"] {
+  --sumi-stage: var(--d-stage-bg, #16181d);
+  --sumi-user: color-mix(in srgb, #6d84ad 13%, #1e2025);
+  --sumi-lead: #1d1f24;
+  --sumi-board: color-mix(in srgb, #647ba3 11%, #1d2027);
+  --sumi-title: #b9c9e6;
+  --sumi-spawn: #c1cadb;
+  --sumi-mail: #8f9fb3;
+  --sumi-tool: #6f7580;
+}
+:root:not([data-theme="light"]) #convo,
+:root[data-theme="dark"] #convo { background-color: var(--sumi-stage); }
 .d-jump-wrap { position: sticky; top: 8px; height: 0; z-index: 3; pointer-events: none; }
 .d-jump-btn { position: absolute; left: 8px; top: 0; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); cursor: pointer; transition: background-color .15s, color .15s; }
 .d-jump-btn[hidden] { display: none; }
@@ -16,13 +45,13 @@
 .msg { max-width: 100%; }
 .msg .mh { font-size: 11.5px; color: var(--wb-muted-fg); display: flex; gap: 6px; align-items: center; margin-bottom: 3px; }
 .msg .mh b { color: var(--wb-fg); }
-.msg .bub { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg .bub { color: var(--wb-fg); font-size: 14px; line-height: 1.58; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user { align-self: flex-end; max-width: 86%; }
 .msg.user .mh { justify-content: flex-end; }
-.msg.user .bub { background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); border-radius: 12px 12px 4px 12px; padding: 8px 11px; }
+.msg.user .bub { background: var(--sumi-user); border-radius: 14px 14px 4px 14px; padding: 10px 14px; }
 .msg.fromlead { align-self: stretch; min-width: 0; }
 .msg.fromlead .mh.conv-row { margin-bottom: 0; }
-.msg.fromlead .bub { margin: 0; background: var(--wb-card); border-radius: 4px 12px 12px 12px; padding: 8px 12px; box-shadow: var(--wb-shadow); }
+.msg.fromlead .bub { margin: 0; background: var(--sumi-lead); border-radius: 6px 14px 14px 14px; padding: 10px 14px; box-shadow: var(--wb-shadow); }
 /* a lead reply is markdown: block spacing and heading scale come from the board's .md rules; here only wrapping and overflow */
 .msg .bub.md { white-space: normal; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
 .msg .bub.md a, .msg .bub.md :not(pre) > code { overflow-wrap: anywhere; word-break: normal; }
@@ -262,21 +291,25 @@ details[open] > summary.conv-row > .row-chevron { transform: rotate(0deg); }
 .mail-block { min-width: 0; }
 .wbupdate-topic[data-wb-topic] { cursor: pointer; }
 /* Higher specificity keeps the legacy effects frame from nesting full topic cards in a summary. */
-.wbeffects.wbupdate { align-self: stretch; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; }
+.wbeffects.wbupdate { align-self: stretch; min-width: 0; max-width: 100%; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; }
+.wbeffects.wbupdate:has(> .wbupdate-topic) { position: relative; }
 .wbupdate-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 0 26px 5px 8px; font-size: 11px; color: var(--wb-muted-fg); }
-.wbupdate-head .t { margin-left: auto; }
-.wbupdate-topic { min-width: 0; border-radius: var(--wb-radius); background: var(--wb-card); box-shadow: var(--wb-shadow); }
+.wbupdate-head .t { margin-left: auto; font-variant-numeric: tabular-nums; }
+.wbeffects.wbupdate:has(> .wbupdate-topic) > .wbupdate-head { position: absolute; top: 10px; right: 14px; z-index: 1; padding: 0; margin: 0; font: 500 11px/20px var(--wb-mono); color: var(--wb-muted-fg); pointer-events: none; }
+.wbupdate-topic { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; overflow: clip; border-radius: 12px; background: linear-gradient(115deg, color-mix(in srgb, var(--sumi-wb-a) 14%, transparent), transparent 68%), var(--sumi-board); box-shadow: var(--wb-shadow); }
 .wbupdate-topic + .wbupdate-topic { margin-top: 6px; }
-.wbupdate-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; min-width: 0; padding: 4px 12px; border-radius: var(--wb-radius) var(--wb-radius) 0 0; background: var(--wb-topic); color: var(--wb-on-topic); font-size: 13px; overflow-wrap: anywhere; }
-.wbupdate-bar b { min-width: 0; }
-.wbupdate-key { min-width: 0; font: 10.5px var(--wb-mono); opacity: .7; }
+.wbupdate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 10px 14px 4px; border-radius: 12px 12px 0 0; background: transparent; color: var(--wb-fg); font-size: 13.5px; overflow-wrap: anywhere; }
+.wbeffects.wbupdate:has(> .wbupdate-head) > .wbupdate-topic:first-of-type > .wbupdate-bar { padding-inline-end: calc(14px + 84px); }
+.wbupdate-bar::before { content: "wb:"; flex: none; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--sumi-wb-a) 22%, transparent); color: var(--sumi-title); font: 700 10.5px/1.3 var(--wb-mono); letter-spacing: .01em; }
+.wbupdate-bar b { min-width: 0; font-weight: 700; color: var(--wb-fg); overflow-wrap: anywhere; }
+.wbupdate-key { min-width: 0; font: 10.5px var(--wb-mono); color: var(--wb-muted-fg); opacity: .78; }
 .wbupdate-bar a:where(:not([class~="wbref"])) { margin-left: auto; color: inherit; }
 .wbupdate-mention { all: unset; box-sizing: border-box; margin-left: auto; align-self: center; display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); font: 700 13px/1 var(--wb-mono); cursor: pointer; }
 .wbupdate-mention:hover { background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-card)); }
 .wbupdate-mention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 .wbupdate a:where(:not([class~="wbref"])) { font-size: 11px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .wbupdate a:where(:not([class~="wbref"])):hover { text-decoration: underline; }
-.wbupdate-rows { display: flex; flex-direction: column; gap: 5px; padding: 7px; min-width: 0; }
+.wbupdate-rows { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; max-width: 100%; padding: 6px 12px 11px; min-width: 0; }
 .wbupdate-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; min-width: 0; padding: 2px 6px; font-size: 12.5px; }
 .wbupdate-text { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .wbupdate-l { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; border-radius: 50%; font-size: 9px; font-weight: 800; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }

@@ -15,7 +15,7 @@ class Evt {
 class El {
   constructor(name = 'div', type = 1) { this.nodeName = name.toUpperCase(); this.tagName = this.nodeName; this.nodeType = type; this.childNodes = []; this.attrs = {}; this.listeners = {}; this.style = {}; this.className = ''; this.scrollHeight = 38; this.offsetWidth = 100; this.offsetHeight = 20; }
   get value() { return this._value || ''; } set value(v) { this._value = v; }
-  get classList() { return { add: c => { this.className += ' ' + c; }, contains: c => this.className.split(/\s+/).includes(c), toggle() {} }; }
+  get classList() { return { add: c => { this.className += ' ' + c; }, contains: c => this.className.split(/\s+/).includes(c), remove: c => { this.className = this.className.split(/\s+/).filter(k => k !== c).join(' '); }, toggle() {} }; }
   get children() { return this.childNodes.filter(n => n.nodeType === 1); }
   get firstChild() { return this.childNodes[0]; }
   get previousSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) - 1]; }
@@ -69,7 +69,7 @@ const doc = { body: new El('body'), activeElement: null, createElement: n => new
   execCommand() { return false; }, createRange() { return { selectNodeContents(n) { this.root = n; }, setStart(n, a) { this.startContainer = n; this.startOffset = a; }, setEnd(n, a) { this.endContainer = n; this.endOffset = a; }, cloneContents() { return prefix(this.root, this.endContainer, this.endOffset); }, collapse() {}, getBoundingClientRect() { return { left: 10, top: 500, bottom: 520, height: 20 }; } }; } };
 let clock = 0, timers = [], tid = 0;
 function advance(ms) { clock += ms; for (;;) { const due = timers.filter(t => t.at <= clock); if (!due.length) return; timers = timers.filter(t => t.at > clock); due.forEach(t => t.f()); } }
-const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { context.voiceInput = !context.voiceInputDismissed && !!context.composerVoiceInput; }, cancelComposerFlush() {}, pumpComposerFlush() {}, bangMode: () => false, cexecSend: () => false, console, document: doc, Event: Evt, KeyboardEvent: Evt, MutationObserver: class { observe() {} }, getComputedStyle: () => ({}), innerWidth: 1000, innerHeight: 800, wsT: k => k, setTimeout(f, ms) { const id = ++tid; timers.push({ id, at: clock + ms, f }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
+const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { context.voiceInput = !context.voiceInputDismissed && !!context.composerVoiceInput; }, cancelComposerFlush() {}, pumpComposerFlush() {}, bangMode: () => false, cexecSend: () => false, console, document: doc, Event: Evt, KeyboardEvent: Evt, MutationObserver: class { observe() {} disconnect() {} }, getComputedStyle: () => ({}), innerWidth: 1000, innerHeight: 800, wsT: k => k, setTimeout(f, ms) { const id = ++tid; timers.push({ id, at: clock + ms, f }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
 context.window = context; context.getSelection = () => selection; context.addEventListener = () => {}; context.removeEventListener = () => {};
 vm.runInContext(require('./composer-note-source.cjs'), context);
 vm.runInContext(fs.readFileSync(path.join(root, 'mention.js'), 'utf8'), context);
@@ -79,6 +79,68 @@ const plain = v => JSON.parse(JSON.stringify(v));
 function make(value = '') { const field = doc.body.appendChild(new El('textarea')); field.value = value; C.attach(field); return field; }
 function key(field, key, opts = {}) { const e = new Evt('keydown', { key, ...opts }); field.wsc.editor.dispatchEvent(e); return e; }
 function fn(name) { const src = readAssetSource('wsdashboard', 'dashboard.js'); const start = src.indexOf('  function ' + name + '('); assert.notEqual(start, -1, name); return src.slice(start, src.indexOf('\n  }', start) + 4); }
+
+// Clipboard identity never transfers a Desktop capture without its PNG.
+{
+  const mime = 'application/x-wsc-capsules+json';
+  const transfer = () => {
+    const data = new Map();
+    return { setData: (k, v) => data.set(k, v), getData: k => data.get(k) || '', clearData: k => data.delete(k) };
+  };
+  const dispatch = (field, type, dt) => {
+    const event = new Evt(type, { clipboardData: dt });
+    field.wsc.editor.dispatchEvent(event);
+    assert(event.defaultPrevented);
+  };
+  const source = make('ordinary ');
+  const privateRow = source.wsc.insertCapsule('capture', {
+    anchor: '[capture:private-window-marker]', plain: 'private flattened note',
+    capture: { card: 'window', image: 1, note: 'private note', context: { v: 1, source: 'main', nodes: ['private DOM'] } }
+  });
+  source.focus(); source.setSelectionRange(privateRow.start, privateRow.end);
+  const only = transfer(); dispatch(source, 'copy', only);
+  assert.equal(only.getData('text/plain'), '[capture:window]');
+  assert.equal(only.getData(mime), '', 'window-only copy has no hidden rich payload');
+  source.setSelectionRange(source.value.length, source.value.length);
+  const frame = source.wsc.insertCapsule('capture', {anchor: '[capture:/view.html]', plain: 'old frame note', capture: {card: 'frame', path: '/view.html', image: 2, note: 'old note'}});
+  source.wsc.insert('topic', 'review', 'review', {start: source.value.length, end: source.value.length});
+  source.focus(); source.setSelectionRange(0, source.value.length);
+  const copied = transfer(); dispatch(source, 'copy', copied);
+  assert(copied.getData('text/plain').includes('ordinary '));
+  assert(copied.getData('text/plain').includes('old frame note'));
+  const rich = JSON.parse(copied.getData(mime));
+  assert.equal(rich.ranges.length, 2, 'frame and topic remain rich');
+  assert.equal(rich.ranges[0].payload.capture.card, 'frame');
+  assert.equal(C.valid(rich.text, rich.ranges).length, 2, 'offsets follow the shorter inert window anchor');
+  assert(!JSON.stringify(rich).includes('private'), 'neither private marker nor metadata escapes');
+  const dest = make(); dest.focus(); dispatch(dest, 'paste', copied);
+  assert.deepEqual(plain(dest.wsc.snapshot().map(r => r.kind)), ['capture', 'topic']);
+  assert.equal(dest.wsc.snapshot()[0].payload.capture.note, 'old note');
+  const notices = []; let forwarded = 0;
+  source.addEventListener('wsc:clipboard-blocked', e => notices.push(e.detail.action));
+  source.addEventListener('paste', () => { forwarded++; source.value = 'destructive forwarded listener'; });
+  const before = source.value, rows = plain(source.wsc.snapshot());
+  source.focus(); source.setSelectionRange(0, source.value.length);
+  dispatch(source, 'cut', transfer());
+  assert.equal(source.value, before); assert.deepEqual(plain(source.wsc.snapshot()), rows);
+  const incoming = transfer();
+  incoming.setData('text/plain', 'private flattened note');
+  incoming.setData(mime, JSON.stringify({text: privateRow.payload.anchor, ranges: [{...privateRow, start: 0, end: privateRow.payload.anchor.length}]}));
+  for (const raw of [false, true]) {
+    if (raw) key(source, 'V', {ctrlKey: true, shiftKey: true, code: 'KeyV'});
+    dispatch(source, 'paste', incoming);
+    assert.equal(source.value, before); assert.deepEqual(plain(source.wsc.snapshot()), rows);
+  }
+  assert.equal(forwarded, 0, 'protected paste never reaches field listeners');
+  assert.deepEqual(notices, ['cut', 'paste', 'paste']);
+  const old = make('text ');
+  old.wsc.insertCapsule('capture', frame.payload);
+  old.focus(); old.setSelectionRange(0, old.value.length);
+  const cut = transfer(); dispatch(old, 'cut', cut);
+  assert.equal(old.value, ''); assert.equal(old.wsc.snapshot().length, 0, 'old frame Cut still removes');
+  const note = make(); note.focus(); dispatch(note, 'paste', cut);
+  assert.equal(note.wsc.snapshot()[0].payload.capture.image, 2, 'old rich paste remains valid');
+}
 
 require('./capsules-cases.cjs').tokens({ C, plain });
 
@@ -345,13 +407,14 @@ context.sendText = () => f.value; context.followConvo = () => {}; context.noteWa
 context.post = (route, body, done) => { context.posted.push(plain(body)); done(true, {}); };
 context.composerComputerUseIntercept = () => false; context.topicNoteEntries = () => []; context.chipList = () => []; context.topicNotes = () => []; context.boardOwn = {}; context.boardFlushViewed = () => {}; context.clearTrash = () => {}; context.closeTopicNotes = () => {}; context.renderChips = () => {}; context.renderImgs = () => {};
 context.inlineEditor = () => null;
+context.inlineRows = kind => f.wsc.snapshot().filter(r => r.kind === kind);
 // A message send goes through the outbox section; this fixture has no conversation.
 Object.assign(context, { doc: { createElement: n => new El(n), querySelector: () => null }, q: () => [], dropImg: () => {}, release: () => {}, imgTrash: {}, imgSeq: 0, queueDraft: () => {}, saveDraft: () => {}, restoreHeld: () => {}, marker: n => '[Image #' + n + ']' });
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js'), outbox = dashSrc.match(/\n  \/\/ --- outbox [^]*?\n  function outboxSync\([^]*?\n  \}\n/);
 assert.ok(outbox, 'outbox section');
 // Delivery rows use the shared spinner builder from this sibling fragment.
 vm.runInContext(readAssetSource('wsdashboard', 'dashboard-animation.js'), context);
-vm.runInContext(fn('submitCommand') + '\n' + fn('sendInlineCommand') + '\n' + fn('sendMessageNow') + '\n' + fn('sendMessage') + outbox[0], context);
+vm.runInContext(fn('submitCommand') + '\n' + fn('sendInlineCommand') + '\n' + ['composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'sendMessageNow'].map(fn).join('\n') + '\n' + fn('sendMessage') + outbox[0], context);
 Object.assign(context, { restoring: false, draftStore: null, draftDetached: false, persistOutbox: done => done(true) });
 f.value = '/lrv'; f.wsc.insert('skill', 'lead-review', 'lead-review', { start: 0, end: 4 }); f.setRangeText('check [composer-ux]', f.value.length, f.value.length);
 context.sendMessage(); assert.deepEqual(context.posted, [{ command: 'lead-review', args: 'check [composer-ux]' }]);
@@ -553,3 +616,68 @@ vm.runInContext(fn('capsuleTopics'), context);
   }
   console.log('capsules: token, fuzzy, atomic DOM/caret, IME, drafts, notes, command wire, attachments and closed pagination passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });
+
+// Detaching is an explicit owner operation; stale handles cannot alter a reattach.
+{
+  const savedObserver = context.MutationObserver;
+  const selectionListeners = new Set(), observers = [], frames = new Map();
+  let cancelledFrames = 0, frameID = 0;
+  doc.addEventListener = (type, fn) => { if (type === 'selectionchange') selectionListeners.add(fn); };
+  doc.removeEventListener = (type, fn) => { if (type === 'selectionchange') selectionListeners.delete(fn); };
+  context.MutationObserver = class {
+    constructor(fn) { this.fn = fn; this.disconnected = false; observers.push(this); }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+  };
+  context.requestAnimationFrame = fn => { frames.set(++frameID, fn); return frameID; };
+  context.cancelAnimationFrame = id => { frames.delete(id); cancelledFrames++; };
+  const field = doc.createElement('textarea'); doc.body.appendChild(field);
+  field.value = 'native retained value';
+  const originalFocus = field.focus, originalSelection = field.setSelectionRange;
+  const before = Object.getOwnPropertyDescriptor(field, 'value');
+  const first = context.WsCapsules.attach(field);
+  assert.equal(selectionListeners.size, 1);
+  const oldEditor = first.editor;
+  first.revealCaret();
+  const staleFrame = [...frames.values()][0];
+  const staleInput = (oldEditor.listeners.input || [])[0];
+  let lateComposition = 0;
+  field.addEventListener('compositionupdate', () => lateComposition++);
+  oldEditor.dispatchEvent(new Evt('compositionstart'));
+  oldEditor.dispatchEvent(new Evt('compositionupdate'));
+  field.value = 'kept after rich editing';
+  assert.equal(first.detach(), true);
+  assert.equal(selectionListeners.size, 0);
+  assert.equal(observers[0].disconnected, true);
+  assert.equal(frames.size, 0);
+  assert.equal(cancelledFrames, 1);
+  assert.equal(field.value, 'kept after rich editing');
+  assert.equal(field.wsc, undefined);
+  assert.equal(field.focus, originalFocus);
+  assert.equal(field.setSelectionRange, originalSelection);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(field, 'value'), before);
+  assert.equal(field.classList.contains('wsc-backing'), false);
+  assert.equal(oldEditor.parentNode, null);
+  assert.equal((oldEditor.listeners.input || []).length, 0);
+  const second = context.WsCapsules.attach(field);
+  assert.equal(selectionListeners.size, 1);
+  field.value = 'second owner';
+  observers[0].fn();
+  if (staleFrame) staleFrame();
+  if (staleInput) staleInput(new Evt('input'));
+  first.restore([]); first.revealCaret();
+  advance(0);
+  assert.equal(lateComposition, 0, 'queued callbacks cannot reach a new field owner');
+  assert.equal(first.detach(), false);
+  assert.equal(field.wsc, second);
+  assert.equal(field.value, 'second owner');
+  assert.equal(second.editor.parentNode, doc.body);
+  assert.equal(second.detach(), true);
+  assert.equal(second.detach(), false);
+  assert.equal(selectionListeners.size, 0);
+  assert.equal(observers[1].disconnected, true);
+  field.remove();
+  context.MutationObserver = savedObserver;
+  delete context.requestAnimationFrame; delete context.cancelAnimationFrame;
+  delete doc.addEventListener; delete doc.removeEventListener;
+}

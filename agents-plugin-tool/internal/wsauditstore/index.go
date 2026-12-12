@@ -40,10 +40,11 @@ type indexLine struct {
 }
 
 type indexLog struct {
-	root string
-	file *os.File
-	seq  uint64
-	size int64
+	root          string
+	file          *os.File
+	seq           uint64
+	size          int64
+	snapshotBytes int64
 }
 
 // openIndex reads the index files once, oldest first, keeping each ring's
@@ -76,7 +77,7 @@ func openIndex(root string) (*indexLog, map[string]indexEntry, error) {
 		}
 		recorded[e.Dir] = e
 	}
-	var newestGood, newestLen int64
+	var newestGood, newestLen, newestSnapBytes int64
 	for i, seq := range seqs {
 		raw, err := readFile(filepath.Join(root, indexName(seq)))
 		if err != nil {
@@ -86,6 +87,7 @@ func openIndex(root string) (*indexLog, map[string]indexEntry, error) {
 			continue
 		}
 		pos := 0
+		var snapBytes int64
 		for pos < len(raw) {
 			nl := bytes.IndexByte(raw[pos:], '\n')
 			if nl < 0 {
@@ -93,6 +95,9 @@ func openIndex(root string) (*indexLog, map[string]indexEntry, error) {
 			}
 			var ln indexLine
 			if json.Unmarshal(raw[pos:pos+nl], &ln) == nil {
+				if len(ln.Snap) > 0 && snapBytes == 0 && pos == 0 {
+					snapBytes = int64(nl + 1)
+				}
 				for _, e := range ln.Snap {
 					keep(e)
 				}
@@ -102,7 +107,7 @@ func openIndex(root string) (*indexLog, map[string]indexEntry, error) {
 			}
 			pos += nl + 1
 		}
-		newestGood, newestLen = int64(pos), int64(len(raw))
+		newestGood, newestLen, newestSnapBytes = int64(pos), int64(len(raw)), snapBytes
 	}
 	newest := seqs[len(seqs)-1]
 	if len(seqs) > 1 {
@@ -129,7 +134,7 @@ func openIndex(root string) (*indexLog, map[string]indexEntry, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	log.file, log.seq, log.size = f, newest, newestGood
+	log.file, log.seq, log.size, log.snapshotBytes = f, newest, newestGood, newestSnapBytes
 	return log, recorded, nil
 }
 
@@ -146,7 +151,7 @@ func (l *indexLog) record(e indexEntry, snapshot func() []indexEntry) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	if l.file == nil || l.size+int64(len(raw)) > indexRotateBytes {
+	if l.file == nil || l.size-l.snapshotBytes+int64(len(raw)) > indexRotateBytes {
 		return l.rotate(snapshot())
 	}
 	n, err := writeFile(l.file, raw)
@@ -178,7 +183,7 @@ func (l *indexLog) rotate(snap []indexEntry) error {
 		_ = closeFile(l.file)
 		_ = removeFile(filepath.Join(l.root, indexName(l.seq)))
 	}
-	l.file, l.seq, l.size = f, l.seq+1, int64(n)
+	l.file, l.seq, l.size, l.snapshotBytes = f, l.seq+1, int64(n), int64(n)
 	return nil
 }
 

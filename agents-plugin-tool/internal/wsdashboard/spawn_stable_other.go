@@ -1,9 +1,8 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package wsdashboard
 
-// LaunchExecutable returns exe unchanged off macOS; Windows and Linux keep
-// launching the content-addressed staged executable directly.
+// LaunchExecutable keeps the content-addressed executable on other platforms.
 func LaunchExecutable(exe, _ string) (string, error) {
 	return exe, nil
 }

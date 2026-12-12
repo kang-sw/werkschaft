@@ -324,6 +324,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
 			in.TierBundle = meta.TierBundle
 			in.Model, in.Effort = meta.Model, meta.Effort
+			in.HarnessInstructions = meta.HarnessInstructions
 		}
 	}
 	recordHost, hasRecordHost := r.agents.(AgentMetadataHost)
@@ -508,6 +509,14 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	if r.tiers != nil {
 		fmt.Fprint(h, r.tiers.revision())
 	}
+	if metaHost, ok := r.agents.(AgentSessionMetaHost); ok {
+		if meta, found := metaHost.SessionMeta(replyID); found && meta.HarnessInstructions != nil {
+			hi := meta.HarnessInstructions
+			fmt.Fprintf(h, "hi\x00%s\x00%s\x00%s\x01", hi.State, strings.Join(hi.Stale, ","), hi.AppliedModel)
+		} else {
+			io.WriteString(h, "hi\x00none\x01")
+		}
+	}
 	io.WriteString(h, r.boardAgentStamp(replyID, in.boardAgents))
 	for _, id := range in.ids {
 		s, ok := r.index.Session(id)
@@ -587,7 +596,7 @@ func (r pageReader) indexStamp() (string, bool) {
 		r.badgeSnapshot()
 		fmt.Fprintf(h, "badges:%d/", r.badges.revision())
 	}
-	for _, s := range r.index.Sessions() {
+	for s := range r.index.sessionRows() {
 		if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 			continue
 		}
@@ -628,7 +637,7 @@ func (r pageReader) history(replyID, before string, n int) (ConversationView, ws
 func (r pageReader) indexView() IndexView {
 	var inputs []indexInput
 	if r.index != nil {
-		for _, s := range r.index.Sessions() {
+		for s := range r.index.sessionRows() {
 			if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 				continue
 			}

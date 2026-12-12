@@ -67,7 +67,7 @@ async function openPage(browser, { theme, vp, idle, metrics, locksView, lang = '
   });
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', e => { errors.push(e.message); console.error('PAGEERROR ' + e.message); });
+  page.on('pageerror', e => { errors.push(e.message); console.error('PAGEERROR ' + (e.stack || e.message)); });
   page.on('console', m => { if (m.type() === 'error' && m.text()) console.error('BROWSER CONSOLE ' + m.text()); });
   page.__locksErrors = errors;
   page.on('request', r => {

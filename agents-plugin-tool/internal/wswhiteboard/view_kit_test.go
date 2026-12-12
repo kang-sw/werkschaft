@@ -429,3 +429,90 @@ win.WsBoardScroll={owns:function(s){return s===bcol;},jump:function(y){landed.pu
 k.jump(a,{centerVisible:true,alignTop:true,clearance:110});check('board owner top alignment',landed,[920,890]);
 `)
 }
+
+func TestViewKitOverflowGenerationUnderNode(t *testing.T) {
+	runViewKit(t, `
+var box = body.add(new El('speculative')), leaf = box.add(new El('leaf'));
+box.oy = 'auto'; box.scrollHeight = 80; box.clientHeight = 100;
+var reads = 0, originalStyle = win.getComputedStyle;
+win.getComputedStyle = function (el) { if (el === box) reads++; return originalStyle(el); };
+var k = viewKit(win);
+function discover() { check('speculative document scroller', k.snapshot().scroller(leaf) === html, true); }
+discover(); check('first overflow read', reads, 1);
+advance(50); discover(); check('elapsed time reuses style', reads, 1);
+k.invalidate(); discover(); check('explicit generation', reads, 2);
+winFire('resize'); discover(); check('resize generation', reads, 3);
+box.className = 'changed'; discover(); check('class change', reads, 4);
+box.attrs.style = 'overflow-y:auto'; discover(); check('style change', reads, 5);
+var mutation, options;
+win.MutationObserver = function (cb) { mutation = cb; this.observe = function (node, opt) { check('observer root', node === html, true); options = opt; }; };
+k = viewKit(win); discover();
+check('observer attributes', options, { attributes:true, subtree:true, attributeFilter:['data-max','data-overview','data-overview-live','data-docked','data-board-free'] });
+mutation(); discover(); check('attribute generation', reads, 7);
+`)
+}
+
+func TestViewKitSnapshotScrollerShortCircuitUnderNode(t *testing.T) {
+	runViewKit(t, `
+var styleReads = 0, geomReads = 0, originalStyle = win.getComputedStyle;
+win.getComputedStyle = function (el) { styleReads++; return originalStyle(el); };
+function instrumentGeom(el, sh, ch) {
+  el._sh = sh; el._ch = ch;
+  Object.defineProperty(el, 'scrollHeight', { get: function () { geomReads++; return this._sh; }, configurable: true });
+  Object.defineProperty(el, 'clientHeight', { get: function () { geomReads++; return this._ch; }, configurable: true });
+}
+var gal = body.add(new El('gal')); gal.className = 'gal-pbody'; gal.oy = 'auto';
+gal.classList = { contains: function (c) { return c === 'gal-pbody'; } };
+instrumentGeom(gal, 2000, 400);
+var card = gal.add(new El('card'));
+var bc = body.add(new El('bc')); bc.className = 'bc-body'; bc.oy = 'auto';
+bc.classList = { contains: function (c) { return c === 'bc-body'; } };
+instrumentGeom(bc, 1600, 300);
+var bcItem = bc.add(new El('bcItem'));
+instrumentGeom(bcol, 4000, 500);
+var rboard = bcol.add(new El('r-board'));
+var bItem = rboard.add(new El('bItem'));
+
+var k = viewKit(win);
+// 1) Before wbScrollOwner is set, ownsBody(p) is checked before scrollHeight/clientHeight.
+styleReads = 0; geomReads = 0;
+check('gal owner without forced geom', k.snapshot().scroller(card) === gal, true);
+check('ownsBody skips scrollHeight/clientHeight on first walk', geomReads, 0);
+check('overflowYOf runs once on unowned first walk', styleReads, 1);
+
+// 2) Repeated snapshot().scroller() reuses persistent scrollerCache with 0 style and 0 geom reads.
+styleReads = 0; geomReads = 0;
+check('cached gal scroller across fresh snapshot', k.snapshot().scroller(card) === gal, true);
+check('persistent cache skips getComputedStyle', styleReads, 0);
+check('persistent cache skips scrollHeight/clientHeight', geomReads, 0);
+
+// 3) Known body owners with wbScrollOwner skip both getComputedStyle and forced layout even on cold cache.
+k.own([gal, bc, bcol]);
+k.invalidate();
+styleReads = 0; geomReads = 0;
+var snap = k.snapshot();
+check('owned gal fast path', snap.scroller(card) === gal, true);
+check('owned bc fast path', snap.scroller(bcItem) === bc, true);
+check('owned bcol fast path', snap.scroller(bItem) === bcol, true);
+check('fast scroll owners perform zero getComputedStyle reads', styleReads, 0);
+check('fast scroll owners perform zero scrollHeight/clientHeight reads', geomReads, 0);
+`)
+}
+
+// A snapshot-local suffix is valid only for that read pass, never as a
+// persistent ancestry proof after a subtree moves.
+func TestViewKitSnapshotMovedSubtreeUnderNode(t *testing.T) {
+	runViewKit(t, `
+var a = body.add(new El('ownerA')), b = body.add(new El('ownerB'));
+a.wbScrollOwner = b.wbScrollOwner = true;
+a.classList = b.classList = {contains:function(c){return c === 'bc-body';}};
+var shared = a.add(new El('shared')), first = shared.add(new El('first'));
+var branch = shared.add(new El('branch')), second = branch.add(new El('second'));
+var k = viewKit(win), snap = k.snapshot();
+check('first seeds shared ancestry', snap.scroller(first) === a, true);
+check('deeper sibling uses local suffix', snap.scroller(second) === a, true);
+b.add(branch);
+check('fresh snapshot follows moved branch', k.snapshot().scroller(second) === b, true);
+check('direct lookup follows moved branch', k.keep(second, {capture:false}).scroller === b, true);
+`)
+}

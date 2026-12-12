@@ -128,6 +128,9 @@ type Exit struct {
 	Signal    *int   `json:"signal"`
 	Reason    string `json:"reason"`
 	StoppedAt string `json:"stopped_at"`
+	// Detail is the optional explanation of Reason (a failed launch carries
+	// the starter's error). A holder that predates it writes none: unknown.
+	Detail string `json:"detail,omitempty"`
 }
 
 // StartFailure is a holder that could not be started.

@@ -678,6 +678,117 @@ func TestHostedAsyncAnswersAtOnce(t *testing.T) {
 	eventuallyExec(t, "the async notice", func() bool { return len(fx.sessions.noticeList()) == 1 })
 }
 
+// TestHostedLaunchFailureExitSetsError: a live exit record of a failed
+// launch explains its -1 in the row's error, while an ordinary nonzero
+// exit gains none.
+func TestHostedLaunchFailureExitSetsError(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
+	if err != nil || v.State != HostedRunning {
+		t.Fatalf("launch = %+v, %v", v, err)
+	}
+	code := -1
+	fx.holders.emit(v.HolderID, wsholder.Event{Event: "exit", ExitCode: &code, Reason: "launch_failed", Detail: "starter refused"})
+	eventuallyExec(t, "the launch failure's row", func() bool {
+		got, _ := fx.h.Get("lead", v.ID)
+		return got.Error != ""
+	})
+	got, _ := fx.h.Get("lead", v.ID)
+	if got.State != HostedExited || got.ExitCode == nil || *got.ExitCode != -1 || got.Error != "launch failed: starter refused" {
+		t.Fatalf("row = %+v", got)
+	}
+	_ = fx.h.Close()
+
+	ordinary := newHostedFixture(t, time.Hour)
+	v2, err := ordinary.launch(context.Background(), nil, HostedLaunch{Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary.holders.exit(v2.HolderID, 3)
+	eventuallyExec(t, "the ordinary exit", func() bool {
+		got, _ := ordinary.h.Get("lead", v2.ID)
+		return got.Terminal()
+	})
+	got, _ = ordinary.h.Get("lead", v2.ID)
+	if got.ExitCode == nil || *got.ExitCode != 3 || got.Error != "" {
+		t.Fatalf("ordinary row = %+v", got)
+	}
+	_ = ordinary.h.Close()
+}
+
+// TestHostedLaunchFailureDurableExitSetsError: the durable exit callback,
+// the Core ack boundary, explains a failed launch the same way the live
+// record does; an ordinary durable exit keeps its error empty.
+func TestHostedLaunchFailureDurableExitSetsError(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v.ID})
+	code := -1
+	fx.h.HolderGone(wsholder.Descriptor{ID: v.HolderID, Session: session}, wsholder.Exit{ExitCode: &code, Reason: "launch_failed", Detail: "starter refused", StoppedAt: "2026-12-12T00:00:00Z"})
+	got, _ := fx.h.Get("lead", v.ID)
+	if !got.Terminal() || got.ExitCode == nil || *got.ExitCode != -1 || got.Error != "launch failed: starter refused" {
+		t.Fatalf("row = %+v", got)
+	}
+	_ = fx.h.Close()
+
+	// A launch failure without an exit code keeps its clear error: the
+	// generic lost status must not replace it.
+	nocode := newHostedFixture(t, time.Hour)
+	v3, err := nocode.launch(context.Background(), nil, HostedLaunch{Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ = json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v3.ID})
+	nocode.h.HolderGone(wsholder.Descriptor{ID: v3.HolderID, Session: session}, wsholder.Exit{Reason: "launch_failed", Detail: "starter refused", StoppedAt: "2026-12-12T00:00:00Z"})
+	got, _ = nocode.h.Get("lead", v3.ID)
+	if got.State != HostedExited || got.ExitCode != nil || got.Error != "launch failed: starter refused" {
+		t.Fatalf("no-code row = %+v", got)
+	}
+	_ = nocode.h.Close()
+
+	ordinary := newHostedFixture(t, time.Hour)
+	v2, err := ordinary.launch(context.Background(), nil, HostedLaunch{Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ = json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v2.ID})
+	code = 3
+	ordinary.h.HolderGone(wsholder.Descriptor{ID: v2.HolderID, Session: session}, wsholder.Exit{ExitCode: &code, Reason: "child_exited", StoppedAt: "2026-12-12T00:00:00Z"})
+	got, _ = ordinary.h.Get("lead", v2.ID)
+	if !got.Terminal() || got.ExitCode == nil || *got.ExitCode != 3 || got.Error != "" {
+		t.Fatalf("ordinary row = %+v", got)
+	}
+	_ = ordinary.h.Close()
+}
+
+// TestHostedLaunchFailureExitCopySetsError: a holder exit copy that reports
+// a failed launch explains it like the live and durable records do.
+func TestHostedLaunchFailureExitCopySetsError(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.h.mu.Lock()
+	j := fx.h.jobs[v.ID]
+	fx.h.mu.Unlock()
+	path := filepath.Join(fx.exitDir, v.ID+".json")
+	if err := os.WriteFile(path, []byte(`{"exit_code":-1,"reason":"launch_failed","detail":"starter refused","stopped_at":"2026-12-12T00:00:00Z"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !fx.h.endFromExitCopy(j, true) {
+		t.Fatal("the exit copy did not settle the job")
+	}
+	got, _ := fx.h.Get("lead", v.ID)
+	if !got.Terminal() || got.ExitCode == nil || *got.ExitCode != -1 || got.Error != "launch failed: starter refused" {
+		t.Fatalf("row = %+v", got)
+	}
+	_ = fx.h.Close()
+}
+
 // TestHostedRunningOwnersFollowEachJob: RunningOwners counts the running
 // jobs by owning conversation; OnRunning runs, with no lock held, once a
 // job is admitted, once it is spawned and saved (its start time is set), and

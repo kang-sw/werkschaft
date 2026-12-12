@@ -84,6 +84,8 @@
   --wsv-surface-lifted: #ffffff;
   --wsv-surface-recessed: color-mix(in srgb, var(--wb-muted, #e9e8e3) 62%, var(--wb-bg, #f3f3f0));
   --wsv-surface-well: color-mix(in srgb, var(--wb-muted, #e9e8e3) 68%, var(--wb-bg, #f3f3f0));
+  --wsv-tab-surface: var(--wb-card, #ffffff);
+  --wsv-tab-card: color-mix(in srgb, var(--wb-muted, #e9e8e3) 34%, var(--wb-card, #ffffff));
   --wsv-tile-bg: linear-gradient(180deg, #ffffff 0%, #f9f9f7 100%);
   --wsv-tile-specular: inset 0 1px 0 rgb(255 255 255 / .95);
   --wsv-tile-shadow: 0 3px 10px rgb(0 0 0 / .07), 0 1px 2px rgb(0 0 0 / .08);
@@ -142,6 +144,8 @@
   --wsv-surface-lifted: var(--wb-muted);
   --wsv-surface-recessed: #16181c;
   --wsv-surface-well: #15171b;
+  --wsv-tab-surface: color-mix(in srgb, var(--wb-muted, #2b2d32) 60%, var(--wb-card, #1e2024));
+  --wsv-tab-card: color-mix(in srgb, var(--wb-fg, #e7e7e4) 4%, var(--wb-muted, #2b2d32));
   --wsv-tile-bg: var(--wb-card);
   --wsv-tile-specular: 0 0 0 transparent;
   --wsv-tile-shadow: var(--wb-shadow);
@@ -181,6 +185,8 @@
   --wsv-surface-lifted: var(--wb-muted);
   --wsv-surface-recessed: #16181c;
   --wsv-surface-well: #15171b;
+  --wsv-tab-surface: color-mix(in srgb, var(--wb-muted, #2b2d32) 60%, var(--wb-card, #1e2024));
+  --wsv-tab-card: color-mix(in srgb, var(--wb-fg, #e7e7e4) 4%, var(--wb-muted, #2b2d32));
   --wsv-tile-bg: var(--wb-card);
   --wsv-tile-specular: 0 0 0 transparent;
   --wsv-tile-shadow: var(--wb-shadow);
@@ -300,27 +306,77 @@
 }
 
 
+/* Attached folder/surface tabs (Option A) with calm standalone fallback. */
 .wsv-tabs-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.wsv-tabs-wrap.wsv-tabs-attached {
+  gap: 0;
+  border-radius: var(--wb-radius, 12px);
+  box-shadow: var(--wb-shadow);
+}
 .wsv-tabs {
-  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px;
+  display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 2px; flex: none;
   width: fit-content; max-width: 100%; padding: 3px; border-radius: 9px;
   background: var(--wsv-surface-recessed); user-select: none;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+}
+.wsv-tabs::-webkit-scrollbar { display: none; }
+.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs {
+  display: flex; align-items: flex-end; gap: 4px;
+  width: 100%; padding: 6px 8px 0; border-radius: 12px 12px 0 0;
+  background: var(--wsv-surface-recessed);
+  box-shadow: inset 0 -1px 0 var(--wsv-kv-sep);
 }
 .wsv-tab {
-  border: 0; border-radius: 7px; padding: 5px 12px; background: transparent;
+  position: relative; flex: 0 0 auto; border: 0; border-radius: 7px; padding: 5px 12px; background: transparent;
   color: var(--wb-muted-fg); font: 600 12.5px/1.35 var(--wb-sans);
   cursor: pointer; white-space: nowrap;
   transition: background var(--wsv-dur-fast) var(--wsv-ease), color var(--wsv-dur-fast) var(--wsv-ease), box-shadow var(--wsv-dur-fast) var(--wsv-ease);
 }
-.wsv-tab:hover { color: var(--wb-fg); }
-.wsv-tab[data-ws-active="true"] {
-  background: var(--wsv-surface-lifted);
+.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab {
+  border-radius: 9px 9px 0 0;
+  padding: 8px 15px 9px;
+}
+.wsv-tab:hover {
+  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
   color: var(--wb-fg);
+}
+.wsv-tab[data-ws-active="true"] {
+  background: var(--wsv-tab-surface);
+  color: var(--wb-fg);
+  font-weight: 700;
   box-shadow: var(--wsv-tile-specular), 0 1px 3px rgb(0 0 0 / .20);
 }
-.wsv-tab:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-.wsv-tab-panel { min-width: 0; }
+.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab[data-ws-active="true"] {
+  z-index: 2;
+  background: var(--wsv-tab-surface);
+  box-shadow: none;
+}
+.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab[data-ws-active="true"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 2.5px;
+  border-radius: 0 0 3px 3px;
+  background: var(--wb-primary);
+}
+.wsv-tab:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wsv-tab-panel {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  padding: 16px 18px 18px;
+  border-radius: 0 0 12px 12px;
+  background: var(--wsv-tab-surface);
+}
 .wsv-tab-panel[hidden] { display: none; }
+.wsv-tab-panel :is(.wsv-card.wsv-tone-default:not([data-ws-active="true"]):not(.pdg-b), .wsv-metric.wsv-tone-default:not(.pdg-b), .wsv-step:not(.pdg-b)) {
+  background: var(--wsv-tab-card);
+}
+@container wsv (max-width: 440px) {
+  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs { padding: 5px 6px 0; gap: 2px; }
+  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab { padding: 7px 11px 8px; font-size: 12px; }
+  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tab-panel { padding: 12px 12px 14px; }
+}
 
 /* Machined tactile cards (<v:card>) */
 .wsv-card {
@@ -2356,6 +2412,16 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;
+}
+/* Nested surfaces inside attached tab panels stay one tonal step above --wsv-tab-surface. */
+:is(:root[data-theme="dark"], :root:not([data-theme="light"])) .wsv-tab-panel :is(.wsv-card:not(.wsv-tone-muted):not(.pdg-b), .wsv-metric:not(.pdg-b), .wsv-step:not(.pdg-b), .wsv-tile:not(.pdg-b)) {
+  background: var(--wsv-tab-card);
+}
+:is(:root[data-theme="dark"], :root:not([data-theme="light"])) .wsv-tab-panel :is(.wsv-card.wsv-interactive:hover, .wsv-tile:hover):not(.pdg-b) {
+  background: color-mix(in srgb, var(--wb-fg) 5%, var(--wsv-tab-card));
+}
+:is(:root[data-theme="dark"], :root:not([data-theme="light"])) .wsv-tab-panel :is(.wsv-card.wsv-interactive[data-ws-active="true"], .wsv-card.wsv-interactive.wsv-tone-muted[data-ws-active="true"]):not(.pdg-b) {
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wsv-tab-card));
 }
 
 /* Panel diff compare-mode & hover tonal washes for <ws:view> components (light + dark). */

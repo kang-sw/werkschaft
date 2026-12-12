@@ -37,3 +37,23 @@ func TestBraceGlobs(t *testing.T) {
 		}
 	}
 }
+
+func TestAssembleBraceGlobs(t *testing.T) {
+	records := []Record{
+		{Kind: "commit", Hash: "rail", Date: "2026-01-02", Text: "rail", Paths: []string{"assets/rail.js"}},
+		{Kind: "commit", Hash: "stream", Date: "2026-01-01", Text: "stream", Paths: []string{"assets/stream.js"}},
+		{Kind: "commit", Hash: "other", Date: "2025-12-31", Text: "other", Paths: []string{"assets/other.js"}},
+	}
+	result := assemble(records, Options{Paths: []string{"assets/{rail,stream}.js"}}, "", "")
+	if len(result.Threads) != 1 {
+		t.Fatalf("got %d threads, want 1", len(result.Threads))
+	}
+	if len(result.Threads[0].Records) != 2 {
+		t.Fatalf("got %d records, want 2", len(result.Threads[0].Records))
+	}
+	for _, record := range result.Threads[0].Records {
+		if record.Hash == "other" {
+			t.Fatalf("unexpected record: %+v", record)
+		}
+	}
+}

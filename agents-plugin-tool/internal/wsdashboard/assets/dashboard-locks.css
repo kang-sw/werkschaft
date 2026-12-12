@@ -2202,3 +2202,31 @@
   .lk-analyze-input { flex: 1 1 180px; }
   .lk-analyze-status { flex: 1 0 100%; white-space: normal; }
 }
+
+/* Shared pool headers retain one telemetry/timeline body for all aliases. */
+.lk-host-hd { display:block; }
+.lk-host-headmain { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; min-width:0; }
+.lk-host-headmain .lk-host-qbadge { margin-left:auto; }
+.lk-host-names { display:flex; flex-wrap:wrap; gap:6px 10px; padding-left:15px; margin-top:5px; font-size:12px; color:var(--wb-muted-fg); overflow-wrap:anywhere; }
+.lk-host-join { font-weight:400; }
+.lk-host-connection { font-size:11px; color:var(--wb-muted-fg); }
+.lk-slot-unknown .lk-slot-label { box-shadow:none; }
+.lk-capacity-unknown,.lk-unknown-context { color:var(--wb-muted-fg); font-size:11px; }
+.lk-unknown-context { display:flex; align-items:center; padding:8px; }
+.lk-tip-profile-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.lk-tip-key { color:var(--wb-muted-fg); font-size:10px; }
+.lk-tip-profile,.lk-d-requested-profile { border-radius:999px; padding:2px 7px; background:color-mix(in srgb,var(--wb-primary) 18%,var(--wb-card)); color:var(--wb-fg); font-weight:700; overflow-wrap:anywhere; }
+.lk-tip-call-reason { font-size:11px; overflow-wrap:anywhere; }
+.lk-run-sub.is-reason { color:var(--wb-fg); }
+.lk-run-sub.is-fallback { color:var(--wb-muted-fg); }
+.lk-bar[aria-expanded="true"] { box-shadow:inset 0 0 0 1.5px var(--wb-primary); }
+@media(max-width:600px) {
+  .lk-tl-scroll { --lk-label-w:110px; }
+  .lk-host-headmain { gap:6px; }
+  .lk-host-headmain .lk-host-qbadge { margin-left:15px; }
+  .lk-host-name,.lk-host-names { overflow-wrap:anywhere; min-width:0; }
+  .lk-d-grid { grid-template-columns:minmax(0,1fr); }
+  .lk-d-close { min-height:40px; min-width:40px; }
+}
+
+.lk-slot-unknown { display:grid; grid-template-columns:var(--lk-label-w,184px) minmax(0,1fr); min-height:46px; }

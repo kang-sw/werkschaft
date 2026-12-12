@@ -26,6 +26,7 @@ func TestRailRetriesFailedInputsWithoutAnotherWake(t *testing.T) {
 			for _, id := range []string{"changed", "unrelated"} {
 				reg := Registration{ReplyID: id, Project: "/rail-retry-test", Harness: "pi", HeartbeatAt: stampFor(now)}
 				d.index.sessions[id] = &indexEntry{session: Session{Registration: reg, Rev: 1}}
+				d.index.publishRowsForTest()
 			}
 			reads := map[string]int{}
 			d.railInputs.onRead = func(id string) { reads[id]++ }
@@ -63,6 +64,7 @@ func TestRailRetriesFailedInputsWithoutAnotherWake(t *testing.T) {
 
 			changed, failing = true, true
 			d.index.sessions["changed"].session.Rev++
+			d.index.publishRowsForTest()
 			if err := wslive.AppendRing(wslive.RingDir(SessionDir(d.dir, "changed")), []wslive.RingEntry{{Kind: wslive.RingReply, Text: "final-message"}}); err != nil {
 				t.Fatal(err)
 			}

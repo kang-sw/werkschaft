@@ -31,6 +31,9 @@ func (c *conv) measurePendingCompactionNote(source, rendered string) {
 func (c *conv) acceptPendingCompactionNote() {
 	if c.pendingCompactionBytes > 0 {
 		c.deliveredCompactionBytes = c.pendingCompactionBytes
+		if c.compactFloorCheck == compactionFloorAwaitDelivery {
+			c.compactFloorCheck = compactionFloorAwaitUsage
+		}
 		c.pendingCompactionBytes = 0
 	}
 }

@@ -537,6 +537,8 @@ const boardPopupNodeCases = `
   assert("scroll+resize bound while open", win.listenerCount("scroll") === 1 && win.listenerCount("resize") === 1);
 
   a.setValue("Draft text");
+  // Presentation and textarea growth settle on the queued animation frame.
+  win.flushRaf();
   assertEq("Option C data-has-text=1", a.getElement().getAttribute("data-has-text"), "1");
 
   // 4. Outside-click protection & exemptions
@@ -775,6 +777,7 @@ const boardPopupNodeCases = `
   assertEq("open restores mentions from the store", restoredMentions, [{path: "src/main.go", text: "main"}]);
   assertEq("open restores voice provenance", a.getVoiceInput(), true);
   a.setValue("");
+  win.flushRaf();
   assertEq("attachment-only draft keeps trash available", a.getElement().getAttribute("data-has-text"), "1");
   a.setVoiceInput(false);
   voiceCallbacks.onTranscript({text: "dictated"});

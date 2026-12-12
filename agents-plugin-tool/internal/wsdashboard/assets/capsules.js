@@ -279,6 +279,7 @@
       return copy;
     });
   }
+  function windowCapture(r) { return r && r.kind === "capture" && r.payload && r.payload.capture && r.payload.capture.card === "window"; }
   function marker(r) { return r.kind === "skill" ? r.id : r.kind === "topic" ? "[" + r.id + "]" : r.payload && r.payload.anchor; }
   function shifted(was, text, ranges) {
     var a = 0, s = 0;
@@ -367,15 +368,26 @@
   function attach(field) {
     if (!field || field.wsc) return field && field.wsc;
     var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0, mounted = false, pinEl = null, onPinRemove = null;
+    var detached = false, listeners = [], originals = {};
+    ["value", "selectionStart", "selectionEnd", "setSelectionRange", "setRangeText", "focus", "blur", "select"].forEach(function (key) {
+      originals[key] = Object.getOwnPropertyDescriptor(field, key);
+    });
+    var wasBacking = field.classList.contains("wsc-backing");
+    function listen(type, fn) {
+      var guarded = function (event) { if (!detached) fn(event); };
+      listeners.push([type, guarded]);
+      editor.addEventListener(type, guarded);
+    }
     var nativeValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
     // Board snapshots clone DOM, not expando properties or event handlers.
     if (field.nextElementSibling && field.nextElementSibling.classList.contains("wsc-editor")) field.nextElementSibling.remove();
-    function cache() { if (nativeValue && nativeValue.set) nativeValue.set.call(field, text); }
+    function cache() { if (detached) return; if (nativeValue && nativeValue.set) nativeValue.set.call(field, text); }
     function setAttrIf(el, key, value) {
       if (value === null) { if (el.hasAttribute(key)) el.removeAttribute(key); }
       else if (el.getAttribute(key) !== value) el.setAttribute(key, value);
     }
     function attrs() {
+      if (detached) return;
       ["aria-label", "aria-description", "aria-controls", "aria-expanded", "aria-activedescendant", "aria-autocomplete"].forEach(function (key) {
         setAttrIf(editor, key, field.getAttribute(key));
       });
@@ -392,7 +404,8 @@
     // attaching to the live DOM so initial mount does not trigger a
     // connected-node style invalidation cascade.
     attrs();
-    new MutationObserver(attrs).observe(field, { attributes: true });
+    var attrObserver = new MutationObserver(attrs);
+    attrObserver.observe(field, { attributes: true });
     // Reading the editable DOM emits canonical text, never the displayed label.
     // Block boundaries also handle native IME/undo mutations without rewriting them.
     function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span") && !node.hasAttribute("data-wsc-pin")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
@@ -490,6 +503,7 @@
       select(s[0], s[1]);
     }
     function select(a, b) {
+      if (detached) return;
       selection = [Math.max(0, Math.min(text.length, a)), Math.max(0, Math.min(text.length, b))];
       if (!mounted || !focused(field)) return;
       var start = point(selection[0]), end = point(selection[1]), r = doc.createRange(), sel = window.getSelection();
@@ -514,7 +528,7 @@
       });
     }
     // Delegate by key, so DOM snapshots and note/image updates keep editing live.
-    editor.addEventListener("click", function (e) {
+    listen("click", function (e) {
       var chip = e.target.closest && e.target.closest(".wsc-capture");
       if (!chip || !editor.contains(chip) || e.target.closest(".wsc-capture-remove")) return;
       var sel = window.getSelection();
@@ -536,6 +550,7 @@
       return chip;
     }
     function render() {
+      if (detached) return;
       cache();
       if (mounted && !focused(field)) {
         // Clearing children under a live unfocused Range collapses it to (editor, 0); a later
@@ -557,6 +572,7 @@
       if (typeof editor._wsmdRenderHook === "function") editor._wsmdRenderHook();
     }
     function changed(before, action) {
+      if (detached) return;
       var after = valid(text, ranges), left = before.slice(), added = [], removed = [], updated = [];
       after.forEach(function (r) {
         var index = left.findIndex(function (old) { return old.kind === r.kind && (r.key ? old.key === r.key : old.id === r.id); });
@@ -573,6 +589,7 @@
       }
     }
     function notify(before, action) {
+      if (detached) return;
       cache();
       var event = new Event("input", { bubbles: true });
       Object.defineProperty(event, "isComposing", { value: composing });
@@ -608,10 +625,10 @@
       if (!doc.execCommand("insertText", false, value)) { replace(value, sel[0], sel[1]); notify(before); }
     }
     function revealCaret() {
-      if (revealFrame || typeof requestAnimationFrame !== "function") return;
+      if (detached || revealFrame || typeof requestAnimationFrame !== "function") return;
       revealFrame = requestAnimationFrame(function () {
         revealFrame = 0;
-        if (!focused(field)) return;
+        if (detached || !focused(field)) return;
         var maxScroll = editor.scrollHeight - editor.clientHeight;
         if (!(maxScroll > 0)) return;
         var pos = offsets()[1];
@@ -639,10 +656,10 @@
     });
     field.setSelectionRange = function (a, b) { seenCaret = true; select(a, b); };
     field.setRangeText = function (s, a, b, mode) { var before = valid(text, ranges); replace(s, a, b, mode); changed(before); };
-    field.focus = function () { attrs(); if (!field.hidden && !field.disabled) { if (doc.activeElement === editor) offsets(); seenCaret = true; programmaticFocus = true; try { editor.focus(); } finally { programmaticFocus = false; } select(selection[0], selection[1]); } };
+    field.focus = function () { if (detached) return; attrs(); if (!field.hidden && !field.disabled) { if (doc.activeElement === editor) offsets(); seenCaret = true; programmaticFocus = true; try { editor.focus(); } finally { programmaticFocus = false; } select(selection[0], selection[1]); } };
     field.blur = function () { editor.blur(); };
     field.select = function () { field.focus(); select(0, text.length); };
-    editor.addEventListener("beforeinput", function (e) {
+    listen("beforeinput", function (e) {
       e.stopPropagation();
       if (e.defaultPrevented) return;
       var forward = new Event("beforeinput", { bubbles: true, cancelable: true });
@@ -651,7 +668,7 @@
       Object.defineProperty(forward, "isComposing", { value: composing || !!e.isComposing });
       if (!field.dispatchEvent(forward)) e.preventDefault();
     });
-    editor.addEventListener("input", function (e) {
+    listen("input", function (e) {
       var inputJank = window.WsJank, inputTok = inputJank ? inputJank.begin("input", { op: "div:oninput", target: editor }, true) : null;
       try {
         e.stopPropagation(); syncPin(); var before = valid(text, ranges), state = read(editor); text = state.text; ranges = state.ranges;
@@ -666,18 +683,18 @@
         syncEmpty(); offsets(); notify(before);
       } finally { if (inputTok) inputJank.end(inputTok); }
     });
-    editor.addEventListener("compositionstart", function () { composing = true; field.dispatchEvent(new Event("compositionstart")); });
+    listen("compositionstart", function () { composing = true; field.dispatchEvent(new Event("compositionstart")); });
     // compositionupdate fires before the DOM shows the new text, and an IME
     // may send no input event: read the live text after it, then forward.
-    editor.addEventListener("compositionupdate", function () {
+    listen("compositionupdate", function () {
       setTimeout(function () {
-        if (!composing) return;
+        if (detached || !composing) return;
         syncPin();
         var state = read(editor); text = state.text; ranges = state.ranges; syncEmpty(); offsets();
         field.dispatchEvent(new Event("compositionupdate"));
       }, 0);
     });
-    editor.addEventListener("compositionend", function () {
+    listen("compositionend", function () {
       composing = false;
       syncPin();
       var state = read(editor);
@@ -688,7 +705,7 @@
       field.dispatchEvent(new Event("compositionend"));
     });
     ["keydown", "keyup"].forEach(function (type) {
-      editor.addEventListener(type, function (e) {
+      listen(type, function (e) {
         e.stopPropagation();
         if (e.defaultPrevented) return;
         if (type === "keydown") {
@@ -718,24 +735,34 @@
         }
       });
     });
-    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { editor.addEventListener(type, function (e) { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } if (!(type === "focus" && programmaticFocus)) { if (type === "click" || type === "mouseup" || type === "focus") normalizePinSelection(e && e.target); offsets(); } field.dispatchEvent(new Event(type)); }); });
-    if (typeof doc.addEventListener === "function") {
-      doc.addEventListener("selectionchange", function () { if (mounted && !composing && focused(field)) normalizePinSelection(); });
+    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { listen(type, function (e) { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } if (!(type === "focus" && programmaticFocus)) { if (type === "click" || type === "mouseup" || type === "focus") normalizePinSelection(e && e.target); offsets(); } field.dispatchEvent(new Event(type)); }); });
+    function rememberPin() { if (!detached && mounted && !composing && focused(field)) normalizePinSelection(); }
+    if (typeof doc.addEventListener === "function") doc.addEventListener("selectionchange", rememberPin);
+    function clipboardBlocked(action) {
+      var event = new Event("wsc:clipboard-blocked", { bubbles: true });
+      Object.defineProperty(event, "detail", { value: { action: action } });
+      field.dispatchEvent(event);
     }
-    editor.addEventListener("paste", function (e) {
+    listen("paste", function (e) {
       e.stopPropagation();
       var bypass = rawPasteArmed;
       rawPasteArmed = false;
       rawPasteActive = bypass;
       try {
+        var rich = null;
+        if (e.clipboardData) {
+          try { rich = JSON.parse(e.clipboardData.getData("application/x-wsc-capsules+json")); } catch (_) { rich = null; }
+        }
+        // Rich transfer has no linked PNG. Reject before forwarded field listeners
+        // can replace a selected capsule or attach an unrelated clipboard image.
+        if (rich && Array.isArray(rich.ranges) && rich.ranges.some(windowCapture)) {
+          e.preventDefault(); clipboardBlocked("paste"); return;
+        }
         var forward = new Event("paste", { bubbles: true, cancelable: true });
         Object.defineProperty(forward, "clipboardData", { value: e.clipboardData }); field.dispatchEvent(forward);
         e.preventDefault();
         if (forward.defaultPrevented || !e.clipboardData) return;
-        var rich = null;
-        if (!bypass) {
-          try { rich = JSON.parse(e.clipboardData.getData("application/x-wsc-capsules+json")); } catch (_) { rich = null; }
-        }
+        if (bypass) rich = null;
         if (rich && typeof rich.text === "string" && Array.isArray(rich.ranges) && valid(rich.text, rich.ranges).length === rich.ranges.length) {
           var sel = expanded.apply(null, offsets()), before = valid(text, ranges), start = sel[0];
           spliceText(rich.text, sel[0], sel[1]);
@@ -772,22 +799,38 @@
       }
     });
     // Rich HTML drops must not manufacture capsule identity or execute markup.
-    editor.addEventListener("drop", function (e) {
+    listen("drop", function (e) {
       if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) return;
       e.preventDefault(); if (e.dataTransfer) insertPlain(e.dataTransfer.getData("text/plain"));
     });
-    editor.addEventListener("copy", copy); editor.addEventListener("cut", copy);
+    listen("copy", copy); listen("cut", copy);
     function copy(e) {
       var sel = offsets(); if (!e.clipboardData || sel[0] === sel[1]) return;
       var a = sel[0], b = sel[1], selected = ranges.filter(function (r) { return a < r.end && b > r.start; });
       selected.forEach(function (r) { a = Math.min(a, r.start); b = Math.max(b, r.end); });
-      var raw = text.slice(a, b), local = selected.map(function (r) { return Object.assign({}, r, { start: r.start - a, end: r.end - a }); });
-      var plain = raw;
-      selected.slice().reverse().forEach(function (r) {
-        if (r.payload && typeof r.payload.plain === "string") plain = plain.slice(0, r.start - a) + r.payload.plain + plain.slice(r.end - a);
+      var protectedRows = selected.some(windowCapture);
+      if (protectedRows && e.type === "cut") {
+        e.preventDefault(); clipboardBlocked("cut"); return;
+      }
+      var raw = "", plain = "", local = [], cursor = a;
+      selected.forEach(function (r) {
+        var prefix = text.slice(cursor, r.start);
+        raw += prefix; plain += prefix;
+        if (windowCapture(r)) {
+          // An inert display anchor is the only window data allowed to leave.
+          raw += "[capture:window]"; plain += "[capture:window]";
+        } else {
+          local.push(Object.assign({}, r, { start: raw.length, end: raw.length + r.end - r.start }));
+          var mark = text.slice(r.start, r.end);
+          raw += mark;
+          plain += r.payload && typeof r.payload.plain === "string" ? r.payload.plain : mark;
+        }
+        cursor = r.end;
       });
+      raw += text.slice(cursor, b); plain += text.slice(cursor, b);
       e.preventDefault(); e.clipboardData.setData("text/plain", plain);
-      if (selected.length) e.clipboardData.setData("application/x-wsc-capsules+json", JSON.stringify({ text: raw, ranges: local }));
+      if (local.length) e.clipboardData.setData("application/x-wsc-capsules+json", JSON.stringify({ text: raw, ranges: local }));
+      else if (protectedRows) e.clipboardData.clearData("application/x-wsc-capsules+json");
       if (e.type === "cut") { var before = valid(text, ranges); replace("", a, b); notify(before, "remove"); }
     }
     function insertGeneric(kind, payload, options) {
@@ -812,6 +855,29 @@
       return mark;
     }
     var api = field.wsc = {
+      // Only this field owner can detach. Normal rich reuse keeps the editor.
+      detach: function () {
+        if (detached || field.wsc !== api) return false;
+        cache();
+        detached = true; mounted = false; composing = false;
+        attrObserver.disconnect();
+        if (revealFrame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(revealFrame);
+        revealFrame = 0;
+        if (typeof doc.removeEventListener === "function") doc.removeEventListener("selectionchange", rememberPin);
+        listeners.forEach(function (entry) { editor.removeEventListener(entry[0], entry[1]); });
+        listeners = [];
+        if (api.topicPop) api.topicPop.destroy();
+        editor.remove();
+        delete editor.wscField;
+        Object.keys(originals).forEach(function (key) {
+          if (originals[key]) Object.defineProperty(field, key, originals[key]);
+          else delete field[key];
+        });
+        delete field.wsc;
+        if (!wasBacking) field.classList.remove("wsc-backing");
+        field.value = text;
+        return true;
+      },
       editor: editor, snapshot: function () { return valid(text, ranges); },
       rawPaste: function () { return rawPasteActive || rawPasteArmed; },
       rememberCaret: offsets,

@@ -247,7 +247,7 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-const ProtocolVersion = "2025-03-26"
+const ProtocolVersion = mcpframe.ProtocolVersion
 
 const maxDebugEvents = 256
 

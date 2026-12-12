@@ -92,7 +92,7 @@ test('initial boot and swap complete all real pane/preview preparation before on
       fmtTimes() { write('times'); }, mermaid() {}, math() {}, restoreSessionView() {}, entryJumpFromHash() {},
       frag() { return { cloneNode() { return {}; } }; }, boardInputFull: () => ({}),
       sessionAfterPaint() {},
-      bindSession() {}, SWAP_ROOT: [], sessionBootHooks: [() => write('hook')], sessionRun: list => list.forEach(f => f()),
+      streamInputSeedFragment(){}, bindSession() {}, SWAP_ROOT: [], sessionBootHooks: [() => write('hook')], sessionRun: list => list.forEach(f => f()),
       connect() { assert.equal(w.flushes, 1, 'connect follows the yielded layout flush'); },
     });
     c.wbForm = () => write('wbForm'); c.wbHistory = { sweep: () => write('history-sweep') };
@@ -492,7 +492,7 @@ test('an invalidated session releases the hold; a stale pending leave retains th
 test('boot exceptions release both the pane write guard and swap mode', () => {
   const w = world(), c = w.ctx;
   Object.assign(c, { live: true, gmenu: null, worktree: '', cardBoard: null, INPUT_KEY: '', load: () => null,
-    setLayout() {}, setInput() { throw new Error('input'); }, SWAP_ROOT: [], bindSession() {},
+    setLayout() {}, setInput() { throw new Error('input'); }, SWAP_ROOT: [], streamInputSeedFragment(){}, bindSession() {},
   });
   for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
   vm.runInContext(fn('dashboard-lifecycle.js', 'bootSession'), c);
