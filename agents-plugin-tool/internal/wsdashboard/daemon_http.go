@@ -59,6 +59,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(wscred.TokenRoutePath, d.handleProviderToken)
 	mux.HandleFunc(credentialChangePath, d.handleProviderChange)
 	mux.HandleFunc(EndpointChangePath, d.handleEndpointChange)
+	mux.HandleFunc(RuntimeFetchPath, d.handleRuntimeFetch)
 	mux.HandleFunc(MetaAgentRecordPath, d.handleMetaAgentRecord)
 	mux.HandleFunc(MetaHostedDescendantPath, d.handleMetaHostedDescendant)
 	mux.HandleFunc(MetaUnregisterCheckPath, d.handleMetaUnregisterCheck)
