@@ -507,7 +507,17 @@
       "registered_at": "2026-12-11T23:11:15Z"
     },
     "261212-feat-desktop-status-camera": {
-      "registered_at": "2026-12-11T23:21:11Z"
+      "registered_at": "2026-12-11T23:21:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T00:39:53Z",
+        "impl": {
+          "branch": "impl/develop/docs-desktop-status-camera"
+        }
+      }
     },
     "261212-feat-harness-model-default-instructions": {
       "registered_at": "2026-12-11T23:53:06Z"
