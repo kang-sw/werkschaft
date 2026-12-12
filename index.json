@@ -543,7 +543,14 @@
       }
     },
     "261212-bug-session-switch-responsiveness-and-deferred-hydration": {
-      "registered_at": "2026-12-12T07:21:13Z"
+      "registered_at": "2026-12-12T07:21:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T08:05:35Z"
+      }
     },
     "261212-bug-wslock-domain-proc-churn-and-payload-result-isolation": {
       "registered_at": "2026-12-12T02:13:32Z"
