@@ -59,7 +59,7 @@ test('companion: actual catalog run waits for idle and stop cancels it',async()=
 });
 test('global catalog mount: queued once and explicit catalog fetch wins idle race',()=>{
  const f=fixture();let requests=0;
- Object.assign(f.c,{globalLoaded:false,globalFetching:false,globalServerApplied:0,fetchGlobalPanels(){requests++;f.c.globalFetching=true}});
+ Object.assign(f.c,{globalLoaded:false,globalFetching:false,globalRevalidate:false,fetchGlobalPanels(){requests++;f.c.globalFetching=true}});
  vm.runInContext(read('cards-gallery-global').split('  var globalReadQueued = false;')[1].split('  function onCardsMountGlobal')[0].replace(/^/,'var globalReadQueued = false;'),f.c);
  f.c.deferGlobalPanels();f.c.deferGlobalPanels();assert.equal(requests,0);
  f.c.globalLoaded=true;f.settle();assert.equal(requests,0);
@@ -67,26 +67,39 @@ test('global catalog mount: queued once and explicit catalog fetch wins idle rac
 });
 test('global catalog cold mount: a memo-seeded catalog still revalidates after paint',()=>{
  const f=fixture();let requests=0;
- Object.assign(f.c,{globalLoaded:true,globalFetching:false,globalServerApplied:0,fetchGlobalPanels(){requests++}});
+ Object.assign(f.c,{globalLoaded:true,globalFetching:false,globalRevalidate:false,fetchGlobalPanels(){requests++}});
  vm.runInContext(read('cards-gallery-global').split('  var globalReadQueued = false;')[1].split('  function onCardsMountGlobal')[0].replace(/^/,'var globalReadQueued = false;'),f.c);
- assert.match(read('cards-gallery-global'),/seedGlobalSnapshot\(\);\s+deferGlobalPanels\(true\);/);
+ assert.match(read('cards-gallery-global'),/seedGlobalSnapshot\(\);\s+globalRevalidate = true;\s+deferGlobalPanels\(\);/);
+ // A server-confirmed catalog (warm swap) skips the read.
  f.c.deferGlobalPanels();f.settle();assert.equal(requests,0);
- f.c.deferGlobalPanels(true);f.c.deferGlobalPanels(true);assert.equal(requests,0);
+ // The cold mount marks the memo seed: queued once, read after paint.
+ f.c.globalRevalidate=true;f.c.deferGlobalPanels();f.c.deferGlobalPanels();assert.equal(requests,0);
  f.settle();assert.equal(requests,1);
 });
-test('global catalog cold mount: an explicit read applied before idle drops the queued refresh',()=>{
+test('global catalog cold mount: a server snapshot applied before idle drops the queued read',()=>{
  const f=fixture();let requests=0;
- Object.assign(f.c,{globalLoaded:false,globalFetching:false,globalServerApplied:0,fetchGlobalPanels(){requests++}});
+ Object.assign(f.c,{globalLoaded:true,globalFetching:false,globalRevalidate:true,fetchGlobalPanels(){requests++}});
  vm.runInContext(read('cards-gallery-global').split('  var globalReadQueued = false;')[1].split('  function onCardsMountGlobal')[0].replace(/^/,'var globalReadQueued = false;'),f.c);
- // Only applied server snapshots count; the memo seed never bumps the counter.
- assert.match(read('cards-gallery-global'),/globalLoaded = true;\s+globalServerApplied\+\+;/);
- assert.doesNotMatch(read('cards-gallery-cursor'),/globalServerApplied/);
- f.c.deferGlobalPanels(true);assert.equal(requests,0);
+ // Only an applied server snapshot clears the mark; the memo seed never does.
+ assert.match(read('cards-gallery-global'),/globalLoaded = true;\s+globalRevalidate = false;/);
+ assert.doesNotMatch(read('cards-gallery-cursor'),/globalRevalidate/);
+ f.c.deferGlobalPanels();assert.equal(requests,0);
  // The launcher opens before idle: its read runs and its snapshot applies.
- f.c.fetchGlobalPanels();f.c.globalLoaded=true;f.c.globalServerApplied++;
+ f.c.fetchGlobalPanels();f.c.globalRevalidate=false;
  f.settle();assert.equal(requests,1,'no second catalog GET after the explicit read applied');
- // A later cold mount with no server snapshot in between still revalidates.
- f.c.deferGlobalPanels(true);f.settle();assert.equal(requests,2);
+});
+test('global catalog cold mount: a reset before idle keeps the memo revalidation for the next mount',()=>{
+ const f=fixture();let requests=0;
+ Object.assign(f.c,{globalLoaded:true,globalFetching:false,globalRevalidate:true,fetchGlobalPanels(){requests++}});
+ vm.runInContext(read('cards-gallery-global').split('  var globalReadQueued = false;')[1].split('  function onCardsMountGlobal')[0].replace(/^/,'var globalReadQueued = false;'),f.c);
+ assert.match(read('cards-gallery-global'),/function onCardsUnmountGlobal\(\) \{\s+globalReadQueued = false;/);
+ f.c.deferGlobalPanels();
+ // A CSR swap resets the session (cancelling the after-paint read) and unmounts.
+ f.reset();f.c.globalReadQueued=false;f.settle();assert.equal(requests,0);
+ // The warm mount queues the still-unconfirmed memo read again.
+ f.c.deferGlobalPanels();f.settle();assert.equal(requests,1);
+ // Once a server snapshot applies, later warm mounts skip the read.
+ f.c.globalRevalidate=false;f.c.deferGlobalPanels();f.settle();assert.equal(requests,1);
 });
 test('terminal restoration and closed dock fetch retain ownership guards',()=>{
  const term=read('terminal');
