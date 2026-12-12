@@ -21,44 +21,55 @@ func renderWhiteboardSummaries(board *wswhiteboard.State) string {
 	if len(problems) > 0 {
 		return ""
 	}
-	var topics []wswhiteboard.QueryTopic
-	var rows []string
+	type topicEntry struct {
+		topic wswhiteboard.QueryTopic
+		row   string
+	}
+	var items []topicEntry
+	totalLen := len("\n### Whiteboard topics\n")
 	for _, t := range res.Topics {
 		if t.Closed || t.LatestSummary == nil {
 			continue
 		}
-		topics = append(topics, t)
-		rows = append(rows, sessionTopicRow(board, t))
+		row := sessionTopicRow(board, t)
+		items = append(items, topicEntry{topic: t, row: row})
+		totalLen += len(row)
 	}
-	if len(rows) == 0 {
+	if len(items) == 0 {
 		return ""
 	}
 	const heading = "\n### Whiteboard topics\n"
-	if len(rows) <= sessionTopicLimit && len(heading)+len(strings.Join(rows, "")) <= sessionTopicBytes {
-		return heading + strings.Join(rows, "")
+	if len(items) <= sessionTopicLimit && totalLen <= sessionTopicBytes {
+		var out strings.Builder
+		out.Grow(totalLen)
+		out.WriteString(heading)
+		for _, it := range items {
+			out.WriteString(it.row)
+		}
+		return out.String()
 	}
-	sort.SliceStable(topics, func(i, j int) bool {
+	sort.SliceStable(items, func(i, j int) bool {
 		active := func(t wswhiteboard.QueryTopic) bool {
 			return t.State != nil && (t.State.Value == wswhiteboard.StateImplementing || t.State.Value == wswhiteboard.StateResearching)
 		}
-		if active(topics[i]) != active(topics[j]) {
-			return active(topics[i])
+		if active(items[i].topic) != active(items[j].topic) {
+			return active(items[i].topic)
 		}
-		a, _ := time.Parse(time.RFC3339Nano, topics[i].LastChange)
-		b, _ := time.Parse(time.RFC3339Nano, topics[j].LastChange)
+		a, _ := time.Parse(time.RFC3339Nano, items[i].topic.LastChange)
+		b, _ := time.Parse(time.RFC3339Nano, items[j].topic.LastChange)
 		return a.After(b)
 	})
-	count := min(len(topics), sessionTopicLimit)
+	count := min(len(items), sessionTopicLimit)
 	tail := ""
-	if count < len(topics) {
-		tail = fmt.Sprintf("+%d more open topics — call ws/whiteboard.query\n", len(topics)-count)
+	if count < len(items) {
+		tail = fmt.Sprintf("+%d more open topics — call ws/whiteboard.query\n", len(items)-count)
 	}
 	var out strings.Builder
 	out.WriteString(heading)
-	for i, t := range topics[:count] {
+	for i, it := range items[:count] {
 		// Share remaining space so one oversized title/summary cannot starve peers.
 		budget := (sessionTopicBytes - out.Len() - len(tail)) / (count - i)
-		row := strings.TrimSuffix(sessionTopicRow(board, t), "\n")
+		row := strings.TrimSuffix(it.row, "\n")
 		if len(row)+1 > budget {
 			row = wscompact.BoundedText(row, budget-1)
 		}
