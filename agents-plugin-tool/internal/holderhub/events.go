@@ -210,6 +210,9 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 			if e.replay != nil && e.replay.reset {
 				from = e.replay.from
 			}
+			if e.recovery != nil && e.recovery.reset {
+				from = e.recovery.from
+			}
 			h.mu.Unlock()
 			// An already-owned attachment must not be replaced during a routine list:
 			// it may have queued records still draining through the existing sink.
@@ -253,6 +256,11 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	}
 	if e.replay != nil && e.replay.reset {
 		from = e.replay.from
+	}
+	// Before the first fresh delivery, the pre-store cursor proves nothing
+	// about the late-bound sink. Overflow/reconnect must still start at zero.
+	if e.recovery != nil && e.recovery.reset {
+		from = e.recovery.from
 	}
 	h.mu.Unlock()
 	f, err := c.Attach(ctx, e.raw, from)
@@ -429,6 +437,11 @@ func (h *Hub) resync(e *entry) {
 	from := e.seq + 1
 	if e.replay != nil && e.replay.reset {
 		from = e.replay.from
+	}
+	// Before the first fresh delivery, the pre-store cursor proves nothing
+	// about the late-bound sink. Overflow/reconnect must still start at zero.
+	if e.recovery != nil && e.recovery.reset {
+		from = e.recovery.from
 	}
 	h.mu.Unlock()
 	ctx, cancel := h.callContext()

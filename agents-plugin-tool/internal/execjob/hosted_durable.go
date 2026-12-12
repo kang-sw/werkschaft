@@ -1,6 +1,7 @@
 package execjob
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -51,8 +52,10 @@ func (h *Hosted) HolderGoneDurable(desc wsholder.Descriptor, exit wsholder.Exit)
 
 // replayHolder runs on startup/reconciliation, never inside a holder callback.
 func (h *Hosted) replayHolder(id string) error {
-	if recovery, ok := h.opts.Holders.(interface{ ReplayRestored(string) error }); ok && strings.HasPrefix(id, "gc-") {
-		return recovery.ReplayRestored(id)
+	if recovery, ok := h.opts.Holders.(interface {
+		ReplayRestored(context.Context, string) error
+	}); ok && strings.HasPrefix(id, "gc-") {
+		return recovery.ReplayRestored(h.replayCtx, id)
 	}
 	return h.opts.Holders.Replay(id)
 }

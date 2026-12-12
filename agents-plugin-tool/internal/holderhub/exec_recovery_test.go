@@ -113,6 +113,9 @@ func TestHostedExecRecoveryBeforeDurableAck(t *testing.T) {
 			if !strings.Contains(string(tail.Data), "retained stdout\n") || !strings.Contains(string(tail.Data), "retained stderr\n") {
 				t.Fatalf("tail=%+v", tail)
 			}
+			if string(view.Tails[execjob.StreamStdout]) != "retained stdout\n" || string(view.Tails[execjob.StreamStderr]) != "retained stderr\n" {
+				t.Fatalf("per-stream tails = %q / %q", view.Tails[execjob.StreamStdout], view.Tails[execjob.StreamStderr])
+			}
 			if view.Written[execjob.StreamStdout] != int64(len("retained stdout\n")) || view.Written[execjob.StreamStderr] != int64(len("retained stderr\n")) {
 				t.Fatalf("written=%v", view.Written)
 			}
