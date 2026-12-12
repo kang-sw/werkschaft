@@ -385,10 +385,16 @@ func listDir(full string, allowGit bool) (entries []fsEntry, more, repo bool, er
 }
 
 func listDirEntries(full string, read []os.DirEntry, allowGit bool) (entries []fsEntry, more, repo bool, err error) {
+	return listDirEntriesTimed(full, read, allowGit, nil)
+}
+
+func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing *ServerTiming) (entries []fsEntry, more, repo bool, err error) {
 	var marks map[string]string
 	var markDirs, gone map[string]bool
 	if allowGit {
+		started := timing.Start()
 		marks, markDirs, gone = gitMarks(full)
+		timing.End("gitmarks", started, "")
 	}
 	entries = make([]fsEntry, 0, len(read))
 	for _, e := range read {
@@ -432,7 +438,9 @@ func listDirEntries(full string, read []os.DirEntry, allowGit bool) (entries []f
 	}
 	var ignored map[string]bool
 	if allowGit {
+		started := timing.Start()
 		ignored, repo = gitIgnored(full, names)
+		timing.End("gitignore", started, "")
 	}
 	for i := range entries {
 		e := &entries[i]
@@ -557,6 +565,10 @@ func (d *Daemon) listingGitAllowed(full string) bool {
 
 // handleFSList serves the listing route.
 func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID string) {
+	tw, tr, finish := beginServerTiming(w, r, fsListServerTimingNames)
+	w, r = tw, tr
+	defer finish()
+	timing := requestTiming(r)
 	deny := newDenySet()
 	root, session, ok := d.browseRootWith(r, replyID, deny)
 	if !ok {
@@ -573,12 +585,17 @@ func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID st
 		fsNotFound(w)
 		return
 	}
+	started := timing.Start()
 	read, err := deny.readViewerDir(r, full)
+	timing.End("readdir", started, "")
 	if err != nil {
 		fsNotFound(w)
 		return
 	}
-	entries, more, repo, err := listDirEntries(full, read, d.listingGitAllowed(full))
+	started = timing.Start()
+	allowGit := d.listingGitAllowed(full)
+	timing.End("gitallow", started, "")
+	entries, more, repo, err := listDirEntriesTimed(full, read, allowGit, timing)
 	if err != nil {
 		fsNotFound(w)
 		return
@@ -587,6 +604,7 @@ func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID st
 	// can reject it, and resolving symlinks outside trusted session roots
 	// (such as $HOME in the workspace picker) can touch OS-protected folders
 	// before the user chooses them. Keep links opaque during those listings.
+	started = timing.Start()
 	if session && localViewer(r) && runtime.GOOS != "windows" {
 		for i := range entries {
 			e := &entries[i]
@@ -607,6 +625,7 @@ func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID st
 		}
 		sortEntries(entries)
 	}
+	timing.End("links", started, "")
 	clean := filepath.Clean(root)
 	writeFSJSON(w, !session, fsListAnswer{Root: filepath.ToSlash(clean), Name: filepath.Base(clean), Session: session,
 		Dir: filepath.ToSlash(rel), Abs: full, Sep: string(filepath.Separator), Repo: repo, More: more, Entries: entries})

@@ -101,6 +101,7 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
+	fragmentCompositionTiming(timing, page.regions, pr, len(raw))
 	serveNoStoreJSON(w, r, http.StatusOK, raw)
 }
 
