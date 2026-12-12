@@ -520,7 +520,14 @@
       "registered_at": "2026-11-22T12:55:56Z"
     },
     "261122-chore-ws-companion-official-art-pack": {
-      "registered_at": "2026-11-22T00:24:12Z"
+      "registered_at": "2026-11-22T00:24:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:47:00Z"
+      }
     },
     "261122-epic-werkschaft-lead-companion": {
       "registered_at": "2026-11-22T00:23:36Z",
