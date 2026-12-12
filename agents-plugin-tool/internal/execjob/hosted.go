@@ -920,7 +920,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 			j.remoteCleanupPending = false
 			h.hudProofChangedLocked(j)
 			if h.jobs[j.row.ID] == j {
-				h.hudAppendLocked(h.summaryLocked(j))
+				h.hudAppendLocked(h.hudIdentityLocked(j))
 			}
 			publishCleanup = true
 		}

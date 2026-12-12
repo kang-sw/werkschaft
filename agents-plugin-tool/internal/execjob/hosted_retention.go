@@ -82,7 +82,12 @@ func (h *Hosted) pruneBeforeAdmit() {
 	dropped, ids, claim := h.pruneHistoryLocked()
 	h.mu.Unlock()
 	if len(dropped) > 0 {
-		h.runningChanged()
+		// Only terminal rows were removed. Flush their proof deletions without
+		// rebuilding active lock metadata or invoking Track/Untrack.
+		h.lockMu.Lock()
+		h.syncRemoteCleanupProofs()
+		h.lockMu.Unlock()
+		h.hudChanged()
 	}
 	h.forget(dropped, ids, claim)
 }

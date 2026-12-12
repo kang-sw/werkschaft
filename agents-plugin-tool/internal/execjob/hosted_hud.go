@@ -84,15 +84,23 @@ type HostedSummary struct {
 // Terminal reports whether the job ended.
 func (s HostedSummary) Terminal() bool { return s.State != HostedRunning }
 
-// summaryLocked is j's summary. h.mu is held.
+// summaryLocked is j's wire summary. h.mu is held.
 func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
+	s := h.hudSummaryLocked(j)
+	s.Command = displayCommand(j.row)
+	return s
+}
+
+// hudSummaryLocked copies comparison fields without joining immutable argv.
+// Wire reads add the display command only when they need it. h.mu is held.
+func (h *Hosted) hudSummaryLocked(j *hostedJob) HostedSummary {
 	row := &j.row
 	origin := OriginAgent
 	if j.origin == OriginUser {
 		origin = OriginUser
 	}
 	return HostedSummary{
-		ID: row.ID, Owner: row.Owner, Tool: row.Tool, Command: displayCommand(*row), Cwd: row.Cwd, State: row.State, Error: row.Error,
+		ID: row.ID, Owner: row.Owner, Tool: row.Tool, Command: row.Command, Cwd: row.Cwd, State: row.State, Error: row.Error,
 		Origin: origin, Async: row.Notify, ExitCode: row.ExitCode, Signal: row.Signal, StartedAt: row.StartedAt, EndedAt: row.EndedAt,
 		LastOutputAt:  max(j.lastOutputAt, row.StartedAt),
 		Written:       j.out.Written(StreamCombined),
@@ -381,7 +389,7 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 	h.mu.Unlock()
 	// What the list shows changed; the revision moves once it is recorded.
 	if outcome != from {
-		h.runningChanged()
+		h.hudChanged()
 	}
 	h.pruneBeforeAdmit()
 }

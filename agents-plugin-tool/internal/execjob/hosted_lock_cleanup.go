@@ -57,7 +57,7 @@ func (h *Hosted) RecordRemoteCleanup(profile, lane, domain string, remote json.R
 		j.row.RemoteCleanupState = state
 		j.remoteCleanupPending = true
 		h.hudProofChangedLocked(j)
-		h.hudAppendLocked(h.summaryLocked(j))
+		h.hudAppendLocked(h.hudIdentityLocked(j))
 		terminal := j.row.Terminal()
 		var row HostedJobRow
 		var rev uint64

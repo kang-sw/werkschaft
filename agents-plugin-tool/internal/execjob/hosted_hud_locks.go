@@ -12,7 +12,15 @@ type RemoteCleanupDeltaSink interface {
 func (h *Hosted) hudProofChangedLocked(j *hostedJob) {
 	if h.jobs[j.row.ID] == j && j.row.LockProfile != "" && j.row.LockDomain != "" {
 		h.hud.remote[j.row.LockDomain] = j
-		h.hud.proofDirty[j.row.LockDomain] = true
+		h.hudProofDirtyLocked(j.row.LockDomain)
+	}
+}
+
+// Only proof sinks consume dirty domains. Without one, an evicted domain
+// would otherwise remain dirty forever when lifecycle projection is disabled.
+func (h *Hosted) hudProofDirtyLocked(domain string) {
+	if _, ok := h.opts.Locks.(interface{ SetRemoteCleanupProofs([]HostedJobRow) }); ok {
+		h.hud.proofDirty[domain] = true
 	}
 }
 
@@ -36,7 +44,7 @@ func (h *Hosted) reconcileHUDLocks() (uint64, <-chan struct{}) {
 	} else {
 		for _, domain := range domains {
 			for _, j := range h.hud.domains[domain] {
-				h.hudAppendLocked(h.summaryLocked(j))
+				h.hudAppendLocked(h.hudIdentityLocked(j))
 			}
 		}
 	}

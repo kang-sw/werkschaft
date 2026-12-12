@@ -120,6 +120,15 @@ func (h *Hosted) hudIndexLocked(j *hostedJob, s HostedSummary, delta int) {
 	}
 }
 
+// Journal entries need identity only, not output counters or display argv.
+func (h *Hosted) hudIdentityLocked(j *hostedJob) HostedSummary {
+	origin := OriginAgent
+	if j.origin == OriginUser {
+		origin = OriginUser
+	}
+	return HostedSummary{ID: j.row.ID, Owner: j.row.Owner, Origin: origin, lockDomain: j.row.LockDomain}
+}
+
 func (h *Hosted) hudAppendLocked(s HostedSummary) {
 	h.hud.seq++
 	c := hostedHUDChange{h.hud.seq, s.ID, s.Owner, s.Origin}
@@ -147,11 +156,7 @@ func (h *Hosted) hudTouchLocked(j *hostedJob) bool {
 	if h.jobs[j.row.ID] != j {
 		return false
 	}
-	s := h.summaryLocked(j)
-	// Argv is immutable after admission. Comparison needs only the row's
-	// command, avoiding a retained, uncharged displayCommand join of argv.
-	// Wire snapshots still use summaryLocked's complete display command.
-	s.Command = j.row.Command
+	s := h.hudSummaryLocked(j)
 	if j.hudSummary != nil && *j.hudSummary == s {
 		return false
 	}
@@ -172,7 +177,7 @@ func (h *Hosted) hudTouchLocked(j *hostedJob) bool {
 }
 
 func (h *Hosted) hudRemoveLocked(j *hostedJob) {
-	s := h.summaryLocked(j)
+	s := h.hudIdentityLocked(j)
 	if j.hudSummary != nil {
 		s = *j.hudSummary
 		h.hudIndexLocked(j, s, -1)
@@ -181,7 +186,7 @@ func (h *Hosted) hudRemoveLocked(j *hostedJob) {
 	delete(h.hud.pendingOutput, s.ID)
 	if h.hud.remote[s.lockDomain] == j {
 		delete(h.hud.remote, s.lockDomain)
-		h.hud.proofDirty[s.lockDomain] = true
+		h.hudProofDirtyLocked(s.lockDomain)
 	}
 	h.hudAppendLocked(s)
 }
