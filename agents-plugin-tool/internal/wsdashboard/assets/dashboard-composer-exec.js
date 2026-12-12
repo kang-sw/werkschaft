@@ -8,6 +8,9 @@
   var cexecEnabled = !!(composer && composer.getAttribute("data-cexec") === "1" && rid && window.fetch);
   var CEXEC_POLL_MAX = 20, CEXEC_POLL_MS = 30000;
   var cexecSubs = Object.create(null), cexecPending = null, cexecBusy = false, cexecToken = "", cexecTrack = null, cexecAttemptKey = "ws.cexec.attempt." + rid, cexecGen = 0;
+  // Private card timing exists only during synchronous dispatch. The public
+  // admission event keeps its exact legacy detail shape.
+  var cexecAdmissionStarts = new WeakMap();
   function cexecNewID() {
     var bytes = new Uint8Array(12);
     if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
@@ -35,13 +38,13 @@
   // by CEXEC_POLL_MAX polls and CEXEC_POLL_MS elapsed) until exec_id arrives,
   // or surfaces refused/unknown outcomes through noteWarn.
   function cexecHandleCard(sub, card) {
-    if (!sub || sub.settled) return;
+    if (!sub || sub.settled || (cexecSubs[sub.id] && cexecSubs[sub.id] !== sub)) return;
     if (!card) { cexecWatch(sub); return; }
     if (card.command) sub.command = card.command;
     if (card.unknown) {
       sub.settled = true;
       clearTimeout(sub.timer);
-      delete cexecSubs[sub.id];
+      if (cexecSubs[sub.id] === sub) delete cexecSubs[sub.id];
       if (typeof histSubTags !== "undefined") delete histSubTags[sub.id];
       noteWarn(wsT("js.cexec.unknown"));
       return;
@@ -49,7 +52,7 @@
     if (card.phase === "refused") {
       sub.settled = true;
       clearTimeout(sub.timer);
-      delete cexecSubs[sub.id];
+      if (cexecSubs[sub.id] === sub) delete cexecSubs[sub.id];
       if (typeof histSubTags !== "undefined") delete histSubTags[sub.id];
       noteWarn(wsT("js.cexec.refused", card.error || ""));
       return;
@@ -57,15 +60,16 @@
     if (typeof card.exec_id === "string" && card.exec_id) {
       sub.settled = true;
       clearTimeout(sub.timer);
-      delete cexecSubs[sub.id];
+      if (cexecSubs[sub.id] === sub) delete cexecSubs[sub.id];
       if (!sub.admitted) {
         sub.admitted = true;
-        try {
-          window.dispatchEvent(new CustomEvent("ws:cexec-admitted", {
-            detail: { submission_id: sub.id, command: sub.command, exec_id: card.exec_id, origin: sub.origin }
-          }));
-        } catch (e) {}
-        if (typeof histSubTags !== "undefined") delete histSubTags[sub.id];
+        var admitted = new CustomEvent("ws:cexec-admitted", {
+          detail: { submission_id: sub.id, command: sub.command, exec_id: card.exec_id, origin: sub.origin }
+        });
+        cexecAdmissionStarts.set(admitted, card.started_at);
+        try { window.dispatchEvent(admitted); } catch (e) {}
+        finally { cexecAdmissionStarts.delete(admitted); }
+        if (typeof histSubTags !== "undefined" && !cexecSubs[sub.id]) delete histSubTags[sub.id];
         if (typeof execWake === "function") execWake();
         else if (typeof xhFetch === "function") xhFetch();
       }
@@ -74,7 +78,7 @@
     if (card.phase !== "running" && card.phase !== "async") {
       sub.settled = true;
       clearTimeout(sub.timer);
-      delete cexecSubs[sub.id];
+      if (cexecSubs[sub.id] === sub) delete cexecSubs[sub.id];
       if (typeof histSubTags !== "undefined") delete histSubTags[sub.id];
       return;
     }
@@ -96,7 +100,7 @@
     if (!sub || sub.settled) return;
     if (sub.polls >= CEXEC_POLL_MAX || (Date.now() - sub.startedAt) >= CEXEC_POLL_MS) {
       sub.settled = true;
-      delete cexecSubs[sub.id];
+      if (cexecSubs[sub.id] === sub) delete cexecSubs[sub.id];
       return;
     }
     sub.polls++;
@@ -544,7 +548,7 @@
     if (!m) return;
     var dirty = false, now = Date.now();
     Object.keys(histPending).forEach(function (eid) {
-      var entry = histPending[eid], j = m.get(eid);
+      var entry = histPending[eid], j = entry.verifiedTag ? m.get(eid) : m.getAdmission(eid, entry.cmd, entry.jobStartedAt);
       if (!j) {
         if (entry.polls >= BANG_HIST_POLL_MAX || (now - entry.startedAt) >= BANG_HIST_POLL_MS) {
           clearTimeout(entry.timer);
@@ -583,14 +587,18 @@
     }
   }
   function histSchedulePoll(entry) {
+    if (!entry || histPending[entry.exec_id] !== entry || entry.finished || entry.cancelled) return;
     clearTimeout(entry.timer);
-    if (!entry || entry.finished || entry.cancelled) return;
     if (entry.polls >= BANG_HIST_POLL_MAX || (Date.now() - entry.startedAt) >= BANG_HIST_POLL_MS) {
       delete histPending[entry.exec_id];
       return;
     }
     entry.polls++;
-    entry.timer = setTimeout(function () { entry.timer = 0; histFetchJobs(entry.exec_id); }, Math.min(5000, 700 + entry.polls * 400));
+    entry.timer = setTimeout(function () {
+      if (histPending[entry.exec_id] !== entry || entry.finished || entry.cancelled) return;
+      entry.timer = 0;
+      histFetchJobs(entry.exec_id);
+    }, Math.min(5000, 700 + entry.polls * 400));
   }
   // histRetire: an entry that already matched its job is done when that job
   // leaves the list; were the ID reused by a newer job in the same delta, that
@@ -721,23 +729,34 @@
     xoRetryT = xoRetryMs = 0;
     histJobsAbsent = false;
     histDropPending();
+    histSubTags = Object.create(null);
   });
   window.addEventListener("ws:cexec-admitted", function (e) {
     if (!cexecEnabled || histJobsAbsent) return;
     var d = e && e.detail;
     if (!d || d.origin !== "cexec" || typeof d.exec_id !== "string" || !d.exec_id || typeof d.command !== "string" || !d.command) return;
-    if (histPending[d.exec_id]) return;
     var subTag = typeof d.submission_id === "string" && histSubTags[d.submission_id] ? histSubTags[d.submission_id] : "";
     if (typeof d.submission_id === "string") delete histSubTags[d.submission_id];
+    var start = cexecAdmissionStarts.get(e), prior = histPending[d.exec_id];
+    start = typeof start === "number" && isFinite(start) && start > 0 ? start : 0;
+    if (prior) {
+      // Submission identity deduplicates pending admissions; trustworthy timing
+      // orders different submissions without letting an old callback win.
+      if (d.submission_id && prior.submission_id === d.submission_id) return;
+      if (start && prior.jobStartedAt && start < prior.jobStartedAt) return;
+      prior.cancelled = true;
+      clearTimeout(prior.timer);
+    }
     var launchTag = subTag || bangHistTag();
     var entry = histPending[d.exec_id] = {
-      exec_id: d.exec_id, cmd: d.command, launchTag: launchTag, verifiedTag: "",
+      exec_id: d.exec_id, cmd: d.command, submission_id: d.submission_id, jobStartedAt: start,
+      launchTag: launchTag, verifiedTag: "",
       recorded: false, finished: false, cancelled: false, launchTs: bangHistNow(),
       polls: 0, startedAt: Date.now(), timer: 0
     };
     // The job may already be in the model (the strip read it first).
     if (xoModel && xoModel.get(d.exec_id)) bangHistOnModel();
-    if (histPending[d.exec_id] && !entry.finished && !entry.cancelled) {
+    if (histPending[d.exec_id] === entry && !entry.finished && !entry.cancelled) {
       histFetchJobs(d.exec_id);
     }
   });

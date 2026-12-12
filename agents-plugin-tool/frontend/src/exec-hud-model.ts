@@ -140,6 +140,22 @@ function copy(j: Job): Job { return { ...j, ...(j.owner_path ? { owner_path: [..
 const terminalKeys = ["state", "exit_code", "signal", "ended_at", "stopped_by_user", "stop_notice", "error"] as const;
 const counterKeys = ["written", "last_output_at", "evicted"] as const;
 
+// Complete snapshots can prove ID reuse without a tombstone. Compare only
+// immutable fields known on both rows; absent legacy metadata is not evidence.
+const identityKeys = ["command", "tool", "origin", "owner_id", "cwd"] as const;
+function differentLifetime(a: Job, b: Job, view: Job): boolean {
+  if (identityKeys.some(k => !!a[k] && !!b[k] && a[k] !== b[k])) return true;
+  // BindJob publishes StartedAt before permission and again before spawn.
+  // A clock change alone cannot retire a live job. A verified terminal end
+  // (including one proved by a stop/output read) can establish a later launch.
+  const start = a.started_at ?? 0, end = view.ended_at ?? 0;
+  return view.state !== "running" && start > 0 && end >= start && (b.started_at ?? 0) > end;
+}
+function knownLifetime(a: Job, b: Job): boolean {
+  return !!a.command && a.command === b.command ||
+    (a.started_at ?? 0) > 0 && a.started_at === b.started_at;
+}
+
 interface Overlay { job: Partial<Job>; serial: number }
 interface Entry {
   base: Job;
@@ -180,6 +196,13 @@ export class ExecHudModel {
   }
   get size(): number { return this.entries.size; }
   get(id: string): Job | undefined { this.cost.visits++; return this.byId[id]; }
+  /** Admission metadata is optional on old servers; reject only known conflicts. */
+  getAdmission(id: string, command: string, startedAt = 0): Job | undefined {
+    const j = this.get(id);
+    if (!j || (j.origin && j.origin !== "user") || (j.command && j.command !== command)) return undefined;
+    if (startedAt > 0 && (j.started_at ?? 0) > 0 && j.started_at !== startedAt) return undefined;
+    return j;
+  }
   isStopping(id: string): boolean { return this.entries.get(id)?.stopping ?? false; }
   isDismissed(id: string): boolean { return this.dismissed.has(id); }
   stats(reset = false): Cost {
@@ -246,7 +269,8 @@ export class ExecHudModel {
     const reset = !!full || !!delta?.reset;
     if (delta && !reset && !token.cursor) { out.retry = true; return out; }
     const now = this.clock(), rows = full?.jobs ?? delta!.upserts;
-    const changed = new Set<string>();
+    const changed = new Set<string>(), replaced = new Set<string>();
+    const previous = reset && delta ? new Map(this.entries) : undefined;
     if (reset && delta) {
       // A new server epoch/generation may authorize same-ID jobs anew. The
       // reset itself is accepted, but all other previously issued reads lose.
@@ -266,10 +290,22 @@ export class ExecHudModel {
       this.cost.visits++;
       if (!row || !row.id) continue;
       if (this.scope === "subtree" && row.origin !== "agent") { this.remove(row.id, out); continue; }
+      // Detect reuse before either the old view or a read overlay can supply
+      // terminal state, counters, dismissal or stop state to the replacement.
+      const prior = previous?.get(row.id) ?? this.entries.get(row.id);
+      if (reset && prior && differentLifetime(prior.base, row, prior.view)) {
+        if (previous) { replaced.add(row.id); this.dismissed.delete(row.id); }
+        else this.remove(row.id, out);
+      } else if (previous && prior && (knownLifetime(prior.base, row) || prior.overlay)) {
+        // Reset invalidates every old read, but a verified retained lifetime
+        // keeps irreversible progress, including a read landing during this list.
+        this.entries.set(row.id, prior);
+        this.byId[row.id] = prior.view;
+      }
       if (this.upsert(row, now)) changed.add(row.id);
     }
     if (out.reset) {
-      out.removed = out.removed.filter(id => !this.entries.has(id));
+      out.removed = out.removed.filter(id => !this.entries.has(id) || replaced.has(id));
       // Drop dismissal IDs removed by this reset; initial storage is bounded.
       for (const id of this.dismissed) if (!this.entries.has(id)) this.dismissed.delete(id);
     }
