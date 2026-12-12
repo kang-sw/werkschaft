@@ -3,6 +3,7 @@
 package wsdashboard
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -139,7 +140,18 @@ func (d *Daemon) handleClosedTopics(w http.ResponseWriter, r *http.Request, repl
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(raw)
+	if len(raw) >= topicHistoryGzipMin && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := topicHistoryGzip.Get().(*gzip.Writer)
+		zw.Reset(w)
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
+		zw.Reset(nil)
+		topicHistoryGzip.Put(zw)
+	} else {
+		_, _ = w.Write(raw)
+	}
 }
 
 // handleBoardArchive serves /s/<reply-id>/board.zip: the session's board

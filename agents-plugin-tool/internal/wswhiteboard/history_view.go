@@ -33,7 +33,16 @@ func (p *BoardDisplayProjection) historyView(in ViewInput) View {
 	if in.Held == nil {
 		in.Held = p.held
 	}
-	view := buildViewFacts(&board, in, facts, p.projectedReferences(board, in), &p.board)
+	buildInput := in
+	if in.Closed != nil {
+		buildInput.Closed = &ClosedWindow{N: len(p.topics)}
+	}
+	view := buildViewFacts(&board, buildInput, facts, p.projectedReferences(board, in), &p.board)
+	if in.Closed != nil {
+		names := closedWindowNames(&p.board)
+		end := min(min(max(0, in.Closed.From), len(names))+max(0, in.Closed.N), len(names))
+		view.ClosedNext, view.ClosedMore = end, len(names)-end
+	}
 	p.historyDependencies(&view, in)
 	return view
 }
@@ -141,4 +150,35 @@ func (p *BoardDisplayProjection) historyDependencies(view *View, in ViewInput) {
 			}
 		}
 	}
+}
+
+// ClosedTopicsProjection loads only the requested closed window's display tails.
+// Selection and reads share the board lock so the window belongs to one generation.
+func (b *BoardDB) ClosedTopicsProjection(from, n int) (*BoardDisplayProjection, uint64, []int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	names := closedWindowNames(b.state)
+	from = min(max(from, 0), len(names))
+	end := min(from+max(n, 0), len(names))
+	return b.historyTopicsLocked(names[from:end], DisplayTail)
+}
+
+// Closed topics with open items stay on the live board, outside the closed cap.
+func closedWindowNames(s *State) []string {
+	known, open := map[string]bool{}, map[string]bool{}
+	for _, doc := range s.Topics {
+		known[doc.Name] = true
+	}
+	for _, item := range s.Items {
+		known[item.Topic] = true
+		open[item.Topic] = open[item.Topic] || item.Status == StatusOpen
+	}
+	var names []string
+	for i := len(s.ClosedTopics) - 1; i >= 0; i-- {
+		name := s.ClosedTopics[i]
+		if known[name] && !open[name] {
+			names = append(names, name)
+		}
+	}
+	return names
 }
