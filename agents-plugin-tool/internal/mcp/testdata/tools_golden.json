@@ -39,7 +39,7 @@
     "name": "doc"
   },
   {
-    "description": "Execute plain ES6+ JS with ws tools (no TypeScript). Use ws.blob(\"KEY\") for raw text. Validates syntax, security, visibility and arguments before execution. Trace appears on request, diagnostics or undefined return.",
+    "description": "Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob(\"KEY\"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -780,3 +780,15 @@ func TestReadOnlyListBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyProbeHint(t *testing.T) {
+	err := checkReadOnlyArgv([]string{"df", "-h"})
+	if err == nil || !strings.Contains(err.Error(), "agent.grant extra_commands") {
+		t.Fatalf("df refusal: %v", err)
+	}
+	root := t.TempDir()
+	_, err = ReadOnlyShellLaunch("w", "exec.shell", root, t.TempDir(), "pwd", os.Environ(), nil)
+	if err == nil || !strings.Contains(err.Error(), "agent.grant extra_paths") {
+		t.Fatalf("cwd refusal: %v", err)
+	}
+}
