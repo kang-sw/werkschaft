@@ -603,7 +603,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T12:17:15Z"
+        "touched_at": "2026-12-12T12:17:42Z",
+        "impl": {
+          "branch": "impl/develop/floss-mule-blast"
+        }
       }
     },
     "261212-feat-session-index-hot-archive-buckets-and-lazy-load": {
