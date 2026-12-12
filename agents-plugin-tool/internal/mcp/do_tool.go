@@ -54,6 +54,13 @@ func blankDoArgument(value any) bool {
 	return ok && strings.TrimSpace(str) == ""
 }
 
+func doOuterSessionKeyGuidance(text, outerKey string) string {
+	if strings.TrimSpace(outerKey) != "" || !strings.Contains(text, "missing required: session_key") {
+		return text
+	}
+	return text + "\nPass caller session_key on the outer ws/do call."
+}
+
 func doArguments(canonical string, args map[string]any, outerKey string) map[string]any {
 	args = maps.Clone(args)
 	if args == nil {
@@ -341,7 +348,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 				return []string{doResponseText(check)}
 			}
 			if refusal := strictDoArguments(canonical, static, site.ArgShape != wsdo.ArgDynamic); refusal != "" {
-				return []string{refusal}
+				return []string{doOuterSessionKeyGuidance(refusal, callerKey)}
 			}
 			return nil
 		},
@@ -498,7 +505,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	for _, images := range collectors {
 		images.collect(resp)
 	}
-	text := doResponseText(resp)
+	text := doOuterSessionKeyGuidance(doResponseText(resp), callerKey)
 	failed := responseIsError(resp)
 	audit(wsaudit.KindToolResult, text, !failed)
 	if ls := s.live.existing(callerKey); ls != nil {

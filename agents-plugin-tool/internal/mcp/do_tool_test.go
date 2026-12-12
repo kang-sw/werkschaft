@@ -388,6 +388,58 @@ func TestDoStrictDynamicArguments(t *testing.T) {
 	}
 }
 
+func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
+	s, key := doTestServer(t)
+	cases := []struct {
+		name, outerKey, code, want string
+		wantGuidance               bool
+	}{
+		{
+			name:         "absent outer key/static nested schema refusal",
+			code:         `ws.git.status();`,
+			want:         "git.status: invalid arguments; the tool did not run.",
+			wantGuidance: true,
+		},
+		{
+			name:         "absent outer key/dynamic nested schema refusal",
+			code:         `const args={}; ws.git.status(args);`,
+			want:         "git.status: invalid arguments; the tool did not run.",
+			wantGuidance: true,
+		},
+		{
+			name:     "outer key is injected",
+			outerKey: key,
+			code:     `return ws.git.status();`,
+		},
+		{
+			name: "explicit nested key",
+			code: fmt.Sprintf(`return ws.git.status({session_key:%q});`, key),
+		},
+		{
+			name: "unrelated error",
+			code: `ws.doc({tool:42});`,
+			want: "doc: invalid arguments; the tool did not run.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := runDo(t, s, tc.outerKey, tc.code)
+			text := doResponseText(resp)
+			if tc.want == "" {
+				if responseIsError(resp) {
+					t.Fatal(text)
+				}
+			} else if !responseIsError(resp) || !strings.Contains(text, tc.want) {
+				t.Fatalf("want %q: %s", tc.want, text)
+			}
+			gotGuidance := strings.Contains(text, "Pass caller session_key on the outer ws/do call.")
+			if gotGuidance != tc.wantGuidance {
+				t.Fatalf("guidance=%t, want %t: %s", gotGuidance, tc.wantGuidance, text)
+			}
+		})
+	}
+}
+
 func TestDoStrictSchemaTypesAndExceptions(t *testing.T) {
 	s, key := doTestServer(t)
 	_ = s
