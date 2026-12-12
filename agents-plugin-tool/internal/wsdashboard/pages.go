@@ -165,6 +165,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-drafts.js",
 	"dashboard-shell-companion.js",
 	"dashboard-shell-host.js",
+	"dashboard-shell-controls.js",
 	"dashboard-shell-bridge.js",
 	"dashboard-mini-frame-emitter.js",
 	"dashboard-native-browser.js",
@@ -821,7 +822,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if commandErr != nil {
 		return nil, commandErr
 	}
-	scriptBytes, sourceMap, smErr := assembleDashboardScripts(read)
+	scriptBytes, sourceMap, smErr := assembleDashboardScripts(readWithCaptureSerializationFor(snap, read))
 	if smErr != nil {
 		return nil, smErr
 	}

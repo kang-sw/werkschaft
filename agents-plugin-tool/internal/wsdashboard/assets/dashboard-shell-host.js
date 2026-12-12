@@ -262,6 +262,7 @@
     clearTimeout(ent.swapTimer);
     ent.f = f;
     ent.swapping = f.rid;
+    shCamBump(ent);
     delete ent.lateHash;
     shSend(ent, "swap", { rid: f.rid, path: f.path, hash: f.hash || "", anchor: anchor });
     ent.swapTimer = setTimeout(function () {
@@ -278,6 +279,7 @@
     if (anchor === undefined) anchor = window.WsShell.srcAnchor && window.WsShell.srcAnchor(f);
     var token = ent.swapToken = (ent.swapToken || 0) + 1;
     shSwapLoad(ent);
+    shCamBump(ent);
     ent.f = f;
     delete ent.lateHash;
     function navigate() {
@@ -301,12 +303,14 @@
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
+    shCamBump(ent);
   }
   function shSwapped(ent, m) {
     if (!ent.swapping || m.rid !== ent.swapping) return;
     if (!m.ok) { shSwapLoad(ent); return; }
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
+    shCamSync();
     if (ent !== shOn) return;
     ent.el.inert = false;
     shCompanionTarget(ent, true, true);
@@ -363,6 +367,7 @@
       } catch (e) { /* only safe or never-shown documents are discarded */ }
       shFrames.splice(shFrames.indexOf(ent), 1);
       if (shWant === ent) shWant = null;
+      shCamBump(ent);
       // A web card's native browser children are windows of their own: they
       // close with the frame, not with the document they were laid over.
       try { if (window.WsNativeBrowser) window.WsNativeBrowser.release(ent.el.contentWindow); } catch (e) { /* unloading */ }
@@ -392,8 +397,10 @@
     var ent = { el: el, f: f, head: null, title: "", pincol: false, dim: 0, y: 0, loaded: false, ready: false, settingsSent: false, shownSent: false };
     el.addEventListener("load", function () {
       if (shFrames.indexOf(ent) < 0) return;
+      var camFresh = !ent.ready;
       ent.loaded = true;
       ent.ready = true;
+      if (camFresh) shCamBump(ent);
       if (ent.lateHash !== undefined) {
         try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
         delete ent.lateHash;
@@ -664,6 +671,7 @@
   function shReload() {
     window.WsSceneryManager?.beginSwap();
     if (!shOn) return;
+    shCamBump(shOn);
     shOn.loaded = false;
     shOn.ready = false;
     shOn.settingsSent = false;
@@ -774,8 +782,3 @@
       }
     };
   }
-
-  var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({
-    window:window, document:doc, current:function () {return shOn;}, send:shSend, t:wsT
-  }) : null;
-  function shSceneryMessage(ent, m) { shScenery?.message(ent, m); }
