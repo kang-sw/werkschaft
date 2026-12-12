@@ -753,3 +753,493 @@ func TestCompanionChoicePendingOrdinarySwitchUnchanged(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 }
+
+func choiceColdFixture(t *testing.T, listing *choiceListing) (*switchTestEnv, State, *choiceTestSource) {
+	t.Helper()
+	return newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+		for _, harness := range []string{BackendClaude, BackendCodex} {
+			reg := regs[harness]
+			reg.Backend = &choiceColdBackend{switchTestBackend: reg.Backend.(*switchTestBackend), listing: listing}
+			regs[harness] = reg
+		}
+	})
+}
+
+func TestCompanionChoiceColdLegacyEfforts(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, raw, profile, model, effort, harness string
+		empty                                              bool
+	}{
+		{"settings_clear", "settings", "{\"model\":\"\"}", "", "", "low", BackendClaude, false},
+		{"settings_clear_explicit_profile", "settings", "{\"model\":\"\"}", "profile-model", "", "low", BackendClaude, false},
+		{"permission_clear", "settings/permission", "{\"model\":\"\",\"permission_level\":\"workdir-write\"}", "profile-model", "", "low", BackendClaude, false},
+		{"effort_only_empty", "settings", "{\"effort\":\"high\"}", "profile-model", "", "high", BackendClaude, true},
+		{"permission_effort_only", "settings/permission", "{\"effort\":\"high\",\"permission_level\":\"workdir-write\"}", "profile-model", "", "high", BackendClaude, true},
+		{"harness_default", "harness", "{\"harness\":\"codex\"}", "", "", "high", BackendCodex, false},
+		{"harness_concrete", "harness", "{\"harness\":\"codex\"}", "profile-model", "profile-model", "high", BackendCodex, false},
+		{"strict", "companion-choice", "{\"harness\":\"claude\",\"model\":\"\",\"effort\":\"high\"}", "profile-model", "", "high", BackendClaude, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listing := &choiceListing{efforts: []string{"low", "high"}}
+			env, st, src := choiceColdFixture(t, listing)
+			setChoiceProfileDefault(t, env, tc.harness, tc.profile, "high")
+			if tc.empty {
+				if _, err := env.runner.SetSettings(st.ID, ptr(""), ptr("")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			support := env.runner.companionChoices.Load()
+			delete(support.cache, tc.harness)
+			w := choicePost(t, env, st.ID, tc.action, tc.raw)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+			if listing.calls.Load() != 1 {
+				t.Fatalf("listings=%d", listing.calls.Load())
+			}
+			assertChoice(t, env, tc.model, tc.effort)
+			rec := env.diskRecord(st.ID)
+			if rec.Model != tc.model || rec.Effort != tc.effort || rec.Backend != tc.harness {
+				t.Fatalf("disk %+v", rec)
+			}
+			if tc.action == "settings/permission" {
+				c := env.runner.resident(st.ID)
+				level, _, err := env.runner.leadPermission(c.record(), c.dir)
+				if err != nil || level != PermissionWorkdirWrite {
+					t.Fatalf("permission %s %v", level, err)
+				}
+			}
+			// A subsequent save uses the one capability result.
+			w = choicePost(t, env, st.ID, "settings", "{\"effort\":\"low\"}")
+			if w.Code != 200 || listing.calls.Load() != 1 {
+				t.Fatalf("redundant discovery: %d calls=%d %s", w.Code, listing.calls.Load(), w.Body.String())
+			}
+			if src.saves == 0 {
+				t.Fatal("no durable selection")
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceColdRefusalPreservesSelection(t *testing.T) {
+	for _, kind := range []string{"no_lister", "failed", "empty", "cached_failed", "cached_empty", "unsupported", "partial"} {
+		t.Run(kind, func(t *testing.T) {
+			listing := &choiceListing{}
+			var env *switchTestEnv
+			var st State
+			var src *choiceTestSource
+			if kind == "no_lister" {
+				env, st, src = newChoiceTest(t)
+			} else {
+				env, st, src = choiceColdFixture(t, listing)
+			}
+			if _, err := env.runner.SetSettings(st.ID, ptr("prior"), ptr("low")); err != nil {
+				t.Fatal(err)
+			}
+			before := env.diskRecord(st.ID)
+			prior, priorChoice, active, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			support := env.runner.companionChoices.Load()
+			delete(support.cache, BackendClaude)
+			switch kind {
+			case "failed":
+				listing.err = errors.New("failed")
+			case "unsupported":
+				listing.efforts = []string{"low"}
+			case "partial":
+				listing.efforts, listing.err = []string{"high"}, errors.New("partial result")
+			case "cached_failed", "cached_empty":
+				entry := cachedChoices{at: support.opts.Now(), slotContext: support.choiceContext(BackendClaude, env.runner.opts.Backends[BackendClaude].Backend), binaryGeneration: binaryGeneration.Load()}
+				if kind == "cached_failed" {
+					entry.err = "failed"
+				}
+				support.cache[BackendClaude] = entry
+			}
+			w := choicePost(t, env, st.ID, "settings", "{\"model\":\"after\",\"effort\":\"high\"}")
+			if kind == "partial" {
+				if w.Code != 200 {
+					t.Fatalf("usable error discarded: %d %s", w.Code, w.Body.String())
+				}
+				assertChoice(t, env, "after", "high")
+				return
+			}
+			if w.Code != 400 {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+			if kind != "unsupported" && !strings.Contains(w.Body.String(), "supported efforts unavailable; refresh this harness's model choices") {
+				t.Fatal(w.Body.String())
+			}
+			after, afterChoice, afterActive, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil || after != prior || afterChoice != priorChoice || afterActive != active {
+				t.Fatalf("selection changed: %v", err)
+			}
+			if rec := env.diskRecord(st.ID); rec.Model != before.Model || rec.Effort != before.Effort || rec.Backend != before.Backend {
+				t.Fatalf("disk changed: %+v", rec)
+			}
+			want := int32(1)
+			if strings.HasPrefix(kind, "cached") || kind == "no_lister" {
+				want = 0
+			}
+			if listing.calls.Load() != want {
+				t.Fatalf("listings=%d want=%d", listing.calls.Load(), want)
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceColdDeniedDoesNotDiscover(t *testing.T) {
+	for _, kind := range []string{"native_auto", "invalid", "stale", "busy", "non_model", "ordinary", "preset", "provider", "unchanged", "unsupported"} {
+		t.Run(kind, func(t *testing.T) {
+			listing := &choiceListing{efforts: []string{"low", "high"}}
+			env, st, src := choiceColdFixture(t, listing)
+			delete(env.runner.companionChoices.Load().cache, BackendClaude)
+			action, raw := "settings", "{\"model\":\"new\",\"effort\":\"high\"}"
+			switch kind {
+			case "native_auto":
+				action, raw = "settings/permission", "{\"model\":\"new\",\"effort\":\"high\",\"permission_level\":\"workdir-write\",\"approval_strategy\":\"native_auto\"}"
+			case "invalid":
+				raw = "{\"model\":\"bad model\",\"effort\":\"high\"}"
+			case "stale":
+				src.id = "new-brain"
+			case "busy":
+				c := env.runner.resident(st.ID)
+				c.do(func() { c.compacting = true })
+				defer c.do(func() { c.compacting = false })
+			case "non_model":
+				raw = "{\"dashboard_control_access\":true}"
+			case "ordinary":
+				st = env.createLead(BackendClaude, LeadOptions{Model: "prior"})
+			case "preset":
+				action, raw = "companion-choice", "{\"preset\":\"auto\"}"
+			case "provider":
+				action, raw = "companion-choice", "{\"harness\":\"claude\",\"model\":\"new\",\"provider\":\"forbidden\",\"effort\":\"high\"}"
+			case "unchanged":
+				action, raw = "harness", "{\"harness\":\" claude \"}"
+			case "unsupported":
+				action, raw = "harness", "{\"harness\":\"missing-harness\"}"
+			}
+			w := choicePost(t, env, st.ID, action, raw)
+			if kind == "native_auto" && w.Code != 403 {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+			if listing.calls.Load() != 0 {
+				t.Fatalf("denied/unrelated intent discovered: %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceHarnessLegacyNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want       string
+		busy, closed, foreign bool
+	}{
+		{name: "empty", raw: "{\"harness\":\"\"}", want: "harness_unsupported"},
+		{name: "missing", raw: "{}", want: "harness_unsupported"},
+		{name: "unavailable", raw: "{\"harness\":\"missing-harness\"}", want: "harness_unsupported"},
+		{name: "same", raw: "{\"harness\":\" claude \"}", want: "harness_unchanged"},
+		{name: "busy_before_same", raw: "{\"harness\":\" claude \"}", busy: true, want: "conversation_busy"},
+		{name: "closed_before_empty", raw: "{\"harness\":\"\"}", closed: true, want: "the conversation is closed"},
+		{name: "foreign_before_empty", raw: "{\"harness\":\"\"}", foreign: true, want: "handed"},
+		{name: "padded", raw: "{\"harness\":\" codex \"}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, st, src := newChoiceTest(t)
+			before := env.diskRecord(st.ID)
+			c := env.runner.resident(st.ID)
+			c.do(func() { c.compacting = tc.busy; c.closed = tc.closed; c.foreignRow.Store(tc.foreign) })
+			defer c.do(func() { c.compacting = false; c.closed = false; c.foreignRow.Store(false) })
+			w := choicePost(t, env, st.ID, "harness", tc.raw)
+			if tc.want == "" {
+				if w.Code != 200 {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				if rec := env.diskRecord(st.ID); rec.Backend != BackendCodex {
+					t.Fatalf("%+v", rec)
+				}
+			} else {
+				if w.Code == 200 || !strings.Contains(w.Body.String(), tc.want) {
+					t.Fatalf("%d %s want %s", w.Code, w.Body.String(), tc.want)
+				}
+				if src.saves != 0 {
+					t.Fatal("rejection saved choice")
+				}
+				rec := env.diskRecord(st.ID)
+				if rec.Backend != before.Backend || rec.Model != before.Model || rec.Effort != before.Effort {
+					t.Fatalf("changed %+v", rec)
+				}
+			}
+		})
+	}
+}
+
+type choiceSerializedSource struct {
+	*choiceTestSource
+	mu     sync.Mutex
+	missed chan struct{}
+}
+
+func (s *choiceSerializedSource) WithCompanionWorkChoice(id string, apply func(func(string, *wsconfig.CompanionModelChoice) error) (State, error)) (State, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.choiceTestSource.WithCompanionWorkChoice(id, apply)
+	var miss *companionEffortMiss
+	if s.missed != nil && errors.As(err, &miss) {
+		select {
+		case s.missed <- struct{}{}:
+		default:
+		}
+	}
+	return st, err
+}
+
+func TestCompanionChoiceColdRetryRevalidatesOutsideLocks(t *testing.T) {
+	for _, kind := range []string{"success", "stale", "busy"} {
+		t.Run(kind, func(t *testing.T) {
+			listing := &choiceListing{efforts: []string{"low", "high"}}
+			env, st, src := choiceColdFixture(t, listing)
+			serialized := &choiceSerializedSource{choiceTestSource: src}
+			env.runner.SetCompanionPromptSource(serialized)
+			c := env.runner.resident(st.ID)
+			before := env.diskRecord(st.ID)
+			delete(env.runner.companionChoices.Load().cache, BackendClaude)
+			var lockHeld bool
+			listing.before = func(ctx context.Context) {
+				if !serialized.mu.TryLock() {
+					lockHeld = true
+					return
+				}
+				serialized.mu.Unlock()
+				// A round trip through the conversation must work during discovery.
+				done := make(chan struct{})
+				go func() {
+					c.do(func() {
+						switch kind {
+						case "stale":
+							src.id = "new-brain"
+						case "busy":
+							c.compacting = true
+						}
+					})
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-ctx.Done():
+				}
+			}
+			req := httptest.NewRequest(http.MethodPost, RoutePrefix+"/"+st.ID+"/settings", strings.NewReader("{\"model\":\"after\",\"effort\":\"high\"}"))
+			ctx, cancel := context.WithDeadline(req.Context(), wstestutil.Deadline(t, 0))
+			defer cancel()
+			req = req.WithContext(ctx)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			env.runner.Handler().ServeHTTP(w, req)
+			defer c.do(func() { c.compacting = false })
+			if lockHeld {
+				t.Fatal("lifecycle lock held during discovery")
+			}
+			if listing.calls.Load() != 1 {
+				t.Fatalf("listings=%d HTTP %d %s", listing.calls.Load(), w.Code, w.Body.String())
+			}
+			if kind == "success" {
+				if w.Code != 200 {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				assertChoice(t, env, "after", "high")
+			} else {
+				if w.Code != 409 {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				rec := env.diskRecord(st.ID)
+				if src.saves != 0 || rec.Model != before.Model || rec.Effort != before.Effort {
+					t.Fatal("failed revalidation mutated selection")
+				}
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceColdHarnessAuthority(t *testing.T) {
+	for _, user := range []bool{false, true} {
+		for _, strict := range []bool{false, true} {
+			t.Run(strings.Join([]string{map[bool]string{false: "automatic", true: "user"}[user], map[bool]string{false: "legacy", true: "strict"}[strict]}, "/"), func(t *testing.T) {
+				listing := &choiceListing{efforts: []string{"high"}}
+				env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+					claude := regs[BackendClaude]
+					claude.Permission = PermissionPolicy{LegacyDefault: PermissionReadOnly}
+					regs[BackendClaude] = claude
+					codex := regs[BackendCodex]
+					codex.Permission = PermissionPolicy{LegacyDefault: PermissionFull}
+					codex.Backend = &choiceColdBackend{switchTestBackend: codex.Backend.(*switchTestBackend), listing: listing}
+					regs[BackendCodex] = codex
+				})
+				setChoiceProfileDefault(t, env, BackendCodex, "target", "high")
+				delete(env.runner.companionChoices.Load().cache, BackendCodex)
+				before := env.diskRecord(st.ID)
+				var err error
+				if strict {
+					_, err = env.runner.setCompanionChoice(context.Background(), st.ID, companionChoiceRequest{Harness: ptr(BackendCodex), Model: ptr("target"), Effort: ptr("high")}, user)
+				} else {
+					_, err = env.runner.switchHarness(context.Background(), st.ID, HarnessSwitchSpec{Backend: BackendCodex}, user)
+				}
+				if user {
+					if err != nil || listing.calls.Load() != 1 {
+						t.Fatalf("user err=%v listings=%d", err, listing.calls.Load())
+					}
+					assertChoice(t, env, "target", "high")
+				} else {
+					var re *requestError
+					if !errors.As(err, &re) || re.status != 403 || listing.calls.Load() != 0 {
+						t.Fatalf("automatic err=%v listings=%d", err, listing.calls.Load())
+					}
+					if src.saves != 0 || env.diskRecord(st.ID).Backend != before.Backend {
+						t.Fatal("denied intent mutated selection")
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCompanionChoiceColdProviderSharesPickerFlight(t *testing.T) {
+	for _, provider := range []string{"", "openrouter"} {
+		t.Run(provider, func(t *testing.T) {
+			listing := &choiceListing{models: []ModelChoice{{ID: "shared", Efforts: []string{"high"}}}, efforts: []string{"high"}, entered: make(chan struct{}), release: make(chan struct{})}
+			backend := &choiceColdProvider{listing: listing}
+			env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+				backend.switchTestBackend = regs[BackendClaude].Backend.(*switchTestBackend)
+				reg := regs[BackendWerk]
+				reg.Backend, reg.ProcessKind = backend, ProcessExternal
+				regs[BackendWerk] = reg
+			})
+			serialized := &choiceSerializedSource{choiceTestSource: src, missed: make(chan struct{}, 1)}
+			env.runner.SetCompanionPromptSource(serialized)
+			support := env.runner.companionChoices.Load()
+			_, ready := support.pickerListing(BackendWerk, backend)
+			if ready {
+				t.Fatal("cold ordinary reader reported ready")
+			}
+			var release sync.Once
+			defer release.Do(func() { close(listing.release) })
+			wstestutil.WaitSignal(t, "ordinary provider listing started", listing.entered)
+			done := make(chan struct{})
+			var got State
+			var err error
+			go func() {
+				got, err = env.runner.setCompanionChoice(context.Background(), st.ID, companionChoiceRequest{Harness: ptr(BackendWerk), Provider: ptr(provider), Model: ptr("shared"), Effort: ptr("high")}, true)
+				close(done)
+			}()
+			wstestutil.WaitSignal(t, "Brain joined cold capability miss", serialized.missed)
+			release.Do(func() { close(listing.release) })
+			wstestutil.WaitSignal(t, "Brain provider choice finished", done)
+			if err != nil || got.Provider != provider || got.Effort != "high" {
+				t.Fatalf("state %+v err %v", got, err)
+			}
+			if listing.calls.Load() != 1 {
+				t.Fatalf("parallel provider listing: %d", listing.calls.Load())
+			}
+			_, choice, active, err := wsconfig.CompanionWorkSelection(env.runner.opts.Config)
+			if err != nil || !active || choice.Provider != provider {
+				t.Fatalf("raw provider changed: %+v %v", choice, err)
+			}
+			if rec := env.diskRecord(st.ID); rec.Provider != provider {
+				t.Fatalf("disk %+v", rec)
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceColdCanceledWait(t *testing.T) {
+	for _, provider := range []bool{false, true} {
+		t.Run(map[bool]string{false: "harness", true: "provider"}[provider], func(t *testing.T) {
+			listing := &choiceListing{efforts: []string{"high"}, entered: make(chan struct{}), release: make(chan struct{})}
+			backend := &choiceColdProvider{listing: listing}
+			env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+				if provider {
+					backend.switchTestBackend = regs[BackendClaude].Backend.(*switchTestBackend)
+					reg := regs[BackendWerk]
+					reg.Backend, reg.ProcessKind = backend, ProcessExternal
+					regs[BackendWerk] = reg
+				} else {
+					reg := regs[BackendClaude]
+					reg.Backend = &choiceColdBackend{switchTestBackend: reg.Backend.(*switchTestBackend), listing: listing}
+					regs[BackendClaude] = reg
+				}
+			})
+			support := env.runner.companionChoices.Load()
+			delete(support.cache, BackendClaude)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var release sync.Once
+			defer release.Do(func() { close(listing.release) })
+			done := make(chan struct{})
+			var err error
+			harness := BackendClaude
+			if provider {
+				harness = BackendWerk
+			}
+			go func() {
+				_, err = env.runner.setCompanionChoice(ctx, st.ID, companionChoiceRequest{Harness: ptr(harness), Model: ptr("shared"), Effort: ptr("high")}, true)
+				close(done)
+			}()
+			wstestutil.WaitSignal(t, "listing started", listing.entered)
+			cancel()
+			wstestutil.WaitSignal(t, "canceled request returned", done)
+			if !errors.Is(err, context.Canceled) || src.saves != 0 {
+				t.Fatalf("cancellation saved selection: %v", err)
+			}
+			// The outstanding ordinary flight remains the only listing.
+			if provider {
+				support.pickerListing(BackendWerk, backend)
+			}
+			if listing.calls.Load() != 1 {
+				t.Fatalf("listings=%d", listing.calls.Load())
+			}
+			release.Do(func() { close(listing.release) })
+			wstestutil.Wait(t, "listing released", func() (bool, string) {
+				if provider {
+					support.pickerMu.Lock()
+					defer support.pickerMu.Unlock()
+					return !support.pickerBusy[BackendWerk], "provider busy"
+				}
+				support.choicesMu.Lock()
+				defer support.choicesMu.Unlock()
+				return support.listings[BackendClaude] == nil, "harness busy"
+			})
+		})
+	}
+}
+
+func TestCompanionChoiceColdRetryRechecksPermission(t *testing.T) {
+	listing := &choiceListing{efforts: []string{"high"}}
+	env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+		reg := regs[BackendCodex]
+		reg.Backend = &choiceColdBackend{switchTestBackend: reg.Backend.(*switchTestBackend), listing: listing}
+		reg.PermissionLevels = []PermissionLevel{PermissionReadOnly}
+		reg.Permission = PermissionPolicy{NativeModes: map[PermissionLevel]string{PermissionReadOnly: "read-only"}, LegacyDefault: PermissionReadOnly}
+		regs[BackendCodex] = reg
+	})
+	setChoiceProfileDefault(t, env, BackendCodex, "target", "high")
+	delete(env.runner.companionChoices.Load().cache, BackendCodex)
+	c := env.runner.resident(st.ID)
+	var permissionErr error
+	listing.before = func(context.Context) {
+		c.do(func() { permissionErr = c.setPermissionSelection(PermissionFull, "", true, true) })
+	}
+	w := choicePost(t, env, st.ID, "harness", "{\"harness\":\"codex\"}")
+	if permissionErr != nil {
+		t.Fatal(permissionErr)
+	}
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "not supported on codex") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if listing.calls.Load() != 1 || src.saves != 0 {
+		t.Fatalf("listings=%d saves=%d", listing.calls.Load(), src.saves)
+	}
+	if rec := env.diskRecord(st.ID); rec.Backend != BackendClaude || rec.Model != "sonnet" || rec.Effort != "low" {
+		t.Fatalf("choice changed %+v", rec)
+	}
+}

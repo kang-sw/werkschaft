@@ -161,6 +161,7 @@ type Support struct {
 	pickerMu    sync.Mutex
 	pickerCache map[string]cachedChoices
 	pickerBusy  map[string]bool
+	pickerDone  map[string]chan struct{}
 }
 
 type cachedChoices struct {
@@ -773,6 +774,11 @@ func (s *Support) pickers(skip map[string]bool) (out []SupportHarness, pending b
 // (one at a time per harness), detached from any request, bounded by
 // choicesTimeout.
 func (s *Support) pickerListing(name string, lister ChoiceLister) (cachedChoices, bool) {
+	c, have, _ := s.pickerListingFlight(name, lister)
+	return c, have
+}
+
+func (s *Support) pickerListingFlight(name string, lister ChoiceLister) (cachedChoices, bool, <-chan struct{}) {
 	s.pickerMu.Lock()
 	defer s.pickerMu.Unlock()
 	if s.pickerCache == nil {
@@ -786,8 +792,13 @@ func (s *Support) pickerListing(name string, lister ChoiceLister) (cachedChoices
 	generation := binaryGeneration.Load()
 	c, have := s.pickerCache[name]
 	have = have && c.revision == revision && c.binaryGeneration == generation
+	if s.pickerDone == nil {
+		s.pickerDone = map[string]chan struct{}{}
+	}
 	if (!have || !c.fresh(s.opts.Now())) && !s.pickerBusy[name] {
 		s.pickerBusy[name] = true
+		done := make(chan struct{})
+		s.pickerDone[name] = done
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), choicesTimeout)
 			models, efforts, err := lister.Choices(ctx)
@@ -799,10 +810,12 @@ func (s *Support) pickerListing(name string, lister ChoiceLister) (cachedChoices
 			s.pickerMu.Lock()
 			s.pickerCache[name] = entry
 			s.pickerBusy[name] = false
+			delete(s.pickerDone, name)
+			close(done)
 			s.pickerMu.Unlock()
 		}()
 	}
-	return c, have
+	return c, have, s.pickerDone[name]
 }
 
 // Store reads the store's conversation and the current selection, without

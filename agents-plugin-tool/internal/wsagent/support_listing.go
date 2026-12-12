@@ -94,7 +94,7 @@ func (s *Support) harnessChoices(ctx context.Context, harness string, backend Ba
 		slot := s.choiceContext(harness, backend)
 		revision := s.choiceRev[harness]
 		if reported, ok := cl.(sessionChoiceLister); ok {
-			if models, efforts := reported.sessionChoices(); len(models) > 0 {
+			if models, efforts := reported.sessionChoices(); len(models) > 0 || efforts != nil {
 				s.choicesMu.Unlock()
 				return cachedChoices{models: models, efforts: efforts}, true
 			}
@@ -163,5 +163,38 @@ func (s *Support) harnessChoices(ctx context.Context, harness string, backend Ba
 		close(flight.done)
 		s.choicesMu.Unlock()
 		return entry, valid
+	}
+}
+
+// waitPickerListing joins exactly the flight used by nonblocking picker readers.
+// It is used only after explicit Brain admission reports a capability miss, with
+// no lifecycle, conversation or configuration lock held.
+func (s *Support) waitPickerListing(ctx context.Context, harness string, lister ChoiceLister) {
+	_, _, done := s.pickerListingFlight(harness, lister)
+	if done == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, choicesTimeout)
+	defer cancel()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// waitCompanionHarnessChoices keeps explicit requests cancellable even when
+// they own the existing synchronous listing. The underlying flight retains its
+// usual detached timeout and remains shared with ordinary selector callers.
+func (s *Support) waitCompanionHarnessChoices(ctx context.Context, harness string, backend Backend, lister ChoiceLister) {
+	ctx, cancel := context.WithTimeout(ctx, choicesTimeout)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.harnessChoices(ctx, harness, backend, lister, true)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }

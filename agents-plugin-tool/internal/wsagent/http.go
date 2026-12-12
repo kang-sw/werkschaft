@@ -393,18 +393,20 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		var st State
 		if err == nil {
-			st, err = r.companionChoiceAct(id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+			st, err = r.companionChoiceAct(req.Context(), id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
+				}
+				if save != nil && (body.Model != nil || body.Effort != nil) {
+					if err := c.checkCompanionPermission(body, level, strategy, ack, true, true); err != nil {
+						return err
+					}
 				}
 				commit, err := c.prepareCompanionSettings(body.Model, body.Effort, save)
 				if err != nil {
 					return err
 				}
 				if save != nil && (body.Model != nil || body.Effort != nil) {
-					if err := c.checkCompanionPermission(body, level, strategy, ack, true); err != nil {
-						return err
-					}
 					if err := commit(); err != nil {
 						return err
 					}
@@ -480,18 +482,20 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		var st State
 		if err == nil {
-			st, err = r.companionChoiceAct(id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+			st, err = r.companionChoiceAct(req.Context(), id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
+				}
+				if save != nil && (body.Model != nil || body.Effort != nil) {
+					if err := c.checkCompanionPermission(body, "", "", false, false, local && own); err != nil {
+						return err
+					}
 				}
 				commit, err := c.prepareCompanionSettings(body.Model, body.Effort, save)
 				if err != nil {
 					return err
 				}
 				if save != nil && (body.Model != nil || body.Effort != nil) {
-					if err := c.checkCompanionPermission(body, "", "", false, false); err != nil {
-						return err
-					}
 					if err := commit(); err != nil {
 						return err
 					}

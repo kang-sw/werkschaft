@@ -1,9 +1,12 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -219,4 +222,251 @@ func TestCompanionChoiceProviderRequiresConcreteModel(t *testing.T) {
 	if rec := env.diskRecord(st.ID); rec.Backend != BackendClaude || rec.Model != "before" {
 		t.Fatalf("provider refusal changed record: %+v", rec)
 	}
+}
+
+// choiceListing is a controllable listing shared by normal and provider fixtures.
+type choiceListing struct {
+	calls   atomic.Int32
+	models  []ModelChoice
+	efforts []string
+	err     error
+	entered chan struct{}
+	release chan struct{}
+	before  func(context.Context)
+}
+
+func (l *choiceListing) list(ctx context.Context) ([]ModelChoice, []string, error) {
+	l.calls.Add(1)
+	if l.entered != nil {
+		close(l.entered)
+	}
+	if l.before != nil {
+		l.before(ctx)
+	}
+	if l.release != nil {
+		select {
+		case <-l.release:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+	return l.models, l.efforts, l.err
+}
+
+type choiceColdBackend struct {
+	*switchTestBackend
+	listing *choiceListing
+}
+
+var _ ChoiceLister = (*choiceColdBackend)(nil)
+
+func (*choiceColdBackend) Executable() string { return "" }
+func (b *choiceColdBackend) Choices(ctx context.Context) ([]ModelChoice, []string, error) {
+	return b.listing.list(ctx)
+}
+
+type choiceColdProvider struct {
+	choiceProviderBackend
+	listing                 *choiceListing
+	refreshCalls, refreshed int
+}
+
+func (b *choiceColdProvider) Choices(ctx context.Context) ([]ModelChoice, []string, error) {
+	return b.listing.list(ctx)
+}
+func (b *choiceColdProvider) refreshModelEfforts(models []ModelChoice) []ModelChoice {
+	b.refreshCalls++
+	b.refreshed += len(models)
+	return models
+}
+
+type choiceReportedBackend struct {
+	choiceColdBackend
+	models  []ModelChoice
+	efforts []string
+}
+
+func (b *choiceReportedBackend) sessionChoices() ([]ModelChoice, []string) {
+	return b.models, b.efforts
+}
+
+func TestCompanionChoiceUnknownReadKeepsAdmittedChoice(t *testing.T) {
+	for _, kind := range []string{"absent", "failed", "empty", "usable_error", "restricted", "reported_efforts", "unknown_model_efforts"} {
+		t.Run(kind, func(t *testing.T) {
+			listing := &choiceListing{}
+			backend := &choiceReportedBackend{}
+			backend.listing = listing
+			env, _, _ := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+				reg := regs[BackendCodex]
+				backend.switchTestBackend = reg.Backend.(*switchTestBackend)
+				reg.Backend = backend
+				regs[BackendCodex] = reg
+			})
+			support := env.runner.companionChoices.Load()
+			delete(support.cache, BackendCodex)
+			choice := wsconfig.CompanionModelChoice{Harness: BackendCodex, Model: "accepted", Effort: "high"}
+			if err := wsconfig.SaveCompanionWorkChoice(env.runner.opts.Config, "", &choice); err != nil {
+				t.Fatal(err)
+			}
+			entry := cachedChoices{slotContext: support.choiceContext(BackendCodex, backend), binaryGeneration: binaryGeneration.Load()}
+			switch kind {
+			case "failed":
+				entry.err = "listing failed"
+			case "usable_error":
+				entry.err, entry.efforts = "partial listing", []string{"high"}
+			case "restricted":
+				entry.efforts = []string{"low"}
+			case "reported_efforts":
+				backend.efforts = []string{"high"}
+			}
+			if kind != "absent" {
+				support.cache[BackendCodex] = entry
+			}
+			got := env.runner.ResolveCompanionWork(env.runner.opts.Config, "medium")
+			if kind == "restricted" {
+				if got.Direct || got.FallbackReason == "" {
+					t.Fatalf("restriction lost: %+v", got)
+				}
+			} else if !got.Direct || got.Model != "accepted" || got.Effort != "high" || got.FallbackReason != "" {
+				t.Fatalf("unknown invalidated admitted choice: %+v", got)
+			}
+			// Locked import validation never starts discovery, even on a miss.
+			_ = env.runner.ValidateCompanionModelChoice(choice)
+			if listing.calls.Load() != 0 {
+				t.Fatal("read/import discovered models")
+			}
+			assertChoice(t, env, "accepted", "high")
+		})
+	}
+}
+
+func TestCompanionChoiceProviderImplicitCapabilitiesAndLookupCost(t *testing.T) {
+	for _, rowProvider := range []string{"", "openrouter"} {
+		for _, restriction := range []string{"thinking", "efforts"} {
+			t.Run(fmt.Sprintf("%q/%s", rowProvider, restriction), func(t *testing.T) {
+				backend := &choiceColdProvider{}
+				env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
+					reg := regs[BackendWerk]
+					reg.Backend, reg.ProcessKind = backend, ProcessExternal
+					regs[BackendWerk] = reg
+				})
+				support := NewSupport(SupportOptions{Runner: env.runner, Dir: env.dir, DeferLoad: true})
+				thinking := false
+				models := make([]ModelChoice, 1024)
+				for i := range models {
+					models[i] = ModelChoice{ID: fmt.Sprintf("other-%d", i)}
+				}
+				models[1022] = ModelChoice{ID: "shared", Provider: rowProvider, Efforts: []string{"low"}}
+				if restriction == "thinking" {
+					models[1022].Thinking = &thinking
+				}
+				models[1023] = ModelChoice{ID: "shared", Provider: "local/lab", Efforts: []string{"high"}}
+				support.pickerCache = map[string]cachedChoices{BackendWerk: {models: models, efforts: []string{"low", "high"}, binaryGeneration: binaryGeneration.Load()}}
+				for _, provider := range []string{"", "openrouter", "local/lab"} {
+					choice := wsconfig.CompanionModelChoice{Harness: BackendWerk, Model: "shared", Provider: provider, Effort: "high"}
+					err := env.runner.ValidateCompanionModelChoice(choice)
+					if (err == nil) != (provider == "local/lab") {
+						t.Fatalf("provider %q: %v", provider, err)
+					}
+				}
+				if backend.refreshCalls != 3 || backend.refreshed != 3 {
+					t.Fatalf("refreshed entire catalog: %d calls, %d rows", backend.refreshCalls, backend.refreshed)
+				}
+				choice := wsconfig.CompanionModelChoice{Harness: BackendWerk, Model: "shared", Provider: "openrouter"}
+				if err := wsconfig.SaveCompanionWorkChoice(env.runner.opts.Config, "", &choice); err != nil {
+					t.Fatal(err)
+				}
+				backend.refreshCalls, backend.refreshed = 0, 0
+				for i := 0; i < 100; i++ {
+					if got := env.runner.ResolveCompanionWork(env.runner.opts.Config, "medium"); !got.Direct || got.Provider != "openrouter" {
+						t.Fatalf("%+v", got)
+					}
+				}
+				if backend.refreshCalls != 0 {
+					t.Fatal("empty effort scanned capability rows")
+				}
+			})
+		}
+	}
+}
+
+type choiceLearnedProvider struct {
+	choiceProviderBackend
+	werk WerkBackend
+}
+
+func (b *choiceLearnedProvider) refreshModelEfforts(models []ModelChoice) []ModelChoice {
+	return b.werk.refreshModelEfforts(models)
+}
+
+func TestCompanionChoiceProviderRetainsMissingRowCapabilities(t *testing.T) {
+	backend := &choiceLearnedProvider{werk: WerkBackend{efforts: newWerkEffortCache()}}
+	env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
+		reg := regs[BackendWerk]
+		reg.Backend, reg.ProcessKind = backend, ProcessExternal
+		regs[BackendWerk] = reg
+	})
+	support := NewSupport(SupportOptions{Runner: env.runner, Dir: env.dir, DeferLoad: true})
+	backend.werk.learnEfforts("openrouter", "chosen", []string{"low"})
+	for _, kind := range []string{"matching", "failed", "other_model", "other_provider", "unknown_listing", "thinking_false"} {
+		t.Run(kind, func(t *testing.T) {
+			entry := cachedChoices{efforts: werkEfforts, binaryGeneration: binaryGeneration.Load()}
+			noThinking := false
+			switch kind {
+			case "matching":
+				entry.models = []ModelChoice{{ID: "chosen", Provider: "openrouter"}}
+			case "failed":
+				entry.err = "provider temporarily unavailable"
+			case "other_model":
+				entry.models = []ModelChoice{{ID: "other"}}
+			case "other_provider":
+				entry.models = []ModelChoice{{ID: "chosen", Provider: "local/lab", Efforts: []string{"high"}}}
+			case "unknown_listing":
+				entry.efforts = nil
+			case "thinking_false":
+				entry.models = []ModelChoice{{ID: "chosen", Thinking: &noThinking}}
+			}
+			support.pickerCache = map[string]cachedChoices{BackendWerk: entry}
+			for _, provider := range []string{"", "openrouter"} {
+				choice := wsconfig.CompanionModelChoice{Harness: BackendWerk, Provider: provider, Model: "chosen", Effort: "high"}
+				if err := env.runner.ValidateCompanionModelChoice(choice); err == nil {
+					t.Fatalf("incompatible high admitted for %q; actual %q", provider, backend.werk.normalizeEffort(provider, "chosen", "high"))
+				}
+				choice.Effort = "low"
+				err := env.runner.ValidateCompanionModelChoice(choice)
+				if kind == "thinking_false" {
+					if err == nil {
+						t.Fatal("thinking=false ignored")
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceReportedEffortsAvailableOutsideCache(t *testing.T) {
+	listing := &choiceListing{}
+	backend := &choiceReportedBackend{efforts: []string{"high"}}
+	backend.listing = listing
+	env, st, _ := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+		reg := regs[BackendClaude]
+		backend.switchTestBackend = reg.Backend.(*switchTestBackend)
+		reg.Backend = backend
+		regs[BackendClaude] = reg
+	})
+	support := env.runner.companionChoices.Load()
+	delete(support.cache, BackendClaude)
+	entry, valid := support.harnessChoices(context.Background(), BackendClaude, backend, backend, true)
+	if !valid || len(entry.efforts) != 1 || entry.efforts[0] != "high" {
+		t.Fatalf("report ignored: %+v %v", entry, valid)
+	}
+	if _, err := env.runner.SetSettings(st.ID, ptr("reported"), ptr("high")); err != nil {
+		t.Fatal(err)
+	}
+	if listing.calls.Load() != 0 {
+		t.Fatal("reported capabilities triggered discovery")
+	}
+	assertChoice(t, env, "reported", "high")
 }

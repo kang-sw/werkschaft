@@ -22,19 +22,57 @@ type CompanionWorkChoiceSource interface {
 
 // companionChoiceAct leaves isolated runners and ordinary conversations on
 // their existing path. The optional runtime owns the active Brain identity.
-func (r *Runner) companionChoiceAct(id string, changing bool, fn func(*conv, func(string, *wsconfig.CompanionModelChoice) error) error) (State, error) {
-	apply := func(save func(string, *wsconfig.CompanionModelChoice) error) (State, error) {
-		return r.act(id, func(c *conv) error { return fn(c, save) })
+func (r *Runner) companionChoiceAct(ctx context.Context, id string, changing bool, fn func(*conv, func(string, *wsconfig.CompanionModelChoice) error) error) (State, error) {
+	run := func() (State, error) {
+		apply := func(save func(string, *wsconfig.CompanionModelChoice) error) (State, error) {
+			return r.act(id, func(c *conv) error { return fn(c, save) })
+		}
+		if changing {
+			if rec, ok := r.memoryRecordOf(id); ok && rec.CompanionRole == companionRoleWork {
+				if source, ok := r.companionPromptSource().(CompanionWorkChoiceSource); ok {
+					return source.WithCompanionWorkChoice(id, apply)
+				}
+			}
+		}
+		return apply(nil)
 	}
-	if changing {
-		if rec, ok := r.memoryRecordOf(id); ok && rec.CompanionRole == companionRoleWork {
-			if source, ok := r.companionPromptSource().(CompanionWorkChoiceSource); ok {
-				return source.WithCompanionWorkChoice(id, apply)
+	st, err := run()
+	var miss *companionEffortMiss
+	if !errors.As(err, &miss) {
+		return st, err
+	}
+	// The first attempt has left both the lifecycle lock and conversation loop.
+	// Retry the entire request once, including identity and permission admission.
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return State{}, err
+	}
+	if support := r.companionChoices.Load(); support != nil {
+		backend := r.opts.Backends[miss.harness].Backend
+		if lister, ok := backend.(ChoiceLister); ok {
+			if _, provider := backend.(leadProviderAdmitter); provider {
+				support.waitPickerListing(ctx, miss.harness, lister)
+			} else {
+				support.waitCompanionHarnessChoices(ctx, miss.harness, backend, lister)
 			}
 		}
 	}
-	return apply(nil)
+	if err := ctx.Err(); err != nil {
+		return State{}, err
+	}
+	return run()
 }
+
+// A typed cache miss allows explicit requests to discover capabilities after
+// leaving locks. The exported validator only returns it and remains cache-only.
+type companionEffortMiss struct {
+	error
+	harness string
+}
+
+func (e *companionEffortMiss) Unwrap() error { return e.error }
 
 // ValidateCompanionModelChoice is safe within a config transaction: cached
 // capability reads and lead admission only, with no model discovery or config
@@ -61,7 +99,7 @@ func (r *Runner) validateCompanionChoice(choice wsconfig.CompanionModelChoice, r
 	known, supported := r.companionEffortSupported(choice)
 	if choice.Effort != "" {
 		if !known && requireEffort {
-			return badRequest("supported efforts unavailable; refresh this harness's model choices")
+			return &companionEffortMiss{error: badRequest("supported efforts unavailable; refresh this harness's model choices"), harness: choice.Harness}
 		}
 		if known && !supported {
 			return badRequest("effort %q is not supported for %s/%s", choice.Effort, choice.Harness, choice.Model)
@@ -71,18 +109,33 @@ func (r *Runner) validateCompanionChoice(choice wsconfig.CompanionModelChoice, r
 }
 
 func (r *Runner) companionEffortSupported(choice wsconfig.CompanionModelChoice) (bool, bool) {
+	if choice.Effort == "" {
+		return true, true
+	}
 	models, efforts, known := r.companionCachedChoices(choice.Harness)
+	// A selected model can have learned capabilities even when a failed or
+	// partial listing omits its row. Refresh exactly that provider/model.
+	selected := ModelChoice{ID: choice.Model, Provider: choice.Provider}
 	for _, model := range models {
-		providerMatch := model.Provider == choice.Provider || (choice.Harness == BackendWerk && choice.Provider == "" && model.Provider == "openrouter")
-		if model.ID != choice.Model || !providerMatch {
-			continue
+		providerMatch := model.Provider == choice.Provider
+		if choice.Harness == BackendWerk {
+			implicit := func(provider string) bool { return provider == "" || provider == "openrouter" }
+			providerMatch = providerMatch || (implicit(model.Provider) && implicit(choice.Provider))
 		}
-		if model.Thinking != nil && !*model.Thinking {
-			efforts, known = nil, true
-		} else if model.Efforts != nil {
-			efforts, known = model.Efforts, true
+		if model.ID == choice.Model && providerMatch {
+			selected = model
+			break
 		}
-		break
+	}
+	if refresh, ok := r.opts.Backends[choice.Harness].Backend.(interface {
+		refreshModelEfforts([]ModelChoice) []ModelChoice
+	}); ok {
+		selected = refresh.refreshModelEfforts([]ModelChoice{selected})[0]
+	}
+	if selected.Thinking != nil && !*selected.Thinking {
+		efforts, known = nil, true
+	} else if selected.Efforts != nil {
+		efforts, known = selected.Efforts, true
 	}
 	return known, choice.Effort == "" || slices.Contains(efforts, choice.Effort)
 }
@@ -91,7 +144,7 @@ func (r *Runner) companionCachedChoices(harness string) ([]ModelChoice, []string
 	backend := r.opts.Backends[harness].Backend
 	if src, ok := backend.(sessionChoiceLister); ok {
 		if models, efforts := src.sessionChoices(); len(models) != 0 || efforts != nil {
-			return models, efforts, true
+			return models, efforts, efforts != nil
 		}
 	}
 	if support := r.companionChoices.Load(); support != nil {
@@ -111,13 +164,7 @@ func (r *Runner) companionCachedChoices(harness string) ([]ModelChoice, []string
 			support.pickerMu.Unlock()
 		}
 		if valid {
-			models := entry.models
-			if refresh, ok := backend.(interface {
-				refreshModelEfforts([]ModelChoice) []ModelChoice
-			}); ok {
-				models = refresh.refreshModelEfforts(models)
-			}
-			return models, entry.efforts, true
+			return entry.models, entry.efforts, entry.efforts != nil
 		}
 	}
 	// Claude's vocabulary is static and performs no I/O.
@@ -146,7 +193,7 @@ func (c *conv) prepareCompanionSettings(model, effort *string, save func(string,
 		choice.Effort = *effort
 	}
 	if model != nil && choice.Model != rec.Model && effort == nil {
-		if _, supported := c.r.companionEffortSupported(choice); !supported {
+		if known, supported := c.r.companionEffortSupported(choice); known && !supported {
 			choice.Effort = ""
 		}
 	}
@@ -154,6 +201,10 @@ func (c *conv) prepareCompanionSettings(model, effort *string, save func(string,
 }
 
 func (c *conv) prepareCompanionChoice(ctx context.Context, preset string, choice wsconfig.CompanionModelChoice, save func(string, *wsconfig.CompanionModelChoice) error, user bool) (func() error, error) {
+	return c.prepareCompanionChoiceTarget(ctx, preset, choice, save, user, nil)
+}
+
+func (c *conv) prepareCompanionChoiceTarget(ctx context.Context, preset string, choice wsconfig.CompanionModelChoice, save func(string, *wsconfig.CompanionModelChoice) error, user bool, target *harnessTarget) (func() error, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -166,6 +217,17 @@ func (c *conv) prepareCompanionChoice(ctx context.Context, preset string, choice
 	}
 	if c.isForeign() || rec.handedOff() {
 		return nil, errHandedOff
+	}
+	if choice.Harness != rec.Backend && target == nil {
+		// Syntax, target admission and permission denial precede discovery.
+		if err := wsconfig.ValidateCompanionModelChoice(choice); err != nil {
+			return nil, badRequest("%v", err)
+		}
+		var err error
+		target, err = c.prepareHarnessTarget(ctx, HarnessSwitchSpec{Backend: choice.Harness, Model: choice.Model, Effort: choice.Effort, Provider: choice.Provider}, user, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if preset == "" {
 		if err := c.r.ValidateCompanionModelChoice(choice); err != nil {
@@ -181,8 +243,9 @@ func (c *conv) prepareCompanionChoice(ctx context.Context, preset string, choice
 		return save("", &choice)
 	}
 	if choice.Harness != rec.Backend {
-		spec := HarnessSwitchSpec{Backend: choice.Harness, Model: choice.Model, Effort: choice.Effort, Provider: choice.Provider}
-		return func() error { return c.switchHarnessWithCommit(ctx, spec, user, persist) }, nil
+		target.model, target.effort, target.provider = choice.Model, choice.Effort, choice.Provider
+		target.commitChoice = persist
+		return func() error { return c.switchHarnessTarget(target) }, nil
 	}
 	return func() error {
 		dirtyModel, dirtyEffort := c.dirtyModel, c.dirtyEffort
@@ -260,7 +323,7 @@ func (r *Runner) setCompanionChoice(ctx context.Context, id string, req companio
 			choice.Effort = *req.Effort
 		}
 	}
-	return r.companionChoiceAct(id, true, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+	return r.companionChoiceAct(ctx, id, true, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 		if save == nil {
 			return badRequest("companion choice requires the active Brain runtime")
 		}
@@ -283,13 +346,13 @@ func (r *Runner) setCompanionChoice(ctx context.Context, id string, req companio
 
 // checkCompanionPermission preflights mixed Brain requests before the choice
 // commit. Ordinary requests continue through the existing setters unchanged.
-func (c *conv) checkCompanionPermission(body settingsRequest, level PermissionLevel, strategy ApprovalStrategy, ack, common bool) error {
+func (c *conv) checkCompanionPermission(body settingsRequest, level PermissionLevel, strategy ApprovalStrategy, ack, common, user bool) error {
 	rec := c.record()
 	if common {
 		if strategy == ApprovalStrategyNativeAuto {
 			// A Brain is never a plain hosted lead. Reuse the setter's
 			// pre-mutation refusal so mixed requests retain its status/order.
-			return c.setPermissionSelection(level, strategy, true, ack)
+			return c.setPermissionSelection(level, strategy, user, ack)
 		}
 		if !c.r.supportsLeadPermission(rec.Backend, level) {
 			return badRequest("permission_level %q is not supported on %s", level, rec.Backend)
@@ -298,14 +361,14 @@ func (c *conv) checkCompanionPermission(body settingsRequest, level PermissionLe
 		if err != nil {
 			return err
 		}
-		return authorizePermission(current, level, true, ack)
+		return authorizePermission(current, level, user, ack)
 	}
 	if body.PermissionMode == nil {
 		return nil
 	}
 	mode := *body.PermissionMode
 	if admitter, ok := c.r.opts.Backends[rec.Backend].Backend.(nativeModeAdmitter); ok {
-		if err := admitter.admitNativeMode(rec, mode, true); err != nil {
+		if err := admitter.admitNativeMode(rec, mode, user); err != nil {
 			return err
 		}
 	}
@@ -319,7 +382,7 @@ func (c *conv) checkCompanionPermission(body settingsRequest, level PermissionLe
 			return badRequest("native permission mode has no common intent mapping")
 		}
 		if source == "explicit" && next != current {
-			return authorizePermission(current, next, true, false)
+			return authorizePermission(current, next, user, false)
 		}
 	}
 	return nil

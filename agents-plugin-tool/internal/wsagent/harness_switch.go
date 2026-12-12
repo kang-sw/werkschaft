@@ -58,33 +58,21 @@ func (r *Runner) switchHarness(ctx context.Context, id string, spec HarnessSwitc
 			return State{}, err
 		}
 	}
-	return r.companionChoiceAct(id, true, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+	return r.companionChoiceAct(ctx, id, true, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 		if save == nil {
 			return c.switchHarness(ctx, spec, user)
 		}
-		if spec.Backend == c.record().Backend {
-			return ErrHarnessUnchanged
-		}
-		rp, err := r.resolve(LeadProfileFor(spec.Backend, r.opts.Backends), c.record().Root)
+		target, err := c.prepareHarnessTarget(ctx, spec, user, false)
 		if err != nil {
 			return err
 		}
-		choice := wsconfig.CompanionModelChoice{Harness: spec.Backend, Model: spec.Model, Effort: spec.Effort, Provider: spec.Provider}
-		if choice.Model == "" {
-			choice.Model = rp.Definition.Model
-		}
-		if choice.Effort == "" {
-			choice.Effort = rp.Definition.Effort
-		}
-		if choice.Provider == "" {
-			choice.Provider = rp.Definition.Provider
-		}
+		choice := wsconfig.CompanionModelChoice{Harness: target.backend, Model: target.model, Effort: target.effort, Provider: target.provider}
 		if spec.Effort == "" {
-			if _, supported := r.companionEffortSupported(choice); !supported {
+			if known, supported := r.companionEffortSupported(choice); known && !supported {
 				choice.Effort = ""
 			}
 		}
-		commit, err := c.prepareCompanionChoice(ctx, "", choice, save, user)
+		commit, err := c.prepareCompanionChoiceTarget(ctx, "", choice, save, user, target)
 		if err != nil {
 			return err
 		}
@@ -97,67 +85,78 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 }
 
 func (c *conv) switchHarnessWithCommit(ctx context.Context, spec HarnessSwitchSpec, user bool, commitChoice func() error) error {
+	target, err := c.prepareHarnessTarget(ctx, spec, user, commitChoice != nil)
+	if err != nil {
+		return err
+	}
+	target.commitChoice = commitChoice
+	return c.switchHarnessTarget(target)
+}
+
+// prepareHarnessTarget retains legacy preflight ordering and resolves once,
+// before a canonical request may leave the conversation for capability discovery.
+func (c *conv) prepareHarnessTarget(ctx context.Context, spec HarnessSwitchSpec, user, exact bool) (*harnessTarget, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	rec := c.record()
 	if c.closed || rec.ClosedAt != "" || rec.handedOff() {
-		return endedError(rec)
+		return nil, endedError(rec)
 	}
 	if c.isForeign() {
-		return errHandedOff
+		return nil, errHandedOff
 	}
 	if !rec.Lead {
-		return ErrHarnessUnsupported
+		return nil, ErrHarnessUnsupported
 	}
 	if c.switchBusy(rec) {
-		return ErrConversationBusy
+		return nil, ErrConversationBusy
 	}
 
 	targetBackend := strings.TrimSpace(spec.Backend)
 	if targetBackend == rec.Backend {
-		return ErrHarnessUnchanged
+		return nil, ErrHarnessUnchanged
 	}
 	if targetBackend == "" {
-		return ErrHarnessUnsupported
+		return nil, ErrHarnessUnsupported
 	}
 	if c.r.durableProcess(rec.Backend) || c.r.durableProcess(targetBackend) {
 		if c.r.meta == nil {
-			return ErrHarnessUnsupported
+			return nil, ErrHarnessUnsupported
 		}
 		if c.r.durableStopping.Load() {
-			return errDurableStopping
+			return nil, errDurableStopping
 		}
 	}
 	targetProfile := LeadProfileFor(targetBackend, c.r.opts.Backends)
 	if targetProfile == "" {
-		return ErrHarnessUnsupported
+		return nil, ErrHarnessUnsupported
 	}
 	rp, err := c.r.resolve(targetProfile, rec.Root)
 	if err != nil {
 		if errors.Is(err, errPiRetired) || errors.Is(err, ErrBackendUnavailable) {
-			return ErrHarnessUnsupported
+			return nil, ErrHarnessUnsupported
 		}
-		return err
+		return nil, err
 	}
 	if rp.Definition.Backend != targetBackend || !rp.Definition.Lead {
-		return ErrHarnessUnsupported
+		return nil, ErrHarnessUnsupported
 	}
 	if rec.CompanionRole != "" {
 		if why := c.r.companionHarnessGap(targetBackend); why != "" {
-			return ErrHarnessUnsupported
+			return nil, ErrHarnessUnsupported
 		}
 	}
 
 	// Pre-flight model/effort/provider validation against the target backend
 	// before retiring the running process.
 	if spec.Model != "" && !modelPattern.MatchString(spec.Model) {
-		return badRequest("model %q must match %s", spec.Model, modelPattern.String())
+		return nil, badRequest("model %q must match %s", spec.Model, modelPattern.String())
 	}
 	if spec.Effort != "" && !effortPattern.MatchString(spec.Effort) {
-		return badRequest("effort %q must be a lowercase word", spec.Effort)
+		return nil, badRequest("effort %q must be a lowercase word", spec.Effort)
 	}
 	effectiveModel := rp.Definition.Model
 	if spec.Model != "" {
@@ -171,7 +170,7 @@ func (c *conv) switchHarnessWithCommit(ctx context.Context, spec HarnessSwitchSp
 	if spec.Provider != "" {
 		effectiveProvider = spec.Provider
 	}
-	if commitChoice != nil {
+	if exact {
 		effectiveModel, effectiveEffort, effectiveProvider = spec.Model, spec.Effort, spec.Provider
 	}
 	if admitter, ok := c.r.opts.Backends[targetBackend].Backend.(leadProviderAdmitter); ok {
@@ -180,10 +179,10 @@ func (c *conv) switchHarnessWithCommit(ctx context.Context, spec HarnessSwitchSp
 			if !errors.As(err, &re) {
 				err = badRequest("%v", err)
 			}
-			return categorized(ErrInvalidProfile, err)
+			return nil, categorized(ErrInvalidProfile, err)
 		}
 	} else if effectiveProvider != "" {
-		return badRequest("this harness does not take a provider selection")
+		return nil, badRequest("this harness does not take a provider selection")
 	}
 
 	// Pre-flight permission check before retiring the running process:
@@ -195,20 +194,27 @@ func (c *conv) switchHarnessWithCommit(ctx context.Context, spec HarnessSwitchSp
 	explicitLevel, explicit, permErr := c.r.refreshPermissionSelection(rec.ReplyID, c.dir)
 	selection.admission.Unlock()
 	if permErr != nil {
-		return permErr
+		return nil, permErr
 	}
 	if explicit {
 		if !c.r.supportsLeadPermission(targetBackend, explicitLevel) {
-			return badRequest("permission_level %q is not supported on %s", explicitLevel, targetBackend)
+			return nil, badRequest("permission_level %q is not supported on %s", explicitLevel, targetBackend)
 		}
 	} else {
 		sourceLevel := c.r.projectLiveMode(c.r.legacyLeadPermission(rec), rec, "legacy-derived", c.activeMode, c.proc != nil)
 		targetLevel := c.r.legacyLeadPermission(Record{Lead: true, Backend: targetBackend})
 		if !user && mayRaisePermission(sourceLevel, targetLevel) {
-			return &requestError{status: http.StatusForbidden, msg: "only the user may raise permission_level"}
+			return nil, &requestError{status: http.StatusForbidden, msg: "only the user may raise permission_level"}
 		}
 	}
 
+	return &harnessTarget{
+		profile: rp.Name, backend: targetBackend, model: effectiveModel,
+		effort: effectiveEffort, provider: effectiveProvider, resolved: rp,
+	}, nil
+}
+
+func (c *conv) switchHarnessTarget(target *harnessTarget) error {
 	queuedCompact := c.compactPending
 	var queuedDraft *wscompact.LeadDraft
 	if queuedCompact != nil && queuedCompact.lead != nil {
@@ -219,15 +225,7 @@ func (c *conv) switchHarnessWithCommit(ctx context.Context, spec HarnessSwitchSp
 		rotate:      true,
 		triggerPath: "harness_switch",
 		lead:        queuedDraft,
-		target: &harnessTarget{
-			commitChoice: commitChoice,
-			profile:      rp.Name,
-			backend:      targetBackend,
-			model:        effectiveModel,
-			effort:       effectiveEffort,
-			provider:     effectiveProvider,
-			resolved:     rp,
-		},
+		target:      target,
 	}
 
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
