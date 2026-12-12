@@ -135,18 +135,18 @@ function same(a: Job, b: Job): boolean {
 }
 function copy(j: Job): Job { return { ...j, ...(j.owner_path ? { owner_path: [...j.owner_path] } : {}) }; }
 const terminalKeys = ["state", "exit_code", "signal", "ended_at", "stopped_by_user", "stop_notice", "error"] as const;
+const counterKeys = ["written", "last_output_at", "evicted"] as const;
 
 interface Overlay { job: Partial<Job>; serial: number }
 interface Entry {
   base: Job;
   view: Job;
-  listSerial: number;
   overlay?: Overlay;
   stopping: boolean;
   seenEnded: number;
   deadline: number;
 }
-interface ReadBinding { entry: Entry; epoch: number }
+interface ReadBinding { entry: Entry; base: Job; epoch: number }
 
 export class ExecHudModel {
   readonly scope: Scope;
@@ -263,7 +263,7 @@ export class ExecHudModel {
       this.cost.visits++;
       if (!row || !row.id) continue;
       if (this.scope === "subtree" && row.origin !== "agent") { this.remove(row.id, out); continue; }
-      if (this.upsert(row, token.serial, now)) changed.add(row.id);
+      if (this.upsert(row, now)) changed.add(row.id);
     }
     if (out.reset) {
       out.removed = out.removed.filter(id => !this.entries.has(id));
@@ -304,22 +304,26 @@ export class ExecHudModel {
     this.deadlines.delete(id);
     out.removed.push(id);
   }
-  private upsert(row: Job, serial: number, now: number): boolean {
+  private upsert(row: Job, now: number): boolean {
     let e = this.entries.get(row.id);
     if (!e) {
       const base = copy(row);
-      e = { base, view: base, listSerial: serial, stopping: false, seenEnded: 0, deadline: 0 };
+      e = { base, view: base, stopping: false, seenEnded: 0, deadline: 0 };
       this.entries.set(row.id, e);
     } else {
       const base = copy(row);
-      // Issue order is not snapshot order. Only an explicit reset can undo a
-      // terminal state; all other list fields still apply before cursor commit.
-      if (e.base.state !== "running" && base.state === "running") {
-        for (const key of terminalKeys) Object.assign(base, { [key]: e.base[key] });
+      // Issue order is not snapshot order. Within a retained lifetime terminal
+      // state wins; all other list fields still apply before cursor commit.
+      if (e.view.state !== "running" && base.state === "running") {
+        for (const key of terminalKeys) {
+          if (e.view[key] === undefined) delete base[key];
+          else Object.assign(base, { [key]: e.view[key] });
+        }
       }
       e.base = base;
-      e.listSerial = serial;
-      if (e.overlay && serial >= e.overlay.serial && !(e.overlay.job.state && e.overlay.job.state !== "running" && base.state === "running")) e.overlay = undefined;
+      // Accepted rows own every list field, including omitted lock fields.
+      // Request issue order cannot tell which endpoint took its snapshot first.
+      e.overlay = undefined;
     }
     return this.project(e, now);
   }
@@ -327,7 +331,7 @@ export class ExecHudModel {
     const e = this.entries.get(id);
     if (!e) return undefined;
     const token: Issue = { kind, id, serial: ++this.serial, epoch: this.epoch, cursor: this.cursor, legacy: this.legacy };
-    this.reads.set(token, { entry: e, epoch: this.epoch });
+    this.reads.set(token, { entry: e, base: e.base, epoch: this.epoch });
     return token;
   }
   /** Check before adapter side effects (tail offsets, stop toasts or flags). */
@@ -348,14 +352,32 @@ export class ExecHudModel {
     if (!binding || binding.epoch !== this.epoch || binding.entry !== e || !e) return out;
     this.cost.visits++;
     const old = e.view, incomingState = patch.state ?? old.state;
-    if (old.state !== "running" && incomingState === "running") return out;
     const terminalWins = old.state === "running" && incomingState !== "running";
-    if (!terminalWins && Math.max(e.listSerial, e.overlay?.serial ?? 0) > token.serial) return out;
-    const job = { ...e.overlay?.job, ...patch };
+    const fresh = binding.base === e.base && token.serial >= (e.overlay?.serial ?? 0) &&
+      !(old.state !== "running" && incomingState === "running");
+    const job: Partial<Job> = { ...e.overlay?.job };
+    if (fresh) Object.assign(job, patch);
+    else {
+      // A list upsert overtook this read, or a newer read already landed.
+      // Only irreversible progress can cross that boundary. Keep streams bound
+      // to the lifetime so future terminal frames and output still land.
+      let progress = terminalWins;
+      if (terminalWins) for (const key of terminalKeys) {
+        if (Object.hasOwn(patch, key)) Object.assign(job, { [key]: patch[key] });
+      }
+      for (const key of counterKeys) {
+        if ((patch[key] ?? 0) > (old[key] ?? 0)) {
+          job[key] = patch[key];
+          progress = true;
+        }
+      }
+      if (patch.async && !old.async) { job.async = true; progress = true; }
+      if (!progress) return out;
+    }
     // Tree presentation comes only from the complete list snapshot. Output
     // reads may carry no tree fields, or fields from an older tree projection.
     delete job.owner_id; delete job.owner_label; delete job.owner_depth; delete job.owner_path;
-    e.overlay = { job, serial: token.serial };
+    e.overlay = { job, serial: Math.max(token.serial, e.overlay?.serial ?? 0) };
     out.accepted = true;
     if (this.project(e, this.clock())) out.changed.push(token.id);
     out.stable = !out.changed.length;
@@ -371,10 +393,12 @@ export class ExecHudModel {
       for (const key of terminalKeys) Object.assign(view, { [key]: terminal[key] });
     }
     // Output byte/activity counters are monotonic within a job lifetime.
-    for (const key of ["written", "last_output_at", "evicted"] as const) {
-      const n = Math.max(view[key] ?? 0, old?.[key] ?? 0);
+    for (const key of counterKeys) {
+      const n = Math.max(view[key] ?? 0, e.base[key] ?? 0, old?.[key] ?? 0);
       if (n || view[key] !== undefined) view[key] = n;
     }
+    // Conversion to async is irreversible within this entry's lifetime.
+    if (e.base.async || old?.async) view.async = true;
     if (view.state !== "running") {
       e.stopping = false;
       if (!view.ended_at && !e.seenEnded) e.seenEnded = now;
