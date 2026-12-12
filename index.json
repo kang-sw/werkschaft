@@ -599,6 +599,9 @@
     "261212-feat-review-watermark-non-blocking-immediate-sweep": {
       "registered_at": "2026-12-12T11:47:14Z"
     },
+    "261212-feat-session-index-hot-archive-buckets-and-lazy-load": {
+      "registered_at": "2026-12-12T11:47:49Z"
+    },
     "261212-feat-ws-mcp-dashboard-two-process-consolidation": {
       "registered_at": "2026-12-12T11:47:48Z"
     },
