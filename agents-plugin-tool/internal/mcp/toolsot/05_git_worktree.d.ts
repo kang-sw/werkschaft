@@ -363,7 +363,7 @@ declare namespace ws {
        */
       description?: string;
       /**
-       * Root lead only: ownerless work; IDs in order.
+       * Root lead only; workers omit, report to lead.
        */
       followups?: Array<{
         /**

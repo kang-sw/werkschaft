@@ -2327,7 +2327,7 @@
           "type": "string"
         },
         "followups": {
-          "description": "Root lead only: ownerless work; IDs in order.",
+          "description": "Root lead only; workers omit, report to lead.",
           "items": {
             "properties": {
               "category": {
