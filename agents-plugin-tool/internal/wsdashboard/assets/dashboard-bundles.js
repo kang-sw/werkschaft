@@ -329,8 +329,30 @@
     append(text.slice(last), null, false);
     return parts;
   }
+  // Selection groups, including failed groups, own their complete source.
+  // Only the plain gaps may expose a capture to the next codec.
+  function parseCaptureMessage(text) {
+    var tags = selectionTags(text), parts = [], last = 0;
+    function plain(raw) {
+      parts = parts.concat(parseCaptures(raw));
+    }
+    for (var i = 0; i < tags.length; i++) {
+      var start = tags[i][0];
+      if (text.charAt(start + 1) === "/") continue;
+      plain(text.slice(last, start));
+      var depth = 1, end = text.length;
+      for (i++; i < tags.length; i++) {
+        depth += text.charAt(tags[i][0] + 1) === "/" ? -1 : 1;
+        if (!depth) { end = tags[i][1]; break; }
+      }
+      parts.push({ text: text.slice(start, end), capture: null, opaque: true });
+      last = end;
+    }
+    plain(text.slice(last));
+    return parts;
+  }
   if (typeof window !== "undefined") window.WsCaptureCodec = {
-    captureEnvelope: captureEnvelope, parseCaptures: parseCaptures,
+    captureEnvelope: captureEnvelope, parseCaptures: parseCaptures, parseCaptureMessage: parseCaptureMessage,
     escapeCaptureText: escapeCaptureText, escapeCaptureAttr: escapeCaptureAttr, serializeCaptureDOM: serializeCaptureDOM,
     validCaptureProjection: validCaptureProjection, fitCaptureProjection: fitCaptureProjection,
     legacyLineageProjection: legacyLineageProjection, CAPTURE_DOM_BUDGET: CAPTURE_DOM_BUDGET

@@ -16,7 +16,7 @@ assert.ok(start >= 0 && end > start, 'the draft block is found');
 const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8');
 const delivery = fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer-delivery.js'), 'utf8');
 const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(delivery)[0];
-const block = captureClassifier + '\n' + journal + '\n' + lifecycle.slice(start, end);
+const block = fs.readFileSync(path.join(__dirname, '../assets/dashboard-bundles.js'), 'utf8') + '\n' + captureClassifier + '\n' + journal + '\n' + lifecycle.slice(start, end);
 const railWindow = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
 const WsRail = railWindow.WsRail;

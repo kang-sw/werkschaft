@@ -263,6 +263,12 @@ async function result() {
       id: s.lineagePending && s.lineagePending.id, seq: s.resultSeq };
   });
 }
+async function captureWire(text) {
+  const parts = await page.evaluate(text => window.WsCaptureCodec.parseCaptures(text), text);
+  const captures = parts.filter(part => part.capture).map(part => part.capture);
+  assert.equal(captures.length, 1, text);
+  return captures[0];
+}
 async function attachFrame(text) {
   await note().waitFor({ state: 'visible' });
   if (text) await note().locator('.bpc-input').fill(text);
@@ -396,7 +402,9 @@ const tests = {
     near(b.w, 110, 'cancel flushes final width');
     near(b.h, 70, 'cancel flushes final height');
     const sent = await attachFrame();
-    assert(/image, 11[01]x7[01]/.test(sent.text), sent.text);
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.card, 'image');
+    assert([110,111].includes(wire.rect.width) && [70,71].includes(wire.rect.height), sent.text);
     console.log('50 pointermoves: 0 synchronous probes/writes; one rAF: 10 geometry probes, 4 box writes, no read after write');
   },
   async clear_note() {
@@ -414,7 +422,7 @@ const tests = {
     await draw();
     assert.equal(await note().locator('.bpc-input').inputValue(), '', 'cleared note stays empty after reselect');
     const sent = await attachFrame();
-    assert(!sent.text.includes('Note:') && !sent.text.includes('erase this note'), sent.text);
+    assert.equal((await captureWire(sent.text)).note, '');
   },
   async frame_clip() {
     const target = await captureStub('local', 'ok');
@@ -711,7 +719,9 @@ const tests = {
     const ctx = (await result()).context;
     assert.equal(ctx.nodes.find(n => n.id === ctx.hits[0]).segment, 'rect#tile.paint');
     const sent = await attachFrame();
-    assert(sent.text.includes('DOM: svg > rect#tile.paint'), sent.text);
+    const wire = await captureWire(sent.text);
+    assert.deepEqual(wire.dom.context, ['svg']);
+    assert.equal(wire.dom.items[0].selector, 'rect#tile.paint');
   },
   async frame_hostile() {
     await frameSetup('hostile');
@@ -724,11 +734,10 @@ const tests = {
     assert.equal(l.text.length, 200);
     assert(!/[\r\n]/.test(l.text));
     const sent = await attachFrame('preserved note');
-    const lines = sent.text.trim().split('\n');
-    assert.equal(lines.length, 4, sent.text);
-    assert(lines[1].startsWith('DOM: ') && !lines[1].includes('STALE'));
-    assert.deepEqual(JSON.parse(lines[2].replace(/^Context \(JSON\): /, '')), { v: 1, source: 'frame', hits: [], nodes: [], partial: true, truncated: false });
-    assert.equal(lines[3], 'Note: preserved note');
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.note, 'preserved note');
+    assert.equal(wire.dom, null, 'invalid legacy selector cannot become canonical DOM');
+    assert.equal(wire.lineageState, 'unavailable');
   },
   async frame_supersede() {
     const { c, fr } = await frameSetup('defer');
@@ -745,7 +754,9 @@ const tests = {
     await replyLineage(fr, second, 'LATEST');
     await settled();
     const sent = await attachFrame('latest note');
-    assert(sent.text.includes('DOM: html > body > LATEST "latest text"'), sent.text);
+    const wire = await captureWire(sent.text);
+    assert.deepEqual(wire.dom.context, ['html','body']);
+    assert.deepEqual(wire.dom.items, [{selector:'LATEST',text:'latest text'}]);
     assert(!sent.text.includes('OLD') && !sent.text.includes('SPOOF'));
   },
   async frame_timeout() {
@@ -754,8 +765,13 @@ const tests = {
     assert.equal((await result()).lineage, null);
     assert.equal((await result()).context.partial, true);
     const sent = await attachFrame('still attach');
-    assert(sent.text.includes('[raster omitted: browser fallback]\nDOM: (lineage unavailable)\nContext (JSON): '+JSON.stringify({ v: 1, source: 'frame', hits: [], nodes: [], partial: true, truncated: false })+'\nNote: still attach'), sent.text);
-    assert(/Preview capture: \/\S+ \(frame, \d+x\d+ at \d+,\d+ css px\)/.test(sent.text));
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.raster, 'unavailable');
+    assert.equal(wire.dom, null);
+    assert.equal(wire.lineageState, 'timeout');
+    assert.equal(wire.note, 'still attach');
+    assert.equal(wire.card, 'frame');
+    assert(wire.path.startsWith('/'));
   },
   async frame_reload() {
     const { c, fr } = await frameSetup('defer');
@@ -816,8 +832,8 @@ const tests = {
     await shot(note(), 'region-frame-electron-note');
     await shot(c, 'region-frame-electron-card');
     const sent = await attachFrame();
-    assert.equal((sent.text.match(/\[Image #\d+\]/g) || []).length, 1, sent.text);
-    assert(sent.text.includes('Note: keep typed note'), sent.text);
+    assert.equal((sent.text.match(/ image="[1-9][0-9]*"/g) || []).length, 1, sent.text);
+    assert.equal((await captureWire(sent.text)).note, 'keep typed note');
     assert.equal((await composerState()).images, 1);
   },
   async frame_busy() {
@@ -828,7 +844,7 @@ const tests = {
     assert.equal((await captureState(target)).calls.length, 2, 'busy retried');
     await assertCaptureRestored(c, target);
     const sent = await attachFrame();
-    assert.equal((sent.text.match(/\[Image #\d+\]/g) || []).length, 1);
+    assert.equal((sent.text.match(/ image="[1-9][0-9]*"/g) || []).length, 1);
   },
   async frame_busy_timeout() {
     const target = await captureStub('local', 'always-busy');
@@ -839,7 +855,7 @@ const tests = {
     assert(st.calls.length > 1 && st.calls.length < 20, 'bounded busy retry count ' + st.calls.length);
     await assertCaptureRestored(c, target);
     const sent = await attachFrame('no raster');
-    assert(sent.text.includes('[raster omitted: capture failed]'), sent.text);
+    assert.equal((await captureWire(sent.text)).raster, 'capture-failed');
     assert.equal((await composerState()).images, 0);
   },
   async frame_cancel() {
@@ -863,8 +879,9 @@ const tests = {
     assert.equal((await captureState(target)).calls.length, 0, 'capture.v1 is insufficient');
     assert.equal((await result()).raster, 'browser-fallback');
     assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback'));
+    const raster = (await result()).raster;
     const sent = await attachFrame();
-    assert(sent.text.includes('[raster omitted: browser fallback]'), sent.text);
+    assert.equal((await captureWire(sent.text)).raster, raster === 'browser-fallback' ? 'unavailable' : raster);
   },
 
   async capture_note_above_preview() {
@@ -1043,11 +1060,15 @@ const tests = {
     const sent = await page.evaluate(() => captureTest.inlineSend());
     const abs = await page.evaluate(() => previewTestCard._previewAbs);
     assert(/^\//.test(abs) && abs.endsWith('/' + wideName), 'absolute path ' + abs);
-    const re = new RegExp('Preview capture: ' + abs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\(image, (\\d+)x100 at (\\d+),0 px\\) \\[Image #(\\d+)\\]\\nNote: make this blue darker');
-    const got = re.exec(sent.text);
-    assert(got, 'inline send text: ' + JSON.stringify(sent.text));
-    assert.equal(+got[1] + +got[2], 400, 'crop reaches the intrinsic right edge');
-    assert.equal(+got[1], +m[1]);
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.path, abs);
+    assert.equal(wire.card, 'image');
+    assert.equal(wire.rect.height, 100);
+    assert.equal(wire.rect.y, 0);
+    assert.equal(wire.raster, 'attached');
+    assert.equal(wire.note, 'make this blue darker');
+    assert.equal(wire.rect.width + wire.rect.x, 400, 'crop reaches the intrinsic right edge');
+    assert.equal(wire.rect.width, +m[1]);
     const decoded = await page.evaluate(async () => {
       const urls = captureTest.images().map(i => i.url);
       const im = new Image(); im.src = urls[0]; await im.decode();
@@ -1057,10 +1078,10 @@ const tests = {
       return { w: im.naturalWidth, h: im.naturalHeight, n: urls.length, px: Array.from(px) };
     });
     assert.equal(decoded.n, 1);
-    assert.equal(decoded.w, +got[1], 'PNG width equals the intrinsic crop');
+    assert.equal(decoded.w, wire.rect.width, 'PNG width equals the intrinsic crop');
     assert.equal(decoded.h, 100, 'PNG height equals the intrinsic crop');
     assert.deepEqual(decoded.px.slice(0, 3), [0, 0, 255], 'crop holds the right (blue) half');
-    assert.equal(+got[3], 1);
+    assert.equal(wire.image, 1);
   },
   async escape() {
     const c = await openSession(pngName);
@@ -1097,10 +1118,14 @@ const tests = {
     await note().locator('.bpc-apply').click();
     await noCapture(c);
     const sent = await page.evaluate(() => captureTest.inlineSend());
-    const got = /Preview capture: \/\S+preview-region-frame\.html \(frame, (\d+)x(\d+) at (\d+),(\d+) css px\) \[raster omitted: browser fallback\]\nDOM: html > body > h1 "Region"/.exec(sent.text);
-    assert(got, 'frame send text: ' + JSON.stringify(sent.text));
-    assert.deepEqual([+got[1], +got[2]], [+chip[1], +chip[2]], 'sent rect matches the chip');
-    assert(Math.abs(+got[3] - 15) <= 1 && Math.abs(+got[4] - 12) <= 1, 'frame-relative origin ' + got[3] + ',' + got[4]);
+    const wire = await captureWire(sent.text);
+    assert(wire.path.endsWith('preview-region-frame.html'));
+    assert.equal(wire.card, 'frame');
+    assert.equal(wire.raster, 'unavailable');
+    assert.deepEqual(wire.dom.context, ['html','body']);
+    assert.deepEqual(wire.dom.items, [{selector:'h1',text:'Region'}]);
+    assert.deepEqual([wire.rect.width, wire.rect.height], [+chip[1], +chip[2]], 'sent rect matches the chip');
+    assert(Math.abs(wire.rect.x - 15) <= 1 && Math.abs(wire.rect.y - 12) <= 1, 'frame-relative origin');
     assert.equal((await composerState()).images, 0, 'no raster in the browser fallback');
   },
   async narrow() {

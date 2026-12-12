@@ -38,6 +38,7 @@ function setup(){
     recomputeVoiceInput() { c.voiceInput = !c.voiceInputDismissed && !!c.composerVoiceInput; }
   });
   vm.createContext(c);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-bundles.js'), c);
  vm.runInContext('var composerSleepBusy=false, composerSleepDialog=null;'+
  ['hasWindowCapture','composerWindowSendError','hostCommandList','composerCanSleep','commandList','commandRows','slashToken','composerSleepConfirm','composerSleepPost','composerSleepInvoke','sendMessageNow'].map(fn).join(''),c);
  return {c,calls,notices};

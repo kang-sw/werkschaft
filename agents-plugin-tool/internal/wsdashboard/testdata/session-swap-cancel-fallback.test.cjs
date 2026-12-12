@@ -171,11 +171,15 @@ function page(state, rid = 'A') {
   const dashboard = source('dashboard');
   run(dashboard.slice(dashboard.indexOf('  var store = null;'), dashboard.indexOf('  var STAGE_FILL_KEY')) +
     '\nvar railStore = { load: load, save: save };');
-  for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) run(source(name));
+  for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) {
+    // Rail state is loaded without a mounted document; references need its listener stub.
+    if (name === 'dashboard-composer-references') c.document = c.doc;
+    run(source(name));
+  }
   const swap = source('dashboard-session-swap');
   run(fn(swap, 'swapStepBegin') + String.fromCharCode(10) + fn(swap, 'swapStep'));
   run(fn(swap, 'swapCapable') + '\n' + swap.slice(swap.indexOf('  function prepareCancelLeave('), swap.indexOf('  function applySwap(')));
-  run(fn(source('dashboard-composer-delivery'), 'hasWindowCapture') + fn(source('dashboard-composer-delivery'), 'returnedWindowCaptureSlots'));
+  run(fn(source('dashboard-composer-delivery'), 'hasWindowCapture') + fn(source('dashboard-composer-delivery'), 'returnedCaptureSlots') + fn(source('dashboard-composer-delivery'), 'returnedWindowCaptureSlots'));
   run(fn(source('dashboard-composer-input'), 'post') + '\n' + fn(source('dashboard-composer-delivery'), 'cancelEntry'));
   c.composerInputEpoch = 0;
   return {
@@ -408,7 +412,7 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const state = storage(), p = page(state);
   await p.open();
   const fragment = p.fragment(), respond = p.cancel('held');
-  const host = source('dashboard-shell-host'), timers = new Map();
+  const host = source('dashboard-shell-host') + source('dashboard-shell-controls'), timers = new Map();
   const ent = { el: { contentWindow: p.c }, f: { rid: 'A', path: '/s/A', hash: '' }, loaded: true };
   let timer = 0;
   const shell = {

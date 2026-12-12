@@ -36,6 +36,7 @@ const context = vm.createContext({ wbTopicTarget: n => 'topic-' + Buffer.from(n)
   queueDraft() {},
   Date, Math, Event
 });
+vm.runInContext(readAssetSource('wsdashboard', 'dashboard-bundles.js'), context);
 vm.runInContext(require('./composer-note-source.cjs'), context);
 vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + fn('isTopicMention') + fn('addTopicMention') + ['composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'sendMessageNow'].map(fn).join('\n') + fn('sendMessage'), context);
 

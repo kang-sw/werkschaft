@@ -355,10 +355,10 @@ const hook='window.captureHeld={ready:()=>draftLoaded,row:()=>draftTransaction(f
     await a.frame.evaluate(()=>captureHeld.send());await f.sentReady;
     assert.equal(f.sent.length,1);const body=f.sent[0];
     assert.equal(body.images.length,1);assert.equal(hash(body.images[0].data),alpha.hash);
-    assert(body.text.includes('Window capture v1 (3x2 at 1,2 css px) [Image #'+body.images[0].n+']'));
-    assert(body.text.includes('Note (JSON): "parallel-private-alpha"'));
-    assert(body.text.includes('context alpha 1'));
-    assert.equal((body.text.match(/Window capture v1 \(/g)||[]).length,1);
+    assert(body.text.includes('<ws:capture card="window" rect="1,2,3x2" raster="attached" image="'+body.images[0].n+'" lineage-state="unavailable">'));
+    assert(body.text.includes('<ws:note>parallel-private-alpha</ws:note>'));
+    assert(!body.text.includes('<ws:dom'), 'camera-era context without projection stays omitted');
+    assert.equal((body.text.match(/<ws:capture /g)||[]).length,1);
   });
   for(const stamped of [false,true]) {
     await fixture('regular row remains authoritative beside its older mirror, stamped='+stamped,async f=>{

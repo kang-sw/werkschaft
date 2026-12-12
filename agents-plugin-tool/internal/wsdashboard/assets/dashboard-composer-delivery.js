@@ -29,11 +29,18 @@
         (res.nums !== undefined && (!Array.isArray(res.nums) || nums.length !== images.length ||
           nums.some(function (n) { return typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0 || n > 999999; })))) return [];
     var out = [], offset = 0;
-    parseCaptures(res.text).forEach(function (part) {
+    parseCaptureMessage(res.text).forEach(function (part) {
       var start = offset;
       offset += part.text.length;
       var c = part.capture;
-      if (!c) return;
+      if (!c) {
+        if (!part.opaque && window.WsCaptureSerialization) {
+          window.WsCaptureSerialization.returnedWindowCaptureSlots(Object.assign({}, res, { text: part.text })).forEach(function (block) {
+            out.push(Object.assign({}, block, { start: start + block.start, end: start + block.end }));
+          });
+        }
+        return;
+      }
       var slots = [];
       if (c.image !== null) {
         images.forEach(function (_, i) { if ((nums[i] || i + 1) === c.image) slots.push(i); });
@@ -45,16 +52,6 @@
       if (c.path !== undefined) capture.path = c.path;
       if (c.dom !== null) capture.projection = Object.assign({ v: 1 }, c.dom);
       out.push({ start: start, end: offset, capture: capture, imageSlots: slots });
-    });
-    var legacy = window.WsCaptureSerialization ? window.WsCaptureSerialization.returnedWindowCaptureSlots(res) : [];
-    // Do not reinterpret a legacy-looking line inside an opaque capture group.
-    var at = 0, opaque = [];
-    parseCaptures(res.text).forEach(function (part) {
-      if (part.opaque || part.capture) opaque.push([at, at + part.text.length]);
-      at += part.text.length;
-    });
-    legacy.forEach(function (block) {
-      if (!opaque.some(function (range) { return range[0] < block.end && range[1] > block.start; })) out.push(block);
     });
     return out.sort(function (a, b) { return a.start - b.start; });
   }
@@ -68,9 +65,16 @@
     // Keep this recognizer classic: cancellation must choose protected storage
     // even without generated modules or when an image is no longer available.
     var text = typeof value.text === "string" ? value.text : "";
-    if (parseCaptures(text).some(function (part) { return part.capture && part.capture.card === "window"; })) return true;
+    var parts = parseCaptureMessage(text);
+    if (parts.some(function (part) { return part.capture && part.capture.card === "window"; })) return true;
+    var at = 0, opaque = [];
+    parts.forEach(function (part) {
+      if (part.opaque || part.capture) opaque.push([at, at + part.text.length]);
+      at += part.text.length;
+    });
     var pattern = /^Window capture v1 \(([1-9][0-9]{0,4})x([1-9][0-9]{0,4}) at (0|[1-9][0-9]{0,4}),(0|[1-9][0-9]{0,4}) css px\) (?:\[Image #([1-9][0-9]{0,5})\]|\[raster omitted: image removed\])\nNote \(JSON\): ([^\n]*)\nContext \(JSON\): ([^\n]*)\nEnd window capture v1(?=\n|$)/gm, m;
     while ((m = pattern.exec(text))) {
+      if (opaque.some(function (range) { return range[0] < m.index + m[0].length && range[1] > m.index; })) continue;
       if (m[6].length > 6 * 65536 || m[7].length > 16384 || [1,2,3,4].some(function (i) { return +m[i] > 16384; })) continue;
       try {
         var note = JSON.parse(m[6]), context = JSON.parse(m[7]);

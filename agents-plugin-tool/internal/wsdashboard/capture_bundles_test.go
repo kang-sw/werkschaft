@@ -129,6 +129,11 @@ assert.equal(read(win).lineageState,'unavailable');
 assert.equal(read(win).raster,'image-removed');
 assert.equal(read({...win,image:9,raster:'ok'}).raster,'attached');
 assert.equal(read({...win,lineageState:'timeout'}).lineageState,'timeout');
+const windowProjection = {v:1,...fixtures.valid[2].capture.dom};
+const projectedWindow = {...win,context:undefined,projection:windowProjection,lineageState:'ok'};
+assert.deepEqual(read(projectedWindow).dom,fixtures.valid[2].capture.dom);
+assert.equal(read({...win,lineageState:'ok'}).lineageState,'unavailable');
+assert.equal(captureBlock({...projectedWindow,projection:malformed}), '');
 const all = fixtures.valid.map(c => c.text).join('\n\n');
 const res = {text:all,images:['a','b','c','d'],nums:[2,12,999999,7]};
 const slots = returnedCaptureSlots(res);
@@ -174,6 +179,17 @@ assert.equal(returnedWindowCaptureSlots(res).length,2);
 window.WsCaptureSerialization = saved;
 const outer = '<ws:capture broken>\n'+oldWire+'\n</ws:capture>';
 assert.deepEqual(returnedCaptureSlots({...old,text:outer}),[]);
+for (const raw of [oldWire,fixtures.valid[2].text]) {
+  const opaque = '<wb:selection broken>\n'+raw+'\n</wb:selection>';
+  assert(!hasWindowCapture({text:opaque}), 'selection group owns window-like contents');
+  assert.deepEqual(returnedCaptureSlots({...old,text:opaque}),[]);
+  const sibling = opaque+'\n'+fixtures.valid[2].text;
+  assert.equal(returnedCaptureSlots({...old,text:sibling}).length,1);
+  assert(hasWindowCapture({text:sibling}));
+}
+const frameOnly = {text:fixtures.valid[0].text,images:['frame.png'],nums:[2]};
+assert.deepEqual(returnedWindowCaptureSlots(frameOnly),[]);
+assert(!hasWindowCapture(frameOnly), 'frame images never enter protected window storage');
 `)
 }
 
@@ -190,6 +206,7 @@ function inlineRows(){return [];}
 function inlineEditor(){return {snapshot:()=>[],restore:r=>{rows=r;}};}
 function allNums(){return {};}
 function markerNums(){return {};}
+function marker(n){return "[Image #"+n+"]";}
 function attachSrc(n){return n;}
 function restoreTopics(){return [];}
 function validMentions(){return [];}
