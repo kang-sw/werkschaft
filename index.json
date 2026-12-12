@@ -209,7 +209,14 @@
       "registered_at": "2026-11-14T13:05:40Z"
     },
     "261115-bug-live-summary-registration-fixture-init": {
-      "registered_at": "2026-11-15T02:41:33Z"
+      "registered_at": "2026-11-15T02:41:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:43:15Z"
+      }
     },
     "261115-bug-native-windows-implementation-route-revision-path-length": {
       "registered_at": "2026-11-14T15:00:37Z"
