@@ -22,9 +22,12 @@ import (
 type lockRuntime struct {
 	Env             []string
 	Dir, Executable string
-	Stdin           io.Reader
-	Stdout, Stderr  io.Writer
-	Stops           <-chan os.Signal
+	// HostedInHolder means this lock runs in a holder: no ws-mcp child
+	// processes are available, and sync always uses the tar sync transport.
+	HostedInHolder bool
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	Stops          <-chan os.Signal
 	// Hosted invocations own forced cleanup independently of cooperative stops.
 	Force *lockForce
 }

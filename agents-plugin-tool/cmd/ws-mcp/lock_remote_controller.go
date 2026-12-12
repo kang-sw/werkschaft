@@ -119,6 +119,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	if err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
+	noticeHostedLockSyncDriver(opts, profile)
 	needsBootstrap := prepareLockRemoteAttemptBinary(profile, &opts.Remote, opts.lockRuntime())
 	miss := needsBootstrap
 	deps.CacheMiss = &miss
@@ -600,14 +601,11 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					look = deps.LookRsync
 				}
 				rsync := ""
-				if start.Mode != wslockremote.ModeProbe {
+				hostedSync := opts.lockRuntime().HostedInHolder && start.Mode != wslockremote.ModeHold && start.Mode != wslockremote.ModeProbe
+				if !hostedSync && start.Mode != wslockremote.ModeProbe {
 					rsync = look()
 				}
-				driver := profile.EffectiveSyncDriver()
-				if start.Mode == wslockremote.ModeHold || start.Mode == wslockremote.ModeProbe {
-					driver = wslockremote.SyncDriverNone
-				}
-				syncDrivers, err = wslockremote.SelectSyncDriverWithCompression(driver, m, rsync, profile.EffectiveCompression())
+				syncDrivers, err = selectLockRemoteSyncDrivers(profile, start, m, rsync, hostedSync)
 				if err != nil {
 					return lockError(opts.Stderr, 3, err)
 				}
@@ -851,6 +849,23 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			}
 		}
 	}
+}
+
+func noticeHostedLockSyncDriver(opts lockControllerOptions, profile wslockremote.Profile) {
+	if !opts.lockRuntime().HostedInHolder || opts.Remote.Hold || opts.Remote.Probe || profile.SyncDriver == "" || profile.SyncDriver == wslockremote.SyncDriverTar {
+		return
+	}
+	fmt.Fprintf(opts.Stderr, "ws-mcp lock: notice: hosted lock runs use the tar sync transport; profile sync_driver %q applies to the CLI\n", profile.SyncDriver)
+}
+
+func selectLockRemoteSyncDrivers(profile wslockremote.Profile, start wslockremote.Control, hello wslockremote.Control, rsync string, hosted bool) ([]wslockremote.SyncDriver, error) {
+	driver := profile.EffectiveSyncDriver()
+	if start.Mode == wslockremote.ModeHold || start.Mode == wslockremote.ModeProbe {
+		driver = wslockremote.SyncDriverNone
+	} else if hosted {
+		driver = wslockremote.SyncDriverTar
+	}
+	return wslockremote.SelectSyncDriverWithCompression(driver, hello, rsync, profile.EffectiveCompression())
 }
 
 func lockRemoteNeedsWave2aOptions(s wslockremote.Control) bool {

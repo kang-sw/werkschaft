@@ -199,9 +199,7 @@ func startHolderLock(parent context.Context, spec wsholdergo.SpawnSpec) (*holder
 	p.in, p.out, p.errout = input, out, er
 	ctx, cancel := context.WithCancelCause(parent)
 	p.cancel = cancel
-	rt := lockRuntime{Env: append([]string{}, spec.Env...), Dir: spec.Cwd, Stdin: in, Stdout: output, Stderr: errorsOut, Stops: p.stops, Force: &p.force}
-	// Pending owner decision (3753): R1/R2/R3. Preserve the CLI bridge for now.
-	rt.Executable = spec.Argv[0]
+	rt := lockRuntime{Env: append([]string{}, spec.Env...), Dir: spec.Cwd, HostedInHolder: true, Stdin: in, Stdout: output, Stderr: errorsOut, Stops: p.stops, Force: &p.force}
 	go func() {
 		code := runLockCommand(ctx, spec.Argv[2:], rt)
 		cancel(nil)

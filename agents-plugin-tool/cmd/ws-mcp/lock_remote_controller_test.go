@@ -157,6 +157,9 @@ func init() {
 		c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
 		_ = c.Start(context.Background())
 		hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: 1}
+		if os.Getenv("LOCK_CONTROLLER_RSYNC_HELLO") == "1" {
+			hello.HasRsync = true
+		}
 		if mode == "fetch-failure" || mode == "old-worker-no-wave2a" || mode == "old-worker-no-syncv2" {
 			hello.Features = []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways}
 			if mode == "old-worker-no-syncv2" {
