@@ -180,6 +180,7 @@ type DaemonOptions struct {
 	// the local-only audit routes and rail event (ephemeral_calls.go); nil
 	// hides the surface and returns 404 on its routes.
 	EphemeralCalls EphemeralCallLogSource
+	ClaudeImport   ClaudeImportBridge
 	// AccountChanged invalidates processes bound to account credentials.
 	AccountChanged func()
 	// CardBound reports whether replyID is bound to a subordinate whiteboard
@@ -755,6 +756,8 @@ type Daemon struct {
 	// not wired (ephemeral_calls.go).
 	accountChangedHook func()
 	ephemeralCalls     EphemeralCallLogSource
+	claudeImport       ClaudeImportBridge
+	claudeImports      *claudeImportJobs
 	fullStopMu         sync.Mutex
 	fullStopAccepted   bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring
