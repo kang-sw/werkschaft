@@ -429,7 +429,7 @@ func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, e
 		if err = p.domain.Fence(ctx); err != nil {
 			return false, false, err
 		}
-		empty, err := p.domain.Empty()
+		empty, err := domainEmpty(ctx, p.domain)
 		if err != nil || !empty {
 			return false, false, errors.Join(ErrDomainNotEmpty, err)
 		}
@@ -862,13 +862,19 @@ func (a *Lease) finish() error {
 	}
 	return nil
 }
-func (a *Lease) Release() error {
+func (a *Lease) Release() error { return a.ReleaseContext(context.Background()) }
+
+// ReleaseContext releases the lease after its domain's empty check, which
+// reuses a successful fence proof and otherwise is bounded by ctx. On failure
+// the lease and its lock record stay held for dead-holder reaping, and the
+// error joins ErrDomainNotEmpty with the cause (possibly *ProofChurnError).
+func (a *Lease) ReleaseContext(ctx context.Context) error {
 	// Join before Empty/finish: the monitor owns the sampler and touches the domain.
 	a.stopElasticQoS()
 	if a.released {
 		return nil
 	}
-	empty, err := a.domain.Empty()
+	empty, err := domainEmpty(ctx, a.domain)
 	if err != nil || !empty {
 		return errors.Join(ErrDomainNotEmpty, err)
 	}

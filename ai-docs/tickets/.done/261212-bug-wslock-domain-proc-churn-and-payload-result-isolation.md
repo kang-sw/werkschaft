@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9630d6e5096f961a
 sage-review-completeness-reviewed: 9630d6e5096f961a
+completed: 2026-12-12
 ---
 
 # Structural Fix for Multi-Slot Linux/Darwin wslock Process-Table Churn Exit 3 and Skipped fetch_paths
@@ -134,3 +135,55 @@ Implement the confirmed decisions in one reviewable slice covering the following
 
 **Verification:**
 - `go test -race -timeout=60m ./internal/wslock/... ./internal/wslockremote/... ./internal/execjob/... ./cmd/ws-mcp/...` on `w5090` (plus `go vet` across Linux/Darwin/Windows build tags where applicable).
+
+### Result (48c81e2fc2) - 2026-12-12
+
+Landed on `impl/develop/wispy-spent-power` as `26ae8faed1..48c81e2fc2`:
+
+- `31412262c6` spine. Adds the exported `wslock.ProofChurnError{Attempts}`, which unwraps to the unstable-snapshot error and is classified only from scanner observations under `(3569)`. Adds the context-aware `domainEmpty`, a new `Lease.ReleaseContext(ctx)` (`Release()` delegates to it), and the dead-holder `inspect` empty check through `domainEmpty`. Adds `wslockremote.FeatureResultRetained`, a start-only token, and `StateResultRetained`. In `cmd/ws-mcp/lock.go` it adds the `lockControllerHooks.RetainResult`/`ResultRetained` hooks and the `lockFenceDomain`/`lockReleaseLease` test seams. Local runs opt in.
+- `9211916d7a` Linux/Darwin scanners (`(3565)`, `(3566)`, `(3569)`):
+  - Both scanners have injectable seams, context-aware `unixFenceBackoff` between attempts, and deadline admission. A retry starts only if the previous scan time, the next backoff and a 10 ms reserve still fit before the caller's deadline, so a churn-exhausted window is classified before `lockDrainTimeout`.
+  - Linux returns second-pass members instead of retrying them away. Each check caches verified non-members, and an ESRCH on a cached PID no longer counts as a vanish.
+  - Darwin caches verified non-members by `(pid, start)` across S1/S2 retries.
+  - Per-window `memberSeen` evidence feeds `ProofChurnError` only when the leader is `Dead`, the context is alive and churn was the sole failure. Both `Fence` paths probe the leader before classifying.
+  - A successful Fence or a stable empty result with a dead leader sets a permanent `emptyProven`, so later `Empty()`/`ReleaseContext` calls do not rescan.
+- `80965ddf5b` core and worker (`(3564)`, `(3566)`, `(3567)`, `(3571)`, `(3572)`):
+  - Only a typed fence churn with `RetainResult` and a known payload result (exit, guard, timeout or stop) passes through to the switch and `AfterFence`. Every other drain failure keeps exactly the legacy `fail(3)` and skips the fetch.
+  - The post-transfer release uses its own `lockDrainTimeout` bound derived from `context.Background()`, so a user stop does not pre-cancel it. A late successful release after an unproven fence counts as real cleanup proof. Typed churn at release is the only retained completion: one project-neutral warning notice, `ResultRetained`, then a `released` wake with the payload outcome and code. The lease and record stay held for G3 `ReapIfDead`.
+  - The Hold path reuses the proof only; it has no fallback.
+  - The worker opts in only with the start token. It then sends the final `ControlState{State: result_retained}` with the payload code and outcome, and never any `ControlExit`. If its context is gone before the marker point, it sends `ControlError` and still no `ControlExit`. Without the token, frames are unchanged.
+- `e08dbe48fd` controller:
+  - The run-mode start frame always carries the token; hold and probe never do.
+  - `result_retained` is handled before generic state validation. It is accepted only with the token, in phase `fetching`, after the payload ended and the transfer settled, and with matching native/portable codes and a valid, matching outcome. Anything else follows the existing protocol-error path (exit 3).
+  - An accepted marker publishes the controller's own fetch status and the result. It then finishes with `released`, rewriting the body `State` while the frame `Type` stays `ControlState`, so `CleanupAcknowledged` is false. It returns the payload code and never publishes a `result_retained` wake.
+  - EOF and write errors before the marker keep the legacy handling.
+- `48c81e2fc2` Linux repair:
+  - `memberSeen` counts only a stat-confirmed live target-session member, or one that vanished between getsid and stat. Zombies and PIDs reused between getsid and stat do not count. Before this fix, killed members still waiting for their reaper turned stop-path churn into plain, ambiguous errors in a loaded w5090 run.
+  - `/proc` is now read in batches of 128 names, each classified before the next read. This shortens the window between listing a PID and calling getsid on it.
+
+Verification (w5090, at `48c81e2fc2`):
+
+- Asset generation, `go build ./...` and `go vet` (Linux, `GOOS=darwin`, `GOOS=windows`) over the touched packages all passed with 0 warnings.
+- `go test -race -count=1 -timeout=60m ./internal/wslock/... ./internal/wslockremote/... ./internal/execjob/... ./cmd/ws-mcp/...`:
+  - `wslock`, `wslockremote` and `execjob` ok. `cmd/ws-mcp` failed only `TestAgentMCPHostedWorkerDescriptorThroughProxy/*/code-mode-on` ("listed 63 tools, want 3"), a known baseline failure on `develop` under a separate fix.
+  - 0 data races and 0 warning lines.
+  - `TestLockRemoteFetchTransportFailureKeepsExit`, `TestDeadSupervisorDrainsBackgroundProcessGroup` and `TestUnixStartTimeMismatchFailsClosed` are unchanged and pass.
+  - Darwin tests were cross-compiled (`GOOS=darwin go test -c`) and not executed.
+- Lite review (`code-review-lite` plus `code-review-performance:medium`, fresh read-only reviewers) over `26ae8faed1..48c81e2fc2`: both clean, no findings.
+
+Decisions:
+
+- The Linux non-member cache is keyed by PID and its last observation in the check, revalidated by getsid on every pass, instead of a `(pid, starttime)` stat read. The Linux listing carries no start time, so getsid must run on every pass anyway, and it already catches PID reuse into the target session. A stat read per non-member would make passes several times longer and widen the churn window. A vanish after reuse is unreadable under either scheme. Darwin does use `(pid, start)` from the atomic snapshot.
+- The fault seams are package functions (`lockFenceDomain`, `lockReleaseLease`), not a `Domain` wrapper, because `internal/wslock` type-asserts concrete domains for elastic QoS, usage and notices.
+- Darwin `Fence` now also requires `Probe() == Dead` before reporting success, matching Linux.
+
+Residual limits:
+
+- On a heavily loaded host, short-lived processes that were never classified can still keep a window unstable. Such runs now keep the payload result as a retained completion instead of failing with exit 3. Their records stay until a later `ReapIfDead` proves the session empty, which needs a stable window of its own.
+- A cancel before the payload starts, or a run without the token, still fails closed under churn. One such follow-up worker in `TestLockRemoteDeadlineFetchAndStop` failed in an earlier loaded broad run but passed in isolation and in the integrated run.
+- Deadline admission is a heuristic. It cannot bound a stalled kernel syscall.
+
+
+## Resolution (2026-12-12)
+
+Phase 1 landed: typed proof-churn classification, Linux/Darwin non-member caching with bounded backoff, fence proof reuse, and token-gated result_retained preservation of payload result and fetch_paths.

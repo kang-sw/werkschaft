@@ -355,6 +355,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	payloadCode := 0
 	payloadNativeCode := 0
 	payloadEnded := false
+	fetchKnown := false
+	resultRetainedSent := false
 	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
 	result := func() string {
 		if localFailure != nil {
@@ -450,6 +452,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		case result := <-completed:
 			if result.fetch != nil {
 				fetchStatus = *result.fetch
+				fetchKnown = true
 				if fetchStatus.Error != "" {
 					wakes.notice(fetchStatus.Error)
 					lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
@@ -616,6 +619,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if wslockremote.HasFeature(m.Features, wslockremote.FeatureLaneFallback) {
 					start.Features = append(start.Features, wslockremote.FeatureLaneFallback)
 				}
+				if start.Mode == "" || start.Mode == wslockremote.ModeRun {
+					start.Features = append(start.Features, wslockremote.FeatureResultRetained)
+					resultRetainedSent = true
+				}
 				if remoteTelemetryRun(start) {
 					start.Features = append(start.Features, wslockremote.FeatureTelemetry)
 				}
@@ -653,6 +660,23 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				return lockError(opts.Stderr, code, fmt.Errorf("remote worker %v: %s", m.Code, m.Text))
 			case wslockremote.ControlState:
+				if m.State == wslockremote.StateResultRetained {
+					native, portable, ok := parseRemoteExitCode(m.Code)
+					if !resultRetainedSent || (start.Mode != "" && start.Mode != wslockremote.ModeRun) ||
+						phase != "fetching" || !payloadEnded || !fetchKnown || !ok ||
+						int(native) != payloadNativeCode || portable != payloadCode ||
+						!wslock.ValidOutcome(m.Outcome) || m.Outcome != remoteOutcome {
+						return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote state %q after %q", m.State, phase))
+					}
+					emitGuardNoticeOnce(m)
+					wakes.fetch(fetchStatus)
+					wakes.result(remoteOutcome, payloadNativeCode, "")
+					// This is controller completion, not cleanup proof: retain the
+					// ControlState type while publishing the existing terminal event.
+					m.State = "released"
+					wakes.remote("released", m)
+					return payloadCode
+				}
 				valid := m.State == "running" && phase == "queued" && start.Mode == wslockremote.ModeProbe ||
 					m.State == "held" && phase == "queued" && start.Mode == wslockremote.ModeHold ||
 					m.State == "queued" && phase == "queued" ||
