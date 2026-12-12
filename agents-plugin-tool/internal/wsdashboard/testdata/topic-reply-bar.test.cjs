@@ -541,6 +541,42 @@ test("blur-collapse guards (.wsm-pop, active voice, toolbar mousedown) and empty
   assert.equal(alpha.preview.textContent, "Keep this draft across blur");
 });
 
+test("persistent idle [data-bpc-exempt] preview camera button does not block blur-collapse", () => {
+  const { doc, win } = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");
+
+  // Mirror preview-region.js:44-68 persistent camera button present whenever an image/frame preview is mounted.
+  const camBtn = doc.createElement("button");
+  camBtn.className = "ibtn pv-cam-btn";
+  camBtn.setAttribute("data-pv-camera", "");
+  camBtn.setAttribute("data-bpc-exempt", "");
+  camBtn.setAttribute("aria-pressed", "false");
+  doc.body.appendChild(camBtn);
+
+  const unrelated = doc.createElement("button");
+  doc.body.appendChild(unrelated);
+
+  let closeReasons = [];
+  win.WsTopicReply.setHooks({
+    onClose(reason) { closeReasons.push(reason); },
+  });
+  win.WsTopicReply.bind(doc);
+
+  alpha.trigger.click();
+  assert.equal(win.WsTopicReply.isOpen(), true);
+  assert.equal(alpha.bar.getAttribute("data-treply-open"), "1");
+
+  unrelated.focus();
+  alpha.bar.dispatchEvent({ type: "focusout", bubbles: true, relatedTarget: unrelated });
+  win.flushTimers();
+
+  assert.equal(win.WsTopicReply.isOpen(), false, "must collapse despite persistent [data-bpc-exempt] camera button in document");
+  assert.equal(alpha.bar.getAttribute("data-treply-open"), "0");
+  assert.equal(alpha.bar.getAttribute("data-treply-has-draft"), "0");
+  assert.equal(alpha.bar.querySelector("textarea"), null);
+  assert.deepEqual(closeReasons, ["blur"]);
+});
+
 test("keyboard shortcuts: Cmd/Ctrl+Enter stages & collapses, Cmd/Ctrl+Shift+Enter sends immediately, Escape preserves draft", () => {
   const { doc, win } = bootEnv();
   const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");

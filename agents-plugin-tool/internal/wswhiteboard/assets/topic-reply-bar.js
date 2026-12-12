@@ -3,11 +3,13 @@
 
   var SVG_NS = "http://www.w3.org/2000/svg";
   var ACTIVE_VOICE_STATES = { recording: true, transcribing: true, refining: true };
+  // Global document presence check: only genuinely open/active auxiliary popups
+  // block blur-collapse. Persistent idle triggers like [data-bpc-exempt] camera
+  // buttons stay in POPUP_ALLOW_SELECTOR (target-only), never here.
   var POPUP_GUARD_SELECTOR = [
     ".wsm-pop:not([hidden])",
     ".icapsule-pop:not([hidden])",
-    ".cvox-cap[data-floating=\"1\"]",
-    "[data-bpc-exempt]"
+    ".cvox-cap[data-floating=\"1\"]"
   ].join(", ");
   var POPUP_ALLOW_SELECTOR = [
     ".wsm-pop",
