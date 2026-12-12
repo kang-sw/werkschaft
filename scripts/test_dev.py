@@ -318,7 +318,8 @@ class DevLifecycleTest(unittest.TestCase):
         self.record = self.stack.enter_context(mock.patch.object(self.launcher, "read_running_executable", return_value=self.previous))
         self.stack.enter_context(mock.patch.object(self.launcher, "read_daemon_endpoint", return_value=self.endpoint))
         self.rest = self.stack.enter_context(mock.patch.object(self.launcher, "daemon_health", side_effect=self.fake_health))
-        self.stack.enter_context(mock.patch.object(self.launcher, "endpoint_process_alive", side_effect=AssertionError("no PID query")))
+        self.stack.enter_context(mock.patch.object(self.launcher, "daemon_absence_proven", return_value=True))
+        self.pid_alive = self.stack.enter_context(mock.patch.object(self.launcher, "endpoint_process_alive", return_value=None))
         for name in ("run", "Popen", "call", "check_call", "check_output"):
             spy = patch(f"subprocess.{name}", side_effect=AssertionError("unexpected executable spawn"))
             if name == "run":
@@ -541,10 +542,10 @@ class DevLifecycleTest(unittest.TestCase):
             self.advance(12)
             return self.result(1, 'notice\n{"outcome":"unavailable","pid":0}', "successor not yet ready")
         self.run.side_effect = start
-        self.rest.side_effect = lambda port, timeout: self.fake_health(port, timeout) if self.now < 25 else self.expected_while_held()
+        self.rest.side_effect = lambda port, timeout: self.fake_health(port, timeout) if self.now < 14 else self.expected_while_held()
         self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 0)
-        self.assertGreaterEqual(self.now, 25)
-        self.assertLess(self.now, dev.START_TIMEOUT_SECONDS)
+        self.assertGreaterEqual(self.now, 14)
+        self.assertLessEqual(self.now, 12 + dev.RECOVERY_SETTLE_SECONDS)
         self.run.assert_called_once()
         self.assertIn('daemon-start exited 1: notice\n{"outcome":"unavailable","pid":0}', self.out.getvalue())
         self.assertIn("successor not yet ready", self.out.getvalue())
@@ -555,7 +556,7 @@ class DevLifecycleTest(unittest.TestCase):
         self.assert_gate_held()
         return self.expected
 
-    def test_unavailable_old_hash_no_health_and_pid_only_exhaust_original_budget(self):
+    def test_unavailable_old_hash_no_health_and_pid_only_fail_after_brief_reconciliation(self):
         for health in (self.old, None, {"pid": 12345}):
             with self.subTest(health=health):
                 self.now = 0
@@ -563,7 +564,7 @@ class DevLifecycleTest(unittest.TestCase):
                 self.run.reset_mock()
                 self.run.side_effect = lambda *a, **kw: self.result(1, '{"outcome":"unavailable"}', "original diagnostic")
                 self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 1)
-                self.assertEqual(self.now, dev.START_TIMEOUT_SECONDS)
+                self.assertEqual(self.now, dev.RECOVERY_SETTLE_SECONDS)
                 self.run.assert_called_once()
                 self.assertIn("lifecycle deadline", self.err.getvalue())
                 self.assertIn("original diagnostic", self.out.getvalue())
@@ -711,8 +712,59 @@ class DevLifecycleTest(unittest.TestCase):
         self.stage.assert_called_once()  # Dev staging only, no contender staging.
         self.assert_gate_released()
 
-    def test_start_timeout_budget_is_450_seconds(self):
-        self.assertEqual(dev.START_TIMEOUT_SECONDS, 450.0)
+    def test_start_timeout_budgets_cover_all_go_and_launcher_mirrors(self):
+        import re
+        dashboard = dev.REPO / "agents-plugin-tool/internal/wsdashboard"
+        lock = int(re.search(r"SuccessorLockWait = (\d+) \* time.Second",
+                             (dashboard / "daemon.go").read_text(encoding="utf-8"))[1])
+        extra = int(re.search(r"DefaultStartWait = SuccessorLockWait \+ (\d+)\*time.Second",
+                              (dashboard / "ensure.go").read_text(encoding="utf-8"))[1])
+        self.assertEqual(lock, 180)
+        start = lock + extra
+        self.assertEqual(self.launcher.DAEMON_SUCCESSOR_LOCK_WAIT, lock)
+        self.assertEqual(self.launcher.DAEMON_DEFAULT_START_WAIT, start)
+        go_budget = start + 2 * (lock + start)
+        self.assertEqual(go_budget, 945)
+        self.assertGreater(dev.MIN_DAEMON_START_TIMEOUT_SECONDS, go_budget)
+        self.assertGreater(dev.START_TIMEOUT_SECONDS, dev.MIN_DAEMON_START_TIMEOUT_SECONDS)
+        desktop = (dev.REPO / "agents-plugin-tool/desktop/electron/daemon-launch.cjs").read_text(encoding="utf-8")
+        desktop_wait = int(re.search(r"'--start-wait', '(\d+)s'", desktop)[1])
+        desktop_timeout = int(re.search(r"STARTER_TIMEOUT_MS = (\d+) \* 1000", desktop)[1])
+        self.assertGreater(desktop_timeout, start + 2 * (lock + desktop_wait))
+
+    def test_unavailable_diagnoses_captured_predecessor_without_signalling(self):
+        self.pid_alive.return_value = True
+        def start(*args, **kwargs):
+            # The endpoint is now the candidate: diagnostics must retain the
+            # PID observed before invoking --replace, not read this PID back.
+            self.health = None
+            return self.result(1, '{"outcome":"unavailable","pid":12345}')
+        self.run.side_effect = start
+        with mock.patch.object(self.launcher, "daemon_absence_proven", return_value=False):
+            with mock.patch.object(dev, "capture_daemon_process") as capture:
+                self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 1)
+        # Neither diagnostics nor failure reconciliation signals a process.
+        self.assertEqual(self.now, dev.RECOVERY_SETTLE_SECONDS)
+        self.pid_alive.assert_called_once_with({"pid": self.old["pid"]})
+        self.assertIn("predecessor PID 54321: still alive", self.err.getvalue())
+        self.assertIn("dashboard lock: held or unqueryable", self.err.getvalue())
+        capture.assert_not_called()
+        self.run.assert_called_once()
+        self.seed.assert_not_called()
+        self.assert_gate_released()
+
+    def test_unavailable_without_predecessor_health_uses_endpoint_pid(self):
+        self.health = None
+        self.pid_alive.return_value = False
+        self.run.side_effect = lambda *a, **kw: self.result(1, '{"outcome":"unavailable"}')
+        with mock.patch.object(self.launcher, "daemon_absence_proven", return_value=True):
+            self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 1)
+        self.pid_alive.assert_called_once_with({"pid": self.endpoint["pid"]})
+        self.assertIn("predecessor PID 12345: exited", self.err.getvalue())
+        self.assertIn("dashboard lock: free", self.err.getvalue())
+        self.assertEqual(self.now, dev.RECOVERY_SETTLE_SECONDS)
+        self.run.assert_called_once()
+        self.assert_gate_released()
 
     def test_staged_reuses_existing_binary_without_building_or_staging(self):
         self.binary.write_bytes(b"staged-binary")
