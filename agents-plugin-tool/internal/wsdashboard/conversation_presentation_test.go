@@ -381,3 +381,27 @@ func TestConversationPresentationTopicBubbleShowsLabelNotStem(t *testing.T) {
 		t.Fatalf("stemless topic bubble must show its name alone: %s", html)
 	}
 }
+
+func TestConversationPresentationTopicBarMentionButton(t *testing.T) {
+	state := &wswhiteboard.State{}
+	res, problems := wswhiteboard.Apply(state, `<wb:topic name="send-latency" label="Send latency label"><wb:log>first</wb:log></wb:topic>`, wswhiteboard.Env{Now: testNow})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	html := effectHTML(t, res.Effects...)
+	bar := html[strings.Index(html, `<div class="wbupdate-bar">`):]
+	bar = bar[:strings.Index(bar, `</div>`)]
+	for _, want := range []string{
+		`<button type="button" class="wbupdate-mention" data-wb-mention-topic="send-latency" data-wb-mention-label="Send latency label" title="Mention this topic in the message" aria-label="Mention this topic in the message">@</button>`,
+	} {
+		if !strings.Contains(bar, want) {
+			t.Fatalf("topic bar missing %q: %s", want, bar)
+		}
+	}
+	if strings.Contains(bar, "<a ") || strings.Contains(bar, "↗") {
+		t.Fatalf("topic bar must no longer carry the redundant jump link: %s", bar)
+	}
+	if !strings.Contains(html, `<section class="wbupdate-topic" data-wb-topic="topic-73656e642d6c6174656e6379">`) {
+		t.Fatalf("card body must keep its topic navigation target: %s", html)
+	}
+}
