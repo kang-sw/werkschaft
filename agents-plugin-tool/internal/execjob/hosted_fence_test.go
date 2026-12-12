@@ -405,7 +405,11 @@ func TestLegacyLaunchCountsInItsWorkingDirectorysWorktree(t *testing.T) {
 func TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes(t *testing.T) {
 	for _, holderGoes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("holder goes %v", holderGoes), func(t *testing.T) {
-			fx := newHostedFixture(t, time.Second)
+			var clock atomic.Int64
+			clock.Store(1000)
+			fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir(), now: func() time.Time { return time.UnixMilli(clock.Load()) }}
+			fx.open(time.Second)
+			t.Cleanup(func() { fx.h.Close() })
 			fx.h.opts.MaxHistoryJobs = HostedMaxJobs - 1
 			entered, release := make(chan struct{}, 1), make(chan struct{})
 			fx.holders.mu.Lock()
@@ -447,7 +451,9 @@ func TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes(t *testing
 				})
 			}
 			// Finished jobs fill the cap; a holder that does not go keeps
-			// failing its retried stops meanwhile.
+			// failing its retried stops meanwhile. Make the stopped job
+			// strictly older so pressure cannot evict a filler on an ID tie.
+			clock.Add(1)
 			fx.quickJobs()
 			for i := 0; i < HostedMaxJobs; i++ {
 				fx.launchFinished()
