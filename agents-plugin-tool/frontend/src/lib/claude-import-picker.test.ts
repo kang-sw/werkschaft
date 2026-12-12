@@ -130,8 +130,8 @@ class FakeElement {
         if (m === "button" && node.tagName === "BUTTON") return true;
         if (m === "input" && node.tagName === "INPUT") return true;
         if (m === "[tabindex]" && node.attrs.has("tabindex")) return true;
-        const tid = /^\[data-testid="([^"]+)"\]$/.exec(m);
-        if (tid && node.getAttribute("data-testid") === tid[1]) return true;
+        const attr = /^\[(data-testid|data-state)="([^"]+)"\]$/.exec(m);
+        if (attr && node.getAttribute(attr[1]!) === attr[2]) return true;
       }
       return false;
     };
@@ -527,6 +527,7 @@ test("empty-match expands manual input, validates entries, surfaces POST errors,
   const steps = doc.body.querySelectorAll('[data-testid="claude-import-step"]');
   assert.equal(steps[0]!.getAttribute("data-state"), "done");
   assert.equal(steps[1]!.getAttribute("data-state"), "active");
+  assert.equal(doc.body.querySelectorAll('[data-state="active"]').length, 1);
 
   // Tab hidden pauses polling; tab visible resumes immediately and completes.
   doc.hidden = true;
