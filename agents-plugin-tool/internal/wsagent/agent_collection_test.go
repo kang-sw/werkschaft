@@ -345,9 +345,18 @@ func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
 		t.Fatalf("terminal member woke parent before its own child finished: %v", got)
 	}
 	h.backend.proc(2).reply("inner report")
+	// Admitting a child's report continues the collected orchestrator. Its
+	// held interim note must not satisfy the barrier before this final turn.
+	mp.nextSent(t)
+	c = h.runner.conv(member)
+	c.do(func() {})
+	if got := h.runner.CollectionRestoreState(parent); !strings.Contains(got, member+": terminal") {
+		t.Fatalf("report admission prematurely released the member: %s", got)
+	}
+	mp.reply("final orchestrator report")
 	eventually(t, "deferred report delivered", func() bool {
 		steered, _ := pp.steered()
-		return len(steered) == 1 && strings.Contains(steered[0], "deferred result")
+		return len(steered) == 1 && strings.Contains(steered[0], "final orchestrator report") && !strings.Contains(steered[0], "deferred result")
 	})
 }
 

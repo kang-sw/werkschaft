@@ -357,8 +357,17 @@ func (r *Runner) CollectionMail(senderKey, recipient string) *CollectionMailHold
 	return &CollectionMailHold{member: m}
 }
 
+// continuingCollectionTurn keeps a held member enrolled across successor
+// inputs. The successor owns its final report, including failure; close and
+// collection timeout remain independent escape paths. No runner/child locks
+// are taken while collectionMu is held.
+func (c *conv) continuingCollectionTurn() bool {
+	return c.heldRes != nil && c.heldRes.collectionMember != nil &&
+		c.collectionTarget() == c.heldRes.collectionMember
+}
+
 func (c *conv) discardCollectionTurn() {
-	if c.heldRes != nil {
+	if c.heldRes != nil && !c.continuingCollectionTurn() {
 		c.heldRes.collectionMember.noReport()
 	}
 }
