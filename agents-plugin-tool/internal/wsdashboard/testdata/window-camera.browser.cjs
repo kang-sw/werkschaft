@@ -538,6 +538,126 @@ const scenarios = {
     await ctx.close();
   },
 
+  // Receiver gate: a rid and a loaded frame are not a receiver. Only a live
+  // session frame with a rendered composer (same-origin root data-rid match,
+  // live mode, visible #ctext) enables the camera, at entry and while armed;
+  // a board-only or history route has no picker, a lost receiver cancels, and
+  // a late frozen generation never lands in a replacement frame.
+  async receiver(browser) {
+    const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true });
+    const desc = () => tab.evaluate(() => {
+      const b = document.getElementById('camera'), f = document.querySelector('iframe.sframe.on');
+      const d = f && f.contentDocument, r = d && d.documentElement;
+      return { rid: r && r.getAttribute('data-rid'), mode: r && r.getAttribute('data-mode'), ctext: !!(d && d.getElementById('ctext')),
+        status: b.getAttribute('data-camera'), aria: b.getAttribute('aria-disabled'), picker: !!document.getElementById('wcam-pop'),
+        state: b.getAttribute('data-camera-state') };
+    });
+    const settled = async (src, status) => {
+      // A warm swap keeps the iframe src; the document root names the session.
+      await tab.waitForFunction(r => { const f = document.querySelector('iframe.sframe.on'); try { return f && f.contentDocument.documentElement.getAttribute('data-rid') === r; } catch (e) { return false; } }, src.replace('/s/', ''));
+      const f = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+      await f.locator('#grid:not([inert])').waitFor();
+      await tab.waitForFunction(s => document.getElementById('camera').getAttribute('data-camera') === s, status);
+      return f;
+    };
+    const noPicker = async (label, stale) => {
+      await cam(tab).click({ force: true });
+      assert.equal(await tab.locator('#wcam-pop').count(), 0, label + ': no picker');
+      if (!stale) assert.equal(await cam(tab).getAttribute('aria-disabled'), 'true', label);
+    };
+    // Board-only route: loaded frame with a rid, no composer.
+    await tab.goto(base + '/s/boardsession');
+    await settled('/s/boardsession', 'nosession');
+    let d = await desc();
+    assert.equal(d.ctext, false, 'board-only frame has no composer');
+    assert.notEqual(d.mode, 'live');
+    assert.equal(d.rid, 'boardsession');
+    await noPicker('board-only');
+    assert(/Open a session to capture a window/.test((await toasts(tab)).join('|')), 'board-only click explains itself');
+    assert.equal((await tab.evaluate(() => __camMock.log)).length, 0, 'nothing armed');
+    // The live route enables it without any nudge, straight from boot.
+    await tab.goto(base + '/s/livesession');
+    let { frame } = await sessionFrame(tab);
+    await ready(tab);
+    d = await desc();
+    assert.deepEqual([d.rid, d.mode, d.ctext, d.aria], ['livesession', 'live', true, 'false']);
+    // A saved-history session (offline, no live composer) is no receiver;
+    // warm navigation back to live restores it.
+    await tab.evaluate(() => WsShellHost.navigate('/s/histsession'));
+    await settled('/s/histsession', 'nosession');
+    d = await desc();
+    assert.equal(d.mode, 'history');
+    await noPicker('history');
+    assert(/Open a session to capture a window/.test((await toasts(tab)).join('|')), 'history click explains itself');
+    await tab.evaluate(() => WsShellHost.navigate('/s/livesession'));
+    await settled('/s/livesession', 'ready');
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+    await tab.keyboard.press('Escape');
+    // Switching live -> board-only (warm swap or reload) disables it again.
+    await tab.evaluate(() => WsShellHost.navigate('/s/boardsession'));
+    await settled('/s/boardsession', 'nosession');
+    await noPicker('after swap to board');
+    await tab.evaluate(() => WsShellHost.navigate('/s/livesession'));
+    ({ frame } = await sessionFrame(tab));
+    await ready(tab);
+    // Stale receiver loss while armed: the session swaps to a board-only route.
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().click();
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
+    const armedId = await tab.evaluate(() => __camMock.armed.id);
+    await tab.evaluate(() => WsShellHost.navigate('/s/boardsession'));
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    const log = await tab.evaluate(() => __camMock.log);
+    assert.deepEqual(log[log.length - 1], ['cancel', armedId], 'receiver loss releases the host');
+    const board = await settled('/s/boardsession', 'nosession');
+    const late = await tab.evaluate(b64 => { __camMock.freeze(b64); return document.getElementById('camera').getAttribute('data-camera-state'); }, (await tab.screenshot()).toString('base64'));
+    assert.equal(late, 'idle', 'a late frozen event after receiver loss is ignored');
+    assert.equal(await board.locator('.wcam-layer').count(), 0, 'the replacement frame is never targeted');
+    // An invalid receiver cannot be frozen through a stale path: the frame
+    // stops being a live composer between arm and freeze, without a swap.
+    await tab.evaluate(() => WsShellHost.navigate('/s/livesession'));
+    ({ frame } = await sessionFrame(tab));
+    await ready(tab);
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().click();
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
+    await tab.evaluate(() => { window.__camCollect = __camMock.collect(); });
+    await tab.evaluate(() => window.__camCollect);
+    await tab.evaluate(() => document.querySelector('iframe.sframe.on').contentDocument.documentElement.setAttribute('data-mode', 'board'));
+    await tab.evaluate(b64 => __camMock.freeze(b64), (await tab.screenshot()).toString('base64'));
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    assert.equal(await frame.locator('.wcam-layer').count(), 0, 'no overlay for an invalid receiver');
+    const log2 = await tab.evaluate(() => __camMock.log);
+    assert.equal(log2[log2.length - 1][0], 'cancel', 'host freeze released');
+    // Loss while the note is open: Apply must not reach a stale composer.
+    await tab.evaluate(() => WsShellHost.navigate('/s/boardsession'));
+    await settled('/s/boardsession', 'nosession');
+    await tab.evaluate(() => WsShellHost.navigate('/s/livesession'));
+    ({ frame } = await sessionFrame(tab));
+    await ready(tab);
+    const id3 = await armAndFreeze(tab);
+    await frame.locator('.wcam-layer[data-ready]').waitFor();
+    const fb = await (await tab.locator('iframe.sframe.on').elementHandle()).boundingBox();
+    await drag(tab, fb, [fb.width * 0.3, fb.height * 0.3], [fb.width * 0.3 + 160, fb.height * 0.3 + 90]);
+    await note(frame).waitFor();
+    await frame.evaluate(() => {
+      window.__adds = 0;
+      const orig = WsComposer.addPreviewRegionCapture;
+      WsComposer.addPreviewRegionCapture = function () { window.__adds++; return orig.apply(this, arguments); };
+      document.documentElement.setAttribute('data-mode', 'board');
+    });
+    await note(frame).locator('.bpc-input').fill('stale');
+    await note(frame).locator('.bpc-input').press('Control+Enter');
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    assert.equal(await frame.evaluate(() => window.__adds), 0, 'a lost receiver never gets the capture');
+    assert.equal(await frame.locator('.wcam-layer').count(), 0);
+    const log3 = await tab.evaluate(() => __camMock.log);
+    assert.deepEqual(log3[log3.length - 1], ['cancel', id3], 'host released after refused Apply');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  },
+
   // Held recovery UI: per-version text, possibly-delivered warning, evidence,
   // Keep/Edit, hold-to-Discard, and no action without a user choice.
   async recovery(browser) {

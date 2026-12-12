@@ -19,7 +19,8 @@ import (
 // frozen overlay in the pinned session frame (draw, move, resize, reselect,
 // note retention, fail-closed and intercepted Apply), footer fit against the
 // real right telemetry in en/ko/de/fr, Esc and close-button
-// release, reload cancellation, and the held recovery UI. Set
+// release, reload cancellation, the live-receiver gate (board-only and
+// history routes, swap and receiver loss), and the held recovery UI. Set
 // WS_CAMERA_SHOT_DIR to keep screenshots (never committed).
 func TestWindowCameraBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
@@ -30,11 +31,23 @@ func TestWindowCameraBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"layout", "fit", "nosession", "older", "picker", "flow", "escape", "reload", "recovery"} {
+	for _, scenario := range []string{"layout", "fit", "nosession", "older", "picker", "flow", "escape", "reload", "receiver", "recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
 			f.d.snapshots.Invalidate(f.dir, "livesession")
+			if scenario == "receiver" {
+				// An offline session with saved history (!live, !worktree -> data-mode="history").
+				register(t, f.dir, "histsession", f.project, time.Now().Add(-time.Hour))
+				f.src.setPage("histsession", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "archived history board")})
+				if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "histsession")), []wslive.RingEntry{
+					{Kind: wslive.RingUser, Origin: wslive.OriginTerminal, Text: "saved history prompt"},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				f.d.Index().Refresh()
+				waitFor(t, "histsession in the index", func() bool { _, ok := f.d.Index().Session("histsession"); return ok })
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			out, err := exec.CommandContext(ctx, node, "testdata/window-camera.browser.cjs", f.base, scenario).CombinedOutput()

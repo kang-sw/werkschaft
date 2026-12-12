@@ -852,14 +852,27 @@
     if (present && caps.has("capture.window.v1") && cam && ["list", "arm", "cancel", "onEvent", "onCollect"].every(function (k) { return typeof cam[k] === "function"; })) return "ready";
     return present || window.werkschaftDesktop ? "unavailable" : "absent";
   }
+  // shCamReceiver is true only while the frame shows the live session it
+  // pinned with a real composer: the same-origin document's root carries the
+  // frame's rid, is in live mode (a board-only or history route is not), and
+  // its message field is mounted in the composer. A rid and a loaded frame alone do not make
+  // a receiver. A cross-origin or unloading document is no receiver.
+  function shCamReceiver(ent) {
+    try {
+      var d = ent.el && ent.el.contentDocument, r = d && d.documentElement;
+      if (!r || r.getAttribute("data-rid") !== ent.f.rid || r.getAttribute("data-mode") !== "live") return false;
+      var t = d.getElementById("ctext");
+      return !!t && t.isConnected && !t.disabled && !t.closest("[hidden]") && !!t.closest("#composer");
+    } catch (e) { return false; }
+  }
   function shCamPin() {
     var ent = shOn;
-    if (!ent || !ent.f || !ent.f.rid || !(ent.loaded || ent.ready) || ent.swapping || shWant) return null;
+    if (!ent || !ent.f || !ent.f.rid || !(ent.loaded || ent.ready) || ent.swapping || shWant || !shCamReceiver(ent)) return null;
     var lead = window.WsShellHost ? window.WsShellHost.activeLead() : null;
     return { rid: ent.f.rid, label: (lead && lead.rid === ent.f.rid && lead.label) || ent.f.rid, ent: ent, gen: ent.camGen || 0 };
   }
   function shCamAlive(pin) {
-    return !!pin && pin.ent === shOn && shFrames.indexOf(pin.ent) >= 0 && pin.ent.f.rid === pin.rid && (pin.ent.camGen || 0) === pin.gen && !pin.ent.swapping;
+    return !!pin && pin.ent === shOn && shFrames.indexOf(pin.ent) >= 0 && pin.ent.f.rid === pin.rid && (pin.ent.camGen || 0) === pin.gen && !pin.ent.swapping && shCamReceiver(pin.ent);
   }
   function shCamBump(ent) {
     if (ent) ent.camGen = (ent.camGen || 0) + 1;

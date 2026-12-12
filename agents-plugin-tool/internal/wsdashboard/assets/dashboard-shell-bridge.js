@@ -622,19 +622,37 @@
     function frameCameraToast(text) {
       if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: "warn" });
     }
+    // liveField: a usable composer field in this frame. #ctext may be only the
+    // backing of the capsule editor (out of layout), so layout is not tested;
+    // the capsule editor (field.wsc) must be attached to accept a capture.
+    function liveField(f) { return !!f && f.isConnected && !f.disabled && !f.closest("[hidden]") && !!f.closest("#composer") && !!f.wsc; }
     function frameCameraFrozen(m) {
       var url = root.getAttribute("data-preview-region-module"), composer = window.WsComposer;
-      if (shHidden || !rid || m.rid !== rid || (typeof swapping !== "undefined" && swapping) || !url || !composer ||
+      var field = doc.getElementById("ctext");
+      if (shHidden || !rid || m.rid !== rid || root.getAttribute("data-rid") !== m.rid || root.getAttribute("data-mode") !== "live" ||
+          !liveField(field) || (typeof swapping !== "undefined" && swapping) || !url || !composer ||
           typeof composer.openCaptureNote !== "function" || typeof composer.addPreviewRegionCapture !== "function") {
         frameCameraState(m.id, m.gen, "closed");
         return;
       }
       frameCameraClose("replaced");
       var c = fcam = { id: m.id, gen: m.gen, overlay: null, closed: false };
+      // The overlay gets a scoped composer: the receiver pinned at entry must
+      // still be this live frame when the note opens or Apply lands, or the
+      // capture is refused (no-session) and never reaches a stale composer.
+      function receiving() {
+        var f = doc.getElementById("ctext");
+        return !c.closed && fcam === c && !shHidden && rid === m.rid && root.getAttribute("data-rid") === m.rid &&
+          root.getAttribute("data-mode") === "live" && !(typeof swapping !== "undefined" && swapping) && liveField(f);
+      }
+      var scoped = {
+        openCaptureNote: function (o) { return composer.openCaptureNote(o); },
+        addPreviewRegionCapture: function (o) { return receiving() ? composer.addPreviewRegionCapture(o) : { ok: false, reason: "no-session" }; }
+      };
       import(url).then(function (mod) {
         if (c.closed || fcam !== c) return;
         c.overlay = mod.openFrozenOverlay({
-          doc: doc, recipient: m.recipient, composer: composer, t: wsT, toast: frameCameraToast,
+          doc: doc, recipient: m.recipient, composer: scoped, t: wsT, toast: frameCameraToast,
           frozen: { id: m.id, source: m.source, label: m.label, viewport: m.viewport, png: m.png, snapshot: m.snapshot ? mod.validSnapshot(m.snapshot) : null },
           onClose: function () {
             c.closed = true;
