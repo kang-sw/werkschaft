@@ -1,8 +1,13 @@
 ---
 title: "ws/exec HUD 및 백그라운드 실행 모니터 증분 업데이트"
 related:
+  261209-feat-agent-tree-hud-background-exec-badges: shared popup reads, grouped selection and badge threshold scheduling
   261122-feat-ws-exec-job-hud: landed Exec HUD backend routes, SSE revision wake, peek output read, and UI strip this ticket optimizes
   261117-feat-ws-tracker-view-summary-delta: prior art for additive epoch-cursor deltas, 304 no-change answers, inline full resets, and old-server fallback
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: b4483ff99b4d240b
+sage-review-completeness-reviewed: b4483ff99b4d240b
 ---
 
 # Exec HUD and Background Exec Monitor Incremental Updates
@@ -12,14 +17,14 @@ related:
 Hosted `ws/exec` retention now allows up to `HostedMaxHistoryJobs = 4096`
 finished jobs globally under a `HostedMaxResidentBytes = 100 MiB` resident
 budget, with a separate `HostedMaxJobs = 200` concurrent active job ceiling
-(`agents-plugin-tool/internal/execjob/hosted_types.go:318-321`). Because the
+(`agents-plugin-tool/internal/execjob/hosted_types.go:318-320`). Because the
 HUD list routes still build, sort, serialize, transfer, and apply the entire
 retained job history on every change, ordinary single-job churn scales with
 total retained history instead of with the changed rows:
 
 - **Backend full-history scan, enrichment, and sort:** `Hosted.Jobs`
-  (`agents-plugin-tool/internal/execjob/hosted_hud.go:124-153`) and
-  `Hosted.JobsForOwners` (`hosted_hud.go:147-186`) scan all of `h.jobs`, copy
+  (`agents-plugin-tool/internal/execjob/hosted_hud.go:124-145`) and
+  `Hosted.JobsForOwners` (`hosted_hud.go:147-178`) scan all of `h.jobs`, copy
   summaries for every matching job under `h.mu`, run `summaryLockView` on every
   row, and sort the full slice on every fetch.
 - **Dashboard full JSON encoding and aggregate recount:** `execJobsList`
@@ -48,6 +53,20 @@ base) as claim evidence, not edit targets. Note:
 `652bb170ed`) landed on `develop` at `3183e47044` (current `develop`
 `23de2147a2`); it is a separate Sweep 138 failure-evidence record and is
 neither a prerequisite nor a contract authority for this ticket.
+
+Retention comparison (`git diff 95c13f4da4 23de2147a2`, git objects only):
+the only retention-relevant change is in
+`agents-plugin-tool/internal/execjob/hosted_retention.go`
+(`pruneHistoryLocked`, `:127-195`): at `95c13f4da4` only the byte budget could
+override the owner floor (`hard` rebuild skipped when `used <= MaxResidentBytes`);
+at `23de2147a2` either hard limit (bytes or `MaxHistoryJobs`) overrides the
+`HostedMinOwnerRetained = 10` floor, so the 4096 ceiling is now strict except
+for eligibility guards (`hosted_launch.go` `admit` comment-only change).
+`HostedMaxJobs`/`HostedMaxResidentBytes`/`HostedMaxHistoryJobs` values
+(200 / 100 MiB / 4096) are unchanged; eviction sites (`hosted_retention.go:214-215`
+delete + `recordEvictedLocked`) and `pruneBeforeAdmit` (`:76-85`) keep their
+lines and shape. The journal/tombstone contract is unaffected, but the
+multi-row eviction burst per prune can now also be triggered by the count limit.
 
 ## Decisions
 
@@ -179,6 +198,61 @@ the settled contract above):
   independent sequential dependency requiring a separate landed Result before
   wiring the clients.
 
+### Mutation and consumer decisions
+
+The numbered references below identify technical decisions on the board,
+auto-confirmed under the standing preference. Source Findings 1–4 give
+the respective evidence.
+
+- **(3564) Subtree presentation.** Bind the subtree cursor to the effective
+  ordered in-memory tree (ID, label, depth and path) for this root. Derive a
+  stable generation from that projection and validate it across the job read.
+  A changed projection invalidates the old cursor and wakes affected readers
+  even without a job change. Preserve the separate edge-only rail revision.
+  Use the live open generation from the same authorized scope, including
+  `ExecOwner.Gen` for workers. Recheck generation and scope before publication
+  if they can race a close or tree change. Retry on an inconsistent read.
+  Rejected: using `DescendantRevision` alone misses presentation changes and
+  invalidates unrelated roots.
+- **(3565) Conversion and eviction.** Journal actual Notify transitions and
+  every eviction under the same job lock as the mutation, including removals
+  outside admission. Capture ID, owner and normalized origin before deletion.
+  Publish a coalescible `OnRunning` / `execjobs` wake after unlocking for each
+  changed batch, even if admission fails or no further event follows. Keep
+  completion notice delivery gated until the ID publication callback returns.
+  A no-op prune needs no wake.
+  Coalesce output metadata under the job lock by active ID (at most 200).
+  Before taking a cursor snapshot or deciding 304, sequence pending IDs
+  into the shared journal. A terminal entry can absorb its final metadata.
+  Rejected: clearing a flag for the first reader loses updates for other
+  tabs and scopes.
+  Rejected: waiting for a later job event leaves converted jobs or evicted
+  rows stale. Avoid invoking a full lock resync solely to signal HUD changes.
+- **(3566) Lock transitions.** Maintain a domain-to-retained-ID index from
+  restore/admission through eviction, including terminal jobs for late
+  attribution. Track changed cached domains at the projector, including
+  displaced queue peers, disappearances, remote metadata and fence outcomes.
+  Drain or snapshot that information outside projector locks and reconcile
+  affected IDs into the job journal before publishing the opaque wake. Ensure
+  coherent cached fields and revision at read time, retrying if overtaken.
+  Bound pending changes by count and bytes with explicit overflow recovery.
+  Preserve the no-callback rule from the projector into Hosted.
+  Rejected: a global wake alone cannot identify the changed rows, and
+  re-enriching all locked history defeats the bound.
+- **(3567) Client models.** Keep keyed owner and subtree models with separate
+  cursors, incremental ordering, counts and active sets. Put this pure logic
+  and stale-reply guards in strict TypeScript under `agents-plugin-tool/frontend/src/`
+  per `frontend-typescript.md`, with thin classic-script adapters. Give the existing
+  badge controller the complete live agent subset, including sub-minute jobs.
+  Feed composer history by pending ID from the owner model, including admission
+  against already cached jobs. Use the owner refresh path for pending polls
+  even when the strip is inactive. Retain poll limits, verified cwd, exit
+  capture, cancellation and legacy absence handling. Keep the last complete
+  model on 304. Preserve request ordering across list, stop and output reads,
+  preventing late replies from rolling back a cursor or reviving a removed row.
+  Rejected: a delta alone loses unchanged badge members and pending history,
+  while rebuilding a full array or lookup on each wake scales with retention.
+
 ## Non-Binding Implementation Proposals (Unsettled Wire Details)
 
 The following route and payload shapes sit outside `## Decisions` as
@@ -209,9 +283,14 @@ Manuals bound to the paths this ticket touches (`AGENTS.md`
 - Convention: `ai-docs/manuals/live-ui-workflow.md` (declared for
   `agents-plugin-tool/internal/wsdashboard/assets/`)
 
-Scope notes on other manuals: `config-settings-ui.md`, `ws-mcp.md`, and
-`frontend-typescript.md` do not apply unless implementation introduces config
-keys, MCP tool changes, or TypeScript modules under `frontend/`.
+- Convention: `ai-docs/manuals/frontend-typescript.md` (declared for
+  `agents-plugin-tool/frontend/`, `internal/wsdashboard/assets/generated/`
+  and `internal/wsdashboard/generated_assets.go` under that package).
+  Author new independent modules and new pure frontend logic in strict
+  TypeScript. Keep existing classic-script glue in place. Apply
+  `live-ui-workflow.md` to frontend sources too. Read `ws-mcp.md` if
+  touching `internal/mcp/` and `config-settings-ui.md` for covered settings
+  paths. This ticket adds no settings or MCP tools.
 
 Operational, performance, compatibility, and testing boundaries:
 
@@ -240,28 +319,49 @@ Operational, performance, compatibility, and testing boundaries:
   host `$HOME`/caches; run 2-vCPU race contention stress
   (`GOMAXPROCS=2 go test -race -count=5`) on changed concurrency-sensitive
   packages and `GOOS=windows go vet ./...`.
-- **Source gaps to resolve during fact population (before `ready/` promotion):**
-  1. `wsagent.Runner.DescendantRevision()`
-     (`internal/wsagent/exec_lifecycle.go:344-353`) currently increments only
-     on spawn-tree edge additions/removals, not on conversation label/path
-     presentation changes returned by `Subtree(replyID)` (`:427-480`). Verify
-     all label/title/role mutation sites so the subtree presentation generation
-     covers both topology and presentation changes.
-  2. `hosted_launch.go:449` sets `j.row.Notify = true` on sync-to-async
-     conversion (which controls `HostedSummary.Async` and `xhSkipSyncAgent`)
-     without calling `runningChanged()`. Verify whether conversion and
-     out-of-admit pruning (`pruneBeforeAdmit` in `hosted_retention.go:76-85`)
-     must both journal entries and emit `runningChanged()` wakes.
-  3. Lock projection updates currently call `d.ExecJobsChanged()` from
-     `internal/wsdashboard/lock_routes.go:100` and `lock_wake_route.go:172`,
-     while `Hosted.summaryLockView` reads cached projection memory on demand
-     (`hosted_lock_hud.go:8`). Verify how lock-only metadata transitions are
-     indexed or matched to affected locked job IDs without scanning all 4096
-     jobs.
-  4. Verify `hudXk` (`window.WsHudExecBadges` in `dashboard-hud.js:17,695`
-     fed by `dashboard-bg-exec-monitor.js:405`) and `bangHistOnJobs` /
-     `histFetchJobs` (`dashboard-composer-exec.js:591-619`) expectations when
-     migrating from full-array replacement to incremental client models.
+
+## Source Findings
+
+Paths below are relative to `agents-plugin-tool/` at `95c13f4da4`.
+
+1. **Subtree.** `internal/wsagent/exec_lifecycle.go:344-353,427-503` reads
+   live or closed `Record.Label` with an ID fallback. Paths omit the root
+   and include each descendant's own label. Cold summaries retain labels
+   (`runner_closed_cache.go:46-68`). Spawn assigns label and display role
+   (`spawn.go:157-160`). Lead initialization writes session metadata and
+   returned state (`runner_create.go:504-548,605-606`). No later direct
+   spawned-record label or role assignment was found. Title and role are
+   absent from the tree projection. Edge changes alone bump the revision
+   (`spawn.go:629`, `agent_delivery.go:747`). `cmd/ws-mcp/composer_exec.go:170-220`
+   maps nodes but discards the identity in `OpenTree`, where the runner
+   provides the live generation (`internal/wsagent/exec_seams.go:25-45`).
+2. **Mutation publication.** `internal/execjob/hosted_launch.go:444-468`
+   converts without a wake. Notify supplies Async (`hosted_hud.go:94-100`),
+   which controls ended-job visibility (`dashboard-exec-hud.js:64-70`).
+   `hosted_retention.go:76-85,214-215` can remove rows after earlier wakes
+   (e.g. `hosted_hud.go:381-385`). Admission can prune and then roll back
+   its new row (`hosted_launch.go:545-565`). The existing wake path also
+   scans retained jobs for running counts and lock synchronization
+   (`hosted.go:318-350`, `hosted_lock.go:236-263`,
+   `hosted_lock_cleanup.go:75-92`). The dashboard broadcasts a revision
+   (`internal/wsdashboard/daemon_runtime.go:199-222`).
+3. **Lock-only changes.** `internal/wsdashboard/lock_routes.go:96-103` and
+   `lock_wake_route.go:149-173` signal revision changes without IDs.
+   `internal/execjob/hosted_lock_hud.go:8-37` enriches after unlocking using
+   cached state, queue position, enqueue time, remote notice and outcome
+   (`internal/wslockview/watch.go:18-59`, `remote.go:287`, `details.go:62-69`).
+   The current `lockTracked` set covers active locks only. Fence lookup
+   scans even ended jobs (`internal/execjob/hosted_lock_outcome.go:10-15,122-144`).
+4. **Clients.** In `internal/wsdashboard/assets/`,
+   `dashboard-bg-exec-monitor.js:374-444` serves both the popup and
+   `dashboard-hud.js:16-21,695-715`. The controller copies its input,
+   groups live jobs by owner and kind and times the next 60-second crossing
+   (`frontend/src/hud-exec-badges.ts`, search `groupJobs`, `nextCrossingMs`,
+   `createController`). `dashboard-composer-exec.js:537-637` rebuilds a lookup
+   from the full list, verifies cwd and tracks pending exits across polls.
+   `dashboard-exec-hud.js:533-565` orders answers, assumes snapshot absence
+   and throws on 304. `dashboard-exec-hud-peek.js:72,528-539` sorts tabs
+   and merges output replies into the list model.
 
 ## Prior Art
 
@@ -279,12 +379,39 @@ Operational, performance, compatibility, and testing boundaries:
   `261122-feat-ws-exec-job-hud`: existing HUD summary model, stop-by-user
   state machine, peek offset polling, and `execjobs` opaque SSE revision wake.
 
+## Prior Decisions
+
+- 261122-feat-ws-exec-job-hud (done, Product Contract and Phase 2 Editions) constrains layout priority, request ordering, locality and output behavior.
+- 261209-feat-agent-tree-hud-background-exec-badges (done, Decisions) constrains shared closed-popup reads, grouped selection and threshold scheduling.
+
+- 2f08829e54 (2026-12-12, commit): "Owner-approved (3055)=b keeps the active safety cap at 200 while finished history uses a default 100 MiB resident budget, a 4096-row safety ceiling and a ten-job owner floor. T0 internal policy: no SQLite v1 schema, MCP arguments or protocol changes." — bearing: constrains
+- 2f08829e54 (2026-12-12, commit): "A hard-budget prune may release more than 200 eligible rows at once, even when Delete fails: retaining output until tombstone capacity clears would violate the budget. Tombstones retain existing claim/write-fencing/retry and ID reservations; admission backpressure bounds growth while SQLite recovers." — bearing: constrains
+- 2f08829e54 (2026-12-12, commit): "Resident accounting reads memory only: job struct plus 2 KiB bookkeeping, row/job strings and slice backing capacity ... No new stat, WAL-size or SQLite read on interactive paths." — bearing: supports
+- d264e9a512 (2026-12-09, commit): "bgExecBrowserJob gains LockState/LockProfile/EnqueuedAt so fixtures can emit locked/ssh/queued jobs." — bearing: supports
+- 261117-feat-ws-tracker-view-summary-delta (2026-11-18, done): prior art for epoch-cursor deltas, 304, inline reset and 404 fallback (see Prior Art) — bearing: supports
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | execjob, wsagent, wslockview, cmd/ws-mcp, wsdashboard routes, dashboard scripts and frontend/src |
+| scope.surface | cross-module | new optional service interface plus additive HTTP routes; legacy routes unchanged |
+| scope.new_public_symbol | yes | optional delta interface and Hosted journal read methods (names open) |
+| scope.new_type_contract | yes | cursor/delta response shape (proposal only, unsettled wire details) |
+| scope.test_surface | new-files | journal, cursor and scale fixtures alongside exec_hud_perf_test.go, hud_exec_badges_browser_test.go and hud-exec-badges.test.ts |
+| complexity.reuse_points | confirmed | tracker_delta.go protocol, ExecTreeService optional-interface pattern, cached lock projection, badge controller |
+| complexity.side_effect_risk | high | every HUD-visible mutation path needs journaling; output chunks must stay wake-free |
+| risk.correctness | high | cursor binding, tombstones, reset conditions, stop-state preservation |
+| risk.fit | moderate | follows tracker_delta prior art but not its snapshot diffing |
+| risk.test | high | 4096-job scale, race stress, mixed-version and browser tests |
+| risk.security_or_contract | high | live auth before 304, T0 mixed-version compatibility |
+
 ## Phases
 
 ### Phase 1: Incremental exec HUD and background monitor updates
 
 Implement end-to-end bounded incremental updates across `execjob`, `wsagent`
-(subtree presentation generation if needed), `cmd/ws-mcp`, `wsdashboard`, and
+(subtree presentation generation), `wslockview`, `cmd/ws-mcp`, `wsdashboard`, and
 the dashboard exec HUD / background monitor / composer-history / peek clients,
 while keeping legacy full endpoints unchanged and preserving all retained
 history and UI semantics.
@@ -301,6 +428,13 @@ Scope:
     lock-only cached metadata transitions via `hosted_lock_hud.go` /
     `wslockview/projector.go`) while keeping `HolderEvent` `"output"` chunks
     free of global wakes (`hosted.go:662`).
+  - Implement (3564)-(3566). Seed indexes from restored jobs, unwind failed
+    admission, and keep HUD tombstones separate from store deletion retries.
+    Use indexed owner counts in `RunningOwners` and `RunningAgentOwners` and
+    avoid walking retained jobs in `syncLockJobs` for HUD-only wakes. Preserve
+    retention selection, durable cleanup proof and notice behavior.
+    Sequence coalesced `written` and `last_output_at` changes before
+    answering any incremental reader as specified in (3565).
   - Support single-owner (all origins) and multi-owner/subtree (agent origin)
     incremental reads that return upserts + explicit tombstones for in-window
     cursors and explicit full resets for bootstrap, restart, stale/mismatched
@@ -317,7 +451,9 @@ Scope:
 - **Dashboard JS clients (`dashboard-exec-hud.js`,
   `dashboard-bg-exec-monitor.js`, `dashboard-composer-exec.js`,
   `dashboard-exec-hud-peek.js`, plus `hudXk` consumer integration):**
-  - Bootstrap with full state, then fetch incremental changes using the latest
+  - Implement the (3567) TypeScript models and wire them into the dashboard,
+    replacing per-wake full-array consumers and tab sorts.
+    Bootstrap with full state, then fetch incremental changes using the latest
     cursor; handle `304` cleanly without throwing.
   - Apply incremental deltas by upserting changed rows, deleting only
     explicitly removed IDs, preserving pending stop IDs for unchanged/absent
@@ -334,10 +470,17 @@ Verification boundary:
   retained terminal jobs plus active jobs; verify repeated single-row churn
   avoids full `Jobs` scans, full-history sorts, and full DOM rebuilds, keeps
   per-churn summary visits, encoded response bytes, and DOM mutations bounded,
-  and performs zero additional file operations (`wsstate.FileIOCounters`).
+  and performs zero additional file operations above the same authorized
+  request guard (`wsstate.FileIOCounters`, `exec_hud_perf_test.go:22-37`).
+  Include work on the wake path and client model visits. Distinguish existing
+  retention and persistence work from the incremental HUD measurement.
   Measure and report concrete ring and response byte budgets and before/after
   metrics (including approved `O(history)` full reset cost).
 - **Correctness & edge-case tests:**
+  - Compare incremental results with the full routes after conversion with
+    and without callbacks, out-of-admission pruning, bulk eviction, rejected
+    admission, restore and deletion retry. Check scope isolation of tombstones
+    and exact owner counts. A no-op prune emits no extra wake.
   - Retention eviction tombstones (`hosted_retention.go:214`) remove evicted
     rows on clients without dropping unchanged rows or pending stops.
   - Journal overflow (both entry cap and byte cap) and daemon restart trigger
@@ -347,8 +490,17 @@ Verification boundary:
   - Lock-only cached metadata transitions (`hosted_lock_hud.go`,
     `wslockview/projector.go`) propagate to locked jobs while output chunks
     (`hosted.go:662`) emit zero global HUD wakes.
+    With independent owner and subtree cursors, read the same output-only
+    change in both orders. Each reader must observe it before a subsequent
+    304, including when the job ends before the second read.
   - Subtree topology and presentation changes invalidate/update background
-    monitor rows and counts accurately.
+    monitor rows and counts accurately. Include an ancestor label change with
+    stable edges, cold records, concurrent changes, and unrelated roots.
+    Exercise queue-peer movement, remote metadata and late fence attribution.
+  - Check sub-minute badge crossings, mixed groups, hidden and closed popup
+    recovery, pending selection on 304, and composer admission before and after
+    the owner refresh. Cover unchanged IDs, stale and late replies, and
+    fallback where the legacy route also refuses access.
   - Session closure rejects cached `304` via live auth; an old-generation or
     reused cursor after reopen rejects `304` and forces a fresh reset on the
     new generation, after which matching current-generation cursors under live
@@ -361,8 +513,15 @@ Verification boundary:
   - Browser / Node tests (under `browser` build tag) verifying keyed DOM
     patching, dismissal/fold/attention preservation, peek offset preservation,
     composer `!` history tracking, and old-server fallback.
+- **UI regression:** Compare result captures side by side with the existing
+  [strip](../../assets/mockups/261122/exec-job-hud/index.html) and
+  [tree badges](../../assets/mockups/261208/agent-tree-exec-badges/index.html)
+  references using the landed tickets' priority and recessed-cell/cursor-blink
+  settings. Preserve current behavior where the landed UI differs. No new
+  visual design. For frontend changes run `npm run verify` and
+  `node build.mjs` in `agents-plugin-tool/frontend/` before browser checks.
 - **Concurrency & platform gates:** `GOMAXPROCS=2 go test -race -count=5` on
   changed concurrency-sensitive packages (`./internal/execjob`,
-  `./internal/wsdashboard`, `./cmd/ws-mcp`, and `./internal/wsagent` if
-  touched), `go test -tags browser ./internal/wsdashboard` for HUD/monitor
+  `./internal/wsdashboard`, `./cmd/ws-mcp`, `./internal/wslockview` and
+  `./internal/wsagent` where touched), `go test -tags browser ./internal/wsdashboard` for HUD/monitor
   browser & Node suites, and `GOOS=windows go vet ./...`.
