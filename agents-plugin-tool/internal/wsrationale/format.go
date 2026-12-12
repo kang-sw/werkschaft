@@ -249,15 +249,34 @@ func FormatJSONBounded(res Result, maxBytes int) string {
 	bounded := boundResult(res, maxBytes, true, render)
 	text := render(bounded)
 	if len(bounded.Threads) == 0 || len(text) > maxBytes {
-		// Metadata and pre-existing omission notes can themselves exceed a tiny
-		// budget. Retain the top entry in a minimal envelope when that fits.
+		// Optional metadata can outweigh the record payload. Build the floor
+		// from the real first record, retaining its address and scan accounting.
+		total := 0
+		for _, th := range res.Threads {
+			total += len(th.Records)
+		}
 		for _, th := range res.Threads {
 			if len(th.Records) == 0 {
 				continue
 			}
 			rec := th.Records[0]
-			floor := Result{Truncated: true, Threads: []Thread{{Records: []Record{{Kind: rec.Kind}}}},
-				Omitted: []string{"record fields and metadata clipped by byte budget"}}
+			rec.Paths, rec.Stems, rec.Text = nil, nil, ""
+			rec.Subject, rec.Date, rec.Provenance = "", "", nil
+			floor := Result{
+				ScannedCommits: res.ScannedCommits,
+				Truncated:      true,
+				Threads:        []Thread{{Stem: th.Stem, Records: []Record{rec}}},
+				Omitted:        []string{"record fields and metadata clipped by byte budget"},
+			}
+			if total > 1 {
+				floor.Omitted = append(floor.Omitted, fmt.Sprintf("%d record entries omitted by byte budget (including thread duplicates)", total-1))
+			}
+			// The record pointer carries ticket identity even if its duplicated
+			// thread label is too large for the remaining envelope.
+			if minimal := render(floor); len(minimal) <= maxBytes {
+				return minimal
+			}
+			floor.Threads[0].Stem = ""
 			if minimal := render(floor); len(minimal) <= maxBytes {
 				return minimal
 			}

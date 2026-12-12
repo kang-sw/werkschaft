@@ -47,3 +47,38 @@ func TestJSONCombinedPayloadFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONMetadataFloorPreservesIdentityAndCounts(t *testing.T) {
+	for _, tc := range []struct{ kind, hash, stem, section, pointer string }{
+		{"commit", "abcdef", "", "", "abcdef"},
+		{"ticket", "", "260701-feat-floor", "Decisions", "260701-feat-floor#Decisions"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			huge := strings.Repeat("x", 10000)
+			res := Result{ScannedCommits: 100, Omitted: []string{huge}, Threads: []Thread{
+				{Stem: tc.stem, Title: huge, Records: []Record{
+					{Kind: tc.kind, Hash: tc.hash, Stem: tc.stem, Section: tc.section, Subject: huge, Date: huge, Text: "decision"},
+					{Kind: "commit", Hash: "second", Text: "another decision"},
+				}},
+				{Records: []Record{{Kind: "commit", Hash: "third"}}},
+			}}
+			data := FormatJSONBounded(res, 512)
+			var got jsonResult
+			if len(data) > 512 || json.Unmarshal([]byte(data), &got) != nil {
+				t.Fatalf("invalid budget: %s", data)
+			}
+			if !got.Truncated || got.ScannedCommits != 100 || len(got.Threads) != 1 || len(got.Threads[0].Records) != 1 {
+				t.Fatalf("floor: %s", data)
+			}
+			if got.Threads[0].Records[0].Pointer != tc.pointer {
+				t.Fatalf("pointer: %s", data)
+			}
+			if !strings.Contains(strings.Join(got.Omitted, ";"), "2 record entries omitted by byte budget (including thread duplicates)") {
+				t.Fatalf("accounting: %s", data)
+			}
+			if res.Threads[0].Records[0].Subject != huge || res.Omitted[0] != huge {
+				t.Fatal("input mutated")
+			}
+		})
+	}
+}
