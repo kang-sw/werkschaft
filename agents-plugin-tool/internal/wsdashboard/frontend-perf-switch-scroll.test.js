@@ -682,13 +682,13 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
     CustomEvent: function CustomEvent(type, init) { this.type = type; this.detail = init && init.detail; },
     window: win, doc, location: loc, history: hist,
     root: rootEl,
-    shell: true, framed: false, rid: 'a',
+    shell: true, framed: false, compact: false, rid: 'a',
     layoutMode: 'split', inputMode: 'enter', headHeld: null,
     $: id => doc.getElementById(id),
     q: () => [],
     region: () => null,
     railMarks() {}, railOpen() {}, railShown: () => false, railPopClose() {}, railSettingsMark() {},
-    railBtn: null, hdNavigated() {},
+    railBtn: null, hdNavigated() {}, shCompanionTarget() {},
     labelEditing: () => false, labelEnd() {},
     setTheme() {},
     swap(name, hash, html) { swaps.push({ name, hash, html }); },
@@ -798,7 +798,11 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
     },
     q: (sel, el) => (el || htmlRoot).querySelectorAll(sel),
     convoFramesSync() {}, convoFrameSwap() {},
-    frameNear: () => true, };
+    frameNear: () => true,
+    frameCapCanMount: () => true, frameCapMount() {},
+    frameMeasureClock: 0, window: {},
+    boardLandingMounted() {}, boardLandingRetire() {},
+  };
   vm.createContext(fCtx);
   vm.runInContext(stageBlock[0] + '\n' + frameFuncs, fCtx);
 
@@ -835,12 +839,15 @@ test('terminal rgb() avoids DOM probe for hex/rgb colors, panel-diff layout() an
   // 5c. panel-diff.js layout() read-before-write
   const pdMatch = panelDiffSrc.match(/  function layout\(state\) \{[\s\S]*?\n  \}\n/);
   assert.ok(pdMatch, 'panel-diff.js layout() present');
+  const anchorMatch = panelDiffSrc.match(/  function resolveVisibleAnchor\(item\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(anchorMatch, 'panel-diff.js resolveVisibleAnchor() present');
   const pdOps = [];
   const makeItem = (i) => ({
     change: { k: 'edit' },
     gone: [],
     block: {
-      getBoundingClientRect() { pdOps.push('read:block:' + i); return { top: i * 40, height: 30, bottom: i * 40 + 30 }; },
+      isConnected: true,
+      getBoundingClientRect() { pdOps.push('read:block:' + i); return { top: i * 40, width: 500, height: 30, bottom: i * 40 + 30 }; },
       querySelector() { return null; },
     },
     hit: {
@@ -862,8 +869,8 @@ test('terminal rgb() avoids DOM probe for hex/rgb colors, panel-diff layout() an
     },
     items: [makeItem(0), makeItem(1), makeItem(2), makeItem(3)],
   };
-  const pdCtx = { Math, framed: false, active: null, place() {}, state: pdState };
-  vm.runInNewContext(pdMatch[0] + '; layout(state);', pdCtx);
+  const pdCtx = { Math, framed: false, active: null, place() {}, isWsViewScript: () => false, state: pdState };
+  vm.runInNewContext(anchorMatch[0] + pdMatch[0] + '; layout(state);', pdCtx);
   const pdFirstWrite = pdOps.findIndex(o => o.startsWith('write:'));
   const pdLastRead = pdOps.map((o, i) => o.startsWith('read:') ? i : -1).reduce((a, b) => Math.max(a, b), -1);
   assert.ok(pdFirstWrite > 0 && pdLastRead < pdFirstWrite, 'panel-diff layout reads all geometry before writing styles: ' + JSON.stringify(pdOps));

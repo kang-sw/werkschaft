@@ -250,6 +250,7 @@ function bgHarness(opts = {}) {
   };
   const ctx = {
     window: win, doc, rid: 'S1', bgbadge: badge, wsT,
+    sessionAuxiliaryReady: () => true,
     relAgo: (ms) => Math.floor(ms / 60000) + 'm',
     hudXk: null, hudXkRoots: 0,
     pageHidden: () => dom.hidden,
