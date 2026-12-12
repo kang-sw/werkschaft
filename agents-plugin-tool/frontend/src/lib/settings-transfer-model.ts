@@ -41,7 +41,7 @@ export function selectable(row: TransferRow): boolean {
 
 const diagnosticCodes = new Set([
   "stored", "changed", "unchanged", "excluded", "unknown_key", "unsafe_value",
-  "invalid_value", "global_only", "project_bundle", "bare_stripped", "missing_provider",
+  "invalid_value", "companion_unavailable", "global_only", "project_bundle", "bare_stripped", "missing_provider",
 ]);
 export function diagnosticKey(code: string): string {
   return "js.settings.transfer." + (diagnosticCodes.has(code) ? code : "skipped");

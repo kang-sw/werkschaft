@@ -171,6 +171,12 @@ func (r *Resolver) getGlobalOnly(itemKey string) (ResolvedValue, error) {
 // item's declared default scope. Item-level capability gating is honored via the
 // optional CapabilityCheck hook.
 func (r *Resolver) Set(itemKey, value string, setOpts SetOptions) error {
+	if itemKey == ItemCompanionWorkBinding {
+		return fmt.Errorf("%s is private to the Companion selection writer", itemKey)
+	}
+	if itemKey == ItemCompanionWorkTier && IsCompanionWorkMarker(value) {
+		return fmt.Errorf("Companion markers must be written with a validated choice")
+	}
 	targetScope := setOpts.ExplicitScope
 	if targetScope == "" {
 		targetScope = DefaultScope(itemKey)
@@ -245,6 +251,9 @@ func (r *Resolver) repoWritePath() (string, error) {
 // no-op (not an error). Unset never writes an empty-string value — that is a
 // distinct intent covered by Set with an explicit empty value.
 func (r *Resolver) Unset(itemKey string, setOpts SetOptions) error {
+	if itemKey == ItemCompanionWorkBinding {
+		return fmt.Errorf("%s is private to the Companion selection writer", itemKey)
+	}
 	targetScope := setOpts.ExplicitScope
 	if targetScope == "" {
 		targetScope = DefaultScope(itemKey)

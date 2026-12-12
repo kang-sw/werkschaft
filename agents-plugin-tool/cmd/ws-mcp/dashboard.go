@@ -340,6 +340,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	var settings *wsdashboard.ConfigBackend
 	if packageErr == nil {
 		settings, packageErr = mcp.DashboardConfigBackend(packageName, wsconfig.Options{}, sessions, agents.RefreshAmbient, agents.HarnessAvailability, agents.BackendRegistrations())
+		if packageErr == nil {
+			settings.Catalog.ValidateCompanionChoice = agents.ValidateCompanionModelChoice
+		}
 	}
 	if settings != nil {
 		settings.HarnessInstructionsChanged = agents.HarnessInstructionsChanged

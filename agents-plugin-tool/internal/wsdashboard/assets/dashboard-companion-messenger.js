@@ -343,6 +343,7 @@
       syncSettings: F.syncSettings,
       settingsShortcut: F.settingsShortcut,
       settingsFocus: F.settingsFocus,
+      openPicker: F.openPicker,
       reposition, repositionPhased,
       applySnapshot: F.applySnapshot,
       syncTheme: F.syncTheme,

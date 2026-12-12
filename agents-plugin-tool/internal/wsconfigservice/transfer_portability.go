@@ -123,6 +123,7 @@ var transferPortableKeys = map[string]string{
 	"dashboard.companion_agent_hourly_cap":        "companion",
 	"dashboard.companion_soul":                    "companion",
 	"dashboard.companion_body_tier":               "companion",
+	"dashboard.companion_work_binding":            "companion",
 	"dashboard.companion_work_tier":               "companion",
 }
 
