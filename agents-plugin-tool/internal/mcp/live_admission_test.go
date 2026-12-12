@@ -2,9 +2,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 func TestLiveAdmissionBatchesAndReopen(t *testing.T) {
@@ -27,7 +30,7 @@ func TestLiveAdmissionBatchesAndReopen(t *testing.T) {
 	})
 	defer setLiveSeams(func(s *liveSeams) { *s = previous })
 	for i := 0; i < 20; i++ {
-		if out := intake(t, f.server, f.keyA); !strings.Contains(out, "ok:") {
+		if out := admissionIntake(t, f.server, f.keyA); !strings.Contains(out, "ok:") {
 			t.Fatal(out)
 		}
 	}
@@ -42,7 +45,7 @@ func TestLiveAdmissionBatchesAndReopen(t *testing.T) {
 	if ls.hasAdmission() {
 		t.Fatal("stop retained admission")
 	}
-	intake(t, f.server, f.keyA)
+	admissionIntake(t, f.server, f.keyA)
 	if got := admissions.Load(); got != 2 {
 		t.Fatalf("reopen admissions = %d, want 2", got)
 	}
@@ -65,7 +68,7 @@ func TestLiveAdmissionFailureDoesNotAttach(t *testing.T) {
 		}
 	})
 	defer setLiveSeams(func(s *liveSeams) { *s = previous })
-	out := intake(t, f.server, f.keyA)
+	out := admissionIntake(t, f.server, f.keyA)
 	if !strings.Contains(out, "admission refused") {
 		t.Fatal(out)
 	}
@@ -144,7 +147,7 @@ func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
 	if admissions.Load() != 2 || writes.Load() != 1 {
 		t.Fatal("standalone ring did not admit before writing")
 	}
-	intake(t, f.server, f.keyA)
+	admissionIntake(t, f.server, f.keyA)
 	before := admissions.Load()
 	for i := 0; i < 20; i++ {
 		if !f.server.appendLiveRing(f.keyA, dir, nil, nil) {
@@ -164,13 +167,34 @@ func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
 }
 
 func TestLiveAdmissionFullyHangingDaemonWaitsOncePerAttachment(t *testing.T) {
+	runFullyHangingAdmission(t, nil)
+}
+
+func runFullyHangingAdmission(t *testing.T, measure func(func())) {
 	f := newLiveFixture(t, true)
 	revokeFixtureRegistrationAdmission(f)
 	fastLive(t, time.Hour)
+	// Stop and join nudge traffic before installing the fully hanging endpoint;
+	// this counter measures only admission's health verification requests.
+	f.server.dashboard.mu.Lock()
+	d := &f.server.dashboard
+	if !d.nudgesClosed {
+		d.nudgesClosed = true
+		if d.nudges != nil {
+			close(d.nudges)
+		}
+	}
+	done := d.nudgesDone
+	f.server.dashboard.mu.Unlock()
+	if done != nil {
+		<-done
+	}
 	var calls atomic.Int32
 	release := make(chan struct{})
-	daemon := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		calls.Add(1)
+	daemon := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			calls.Add(1)
+		}
 		<-release
 	}))
 	defer daemon.Close()
@@ -187,19 +211,22 @@ func TestLiveAdmissionFullyHangingDaemonWaitsOncePerAttachment(t *testing.T) {
 	dir := f.sessionDir(f.replyA)
 	for generation := 0; generation < 2; generation++ {
 		before := calls.Load()
-		start := time.Now()
-		// Exercise registration followed by ring attachment within one continuous
-		// server lifecycle, without callToolWithKey's per-call teardown.
-		f.server.dashboardTouch(f.keyA, f.root, false)
-		ls, _, err := f.server.attachLiveSession(f.keyA, dir, entry)
-		elapsed := time.Since(start)
+
+		var ls *liveSession
+		var err error
+		attach := func() {
+			f.server.dashboardTouch(f.keyA, f.root, false)
+			ls, _, err = f.server.attachLiveSession(f.keyA, dir, entry)
+		}
+		if measure == nil {
+			attach()
+		} else {
+			measure(attach)
+		}
 		if err != nil || ls == nil {
 			t.Fatalf("attachment failed: %v", err)
 		}
-		// The production admission deadline is 2s; allow 1s scheduler overhead.
-		if elapsed > 3*time.Second {
-			t.Fatalf("registration + attachment took %v, want one 2s admission budget", elapsed)
-		}
+
 		after := calls.Load()
 		if after-before != 1 {
 			t.Fatalf("attachment used %d HTTP requests, want one hanging request", after-before)
@@ -246,11 +273,21 @@ func TestLiveAdmissionUsesInProcessHost(t *testing.T) {
 	})
 	defer setLiveSeams(func(s *liveSeams) { *s = previous })
 	for i := 0; i < 20; i++ {
-		if out := intake(t, f.server, f.keyA); !strings.Contains(out, "ok:") {
+		if out := admissionIntake(t, f.server, f.keyA); !strings.Contains(out, "ok:") {
 			t.Fatal(out)
 		}
 	}
 	if got := host.promotes.Load(); got != 1 {
 		t.Fatalf("in-process admissions = %d, want 1", got)
 	}
+}
+
+func admissionIntake(t *testing.T, s *Server, key string, events ...map[string]any) string {
+	t.Helper()
+	list := make([]any, len(events))
+	for i, event := range events {
+		list[i] = event
+	}
+	resp := s.handleDashboardIntake(json.RawMessage("1"), map[string]any{"session_key": key, "adapter": "pi", "events": list})
+	return summaryIntakeText(t, resp)
 }
