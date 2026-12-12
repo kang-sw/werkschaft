@@ -413,7 +413,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T21:44:52Z"
+        "touched_at": "2026-12-12T21:45:05Z",
+        "impl": {
+          "branch": "impl/develop/wad-curvy-cider"
+        }
       }
     }
   }
