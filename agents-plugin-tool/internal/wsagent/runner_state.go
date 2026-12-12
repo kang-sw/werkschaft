@@ -181,6 +181,10 @@ type State struct {
 	// prompt injected at the conversation's latest process launch, resume, or
 	// rotation. Additive T0 field so cold closedSummary preserves it.
 	InjectedPromptBytes int `json:"injected_prompt_bytes,omitempty"`
+	// HarnessInstructions is a running session's harness and model
+	// instruction state (current, pending with its stale levels, or unknown);
+	// nil when no process runs or the session composes none. Additive.
+	HarnessInstructions *HarnessInstructionsStatus `json:"harness_instructions,omitempty"`
 	// ActiveMs excludes the current turn; TurnStartedAt is set only while it runs.
 	ActiveMs      int64 `json:"active_ms,omitempty"`
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
