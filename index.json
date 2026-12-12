@@ -499,7 +499,14 @@
       "registered_at": "2026-11-24T07:52:19Z"
     },
     "261125-epic-ws-voice-chat": {
-      "registered_at": "2026-11-25T12:37:57Z"
+      "registered_at": "2026-11-25T12:37:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:44:55Z"
+      }
     },
     "261125-feat-ws-daemon-prompt-injection-mcp-output-budget": {
       "registered_at": "2026-11-25T14:00:10Z"
