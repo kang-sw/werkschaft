@@ -197,7 +197,7 @@
     if (!s || !s.querySelectorAll || (s.getAttribute && s.getAttribute("data-size") === "fold")) return false;
     var tdoc = null;
     for (var c = s.firstElementChild; c; c = c.nextElementSibling) {
-      if (c.classList && c.classList.contains("tdoc") && !c.hidden && c.getAttribute("data-wb-folded") !== "1") { tdoc = c; break; }
+      if (c.classList && c.classList.contains("tdoc") && !c.hidden) { tdoc = c; break; }
     }
     if (!tdoc || !tdoc.querySelectorAll) return false;
     var fs = tdoc.querySelectorAll(".doc-frame[data-srcdoc]");

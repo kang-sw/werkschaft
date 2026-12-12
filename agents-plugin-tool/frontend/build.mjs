@@ -76,6 +76,7 @@ function entryPoints() {
 // Drops generated modules whose source is gone; PLACEHOLDER stays tracked.
 function pruneStale(entries) {
   const keep = new Set(entries.map((e) => path.basename(e, ".ts") + ".mjs"));
+  keep.add("lock-pool-classic.mjs");
   keep.add("textfile-classic.mjs");
   keep.add("macos-word-nav-classic.mjs");
   keep.add("ws-view-classic.mjs");
@@ -92,6 +93,7 @@ function pruneStale(entries) {
   keep.add("session-hire-model-classic.mjs");
   keep.add("hud-card-classic.mjs");
   keep.add("card-scroll-store-classic.mjs");
+  keep.add("companion-launcher-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -149,7 +151,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "session-hire-model-classic.mjs"];
+const inlined = ["session-hire-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -293,9 +295,20 @@ const sessionHireModelOptions = {
   globalName: "window.WsSessionHireModel",
 };
 
+// Draggable floating Companion Messenger launcher geometry, storage and drag
+// controller, consumed ahead of dashboard-companion-messenger-host.js.
+const companionLauncherOptions = {
+  ...options,
+  entryPoints: { "companion-launcher-classic": path.join(srcDir, "companion-launcher.ts") },
+  format: "iife",
+  globalName: "window.WsCompanionLauncher",
+};
+
 const commandShortcutOptions = { ...options, entryPoints: { "command-shortcut-classic": path.join(srcDir, "command-shortcut.ts") }, format: "iife" };
 const miniFrameBridgeOptions = { ...options, entryPoints: { "mini-frame-bridge-classic": path.join(srcDir, "mini-frame-bridge.ts") }, format: "iife" };
 const commandModalOptions = { ...options, entryPoints: { "command-modal-classic": path.join(srcDir, "command-modal.ts") }, format: "iife" };
+
+const lockPoolOptions = { ...options, entryPoints: { "lock-pool-classic": path.join(srcDir, "lock-pool.ts") }, format: "iife", globalName: "WsLockPool", footer: { js: "window.WsLockPool = WsLockPool;" } };
 
 const started = performance.now();
 if (args.has("--watch")) {
@@ -310,6 +323,7 @@ if (args.has("--watch")) {
     const voiceChunker = await esbuild.context(voiceChunkerOptions);
     const overviewAgents = await esbuild.context(overviewAgentsOptions);
     const harnessBinaryPicker = await esbuild.context(harnessBinaryPickerOptions);
+    await (await esbuild.context(lockPoolOptions)).watch();
     await classic.watch();
     await wordNav.watch();
     await wsViewClassic.watch();
@@ -327,6 +341,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(cardScrollStoreOptions)).watch();
     await (await esbuild.context(bundleBadgeOptions)).watch();
     await (await esbuild.context(sessionHireModelOptions)).watch();
+    await (await esbuild.context(companionLauncherOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -335,27 +350,32 @@ if (args.has("--watch")) {
     if (!siteTarget) pruneStale(entries);
   }
   await esbuild.build(options);
-  if (!siteTarget) {
-    await esbuild.build(classicOptions);
-    await esbuild.build(wordNavOptions);
-    await esbuild.build(wsViewClassicOptions);
-    await esbuild.build(voiceChunkerOptions);
-    await esbuild.build(overviewAgentsOptions);
-    await esbuild.build(overlayBrokerOptions);
-    await esbuild.build(commandShortcutOptions);
-    await esbuild.build(miniFrameBridgeOptions);
-    await esbuild.build(commandModalOptions);
-    await esbuild.build(harnessBinaryPickerOptions);
-    await esbuild.build(filesSortGroupOptions);
-    await esbuild.build(hudExecBadgesOptions);
-    await esbuild.build(hudCardOptions);
-    await esbuild.build(cardScrollStoreOptions);
-    await esbuild.build(bundleBadgeOptions);
-    await esbuild.build(sessionHireModelOptions);
+  const secondaryBuilds = siteTarget ? [] : [
+    lockPoolOptions,
+    classicOptions,
+    wordNavOptions,
+    wsViewClassicOptions,
+    voiceChunkerOptions,
+    overviewAgentsOptions,
+    overlayBrokerOptions,
+    commandShortcutOptions,
+    miniFrameBridgeOptions,
+    commandModalOptions,
+    harnessBinaryPickerOptions,
+    filesSortGroupOptions,
+    hudExecBadgesOptions,
+    hudCardOptions,
+    cardScrollStoreOptions,
+    bundleBadgeOptions,
+    companionLauncherOptions,
+    sessionHireModelOptions,
+  ];
+  for (const buildOptions of secondaryBuilds) {
+    await esbuild.build(buildOptions);
   }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 15)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + secondaryBuilds.length} bundle(s) in ${ms}ms`);
 }

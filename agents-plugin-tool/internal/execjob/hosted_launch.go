@@ -31,6 +31,12 @@ import (
 // caller's interrupt) stops the job; drain's (a daemon replacement)
 // converts it instead.
 func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLaunch) (HostedView, error) {
+	return h.launchForPlatform(ctx, drain, req, goruntime.GOOS == "windows")
+}
+
+// launchForPlatform keeps platform command preparation on the production path
+// while allowing tests to exercise Windows argv limits on every host.
+func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, req HostedLaunch, windows bool) (HostedView, error) {
 	if len(req.Argv) == 0 || strings.TrimSpace(req.Argv[0]) == "" {
 		return HostedView{}, errors.New("nothing to run")
 	}
@@ -165,6 +171,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
+			j.callReason = req.Lock.CallReason
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
 			j.row.LockMode = req.Lock.Mode
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec
@@ -350,7 +357,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// CreateProcess refuses \\?\ as a current directory. A Windows cwd past
 	// MAX_PATH fails at process start, as it did before admission resolved
 	// it (the path reached the same CreateProcess).
-	if !remotePayload && windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
+	if !remotePayload && windowsScriptIndex(argv, windows) >= 0 {
 		// Serialize script creation with terminal cleanup. Stops already wait for
 		// the spawn hand-over; a holder exit must not remove a half-written script.
 		h.mu.Lock()
@@ -379,7 +386,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	} else if remote {
 		argv = append(argv[:2:2], append([]string{"--cancel-address", j.remoteCancelAddress, "--cancel-token", j.remoteCancelToken}, argv[2:]...)...)
 	}
-	if remotePayload && remoteControllerOversized(argv, goruntime.GOOS == "windows") {
+	if remotePayload && remoteControllerOversized(argv, windows) {
 		h.mu.Lock()
 		if j.row.Terminal() {
 			h.mu.Unlock()

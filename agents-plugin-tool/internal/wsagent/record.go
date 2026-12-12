@@ -248,6 +248,12 @@ type Record struct {
 	// Additive top-level member on Record (T0).
 	InjectedPromptBytes int  `json:"injected_prompt_bytes,omitempty"`
 	WebResearchOnly     bool `json:"web_research_only,omitempty"`
+	// HarnessInstructionsApplied is the holder-bound stamp of the harness and
+	// harness-plus-model instruction text the current process received at its
+	// latest actual setup (harness_instructions.go). Additive optional
+	// top-level member: an older writer keeps it as unknown data, and an
+	// untrusted or absent stamp reads as unknown (T0).
+	HarnessInstructionsApplied *HarnessInstructionsApplied `json:"harness_instructions_applied,omitempty"`
 	// LastActiveAt (RFC 3339) is a spawned conversation's last send or
 	// settled turn: the start of its child-agent-waiting expiry
 	// (agent_tools.go). Empty is CreatedAt.

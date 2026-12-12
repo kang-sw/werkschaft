@@ -255,7 +255,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			return toolTextResponse(id, "", err)
 		}
 	}
-	req.Lock = lock
+	req.Lock = lockWithCallReason(ctx, lock)
 	req.ExtraRoots = reach.Roots
 	req.CurrentReach = func() execjob.Reach {
 		grants := s.fileWrites.CurrentGrants()

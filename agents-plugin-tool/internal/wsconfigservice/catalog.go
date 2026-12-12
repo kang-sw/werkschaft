@@ -89,7 +89,7 @@ func (c *Catalog) rule(key string) (Rule, bool) {
 		rule, ok := c.rules["preference.*"]
 		rule.Key = key
 		return rule, ok
-	case strings.HasPrefix(key, "worktree.profile."), strings.HasPrefix(key, "agent.profile."):
+	case strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix), strings.HasPrefix(key, "worktree.profile."), strings.HasPrefix(key, "agent.profile."):
 		family := FamilyKey(key)
 		rule, ok := c.rules[family]
 		rule.Key = key
@@ -100,7 +100,7 @@ func (c *Catalog) rule(key string) (Rule, bool) {
 }
 
 func FamilyKey(key string) string {
-	for _, prefix := range []string{"preference.", "prompt.", "worktree.profile.", "agent.profile."} {
+	for _, prefix := range []string{wsconfig.HarnessInstructionsPrefix, "preference.", "prompt.", "worktree.profile.", "agent.profile."} {
 		if strings.HasPrefix(key, prefix) {
 			return prefix + "*"
 		}

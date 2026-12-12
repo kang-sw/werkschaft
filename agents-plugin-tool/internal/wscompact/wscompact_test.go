@@ -101,7 +101,7 @@ func TestBuildRingDialogRollingAndPostCutSlices(t *testing.T) {
 	records := []wslive.RingRecord{
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: `<skill name="ws:lead-discuss"> before compact 260101-feat-old`}},
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false}, At: compactAt},
-		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: `<skill name="ws:lead-run"> work on 261124-feat-ws-managed-compaction`, Truncated: true}, At: msgAt},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: `<skill name="ws:lead-run"> work on 261124-feat-ws-managed-compaction phase 1`, Truncated: true}, At: msgAt},
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: true, Text: "failed attempt"}},
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Text: "partial reply", Truncated: true}},
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
@@ -139,7 +139,7 @@ func TestBuildRingDialogRollingAndPostCutSlices(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Dialog\nConversation ring (relative to the session directory): ring\n<dialog>\n",
-		"<message role=\"user\" timestamp=\"2026-11-25T01:31:00Z\" truncated=\"true\">\n<skill name=\"ws:lead-run\"> work on 261124-feat-ws-managed-compaction\n</message>",
+		"<message role=\"user\" timestamp=\"2026-11-25T01:31:00Z\" truncated=\"true\">\n<skill name=\"ws:lead-run\"> work on 261124-feat-ws-managed-compaction phase 1\n</message>",
 		"<message role=\"assistant\" truncated=\"true\">\npartial reply\n</message>",
 		"<tool-calls>\n→ read_file a.go\n→ run_command go test ✗failed\n</tool-calls>",
 		"direction=\"recv\" peer=\"id:worker1\" title=\"done\">\nall green\n</mail>",

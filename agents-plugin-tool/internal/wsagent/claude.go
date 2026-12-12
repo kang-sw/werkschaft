@@ -44,10 +44,11 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 		WorkerHTTPMCP:        true,
 		Permission:           claudePermissionPolicy(),
 		Lifecycle: LifecyclePolicy{
-			FileWriteTools:           true,
-			AsyncResumeErrors:        true,
-			ComposedLeadInstructions: true,
-			LeadHTTPMCP:              true,
+			FileWriteTools:              true,
+			AsyncResumeErrors:           true,
+			ResumeReappliesInstructions: true, // --append-system-prompt-file is read on every launch.
+			ComposedLeadInstructions:    true,
+			LeadHTTPMCP:                 true,
 			// Without a route a Claude lead runs the same server over stdio
 			// (its --mcp-config entry).
 			LeadStdioFallback: true,

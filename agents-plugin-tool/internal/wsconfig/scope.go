@@ -470,6 +470,9 @@ func RegisterGlobalOnly(key string) {
 
 // GlobalOnly reports whether an item is constrained to global/builtin scopes.
 func GlobalOnly(key string) bool {
+	if strings.HasPrefix(key, HarnessInstructionsPrefix) {
+		return true
+	}
 	_, ok := globalOnlyRegistry[key]
 	return ok
 }
@@ -488,6 +491,9 @@ func RepoScoped(key string, resolverBacked bool) bool {
 // DefaultScope returns the declared default write scope for the given item key,
 // falling back to ScopeProject when the item has no declaration.
 func DefaultScope(key string) Scope {
+	if strings.HasPrefix(key, HarnessInstructionsPrefix) {
+		return ScopeGlobal
+	}
 	if ValidPreferenceKey(key) {
 		return ScopeGlobal
 	}

@@ -742,3 +742,104 @@ test('new lead defaults follow advertised metadata and retain saved native modes
     }
   }
 });
+
+test('claude import bottom-right trigger dispatches exact launch spec for normal and full-permission flows', () => {
+  const pending = [], posts = [];
+  const levels = ['read-only', 'workdir-write', 'full'];
+  const hs = [
+    { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto', 'plan'], permission_levels: levels, approval_capabilities: { native_classification: true } },
+    { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }], efforts: ['low', 'high'], permission_modes: ['read-only'], permission_levels: levels }
+  ];
+  const tiers = [
+    { name: 'deep', bundle: 'deep-bundle', trace: 'deep', harness: 'codex', model: 'gpt-5', effort: 'high' }
+  ];
+  const env = makeEnv({
+    wsT: s => s,
+    tkFetch(path, opt, cb) { pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const { p, btn, dialogs, docEvents, find } = env;
+  const importBtn = find(p.el, e => e.attrs['data-claude-import-trigger'] === '1');
+  const footBot = importBtn && importBtn.parentNode;
+  assert.ok(importBtn, 'claude import trigger exists');
+  assert.equal(importBtn.attrs['data-testid'], 'ns-claude-import-btn');
+  assert.equal(footBot.cls, 'ns-foot-bot', 'trigger sits inside bottom footer row opposite Advanced');
+  assert.equal(footBot.children[0].tag, 'details');
+  assert.equal(footBot.children[1], importBtn);
+
+  p.open('/work/demo', 'demo', btn);
+  assert.equal(importBtn.disabled, true, 'disabled while choices are loading');
+  pending.shift()(200, { harnesses: hs, tiers });
+  assert.equal(importBtn.disabled, false);
+
+  // Configure tier, label, isolation, and opt-in flags for a normal (workdir-write) import on codex.
+  const labelIn = find(p.el, e => e.attrs['data-session-label']);
+  const isoSw = find(p.el, e => e.attrs['data-iso-switch']);
+  const convSw = find(p.el, e => e.attrs['data-conv-history-switch']);
+  env.pickTier('deep');
+  p.level = 'workdir-write';
+  isoSw.events.click();
+  convSw.events.click();
+  labelIn.value = '  Carried context  ';
+
+  importBtn.events.click();
+  assert.equal(posts.length, 0, 'import trigger does not POST /agents/leads directly');
+  assert.equal(docEvents.length, 1);
+  assert.equal(docEvents[0].type, 'ws:claude-import-open');
+  assert.equal(docEvents[0].detail.root, '/work/demo');
+  assert.deepEqual({ ...docEvents[0].detail.launch }, {
+    root: '/work/demo',
+    harness: 'codex',
+    provider: '',
+    model: 'gpt-5',
+    effort: 'high',
+    label: 'Carried context',
+    permission_level: 'workdir-write',
+    permission_full_ack: false,
+    approval_strategy: '',
+    permission_mode: '',
+    isolation: true,
+    whiteboard_first: true,
+    conversation_history: true,
+    dashboard_control: false,
+    tier_bundle: 'deep-bundle'
+  });
+
+  // Auto approval strategy on claude maps to workdir-write + native_auto.
+  docEvents.length = 0;
+  env.pickHarness('claude');
+  p.level = 'auto';
+  importBtn.events.click();
+  assert.equal(docEvents.length, 1);
+  assert.equal(docEvents[0].detail.launch.harness, 'claude');
+  assert.equal(docEvents[0].detail.launch.permission_level, 'workdir-write');
+  assert.equal(docEvents[0].detail.launch.approval_strategy, 'native_auto');
+  assert.equal(docEvents[0].detail.launch.permission_mode, '');
+
+  // Full permission: opens confirmation dialog first; Cancel dispatches nothing.
+  docEvents.length = 0;
+  p.level = 'full';
+  importBtn.events.click();
+  assert.equal(docEvents.length, 0, 'full permission must not dispatch before confirmation');
+  const dlg = dialogs[0];
+  assert.ok(dlg && dlg.open, 'full permission confirmation dialog opened');
+  const cancelDlg = dlg.children[4].children[0];
+  cancelDlg.events.click();
+  assert.equal(dlg.open, false);
+  assert.equal(docEvents.length, 0, 'cancelling full-permission dialog dispatches nothing');
+
+  // Full permission: confirming dispatches with permission_full_ack: true.
+  importBtn.events.click();
+  assert.ok(dlg.open);
+  const box = dlg.children[3].children[0];
+  const grant = dlg.children[4].children[1];
+  box.checked = true;
+  box.events.change();
+  grant.events.click();
+  assert.equal(docEvents.length, 1);
+  assert.equal(docEvents[0].type, 'ws:claude-import-open');
+  assert.equal(docEvents[0].detail.launch.permission_level, 'full');
+  assert.equal(docEvents[0].detail.launch.permission_full_ack, true);
+  assert.equal(docEvents[0].detail.launch.approval_strategy, '');
+  assert.equal(docEvents[0].detail.launch.permission_mode, '');
+});

@@ -200,7 +200,13 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 			}
 			bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: code, Key: key, Scope: scope})
 		}
-		for key := range cfg.StructuredOverrides {
+		for key, raw := range cfg.StructuredOverrides {
+			if strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix) {
+				if _, ok := c.rule(key); ok && scope == wsconfig.ScopeGlobal {
+					known[key] = true
+					add(key, nil, raw)
+				}
+			}
 			if known[key] {
 				continue
 			}
@@ -265,6 +271,15 @@ func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord) (Mutat
 	}
 	if rule.GlobalOnly && scope == wsconfig.ScopeProject && !rule.projectStored(scope) {
 		return Mutation{}, r, ErrScope
+	}
+	if strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) {
+		if scope != wsconfig.ScopeGlobal || r.Scope != wsconfig.ScopeGlobal {
+			return Mutation{}, r, ErrScope
+		}
+		if len(r.Selectors) != 0 || wsconfig.ValidateHarnessInstructionsValue(strings.TrimPrefix(r.Key, wsconfig.HarnessInstructionsPrefix), r.Value) != nil {
+			return Mutation{}, r, ErrInvalid
+		}
+		return Mutation{Operation: Operation{Key: r.Key, Action: "set"}, StoredKey: r.Key, IsStructured: true, Structured: r.Value}, r, nil
 	}
 	var value any
 	if transferDecode(r.Value, &value) != nil {
@@ -414,6 +429,7 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 	if preview.Diagnostics == nil {
 		preview.Diagnostics = []TransferDiagnostic{}
 	}
+	duplicates := duplicateHarnessTransferSources(bundle)
 	for _, original := range bundle.Records {
 		r, stripped := transferCandidate(original, scope)
 		category, disposition := TransferClassification(r.Key)
@@ -422,6 +438,8 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 			row.Warnings = append(row.Warnings, "bare_stripped")
 		}
 		switch {
+		case duplicates[TransferRecordID(r)]:
+			row.Status = "conflicting_sources"
 		case disposition == "excluded":
 			row.Status = "excluded"
 		case disposition != "portable" || !c.transferRegistered(r.Key):
@@ -448,7 +466,15 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 					row.Applicable = true
 					row.Status = "changed"
 					row.Current = transferCurrent(cfg, r, m)
-					if jsonEqual(row.Current, r.Value) {
+					candidate := r.Value
+					if strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) {
+						candidate, err = wsconfig.MergeHarnessInstructions(strings.TrimPrefix(r.Key, wsconfig.HarnessInstructionsPrefix), row.Current, r.Value)
+						if err != nil {
+							row.Applicable = false
+							row.Status = "invalid_value"
+						}
+					}
+					if err == nil && jsonEqual(row.Current, candidate) {
 						row.Status = "unchanged"
 					}
 					if r.Key == "agents.tier" || r.Key == "agents.model_aliases" {
@@ -482,6 +508,7 @@ func jsonEqual(a, b json.RawMessage) bool {
 }
 
 func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([]TransferRecord, error) {
+	duplicates := duplicateHarnessTransferSources(bundle)
 	records := map[string]TransferRecord{}
 	for _, r := range bundle.Records {
 		records[r.ID] = r
@@ -497,6 +524,12 @@ func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([
 		r, ok := records[id]
 		if !ok {
 			return nil, ErrInvalid
+		}
+		if duplicates[TransferRecordID(r)] {
+			return nil, errors.New("conflicting_sources")
+		}
+		if strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) && r.Scope != wsconfig.ScopeGlobal {
+			return nil, ErrScope
 		}
 		_, disposition := TransferClassification(r.Key)
 		if disposition != "portable" {
@@ -615,7 +648,19 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 					if m.StoredKey == wsconfig.ItemAgentTierRoutingBadges {
 						replacementBadges = r.Value
 					} else {
-						current.StructuredOverrides[m.StoredKey] = r.Value
+						if strings.HasPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix) {
+							merged, err := wsconfig.MergeHarnessInstructions(strings.TrimPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix), current.StructuredOverrides[m.StoredKey], r.Value)
+							if err != nil {
+								return err
+							}
+							if merged == nil {
+								delete(current.StructuredOverrides, m.StoredKey)
+							} else {
+								current.StructuredOverrides[m.StoredKey] = merged
+							}
+						} else {
+							current.StructuredOverrides[m.StoredKey] = r.Value
+						}
 						routingChanged = routingChanged || m.StoredKey == wsconfig.ItemAgentTierRouting
 					}
 				} else {
@@ -674,4 +719,22 @@ func (c *Catalog) transferRegistered(key string) bool {
 	}
 	_, ok := c.rule(key)
 	return ok && !strings.HasSuffix(key, ".*")
+}
+
+// A source identity carries one value in the interchange format. Detect
+// ambiguous in-memory bundles too, rather than silently taking their last row.
+// Field merging is between an explicit source and the existing destination.
+func duplicateHarnessTransferSources(bundle TransferBundle) map[string]bool {
+	seen, duplicates := map[string]bool{}, map[string]bool{}
+	for _, r := range bundle.Records {
+		if !strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) {
+			continue
+		}
+		id := TransferRecordID(r)
+		if seen[id] {
+			duplicates[id] = true
+		}
+		seen[id] = true
+	}
+	return duplicates
 }

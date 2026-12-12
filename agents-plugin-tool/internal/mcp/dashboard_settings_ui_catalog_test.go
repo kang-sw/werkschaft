@@ -80,6 +80,12 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 			for _, row := range ui {
 				entry, ok := entries[row.Key]
 				if !ok {
+					if row.Key == wsconfig.HarnessInstructionsPrefix+"*" {
+						if row.Control != "harness_instructions" || row.Section != "prompts" || len(row.Selectors) != 0 {
+							t.Errorf("unexpected harness instructions row: %+v", row)
+						}
+						continue
+					}
 					if !slices.Contains([]string{"agent.profile.*", "worktree.profile.*"}, row.Key) || row.Control != "profile" ||
 						row.Section != map[string]string{"worktree.profile.*": "execution", "agent.profile.*": "agents"}[row.Key] || len(row.Selectors) != 0 {
 						t.Errorf("unexpected unprojected row: %+v", row)

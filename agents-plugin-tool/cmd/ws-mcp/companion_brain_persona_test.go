@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -10,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -19,12 +18,10 @@ var hangul = regexp.MustCompile(`\p{Hangul}`)
 
 func writeRepoWorkflowLang(t *testing.T, root, lang string) {
 	t.Helper()
-	dir := filepath.Join(root, ".ws-workflow")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	payload := `{"overrides":{"workflow.lang":"` + lang + `"}}`
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(payload), 0o600); err != nil {
+	// Use the config writer's synchronous snapshot publication before invoking
+	// the one-shot persona hook; raw file writes await native watcher delivery.
+	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root}, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemWorkflowLang, lang, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeRepo}); err != nil {
 		t.Fatal(err)
 	}
 }

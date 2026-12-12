@@ -73,8 +73,10 @@ type Profile struct {
 // elastic lane, else max_concurrent) and BaseCapacity is max_concurrent for an
 // elastic lane only (zero, and omitted on the wire, for a static lane).
 type DeclaredLane struct {
-	Capacity     int `json:"capacity"`
-	BaseCapacity int `json:"base_capacity,omitempty"`
+	// CapacityKnown is nil for legacy workers; false explicitly rejects fallback capacity.
+	CapacityKnown *bool `json:"capacity_known,omitempty"`
+	Capacity      int   `json:"capacity"`
+	BaseCapacity  int   `json:"base_capacity,omitempty"`
 }
 
 // DeclaredLanes resolves every lane the profile declares plus the built-in

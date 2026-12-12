@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,6 +64,7 @@ type Lane struct {
 
 // State is a caller-owned snapshot of nonempty lanes and their view revision.
 type State struct {
+	QueueID  string          `json:"queue_id,omitempty"`
 	Revision uint64          `json:"revision"`
 	Lanes    []Lane          `json:"lanes"`
 	Remote   []RemoteProfile `json:"remote,omitempty"`
@@ -80,29 +80,32 @@ type observer interface {
 // Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
 // work runs. Concurrent calls are serialized, and Close releases all handles.
 type Projector struct {
-	declaredLanes      map[string]map[string]wslock.DeclaredLane
-	configuredProfiles map[string]bool
-	externalRemoteSeq  map[externalLane]uint64
-	externalGone       []ExternalGone
-	remoteCleanup      map[string]WakeMeta
-	durableCleanup     map[string]execjob.HostedJobRow
-	mu                 sync.Mutex
-	root               string
-	directory          *os.File
-	rootListings       uint64
-	lanes              map[string]observer
-	own                map[string]execjob.LockMeta
-	reapPending        map[string]bool
-	fenced             map[string]bool
-	wakes              map[string]WakeMeta
-	wakeSeq            map[string]uint64
-	sequence           uint64
-	state              State
-	closed             bool
-	lastErr            error
-	changed            chan struct{}
-	now                func() time.Time
-	seenAt             map[attemptPhase]int64
+	queueID             string
+	remoteQueueIDs      map[string]string
+	remoteCapacityKnown map[string]bool
+	declaredLanes       map[string]map[string]wslock.DeclaredLane
+	configuredProfiles  map[string]bool
+	externalRemoteSeq   map[externalLane]uint64
+	externalGone        []ExternalGone
+	remoteCleanup       map[string]WakeMeta
+	durableCleanup      map[string]execjob.HostedJobRow
+	mu                  sync.Mutex
+	root                string
+	directory           *os.File
+	rootListings        uint64
+	lanes               map[string]observer
+	own                 map[string]execjob.LockMeta
+	reapPending         map[string]bool
+	fenced              map[string]bool
+	wakes               map[string]WakeMeta
+	wakeSeq             map[string]uint64
+	sequence            uint64
+	state               State
+	closed              bool
+	lastErr             error
+	changed             chan struct{}
+	now                 func() time.Time
+	seenAt              map[attemptPhase]int64
 }
 
 var _ execjob.LockProjector = (*Projector)(nil)
@@ -128,7 +131,8 @@ func New(root string) (*Projector, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Projector{changed: make(chan struct{}), now: time.Now, seenAt: make(map[attemptPhase]int64), root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), fenced: make(map[string]bool), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
+	queueID := wslock.QueueID(root)
+	return &Projector{queueID: queueID, changed: make(chan struct{}), now: time.Now, seenAt: make(map[attemptPhase]int64), root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), fenced: make(map[string]bool), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{QueueID: queueID, Lanes: []Lane{}}}, nil
 }
 
 // Close releases the held root and lane observers. Repeated calls are harmless.
@@ -222,22 +226,75 @@ func (p *Projector) Wake(meta WakeMeta) error {
 		meta.Slots = nil
 	}
 	meta.Remote = append(json.RawMessage(nil), meta.Remote...)
+
+	if meta.Profile != "" && (p.configuredProfiles == nil || p.configuredProfiles[meta.Profile]) {
+		var evidence struct {
+			QueueID       string                         `json:"queue_id"`
+			DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes"`
+		}
+		if json.Unmarshal(meta.Remote, &evidence) == nil {
+			if evidence.QueueID != "" || evidence.DeclaredLanes != nil {
+				if p.remoteQueueIDs == nil {
+					p.remoteQueueIDs = map[string]string{}
+				}
+				if p.remoteQueueIDs[meta.Profile] != evidence.QueueID {
+					delete(p.declaredLanes, meta.Profile)
+					delete(p.remoteCapacityKnown, meta.Profile)
+				}
+				if evidence.QueueID == "" {
+					delete(p.remoteQueueIDs, meta.Profile)
+				} else {
+					p.remoteQueueIDs[meta.Profile] = evidence.QueueID
+				}
+			}
+		}
+	}
+
 	if meta.Profile != "" && (p.configuredProfiles == nil || p.configuredProfiles[meta.Profile]) {
 		var details struct {
 			DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes"`
+			CapacityKnown *bool                          `json:"capacity_known"`
 		}
-		if json.Unmarshal(meta.Remote, &details) == nil && len(details.DeclaredLanes) > 0 {
-			table := map[string]wslock.DeclaredLane{}
-			for name, d := range details.DeclaredLanes {
-				if norm, err := wslock.NormalizeLane(name); err == nil && d.Capacity > 0 {
-					d.Capacity = min(d.Capacity, wslock.MaxLaneSlots)
-					table[norm] = d
+		if json.Unmarshal(meta.Remote, &details) == nil {
+			var table map[string]wslock.DeclaredLane
+			if len(details.DeclaredLanes) > 0 {
+				table = map[string]wslock.DeclaredLane{}
+				for name, d := range details.DeclaredLanes {
+					if norm, err := wslock.NormalizeLane(name); err == nil && d.Capacity > 0 {
+						// Preserve legacy numeric clamping, without treating a clamp as proof.
+						if !d.KnownCapacity() {
+							known := false
+							d.CapacityKnown = &known
+						} else if d.CapacityKnown == nil && details.CapacityKnown != nil && !*details.CapacityKnown {
+							known := false
+							d.CapacityKnown = &known
+						}
+						d.Capacity = min(d.Capacity, wslock.MaxLaneSlots)
+						table[norm] = d
+					}
+				}
+			} else if details.CapacityKnown != nil && !*details.CapacityKnown {
+				// An explicit false partial wake may downgrade retained legacy evidence,
+				// but never overrides a lane-specific true/false declaration.
+				table = wslock.CloneDeclaredLanes(p.declaredLanes[meta.Profile])
+				for name, d := range table {
+					if d.CapacityKnown == nil {
+						known := false
+						d.CapacityKnown = &known
+						table[name] = d
+					}
 				}
 			}
-			if p.declaredLanes == nil {
-				p.declaredLanes = map[string]map[string]wslock.DeclaredLane{}
+			if table != nil {
+				if p.declaredLanes == nil {
+					p.declaredLanes = map[string]map[string]wslock.DeclaredLane{}
+				}
+				p.declaredLanes[meta.Profile] = table
+				if p.remoteCapacityKnown == nil {
+					p.remoteCapacityKnown = map[string]bool{}
+				}
+				p.remoteCapacityKnown[meta.Profile] = wslock.DeclaredCapacityKnown(table)
 			}
-			p.declaredLanes[meta.Profile] = table
 		}
 	}
 	if meta.Profile != "" && TerminalWake(meta.Event) {
@@ -284,7 +341,7 @@ func (p *Projector) State() (State, error) {
 	return clone(p.state), p.lastErr
 }
 func clone(s State) State {
-	result := State{Revision: s.Revision, Lanes: make([]Lane, len(s.Lanes))}
+	result := State{QueueID: s.QueueID, Revision: s.Revision, Lanes: make([]Lane, len(s.Lanes))}
 	for i, l := range s.Lanes {
 		result.Lanes[i] = Lane{Name: l.Name, Capacity: l.Capacity, Holders: append([]Attempt{}, l.Holders...), Waiters: append([]Attempt{}, l.Waiters...)}
 		for j := range result.Lanes[i].Holders {
@@ -304,7 +361,7 @@ func clone(s State) State {
 		result.Remote = make([]RemoteProfile, len(s.Remote))
 		for i, g := range s.Remote {
 			result.Remote[i] = g
-			result.Remote[i].DeclaredLanes = maps.Clone(g.DeclaredLanes)
+			result.Remote[i].DeclaredLanes = wslock.CloneDeclaredLanes(g.DeclaredLanes)
 			result.Remote[i].Lanes = append(json.RawMessage(nil), g.Lanes...)
 			result.Remote[i].Attempts = append([]RemoteAttempt{}, g.Attempts...)
 			for j := range result.Remote[i].Attempts {
@@ -430,7 +487,7 @@ func (p *Projector) refresh() error {
 		}
 	}
 	sort.Strings(names)
-	next := State{Lanes: []Lane{}}
+	next := State{QueueID: p.queueID, Lanes: []Lane{}}
 	seen := make(map[string]bool)
 	for _, name := range names {
 		l := p.lanes[name]
@@ -542,7 +599,7 @@ func (p *Projector) refresh() error {
 			delete(p.wakeSeq, domain)
 		}
 	}
-	if !reflect.DeepEqual(next.Lanes, p.state.Lanes) || !reflect.DeepEqual(next.Remote, p.state.Remote) {
+	if next.QueueID != p.state.QueueID || !reflect.DeepEqual(next.Lanes, p.state.Lanes) || !reflect.DeepEqual(next.Remote, p.state.Remote) {
 		next.Revision = p.state.Revision + 1
 		p.state = next
 		close(p.changed)
@@ -560,9 +617,18 @@ func (p *Projector) SetConfiguredProfiles(names []string) {
 		p.configuredProfiles[name] = true
 	}
 	dropped := false
+	for name := range p.remoteQueueIDs {
+		if !p.configuredProfiles[name] {
+			delete(p.remoteQueueIDs, name)
+			delete(p.remoteCapacityKnown, name)
+			dropped = true
+		}
+	}
 	for name := range p.declaredLanes {
 		if !p.configuredProfiles[name] {
 			delete(p.declaredLanes, name)
+			delete(p.remoteQueueIDs, name)
+			delete(p.remoteCapacityKnown, name)
 			dropped = true
 		}
 	}

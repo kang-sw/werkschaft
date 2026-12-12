@@ -24,9 +24,9 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Execute plain ES6+ JS with ws tools (no TypeScript). Use ws.blob("KEY") for raw text. Validates syntax, security, visibility and arguments before execution. Trace appears on request, diagnostics or undefined return.
+   * Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob("KEY"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.
    * @tier 0
-   * @brief Execute JS with ws tools; trace on request, diagnostics or undefined return.
+   * @brief Run JS with ws tools; trace on request or diagnostics.
    * @additionalProperties false
    */
   function do_(args: {

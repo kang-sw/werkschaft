@@ -14,14 +14,14 @@
     <div class="reply-batch" data-entry="{{.Key}}"{{with .AtRFC}} data-at="{{.}}"{{end}}>
       {{- range $i, $html := .ReplySegments -}}
         {{$last := eq (len (slice $.ReplySegments $i)) 1 -}}
-        <div class="msg fromlead{{if gt $i 0}} is-cont{{end}}">
+        <div class="msg fromlead{{if gt $i 0}} is-cont{{end}}" data-reply-seg="{{$i}}" data-reply-h="{{replyBodyHash $html}}{{if and $last $.Truncated}}-trunc{{end}}">
           {{- if eq $i 0}}{{template "reply-header" $.At}}{{end -}}
           <div class="bub md">{{$html}}{{if and $last $.Truncated}} …{{end}}</div>{{template "msgacts" ($.ReplyActions $last)}}
         </div>
       {{- end -}}
     </div>
   {{- else if or .ReplySegments .Truncated -}}
-    <div class="msg fromlead" data-entry="{{.Key}}"{{with .AtRFC}} data-at="{{.}}"{{end}}>{{template "reply-header" .At}}<div class="bub md">{{range .ReplySegments}}{{.}}{{end}}{{if .Truncated}} …{{end}}</div>{{template "msgacts" .}}</div>
+    <div class="msg fromlead"{{if .ReplySegments}} data-reply-seg="0" data-reply-h="{{replyBodyHash (index .ReplySegments 0)}}{{if .Truncated}}-trunc{{end}}"{{end}} data-entry="{{.Key}}"{{with .AtRFC}} data-at="{{.}}"{{end}}>{{template "reply-header" .At}}<div class="bub md">{{range .ReplySegments}}{{.}}{{end}}{{if .Truncated}} …{{end}}</div>{{template "msgacts" .}}</div>
   {{- else -}}
     <span hidden data-entry="{{.Key}}"{{with .AtRFC}} data-at="{{.}}"{{end}}></span>
   {{- end -}}

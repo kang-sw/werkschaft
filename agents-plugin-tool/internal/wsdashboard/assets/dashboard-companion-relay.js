@@ -302,7 +302,7 @@
   function startCompanionRelay() {
     var timer = 0, revealRaf = 0, revealTimer = 0, last = -Infinity, serialized = "";
     var active = false, baseline = true, disposed = false, listened = new AbortController();
-    var tokens = new Set(), pending = [], agents = new Map(), completed = 0, newest = "", liveAbsorbed = new Set();
+    var tokens = new Set(), pending = [], agents = new Map(), completed = 0, newest = "", turnError = false;
     var boardInput = boardLatest?.html, parsedBoard, canonicalAsks = null;
     var lastActivity = "", lastRoot = "", lastStreaming = false, failures = 0, previousPermissions = new Set();
     var lastNotifiedSessionId = "";
@@ -534,14 +534,8 @@
       for (var row of rows) {
         var key = row.dataset.entry;
         if (!key) continue;
-        if (row.hasAttribute("data-turn-live-absorbed")) {
-          liveAbsorbed.add(key);
-          continue;
-        }
-        var finalized = liveAbsorbed.delete(key);
-        // Entries are named in ring order. Older pagination prepends them
-        // to this same box and must not turn into new mail or celebrations.
-        if (key <= newest && !finalized) continue;
+        // History prepends must never replay signals.
+        if (key <= newest) continue;
         if (key > top) top = key;
         if (row.matches(".mailline.recv.agent-note:not(.fail), .mailline.recv.child-report:not(.fail)")) {
           if (!baseline && row.dataset.wakeCause !== "background_exit") {
@@ -558,9 +552,18 @@
         }
         if (row.matches(".mailline.sent") || row.matches("article.mail-block") && row.querySelector(":scope > details.mailline.sent")) event("mail.send", key);
         if (row.matches(".sysline.compaction:not(.fail)")) event("session.compacted", key);
-        if (row.matches(".sysline.notice.fail, .sysline.compaction.fail, .mailline.recv.agent-note.fail") ||
-            row.matches(".toolsline") && (row.hasAttribute("data-turn-failed") || row.querySelector(".brow.fail, .au-row.au-fail"))) event("session.error", key);
-        if (row.matches(".toolsline:not(.live)") && celebrate(row)) event("session.celebrate", key);
+        if (row.matches(".sysline.notice.fail, .sysline.compaction.fail, .mailline.recv.agent-note.fail")) event("session.error", key);
+        if (!turnError && (row.matches(".au-tools") && row.querySelector(".au-row.au-fail") || row.hasAttribute("data-turn-failed"))) {
+          event("session.error", key); turnError = true;
+        }
+        if (row.hasAttribute("data-conv-turn")) {
+          var success = !turnError && !row.hasAttribute("data-turn-failed"), committed = false;
+          for (var prev = row.previousElementSibling; prev && !prev.hasAttribute("data-conv-turn"); prev = prev.previousElementSibling) {
+            if (prev.matches(".au-tools") && celebrate(prev)) committed = true;
+          }
+          if (success && committed) event("session.celebrate", key);
+          turnError = false;
+        }
       }
       newest = top;
     }
@@ -721,6 +724,7 @@
       agents.clear();
       completed = 0;
       newest = "";
+      turnError = false;
       lastRoot = lastActivity = "";
       inputTracker.resetEdges();
       lastStreaming = false;
