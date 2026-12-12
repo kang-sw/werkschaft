@@ -134,14 +134,10 @@ async function readTick(frame) {
 
     const toggle = frame.locator("#wbonly");
     await toggle.click();
-    const turn = frame.locator('[data-conv-turn][data-replies~="' + key + '"]');
-    const clone = turn.locator('[data-conv-turn-drawer] > .reply-batch[data-wb-clone-entry="' + key + '"]');
-    await clone.waitFor({ state: "attached" });
-    assert.equal(await clone.count(), 1);
-    assert.equal(await clone.getAttribute("data-entry"), null);
-    assert.equal(await replay.isVisible(), false);
-    await turn.locator(":scope > summary").click();
-    await copyBlocks(frame, clone, key);
+    assert.equal(await replay.isVisible(), true, "prompt posture preserves the original reply");
+    assert.equal(await frame.locator('[data-wb-clone-entry]').count(), 0);
+    assert.equal(await frame.locator('#r-entries [data-entry="' + key + '"]').count(), 1);
+    await copyBlocks(frame, replay, key);
     await frame.hover("#wbonly");
     await page.mouse.down();
     await frame.waitForSelector('#wbonly[data-hold-state="holding"]');
@@ -154,7 +150,6 @@ async function readTick(frame) {
     await frame.waitForSelector('#wbonly[data-hold-state="ready"]');
     await page.mouse.up();
     await frame.waitForSelector('#wbonly[aria-pressed="false"]');
-    await clone.waitFor({ state: "detached" });
     await replay.waitFor();
 
     await page.locator("#chat").evaluate((iframe, url) => {
@@ -174,7 +169,7 @@ async function readTick(frame) {
     assert.deepEqual(compact.actions, [true, true]);
     await copyBlocks(frame, replay, key);
     assert.deepEqual(errors, []);
-    console.log("split reply live, replay, Copy, fold and compact layout passed");
+    console.log("split reply live, replay, Copy, prompt posture and compact layout passed");
   } finally {
     await browser.close();
   }
