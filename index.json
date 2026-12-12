@@ -310,7 +310,14 @@
       }
     },
     "261112-feat-ws-dashboard-session-rewind": {
-      "registered_at": "2026-11-12T08:40:41Z"
+      "registered_at": "2026-11-12T08:40:41Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:49:38Z"
+      }
     },
     "261112-feat-ws-mixed-version-compat-guards": {
       "registered_at": "2026-11-12T01:58:07Z"
