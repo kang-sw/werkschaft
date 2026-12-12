@@ -434,7 +434,7 @@ func ValidatePruneCacheSubpaths(subpaths []string) ([]string, error) {
 		return nil, fmt.Errorf("prune_cache_subpaths must have at most %d entries", maxCacheSubpaths)
 	}
 	out := make([]string, 0, len(subpaths))
-	seen := make(map[string]string, len(subpaths))
+	folded := make(map[string]string, len(subpaths))
 	for _, raw := range subpaths {
 		if len(raw) > 256 {
 			return nil, fmt.Errorf("prune_cache_subpaths entry %q exceeds 256 bytes", raw)
@@ -448,15 +448,16 @@ func ValidatePruneCacheSubpaths(subpaths []string) ([]string, error) {
 				return nil, fmt.Errorf("prune_cache_subpaths entry %q is reserved for worker-owned transfers", raw)
 			}
 		}
-		if prev, dup := seen[clean]; dup {
+		foldedClean := strings.ToLower(clean)
+		if prev, dup := folded[foldedClean]; dup {
 			return nil, fmt.Errorf("prune_cache_subpaths entries %q and %q normalize to the same path %q", prev, raw, clean)
 		}
-		seen[clean] = raw
+		folded[foldedClean] = raw
 		out = append(out, clean)
 	}
 	for _, p := range out {
 		for cur := path.Dir(p); cur != "." && cur != "/"; cur = path.Dir(cur) {
-			if _, overlap := seen[cur]; overlap {
+			if _, overlap := folded[strings.ToLower(cur)]; overlap {
 				return nil, fmt.Errorf("prune_cache_subpaths entries %q and %q overlap", cur, p)
 			}
 		}

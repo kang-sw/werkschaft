@@ -849,8 +849,10 @@ func pruneCacheSubpathCases() []struct {
 		{"ephemeral", []string{".ws-ephemeral"}, true},
 		{"nested_ephemeral", []string{"build/.ws-ephemeral/cache"}, true},
 		{"duplicate", []string{"target", "./target/"}, true},
+		{"case_folded_duplicate", []string{"Target", "target"}, true},
 		{"overlap", []string{"build", "build/cache"}, true},
 		{"overlap_reverse", []string{"build/cache", "build"}, true},
+		{"case_folded_overlap", []string{"Target", "target/debug"}, true},
 		{"prefix_only", []string{"build", "builder/cache"}, false},
 	}
 }
@@ -876,6 +878,13 @@ func TestPruneCacheProfileSubpaths(t *testing.T) {
 				t.Fatal(profiles)
 			}
 		})
+	}
+	got, err := ValidatePruneCacheSubpaths([]string{"Target/Build", "Cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Target/Build", "Cache"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ValidatePruneCacheSubpaths = %v, want %v", got, want)
 	}
 	for _, value := range []any{nil, "target", 1, []any{nil}, []any{1}} {
 		assertWave2bProfileRejected(t, map[string]any{"prune_cache_subpaths": value})

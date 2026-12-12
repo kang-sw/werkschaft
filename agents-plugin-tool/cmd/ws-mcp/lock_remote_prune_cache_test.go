@@ -26,7 +26,7 @@ func pruneCacheWorkspace(t *testing.T, o remotePruneOptions, rel string, age tim
 }
 
 func TestPruneCacheAggregateOrder(t *testing.T) {
-	for _, cap := range []int64{30, 31} {
+	for _, cap := range []int64{30, 29} {
 		t.Run(remoteHumanBytes(cap), func(t *testing.T) {
 			o := pruneFixture(t)
 			o.CacheSubpaths, o.CacheMaxBytes = []string{"zcache", "acache"}, cap
@@ -48,12 +48,15 @@ func TestPruneCacheAggregateOrder(t *testing.T) {
 			if err := remotePrune(o); err != nil {
 				t.Fatal(err)
 			}
-			// Equal workspace timestamps order by configured index, then path:
-			// a/zcache, b/zcache, a/acache, leaving exactly 30 bytes.
-			pruneExists(t, filepath.Join(a, "zcache"), false)
-			pruneExists(t, filepath.Join(b, "zcache"), false)
-			pruneExists(t, filepath.Join(a, "acache"), false)
-			pruneExists(t, filepath.Join(b, "acache"), true)
+			// Equal workspace timestamps order by configured index, then path.
+			// A 30-byte cap trims the first three 10-byte entries; a 29-byte cap
+			// trims the fourth entry too, pinning the <= stop condition.
+			for _, path := range []string{
+				filepath.Join(a, "zcache"), filepath.Join(b, "zcache"), filepath.Join(a, "acache"),
+			} {
+				pruneExists(t, path, false)
+			}
+			pruneExists(t, filepath.Join(b, "acache"), cap == 30)
 			for _, path := range []string{a, b, newest, live, ephemeral, staging} {
 				pruneExists(t, path, true)
 			}
@@ -65,6 +68,34 @@ func TestPruneCacheAggregateOrder(t *testing.T) {
 			pruneExists(t, shared, true)
 		})
 	}
+}
+
+func TestPruneCacheVanishedEntryDoesNotOvertrim(t *testing.T) {
+	o := pruneFixture(t)
+	o.CacheSubpaths, o.CacheMaxBytes = []string{"zcache", "acache"}, 30
+	a := pruneCacheWorkspace(t, o, "Projects/p/a__lane", 4*time.Hour, 10)
+	b := pruneCacheWorkspace(t, o, "Projects/p/b__lane", 4*time.Hour, 10)
+	o.GocacheMaxBytes = -1
+	o.Snapshot = func() (map[string]bool, error) { return nil, nil }
+	o.BeforeAdmission = func() {
+		vanished := filepath.Join(a, "zcache")
+		if err := os.RemoveAll(vanished); err != nil {
+			t.Fatal(err)
+		}
+		at := o.Now().Add(-4 * time.Hour)
+		if err := os.Chtimes(a, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := remotePrune(o); err != nil {
+		t.Fatal(err)
+	}
+	// The vanished 10-byte entry is excluded from the in-admission total, so
+	// the remaining 30 bytes meet the cap and b/zcache is retained.
+	pruneExists(t, filepath.Join(a, "zcache"), false)
+	pruneExists(t, filepath.Join(b, "zcache"), true)
+	pruneExists(t, filepath.Join(a, "acache"), true)
+	pruneExists(t, filepath.Join(b, "acache"), true)
 }
 
 func TestPruneCacheDisabled(t *testing.T) {

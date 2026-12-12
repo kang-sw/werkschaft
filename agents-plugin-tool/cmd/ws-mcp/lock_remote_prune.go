@@ -385,13 +385,15 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 	}
 	// Shared accounting for staging and idle cache-subpath trims.
 	// Paths distinguish persistent workspaces from ephemerals with the same id.
-	charge := func(parentPath string, bytes int64) {
+	charge := func(parentPath string, bytes int64, reclaimed bool) {
 		freed := min(bytes, remaining[parentPath])
 		remaining[parentPath] -= freed
 		if budgetWorkspace[parentPath] {
 			total -= freed
 		}
-		reclaimable = remoteSaturatingBytes(reclaimable, bytes)
+		if reclaimed {
+			reclaimable = remoteSaturatingBytes(reclaimable, bytes)
+		}
 	}
 	quarantine := func(c remotePruneCandidate) {
 		if moved[c.path] {
@@ -420,9 +422,9 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 		id := remoteWorkspaceID(c.project, c.name)
 		quarantined = append(quarantined, movedWorkspace{c.path, destination, id})
 		if c.staging {
-			charge(filepath.Dir(filepath.Dir(c.path)), c.bytes)
+			charge(filepath.Dir(filepath.Dir(c.path)), c.bytes, true)
 		} else {
-			charge(c.path, remaining[c.path])
+			charge(c.path, remaining[c.path], true)
 		}
 	}
 	// TTL cleanup precedes budget eviction, including transfer debris that may
@@ -443,6 +445,12 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 		}
 		var entries []idleCache
 		var cacheTotal int64
+		deductCache := func(bytes int64) {
+			cacheTotal -= bytes
+			if cacheTotal < 0 {
+				cacheTotal = 0
+			}
+		}
 		for _, c := range idle {
 			if c.auxiliary || moved[c.path] {
 				continue
@@ -471,13 +479,18 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 				continue
 			}
 			if err := remotePruneConfined(o.Root, e.path); err != nil {
-				if !os.IsNotExist(err) {
+				if os.IsNotExist(err) {
+					deductCache(e.bytes)
+					charge(c.path, e.bytes, false)
+				} else {
 					errs = append(errs, err)
 				}
 				continue
 			}
 			info, err := os.Lstat(e.path)
 			if os.IsNotExist(err) {
+				deductCache(e.bytes)
+				charge(c.path, e.bytes, false)
 				continue
 			}
 			if err != nil {
@@ -485,6 +498,8 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 				continue
 			}
 			if !os.SameFile(e.info, info) {
+				deductCache(e.bytes)
+				charge(c.path, e.bytes, false)
 				continue
 			}
 			dir := filepath.Join(o.Root, "Projects", c.project, ".ws-prune-trash")
@@ -503,8 +518,8 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 			}
 			quarantined = append(quarantined, movedWorkspace{e.path, destination, remoteWorkspaceID(c.project, c.name)})
 			trash = append(trash, dir)
-			charge(c.path, e.bytes)
-			cacheTotal -= e.bytes
+			charge(c.path, e.bytes, true)
+			deductCache(e.bytes)
 			// Top-level renames bump directory mtime, the legacy TTL fallback.
 			// Preserve it without creating or touching the last-use marker.
 			at := c.info.ModTime()
