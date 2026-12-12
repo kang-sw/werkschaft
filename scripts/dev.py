@@ -967,7 +967,7 @@ def restore_daemon(launcher, daemon_dir: Path, previous: dict, stop,
 
 def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = HEALTH_WINDOW_SECONDS,
                  staged: Path | str | None = None, embedded: bool = False,
-                 perf_warmup: float = 30, no_perf_watch: bool = False) -> int:
+                 perf_warmup: float = 30, no_perf_watch: bool = False, fast_kill: bool = False) -> int:
     if local and staged is not None:
         raise RuntimeError("--local and --staged are mutually exclusive")
     launcher = load_launcher()
@@ -981,7 +981,7 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
             raise RuntimeError(f"staged binary does not exist: {built}")
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch, fast_kill=fast_kill)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
@@ -990,14 +990,35 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
         built = build(launcher, Path(scratch), local)
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch, fast_kill=fast_kill)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
 
 
+def fast_kill_predecessor(launcher, daemon_dir: Path, pid: int, timeout: float = 5.0) -> None:
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/PID", str(pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if launcher.daemon_absence_proven(daemon_dir):
+            return
+        time.sleep(0.1)
+
+
 def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, digest: str, health_window: float,
-                   *, stage: bool = True, embedded: bool = False, perf_warmup: float = 30, no_perf_watch: bool = False) -> int:
+                   *, stage: bool = True, embedded: bool = False, perf_warmup: float = 30, no_perf_watch: bool = False,
+                   fast_kill: bool = False) -> int:
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     starter = launcher.LauncherStartLock(daemon_dir)
     try:
@@ -1074,6 +1095,9 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
                 return 1
 
             try:
+                if fast_kill and type(predecessor_pid) is int and predecessor_pid > 0:
+                    print(f"fast-kill: terminating predecessor PID {predecessor_pid}")
+                    fast_kill_predecessor(launcher, daemon_dir, predecessor_pid, timeout=5.0)
                 report = run_daemon_start(launcher, staged, build_time, timeout=start_timeout, perf_watch=not no_perf_watch)
                 endpoint, after = confirm_daemon(launcher, daemon_dir, digest, confirm_deadline, report,
                                                  build_time=target_build_time, predecessor_pid=predecessor_pid)
@@ -1203,6 +1227,8 @@ def main(argv: list[str]) -> int:
                         help="monitor the replacement before accepting it (default: 300, 0 disables)")
     daemon.add_argument("--perf-warmup", type=float, default=30)
     daemon.add_argument("--no-perf-watch", action="store_true")
+    daemon.add_argument("--fast-kill", "--kill", dest="fast_kill", action="store_true",
+                        help="force-kill the running daemon PID after staging so reload skips graceful drain")
     log = sub.add_parser("perf-log", help="show local reload measurements")
     log.add_argument("--last", type=int, default=10)
     baseline = sub.add_parser("perf-baseline", help="show or pin local baseline")
@@ -1228,7 +1254,7 @@ def main(argv: list[str]) -> int:
                 daemon.error("--health-window must be finite and non-negative")
             if not math.isfinite(args.perf_warmup) or args.perf_warmup < 0:
                 daemon.error("--perf-warmup must be finite and non-negative")
-            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged, args.embedded, args.perf_warmup, args.no_perf_watch)
+            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged, args.embedded, args.perf_warmup, args.no_perf_watch, args.fast_kill)
     except (RuntimeError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
