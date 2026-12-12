@@ -326,17 +326,20 @@ const scenarios = {
           await cam(tab).click();
           await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
           const pop = await tab.evaluate(() => {
-            const r = document.getElementById('wcam-pop').getBoundingClientRect();
+            const picker = document.getElementById('wcam-pop'), hd = picker.querySelector('.wcam-hd');
+            const title = hd.querySelector('.wcam-title'), to = hd.querySelector('.wcam-to');
+            const r = picker.getBoundingClientRect(), h = hd.getBoundingClientRect(), cs = getComputedStyle(hd);
+            const a = title.getBoundingClientRect(), b = to.getBoundingClientRect();
+            const visible = (el, box) => el.checkVisibility() && box.width > 0 && box.height > 0 &&
+              el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+              box.left >= h.left - 0.5 && box.right <= h.right + 0.5 && box.top >= h.top - 0.5 && box.bottom <= h.bottom + 0.5;
             return { l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight,
-              to: document.querySelector('#wcam-pop .wcam-to').textContent.trim(), toClip: document.querySelector('#wcam-pop .wcam-to').scrollWidth - document.querySelector('#wcam-pop .wcam-to').clientWidth,
-              toR: document.querySelector('#wcam-pop .wcam-to').getBoundingClientRect().right,
-              toH: document.querySelector('#wcam-pop .wcam-to').getBoundingClientRect().height,
-              toLines: document.querySelector('#wcam-pop .wcam-to').getClientRects().length,
-              toOv: getComputedStyle(document.querySelector('#wcam-pop .wcam-to')).textOverflow,
-              hdOver: document.querySelector('#wcam-pop .wcam-hd').scrollWidth - document.querySelector('#wcam-pop .wcam-hd').clientWidth,
-              toBelowTitle: document.querySelector('#wcam-pop .wcam-to').getBoundingClientRect().top >= document.querySelector('#wcam-pop .wcam-title').getBoundingClientRect().bottom - 0.5,
-              title: document.querySelector('#wcam-pop .wcam-title').textContent.trim(), aria: document.getElementById('wcam-pop').getAttribute('aria-label'),
-              full: document.querySelector('#wcam-pop .wcam-to').title };
+              to: to.textContent.trim(), toClip: to.scrollWidth - to.clientWidth, toR: b.right,
+              toOv: getComputedStyle(to).textOverflow, hdOver: hd.scrollWidth - hd.clientWidth,
+              bothVisible: visible(title, a) && visible(to, b), beside: b.left >= a.right - 0.5,
+              toBelowTitle: b.top >= a.bottom - 0.5,
+              spare: h.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - a.width - parseFloat(cs.columnGap) - b.width,
+              title: title.textContent.trim(), aria: picker.getAttribute('aria-label'), full: to.title };
           });
           assert(pop.l >= 0 && pop.r <= pop.vw && pop.t >= 0 && pop.b <= pop.vh, tag + ': picker inside viewport ' + JSON.stringify(pop));
           assert(pop.to.length > 3, tag + ': picker names the pinned recipient ' + pop.to);
@@ -345,7 +348,8 @@ const scenarios = {
           assert.equal(pop.toOv, 'clip', tag + ': recipient is never ellipsized');
           assert(pop.to.includes('livesession') && pop.full === 'livesession', tag + ': full recipient id is visible ' + JSON.stringify(pop));
           assert(pop.title.length > 0 && pop.aria === pop.title, tag + ': picker title and accessible label intact ' + JSON.stringify(pop));
-          if (lang === 'es' || lang === 'ja') assert.equal(pop.toBelowTitle, true, tag + ': long localized recipient moves to its own row ' + JSON.stringify(pop));
+          assert(pop.bothVisible && (pop.beside || pop.toBelowTitle), tag + ': full title and recipient without overlap ' + JSON.stringify(pop));
+          if (Math.abs(pop.spare) > 0.5) assert.equal(pop.toBelowTitle, pop.spare < 0, tag + ': chip wraps only when needed ' + JSON.stringify(pop));
           if (lang === 'en') assert.match(pop.to, /^To \S/);
           if (width === 360) await shot(tab.locator('#wcam-pop'), 'picker-' + lang + '-' + platform + '-' + mode);
           if (mode === 'armed') {
@@ -404,11 +408,11 @@ const scenarios = {
       const grown = await tab.evaluate(label => {
         const to = document.querySelector('#wcam-pop .wcam-to'), hd = document.querySelector('#wcam-pop .wcam-hd'), p = document.getElementById('wcam-pop').getBoundingClientRect();
         to.textContent = label;
-        const r = to.getBoundingClientRect();
-        return { lines: Math.round(r.height / parseFloat(getComputedStyle(to).lineHeight)), r: r.right, l: r.left, pr: p.right, pl: p.left,
+        const r = to.getBoundingClientRect(), title = hd.querySelector('.wcam-title').getBoundingClientRect();
+        return { ownRow: r.top >= title.bottom - 0.5, lines: Math.round(r.height / parseFloat(getComputedStyle(to).lineHeight)), r: r.right, l: r.left, pr: p.right, pl: p.left,
           hdOver: hd.scrollWidth - hd.clientWidth, toOver: to.scrollWidth - to.clientWidth, full: to.textContent === label };
       }, longLabel);
-      assert(grown.lines > 1 && grown.full && grown.hdOver <= 0 && grown.toOver <= 0 && grown.r <= grown.pr + 0.5 && grown.l >= grown.pl - 0.5, lang + ': grown label wraps in the picker ' + JSON.stringify(grown));
+      assert(grown.ownRow && grown.lines > 1 && grown.full && grown.hdOver <= 0 && grown.toOver <= 0 && grown.r <= grown.pr + 0.5 && grown.l >= grown.pl - 0.5, lang + ': grown label wraps in the picker ' + JSON.stringify(grown));
       if (lang === 'ja' || lang === 'es') await shot(tab.locator('#wcam-pop'), 'picker-' + lang + '-long-label');
       await tab.keyboard.press('Escape');
       assert.deepEqual(errors, []);

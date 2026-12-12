@@ -18,7 +18,7 @@ import (
 // no-session and older-host states, picker keyboard and cancellation, the
 // frozen overlay in the pinned session frame (draw, move, resize, reselect,
 // note retention, fail-closed and intercepted Apply), footer fit against the
-// real right telemetry in en/ko/de/fr, Esc and close-button
+// real right telemetry in en/ko/de/fr/es/ja, Esc and close-button
 // release, reload cancellation, the live-receiver gate (board-only and
 // history routes, swap and receiver loss), and the held recovery UI. Set
 // WS_CAMERA_SHOT_DIR to keep screenshots (never committed).
