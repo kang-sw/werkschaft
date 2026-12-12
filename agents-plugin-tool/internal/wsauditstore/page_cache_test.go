@@ -218,28 +218,28 @@ func TestSegmentCacheCapsAndLifecycle(t *testing.T) {
 		}
 	}
 
-	// 2) Byte cap (segmentCacheBytes = 8 MiB) + oversize skip.
+	// 2) Total byte cap (64 MiB), with a distinct 16 MiB admission cap.
 	s.clearPageReads(nil, true)
 	for i := uint64(1); i <= 6; i++ {
 		key := pageSegmentKey{
 			info: info,
 			id:   segmentIdentity{dir: "sess", seq: i, seal: int64(i)},
 			name: fmt.Sprintf("big-%03d.jsonl.gz", i),
-			size: 2 << 20,
+			size: segmentCacheBytes / 4,
 		}
-		s.cacheSegment(key, &pageSegment{bytes: 2 << 20}, gen)
+		s.cacheSegment(key, &pageSegment{bytes: segmentCacheBytes / 4}, gen)
 		assertPageCacheAccounting(t, s)
 	}
 	_, _, nBigSegs, bBigSegs := assertPageCacheAccounting(t, s)
 	if nBigSegs != 4 || bBigSegs != segmentCacheBytes {
-		t.Fatalf("after 6x 2MiB segments: entries=%d bytes=%d want 4/%d", nBigSegs, bBigSegs, segmentCacheBytes)
+		t.Fatalf("after 6x 16MiB segments: entries=%d bytes=%d want 4/%d", nBigSegs, bBigSegs, segmentCacheBytes)
 	}
 	overSeg := pageSegmentKey{
 		info: info,
 		id:   segmentIdentity{dir: "sess", seq: 999, seal: 999},
 		name: "oversize.jsonl.gz",
 	}
-	s.cacheSegment(overSeg, &pageSegment{bytes: segmentCacheBytes + 1}, gen)
+	s.cacheSegment(overSeg, &pageSegment{bytes: segmentCacheBytes/4 + 1}, gen)
 	if s.cachedSegment(overSeg) != nil {
 		t.Fatal("oversize segment was cached")
 	}

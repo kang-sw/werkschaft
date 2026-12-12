@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -12,7 +13,8 @@ import (
 
 // EventReadQuery selects metadata before decoding. Before/After name stored
 // event IDs verbatim. Pages are oldest first; absent cursors select the newest
-// suffix. After selects the first matching prefix after its cursor.
+// suffix. After prefers a RAW occurrence unless CursorPosition names an archive,
+// then selects the first matching prefix after its cursor.
 type EventReadQuery struct {
 	IncludeArchived bool
 	WithContext     bool
@@ -107,6 +109,11 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 }
 
 func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, gen, revision uint64, q EventReadQuery) (EventPage, error) {
+	budget, _ := s.segmentBudgets()
+	reuse := &pageSegmentReuse{limit: budget}
+	if s.opts.pageReuseObserved != nil {
+		defer func() { s.opts.pageReuseObserved(reuse.bytes) }()
+	}
 	page := EventPage{End: true, CursorFound: q.Before == "" && q.After == ""}
 	page.Cut = s.historyState(session).Cut
 	var history *historyEvidence
@@ -141,6 +148,22 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			sources[i], sources[j] = sources[j], sources[i]
 		}
 	}
+	passes := [][]retainedSegment{sources}
+	skippedArchives := false
+	if ascending && !strings.HasPrefix(q.CursorPosition, "a:") {
+		var raw []retainedSegment
+		for _, seg := range sources {
+			if seg.raw {
+				raw = append(raw, seg)
+			} else {
+				skippedArchives = true
+			}
+		}
+		passes = [][]retainedSegment{raw}
+		if skippedArchives && !strings.HasPrefix(q.CursorPosition, "r:") {
+			passes = append(passes, sources)
+		}
+	}
 	maxRecords := q.MaxRecords
 	// One metadata-only lookahead proves End, without decoding another body.
 	lim := WindowReadLimits{MaxRecords: maxRecords, MaxBytes: q.MaxBytes}
@@ -153,104 +176,128 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	anyEvent := false
 	olderMatches := false
 	var visited []retainedSegment
-	for _, seg := range sources {
-		visited = append(visited, seg)
-		if err := ctx.Err(); err != nil {
-			return EventPage{}, err
+	for pass, passSources := range passes {
+		if pass > 0 {
+			// Retry from fresh selection state: an archive cursor keeps the
+			// historical oldest-first semantics.
+			all.clear()
+			all.truncated = false
+			anyEvent, olderMatches = false, false
+			visited, proofs, history = nil, nil, nil
+			skippedArchives = false
 		}
-		local := recordSelection{limits: lim}
-		seenCursor := page.CursorFound
-		more := false
-		skip, hasEvents := false, false
-		var cached *pageSegment
-		if !seg.raw || info.view.Load() == nil {
-			cached = s.cachedSegment(segmentPageKey(info, seg, gen))
-			skip, hasEvents = pageSourceEmpty(seg, cached, q, cursor)
-		}
-		inspect := func(visit func(readMetadata, recordRef) (bool, error)) error {
-			if cached != nil {
-				return visitPageSegment(ctx, seg, cached, visit)
+		for _, seg := range passSources {
+			visited = append(visited, seg)
+			if err := ctx.Err(); err != nil {
+				return EventPage{}, err
 			}
-			return s.inspectPageSegment(ctx, info, seg, visit, gen)
-		}
-		anyEvent = anyEvent || hasEvents
-		visit := func(e eventIndex, ref recordRef) (bool, error) {
-			anyEvent = true
-			ref.origin.Position = recordPosition(seg, e.offset)
-			if e.ID == cursor && cursor != "" && (q.CursorPosition == "" || q.CursorPosition == ref.origin.Position) {
-				page.CursorFound = true
-				if ascending {
+			local := recordSelection{limits: lim}
+			seenCursor := page.CursorFound
+			more := false
+			skip, hasEvents := false, false
+			var cached *pageSegment
+			if !seg.raw || info.view.Load() == nil {
+				cached = s.pageSegment(segmentPageKey(info, seg, gen), reuse)
+				skip, hasEvents = pageSourceEmpty(seg, cached, q, cursor)
+			}
+			inspect := func(visit func(readMetadata, recordRef) (bool, error)) error {
+				if cached != nil {
+					return visitPageSegment(ctx, seg, cached, visit)
+				}
+				return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, gen)
+			}
+			anyEvent = anyEvent || hasEvents
+			visit := func(e eventIndex, ref recordRef) (bool, error) {
+				anyEvent = true
+				ref.origin.Position = recordPosition(seg, e.offset)
+				if e.ID == cursor && cursor != "" && (q.CursorPosition == "" || q.CursorPosition == ref.origin.Position) {
+					page.CursorFound = true
+					if ascending {
+						olderMatches = olderMatches || q.match(e)
+						local.clear()
+						local.truncated = false
+					}
+					seenCursor = true
+					return true, nil
+				}
+				if ascending && !seenCursor {
 					olderMatches = olderMatches || q.match(e)
-					local.clear()
-					local.truncated = false
+					return true, nil
 				}
-				seenCursor = true
-				return true, nil
-			}
-			if ascending && !seenCursor {
-				olderMatches = olderMatches || q.match(e)
-				return true, nil
-			}
-			// Before's source is scanned forwards. Save its older suffix until
-			// finding the cursor, then ignore the rest of that source.
-			if !ascending && cursor != "" && seenCursor {
-				return true, nil
-			}
-			if !q.match(e) || (q.EventPosition != "" && q.EventPosition != ref.origin.Position) {
-				return true, nil
-			}
-			if ascending {
-				if (maxRecords > 0 && len(all.refs)+len(local.refs) >= maxRecords) || (q.MaxBytes > 0 && all.bytes+local.bytes+int64(e.size) > q.MaxBytes) {
-					more = true
-					return false, nil
+				// Before's source is scanned forwards. Save its older suffix until
+				// finding the cursor, then ignore the rest of that source.
+				if !ascending && cursor != "" && seenCursor {
+					return true, nil
 				}
+				if !q.match(e) || (q.EventPosition != "" && q.EventPosition != ref.origin.Position) {
+					return true, nil
+				}
+				if ascending {
+					if (maxRecords > 0 && len(all.refs)+len(local.refs) >= maxRecords) || (q.MaxBytes > 0 && all.bytes+local.bytes+int64(e.size) > q.MaxBytes) {
+						more = true
+						return false, nil
+					}
+				}
+				local.add(ref)
+				return true, nil
 			}
-			local.add(ref)
-			return true, nil
-		}
-		var err error
-		if seg.raw {
-			if r := info.view.Load(); r != nil {
-				r.view.RLock()
-				if r.unloaded {
-					err = errRingUnloaded
+			var err error
+			if seg.raw {
+				if r := info.view.Load(); r != nil {
+					r.view.RLock()
+					if r.unloaded {
+						err = errRingUnloaded
+					} else {
+						generation := ""
+						if r.history != nil {
+							generation = r.history.Generation
+							history = cloneHistory(r.history)
+						}
+						for _, e := range r.events {
+							if e.segment != seg.id.seq {
+								continue
+							}
+							rd := r.readers[e.segment]
+							if rd == nil {
+								err = errRingUnloaded
+								break
+							}
+							var keep bool
+							keep, err = visit(e, recordRef{entry: e, reader: rd, origin: EventOrigin{Generation: generation}})
+							if err != nil || !keep {
+								break
+							}
+						}
+						page.Cut = r.cut
+					}
+					r.view.RUnlock()
 				} else {
 					generation := ""
-					if r.history != nil {
-						generation = r.history.Generation
-						history = cloneHistory(r.history)
-					}
-					for _, e := range r.events {
-						if e.segment != seg.id.seq {
-							continue
+					err = inspect(func(m readMetadata, ref recordRef) (bool, error) {
+						if m.State != nil && m.State.History != nil {
+							generation = m.State.History.Generation
+							history = cloneHistory(m.State.History)
+							indexed := info.history.Load()
+							if indexed != nil && indexed.Generation == history.Generation && indexed.Revision >= history.Revision {
+								history = cloneHistory(indexed)
+							}
+							page.Cut = page.Cut || m.State.History.Cut
 						}
-						rd := r.readers[e.segment]
-						if rd == nil {
-							err = errRingUnloaded
-							break
+						ref.origin.Generation = generation
+						if skip && m.T == lineHeader {
+							return false, nil
 						}
-						var keep bool
-						keep, err = visit(e, recordRef{entry: e, reader: rd, origin: EventOrigin{Generation: generation}})
-						if err != nil || !keep {
-							break
+						if m.T == lineEvent && (m.Event != nil || ref.indexed) && !skip {
+							return visit(ref.entry, ref)
 						}
-					}
-					page.Cut = r.cut
+						return true, nil
+					})
 				}
-				r.view.RUnlock()
 			} else {
-				generation := ""
 				err = inspect(func(m readMetadata, ref recordRef) (bool, error) {
-					if m.State != nil && m.State.History != nil {
-						generation = m.State.History.Generation
-						history = cloneHistory(m.State.History)
-						indexed := info.history.Load()
-						if indexed != nil && indexed.Generation == history.Generation && indexed.Revision >= history.Revision {
-							history = cloneHistory(indexed)
-						}
-						page.Cut = page.Cut || m.State.History.Cut
+					if m.T == lineHeader && ref.origin.Generation != "" {
+						proofs = append(proofs, archiveProof{seg.id.seq, ref.origin.Generation})
 					}
-					ref.origin.Generation = generation
 					if skip && m.T == lineHeader {
 						return false, nil
 					}
@@ -260,57 +307,47 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 					return true, nil
 				})
 			}
-		} else {
-			err = inspect(func(m readMetadata, ref recordRef) (bool, error) {
-				if m.T == lineHeader && ref.origin.Generation != "" {
-					proofs = append(proofs, archiveProof{seg.id.seq, ref.origin.Generation})
+			if err != nil {
+				local.clear()
+				return EventPage{}, err
+			}
+			if !page.CursorFound {
+				local.clear()
+				continue
+			}
+			if cursor != "" {
+				cursor = ""
+			}
+			if ascending {
+				for _, ref := range local.refs {
+					all.add(ref)
 				}
-				if skip && m.T == lineHeader {
-					return false, nil
+				page.End = page.End && !local.truncated
+			} else {
+				// Merge the older source before the already-selected newer suffix.
+				merged := recordSelection{limits: lim, truncated: all.truncated || local.truncated}
+				for _, ref := range local.refs {
+					merged.add(ref)
 				}
-				if m.T == lineEvent && (m.Event != nil || ref.indexed) && !skip {
-					return visit(ref.entry, ref)
+				for _, ref := range all.refs {
+					merged.add(ref)
 				}
-				return true, nil
-			})
-		}
-		if err != nil {
+				all.clear()
+				all = merged
+				page.End = !all.truncated
+			}
 			local.clear()
-			return EventPage{}, err
-		}
-		if !page.CursorFound {
-			local.clear()
-			continue
-		}
-		if cursor != "" {
-			cursor = ""
-		}
-		if ascending {
-			for _, ref := range local.refs {
-				all.add(ref)
-			}
-			page.End = page.End && !local.truncated
-		} else {
-			// Merge the older source before the already-selected newer suffix.
-			merged := recordSelection{limits: lim, truncated: all.truncated || local.truncated}
-			for _, ref := range local.refs {
-				merged.add(ref)
-			}
-			for _, ref := range all.refs {
-				merged.add(ref)
-			}
-			all.clear()
-			all = merged
-			page.End = !all.truncated
-		}
-		local.clear()
-		if more {
-			page.End = false
+			if more {
+				page.End = false
 
-			break
-		}
-		if !ascending && (all.truncated || (q.EventID != "" && len(all.refs) > 0)) {
+				break
+			}
+			if !ascending && (all.truncated || (q.EventID != "" && len(all.refs) > 0)) {
 
+				break
+			}
+		}
+		if page.CursorFound {
 			break
 		}
 	}
@@ -319,9 +356,9 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 		page.Cut = false
 	}
 	if ascending {
-		page.End = !olderMatches
+		page.End = !olderMatches && !skippedArchives
 	}
-	if !page.CursorFound && !anyEvent {
+	if !page.CursorFound && !anyEvent && !skippedArchives {
 		page.CursorFound = true
 	}
 	if !page.CursorFound {
@@ -333,7 +370,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	page.Events = evs
 	if q.WithContext {
-		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, gen)
+		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, gen)
 	}
 	if err != nil {
 		return EventPage{}, err
