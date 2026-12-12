@@ -524,7 +524,7 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	if followupsPresent {
+	if followupsPresent && len(followups) > 0 {
 		if err := s.requireRootLeadForFollowups(args); err != nil {
 			return toolTextResponse(id, "", err)
 		}
