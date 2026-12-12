@@ -495,19 +495,20 @@
       "registered_at": "2026-12-10T11:01:20Z"
     },
     "261211-feat-claude-native-session-import": {
-      "registered_at": "2026-12-11T11:15:02Z"
+      "registered_at": "2026-12-11T11:15:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T13:02:57Z"
+      }
     },
     "261211-feat-daemon-shutdown-headerless-rejection": {
       "registered_at": "2026-12-11T11:28:44Z"
     },
     "261211-feat-session-rail-cross-workspace-move": {
       "registered_at": "2026-12-11T12:27:07Z"
-    },
-    "261212-bug-daemon-hotpath-cache-alloc-and-tracker-poll": {
-      "registered_at": "2026-12-12T04:56:14Z"
-    },
-    "261212-bug-daemon-resident-memory-watchers-and-lead-parking": {
-      "registered_at": "2026-12-12T04:56:14Z"
     },
     "261212-bug-session-switch-responsiveness-and-deferred-hydration": {
       "registered_at": "2026-12-12T07:21:13Z",
