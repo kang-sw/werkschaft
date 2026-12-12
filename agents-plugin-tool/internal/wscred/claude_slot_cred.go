@@ -404,6 +404,27 @@ func SlotCredentialFilePath(harness, slotDir string) string {
 	}
 }
 
+// ManagedSlotCredentialTargets returns the relative credential targets used
+// by the managed-slot identity guard. Keep this order stable: the guard's
+// bounded scan charges each missing prefix once and relies on the same target
+// order as the slot writers.
+func ManagedSlotCredentialTargets() []string {
+	const slot = "__slot__"
+	paths := []string{
+		SlotCredentialFilePath("codex", slot),
+		SlotCredentialFilePath("claude", slot),
+		filepath.Join(slot, ".pi", "agent", "auth.json"),
+		filepath.Join(slot, ".gemini", "oauth_creds.json"),
+		filepath.Join(slot, ".gemini", "google_accounts.json"),
+		SlotCredentialFilePath("agy", slot),
+	}
+	targets := make([]string, len(paths))
+	for i, path := range paths {
+		targets[i] = strings.TrimPrefix(filepath.ToSlash(path), slot+"/")
+	}
+	return targets
+}
+
 // SlotCredentialBackup captures the pre-reauthentication credential state for
 // change detection and fail-closed restore without exposing raw Keychain bytes.
 type SlotCredentialBackup struct {

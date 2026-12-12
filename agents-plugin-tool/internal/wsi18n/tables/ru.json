@@ -191,6 +191,7 @@
   "entry.whiteboard.reply.about": "Вопрос, на который отвечает этот ответ",
   "entry.whiteboard.reply.cut": "Ответ здесь сокращён — полный текст в записи на доске",
   "entry.whiteboard.topic": "Тема",
+  "entry.whiteboard.topic.mention": "Упомянуть эту тему в сообщении",
   "entry.whiteboard.truncated": "Некоторые изменения или значения опущены в этой сохранённой проекции.",
   "entry.whiteboard.unavailable": "Подробности недоступны или не поддерживаются. Сохранённый текст:",
   "file.copied": "Скопировано.",

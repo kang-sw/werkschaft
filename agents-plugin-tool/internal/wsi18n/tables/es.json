@@ -191,6 +191,7 @@
   "entry.whiteboard.reply.about": "Pregunta a la que responde esta respuesta",
   "entry.whiteboard.reply.cut": "Respuesta recortada aquí: abre la entrada de la pizarra para ver el texto completo",
   "entry.whiteboard.topic": "Tema",
+  "entry.whiteboard.topic.mention": "Mencionar este tema en el mensaje",
   "entry.whiteboard.truncated": "Se omitieron algunos cambios o valores en esta proyección guardada.",
   "entry.whiteboard.unavailable": "Detalles no disponibles o no compatibles. Texto guardado:",
   "file.copied": "Copiado.",

@@ -191,6 +191,7 @@
   "entry.whiteboard.reply.about": "此回覆所回答的問題",
   "entry.whiteboard.reply.cut": "回覆在此處被截斷 — 完整內容請查看白板條目",
   "entry.whiteboard.topic": "主題",
+  "entry.whiteboard.topic.mention": "在訊息中提及此主題",
   "entry.whiteboard.truncated": "此已儲存的投影中省略了部分變更或值。",
   "entry.whiteboard.unavailable": "詳細資訊無法使用或不受支援。已儲存的文字：",
   "file.copied": "已複製。",

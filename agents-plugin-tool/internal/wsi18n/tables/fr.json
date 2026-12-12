@@ -191,6 +191,7 @@
   "entry.whiteboard.reply.about": "Question à laquelle répond cette réponse",
   "entry.whiteboard.reply.cut": "Réponse tronquée ici — ouvrez l'entrée du tableau blanc pour le texte complet",
   "entry.whiteboard.topic": "Sujet",
+  "entry.whiteboard.topic.mention": "Mentionner ce sujet dans le message",
   "entry.whiteboard.truncated": "Certains changements ou valeurs ont été omis de cette projection enregistrée.",
   "entry.whiteboard.unavailable": "Détails indisponibles ou non pris en charge. Texte enregistré :",
   "file.copied": "Copié.",

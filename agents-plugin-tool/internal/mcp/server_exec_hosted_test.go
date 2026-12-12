@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
@@ -81,7 +82,7 @@ func newHostedExecFixture(t *testing.T, window time.Duration) *hostedExecFixture
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	python, err := exec.LookPath("python3")
+	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Fatalf("the hosted exec tests need python3 for the session holder: %v", err)
 	}
@@ -678,7 +679,7 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: fx.manager, Store: store, Sessions: fx.sessions, ExitDir: t.TempDir(), Window: 5 * time.Second})
+	h, err := execjob.NewHosted(execjob.HostedOptions{MaxHistoryJobs: 20, Holders: fx.manager, Store: store, Sessions: fx.sessions, ExitDir: t.TempDir(), Window: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -695,7 +696,7 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 			args["from_byte"] = 0
 		}
 		text, bad := fx.call("exec.tail", args)
-		if !bad || !strings.Contains(text, "evicted from retained history (cap 200)") || !strings.Contains(text, "output is no longer retained") {
+		if !bad || !strings.Contains(text, "evicted from retained history (resident budget or retention ceiling)") || !strings.Contains(text, "output is no longer retained") {
 			t.Fatalf("owner: %v %s", bad, text)
 		}
 		fx.s.conversation = "other"

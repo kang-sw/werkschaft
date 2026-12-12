@@ -191,6 +191,7 @@
   "entry.whiteboard.reply.about": "Pergunta que esta resposta atende",
   "entry.whiteboard.reply.cut": "Resposta cortada aqui — abra a entrada do quadro branco para ver o texto completo",
   "entry.whiteboard.topic": "Tópico",
+  "entry.whiteboard.topic.mention": "Mencionar este tópico na mensagem",
   "entry.whiteboard.truncated": "Algumas alterações ou valores foram omitidos desta projeção salva.",
   "entry.whiteboard.unavailable": "Detalhes indisponíveis ou não suportados. Texto salvo:",
   "file.copied": "Copiado.",

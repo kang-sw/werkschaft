@@ -252,6 +252,11 @@ export function mount(doc: Document): void {
     // write
     st.planned = { layout, segEls, figures, input: { W, fillFrac, softFrac, softLabelW, hardLabelW, segs, readout: variants, measure }, inks, applied: layout };
     applyLayout(row, st.planned, layout, variants[layout.readout.index] ?? [], null);
+    // Threshold labels: the planned soft box (past or before its marker) and,
+    // when one row cannot keep them apart, soft above hard (.stk rows).
+    if (thSoft && layout.th.soft) thSoft.style.left = layout.th.soft.x0.toFixed(1) + "px";
+    thSoft?.classList.toggle("stk", layout.th.stacked);
+    thHard?.classList.toggle("stk", layout.th.stacked);
     thSoft?.classList.toggle("covered", layout.softCovered);
     thHard?.classList.toggle("covered", layout.hardCovered);
     st.scrubKey = null;

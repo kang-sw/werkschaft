@@ -1409,7 +1409,10 @@ func testDroppedJobExitCopy(t *testing.T, deleteFails bool, during string) {
 			t.Fatalf("the exit copy went before the end was stored: %v", err)
 		}
 	}
-	for i := 0; i < HostedMaxJobs; i++ {
+	fx.h.mu.Lock()
+	fx.h.opts.MaxResidentBytes = 1
+	fx.h.mu.Unlock()
+	for i := 0; i < 1; i++ {
 		if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -1483,6 +1486,7 @@ func TestHostedJobCapDropsOldestFinished(t *testing.T) {
 	}
 	fx.sessions.outcome = NoticeDeferred
 	fx.open(10 * time.Millisecond)
+	fx.h.opts.MaxHistoryJobs = HostedMaxJobs - 1
 	t.Cleanup(func() { _ = fx.h.Close() })
 	if _, err := fx.launch(context.Background(), nil, HostedLaunch{}); err != nil {
 		t.Fatal(err)
@@ -1736,8 +1740,9 @@ func (fx *hostedFixture) launchFinished() HostedView {
 // failed deletes and clears them.
 func TestHostedFailingDeletesStayBounded(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
+	fx.h.opts.MaxHistoryJobs = HostedMaxJobs
 	fx.quickJobs()
-	for i := 0; i < HostedMaxJobs; i++ {
+	for i := 0; i <= HostedMaxJobs; i++ {
 		fx.launchFinished()
 	}
 	fx.store.mu.Lock()
@@ -1760,15 +1765,17 @@ func TestHostedFailingDeletesStayBounded(t *testing.T) {
 	fx.store.failDelete = false
 	fx.store.mu.Unlock()
 	fx.launchFinished()
-	fx.h.mu.Lock()
-	pending = len(fx.h.deleting)
-	fx.h.mu.Unlock()
-	fx.store.mu.Lock()
-	rows := len(fx.store.rows)
-	fx.store.mu.Unlock()
-	if pending != 0 || rows > HostedMaxJobs {
-		t.Fatalf("after the store recovered: %d pending, %d rows", pending, rows)
-	}
+	// The completion channel opens before the terminal save and its prune.
+	// Wait for durable pruning, rather than racing that callback.
+	eventuallyExec(t, "the recovered store's terminal prune", func() bool {
+		fx.h.mu.Lock()
+		pending = len(fx.h.deleting)
+		fx.h.mu.Unlock()
+		fx.store.mu.Lock()
+		rows := len(fx.store.rows)
+		fx.store.mu.Unlock()
+		return pending == 0 && rows <= HostedMaxJobs
+	})
 }
 
 // TestHostedIDOfAPendingDeleteIsNotReused: the id draw skips the id of a
@@ -1776,8 +1783,9 @@ func TestHostedFailingDeletesStayBounded(t *testing.T) {
 // overwrite that row or its exit copy.
 func TestHostedIDOfAPendingDeleteIsNotReused(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
+	fx.h.opts.MaxHistoryJobs = HostedMaxJobs
 	fx.quickJobs()
-	for i := 0; i < HostedMaxJobs; i++ {
+	for i := 0; i <= HostedMaxJobs; i++ {
 		fx.launchFinished()
 	}
 	fx.store.mu.Lock()
@@ -1785,14 +1793,18 @@ func TestHostedIDOfAPendingDeleteIsNotReused(t *testing.T) {
 	fx.store.mu.Unlock()
 	fx.launchFinished() // drops the oldest job; its delete fails
 	var first HostedJobRow
-	fx.h.mu.Lock()
-	for id := range fx.h.deleting {
-		first, _ = fx.store.row(id)
-	}
-	fx.h.mu.Unlock()
-	if first.ID == "" {
-		t.Fatalf("no job is pending delete")
-	}
+	// Wait for the terminal prune and failed delete, not merely process exit.
+	eventuallyExec(t, "the failed delete's reserved ID", func() bool {
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		for id, tomb := range fx.h.deleting {
+			if tomb.claim == 0 {
+				first, _ = fx.store.row(id)
+				return first.ID != ""
+			}
+		}
+		return false
+	})
 	keys := []string{strings.TrimPrefix(first.ID, "exec_"), "fresh-new-key"}
 	defer func(old func() (string, error)) { newExecKey = old }(newExecKey)
 	newExecKey = func() (string, error) {
@@ -1899,8 +1911,9 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		}
 	}
 	fx.store.mu.Unlock()
+	fx.h.opts.MaxHistoryJobs = HostedMaxJobs
 	fx.quickJobs()
-	for i := 0; i < HostedMaxJobs; i++ {
+	for i := 0; i <= HostedMaxJobs; i++ {
 		fx.launchFinished()
 	}
 	fx.h.mu.Lock()
@@ -1969,8 +1982,9 @@ func TestHostedStartSweepsExitCopiesWithoutARow(t *testing.T) {
 // delete was under way, must not delete the new job's row or exit copy.
 func TestHostedCompetingRetriesNeverDeleteAReusedID(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
+	fx.h.opts.MaxHistoryJobs = HostedMaxJobs
 	fx.quickJobs()
-	for i := 0; i < HostedMaxJobs; i++ {
+	for i := 0; i <= HostedMaxJobs; i++ {
 		fx.launchFinished()
 	}
 	fx.store.mu.Lock()
@@ -1978,14 +1992,19 @@ func TestHostedCompetingRetriesNeverDeleteAReusedID(t *testing.T) {
 	fx.store.mu.Unlock()
 	fx.launchFinished() // drops one job; its delete fails
 	var reused string
-	fx.h.mu.Lock()
-	for id := range fx.h.deleting {
-		reused = id
-	}
-	fx.h.mu.Unlock()
-	if reused == "" {
-		t.Fatal("no job is pending delete")
-	}
+	// Completion opens before terminal pruning. A released claim proves the
+	// failed delete finished before this test installs its competing retry.
+	eventuallyExec(t, "a failed delete ready for competing retries", func() bool {
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		for id, tomb := range fx.h.deleting {
+			if tomb.claim == 0 {
+				reused = id
+				return true
+			}
+		}
+		return false
+	})
 
 	// The first retry's delete waits inside the store until the second
 	// launch either reached the store for the same id (a retry of an id
@@ -2155,34 +2174,40 @@ func TestHostedEarlyHolderEndReadsTheJobUnderTheLock(t *testing.T) {
 	<-done
 }
 
-// TestHostedBulkPruneFitsTheTombstoneRoom: a prune that drops many jobs at
-// once (their notices were owed until now) drops no more than the room the
-// pending deletes leave under the job cap, so a failed bulk delete parks at
-// most the cap.
+// A failed bulk prune frees output even beyond the old 200-tombstone
+// limit. Each ID stays reserved, and launches wait for SQLite to recover.
 func TestHostedBulkPruneFitsTheTombstoneRoom(t *testing.T) {
-	fx := newHostedFixture(t, 5*time.Second)
-	fx.quickJobs()
-	fx.store.mu.Lock()
+	fx := newHostedFixture(t, time.Second)
 	fx.store.failDelete = true
-	fx.store.mu.Unlock()
-	fx.h.mu.Lock()
-	for i := 0; i < HostedMaxJobs*3/4; i++ {
+	for i := 0; i < 150; i++ {
 		fx.h.deleting[fmt.Sprintf("exec_parked-%d", i)] = &tombstone{holder: "gone"}
 	}
-	for i := 0; i < HostedMaxJobs*3/2; i++ {
+	for i := 0; i < 300; i++ {
 		id := fmt.Sprintf("exec_finished-%d", i)
-		j := &hostedJob{out: fx.h.rings.NewJob(), done: make(chan struct{})}
-		j.row = HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}
+		j := &hostedJob{out: fx.h.rings.NewJob(), done: make(chan struct{}), row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}}
 		close(j.done)
 		fx.h.jobs[id] = j
 	}
-	fx.h.mu.Unlock()
-	fx.launchFinished()
-	fx.h.mu.Lock()
-	pending := len(fx.h.deleting)
-	fx.h.mu.Unlock()
-	if pending > HostedMaxJobs {
-		t.Fatalf("%d deletes pending after a failed bulk prune, want at most %d", pending, HostedMaxJobs)
+	fx.h.opts.MaxResidentBytes = 1
+	fx.h.pruneBeforeAdmit()
+	if len(fx.h.deleting) != 450 || len(fx.h.jobs) != 0 {
+		t.Fatalf("bulk prune: %d pending, %d resident jobs", len(fx.h.deleting), len(fx.h.jobs))
+	}
+	for _, tomb := range fx.h.deleting {
+		if tomb.claim != 0 {
+			t.Fatal("failed delete kept its claim")
+		}
+	}
+	if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err == nil || !strings.Contains(err.Error(), "could not be deleted") {
+		t.Fatalf("pending-delete backpressure: %v", err)
+	}
+	fx.store.failDelete = false
+	fx.h.opts.MaxResidentBytes = HostedMaxResidentBytes
+	if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fx.h.deleting) != 0 {
+		t.Fatal("successful retry left pending deletes")
 	}
 }
 
@@ -2244,61 +2269,44 @@ func TestHostedLaunchesDrawingOneIDBothRun(t *testing.T) {
 func TestHostedPanicsReleaseTheDeleteClaim(t *testing.T) {
 	for _, where := range []string{"delete", "on running"} {
 		t.Run(where, func(t *testing.T) {
+			fx := newHostedFixture(t, time.Second)
+			fx.h.opts.MaxHistoryJobs = 2
+			fx.h.opts.MinOwnerRetained = 1
+			for i := 0; i < 3; i++ {
+				admitRetentionJob(t, fx.h, "lead", fmt.Sprint(i), int64(i+1), 1, true)
+			}
 			var once sync.Once
 			boom := func() { once.Do(func() { panic("boom") }) }
-			var armed atomic.Bool
-			var calls atomic.Int64
-			fx := newHostedFixture(t, 5*time.Second)
-			_ = fx.h.Close()
-			fx.onRunning = func() {
-				calls.Add(1)
-				if armed.Load() {
-					boom()
-				}
-			}
-			fx.open(5 * time.Second)
-			fx.quickJobs()
-			for i := 0; i < HostedMaxJobs; i++ {
-				fx.launchFinished()
-			}
-			fx.store.mu.Lock()
 			if where == "delete" {
 				fx.store.duringDelete = func([]string) { boom() }
 			} else {
-				// Only the prune fails its delete, so the claim's release
-				// is what the retry needs.
+				fx.h.opts.OnRunning = boom
 				fx.store.failDelete = true
 			}
-			fx.store.mu.Unlock()
-			// Each finished job's admission, spawn and end have called
-			// OnRunning, so the armed panic hits this launch's admission only.
-			eventuallyExec(t, "the finished jobs' running updates", func() bool { return calls.Load() == 3*HostedMaxJobs })
-			armed.Store(where == "on running")
 			func() {
-				defer func() { _ = recover() }()
-				_, _ = fx.launch(context.Background(), nil, HostedLaunch{})
+				defer func() {
+					if recover() == nil {
+						t.Error("expected injected panic")
+					}
+				}()
+				admitRetentionJob(t, fx.h, "lead", "new", 0, 1, false)
 			}()
-			armed.Store(false)
 			fx.h.mu.Lock()
-			claimed := 0
 			for _, tomb := range fx.h.deleting {
 				if tomb.claim != 0 {
-					claimed++
+					t.Error("tombstone remained claimed")
 				}
 			}
 			fx.h.mu.Unlock()
-			if claimed != 0 {
-				t.Fatalf("%d tombstones stay claimed after the recovered panic", claimed)
-			}
-			fx.store.mu.Lock()
-			fx.store.duringDelete, fx.store.failDelete = nil, false
-			fx.store.mu.Unlock()
-			fx.launchFinished()
+			fx.h.opts.OnRunning = nil
+			fx.store.duringDelete = nil
+			fx.store.failDelete = false
+			admitRetentionJob(t, fx.h, "lead", "retry", 0, 1, false)
 			fx.h.mu.Lock()
 			pending := len(fx.h.deleting)
 			fx.h.mu.Unlock()
 			if pending != 0 {
-				t.Fatalf("%d deletes pending after the retry", pending)
+				t.Fatalf("%d deletes pending after retry", pending)
 			}
 		})
 	}
