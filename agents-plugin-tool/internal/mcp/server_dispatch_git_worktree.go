@@ -115,6 +115,20 @@ func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]any) response {
+	for _, name := range []string{"paths", "kinds"} {
+		value, present := args[name]
+		if err := typedArrayRejection(name, value, present); err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		if items, ok := value.([]any); ok {
+			for _, item := range items {
+				if _, ok := item.(string); !ok {
+					return toolTextResponse(id, "", fmt.Errorf("%s must be an array of strings; got %s element", name, jsonValueTypeName(item)))
+				}
+			}
+		}
+	}
+
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
