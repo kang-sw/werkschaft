@@ -599,6 +599,9 @@
     "261212-feat-review-watermark-non-blocking-immediate-sweep": {
       "registered_at": "2026-12-12T11:47:14Z"
     },
+    "261212-feat-ws-mcp-dashboard-two-process-consolidation": {
+      "registered_at": "2026-12-12T11:47:48Z"
+    },
     "261212-research-s138-suite-failure-evidence": {
       "registered_at": "2026-12-12T01:45:55Z"
     }
