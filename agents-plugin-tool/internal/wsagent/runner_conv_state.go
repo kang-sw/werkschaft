@@ -121,6 +121,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	st.ContextTokens = c.contextTokens
 	st.ContextWindow, st.ContextCompaction = c.contextWindow, cloneUsageCompaction(c.contextCompaction)
 	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
+	st.CompactionWarnings = c.cmpWarn
 	if c.observed != nil {
 		observed := *c.observed
 		st.Observed = &observed

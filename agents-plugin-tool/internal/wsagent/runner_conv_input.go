@@ -760,7 +760,7 @@ func (c *conv) kickInput() {
 	}
 	if !durable && cmd != nil && cmd.Name == "compact" {
 		c.refreshCompaction()
-		if c.wsManagedLeadCompaction() {
+		if c.wsManagedCompaction() {
 			c.update(func(rec *Record) {
 				rec.Queued = rest
 				rec.Drained, rec.Voided = c.drained, c.voided
@@ -769,7 +769,11 @@ func (c *conv) kickInput() {
 				c.checkedOrphanClaims = true
 			}
 			if c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactStage1Active {
-				c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
+				if c.wsManagedWorkerCompaction() {
+					c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
+				} else {
+					c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
+				}
 				c.publishCompaction(false)
 			}
 			if !c.compactIdle() {
@@ -997,7 +1001,6 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		c.compactNativeFallback = nil
 		c.compactTurnRotations = 0
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil

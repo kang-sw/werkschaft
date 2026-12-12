@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,11 +127,17 @@ func renderSessionState(rec sessionRecord) string {
 }
 
 func renderSessionStateBody(rec sessionRecord, includeWhiteboardQuickCard bool) string {
+	return renderSessionStateWithAgenda(rec, includeWhiteboardQuickCard, "")
+}
+
+func renderSessionStateWithAgenda(rec sessionRecord, includeWhiteboardQuickCard bool, agenda string) string {
 	var sb strings.Builder
 	sb.WriteString("## Session State\n")
 
 	// Agenda blobs: sort keys for deterministic output.
-	if len(rec.Agenda) > 0 {
+	if agenda != "" {
+		sb.WriteString(agenda)
+	} else if len(rec.Agenda) > 0 {
 		keys := make([]string, 0, len(rec.Agenda))
 		for k := range rec.Agenda {
 			keys = append(keys, k)
@@ -180,6 +187,47 @@ func renderSessionStateBody(rec sessionRecord, includeWhiteboardQuickCard bool) 
 	return sb.String()
 }
 
+// renderRestoreAgenda budgets complete sections before framing-tag escaping.
+// The work target is reserved first, even when it alone exceeds the cap.
+func renderRestoreAgenda(agenda map[string]json.RawMessage) string {
+	keys := make([]string, 0, len(agenda))
+	sections := make(map[string]string, len(agenda))
+	for key, blob := range agenda {
+		keys = append(keys, key)
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, blob); err != nil {
+			compact.Write(blob)
+		}
+		sections[key] = fmt.Sprintf("\n### agenda: %s\n```json\n%s\n```\n", key, compact.String())
+	}
+	sort.Strings(keys)
+	note := agendaSizeNote(agenda)
+	used := len(sections["implement"])
+	if note != "" {
+		used += len(note) + 2
+	}
+	var sb strings.Builder
+	var omitted []string
+	for _, key := range keys {
+		section := sections[key]
+		if key != "implement" && used+len(section) > agendaSizeNudgeThreshold {
+			omitted = append(omitted, fmt.Sprintf("%s (%d bytes)", key, len(agenda[key])))
+			continue
+		}
+		if key != "implement" {
+			used += len(section)
+		}
+		sb.WriteString(section)
+	}
+	if len(omitted) > 0 {
+		fmt.Fprintf(&sb, "note: agenda section capped at %d bytes for this restore; omitted keys: %s. Read them in full with workflow_state.\n", agendaSizeNudgeThreshold, strings.Join(omitted, ", "))
+	}
+	if note != "" {
+		sb.WriteString("\n" + note + "\n")
+	}
+	return sb.String()
+}
+
 func renderHostedRestoreBundle(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard bool) string {
 	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardQuickCard, nil, 0)
 }
@@ -203,7 +251,7 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 	}
 	sb.WriteString("This state was rendered immediately before delivery; keep using the same key.\n\n")
 	sb.WriteString("<session-state>\n")
-	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateBody(rec, whiteboardQuickCard)), "\n"))
+	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateWithAgenda(rec, whiteboardQuickCard, renderRestoreAgenda(rec.Agenda))), "\n"))
 	sb.WriteString("\n</session-state>\n\n")
 	if target := renderHostedWorkTarget(rec.Agenda["implement"]); target != "none recorded\n" {
 		sb.WriteString("<work-target>\n## Work Target\n")

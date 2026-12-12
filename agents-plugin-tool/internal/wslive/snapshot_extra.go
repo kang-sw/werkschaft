@@ -39,14 +39,15 @@ type SnapshotExtra struct {
 // ContextCompaction) and its compaction history (Compactions,
 // CompactOrigin). Compacting is live state and is not kept.
 type AgentScale struct {
-	ContextWindow     int64            `json:"contextWindow,omitempty"`
-	ContextCompaction *UsageCompaction `json:"contextCompaction,omitempty"`
-	Compactions       int              `json:"compactions,omitempty"`
-	CompactOrigin     string           `json:"compactOrigin,omitempty"`
+	ContextWindow      int64            `json:"contextWindow,omitempty"`
+	ContextCompaction  *UsageCompaction `json:"contextCompaction,omitempty"`
+	Compactions        int              `json:"compactions,omitempty"`
+	CompactionWarnings int              `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string           `json:"compactOrigin,omitempty"`
 }
 
 func (a AgentScale) zero() bool {
-	return a.ContextWindow == 0 && a.ContextCompaction == nil && a.Compactions == 0 && a.CompactOrigin == ""
+	return a.ContextWindow == 0 && a.ContextCompaction == nil && a.Compactions == 0 && a.CompactionWarnings == 0 && a.CompactOrigin == ""
 }
 
 // AgentScales is the scale of each row of agents that is not running and
@@ -54,7 +55,7 @@ func (a AgentScale) zero() bool {
 func AgentScales(agents []Agent) map[string]AgentScale {
 	var out map[string]AgentScale
 	for _, a := range agents {
-		scale := AgentScale{ContextWindow: a.ContextWindow, ContextCompaction: a.ContextCompaction, Compactions: a.Compactions, CompactOrigin: a.CompactOrigin}
+		scale := AgentScale{ContextWindow: a.ContextWindow, ContextCompaction: a.ContextCompaction, Compactions: a.Compactions, CompactionWarnings: a.CompactionWarnings, CompactOrigin: a.CompactOrigin}
 		if a.Status == StatusRunning || scale.zero() {
 			continue
 		}
@@ -73,10 +74,10 @@ func (s *Snapshot) OverlayAgentScales(scales map[string]AgentScale) {
 	for i := range s.Agents {
 		a := &s.Agents[i]
 		scale, ok := scales[a.ID]
-		if !ok || a.Status == StatusRunning || !(AgentScale{ContextWindow: a.ContextWindow, ContextCompaction: a.ContextCompaction, Compactions: a.Compactions, CompactOrigin: a.CompactOrigin}).zero() {
+		if !ok || a.Status == StatusRunning || !(AgentScale{ContextWindow: a.ContextWindow, ContextCompaction: a.ContextCompaction, Compactions: a.Compactions, CompactionWarnings: a.CompactionWarnings, CompactOrigin: a.CompactOrigin}).zero() {
 			continue
 		}
-		a.ContextWindow, a.ContextCompaction, a.Compactions, a.CompactOrigin = scale.ContextWindow, scale.ContextCompaction, scale.Compactions, scale.CompactOrigin
+		a.ContextWindow, a.ContextCompaction, a.Compactions, a.CompactionWarnings, a.CompactOrigin = scale.ContextWindow, scale.ContextCompaction, scale.Compactions, scale.CompactionWarnings, scale.CompactOrigin
 	}
 }
 

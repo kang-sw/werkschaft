@@ -63,14 +63,18 @@ func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
 		t.Fatalf("queued request did not keep steering the open turn: %q", got)
 	}
 	c.do(func() { c.endTurn("", false) })
-	if got := h.userInputs(holder); len(got) != 5 || got[4] != "/compact" {
-		t.Fatalf("turn boundary did not dispatch the request once: %q", got)
+	eventually(t, "queued request rotated lead", func() bool {
+		next := h.holder(id)
+		return next != "" && next != holder
+	})
+	if got := h.userInputs(holder); countCompactInputs(got) != 0 {
+		t.Fatalf("turn boundary unexpectedly sent native /compact: %q", got)
 	}
-	compactBoundary(h, id, holder)
-	got = h.userInputs(holder)
-	if len(got) != 6 || !strings.Contains(got[5], "Context was compacted") || !strings.Contains(got[5], "Continue the work") {
-		t.Fatalf("request continuation = %q", got)
-	}
+	next := h.holder(id)
+	eventually(t, "request continuation", func() bool {
+		got := h.userInputs(next)
+		return len(got) == 1 && strings.Contains(got[0], "Context was compacted") && strings.Contains(got[0], "Continue the work")
+	})
 }
 
 type compactSteerTestProc struct{ fakeSteerProc }
@@ -154,7 +158,7 @@ func TestCompactionHardGuidanceFailureLeavesCrossingUnsteered(t *testing.T) {
 
 func TestCompactionHardNativeCompletionHandlesQueuedCrossing(t *testing.T) {
 	t.Parallel()
-	h := compactionHarness(t)
+	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() { c.handle(compactionUsage(90_000)) })
@@ -421,7 +425,9 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 
 	// After compaction completes, bands reset cleanly and fire again from soft in the next segment.
 	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
+	c.compactRotated = true
 	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
+	c.compactRotated = false
 	c.resetHardOverflow()
 	c.compactAwaitTurn = false
 	if c.compactWorkerBand != 0 {
