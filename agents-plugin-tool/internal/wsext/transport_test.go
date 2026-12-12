@@ -275,12 +275,12 @@ func TestLaunchEnvAndTrustConsentGuard(t *testing.T) {
 	}
 
 	// Windows Python discovery falls back to py -3 when python3 is absent.
-	exe, prefix, err := ResolvePython("windows", func(string) string { return "" }, func(name string) (string, error) {
+	exe, prefix, err := resolvePython("windows", func(string) string { return "" }, func(name string) (string, error) {
 		if name == "py" {
 			return `C:\Windows\py.exe`, nil
 		}
 		return "", errors.New("not found")
-	})
+	}, func(string, []string) (bool, error) { return true, nil })
 	if err != nil || exe != `C:\Windows\py.exe` || len(prefix) != 1 || prefix[0] != "-3" {
 		t.Fatalf("ResolvePython(windows) = (%q, %v, %v), want py -3", exe, prefix, err)
 	}

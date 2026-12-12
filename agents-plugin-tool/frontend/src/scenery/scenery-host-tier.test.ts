@@ -65,6 +65,22 @@ for (const [w, h, tier, cap, maxDpr] of [[2560, 1440, 2, 4_000_000, 1.5], [1920,
   });
 }
 
+for (const [width, height, limit, backing] of [
+  [420, 820, 8192, [840, 1640]],     // narrow, tier 1
+  [1440, 900, 8192, [2529, 1581]],   // tier 2 at the 4 MP ceiling
+  [420, 820, 2048, [525, 1025]],     // low-capability tier 1
+] as const) {
+  test(`meadow backing at DPR 2, ${width}×${height}, texture limit ${limit}`, () => {
+    const f = fixture(0, 0, false, limit);
+    f.view.devicePixelRatio = 2;
+    f.size(width, height);
+    f.frame(0);
+    assert.deepEqual([f.canvas.width, f.canvas.height], backing);
+    assert.equal(f.sky.getProfile().burstTiles, width === 1440 ? 9 : 4);
+    f.host.dispose();
+  });
+}
+
 test('hysteresis cancels a hold, retains the same candidate deadline, and commits at 1500ms', () => {
   const f = fixture(); f.frame(0);
   const allocations = () => f.calls.filter(c => c.name === 'texStorage2D').length;
@@ -118,10 +134,10 @@ for (const asyncInit of [false, true]) {
     assert.equal(f.host.isReady(), true);
     assert.equal(f.host.getStats().tier, 2);
     const storage = f.calls.filter(c => c.name === 'texStorage2D');
-    assert.equal(storage.length, 12);
-    assert.equal(f.calls.filter(c => c.name === 'createFramebuffer').length, 13);
+    assert.equal(storage.length, 16);
+    assert.equal(f.calls.filter(c => c.name === 'createFramebuffer').length, 17);
     assert.equal(storage.filter(c => c.args[3] === 4096 && c.args[4] === 1024).length, 3);
-    assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 2);
+    assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 4);
     assert.equal(f.host.getStats().frames, 1);
     assert.equal(f.timers.size, 0);
     f.host.dispose();
@@ -141,7 +157,7 @@ test('async creation uses presentation delivered during its initial yield', asyn
   const f = fixture(2560, 1440, true, 8192, [8192, 8192], false, true);
   for (let i = 0; i < 2000 && !f.host.isReady(); i++) await Promise.resolve();
   assert.equal(f.host.isReady(), true); assert.equal(f.host.getStats().tier, 2);
-  assert.equal(f.calls.filter(c => c.name === 'texStorage2D').length, 12);
-  assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 2);
+  assert.equal(f.calls.filter(c => c.name === 'texStorage2D').length, 16);
+  assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 4);
   f.host.dispose();
 });

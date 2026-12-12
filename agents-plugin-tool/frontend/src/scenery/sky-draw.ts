@@ -5,10 +5,19 @@ import {seedOffsetsFor, archetypeTraits, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS} 
 
 import type {SkyCameraState} from './types.ts';
 import type {SkyDrawContext} from './sky-engine-types.ts';
+// Keep the residual small across a 360-degree wrap. The atlas itself
+// repeats, so subtracting an integer turn changes no sampled texel.
+export function phaseDelta(display: number, baked: number) {
+  const delta = display - baked;
+  return delta - Math.round(delta);
+}
+
 export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
+  const shadowRotation = new Float32Array(16);
   function displayTexture(index: number, previous = false): WebGLTexture | null {
     if (!ctx.res || ctx.contextDirty || ctx.disposed) return null;
     if (!ctx.ready) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
+    if (index === 2) return ctx.res.air.view.tex;
     const unit = ctx.res.units[index];
     if (!unit) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
     return previous ? unit.A.tex : unit.B.tex;
@@ -55,7 +64,15 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     const seasonObj = ctx.resolvedSeason();
     const snowCov = ctx.effectiveSnowCover();
     const rainInt = ctx.params.precipType === 1 ? ctx.params.precipIntensity : 0.0;
-    if (loc.uLayerShift! != null) g.uniform4f(loc.uLayerShift!, ctx.layerShift(0), ctx.layerShift(1), ctx.layerShift(2), ctx.layerShift(3));
+    const units = ctx.res?.units;
+    const shift = (i: number, bank: 'A' | 'B') =>
+      phaseDelta(ctx.layerShift(i), units?.[i]?.[bank].snapshot?.bakedPhase ?? 0);
+    if (loc.uLayerShift) g.uniform4f(loc.uLayerShift, shift(0,'B'), shift(1,'B'), 0, shift(3,'B'));
+    if (loc.uPreviousShift) g.uniform4f(loc.uPreviousShift, shift(0,'A'), shift(1,'A'), 0, shift(3,'A'));
+    if (loc.uEncodedBanks) {
+      const encoded = (i: number) => units?.[i]?.B.halfFloat ? 0 : 1;
+      g.uniform4f(loc.uEncodedBanks, encoded(0), encoded(1), ctx.res?.air.view.halfFloat ? 0 : 1, encoded(3));
+    }
     if (loc.uMoonDir != null) g.uniform3fv(loc.uMoonDir, ctx.moonDir);
     if (loc.uMoonColor != null) g.uniform3fv(loc.uMoonColor, ctx.moonColor);
     if (loc.uSunDir! != null) g.uniform3fv(loc.uSunDir!, ctx.sunW);
@@ -85,12 +102,24 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
       if (loc[name]! != null) g.uniform3fv(loc[name]!, value);
     }
     if (loc.uCloudLook! != null) g.uniform4f(loc.uCloudLook!, P.silver, P.shafts, P.mist, pal.sunDisk);
-    if (loc.uCloudShadowShift! != null) {
-      g.uniform2fv(loc.uCloudShadowShift!, new Float32Array([
-        ctx.shadowShift[0]![0]!, ctx.shadowShift[0]![1]!,
-        ctx.shadowShift[1]![0]!, ctx.shadowShift[1]![1]!,
-        ctx.shadowShift[2]![0]!, ctx.shadowShift[2]![1]!,
-      ]));
+    if (loc.uShadowRotation) {
+      // Rotate the two projected shadows about the light's intersection
+      // with each layer's representative height. Each map has its own origin.
+      const extent = ctx.profile.shadowExtentM;
+      for (let k = 0; k < 4; k++) {
+        const snap = units?.[SHADOW_UNIT]?.[k < 2 ? 'B' : 'A'].snapshot;
+        const near = k % 2 === 1;
+        const phase = phaseDelta(ctx.layerShift(near ? 3 : 1), snap?.shadowPhases[k % 2] ?? 0);
+        const c = Math.cos(phase * 2 * Math.PI), s = Math.sin(phase * 2 * Math.PI);
+        const h = snap ? (snap.base + (near ? 520 : 1800)) / (extent * Math.max(0.035,snap.light[1])) : 0;
+        const x = (snap?.light[0] ?? 0) * h, z = (snap?.light[2] ?? 0) * h;
+        shadowRotation[4*k] = c;
+        shadowRotation[4*k+1] = s;
+        shadowRotation[4*k+2] = (c-1)*x - s*z;
+        shadowRotation[4*k+3] = s*x + (c-1)*z;
+      }
+      g.uniform4fv(loc.uShadowRotation, shadowRotation);
+      g.uniform1f(loc.uShadowScale!, 1 / extent);
     }
     return end;
   }
@@ -170,6 +199,7 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     const progress = info.tileCount ? Math.min(1, (info.tilesDone || 0) / info.tileCount) : 0;
 
     for (let i = 0; i < Math.min(LAYER_COUNT, layout.layers.length); i++) {
+      if (i === 2) continue;
       const tex = textures[i]!;
       if (!tex) continue;
       const [x, y, w, h] = layout.layers[i]!;

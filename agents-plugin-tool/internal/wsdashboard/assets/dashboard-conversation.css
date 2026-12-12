@@ -271,6 +271,9 @@ details[open] > summary.conv-row > .row-chevron { transform: rotate(0deg); }
 .wbupdate-bar b { min-width: 0; }
 .wbupdate-key { min-width: 0; font: 10.5px var(--wb-mono); opacity: .7; }
 .wbupdate-bar a:where(:not([class~="wbref"])) { margin-left: auto; color: inherit; }
+.wbupdate-mention { all: unset; box-sizing: border-box; margin-left: auto; align-self: center; display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); font: 700 13px/1 var(--wb-mono); cursor: pointer; }
+.wbupdate-mention:hover { background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-card)); }
+.wbupdate-mention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 .wbupdate a:where(:not([class~="wbref"])) { font-size: 11px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .wbupdate a:where(:not([class~="wbref"])):hover { text-decoration: underline; }
 .wbupdate-rows { display: flex; flex-direction: column; gap: 5px; padding: 7px; min-width: 0; }

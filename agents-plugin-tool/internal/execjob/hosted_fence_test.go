@@ -406,6 +406,7 @@ func TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes(t *testing
 	for _, holderGoes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("holder goes %v", holderGoes), func(t *testing.T) {
 			fx := newHostedFixture(t, time.Second)
+			fx.h.opts.MaxHistoryJobs = HostedMaxJobs - 1
 			entered, release := make(chan struct{}, 1), make(chan struct{})
 			fx.holders.mu.Lock()
 			fx.holders.beforeLaunch = func() {
@@ -529,7 +530,7 @@ func TestHostedPinnedJobsCountTowardTheCap(t *testing.T) {
 
 // The cap counts every id that stays taken together: undeletable dropped
 // rows plus pinned ended jobs refuse a launch once they fill it, and bare
-// reserved ids take room in the prune as job rows do.
+// reserved ids count toward live admission independently of finished history.
 func TestHostedCapCountsTombstonesPinsAndReservationsTogether(t *testing.T) {
 	half := HostedMaxJobs / 2
 	t.Run("tombstones and pins", func(t *testing.T) {
@@ -568,8 +569,16 @@ func TestHostedCapCountsTombstonesPinsAndReservationsTogether(t *testing.T) {
 		fx.h.mu.Lock()
 		jobs := len(fx.h.jobs)
 		fx.h.mu.Unlock()
-		if jobs+reserved > HostedMaxJobs {
-			t.Fatalf("%d jobs and %d reserved ids, over the cap of %d", jobs, reserved, HostedMaxJobs)
+		if jobs != half+1 {
+			t.Fatalf("finished history was charged to live reservations: %d jobs", jobs)
+		}
+		fx.h.mu.Lock()
+		for i := reserved; i < HostedMaxJobs; i++ {
+			fx.h.retiring[fmt.Sprintf("exec_reserved-%d", i)] = 1
+		}
+		fx.h.mu.Unlock()
+		if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err == nil {
+			t.Fatal("full live reservations admitted a job")
 		}
 	})
 }

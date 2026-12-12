@@ -301,6 +301,139 @@ function* compileProgramSteps(gl, vsSrc, fsSrc, label, parallel) {
   }
 }
 
+// src/scenery/sky-shaders-air.ts
+var medium = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform vec3 uAir; // aerosol loading, overcast, night adaptation
+out vec4 outColor;
+const float earth = 6360.0;
+const float roof = 100.0;
+const vec3 rayleigh = vec3(0.005802, 0.013558, 0.0331);
+const vec3 ozone = vec3(0.00065, 0.001881, 0.000085);
+
+vec3 airAt(float h, out vec3 r, out float m) {
+  r = rayleigh * exp(-h / 8.0);
+  m = 0.003996 * uAir.x * exp(-h / 1.2);
+  return r + m * 1.11 + ozone * max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+}
+float pathEnd(float h, float y) {
+  float b = (earth + h) * y;
+  float ground = b*b - h * (2.0*earth + h);
+  if (y < 0.0 && ground >= 0.0) return -b - sqrt(ground);
+  return sqrt(b*b + (roof-h)*(2.0*earth + h + roof)) - b;
+}
+float altitude(float h, float y, float t) {
+  float r = earth + h;
+  return max(0.0, sqrt(r*r + t*(2.0*r*y + t)) - earth);
+}
+vec2 airCoord(float h, float y) {
+  return vec2(sqrt(clamp((y+0.2)/1.2,0.0,1.0)), sqrt(h/roof));
+}
+float solarCos(float x) { return 1.2*x*x - 0.2; }
+`;
+var TRANSMITTANCE_FRAGMENT = medium + `
+void main() {
+  vec2 uv = gl_FragCoord.xy / vec2(128,48);
+  float h = roof * uv.y*uv.y, y = solarCos(uv.x);
+  float end = pathEnd(h,y);
+  vec3 tau = vec3(0.0);
+  for (int i=0; i<40; ++i) {
+    vec3 r; float m;
+    tau += airAt(altitude(h,y,end*(float(i)+0.5)/40.0), r, m);
+  }
+  float lit = step(roof-0.1, altitude(h,y,end));
+  outColor = vec4(lit * exp(-tau * (end/40.0)), 1.0);
+}`;
+var MULTIPLE_FRAGMENT = medium + `
+uniform sampler2D uTrans;
+void main() {
+  vec2 uv = gl_FragCoord.xy / vec2(32,16);
+  float h = roof*uv.y*uv.y, sunY = solarCos(uv.x);
+  vec3 source = vec3(0.0), feedback = vec3(0.0);
+  for (int j=0; j<12; ++j) {
+    float y = (float(j)+0.5)/6.0 - 1.0;
+    float mu = sunY*y + sqrt((1.0-y*y)*(1.0-sunY*sunY))*cos(float(j)*2.399963);
+    float ds = pathEnd(h,y)/16.0;
+    vec3 T = vec3(1.0);
+    for (int i=0; i<16; ++i) {
+      float t = ds*(float(i)+0.5);
+      float a = altitude(h,y,t);
+      vec3 r; float m;
+      vec3 k = airAt(a,r,m), tr = exp(-k*ds);
+      vec3 scatter = T * (r+m) * (1.0-tr) / max(k, vec3(1e-8));
+      float localSun = ((earth+h)*sunY + mu*t)/(earth+a);
+      source += scatter * textureLod(uTrans,airCoord(a,localSun),0.0).rgb;
+      feedback += scatter;
+      T *= tr;
+    }
+    if (altitude(h,y,16.0*ds) < 0.1)
+      source += T * 0.22 * max(sunY,0.0) * textureLod(uTrans,airCoord(0.0,sunY),0.0).rgb;
+  }
+  outColor = vec4(source / max(vec3(0.1),12.0-feedback),1.0);
+}`;
+var VIEW_FRAGMENT = medium + `
+uniform sampler2D uTrans;
+uniform sampler2D uMulti;
+uniform float uSunY;
+uniform float uEncoded;
+void main() {
+  vec2 p = gl_FragCoord.xy - 0.5;
+  float x = p.x/191.0;
+  float night = smoothstep(0.08,1.0,uAir.z);
+  float twilight = 1.0 - smoothstep(0.12,0.48,uSunY);
+  // The presets keep a positive key elevation for terrain, even at night.
+  // Continue the atmospheric solar path through civil twilight.
+  float ySun = uSunY - twilight * (0.121 + 0.035*smoothstep(0.14,0.21,uSunY)) - night * (uSunY + 0.16);
+  if (p.y > 126.5) {
+    vec3 direct = textureLod(uTrans,airCoord(x*12.0,ySun),0.0).rgb;
+    outColor = vec4(mix(direct,vec3(0.023,0.036,0.068),night),1.0);
+    return;
+  }
+  bool aerial = p.y >= 96.0;
+  float v = aerial ? (p.y-96.0)/30.0 : p.y/95.0;
+  float y = v*v;
+  float mu = y*ySun + sqrt(max(0.0,(1.0-y*y)*(1.0-ySun*ySun))) * (2.0*x-1.0);
+  float pr = 0.75*(1.0+mu*mu);
+  float pm = 0.3916 / pow(max(0.001,1.6084-1.56*mu),1.5);
+  float end = aerial ? 48.0*x : pathEnd(0.0,y);
+  vec3 T = vec3(1.0), L = vec3(0.0);
+  for (int i=0;i<36;++i) {
+    float f = float(i)/36.0;
+    float ds = end*(2.0*f+1.0/36.0)/36.0;
+    float t = end*f*f + 0.5*ds;
+    float h = altitude(0.0,y,t);
+    vec3 r; float m;
+    vec3 k = airAt(h,r,m);
+    vec3 tr = exp(-ds*k);
+    if (!aerial) {
+      vec2 uv = airCoord(h,(earth*ySun + t*mu)/(earth+h));
+      vec3 single = textureLod(uTrans,uv,0.0).rgb * (pr*r + pm*m);
+      vec3 higher = textureLod(uMulti,uv,0.0).rgb * (r+m);
+      L += T * (single + higher) * (1.0-tr) / max(k,vec3(1e-8));
+    }
+    T *= tr;
+  }
+  if (aerial) { outColor = vec4(T,1.0); return; }
+  L *= vec3(1.14,1.43,1.86);
+  L *= mix(vec3(1.0),vec3(1.32,0.94,0.94),twilight);
+  L += (1.0-T) * vec3(0.018,0.035,0.095) * night;
+  L = mix(L,vec3(dot(L,vec3(0.23,0.68,0.09)))*vec3(0.82,0.91,1.04),uAir.y*0.92);
+  L *= 1.0 - uAir.y*0.36;
+  outColor = vec4(uEncoded > 0.5 ? sqrt(L/8.0) : L,1.0);
+}`;
+var AIR_LOOKUP = `
+vec3 skyRadiance(sampler2D atlas, vec3 d, vec3 sun, float encoded) {
+  float az = dot(d.xz,sun.xz) * inversesqrt(max(1e-10,dot(d.xz,d.xz)*dot(sun.xz,sun.xz)));
+  vec2 p = vec2(95.5*(1.0+clamp(az,-1.0,1.0)),95.0*sqrt(max(0.0,d.y)));
+  vec3 L = textureLod(atlas,(p+0.5)/vec2(192,128),0.0).rgb;
+  return encoded > 0.5 ? L*L*8.0 : L;
+}
+vec3 directLight(sampler2D atlas, float km) {
+  return textureLod(atlas,vec2((0.5+191.0*clamp(km/12.0,0.0,1.0))/192.0,127.5/128.0),0.0).rgb;
+}
+`;
+
 // src/scenery/sky-shaders-contract.ts
 var SHADOW_TEX_SIZE = 256;
 var SHADOW_EXTENT_M = 4e3;
@@ -310,14 +443,12 @@ var MAX_LOBES = 64;
 var NOISE_SIZE = 64;
 var DEG2 = Math.PI / 180;
 var LAYERS = [
-  { name: "cirrus", w: 1024, h: 256, periodDeg: 240, el: [0, 1.32], sweep: 0.14, phaseGain: 0.45, texelRad: 4e-3 },
-  { name: "hero", w: 2048, h: 512, periodDeg: 240, el: [-0.035, 0.88], sweep: 0.32, phaseGain: 1, texelRad: 17e-4 },
-  { name: "bank", w: 2048, h: 512, periodDeg: 240, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1, texelRad: 17e-4 },
+  { name: "cirrus", w: 1024, h: 256, periodDeg: 360, el: [0, Math.PI / 2], sweep: 0.14, phaseGain: 0.45, texelRad: 61e-4 },
+  { name: "hero", w: 2048, h: 512, periodDeg: 360, el: [-0.035, 1.14], sweep: 0.32, phaseGain: 1, texelRad: 31e-4 },
+  { name: "bank", w: 2048, h: 512, periodDeg: 360, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1, texelRad: 31e-4 },
   { name: "near", w: 2048, h: 512, periodDeg: 360, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 31e-4 }
 ];
 for (const L of LAYERS) L.period = L.periodDeg * DEG2;
-var SHADOW_SCALES = [12e3, SHADOW_EXTENT_M, 2e3];
-var SHADOW_FACTORS = [LAYERS[1].sweep, LAYERS[2].sweep, LAYERS[3].sweep];
 var glf = (x) => {
   const v = Number(x);
   return Number.isInteger(v) ? v.toFixed(1) : String(Number(v.toFixed(7)));
@@ -330,7 +461,7 @@ precision highp sampler2D;
 
 uniform sampler2D uCloudLayer0;   // far cirrus
 uniform sampler2D uCloudLayer1;   // hero cumulonimbus
-uniform sampler2D uCloudLayer2;   // reserved legacy Bank slot
+uniform sampler2D uCloudLayer2;   // sky view and aerial perspective atlas
 uniform sampler2D uCloudLayer3;   // unified volumetric clouds
 uniform sampler2D uCloudShadowMap;
 uniform sampler2D uCloudPrev0;
@@ -361,7 +492,6 @@ uniform vec3 uCloudAmbBottom;
 uniform vec3 uCloudBounce;
 uniform vec3 uCloudSunGlow;
 uniform vec4 uCloudLook;          // silver lining, sun shafts, horizon mist, sun disk
-uniform vec2 uCloudShadowShift[3];
 uniform vec4 uWeatherEnv;         // x: wetness, y: snowCover, z: rainIntensity, w: lightning
 uniform vec4 uAtmosphereExt;      // x: fogBoost, y: overcast, z: nightFactor, w: precipType (0 dry, 1 rain, 2 snow)
 uniform vec4 uSeasonTint;         // rgb: seasonal meadow tint, w: seasonId (0 spring, 1 summer, 2 autumn, 3 winter)
@@ -373,226 +503,134 @@ const vec4 CLOUD_LAYER_EL1 = ${vec4Of((L) => L.el[1])};
 const vec4 CLOUD_LAYER_PHASE = ${vec4Of((L) => L.phaseGain)};
 const vec3 SKY_LUMA = vec3(0.2126, 0.7152, 0.0722);
 
-float cloudHg(float mu, float g) {
-  float g2 = g * g;
-  return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5);
+uniform vec4 uPreviousShift;
+uniform vec4 uEncodedBanks; // cirrus, hero, sky view, near
+uniform vec4 uShadowRotation[4]; // cos, sin, projected offset in UV
+uniform float uShadowScale;
+${AIR_LOOKUP}
+
+float skyHash(vec3 p) {
+  p = fract(p*vec3(0.1031,0.11369,0.13787));
+  p += dot(p,p.yzx+19.19);
+  return fract((p.x+p.y)*p.z);
+}
+float starDust(vec3 v) {
+  vec3 cell = floor(v);
+  vec3 f = fract(v);
+  f = f*f*(3.0-2.0*f);
+  vec2 s = vec2(0.0);
+  for (int i=0; i<2; ++i) {
+    vec3 p = cell+vec3(0,0,i);
+    s[i] = mix(mix(skyHash(p),skyHash(p+vec3(1,0,0)),f.x),
+               mix(skyHash(p+vec3(0,1,0)),skyHash(p+vec3(1,1,0)),f.x),f.y);
+  }
+  return mix(s.x,s.y,f.z);
 }
 
-float cloudShafts(vec3 d, float mu) {
-  vec3 a = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
-  vec3 b = cross(a, uSunDir);
-  float ang = atan(dot(d, b), dot(d, a));
-  float r = 0.5 + 0.5 * (0.55 * sin(ang * 7.0 + 1.3) + 0.30 * sin(ang * 13.0 + 4.1)
-                       + 0.15 * sin(ang * 29.0 + 0.7));
-  float away = max(1.0 - mu, 0.0);
-  return smoothstep(0.50, 0.80, r) * exp(-away * 7.0) * (1.0 - exp(-away * 260.0)) * step(0.0, mu);
+vec3 nightSky(vec3 d) {
+  // Integer longitude period so the star field also closes at the rear.
+  vec2 grid = vec2(atan(d.x,-d.z)*96.766205 + 304.0,asin(clamp(d.y,0.0,1.0))*97.0);
+  vec2 cell = floor(grid);
+  cell.x = mod(cell.x,608.0);
+  float h = skyHash(vec3(cell,0));
+  vec3 stars = vec3(0.0);
+  if (h > 0.924) {
+    vec2 jitter = vec2(skyHash(vec3(cell,1)),skyHash(vec3(cell,2)));
+    vec2 q = fract(grid)-0.15-0.7*jitter;
+    float r2 = dot(q,q);
+    float power = pow((h-0.924)/0.076,4.0);
+    stars = mix(vec3(0.69,0.84,1.0),vec3(1.0,0.85,0.68),jitter.x)
+      * (0.025+power) * (exp(-460.0*r2)+0.035*exp(-62.0*r2));
+  }
+  float dust = 0.53*starDust(d*9.0)+0.31*starDust(d*29.0)+0.16*starDust(d*101.0);
+  float b = dot(d,normalize(vec3(0.72,0.64,0.23)))+0.10*(dust-0.5);
+  float band = exp(-45.0*b*b)*(0.3+dust*dust)-0.20*exp(-540.0*b*b);
+  return (stars+vec3(0.012,0.015,0.026)*band)*smoothstep(0.04,0.29,d.y);
 }
 
-// Style-modulated Rayleigh/Mie analytic sky gradient (linear HDR).
 vec3 cloudSkyGradient(vec3 d, float mu) {
-  float y = max(d.y, 0.0);
-  float realW = uStyleWeights.x;
-  float dramW = uStyleWeights.y;
-  float paintW = uStyleWeights.z;
-
-  // Realistic: balanced Rayleigh gradient; Dramatic: deeper zenith & richer horizon contrast;
-  // Painterly: slightly lifted azure mid-band & luminous horizon glow.
-  float zenPow = mix(0.52, 0.46, dramW) + 0.06 * paintW;
-  vec3 zen = uCloudZenith * (1.0 - 0.24 * dramW + 0.08 * paintW);
-  vec3 hor = uCloudHorizon * (1.0 - 0.06 * dramW + 0.10 * paintW);
-  vec3 col = mix(hor, zen, pow(y, zenPow));
-
-  float b = (asin(min(y, 1.0)) - 0.40) / 0.25;
-  col = mix(col, uCloudMid * (1.0 - 0.12 * dramW + 0.10 * paintW), (0.48 + 0.10 * paintW) * exp(-b * b));
-
-  // Atmospheric haze band near horizon scales smoothly with uHaze.
-  float hazeBand = exp(-y * mix(34.0, 18.0, clamp((uHaze - 0.5) * 0.6, 0.0, 1.0)));
-  col += uCloudHaze * (0.18 * uHaze * hazeBand);
-  float mistAmt = clamp(uCloudLook.z * uHaze * (1.0 + 0.15 * realW), 0.0, 0.92);
-  col = mix(col, uCloudHaze, mistAmt * exp(-y * 44.0 / max(uHaze, 0.4)));
-
-  // Mie forward scattering aureole + crisp solar disk.
-  float mieGain = 0.0085 * (0.95 * realW + 1.25 * dramW + 1.15 * paintW) * mix(0.7, 1.35, clamp(uHaze * 0.7, 0.0, 1.0));
-  col += uCloudSunGlow * (mieGain * cloudHg(mu, 0.80) + 0.48 * exp((mu - 1.0) * 1600.0));
-
-  float shaftsGain = uCloudLook.y + 0.12 * dramW;
-  if (shaftsGain > 0.001) col += uCloudSunGlow * (cloudShafts(d, mu) * shaftsGain);
-
-  float ang = length(d - uSunDir);
-  col += uCloudSunGlow * (uCloudLook.w * (1.0 - smoothstep(0.0036, 0.0072, ang)));
-
-  // This radiance is composited before the baked layers, so clouds occlude the moon.
+  vec3 L = skyRadiance(uCloudLayer2,d,uSunDir,uEncodedBanks.z);
+  float night = smoothstep(0.08,1.0,uAtmosphereExt.z);
+  float clear = (1.0-uAtmosphereExt.y)*exp(-2.4*uAtmosphereExt.x);
+  float disk = 1.0-smoothstep(0.0039,0.0055,length(d-uSunDir));
+  L += directLight(uCloudLayer2,0.0)*clear*(1.0-night)
+     * (disk*uCloudLook.w+0.45*exp(1800.0*(mu-1.0)));
   if (uAtmosphereExt.z > 0.05 && d.y > 0.0) {
-    float moonAng = length(d - uMoonDir);
-    float disc = 1.0 - smoothstep(0.0055, 0.0080, moonAng);
-    float halo = exp(-moonAng * moonAng * 160.0);
-    float visibility = (1.0 - 0.8 * clamp(uAtmosphereExt.y, 0.0, 1.0))
-      * exp(-1.2 * max(uAtmosphereExt.x, 0.0));
-    col += uMoonColor * (2.0 * disc + 0.18 * halo) * visibility;
+    float moonAng = length(d-uMoonDir);
+    float disc = 1.0-smoothstep(0.0058,0.0074,moonAng);
+    L += uMoonColor*clear*(disc*6.0+0.25*exp(-155.0*moonAng*moonAng));
+    if (night > 0.05) L += nightSky(d)*night*clear;
   }
-
-  // Subtle pinpoint starfield during blue-hour / night (occluded naturally by clouds & horizon mist).
-  if (uAtmosphereExt.z > 0.02 && y > 0.03) {
-    vec2 sUv = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, asin(clamp(y, 0.0, 1.0)) / 1.5707963);
-    vec2 cell = floor(sUv * vec2(260.0, 95.0));
-    vec2 f = fract(sUv * vec2(260.0, 95.0)) - 0.5;
-    float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
-    float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
-    if (h1 > 0.962) {
-      vec2 jitter = (vec2(h2, fract(h1 * 37.3)) - 0.5) * 0.55;
-      float r = length(f - jitter);
-      float twinkle = 0.72 + 0.28 * sin(uWindVec.w * (1.8 + h2 * 2.5) + h1 * 90.0);
-      float star = exp(-r * r * 145.0) * smoothstep(0.04, 0.24, y) * twinkle;
-      vec3 starTint = mix(vec3(0.80, 0.88, 1.0), vec3(1.0, 0.92, 0.78), h2);
-      col += starTint * (star * uAtmosphereExt.z * (1.0 - uAtmosphereExt.y * 0.92) * 1.15);
-    }
-  }
-  return col;
+  return L;
 }
 
-// Corner-dropped Catmull-Rom: combine the positive middle pair into bilinear taps.
-vec4 cloudFetchBicubic(sampler2D tex, vec2 uv) {
-  vec2 res = vec2(textureSize(tex, 0));
-  vec2 p = uv * res - 0.5;
-  vec2 f = fract(p), base = floor(p);
-  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
-  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
-  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
-  vec2 w3 = f * f * (-0.5 + 0.5 * f);
-  vec2 wm = w1 + w2;
-  vec2 mid = base + w2 / wm + 0.5;
-  vec2 lo = (base - 0.5) / res, hi = (base + 2.5) / res;
-  mid /= res;
-  vec2 vBounds = vec2(0.5 / res.y, 1.0 - 0.5 / res.y);
-  lo.y = clamp(lo.y, vBounds.x, vBounds.y);
-  hi.y = clamp(hi.y, vBounds.x, vBounds.y);
-  mid.y = clamp(mid.y, vBounds.x, vBounds.y);
-  float center = wm.x * wm.y;
-  vec4 c = textureLod(tex, vec2(fract(mid.x), mid.y), 0.0) * center;
-  c += textureLod(tex, vec2(fract(lo.x), mid.y), 0.0) * (w0.x * wm.y);
-  c += textureLod(tex, vec2(fract(hi.x), mid.y), 0.0) * (w3.x * wm.y);
-  c += textureLod(tex, vec2(fract(mid.x), lo.y), 0.0) * (wm.x * w0.y);
-  c += textureLod(tex, vec2(fract(mid.x), hi.y), 0.0) * (wm.x * w3.y);
-  c = clamp(c / (center + (w0.x + w3.x) * wm.y + wm.x * (w0.y + w3.y)), 0.0, 1.0);
-  c.rgb = min(c.rgb, vec3(c.a));
-  return c;
-}
-
-vec4 cloudLayerFetch(int i, vec2 uv) {
-  if (i == 2) return texture(uCloudLayer2, uv);
-  float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
-  vec4 current;
-  if (i == 0) current = cloudFetchBicubic(uCloudLayer0, uv);
-  else if (i == 1) current = textureLod(uCloudLayer1, uv, 0.0);
-  else current = textureLod(uCloudLayer3, uv, 0.0);
-  if (f >= 0.999) return current;
-  vec4 previous;
-  if (i == 0) previous = cloudFetchBicubic(uCloudPrev0, uv);
-  else if (i == 1) previous = textureLod(uCloudPrev1, uv, 0.0);
-  else previous = textureLod(uCloudPrev3, uv, 0.0);
-  return mix(previous, current, f);
-}
-
-vec4 cloudLayerSample(int i, float az, float el) {
-  float el0 = CLOUD_LAYER_EL0[i];
-  float v = (el - el0) / (CLOUD_LAYER_EL1[i] - el0);
-  if (v <= 0.0 || (v >= 1.0 && i != 3)) return vec4(0.0);
-  if (i == 3) v = min(v, 1.0 - 0.5 / float(textureSize(uCloudLayer3, 0).y));
-  float period = CLOUD_LAYER_PERIOD[i];
-  float u = fract(az / period + 0.5 + uLayerShift[i]);
-  vec4 s = cloudLayerFetch(i, vec2(u, v));
-  float back = abs(az) - 2.93;
-  if (back > 0.0) {
-    vec4 s2 = cloudLayerFetch(i, vec2(fract(u - sign(az) * (6.2831853 / period)), v));
-    s = mix(s, s2, 0.5 * smoothstep(0.0, 0.2115927, back));
-  }
+vec4 decodeCloud(vec4 s, int i) {
+  if (uEncodedBanks[i] > 0.5) s.rgb = 16.0*s.rgb*s.rgb;
   return s;
 }
-
-vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
-  float sculptLight = smoothstep(0.50, 0.95, uCloudMacro.x);
-  float realW = uStyleWeights.x;
-  float dramW = uStyleWeights.y;
-  float paintW = uStyleWeights.z;
-
-  float g = clamp(s.g / max(s.a, 1e-4), 0.0, 1.0);
-  // Dramatic deepens cloud undersides and sharpens sunlit crests; Painterly lifts warm bounce & silver rims.
-  vec3 ambBot = uCloudAmbBottom * (0.95 * realW + 0.56 * dramW + 1.18 * paintW);
-  vec3 ambTop = uCloudAmbTop * (0.96 * realW + 0.88 * dramW + 1.12 * paintW);
-  ambBot *= mix(vec3(1.0), vec3(0.52, 0.65, 0.85), sculptLight);
-  vec3 amb = mix(ambBot, ambTop, g) * (0.62 + 0.38 * g)
-           + uCloudBounce * ((1.0 - g) * (1.0 - g)) * (0.9 * realW + 0.65 * dramW + 1.35 * paintW);
-
-  float ph = mix(0.42, phase, gain);
-  // Soft-compress extreme forward-scattering spikes near the sun so sunset clouds keep sculpted golden relief instead of clipping flat white.
-  ph = ph / (1.0 + 0.28 * max(ph, 0.0));
-  float sunBoost = (0.90 * realW + 1.16 * dramW + 1.04 * paintW) * mix(1.0, mix(0.36, 0.92, sculptLight), uAtmosphereExt.y);
-  float direct = s.r * (0.52 + 0.96 * ph) * sunBoost;
-  direct = mix(direct, pow(max(direct, 0.0), 1.14) * 1.10, dramW);
-  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW) * mix(1.0, mix(0.32, 0.85, sculptLight), uAtmosphereExt.y);
-  rimTerm = rimTerm / (1.0 + 0.45 * max(rimTerm, 0.0));
-  vec3 sunTint = mix(uCloudSunColor, uCloudSunColor * vec3(1.04, 1.00, 0.93), paintW);
-  return sunTint * (direct + rimTerm) + amb * s.a;
+// Both UVs are measured relative to the same canonical ray. Decode
+// before mixing so even the byte fallback crossfades in linear light.
+vec4 cloudLayerFetch(int i, vec2 uv) {
+  if (i == 2) return vec4(0,0,0,1);
+  float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
+  vec2 b = uv + vec2(uLayerShift[i],0.0);
+  vec4 current = i == 0 ? textureLod(uCloudLayer0,b,0.0) :
+    (i == 1 ? textureLod(uCloudLayer1,b,0.0) : textureLod(uCloudLayer3,b,0.0));
+  current = decodeCloud(current,i);
+  if (f >= 1.0) return current;
+  vec2 a = uv + vec2(uPreviousShift[i],0.0);
+  vec4 previous = i == 0 ? textureLod(uCloudPrev0,a,0.0) :
+    (i == 1 ? textureLod(uCloudPrev1,a,0.0) : textureLod(uCloudPrev3,a,0.0));
+  previous = decodeCloud(previous,i);
+  return mix(previous, current, f);
+}
+vec4 cloudLayerSample(int i, float az, float el) {
+  float v = (el-CLOUD_LAYER_EL0[i])/(CLOUD_LAYER_EL1[i]-CLOUD_LAYER_EL0[i]);
+  if (v <= 0.0 || v > 1.0) return vec4(0,0,0,1);
+  return cloudLayerFetch(i,vec2(az/CLOUD_LAYER_PERIOD[i]+0.5,v));
 }
 
-// Linear HDR sky radiance; .a is combined cloud opacity.
+// The public sample returns opacity. Internally A is transmittance.
 vec4 sampleBakedSkyRGBA(vec3 dir) {
-  vec3 d = dir * inversesqrt(max(dot(dir, dir), 1e-12));
-  float mu = dot(d, uSunDir);
-  vec3 col = cloudSkyGradient(d, mu);
-  if (uCloudsEnabled < 0.5 || d.y <= -0.0299) return vec4(col, 0.0);
-  float el = asin(clamp(d.y, -1.0, 1.0));
-  float horizonVis = smoothstep(0.004, mix(0.085, 0.13, clamp(uHaze * 0.5, 0.0, 1.0)), el);
-  float az = length(d.xz) < 1e-5 ? 0.0 : atan(d.x, -d.z);
-  float phase = 0.72 * cloudHg(mu, 0.72) * uCloudLook.x + 0.28 * cloudHg(mu, -0.25);
-  float silver = 0.045 * uCloudLook.x * cloudHg(mu, 0.83);
+  vec3 d = dir*inversesqrt(max(dot(dir,dir),1e-12));
+  vec3 col = cloudSkyGradient(d,clamp(dot(d,uSunDir),-1.0,1.0));
   float T = 1.0;
-  float ovc = uAtmosphereExt.y;
-  float sculpt = smoothstep(0.50, 0.95, uCloudMacro.x);
-
-  for (int i = 0; i < 4; ++i) {
-    if (i == 2) continue;
-    vec4 s = cloudLayerSample(i, az, el);
-    if (s.a <= 1e-4) continue;
-    // Soften discrete cumulus lobes into the continuous stratocumulus ceiling during heavy overcast/rain/snow.
-    float layerFade = mix(1.0, i == 0 ? mix(0.85, 0.25, uCloudDeckEnabled) : 0.62, ovc);
-    s *= mix(layerFade, 1.0, sculpt) * horizonVis;
-    vec3 cs = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]);
-    if (uWeatherEnv.w > 0.001) {
-      cs += vec3(0.55, 0.68, 0.95) * (uWeatherEnv.w * (0.35 + 0.65 * s.b) * s.a);
+  if (uCloudsEnabled > 0.5 && d.y > 0.0) {
+    float el = asin(min(1.0,d.y));
+    float az = dot(d.xz,d.xz) < 1e-10 ? 0.0 : atan(d.x,-d.z);
+    for (int i=0; i<4; ++i) {
+      if (i == 2 || (i != 0 && uCloudDeckEnabled < 0.5)) continue;
+      vec4 layer = cloudLayerSample(i,az,el);
+      col = layer.rgb + layer.a*col;
+      T *= layer.a;
     }
-    col = cs + (1.0 - s.a) * col;
-    T *= 1.0 - s.a;
   }
-  // Harmonize low-elevation sky haze with valley fog so misty mountains merge smoothly into the horizon (no paper cutout!).
-  float horizonMist = 0.32 * smoothstep(0.55, 1.0, uHaze)
-                    * exp(-max(d.y, 0.0) * 32.0);
-  float valleyMist = clamp(uAtmosphereExt.x * 0.92, 0.0, 0.96)
-                   * exp(-max(d.y, 0.0) * mix(16.0, 3.2, uAtmosphereExt.x));
-  float lowHaze = min(0.96, 1.0 - (1.0 - horizonMist) * (1.0 - valleyMist));
-  col = mix(col, uGroundFog.rgb, lowHaze);
-  return vec4(col, 1.0 - T);
+  col += vec3(0.49,0.63,0.96)*uWeatherEnv.w;
+  float fog = uAtmosphereExt.x;
+  col = mix(col,uGroundFog.rgb,clamp(fog*exp(-max(d.y,0.0)*(4.0-3.0*fog)),0.0,1.0));
+  return vec4(col,1.0-T);
 }
 
-vec3 sampleBakedSky(vec3 dir) {
-  return sampleBakedSkyRGBA(dir).rgb;
-}
+vec3 sampleBakedSky(vec3 dir) { return sampleBakedSkyRGBA(dir).rgb; }
 
-// Sun transmittance in [floor, 1.0] at any world XZ point; 3 parallax scales drift with clouds.
+vec2 shadowCoord(vec2 p, vec4 r) {
+  return mat2(r.x,r.y,-r.y,r.x)*p + r.zw + 0.5;
+}
+float shadowBank(sampler2D tex, vec2 p, int i) {
+  vec2 a = shadowCoord(p,uShadowRotation[i]);
+  vec2 b = shadowCoord(p,uShadowRotation[i+1]);
+  vec2 edge = max(abs(a-0.5),abs(b-0.5));
+  float tr = textureLod(tex,a,0.0).r * textureLod(tex,b,0.0).g;
+  return mix(tr,1.0,smoothstep(0.39,0.50,max(edge.x,edge.y)));
+}
 float sampleCloudShadow(vec2 worldXZ) {
   if (uCloudsEnabled < 0.5) return 1.0;
-  float r = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[0])} + uCloudShadowShift[0]), 0.0).r;
-  float g = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[1])} + uCloudShadowShift[1]), 0.0).g;
-  float b = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[2])} + uCloudShadowShift[2]), 0.0).b;
+  vec2 p = worldXZ*uShadowScale;
+  float tr = shadowBank(uCloudShadowMap,p,0);
   float f = uCloudFade.w;
-  if (f < 0.999) {
-    r = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[0])} + uCloudShadowShift[0]), 0.0).r, r, f);
-    g = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[1])} + uCloudShadowShift[1]), 0.0).g, g, f);
-    b = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[2])} + uCloudShadowShift[2]), 0.0).b, b, f);
-  }
-  float tr = clamp(r * g * b, 0.0, 1.0);
+  if (f < 1.0) tr = mix(shadowBank(uCloudShadowPrev,p,2),tr,f);
   // Dramatic mode deepens sweeping ground cloud shadows; overcast softens shadow contrast naturally.
-  float floorVal = 0.24 * uStyleWeights.x + 0.10 * uStyleWeights.y + 0.30 * uStyleWeights.z;
+  float floorVal = 0.58 * uStyleWeights.x + 0.38 * uStyleWeights.y + 0.61 * uStyleWeights.z;
   floorVal = mix(floorVal, 0.72, uAtmosphereExt.y * 0.85);
   float gamma = 1.05 * uStyleWeights.x + 1.45 * uStyleWeights.y + 0.90 * uStyleWeights.z;
   return mix(floorVal, 1.0, pow(tr, gamma));
@@ -709,7 +747,10 @@ var SNIPPET_UNIFORMS = [
   "uCloudBounce",
   "uCloudSunGlow",
   "uCloudLook",
-  "uCloudShadowShift",
+  "uShadowRotation",
+  "uShadowScale",
+  "uPreviousShift",
+  "uEncodedBanks",
   "uWeatherEnv",
   "uAtmosphereExt",
   "uSeasonTint",
@@ -768,7 +809,7 @@ void main() {
   vec4 s = texture(uDTex, uv);
   vec3 c;
   if (uDMode == 0) {
-    float a = clamp(s.a, 0.0, 1.0);
+    float a = 1.0 - clamp(s.a, 0.0, 1.0);
     vec3 bg = mix(vec3(0.05, 0.11, 0.22), vec3(0.18, 0.34, 0.58), uv.y);
     vec3 cloud = mix(vec3(0.72, 0.78, 0.88), vec3(0.98), smoothstep(0.2, 0.9, a));
     c = mix(bg, cloud, a);
@@ -792,7 +833,8 @@ void main() {
   c = mix(c, frame, 1.0 - smoothstep(0.5, 1.5, edgeD));
   oFrag = vec4(c, 1.0);
 }`;
-var PRECIP_VERTEX = `#version 300 es
+function precipitationVertex({ rainLength = 1, rainOpacity = 1, snowSize = 1 } = {}) {
+  return `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec2 aCorner; // (-1..1, -1..1) quad corners
@@ -870,7 +912,7 @@ void main() {
     float ang = t * (0.6 + fract(seed * 3.7)) + seed * 6.28318;
     float ca = cos(ang), sa = sin(ang);
     vec2 rCorner = vec2(aCorner.x * ca - aCorner.y * sa, aCorner.x * sa + aCorner.y * ca);
-    worldPos = worldCenter + (uCamRight * rCorner.x + uCamUp * rCorner.y) * sz;
+    worldPos = worldCenter + (uCamRight * rCorner.x + uCamUp * rCorner.y) * sz * ${snowSize.toFixed(3)};
   } else {
     // Crisp fine wind-slanted velocity-aligned rain streak billboard.
     vec3 streakAxis = normalize(-vel);
@@ -879,7 +921,8 @@ void main() {
     sideAxis = sLen > 1e-4 ? sideAxis / sLen : uCamRight;
     float halfW = max(0.0072 + 0.0045 * fract(seed * 9.3), dist * 0.00105);
     float halfL = (0.30 + 0.34 * fract(seed * 17.1)) * (0.85 + 0.35 * intensity) * mix(0.85, 1.25, smoothstep(4.0, 15.0, dist));
-    worldPos = worldCenter + sideAxis * (aCorner.x * halfW) + streakAxis * (aCorner.y * halfL);
+    worldPos = worldCenter + sideAxis * (aCorner.x * halfW) + streakAxis * (aCorner.y * halfL * ${rainLength.toFixed(3)});
+    vFade *= ${rainOpacity.toFixed(3)};
   }
 
   vUv = aCorner;
@@ -887,6 +930,8 @@ void main() {
   vType = pType;
   gl_Position = uViewProj * vec4(worldPos, 1.0);
 }`;
+}
+var PRECIP_VERTEX = precipitationVertex();
 var PRECIP_FRAGMENT = `#version 300 es
 precision highp float;
 
@@ -982,546 +1027,283 @@ float gnoise(vec3 p, float period, uint seed) {
 }
 void main() {
   vec3 p = vec3(gl_FragCoord.xy / uSize, uSlice);
-  float r = worley(p, 4.0, 1u);
-  float g = worley(p, 8.0, 2u);
-  float b = gnoise(p, 2.0, 5u) * 0.55 + gnoise(p, 4.0, 6u) * 0.30 + gnoise(p, 8.0, 7u) * 0.15;
-  float a = worley(p, 4.0, 3u);
-  outColor = vec4(clamp(r, 0.0, 1.0), clamp(g, 0.0, 1.0),
-                  clamp(0.5 + b * 0.95, 0.0, 1.0), clamp(a, 0.0, 1.0));
+  float cells = 1.0 - worley(p,4.0,1u);
+  float fine = 1.0 - worley(p,8.0,2u);
+  float gradient = gnoise(p,2.0,5u) + 0.45*gnoise(p,4.0,6u);
+  // Horizontal curl of a periodic scalar potential, cached in BA.
+  vec3 e = vec3(1.0/uSize,0,0);
+  vec2 curl = vec2(gnoise(p+e.yyx,4.0,7u)-gnoise(p-e.yyx,4.0,7u),
+                   gnoise(p-e,4.0,7u)-gnoise(p+e,4.0,7u)) * uSize/12.0;
+  outColor = clamp(vec4(0.29 + 0.67*gradient + 0.45*cells,
+                        0.62*cells + 0.38*fine, 0.5+curl),0.0,1.0);
 }`;
-var buildField = (sculpt = false) => `
+var field = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler3D;
+precision highp sampler2D;
 uniform sampler3D uNoise;
 uniform vec2 uRes;
+uniform vec3 uLight;
+uniform float uBase;
 uniform float uScroll;
-uniform float uRefAltitude;
-uniform vec4 uLocal;     // condensation base (m), max puff radius (m), height/radius, coverage
-uniform vec4 uOptics;    // hero erosion (m), puff erosion (m), view extinction (/m), light extinction (/m)
-uniform ivec3 uQuality;  // primary steps, light steps, fine detail
-uniform float uPeriod;   // layer azimuth period (rad)
-uniform vec2 uElRange;   // layer elevation band (rad)
-uniform float uHazePerM;
-uniform float uAlphaScale;
-uniform float uTexelRad;
-uniform vec4 uSeedOffset;  // xyz: seeded 3D noise UV shift (0..1), w: angular phase
-${sculpt ? "uniform float uSculpt;" : ""}
-uniform vec4 uMacroParams; // x: coverage (0..1), y: deckBoost (0..1), z: coalesce (0..1), w: cirrusBoost
+uniform vec3 uSeedOffset;
+uniform vec4 uMacroParams; // coverage, deck, coalescence, cirrus
+uniform ivec3 uQuality;
+uniform float uSculpt;
 out vec4 outColor;
 
-const float INV_2R = 7.848e-8;
-const float DOME_MID = 0.55;
-const vec4 LOCAL_W = vec4(0.50, 0.85, 0.42, 0.20);
-const float LOCAL_PUSH = 0.40 * 1.97;
-float gLocalScale = 1.0;
-
-float dome(float f) {
-  return sqrt(max(1.0 - 1.9 * f * f, 0.0) + 0.0025) - 0.05;
-}
-float smin(float a, float b, float k) {
-  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-  return mix(b, a, h) - k * h * (1.0 - h);
-}
-float billow(vec3 np, vec4 w, float fp, bool fine, float sc, out float wisp) {
-  vec3 c = vec3(np.x, np.y - uScroll, np.z);
-  vec4 n0 = textureLod(uNoise, c * (0.00025 * sc) + uSeedOffset.xyz, max(0.0, log2(fp * 0.016 * sc)));
-  float e = w.x * (dome(n0.r) - DOME_MID) + w.y * (dome(n0.g) - DOME_MID);
-  wisp = n0.b - 0.5;
-  if (fine) {
-    vec4 n1 = textureLod(uNoise, c * (0.001 * sc) + vec3(0.31, 0.17, 0.53) + uSeedOffset.yzx * 1.37,
-                         max(0.0, log2(fp * 0.064 * sc)));
-    e += w.z * (dome(n1.r) - DOME_MID) + w.w * (dome(n1.g) - DOME_MID);
-    wisp = (n1.b - 0.5) * 0.7 + wisp * 0.3;
-  }
-  return e;
-}
-float localSDF(vec3 pf, float fp, bool fine, float edge, out float hfrac) {
-  vec3 c = pf * 0.00025;
-  // Seeded domain-warped macro cloud-mass field ahead of cell detail so high coverage coalesces into cloud continents!
-  float coalesce = ${sculpt ? "mix(uMacroParams.z, min(uMacroParams.z, 0.35), uSculpt)" : "uMacroParams.z"};
-  vec2 warp = vec2(
-    textureLod(uNoise, vec3(c.x * 0.28 + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.4, c.z * 0.28 + uSeedOffset.z), 2.0).b,
-    textureLod(uNoise, vec3(c.x * 0.28 + uSeedOffset.z + 0.41, 0.71, c.z * 0.28 + uSeedOffset.x + 0.19), 2.0).b
-  ) - 0.5;
-  float macroM = textureLod(uNoise, vec3(c.x * 0.34 + warp.x * 0.55 + uSeedOffset.x, 0.53, c.z * 0.34 + warp.y * 0.55 + uSeedOffset.z), 2.0).b;
-  float wm = textureLod(uNoise, vec3(c.x + uSeedOffset.x, 0.61 + uSeedOffset.y * 0.25, c.z + uSeedOffset.z), 2.0).b;
-  float combinedField = mix(wm, macroM * 0.72 + wm * 0.28, 0.42 + 0.46 * coalesce);
-
-  float rawF = textureLod(uNoise, vec3(c.x + uSeedOffset.x * 1.3, 0.37 + uSeedOffset.y * 0.3, c.z + uSeedOffset.z * 1.3), 0.0).a * 1000.0;
-  // At high coverage, collapse inter-cell Worley gaps inside macro cloud continents so puffs merge into sweeping walls!
-  float F = mix(rawF, rawF * 0.26, coalesce * smoothstep(0.24, 0.70, macroM));
-  float covDrive = uLocal.w * (1.25 + 0.55 * coalesce) - mix(0.18, 0.02, coalesce);
-  float R = uLocal.y * mix(1.0, 1.95, coalesce) * gLocalScale * clamp((combinedField - 0.5) * mix(2.4, 1.8, coalesce) + covDrive, 0.0, 1.25);
-  // Keep coalesced clouds broad and horizontally billowing rather than tall vertical curtains.
-  float h = (pf.y - uLocal.x) / (uLocal.z * mix(0.84, 0.64, coalesce));
-  float m = length(vec2(F, max(h, 0.0))) - R;
-  hfrac = clamp(h / max(R, 1.0), 0.0, 1.0);
-  float presence = clamp(R / 360.0, 0.0, 1.0);
-  float amp = uOptics.y * presence;
-  float base = uLocal.x - pf.y;
-  if (m - amp * LOCAL_PUSH > edge) return max(m - amp * LOCAL_PUSH, base);
-  float wisp;
-  float e = billow(pf, LOCAL_W, fp, fine, mix(1.0, 0.78, coalesce * 0.5), wisp);
-  float d = m - amp * e * mix(0.55, 1.0, smoothstep(0.0, 0.3, hfrac)) + wisp * edge * 0.6 * presence;
-  return max(d, base);
-}
-float altitudeAt(float t, float dy) {
-  return uRefAltitude + t * dy + t * t * (1.0 - dy * dy) * INV_2R;
-}
-float tAtAltitude(float h, float dy) {
-  float k = (1.0 - dy * dy) * INV_2R;
-  float c = max(h - uRefAltitude, 1.0);
-  return 2.0 * c / (dy + sqrt(dy * dy + 4.0 * k * c));
-}
-float hazeOD(float t, float dy) {
-  float k = max(dy, 0.0) / 2600.0;
-  float path = k * t < 1e-3 ? t : (1.0 - exp(-k * t)) / k;
-  return uHazePerM * path;
-}
-vec3 rotAz(vec3 v, float a) {
+vec2 rotateXZ(vec2 v, float a) {
   float c = cos(a), s = sin(a);
-  return vec3(v.x * c - v.z * s, v.y, v.z * c + v.x * s);
+  return mat2(c,s,-s,c)*v;
 }
-float sunTerm(float od, float mu, float ndl) {
-  float beer = max(exp(-od), 0.28 * exp(-od * 0.25));
-  float powder = 1.0 - exp(-od * 2.0);
-  float powderMix = mix(1.0, 0.5 + 0.5 * powder, 0.55 * (0.5 - 0.5 * mu));
-  float form = mix(1.0, smoothstep(-0.35, 0.85, ndl), 0.68);
-  return beer * powderMix * form;
+
+// All passes (including sun rays and ground shadows) use these same
+// density functions. Only the sub-voxel erosion octaves drop out at distance.
+vec4 weatherNoise(vec3 p, float scale, float lod) {
+  return textureLod(uNoise, p*scale + uSeedOffset, lod);
 }
-float topFade() {
-  return 1.0 - smoothstep(0.93, 0.995, gl_FragCoord.y / uRes.y);
+float erosion(vec3 p, float lod) {
+  p.y -= uScroll;
+  vec4 warp = weatherNoise(p,1.0/4000.0,lod);
+  p.xz += (warp.ba-0.5)*295.0;
+  vec4 n = weatherNoise(p,1.0/2000.0,lod);
+  float billow = 0.42*warp.g + 0.35*n.g + 0.23*n.r;
+  if (uQuality.z > 0 && lod < 1.5) {
+    vec4 f = weatherNoise(p,1.0/500.0,lod+0.25);
+    billow += (0.16*f.g+0.08*f.r-0.115) * (1.0-smoothstep(0.5,1.5,lod));
+  }
+  return billow;
+}
+float mergeD(float a, float b, float radius) {
+  float h = max(0.0, radius-abs(a-b));
+  return min(a,b)-h*h*(0.25/radius);
 }
 `;
-var FIELD = buildField();
-var HERO_FRAGMENT = `#version 300 es
-${FIELD}
-#define MAX_HEROES ${MAX_HEROES}
-#define MAX_LOBES ${MAX_LOBES}
-#define MAX_LOBES_PER_HERO 20
-#define MAX_STEPS 96
+var towers = `
 uniform int uHeroCount;
-uniform vec4 uHeroA[MAX_HEROES];
-uniform vec4 uHeroB[MAX_HEROES];
-uniform vec4 uHeroC[MAX_HEROES];
-uniform vec3 uHeroSun[MAX_HEROES];
-uniform vec4 uLobes[MAX_LOBES];
-uniform vec4 uVeil;
-uniform float uVeilY;
-uniform float uBank;
+uniform vec4 uHeroA[${MAX_HEROES}]; // world xz, ceiling, bounding radius
+uniform vec4 uHeroB[${MAX_HEROES}]; // first lobe, count, turbulence, density
+uniform vec4 uHeroC[${MAX_HEROES}]; // anvil altitude, radius, half-thickness, enabled
+uniform vec4 uLobes[${MAX_LOBES}];
 
-const vec4 HERO_W = vec4(0.62, 0.30, 0.16, 0.08);
-const float HERO_PUSH = 0.40 * 1.16;
-
-float heroRho(vec2 c, float az) {
-  float azi = atan(c.x, 1e-4 - c.y);
-  return uPeriod * floor((az - azi) / uPeriod + 0.5);
-}
-float heroMacro(int i, vec3 q) {
-  vec4 hb = uHeroB[i];
-  int first = int(hb.x + 0.5);
-  int count = int(hb.y + 0.5);
-  float d = 1e7;
-  float sminK = mix(0.22, 0.44, uMacroParams.z);
-  for (int k = 0; k < MAX_LOBES_PER_HERO; ++k) {
-    if (k >= count) break;
-    vec4 L = uLobes[first + k];
-    d = smin(d, length(q - L.xyz) - L.w, sminK * L.w);
-  }
-  vec4 hc = uHeroC[i];
-  if (hc.w > 0.5) {
-    float e = length(vec2(length(q.xz) / hc.y, (q.y - hc.x) / hc.z));
-    d = smin(d, (e - 1.0) * hc.z, 0.9 * hc.z);
-  }
-  return d;
-}
-float heroSDF(int i, vec3 q, float fp, bool fine, float edge, out float hfrac) {
-  vec4 ha = uHeroA[i];
-  float amp = uHeroB[i].z;
-  vec4 hc = uHeroC[i];
-  if (hc.w > 0.5) amp *= 1.0 - 0.54 * smoothstep(hc.x - 2.2 * hc.z, hc.x - 0.2 * hc.z, q.y);
-  float m = heroMacro(i, q);
-  hfrac = clamp((q.y - uLocal.x) / max(ha.z - uLocal.x, 1.0), 0.0, 1.0);
-  float base = uLocal.x - q.y;
-  if (m - amp * HERO_PUSH > edge) return max(m - amp * HERO_PUSH, base);
-  float wisp;
-  float e = billow(q + vec3(ha.x, 0.0, ha.y), HERO_W, fp, fine, 0.5, wisp);
-  float d = m - amp * e * mix(0.5, 1.0, smoothstep(0.0, 0.2, hfrac)) + wisp * edge * 0.6;
-  return max(d, base);
-}
-vec3 heroNormal(int i, vec3 q, float fp, float edge) {
-  float e = max(40.0, fp * 1.5);
-  vec2 k = vec2(1.0, -1.0);
-  float hf;
-  vec3 n = k.xyy * heroSDF(i, q + k.xyy * e, fp, false, edge, hf)
-         + k.yyx * heroSDF(i, q + k.yyx * e, fp, false, edge, hf)
-         + k.yxy * heroSDF(i, q + k.yxy * e, fp, false, edge, hf)
-         + k.xxx * heroSDF(i, q + k.xxx * e, fp, false, edge, hf);
-  return normalize(n + vec3(0.0, 1e-5, 0.0));
-}
-float heroLight(int i, vec3 q, vec3 sH, float fp) {
-  float od = 0.0, dist = 0.0, st = 48.0, hf;
-  for (int j = 0; j < 8; ++j) {
-    if (j >= uQuality.y) break;
-    float le = max(60.0, st * 0.6);
-    float d = heroSDF(i, q + sH * (dist + st * 0.5), max(fp, st * 0.5), false, le, hf);
-    od += clamp(-d / le, 0.0, 1.0) * st;
-    dist += st;
-    st *= 1.72;
-  }
-  return od * uOptics.w;
-}
-vec4 horizonBank(float az, float el) {
-  if (uBank <= 0.0 || el > 0.05) return vec4(0.0);
-  float ang = az * (6.2831853 / uPeriod) + uSeedOffset.w;
-  float rr = 0.85 * uPeriod / 6.2831853;
-  vec3 ring = vec3(cos(ang), sin(ang), 0.0);
-  vec4 nA = textureLod(uNoise, ring * rr + vec3(0.5, 0.5, 0.29) + uSeedOffset.xyz * 0.6, 0.0);
-  vec4 nB = textureLod(uNoise, ring * (rr * 3.4) + vec3(0.1, 0.4, 0.83) + uSeedOffset.zxy * 0.6, 0.0);
-  float presence = smoothstep(0.36, 0.62, nA.b);
-  float top = 0.0022 + presence * (0.010 * dome(nA.r) + 0.006 * dome(nA.g)
-            + 0.0035 * dome(nB.r) + 0.0018 * dome(nB.g));
-  float e = max(el, 0.0);
-  float inside = top - e;
-  float aa = 0.0026;
-  float a = smoothstep(-aa * 0.6, aa * 0.9, inside) * uBank * 0.78;
-  float h = clamp(e / max(top, 1e-4), 0.0, 1.0);
-  float rim = 1.0 - smoothstep(0.0, aa * 2.5, inside);
-  return vec4(0.08 + 0.16 * h, 0.24 + 0.5 * smoothstep(0.1, 1.0, h), 0.2 + 0.6 * rim, 1.0) * a;
-}
-vec4 veilSheet(vec3 dir, float az, float ce) {
-  if (uVeil.w <= 0.0 || dir.y < 0.025) return vec4(0.0);
-  float rho = heroRho(uVeil.xy, az);
-  vec2 dH = vec2(sin(az - rho) * ce, -cos(az - rho) * ce);
-  float tv = (uVeilY - uRefAltitude) / dir.y;
-  vec2 p = dH * tv;
-  float dv = length(p - uVeil.xy) / uVeil.z;
-  if (dv >= 1.0) return vec4(0.0);
-  float lod = clamp(log2(tv * uTexelRad / 90.0), 0.0, 5.0);
-  float n1 = textureLod(uNoise, vec3(p.x / 42000.0, 0.23, p.y / 7000.0), lod).b;
-  float n2 = textureLod(uNoise, vec3(p.x / 10500.0, 0.57, p.y / 1750.0), lod + 0.5).b;
-  float strands = n1 * 0.62 + n2 * 0.38;
-  float a = (1.0 - smoothstep(0.35, 1.0, dv)) * (0.35 + 0.65 * smoothstep(0.38, 0.72, strands)) * uVeil.w;
-  a = clamp(a * smoothstep(0.025, 0.16, dir.y), 0.0, 0.8);
-  return vec4(0.30, 0.88, 0.40, 1.0) * a;
-}
-
-void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  float az = (uv.x - 0.5) * uPeriod;
-  float elRaw = mix(uElRange.x, uElRange.y, uv.y);
-  float el = max(elRaw, 0.0005);
-  float ce = cos(el);
-  vec3 dir = vec3(sin(az) * ce, sin(el), -cos(az) * ce);
-
-  vec2 hDir[MAX_HEROES];
-  for (int i = 0; i < MAX_HEROES; ++i) {
-    hDir[i] = vec2(0.0, -1.0);
-    if (i >= uHeroCount) continue;
-    float azH = az - heroRho(uHeroA[i].xy, az);
-    hDir[i] = vec2(sin(azH) * ce, -cos(azH) * ce);
-  }
-  vec4 vl = veilSheet(dir, az, ce);
-  vec4 bk = horizonBank(az, elRaw);
-  vec4 bg = vl + (1.0 - vl.a) * bk;
-
-  float tIn[MAX_HEROES];
-  float tOut[MAX_HEROES];
-  float tStart = 1e9, tStop = 0.0;
-  for (int i = 0; i < MAX_HEROES; ++i) {
-    tIn[i] = 1e9;
-    tOut[i] = -1.0;
-    if (i >= uHeroCount) continue;
-    vec4 ha = uHeroA[i];
-    vec2 d2 = hDir[i];
-    float a = dot(d2, d2);
-    float b = dot(d2, ha.xy);
-    float disc = b * b - a * (dot(ha.xy, ha.xy) - ha.w * ha.w);
-    if (disc <= 0.0) continue;
-    float s = sqrt(disc);
-    float t0 = max((b - s) / a, 0.0);
-    float t1 = (b + s) / a;
-    if (dir.y > 1e-4) t1 = min(t1, (ha.z - uRefAltitude) / dir.y);
-    if (t1 <= t0) continue;
-    tIn[i] = t0;
-    tOut[i] = t1;
-    tStart = min(tStart, t0);
-    tStop = max(tStop, t1);
-  }
-
-  vec4 acc = vec4(0.0);
-  float T = 1.0;
-  vec3 N = vec3(0.0, 1.0, 0.0);
-  vec3 edgeN = N, coreN = N;
-  bool haveEdgeN = false, haveCoreN = false;
-  float edgeOpacity = 0.0, coreOpacity = 0.0;
-  float rimF = 0.0;
-  bool fine = uQuality.z > 0;
-  float t = tStart;
-  float run = 0.0;
-  vec4 lastS = vec4(0.0);
-  bool inCloud = false;
-  for (int it = 0; it < MAX_STEPS; ++it) {
-    if (it >= uQuality.x || t > tStop || T < 0.015) break;
-    float fp = max(5.0, t * uTexelRad);
-    float edge = max(28.0, fp * 1.3);
-    float y = altitudeAt(t, dir.y);
-    float bound = 1e9;
-    float dens = 0.0;
-    int src = -1;
-    float hfrac = 0.0;
-    vec3 lp = vec3(0.0);
-    for (int i = 0; i < MAX_HEROES; ++i) {
-      if (i >= uHeroCount) break;
-      if (t < tIn[i]) { bound = min(bound, tIn[i] - t); continue; }
-      if (t > tOut[i]) continue;
-      vec3 q = vec3(hDir[i].x * t - uHeroA[i].x, y, hDir[i].y * t - uHeroA[i].y);
-      float hf;
-      float d = heroSDF(i, q, fp, fine, edge, hf);
-      bound = min(bound, d);
-      float de = clamp(-d / edge, 0.0, 1.0) * uHeroB[i].w;
-      if (de > dens) { dens = de; src = i; hfrac = hf; lp = q; }
+float towerDensity(vec3 p, float lod) {
+  float bottom = p.y-uBase;
+  if (bottom < -190.0) return 0.0;
+  float best = -1.0;
+  for (int j=0; j<uHeroCount; ++j) {
+    vec4 bounds = uHeroA[j];
+    vec3 q = p - vec3(bounds.x,0.0,bounds.y);
+    if (p.y > bounds.z || dot(q.xz,q.xz) > bounds.w*bounds.w) continue;
+    vec4 shape = uHeroB[j];
+    float d = 1e6;
+    for (int k=int(shape.x); k<int(shape.x+shape.y); ++k) {
+      vec4 l = uLobes[k];
+      d = mergeD(d,length(q-l.xyz)-l.w,340.0);
     }
-    if (dens > 0.003 && src >= 0) {
-      float ds = clamp(edge * 0.7 + run * 0.2, 18.0, 420.0);
-      vec3 sH = uHeroSun[src];
-      vec3 dH = vec3(hDir[src].x, dir.y, hDir[src].y);
-      // Capturing a normal starts at zero weight; opacity then ramps it in.
-      float opacity = 1.0 - T;
-      if (!haveEdgeN && dens > 0.04) {
-        edgeN = heroNormal(src, lp, fp, edge);
-        edgeOpacity = opacity;
-        haveEdgeN = true;
-      }
-      if (!haveCoreN && dens > 0.30) {
-        coreN = haveEdgeN && edgeOpacity == opacity ? edgeN : heroNormal(src, lp, fp, edge);
-        coreOpacity = opacity;
-        haveCoreN = true;
-      }
-      float edgeWeight = haveEdgeN ? smoothstep(0.0, 0.25, opacity - edgeOpacity) : 0.0;
-      float coreWeight = haveCoreN ? smoothstep(0.0, 0.35, opacity - coreOpacity) : 0.0;
-      N = haveEdgeN ? normalize(mix(edgeN, coreN, coreWeight)) : vec3(0.0, 1.0, 0.0);
-      rimF = edgeWeight * pow(1.0 - clamp(dot(N, -dH), 0.0, 1.0), 2.0);
-      float od = heroLight(src, lp, sH, fp);
-      float sunT = sunTerm(od, dot(dH, sH), dot(N, sH));
-      float g = clamp(0.62 * smoothstep(0.0, 0.8, hfrac) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
-      float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
-      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-max(hazeOD(t, dir.y), t / 18000.0));
-      float a = 1.0 - exp(-dens * uOptics.z * ds);
-      acc += T * a * S;
-      T *= 1.0 - a;
-      run += ds;
-      t += ds;
-      lastS = S;
-      inCloud = true;
-    } else {
-      run = 0.0;
-      inCloud = false;
-      t += max(bound * 0.6, max(fp * 0.5, 8.0));
+    vec4 cap = uHeroC[j];
+    if (cap.w > 0.5) {
+      vec2 e = vec2(length(q.xz)/cap.y,(p.y-cap.x)/cap.z);
+      d = mergeD(d,(length(e)-1.0)*cap.z,440.0);
     }
+    float amp = shape.z;
+    if (d > amp*0.45+150.0) continue;
+    float noise = erosion(p,lod);
+    float edge = max(d + amp*(0.56-noise)*1.54, -bottom + (0.50-noise)*380.0);
+    best = max(best,shape.w*smoothstep(-110.0,215.0,-edge)*(0.44+noise));
   }
-  if (inCloud && T > 0.015 && t <= tStop) {
-    acc += T * lastS;
-    T = 0.0;
-  }
-  vec4 o = (acc + T * bg) * (uAlphaScale * topFade());
-  outColor = clamp(o, 0.0, 1.0);
-}`;
-var PUFF_FRAGMENT = `#version 300 es
-${buildField(true)}
-#define MAX_STEPS 96
-uniform vec4 uField;
+  return max(best,0.0)*smoothstep(0.14,0.34,uMacroParams.x);
+}
+`;
+var billows = `
+float lowDensity(vec3 p, float lod) {
+  float h = (p.y-uBase)/2100.0;
+  if (h < -0.1 || h > 1.0) return 0.0;
+  vec4 cell = weatherNoise(vec3(p.x,0.0,p.z),1.0/16000.0,0.0);
+  vec3 q = p;
+  q.xz += 630.0*(cell.ba-0.5);
+  vec4 cluster = weatherNoise(q,1.0/8000.0,lod);
+  float cover = uMacroParams.x + 0.17*uMacroParams.y;
+  float shape = 0.48*cell.r + 0.28*cluster.r + 0.24*cluster.g
+              + 0.48*(cover-0.5) - 0.035*uSculpt;
+  float floorH = -0.05 + (cluster.r-0.5)*0.18;
+  float top = 0.18 + 0.74*cell.r + 0.15*uMacroParams.z;
+  float profile = smoothstep(floorH,floorH+0.14,h)*(1.0-smoothstep(top*0.35,top,h));
+  float core = shape - 0.615 - 0.34*(1.0-profile);
+  if (core < -0.22 || profile <= 0.0) return 0.0;
+  float edge = core + 0.58*(erosion(q,lod)-0.47);
+  float deck = smoothstep(0.72,1.0,cover)*smoothstep(-0.10,0.43,h)*profile;
+  return max(0.12*deck,smoothstep(-0.045,0.20,edge)*profile);
+}
+`;
+var projection = `
+uniform float uPeriod;
+uniform float uBakedPhase;
+uniform vec2 uElRange;
+uniform float uRefAltitude;
+uniform float uTexelRad;
+uniform sampler2D uSkyView;
 uniform vec3 uSunW;
-const float uOverheadSpread = 0.95;
-
-vec3 localNormalF(vec3 p, float fp, float edge) {
-  float e = max(30.0, fp * 1.5);
-  vec2 k = vec2(1.0, -1.0);
-  float hf;
-  vec3 n = k.xyy * localSDF(p + k.xyy * e, fp, false, edge, hf)
-         + k.yyx * localSDF(p + k.yyx * e, fp, false, edge, hf)
-         + k.yxy * localSDF(p + k.yxy * e, fp, false, edge, hf)
-         + k.xxx * localSDF(p + k.xxx * e, fp, false, edge, hf);
-  return n + vec3(0.0, 1e-5, 0.0);
+uniform vec3 uAir;
+uniform float uEncoded;
+uniform float uAirEncoded;
+${AIR_LOOKUP}
+vec3 direction(out vec2 pixel) {
+  pixel = gl_FragCoord.xy;
+  pixel.x = mod(pixel.x + uBakedPhase*uRes.x,uRes.x);
+  vec2 uv = pixel/uRes;
+  float az = (uv.x-0.5)*uPeriod;
+  float el = mix(uElRange.x,uElRange.y,uv.y);
+  return vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
 }
-float localLightF(vec3 p, vec3 sF, float fp, float fs) {
-  float od = 0.0, dist = 0.0, st = 36.0, hf;
-  for (int j = 0; j < 8; ++j) {
-    if (j >= uQuality.y) break;
-    float le = max(45.0, st * 0.6) * fs;
-    float d = localSDF(p + sF * (dist + st * 0.5), max(fp, st * 0.5) * fs, false, le, hf);
-    od += clamp(-d / le, 0.0, 1.0) * st;
-    dist += st;
-    st *= 1.62;
+vec3 localLight(vec3 v) {
+  vec2 xz = rotateXZ(v.xz,uBakedPhase*uPeriod);
+  return vec3(xz.x,v.y,xz.y);
+}
+float grain(vec2 p) { return fract(52.982*fract(dot(p,vec2(0.06711,0.00584)))); }
+vec4 storeCloud(vec3 L, float T, vec2 pixel) {
+  if (uEncoded > 0.5) {
+    float dither = (grain(pixel)-0.5)/255.0;
+    return vec4(sqrt(max(L,vec3(0.0))/16.0)+dither,T+dither);
   }
-  return od * uOptics.w;
+  return vec4(L,T);
 }
-
+float hgLobe(float mu, float g) {
+  return (1.0-g*g)*pow(max(0.001,1.0+g*g-2.0*g*mu),-1.5);
+}
+`;
+function volume(hero) {
+  return field + (hero ? towers : billows) + projection + `
+#define density ${hero ? "towerDensity" : "lowDensity"}
+const bool tower = ${hero};
+float opticalDepth(vec3 p, vec3 light) {
+  float tau = 0.0;
+  float width = tower ? 85.0 : 52.0;
+  float t = 0.0;
+  for (int j=0; j<uQuality.y; ++j) {
+    tau += width*density(p+(t+0.5*width)*light,0.45+float(j)*0.25);
+    t += width;
+    width *= 1.58;
+    if (tau > 2850.0) break;
+  }
+  return min(tau,2850.0) * (tower ? 0.0038 : 0.0052);
+}
 void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  float az = (uv.x - 0.5) * uPeriod;
-  float el = max(mix(uElRange.x, uElRange.y, uv.y), 0.0005);
-  float ce = cos(el);
-  vec3 dir = vec3(sin(az) * ce, sin(el), -cos(az) * ce);
-  float fs = uField.x;
-
-  // One world-space volume, from the cloud-base entry to 50 km.
-  float rStart = 0.0;
-  vec3 vL = dir;
-  vec3 sLA = uSunW;
-  vec3 sFieldA = uSunW * fs;
-  float muA = dot(dir, uSunW);
-  float elevSpread = smoothstep(0.16, 0.68, dir.y) * (1.0 - 0.45 * smoothstep(0.84, 0.99, dir.y));
-  float ovBoost = clamp(uOverheadSpread, 0.0, 1.5) * elevSpread;
-  float ovLift = 1.0 + 0.12 * ovBoost * smoothstep(0.25, 0.65, dir.y);
-  float slabTop = uLocal.x + (uLocal.y * ovLift * mix(1.0,1.65,mix(uMacroParams.z,min(uMacroParams.z,0.30),uSculpt)) * uLocal.z + uOptics.y * 0.6) / fs;
-  float tIn = max(rStart, tAtAltitude(uLocal.x - 20.0, dir.y));
-  float tOut = min(50000.0, tAtAltitude(slabTop, dir.y));
-
-  vec4 acc = vec4(0.0);
+  vec2 pixel;
+  vec3 dir = direction(pixel);
+  float y = max(0.001,dir.y);
+  float start = max(0.0,(uBase-210.0-uRefAltitude)/y);
+  float end = min(tower ? 39000.0 : 27000.0,(uBase+(tower ? 12500.0 : 2100.0)-uRefAltitude)/y);
+  ${hero ? `{
+    // Restrict to the union of the projected bounds. The fixed number of
+    // strata always covers the entire interval, even at grazing angles.
+    float first = end, last = start;
+    float a = max(dot(dir.xz,dir.xz),1e-6);
+    for (int j=0;j<uHeroCount;++j) {
+      vec4 b = uHeroA[j];
+      float mid = dot(dir.xz,b.xy)/a;
+      float delta = mid*mid+(b.w*b.w-dot(b.xy,b.xy))/a;
+      if (delta < 0.0) continue;
+      float halfSpan = sqrt(delta);
+      first = min(first,mid-halfSpan);
+      last = max(last,min(mid+halfSpan,(b.z-uRefAltitude)/y));
+    }
+    start = max(start,first);
+    end = min(end,last);
+  }` : ""}
+  if (start >= end || dir.y <= 0.0) { outColor = vec4(0,0,0,1); return; }
+  vec3 light = localLight(uLight);
+  float mu = clamp(dot(dir,light),-1.0,1.0);
+  float phase = 0.77*hgLobe(mu,0.72)+0.23*hgLobe(mu,-0.29);
+  float rim = hgLobe(mu,0.87);
+  float night = smoothstep(0.08,1.0,uAir.z);
+  vec3 air = skyRadiance(uSkyView,dir,localLight(uSunW),uAirEncoded);
+  vec3 zenith = skyRadiance(uSkyView,vec3(0,1,0),uSunW,uAirEncoded);
+  vec3 direct = directLight(uSkyView,uBase*0.001+1.2);
+  vec3 bounce = direct*vec3(0.13,0.092,0.056);
+  vec3 diffuse = (zenith*0.51 + vec3(0.12,0.17,0.24)*(1.0-0.93*night));
+  float jitter = (grain(pixel)-0.5)*0.29;
+  vec3 L = vec3(0.0);
   float T = 1.0;
-  vec3 N = vec3(0.0, 1.0, 0.0);
-  vec3 edgeN = N, coreN = N;
-  bool haveEdgeN = false, haveCoreN = false;
-  float edgeOpacity = 0.0, coreOpacity = 0.0;
-  float rimF = 0.0;
-  bool fine = uQuality.z > 0;
-  float t = tIn;
-  for (int it = 0; it < MAX_STEPS; ++it) {
-    if (it >= uQuality.x || t > tOut || T < 0.015) break;
-    float nextT = t;
-    {
-      float n = float(uQuality.x);
-      float a = float(it) / n, b = float(it + 1) / n;
-      float span = max(0.0, tOut - tIn);
-      float ta=tIn+span*(exp(3.0*a)-1.0)/(exp(3.0)-1.0);
-      nextT=tIn+span*(exp(3.0*b)-1.0)/(exp(3.0)-1.0);
-      t=0.5*(ta+nextT);
-    }
-    float fp = max(5.0, t * uTexelRad);
-    float edge = max(28.0, fp * 1.3);
-    float y = altitudeAt(t, dir.y);
-    float wr = 1.0 - smoothstep(32000.0, 50000.0, t);
-    vec2 pXZ = dir.xz * t;
-    float big = textureLod(uNoise, vec3(pXZ.x * 0.000032 + 0.37 + uSeedOffset.z, uField.w + uSeedOffset.y * 0.25, pXZ.y * 0.000032 + uSeedOffset.x), 1.0).b;
-    float bigMask = mix(smoothstep(0.36, 0.62, big), smoothstep(0.06, 0.36, big), uMacroParams.z);
-    bigMask = mix(bigMask, smoothstep(0.15, 0.44, big), clamp(0.75 * ovBoost, 0.0, 0.92));
-    // Keep shape continuous; the radial window belongs to optical density below.
-    gLocalScale = mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
-    vec3 pf = vec3(pXZ.x * fs + uField.y, uLocal.x + (y - uLocal.x) * fs, pXZ.y * fs + uField.z);
-    float edgeF = edge * fs * mix(1.0, 1.28, clamp(0.75 * ovBoost, 0.0, 1.0));
-    float hf;
-    float d = localSDF(pf, fp * fs, fine, edgeF, hf);
-    // Fade extinction directly: coalesced cells can stay dense at tiny radii.
-    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * mix(1.0, 1.28, clamp(0.75 * ovBoost, 0.0, 1.0));
-    if (dens > 0.003) {
-      float ds = 2.0 * (nextT - t);
-      // Capturing a normal starts at zero weight; opacity then ramps it in.
-      float opacity = 1.0 - T;
-      if (!haveEdgeN && dens > 0.04) {
-        edgeN = normalize(localNormalF(pf, fp * fs, edgeF));
-        edgeOpacity = opacity;
-        haveEdgeN = true;
-      }
-      if (!haveCoreN && dens > 0.30) {
-        coreN = haveEdgeN && edgeOpacity == opacity ? edgeN : normalize(localNormalF(pf, fp * fs, edgeF));
-        coreOpacity = opacity;
-        haveCoreN = true;
-      }
-      float edgeWeight = haveEdgeN ? smoothstep(0.0, 0.25, opacity - edgeOpacity) : 0.0;
-      float coreWeight = haveCoreN ? smoothstep(0.0, 0.35, opacity - coreOpacity) : 0.0;
-      N = haveEdgeN ? normalize(mix(edgeN, coreN, coreWeight)) : vec3(0.0, 1.0, 0.0);
-      rimF = edgeWeight * pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
-      float sunT = sunTerm(localLightF(pf, sFieldA, fp, fs), muA, dot(N, sLA));
-      float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
-      float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
-      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-t / 18000.0);
-      float a = 1.0 - exp(-dens * uOptics.z * ds);
-      acc += T * a * S;
-      T *= 1.0 - a;
-      t = nextT;
-
-    } else {
-      t = nextT;
-    }
+  float count = float(uQuality.x);
+  for (int i=0; i<uQuality.x; ++i) {
+    float f = float(i)/count;
+    float s = tower ? f : f*(0.42+0.58*f);
+    float ds = (end-start)/count * (tower ? 1.0 : 0.42+1.16*f+0.58/count);
+    float t = mix(start,end,s) + (0.5+jitter)*ds;
+    vec3 p = dir*t + vec3(0,uRefAltitude,0);
+    float lod = max(0.0,log2(max(1.0,t*uTexelRad*0.032)));
+    float rho = density(p,lod);
+    if (rho <= 0.0001) continue;
+    float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1350.0),0.0,1.0);
+    float tau = opticalDepth(p,light);
+    float beer = exp(-tau);
+    float powder = 1.0-exp(-rho*3.2);
+    float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
+              + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
+    vec3 ambient = diffuse*(0.46+1.25*height)*(0.63+0.37*beer) + bounce*(1.0-height);
+    // Thickness-dependent skylight keeps a storm ceiling sculpted even
+    // when the directional source is almost fully obscured.
+    float shelter = density(p + vec3(0,340,0),max(0.65,lod));
+    float ambientOcclusion = (0.68+0.64*exp(-2.4*shelter))
+      * mix(1.0,0.36+0.94*exp(-0.45*tau),uAir.y);
+    vec3 scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
+    scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.76,0.89,1.05),uAir.y*0.76);
+    vec2 coord = vec2(0.5+191.0*min(t/48000.0,1.0),96.5+30.0*sqrt(y));
+    vec3 tr = textureLod(uSkyView,coord/vec2(192,128),0.0).rgb;
+    float extinction = rho*(tower ? 0.0054 : 0.0075)*ds;
+    float a = 1.0-exp(-extinction);
+    L += T*a*mix(air,scatter,tr);
+    T *= 1.0-a;
+    if (T < 0.001) break;
   }
-  outColor = clamp(acc * uAlphaScale, 0.0, 1.0);
+  float visible = smoothstep(0.025,0.105,dir.y);
+  if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
+  outColor = storeCloud(L*visible,mix(1.0,T,visible),pixel);
 }`;
-var CIRRUS_FRAGMENT = `#version 300 es
-${FIELD}
-uniform vec4 uCirrus;
-
+}
+var HERO_FRAGMENT = volume(true);
+var PUFF_FRAGMENT = volume(false);
+var CIRRUS_FRAGMENT = field + projection + `
+uniform float uCirrus;
 void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  float az = (uv.x - 0.5) * uPeriod;
-  float el = mix(uElRange.x, uElRange.y, uv.y);
-  float sy = sin(el);
-  if (sy < 0.02) { outColor = vec4(0.0); return; }
-  float t = (9400.0 - uRefAltitude) / sy;
-  float r = t * cos(el);
-  float X = az / uPeriod;
-  float lod = clamp(log2(t * uTexelRad / 120.0), 0.0, 5.0);
-  vec2 w=vec2(textureLod(uNoise,vec3(X*0.7,0.19,r/21000.0),2.0).b,
-        textureLod(uNoise,vec3(X*0.9,0.73,r/17000.0),2.0).b)-0.5;
-  float shear = w.x*2.0;
-  X += w.y * 0.38;
-  r += w.x * 4200.0;
-  float n1 = textureLod(uNoise, vec3(X * 3.0 + shear * 0.35 + uCirrus.y + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.3, r / 7000.0 + uCirrus.z + uSeedOffset.z), lod).b;
-  float n2 = textureLod(uNoise, vec3(X * 5.5 + shear * 1.4 + uSeedOffset.z, 0.57 + uSeedOffset.y * 0.2, r / 3800.0 + uSeedOffset.x), lod + 0.5).b;
-  float strands = n1*0.80+n2*0.20;
-  vec2 mw = vec2(
-    textureLod(uNoise, vec3(X * 0.22, 0.11, r / 26000.0), 1.0).b,
-    textureLod(uNoise, vec3(X * 0.31 + 4.7, 0.67, r / 23000.0 + 2.3), 1.0).b
-  ) - 0.5;
-  float cluster = textureLod(uNoise, vec3(X * 0.5 + mw.x * 0.95 + uSeedOffset.x, 0.37, r / 18000.0 + mw.y * 0.95 + uSeedOffset.z), 1.0).b;
-  float field = textureLod(uNoise, vec3(X + mw.x * 0.7 + 0.3 + uSeedOffset.x * 0.7, 0.41, r / 60000.0 + mw.y * 0.7 + uSeedOffset.z * 0.7), 2.0).b;
-  float sparse = 0.5;
-  float a=smoothstep(mix(0.48,0.70,sparse),0.88,strands)
-    *smoothstep(mix(0.40,0.64,sparse),0.82,field)
-    *smoothstep(0.22,0.76,cluster)*uCirrus.x*0.85;
-  a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
-  outColor = clamp(vec4(0.30, 0.88, 0.45, 1.0) * a, 0.0, 1.0);
+  vec2 pixel;
+  vec3 d = direction(pixel);
+  vec2 plane = d.xz/max(d.y,0.045);
+  vec3 p = vec3(plane.x, -uScroll*0.000125, plane.y);
+  vec4 jet = weatherNoise(p*vec3(0.27,1.0,0.27),1.0,0.0);
+  // Sample along a sheared, curling wind field. Vary the noise slice
+  // across the jet to avoid repeating a single strip of the 3D volume.
+  p.xz = rotateXZ(p.xz,0.31) + (jet.ba-0.5)*0.24;
+  p.y += dot(p.xz,vec2(0.12,0.57));
+  p.z += 0.25*jet.r + 0.12*sin(1.8*p.x + jet.g);
+  vec4 veil = weatherNoise(p*vec3(0.41,1.0,2.1),1.0,0.0);
+  float fiber = weatherNoise(p*vec3(0.89,1.0,6.7),1.0,0.5).r;
+  float a = smoothstep(0.08,0.34,d.y)*smoothstep(0.28,0.73,jet.r)
+    * smoothstep(0.26,0.82,0.48*veil.r+0.52*fiber);
+  a *= 0.58*uCirrus*uMacroParams.w*(1.0-0.7*uAir.y)*smoothstep(0.0,0.25,uMacroParams.x);
+  vec3 L = directLight(uSkyView,10.0)*(0.68+0.19*hgLobe(dot(d,localLight(uLight)),0.67));
+  outColor = storeCloud(L*a,1.0-a,pixel);
 }`;
-var SHADOW_FRAGMENT = `#version 300 es
-${FIELD}
-uniform vec3 uSunW;
-uniform vec4 uShadowK;
+var SHADOW_FRAGMENT = field + towers + billows + `
 uniform float uShadowExtentM;
-uniform vec4 uSeedG;
-uniform vec4 uSeedB;
-
-float slabDepth(vec2 f, vec4 seed, vec2 sdir, float run, float sy) {
-  float fs = seed.z;
-  float top = uLocal.x + (uLocal.y * uLocal.z + uOptics.y * 0.5) / fs;
-  const int N = 20;
-  float dy = (top - uLocal.x) / float(N);
-  float od = 0.0;
-  for (int i = 0; i < N; ++i) {
-    float y = uLocal.x + (float(i) + 0.5) * dy;
-    vec2 xz = f + seed.xy + sdir * (run * y * fs);
-    float hf;
-    float d = localSDF(vec3(xz.x, uLocal.x + (y - uLocal.x) * fs, xz.y), 48.0, false, 70.0, hf);
-    od += clamp(-d / 70.0, 0.0, 1.0) * dy / sy;
-  }
-  return od;
-}
-
+uniform vec2 uShadowPhase;
 void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  vec3 s = normalize(uSunW);
-  float horiz = length(s.xz);
-  vec2 sdir = horiz > 1e-4 ? s.xz / horiz : vec2(0.0);
-  float sy = max(s.y, 0.47);
-  float run = sqrt(max(1.0 - sy * sy, 0.0)) / sy;
-  float w = textureLod(uNoise, vec3(uv.x + uSeedOffset.x, 0.19, uv.y + uSeedOffset.z), 1.0).a;
-  float fine = textureLod(uNoise, vec3(uv.x * 4.0 + uSeedOffset.z, 0.47, uv.y * 4.0 + uSeedOffset.x), 0.0).b;
-  float m = textureLod(uNoise, vec3(uv.x + uSeedOffset.x * 0.6, 0.71, uv.y + uSeedOffset.z * 0.6), 2.0).b;
-  float blob = smoothstep(0.50, 0.22, w + (fine - 0.5) * 0.30) * smoothstep(0.40, 0.60, m);
-  float tR = 1.0 - 0.80 * blob * uShadowK.x;
-  float tG = exp(-slabDepth(uv * uShadowExtentM, uSeedG, sdir, run, sy) * uShadowK.y);
-  float tB = exp(-slabDepth(uv * uShadowExtentM, uSeedB, sdir, run, sy) * uShadowK.z);
-  outColor = vec4(tR, tG, tB, 1.0);
+  vec2 uv = gl_FragCoord.xy/uRes - 0.5;
+  vec2 origin = uv * uShadowExtentM;
+  float y = max(uLight.y,0.035);
+  vec2 tau = vec2(0.0);
+  int count = uQuality.x;
+  for (int i=0; i<count; ++i) {
+    float f = (float(i)+0.5)/float(count);
+    float high = uBase-200.0+11500.0*f;
+    float low = uBase-210.0+2310.0*f;
+    vec2 h = rotateXZ(origin+uLight.xz*(high/y),6.2831853*uShadowPhase.x);
+    vec2 l = rotateXZ(origin+uLight.xz*(low/y),6.2831853*uShadowPhase.y);
+    tau.x += towerDensity(vec3(h.x,high,h.y),1.1)*11500.0*0.0054;
+    tau.y += lowDensity(vec3(l.x,low,l.y),1.1)*2310.0*0.0075;
+  }
+  outColor = vec4(exp(-tau/(float(count)*y)),1.0,1.0);
 }`;
 
 // src/scenery/sky-gl.ts
@@ -1543,7 +1325,7 @@ function makeTarget(gl, w, h, wrapS, wrapT, halfFloat = false) {
     gl.deleteTexture(tex);
     throw new Error("sky-base: render target incomplete");
   }
-  return { tex, fbo, w, h };
+  return { tex, fbo, w, h, halfFloat };
 }
 function makeSolid(gl, rgba, wrapT) {
   const tex = gl.createTexture();
@@ -1694,7 +1476,7 @@ function cloneLayer(layer, scale = 1) {
 var FULL_SKY_PROFILE = {
   id: "full",
   tier: 1,
-  ambientTilesPerSec: { slow: 24, normal: 48 },
+  ambientTilesPerSec: { slow: 100, normal: 120 },
   layers: LAYERS.map((layer) => cloneLayer(layer, 1)),
   shadowSize: SHADOW_TEX_SIZE,
   shadowExtentM: SHADOW_EXTENT_M,
@@ -1709,6 +1491,8 @@ var FULL_SKY_PROFILE = {
 var FULL_SKY_PROFILE_2X = {
   ...FULL_SKY_PROFILE,
   tier: 2,
+  ambientTilesPerSec: { slow: 224, normal: 272 },
+  burstTiles: 9,
   layers: LAYERS.map((layer, i) => cloneLayer(layer, i === 1 || i === 2 ? 2 : 1)),
   maxDpr: 1.5,
   maxBackingPixels: 4e6
@@ -1716,7 +1500,7 @@ var FULL_SKY_PROFILE_2X = {
 var RAIL_COMPACT_SKY_PROFILE = {
   id: "rail-compact",
   tier: 1,
-  ambientTilesPerSec: { slow: 12, normal: 24 },
+  ambientTilesPerSec: { slow: 25, normal: 30 },
   layers: LAYERS.map((layer) => cloneLayer(layer, 0.5)),
   shadowSize: Math.max(64, Math.round(SHADOW_TEX_SIZE * 0.5)),
   shadowExtentM: SHADOW_EXTENT_M,
@@ -1756,7 +1540,7 @@ function estimateNoise3DBytes(noiseSize) {
   }
   return bytes2;
 }
-function estimateSkyVramBytes(profile, enabledLayers) {
+function estimateSkyVramBytes(profile, enabledLayers, halfFloat = [true, true, false, true], airHalfFloat = true) {
   const base = typeof profile === "string" ? SKY_QUALITY_PROFILES[profile] ?? FULL_SKY_PROFILE : profile;
   const { enabledMask } = normalizeEnabledLayers(enabledLayers);
   const layerBytes = [0, 0, 0, 0];
@@ -1764,15 +1548,17 @@ function estimateSkyVramBytes(profile, enabledLayers) {
     if (i === 2 || !enabledMask[i]) continue;
     const L = base.layers[i];
     if (!L) continue;
-    layerBytes[i] = L.w * L.h * BYTES_PER_RGBA8 * TARGETS_PER_UNIT;
+    layerBytes[i] = L.w * L.h * (halfFloat[i] ? 8 : BYTES_PER_RGBA8) * TARGETS_PER_UNIT;
   }
   const shadowBytes = enabledMask[4] ? base.shadowSize * base.shadowSize * BYTES_PER_RGBA8 * TARGETS_PER_UNIT : 0;
   const noiseBytes = estimateNoise3DBytes(base.noiseSize);
-  const totalBytes = layerBytes[0] + layerBytes[1] + layerBytes[2] + layerBytes[3] + shadowBytes + noiseBytes;
+  const atmosphereBytes = (128 * 48 + 32 * 16 + 2 * 192 * 128) * (airHalfFloat ? 8 : 4);
+  const totalBytes = atmosphereBytes + 8 + layerBytes[0] + layerBytes[1] + layerBytes[2] + layerBytes[3] + shadowBytes + noiseBytes;
   return {
     layerBytes,
     shadowBytes,
     noiseBytes,
+    atmosphereBytes,
     totalBytes,
     totalMiB: totalBytes / (1024 * 1024)
   };
@@ -2393,15 +2179,15 @@ var TILE_H = 64;
 var SHADOW_UNIT = 4;
 var BURST_ORDER = [3, 1, 2, 0, SHADOW_UNIT];
 var ROUND_ROBIN = [1, SHADOW_UNIT, 2, 0, 3];
-var MORPH_FADE = { slow: 5, normal: 4, off: 4 };
+var MORPH_FADE = { slow: 1.6, normal: 1.2, off: 1.2 };
 var BURST_FADE = 0.3;
 var SWEEP_REF_M = 1e3;
-var RISE_SPEED = 5;
+var RISE_SPEED = 0.85;
 var SUN_REBAKE_RAD = 4 * DEG;
 var STATS_WINDOW = 180;
 var LAYER_TINTS = [[0.35, 1, 0.95], [0.55, 0.8, 1], [0.85, 0.65, 1], [1, 0.62, 0.78]];
 function computeMoonLighting(sunDir, sunColor, nightFactor, overcast, fogBoost) {
-  const x = 0.24 - sunDir[0] * 0.12, y = 0.58 + sunDir[1] * 0.06, z = -0.82;
+  const x = 0.1 - sunDir[0] * 0.12, y = 0.36 + sunDir[1] * 0.06, z = -0.82;
   const length = Math.hypot(x, y, z);
   const moonDir = [x / length, y / length, z / length];
   const radiance = smoothstep(0.05, 0.65, nightFactor) * (1 - 0.88 * clamp(overcast, 0, 1)) * Math.exp(-1.3 * Math.max(0, fogBoost));
@@ -2622,14 +2408,22 @@ function reallocateUnitTargets(gl, res, profile) {
     Object.assign(res.units[next.index], next);
     res.targets.push(next.A, next.B, next.S);
   }
-  res.profile = profile;
+  res.profile = allocatedProfile(profile, res);
 }
-function warmUpUnit(gl, unit, profile, snap, setupUnit) {
-  const base = FULL_SKY_PROFILE.layers[unit.index];
-  const near = unit.index === 3;
-  const w = near ? Math.min(unit.w, 1024) : profile.tier === 2 ? base?.w ?? FULL_SKY_PROFILE.shadowSize : unit.w;
-  const h = near ? Math.min(unit.h, 256) : profile.tier === 2 ? base?.h ?? FULL_SKY_PROFILE.shadowSize : unit.h;
-  const texelRad = near ? unit.texelRad * unit.w / w : profile.tier === 2 ? base?.texelRad ?? 0 : unit.texelRad;
+function allocatedProfile(profile, res) {
+  return { ...profile, vram: estimateSkyVramBytes(
+    profile,
+    profile.enabledLayers,
+    res.units.map((unit) => !!unit?.B.halfFloat),
+    res.air.view.halfFloat
+  ) };
+}
+function warmUpUnit(gl, unit, snap, setupUnit) {
+  const maxWidth = unit.index === SHADOW_UNIT ? 128 : unit.index === 0 ? 256 : 512;
+  const w = Math.min(unit.w, maxWidth);
+  const h = Math.max(1, Math.round(unit.h * w / unit.w));
+  const texelRad = unit.texelRad * unit.w / w;
+  unit.B.snapshot = snap;
   const upscale = w !== unit.w || h !== unit.h;
   setupUnit(unit, snap, PREVIEW_QUALITY, { w, h, texelRad });
   gl.bindFramebuffer(gl.FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);
@@ -2654,8 +2448,121 @@ function warmUpUnit(gl, unit, profile, snap, setupUnit) {
   return w * h;
 }
 
+// src/scenery/gallery-atmosphere.ts
+var GALLERY_NOISE = `
+float mHash(vec2 p) {
+  uvec2 q = uvec2(ivec2(floor(p)) + ivec2(16777216)) * uvec2(1597334673u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334673u;
+  return float(n >> 8u) * (1.0 / 16777216.0);
+}
+float mVnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mHash(i), mHash(i + vec2(1.0, 0.0)), u.x),
+             mix(mHash(i + vec2(0.0, 1.0)), mHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+`;
+var GALLERY_LIGHT = `
+${GALLERY_NOISE}
+vec3 galleryGrade(vec3 hdr) {
+  float night = uAtmosphereExt.z;
+  vec3 x = max(hdr, vec3(0.0)) * uSkyTint.w;
+  float l = dot(x, SKY_LUMA);
+  x = mix(vec3(l), x, 1.04 + 0.08 * uStyleWeights.y - 0.12 * night);
+  x = max(x, vec3(0.0)) * (1.0 + 0.08 * uStyleWeights.z);
+  // Monotonic shoulder, even for the brightest sun glints.
+  vec3 c = (x * (2.2 * x + 0.11)) / (x * (2.2 * x + 0.68) + 0.15);
+  c += vec3(0.002, 0.005, 0.011) / (1.0 + 8.0 * l);
+  float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
+  return clamp(sqrt(c) + (grain - 0.5) / 255.0, 0.0, 1.0);
+}
+
+`;
+var GALLERY_BACKDROP = `#version 300 es
+precision highp float;
+precision highp int;
+${SKY_BASE_GLSL}
+${GALLERY_LIGHT}
+
+uniform vec3 uCamForward, uCamRight, uCamUp;
+uniform vec2 uCamTan;
+in vec2 vNdc;
+out vec4 oFrag;
+
+void main() {
+  vec3 d = normalize(uCamForward + uCamRight * vNdc.x * uCamTan.x + uCamUp * vNdc.y * uCamTan.y);
+  oFrag = vec4(galleryGrade(sampleBakedSky(d)), 1.0);
+}`;
+var GALLERY_DISPLAY = {
+  backdropFragment: GALLERY_BACKDROP,
+  precipVertex: precipitationVertex({ rainLength: 0.37, rainOpacity: 0.68, snowSize: 0.81 })
+};
+
+// src/scenery/sky-atmosphere.ts
+function makeAtmosphere(gl) {
+  function allocate(half) {
+    const targets = [];
+    function target(w, h) {
+      const t = makeTarget(gl, w, h, gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE, half);
+      targets.push(t);
+      return t;
+    }
+    try {
+      return { trans: target(128, 48), multi: target(32, 16), view: target(192, 128), staged: target(192, 128) };
+    } catch (error) {
+      for (const t of targets) {
+        gl.deleteFramebuffer(t.fbo);
+        gl.deleteTexture(t.tex);
+      }
+      if (!half) throw error;
+    }
+  }
+  if (gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float")) {
+    const targets = allocate(true);
+    if (targets) return targets;
+  }
+  return allocate(false);
+}
+function matchesAtmosphere(t, sunY, haze, cover, night) {
+  const stored = t.snapshot;
+  return !!stored && Math.abs(stored.sunW[1] - sunY) < 1e-4 && stored.atmosphere[0] === haze && stored.atmosphere[1] === cover && stored.atmosphere[2] === night;
+}
+function updateAtmosphere(gl, res, snap, staged) {
+  const { trans, multi, view, staged: scratch } = res.air;
+  const [haze, cover, night] = snap.atmosphere;
+  if (matchesAtmosphere(view, snap.sunW[1], haze, cover, night)) return view;
+  if (staged && matchesAtmosphere(scratch, snap.sunW[1], haze, cover, night)) return scratch;
+  function pass(p, t) {
+    gl.useProgram(p.program);
+    gl.uniform3fv(p.u.uAir, snap.atmosphere);
+    if (p.u.uTrans) gl.uniform1i(p.u.uTrans, 0);
+    if (p.u.uMulti) gl.uniform1i(p.u.uMulti, 1);
+    if (p.u.uSunY) gl.uniform1f(p.u.uSunY, snap.sunW[1]);
+    if (p.u.uEncoded) gl.uniform1f(p.u.uEncoded, t.halfFloat ? 0 : 1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+    gl.viewport(0, 0, t.w, t.h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    t.snapshot = snap;
+  }
+  gl.activeTexture(gl.TEXTURE0);
+  if (trans.snapshot?.atmosphere[0] !== haze) {
+    pass(res.transmittance, trans);
+    gl.bindTexture(gl.TEXTURE_2D, trans.tex);
+    pass(res.multiple, multi);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, trans.tex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, multi.tex);
+  const target = staged ? scratch : view;
+  pass(res.skyView, target);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return target;
+}
+
 // src/scenery/sky-resources.ts
-function* buildSkyResources(context, profile, tasks) {
+function* buildSkyResources(context, profile, tasks, display) {
   if (!context || typeof context.texStorage3D !== "function") {
     throw new Error("sky-base.js requires a WebGL2 context");
   }
@@ -2666,17 +2573,20 @@ function* buildSkyResources(context, profile, tasks) {
   try {
     gl.activeTexture(gl.TEXTURE0);
     made.vao = gl.createVertexArray();
-    made.fallbackLayer = makeSolid(gl, [0, 0, 0, 0], gl.CLAMP_TO_EDGE);
+    made.fallbackLayer = makeSolid(gl, [0, 0, 0, 255], gl.CLAMP_TO_EDGE);
     made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
     yield "sky context prep";
     for (const [key, vs, fs] of [
+      ["transmittance", FULLSCREEN_VERTEX, TRANSMITTANCE_FRAGMENT],
+      ["multiple", FULLSCREEN_VERTEX, MULTIPLE_FRAGMENT],
+      ["skyView", FULLSCREEN_VERTEX, VIEW_FRAGMENT],
       ["hero", FULLSCREEN_VERTEX, HERO_FRAGMENT],
       ["puff", FULLSCREEN_VERTEX, PUFF_FRAGMENT],
       ["cirrus", FULLSCREEN_VERTEX, CIRRUS_FRAGMENT],
       ["shadow", FULLSCREEN_VERTEX, SHADOW_FRAGMENT],
-      ["backdrop", SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT],
+      ["backdrop", SKY_BACKDROP_VERTEX, display?.backdropFragment ?? SKY_BACKDROP_FRAGMENT],
       ["debug", FULLSCREEN_VERTEX, DEBUG_LAYER_FRAGMENT],
-      ["precip", PRECIP_VERTEX, PRECIP_FRAGMENT]
+      ["precip", display?.precipVertex ?? PRECIP_VERTEX, PRECIP_FRAGMENT]
     ]) {
       made[key] = yield* compileProgramSteps(gl, vs, fs, "sky " + key, tasks.parallelCompile);
       made.programs.push(made[key]);
@@ -2729,6 +2639,8 @@ function* buildSkyResources(context, profile, tasks) {
       made.targets.push(unit.A, unit.B, unit.S);
       yield "sky render targets";
     }
+    made.air = makeAtmosphere(gl);
+    made.profile = allocatedProfile(profile, made);
     complete = true;
     return made;
   } finally {
@@ -2738,7 +2650,7 @@ function* buildSkyResources(context, profile, tasks) {
   }
 }
 function destroySkyResources(gl, res) {
-  for (const t of res.targets) {
+  for (const t of [...res.targets, ...Object.values(res.air)]) {
     gl.deleteFramebuffer(t.fbo);
     gl.deleteTexture(t.tex);
   }
@@ -3133,7 +3045,7 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
 
 // src/scenery/sky-bake-setup.ts
 function createSkySnapshots(ctx) {
-  const { params, theta, omega, effectiveCloudBase, resolvedArchetype } = ctx;
+  const { params, theta, effectiveCloudBase, resolvedArchetype } = ctx;
   const compCache = /* @__PURE__ */ new Map();
   function compFor(snap) {
     const covBucket = Math.round(clamp(snap.coverage, 0, 1) * 12);
@@ -3150,7 +3062,10 @@ function createSkySnapshots(ctx) {
     return c;
   }
   function makeSnap(index, quality, lead) {
-    const thetaAt = index < LAYER_COUNT ? mod(theta[index] + omega[index] * lead, ctx.profile.layers[index].period) : 0;
+    function phase(i) {
+      const layer = ctx.profile.layers[i];
+      return Math.round(-theta[i] * layer.w / layer.period) / layer.w;
+    }
     const rArch = resolvedArchetype();
     return {
       preset: params.preset,
@@ -3165,93 +3080,62 @@ function createSkySnapshots(ctx) {
       base: effectiveCloudBase(),
       quality,
       scroll: mod((ctx.evo + lead) * RISE_SPEED, 8e3),
-      theta: thetaAt
+      bakedPhase: index < 4 ? phase(index) : 0,
+      shadowPhases: [phase(1), phase(3)],
+      timestamp: ctx.timestamp,
+      light: ctx.light,
+      atmosphere: [params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor],
+      refAltitude: params.refAltitudeM
     };
   }
   return { compFor, makeSnap };
 }
 function createSkyBakeSetup(gl, ctx) {
-  const rotAz = (v, a) => {
-    const c = Math.cos(a), s = Math.sin(a);
-    return [v[0] * c - v[2] * s, v[1], v[2] * c + v[0] * s];
-  };
-  function setCommon(prog, unit, snap, q, size) {
-    const u = prog.u, P = PRESET_DATA[snap.preset] || PRESET_DATA.summer;
-    const L = unit.spec;
-    gl.useProgram(prog.program);
-    if (u.uNoise) gl.uniform1i(u.uNoise, 0);
-    if (u.uRes) gl.uniform2f(u.uRes, size?.w ?? unit.w, size?.h ?? unit.h);
-    if (u.uScroll) gl.uniform1f(u.uScroll, snap.scroll);
-    if (u.uRefAltitude) gl.uniform1f(u.uRefAltitude, ctx.params.refAltitudeM);
-    if (u.uOptics) gl.uniform4f(u.uOptics, P.heroAmp, P.localAmp, P.viewSigma, P.lightSigma);
-    if (u.uQuality) gl.uniform3i(u.uQuality, q[0], q[1], q[2]);
-    if (u.uHazePerM) gl.uniform1f(u.uHazePerM, P.hazePerM);
-    if (u.uSeedOffset) {
-      const sOff = snap.seedOff;
-      gl.uniform4f(u.uSeedOffset, sOff.uv[0], sOff.uv[1], sOff.uv[2], sOff.azPhase);
-    }
-    if (u.uMacroParams) {
-      const tr = snap.traits;
-      gl.uniform4f(u.uMacroParams, snap.coverage, tr.deckBoost, tr.coalesce, tr.cirrusBoost);
-    }
-    if (L) {
-      if (u.uPeriod) gl.uniform1f(u.uPeriod, L.period);
-      if (u.uElRange) gl.uniform2f(u.uElRange, L.el[0], L.el[1]);
-      if (u.uTexelRad) gl.uniform1f(u.uTexelRad, size?.texelRad ?? unit.texelRad);
-    }
-    return P;
-  }
   function setupUnit(unit, snap, q, size) {
-    const i = unit.index;
-    const sOff = snap.seedOff;
+    const res = ctx.res;
+    const i = unit.index, layer = unit.spec;
+    const prog = i === 1 ? res.hero : i === 3 ? res.puff : i === 0 ? res.cirrus : res.shadow;
+    const u = prog.u;
+    const P = PRESET_DATA[snap.preset] ?? PRESET_DATA.summer;
+    if (i !== 4) {
+      const atlas = updateAtmosphere(gl, res, snap, true);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, atlas.tex);
+    }
+    gl.useProgram(prog.program);
     const tr = snap.traits;
-    if (i === 1) {
-      const prog = ctx.res.hero, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      const c = ctx.compFor(snap);
-      if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, snap.coverage);
-      if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, smoothstep(0, 0.12, snap.coverage));
-      if (u.uHeroCount) gl.uniform1i(u.uHeroCount, c.heroCount);
-      if (u.uHeroA) gl.uniform4fv(u.uHeroA, c.heroA);
-      if (u.uHeroB) gl.uniform4fv(u.uHeroB, c.heroB);
-      if (u.uHeroC) gl.uniform4fv(u.uHeroC, c.heroC);
-      if (u.uLobes) gl.uniform4fv(u.uLobes, c.lobes);
-      const period = unit.spec.period;
-      const suns = new Float32Array(MAX_HEROES * 3);
-      for (let h = 0; h < c.heroCount; h++) {
-        const k = Math.round(-(c.heroAz[h] + snap.theta) / period);
-        suns.set(rotAz(snap.sunW, -(snap.theta + k * period)), h * 3);
-      }
-      if (u.uHeroSun) gl.uniform3fv(u.uHeroSun, suns);
-      if (u.uVeil) gl.uniform4fv(u.uVeil, c.veil);
-      if (u.uVeilY) gl.uniform1f(u.uVeilY, c.veilY);
-      if (u.uBank) gl.uniform1f(u.uBank, P.bank * tr.bankScale * lerp(0.55, 1.35, smoothstep(0.15, 0.9, snap.coverage)));
-    } else if (i === 3) {
-      const cfg = PUFF_LAYERS[i];
-      const prog = ctx.res.puff, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      const pOff = sOff.puff3;
-      const effCov = clamp(snap.coverage * cfg.cov * lerp(0.88, 1.3, tr.coalesce), 0, 1);
-      if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, effCov);
-      if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, 1);
-      if (u.uField) gl.uniform4f(u.uField, cfg.fs, cfg.seed[0] + pOff[0], cfg.seed[1] + pOff[1], cfg.slice);
-      if (u.uSunW) gl.uniform3fv(u.uSunW, snap.sunW);
-      if (u.uSculpt) gl.uniform1f(u.uSculpt, smoothstep(0.5, 0.95, snap.coverage));
-    } else if (i === 0) {
-      const prog = ctx.res.cirrus, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, snap.coverage);
-      if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, lerp(0.58, 1.15, clamp(snap.coverage / 0.6, 0, 1)));
-      if (u.uCirrus) gl.uniform4f(u.uCirrus, P.cirrus, 0.13, 0.71, 0);
+    gl.uniform1i(u.uNoise ?? null, 0);
+    gl.uniform1i(u.uSkyView ?? null, 1);
+    gl.uniform1f(u.uEncoded ?? null, unit.B.halfFloat ? 0 : 1);
+    gl.uniform1f(u.uAirEncoded ?? null, res.air.view.halfFloat ? 0 : 1);
+    gl.uniform2f(u.uRes ?? null, size?.w ?? unit.w, size?.h ?? unit.h);
+    gl.uniform1f(u.uScroll ?? null, snap.scroll);
+    gl.uniform1f(u.uRefAltitude ?? null, snap.refAltitude);
+    gl.uniform3i(u.uQuality ?? null, q[0], q[1], q[2]);
+    gl.uniform3fv(u.uSunW ?? null, snap.sunW);
+    gl.uniform3fv(u.uLight ?? null, snap.light);
+    gl.uniform3fv(u.uAir ?? null, snap.atmosphere);
+    gl.uniform3fv(u.uSeedOffset ?? null, snap.seedOff.uv);
+    gl.uniform4f(u.uMacroParams ?? null, snap.coverage, tr.deckBoost, tr.coalesce, tr.cirrusBoost);
+    gl.uniform1f(u.uBase ?? null, snap.base);
+    gl.uniform1f(u.uCirrus ?? null, P.cirrus);
+    gl.uniform1f(u.uSculpt ?? null, clamp((snap.coverage - 0.5) / 0.45, 0, 1));
+    if (layer) {
+      gl.uniform1f(u.uBakedPhase, snap.bakedPhase);
+      gl.uniform1f(u.uPeriod, layer.period);
+      gl.uniform2f(u.uElRange, layer.el[0], layer.el[1]);
+      gl.uniform1f(u.uTexelRad ?? null, size?.texelRad ?? unit.texelRad);
     } else {
-      const prog = ctx.res.shadow, u = prog.u;
-      const P = setCommon(prog, unit, snap, q, size);
-      if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, snap.coverage);
-      if (u.uSunW) gl.uniform3fv(u.uSunW, snap.sunW);
-      if (u.uShadowExtentM) gl.uniform1f(u.uShadowExtentM, ctx.res.profile.shadowExtentM);
-      if (u.uShadowK) gl.uniform4f(u.uShadowK, clamp(snap.coverage * 2.2, 0, 1), P.shadowSigma, P.shadowSigma, 0);
-      if (u.uSeedG) gl.uniform4f(u.uSeedG, PUFF_LAYERS[2].seed[0] + sOff.puff2[0], PUFF_LAYERS[2].seed[1] + sOff.puff2[1], PUFF_LAYERS[2].fs, 0);
-      if (u.uSeedB) gl.uniform4f(u.uSeedB, PUFF_LAYERS[3].seed[0] + sOff.puff3[0], PUFF_LAYERS[3].seed[1] + sOff.puff3[1], PUFF_LAYERS[3].fs, 0);
+      gl.uniform1f(u.uShadowExtentM, res.profile.shadowExtentM);
+      gl.uniform2fv(u.uShadowPhase, snap.shadowPhases);
+    }
+    if (i === 1 || i === 4) {
+      const c = ctx.compFor(snap);
+      gl.uniform1i(u.uHeroCount, c.heroCount);
+      gl.uniform4fv(u.uHeroA, c.heroA);
+      gl.uniform4fv(u.uHeroB, c.heroB);
+      gl.uniform4fv(u.uHeroC, c.heroC);
+      gl.uniform4fv(u.uLobes, c.lobes);
     }
   }
   function bindNoise() {
@@ -3268,9 +3152,13 @@ function createSkyBakeSetup(gl, ctx) {
     gl.viewport(0, 0, unit.w, unit.h);
     gl.enable(gl.SCISSOR_TEST);
     let pixels2 = 0;
-    for (let k = stage.done; k < stage.done + n; k++) {
-      const x = k % unit.cols * TILE_W, y = Math.floor(k / unit.cols) * TILE_H;
-      const w = Math.min(TILE_W, unit.w - x), h = Math.min(TILE_H, unit.h - y);
+    const end = stage.done + n;
+    for (let k = stage.done; k < end; ) {
+      const column = k % unit.cols;
+      const run = Math.min(end - k, unit.cols - column);
+      const x = column * TILE_W, y = Math.floor(k / unit.cols) * TILE_H;
+      const w = Math.min(run * TILE_W, unit.w - x), h = Math.min(TILE_H, unit.h - y);
+      k += run;
       gl.scissor(x, y, w, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       pixels2 += w * h;
@@ -3283,10 +3171,16 @@ function createSkyBakeSetup(gl, ctx) {
 }
 
 // src/scenery/sky-draw.ts
+function phaseDelta(display, baked) {
+  const delta = display - baked;
+  return delta - Math.round(delta);
+}
 function createSkyDraw(gl, ctx) {
+  const shadowRotation = new Float32Array(16);
   function displayTexture(index, previous = false) {
     if (!ctx.res || ctx.contextDirty || ctx.disposed) return null;
     if (!ctx.ready) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
+    if (index === 2) return ctx.res.air.view.tex;
     const unit = ctx.res.units[index];
     if (!unit) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
     return previous ? unit.A.tex : unit.B.tex;
@@ -3331,7 +3225,14 @@ function createSkyDraw(gl, ctx) {
     const seasonObj = ctx.resolvedSeason();
     const snowCov = ctx.effectiveSnowCover();
     const rainInt = ctx.params.precipType === 1 ? ctx.params.precipIntensity : 0;
-    if (loc.uLayerShift != null) g.uniform4f(loc.uLayerShift, ctx.layerShift(0), ctx.layerShift(1), ctx.layerShift(2), ctx.layerShift(3));
+    const units = ctx.res?.units;
+    const shift = (i, bank) => phaseDelta(ctx.layerShift(i), units?.[i]?.[bank].snapshot?.bakedPhase ?? 0);
+    if (loc.uLayerShift) g.uniform4f(loc.uLayerShift, shift(0, "B"), shift(1, "B"), 0, shift(3, "B"));
+    if (loc.uPreviousShift) g.uniform4f(loc.uPreviousShift, shift(0, "A"), shift(1, "A"), 0, shift(3, "A"));
+    if (loc.uEncodedBanks) {
+      const encoded = (i) => units?.[i]?.B.halfFloat ? 0 : 1;
+      g.uniform4f(loc.uEncodedBanks, encoded(0), encoded(1), ctx.res?.air.view.halfFloat ? 0 : 1, encoded(3));
+    }
     if (loc.uMoonDir != null) g.uniform3fv(loc.uMoonDir, ctx.moonDir);
     if (loc.uMoonColor != null) g.uniform3fv(loc.uMoonColor, ctx.moonColor);
     if (loc.uSunDir != null) g.uniform3fv(loc.uSunDir, ctx.sunW);
@@ -3366,15 +3267,22 @@ function createSkyDraw(gl, ctx) {
       if (loc[name] != null) g.uniform3fv(loc[name], value);
     }
     if (loc.uCloudLook != null) g.uniform4f(loc.uCloudLook, P.silver, P.shafts, P.mist, pal.sunDisk);
-    if (loc.uCloudShadowShift != null) {
-      g.uniform2fv(loc.uCloudShadowShift, new Float32Array([
-        ctx.shadowShift[0][0],
-        ctx.shadowShift[0][1],
-        ctx.shadowShift[1][0],
-        ctx.shadowShift[1][1],
-        ctx.shadowShift[2][0],
-        ctx.shadowShift[2][1]
-      ]));
+    if (loc.uShadowRotation) {
+      const extent = ctx.profile.shadowExtentM;
+      for (let k = 0; k < 4; k++) {
+        const snap = units?.[SHADOW_UNIT]?.[k < 2 ? "B" : "A"].snapshot;
+        const near = k % 2 === 1;
+        const phase = phaseDelta(ctx.layerShift(near ? 3 : 1), snap?.shadowPhases[k % 2] ?? 0);
+        const c = Math.cos(phase * 2 * Math.PI), s = Math.sin(phase * 2 * Math.PI);
+        const h = snap ? (snap.base + (near ? 520 : 1800)) / (extent * Math.max(0.035, snap.light[1])) : 0;
+        const x = (snap?.light[0] ?? 0) * h, z = (snap?.light[2] ?? 0) * h;
+        shadowRotation[4 * k] = c;
+        shadowRotation[4 * k + 1] = s;
+        shadowRotation[4 * k + 2] = (c - 1) * x - s * z;
+        shadowRotation[4 * k + 3] = s * x + (c - 1) * z;
+      }
+      g.uniform4fv(loc.uShadowRotation, shadowRotation);
+      g.uniform1f(loc.uShadowScale, 1 / extent);
     }
     return end;
   }
@@ -3445,6 +3353,7 @@ function createSkyDraw(gl, ctx) {
     const shifts = info.layerShifts || [];
     const progress = info.tileCount ? Math.min(1, (info.tilesDone || 0) / info.tileCount) : 0;
     for (let i = 0; i < Math.min(LAYER_COUNT, layout.layers.length); i++) {
+      if (i === 2) continue;
       const tex = textures2[i];
       if (!tex) continue;
       const [x, y, w, h] = layout.layers[i];
@@ -3496,7 +3405,7 @@ function createSkyFrameClock() {
 function stageLead(unit, profile, mode, frameDt, burst) {
   const fade = burst ? BURST_FADE : MORPH_FADE[mode];
   const rate = profile.ambientTilesPerSec[mode === "slow" ? "slow" : "normal"];
-  const bakeSec = burst ? Math.ceil(unit.totalTiles / profile.burstTiles) * frameDt : unit.totalTiles / Math.min(rate, profile.burstTiles / frameDt);
+  const bakeSec = burst ? Math.ceil(unit.totalTiles / profile.burstTiles) * frameDt : unit.totalTiles / rate;
   const remainingFade = unit.fade < 1 ? (1 - unit.fade) * (burst ? Math.min(unit.fadeDur, BURST_FADE) : unit.fadeDur) : 0;
   return Math.max(bakeSec, remainingFade) + fade / 2;
 }
@@ -3512,7 +3421,9 @@ function createSkyFade(ctx) {
     unit.pendingSnap = null;
     const lead = stageLead(unit, ctx.profile, ctx.params.morphTickMode, ctx.frameDt, burst);
     const q = QUALITY[ctx.params.quality] || QUALITY.balanced;
-    unit.stage = { snap: ctx.makeSnap(unit.index, ctx.params.quality, lead), q, done: 0, burst, lead };
+    const snap = ctx.makeSnap(unit.index, ctx.params.quality, lead);
+    unit.S.snapshot = snap;
+    unit.stage = { snap, q, done: 0, burst, lead };
   }
   function promote(unit, snap = reducedMotion) {
     const oldA = unit.A;
@@ -3557,6 +3468,9 @@ function createSkyFade(ctx) {
       for (const unit2 of ctx.units) if (unit2?.stage && !unit2.stage.burst) unit2.stage = null;
     }
     let budget = profile.burstTiles;
+    if (profile.tier === 2 && dt > 1 / 60) {
+      budget = Math.min(2 * budget, Math.round(budget * dt * 60));
+    }
     let bursting = false;
     for (const index of BURST_ORDER) {
       const unit2 = ctx.units[index];
@@ -3580,9 +3494,14 @@ function createSkyFade(ctx) {
       ambientDebt = Math.min(ambientDebt, profile.burstTiles);
       return;
     }
+    if (dt <= 0) return;
     if (!unit.stage) startStage(unit, false);
     ambientDebt += profile.ambientTilesPerSec[mode === "slow" ? "slow" : "normal"] * dt;
-    const count = Math.min(Math.floor(ambientDebt + 1e-9), profile.burstTiles);
+    const cap = Math.max(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 6));
+    const batch = Math.min(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 30));
+    ambientDebt = Math.min(ambientDebt, cap);
+    if (ambientDebt + 1e-9 < batch) return;
+    const count = Math.min(Math.floor(ambientDebt + 1e-9), dt < 1 / 12 ? batch * 2 : cap);
     const consumed = ctx.bakeStage(unit, count);
     ambientDebt -= consumed;
     if (unit.stage.done >= unit.totalTiles) {
@@ -3593,9 +3512,9 @@ function createSkyFade(ctx) {
     }
   }
   function updateFades(dt) {
-    const snap = reducedMotion || dt <= 0;
     for (const unit of ctx.units) {
       if (!unit) continue;
+      const snap = reducedMotion || dt <= 0 && (unit.burstFade || unit.pendingBurst);
       if (unit.fade < 1) unit.fade = snap ? 1 : Math.min(1, unit.fade + dt / unit.fadeDur);
       if (unit.fade >= 1) unit.burstFade = false;
       if (unit.fade >= 1 && unit.pendingPromote) promote(unit, snap);
@@ -3643,11 +3562,11 @@ function angleBetween(a, b) {
 }
 function createSkyBase(gl, options = {}, tasks = {}) {
   const profile = resolveSkyProfile(options.profile, options.tier ?? 1, options.enabledLayers);
-  return assembleSkyBase(gl, options, profile, runInitSync(buildSkyResources(gl, profile, tasks), tasks));
+  return assembleSkyBase(gl, options, profile, runInitSync(buildSkyResources(gl, profile, tasks, options.display), tasks));
 }
 async function createSkyBaseAsync(gl, options = {}, tasks = {}) {
   const profile = resolveSkyProfile(options.profile, options.tier ?? 1, options.enabledLayers);
-  return assembleSkyBase(gl, options, profile, await runInitAsync(buildSkyResources(gl, profile, tasks), tasks));
+  return assembleSkyBase(gl, options, profile, await runInitAsync(buildSkyResources(gl, profile, tasks, options.display), tasks));
 }
 function assembleSkyBase(gl, options, profile, initialResources) {
   let pendingPreviews = [];
@@ -3716,7 +3635,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   let targetStyleWeights = [1, 0, 0];
   const theta = [0, 0, 0, 0];
   const omega = [0, 0, 0, 0];
-  const shadowShift = [[0, 0], [0, 0], [0, 0]];
   let windVec = [0, 0];
   let evo = 0;
   let simTime = 0;
@@ -3747,7 +3665,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     res = null;
   }
   function build2() {
-    res = runInitSync(buildSkyResources(gl, profile, {}));
+    res = runInitSync(buildSkyResources(gl, profile, {}, options.display));
     contextDirty = false;
     cold = true;
     ready = false;
@@ -3797,6 +3715,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     return params.seed;
   }
   function applyWeatherState2(payload) {
+    const previousPreset = params.preset, previousWeather = params.weather, previousCoverage = params.coverage;
     const previousSeed = params.seed, previousArchetype = resolvedArchetype();
     const wasCompositionDirty = compositionDirty, wasPresetChanged = presetChanged;
     const { quality, morphTickMode, cloudsEnabled, precipEnabled, refAltitudeM } = params;
@@ -3880,7 +3799,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     setRuntimeBlend(runtimeFrame);
     const compositionChanged = params.seed !== previousSeed || resolvedArchetype() !== previousArchetype;
     compositionDirty = wasCompositionDirty || compositionChanged;
-    presetChanged = wasPresetChanged || compositionChanged;
+    presetChanged = wasPresetChanged || compositionChanged || params.preset !== previousPreset || params.weather !== previousWeather && Math.abs(params.coverage - previousCoverage) > 0.15;
     return getEnvironmentState();
   }
   function setParams(partial) {
@@ -4032,13 +3951,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     for (let i = 0; i < LAYER_COUNT; i++) {
       theta[i] = mod(theta[i] + omega[i] * dt, profile.layers[i].period);
     }
-    const wx = windVec[0], wz = windVec[1];
-    for (let c = 0; c < 3; c++) {
-      const k = SHADOW_FACTORS[c] * dt / SHADOW_SCALES[c];
-      shadowShift[c][0] = mod(shadowShift[c][0] - wx * k, 1);
-      shadowShift[c][1] = mod(shadowShift[c][1] - wz * k, 1);
-    }
-    evo = mod(evo + dt * (runtimeFrame?.evolutionRateScale ?? 1), 1e6);
+    evo = mod(evo + dt * (runtimeFrame?.evolutionRateScale ?? 1), 8e3 / RISE_SPEED);
     if (params.weather === "thunderstorm") {
       if (simTime >= nextLightningAt) {
         lightningAge = 0;
@@ -4062,7 +3975,12 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   const { compFor, makeSnap } = createSkySnapshots({
     params,
     theta,
-    omega,
+    get timestamp() {
+      return simTime;
+    },
+    get light() {
+      return moonLighting().keyDir;
+    },
     get profile() {
       return profile;
     },
@@ -4077,7 +3995,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   });
   const bake = createSkyBakeSetup(gl, { get res() {
     return res;
-  }, params, compFor });
+  }, compFor });
   const { setupUnit, bindNoise } = bake;
   function bakeStage(unit, count) {
     const before = unit.stage.done;
@@ -4087,7 +4005,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   }
   function previewUnit(unit) {
     const snap = makeSnap(unit.index, params.quality, 0);
-    bakePxThisFrame += warmUpUnit(gl, unit, profile, snap, setupUnit);
+    bakePxThisFrame += warmUpUnit(gl, unit, snap, setupUnit);
     unit.snap = { ...snap, quality: "preview" };
     unit.fade = 1;
     unit.burstFade = false;
@@ -4113,7 +4031,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     if (snap.seed !== params.seed || snap.resolvedArchetype !== resolvedArchetype()) return true;
     if (Math.abs(snap.coverage - params.coverage) > 0.02) return true;
     if (Math.abs(snap.base - effectiveCloudBase()) > 25) return true;
-    return unit.index !== 0 && angleBetween(snap.sunW, sunW) > SUN_REBAKE_RAD;
+    return angleBetween(snap.sunW, sunW) > SUN_REBAKE_RAD || snap.refAltitude !== params.refAltitudeM || Math.abs(snap.atmosphere[2] - params.nightFactor) > 0.03 || Math.abs(snap.atmosphere[1] - params.overcast) > 0.02 || Math.abs(snap.atmosphere[0] - (params.haze + 2 * params.fogBoost)) > 0.02;
   }
   const fades = createSkyFade({
     get profile() {
@@ -4184,11 +4102,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
     const dt = frameClock.frameDelta(dtSec, nowSec);
     advanceClocks(dt);
-    if (!params.cloudsEnabled && ready) {
-      recordStats();
-      bakeMs = nowMs() - started;
-      return;
-    }
     let saved = null;
     try {
       saved = saveGL(gl);
@@ -4197,21 +4110,18 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       gl.bindVertexArray(res.vao);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, null);
+      if (!matchesAtmosphere(res.air.view, sunW[1], params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor)) {
+        updateAtmosphere(gl, res, makeSnap(0, params.quality, 0), false);
+      }
       bindNoise();
       if (cold || presetChanged || compositionDirty) {
-        if (compositionDirty) {
-          theta[0] = 0;
-          theta[1] = 0;
-          theta[2] = 0;
-          theta[3] = 0;
-        }
         previewAll();
         cold = false;
         presetChanged = false;
         compositionDirty = false;
       } else if (pendingPreviews.length) {
         previewUnit(res.units[pendingPreviews.shift()]);
-      } else {
+      } else if (params.cloudsEnabled || fades.isTransitioning()) {
         fades.updateFades(dt);
         fades.scheduleChanges();
         fades.runBakes(dt);
@@ -4253,9 +4163,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     },
     get windVec() {
       return windVec;
-    },
-    get shadowShift() {
-      return shadowShift;
     },
     get lightning() {
       return lightning;
@@ -4368,6 +4275,12 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       layerTextures: [0, 1, 2, 3].map((i) => displayTexture(i)),
       shadowTexture: displayTexture(SHADOW_UNIT),
       layerShifts: [0, 1, 2, 3].map(layerShift),
+      banks: res?.units.map((u) => u && {
+        fade: u.fade,
+        previous: u.A.snapshot?.bakedPhase,
+        current: u.B.snapshot?.bakedPhase,
+        timestamp: u.B.snapshot?.timestamp
+      }),
       activeBakeLayer,
       tilesDone: unit && unit.stage ? unit.stage.done : 0,
       tileCount: unit ? unit.totalTiles : 0,
@@ -4413,7 +4326,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     drawLayerMapsDebug,
     getEnvironmentState,
     getEnvironmentFrame,
-    getProfile: () => profile,
+    getProfile: () => res?.profile ?? profile,
     isTransitioning,
     getSunDirection,
     getPaletteColors,
@@ -4423,14 +4336,15 @@ function assembleSkyBase(gl, options, profile, initialResources) {
 }
 
 // src/scenery/ground-meadow-terrain.ts
+var MEADOW_EYE_HEIGHT = 2.18;
 var GRASS_COUNTS = Object.freeze({
   lite: 12e3,
-  balanced: 24e3,
+  balanced: 14200,
   high: 4e4
 });
 var RIBBON_COUNTS = Object.freeze({
   lite: 4e3,
-  balanced: 6400,
+  balanced: 4600,
   high: 8800
 });
 var LAKE_ZC = -520;
@@ -4531,7 +4445,13 @@ function createAlpineHeightfield() {
       const wz = b / (a + b + 1e-6);
       const dd = (s - 1) * (hw * (1 - wz) + LAKE_HL * wz);
       const frontMask = smoothstep(-360, -130, z) * (1 - smoothstep(220, 760, Math.abs(x)));
-      const meadowRise = 2.4 * smoothstep(0, 18, dd) + 23 * Math.pow(smoothstep(0, 225, dd), 1.42) * (0.42 + 0.58 * frontMask) + 64 * (1 - Math.exp(-Math.max(dd - 190, 0) / 680)) * (1 - 0.72 * frontMask);
+      const slope = 1 - smax(1 - dd / 225, 0, 0.035);
+      const grade = lerp(
+        Math.pow(smoothstep(0, 225, dd), 1.42),
+        slope * (1 + 0.16 * (1 - slope)),
+        frontMask * smoothstep(18, 76, dd)
+      );
+      const meadowRise = 2.4 * smoothstep(0, 18, dd) + 23 * grade * (0.42 + 0.58 * frontMask) + 64 * (1 - Math.exp(-Math.max(dd - 190, 0) / 680)) * (1 - 0.72 * frontMask);
       const shoulder = (1.6 * Math.sin(x * 0.024 - 0.5) + 0.9 * Math.cos(x * 0.052 + z * 0.018)) * smoothstep(4, 34, Math.hypot(x, z)) * frontMask;
       const roll = (fbm2D(nz2, x * 85e-4 + 1.4, z * 85e-4 - 0.8, 3) * 2.2 + fbm2D(nz3, x * 0.028, z * 0.028, 2) * 0.45) * smoothstep(8, 52, dd);
       h = meadowRise + roll + shoulder;
@@ -4615,14 +4535,16 @@ function createAlpineHeightfield() {
   return { H, normalAt, lakeS, lakeCx, lakeHw };
 }
 function* buildTerrainMeshSteps(gl, hf) {
-  const NA = 340;
-  const WARP = 0.44;
+  const NA = 448;
+  const extent = 100 * DEG;
+  const ridge = new Float32Array(NA + 1);
+  const eyeY = hf.H(0, 0) + MEADOW_EYE_HEIGHT;
   const th = new Float64Array(NA + 1);
   const sn = new Float64Array(NA + 1);
   const cs = new Float64Array(NA + 1);
   for (let j = 0; j <= NA; j++) {
     const u = j / NA * 2 - 1;
-    th[j] = Math.PI * (WARP * u + (1 - WARP) * u * u * u);
+    th[j] = extent * u;
     sn[j] = Math.sin(th[j]);
     cs[j] = Math.cos(th[j]);
   }
@@ -4647,6 +4569,7 @@ function* buildTerrainMeshSteps(gl, hf) {
       pos[o * 3 + 1] = h;
       pos[o * 3 + 2] = z;
       hgt[o] = h;
+      if (r > 820) ridge[j] = Math.max(ridge[j], (h + eyeY) / r);
     }
     if (i % 8 === 7 || i === NR - 1) yield "meadow terrain heights";
   }
@@ -4656,8 +4579,8 @@ function* buildTerrainMeshSteps(gl, hf) {
     const i0 = Math.max(0, i - 1), i1 = Math.min(NR - 1, i + 1);
     const ia = Math.max(0, i - 2), ib = Math.min(NR - 1, i + 2);
     for (let j = 0; j < NC; j++) {
-      const jm = j === 0 ? NA - 1 : j - 1;
-      const jp = j === NA ? 1 : j + 1;
+      const jm = Math.max(0, j - 1);
+      const jp = Math.min(NA, j + 1);
       const o = i * NC + j;
       const a = (i * NC + jm) * 3, b = (i * NC + jp) * 3;
       const c = (i0 * NC + j) * 3, d = (i1 * NC + j) * 3;
@@ -4670,9 +4593,8 @@ function* buildTerrainMeshSteps(gl, hf) {
       nor[o * 3] = nx / l;
       nor[o * 3 + 1] = ny / l;
       nor[o * 3 + 2] = nz / l;
-      const ja = (j - 2 + NA) % NA, jb = (j + 2) % NA;
-      let dth = Math.abs(th[jb] - th[ja]);
-      if (dth > Math.PI) dth = TAU - dth;
+      const ja = Math.max(0, j - 2), jb = Math.min(NA, j + 2);
+      const dth = th[jb] - th[ja];
       const sp = Math.max(radii[ib] - radii[ia], radii[i] * dth) * 0.5;
       const avg = (hgt[ia * NC + j] + hgt[ib * NC + j] + hgt[i * NC + ja] + hgt[i * NC + jb]) * 0.25;
       ao[o] = clamp(1 - (avg - hgt[o]) / Math.max(sp, 0.6) * 1.45, 0.36, 1);
@@ -4681,8 +4603,8 @@ function* buildTerrainMeshSteps(gl, hf) {
   }
   const idx = new Uint32Array((NR - 1) * NA * 6);
   let k = 0;
-  for (let i = 0; i < NR - 1; i++) {
-    for (let j = 0; j < NA; j++) {
+  for (let j = 0; j < NA; j++) {
+    for (let i = 0; i < NR - 1; i++) {
       const a = i * NC + j, b = a + 1, c = a + NC, d = c + 1;
       idx[k++] = a;
       idx[k++] = b;
@@ -4714,14 +4636,27 @@ function* buildTerrainMeshSteps(gl, hf) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
   gl.bindVertexArray(null);
-  return { vao, count: idx.length, buffers: [vboPos, vboNor, vboAO, ibo] };
+  return {
+    vao,
+    count: idx.length,
+    buffers: [vboPos, vboNor, vboAO, ibo],
+    skyline: { ridge, sn, cs },
+    visibleRange(camera) {
+      const { pitch, yaw } = camera;
+      const half = Math.atan2(camera.tanHalfX, Math.cos(pitch) - Math.abs(Math.sin(pitch)) * camera.tanHalfY);
+      const first = clamp(Math.floor((yaw - half + extent) * NA / (2 * extent)) - 1, 0, NA);
+      const last = clamp(Math.ceil((yaw + half + extent) * NA / (2 * extent)) + 1, first, NA);
+      const stride = (NR - 1) * 6;
+      return { count: (last - first) * stride, offset: first * stride * Uint32Array.BYTES_PER_ELEMENT };
+    }
+  };
 }
 function buildBladeTemplate(gl, bladeCount) {
   const verts = [];
   const subs = [];
   const indices = [];
-  const hs = [0, 0.34, 0.68, 1];
-  const bends = [0, 0.08, 0.24, 0.44];
+  const tall = [[0, 0], [0.34, 0.08], [0.68, 0.24]];
+  const short = [[0, 0], [0.58, 0.18]];
   const subAngles = bladeCount === 3 ? [0, 1.05, 2.15] : [0];
   const subHeights = bladeCount === 3 ? [1, 0.86, 0.72] : [1];
   const subOffsets = bladeCount === 3 ? [-0.6, 0.55, 0.05] : [0];
@@ -4732,17 +4667,18 @@ function buildBladeTemplate(gl, bladeCount) {
     const subH = subHeights[b];
     const subOff = subOffsets[b];
     const bendSign = bendSigns[b];
-    for (let s = 0; s < 3; s++) {
-      verts.push(-0.5, hs[s], bends[s] * bendSign, subYaw);
-      subs.push(subH, subOff);
-      verts.push(0.5, hs[s], bends[s] * bendSign, subYaw);
-      subs.push(subH, subOff);
+    for (const [height, bend] of b === 0 ? tall : short) {
+      const i = verts.length / 4;
+      const plume = 1.5 * Math.sin(clamp((height - 0.62) / 0.38, 0, 1) * Math.PI);
+      const taper = bladeCount === 1 ? lerp(1 - 0.65 * height, plume, smoothstep(0.62, 0.72, height)) : (1 - height) ** 0.74;
+      verts.push(-0.5 * taper, height, bend * bendSign, subYaw, 0.5 * taper, height, bend * bendSign, subYaw);
+      subs.push(subH, subOff, subH, subOff);
+      if (i > baseV) indices.push(i - 2, i - 1, i, i - 1, i + 1, i);
     }
-    verts.push(0, hs[3], bends[3] * bendSign, subYaw);
+    const tip = verts.length / 4;
+    verts.push(0, 1, 0.44 * bendSign, subYaw);
     subs.push(subH, subOff);
-    indices.push(baseV + 0, baseV + 1, baseV + 2, baseV + 1, baseV + 3, baseV + 2);
-    indices.push(baseV + 2, baseV + 3, baseV + 4, baseV + 3, baseV + 5, baseV + 4);
-    indices.push(baseV + 4, baseV + 5, baseV + 6);
+    indices.push(tip - 2, tip - 1, tip);
   }
   const vboVert = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vboVert);
@@ -4759,20 +4695,15 @@ function buildGrassInstances(gl, hf, totalCount, mainTpl, accentTpl) {
   const accentCount = Math.max(120, Math.round(totalCount * 0.05));
   const mainCount = totalCount - accentCount;
   const rng = mulberry32(8191);
-  function fillBatch(count, isAccent) {
+  function fillBatch(count) {
     const posData = new Float32Array(count * 4);
     const metaData = new Float32Array(count * 4);
-    const nearShare = isAccent ? 0.58 : 0.54;
-    const nearN = Math.floor(count * nearShare);
     let placed = 0;
-    let attempts = 0;
-    while (placed < count && attempts < count * 5) {
-      attempts++;
-      const isNear = placed < nearN;
-      const uR = rng();
-      const r = isNear ? 0.9 + Math.pow(uR, 0.66) * 19.1 : 16 + Math.pow(uR, 0.85) * 48;
+    for (let i = 0; i < count; ++i) {
+      const uR = (i + rng()) / count;
+      const r = 5.8 + 102.2 * uR / (1 + 5 * (1 - uR));
       const uA = rng() * 2 - 1;
-      const az = (0.72 * uA + 0.28 * uA * uA * uA) * 102 * DEG;
+      const az = (0.45 * uA + 0.55 * uA ** 9) * 90 * DEG;
       const x = r * Math.sin(az);
       const z = -r * Math.cos(az);
       const y = hf.H(x, z);
@@ -4781,7 +4712,7 @@ function buildGrassInstances(gl, hf, totalCount, mainTpl, accentTpl) {
       if (n[1] < 0.7) continue;
       const seed = rng();
       const yaw = rng() * TAU;
-      const hScale = isNear ? 0.42 + rng() * 0.38 : 0.46 + rng() * 0.42;
+      const hScale = (0.32 + rng() * 0.36) * (1 + 0.3 * smoothstep(13, 42, r));
       const o = placed * 4;
       posData[o] = x;
       posData[o + 1] = y;
@@ -4820,8 +4751,8 @@ function buildGrassInstances(gl, hf, totalCount, mainTpl, accentTpl) {
     gl.bindVertexArray(null);
     return { vao, count: batch.count, indexCount: tpl.indexCount, buffers: [vboPos, vboMeta] };
   }
-  const mainBatch = fillBatch(mainCount, false);
-  const accentBatch = fillBatch(accentCount, true);
+  const mainBatch = fillBatch(mainCount);
+  const accentBatch = fillBatch(accentCount);
   return {
     main: makeInstVao(mainTpl, mainBatch),
     accent: makeInstVao(accentTpl, accentBatch),
@@ -4829,11 +4760,11 @@ function buildGrassInstances(gl, hf, totalCount, mainTpl, accentTpl) {
   };
 }
 function buildMeadowRibbonTemplate(gl) {
-  const segs = 12;
+  const segs = 6;
   const verts = [];
   const indices = [];
-  const peakRaw = [0.56, 0.88, 0.78, 1.04, 0.84, 1.08, 0.92, 1.05, 0.82, 0.94, 0.76, 0.52];
-  const valleyRaw = [0, 0.18, 0.24, 0.22, 0.28, 0.24, 0.3, 0.22, 0.26, 0.22, 0.18, 0.14, 0];
+  const peakRaw = [0.67, 0.95, 0.84, 1.08, 0.89, 0.62];
+  const valleyRaw = [0, 0.18, 0.24, 0.3, 0.22, 0.18, 0];
   for (let i = 0; i <= segs; i++) {
     const u = i / segs;
     const x = u - 0.5;
@@ -4876,7 +4807,7 @@ function buildRibbonInstances(gl, hf, totalCount, tpl) {
   const posData = new Float32Array(totalCount * 4);
   const metaData = new Float32Array(totalCount * 4);
   const kindData = new Float32Array(totalCount);
-  const nearSlopeTarget = Math.floor(totalCount * 0.68);
+  const nearSlopeTarget = Math.floor(totalCount * 0.53);
   const shoreReedTarget = Math.floor(totalCount * 0.18);
   const farShoreTarget = totalCount - nearSlopeTarget - shoreReedTarget;
   let placed = 0;
@@ -4885,7 +4816,7 @@ function buildRibbonInstances(gl, hf, totalCount, tpl) {
   while (zonePlaced < nearSlopeTarget && attempts < nearSlopeTarget * 8) {
     attempts++;
     const uR = rng();
-    const r = 14 + Math.pow(uR, 0.76) * 242;
+    const r = 22 + Math.pow(uR, 0.77) * 234;
     const uA = rng() * 2 - 1;
     const wideWing = rng() < 0.18;
     const maxDeg = wideWing ? 94 : 64;
@@ -4898,8 +4829,8 @@ function buildRibbonInstances(gl, hf, totalCount, tpl) {
     const n = hf.normalAt(x, z, 0.8);
     if (n[1] < 0.64) continue;
     const tDist = smoothstep(16, 220, r);
-    const w = lerp(1.95, 4.9, tDist) * (0.76 + rng() * 0.52);
-    const h = lerp(0.56, 1.18, tDist) * (0.76 + rng() * 0.52);
+    const w = lerp(1.31, 3.3, tDist) * (0.76 + rng() * 0.52);
+    const h = lerp(0.43, 0.78, tDist) * (0.76 + rng() * 0.52);
     const o = placed * 4;
     posData[o] = x;
     posData[o + 1] = y;
@@ -4945,18 +4876,20 @@ function buildRibbonInstances(gl, hf, totalCount, tpl) {
   zonePlaced = 0;
   while (zonePlaced < farShoreTarget && attempts < farShoreTarget * 24) {
     attempts++;
-    const x = (rng() * 2 - 1) * 860;
-    const z = -340 - Math.pow(rng(), 0.74) * 760;
+    const x = (rng() * 2 - 1) * 565;
+    const z = -375 - Math.pow(rng(), 0.75) * 600;
     const s = hf.lakeS(x, z);
-    if (s < 1.004) continue;
-    if (z > -320 && Math.abs(x) < 250) continue;
+    if (s < 1.004 || s > 1.24) continue;
+    const grove = fbm2D(nzShore, x * 0.017, z * 0.021, 2);
+    const fringe = grove < -0.23 || s - 1 > 0.12 + grove * 0.27;
+    if (fringe && s > 1.047) continue;
     const y = hf.H(x, z);
     if (y < 0.12 || y > 58) continue;
     const n = hf.normalAt(x, z, 1.4);
     if (n[1] < 0.6) continue;
-    const shoreBoost = smoothstep(1.22, 1.02, s);
-    const w = lerp(5.4, 9.6, shoreBoost) * (0.75 + rng() * 0.55);
-    const h = lerp(2, 4.4, shoreBoost) * (0.75 + rng() * 0.55);
+    const stand = smoothstep(-0.23, 0.56, grove);
+    const w = (fringe ? 10 : lerp(8, 16, stand)) * (0.7 + rng() * 0.6);
+    const h = (fringe ? 2.8 : lerp(5, 17, stand)) * (0.6 + rng() * 0.75);
     const o = placed * 4;
     posData[o] = x;
     posData[o + 1] = y;
@@ -4966,7 +4899,7 @@ function buildRibbonInstances(gl, hf, totalCount, tpl) {
     metaData[o + 1] = n[2];
     metaData[o + 2] = w;
     metaData[o + 3] = h;
-    kindData[placed] = 2;
+    kindData[placed] = fringe ? 0 : 2;
     placed++;
     zonePlaced++;
   }
@@ -4997,32 +4930,17 @@ function buildRibbonInstances(gl, hf, totalCount, tpl) {
   gl.bindVertexArray(null);
   return { vao, count: placed, indexCount: tpl.indexCount, buffers: [vboPos, vboMeta, vboKind] };
 }
-function buildLakeMesh(gl) {
-  const NX = 44, NZ = 44;
-  const x0 = -500, x1 = 460, z0 = -860, z1 = -180;
-  const pos = new Float32Array((NX + 1) * (NZ + 1) * 3);
-  let p = 0;
-  for (let iz = 0; iz <= NZ; iz++) {
-    const z = lerp(z0, z1, iz / NZ);
-    for (let ix = 0; ix <= NX; ix++) {
-      pos[p++] = lerp(x0, x1, ix / NX);
-      pos[p++] = 0;
-      pos[p++] = z;
-    }
-  }
-  const idx = new Uint16Array(NX * NZ * 6);
-  let k = 0;
-  const row = NX + 1;
-  for (let iz = 0; iz < NZ; iz++) {
-    for (let ix = 0; ix < NX; ix++) {
-      const a = iz * row + ix, b = a + 1, c = a + row, d = c + 1;
-      idx[k++] = a;
-      idx[k++] = c;
-      idx[k++] = b;
-      idx[k++] = b;
-      idx[k++] = c;
-      idx[k++] = d;
-    }
+function buildLakeMesh(gl, skyline) {
+  const { ridge, sn, cs } = skyline;
+  const first = Math.floor(ridge.length * 0.14);
+  const last = ridge.length - 1 - first;
+  const pos = new Float32Array((last - first + 1) * 6);
+  const idx = new Uint16Array((last - first) * 6);
+  for (let j = first; j <= last; j++) {
+    const i = j - first;
+    pos.set([160 * sn[j], -160 * cs[j], ridge[j], 980 * sn[j], -980 * cs[j], ridge[j]], i * 6);
+    const a = 2 * i;
+    if (j < last) idx.set([a, a + 1, a + 2, a + 2, a + 1, a + 3], i * 6);
   }
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
@@ -5116,19 +5034,23 @@ function buildBirdFlock(gl, count = 28) {
 }
 
 // src/scenery/ground-meadow-shaders.ts
+var MEADOW_WIND = `
+// Shared broad rolling wind-gust field driven directly by sky-base uWindVec.
+float meadowWindWave(vec2 xz, vec4 windVec) {
+  float spd = windVec.z;
+  float t = windVec.w;
+  vec2 wDir = spd > 0.05 ? windVec.xy / spd : vec2(0.85, -0.52);
+  vec2 perp = vec2(-wDir.y, wDir.x);
+  float along = dot(xz, wDir);
+  float across = dot(xz, perp);
+  float warp = mVnoise(xz * 0.035 - wDir * t * 0.08) * 3.4;
+  float w1 = sin(along * 0.145 - t * (0.85 + spd * 0.24) + warp);
+  float w2 = sin(along * 0.062 + across * 0.048 - t * (0.45 + spd * 0.13) + 1.7);
+  return clamp(0.5 + 0.34 * w1 + 0.22 * w2, 0.0, 1.0);
+}
+`;
 var MEADOW_COMMON_GLSL = `
-float mHash(vec2 p) {
-  uvec2 q = uvec2(ivec2(floor(p)) + ivec2(16777216)) * uvec2(1597334673u, 3812015801u);
-  uint n = (q.x ^ q.y) * 1597334673u;
-  return float(n >> 8u) * (1.0 / 16777216.0);
-}
-float mVnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = p - i;
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mHash(i), mHash(i + vec2(1.0, 0.0)), u.x),
-             mix(mHash(i + vec2(0.0, 1.0)), mHash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
+${GALLERY_LIGHT}
 float mFbm2(vec2 p) {
   float s = 0.0, a = 0.5;
   for (int i = 0; i < 4; ++i) {
@@ -5146,7 +5068,7 @@ float mFbm2Lo(vec2 p) {
 }
 float lakeS(vec2 p) {
   float cx = -28.0 + 72.0 * sin(p.y * 0.0046) + 28.0 * cos(p.y * 0.0092 + 0.7);
-  float hw = 245.0 + 95.0 * smoothstep(-230.0, -520.0, p.y) - 55.0 * smoothstep(-640.0, -840.0, p.y)
+  float hw = 245.0 + 95.0 * smoothstep(230.0, 520.0, -p.y) - 55.0 * smoothstep(640.0, 840.0, -p.y)
            + 24.0 * sin(p.y * 0.013 + 1.1);
   float dx = abs(p.x - cx) / hw;
   float dz = abs(p.y + 520.0) / 290.0;
@@ -5162,10 +5084,10 @@ float lakeDepth(vec2 p) {
 vec3 meadowPatchColor(vec2 xz) {
   float pMacro = mFbm2Lo(xz * 0.024 + vec2(4.2, -7.1));
   float pMid = mFbm2Lo(xz * 0.095 + vec2(-13.4, 6.8));
-  float pDry = smoothstep(0.62, 0.85, mFbm2Lo(xz * 0.036 + vec2(22.1, 14.5)));
-  vec3 deepHollow = vec3(0.036, 0.082, 0.028);
-  vec3 highlandGreen = vec3(0.078, 0.138, 0.042);
-  vec3 sunlitOlive = vec3(0.148, 0.184, 0.052);
+  float pDry = smoothstep(0.61, 0.79, pMacro * 0.72 + pMid * 0.28);
+  vec3 deepHollow = vec3(0.019, 0.060, 0.037);
+  vec3 highlandGreen = vec3(0.044, 0.124, 0.058);
+  vec3 sunlitOlive = vec3(0.113, 0.170, 0.063);
   vec3 mutedSage = vec3(0.105, 0.136, 0.072);
   vec3 ochreDry = vec3(0.225, 0.172, 0.062);
   vec3 col = mix(deepHollow, highlandGreen, smoothstep(0.22, 0.72, pMacro));
@@ -5199,42 +5121,17 @@ vec3 applySeasonMeadow(vec3 col, vec2 xz, float tipFactor) {
   }
   return c;
 }
-// Shared broad rolling wind-gust field driven directly by sky-base uWindVec.
-float meadowWindWave(vec2 xz, vec4 windVec) {
-  float spd = windVec.z;
-  float t = windVec.w;
-  vec2 wDir = spd > 0.05 ? windVec.xy / spd : vec2(0.85, -0.52);
-  vec2 perp = vec2(-wDir.y, wDir.x);
-  float along = dot(xz, wDir);
-  float across = dot(xz, perp);
-  float warp = mVnoise(xz * 0.035 - wDir * t * 0.08) * 3.4;
-  float w1 = sin(along * 0.145 - t * (0.85 + spd * 0.24) + warp);
-  float w2 = sin(along * 0.062 + across * 0.048 - t * (0.45 + spd * 0.13) + 1.7);
-  return clamp(0.5 + 0.34 * w1 + 0.22 * w2, 0.0, 1.0);
-}
-// Procedural expanding concentric raindrop rings on water surfaces (zero extra draw calls).
-vec2 rainRippleLayer(vec2 p, float scale, float t, float seedOff) {
-  vec2 gp = p * scale;
-  vec2 cell = floor(gp);
-  vec2 f = fract(gp);
-  vec2 acc = vec2(0.0);
-  for (int dy = -1; dy <= 1; ++dy) {
-    for (int dx = -1; dx <= 1; ++dx) {
-      vec2 nb = cell + vec2(float(dx), float(dy));
-      float h1 = mHash(nb + seedOff);
-      float h2 = mHash(nb * 1.37 + seedOff + 19.3);
-      float phase = fract(t * (1.25 + 0.75 * h1) + h2);
-      vec2 center = vec2(dx, dy) + vec2(0.22 + 0.56 * h1, 0.22 + 0.56 * h2);
-      vec2 dv = f - center;
-      float d = length(dv);
-      float rad = phase * 0.46;
-      float ring = d - rad;
-      float env = exp(-ring * ring * 140.0) * (1.0 - phase) * smoothstep(0.0, 0.10, phase);
-      float wave = cos(ring * 36.0) * env;
-      acc += (dv / max(d, 0.015)) * wave;
-    }
-  }
-  return acc;
+${MEADOW_WIND}
+// Keep the outer ripple inside its cell, so a single lookup suffices.
+vec2 rainRipple(vec2 p, float t) {
+  vec2 cell = floor(p);
+  vec2 seed = vec2(mHash(cell), mHash(cell + 17.0));
+  float phase = fract(t * (1.25 + 0.75 * seed.x) + seed.y);
+  vec2 delta = fract(p) - 0.5 - (seed - 0.5) * 0.24;
+  float d = length(delta);
+  float ring = d - phase * 0.34;
+  float env = (1.0 - phase) * smoothstep(0.0, 0.13, phase) * (1.0 - smoothstep(0.30, 0.38, d));
+  return (delta / max(d, 0.015)) * (cos(ring * 36.0) * exp(-ring * ring * 122.0) * env);
 }
 `;
 var TERRAIN_VS = `#version 300 es
@@ -5267,6 +5164,18 @@ in vec3 vNormal;
 in float vAO;
 out vec4 oFrag;
 
+float meadowFibres(vec2 field, float footprint, float nearGrass) {
+  // Group the strands into soft fans. Fade each octave as its cells
+  // shrink below one pixel. Only the lighting moves with the wind.
+  float fan = mVnoise(field * vec2(116.0, 63.0)) - 0.5;
+  field.x += 0.0036 * fan - 0.14 * field.y;
+  float tuft = mVnoise(field * vec2(455.0, 168.0)) - 0.5;
+  float fibre = mVnoise(field * vec2(958.0, 452.0) + 0.56 * tuft) - 0.5;
+  float fine = 1.0 - smoothstep(0.55, 1.25, 958.0 * footprint);
+  float medium = 1.0 - smoothstep(0.55, 1.25, 455.0 * footprint);
+  return 0.13 * fan + (0.24 + 0.15 * nearGrass) * medium * tuft + 0.64 * fine * fibre;
+}
+
 vec3 bumpN(vec3 n, vec3 p, float h) {
   vec3 dpx = dFdx(p), dpy = dFdy(p);
   float dhx = dFdx(h), dhy = dFdy(h);
@@ -5281,158 +5190,97 @@ void main() {
   vec3 p = vWorld;
   vec3 ng = normalize(vNormal);
   float dist = length(p - uCamPos);
-  vec2 fw = fwidth(p.xz);
-  float fwm = max(max(fw.x, fw.y), 1e-4);
-  float detail = 1.0 - smoothstep(0.8, 7.0, fwm);
-  float y = p.y;
+  float wet = uWeatherEnv.x;
+  float winter = uWeatherEnv.y;
+  float night = uAtmosphereExt.z;
+  float storm = uAtmosphereExt.y;
 
-  float nA = mFbm2(p.xz * 0.0014 + vec2(3.1, -2.4));
-  float nB = mFbm2Lo(p.xz * 0.009 + vec2(-5.2, 8.7));
-  float nC = mFbm2(p.xz * 0.028 + vec2(y * 0.012, -y * 0.009));
-
-  // Craggy alpine granite & slate cliffs with strong geological strata bands and dark fracture streaks.
-  float strata = sin(y * 0.095 + nA * 10.0 + mFbm2Lo(p.xz * 0.0036) * 6.5) * (0.4 + 0.6 * nB);
-  vec3 rockDark = vec3(0.095, 0.102, 0.116);
-  vec3 rockSlate = vec3(0.165, 0.162, 0.165);
-  vec3 rockWarm = vec3(0.245, 0.210, 0.180);
-  vec3 rock = mix(rockDark, rockSlate, smoothstep(0.22, 0.65, nC));
-  rock = mix(rock, rockWarm, smoothstep(0.45, 0.85, nA + strata * 0.18) * 0.62);
-  rock *= 0.72 + 0.42 * mVnoise(vec2(p.x * 0.024 + p.z * 0.019, y * 0.011));
-  rock *= 0.88 + 0.14 * strata;
-
-  // Strong multi-scale relief bump on rocky mountain slopes so cliffs look carved, not smooth.
-  float hb = (mFbm2(p.xz * 0.045 + vec2(y * 0.026)) * 2.1 + strata * 0.38) * (0.25 + 0.75 * detail);
-
-  float wetness = uWeatherEnv.x;
-  float snowCov = uWeatherEnv.y;
-  float lightning = uWeatherEnv.w;
-
-  // Alpine snowfields & glaciers: snowline drops smoothly in snow/winter while leaving steep craggy granite cliffs exposed!
-  float snowLine = mix(395.0, 62.0, snowCov) + 195.0 * (nA - 0.5) + 75.0 * (nB - 0.5);
-  float gullyCatch = (1.0 - vAO) * 0.58 + smoothstep(0.55, 0.82, nC) * 0.16;
-  float snowHold = smoothstep(mix(0.56, 0.54, snowCov), mix(0.78, 0.74, snowCov), ng.y + gullyCatch);
-  float snowStrata = smoothstep(0.32, 0.72, nB + strata * 0.22);
-  float mtnSnow = smoothstep(snowLine - 60.0, snowLine + 110.0, y) * clamp(snowHold * (0.68 + 0.45 * snowStrata), 0.0, 1.0);
-  // Organic snow-dusted plateau & valley slopes during snow/winter (preserves rolling terrain & windswept dark patches).
-  float driftNoise = mFbm2Lo(p.xz * 0.016 + vec2(5.1, -3.4)) * 0.65 + nB * 0.35;
-  float plateauSnow = snowCov * smoothstep(0.56, 0.84, ng.y) * smoothstep(0.18, 1.4, y)
-                    * smoothstep(0.58 - snowCov * 0.48, 0.92 - snowCov * 0.34, driftNoise);
-  float snow = clamp(max(mtnSnow, plateauSnow * 0.86), 0.0, 1.0);
-
-  // Scree & talus aprons below cliffs and above open alpine pasture belt.
-  float scree = smoothstep(0.48, 0.80, ng.y)
-              * smoothstep(145.0, 265.0, y) * (1.0 - smoothstep(snowLine - 15.0, snowLine + 100.0, y));
-  vec3 screeCol = vec3(0.24, 0.235, 0.225) * (0.82 + 0.28 * mVnoise(p.xz * 0.38) * detail);
-
-  // Tier 3: Open sweeping highland + far-valley alpine meadow carpet calibrated to match instanced grass tufts & ribbons!
-  // Reaches cleanly down to the shoreline (y ~ 0.1m) and across richly textured open far-shore alpine hills (y ~ 265m).
-  float meadowMask = (1.0 - smoothstep(155.0, 275.0, y))
-                   * smoothstep(0.56, 0.76, ng.y)
-                   * smoothstep(0.04, 1.15, y);
-  vec3 basePatch = meadowPatchColor(p.xz);
-  // Match integrated shadowed-canopy luminance of near hero grass tufts so the 30\u201365m handoff never jumps brighter/flatter!
-  float farHill = smoothstep(235.0, 540.0, dist);
-  vec3 canopyTip = vec3(0.168, 0.192, 0.056);
-  vec3 nearMeadowCol = mix(basePatch * 0.80, mix(basePatch * 0.96, canopyTip * 0.88, 0.16), smoothstep(10.0, 52.0, dist));
-
-  // Rich 3-scale open alpine pasture, heather & bilberry mottling on far-shore hills (ZERO bare clay, ZERO conifer stamps!).
-  float farBroad = mFbm2(p.xz * 0.0068 + vec2(-9.2, 4.7));
-  float farMed = mFbm2(p.xz * 0.022 + vec2(15.4, -11.8));
-  float farHeather = smoothstep(0.54, 0.82, mFbm2Lo(p.xz * 0.015 + vec2(-3.8, 19.2)));
-  float farShrubCushion = smoothstep(0.52, 0.78, mFbm2Lo(p.xz * 0.048 + vec2(7.6, -13.1)));
-  vec3 farEmerald = vec3(0.038, 0.084, 0.032);
-  vec3 farOlive = vec3(0.096, 0.134, 0.042);
-  vec3 farFescue = vec3(0.152, 0.140, 0.048);
-  vec3 farHeath = vec3(0.058, 0.082, 0.038);
-  vec3 farMeadowCol = mix(farEmerald, farOlive, smoothstep(0.24, 0.76, farBroad));
-  farMeadowCol = mix(farMeadowCol, farFescue, farHeather * 0.50);
-  farMeadowCol = mix(farMeadowCol, farHeath, farShrubCushion * 0.42);
-  farMeadowCol *= mix(0.78, 1.22, farMed);
-  vec3 meadowCol = mix(nearMeadowCol, farMeadowCol, farHill);
-  meadowCol = applySeasonMeadow(meadowCol, p.xz, 0.35);
-  // Subtle soil depth directly underfoot (< 9m) where near hero tufts densely cover the ground.
-  float underFoot = 1.0 - smoothstep(2.0, 10.5, dist);
-  meadowCol *= mix(1.0, 0.78, underFoot * 0.55);
-
-  // Multi-octave anisotropic grass-grain micro-texture & directional wind-gust waves (near slope AND far valley hills!).
-  float spd = uWindVec.z;
-  vec2 wDir = spd > 0.05 ? uWindVec.xy / spd : vec2(0.85, -0.52);
-  vec2 wPerp = vec2(-wDir.y, wDir.x);
-  float uAlong = dot(p.xz, wDir);
-  float uAcross = dot(p.xz, wPerp);
-  float fineFade = 1.0 - smoothstep(0.30, 2.8, fwm);
-  float midFade = 1.0 - smoothstep(1.6, 18.0, fwm);
-  float farFade = 1.0 - smoothstep(5.0, 28.0, fwm);
-  float grassGrainFine = mVnoise(vec2(uAlong * 0.55, uAcross * 2.25)) * 0.60
-                       + mVnoise(vec2(uAlong * 1.55 + 7.1, uAcross * 5.2 - 3.3)) * 0.40;
-  float grassClumpMid = mFbm2Lo(vec2(uAlong * 0.085, uAcross * 0.18) + vec2(3.7, -9.2));
-  float grassTuftFar = mFbm2Lo(vec2(uAlong * 0.028, uAcross * 0.075) + vec2(-8.4, 5.1));
-  float grainShade = mix(0.80, 1.20, grassClumpMid) * mix(0.84, 1.16, grassTuftFar);
-  grainShade *= mix(1.0, 0.76 + 0.48 * grassGrainFine, fineFade * 0.90);
-  meadowCol *= grainShade;
-
-  float gust = meadowWindWave(p.xz, uWindVec);
-  float farGust = meadowWindWave(p.xz * 0.28 + vec2(14.0, -9.0), uWindVec);
-  float blendedGust = mix(gust, farGust, smoothstep(160.0, 620.0, dist));
-  float windAmt = clamp(spd / 14.0, 0.16, 1.0);
-  float sheenZone = smoothstep(12.0, 38.0, dist) * meadowMask * (1.0 - snow * 0.75);
-  meadowCol *= 1.0 + (blendedGust - 0.44) * 0.34 * windAmt * sheenZone;
-
-  // Organic mossy-bank shoreline with broken wet-pebble patches strictly at water level (no continuous grey outline!).
-  float pebblePatch = smoothstep(0.38, 0.76, mFbm2Lo(p.xz * 0.065 + vec2(2.3, -4.1)));
-  float shore = (1.0 - smoothstep(0.02, 0.52, y + (nB - 0.5) * 0.32)) * mix(0.28, 0.82, pebblePatch);
-  vec3 gravel = vec3(0.18, 0.19, 0.14) * (0.82 + 0.28 * mVnoise(p.xz * 1.8) * detail);
-  gravel *= mix(0.62, 1.0, smoothstep(-0.2, 0.45, y));
-
-  vec3 alb = rock;
-  alb = mix(alb, screeCol, scree * 0.80);
-  alb = mix(alb, meadowCol, meadowMask);
-  alb = mix(alb, gravel, shore);
-  alb = mix(alb, vec3(0.80, 0.85, 0.92), snow);
-  alb = mix(alb, vec3(0.04, 0.20, 0.23), smoothstep(0.0, -3.5, y) * 0.75);
-  // Rain wetness darkens porous rock, soil & turf smoothly (keeps snow bright).
-  float dryWet = wetness * (1.0 - snow * 0.90);
-  alb *= mix(1.0, 0.68, dryWet * 0.85);
-
-  // Anisotropic grass-grain normal perturbation on near & far meadow slopes + carved relief on rocky cliffs.
-  float grassBump = (grassGrainFine * 0.58 * fineFade + grassClumpMid * 0.82 * midFade + (farMed * 1.15 + grassTuftFar * 0.75) * farFade * farHill) * meadowMask * (1.0 - snow * 0.55);
-  float totalBump = hb * (1.0 - snow * 0.65) * (1.0 - meadowMask * 0.88) + grassBump * 0.85;
-  vec3 n = bumpN(ng, p, totalBump);
-  float cloudSh = sampleCloudShadow(p.xz);
-  float ndl = max(dot(n, uSunDir), 0.0);
-  float wrapDiff = clamp((dot(n, uSunDir) + 0.36) / 1.36, 0.0, 1.0);
-  float ao = mix(1.0, vAO, 0.84);
-
-  // Match grass tuft lighting on meadow slopes (wrap diffuse + warm sunlit SSS) so sunset slopes never drop to cold mud!
-  float diffTerm = mix(ndl, mix(ndl, wrapDiff, 0.50), meadowMask);
-  vec3 skyAmb = mix(uAmbientColor * 0.42, uAmbientColor * 1.04, 0.5 + 0.5 * n.y);
-  vec3 groundBounce = vec3(0.10, 0.11, 0.055) * max(-n.y * 0.5 + 0.5, 0.0) * (0.5 + 0.5 * cloudSh);
-  vec3 col = alb * (uSunColor * (diffTerm * cloudSh * 0.46) + skyAmb * ao * 0.76 + groundBounce * 0.28);
-
-  // Near & far meadow backlit translucency, wind-wave sheen & grazing rim light matching grass tips.
-  vec3 V = normalize(uCamPos - p);
-  float fresnelRim = pow(1.0 - max(dot(n, V), 0.0), 2.8);
-  float backView = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 2.4);
-  float sunBack = clamp(dot(-V, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-  vec3 meadowSSS = (vec3(0.22, 0.27, 0.055) * uSeasonTint.rgb) * uSunColor * (0.32 + 0.68 * backView) * (0.55 + 0.45 * blendedGust) * meadowMask * (1.0 - snow) * cloudSh * mix(0.28, 0.16, farHill);
-  col += meadowSSS * smoothstep(10.0, 34.0, dist);
-  col += uSunColor * meadowCol * sheenZone * (0.18 * blendedGust * windAmt + 0.20 * fresnelRim * sunBack) * cloudSh;
-
-  // Wet rain surface glossy Fresnel sky sheen on dark wet mid-to-far slopes & rocks (keeps underfoot soil dark).
-  if (dryWet > 0.01) {
-    float wetF = pow(1.0 - max(dot(n, V), 0.0), 3.4);
-    float wetRange = smoothstep(6.0, 26.0, dist);
-    col += uAmbientColor * (0.12 + 0.72 * wetF) * dryWet * wetRange * (0.35 + 0.65 * max(n.y, 0.0)) * 0.30;
+  // Slanted strata and gullies in metres. Use the same erosion field for
+  // the snow boundary, the cliff normals and the shadowed rock faces.
+  vec2 face = vec2(p.x + p.z * 0.39 + p.y * 0.46, p.y - p.z * 0.23);
+  // Skip six octaves under the meadow. Derivatives below stay outside
+  // this branch so neighbouring fragments agree along the timberline.
+  float erosion = 0.5, seam = 0.5;
+  if (p.y > 110.0) {
+    erosion = mFbm2(face * vec2(0.021, 0.009));
+    seam = mFbm2Lo(face * vec2(0.095, 0.031) + erosion * 4.0);
+  }
+  float mass = mFbm2Lo(p.xz * 0.003);
+  float crag = smoothstep(110.0, 315.0, p.y);
+  float relief = (erosion * 13.0 + seam * 2.3) * crag;
+  vec3 n = bumpN(ng, p, relief);
+  float line = mix(445.0, 95.0, winter) + 240.0 * (mass - 0.5) + 190.0 * (erosion - 0.5);
+  float hold = smoothstep(0.45, 0.90, n.y + 0.34 * (1.0 - vAO) + (seam - 0.5) * 0.64);
+  float snow = smoothstep(line - 74.0, line + 90.0, p.y) * hold;
+  vec3 alb = mix(vec3(0.046, 0.060, 0.092), vec3(0.204, 0.199, 0.191), erosion * 0.76 + seam * 0.24);
+  alb *= 0.65 + 0.64 * seam;
+  // Use angular coordinates about the fixed gallery eye. At grazing
+  // angles a metre of ground can project to a fraction of a pixel, while
+  // the upright fibres above it are still several pixels tall. The field
+  // stays anchored to the valley through camera pan and resize.
+  vec3 ray = (p - uCamPos) / dist;
+  vec2 field = vec2(2.0 * ray.x / max(1.0 - ray.z, 0.5), ray.y);
+  vec2 pixel = fwidth(field);
+  float footprint = max(pixel.x, pixel.y);
+  float groundSpan = length(fwidth(p.xz));
+  float pasture = (1.0 - crag) * smoothstep(0.5, 0.83, ng.y);
+  float nap = 0.0;
+  float nearGrass = 1.0 - smoothstep(20.0, 205.0, dist);
+  if (pasture > 0.0) {
+    float broad = mFbm2Lo(p.xz * 0.008 + 3.7);
+    float patchTone = (mVnoise(p.xz * vec2(0.102, 0.204)) - 0.5) * (1.0 - smoothstep(2.0, 6.0, groundSpan));
+    float gust = 0.0;
+    nap = meadowFibres(field, footprint, nearGrass);
+    vec3 hillside = mix(vec3(0.013, 0.059, 0.043), vec3(0.104, 0.166, 0.071),
+                        smoothstep(0.15, 0.84, broad + 0.24 * (mass - 0.5)));
+    if (nearGrass > 0.0) {
+      gust = (meadowWindWave(p.xz, uWindVec) - 0.5) * nearGrass * (1.0 - smoothstep(4.0, 16.0, groundSpan));
+      vec3 blades = mix(vec3(0.018, 0.064, 0.035), vec3(0.069, 0.139, 0.052), 0.5 + patchTone);
+      hillside = mix(hillside, blades * (0.46 + 0.32 * smoothstep(12.0, 147.0, dist)), nearGrass);
+    }
+    nap *= (0.44 + 0.60 * nearGrass) * (1.0 + 0.32 * gust);
+    hillside *= 0.94 + 0.34 * patchTone + 0.13 * mass + 0.22 * gust;
+    hillside = applySeasonMeadow(hillside, p.xz, 0.35);
+    float bank = smoothstep(0.04, 1.42, p.y + 0.55 * patchTone + 0.62 * nap);
+    alb = mix(alb, hillside * mix(0.54, 1.0, bank), pasture);
+    float drift = smoothstep(0.52 - winter * 0.45, 0.82 - winter * 0.56, broad + 0.15 * patchTone);
+    snow = max(snow, winter * drift * pasture) * (1.0 - 0.61 * nearGrass);
   }
 
-  // High-altitude & plateau snow bounce + subtle sheet-lightning flash illumination.
-  col += uSunColor * vec3(0.11, 0.12, 0.14) * snow * ndl * cloudSh;
-  if (lightning > 0.001) {
-    col += alb * vec3(0.55, 0.68, 0.96) * (lightning * (0.30 + 0.45 * max(n.y, 0.0)));
-  }
+  alb = mix(alb * (1.0 - 0.32 * wet), vec3(0.73, 0.81, 0.94), snow);
+  float sh = sampleCloudShadow(p.xz);
+  float key = max(dot(n, uSunDir), 0.0);
+  float ao = vAO * (0.52 + 0.48 * n.y);
+  float lowSun = 1.0 - smoothstep(0.16, 0.45, uSunDir.y);
+  float valley = 1.0 - smoothstep(65.0, 550.0, p.y);
+  // Cool open shade below the sun line. The highest snow catches the last
+  // direct light, even when the saddle is already in shadow.
+  float shelter = 1.0 - valley * lowSun * 0.69;
+  vec3 fill = mix(uAmbientColor, vec3(0.20, 0.26, 0.49), lowSun * 0.52 * (1.0 - night));
+  vec3 col = alb * (fill * (0.31 + 0.52 * ao) + uSunColor * (0.49 * key * sh * shelter));
+  col += uSunColor * (0.026 * snow * crag * sh * smoothstep(0.15, 0.84, n.y));
+  col += uAmbientColor * (0.034 * wet * (1.0 - snow) * smoothstep(10.0, 120.0, dist));
+  // Soft root shadow and a translucent, warm comb of backlit tips.
+  // Snow buries most of the pile, but preserves the relief underneath.
+  float grazing = 1.0 - abs(dot(ng, ray));
+  float velvet = pasture * (1.0 - 0.42 * snow);
+  col *= 1.0 + velvet * nap;
+  float back = max(dot(ray, uSunDir), 0.0);
+  float through = (0.38 + 0.62 * back * back * back) * nearGrass;
+  float tips = max(nap + 0.04, 0.0) * 0.105 * shelter
+             + through * max(0.0, 0.031 + 0.034 * lowSun + 0.14 * nap);
+  col += uSunColor * vec3(0.21, 0.30, 0.095) * uSeasonTint.rgb * sh
+       * (velvet * grazing * tips * (1.0 - snow));
+  col += vec3(0.55, 0.68, 0.96) * uWeatherEnv.w * alb;
+  col *= mix(vec3(1.0), vec3(0.55, 0.75, 1.06), night);
 
-  col = applyAerialPerspective(col, p, uCamPos);
-  oFrag = vec4(skyGrade(col), 1.0);
+  // Thin, broken inversion layer. Leave the upper rock facets clear.
+  float mist = smoothstep(570.0, 2050.0, dist) * exp(-max(p.y, 0.0) * 0.0055);
+  mist *= (0.09 + 0.12 * storm + 0.06 * lowSun) * (0.57 + mass);
+  col = mix(col, uGroundFog.rgb, mist);
+  vec3 air = applyAerialPerspective(col, p, uCamPos);
+  col = mix(air, col, (0.09 + 0.27 * crag) * (1.0 - uAtmosphereExt.x));
+  oFrag = vec4(galleryGrade(col), 1.0);
 }`;
 var GRASS_VS = `#version 300 es
 precision highp float;
@@ -5449,25 +5297,14 @@ uniform float uKind;       // 0.0 = main 3-blade tuft, 1.0 = taller golden dry s
 
 out vec3 vWorld;
 out vec3 vNormal;
-out vec3 vTerrainN;
+flat out vec3 vTerrainN;
 out float vH;
-out float vSide;
-out float vSeed;
-out float vGust;
-out float vKind;
+flat out float vSeed;
+flat out float vGust;
+flat out float vPatchTone;
 
-float gHash(vec2 p) {
-  uvec2 q = uvec2(ivec2(floor(p)) + ivec2(16777216)) * uvec2(1597334673u, 3812015801u);
-  uint n = (q.x ^ q.y) * 1597334673u;
-  return float(n >> 8u) * (1.0 / 16777216.0);
-}
-float gVnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = p - i;
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), u.x),
-             mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
+${GALLERY_NOISE}
+${MEADOW_WIND}
 
 void main() {
   vec3 root = aInstPos.xyz;
@@ -5475,31 +5312,24 @@ void main() {
   vec3 toCam = uCamPos - root;
   float dist = length(toCam);
 
-  // Tier 1 distance shaping with wide stochastic per-instance fade so zero hard cutoff edge ever appears:
-  // Near (0-20m): crisp lush curved blades.
-  // Mid (18-64m): smoothly widened blades + staggered per-instance fade overlapping deeply with Tier 2 meadow ribbons.
-  float widthBoost = mix(1.0, 2.75, smoothstep(14.0, 56.0, dist));
-  float fadeEnd = 34.0 + 30.0 * fract(seed * 17.31);
-  float farSink = 1.0 - smoothstep(fadeEnd - 14.0, fadeEnd, dist);
+  // Taper whole tufts into the fine pasture, staggering the last tips.
+  float fadeEnd = mix(53.0, 108.0, fract(seed * 17.31));
+  float farSink = 1.0 - smoothstep(15.0, fadeEnd, dist);
+  float widthBoost = (1.10 + 1.72 * smoothstep(12.0, 51.0, dist)) * sqrt(farSink);
   float h = aVert.y;
-  float side = aVert.x * 2.0;
+  float side = sign(aVert.x);
 
   float baseH = aInstMeta.w * aSub.x * (uKind > 0.5 ? 1.36 : 1.0) * farSink;
   float baseW = (uKind > 0.5 ? 0.025 : 0.048) * (0.84 + 0.34 * fract(seed * 7.13)) * widthBoost;
 
-  float taper = (uKind > 0.5)
-    ? mix(1.0 - 0.65 * h, 1.50 * sin(clamp((h - 0.62) / 0.38, 0.0, 1.0) * 3.14159), smoothstep(0.62, 0.72, h))
-    : pow(max(1.0 - h, 0.0), 0.74);
-  float halfW = baseW * taper * 0.5;
-
   // Cylindrical-twist + subtle view-facing yaw bias (~34%) so blades never collapse paper-thin edge-on.
   float rawYaw = aInstMeta.z + aVert.w;
-  float camYaw = atan(toCam.x, toCam.z);
-  float diffYaw = atan(sin(camYaw - rawYaw), cos(camYaw - rawYaw));
-  float yaw = rawYaw + diffYaw * 0.34;
-  float cy = cos(yaw), sy = sin(yaw);
-  vec3 right = vec3(cy, 0.0, -sy);
-  vec3 fwd = vec3(sy, 0.0, cy);
+  vec2 axis = vec2(sin(rawYaw), cos(rawYaw));
+  vec2 facing = normalize(toCam.xz);
+  axis *= dot(axis, facing) < 0.0 ? -1.0 : 1.0;
+  vec2 dir = normalize(mix(axis, facing, 0.34));
+  vec3 right = vec3(dir.y, 0.0, -dir.x);
+  vec3 fwd = vec3(dir.x, 0.0, dir.y);
 
   // Dual-frequency wind driven directly by sky-base.js uWindVec.
   float spd = uWindVec.z;
@@ -5507,11 +5337,7 @@ void main() {
   vec2 wDir = spd > 0.05 ? uWindVec.xy / spd : vec2(0.85, -0.52);
   vec2 wPerp = vec2(-wDir.y, wDir.x);
   float along = dot(root.xz, wDir);
-  float across = dot(root.xz, wPerp);
-  float warp = gVnoise(root.xz * 0.035 - wDir * t * 0.08) * 3.4;
-  float gust1 = sin(along * 0.145 - t * (0.85 + spd * 0.24) + warp);
-  float gust2 = sin(along * 0.062 + across * 0.048 - t * (0.45 + spd * 0.13) + 1.7);
-  float gust = clamp(0.5 + 0.34 * gust1 + 0.22 * gust2, 0.0, 1.0);
+  float gust = meadowWindWave(root.xz, uWindVec);
 
   float flutter = sin(t * (2.6 + spd * 0.28) + seed * 43.0 + along * 0.85) * 0.55
                 + sin(t * (4.7 + spd * 0.35) + seed * 19.3) * 0.45;
@@ -5523,7 +5349,7 @@ void main() {
   vec2 windDisp = wDir * (leanAmt * baseH * h2) + wPerp * (flutter * 0.035 * baseH * h2);
   float droop = (length(windDisp) + abs(naturalArc)) * 0.28 * h;
 
-  vec3 localPos = right * (aVert.x * halfW * 2.0 + aSub.y * 0.036)
+  vec3 localPos = right * (aVert.x * baseW + aSub.y * 0.036)
                 + fwd * naturalArc
                 + vec3(windDisp.x, baseH * h - droop - 0.035, windDisp.y);
   vec3 worldPos = root + localPos;
@@ -5535,10 +5361,10 @@ void main() {
   vNormal = bladeN;
   vTerrainN = tN;
   vH = h;
-  vSide = side;
   vSeed = seed;
   vGust = gust;
-  vKind = uKind;
+  // Colour belongs to the root, so it stays still as the tips sway.
+  vPatchTone = mVnoise(root.xz * 0.43);
   gl_Position = uViewProj * vec4(worldPos, 1.0);
 }`;
 var GRASS_FS = `#version 300 es
@@ -5554,12 +5380,12 @@ uniform vec3 uAmbientColor;
 
 in vec3 vWorld;
 in vec3 vNormal;
-in vec3 vTerrainN;
+flat in vec3 vTerrainN;
 in float vH;
-in float vSide;
-in float vSeed;
-in float vGust;
-in float vKind;
+flat in float vSeed;
+flat in float vGust;
+flat in float vPatchTone;
+uniform float uKind;
 out vec4 oFrag;
 
 void main() {
@@ -5568,16 +5394,16 @@ void main() {
   vec3 bN = normalize(vNormal);
   if (!gl_FrontFacing) bN = -bN;
   // Blend 65% terrain normal into blade normal so seams with rolling terrain vanish.
-  vec3 n = normalize(mix(bN, normalize(vTerrainN), 0.65));
+  vec3 n = normalize(mix(bN, vTerrainN, 0.65));
 
   // Root-to-tip AO (soft earthy shading at base, luminous tips).
-  float ao = mix(0.32, 1.0, pow(clamp(vH, 0.0, 1.0), 1.6));
-  vec3 basePatch = meadowPatchColor(vWorld.xz);
+  float ao = mix(0.47, 0.89, vH * vH);
+  vec3 basePatch = mix(vec3(0.016, 0.054, 0.032), vec3(0.065, 0.13, 0.049), vPatchTone);
   float bladeVar = 0.84 + 0.34 * fract(vSeed * 13.71);
-  vec3 tipTint = mix(vec3(0.18, 0.23, 0.062), vec3(0.28, 0.235, 0.075), fract(vSeed * 5.31));
+  vec3 tipTint = mix(vec3(0.085, 0.19, 0.079), vec3(0.21, 0.22, 0.089), fract(vSeed * 5.31));
   vec3 alb = mix(basePatch * 0.72, mix(basePatch * 1.24, tipTint, 0.40), smoothstep(0.15, 0.95, vH)) * bladeVar;
 
-  if (vKind > 0.5) {
+  if (uKind > 0.5) {
     vec3 dryStalk = vec3(0.25, 0.19, 0.068);
     vec3 goldenPlume = vec3(0.47, 0.35, 0.135);
     alb = mix(dryStalk, goldenPlume, smoothstep(0.55, 0.88, vH)) * (0.86 + 0.28 * fract(vSeed * 9.7));
@@ -5590,7 +5416,7 @@ void main() {
   float lightning = uWeatherEnv.w;
 
   // Frost & powdery snow dusting on upper grass blades in snow/winter.
-  float frostMask = snowCov * smoothstep(0.22, 0.88, vH + (fract(vSeed * 19.3) - 0.5) * 0.35);
+  float frostMask = snowCov * mix(0.42, 1.0, smoothstep(0.01, 0.56, vH + (fract(vSeed * 19.3) - 0.5) * 0.35));
   alb = mix(alb, vec3(0.74, 0.80, 0.88), frostMask * 0.84);
   // Rain wetness deepens grass saturation & adds specular glossy sheen.
   float dryWet = wetness * (1.0 - frostMask);
@@ -5603,11 +5429,11 @@ void main() {
   // Warm backlit sun translucency (SSS) concentrated in upper blade & tips.
   float backView = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 3.0);
   float sssWeight = pow(clamp(vH, 0.0, 1.0), 1.45) * (0.38 + 0.62 * backView) * (1.0 - frostMask * 0.8);
-  vec3 sssCol = (vKind > 0.5 ? vec3(0.58, 0.42, 0.14) : vec3(0.30, 0.36, 0.075) * uSeasonTint.rgb) * uSunColor * sssWeight * cloudSh * 0.46;
+  vec3 sssCol = (uKind > 0.5 ? vec3(0.58, 0.42, 0.14) : vec3(0.21, 0.30, 0.095) * uSeasonTint.rgb) * uSunColor * sssWeight * cloudSh * 0.21;
 
   float windSheen = (vGust - 0.45) * clamp(uWindVec.z / 14.0, 0.12, 1.0) * vH * 0.24;
-  float tipSpec = pow(clamp(dot(reflect(-uSunDir, bN), V), 0.0, 1.0), 18.0) * vH * 0.09 * cloudSh;
-  float wetSpec = pow(1.0 - max(dot(bN, V), 0.0), 2.8) * dryWet * vH * 0.48;
+  float tipSpec = pow(clamp(dot(reflect(-uSunDir, bN), V), 0.0, 1.0), 14.0) * vH * 0.037 * cloudSh;
+  float wetSpec = pow(1.0 - clamp(dot(bN, V), 0.0, 1.0), 2.8) * dryWet * vH * 0.48;
 
   vec3 skyAmb = mix(uAmbientColor * 0.46, uAmbientColor * 1.05, 0.5 + 0.5 * n.y);
   vec3 col = alb * (uSunColor * (mix(ndl, wrapDiff, 0.45) * cloudSh * 0.46) + skyAmb * 0.78) * ao;
@@ -5618,8 +5444,10 @@ void main() {
     col += alb * vec3(0.52, 0.64, 0.92) * (lightning * 0.45 * ao);
   }
 
-  col = applyAerialPerspective(col, vWorld, uCamPos);
-  oFrag = vec4(skyGrade(col), 1.0);
+  // Keep the foreground quiet below the dock.
+  col *= mix(vec3(0.68, 0.82, 0.89), vec3(0.31, 0.59, 0.86), uAtmosphereExt.z);
+  col = mix(col, uGroundFog.rgb, uAtmosphereExt.x * smoothstep(4.0, 64.0, length(vWorld - uCamPos)) * 0.08);
+  oFrag = vec4(galleryGrade(col), 1.0);
 }`;
 
 // src/scenery/ground-meadow-shaders-extra.ts
@@ -5629,7 +5457,7 @@ precision highp float;
 layout(location = 0) in vec4 aVert;     // x: local X (-0.5..0.5), y: height (0..1.08), z: arch Z, w: peak phase (0..1)
 layout(location = 1) in vec4 aInstPos;  // xyz: world root position, w: seed (0..1)
 layout(location = 2) in vec4 aInstMeta; // x: terrain N.x, y: terrain N.z, z: width (m), w: height (m)
-layout(location = 3) in float aInstKind;// 0.0: hillside meadow, 1.0: lakeside reed/sedge, 2.0: far-shore meadow bank
+layout(location = 3) in float aInstKind;// 0.0: hillside meadow, 1.0: lakeside reed/sedge, 2.0: distant evergreens
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -5644,18 +5472,8 @@ out float vSeed;
 out float vGust;
 out float vKind;
 
-float rHash(vec2 p) {
-  uvec2 q = uvec2(ivec2(floor(p)) + ivec2(16777216)) * uvec2(1597334673u, 3812015801u);
-  uint n = (q.x ^ q.y) * 1597334673u;
-  return float(n >> 8u) * (1.0 / 16777216.0);
-}
-float rVnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = p - i;
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x),
-             mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
+${GALLERY_NOISE}
+${MEADOW_WIND}
 
 void main() {
   vec3 root = aInstPos.xyz;
@@ -5675,12 +5493,15 @@ void main() {
   vec3 tN = vec3(aInstMeta.x, sqrt(max(1.0 - aInstMeta.x * aInstMeta.x - aInstMeta.y * aInstMeta.y, 0.08)), aInstMeta.y);
   float slopeRight = clamp(-(right.x * tN.x + right.z * tN.z) / max(tN.y, 0.30), -0.78, 0.78);
 
-  // Gentle near fade-in (< 17m) + smooth far fade-out at outer hillside wing (> 230m) so isolated cards never sit stranded.
-  float nearRamp = aInstKind > 0.5 ? 1.0 : smoothstep(10.0, 18.0, dist);
-  float wingFade = aInstKind > 0.5 ? 1.0 : (1.0 - smoothstep(235.0, 315.0, dist));
-  float width = aInstMeta.z;
-  float height = aInstMeta.w * nearRamp * wingFade;
-  float h = clamp(aVert.y, 0.0, 1.08);
+  // Narrow peaks overlap the last blades, then blend into the bank.
+  float width = aInstMeta.z * mix(0.41, 1.0, smoothstep(50.0, 200.0, dist));
+  float height = aInstMeta.w;
+  if (aInstKind < 0.5) {
+    width *= mix(0.89, 0.56, smoothstep(85.0, 225.0, dist));
+    height *= smoothstep(14.0, 38.0, dist) * (1.79 - 0.97 * smoothstep(93.0, 251.0, dist));
+  }
+  float variation = mHash(vec2(seed * 4096.0, aVert.w * 36.0));
+  float h = aVert.y * (0.51 + 0.72 * variation);
   float hNorm = clamp(h, 0.0, 1.0);
   float h2 = hNorm * hNorm;
 
@@ -5689,12 +5510,7 @@ void main() {
   float t = uWindVec.w;
   vec2 wDir = spd > 0.05 ? uWindVec.xy / spd : vec2(0.85, -0.52);
   vec2 wPerp = vec2(-wDir.y, wDir.x);
-  float along = dot(root.xz, wDir);
-  float across = dot(root.xz, wPerp);
-  float warp = rVnoise(root.xz * 0.035 - wDir * t * 0.08) * 3.4;
-  float g1 = sin(along * 0.145 - t * (0.85 + spd * 0.24) + warp);
-  float g2 = sin(along * 0.062 + across * 0.048 - t * (0.45 + spd * 0.13) + 1.7);
-  float gust = clamp(0.5 + 0.34 * g1 + 0.22 * g2, 0.0, 1.0);
+  float gust = meadowWindWave(root.xz, uWindVec);
 
   float peakWave = sin(t * (2.2 + spd * 0.22) + seed * 37.0 + aVert.w * 7.5) * 0.65
                  + sin(t * (3.9 + spd * 0.30) + aVert.w * 13.0) * 0.35;
@@ -5702,9 +5518,13 @@ void main() {
   float lean = (0.15 + 0.85 * gust) * bendGain + peakWave * (0.03 + 0.04 * clamp(spd / 14.0, 0.0, 1.0));
   vec2 windDisp = wDir * (lean * height * h2) + wPerp * (peakWave * 0.04 * height * h2);
 
-  float xWorld = aVert.x * width;
+  if (aInstKind > 1.5) windDisp *= 0.035;
+  float xWorld = (aVert.x + (variation - 0.5) * 0.067) * width;
   float archWorld = aVert.z * min(width * 0.22, 0.85);
-  float sinkBase = aInstKind > 1.5 ? -0.35 : -0.14 * max(height, 0.4);
+  // Break the common horizontal base of neighbouring peaks. Vary
+  // burial per root as well as per peak so the tufts taper into snow.
+  float burial = aInstKind < 0.5 ? 0.20 + 0.17 * variation + 0.11 * seed : 0.22;
+  float sinkBase = -burial * max(height, 0.4);
   vec3 worldPos = root
                 + right * xWorld
                 + fwd * archWorld
@@ -5749,8 +5569,23 @@ void main() {
   // Blend 82% terrain normal so overlapping tuft clusters melt seamlessly into the hillside with zero horizontal bar edges!
   vec3 n = normalize(mix(bN, normalize(vTerrainN), 0.82));
 
-  // Internal fine vertical blade-rib micro-shading; soft root AO (0.74) melts seamlessly into nearMeadowCol (no dark base dashes!).
-  float bladeRib = 0.5 + 0.5 * sin(vU * 56.0 + vSeed * 29.0 + vH * 2.6);
+  // Attenuate the internal ribs as their period approaches a pixel.
+  float phase = vU * 56.0 + vSeed * 29.0 + vH * 2.6;
+  float ribWeight = 1.0 - smoothstep(1.3, 3.1, fwidth(phase));
+  if (vKind > 1.5) {
+    // Distant evergreens share the sedge mesh. Keep their wind response
+    // small and pick up rim light only on the exposed crowns.
+    float light = smoothstep(0.15, 1.0, vH) * (0.45 + 0.55 * vSeed);
+    vec3 green = mix(vec3(0.012, 0.041, 0.038), vec3(0.045, 0.094, 0.052), light);
+    vec3 needles = mix(green, vec3(0.59, 0.70, 0.79), uWeatherEnv.y * (0.20 + 0.72 * light));
+    float key = (0.09 + 0.24 * light) * sampleCloudShadow(vWorld.xz) * smoothstep(0.04, 0.45, uSunDir.y);
+    vec3 trees = needles * (uAmbientColor * 0.77 + uSunColor * key);
+    trees += needles * vec3(0.55, 0.68, 0.96) * uWeatherEnv.w;
+    oFrag = vec4(galleryGrade(applyAerialPerspective(trees, vWorld, uCamPos)), 1.0);
+    return;
+  }
+
+  float bladeRib = 0.5 + 0.5 * sin(phase) * ribWeight;
   float clumpVar = 0.90 + 0.20 * fract(vSeed * 11.37);
   float ao = mix(0.74, 1.0, pow(clamp(vH, 0.0, 1.0), 1.15)) * (0.91 + 0.16 * bladeRib);
 
@@ -5760,15 +5595,11 @@ void main() {
   vec3 tipTint = mix(vec3(0.175, 0.218, 0.058), vec3(0.255, 0.215, 0.068), fract(vSeed * 6.73));
   vec3 alb = mix(groundMatch * 0.98, mix(basePatch * 1.16, tipTint, 0.34), smoothstep(0.14, 0.94, vH)) * clumpVar;
 
-  if (vKind > 0.5 && vKind < 1.5) {
+  if (vKind > 0.5) {
     // Lakeside reed / sedge clusters: lush deep emerald-olive stalks with warm golden-ochre plumes hugging the water bank.
     vec3 sedgeBase = mix(groundMatch * 0.85, vec3(0.036, 0.082, 0.034), 0.65);
     vec3 sedgeTip = mix(vec3(0.21, 0.20, 0.068), vec3(0.32, 0.25, 0.085), fract(vSeed * 9.1));
     alb = mix(sedgeBase, sedgeTip, smoothstep(0.20, 0.90, vH)) * clumpVar;
-  } else if (vKind > 1.5) {
-    // Far-shore alpine willow/shrub & lush reed banks matching deeper far-hill pasture.
-    vec3 farPasture = mix(vec3(0.034, 0.072, 0.030), vec3(0.085, 0.118, 0.040), fract(vSeed * 4.3));
-    alb = mix(farPasture * 0.78, mix(farPasture * 1.12, tipTint * 0.85, 0.22), smoothstep(0.18, 0.94, vH)) * clumpVar;
   }
   alb = applySeasonMeadow(alb, vWorld.xz, vH);
 
@@ -5777,8 +5608,8 @@ void main() {
   float lightning = uWeatherEnv.w;
 
   // Match terrain snowdrift + upper-tip frost dusting so mid-field ribbons melt seamlessly into snowy hillsides.
-  float driftNoise = mFbm2Lo(vWorld.xz * 0.016 + vec2(5.1, -3.4));
-  float frostMask = snowCov * clamp(smoothstep(0.24, 0.86, vH) * 0.65 + smoothstep(0.56 - snowCov * 0.48, 0.90 - snowCov * 0.35, driftNoise) * 0.55, 0.0, 1.0);
+  float driftNoise = snowCov > 0.0 ? mFbm2Lo(vWorld.xz * 0.016 + vec2(5.1, -3.4)) : 0.0;
+  float frostMask = snowCov * (0.65 + 0.20 * smoothstep(0.15, 0.81, vH) + 0.15 * driftNoise);
   alb = mix(alb, vec3(0.76, 0.82, 0.89), frostMask * 0.86);
   float dryWet = wetness * (1.0 - frostMask);
   alb *= mix(1.0, 0.70, dryWet * 0.80);
@@ -5789,11 +5620,11 @@ void main() {
 
   float backView = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 2.8);
   float sssWeight = pow(clamp(vH, 0.0, 1.0), 1.35) * (0.36 + 0.64 * backView) * (1.0 - frostMask * 0.85);
-  vec3 sssTint = ((vKind > 0.5 && vKind < 1.5) ? vec3(0.42, 0.36, 0.11) : vec3(0.28, 0.34, 0.072)) * uSeasonTint.rgb;
-  vec3 sssCol = sssTint * uSunColor * sssWeight * cloudSh * 0.42;
+  vec3 sssTint = ((vKind > 0.5) ? vec3(0.42, 0.36, 0.11) : vec3(0.28, 0.34, 0.072)) * uSeasonTint.rgb;
+  vec3 sssCol = sssTint * uSunColor * sssWeight * cloudSh * 0.068;
 
   float windSheen = (vGust - 0.44) * clamp(uWindVec.z / 14.0, 0.15, 1.0) * vH * 0.28 * (1.0 - frostMask * 0.7);
-  float wetSheen = pow(1.0 - max(dot(n, V), 0.0), 3.0) * dryWet * 0.38;
+  float wetSheen = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0) * dryWet * 0.12;
   vec3 skyAmb = mix(uAmbientColor * 0.46, uAmbientColor * 1.05, 0.5 + 0.5 * n.y);
   vec3 col = alb * (uSunColor * (mix(ndl, wrapDiff, 0.48) * cloudSh * 0.46) + skyAmb * 0.78) * ao;
   col += sssCol * ao;
@@ -5803,17 +5634,26 @@ void main() {
     col += alb * vec3(0.52, 0.65, 0.94) * (lightning * 0.42 * ao);
   }
 
+  col *= mix(vec3(0.66, 0.77, 0.89), vec3(0.31, 0.59, 0.86), uAtmosphereExt.z);
+  if (vKind < 0.5) {
+    // Dust the same exposed tips as the snowfield beneath them.
+    float cover = smoothstep(42.0, 195.0, length(vWorld - uCamPos));
+    vec3 powder = vec3(0.73, 0.81, 0.94) * (0.83 * uAmbientColor + uSunColor * (0.49 * ndl * cloudSh));
+    col = mix(col, powder, snowCov * cover * 0.62);
+  }
   col = applyAerialPerspective(col, vWorld, uCamPos);
-  oFrag = vec4(skyGrade(col), 1.0);
+  oFrag = vec4(galleryGrade(col), 1.0);
 }`;
 var LAKE_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
 uniform mat4 uViewProj;
 out vec3 vWorld;
+out float vRidge;
 void main() {
-  vWorld = aPos;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
+  vWorld = vec3(aPos.x, 0.0, aPos.y);
+  vRidge = aPos.z;
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 var LAKE_FS = `#version 300 es
 precision highp float;
@@ -5829,85 +5669,44 @@ uniform vec3 uAmbientColor;
 in vec3 vWorld;
 out vec4 oFrag;
 
-// Lightweight analytic alpine silhouette reflection aligned with the open alpine meadows & peaks.
-vec3 evalMountainReflection(vec3 reflDir, vec3 skyCol, float cloudSh) {
-  float el = asin(clamp(reflDir.y, 0.0, 1.0));
-  if (el > 0.22) return skyCol;
-  float az = atan(reflDir.x, -reflDir.z);
-  float r1 = 0.062 + 0.033 * sin(az * 3.2 + 0.4) + 0.022 * cos(az * 7.6 - 1.1)
-           + 0.013 * abs(sin(az * 14.5 + 2.2)) + 0.006 * sin(az * 29.0);
-  float colMod = 1.0 - 0.24 * exp(-pow((az - 0.03) / 0.18, 2.0));
-  float ridgeEl = max(0.022, r1 * colMod);
-  float mMask = 1.0 - smoothstep(ridgeEl - 0.012, ridgeEl + 0.007, el);
-  if (mMask <= 0.001) return skyCol;
-
-  float snowCov = uWeatherEnv.y;
-  float hFrac = clamp(el / max(ridgeEl, 0.01), 0.0, 1.0);
-  vec3 meadowBase = vec3(0.065, 0.105, 0.038) * uSeasonTint.rgb;
-  meadowBase = mix(meadowBase, vec3(0.68, 0.74, 0.82), snowCov * 0.70);
-  vec3 rockFace = vec3(0.11, 0.118, 0.132);
-  vec3 snowCap = vec3(0.68, 0.74, 0.84);
-  vec3 mAlb = mix(meadowBase, rockFace, smoothstep(0.28, 0.62, hFrac));
-  mAlb = mix(mAlb, snowCap, smoothstep(mix(0.68, 0.34, snowCov), mix(0.92, 0.66, snowCov), hFrac));
-  float lit = 0.35 + 0.65 * clamp(uSunDir.y * 1.4 + 0.25, 0.0, 1.0) * cloudSh;
-  vec3 mCol = mAlb * (uSunColor * 0.28 * lit + uAmbientColor * 0.62);
-  if (uWeatherEnv.w > 0.001) mCol += mAlb * vec3(0.45, 0.58, 0.88) * uWeatherEnv.w * 0.45;
-  mCol = mix(mCol, uGroundFog.rgb * 0.88, clamp(0.26 + 0.24 * uHaze + 0.38 * uAtmosphereExt.x, 0.0, 0.86));
-  return mix(skyCol, mCol, mMask * 0.86);
-}
+in float vRidge;
 
 void main() {
   vec3 p = vWorld;
   float depth = lakeDepth(p.xz);
-  vec3 toC = uCamPos - p;
-  float dist = length(toC);
-  vec3 V = toC / max(dist, 1e-4);
-
-  vec2 fw = fwidth(p.xz);
-  float fwm = max(fw.x, fw.y);
-
+  vec3 V = normalize(uCamPos - p);
   float snowCov = uWeatherEnv.y;
   float rainInt = uWeatherEnv.z;
   float lightning = uWeatherEnv.w;
-
-  // 2-octave wind micro-ripples driven by sky-base uWindVec (calmer icy surface in snow/winter).
-  float spd = uWindVec.z;
   float t = uWindVec.w;
-  vec2 wDir = spd > 0.05 ? uWindVec.xy / spd : vec2(0.85, -0.52);
-  float windGain = (0.30 + clamp(spd / 16.0, 0.0, 1.15) * 0.82) * mix(1.0, 0.48, snowCov * 0.85);
-  float gust = smoothstep(0.32, 0.78, mFbm2Lo(p.xz * 0.0055 - wDir * t * 0.045));
-
-  vec2 q1 = p.xz * 0.19 - wDir * t * (0.28 + spd * 0.05);
-  float h1a = mVnoise(q1);
-  float h1x = mVnoise(q1 + vec2(0.08, 0.0));
-  float h1z = mVnoise(q1 + vec2(0.0, 0.08));
-  vec2 g1 = vec2(h1x - h1a, h1z - h1a) / 0.08 * (0.015 * windGain * (0.55 + 0.65 * gust)) / (1.0 + fwm * 0.45);
-
-  vec2 q2 = mat2(0.76, -0.65, 0.65, 0.76) * p.xz * 0.62 - wDir * t * (0.55 + spd * 0.09);
-  float h2a = mVnoise(q2);
-  float h2x = mVnoise(q2 + vec2(0.07, 0.0));
-  float h2z = mVnoise(q2 + vec2(0.0, 0.07));
-  vec2 g2 = vec2(h2x - h2a, h2z - h2a) / 0.07 * (0.010 * windGain * (0.45 + 0.85 * gust)) / (1.0 + fwm * 1.8);
-
-  vec2 grad = g1 + g2;
-  // Animated concentric raindrop ripple rings on the valley lake when raining!
+  vec2 drift = uWindVec.xy * t;
+  float gust = mVnoise(p.xz * 0.009 - drift * 0.004);
+  // Projected wave normals stretch across the line of sight. Attenuate
+  // subpixel ripples before they can sparkle against the far shore.
+  float pixel = length(fwidth(p.xz));
+  float swell = mVnoise(p.xz * vec2(0.15, 0.24) - drift * 0.024) - 0.5;
+  float ripple = mVnoise(p.xz * vec2(0.46, 0.82) - drift * 0.078) - 0.5;
+  float strength = (0.38 + 0.054 * uWindVec.z) * (0.64 + gust) * (1.0 - 0.58 * snowCov);
+  vec2 grad = vec2(ripple * 0.014, swell * 0.025 + ripple * 0.035 / (1.0 + pixel)) * strength;
   if (rainInt > 0.01) {
-    float rippleAtten = 1.0 / (1.0 + fwm * 0.55);
-    vec2 r1 = rainRippleLayer(p.xz, 0.14, t, 3.7);
-    vec2 r2 = rainRippleLayer(p.xz, 0.29, t * 1.18, 27.1);
-    grad += (r1 * 0.075 + r2 * 0.050) * rainInt * rippleAtten;
+    grad += rainRipple(p.xz * 0.14, t) * (0.044 * rainInt / (1.0 + pixel));
   }
   vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
-
-  float cloudSh = sampleCloudShadow(p.xz);
-  float NdV = max(dot(n, V), 0.0);
-  float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
-  F = clamp(F * 1.12 + 0.035, 0.0, 1.0);
-
   vec3 R = reflect(-V, n);
-  vec3 rUp = normalize(vec3(R.x, abs(R.y), R.z));
-  vec3 skyRefl = sampleBakedSkyRGBA(rUp).rgb;
-  vec3 refl = evalMountainReflection(rUp, skyRefl, cloudSh);
+  float cloudSh = sampleCloudShadow(p.xz);
+  float F = clamp(0.83 - 2.2 * max(dot(n, V), 0.0), 0.28, 0.84);
+  F *= 1.0 - 0.27 * gust + 0.14 * swell;
+
+  float slope = abs(R.y) / max(length(R.xz), 0.001);
+  float mountain = 1.0 - smoothstep(vRidge - 0.016, vRidge + 0.016, slope);
+  float cap = smoothstep(0.66 - 0.26 * snowCov, 1.0, slope / max(vRidge, 0.001));
+  vec3 reflectedRock = mix(uAmbientColor * vec3(0.13, 0.22, 0.28), uGroundFog.rgb * 0.64, cap);
+  vec3 refl = reflectedRock;
+  if (mountain < 1.0) {
+    vec3 up = vec3(R.x, abs(R.y), R.z);
+    vec3 sky = sampleBakedSky(up);
+    refl = mix(sky, reflectedRock, mountain);
+  }
 
   // Glacial turquoise-to-deep-slate water body tint (shifts cool silver-slate in overcast/rain, icy slate in snow).
   vec3 lightBody = uSunColor * (max(uSunDir.y, 0.0) * cloudSh * 0.32) + uAmbientColor * 0.62;
@@ -5915,20 +5714,20 @@ void main() {
   vec3 deepCol = mix(vec3(0.012, 0.082, 0.122), vec3(0.032, 0.052, 0.078), clamp(uAtmosphereExt.y * 0.65 + snowCov * 0.45, 0.0, 0.85));
   vec3 body = mix(shallowCol, deepCol, smoothstep(1.2, 24.0, depth)) * lightBody;
 
-  vec3 col = mix(body, refl, F);
+  // Darken the reflection beneath the far bank. Break the shoreward
+  // gradient with the same ripples that distort the mountain skyline.
+  float bank = (1.0 - smoothstep(0.0, 9.0, depth + 1.8 * swell)) * smoothstep(395.0, 610.0, -p.z);
+  vec3 col = mix(body, refl, F) * (1.0 - 0.42 * bank);
 
-  // Subtle bright silver ripple sparkle rings during rainfall.
-  if (rainInt > 0.01) {
-    float rAmp = clamp(length(grad - g1 - g2) * 14.0, 0.0, 1.0);
-    col += (uAmbientColor * 0.48 + vec3(0.18, 0.24, 0.32) * lightning) * (rAmp * rainInt * 0.45);
-  }
-
-  float sunUp = smoothstep(-0.02, 0.08, uSunDir.y);
-  float rs = max(dot(R, uSunDir), 0.0);
-  float glintScale = mix(1.0, 0.22, uAtmosphereExt.y * 0.85);
-  col += uSunColor * (pow(rs, 420.0) * 18.0 + pow(rs, 54.0) * 0.22 + pow(rs, 140.0) * 3.8 * uAtmosphereExt.z)
-       * cloudSh * sunUp * (0.55 + 0.65 * gust) * glintScale;
-
+  // Broken path of light, narrow along the azimuth of the key.
+  vec3 key = normalize(mix(uSunDir, uMoonDir, smoothstep(0.05, 0.5, uAtmosphereExt.z)));
+  float rs = clamp(dot(R, key), 0.0, 1.0);
+  float alignment = dot(R.xz, key.xz) * inversesqrt(max(1e-6, dot(R.xz, R.xz) * dot(key.xz, key.xz)));
+  float path = exp(-145.0 * max(0.0, 1.0 - alignment));
+  float glints = smoothstep(0.10, 0.63, ripple + swell) / (1.0 + 0.18 * pixel);
+  float low = 1.0 - smoothstep(0.16, 0.48, key.y);
+  col += uSunColor * cloudSh * (1.0 - 0.88 * uAtmosphereExt.y)
+       * (pow(rs, 680.0) * (0.18 + glints) + path * (0.07 + glints) * (0.29 * low + 0.40 * uAtmosphereExt.z));
   if (lightning > 0.001) {
     col += vec3(0.42, 0.56, 0.88) * (lightning * (0.20 + 0.55 * F));
   }
@@ -5938,7 +5737,7 @@ void main() {
   col = mix(col, shoreTint, (1.0 - smoothstep(0.02, 0.45, depth)) * 0.55);
 
   col = applyAerialPerspective(col, p, uCamPos);
-  oFrag = vec4(skyGrade(col), 1.0);
+  oFrag = vec4(galleryGrade(col), 1.0);
 }`;
 var BIRDS_VS = `#version 300 es
 precision highp float;
@@ -5988,6 +5787,7 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 ${SKY_BASE_GLSL}
+${GALLERY_LIGHT}
 
 uniform vec3 uCamPos;
 uniform vec3 uSunColor;
@@ -6002,7 +5802,7 @@ void main() {
   float sh = sampleCloudShadow(vWorld.xz);
   vec3 col = base * (uAmbientColor * 0.7 + uSunColor * 0.25 * sh);
   col = applyAerialPerspective(col, vWorld, uCamPos);
-  oFrag = vec4(skyGrade(col), 1.0);
+  oFrag = vec4(galleryGrade(col), 1.0);
 }`;
 
 // src/scenery/ground-meadow.ts
@@ -6038,10 +5838,9 @@ function* createMeadowGroundSteps(gl, options, tasks = {}) {
       ribbons = buildRibbonInstances(gl, hf, RIBBON_COUNTS[q], ribbonTpl);
     }, getCameraDefaults2 = function() {
       return {
-        eye: [0, eyeGroundY + 1.72, 0],
+        eye: [0, eyeGroundY + MEADOW_EYE_HEIGHT, 0],
         yaw: 0,
-        pitch: 0.078,
-        // generous open sky headroom for soaring clouds while lush meadow fills the lower third
+        pitch: 0.122,
         fovYDeg: 52
       };
     }, render2 = function(camera, skyBase, layers = {}) {
@@ -6064,7 +5863,8 @@ function* createMeadowGroundSteps(gl, options, tasks = {}) {
         gl.uniform3fv(terrainProg.u.uSunColor ?? null, env.sunColor);
         gl.uniform3fv(terrainProg.u.uAmbientColor ?? null, env.ambientColor);
         gl.bindVertexArray(terrain.vao);
-        gl.drawElements(gl.TRIANGLES, terrain.count, gl.UNSIGNED_INT, 0);
+        const range2 = terrain.visibleRange(camera);
+        gl.drawElements(gl.TRIANGLES, range2.count, gl.UNSIGNED_INT, range2.offset);
         drawCalls++;
       }
       if (layers.grass !== false && grass) {
@@ -6111,7 +5911,7 @@ function* createMeadowGroundSteps(gl, options, tasks = {}) {
         gl.drawElements(gl.TRIANGLES, lake.count, gl.UNSIGNED_SHORT, 0);
         drawCalls++;
       }
-      if (layers.birds !== false) {
+      if (layers.birds !== false && env.nightFactor < 0.8 && env.precipIntensity < 0.5 && env.fogBoost < 0.65) {
         gl.disable(gl.CULL_FACE);
         gl.useProgram(birdProg.program);
         skyBase.bindSamplers(gl, birdProg.program, 0);
@@ -6167,7 +5967,7 @@ function* createMeadowGroundSteps(gl, options, tasks = {}) {
     const birdProg = yield* compileProgramSteps(buildGL, BIRDS_VS, BIRDS_FS, "meadow-birds", tasks.parallelCompile);
     const terrain = yield* buildTerrainMeshSteps(buildGL, hf);
     yield "meadow terrain mesh";
-    const lake = buildLakeMesh(buildGL);
+    const lake = buildLakeMesh(buildGL, terrain.skyline);
     const birds = buildBirdFlock(buildGL, 28);
     const mainTpl = buildBladeTemplate(buildGL, 3);
     const accentTpl = buildBladeTemplate(buildGL, 1);
@@ -8596,7 +8396,7 @@ function build(gl, vs, fs) {
 function createLensWaterGL(gl) {
   const floatOk = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
   let half = floatOk;
-  const field = { tex: null, fbo: null }, trail = { tex: null, fbo: null };
+  const field2 = { tex: null, fbo: null }, trail = { tex: null, fbo: null };
   let fw = 0, fh = 0, aspect = 1, drained = 0, lastW = 0, lastH = 0;
   const textures2 = [null, null];
   let progs = null;
@@ -8629,13 +8429,13 @@ function createLensWaterGL(gl) {
     const s = Math.min(0.5, FIELD_MAX / Math.max(w, h));
     const nw = Math.max(8, Math.round(w * s)), nh = Math.max(8, Math.round(h * s));
     aspect = w / h;
-    if (field.tex && nw === fw && nh === fh) return false;
+    if (field2.tex && nw === fw && nh === fh) return false;
     fw = nw;
     fh = nh;
-    if (!(alloc(field) && alloc(trail))) {
+    if (!(alloc(field2) && alloc(trail))) {
       if (!half) throw new Error("Lens water targets incomplete");
       half = false;
-      if (!(alloc(field) && alloc(trail))) throw new Error("Lens water fallback targets incomplete");
+      if (!(alloc(field2) && alloc(trail))) throw new Error("Lens water fallback targets incomplete");
     }
     infoData[0] = 1 / fw;
     infoData[1] = 1 / fh;
@@ -8690,7 +8490,7 @@ function createLensWaterGL(gl) {
   return {
     ensure,
     get textures() {
-      textures2[0] = field.tex;
+      textures2[0] = field2.tex;
       textures2[1] = trail.tex;
       return textures2;
     },
@@ -8717,7 +8517,7 @@ function createLensWaterGL(gl) {
       gl.disable(gl.CULL_FACE);
       gl.viewport(0, 0, fw, fh);
       gl.enable(gl.BLEND);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, field.fbo);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, field2.fbo);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.blendEquation(gl.FUNC_ADD);
@@ -8774,8 +8574,8 @@ function createLensWaterGL(gl) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     },
     onContextLost() {
-      field.tex = trail.tex = null;
-      field.fbo = trail.fbo = null;
+      field2.tex = trail.tex = null;
+      field2.fbo = trail.fbo = null;
       kBuf = sBuf = null;
       kVao = sVao = quadVao = null;
       progs = null;
@@ -8789,7 +8589,7 @@ function createLensWaterGL(gl) {
       return estimateLensWaterBytes(w, h, half ? "RGBA16F" : "RGBA8");
     },
     dispose() {
-      for (const t of [field, trail]) {
+      for (const t of [field2, trail]) {
         if (t.fbo) gl.deleteFramebuffer(t.fbo);
         if (t.tex) gl.deleteTexture(t.tex);
         t.fbo = null;
@@ -11988,8 +11788,7 @@ function mount(options) {
   function state() {
     return evaluateRuntimeBlend(now(), elapsed, override, userSeed);
   }
-  function attributes() {
-    const s = state();
+  function attributes(s = state()) {
     const values = {
       "data-scenery-seed": String(s.seed),
       "data-scenery-archetype": resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? "partly_cloudy")
@@ -12017,7 +11816,7 @@ function mount(options) {
   }
   function fpsMode() {
     const cadence = packs.cadence();
-    return Math.max(reduced || idle ? 6 : 30, cadence?.active ? cadence.fps : 0);
+    return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() ? 60 : 30, cadence?.active ? cadence.fps : 0);
   }
   Object.defineProperty(canvas, "__wsSceneryStats", { configurable: true, get: getStats });
   let stats = emptyStats();
@@ -12086,11 +11885,15 @@ function mount(options) {
       current.totalInitMs = performance.now() - startedAt;
       packs.ensure(context, sky2);
       scheduleTierCheck();
-      attributes();
+      attributes(s);
       if (restoring) options.onContextRestored?.(getInitStats());
       options.onReady?.(getInitStats());
       wake();
     }
+    const skyOptions = () => ({
+      tier: initialTier(),
+      display: GALLERY_DISPLAY
+    });
     const registry = options.registry ?? defaultGroundRegistry, groundId = options.groundId ?? DEFAULT_GROUND_ID;
     if (options.asyncInit) {
       void (async () => {
@@ -12102,8 +11905,14 @@ function mount(options) {
             current.parallelCompile = !!tasks.parallelCompile;
             yield "parallel shader compile";
           })(), tasks);
-          nextSky = await createSkyBaseAsync(context, { tier: initialTier() }, tasks);
+          nextSky = await createSkyBaseAsync(context, skyOptions(), tasks);
           if (cancelled()) throw new InitCancelled();
+          const initial = state();
+          nextSky.applyWeatherState({ ...initial.weatherState, seed: initial.seed, archetype: initial.archetype });
+          nextSky.setRuntimeBlend(initial);
+          const previewStart = performance.now();
+          nextSky.stepBake(0, 0);
+          tasks.onStage?.({ name: "sky preview", ms: performance.now() - previewStart });
           nextGround = registry.createAsync ? await registry.createAsync(groundId, context, tasks) : await runInitAsync((function* () {
             return registry.create(groundId, context);
           })(), tasks);
@@ -12119,7 +11928,7 @@ function mount(options) {
       })();
     } else {
       try {
-        sky2 = createSkyBase(context, { tier: initialTier() }, tasks);
+        sky2 = createSkyBase(context, skyOptions(), tasks);
         const start = performance.now();
         ground = registry.create(groundId, context);
         tasks.onStage?.({ name: "ground adapter", ms: performance.now() - start });
@@ -12135,8 +11944,13 @@ function mount(options) {
     packDirty = false;
     scheduleTierCheck();
     const profile = sky2.getProfile();
-    let dpr = Math.min(win?.devicePixelRatio || 1, profile.maxDpr);
-    dpr *= Math.min(1, Math.sqrt(profile.maxBackingPixels / (width * height * dpr * dpr)));
+    const pack = packs.pack();
+    const native = hiResSupported && !pack && ground.id === DEFAULT_GROUND_ID;
+    const dpr = Math.min(
+      win?.devicePixelRatio || 1,
+      native ? 2 : profile.maxDpr,
+      Math.sqrt(profile.maxBackingPixels / (width * height))
+    );
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
@@ -12153,7 +11967,7 @@ function mount(options) {
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
     if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
     const renderer = packs.ground() ?? ground;
-    const base = (packs.pack() ? renderer : ground).getCameraDefaults();
+    const base = (pack ? renderer : ground).getCameraDefaults();
     const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw, pitch: (base.pitch ?? 0) + pitch, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * 0.42) * 0.025), base.eye[2]], width: canvas.width, height: canvas.height, near: 0.35, far: 2e4 });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -12184,7 +11998,7 @@ function mount(options) {
       sky2.drawPrecipitation(camera, true);
     }
     frames++;
-    attributes();
+    attributes(s);
   }
   function tick(time) {
     pending = null;

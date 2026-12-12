@@ -1012,6 +1012,34 @@ func (s *Support) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	switch {
+	case len(parts) == 2 && parts[0] == "choices" && parts[1] == "refresh":
+		if req.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Harness string `json:"harness"`
+		}
+		if !decode(w, req, &body) {
+			return
+		}
+		if body.Harness != "" {
+			if s.opts.Runner == nil {
+				http.Error(w, "unknown harness", http.StatusBadRequest)
+				return
+			}
+			if _, ok := s.opts.Runner.opts.Backends[body.Harness]; !ok {
+				http.Error(w, "unknown harness", http.StatusBadRequest)
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(req.Context(), 4*choicesTimeout)
+		defer cancel()
+		if err := s.refreshChoices(ctx, body.Harness, true); err != nil {
+			http.Error(w, "model refresh timed out", http.StatusGatewayTimeout)
+			return
+		}
+		writeAnswer(w, http.StatusOK, map[string]bool{"ok": true}, nil)
 	case len(parts) == 1 && parts[0] == "choices" && req.Method == http.MethodGet:
 		writeAnswer(w, http.StatusOK, s.Choices(req.Context()), nil)
 	case len(parts) < 2 || len(parts) > 3 || parts[0] != "stores" || parts[1] == "":

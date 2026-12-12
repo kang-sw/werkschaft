@@ -7,6 +7,138 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { assetsDir, enTable, koTable, mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
 
+test('Tier Routing reload models refreshes daemon choices and reports localized states', async () => {
+  const f = await mountEditor({choices: {harnesses: []}});
+  let reload = f.card.querySelector('[data-tier-reload-models="1"]');
+  assert.equal(reload.textContent, enTable['js.settings.tier_routing.reload_models']);
+  assert.equal(reload.title, enTable['js.settings.tier_routing.reload_models_hint']);
+  reload.click();
+  reload = f.card.querySelector('[data-tier-reload-models="1"]');
+  assert.equal(reload.disabled, true);
+  assert.equal(reload.textContent, enTable['js.settings.tier_routing.reload_models.loading']);
+  assert.equal(f.choiceRefreshes.length, 1);
+  assert.equal(f.choiceRefreshes[0].method, 'POST');
+  assert.equal(f.choiceRefreshes[0].headers['Content-Type'], 'application/json');
+  assert.equal(f.choiceRefreshes[0].body, '{}');
+  assert.equal(f.choiceRefreshes[0].credentials, 'same-origin');
+  assert.equal(f.choiceRefreshes[0].cache, 'no-store');
+  await tick();
+  reload = f.card.querySelector('[data-tier-reload-models="1"]');
+  assert.equal(reload.textContent, enTable['js.settings.tier_routing.reload_models.success']);
+  assert.equal(reload.title, enTable['js.settings.tier_routing.reload_models.success']);
+
+  const failed = await mountEditor({refreshChoicesError: true});
+  const failedReload = failed.card.querySelector('[data-tier-reload-models="1"]');
+  failedReload.click();
+  await tick();
+  assert.equal(failed.card.querySelector('[data-tier-reload-models="1"]').textContent,
+    enTable['js.settings.tier_routing.reload_models.error']);
+});
+
+test('Capability Tier Matrix header reload button shares one refresh and state with Tier Routing', async () => {
+  const f = await mountEditor({choices: {harnesses: []}});
+  const sandbox = f.win;
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
+  const doc = f.doc;
+  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+  const matrix = f.win.WsSettingsTierMatrix.create({
+    el, tr: k => enTable[k] || k,
+    button: (cls, text, fn) => { const b = el('button', cls, text); b.addEventListener('click', fn); return b; },
+    append: (p, ...c) => { c.forEach(x => p.append(x)); return p; },
+    buckets: new Map(), rows: {}
+  });
+  const host = el('div'); doc.body.append(host);
+  const mBtn = matrix.reloadModelsButton(); host.append(mBtn);
+  assert.equal(mBtn.dataset.tierMatrixReloadModels, '1');
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models']);
+  assert.equal(mBtn.title, enTable['js.settings.tier_routing.reload_models_hint']);
+  mBtn.click();
+  assert.equal(f.choiceRefreshes.length, 1);
+  assert.equal(mBtn.disabled, true);
+  assert.equal(mBtn.getAttribute('aria-busy'), 'true');
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models.loading']);
+  assert.equal(f.card.querySelector('[data-tier-reload-models="1"]').disabled, true, 'routing button mirrors in-flight state');
+  f.card.querySelector('[data-tier-reload-models="1"]').click();
+  assert.equal(f.choiceRefreshes.length, 1, 'no duplicate request while in flight');
+  await tick();
+  assert.equal(mBtn.disabled, false);
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models.success']);
+  assert.equal(f.card.querySelector('[data-tier-reload-models="1"]').textContent, enTable['js.settings.tier_routing.reload_models.success']);
+  // A disconnected button stops receiving updates (no leaked listener work).
+  host.remove();
+  f.card.querySelector('[data-tier-reload-models="1"]').click();
+  await tick();
+  assert.equal(f.choiceRefreshes.length, 2);
+  assert.equal(mBtn.textContent, enTable['js.settings.tier_routing.reload_models.success']);
+});
+
+test('Capability Tier Matrix reload button survives detached registration, errors, and repeated renders', async () => {
+  const f = await mountEditor({choices: {harnesses: []}});
+  const sandbox = f.win;
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), vm.createContext(sandbox));
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), vm.createContext(sandbox));
+  const doc = f.doc;
+  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+  const matrix = f.win.WsSettingsTierMatrix.create({
+    el, tr: k => enTable[k] || k,
+    button: (cls, text, fn) => { const b = el('button', cls, text); b.addEventListener('click', fn); return b; },
+    append: (p, ...c) => { c.forEach(x => p.append(x)); return p; },
+    buckets: new Map(), rows: {}
+  });
+  const key = s => enTable['js.settings.tier_routing.reload_models' + s];
+  const host = el('div'); doc.body.append(host);
+  // Built detached; a second render and a Tier Routing editor register before attach.
+  const first = matrix.reloadModelsButton();
+  const second = matrix.reloadModelsButton();
+  const other = await mountEditor({choices: {harnesses: []}});
+  host.append(first);
+  first.click();
+  assert.equal(first.textContent, key('.loading'));
+  assert.equal(first.disabled, true);
+  first.click();
+  assert.equal(f.choiceRefreshes.length, 1, 'double click is one request');
+  await tick();
+  assert.equal(first.textContent, key('.success'));
+  // Replace the first render: attached then detached => pruned, second still tracks.
+  first.remove();
+  host.append(second);
+  second.click();
+  await tick();
+  assert.equal(second.textContent, key('.success'));
+  assert.equal(first.textContent, key('.success'));
+  assert.equal(f.choiceRefreshes.length, 2);
+  // A fresh render after success starts idle.
+  const fresh = matrix.reloadModelsButton();
+  assert.equal(fresh.textContent, key(''));
+  assert.equal(fresh.title, key('_hint'));
+  assert.equal(fresh.disabled, false);
+});
+
+test('Capability Tier Matrix reload button shows error then recovers', async () => {
+  const f = await mountEditor({refreshChoicesError: true});
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), vm.createContext(f.win));
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), vm.createContext(f.win));
+  const doc = f.doc;
+  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+  const matrix = f.win.WsSettingsTierMatrix.create({
+    el, tr: k => enTable[k] || k,
+    button: (cls, text, fn) => { const b = el('button', cls, text); b.addEventListener('click', fn); return b; },
+    append: (p, ...c) => { c.forEach(x => p.append(x)); return p; },
+    buckets: new Map(), rows: {}
+  });
+  const host = el('div'); doc.body.append(host);
+  const btn = matrix.reloadModelsButton(); host.append(btn);
+  btn.click();
+  await tick();
+  assert.equal(btn.textContent, enTable['js.settings.tier_routing.reload_models.error']);
+  assert.equal(btn.disabled, false, 'retry allowed after error');
+  btn.click();
+  assert.equal(btn.disabled, true);
+  await tick();
+  assert.equal(f.choiceRefreshes.length, 2);
+});
+
 test('role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)" across EN and KO', async () => {
   for (const [label, table, wantFollow, wantCaller] of [
     ['en', enTable, 'Inherit default (*)', 'Caller (no pointer)'],

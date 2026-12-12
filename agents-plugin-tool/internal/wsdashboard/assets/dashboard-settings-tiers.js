@@ -55,7 +55,7 @@
     const S = {
       scope: pageScope === "project" ? "project" : "global", view: null, loading: !unsupported, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, drag: null,
-      seq: 0, saving: false, flash: "", late: false
+      seq: 0, saving: false, flash: "", late: false, modelReload: ""
     };
     const sc = () => S.scopes[S.scope];
     const card = el("section", "sgroup tr-card");
@@ -307,6 +307,22 @@
       else toast(tr("js.settings.tier_routing.toast.saved", scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel(), s.revision), "ok");
       await refresh();
     }
+    async function reloadModels() {
+      if (S.modelReload === "loading") return;
+      S.modelReload = "loading";
+      renderHeader();
+      S.modelReload = await window.WsSettingsCombobox.reloadModels();
+      if (!disposed) renderHeader();
+    }
+    // Stay in sync with the Capability Tier Matrix reload button (shared in-flight state).
+    if (window.WsSettingsCombobox && window.WsSettingsCombobox.onModelReload) {
+      if (window.WsSettingsCombobox.modelReloadState() === "loading") S.modelReload = "loading";
+      window.WsSettingsCombobox.onModelReload(function (state) {
+        if (disposed || S.modelReload === state) return;
+        S.modelReload = state;
+        renderHeader();
+      }, function () { return disposed; });
+    }
     function projectLabel() { return ctx.workspaceName || tr("js.settings.tier_routing.prec.project"); }
 
     // ---- selection, hover, drop
@@ -546,6 +562,23 @@
         transfer.dataset.tierTransfer = "1";
         acts.append(transfer);
       }
+      const reloadModelsButton = btn("btn ghost tr-reload-models", tr("js.settings.tier_routing.reload_models"), reloadModels);
+      reloadModelsButton.dataset.tierReloadModels = "1";
+      if (S.modelReload === "loading") {
+        reloadModelsButton.textContent = tr("js.settings.tier_routing.reload_models.loading");
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models.loading");
+        reloadModelsButton.disabled = true;
+        reloadModelsButton.setAttribute("aria-busy", "true");
+      } else if (S.modelReload === "success") {
+        reloadModelsButton.textContent = tr("js.settings.tier_routing.reload_models.success");
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models.success");
+      } else if (S.modelReload === "error") {
+        reloadModelsButton.textContent = tr("js.settings.tier_routing.reload_models.error");
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models.error");
+      } else {
+        reloadModelsButton.title = tr("js.settings.tier_routing.reload_models_hint");
+      }
+      acts.append(reloadModelsButton);
       if (editable) {
         const project = S.scope === "project", has = M.norm(sc().cur) !== null;
         const reset = btn("btn ghost reset-scope", tr(project ? "js.settings.tier_routing.reset_project" : "js.settings.tier_routing.reset_all"), resetScope);
