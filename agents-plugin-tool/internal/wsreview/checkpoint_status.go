@@ -180,6 +180,9 @@ func (s *CheckpointStatus) nudged(text string) {
 	if s.Mode == WatermarkOff {
 		return
 	}
+	if s.Mode == WatermarkNudge {
+		text = strings.Replace(text, "consider running a sweep", "run an immediate official range sweep now; merges into the review track are not refused", 1)
+	}
 	if s.Mode == WatermarkRequire {
 		text = strings.Replace(text, "consider running a sweep", "git.merge into the review track is refused; run a sweep", 1)
 		text += " Commit the ledger stamp on the track, then retry. Judge from these counts and the diff's size and context whether to propose a user-approved fresh-start debt reset: review.stamp(base: " + s.Frontier.Head + ", head: <track tip>, verdict: \"bootstrap\", ref: \"debt-reset\"). A reset accepts this range unreviewed, including at the release gate; commit that stamp on the track before retrying."

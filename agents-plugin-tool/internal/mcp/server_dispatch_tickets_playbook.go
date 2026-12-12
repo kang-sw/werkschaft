@@ -264,7 +264,14 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 	if !found {
 		return toolTextResponse(id, "review ledger has no entry yet; call review.marker(bootstrap: true) to establish a baseline\n", nil)
 	}
-	return toolTextResponse(id, fmt.Sprintf("review ledger latest entry: %s..%s: %s%s\n", entry.Base, entry.Head, entry.Verdict, reviewRefSuffix(entry.Ref)), nil)
+	text := fmt.Sprintf("review ledger latest entry: %s..%s: %s%s\n", entry.Base, entry.Head, entry.Verdict, reviewRefSuffix(entry.Ref))
+	if !s.rootIsPlain(root) {
+		key, _ := args["session_key"].(string)
+		if advisory := s.reviewMarkerWatermarkNudge(root, key); advisory != "" {
+			text += "review-watermark: " + advisory + "\n"
+		}
+	}
+	return toolTextResponse(id, text, nil)
 }
 
 func (s *Server) handleReviewStamp(id json.RawMessage, args, meta map[string]any) response {

@@ -53,7 +53,7 @@ func ledgerRepo(t *testing.T, root string) string {
 func TestReviewLedgerRouteStates(t *testing.T) {
 	t.Run("norepo for a non-git session root", func(t *testing.T) {
 		f := startPageFixture(t)
-		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointNoRepo, Mode: wsreview.WatermarkRequire}) {
+		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointNoRepo, Mode: wsreview.WatermarkNudge}) {
 			t.Fatalf("status = %+v, want bare norepo", st)
 		}
 	})
@@ -72,7 +72,7 @@ func TestReviewLedgerRouteStates(t *testing.T) {
 	t.Run("missing without writing the ledger", func(t *testing.T) {
 		f := startPageFixture(t)
 		ledgerRepo(t, f.project)
-		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointMissing, Mode: wsreview.WatermarkRequire}) {
+		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointMissing, Mode: wsreview.WatermarkNudge}) {
 			t.Fatalf("status = %+v, want bare missing", st)
 		}
 		if _, err := os.Stat(wsreview.LedgerPath(f.project)); !os.IsNotExist(err) {
@@ -195,7 +195,7 @@ func TestReviewLedgerEffectivePolicy(t *testing.T) {
 			if st.Nudge != (mode != "off") {
 				t.Fatalf("nudge=%+v", st)
 			}
-			if mode == "nudge" && !strings.Contains(st.NudgeText, "consider running a sweep") {
+			if mode == "nudge" && !strings.Contains(st.NudgeText, "run an immediate official range sweep now") {
 				t.Fatalf("nudge=%+v", st)
 			}
 			if mode == "require" && !strings.Contains(st.NudgeText, "git.merge into the review track is refused") {

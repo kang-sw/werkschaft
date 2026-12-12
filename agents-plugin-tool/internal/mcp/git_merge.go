@@ -459,6 +459,11 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 		return result, fmt.Errorf("linear_docs landing HEAD mismatch: got %q, want %q", result.Commit, linearCommit)
 	}
 	result.Status = "merged"
+	if !releaseTarget {
+		if diagnostic := mergeWatermarkHandoff(ctx, root, runner, mergeRoot, result.Commit, lookup); diagnostic != nil {
+			result.Diagnostics = append(result.Diagnostics, *diagnostic)
+		}
+	}
 	// The tool does not switch back: any tolerated unstaged/untracked change
 	// travelled with the internal switch and is now stranded on the target
 	// checkout. Surface a non-blocking advisory naming the branch the caller

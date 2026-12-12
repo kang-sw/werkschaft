@@ -541,6 +541,12 @@ func TestServeStdioReviewStampRejectsBlockVerdictWithoutRef(t *testing.T) {
 // the new metric + exclusion contract and go quiet together when thresholds are
 // not met.
 func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
+	for _, mode := range []string{"nudge", "require"} {
+		t.Run(mode, func(t *testing.T) { testReviewWatermarkAdvisoryParity(t, mode) })
+	}
+}
+
+func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
 	useLeadProfile(t)
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
@@ -563,9 +569,13 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 	mustWrite(t, root, filepath.Join("ai-docs", "_review.local.md"), "## Checkpoint Nudge\nmerges: 2\nlines: 5000\nexclude: generated/**\n")
 
 	wantAdvisory := fmt.Sprintf(
-		"review watermark is 2 merges, 2 net lines behind main (thresholds: 2 merges / 5000 lines); git.merge into the review track is refused; run a sweep (lead-review range: %s..main).",
+		"review watermark is 2 merges, 2 net lines behind main (thresholds: 2 merges / 5000 lines); run an immediate official range sweep now; merges into the review track are not refused (lead-review range: %s..main).",
 		frontierHead,
 	)
+
+	if mode == "require" {
+		wantAdvisory = strings.Replace(wantAdvisory, "run an immediate official range sweep now; merges into the review track are not refused", "git.merge into the review track is refused; run a sweep", 1)
+	}
 
 	stemStale := "260101-feat-review-watermark-parity-stale"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stemStale+".md"), "---\ntitle: Parity Stale\n---\n\nBody.\n")
@@ -574,6 +584,12 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 
 	server := NewServer(root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	if mode == "require" {
+		resolver := server.sessionResolver(key, builtinConfigDefaults())
+		if err := resolver.Set(wsconfig.ItemReviewWatermarkMode, mode, wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeProject}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	freshResp := callToolWithKey(t, server, 2, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
 	continueResp := callToolWithKey(t, server, 3, key, "workflow_manual", nil)
@@ -653,7 +669,7 @@ func TestReviewWatermarkNudgeEffectiveModes(t *testing.T) {
 				t.Fatalf("off=%s", text)
 			}
 		case "nudge":
-			if !strings.Contains(text, "consider running a sweep") {
+			if !strings.Contains(text, "run an immediate official range sweep now") {
 				t.Fatalf("nudge=%s", text)
 			}
 		case "require":

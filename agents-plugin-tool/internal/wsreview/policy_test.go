@@ -30,7 +30,7 @@ func TestCheckpointPolicyPrecedence(t *testing.T) {
 			root := t.TempDir()
 			checkpointTestWriteFile(t, root, "ai-docs/_review.local.md", []byte("## Checkpoint Nudge\n"+tc.file))
 			p := ResolveCheckpointPolicy(root, policyValues(tc.values))
-			if p.Mode != WatermarkRequire || p.config.merges != tc.merges || p.config.lines != tc.lines || p.config.legacyOnly != tc.legacy {
+			if p.Mode != WatermarkNudge || p.config.merges != tc.merges || p.config.lines != tc.lines || p.config.legacyOnly != tc.legacy {
 				t.Fatalf("policy=%+v config=%+v", p, p.config)
 			}
 		})
@@ -64,7 +64,7 @@ func TestCheckpointPolicyModesAndLegacy(t *testing.T) {
 					t.Fatalf("off nudged: %+v", st)
 				}
 			} else if mode == WatermarkNudge {
-				if !strings.Contains(text, "consider running a sweep") || strings.Contains(text, "debt-reset") {
+				if !strings.Contains(text, "run an immediate official range sweep now") || strings.Contains(text, "debt-reset") {
 					t.Fatalf("nudge=%s", text)
 				}
 			} else {
@@ -87,5 +87,20 @@ func TestDebtResetRoundTripsFrontier(t *testing.T) {
 	entry, found, err := Frontier(root)
 	if err != nil || !found || entry.Head != next || entry.Verdict != VerdictBootstrap || entry.Ref != "debt-reset" {
 		t.Fatalf("frontier=%+v found=%v err=%v", entry, found, err)
+	}
+}
+
+func TestResolveWatermarkModeFallback(t *testing.T) {
+	if got := ResolveWatermarkMode(nil); got != WatermarkNudge {
+		t.Fatalf("nil lookup = %s", got)
+	}
+	for _, value := range []string{"", "unknown", "sweep", WatermarkNudge, WatermarkRequire, WatermarkOff} {
+		want := value
+		if value == "" || value == "unknown" || value == "sweep" {
+			want = WatermarkNudge
+		}
+		if got := ResolveWatermarkMode(policyValues(map[string]string{wsconfig.ItemReviewWatermarkMode: value})); got != want {
+			t.Fatalf("%q = %s, want %s", value, got, want)
+		}
 	}
 }

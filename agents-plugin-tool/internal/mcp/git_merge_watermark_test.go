@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,7 +148,7 @@ func TestWatermarkMergeUsesCommittedTargetLedger(t *testing.T) {
 			case "non-track":
 				mustWrite(t, root, "AGENTS.md", "### Review Policy\nreview-track: other\n")
 			}
-			r, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, nil)
+			r, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, watermarkLookup("require"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -241,7 +242,7 @@ func TestWatermarkAndReleaseOverridesAreIndependent(t *testing.T) {
 		{ReleaseTargetOverride: true, ExpectedSourceOID: source, ExpectedTargetOID: target},
 		{WatermarkOverride: true, Reason: "approved", ExpectedSourceOID: source, ExpectedTargetOID: target},
 	} {
-		r, err := watermarkMerge(t, root, branch, ack, nil)
+		r, err := watermarkMerge(t, root, branch, ack, watermarkLookup("require"))
 		if err != nil || r.Status != "policy_blocked" {
 			t.Fatalf("result=%+v err=%v", r, err)
 		}
@@ -258,7 +259,7 @@ func TestWatermarkMCPMergeStructuredRefusal(t *testing.T) {
 	root, branch, _ := watermarkFixture(t, "develop")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
-	args := map[string]any{"branch": branch, "title": "merge(test): gated", "ai_context": []string{"Exercise the require default."}, "format": "json"}
+	args := map[string]any{"branch": branch, "title": "merge(test): gated", "ai_context": []string{"Exercise explicit require."}, "format": "json"}
 	// Root-aware calls retain their mandatory authentication boundary.
 	keyless := callToolOnce(t, s, 1, "git.merge", args)
 	if !toolIsError(t, keyless) || !strings.Contains(toolText(t, keyless), "mandatory_session_key") {
@@ -266,6 +267,10 @@ func TestWatermarkMCPMergeStructuredRefusal(t *testing.T) {
 	}
 	key, _ := parseLoginResponse(t, callLogin(t, s, 2, root, nil))
 	args["session_key"] = key
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	if err := resolver.Set(wsconfig.ItemReviewWatermarkMode, "require", wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeProject}); err != nil {
+		t.Fatal(err)
+	}
 	resp := callToolOnce(t, s, 3, "git.merge", args)
 	if toolIsError(t, resp) {
 		t.Fatalf("expected structured non-error refusal: %s", resp)
@@ -280,14 +285,162 @@ func TestWatermarkMCPMergeStructuredRefusal(t *testing.T) {
 	requireMergeDiagnostic(t, r, "review_watermark", "must_resolve")
 }
 
-// A caller without layered policy still gets require mode inside the merge
-// inspection. MCP authentication is independently required before this path.
-func TestWatermarkNilPolicyLookupRequiresReview(t *testing.T) {
+// Explicit require retains the pre-merge refusal independently of the default.
+func TestWatermarkExplicitPolicyRequiresReview(t *testing.T) {
 	t.Parallel()
 	root, branch, _ := watermarkFixture(t, "develop")
-	r, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, nil)
+	r, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, watermarkLookup("require"))
 	if err != nil || r.Status != "policy_blocked" {
 		t.Fatalf("result=%+v err=%v", r, err)
 	}
 	requireMergeDiagnostic(t, r, "review_watermark", "must_resolve")
+}
+
+func TestWatermarkLandedMergeHandoffMatrix(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, config, mode, setup, want string
+	}{
+		{"below", "merges: 3\nlines: 5000\n", "", "", ""},
+		{"exact landed crossing", "merges: 2\nlines: 5000\n", "", "", "review_watermark_sweep"},
+		{"already due", "merges: 1\nlines: 5000\n", "", "", "review_watermark_sweep"},
+		{"line OR crossing", "merges: 99\nlines: 3\n", "", "", "review_watermark_sweep"},
+		{"legacy crossing", "staleness: 5 commits\n", "", "", "review_watermark_sweep"},
+		{"exclusions", "merges: 1\nlines: 1\nexclude: feature.txt\nexclude: candidate.txt\n", "", "", ""},
+		{"missing baseline", "merges: 1\nlines: 1\n", "", "missing", ""},
+		{"off", "merges: 1\nlines: 1\n", "off", "", ""},
+		{"non-track", "merges: 1\nlines: 1\n", "", "non-track", ""},
+		{"release", "merges: 1\nlines: 1\n", "", "release", ""},
+		{"generic promotion", "merges: 2\nlines: 5000\n", "", "generic", "review_watermark_sweep"},
+		{"conflicted", "merges: 1\nlines: 1\n", "", "conflict", ""},
+		{"diverged frontier", "merges: 1\nlines: 1\n", "", "diverged", "review_watermark_diverged"},
+		{"ancestry inspection error", "merges: 1\nlines: 1\n", "", "ancestry-error", "review_watermark_diverged"},
+		{"explicit nudge", "merges: 2\nlines: 5000\n", "nudge", "", "review_watermark_sweep"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			track := "develop"
+			if tc.setup == "release" {
+				track = "main"
+			}
+			root, branch, frontier := watermarkFixture(t, track)
+			mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\n"+tc.config)
+			switch tc.setup {
+			case "missing":
+				runGit(t, root, "rm", "ai-docs/.review-ledger.md")
+				runGit(t, root, "commit", "-m", "remove baseline")
+			case "non-track":
+				mustWrite(t, root, "AGENTS.md", "### Review Policy\nreview-track: other\n")
+			case "generic":
+				runGit(t, root, "branch", "-m", branch, "feature/promotion")
+				branch = "feature/promotion"
+			case "conflict":
+				mustWrite(t, root, "base.txt", "source change\n")
+				runGit(t, root, "commit", "-am", "source conflict")
+				runGit(t, root, "switch", track)
+				mustWrite(t, root, "base.txt", "target change\n")
+				runGit(t, root, "commit", "-am", "target conflict")
+				runGit(t, root, "switch", branch)
+			case "diverged":
+				// Related rewritten history must still produce warn; an unrelated root
+				// would fail open during merge-base inspection before the ancestry guard.
+				runGit(t, root, "switch", "-c", "rewritten-frontier", frontier)
+				mustWrite(t, root, "rewritten.txt", "rewritten\n")
+				runGit(t, root, "add", "rewritten.txt")
+				runGit(t, root, "commit", "-m", "rewritten review head")
+				frontier = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+				runGit(t, root, "switch", branch)
+				if err := wsreview.Append(root, wsreview.Entry{Base: frontier, Head: frontier, Verdict: wsreview.VerdictPass}); err != nil {
+					t.Fatal(err)
+				}
+				runGit(t, root, "add", "ai-docs/.review-ledger.md")
+				runGit(t, root, "commit", "-m", "retain rewritten frontier")
+			}
+			before := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", track)))
+			ack := implMergeAcknowledgement{}
+			if tc.setup == "release" {
+				ack.ReleaseTargetOverride = true
+				ack.ExpectedSourceOID = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
+				ack.ExpectedTargetOID = before
+			}
+			var lookup wsreview.PolicyLookup
+			if tc.mode != "" {
+				lookup = watermarkLookup(tc.mode)
+			}
+			var runner wsgit.Runner = wsgit.ExecRunner{}
+			if tc.setup == "ancestry-error" {
+				runner = watermarkAncestryErrorRunner{}
+			}
+			r, err := mergeImplBranch(context.Background(), root, runner, branch, track, mergeMessage(), ack, nil, mergeSizeGuard{}, lookup)
+			wantStatus := "merged"
+			if tc.setup == "conflict" {
+				wantStatus = "conflict"
+			}
+			if err != nil || r.Status != wantStatus {
+				t.Fatalf("result=%+v err=%v", r, err)
+			}
+			handoffs := 0
+			for _, d := range r.Diagnostics {
+				if d.Code != "review_watermark_sweep" && d.Code != "review_watermark_diverged" {
+					continue
+				}
+				handoffs++
+				if d.Code != tc.want || d.Classification != "advisory" {
+					t.Fatalf("unexpected handoff: %+v", d)
+				}
+				if !validMergeOID(frontier) || !validMergeOID(r.Commit) {
+					t.Fatalf("range must use full SHAs: %s..%s", frontier, r.Commit)
+				}
+				if tc.want == "review_watermark_sweep" {
+					for _, want := range []string{frontier + ".." + r.Commit, "Serial:", "Parallel worktree mode:", "Stamp: return", "Merges are not refused"} {
+						if !strings.Contains(d.Resolution, want) {
+							t.Fatalf("missing %q: %+v", want, d)
+						}
+					}
+					if strings.Contains(d.Resolution, frontier+".."+track) {
+						t.Fatalf("moving range: %+v", d)
+					}
+				} else {
+					if strings.Contains(d.Reason+d.Resolution, "..") {
+						t.Fatalf("diverged frontier named a sweep range: %+v", d)
+					}
+					for _, want := range []string{"Stop and ask the user", "approval", "debt-reset", "unreviewed"} {
+						if !strings.Contains(d.Resolution, want) {
+							t.Fatalf("missing %q: %+v", want, d)
+						}
+					}
+					status := wsreview.CheckpointStatusAtCommit(context.Background(), wsgit.ExecRunner{}, root, track, r.Commit, wsreview.ResolveCheckpointPolicy(root, lookup))
+					if status.State != wsreview.CheckpointWarn {
+						t.Fatalf("diverged fixture did not reach warn: %+v", status)
+					}
+				}
+			}
+			wantCount := 0
+			if tc.want != "" {
+				wantCount = 1
+			}
+			if handoffs != wantCount {
+				t.Fatalf("want %d handoffs, got %+v", wantCount, r.Diagnostics)
+			}
+			tip := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", track)))
+			if wantStatus == "merged" {
+				if tip != r.Commit || tip == before {
+					t.Fatalf("handoff must follow landing: before=%s tip=%s result=%+v", before, tip, r)
+				}
+			} else if tip != before {
+				t.Fatalf("conflict moved target: %s", tip)
+			}
+		})
+	}
+}
+
+// Fault only the post-landing ancestry inspection; metric calculation and
+// landing still run against real Git objects.
+type watermarkAncestryErrorRunner struct{}
+
+func (watermarkAncestryErrorRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	if len(args) >= 2 && args[0] == "merge-base" && args[1] == "--is-ancestor" {
+		return nil, errors.New("ancestry inspection unavailable")
+	}
+	return (wsgit.ExecRunner{}).RunGit(ctx, root, args...)
 }

@@ -458,7 +458,7 @@ func TestCheckpointNudgeLegacyTriggerAndPrecedence(t *testing.T) {
 		checkpointTestCommit(t, root, "c3")
 		policy := ResolveCheckpointPolicy(root, func(key string) (string, bool) { return WatermarkNudge, true })
 		got := CheckpointNudgeWithPolicy(context.Background(), wsgit.ExecRunner{}, root, policy)
-		want := fmt.Sprintf("review watermark is 4 commits behind main (threshold: 4 commits); consider running a sweep (lead-review range: %s..main).", head)
+		want := fmt.Sprintf("review watermark is 4 commits behind main (threshold: 4 commits); run an immediate official range sweep now; merges into the review track are not refused (lead-review range: %s..main).", head)
 		if got != want {
 			t.Fatalf("legacy trigger = %q, want %q", got, want)
 		}
