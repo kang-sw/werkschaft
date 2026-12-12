@@ -420,17 +420,7 @@
       }
     },
     "261213-feat-exec-shell-local-timeout": {
-      "registered_at": "2026-12-12T15:36:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T21:45:05Z",
-        "impl": {
-          "branch": "impl/develop/wad-curvy-cider"
-        }
-      }
+      "registered_at": "2026-12-12T15:36:51Z"
     }
   }
 }
