@@ -7,6 +7,8 @@
 
   var globalPanels = [], globalPresets = [], globalRev = 0, globalWritable = false;
   var globalLoaded = false, globalFetching = false, globalSseBound = false;
+  // globalServerApplied counts applied server snapshots (never memo seeds).
+  var globalServerApplied = 0;
   var globalGroupEl = null, sepSysEl = null, globalDropEmptyEl = null;
   var globalPageEls = {}, globalMounts = {}, globalKinds = {};
   var globalRemoving = Object.create(null), globalRetained = Object.create(null), globalPendingRemoteRemove = Object.create(null);
@@ -507,6 +509,7 @@
     if (typeof snap.writable === "boolean") globalWritable = snap.writable;
     else if (!globalLoaded) globalWritable = isLocalViewer();
     globalLoaded = true;
+    globalServerApplied++;
     rememberGlobalSnapshot();
     if (stale && globalWritable === prevWritable) return;
     reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
@@ -836,12 +839,18 @@
   // --- mount / unmount hooks for warm session swaps ---------------------------
   var globalReadQueued = false;
   // refresh revalidates a memo-seeded catalog after paint (cold frame load);
-  // without it a seeded catalog skips the read, as a warm swap does.
+  // without it a seeded catalog skips the read, as a warm swap does. A server
+  // snapshot applied meanwhile (an explicit open read, SSE or a write reply)
+  // already revalidated it, so the queued read is dropped.
   function deferGlobalPanels(refresh) {
     if ((globalLoaded && !refresh) || globalFetching || globalReadQueued) return;
     if (!window.wsSessionAfterPaint) { fetchGlobalPanels(); return; }
     globalReadQueued = true;
-    window.wsSessionAfterPaint(function () { globalReadQueued = false; if (refresh || !globalLoaded) fetchGlobalPanels(); });
+    var seen = globalServerApplied;
+    window.wsSessionAfterPaint(function () {
+      globalReadQueued = false;
+      if (refresh ? globalServerApplied === seen : !globalLoaded) fetchGlobalPanels();
+    });
   }
   var globalLaunchReadEl = null;
   function onCardsMountGlobal(first) {
