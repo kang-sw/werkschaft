@@ -529,3 +529,51 @@ providing only an advisory or a broken parallel sweep.
    Full review-sweep validation follows the downstream declared full-suite;
    this repository's declaration is `ai-docs/manuals/testing.md`.
    Record command exits, warnings, skips, tested SHA, and omissions in Result.
+
+### Result (910612ad66) - 2026-12-12
+
+Commits `0bb960cc97..910612ad66` on `impl/develop/floss-mule-blast`.
+
+**Landed:**
+- **Default flip (A1, `047d4466d2`):** the builtin default and unrecognized-value fallback of `review.watermark_mode` are now `nudge` (`wsreview/policy.go`, `mcp/review_watermark_config.go`, 11 `wsi18n` tables, `dashboard-onboarding-advanced.js`). `nudge` now means the non-blocking immediate sweep. Explicit `require` keeps its refusal and recovery text byte-identical. No new enum value, config key, argument, or JSON field.
+- **Merge handoff and re-check (A2, `047d4466d2`, `910612ad66`):** after a non-release review-track merge sets `merged`, `git.merge` appends one advisory: `review_watermark_sweep` with the pinned `<frontier>..<landed commit>` range, or `review_watermark_diverged` when the frontier is not a local ancestor of the landed commit (`mcp/git_merge_watermark.go`, `wsreview/ancestry.go`). Status stays `merged`. `review.marker` text gains a `review-watermark:` line computed against the committed frontier at the track tip; JSON is unchanged. Every checkpoint emitter's nudge text now reads "run an immediate range sweep unless one is already in flight on this track".
+- **Stamp ordering guard (A2, `b09eb2f175`, `910612ad66`):** `wsreview.CheckStampOrder` runs after the branch guard and shape validation, before any append. An exact duplicate of any entry is an idempotent no-op. Clearing stamps that are off-track, superseded, diverged, gapped, frontier-regressing bootstraps, or name an unresolvable object are refused with "nothing written", a shape-specific recovery hint, and the shared user-approved debt-reset bootstrap call. `block`/`routed` stay shape-only; `review.marker(bootstrap: true)` bypasses the guard.
+- **Shipped prose (A2/A3, `0bbb609fbe`, `bf67979373`, `5caf10a762`):**
+  - `review-section` `### Immediate sweep`: serial and parallel (pooled-worktree snapshot with head verification and `Stamp: return`) modes; lead-landed stamps; release, then scratch-branch delete; one in-flight slot whose record is cleared on stamp or resolution, with an agenda fallback; stateless re-check; the release-gate wait and after-stop replacement.
+  - Stall launch via `agent.spawn_batch(collect: true, timeout_sec: 7200)` sits in a hosted-only block; without `spawn_batch`, the lead escalates at launch.
+  - `review-handler`: `Stamp: track | return` and ordered `stamps:` lines.
+  - `lead-workflow-manual`: `### User alerts and alarms` stop list, mandatory `whiteboard.update` plus `session.call_user` with the surface-failure fallback, and `### Git`.
+  - Also `run-section`, `lead-ship`, and `review-config`.
+- **Collection stall wake (`5fcb24d3bf`):** fixed a defect the new fixtures exposed. A collected `agent.spawn_batch` whose `timeout_sec` elapsed with no member report never woke the parent. Timeout release now always wakes the parent (conversation or lead route) with a notice naming the outstanding members, and later reports still deliver.
+- **Tests (`75646fa127`, `285f4901d7`, `910612ad66`):**
+  - Config: `TestReviewWatermarkSettings`, `TestReviewWatermarkConfigScopePrecedenceAndReset`, `TestResolveWatermarkModeFallback`.
+  - Merge: `TestWatermarkLandedMergeHandoffMatrix`, `TestWatermarkMergeBoundariesAndModes`.
+  - Marker: `TestReviewMarkerWatermarkTextAndJSON`, `TestReviewMarkerWatermarkUsesCommittedTrackTip`.
+  - Guard: `TestReviewStampOrdering`, `TestCheckStampOrderInspectionFailureAndDuplicate`, `TestIsAncestorLocal`.
+  - Flow: `TestWatermarkSweepFlow` (serial; parallel snapshot with a clean pinned checkout; blocked snapshot), `TestWatermarkSweepLeaseHeadMismatch`, `TestWatermarkSweepFlowStampSafety` (late superseded stamp, resumed gap, exact duplicate).
+  - Stall: `collection_stall_report_test.go` (3 tests).
+  - Prose contracts: `agents-plugin-wsflow/tests/test_review_watermark_contracts.py`.
+  - Regenerated harness goldens, manifest, and package assets.
+
+**Directional grade (A1):** T0. Ledger grammar, `review.stamp`/`review.marker` arguments and JSON, and the stored `review.watermark_mode` values are unchanged; the default flip adds no stored or wire value (pinned by `TestReviewWatermarkSettings`, `TestReviewWatermarkConfigScopePrecedenceAndReset`, `TestResolveWatermarkModeFallback`). The stamp guard is a new-server-only tightening, and the marker line is additive text.
+
+**Verification (w5090, tested SHA `910612ad66`):**
+- Frontend build, `generate-package-assets.py --check`, `go build ./...`, and `go vet` (wsreview, mcp, wsagent, wsi18n, wsdashboard, wsrsrc) all exited 0.
+- `go test ./internal/{wsreview,mcp,wsagent,wsi18n,wsdashboard,wsrsrc} -count=1 -timeout=60m` exited 1. wsreview, wsi18n, and wsrsrc passed. The failures are all outside this change's inputs:
+  - mcp `TestToolCatalogTiersAndBudget/realistic_lead_and_worker_budgets`: the full lead catalog is 30011 bytes, over the 30000 limit; no tool description or registry file changed in the range.
+  - wsagent `TestCommonCodeHasNoHarnessNameBranch`: `spawn_live.go` has 5 `pi:` occurrences against an allowlist of 4; it also fails at base.
+  - wsdashboard `TestAuditLiveRingCutAndStaleCursors`, `TestAuditCaptureKeepsUpDuringALongSearch`, `TestAuditSessionSeenDoesNotPreloadRings`, and `TestLocksWithoutHistoryPersistsColdCompletions/unopened`: audit and lock code are untouched; the last matches the open wslock process-churn bug.
+  - 0 skips and 0 warnings; the 7 "warning" matches are test names.
+- `python3 -m unittest discover agents-plugin-wsflow/tests`: 230 run, OK (5 skipped).
+- `TestPlaybookPrintAgentlessManualKeepsNativeExploration` failed earlier because the agentless manual carried `/agent.spawn`; `bf67979373` fixed it, and it passes in the run above.
+- Omitted: full-repository suites, and `-race` runs beyond the targeted `Collection` race (`-count=5`).
+
+**Review:**
+- code-review-lite: 1 Important (orchestration transitions were not driven). `285f4901d7` repaired it with a server-side guard safety net. Launch counts, the stopped slot, and release-wait sequencing remain lead prose, covered by prose contracts, because the owner decided against a server scheduler.
+- code-review-performance: clean.
+- Fresh-reader audit of the shipped prose: 0 Critical, 5 Important, 10 Minor, all applied in `5caf10a762` and `910612ad66`. The one exception: "official" stays in the config description, which is translated in 11 locale tables.
+
+**Decisions:**
+- Each refusal names a shape-specific recovery plus the shared debt-reset bootstrap; a superseded stamp is dropped.
+- A ledger frontier with no merge base fails open before `warn`, so no handoff is emitted; the stamp guard still refuses.
+- A garbage-collected frontier object makes even a debt-reset `review.stamp` bootstrap refuse as an unresolvable object (inspection-failure rule); `review.marker(bootstrap: true)` still bypasses the guard.
