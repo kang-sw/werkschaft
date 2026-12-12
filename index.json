@@ -542,11 +542,11 @@
         }
       }
     },
-    "261212-bug-whiteboard-scroll-and-switch-layout-batching": {
-      "registered_at": "2026-12-12T03:26:51Z"
-    },
     "261212-bug-wslock-domain-proc-churn-and-payload-result-isolation": {
       "registered_at": "2026-12-12T02:13:32Z"
+    },
+    "261212-feat-chat-panel-chronological-stream-and-sumi-rework": {
+      "registered_at": "2026-12-12T06:59:25Z"
     },
     "261212-feat-companion-canonical-model-picker": {
       "registered_at": "2026-12-11T23:11:15Z",
