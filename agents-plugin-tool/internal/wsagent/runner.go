@@ -151,6 +151,8 @@ type Options struct {
 	// SessionAddressContext reads current repository, branch and label from RAM.
 	// It must not call back into the runner or perform filesystem work.
 	SessionAddressContext func(replyID, root, label string) (repo, branch, liveLabel string)
+	// SquadContext reads the current worktree projection from RAM.
+	SquadContext func(replyID string) (wsdashboard.SquadView, bool)
 
 	EscalationClock EscalationClock
 	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
@@ -656,6 +658,7 @@ type Runner struct {
 	// companionLive coalesces a Brain's live-context changes into mid-turn
 	// deliveries (NotifyCompanionLiveChanged).
 	companionLive companionLiveNotifier
+	squadLive     companionLiveNotifier
 
 	// watchers are Watch's callbacks, by registration (watchMu).
 	watchMu  sync.Mutex
