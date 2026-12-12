@@ -16,6 +16,7 @@ type archiveFacts struct {
 	Catalog                     wsmeta.CatalogRow
 	Support, Uncertain          bool
 	ParentClosed                bool
+	AdmittedAt                  time.Time
 	DirMtime, ToolAt, MessageAt time.Time
 }
 
@@ -35,6 +36,9 @@ func classifyArchiveTier(f archiveFacts, now time.Time) (int, string) {
 	}
 	if !ended && (s.HostPID != 0 || s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 || r.UnreadMail > 0 || r.PendingReports > 0) {
 		return 5, "pending input"
+	}
+	if !f.AdmittedAt.IsZero() && now.Sub(f.AdmittedAt) < 24*time.Hour {
+		return 5, "writer admission cooldown"
 	}
 	if f.Catalog.PromotedAt > 0 && now.Sub(time.UnixMilli(f.Catalog.PromotedAt)) < 24*time.Hour {
 		return 5, "promotion cooldown"

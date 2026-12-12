@@ -71,6 +71,8 @@ type sessionArchive struct {
 	rename                                    func(string, string) error
 	recheck                                   func(context.Context, archiveGroup, map[string]ArchiveRuntimeFacts) error
 	mu                                        sync.Mutex // serializes catalog/location changes, including lazy recovery
+	admissions                                sync.Map   // id -> admission time; RAM only, expires after cooldown
+	coldReads                                 coldReadCache
 	evictions                                 sync.Map
 	cache                                     map[string]wsmeta.CatalogRow
 	order                                     []string // least recently used first; at most 256 locations
@@ -230,6 +232,7 @@ func (a *sessionArchive) ResolveCopy(id string) (string, bool) {
 	return path, archiveExists(path)
 }
 func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
+	a.coldReads.forget(r.ReplyID)
 	a.invalidate(r.ReplyID)
 	r.UpdatedAt = a.now().UnixMilli()
 	if r.Location == wsmeta.ArchiveConflict && a.daemon != nil && a.daemon.log != nil {
@@ -273,6 +276,9 @@ func renameRetry(ctx context.Context, rename func(string, string) error, src, ds
 }
 func (a *sessionArchive) recheckGroup(ctx context.Context, g archiveGroup, facts map[string]ArchiveRuntimeFacts) error {
 	for _, m := range g.Members {
+		if a.recentAdmission(m.ID) {
+			return ErrArchiveBusy
+		}
 		src := SessionDir(a.dir, m.ID)
 		if !archiveExists(src) {
 			return ErrArchiveMissing
@@ -316,6 +322,7 @@ func (a *sessionArchive) recheckGroup(ctx context.Context, g archiveGroup, facts
 	return nil
 }
 func (a *sessionArchive) forget(id string) {
+	a.coldReads.forget(id)
 	forgetRegistration(RegistrationPath(a.dir, id))
 	if d := a.daemon; d != nil {
 		if d.snapshots != nil {
@@ -483,5 +490,6 @@ func (d *Daemon) InvalidateSessionArchiveLocation(id string) {
 	}
 	d.archive.mu.Lock()
 	defer d.archive.mu.Unlock()
+	d.archive.coldReads.forget(id)
 	d.archive.invalidate(id)
 }

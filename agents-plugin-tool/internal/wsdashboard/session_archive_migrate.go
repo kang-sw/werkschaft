@@ -72,6 +72,9 @@ func (a *sessionArchive) collectArchiveFacts(ctx context.Context, ids []string, 
 				}
 			}
 		}
+		if at, ok := a.admissions.Load(id); ok {
+			f.AdmittedAt = at.(time.Time)
+		}
 		f.Session = s
 		if at, _ := archiveClock(f, a.now()); at.IsZero() {
 			if st, err := os.Stat(SessionDir(a.dir, id)); err == nil {
@@ -90,6 +93,9 @@ func (a *sessionArchive) yieldBatch(ctx context.Context) error {
 	return ctx.Err()
 }
 func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
+	if a != nil {
+		a.pruneAdmissions()
+	}
 	if !a.Enabled() {
 		return true, nil
 	}

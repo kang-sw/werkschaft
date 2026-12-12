@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -20,11 +19,6 @@ func ensureHotSession(ctx context.Context, dir, replyID string, options ...sessi
 	var opts sessionHotOptions
 	if len(options) > 0 {
 		opts = options[0]
-	}
-	if _, err := os.Stat(wsdashboard.SessionDir(dir, replyID)); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

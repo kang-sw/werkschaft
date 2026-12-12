@@ -429,16 +429,39 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		if prev != nil && !ringChanged && (prev.conversation || !s.Agent) {
 			reads.ring = prev.ring
 		} else {
-			reads.ring, _ = r.entries.readRing(replyID, wslive.RingDir(r.sessionDirFor(replyID)))
+			if r.coldID == replyID {
+				_ = r.coldRead(replyID, "ring", &reads.ring, func() (any, error) {
+					return wslive.ReadRing(wslive.RingDir(r.sessionDirFor(replyID)))
+				})
+			} else {
+				reads.ring, _ = r.entries.readRing(replyID, wslive.RingDir(r.sessionDirFor(replyID)))
+			}
 		}
-		if present {
+		if present || r.coldID == replyID {
 			reads.conversation = true
 			if prev != nil && prev.conversation && !inboxChanged {
 				reads.held, reads.claimed, reads.drained = prev.held, prev.claimed, prev.drained
 			} else {
-				reads.held, _ = r.entries.readHeld(replyID, inbox)
-				reads.claimed, _ = r.entries.readClaimed(inbox)
-				reads.drained, _ = r.entries.readDrained(replyID, inbox)
+				if r.coldID == replyID {
+					var body coldInboxBody
+					_ = r.coldRead(replyID, "inbox", &body, func() (any, error) {
+						held, err := r.entries.readHeld(replyID, inbox)
+						if err != nil {
+							return nil, err
+						}
+						claimed, err := r.entries.readClaimed(inbox)
+						if err != nil {
+							return nil, err
+						}
+						drained, err := r.entries.readDrained(replyID, inbox)
+						return coldInboxBody{held, claimed, drained}, err
+					})
+					reads.held, reads.claimed, reads.drained = body.Held, body.Claimed, body.Drained
+				} else {
+					reads.held, _ = r.entries.readHeld(replyID, inbox)
+					reads.claimed, _ = r.entries.readClaimed(inbox)
+					reads.drained, _ = r.entries.readDrained(replyID, inbox)
+				}
 			}
 		}
 		in.Ring, in.Held, in.Claimed, in.Drained = reads.ring, reads.held, reads.claimed, reads.drained
@@ -639,7 +662,15 @@ func (r pageReader) history(replyID, before string, n int) (ConversationView, ws
 	if !ok {
 		return ConversationView{}, wslive.RingPage{}, false, nil
 	}
-	ring, err := wslive.ReadRingPage(wslive.RingDir(r.sessionDirFor(replyID)), before, n)
+	var ring wslive.RingPage
+	var err error
+	if r.coldID == replyID {
+		err = r.coldRead(replyID, fmt.Sprintf("history/%s/%d", before, n), &ring, func() (any, error) {
+			return wslive.ReadRingPage(wslive.RingDir(r.sessionDirFor(replyID)), before, n)
+		})
+	} else {
+		ring, err = wslive.ReadRingPage(wslive.RingDir(r.sessionDirFor(replyID)), before, n)
+	}
 	if err != nil {
 		return ConversationView{}, wslive.RingPage{}, true, err
 	}

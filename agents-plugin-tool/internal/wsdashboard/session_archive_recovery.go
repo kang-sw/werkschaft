@@ -33,6 +33,7 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 		return false, ErrArchiveMissing
 	}
 	if r.Location != wsmeta.ArchiveArchived {
+		a.admissions.Store(id, a.now())
 		return false, nil
 	}
 	if !validArchiveBucket(r.BucketDate) {
@@ -41,7 +42,11 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 	hot, cold := SessionDir(a.dir, id), ArchivedSessionDir(a.dir, r.BucketDate, id)
 	if archiveExists(hot) {
 		r.Location = wsmeta.ArchiveConflict
-		return false, a.put(ctx, r)
+		err := a.put(ctx, r)
+		if err == nil {
+			a.admissions.Store(id, a.now())
+		}
+		return false, err
 	}
 	if !archiveExists(cold) {
 		r.Location = wsmeta.ArchiveMissing
@@ -66,7 +71,11 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 }
 func (a *sessionArchive) commitPromotion(ctx context.Context, id string) error {
 	err := a.layout.commitPromotion(ctx, id, func(p *wsmeta.RailLayoutPatch) error { return a.meta.PromoteCommit(ctx, id, a.now().UnixMilli(), p) })
+	a.coldReads.forget(id)
 	a.invalidate(id)
+	if err == nil {
+		a.admissions.Store(id, a.now())
+	}
 	return err
 }
 func (a *sessionArchive) adopt(id string) error {

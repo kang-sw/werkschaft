@@ -88,6 +88,8 @@ type dashboardSession struct {
 	lastCall  time.Time
 	// reg is the registration last written; zero while not registered.
 	reg wsdashboard.Registration
+	// admitted proves this attachment passed daemon admission; protected live rows reuse it.
+	admitted bool
 	// hosted marks the session the dashboard daemon hosts
 	// (hostedSessionKey): the daemon registered it, so reg stays zero and
 	// this server never writes its row, yet the daemon serves its page.
@@ -123,6 +125,7 @@ type dashboardSession struct {
 // returns (0, false) when an unregister for the current disable generation is
 // already in flight. Caller must hold d.mu.
 func (sess *dashboardSession) beginUnregisterLocked() (uint64, bool) {
+	sess.admitted = false
 	sess.reg = wsdashboard.Registration{}
 	sess.servedPort = 0
 	sess.unregisterPending = true
@@ -509,8 +512,10 @@ retry:
 // row for good. The read and the write are one step under the row's lock,
 // as the daemon's takeover is. The caller holds d.mu.
 func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Registration, options ...sessionHotOptions) (written bool, err error) {
-	if err := ensureHotSession(context.Background(), dir, reg.ReplyID, options...); err != nil {
-		return false, err
+	if !sess.admitted || sess.idle || sess.reg.ReplyID != reg.ReplyID || sess.reg.EndedAt != "" {
+		if err := ensureHotSession(context.Background(), dir, reg.ReplyID, options...); err != nil {
+			return false, err
+		}
 	}
 	unlock, err := wsdashboard.LockRegistration(dir, reg.ReplyID)
 	if err != nil {
@@ -519,6 +524,7 @@ func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Regis
 	defer unlock()
 	if row, err := wsdashboard.ReadRegistration(dir, reg.ReplyID); err == nil && row.Hosted {
 		sess.daemonRow = true
+		sess.admitted = false
 		sess.reg = wsdashboard.Registration{}
 		sess.servedPort = 0
 		return false, nil
@@ -527,6 +533,7 @@ func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Regis
 		return false, err
 	}
 	sess.reg = reg
+	sess.admitted = reg.EndedAt == ""
 	return true, nil
 }
 

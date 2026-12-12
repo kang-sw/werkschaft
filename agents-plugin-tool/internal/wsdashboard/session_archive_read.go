@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"os"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 
@@ -67,13 +68,20 @@ func (r pageReader) sessionFor(id string) (Session, bool) {
 	return r.index.Session(id)
 }
 func (r pageReader) coldSnapshot(id string) *wslive.Snapshot {
-	snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(r.sessionDirFor(id)))
-	if err != nil {
+	var snap *wslive.Snapshot
+	err := r.coldRead(id, "snapshot", &snap, func() (any, error) {
+		s, err := wslive.ReadSnapshot(wslive.SnapshotPath(r.sessionDirFor(id)))
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return &s, err
+	})
+	if err != nil || snap == nil {
 		return nil
 	}
 	// Retained evidence is history, never proof of a present adapter.
 	snap.Adapter = ""
-	return &snap
+	return snap
 }
 
 // Worktree deletion is an explicit rare action. Scan catalog metadata in
@@ -125,3 +133,5 @@ func (r pageReader) entryCacheFor(id string, cache *entryCache) *entryCache {
 	}
 	return cache
 }
+
+type coldInboxBody struct{ Held, Claimed, Drained []wsinbox.Record }

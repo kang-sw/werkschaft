@@ -38,7 +38,7 @@ func TestEnsureHotSession(t *testing.T) {
 					t.Errorf("unexpected path %s", r.URL.Path)
 				}
 				calls.Add(1)
-				if status == 200 {
+				if status == 200 && calls.Load() == 1 {
 					if err := os.MkdirAll(filepath.Dir(wsdashboard.SessionDir(dir, "cold")), 0700); err != nil {
 						t.Error(err)
 					}
@@ -74,8 +74,22 @@ func TestEnsureHotSession(t *testing.T) {
 			if written, err := dashboardWriteRow(dir, sess, wsdashboard.Registration{ReplyID: "cold"}, opts); err != nil || !written {
 				t.Fatal(written, err)
 			}
-			if calls.Load() != 1 && status == 200 {
-				t.Fatalf("existing directory made HTTP request: %d", calls.Load())
+			if calls.Load() != 2 {
+				t.Fatalf("create/reopen must both request admission: %d", calls.Load())
+			}
+			// Routine writes on the live attachment reuse admission without HTTP.
+			if written, err := dashboardWriteRow(dir, sess, wsdashboard.Registration{ReplyID: "cold"}, opts); err != nil || !written {
+				t.Fatal(written, err)
+			}
+			if calls.Load() != 2 {
+				t.Fatalf("routine write re-admitted: %d", calls.Load())
+			}
+			sess.idle = true
+			if written, err := dashboardWriteRow(dir, sess, wsdashboard.Registration{ReplyID: "cold"}, opts); err != nil || !written {
+				t.Fatal(written, err)
+			}
+			if calls.Load() != 3 {
+				t.Fatalf("resume skipped admission: %d", calls.Load())
 			}
 			if status == 200 {
 				raw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(dir, "cold"), "promoted"))
@@ -89,12 +103,16 @@ func TestEnsureHotSession(t *testing.T) {
 		})
 	}
 }
-func TestEnsureHotSessionExistingNoHTTP(t *testing.T) {
+func TestEnsureHotSessionExistingRequiresAdmission(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(wsdashboard.SessionDir(dir, "hot"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureHotSession(context.Background(), dir, "hot", sessionHotOptions{endpoint: func() (wsdashboard.Endpoint, bool) { t.Error("contacted daemon"); return wsdashboard.Endpoint{}, false }}); err != nil {
+	calls := 0
+	if err := ensureHotSession(context.Background(), dir, "hot", sessionHotOptions{endpoint: func() (wsdashboard.Endpoint, bool) { calls++; return wsdashboard.Endpoint{}, false }}); err != nil {
 		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("hot admission daemon lookups=%d", calls)
 	}
 }

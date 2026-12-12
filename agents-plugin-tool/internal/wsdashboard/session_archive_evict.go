@@ -14,6 +14,7 @@ func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	defer a.passing.Store(false)
+	a.pruneAdmissions()
 	sessions := a.idx.Sessions()
 	if len(sessions) <= archiveHotTarget {
 		return 0, nil
@@ -122,6 +123,8 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 			break
 		}
 	}
+	maintenance := time.NewTicker(coldReadIdle)
+	defer maintenance.Stop()
 	previous := a.hotCount()
 	var due <-chan time.Time
 	if previous > archiveHotTarget {
@@ -140,6 +143,8 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 					due = timer(30 * time.Second)
 				}
 			}
+		case <-maintenance.C:
+			a.pruneAdmissions()
 		case <-due:
 			due = nil
 			moved, err := a.evictPass(ctx)
@@ -246,6 +251,7 @@ func (a *sessionArchive) putChangedHotRows(ctx context.Context, rows []wsmeta.Ca
 }
 
 func (a *sessionArchive) serviceArchiveWake(ctx context.Context) {
+	a.pruneAdmissions()
 	a.dirty.Range(func(k, v any) bool {
 		a.dirty.Delete(k)
 		if err := a.refreshArchiveCounts(ctx, k.(string)); err != nil {
