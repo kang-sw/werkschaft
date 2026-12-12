@@ -86,6 +86,45 @@ func releaseIdleFixture(t *testing.T, configure func(*Options)) (*harness, strin
 	return h, parent, child, p
 }
 
+func TestWorktreeReleaseBackgroundTaskSentinels(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		bgTasks   int
+		wantError string
+	}{
+		{name: "codex and pi-rpc unknown count is quiet", bgTasks: -1},
+		{name: "known background task is active", bgTasks: 1, wantError: "bg_tasks=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, parent, child, proc := releaseIdleFixture(t, nil)
+			c := h.runner.conv(child)
+			c.mu.Lock()
+			c.bgTasks = tc.bgTasks
+			c.mu.Unlock()
+
+			err := h.runner.CloseIdleWorktreeChildren(h.root, h.record(parent).WSKey)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("close with unknown background count: %v", err)
+				}
+				if !proc.isClosed() || h.record(child).ClosedAt == "" {
+					t.Fatal("Codex-sentinel child was not closed")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "worktree.release: occupant "+child+" is active") {
+				t.Fatalf("close error = %v, want active occupant refusal", err)
+			}
+			if !strings.Contains(err.Error(), "("+tc.wantError+")") {
+				t.Fatalf("close error = %v, want diagnostic %q", err, tc.wantError)
+			}
+			if proc.isClosed() || h.record(child).ClosedAt != "" {
+				t.Fatal("active child was closed")
+			}
+		})
+	}
+}
+
 func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
 	for _, mode := range []string{"idle", "waiting", "running", "foreign"} {
 		t.Run(mode, func(t *testing.T) {
