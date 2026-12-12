@@ -402,19 +402,6 @@
           "branch": "impl/develop/glue-both-runny"
         }
       }
-    },
-    "261213-feat-companion-knock-gaze-and-live-parity": {
-      "registered_at": "2026-12-12T22:39:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T22:41:28Z",
-        "impl": {
-          "branch": "impl/develop/imply-ivy-chafe"
-        }
-      }
     }
   }
 }
