@@ -14,8 +14,8 @@ func TestRecordDoSubCallPreservesAdapterBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := state.Snapshot(100).Lead.Batches
-	state.RecordDoSubCall("do-1-1", "doc", "session_key="+key, 110, 120, false)
-	state.RecordDoSubCall("do-1-2", "git.status", "token=[REDACTED]", 121, 130, true)
+	state.RecordDoSubCall("do-1-1", "", "doc", "session_key="+key, 110, 120, false)
+	state.RecordDoSubCall("do-1-2", "", "git.status", "token=[REDACTED]", 121, 130, true)
 	snap := state.Snapshot(130)
 	if state.BatchesEnded() != 2 || snap.Lead.Done != 1 || snap.Lead.Failed != 1 || snap.Lead.ToolGap == nil || snap.Lead.ToolGap.Calls != 2 || snap.Lead.ToolGap.Failed != 1 {
 		t.Fatalf("snapshot=%+v gap=%+v", snap.Lead, snap.Lead.ToolGap)

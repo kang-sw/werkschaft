@@ -424,6 +424,7 @@ func batchArgsList(b wslive.ToolBatch) string {
 }
 
 type auditCallRow struct {
+	ParentID      string
 	ID            string
 	Name          string
 	ShortName     string
@@ -503,6 +504,7 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 				argsOut += max(c.OutBytes, 0)
 				row := auditCallRow{
 					ID:          c.ID,
+					ParentID:    c.ParentID,
 					Name:        c.Name,
 					ShortName:   toolName(c.Name),
 					Category:    toolFamilyCategory(c.Name),
