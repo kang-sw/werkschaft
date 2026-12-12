@@ -56,7 +56,7 @@ Object.assign(context, {
 vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-bundles.js'), 'utf8'), context);
 const docked = cards.match(/\n  function docked\(u\) \{[^\n]+\}/);
 assert.ok(docked, 'docked sibling for decorate');
-vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'filtered', 'decorate'].map(n => fn(cards, n)).join('\n') + ['animationSpinBlocks', 'validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessageNow', 'sendMessage', 'inlineRows', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
+vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'filtered', 'decorate'].map(n => fn(cards, n)).join('\n') + ['animationSpinBlocks', 'validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'returnedWindowCaptureSlots', 'restoreWindowCaptureHeld', 'sendMessageNow', 'sendMessage', 'inlineRows', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
 context.persistOutbox = done => done(true);
 // Only the production delegated click block: the rest owns unrelated menus.
 vm.runInContext(dash.slice(dash.indexOf('  doc.addEventListener("click", function (e) {', dash.indexOf('// --- clicks:')), dash.indexOf('  // --- link actions:')), context);

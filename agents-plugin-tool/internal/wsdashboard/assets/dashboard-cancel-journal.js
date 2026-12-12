@@ -85,13 +85,18 @@
     var legacy = store.get(["cancel", row]);
     // String IDs sort below array keys. Bound the read to this RID.
     var records = store.getAll(IDBKeyRange.bound(cancelRecordKey(row, ""), cancelRecordKey(row, []), false, true));
-    return function () {
+    var completed = 0, callback = null;
+    function ready() { completed++; if (completed === 2 && callback) callback(); }
+    legacy.onsuccess = records.onsuccess = ready;
+    function read() {
       var entries = new Map(Object.entries(legacy.result && legacy.result.entries || {}));
       records.result.forEach(function (record) {
         if (record && typeof record.id === "string" && record.payload) entries.set(record.id, record.payload);
       });
       return entries;
-    };
+    }
+    read.ready = function (done) { callback = done; if (completed === 2) done(); };
+    return read;
   }
   function cancelDatabase() {
     if (draftDB) return Promise.resolve(draftDB);
@@ -152,6 +157,7 @@
   }
 
   function clearRegularCancelJournal(row, ids, regularDB) {
+    if (!ids.length) return Promise.resolve([]);
     function removeLegacy(entries) {
       return Object.fromEntries(Object.entries(entries).filter(function (pair) { return !ids.includes(pair[0]); }));
     }
@@ -174,6 +180,7 @@
     });
   }
   function clearCancelJournal(row, ids) {
+    if (!ids.length) return Promise.resolve([]);
     return Promise.all(ids.map(function (id) { return cancelWrites.get(cancelLocalKey(row, id)); })).then(function () {
       return captureDatabase();
     }).then(function (db) {

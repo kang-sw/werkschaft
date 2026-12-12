@@ -615,7 +615,7 @@
       m.tfiles = (m.tfiles || []).map(loadDraftTextFile);
       if (typeof txtSeq === "number") m.tfiles.forEach(function (f) { txtSeq = Math.max(txtSeq, f.n); });
       outbox.push({ id: m.entryID, recoveryID: m.id, recoveryState: m.state, body: m.body,
-        pics: m.pics, tfiles: m.tfiles, back: m.back, own: [], user: lastUserEntry(), paused: true, row: outboxRow(m) });
+        pics: m.pics, tfiles: m.tfiles, back: m.back, own: [], user: lastUserEntry(), paused: true, recoveryRestored: true, row: outboxRow(m) });
     });
     showRecoveredDeliveries();
   }
@@ -656,10 +656,17 @@
           accept: wsT("js.delivery.resend"), opener: doc.activeElement
         })) return;
         if (!m.paused || outbox.indexOf(m) < 0) return;
+        // A retrying autosave may already have acquired this renderer's
+        // proposed ID while the paused controls were open. Reuse it until
+        // a POST actually started; a response with unknown outcome still
+        // requires a new explicit claim.
+        var acquiredUnsent = m.recoveryClaimed && !m.sent;
         m.paused = false;
         m.cancel = false;
         m.sent = false;
-        if (m.recoveryState !== "queued") { m.recoveryClaim = m.recoveryID; m.recoveryID = nextDeliveryID(); }
+        if (m.recoveryState !== "queued" && !m.recoveryClaim && !acquiredUnsent) {
+          m.recoveryClaim = m.recoveryID; m.recoveryID = nextDeliveryID();
+        }
         m.user = lastUserEntry();
         showRecoveredDeliveries();
         outboxShowRows();
@@ -716,15 +723,17 @@
     var m = outbox.find(function (x) { return !x.acked && !x.paused; });
     if (!m) { pumpComposerFlush(); return; }
     outboxPosting = true;
-    var previous = m.recoveryState, settled = false, wait = null;
+    var previous = m.recoveryState, settled = false, wait = null, postingOutbox = outbox;
+    function current() { return !draftDetached && outbox === postingOutbox; }
     m.recoveryState = "posting";
     m.cancelPreparation = function () {
       settled = true;
+      if (!current()) return;
       outboxPosting = false;
       outboxPump();
     };
     function settle(ok, res, unknown) {
-      if (settled || draftDetached) return;
+      if (settled || !current()) return;
       settled = true;
       clearTimeout(wait);
       outboxPosting = false;
@@ -747,15 +756,8 @@
       outboxPump();
     }
     persistOutbox(function (saved) {
-      if (settled || draftDetached) return;
-      if (m.recoveryConflict) {
-        outboxUnrow(m);
-        outboxDrop(m);
-        releaseTopics(m);
-        saveDraft();
-        m.cancelPreparation();
-        return;
-      }
+      if (settled || !current()) return;
+      if (m.recoveryConflict) { loseClaim(); return; }
       if (!saved) {
         outboxPosting = false;
         pauseDeliveries(m, previous);
@@ -763,13 +765,36 @@
         return;
       }
       prepareDelivery(m, function (body) {
-        if (settled || draftDetached) return;
-        m.sent = true;
-        m.live = doc.querySelector("#r-convlive .clive");
-        wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, OUTBOX_WAIT);
-        post("message", body, settle);
+        if (settled || !current()) return;
+        function submit() {
+          if (settled || !current()) return;
+          m.sent = true;
+          m.live = doc.querySelector("#r-convlive .clive");
+          wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, OUTBOX_WAIT);
+          post("message", body, settle);
+        }
+        if (!m.recoveryClaimed && !(m.recoveryRestored && previous === "queued")) { submit(); return; }
+        // Encoding PNG/text uploads can yield. Recheck the acquired ID only
+        // at final submission, even if the draft save used its no-op cache.
+        verifyRecoveryClaim(m).then(function (owned) {
+          if (settled || !current()) return;
+          if (!owned) { m.recoveryConflict = true; loseClaim(); return; }
+          submit();
+        }, function () {
+          if (settled || !current()) return;
+          outboxPosting = false;
+          pauseDeliveries(m, previous);
+          noteWarn(wsT("js.delivery.savefailed"));
+        });
       }, settle);
     });
+    function loseClaim() {
+      outboxUnrow(m);
+      outboxDrop(m);
+      releaseTopics(m);
+      saveDraft();
+      m.cancelPreparation();
+    }
   }
   function outboxAcked(m, id, steered) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("composer", "outboxAcked") : null;

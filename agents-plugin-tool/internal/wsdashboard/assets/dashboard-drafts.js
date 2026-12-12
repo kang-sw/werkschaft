@@ -65,7 +65,9 @@
         req.result.createObjectStore("sessions");
       };
       req.onsuccess = function () { draftCaptureDB = req.result; resolve(req.result); };
-      req.onerror = req.onblocked = function () { reject(req.error || new Error("Capture recovery unavailable")); };
+      req.onerror = function () { reject(req.error || new Error("Capture recovery unavailable")); };
+      // A blocked open is still pending; IDBRequest.error throws until done.
+      req.onblocked = function () { reject(new Error("Capture recovery blocked")); };
     }).catch(function (error) { draftCaptureOpening = null; throw error; });
     return draftCaptureOpening;
   }
@@ -127,6 +129,7 @@
       JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries) && JSON.stringify(a.cancels) === JSON.stringify(b.cancels);
   }
   function captureReadRegular(row, db, store, hashRequired) {
+    if (!db && hashRequired !== false) return Promise.reject(new Error("Regular recovery unavailable"));
     var tries = 0;
     function read() {
       var before = draftProjection(store.load(row));
@@ -360,6 +363,111 @@
       return captureHash(JSON.stringify([regular.proof.stamp, regular.proof.projection,
         version.versionKey, other && other.versionKey, parts[2].map(function (v) { return v.versionKey; })])).then(function (key) {
         return { active: version, other: other, key: key };
+      });
+    });
+  }
+  function captureEntrySnapshot(record, regular, base, images, textFiles) {
+    // Retain every complete source version that this editor cannot account
+    // for. An unseen row is recovery, never silently adopted composer text.
+    var source = structuredClone(regular);
+    var active = source.record && source.record.active;
+    var removed = new Set(source.record && source.record.removed || []);
+    function normalize(parts) {
+      return Promise.all((parts || []).map(function (p) {
+        return draftContentKey(p).then(function (key) {
+          if (removed.has(p.id) || key && removed.has(key)) return null;
+          var id = p.id || (key ? "legacy:" + key : "");
+          if (!id) throw new Error("Imported attachment identity unavailable");
+          return Object.assign({}, p, { id: id });
+        });
+      })).then(function (parts) { return parts.filter(Boolean); });
+    }
+    return Promise.all([normalize(active && active.images), normalize(active && active.textFiles)]).then(function (parts) {
+      if (active) {
+        active.images = parts[0]; active.textFiles = parts[1];
+        active.mine = (active.mine || []).concat(parts[0].filter(function (p) { return p.id.startsWith("legacy:"); }).map(function (p) { return p.id; }));
+        active.textMine = (active.textMine || []).concat(parts[1].filter(function (p) { return p.id.startsWith("legacy:"); }).map(function (p) { return p.id; }));
+      }
+      var own = base && { draft: base,
+        images: (images || []).filter(function (p) { return (base.lost || []).indexOf(p.n) >= 0; }),
+        textFiles: (textFiles || []).filter(function (p) { return (base.lostTextFiles || []).indexOf(p.n) >= 0; }) };
+      if (own) {
+        own.mine = own.images.map(function (p) { return p.id; });
+        own.textMine = own.textFiles.map(function (p) { return p.id; });
+      }
+      return Promise.all([captureRegularVersion(source), captureVersionKey(own)]);
+    }).then(function (parts) {
+      var version = parts[0], own = parts[1];
+      if (version) [version.active, version.other].forEach(function (active) {
+        if (active && (!own || active.versionKey !== own.versionKey))
+          captureKeepVersion(record, active, "regular");
+      });
+      record.entryComplete = true;
+    });
+  }
+  function captureClearEntry(row, regular, db, store) {
+    // Recheck inside the write transaction, even when Web Locks are absent.
+    // Journals and deliveries are cleared together, only after the complete
+    // protected snapshot (including journals) has committed.
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction("drafts", "readwrite"), drafts = tx.objectStore("drafts");
+      var request = drafts.get(row), read = readCancelRecords(drafts, row), count = 0;
+      tx.oncomplete = resolve;
+      tx.onabort = function () { reject(tx.error || new Error("Capture source changed")); };
+      function ready() {
+        if (++count !== 2) return;
+        try {
+          var value = request.result || null;
+          var cancels = readLocalCancels(row, read());
+          if ((value && value.stamp || null) !== regular.proof.stamp ||
+              JSON.stringify(value) !== JSON.stringify(regular.record) ||
+              draftProjection(store.load(row)) !== regular.proof.projection ||
+              JSON.stringify(Array.from(cancels)) !== JSON.stringify(Array.from(regular.cancels)))
+            throw new Error("Capture source changed");
+          drafts.delete(row);
+          regular.cancels.forEach(function (_payload, id) { drafts.delete(cancelRecordKey(row, id)); });
+          drafts.delete(["cancel", row]);
+        } catch (error) { tx.abort(); }
+      }
+      request.onsuccess = ready;
+      read.ready(ready);
+    }).then(function () {
+      if (draftProjection(store.load(row)) !== regular.proof.projection || store.clear(row) === false)
+        throw new Error("Capture handoff clear failed");
+      var ids = Array.from(regular.cancels.keys());
+      if (ids.length && cancelLocalRemoval(row, ids, function (entries) {
+        return Object.fromEntries(Object.entries(entries).filter(function (pair) { return !ids.includes(pair[0]); }));
+      }).length !== ids.length)
+        throw new Error("Capture journal clear failed");
+    });
+  }
+  function captureFinishEntry(row, record, regularDB, store, db) {
+    var source, expected = record.stamp;
+    return captureReadRegular(row, regularDB, store).then(function (regular) {
+      source = regular;
+      if (!captureSameProof(record.supersedes, source.proof)) throw new Error("Capture handoff changed");
+      if (record.entryComplete) return record;
+      // Upgrade a pending entry written by an interrupted earlier renderer
+      // before touching its source. Protected delivery state wins by ID.
+      var next = structuredClone(record);
+      return captureEntrySnapshot(next, source, null, [], []).then(function () {
+        next.deliveries = Object.assign({}, source.record && source.record.deliveries, next.deliveries);
+        next.stamp = nextDeliveryID();
+        return draftTransaction(true, function (value) {
+          if (!value || value.stamp !== expected) throw new Error("Capture handoff superseded");
+          return next;
+        }, row, db, false, source.cancels);
+      });
+    }).then(function (record) {
+      expected = record.stamp;
+      return draftTransaction(false, null, row, db).then(function (latest) {
+        if (!latest || latest.stamp !== expected) throw new Error("Capture handoff superseded");
+        return captureClearEntry(row, source, regularDB, store);
+      }).then(function () {
+        return draftTransaction(true, function (value) {
+          if (!value || value.stamp !== expected) throw new Error("Capture handoff superseded");
+          return Object.assign({}, value, { handoff: "done" });
+        }, row, db);
       });
     });
   }
@@ -602,7 +710,7 @@
   // row is the session the caller read when it started (rid then): a page
   // that swapped sessions (dashboard-session-swap.js) since never reads or
   // writes the next session's row with it.
-  function draftTransaction(write, update, row, db, withCancels) {
+  function draftTransaction(write, update, row, db, withCancels, entryCancels) {
     var key = row || rid;
     return new Promise(function (resolve, reject) {
       var protectedWrite = write && db && db === draftCaptureDB;
@@ -620,8 +728,17 @@
           function persist() {
             if (result) store.put(result, key);
             else store.delete(key);
+            // Entry journals and the complete pending row share admission,
+            // pinning and commit. A failed request aborts the entire transfer.
+            if (entryCancels) entryCancels.forEach(function (payload, id) {
+              var journalKey = cancelRecordKey(key, id), prior = store.get(journalKey);
+              prior.onsuccess = function () {
+                if (!prior.result) store.put({ id: id, payload: payload }, journalKey);
+              };
+            });
           }
-          if (protectedWrite) captureUpdateIndex(tx, key, result, null, persist);
+          if (protectedWrite) captureUpdateIndex(tx, key, result,
+            entryCancels && entryCancels.size ? { add: Array.from(entryCancels.keys()) } : null, persist);
           else persist();
         } catch (e) { tx.abort(); }
       };
@@ -776,7 +893,7 @@
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
     var savedTFiles = ctext && typeof textFiles !== "undefined" ? textFiles.filter(function (f) { return !f.ref && f.blob; }).map(savedTextFile) : draftRetainedTextFiles;
-    var deliveries = outbox.filter(function (m) { return !m.acked; }).map(function (m) {
+    var deliveries = outbox.filter(function (m) { return !m.acked && !m.recoveryConflict; }).map(function (m) {
       var body = Object.assign({}, m.body);
       delete body.images;
       delete body.textFiles;
@@ -884,7 +1001,8 @@
     var ownSnapshot = structuredClone(d), sourceDraft = ownSnapshot, captureNumbers = null, protectedImages = null, completedTransfer = false;
     var removedForWrite = new Set(), removedImagesForWrite = new Set();
     var retiring = null, acknowledge = false, protectedTextFiles = null, textNumbers = null;
-    var heldWrite = null, writtenProtected = null;
+    var heldWrite = null, writtenProtected = null, protectedBefore = null, firstEntry = false;
+    var consumedClaims = new Map(), regularDeliveryMoves = new Map();
     function mirrorRegular(value, textKey) {
       // The lock has affirmed this destination is regular. A late save keeps
       // its own store and projection, and never settles the next session.
@@ -913,6 +1031,8 @@
         }
         if (!captureDB) throw new Error("Capture recovery unavailable");
         targetDB = captureDB;
+        protectedBefore = existing && existing.stamp || null;
+        firstEntry = !existing;
         return captureModule().then(function (mod) {
           return captureReadRegular(row, regularDB, store).then(function (regular) {
             regularRead = regular;
@@ -929,15 +1049,11 @@
                 protectedMeta.handoff = "done";
               }
             }
-            var importedImages = !existing && regular.record && regular.record.active && regular.record.active.images || [];
+            completedTransfer = !existing && regular.draft && typeof regular.draft.captureTransfer === "string" &&
+              ownBase && ownBase.captureTransfer !== regular.draft.captureTransfer && mod.captureKeys(ownBase).length > 0;
+            return (firstEntry && !completedTransfer ? captureEntrySnapshot(protectedMeta, regular, ownBase, images, savedTFiles) : Promise.resolve()).then(function () {
             return Promise.all([Promise.all([captureVersionKey(protectedMeta.active)].concat(protectedMeta.held.map(function (v) { return captureHeldVersionKey(v.active); }))),
-              Promise.all(importedImages.map(draftContentKey)),
               (protectedMeta.removedVersions || []).length && ownBase ? captureHash(captureDraftIdentity(ownBase)) : Promise.resolve(null)]).then(function (prepared) {
-              importedImages = importedImages.map(function (p, i) {
-                var id = p.id || (prepared[1][i] ? "legacy:" + prepared[1][i] : "");
-                if (!id) throw new Error("Imported image identity unavailable");
-                return Object.assign({}, p, { id: id });
-              });
               var current = protectedMeta.active;
               var baseKeys = new Set(mod.captureKeys(ownBase));
               var heldBase = (protectedMeta.held || []).find(function (v) {
@@ -945,10 +1061,8 @@
                   ownBase && ownBase.text && ownBase.text === v.ambiguity.text);
               });
               if (heldBase) heldWrite = heldBase.ambiguity;
-              if (prepared[2] && (protectedMeta.removedVersions || []).indexOf(prepared[2]) >= 0)
+              if (prepared[1] && (protectedMeta.removedVersions || []).indexOf(prepared[1]) >= 0)
                 throw new Error("This recovery version was discarded in another window");
-              completedTransfer = !existing && regular.draft && typeof regular.draft.captureTransfer === "string" &&
-                ownBase && ownBase.captureTransfer !== regular.draft.captureTransfer && mod.captureKeys(ownBase).length > 0;
               if (!existing && ownCaptures.size && !completedTransfer)
                 throw new Error("Capture recovery was removed in another window");
               if (completedTransfer) {
@@ -1021,7 +1135,6 @@
                 pool.set(id, Object.assign({}, p, { id: id, n: n }));
               }
               if (current) (current.images || []).concat(current.draft.refs || []).forEach(include);
-              importedImages.forEach(include);
               images.concat(d.refs || []).forEach(include);
               d = captureNumberDraft(d, captureNumbers, images);
               var base = ownBase && captureNumberDraft(ownBase, captureNumbers, []);
@@ -1104,7 +1217,7 @@
               ownSnapshot = captureBindDraft(ownSnapshot, images);
                 ownSnapshot.captureTransfer = d.captureTransfer;
                 ownSnapshot.lost = images.map(function (p) { return p.n; });
-                protectedMeta = null; targetDB = regularDB;
+                protectedMeta = null; firstEntry = false; targetDB = regularDB;
                 projection = draftProjection(d); mirror = Object.assign({}, d, { stamp: stamp });
                 written = mirrorNow ? projection : draftProjection(mirror);
                 return;
@@ -1121,9 +1234,26 @@
                 return captureHash(written).then(function (hash) { retiring.transferHash = hash; });
               }
             });
+            });
           });
         });
       });
+    }
+    function finishDeliveryMoves() {
+      if (!regularDeliveryMoves.size || firstEntry) return Promise.resolve();
+      return draftTransaction(true, function (value) {
+        if (!value) return undefined;
+        if (value.stamp !== regularRead.proof.stamp) throw new Error("Regular delivery ownership changed");
+        var merged = Object.assign({}, value.deliveries), changed = false;
+        regularDeliveryMoves.forEach(function (delivery, id) {
+          if (!merged[id]) return;
+          if (JSON.stringify(merged[id]) !== JSON.stringify(delivery)) throw new Error("Regular delivery changed");
+          delete merged[id]; changed = true;
+        });
+        if (!changed) return undefined;
+        return !value.active && !Object.keys(merged).length && !(value.removed || []).length ? null :
+          Object.assign({}, value, { deliveries: merged, stamp: nextDeliveryID() });
+      }, row, regularDB);
     }
     function finishStore() {
       if (!protectedMeta) {
@@ -1148,62 +1278,74 @@
       }
       return draftTransaction(false, null, row, captureDB).then(function (latest) {
         if (!latest || latest.stamp !== stamp) { superseded = true; return; }
-        if (acknowledge && !Object.keys(latest.deliveries || {}).length) {
-          return draftTransaction(true, function (value) { return value && value.stamp === stamp ? null : undefined; }, row, captureDB)
-            .then(function (remaining) { return captureIndex(row, remaining, captureDB); });
+        if (acknowledge && !Object.keys(latest.deliveries || {}).length &&
+            !(latest.removedDeliveries || []).some(function (id) { return regularRead.record && regularRead.record.deliveries && regularRead.record.deliveries[id]; })) {
+          return draftTransaction(true, function (value) { return value && value.stamp === stamp ? null : undefined; }, row, captureDB);
         }
-        if (latest.handoff !== "pending") return captureIndex(row, latest, captureDB);
-        return writeCancelRecords(captureDB, function (journal) {
-          regularRead.cancels.forEach(function (payload, id) { journal.put({ id: id, payload: payload }, cancelRecordKey(row, id)); });
-        }, { row: row, add: Array.from(regularRead.cancels.keys()) }).then(function () {
-        return captureReadRegular(row, regularDB, store).then(function (regular) {
-          if (!captureSameProof(latest.supersedes, regular.proof)) throw new Error("Capture handoff changed");
-          return (regularDB ? draftTransaction(true, function (value) {
-            if ((value && value.stamp || null) !== regular.proof.stamp) throw new Error("Capture handoff changed");
-            return null;
-          }, row, regularDB) : Promise.resolve()).then(function () {
-            if (draftProjection(store.load(row)) !== regular.proof.projection) throw new Error("Capture handoff changed");
-            if (store.clear(row) === false) throw new Error("Capture handoff clear failed");
-            return clearRegularCancelJournal(row, latest.supersedes.cancels, regularDB);
-          }).then(function () {
-            return draftTransaction(true, function (value) {
-              if (!value || value.stamp !== stamp) throw new Error("Capture handoff superseded");
-              return Object.assign({}, value, { handoff: "done" });
-            }, row, captureDB);
-          }).then(function (done) { return captureIndex(row, done, captureDB); });
+        if (latest.handoff !== "pending") return;
+        return captureFinishEntry(row, latest, regularDB, store, captureDB).then(function (done) {
+          writtenProtected = done;
         });
-        });
-      }).then(function () {
+      }).then(finishDeliveryMoves).then(function () {
         captureBroadcast(row);
         if (live()) draftLegacy = draftProjection(store.load(row));
       });
     }
     function updateRecord(existing) {
-      var merged = Object.assign({}, existing && existing.deliveries);
+      if (protectedMeta && (existing && existing.stamp || null) !== protectedBefore)
+        throw new Error("Capture recovery changed during merge");
+      var sources = protectedMeta && regularRead.record && regularRead.record.deliveries || {};
+      var gone = new Set(existing && existing.removedDeliveries || []);
+      var imported = firstEntry ? Object.assign({}, sources) : {};
+      if (protectedMeta && !firstEntry) before.forEach(function (state, id) {
+        if (!sources[id]) return;
+        var claim = deliveries.some(function (m) { return m.claim === id; });
+        if (gone.has(id) || !states.has(id) || states.get(id) !== state || claim) {
+          regularDeliveryMoves.set(id, sources[id]);
+          if (!gone.has(id)) imported[id] = sources[id];
+        }
+      });
+      var merged = Object.assign(imported, existing && existing.deliveries);
+      gone.forEach(function (id) { delete merged[id]; });
       var claims = new Set(deliveries.map(function (m) { return m.claim; }));
       before.forEach(function (state, id) {
         // A resend consumes its old unknown delivery in the claim below.
         // Keep it until then so this transaction can validate ownership.
-        if (!states.has(id) && !claims.has(id) && merged[id] && merged[id].state === state) delete merged[id];
+        if (!states.has(id) && !claims.has(id) && merged[id] && merged[id].state === state) {
+          delete merged[id];
+          if (protectedMeta && sources[id]) gone.add(id);
+        }
       });
       deliveries.forEach(function (m) {
         if (m.claim) {
-          if (!merged[m.claim] || merged[m.claim].state !== "unknown") { conflicts.push(m.id); states.delete(m.id); return; }
-          delete merged[m.claim];
+          var claimed = merged[m.id];
+          // A pending clear may fail after our claim already committed. Only
+          // this exact winner may retry the same ID, never mint another one.
+          if (!(claimed && claimed.claim === m.claim && claimed.entryID === m.entryID)) {
+            if (!merged[m.claim] || merged[m.claim].state !== "unknown") {
+              conflicts.push(m.id); states.delete(m.id); return;
+            }
+            delete merged[m.claim];
+            if (protectedMeta && sources[m.claim]) gone.add(m.claim);
+          }
+          consumedClaims.set(m.id, m.claim);
         }
-        var previous = before.get(m.id);
-        if (m.state === previous && merged[m.id] && merged[m.id].entryID === m.entryID) return;
-        // Another renderer may have started or already finished this queued
-        // request. Only one transaction may claim its shared queued row.
-        if (previous === "queued" && (!merged[m.id] || merged[m.id].state !== "queued")) {
-          conflicts.push(m.id);
-          states.delete(m.id);
-          return;
+        var previous = before.get(m.id), durable = merged[m.id];
+        if (protectedMeta && !firstEntry && !durable && !gone.has(m.id) && sources[m.id] &&
+            m.state === previous && sources[m.id].state === previous) return;
+        // Observing an entry does not confer authority to recreate it after
+        // a peer consumed it. This applies to unknown as well as queued.
+        if (previous !== undefined && (!durable || durable.state !== previous) &&
+            !(m.claim && consumedClaims.has(m.id))) {
+          conflicts.push(m.id); states.delete(m.id); return;
         }
+        if (m.state === previous && durable && durable.entryID === m.entryID) return;
         merged[m.id] = m;
       });
-      pass = mergeImages(existing, null, null);
+      pass = mergeImages(existing || firstEntry && regularRead.record, null, null);
       if (protectedMeta) {
+        if (gone.size > DRAFT_TOMBSTONES) throw new Error("Too many delivery recovery decisions");
+        protectedMeta.removedDeliveries = Array.from(gone);
         var removedImages = new Set(pass.removed.concat(Array.from(removedImagesForWrite)));
         // Capsule tombstones also own the old image ID, even when the stale
         // writer never loaded the Blob and so cannot infer its deletion.
@@ -1233,7 +1375,7 @@
       }
       if (retiring) return Object.assign({}, retiring, { stamp: stamp });
       if (!pass.active && !Object.keys(merged).length && !pass.removed.length &&
-          !(protectedMeta && protectedMeta.held && protectedMeta.held.length)) return null;
+          !(protectedMeta && (protectedMeta.held && protectedMeta.held.length || gone.size))) return null;
       // stamp marks this write: a second pass applies only to the row as
       // this one left it (an older page's write drops the field).
       writtenProtected = Object.assign({}, protectedMeta || {}, { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp });
@@ -1269,7 +1411,11 @@
           pass = { full: false, loose: [], lift: [], bury: [] };
           return null;
         }
-        return draftTransaction(true, updateRecord, row, targetDB);
+        return (firstEntry ? captureReadRegular(row, regularDB, store).then(function (latest) {
+          if (!captureSameProof(regularRead.proof, latest.proof)) throw new Error("Capture source changed");
+        }) : Promise.resolve()).then(function () {
+          return draftTransaction(true, updateRecord, row, targetDB, false, firstEntry ? regularRead.cancels : null);
+        });
       }).then(function () {
       if (!live()) return pass;
       settleTombstones(pass);
@@ -1296,6 +1442,13 @@
       if (!live()) return !merge.full;
       if (draftWrite !== write) return true;
       draftWrite = null;
+      consumedClaims.forEach(function (claim, id) {
+        var delivery = outbox.find(function (m) { return m.recoveryID === id; });
+        if (delivery && delivery.recoveryClaim === claim) {
+          delete delivery.recoveryClaim;
+          delivery.recoveryClaimed = true;
+        }
+      });
       conflicts.forEach(function (id) {
         var delivery = outbox.find(function (m) { return m.recoveryID === id; });
         if (delivery) delivery.recoveryConflict = true;
@@ -1346,6 +1499,26 @@
     draftWriteKey = inputKey;
     return write;
   }
+  function verifyRecoveryClaim(delivery) {
+    if (draftCaptureReadFailed) return Promise.reject(new Error("Delivery ownership unavailable"));
+    var row = rid;
+    return captureLock(row, function () {
+      return captureDatabase().then(function (db) {
+        return db ? draftTransaction(false, null, row, db) : null;
+      }).then(function (protectedRow) {
+        if (protectedRow) {
+          if (protectedRow.handoff !== "done") throw new Error("Delivery handoff incomplete");
+          if ((protectedRow.removedDeliveries || []).includes(delivery.recoveryID)) return null;
+          return protectedRow;
+        }
+        if (!draftDB) throw new Error("Delivery ownership unavailable");
+        return draftTransaction(false, null, row, draftDB);
+      }).then(function (record) {
+        var value = record && record.deliveries && record.deliveries[delivery.recoveryID];
+        return !!(value && value.state === "unknown" && value.entryID === delivery.id);
+      });
+    });
+  }
   function queueDraft(event) {
     // Recovery controls own their durable decision. Their click is not a
     // composer edit, and must not replace a pending hold-confirm target.
@@ -1387,6 +1560,7 @@
               var combinedCancels = new Map(snapshot.cancels);
               protectedRecords[1].forEach(function (payload, id) { combinedCancels.set(id, payload); });
               if (!protectedRecord) return [regular[0], combinedCancels];
+              if (!regularDB) throw new Error("Regular recovery unavailable");
               return captureModule().then(function (mod) {
                 return captureProof(snapshot.record, snapshot.cancels, snapshot.draft).then(function (proof) {
                   if (draftProjection(store.load(row)) !== proof.projection) throw new Error("Regular draft changed during capture recovery read");
@@ -1413,7 +1587,9 @@
                       draftActiveAmbiguity = record.active && record.active.ambiguity || null;
                       var result = Object.assign({}, record);
                       captureShowHeld(record, row, live);
+                      var hidden = new Set(record.removedDeliveries || []);
                       result.deliveries = Object.assign({}, regular[0] && regular[0].deliveries, record.deliveries);
+                      hidden.forEach(function (id) { delete result.deliveries[id]; });
                       legacy = record.active ? record.active.draft : null;
                       draftLegacy = record.active ? record.active.base : null;
                       if (record.active) {
@@ -1425,19 +1601,18 @@
                     });
                   }
                   if (classification !== "finish") return loaded(protectedRecord);
-                  return (regularDB ? draftTransaction(true, function (value) {
-                    if ((value && value.stamp || null) !== proof.stamp) throw new Error("Capture handoff changed");
-                    return null;
-                  }, row, regularDB) : Promise.resolve()).then(function () {
-                    if (draftProjection(store.load(row)) !== proof.projection || store.clear(row) === false)
-                      throw new Error("Capture handoff changed");
-                    return clearRegularCancelJournal(row, proof.cancels, regularDB);
-                  }).then(function () {
-                    return draftTransaction(true, function (value) {
-                      if (!value || value.stamp !== protectedRecord.stamp) throw new Error("Capture handoff changed");
-                      return Object.assign({}, value, { handoff: "done" });
-                    }, row, db);
-                  }).then(loaded);
+                  if (!regularDB) throw new Error("Regular recovery unavailable");
+                  return captureFinishEntry(row, protectedRecord, regularDB, store, db).then(function (record) {
+                    // Completed entry owns its post-clear source, not the
+                    // pre-clear PNG/text snapshot. A catch cannot restore it.
+                    regular = [null, combinedCancels];
+                    legacy = null;
+                    return captureReadRegular(row, regularDB, store).then(function (after) {
+                      snapshot = after; proof = after.proof;
+                      regular = [after.record, combinedCancels];
+                      return loaded(record);
+                    });
+                  });
                 });
               }).catch(function () {
                 if (live()) { draftCaptureReadFailed = true; noteWarn(wsT("js.delivery.savefailed")); }
