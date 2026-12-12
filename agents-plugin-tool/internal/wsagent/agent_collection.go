@@ -30,20 +30,21 @@ type AgentCollection struct {
 // Collection state belongs to collectionMu. Mail peeks use ready without
 // acquiring any Runner lock, including while they hold the mailbox lock.
 type spawnCollection struct {
-	r           *Runner
-	id          string
-	parent      ParentRef
-	mode        CollectionMode
-	timeoutSec  int
-	deadline    time.Time
-	timer       *time.Timer
-	sealed      bool
-	ready       atomic.Bool
-	releasedAt  atomic.Pointer[time.Time]
-	wakeMailbox func()
-	members     []*collectionMember
-	mail        map[*CollectionMailHold]struct{}
-	reports     map[collectionReport]string
+	r             *Runner
+	id            string
+	parent        ParentRef
+	mode          CollectionMode
+	timeoutSec    int
+	deadline      time.Time
+	timer         *time.Timer
+	sealed        bool
+	ready         atomic.Bool
+	releasedAt    atomic.Pointer[time.Time]
+	wakeMailbox   func()
+	timeoutNotice string
+	members       []*collectionMember
+	mail          map[*CollectionMailHold]struct{}
+	reports       map[collectionReport]string
 }
 
 type collectionMember struct {
@@ -147,20 +148,48 @@ func (g *spawnCollection) seal() *AgentCollection {
 }
 
 func (g *spawnCollection) expire() {
-	_ = g.r.AgentCollectionRelease(AgentCaller{Parent: g.parent}, g.id)
+	_ = g.r.releaseCollection(AgentCaller{Parent: g.parent}, g.id, g.timeoutSec > 0)
 }
 
 func (r *Runner) AgentCollectionRelease(caller AgentCaller, id string) error {
+	return r.releaseCollection(caller, id, false)
+}
+
+func (r *Runner) releaseCollection(caller AgentCaller, id string, timedOut bool) error {
 	r.collectionMu.Lock()
 	g := r.collections[id]
 	if g == nil || g.parent != caller.Parent || !g.sealed {
 		r.collectionMu.Unlock()
 		return &requestError{status: http.StatusNotFound, msg: "agent.collection_release: collection not found"}
 	}
+	if timedOut {
+		if outstanding := g.outstandingMembersLocked(); len(outstanding) > 0 {
+			g.timeoutNotice = collectionTimeoutNoticeText(g, outstanding)
+		}
+	}
 	r.removeCollectionLocked(g)
 	r.collectionMu.Unlock()
 	r.wakeCollection(g)
 	return nil
+}
+
+func (g *spawnCollection) outstandingMembersLocked() []string {
+	var ids []string
+	for _, m := range g.members {
+		if !m.satisfied() {
+			ids = append(ids, m.id)
+		}
+	}
+	return ids
+}
+
+func collectionTimeoutNoticeText(g *spawnCollection, outstanding []string) string {
+	formatted := make([]string, len(outstanding))
+	for i, id := range outstanding {
+		formatted[i] = AgentAddress(id)
+	}
+	return fmt.Sprintf("[agent collection %s] timeout_sec (%ds) elapsed before all members reported; released held entries. Outstanding unreported members: %s. Running members were not cancelled and any later reports will still be delivered.",
+		g.id, g.timeoutSec, strings.Join(formatted, ", "))
 }
 
 // A release removes ownership exactly once and freezes the dispatch batch.
@@ -391,7 +420,7 @@ func (r *Runner) CollectionRestoreState(replyID string) string {
 }
 
 func (r *Runner) wakeCollection(g *spawnCollection) {
-	if len(g.reports) > 0 {
+	if len(g.reports) > 0 || (g.timeoutNotice != "" && g.parent.Kind == ParentConversation) {
 		r.deliverCollectionLater(g)
 		return
 	}
@@ -399,7 +428,27 @@ func (r *Runner) wakeCollection(g *spawnCollection) {
 	if len(g.mail) > 0 {
 		g.wakeMailbox()
 	}
+	if g.timeoutNotice != "" && g.parent.Kind == ParentLead {
+		r.deliverLeadTimeoutNotice(g)
+	}
 	g.mail, g.members = nil, nil
+}
+
+func (r *Runner) deliverLeadTimeoutNotice(g *spawnCollection) {
+	switch {
+	case r.opts.SupervisorAlert != nil:
+		r.opts.SupervisorAlert(g.parent, g.timeoutNotice)
+		if len(g.mail) == 0 {
+			g.wakeMailbox()
+		}
+	case r.opts.Report != nil:
+		r.opts.Report(TurnReport{Parent: g.parent, Text: g.timeoutNotice})
+		if len(g.mail) == 0 {
+			g.wakeMailbox()
+		}
+	case len(g.mail) == 0:
+		g.wakeMailbox()
+	}
 }
 
 // Publish the release clock before readiness so sweep readers see both together.

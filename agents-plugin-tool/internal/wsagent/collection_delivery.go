@@ -138,6 +138,9 @@ func (r *Runner) deliverCollection(g *spawnCollection) {
 					texts = append(texts, s.child.reportTexts(taken, s.nudge, routed)...)
 				}
 			}
+			if g.timeoutNotice != "" {
+				texts = append(texts, g.timeoutNotice)
+			}
 			parent.admitCollectionInputs(texts, g)
 		})
 	}
