@@ -502,7 +502,7 @@ func TestRAMSnapshotLinuxNativeWatchBudget(t *testing.T) {
 	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
 	root := wstestutil.CanonicalTempDir(t)
 	var last string
-	for i := range maxLinuxConfigWatchers + 3 {
+	for i := range snapshotLimit + 3 {
 		last = filepath.Join(root, fmt.Sprint(i), "config.json")
 		if err := os.MkdirAll(filepath.Dir(last), 0700); err != nil {
 			t.Fatal(err)
@@ -514,19 +514,16 @@ func TestRAMSnapshotLinuxNativeWatchBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if starts != maxLinuxConfigWatchers {
-		t.Fatalf("starts = %d, want %d", starts, maxLinuxConfigWatchers)
+	if starts != snapshotLimit+3 {
+		t.Fatalf("starts = %d, want %d", starts, snapshotLimit+3)
 	}
-	if err := os.WriteFile(last, []byte(`{"overrides":{"x":"two"}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	// Native subscriptions now scale to the snapshot bound; eviction releases
+	// the old subscription instead of degrading the next directory to polling.
 	snapshots.Lock()
-	snapshots.files[last].checked = time.Now().Add(-2 * configRevalidate)
-	snapshots.Unlock()
-	snap, err := configSnapshot(last)
-	if err != nil || snap.cfg.Overrides["x"] != "two" {
-		t.Fatalf("fallback failed to refresh: %+v, %v", snap, err)
+	if len(snapshots.dirs) != snapshotLimit || !snapshots.dirs[filepath.Dir(last)].healthy.Load() {
+		t.Error("snapshot bound or native admission lost")
 	}
+	snapshots.Unlock()
 	CloseWatchers()
 	if stops != starts {
 		t.Fatalf("stops = %d, starts = %d", stops, starts)

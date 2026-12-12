@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"unsafe"
@@ -167,4 +168,156 @@ func TestLinuxNamespaceUsesOneInstanceAndReleases(t *testing.T) {
 	if got := linuxInstanceCount(t); got != baseline {
 		t.Fatalf("failed admission leaked instances: %d, want %d", got, baseline)
 	}
+}
+
+func TestLinuxConcurrentSubscriptionsShareQueue(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	dir := filepath.Join(root, "shared")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	baseline := linuxInstanceCount(t)
+	const count = 40
+	stops := make([]func(), count)
+	signals := make([]chan struct{}, count)
+	var wg sync.WaitGroup
+	for i := range count {
+		signals[i] = make(chan struct{}, 1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			stop, err := Start(dir, func(name string) {
+				if name == "change" {
+					notifySignal(signals[i])
+				}
+			}, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			stops[i] = stop
+		}()
+	}
+	wg.Wait()
+	t.Cleanup(func() {
+		for _, stop := range stops {
+			if stop != nil {
+				stop()
+			}
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	if got := linuxInstanceCount(t); got != baseline+1 {
+		t.Fatalf("instances = %d, want %d", got, baseline+1)
+	}
+	linuxMux.Lock()
+	queue := linuxMux.active
+	refs := len(queue.paths[dir].subscribers)
+	paths := len(queue.paths)
+	descriptors := len(queue.descriptors)
+	linuxMux.Unlock()
+	if refs != count || paths != descriptors {
+		t.Fatalf("subscribers=%d paths=%d descriptors=%d", refs, paths, descriptors)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "change"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, signal := range signals {
+		wstestutil.WaitSignal(t, "shared event fanout", signal)
+	}
+	for _, stop := range stops[:count-1] {
+		stop()
+	}
+	linuxMux.Lock()
+	refs = len(queue.paths[dir].subscribers)
+	linuxMux.Unlock()
+	if refs != 1 || linuxInstanceCount(t) != baseline+1 {
+		t.Fatal("early unsubscribe removed shared watch")
+	}
+	stops[count-1]()
+	wstestutil.WaitSignal(t, "last subscriber joins shared reader", queue.done)
+	linuxMux.Lock()
+	active := linuxMux.active
+	remaining := len(queue.paths)
+	linuxMux.Unlock()
+	if active != nil || remaining != 0 || linuxInstanceCount(t) != baseline {
+		t.Fatal("shared queue leaked after last stop")
+	}
+}
+
+func TestLinuxRejectedAliasPreservesExistingWatch(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	real, alias := filepath.Join(root, "real"), filepath.Join(root, "alias")
+	if err := os.Mkdir(real, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	signal := make(chan struct{}, 1)
+	stop, err := Start(real, func(name string) {
+		if name == "change" {
+			notifySignal(signal)
+		}
+	}, func() { t.Error("existing watch invalidated by rejected alias") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	if aliasStop, err := Start(alias, nil, nil); err == nil {
+		aliasStop()
+		t.Fatal("symlink admitted")
+	}
+	if err := os.WriteFile(filepath.Join(real, "change"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "original descriptor survives rejected alias", signal)
+}
+
+func TestLinuxAncestorRetiresDescendantsBeforeCleanup(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	ancestor := filepath.Join(root, "ancestor")
+	leaf := filepath.Join(ancestor, "leaf")
+	if err := os.MkdirAll(leaf, 0700); err != nil {
+		t.Fatal(err)
+	}
+	invalid := make(chan struct{}, 1)
+	stopAncestor, err := platformNamespaceStart(ancestor, func() { notifySignal(invalid) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopAncestor)
+	// Deliberately retain the old leaf subscription after invalidation. This
+	// deterministically exercises admission before the public wrapper cleans up.
+	stopLeaf, err := platformStart(leaf, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopLeaf)
+	if err := os.Rename(ancestor, ancestor+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "ancestor invalidation", invalid)
+	if err := os.MkdirAll(leaf, 0700); err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan struct{}, 1)
+	stopReplacement, err := platformStart(leaf, func(name string) {
+		if name == "new" {
+			notifySignal(changed)
+		}
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopReplacement)
+	// Cleanup of the old subscriptions must not remove the replacement's watch.
+	stopLeaf()
+	stopAncestor()
+	if err := os.WriteFile(filepath.Join(leaf, "new"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "replacement leaf event before old lifecycle cleanup", changed)
 }
