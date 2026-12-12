@@ -535,6 +535,12 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		hooks.Acquired(lease)
 	}
 	wakes.send("acquired")
+	// A payload stop cancels ctx; cleanup gets an independent bounded window.
+	release := func() error {
+		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+		defer done()
+		return lockReleaseLease(bounded, lease)
+	}
 	if hooks.Hold != nil {
 		code, outcome = hooks.Hold(ctx)
 		_ = gate.Abort()
@@ -544,7 +550,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if err := errors.Join(fenceErr, waitErr); err != nil {
 			return fail(3, err)
 		}
-		if err := lease.Release(); err != nil {
+		if err := release(); err != nil {
 			return fail(3, err)
 		}
 		wakes.finish("released", outcome, code, lockSignal(ctx))
@@ -588,23 +594,30 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			}
 		}
 	}
-	// Fence first, then wait, then release. On any failed proof retain the record
-	// for a later proven-dead GC; ErrDomainNotEmpty must never look like success.
-	if err = drain(); err != nil {
+	// Only classified proof churn may pass through to a known payload result.
+	fenceErr := drain()
+	var churn *wslock.ProofChurnError
+	unproven := fenceErr != nil && hooks.RetainResult && started && errors.As(fenceErr, &churn)
+	if fenceErr != nil && !unproven {
 		drainNotices()
-		return fail(3, err)
+		return fail(3, fenceErr)
 	}
 	if !joined {
 		var waitErr error
 		payloadErr, waitErr = join()
 		if waitErr != nil {
 			drainNotices()
-			return fail(3, waitErr)
+			return fail(3, errors.Join(fenceErr, waitErr))
 		}
 	}
 	drainNotices()
 	// Determine the payload result after fencing and joining, before fetch.
 	// The session parent remains usable when only PayloadStop was cancelled.
+	var exitErr *exec.ExitError
+	resultKnown := started && (guardProcess != "" || timedOut || ctx.Err() != nil || payloadErr == nil || errors.As(payloadErr, &exitErr))
+	if unproven && !resultKnown {
+		return fail(3, fenceErr)
+	}
 	code = lockPayloadCode(payloadErr)
 	var guardBlocked remoteGuardBlockedError
 	switch {
@@ -642,8 +655,16 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			lockError(diagnostic, code, err)
 		}
 	}
-	if err = lease.Release(); err != nil {
-		return fail(3, err)
+	if err = release(); err != nil {
+		if !hooks.RetainResult || !resultKnown || !errors.As(err, &churn) {
+			return fail(3, err)
+		}
+		// This is the sole retained completion point. A late successful release
+		// above proves cleanup even when the earlier fence was unproven.
+		emitNotice("payload result kept, but process-table churn prevented proving the payload process domain empty; the lock record stays until a later dead-holder reap proves it empty")
+		if hooks.ResultRetained != nil {
+			hooks.ResultRetained(err)
+		}
 	}
 	wakes.finish("released", outcome, code, lockSignal(ctx))
 	return code
