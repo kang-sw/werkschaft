@@ -22,6 +22,7 @@
       clearTimeout(draftTimer);
       draftTimer = null; draftLoaded = false; draftReady = null; draftUnsaved = false;
       draftLegacy = draftCommitted = draftWrite = draftRetained = null; draftWriteKey = "";
+      if (typeof draftInputKey !== "undefined") draftInputKey = null;
       draftDeliveryState = new Map(); draftRetainedImages = [];
       if (typeof draftRetainedTextFiles !== "undefined") draftRetainedTextFiles = [];
       draftKnownImages = new Map(); draftTombstoned = new Set();

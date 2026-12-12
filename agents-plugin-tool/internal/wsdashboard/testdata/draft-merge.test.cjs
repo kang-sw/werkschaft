@@ -312,5 +312,27 @@ const bytesOf = db => Promise.all(stored(db).map(p => p.blob.text()));
     assert.match(e.ctext.value, /^Older page edit/, 'the older page\'s edit is kept: ' + e.ctext.value);
     assert.deepEqual(e.imgs.map(p => p.name), ['a.png']);
   }
+  // Explicit resend atomically claims the old unknown entry before removing
+  // it, while a competing renderer cannot claim the same entry again.
+  {
+    const db = fakeDB(), a = renderer(db);
+    const entry = { id: 'entry', recoveryID: 'unknown', recoveryState: 'unknown', body: { text: 'resend' }, back: { text: 'resend' }, pics: [] };
+    a.outbox.push(entry);
+    assert.equal(await a.save(), true);
+    const b = renderer(db);
+    b.outbox.push({ ...entry });
+    b.draftDeliveryState.set('unknown', 'unknown');
+    a.draftDeliveryState.set('unknown', 'unknown');
+    entry.recoveryClaim = 'unknown';
+    entry.recoveryID = 'retry';
+    assert.equal(await a.save(), true);
+    assert.deepEqual(Object.keys(db.row.deliveries), ['retry']);
+    assert.equal(entry.recoveryConflict, undefined);
+    b.outbox[0].recoveryClaim = 'unknown';
+    b.outbox[0].recoveryID = 'competing';
+    assert.equal(await b.save(), true);
+    assert.equal(b.outbox[0].recoveryConflict, true);
+    assert.deepEqual(Object.keys(db.row.deliveries), ['retry']);
+  }
   console.log('draft-merge: ok');
 })().catch(e => { console.error(e); process.exit(1); });

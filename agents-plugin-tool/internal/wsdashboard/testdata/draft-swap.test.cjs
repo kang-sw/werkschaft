@@ -186,3 +186,101 @@ test('a save a swap overtook writes only its own row and settles nothing after',
   assert.deepEqual([...page.draftDeliveryState.keys()], [], 'C\'s delivery state is C\'s');
   assert.deepEqual([...page.draftTombstoned], []);
 });
+
+test('plain saves wait for the protected gate, then stay out of regular IDB', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A');
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.ctext.value = 'ordinary text';
+  let release;
+  page.captureDatabase = () => new Promise(resolve => { release = resolve; });
+  const saving = page.saveDraft();
+  await settle();
+  assert.equal(legacy.has(legacyKey('A')), false, 'no mirror before destination gating');
+  assert.equal(page.draftUnsaved, true, 'navigation sees the pending save immediately');
+  release(null);
+  assert.equal(await saving, true);
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'ordinary text');
+  assert.deepEqual(db.writes, [], 'ordinary text creates no recovery row');
+  page.captureDatabase = () => assert.fail('unchanged input must not reopen recovery');
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(page.draftUnsaved, false);
+});
+
+test('failed legacy text uses regular IDB and a later ordinary edit clears that row', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A');
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.ctext.value = 'fallback';
+  const save = page.railStore.save;
+  page.railStore.save = () => false;
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(db.rows.get('A').active.draft.text, 'fallback');
+  assert.equal(legacy.has(legacyKey('A')), false);
+  page.railStore.save = save;
+  page.ctext.value = 'ordinary edit';
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(db.rows.has('A'), false, 'the old rich row is retired');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'ordinary edit');
+  const writes = db.writes.length;
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(db.writes.length, writes, 'clean input causes no repeated cleanup');
+});
+
+test('IDB unavailable permits ordinary text but never hides a failed mirror or initial read', async () => {
+  const legacy = new Map(), page = renderer(null, legacy, 'A');
+  page.draftLoaded = true;
+  page.ctext.value = 'text without IDB';
+  assert.equal(await page.saveDraft(), true);
+  const save = page.railStore.save;
+  page.railStore.save = () => false;
+  page.ctext.value = 'unsaved edit';
+  assert.equal(await page.saveDraft(), false);
+  assert.equal(page.draftUnsaved, true);
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'text without IDB');
+  page.railStore.save = save;
+  page.draftCaptureReadFailed = true;
+  assert.equal(await page.saveDraft(), false, 'read failure cannot be bypassed by the text fallback');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'text without IDB');
+  page.draftCaptureReadFailed = false;
+  assert.equal(await page.saveDraft(), true, 'failed persistence remains retryable');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'unsaved edit');
+});
+
+test('input deduplication belongs to its session even when a swap leaves its key behind', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A');
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.ctext.value = 'same text';
+  assert.equal(await page.saveDraft(), true);
+  swap(page, 'B');
+  page.draftLoaded = true;
+  page.ctext.value = 'same text';
+  assert.equal(await page.saveDraft(), true);
+  assert.equal(JSON.parse(legacy.get(legacyKey('B'))).text, 'same text');
+  assert.deepEqual(db.writes, []);
+});
+
+test('beforeunload vetoes a changed save synchronously and leaves clean input alone', async () => {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A'), listeners = new Map();
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.framed = false;
+  page.doc.addEventListener = () => {};
+  page.addEventListener = (name, fn) => listeners.set(name, fn);
+  vm.runInContext(src.slice(end), page);
+  await page.saveDraft();
+  let vetoes = 0;
+  const event = () => ({ preventDefault() { vetoes++; } });
+  listeners.get('beforeunload')(event());
+  assert.equal(vetoes, 0, 'unchanged clean input does not become unsaved');
+  page.ctext.value = 'changed now';
+  const dirty = event();
+  listeners.get('beforeunload')(dirty);
+  assert.equal(vetoes, 1, 'a changed input vetoes navigation before the async gate');
+  assert.equal(dirty.returnValue, '');
+  await page.draftWrite;
+  listeners.get('beforeunload')(event());
+  assert.equal(vetoes, 1);
+  assert.equal(db.rows.has('A'), false, 'plain bootstrap and edits create no row');
+});

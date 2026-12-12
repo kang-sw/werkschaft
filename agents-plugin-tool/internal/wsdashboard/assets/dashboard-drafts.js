@@ -380,13 +380,6 @@
       reader.readAsDataURL(blob);
     });
   }
-  function saveLegacyDraft(d, projection, row) {
-    if (hasWindowCapture(d)) return false;
-    if (projection === draftLegacy) return true;
-    if (draftStore.save(row || rid, d) === false) return false;
-    draftLegacy = projection;
-    return true;
-  }
   // The running turn's fold (k:turn-live, one key for every live turn) is
   // transient: a draft never stores it, and loading one drops a stale copy.
   function draftOpenKeep(k) { return k.indexOf("k:history:") !== 0 && k !== "k:turn-live"; }
@@ -474,7 +467,7 @@
       return { entryID: m.id, id: m.recoveryID, state: m.recoveryState === "queued" ? "queued" : "unknown",
         claim: m.recoveryClaim || null, body: body, back: m.back, pics: m.pics.map(savedImage), tfiles: (m.tfiles || []).map(savedTextFile) };
     });
-    var inputKey = JSON.stringify([d, images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
+    var inputKey = JSON.stringify([row, d, images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
       savedTFiles.map(function (p) { return [p.id, p.n, p.bytes]; }), deliveries]);
     if (inputKey === draftInputKey && !draftWrite) return Promise.resolve(!draftUnsaved);
     if (draftWrite) {
@@ -494,7 +487,6 @@
     // record.projection is the exact mirror string, so pages that compare it
     // with the legacy draft still match.
     var mirror = Object.assign({}, d, { stamp: stamp }), written = mirrorNow ? projection : draftProjection(mirror);
-    function mirrorLegacy() { return mirrorNow ? saveLegacyDraft(d, projection, row) : saveLegacyDraft(mirror, written, row); }
     var missingBlob = (d.lost || []).some(function (number) {
       return !images.some(function (image) { return image.n === number; });
     }) || (d.lostTextFiles || []).some(function (number) {
@@ -502,16 +494,8 @@
     });
     var hasDraft = !WsRail.emptyDraft(Object.assign({}, d, { open: {}, tab: "" }));
     var desktop = hasWindowCapture(d) || deliveries.some(function (m) { return hasWindowCapture(m.back) || hasWindowCapture(m.body); });
-    var rich = !!(desktop || images.length || savedTFiles.length || deliveries.length || mirrorNow && !textSaved && hasDraft);
-    // mine lists the images this draft saved: only they answer its
-    // markers on restore; another window's images come back loose.
-    var record = rich ? {
-      base: previous, projection: written, draft: d, images: images, textFiles: savedTFiles,
-      textMine: savedTFiles.map(function (f) { return f.id; }),
-      mine: images.map(function (p) { return p.id; })
-    } : null;
+    var rich = false, record = null, key = null, regularUnchanged = false;
     var states = new Map(deliveries.map(function (m) { return [m.id, m.state]; }));
-    var key = draftRecoveryKey(record, states) + (deliveries.length ? JSON.stringify(deliveries.map(function (m) { return m.entryID; })) : "");
     var clean = draftRecoveryKey(null, new Map());
     draftUnsaved = true;
     var before = draftDeliveryState, conflicts = [], pass = null, committedBefore = draftCommitted;
@@ -579,10 +563,17 @@
       merge.bury.forEach(function (id) { draftTombstoned.add(id); });
     }
     var targetDB = draftDB, regularDB = draftDB, captureDB = null, protectedMeta = null, regularRead = null;
-    var store = draftStore, ownBase = draftCaptureBase, ownCaptures = new Set(draftCaptureKnown), ownRefs = new Set(draftCaptureRefs);
+    var store = draftStore, readFailed = draftCaptureReadFailed;
+    var ownBase = draftCaptureBase, ownCaptures = new Set(draftCaptureKnown), ownRefs = new Set(draftCaptureRefs);
     var retiring = null, acknowledge = false;
+    function mirrorRegular(value, textKey) {
+      // The lock has affirmed this destination is regular. A late save keeps
+      // its own store and projection, and never settles the next session.
+      textSaved = textKey === previous || store.save(row, value) !== false;
+      if (textSaved && live()) draftLegacy = textKey;
+    }
     function prepareStore() {
-      if (draftCaptureReadFailed) return Promise.reject(new Error("Initial capture recovery read failed"));
+      if (readFailed) return Promise.reject(new Error("Initial capture recovery read failed"));
       return captureDatabase().then(function (db) {
         captureDB = db;
         if (!db) {
@@ -655,9 +646,7 @@
     }
     function finishStore() {
       if (!protectedMeta) {
-        var value = mirrorNow ? d : mirror, textKey = mirrorNow ? projection : written;
-        textSaved = textKey === previous || store.save(row, value) !== false;
-        if (textSaved && live()) draftLegacy = textKey;
+        if (!mirrorNow && !regularUnchanged && !superseded && !pass.full) mirrorRegular(mirror, written);
         return Promise.resolve();
       }
       if (retiring) {
@@ -710,8 +699,11 @@
     }
     function updateRecord(existing) {
       var merged = Object.assign({}, existing && existing.deliveries);
+      var claims = new Set(deliveries.map(function (m) { return m.claim; }));
       before.forEach(function (state, id) {
-        if (!states.has(id) && merged[id] && merged[id].state === state) delete merged[id];
+        // A resend consumes its old unknown delivery in the claim below.
+        // Keep it until then so this transaction can validate ownership.
+        if (!states.has(id) && !claims.has(id) && merged[id] && merged[id].state === state) delete merged[id];
       });
       deliveries.forEach(function (m) {
         if (m.claim) {
@@ -741,13 +733,28 @@
     // the tombstones and state it would settle are the next session's.
     var write = captureLock(row, function () {
       return prepareStore().then(function () {
+        if (!protectedMeta) {
+          // Plain text belongs only in the legacy projection when that save
+          // succeeds. Decide recovery work after the protected-row gate and
+          // the mirror attempt, including cleanup of a previous rich row.
+          if (mirrorNow) mirrorRegular(d, projection);
+          rich = !!(images.length || savedTFiles.length || deliveries.length || mirrorNow && !textSaved && hasDraft);
+          // Only this draft's mine IDs answer its markers on restore;
+          // another window's images come back loose.
+          record = rich ? {
+            base: previous, projection: written, draft: d, images: images, textFiles: savedTFiles,
+            textMine: savedTFiles.map(function (f) { return f.id; }),
+            mine: images.map(function (p) { return p.id; })
+          } : null;
+        }
+        key = draftRecoveryKey(record, states) + (deliveries.length ? JSON.stringify(deliveries.map(function (m) { return m.entryID; })) : "");
         if (!targetDB) {
-          if (desktop || protectedMeta || images.length || savedTFiles.length || deliveries.length) throw new Error("Draft recovery unavailable");
-          textSaved = saveLegacyDraft(d, projection, row);
+          if (desktop || protectedMeta || rich) throw new Error("Draft recovery unavailable");
           pass = { full: false, loose: [], lift: [], bury: [] };
           return null;
         }
-        if (!protectedMeta && key === clean && (committedBefore === null || key === committedBefore)) {
+        if (!protectedMeta && (key === committedBefore || key === clean && committedBefore === null)) {
+          regularUnchanged = true;
           pass = { full: false, loose: [], lift: [], bury: [] };
           return null;
         }

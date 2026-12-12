@@ -21,37 +21,43 @@ const cancelKey = (row, id) => JSON.stringify(['cancel', row, id]);
 const localCancelKey = (row, id) => 'ws.dashboard.draft-cancel-entry.' + row + ':' + id;
 const copy = value => JSON.parse(JSON.stringify(value));
 
-function storage() {
+function storage(protectedDB = false) {
   const local = new Map(), rows = new Map();
+  const sessions = new Map();
   const state = { local, rows, writes: null, refusal: null, started: 0 };
   const db = {
     transaction(name, mode) {
       let writes = [], requests = [], aborted = false;
       const tx = {
         abort() { aborted = true; },
-        objectStore: () => ({
-          get(key) {
-            const req = {};
-            requests.push([key, req]);
-            return req;
-          },
-          getAll(range) {
-            const req = {};
-            requests.push([range, req]);
-            return req;
-          },
-          put(value, key) { writes.push([key, structuredClone(value)]); },
-          delete(key) { writes.push([key, undefined]); }
-        })
+        objectStore(storeName) {
+          assert.ok(storeName === 'drafts' || protectedDB && storeName === 'sessions', 'only the protected database has a sessions store');
+          const records = storeName === 'sessions' ? sessions : rows;
+          return {
+            get(key) {
+              const req = {};
+              requests.push([records, key, req, false]);
+              return req;
+            },
+            getAll(range) {
+              const req = {};
+              requests.push([records, range, req, true]);
+              return req;
+            },
+            put(value, key) { writes.push([key, structuredClone(value), records]); },
+            delete(key) { writes.push([key, undefined, records]); }
+          };
+        }
       };
       queueMicrotask(async () => {
-        for (const [key, req] of requests) {
-          req.result = key.row
-            ? [...rows].sort().filter(([k]) => {
+        for (const [records, key, req, all] of requests) {
+          req.result = all
+            ? [...records].sort().filter(([k]) => {
+              if (key === undefined) return true;
               const parts = JSON.parse(k);
               return Array.isArray(parts) && parts[0] === 'cancel' && parts[1] === key.row && parts.length === 3;
             }).map(([, value]) => structuredClone(value))
-            : structuredClone(rows.get(JSON.stringify(key)));
+            : structuredClone(records.get(JSON.stringify(key)));
           req.onsuccess?.();
         }
         if (mode === 'readwrite' && writes.length) {
@@ -60,9 +66,9 @@ function storage() {
           if (state.refusal === 'abort' || state.refuseIDBRemoval && writes.some(([key, value]) => Array.isArray(key) && value === undefined)) aborted = true;
         }
         if (aborted) { tx.onabort(); return; }
-        for (const [key, value] of writes) {
-          if (value === undefined) rows.delete(JSON.stringify(key));
-          else rows.set(JSON.stringify(key), value);
+        for (const [key, value, records] of writes) {
+          if (value === undefined) records.delete(JSON.stringify(key));
+          else records.set(JSON.stringify(key), value);
         }
         tx.oncomplete();
       });
@@ -72,7 +78,7 @@ function storage() {
   let protectedState;
   state.indexedDB = { open(name) {
     if (name === 'ws.dashboard.recovery.capture') {
-      protectedState ||= storage();
+      protectedState ||= storage(true);
       return protectedState.indexedDB.open('protected-fixture');
     }
     if (state.refusal === 'throw') throw new Error('SecurityError');
