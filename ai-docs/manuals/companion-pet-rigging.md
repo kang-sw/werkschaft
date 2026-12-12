@@ -359,8 +359,9 @@ remains:
 - Knock feedback: classification into `knock_startle`, `wakeup_jolt`, or
   `annoyed_tap` (the third poke inside 4 s; `wakeup_jolt` when the current
   MixerState declares the sleep face, `idle_doze`), the FX ring, the label, and
-  `POST /api/companion/knock`. The script receives the classified kind as the
-  `ui:pointer` payload field `knock: { kind, count }` (older hosts omit it).
+  `POST /api/companion/knock`. The script receives the classified knock as the
+  `ui:pointer` payload field `knock: { kind, count, dirX?, dirY? }` (pre-update
+  hosts omit `knock`; pre-directional hosts omit `dirX`/`dirY`; see below).
 - The 45 s `ui:idle` cadence.
 
 Omitting `base` selects the static `idle` sentinel (the sentinel selection
@@ -420,6 +421,81 @@ The hidden-laptop check and 1500ms first-switch deadline provide a fallback.
 Epoch checks discard stale replies. Studio records pending state and helper
 calls without a laptop mesh. Its simulator renders the same mixer without
 changing the inspected selection, playhead or play state.
+
+### Knock coordinates, directional `MixerState.gaze`, and live 3D gaze parity
+
+- **`ui:pointer` `payload.knock` (`dirX`, `dirY`):** `Knock` is
+  `{ kind: "knock_startle" | "wakeup_jolt" | "annoyed_tap", count: number, dirX?: number, dirY?: number }`.
+  On pointer knocks, the host normalizes pointer client coordinates `(fxX, fxY)`
+  against `rect = S.hit.getBoundingClientRect()`:
+
+  ```js
+  dirX = clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1)
+  dirY = clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1)
+  ```
+
+  Axes follow normalized screen space: left/top = `-1`, center = `0`,
+  right/bottom = `+1` (`+dirX` right, `+dirY` down). `dirX` and `dirY` are
+  omitted (`undefined`) on keyboard activation, missing or non-finite pointer
+  coordinates, or nonpositive `rect.width` / `rect.height`. DTO sanitation
+  (`frontend/src/lib/companion-state-machine/dto.ts`) preserves `{ kind, count }`,
+  clamps finite `dirX`/`dirY` to `[-1, 1]`, and drops only malformed optional
+  coordinates without dropping `knock`, `count`, or the pointer event (T0).
+- **`MixerState.gaze` (`GazeTarget`):** accepts either a string (`"cursor"`,
+  `"camera"`, `"prop:<id>"`, landmark IDs, `"scan"`, `"up"`, `"down"`, etc.) or
+  a `DirectionalGazeTarget` object
+  `{ target: "dir", x: number, y: number, weight?: number }` (`+x` right, `+y`
+  down). `mixer-state.ts` requires `target === "dir"` and finite `x` / `y`
+  clamped to `[-1, 1]`; optional `weight` must be finite and clamps to `[0, 1]`,
+  defaulting to `1.0` when omitted. Parsing is forward-tolerant for `gaze` only:
+  any malformed or unknown `gaze` value (wrong `target`, missing or non-finite
+  `x`/`y`, non-finite `weight`, or any non-string, non-object value) drops only
+  `gaze` with a warning (`warn(...)`) and never throws a `Violation` (no strike;
+  the rest of `MixerState` survives). Rig Studio clip preview reads the Clip V2
+  layered-mixer gaze (`loaded.gaze()`), not `MixerState.gaze`.
+- **Post-clip head/eye composition and phone attenuation:** ordinary string
+  `gaze` retains existing passive behavior. An active directional object sets
+  target strength `g = clamp(weight ?? 1.0, 0, 1)` (`0` when inactive) and
+  bypasses the passive `smoothedHead` and `eyeActuator.follow` smoothing; the
+  host ramps an internal scalar `gEff` toward `g` using a cubic-eased attack
+  (~`0.15` s) and release (~`0.25` s) with scalar state only (no per-frame
+  allocation, avoiding single-frame steps) and composes **after** clip
+  evaluation:
+  - Blends the completed clip head/neck pose toward the directional head target
+    (yaw `13 * x` deg, pitch `5 * y` deg, roll `-2 * x` deg) by `gEff`.
+  - Blends the final eye look target toward the directional eye target (yaw
+    `7 * x` deg, pitch `-4 * y` deg, or the equivalent 3D world-space
+    directional eye target) by `gEff`.
+  - Attenuates phone-screen eye convergence by `(1 - gEff)` (settling at
+    `(1 - g)`), so clips with strong look weights and phone convergence such as
+    `phone_browse` (`0.85` plus convergence) and `laptop_work` (`0.45`) visibly
+    turn both head and eyes toward the knock direction.
+- **Live 3D parity for `"camera"` and `"prop:<id>"`:** live runtime resolves
+  `"camera"` and `"prop:<id>"` directly in 3D world space using the same order
+  as Rig Studio preview: `"camera"` uses the actual 3D camera world position
+  (preserving framing offsets, never 2D screen projection which collapses the
+  camera's own position at `w = 0` to `NaN`); `"prop:<id>"` checks `screen`
+  anchor -> `grip` anchor -> `rest` position (refreshing ancestor transforms via
+  prop anchor lookup). When the named prop is hidden or missing, both head and
+  eyes fall back safely to passive/cursor gaze without throwing or staring at a
+  hidden anchor. For resolved 3D targets, the head tracks the same point by
+  computing head-to-target yaw and pitch from the head bone's world position
+  (`getNormalizedBoneNode("head")`) and mapping them through the passive head
+  gains (`gx = yaw_right / 12 deg`, `gy = -pitch_up / 8 deg`, clamped to
+  `[-1, 1]`, or equivalent angle-space target) so the head does not stay on the
+  cursor while the eyes fix on the camera or prop.
+- **External pack compatibility gate (`MUST`):** external packs **MUST** gate
+  emitting `{ target: "dir", x: knock.dirX, y: knock.dirY }` on finite
+  `knock.dirX` and `knock.dirY` (`Number.isFinite(knock?.dirX) && Number.isFinite(knock?.dirY)`),
+  falling back to a string target such as `"camera"` when coordinates are
+  absent. Older hosts never populate `dirX`/`dirY` on `payload.knock`, and older
+  `mixer-state.ts` validators reject any non-string `MixerState.gaze` with a
+  `Violation` + strike (replacing the pack with the fallback after 3 consecutive
+  strikes); gating on finite `dirX`/`dirY` prevents older hosts from receiving
+  object gaze and also handles keyboard knocks or nonpositive hit rects on
+  current hosts. Packs that dedupe emitted `MixerState` values by string key
+  should serialize directional gaze explicitly (e.g. `dir:<x>,<y>[,<weight>]`)
+  instead of interpolating the object as `[object Object]`.
 
 ## Body Asset Director catalog and commands
 

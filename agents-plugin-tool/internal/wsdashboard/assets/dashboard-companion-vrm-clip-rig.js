@@ -418,6 +418,7 @@
         lookTarget.position.lerp(v, weight);
       }
       headLook = look;
+      options.finalEyes?.();
       options.eyes?.(look, weight, saccade, time);
     }
 

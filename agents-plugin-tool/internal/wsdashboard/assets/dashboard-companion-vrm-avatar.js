@@ -140,6 +140,11 @@
     const smoothedHead = { yaw: 0, pitch: 0 };
     const eyeActuator = C.vrmActuators.createEyeActuator();
     let targetEyeYaw = 0, targetEyePitch = 0, eyesStepped = false;
+    let worldGazeKey;
+    let worldGazePropId = "", worldGazeAnchorId = "";
+    let gazeWorld, gazeHead, gazeRestQ, directionalQ, directionalEuler;
+    let dirWeight = 0, dirFromWeight = 0, dirGoalWeight = 0, dirTime = 0, dirDuration = 0.15;
+    let dirX = 0, dirY = 0, dirFromX = 0, dirFromY = 0, dirGoalX = 0, dirGoalY = 0;
     let poseOwnership;
     const boneRotations = new Map();
     let clipFollowQ, clipFollowEuler;
@@ -160,6 +165,10 @@
       deskArmLock = null;
       setBustSink(0);
       phoneGaze = null;
+      worldGazeKey = undefined;
+      worldGazePropId = worldGazeAnchorId = "";
+      dirWeight = dirFromWeight = dirGoalWeight = dirTime = 0;
+      dirX = dirY = dirFromX = dirFromY = dirGoalX = dirGoalY = 0;
       vrmaSyncGen++;
       wantedVrmaKey = "";
       wantedVrmaCacheKey = "";
@@ -541,6 +550,77 @@
       }
     }
 
+    function headWorldPosition(out) {
+      out.set(0, cameraFraming.headY, 0);
+      S.vrm.humanoid?.getNormalizedBoneNode("head")?.getWorldPosition(out);
+      return out;
+    }
+
+    function resolveWorldGaze() {
+      const { THREE } = S.runtime;
+      gazeWorld ||= new THREE.Vector3();
+      if (worldGazeKey === "camera" && S.camera?.getWorldPosition) {
+        S.camera.getWorldPosition(gazeWorld);
+      } else if (worldGazePropId) {
+        const object = S.props?.getPropObject?.(worldGazePropId);
+        if (!object) return null;
+        for (let node = object; node; node = node.parent) if (node.visible === false) return null;
+        const point = S.props.getPropAnchorWorld?.(THREE, worldGazeAnchorId, "screen", gazeWorld) ||
+          S.props.getPropAnchorWorld?.(THREE, worldGazeAnchorId, "grip", gazeWorld);
+        if (point) gazeWorld.copy(point);
+        else {
+          gazeRestQ ||= new THREE.Quaternion();
+          const rest = S.props.getPropRestWorld?.(worldGazeAnchorId, gazeWorld, gazeRestQ)?.pos;
+          if (!rest) return null;
+          if (Array.isArray(rest)) gazeWorld.fromArray(rest); else gazeWorld.copy(rest);
+        }
+      } else return null;
+      return Number.isFinite(gazeWorld.x) && Number.isFinite(gazeWorld.y) && Number.isFinite(gazeWorld.z) ? gazeWorld : null;
+    }
+
+    function stepDirectionalGaze(gaze, dt) {
+      const active = gaze?.target === "dir" && Number.isFinite(gaze.x) && Number.isFinite(gaze.y);
+      const weight = active ? C.clamp(gaze.weight ?? 1, 0, 1) : 0;
+      const x = active ? C.clamp(gaze.x, -1, 1) : dirGoalX;
+      const y = active ? C.clamp(gaze.y, -1, 1) : dirGoalY;
+      if (weight !== dirGoalWeight || x !== dirGoalX || y !== dirGoalY) {
+        dirDuration = weight < dirWeight ? 0.25 : 0.15;
+        // Retargeting an active reaction eases its direction as well as strength.
+        if (dirWeight === 0) { dirX = x; dirY = y; }
+        dirFromWeight = dirWeight; dirGoalWeight = weight;
+        dirFromX = dirX; dirFromY = dirY; dirGoalX = x; dirGoalY = y;
+        dirTime = 0;
+      }
+      dirTime = Math.min(dirDuration, dirTime + dt);
+      const t = dirTime / dirDuration;
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      dirWeight = dirFromWeight + (dirGoalWeight - dirFromWeight) * eased;
+      dirX = dirFromX + (dirGoalX - dirFromX) * eased;
+      dirY = dirFromY + (dirGoalY - dirFromY) * eased;
+    }
+
+    function applyDirectionalHead() {
+      if (!(dirWeight > 0)) return;
+      const { THREE } = S.runtime;
+      directionalQ ||= new THREE.Quaternion();
+      directionalEuler ||= new THREE.Euler();
+      const sign = isVrm0 ? -1 : 1;
+      const neck = S.vrm.humanoid?.getNormalizedBoneNode("neck");
+      const head = S.vrm.humanoid?.getNormalizedBoneNode("head");
+      // This delta is applied to the completed pose, never fed into followPose's
+      // cache. Both the clip and the procedural fallback rebuild it each frame.
+      if (neck) {
+        directionalQ.setFromEuler(directionalEuler.set(sign * 5 * dirY * DEG * dirWeight * 0.35,
+          13 * dirX * DEG * dirWeight * 0.35, sign * -2 * dirX * DEG * dirWeight * 0.35, "XYZ"));
+        neck.quaternion.multiply(directionalQ);
+      }
+      if (head) {
+        directionalQ.setFromEuler(directionalEuler.set(sign * 5 * dirY * DEG * dirWeight * 0.65,
+          13 * dirX * DEG * dirWeight * 0.65, sign * -2 * dirX * DEG * dirWeight * 0.65, "XYZ"));
+        head.quaternion.multiply(directionalQ);
+      }
+    }
+
     function updatePoseAndLook(dt, currentGaze, physics, extra) {
       if (!S.vrm || !S.runtime) return null;
       const { THREE } = S.runtime;
@@ -557,8 +637,8 @@
         }
       }
 
-      const gx = C.clamp(Number.isFinite(currentGaze?.x) ? currentGaze.x : S.gaze.x, -1, 1);
-      const gy = C.clamp(Number.isFinite(currentGaze?.y) ? currentGaze.y : S.gaze.y, -1, 1);
+      let gx = C.clamp(Number.isFinite(currentGaze?.x) ? currentGaze.x : S.gaze.x, -1, 1);
+      let gy = C.clamp(Number.isFinite(currentGaze?.y) ? currentGaze.y : S.gaze.y, -1, 1);
 
       let clipEyeOverride = null;
 
@@ -570,6 +650,22 @@
       S.scriptOwnsGaze = scriptOwnsGaze;
 
       S.props?.step({ dt });
+      const gaze = extra?.beat?.gaze ?? directedBeat?.gaze ?? S.mixerState?.gaze;
+      stepDirectionalGaze(gaze, dt);
+      const nextWorldKey = typeof gaze === "string" ? gaze : undefined;
+      if (nextWorldKey !== worldGazeKey) {
+        worldGazeKey = nextWorldKey;
+        worldGazePropId = nextWorldKey?.startsWith("prop:") ? nextWorldKey.slice(5) : "";
+        worldGazeAnchorId = worldGazePropId === "phone" ? "smartphone" : worldGazePropId;
+      }
+      const point = resolveWorldGaze();
+      if (point) {
+        gazeHead ||= new THREE.Vector3();
+        const head = headWorldPosition(gazeHead);
+        const dx = point.x - head.x, dy = point.y - head.y, dz = point.z - head.z;
+        gx = C.clamp(Math.atan2(dx, dz) / (12 * DEG), -1, 1);
+        gy = C.clamp(-Math.atan2(dy, Math.hypot(dx, dz)) / (8 * DEG), -1, 1);
+      }
       S.breakout.step(dt);
       activeSentinelKey = scriptOwnsBase ? "" : "idle";
       const allowLegacyVrma = !scriptOwnsBase;
@@ -590,6 +686,7 @@
         mixer.update(dt);
         syncBoneCacheFromRig();
         S.breakout.applyPose(S.vrm, isVrm0);
+        applyDirectionalHead();
       } else {
         const headFollowAlpha = 1 - Math.exp(-5.2 * dt);
         smoothedHead.yaw += (gx * 12 * DEG - smoothedHead.yaw) * headFollowAlpha;
@@ -645,6 +742,7 @@
             if (typeof gestureHandler === "function") gestureHandler(ctx);
             else gestureHandler.update(ctx);
           }
+          applyDirectionalHead();
         };
         if (S.clipRt?.mixerEngine?.() && C.createClipRig) {
           S.clipBase = {
@@ -672,6 +770,8 @@
     function applyEyeTarget(dt) {
       const look = eyeActuator.follow(targetEyeYaw, targetEyePitch, dt);
       if (!S.vrm.lookAt || !S.lookTarget) return;
+      const world = resolveWorldGaze();
+      if (world) { S.lookTarget.position.copy(world); return; }
       const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
       const headPos = S.headPosVec || (S.headPosVec = new S.runtime.THREE.Vector3());
       headPos.set(0, cameraFraming.headY, 0);
@@ -679,6 +779,17 @@
       const dist = 1.6;
       S.lookTarget.position.set(headPos.x + Math.sin(look.yaw) * dist, headPos.y + Math.sin(look.pitch) * dist,
         headPos.z + Math.cos(look.yaw) * Math.cos(look.pitch) * dist);
+    }
+
+    function applyDirectionalEyes() {
+      if (!(dirWeight > 0) || !S.lookTarget) return;
+      gazeHead ||= new S.runtime.THREE.Vector3();
+      const head = headWorldPosition(gazeHead);
+      const yaw = 7 * dirX * DEG, pitch = -4 * dirY * DEG;
+      const p = S.lookTarget.position;
+      p.x += (head.x + Math.sin(yaw) * 1.6 - p.x) * dirWeight;
+      p.y += (head.y + Math.sin(pitch) * 1.6 - p.y) * dirWeight;
+      p.z += (head.z + Math.cos(yaw) * Math.cos(pitch) * 1.6 - p.z) * dirWeight;
     }
 
     function convergePhoneEyes(weight) {
@@ -701,6 +812,7 @@
       setBoneEuler,
       followPose, setVrm0: flag => { isVrm0 = !!flag; },
       updatePoseAndLook, stepEyeReflexes, applyEyeTarget,
+      applyDirectionalEyes, getDirectionalGazeWeight: () => dirWeight,
       convergePhoneEyes,
       getCameraFraming: () => cameraFraming,
       getBaseTransform: () => baseTransform,
