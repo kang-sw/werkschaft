@@ -507,7 +507,17 @@
       "registered_at": "2026-12-12T02:13:32Z"
     },
     "261212-feat-companion-canonical-model-picker": {
-      "registered_at": "2026-12-11T23:11:15Z"
+      "registered_at": "2026-12-11T23:11:15Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T02:26:35Z",
+        "impl": {
+          "branch": "impl/develop/docs-companion-model-picker"
+        }
+      }
     },
     "261212-feat-desktop-status-camera": {
       "registered_at": "2026-12-11T23:21:11Z",
