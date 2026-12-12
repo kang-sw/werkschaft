@@ -30,7 +30,7 @@ const capsSrc = readAssetSource('wsdashboard', 'dashboard-desktop-caps.js');
 const revealSrc = readAssetSource('wsdashboard', 'dashboard-board-reveal.js');
 
 function extractFunc(source, name) {
-  const re = new RegExp('\\n  function ' + name + '\\([^\\n]*\\{[^\\n]*\\}\\n|\\n  function ' + name + '\\([\\s\\S]*?\\n  \\}\\n');
+  const re = new RegExp('\\n  function\\*? ' + name + '\\([^\\n]*\\{[^\\n]*\\}\\n|\\n  function\\*? ' + name + '\\([\\s\\S]*?\\n  \\}\\n');
   const m = source.match(re);
   assert.ok(m, 'missing function ' + name);
   return m[0];
@@ -260,9 +260,10 @@ test('virtualBatchCollapse and virtualCollapse batch all reads before writes and
   const snippet = [
     extractVar(anchorSrc, 'virtualStore'),
     extractVar(anchorSrc, 'virtualStats'),
+    extractVar(anchorSrc, 'virtualSearchActive'),
     extractVar(anchorSrc, 'VIRTUAL_ASK_SEL'),
     ...['IsItemExempt', 'HasActiveEdit', 'HasHeldFrame', 'DescribeNode', 'CaptureOpen', 'HasAskItem',
-      'CaptureForCollapse', 'HoldHeight', 'Collapse', 'BatchCollapse'].map(n => extractFunc(anchorSrc, 'virtual' + n)),
+      'CaptureForCollapse', 'HoldHeight', 'StorePut', 'Reclaim', 'Collapse', 'DrainSteps', 'BatchCollapseSteps', 'BatchCollapse'].map(n => extractFunc(anchorSrc, 'virtual' + n)),
   ].join('\n');
   vm.createContext(ctx);
   vm.runInContext(snippet, ctx);
