@@ -464,6 +464,21 @@ test('reject sends the trimmed reason, or none', async () => {
   assert.equal(env.q('.d-hire-modal'), null, 'the last request settled closes the modal');
 });
 
+test('close is inert while approve is in flight; the outcome still lands', async () => {
+  const env = await openModal([proposal(), proposal({ id: 'p2', created_at: iso(T0 + min(1)) })]);
+  env.q('.d-hire-approve').click();
+  env.pending('/session-hire/p1/approve');
+  env.q('.d-hire-scrim').fire('keydown', { key: 'Escape' });
+  env.q('.d-hire-scrim').fire('click');
+  env.q('.d-hire-m-hd .d-hire-x').click();
+  assert.ok(env.q('.d-hire-modal'), 'X, Escape and scrim do nothing while busy');
+  env.answer('/session-hire/p1/approve', 200, { session: 's-1', label: 'mine' });
+  assert.equal(env.toasts.length, 1, 'the outcome is surfaced');
+  assert.equal(env.hire.modal.p.id, 'p2');
+  env.q('.d-hire-m-hd .d-hire-x').click();
+  assert.equal(env.q('.d-hire-modal'), null, 'close works again once idle');
+});
+
 test('a request closed elsewhere says so and refetches; other errors show inline', async () => {
   const env = await openModal([proposal()]);
   env.q('.d-hire-approve').click();

@@ -329,7 +329,9 @@ func (d *Daemon) settleHiresLocked(proposals []HireProposal) error {
 
 // Retained name check: legacy hire harness request (TestHiringRegistryAdmission).
 func (d *Daemon) settleHiresDeadlineLocked(proposals []HireProposal) (time.Time, error) {
-	defer func() { d.indexHirePending(proposals) }()
+	// The pending index follows saveHires (after a successful write) and
+	// readHires (after a good parse); an unsaved in-memory outcome or a failed
+	// read never reaches it, so the last good index stays published.
 	var next time.Time
 	arm := func(at time.Time) {
 		if next.IsZero() || at.Before(next) {

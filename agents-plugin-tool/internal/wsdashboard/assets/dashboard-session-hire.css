@@ -8,9 +8,9 @@
 .rail .chip.d-hire-root { background: var(--wb-muted); color: var(--wb-muted-fg); margin-left: 6px; font-weight: 700; }
 .rail .chip.d-hire-chip { border: 0; margin: 2px 0 0 4px; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--wb-warn) 18%, var(--wb-card)); color: var(--wb-warn-ink); }
 .rail .chip.d-hire-root, .rail .chip.d-hire-chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail .chip.d-hire-root { flex-shrink: 4; }
+.rail .chip.d-hire-root { flex: none; display: inline-flex; align-items: center; padding: 0 4px; margin-left: 4px; overflow: visible; }
+.rail .chip.d-hire-root .i { width: 12px; height: 12px; }
 .rail .chip.d-hire-chip { flex-shrink: 0; }
-.rail .s1:has(.d-hire-root) .rid { min-width: 7ch; }
 .rail .chip.d-hire-chip:hover { background: color-mix(in srgb, var(--wb-warn) 28%, var(--wb-card)); }
 .rail .chip.d-hire-chip:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .rail .d-hire-ghost { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 1px 0; padding: 3px 8px 3px 14px; border-radius: 6px; font-size: 12px; font-style: italic; color: var(--wb-warn-ink); background: color-mix(in srgb, var(--wb-warn) 7%, transparent); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

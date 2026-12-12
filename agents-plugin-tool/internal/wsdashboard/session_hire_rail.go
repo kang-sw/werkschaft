@@ -56,10 +56,18 @@ func (d *Daemon) indexHirePending(proposals []HireProposal) {
 
 func (d *Daemon) railHiring(view *RailView, doc *railLayoutDoc) {
 	facts := railFactsOf(*view)
+	// Snapshot under the leaf locks, then do the per-row registration and
+	// layout work with neither held. hirePending is replaced wholesale by
+	// indexHirePending, never mutated, so holding the map is safe.
 	d.hiringMu.RLock()
-	defer d.hiringMu.RUnlock()
+	hiring := make(map[string]HiringMetadata, len(d.hiring))
+	for k, v := range d.hiring {
+		hiring[k] = v
+	}
+	d.hiringMu.RUnlock()
 	d.hirePendingMu.RLock()
-	defer d.hirePendingMu.RUnlock()
+	pending := d.hirePending
+	d.hirePendingMu.RUnlock()
 	add := func(rows []RailRow) {
 		for i := range rows {
 			row := &rows[i]
@@ -67,11 +75,11 @@ func (d *Daemon) railHiring(view *RailView, doc *railLayoutDoc) {
 			if !ok || reg.Agent || reg.Unlisted {
 				continue
 			}
-			meta := d.hiring[row.ReplyID]
+			meta := hiring[row.ReplyID]
 			scope := doc.scope(facts.rows[row.ReplyID].WS, facts, false)
 			row.HireOn = meta.Enabled
 			row.HireLock = hiringLock(d.regLive(reg, d.hireClock()), meta, scope.parent(row.ReplyID))
-			row.HirePending = append([]RailHirePending(nil), d.hirePending[row.ReplyID]...)
+			row.HirePending = append([]RailHirePending(nil), pending[row.ReplyID]...)
 		}
 	}
 	for i := range view.Workspaces {

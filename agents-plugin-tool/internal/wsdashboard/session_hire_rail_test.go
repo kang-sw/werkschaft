@@ -64,7 +64,10 @@ func TestHiringRailProjectionAndHooks(t *testing.T) {
 	}
 	row := RailRow{ReplyID: "livesession", HireOn: true, HirePending: pending}
 	markup := renderNamed(t, "rrow", row)
-	contains(t, "hire row", markup, `data-hire="on"`, `class="chip d-hire-root"`, `class="chip d-hire-chip"`, `data-hire-open="livesession"`, `data-hire-count="2"`, `class="d-hire-ghost"`, `data-hire-requester="livesession"`, `data-hire-at="1000"`)
+	contains(t, "hire row", markup, `data-hire="on"`, `class="chip d-hire-root"`, `class="chip d-hire-chip"`, `data-hire-open="livesession"`, `data-hire-count="2"`, `role="img" title=`, `aria-label=`)
+	if strings.Contains(markup, "d-hire-ghost") || strings.Contains(markup, "rkids") {
+		t.Fatal("the row itself must not emit ghosts or a children box")
+	}
 	if strings.Contains(renderNamed(t, "rrow", RailRow{ReplyID: "other"}), "d-hire-") {
 		t.Fatal("unrelated row has hiring controls")
 	}
@@ -76,6 +79,40 @@ func TestHiringRailProjectionAndHooks(t *testing.T) {
 		if len(f.d.hirePending["livesession"]) != 0 {
 			t.Fatal(status)
 		}
+	}
+}
+
+// A requester's pending ghosts share the one children box with its real
+// children (ghosts first); a requester with only ghosts gets that box alone.
+func TestHiringRailGhostsShareChildrenBox(t *testing.T) {
+	ghosts := []RailHirePending{{ID: "g1", Label: "one", CreatedAt: 1000}, {ID: "g2", Label: "two", CreatedAt: 2000}}
+	kid := RailRow{ReplyID: "kid", Child: true, Group: "/wt"}
+	both := RailRow{ReplyID: "req", HireOn: true, HirePending: ghosts, HasChildren: true, Children: []RailRow{kid}}
+	only := RailRow{ReplyID: "solo", HireOn: true, HirePending: ghosts[:1]}
+	plain := RailRow{ReplyID: "plain"}
+	markup := renderNamed(t, "rsessions", RailWorkspace{Path: "/w", Sessions: []RailRow{both, only, plain}})
+	if n := strings.Count(markup, `class="rkids" data-parent="req"`); n != 1 {
+		t.Fatalf("req children boxes: %d\n%s", n, markup)
+	}
+	box := markup[strings.Index(markup, `class="rkids" data-parent="req"`):]
+	box = box[:strings.Index(box, "data-rid=\"solo\"")]
+	g1, g2, k := strings.Index(box, `data-hire-id="g1"`), strings.Index(box, `data-hire-id="g2"`), strings.Index(box, `data-rid="kid"`)
+	if !(0 < g1 && g1 < g2 && g2 < k) || strings.Count(box, "rkids") != 1 {
+		t.Fatalf("ghosts must precede the real child inside one box:\n%s", box)
+	}
+	// the row's next sibling is the box; ghosts add no kid toggle or kid count
+	if !strings.Contains(markup, `data-rid="req"`) || strings.Count(markup, `class="kidtog"`) != 1 {
+		t.Fatalf("kidtog count: %s", markup)
+	}
+	solo := markup[strings.Index(markup, `class="rkids" data-parent="solo"`):]
+	solo = solo[:strings.Index(solo, `data-rid="plain"`)]
+	soloRow := markup[strings.Index(markup, `data-rid="solo"`):]
+	soloRow = soloRow[:strings.Index(soloRow, `class="rkids"`)]
+	if strings.Contains(solo, `data-rid="`) || strings.Contains(soloRow, `data-kids="1"`) || strings.Contains(soloRow, "kidtog") || !strings.Contains(solo, `data-hire-id="g1"`) {
+		t.Fatalf("ghost-only box must hold only the ghost: %s", solo)
+	}
+	if strings.Contains(markup[strings.Index(markup, `data-rid="plain"`):], "rkids") {
+		t.Fatal("plain row grew a children box")
 	}
 }
 

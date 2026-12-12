@@ -25,9 +25,10 @@
   };
   function hireRail() { return doc.getElementById("rail"); }
   function hireRow(rid) {
-    var rail = hireRail(), rows = rail ? rail.querySelectorAll(".rs[data-rid]") : [];
-    for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute("data-rid") === rid) return rows[i];
-    return null;
+    var rail = hireRail();
+    if (!rail || !rid) return null;
+    var key = window.CSS && window.CSS.escape ? window.CSS.escape(rid) : String(rid).replace(/["\\]/g, "\\$&");
+    return rail.querySelector('.rs[data-rid="' + key + '"]');
   }
   function hireName(rid) {
     var row = hireRow(rid), nm = row && row.querySelector(".rid");
@@ -395,7 +396,8 @@
   }
   function hireModalClose() {
     var M = hire.modal;
-    if (!M) return;
+    // inert while an approve/reject is in flight: its outcome lands in the open modal
+    if (!M || M.busy) return;
     hire.modal = null;
     if (M.el.parentNode) M.el.parentNode.removeChild(M.el);
     hireTickSync();

@@ -282,12 +282,12 @@
   // parent), star (its rendered star), and first, its first child while
   // its children show.
   function rowFacts(row) {
-    var box = row.parentNode, kids = kidsOf(row), ws = up(row, "rws");
+    var box = row.parentNode, kids = kidsOf(row), ws = up(row, "rws"), kid1 = kids && !hasClass(row, "kcol") ? rowsIn(kids)[0] : null;
     return {
       rid: attr(row, "data-rid") || "", ws: attr(ws, "data-ws") || "", group: rowGroup(row),
       live: !hasClass(row, "ended"), parent: box && hasClass(box, "rkids") ? attr(box, "data-parent") || "" : "",
       kids: attr(row, "data-kids") === "1", star: starred(row),
-      first: kids && !hasClass(row, "kcol") && kids.children.length ? attr(kids.children[0], "data-rid") || "" : ""
+      first: kid1 ? attr(kid1, "data-rid") || "" : ""
     };
   }
   // dropZone is where the dragged session row d lands over the row t (both
