@@ -97,7 +97,11 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 		Lifecycle: LifecyclePolicy{
 			FileWriteTools:           true,
 			ComposedLeadInstructions: true,
-			InstructionResume:        ReapplyInstructions,
+			// agy 1.5.9 recordings retain session/new's append across a new
+			// process's ID resume. Accepting another append does not prove
+			// replacement, so changed defaults wait for a fresh session/new.
+			// A session file without a native ID does not resume agy.
+			InstructionResume: RetainInstructionsByID,
 			// No stdio fallback: an agy lead has no ws-mcp without the route.
 			LeadHTTPMCP:               true,
 			TurnActivity:              true,

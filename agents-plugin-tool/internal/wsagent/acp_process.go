@@ -56,6 +56,11 @@ type acpProcess struct {
 
 func (p *acpProcess) injectedPromptBytes() int { return p.promptBytes }
 
+// The mapper has confirmed the returned ID (or kept the requested ID when
+// omitted). Check it before publishing retained instruction evidence: the
+// conversation's queued SessionID event can invalidate a remap only later.
+func (p *acpProcess) instructionSessionID() string { return p.m.session() }
+
 func (p *acpProcess) processControls() processControls {
 	// A steer is a new session/prompt that ends the running one (Steer) and
 	// confirms acceptance or refusal asynchronously via JSON-RPC response.

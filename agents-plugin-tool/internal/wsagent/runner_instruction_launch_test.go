@@ -164,7 +164,7 @@ func TestLaunchInstructionResumePolicy(t *testing.T) {
 		rec := Record{Backend: name, Model: "new", SessionID: "native"}
 		c := &conv{r: r, rec: rec}
 		setup := c.launchInstructions(rec)
-		want := name != BackendCodex && name != instructionTestHarness
+		want := name != BackendCodex && name != BackendAgy && name != instructionTestHarness
 		if (setup.stamp != nil) != want {
 			t.Errorf("%s ID resume stamp = %+v", name, setup.stamp)
 		}
