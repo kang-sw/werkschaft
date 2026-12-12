@@ -7974,10 +7974,10 @@
   "head.instructions.current.title": "Diese Sitzung läuft mit den aktuellen Standardanweisungen für Harness und Modell.",
   "head.instructions.unknown": "Anweisungen unbekannt",
   "head.instructions.unknown.title": "Unbekannt, ob diese Sitzung die aktuellen Standardanweisungen hat; die nächste Einrichtung wendet sie an.",
-  "head.instructions.pending_harness": "Harness-Anweisungen ausstehend",
+  "head.instructions.pending_harness": "Harness ausstehend",
   "head.instructions.pending_harness.title": "Die Harness-Standardanweisungen haben sich nach der Einrichtung geändert. Sie gelten ab dem nächsten Start oder Thread-Beginn.",
-  "head.instructions.pending_model": "Modell-Anweisungen ausstehend",
+  "head.instructions.pending_model": "Modell ausstehend",
   "head.instructions.pending_model.title": "Die Modell-Standardanweisungen haben sich nach der Einrichtung geändert oder das Modell wurde gewechselt. Sie gelten ab dem nächsten Start oder Thread-Beginn.",
-  "head.instructions.pending_both": "Anweisungen ausstehend",
+  "head.instructions.pending_both": "Harness + Modell ausstehend",
   "head.instructions.pending_both.title": "Harness- und Modell-Standardanweisungen haben sich nach der Einrichtung geändert. Sie gelten ab dem nächsten Start oder Thread-Beginn."
 }

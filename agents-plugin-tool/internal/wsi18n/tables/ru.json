@@ -7974,10 +7974,10 @@
   "head.instructions.current.title": "Этот сеанс работает с текущими инструкциями harness и модели по умолчанию.",
   "head.instructions.unknown": "Инструкции неизвестны",
   "head.instructions.unknown.title": "Неизвестно, получил ли этот сеанс текущие инструкции по умолчанию; следующая настройка применит их.",
-  "head.instructions.pending_harness": "Инструкции harness ожидают",
+  "head.instructions.pending_harness": "Harness ожидает",
   "head.instructions.pending_harness.title": "Инструкции harness по умолчанию изменились после настройки сеанса. Они применятся при следующем запуске или начале потока.",
-  "head.instructions.pending_model": "Инструкции модели ожидают",
+  "head.instructions.pending_model": "Модель ожидает",
   "head.instructions.pending_model.title": "Инструкции модели по умолчанию изменились после настройки или модель переключена. Они применятся при следующем запуске или начале потока.",
-  "head.instructions.pending_both": "Инструкции ожидают",
+  "head.instructions.pending_both": "Harness + модель ожидают",
   "head.instructions.pending_both.title": "Инструкции harness и модели по умолчанию изменились после настройки. Они применятся при следующем запуске или начале потока."
 }

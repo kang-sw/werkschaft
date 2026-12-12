@@ -7974,10 +7974,10 @@
   "head.instructions.current.title": "This session runs with the current harness and model default instructions.",
   "head.instructions.unknown": "Instructions unknown",
   "head.instructions.unknown.title": "It is unknown whether this session has the current default instructions; the next setup applies them.",
-  "head.instructions.pending_harness": "Harness instructions pending",
+  "head.instructions.pending_harness": "Harness pending",
   "head.instructions.pending_harness.title": "Harness default instructions changed after this session was set up. They apply at the next launch or thread start.",
-  "head.instructions.pending_model": "Model instructions pending",
+  "head.instructions.pending_model": "Model pending",
   "head.instructions.pending_model.title": "Model default instructions changed after this session was set up, or its model switched. They apply at the next launch or thread start.",
-  "head.instructions.pending_both": "Instructions pending",
+  "head.instructions.pending_both": "Harness + model pending",
   "head.instructions.pending_both.title": "Harness and model default instructions changed after this session was set up. They apply at the next launch or thread start."
 }

@@ -7974,10 +7974,10 @@
   "head.instructions.current.title": "Esta sesión usa las instrucciones predeterminadas actuales del harness y del modelo.",
   "head.instructions.unknown": "Instrucciones desconocidas",
   "head.instructions.unknown.title": "No se sabe si esta sesión tiene las instrucciones predeterminadas actuales; la próxima configuración las aplica.",
-  "head.instructions.pending_harness": "Instrucciones del harness pendientes",
+  "head.instructions.pending_harness": "Harness pendiente",
   "head.instructions.pending_harness.title": "Las instrucciones predeterminadas del harness cambiaron tras configurar esta sesión. Se aplican en el próximo inicio o hilo.",
-  "head.instructions.pending_model": "Instrucciones del modelo pendientes",
+  "head.instructions.pending_model": "Modelo pendiente",
   "head.instructions.pending_model.title": "Las instrucciones predeterminadas del modelo cambiaron tras la configuración, o el modelo cambió. Se aplican en el próximo inicio o hilo.",
-  "head.instructions.pending_both": "Instrucciones pendientes",
+  "head.instructions.pending_both": "Harness + modelo pendientes",
   "head.instructions.pending_both.title": "Las instrucciones predeterminadas del harness y del modelo cambiaron tras la configuración. Se aplican en el próximo inicio o hilo."
 }

@@ -7974,10 +7974,10 @@
   "head.instructions.current.title": "此会话正在使用当前的 harness 与模型默认指令运行。",
   "head.instructions.unknown": "指令状态未知",
   "head.instructions.unknown.title": "无法确定此会话是否具有当前默认指令；下次设置时会应用。",
-  "head.instructions.pending_harness": "Harness 指令待生效",
+  "head.instructions.pending_harness": "Harness 待生效",
   "head.instructions.pending_harness.title": "此会话设置后 harness 默认指令已更改，将在下次启动或线程开始时生效。",
-  "head.instructions.pending_model": "模型指令待生效",
+  "head.instructions.pending_model": "模型待生效",
   "head.instructions.pending_model.title": "此会话设置后模型默认指令已更改或模型已切换，将在下次启动或线程开始时生效。",
-  "head.instructions.pending_both": "指令待生效",
+  "head.instructions.pending_both": "Harness + 模型待生效",
   "head.instructions.pending_both.title": "此会话设置后 harness 与模型默认指令均已更改，将在下次启动或线程开始时生效。"
 }

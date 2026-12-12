@@ -7974,10 +7974,10 @@
   "head.instructions.current.title": "Cette session utilise les instructions par défaut actuelles du harness et du modèle.",
   "head.instructions.unknown": "Instructions inconnues",
   "head.instructions.unknown.title": "On ignore si cette session a les instructions par défaut actuelles ; la prochaine configuration les applique.",
-  "head.instructions.pending_harness": "Instructions du harness en attente",
+  "head.instructions.pending_harness": "Harness en attente",
   "head.instructions.pending_harness.title": "Les instructions par défaut du harness ont changé après la configuration de cette session. Elles s’appliquent au prochain lancement ou début de fil.",
-  "head.instructions.pending_model": "Instructions du modèle en attente",
+  "head.instructions.pending_model": "Modèle en attente",
   "head.instructions.pending_model.title": "Les instructions par défaut du modèle ont changé après la configuration, ou le modèle a changé. Elles s’appliquent au prochain lancement ou début de fil.",
-  "head.instructions.pending_both": "Instructions en attente",
+  "head.instructions.pending_both": "Harness + modèle en attente",
   "head.instructions.pending_both.title": "Les instructions par défaut du harness et du modèle ont changé après la configuration. Elles s’appliquent au prochain lancement ou début de fil."
 }

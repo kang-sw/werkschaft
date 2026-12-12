@@ -7972,12 +7972,12 @@
   "js.settings.key.agent.harness_instructions.*.description": "リードとワーカーに追加される、グローバルなハーネスレベルと特定モデル向けの指示テキスト。",
   "head.instructions.current": "指示は最新",
   "head.instructions.current.title": "このセッションは現在のハーネスとモデルの既定の指示で実行されています。",
-  "head.instructions.unknown": "指示の状態は不明",
+  "head.instructions.unknown": "指示の状態不明",
   "head.instructions.unknown.title": "このセッションに現在の既定の指示があるかは不明です。次のセットアップで適用されます。",
-  "head.instructions.pending_harness": "ハーネス指示が保留中",
+  "head.instructions.pending_harness": "ハーネス保留",
   "head.instructions.pending_harness.title": "このセッションのセットアップ後にハーネス既定の指示が変更されました。次の起動またはスレッド開始時に適用されます。",
-  "head.instructions.pending_model": "モデル指示が保留中",
+  "head.instructions.pending_model": "モデル保留",
   "head.instructions.pending_model.title": "このセッションのセットアップ後にモデル既定の指示が変更されたか、モデルが切り替わりました。次の起動またはスレッド開始時に適用されます。",
-  "head.instructions.pending_both": "指示が保留中",
+  "head.instructions.pending_both": "ハーネス + モデル保留",
   "head.instructions.pending_both.title": "このセッションのセットアップ後にハーネスとモデルの既定の指示が変更されました。次の起動またはスレッド開始時に適用されます。"
 }

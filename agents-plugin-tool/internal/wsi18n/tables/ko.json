@@ -7972,12 +7972,12 @@
   "js.settings.key.agent.harness_instructions.*.description": "리드와 워커에 추가되는 글로벌 하네스 수준 및 정확한 모델별 지침 텍스트입니다.",
   "head.instructions.current": "지침 최신",
   "head.instructions.current.title": "이 세션은 현재 하네스 및 모델 기본 지침으로 실행 중입니다.",
-  "head.instructions.unknown": "지침 상태 알 수 없음",
+  "head.instructions.unknown": "지침 상태 불명",
   "head.instructions.unknown.title": "이 세션에 현재 기본 지침이 적용되었는지 알 수 없습니다. 다음 설정 시 적용됩니다.",
-  "head.instructions.pending_harness": "하네스 지침 대기",
+  "head.instructions.pending_harness": "하네스 대기",
   "head.instructions.pending_harness.title": "이 세션 설정 이후 하네스 기본 지침이 바뀌었습니다. 다음 실행이나 스레드 시작 시 적용됩니다.",
-  "head.instructions.pending_model": "모델 지침 대기",
+  "head.instructions.pending_model": "모델 대기",
   "head.instructions.pending_model.title": "이 세션 설정 이후 모델 기본 지침이 바뀌었거나 모델이 전환되었습니다. 다음 실행이나 스레드 시작 시 적용됩니다.",
-  "head.instructions.pending_both": "지침 대기",
+  "head.instructions.pending_both": "하네스 + 모델 대기",
   "head.instructions.pending_both.title": "이 세션 설정 이후 하네스와 모델 기본 지침이 바뀌었습니다. 다음 실행이나 스레드 시작 시 적용됩니다."
 }
