@@ -142,7 +142,7 @@ test('exclusive target keyDown captures once before suppression and returns only
     assert.equal(collect(main), undefined);
     assert.equal(collect(aux).id, 'a');
     prepare(aux);
-    assert.deepEqual(calls, ['focus2']);
+    assert.deepEqual(calls, ['focus2', ['capture', 2]]);
     reply(aux);
     reply(aux);
     await tick();
@@ -163,13 +163,47 @@ test('exclusive target keyDown captures once before suppression and returns only
   }
 });
 
+test('a slow metadata reply cannot replace the prepared hover with later live pixels', async t => {
+  const { main, aux, arm, key, prepare, reply, events, calls, timers, cancel } = setup(t);
+  for (const target of [main, aux]) {
+    let live = png(), captures = 0;
+    const staged = live.toString('base64');
+    target.webContents.capturePage = async () => {
+      captures++;
+      const pixels = live;
+      return { toPNG: () => pixels };
+    };
+    const count = events().length;
+    await arm(target);
+    key(target);
+    prepare(target);
+    assert.equal(captures, 1);
+    live = png();
+    live[32] = 1;
+    prepare(target);
+    timers.advance(700);
+    await tick();
+    assert.equal(events().length, count);
+    assert.equal(calls.at(-1), 'focus' + target.id);
+    reply(target);
+    await tick();
+    assert.equal(captures, 1);
+    assert.equal(events().at(-1).frame.png_base64, staged);
+    assert.deepEqual(events().at(-1).frame.snapshot, snapshot);
+    cancel();
+    assert.equal(timers.pending, 0);
+  }
+});
+
 test('card input freezes only main and a stalled collector cannot leave camera chrome in the image', async t => {
   const { main, arm, cancel, key, prepare, reply, calls, events, timers } = setup(t, 'darwin');
   await arm();
   assert.equal(key(main, control, true), 1);
   prepare(main);
   timers.advance(749);
-  assert.deepEqual(calls, ['focus1']);
+  await tick();
+  assert.deepEqual(calls, ['focus1', ['capture', 1]]);
+  assert.deepEqual(events(), []);
   timers.advance(1);
   reply(main);
   await tick();
@@ -183,6 +217,21 @@ test('card input freezes only main and a stalled collector cannot leave camera c
   timers.advance(750);
   assert.equal(events().at(-1).reason, 'chrome');
   assert.equal(calls.filter(Array.isArray).length, 1);
+});
+
+test('closing the receiver after readback discards pixels still waiting for metadata', async t => {
+  const { main, aux, arm, key, prepare, reply, calls, events, timers } = setup(t);
+  await arm(aux);
+  key(aux);
+  prepare(aux);
+  await tick();
+  assert.deepEqual(calls, ['focus2', ['capture', 2]]);
+  main.emit('close');
+  reply(aux);
+  await tick();
+  assert.deepEqual(events().map(event => event.type), ['cancelled']);
+  assert.equal(timers.pending, 0);
+  assert.ok(!calls.includes('hide'));
 });
 
 test('old tokens, another top frame, subframes and another window never settle a request', async t => {

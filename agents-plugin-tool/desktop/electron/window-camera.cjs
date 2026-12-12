@@ -139,6 +139,8 @@ function createWindowCamera({
     if (!s || s !== active) return;
     active = null;
     timers.clearTimeout(s.timer);
+    timers.clearTimeout(s.captureTimer);
+    s.settle?.(null);
     for (const off of s.cleanup) off();
     if (s.cards) s.cards.suppressForCamera(false);
     // Runtime loss clears the live pin first. Revoke the old review only
@@ -192,7 +194,7 @@ function createWindowCamera({
         for (const name of ['close', 'closed', 'hide', 'minimize']) watch(s, win, name, stop);
         for (const name of ['destroyed', 'render-process-gone']) watch(s, win.webContents, name, stop);
         watch(s, win.webContents, 'did-start-navigation', (details, _url, _same, isMain) => {
-          if ((details.isMainFrame ?? isMain) || (win === target && ['collecting', 'capturing'].includes(s.stage))) stop();
+          if ((details.isMainFrame ?? isMain) || (win === target && s.stage === 'collecting')) stop();
         });
       }
       watch(s, target, 'resize', stop);
@@ -224,7 +226,16 @@ function createWindowCamera({
     s.token = randomUUID();
     s.deadline = now() + COLLECT_MS;
     timers.clearTimeout(s.timer);
-    s.timer = timers.setTimeout(() => freeze(s), COLLECT_MS);
+    s.metadata = new Promise(resolve => { s.settle = resolve; });
+    s.timer = timers.setTimeout(() => {
+      s.settle(null);
+      // Only a secondary can fall back to native geometry without a
+      // confirmation. The main shell might still be painting its controls.
+      if (!s.viewport) {
+        if (s.main === s.target) end(s, 'chrome', 'failed');
+        else freeze(s);
+      }
+    }, COLLECT_MS);
     if (!safeSend(s.frame, DASHBOARD.CAMERA_COLLECT, { id: s.id, token: s.token })) end(s, 'collect', 'failed');
   }
 
@@ -237,7 +248,7 @@ function createWindowCamera({
 
   function prepared(event, payload) {
     const s = collecting(event, payload);
-    if (!s || s.viewport) return;
+    if (!s || s.captureTimer !== undefined) return;
     const { width, height, density } = payload;
     const g = s.geometry;
     if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= MAX_EDGE) ||
@@ -246,42 +257,40 @@ function createWindowCamera({
       return end(s, 'geometry', 'failed');
     }
     s.viewport = { width, height };
-    if (s.answered) freeze(s);
+    freeze(s);
   }
 
   function result(event, payload) {
     const s = collecting(event, payload);
-    if (!s || s.answered) return;
-    s.answered = true;
-    if (typeof payload.snapshot === 'string' && payload.snapshot.length <= MAX_SNAPSHOT) s.json = payload.snapshot;
-    if (s.viewport) freeze(s);
+    if (!s) return;
+    const json = payload.snapshot;
+    s.settle(typeof json === 'string' && json.length <= MAX_SNAPSHOT ? json : null);
   }
 
   async function freeze(s) {
     if (s.stage !== 'collecting' || !valid(s)) return;
-    // A secondary has no camera chrome. A main without a paint confirmation
-    // must fail closed, even if a late collector eventually returns metadata.
-    if (!s.viewport && s.main === s.target) return end(s, 'chrome', 'failed');
     const { width, height, zoom } = s.geometry;
     const viewport = s.viewport || { width: Math.round(width / zoom), height: Math.round(height / zoom) };
-    s.stage = 'capturing';
-    timers.clearTimeout(s.timer);
     const captureDeadline = Math.min(s.deadline, now()) + CAPTURE_MS;
     const remaining = captureDeadline - now();
     if (remaining <= 0) return end(s, 'timeout', 'failed');
-    s.timer = timers.setTimeout(() => end(s, 'timeout', 'failed'), remaining);
+    s.captureTimer = timers.setTimeout(() => end(s, 'timeout', 'failed'), remaining);
     try {
-      const image = await s.wc.capturePage();
+      // Start the single readback as soon as controls are hidden. A slow
+      // frame can delay review, but cannot change pixels already captured.
+      const [image, json] = await Promise.all([s.wc.capturePage(), s.metadata]);
       if (!valid(s)) return;
       if (now() >= captureDeadline) return end(s, 'timeout', 'failed');
       const png = image.toPNG();
       if (!validPng(png, s.geometry)) return end(s, 'pixels', 'failed');
       const frame = {
         id: s.id, target: s.target.id, source: s.target === s.main ? 'main' : 'secondary',
-        viewport, png_base64: png.toString('base64'), snapshot: s.viewport ? snapshotOf(s.json, viewport) : null,
+        viewport, png_base64: png.toString('base64'), snapshot: s.viewport ? snapshotOf(json, viewport) : null,
       };
-      delete s.json;
+      delete s.metadata;
+      delete s.settle;
       timers.clearTimeout(s.timer);
+      timers.clearTimeout(s.captureTimer);
       s.stage = 'review';
       s.cards = getCards?.();
       if (s.cards && !s.cards.suppressForCamera(true)) return end(s, 'cards', 'failed');
