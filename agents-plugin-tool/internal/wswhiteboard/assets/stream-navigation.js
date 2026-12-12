@@ -183,6 +183,7 @@
       if (!templates.has(key)) templates.set(key, []);
       templates.get(key).push(tpl);
     });
+    var resolved = [], items = [];
     (snapshot || []).forEach(function (saved) {
       var h = byKey.get(saved.key);
       if (!h) {
@@ -199,7 +200,20 @@
       }
       if (!h) return;
       if (panelState) panelState.snapshot(h, saved);
-      var kept = kit.keep(h), changed = restoreRows(h, saved);
+      resolved.push({ h: h, saved: saved });
+    });
+    // Resolve and own every scroller before capturing any reading anchor.
+    var snap = kit.snapshot ? kit.snapshot() : null, scrollers = new Set();
+    resolved.forEach(function (item) {
+      item.scroller = snap && snap.scroller ? snap.scroller(item.h) : kit.keep(item.h, { capture: false }).scroller;
+      if (item.scroller) scrollers.add(item.scroller);
+    });
+    if (kit.own && scrollers.size) kit.own(Array.from(scrollers));
+    resolved.forEach(function (item) {
+      item.kept = kit.keep(item.h, item.scroller ? { scroller: item.scroller } : undefined);
+    });
+    resolved.forEach(function (item) {
+      var h = item.h, saved = item.saved, changed = restoreRows(h, saved);
       // Rows a new lazy render left out come back with the topic's complete
       // history when the reader had loaded them, or saw the topic: a new
       // batch must not fold away the rows just read.
@@ -235,62 +249,19 @@
         var fallback = gaps(h).find(function (g) { return Array.from(payload(g).children).some(function (n) { return n.getAttribute('data-row') === p.before; }); });
         var op = { row: row, gap: gap, fallback: fallback, direction: p.direction, height: p.height, loaded: !!p.loaded };
         if (op.loaded && !row.hasAttribute('data-wb-held')) loadedRows.add(row);
-        h._wbHistoryPending.push(op); progress(h, op);
+        h._wbHistoryPending.push(op); items.push({ h: h, op: op });
       });
-      kept.apply();
     });
+    if (initialOps) Array.prototype.push.apply(initialOps, items);
+    else progressBatch(items);
+    resolved.forEach(function (item) { item.kept.apply(); });
   }
   // The initial view always holds at least the bottom WINDOW_PX of history,
   // cut like the expand button: whole rows from the bottom up, including the
   // row that crosses the line. Server folds mark where a gap may start; only
   // this client-side measure decides how much below it stays visible. Offscreen
   // topics defer via fillLater instead of speculatively inserting rows.
-  function fill(h) {
-    var live = h.querySelector('.history-live');
-    if (!live || h._wbHistoryPending.length) return;
-    if (!topicVisible(h, initialSnap)) {
-      h._wbHistoryFilling = true;
-      fillLater(h);
-      return;
-    }
-    var acc = 0, kids = Array.from(live.children), tail = [];
-    for (var j = kids.length - 1; j >= 0 && !kids[j].matches('.history-gap'); j--) if (kids[j].matches('.timeline-row')) tail.push(kids[j]);
-    var measured = foldOpen(tail), heights = new Map();
-    try { tail.forEach(function (n) { heights.set(n, fullHeight(n)); }); } finally { foldShut(measured); }
-    for (var i = kids.length - 1; i >= 0; i--) {
-      var n = kids[i];
-      if (n.matches('.history-gap')) {
-        if (acc >= WINDOW_PX) break;
-        // The window resumes past lazy history once its topic, near the
-        // view, has fetched it (a bounded host: one range page, rangeFill).
-        if (lazy(n)) { if (bounded()) { rangeFill(h, n); return; } fillLater(h); break; }
-        var op = { gap: n, direction: 'up', fallback: null, height: acc, row: null };
-        h._wbHistoryPending.push(op);
-        progress(h, op);
-        return;
-      }
-      if (n.matches('.timeline-row')) {
-        var height = heights.get(n);
-        if (height === null) {
-          // Frame sizing still resumes on resize, but fetched content is readable.
-          // Keep the reservation until that sizing pass can preserve the anchor.
-          if (!h._wbHistoryPending.length && !h.querySelector('.history-gap[data-lazy]')) {
-            h._wbFillPending = false;
-            clearPlaceholder(h, false, true);
-          }
-          return;
-        }
-        acc += height;
-        if (acc >= WINDOW_PX) break;
-      }
-    }
-    h._wbHistoryFilling = false;
-    if (acc > 0 && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, Math.max(h._wbHistoryHeight || 0, acc));
-    if (!h._wbHistoryPending.length && !h.querySelector('.history-gap[data-lazy]')) {
-      h._wbFillPending = false;
-      clearPlaceholder(h, false);
-    }
-  }
+  function fill(h) { fillBatch([h]); }
   // fillLater watches a topic via the shared 800px visibility band: on reveal
   // it mounts a reserved-height spinner placeholder strictly inside
   // section.topic (.wb-history), hydrates lazy gaps over sliced tasks, and

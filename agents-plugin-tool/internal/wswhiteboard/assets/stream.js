@@ -118,6 +118,12 @@
   // toggles never reach hydrate, aria, or rail listeners. A width change
   // (window resize, or a history's live column resizing) bumps foldEpoch, so
   // heights cached at another width, even on rows back in a gap, re-measure.
+  var MEASURE_BUDGET = 64, measureSpent = 0;
+  function measureGrant(want, force) {
+    var granted = force ? want : Math.min(want, Math.max(0, MEASURE_BUDGET - measureSpent));
+    measureSpent += granted;
+    return granted;
+  }
   var foldEpoch = 0;
   function foldFresh(c, k) { return !!c && c.k === k && c.e === foldEpoch; }
   function foldKey(row) {
@@ -179,6 +185,9 @@
         if (resumeActions.some(function (item) { return item.force; })) forceResume();
         return;
       }
+      // Only the shared resume frame renews automatic measurement capacity.
+      // Later slices retain this spend and requeue here when it is exhausted.
+      measureSpent = 0;
       var list = Array.from(resumeHistories).filter(function (h) {
         if (h.isConnected !== false) return true;
         releasePending(h); return false;
@@ -194,10 +203,11 @@
       initialSnap = kit.snapshot ? kit.snapshot() : null;
       list.forEach(function (h) {
         h._wbHistoryPending.slice().forEach(function (op) { progress(h, op); });
-        if (h._wbHistoryFilling) fill(h);
       });
-      var pending = initialOps; initialOps = null; initialSnap = null;
+      fillBatch(list.filter(function (h) { return h._wbHistoryFilling; }));
+      var pending = initialOps; initialOps = null;
       progressBatch(pending);
+      initialSnap = null;
       list.forEach(function (h) {
         if (!h._wbHistoryPending.length && !h._wbHistoryFilling && !h.querySelector('.history-gap[data-lazy]')) {
           h._wbFillPending = false;
@@ -212,8 +222,10 @@
     progressBatch([{ h: h, op: op }]);
   }
   function progressBatch(items) {
+    var seen = new Set();
     items = (items || []).filter(function (item) {
-      if (!item || !item.h || !item.op) return false;
+      if (!item || !item.h || !item.op || seen.has(item.op)) return false;
+      seen.add(item.op);
       if (item.h.isConnected === false) { releasePending(item.h); return false; }
       return historyOpLive(item.h, item.op) && !item.op.busy;
     });
@@ -252,12 +264,19 @@
         active = active.filter(function (item) { return historyOpLive(item.h, item.op); });
         active.forEach(function (item) {
           var op = item.op, rows = item.rows = [], pending = op.row;
+          var pendingKey = pending && foldKey(pending);
+          var pendingCost = pendingKey && !foldFresh(pending._wbFullH, pendingKey) ? 1 : 0;
+          var grant = measureGrant(32 - (pending ? 1 : 0) + pendingCost, op.explicit || op.loaded);
+          item.deferred = !grant && (!pending || pendingCost);
+          if (item.deferred) { resume(item.h); return; }
           if (pending) rows.push(pending);
-          while (rows.length < 32 && op.height < WINDOW_PX) {
+          var limit = grant - pendingCost + rows.length;
+          while (rows.length < limit && op.height < WINDOW_PX) {
             var row = take(op.gap, op.direction);
             if (!row) break;
             rows.push(row); item.touched.add(op.gap);
           }
+          measureSpent -= grant - (rows.length - (pending ? 1 : 0) + pendingCost);
           item.pending = pending;
         });
         // One read phase for the entire revealed batch: at most one layout per round.
@@ -271,6 +290,7 @@
           });
         } finally { foldShut(measured); }
         active = active.filter(function (item) {
+          if (item.deferred) return false;
           var op = item.op, used = 0, waiting = false;
           while (used < item.rows.length && op.height < WINDOW_PX) {
             var row = item.rows[used], height = item.heights[used++];
