@@ -829,42 +829,56 @@
   // script does: the row carries data-no while it stages "no".
   function setCheckNo(item, on) {
     var b = item.querySelector("button.no-toggle");
-    if (!b) return;
-    b.setAttribute("aria-pressed", on ? "true" : "false");
-    if (on) item.setAttribute("data-no", ""); else item.removeAttribute("data-no");
+    if (!b) return false;
+    var pressed = on ? "true" : "false", changed = false;
+    if (b.getAttribute("aria-pressed") !== pressed) { b.setAttribute("aria-pressed", pressed); changed = true; }
+    if (on) { if (!item.hasAttribute("data-no")) { item.setAttribute("data-no", ""); changed = true; } }
+    else if (item.hasAttribute("data-no")) { item.removeAttribute("data-no"); changed = true; }
+    return changed;
   }
   function writeAnswers(el, saved) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("dash", "writeAnswers") : null;
     try {
-      var changedIds = [], hints = {}, notes = window.WsBoardNotes;
+      var changedIds = [], hints = {}, notes = window.WsBoardNotes, noteScopes = [];
+      function restoreNote(key, value, scope) {
+        var old = notes.get(key), changed = !old ? !!value.text.trim() :
+          old.text !== value.text || !!old.voiceInput !== value.voiceInput ||
+          JSON.stringify(old.capsules || []) !== JSON.stringify(value.capsules) ||
+          (value.mentions !== undefined && JSON.stringify(old.mentions || []) !== JSON.stringify(value.mentions)) ||
+          (value.topic !== undefined && old.topic !== value.topic);
+        if (changed) notes.set(key, value);
+        // Even an unchanged store entry may belong to newly mounted markup.
+        if (noteScopes.indexOf(scope) < 0) noteScopes.push(scope);
+        return changed;
+      }
       q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", el).forEach(function (item) {
         var id = item.getAttribute("data-id");
-        var s = saved[id];
+        var s = saved[id], changed = false;
         if (!s) return;
         var box = item.querySelector("label.ack > input, label.ck > input");
-        if (s.pick) q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) { if (pickKey(b) === s.pick) b.setAttribute("aria-pressed", "true"); });
+        if (s.pick) q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) { if (pickKey(b) === s.pick && b.getAttribute("aria-pressed") !== "true") { b.setAttribute("aria-pressed", "true"); changed = true; } });
         if (notes && Object.prototype.hasOwnProperty.call(s, "note")) {
           var section = item.closest("section.topic[data-topic]");
-          notes.set("item:" + id, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput, topic: section ? section.getAttribute("data-topic") : "" });
+          changed = restoreNote("item:" + id, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput, topic: section ? section.getAttribute("data-topic") : "" }, item) || changed;
         }
-        if (box && s.checked) box.checked = true;
-        if (s.no) setCheckNo(item, true);
-        if (s.pick || s.checked || s.no || s.note) {
+        if (box && s.checked && !box.checked) { box.checked = true; changed = true; }
+        if (s.no && setCheckNo(item, true)) changed = true;
+        if (changed) {
           changedIds.push(id);
           hints[id] = { openEl: item, skipVirtual: true };
         }
       });
       q(".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]", el).forEach(function (trigger) {
         var topic = triggerTopic(trigger), s = topic && saved["t:" + topic];
-        if (notes && s) notes.set("topic:" + topic, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput });
+        if (notes && s) restoreNote("topic:" + topic, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput }, trigger.closest(".tophead") || trigger.parentNode);
       });
       q(".wb-entry[data-panel]", el).forEach(function (panel) {
         var topic = triggerTopic(panel), key = "panel:" + topic + ":" + panel.getAttribute("data-panel"), s = saved[key];
-        if (notes && topic && s) notes.set(key, {
+        if (notes && topic && s) restoreNote(key, {
           text: s.note || "", capsules: s.capsules || [], mentions: s.mentions || [], voiceInput: !!s.voiceInput
-        });
+        }, panel);
       });
-      if (notes) notes.syncPills(el);
+      if (notes) noteScopes.forEach(function (scope) { notes.syncPills(scope); });
       if (changedIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(changedIds, hints);
     } finally {
       if (jTok) WsJank.end(jTok);
