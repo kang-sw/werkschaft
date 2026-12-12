@@ -383,6 +383,16 @@ func TestQuotaHopDirectHealthyParentsAndReportShape(t *testing.T) {
 		if !strings.HasPrefix(text, "QUOTA EXHAUSTED: impl-worker ("+AgentAddress(worker.ID)+")\n") {
 			t.Fatalf("unexpected header: %q", text)
 		}
+
+		_, action, ok := strings.Cut(text, "action:\n")
+		if !ok {
+			t.Fatalf("missing action block: %q", text)
+		}
+		lines := strings.Split(strings.TrimSuffix(action, "\n"), "\n")
+		guidance := "In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
+		if len(lines) != 4 || lines[1] != guidance || !strings.HasPrefix(lines[0], "- the worker keeps its conversation:") || !strings.HasPrefix(lines[2], "- wake yourself after the reset") || !strings.HasPrefix(lines[3], "- or move the work to another harness:") {
+			t.Fatalf("action lines must remain separate and unindented: %q", lines)
+		}
 		wantAt := time.UnixMilli(resetsAt).UTC().Add(time.Minute).Truncate(time.Second).Format(time.RFC3339)
 		for _, want := range []string{
 			"backend: claude\n",

@@ -749,3 +749,12 @@ func TestSupervisorPromptReadsOnlyPinnedRing(t *testing.T) {
 		}
 	}
 }
+
+func TestSupervisorAlertMailboxGuidanceLineSeparation(t *testing.T) {
+	text := supervisorAlertText(Record{ReplyID: "worker", Backend: BackendClaude}, time.Minute, "evidence")
+	lines := strings.Split(text, "\n")
+	guidance := "In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
+	if len(lines) != 5 || lines[3] != guidance || lines[4] != supervisorFooter {
+		t.Fatalf("guidance and footer must occupy separate unindented lines: %q", lines)
+	}
+}
