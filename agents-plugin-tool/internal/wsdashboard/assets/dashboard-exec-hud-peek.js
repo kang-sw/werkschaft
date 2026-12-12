@@ -4,9 +4,12 @@
 // only while the peek is open and only for the open tab: one bounded read of
 // /s/<id>/exec/<job>/output from the last offset, with backoff while idle, no
 // timer once the job ended and was drained. Command and output are text nodes,
-// never markup. Strip and list: dashboard-exec-hud.js.
+// never markup. Strip and list: dashboard-exec-hud.js. The tabs are keyed by job
+// and patched from the model's changed IDs; the full tab list is enumerated
+// only when the panel opens or the list was reset.
   var xhPk = { open: false, id: "", origin: "", confirm: "", pinned: false, follow: true, pending: 0, wrap: true, cmdOpen: false, sig: "" };
   var xhPeekEl = null, xhToastEl = null, xhOutEl = null, xhNewBtn = null, xhFoot = null, xhOut = null, xhPollT = 0, xhPollGen = 0, xhConfT = 0, xhConfLeft = 0, xhToastT = 0, xhNoticeBusy = Object.create(null), xhCopiedT = 0, xhStopWait = Object.create(null);
+  var xhTopEl = null, xhTabsEl = null, xhTabEls = Object.create(null), xhTabN = 0;
   var XH_TAIL_BYTES = 16384, XH_MAX_LINES = 1500, XH_MAX_UNITS = 196608, XH_CONFIRM_S = 8, XH_POLL_MIN = 350, XH_POLL_MAX = 3000;
   function xhPeekOpen() { return xhPk.open; }
   function xhPeekId() { return xhPk.id; }
@@ -32,8 +35,10 @@
     xhPeekEl.addEventListener("keydown", function (e) {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         var tab = e.target.closest && e.target.closest("[data-xtab]");
-        if (!tab) return;
-        var ts = q("[data-xtab]", xhPeekEl), i = ts.indexOf(tab), nx = ts[(i + (e.key === "ArrowRight" ? 1 : -1) + ts.length) % ts.length];
+        if (!tab || !tab.parentNode) return;
+        // The neighbouring tab element, wrapping: no walk of the tab list.
+        var par = tab.parentNode, nx = e.key === "ArrowRight" ? tab.nextElementSibling || par.firstElementChild : tab.previousElementSibling || par.lastElementChild;
+        if (!nx) return;
         e.preventDefault();
         xhSwitchTab(nx.getAttribute("data-xtab"), true);
       } else if ((e.key === "Enter" || e.key === " ") && e.target.getAttribute && e.target.getAttribute("data-xact") === "cmd") {
@@ -56,9 +61,10 @@
     return xhPeekEl;
   }
   // Escape: one press cancels the confirm or closes the panel, and no more. The
-  // rail, the drawer and the shell also close on Escape, and the drawer's own
-  // handler is on the document in the capture phase from startup: this one is
-  // on the window (capture runs window first) from load, and consumes the key.
+  // rail, the shell's command modal (#cq-modal) and the shell also close on
+  // Escape, and their handlers are on the document in the capture phase from
+  // startup: this one is on the window (capture runs window first) from load,
+  // and consumes the key.
   window.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || e.defaultPrevented || !xhPk.open || !xhPeekEl) return;
     var a = doc.activeElement;
@@ -68,21 +74,25 @@
     if (xhPk.confirm) xhCancelStop(true);
     else xhClosePeek(true);
   }, true);
+  // The tab list: eligible jobs by start, plus the open job if it is not (a
+  // dismissed or quiet one opened from elsewhere). A full enumeration, for an
+  // opening panel or a reset list only; ordinary changes patch by key.
   function xhPeekJobs() {
-    return xhJobs.filter(function (j) { return (!xhDismissed[j.id] && !xhSkipSyncAgent(j)) || j.id === xhPk.id; }).sort(function (a, b) { return xhByStartAsc(a, b) || (a.id < b.id ? -1 : 1); });
+    return xoModel ? xoModel.peekJobs(xhPk.open ? xhPk.id : "") : [];
   }
   function xhOpenPeek(id, origin) {
-    if (!xhById[id]) return;
+    if (!xoModel || !xoModel.get(id)) return;
     xhPeekNode();
-    var same = xhPk.open && xhPk.id === id;
+    var same = xhPk.open && xhPk.id === id, was = xhPk.open;
     xhPk.open = true;
     xhPk.id = id;
     xhPk.origin = origin || "";
     if (!same) { xhPk.confirm = ""; xhPk.follow = true; xhPk.pending = 0; }
     xhHideTip();
     xhPk.sig = "";
+    if (!was || !xhTabsEl) xhTabsFull(); else xhTabSelect(id);
     xhPeekRender(true);
-    xhRender(true);
+    xhRender(false);
     // The same job already open keeps its output and its poll.
     if (!same || !xhOut) xhPollStart();
   }
@@ -94,8 +104,9 @@
     xhPollStop();
     xhOut = null;
     xhOutEl = null;
+    xhPeekSince = null;
     if (xhPeekEl) xhPeekEl.hidden = true;
-    xhRender(true);
+    xhRender(false);
     if (restoreFocus) xhFocusStrip(origin);
   }
   // focusStrip puts the keyboard on the strip: the origin chip when it is still
@@ -112,15 +123,41 @@
     clearInterval(xhConfT);
     xhStopWait = Object.create(null);
     xhPollStop();
+    xhPeekSince = null;
+    if (xhTabsEl) { xhTabsEl.textContent = ""; xhTabEls = Object.create(null); xhTabN = 0; }
     if (xhPeekEl) xhPeekEl.hidden = true;
     if (xhToastEl) xhToastEl.hidden = true;
   }
-  function xhPeekJobsChanged() {
+  // peekJobsChanged takes the model's update: a reset redraws the tab list,
+  // anything else patches the changed and removed tabs only.
+  function xhPeekJobsChanged(u) {
     if (!xhPk.open) return;
-    if (!xhById[xhPk.id]) { xhClosePeek(false); return; }
+    var j = xoModel && xoModel.get(xhPk.id);
+    if (!j) { xhClosePeek(false); return; }
+    if (!u || u.reset) xhTabsFull();
+    else xhTabsPatch(u.changed, u.removed);
     xhPeekRender(false);
-    var j = xhById[xhPk.id];
-    if (xhOut && xhEnded(j) && !xhOut.drained) xhPollNow();
+    // A retired lifetime's frame was redrawn for the job now under its ID: its
+    // output is read from that job's own tail.
+    if (xhOut && xhOut.next < 0) xhPollStart();
+    else if (xhOut && xhEnded(j) && !xhOut.drained) xhPollNow();
+  }
+  // peekRetire (xhRetire): the open job's lifetime left the list, so its
+  // offsets, read and confirmation go; a newer job under its ID gets a fresh
+  // frame when the panel is redrawn. Waiting stop toasts, notice retries and
+  // a toast up for that lifetime go too.
+  function xhPeekRetire(ids) {
+    ids.forEach(function (id) {
+      delete xhStopWait[id];
+      delete xhNoticeBusy[id];
+      if (xhToastEl && !xhToastEl.hidden && xhToastEl.getAttribute("data-xid") === id) xhToastEl.hidden = true;
+      if (!xhPk.open || xhPk.id !== id) return;
+      if (xhPk.confirm) { xhPk.confirm = ""; clearInterval(xhConfT); }
+      xhPk.follow = true;
+      xhPk.pending = 0;
+      xhPk.sig = "";
+      if (xhOut && xhOut.id === id) { xhPollStop(); xhOut = null; }
+    });
   }
   function xhPeekSync() {
     xhToastRefresh();
@@ -128,10 +165,10 @@
     xhPeekRender(false);
   }
   function xhSwitchTab(id, focusTab) {
-    if (!xhById[id]) return;
+    if (!xoModel || !xoModel.get(id)) return;
     if (xhPk.open && xhPk.id === id) {
       // The selected tab again changes nothing: its output and its poll stay.
-      if (focusTab) { var cur = xhPeekEl.querySelector('[aria-selected="true"]'); if (cur) cur.focus(); }
+      if (focusTab && xhTabEls[id]) xhTabEls[id].focus();
       return;
     }
     xhPk.id = id;
@@ -140,79 +177,159 @@
     xhPk.pending = 0;
     clearInterval(xhConfT);
     xhPk.sig = "";
+    xhTabSelect(id);
     xhPeekRender(true);
-    xhRender(true);
+    xhRender(false);
     xhPollStart();
-    if (focusTab) { var sel = xhPeekEl.querySelector('[aria-selected="true"]'); if (sel) sel.focus(); }
+    if (focusTab && xhTabEls[id]) xhTabEls[id].focus();
   }
-  // peekRender draws the head (tabs, state, buttons, command, confirm, notice)
-  // when its signature changed, and the output frame when the tab changed; a
-  // tick of the clock changes neither, so a polling peek never loses focus or
-  // its scroll position.
+  // --- tabs --------------------------------------------------------------------
+  function xhTabSig(x) { return xhSt(x) + ":" + xhCmdHead(x.command); }
+  function xhTabBuild(x) {
+    var tb = xhBtn("xp-tab", "", null), sel = x.id === xhPk.id;
+    tb.setAttribute("role", "tab");
+    tb.setAttribute("aria-selected", sel ? "true" : "false");
+    tb.setAttribute("data-xtab", x.id);
+    tb.tabIndex = sel ? 0 : -1;
+    var d = xhEl("span", "xp-dot");
+    d.setAttribute("data-st", xhSt(x));
+    tb.appendChild(d);
+    tb.appendChild(xhEl("span", "t", xhCmdHead(x.command)));
+    tb._xs = xhTabSig(x);
+    return tb;
+  }
+  function xhTabsNode() {
+    if (xhTabsEl) return xhTabsEl;
+    xhTabsEl = xhEl("div", "xp-tabs");
+    xhTabsEl.setAttribute("role", "tablist");
+    xhTabsEl.setAttribute("aria-label", wsT("js.xhud.pk.tabs"));
+    return xhTabsEl;
+  }
+  // tabsFull: the opening (or reset) draw, the one pass over the tab list.
+  function xhTabsFull() {
+    var el = xhTabsNode(), held = doc.activeElement && el.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-xtab") : "";
+    el.textContent = "";
+    xhTabEls = Object.create(null);
+    xhTabN = 0;
+    xhPeekJobs().forEach(function (x) { var tb = xhTabBuild(x); xhTabEls[x.id] = tb; el.appendChild(tb); xhTabN++; });
+    if (held && xhTabEls[held]) xhTabEls[held].focus();
+  }
+  // A job keeps a tab while it is eligible for the panel, or is the open one.
+  function xhTabWanted(id) {
+    return !!xoModel.get(id) && (id === xhPk.id || xoModel.neighbor(id, 1, "peek") !== undefined);
+  }
+  function xhTabDrop(id) {
+    var tb = xhTabEls[id];
+    if (!tb) return;
+    var held = doc.activeElement === tb;
+    if (tb.parentNode) tb.parentNode.removeChild(tb);
+    delete xhTabEls[id];
+    xhTabN--;
+    if (held && xhTabEls[xhPk.id]) xhTabEls[xhPk.id].focus();
+  }
+  // tabPlace puts a tab before its successor in start order (the model's
+  // neighbour, placed first if it is new too), or last when it wraps.
+  function xhTabPlace(id, seen) {
+    if (seen[id]) return;
+    seen[id] = true;
+    var x = xoModel.get(id), tb = xhTabEls[id];
+    if (!x || !xhTabWanted(id)) { xhTabDrop(id); return; }
+    if (!tb || tb._xs !== xhTabSig(x)) {
+      var nt = xhTabBuild(x);
+      if (tb) {
+        var held = doc.activeElement === tb;
+        tb.parentNode.replaceChild(nt, tb);
+        if (held) nt.focus();
+      } else xhTabN++;
+      xhTabEls[id] = tb = nt;
+    }
+    var nx = xoModel.neighbor(id, 1, "peek");
+    // Not a member (the open job outside the eligible set): it stays put once drawn.
+    if (nx === undefined) { if (!tb.parentNode) xhTabsEl.appendChild(tb); return; }
+    var wraps = nx === id || nx === xoModel.keys("peek", 0, 1)[0];
+    if (!wraps && !xhTabEls[nx]) xhTabPlace(nx, seen);
+    var ref = wraps ? null : xhTabEls[nx] || null;
+    if (tb.nextSibling !== ref || tb.parentNode !== xhTabsEl) xhTabsEl.insertBefore(tb, ref);
+  }
+  function xhTabsPatch(changed, removed) {
+    if (!xhTabsEl) { xhTabsFull(); return; }
+    // A tab removed and drawn anew (its ID reused) keeps the keyboard.
+    var a = doc.activeElement, held = a && xhTabsEl.contains(a) ? a.getAttribute("data-xtab") : "";
+    (removed || []).forEach(xhTabDrop);
+    var seen = Object.create(null);
+    (changed || []).forEach(function (id) { xhTabPlace(id, seen); });
+    if (held && removed && removed.indexOf(held) >= 0 && xhTabEls[held] && doc.activeElement !== xhTabEls[held]) xhTabEls[held].focus();
+  }
+  // tabSelect moves the selection between two tabs: no other tab is touched.
+  // The previous open job loses its tab if only being open kept it.
+  function xhTabSelect(id) {
+    var prev = xhTabsEl && xhTabsEl.querySelector('[aria-selected="true"]');
+    if (prev) {
+      prev.setAttribute("aria-selected", "false");
+      prev.tabIndex = -1;
+      var pid = prev.getAttribute("data-xtab");
+      if (pid !== id && !xhTabWanted(pid)) xhTabDrop(pid);
+    }
+    if (!xhTabEls[id]) xhTabsPatch([id], []);
+    var tb = xhTabEls[id];
+    if (tb) { tb.setAttribute("aria-selected", "true"); tb.tabIndex = 0; }
+  }
+  // peekRender draws the head (state, buttons, command, confirm, notice) when
+  // its signature changed, and the output frame when the tab changed; the tabs
+  // are patched by key elsewhere, and a tick of the clock changes neither, so a
+  // polling peek never loses focus or its scroll position.
   function xhPeekRender(forceOut) {
-    var j = xhById[xhPk.id];
+    var j = xoModel && xoModel.get(xhPk.id);
     if (!xhPk.open || !j) return;
     var t0 = window.performance && performance.now ? performance.now() : 0;
-    var tabs = xhPeekJobs(), st = xhSt(j);
+    var st = xhSt(j);
     // A job that ended under an open confirmation: there is nothing left to stop.
     if (xhPk.confirm && xhEnded(j)) { xhPk.confirm = ""; clearInterval(xhConfT); }
-    var sig = [xhPk.id, st, j.stop_notice || "", xhPk.confirm, xhPk.pinned, xhPk.cmdOpen, !!xhNoticeBusy[j.id], tabs.map(function (x) { return x.id + ":" + xhSt(x); }).join(",")].join("|");
+    var sig = [xhPk.id, st, j.stop_notice || "", xhPk.confirm, xhPk.pinned, xhPk.cmdOpen, !!xhNoticeBusy[j.id], xhQueueText(j, true), j.command || "", j.cwd || "", j.origin || "", j.started_at || 0, j.ended_at || 0].join("|");
     xhPeekEl.hidden = false;
     xhPeekEl.setAttribute("aria-label", wsT("js.xhud.pk.label") + " — " + xhCmdHead(j.command));
     if (sig !== xhPk.sig || forceOut || !xhOutEl) {
       xhPk.sig = sig;
       var inPeek = !!doc.activeElement && xhPeekEl.contains(doc.activeElement);
       var keep = inPeek ? (doc.activeElement.getAttribute("data-xact") || "") : "";
-      var keepTab = doc.activeElement && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-xtab") : "";
-      xhPeekHead(j, tabs);
-      if (keep) { var again = xhPeekEl.querySelector('[data-xact="' + keep + '"]'); if (again) again.focus(); }
-      else if (keepTab) { var again2 = xhPeekEl.querySelector('[data-xtab="' + keepTab + '"]'); if (again2) again2.focus(); }
+      xhPeekHead(j);
+      if (keep) { var again = xhPeekEl.querySelector('[data-xact="' + keep + '"]'); if (again && again !== doc.activeElement) again.focus(); }
       // The control that held the keyboard is gone (a confirmation that timed out
       // or whose job ended, a Stop that became Stopping): Stop if there is one,
       // else the selected tab, so Escape and Tab keep working from the panel.
       if (inPeek && !xhPeekEl.contains(doc.activeElement)) {
-        var fb = xhPeekEl.querySelector('[data-xact="stop"]:not(:disabled)') || xhPeekEl.querySelector('[aria-selected="true"]');
+        var fb = xhPeekEl.querySelector('[data-xact="stop"]:not(:disabled)') || xhTabEls[xhPk.id];
         if (fb) fb.focus();
       }
     }
     xhFootText(j);
-    if (t0 && performance.measure) { try { performance.measure("ws.xhud.peek-render", { start: t0, end: performance.now(), detail: { tabs: tabs.length } }); } catch (e) {} }
+    if (t0 && performance.measure) { try { performance.measure("ws.xhud.peek-render", { start: t0, end: performance.now(), detail: { tabs: xhTabN } }); } catch (e) {} }
   }
-  function xhPeekHead(j, tabs) {
+  function xhPeekHead(j) {
     var out = xhOutEl && xhOutEl.parentNode ? xhOutEl.parentNode : null;
     var sameOut = out && xhOut && xhOut.id === j.id;
     if (!sameOut) { xhOutEl = null; }
     var keepScroll = sameOut ? xhOutEl : null;
-    // Everything but the output frame is rebuilt.
-    Array.prototype.slice.call(xhPeekEl.children).forEach(function (c) { if (!(sameOut && c === out)) xhPeekEl.removeChild(c); });
+    // The top row (the tab list, pin and close) persists; the rest of the head
+    // is rebuilt, the output frame stays for the same job.
+    if (!xhTopEl) {
+      xhTopEl = xhEl("div", "xp-top");
+      xhTopEl.appendChild(xhTabsNode());
+      var pin0 = xhBtn("xibtn", "pin", "⌖");
+      pin0.title = wsT("js.xhud.pk.pin");
+      pin0.setAttribute("aria-label", wsT("js.xhud.pk.pin"));
+      xhTopEl.appendChild(pin0);
+      var cl = xhBtn("xibtn", "close", "×");
+      cl.title = wsT("js.xhud.pk.close");
+      cl.setAttribute("aria-label", wsT("js.xhud.pk.close"));
+      xhTopEl.appendChild(cl);
+    }
+    Array.prototype.slice.call(xhPeekEl.children).forEach(function (c) { if (c !== xhTopEl && !(sameOut && c === out)) xhPeekEl.removeChild(c); });
+    if (xhTopEl.parentNode !== xhPeekEl) xhPeekEl.insertBefore(xhTopEl, xhPeekEl.firstChild);
+    var pin = xhTopEl.querySelector('[data-xact="pin"]');
+    pin.setAttribute("aria-pressed", xhPk.pinned ? "true" : "false");
     var anchor = sameOut ? out : null;
     function add(n) { if (anchor) xhPeekEl.insertBefore(n, anchor); else xhPeekEl.appendChild(n); }
-    var top = xhEl("div", "xp-top"), tabsEl = xhEl("div", "xp-tabs");
-    tabsEl.setAttribute("role", "tablist");
-    tabsEl.setAttribute("aria-label", wsT("js.xhud.pk.tabs"));
-    tabs.forEach(function (x) {
-      var tb = xhBtn("xp-tab", "", null);
-      tb.setAttribute("role", "tab");
-      tb.setAttribute("aria-selected", x.id === j.id ? "true" : "false");
-      tb.setAttribute("data-xtab", x.id);
-      tb.tabIndex = x.id === j.id ? 0 : -1;
-      var d = xhEl("span", "xp-dot");
-      d.setAttribute("data-st", xhSt(x));
-      tb.appendChild(d);
-      tb.appendChild(xhEl("span", "t", xhCmdHead(x.command)));
-      tabsEl.appendChild(tb);
-    });
-    top.appendChild(tabsEl);
-    var pin = xhBtn("xibtn", "pin", "⌖");
-    pin.setAttribute("aria-pressed", xhPk.pinned ? "true" : "false");
-    pin.title = wsT("js.xhud.pk.pin");
-    pin.setAttribute("aria-label", wsT("js.xhud.pk.pin"));
-    top.appendChild(pin);
-    var cl = xhBtn("xibtn", "close", "×");
-    cl.title = wsT("js.xhud.pk.close");
-    cl.setAttribute("aria-label", wsT("js.xhud.pk.close"));
-    top.appendChild(cl);
-    add(top);
 
     var st = xhSt(j), ended = xhEnded(j), meta = xhEl("div", "xp-meta");
     meta.appendChild(xhEl("span", "xpill " + xhTone(j), xhStateText(j)));
@@ -221,6 +338,7 @@
     meta.appendChild(xhEl("span", "xown", xhOwnerLabel(j)));
     var elE = xhEl("span", "xel2", ended ? wsT("js.xhud.k.ran") + " " + xhFmtElapsed(xhEndedAt(j) - j.started_at) : xhFmtElapsed(Date.now() - j.started_at));
     if (!ended) elE.setAttribute("data-xsince", String(j.started_at));
+    xhPeekSince = ended ? null : elE;
     meta.appendChild(elE);
     meta.appendChild(xhEl("span", "xgrow"));
     meta.appendChild(xhBtn("xbtn", "copy", wsT("js.xhud.pk.copy")));
@@ -327,7 +445,7 @@
     xhPk.follow = atEnd;
     if (atEnd) xhPk.pending = 0;
     xhUpdateNewBtn();
-    var j = xhById[xhPk.id];
+    var j = xoModel && xoModel.get(xhPk.id);
     if (j) xhFootText(j);
   }
   // --- output ------------------------------------------------------------------
@@ -428,8 +546,8 @@
   function xhPollStop() { clearTimeout(xhPollT); xhPollT = 0; xhPollGen++; }
   function xhPollStart() {
     xhPollStop();
-    if (!xhPk.open) return;
-    var j = xhById[xhPk.id];
+    if (!xhPk.open || !xoModel) return;
+    var j = xoModel.get(xhPk.id);
     if (!j || !xhOut) return;
     var w = j.written || 0;
     xhOut.start = Math.max(0, w - XH_TAIL_BYTES);
@@ -459,40 +577,48 @@
   function xhPollOnce(gen) {
     if (gen !== xhPollGen || !xhPk.open || !xhOut || xhOut.drained) return;
     if (doc.hidden) return;
-    var o = xhOut, id = o.id;
+    var o = xhOut, id = o.id, m = xoModel;
     if (o.busy) { o.again = true; return; }
+    // The read is bound to the job's current entry: a reset or a removal that
+    // lands while it is out makes its answer not current (no offsets, no text).
+    var tok = m && m.issueRead(id, "output");
+    if (!tok) return;
     o.busy = true;
     o.again = false;
-    var q = ++xhSeq;
     xhGet("/s/" + rid + "/exec/" + encodeURIComponent(id) + "/output?from=" + o.next).then(function (x) {
       if (x.status === 404) return { gone: true };
       if (x.status !== 200) throw new Error("HTTP " + x.status);
       return x.body;
     }).then(function (res) {
       o.busy = false;
-      if (gen !== xhPollGen || !xhPk.open || xhOut !== o) return;
+      if (gen !== xhPollGen || !xhPk.open || xhOut !== o || m !== xoModel) { m.finishRead(tok); return; }
       if (res.gone) {
+        m.finishRead(tok);
         xhFetch();
         // A wake-up that came while this read was out is not lost with its 404.
         if (o.again) xhPollSchedule(0);
         return;
       }
+      if (!m.isCurrent(tok)) { m.finishRead(tok); xhPollSchedule(o.again ? 0 : XH_POLL_MIN); return; }
       var t0 = window.performance && performance.now ? performance.now() : 0;
-      xhPollApply(res, o, id, q);
+      xhPollApply(res, o, id, tok, m);
       if (t0 && performance.measure) { try { performance.measure("ws.xhud.poll", { start: t0, end: performance.now(), detail: { bytes: res.next - res.from } }); } catch (e) {} }
     }, function () {
       o.busy = false;
+      m.finishRead(tok);
       if (gen !== xhPollGen || xhOut !== o) return;
       o.delay = Math.min(5000, o.delay * 2);
       xhPollSchedule(o.again ? 0 : o.delay);
     });
   }
-  // pollApply takes one read: the job's fresher record, the new runs, the next
+  // pollApply takes one current read: the job's record (the model keeps it
+  // only if no newer list or read overtook it; the text and offsets of a read
+  // bound to the current entry are taken either way), the new runs, the next
   // offset, and the delay to the following read (short while more is waiting,
   // growing while idle, none once an ended job is drained).
-  function xhPollApply(res, o, id, q) {
+  function xhPollApply(res, o, id, tok, m) {
     var before = o.next;
-    xhMergeJob(res.job, q);
+    if (res.job) xhOnRead(m.applyRead(tok, res.job)); else m.finishRead(tok);
     o.written = res.written;
     // The list's size is as old as its last event (output does not raise one):
     // when the first read finds far more waiting than the tail window, it is
@@ -513,7 +639,7 @@
     }
     xhAddOutput(res);
     o.next = res.next;
-    var j = xhById[id];
+    var j = m.get(id);
     // Drained: the read's own record was terminal (not an older, running snapshot
     // answered after the job ended) and the cursor reached its end.
     var term = !!res.job && res.job.state !== "running";
@@ -523,28 +649,21 @@
     if (j) xhFootText(j);
     xhPollSchedule(o.again ? 0 : o.delay);
   }
-  // mergeJob takes a job record answered to request q (an output read or a stop
-  // answer) into the list, unless the record held is newer, and redraws when its
-  // state moved. (xhStale: dashboard-exec-hud.js.)
-  function xhMergeJob(job, q) {
-    if (!job || !job.id) return;
-    var old = xhById[job.id];
-    if (!old || xhStale(old, job, q)) return;
-    var prev = xhSt(old) + "|" + (old.stop_notice || "") + "|" + old.written;
-    job._q = q;
-    job.seenEnded = old.seenEnded || (job.state !== "running" && !job.ended_at ? Date.now() : 0);
-    if (job.state !== "running") delete xhStopping[job.id];
-    xhJobs[xhJobs.indexOf(old)] = job;
-    xhById[job.id] = job;
-    if (prev !== xhSt(job) + "|" + (job.stop_notice || "") + "|" + job.written) { xhRender(false); xhPeekRender(false); }
+  // onRead redraws what a read's record changed (the strip, the job's tab,
+  // the head) and settles a stop that the record shows ended.
+  function xhOnRead(u) {
+    if (u && u.changed.length) {
+      xhRender(false);
+      if (xhPk.open) { xhTabsPatch(u.changed, []); xhPeekRender(false); }
+    }
     xhStopSettle();
   }
   // --- stop --------------------------------------------------------------------
   function xhAskStop(id, origin) {
-    var j = xhById[id];
-    if (!j || xhEnded(j) || xhStopping[id]) return;
+    var j = xoModel && xoModel.get(id);
+    if (!j || xhEnded(j) || xoModel.isStopping(id)) return;
     xhPeekNode();
-    var same = xhPk.open && xhPk.id === id;
+    var same = xhPk.open && xhPk.id === id, was = xhPk.open;
     xhPk.open = true;
     xhPk.id = id;
     if (origin) xhPk.origin = origin;
@@ -552,8 +671,10 @@
     xhPk.confirm = id;
     xhHideTip();
     xhPk.sig = "";
+    // A closed panel's tabs were not patched: an opening draws them anew.
+    if (!was || !xhTabsEl) xhTabsFull(); else if (!same) xhTabSelect(id);
     xhPeekRender(!same);
-    xhRender(true);
+    xhRender(false);
     if (!same) xhPollStart();
     var c = xhPeekEl.querySelector('[data-xact="cancel"]');
     if (c) c.focus();
@@ -575,49 +696,66 @@
     if (focusBack) { var b = xhPeekEl.querySelector('[data-xact="stop"]'); if (b) b.focus(); }
   }
   function xhStopRequest(id, done) {
-    var q = ++xhSeq;
     fetch("/s/" + rid + "/exec/" + encodeURIComponent(id) + "/stop", { method: "POST", credentials: "same-origin", cache: "no-store" }).then(function (r) {
       return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
     }).then(function (x) {
       var body = null;
       try { body = JSON.parse(x.s); } catch (e) { body = null; }
-      done(x.r, body, x.s, q);
-    }, function () { done(null, null, wsT("js.post.unreachable"), q); });
+      done(x.r, body, x.s);
+    }, function () { done(null, null, wsT("js.post.unreachable")); });
+  }
+  // stopApply takes a stop answer's record through the model when the request
+  // is still bound to the job's current entry (a reset or a newer list wins).
+  function xhStopApply(m, tok, body) {
+    if (body && body.job && m.isCurrent(tok)) xhOnRead(m.applyRead(tok, body.job));
+    else m.finishRead(tok);
   }
   function xhDoStop(id) {
     clearInterval(xhConfT);
-    var j = xhById[id];
+    var m = xoModel, j = m && m.get(id);
     if (!j) return;
     xhPk.confirm = "";
-    xhStopping[id] = true;
+    // Stopping lasts exactly as long as the request: its answer clears it
+    // whatever any list or reset did meanwhile (a reset re-marks it, xhOnList).
+    var mark = xhStopReq[id] = {};
+    m.setStopping(id, true);
+    var tok = m.issueRead(id, "stop");
     xhPk.sig = "";
     xhPeekRender(false);
-    xhRender(true);
-    var sel = xhPeekEl && xhPeekEl.querySelector('[aria-selected="true"]');
-    if (sel) sel.focus();
-    xhStopRequest(id, function (r, body, text, q) {
-      delete xhStopping[id];
+    xhRender(false);
+    xhPeekJobsChanged({ reset: false, changed: [id], removed: [] });
+    var sel = xhTabEls[xhPk.id];
+    if (sel && xhPk.open) sel.focus();
+    xhStopRequest(id, function (r, body, text) {
+      var mine = xhStopReq[id] === mark;
+      if (mine) delete xhStopReq[id];
+      // A session swap dropped the model with this job: nothing of it is shown.
+      if (m !== xoModel) return;
+      // The job left the list meanwhile (xhRetire): its ID may already name a
+      // newer job, which this answer must not touch.
+      if (!mine) { m.finishRead(tok); xhFetch(); return; }
+      m.setStopping(id, false);
       var accepted = !!(r && r.ok && body && body.job);
       // The stop was accepted: its outcome toast is owed once the job is seen ended,
       // by this answer, by a list, or by a read, whichever comes first.
       if (accepted) xhStopWait[id] = Date.now();
-      if (body && body.job) xhMergeJob(body.job, q);
+      xhStopApply(m, tok, body);
       // The answer is one snapshot among others and may be older than a list that
       // already arrived: the list is read again now, and the newest one wins.
       xhFetch();
       if (accepted) { xhAfterStop(id); return; }
       // The job may still run (its holder did not go), or is not found.
-      xhRender(true);
-      xhPeekRender(false);
-      var head = xhCmdHead(j.command), why = body && body.error ? body.error : (text || "HTTP " + (r ? r.status : 0));
+      xhRender(false);
+      xhPeekJobsChanged({ reset: false, changed: [id], removed: [] });
+      var head = xhCmdHead((m.get(id) || j).command), why = body && body.error ? body.error : (text || "HTTP " + (r ? r.status : 0));
       if (window.WsToast) window.WsToast.show(wsT("js.xhud.toast.stop.fail", head, why), { kind: "warn" });
     });
   }
   // afterStop shows the job as it stands now (not as the answer said, which a
   // newer list may have overtaken).
   function xhAfterStop(id) {
-    xhRender(true);
-    xhPeekRender(false);
+    xhRender(false);
+    xhPeekJobsChanged({ reset: false, changed: [id], removed: [] });
     if (xhOut && xhOut.id === id) xhPollNow();
     xhStopSettle();
   }
@@ -630,7 +768,7 @@
   function xhStopSettle() {
     var now = Date.now();
     Object.keys(xhStopWait).forEach(function (id) {
-      var j = xhById[id];
+      var j = xoModel && xoModel.get(id);
       if (!j || now - xhStopWait[id] > XH_STOP_WAIT_MS) { delete xhStopWait[id]; return; }
       if (j.state === "running") return;
       delete xhStopWait[id];
@@ -638,16 +776,20 @@
     });
   }
   function xhRetryNotice(id) {
-    var j = xhById[id];
+    var m = xoModel, j = m && m.get(id);
     if (!j || xhNoticeBusy[id]) return;
-    xhNoticeBusy[id] = true;
+    var mark = xhNoticeBusy[id] = {};
     xhPk.sig = "";
     xhPeekRender(false);
-    xhStopRequest(id, function (r, body, text, q) {
-      delete xhNoticeBusy[id];
-      if (body && body.job) xhMergeJob(body.job, q);
+    var tok = m.issueRead(id, "stop");
+    xhStopRequest(id, function (r, body, text) {
+      var mine = xhNoticeBusy[id] === mark;
+      if (mine) delete xhNoticeBusy[id];
+      if (m !== xoModel) return;
+      if (!mine) { m.finishRead(tok); xhFetch(); return; }
+      xhStopApply(m, tok, body);
       xhFetch();
-      xhRender(true);
+      xhRender(false);
       xhPk.sig = "";
       xhPeekRender(false);
       xhToastRefresh();
@@ -708,7 +850,7 @@
   // failed), as the notice card does; its timer and its View button stay.
   function xhToastRefresh() {
     if (!xhToastEl || xhToastEl.hidden) return;
-    var j = xhById[xhToastEl.getAttribute("data-xid")], tx = xhToastEl.querySelector(".xtt-text");
+    var j = xoModel && xoModel.get(xhToastEl.getAttribute("data-xid")), tx = xhToastEl.querySelector(".xtt-text");
     if (!j || !tx) return;
     var t = xhToastText(j);
     if (tx.textContent !== t) tx.textContent = t;
@@ -718,18 +860,21 @@
   // folded to its aggregate. The panel moves to the neighbouring tab, or closes
   // when it was the last one.
   function xhDismissFromPeek(id) {
-    var tabs = xhPeekJobs(), at = tabs.findIndex(function (x) { return x.id === id; }), rest = tabs.filter(function (x) { return x.id !== id; });
+    // The neighbouring tab element (the next one, else the previous one): the
+    // tab row is in start order, so no list is enumerated.
+    var tb = xhTabEls[id], nb = tb && (tb.nextElementSibling || tb.previousElementSibling), to = nb ? nb.getAttribute("data-xtab") : "";
     xhDismiss(id);
-    if (!rest.length) { xhClosePeek(true); return; }
+    xhTabDrop(id);
+    if (!to || !xoModel || !xoModel.get(to)) { xhClosePeek(true); return; }
     xhPk.id = "";
-    xhSwitchTab(rest[Math.min(Math.max(at, 0), rest.length - 1)].id, true);
+    xhSwitchTab(to, true);
   }
   function xhPeekClick(e) {
     var tab = e.target.closest && e.target.closest("[data-xtab]");
     if (tab) { xhSwitchTab(tab.getAttribute("data-xtab"), false); return; }
     var a = e.target.closest && e.target.closest("[data-xact]");
     if (!a) return;
-    var act = a.getAttribute("data-xact"), j = xhById[xhPk.id];
+    var act = a.getAttribute("data-xact"), j = xoModel && xoModel.get(xhPk.id);
     if (!j) return;
     if (act === "close") xhClosePeek(true);
     else if (act === "pin") { xhPk.pinned = !xhPk.pinned; xhPk.sig = ""; xhPeekRender(false); }

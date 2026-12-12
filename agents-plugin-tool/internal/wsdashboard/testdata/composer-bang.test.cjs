@@ -80,6 +80,8 @@ window.fetch = function (url, o) {
     return res({}, 404);
   }
   if (/files\\?/.test(u)) return res({ items: [{ path: "src/a.go", name: "a.go", dir: "src" }] });
+  // No delta route in this fixture: the owner model falls back to /exec/jobs, as on an older daemon.
+  if (/exec\\/(bg\\/)?changes(\\?|$)/.test(u)) return res({}, 404);
   if (/exec\\/jobs$/.test(u) && window.__jobs) return res({ rev: 1, jobs: window.__jobs });
   if (/user-commands$/.test(u)) return res(window.__slots);
   return res({}, 404);
@@ -101,13 +103,15 @@ async function open(t, pre, opts) {
     await page.addScriptTag({ content: read('hold-confirm.js') });
     await page.addScriptTag({ content: read('dashboard-compact-composer.js') });
     await page.addScriptTag({ content: route });
+    // The exec job model (the generated classic bundle) loads before the adapters, as on the page.
+    await page.addScriptTag({ content: read('generated/exec-hud-model-classic.mjs') });
     const hook = afterReloadPre !== undefined ? afterReloadPre : pre;
     if (hook) await page.evaluate(hook);
     const scriptNames = ['dashboard-composer-exec.js', 'dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js'];
     if (opts && opts.hud) scriptNames.push('dashboard-animation.js', 'dashboard-exec-hud.js');
     scriptNames.push('dashboard-composer-keyboard.js');
     const files = scriptNames.map(read).join('\n');
-    await page.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
+    await page.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); if (typeof xoModel !== "undefined" && xoModel) xoModel.dismiss(id); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
   };
   await page.goto('http://fx.test/');
   await mount();
@@ -646,6 +650,7 @@ test('cross-page storage sync prevents stale page from reviving deleted/cleared 
   await pageB.addScriptTag({ content: read('capsules.js') });
   await pageB.addScriptTag({ content: read('mention.js') });
   await pageB.addScriptTag({ content: route + `\nwindow.__slots = { rev: "1.1.${tag}", token: "tok", commands: [] };` });
+  await pageB.addScriptTag({ content: read('generated/exec-hud-model-classic.mjs') });
   const files = ['dashboard-composer-exec.js', 'dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js', 'dashboard-composer-keyboard.js'].map(read).join('\n');
   await pageB.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { ucmdApply: function (l) { ucmdApply(l, false); } };})();' });
 

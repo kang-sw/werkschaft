@@ -349,12 +349,13 @@
 
   // --- per-worktree `!` command history -----------------------------------
   // Stored per worktree in localStorage keyed by rootTag parsed from ucmdRev.
-  // Persistence happens only after an admitted cexec job's cwd in /exec/jobs
+  // Persistence happens only after an admitted cexec job's cwd in the owner
+  // exec model (/exec/changes, or /exec/jobs on an older daemon)
   // hashes to its verified launch worktree rootTag, and exit codes are tracked
   // with a bounded poll independent of HUD chip dismissal or fading.
   var BANG_HIST_PREFIX = "ws.cexec.history.", BANG_HIST_MAX = 200, BANG_HIST_BYTES = 2048;
   var BANG_HIST_POLL_MAX = 20, BANG_HIST_POLL_MS = 30000, BANG_HIST_CLEAR_MS = 3000;
-  var histPending = Object.create(null), histSubTags = Object.create(null), histPollInflight = false, histJobsAbsent = false, histClock = 0;
+  var histPending = Object.create(null), histSubTags = Object.create(null), histJobsAbsent = false, histClock = 0;
   if (cexecPending && cexecPending.id) histSubTags[cexecPending.id] = cexecPending.tag || "";
   var histOpen = false, histManual = false, histSuppressAuto = false;
   var histSelIdx = -1, histMatches = [], histClearArmed = false, histClearTimer = 0;
@@ -534,13 +535,16 @@
   function histJobExit(j) {
     return j && j.state === "exited" && typeof j.exit_code === "number" && isFinite(j.exit_code) ? j.exit_code : null;
   }
-  function bangHistOnJobs(jobs) {
-    if (!Array.isArray(jobs)) return;
-    var byId = Object.create(null);
-    jobs.forEach(function (j) { if (j && j.id) byId[j.id] = j; });
+  // bangHistOnModel settles the pending entries against the owner model: an
+  // entry looks up its own job (never a pass over the list), verifies its cwd,
+  // records it, and finishes once the job ended. An entry whose job has not
+  // appeared is dropped at the poll limits.
+  function bangHistOnModel() {
+    var m = xoModel;
+    if (!m) return;
     var dirty = false, now = Date.now();
     Object.keys(histPending).forEach(function (eid) {
-      var entry = histPending[eid], j = byId[eid];
+      var entry = histPending[eid], j = m.get(eid);
       if (!j) {
         if (entry.polls >= BANG_HIST_POLL_MAX || (now - entry.startedAt) >= BANG_HIST_POLL_MS) {
           clearTimeout(entry.timer);
@@ -588,35 +592,136 @@
     entry.polls++;
     entry.timer = setTimeout(function () { entry.timer = 0; histFetchJobs(entry.exec_id); }, Math.min(5000, 700 + entry.polls * 400));
   }
-  function histFetchJobs(triggerId) {
-    if (!cexecEnabled || histJobsAbsent || !Object.keys(histPending).length) return;
-    if (histPollInflight) {
-      if (triggerId && histPending[triggerId]) histSchedulePoll(histPending[triggerId]);
-      return;
-    }
-    histPollInflight = true;
-    fetch("/s/" + rid + "/exec/jobs", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-      if (r.status === 404 || r.status === 403) {
-        histJobsAbsent = true;
-        return null;
-      }
-      return r.ok ? r.json() : null;
-    }).catch(function () { return null; }).then(function (res) {
-      histPollInflight = false;
-      if (histJobsAbsent) {
-        Object.keys(histPending).forEach(function (eid) {
-          clearTimeout(histPending[eid].timer);
-          delete histPending[eid];
-        });
-        return;
-      }
-      if (res && Array.isArray(res.jobs)) bangHistOnJobs(res.jobs);
-      Object.keys(histPending).forEach(function (eid) {
-        var e = histPending[eid];
-        if (!e.finished && !e.cancelled && !e.timer) histSchedulePoll(e);
-      });
+  // histRetire: an entry that already matched its job is done when that job
+  // leaves the list; were the ID reused by a newer job in the same delta, that
+  // job is not this entry's to record. An entry that never matched keeps
+  // waiting within its limits.
+  function histRetire(ids) {
+    ids.forEach(function (eid) {
+      var p = histPending[eid];
+      if (!p || !p.verifiedTag) return;
+      p.finished = true;
+      clearTimeout(p.timer);
+      delete histPending[eid];
     });
   }
+  function histHasPending() { for (var k in histPending) return true; return false; }
+  function histDropPending() {
+    Object.keys(histPending).forEach(function (eid) {
+      histPending[eid].cancelled = true;
+      clearTimeout(histPending[eid].timer);
+      delete histPending[eid];
+    });
+  }
+  // Each pending entry without a timer polls again, within its limits.
+  function histReschedule() {
+    Object.keys(histPending).forEach(function (eid) {
+      var e = histPending[eid];
+      if (!e.finished && !e.cancelled && !e.timer) histSchedulePoll(e);
+    });
+  }
+  function histFetchJobs(triggerId) {
+    if (!cexecEnabled || histJobsAbsent || !histHasPending()) return;
+    // No model bundle (a checkout without the frontend build): nothing can be
+    // verified, so nothing is recorded.
+    if (!xoGet()) { histDropPending(); return; }
+    xoRefresh("hist");
+  }
+  // --- the owner exec model -------------------------------------------------
+  // One owner-scope model (WsExecHudModel, frontend/src/exec-hud-model.ts; the
+  // optional classic bundle) holds the open lead's own jobs for the strip, the
+  // peek and this history. Its list is read from /exec/changes with the model's
+  // cursor (no-store; a 304 keeps everything), or /exec/jobs once the daemon
+  // answered 404 for the delta route; any other error is retried, never taken
+  // for an older daemon. One read is in flight; asks during it coalesce into
+  // one more. Each read remembers who asked ("hud": the strip, "hist": the
+  // history poll), so a refusal (404/403 on the list) retires only the
+  // consumers that asked, and a history-only read never mounts the strip. A
+  // session swap drops the model, which invalidates every read it issued.
+  var XHM = window.WsExecHudModel && typeof window.WsExecHudModel.createModel === "function" ? window.WsExecHudModel : null;
+  var xoModel = null, xoBusy = false, xoWant = null, xoRetryT = 0, xoRetryMs = 0, XO_REQ_MS = 10000;
+  function xoGet() {
+    if (!xoModel && XHM && cexecEnabled) {
+      xoModel = XHM.createModel({ scope: "owner", dismissed: typeof xhDismissed !== "undefined" && xhDismissed ? Object.keys(xhDismissed) : [] });
+    }
+    return xoModel;
+  }
+  // A bounded GET answering { status, body }: a 304 or a refusal has no body,
+  // and a network error, a timeout or a body that is not JSON is status 0 (the
+  // model's retry).
+  function xoFetch(url) {
+    var ac = window.AbortController ? new AbortController() : null, t = setTimeout(function () { if (ac) ac.abort(); }, XO_REQ_MS);
+    var opts = { credentials: "same-origin", cache: "no-store" };
+    if (ac) opts.signal = ac.signal;
+    return fetch(url, opts).then(function (r) {
+      if (r.status !== 200) return { status: r.status, body: null };
+      return r.json().then(function (b) { return { status: 200, body: b }; }, function () { return { status: 0, body: null }; });
+    }).then(function (v) { clearTimeout(t); return v; }, function () { clearTimeout(t); return { status: 0, body: null }; });
+  }
+  function xoWanted(who) {
+    if (who === "hud") return typeof xhEnabled !== "undefined" && xhEnabled && !xhAbsent;
+    return !histJobsAbsent && histHasPending();
+  }
+  function xoRefresh(who) {
+    if (!xoGet()) return;
+    (xoWant = xoWant || Object.create(null))[who] = true;
+    if (!xoBusy) xoRun();
+  }
+  function xoRun() {
+    var m = xoModel, asked = xoWant, any = false, w;
+    xoWant = null;
+    if (!m || !asked) return;
+    for (w in asked) { if (xoWanted(w)) any = true; else delete asked[w]; }
+    if (!any) return;
+    clearTimeout(xoRetryT);
+    xoRetryT = 0;
+    xoBusy = true;
+    var tok = m.issueList(), live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
+    xoFetch(m.listURL(rid, tok)).then(function (x) {
+      // A swap dropped this model (and cleared xoBusy): the answer is not ours.
+      if ((live && !live()) || m !== xoModel) return;
+      xoBusy = false;
+      xoSettle(m, m.applyList(tok, x.status, x.body), asked);
+    });
+  }
+  function xoSettle(m, u, asked) {
+    var w;
+    if (u.fallback) {
+      // The delta route is unknown to this daemon: the same askers read the full list now.
+      for (w in asked) (xoWant = xoWant || Object.create(null))[w] = true;
+    } else if (u.absent) {
+      // The list was refused: those who asked stop asking; the rest see it emptied.
+      if (asked.hist) { histJobsAbsent = true; histDropPending(); }
+      if (asked.hud && typeof xhOnAbsent === "function") xhOnAbsent();
+      else if (typeof xhOnList === "function") xhOnList(u);
+    } else if (u.accepted) {
+      xoRetryMs = 0;
+      // A 304 or an empty delta still settles pending history and stops.
+      if (typeof xhOnList === "function") xhOnList(u);
+      histRetire(u.removed);
+      bangHistOnModel();
+      histReschedule();
+    } else if (u.retry) {
+      if (asked.hist) histReschedule();
+      // A read that fails keeps the strip's refresh owed: read again after a
+      // growing pause, unless another ask is already queued.
+      if (asked.hud && !xoWant) {
+        xoRetryMs = Math.min(15000, xoRetryMs ? xoRetryMs * 2 : 1000);
+        xoRetryT = setTimeout(function () { xoRetryT = 0; xoRefresh("hud"); }, xoRetryMs);
+      }
+    }
+    if (xoWant && m === xoModel) xoRun();
+  }
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    if (xoModel) xoModel.resetSession();
+    xoModel = null;
+    xoBusy = false;
+    xoWant = null;
+    clearTimeout(xoRetryT);
+    xoRetryT = xoRetryMs = 0;
+    histJobsAbsent = false;
+    histDropPending();
+  });
   window.addEventListener("ws:cexec-admitted", function (e) {
     if (!cexecEnabled || histJobsAbsent) return;
     var d = e && e.detail;
@@ -630,7 +735,8 @@
       recorded: false, finished: false, cancelled: false, launchTs: bangHistNow(),
       polls: 0, startedAt: Date.now(), timer: 0
     };
-    if (typeof xhJobs !== "undefined" && Array.isArray(xhJobs) && xhJobs.length) bangHistOnJobs(xhJobs);
+    // The job may already be in the model (the strip read it first).
+    if (xoModel && xoModel.get(d.exec_id)) bangHistOnModel();
     if (histPending[d.exec_id] && !entry.finished && !entry.cancelled) {
       histFetchJobs(d.exec_id);
     }
