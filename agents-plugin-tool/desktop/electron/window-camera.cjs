@@ -17,7 +17,11 @@ const MAX_SNAPSHOT = 2 * 1024 * 1024;
 function shortcut(input, platform) {
   if (input?.type !== 'keyDown' || input.isAutoRepeat || input.isComposing || input.alt) return null;
   if (input.key === 'Escape' && !input.control && !input.meta && !input.shift) return 'cancel';
-  if (!input.shift || (input.code !== 'KeyA' && input.key !== 'a' && input.key !== 'A')) return null;
+  // Logical Latin letters win over hardware positions on remapped layouts.
+  // Keep the physical A fallback for IME and unavailable logical keys.
+  const latin = typeof input.key === 'string' && /^[a-z]$/i.test(input.key);
+  const isA = latin ? input.key.toLowerCase() === 'a' : input.code === 'KeyA';
+  if (!input.shift || !isA) return null;
   if (input.control && !input.meta || platform === 'darwin' && input.meta && !input.control) return 'freeze';
   return null;
 }

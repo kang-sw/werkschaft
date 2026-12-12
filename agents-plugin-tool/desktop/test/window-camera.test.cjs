@@ -384,3 +384,59 @@ test('review releases native views on hide, close, runtime loss and bridge dispo
     assert.equal(timers.pending, 0);
   }
 });
+
+test('logical letters isolate camera from reload and DevTools across layouts and stages', async t => {
+  const devtools = require('../electron/devtools-shortcut.cjs');
+  for (const platform of ['linux', 'win32', 'darwin']) {
+    for (const variant of platform === 'darwin' ? [control, command] : [control]) {
+      const h = setup(t, platform), wc = h.main.webContents;
+      let opened = 0;
+      wc.openDevTools = () => opened++;
+      wc.isDevToolsOpened = () => false;
+      devtools.attach(wc, { platform });
+      const conflicts = ['R', 'r', 'I', 'Q', 'z'].flatMap(key =>
+        [false, true].map(shift => ({ ...variant, key, code: 'KeyA', shift })));
+      const guards = [{ ...variant, isComposing: true }, { ...variant, alt: true },
+        { ...variant, isAutoRepeat: true }, { ...variant, type: 'keyUp' },
+        { ...variant, control: true, meta: true }, { ...escape, shift: true }];
+      for (const armed of [false, true]) {
+        if (armed) assert.equal(await h.arm(), true);
+        for (const input of [...conflicts, ...guards]) {
+          const before = opened;
+          const expectedDevtools = devtools.isShortcut(input, platform) ? 1 : 0;
+          assert.equal(h.key(h.main, input), expectedDevtools, JSON.stringify(input));
+          assert.equal(opened - before, expectedDevtools);
+          assert.equal(h.collect(h.main), undefined);
+        }
+        // Exercise the platform's actual DevTools entry too (Cmd+Alt+I on macOS).
+        const input = platform === 'darwin'
+          ? { type: 'keyDown', key: 'I', code: 'KeyA', meta: true, alt: true }
+          : { ...control, key: 'I', code: 'KeyA' };
+        const before = opened;
+        assert.equal(h.key(h.main, input), 1);
+        assert.equal(opened, before + 1);
+        assert.equal(h.collect(h.main), undefined);
+        h.cancel();
+      }
+      for (const fields of [{ key: 'ㅁ' }, { key: '' }, { key: 'Unidentified' },
+        { key: undefined }, { key: 'a', code: 'KeyQ' }, { key: 'A', code: 'KeyI' }]) {
+        const input = { ...variant, ...fields };
+        assert.equal(h.key(h.main, input), 0);
+        assert.equal(await h.arm(), true);
+        assert.equal(h.key(h.main, input), 1);
+        const request = h.collect(h.main);
+        assert.ok(request.token);
+        assert.equal(h.key(h.main, input), 0);
+        assert.equal(h.key(h.main, { ...input, isAutoRepeat: true }), 0);
+        h.prepare(h.main); h.reply(h.main);
+        await tick();
+        assert.equal(h.events().at(-1).type, 'frozen');
+        const count = wc.sentOn(C.CAMERA_COLLECT).length;
+        for (const k of [...conflicts, input, escape]) h.key(h.main, k);
+        assert.equal(wc.sentOn(C.CAMERA_COLLECT).length, count);
+        assert.equal(h.events().at(-1).type, 'frozen');
+        h.cancel();
+      }
+    }
+  }
+});
