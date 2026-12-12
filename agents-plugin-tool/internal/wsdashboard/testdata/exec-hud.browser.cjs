@@ -281,8 +281,11 @@ async function run(browser, { lang, scheme, full }) {
 
   // 4. ended states, pinning and the fade timers.
   const t0 = Date.now();
+  // exec_ok keeps 3 s of its 12 s window so a slow delta under load still
+  // renders it; its fade below is awaited, not slept for.
+  const okEndedAt = t0 - 9000;
   const ended = [
-    J('exec_ok', 'make -j8', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 88000, ended_at: t0 - 11200 }),
+    J('exec_ok', 'make -j8', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 88000, ended_at: okEndedAt }),
     J('exec_exit', 'go test ./...', { state: 'exited', exit_code: 2, started_at: t0 - 130000, ended_at: t0 - 44000 }),
     J('exec_stopped', 'python3 -m http.server', { state: 'stopped', async: true, stopped_by_user: true, stop_notice: 'sent', started_at: t0 - 410000, ended_at: t0 - 63000 }),
     J('exec_lost', 'tail -f daemon.log', { state: 'lost', started_at: t0 - 3200000, ended_at: t0 - 1800000 }),
@@ -291,7 +294,9 @@ async function run(browser, { lang, scheme, full }) {
     J('exec_just', 'cargo build', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 20000, ended_at: t0 - 2000 }),
   ];
   await setJobs(view, ended);
-  await view.waitForSelector('.xgroup:not([hidden]) .xchip');
+  // The previous set's chips already match a generic chip selector: wait for
+  // a chip only this set has, so the assertions read the applied update.
+  await view.waitForSelector('.xgroup:not([hidden]) .xchip[data-xid="exec_exit"]');
   await fakeBadges(view, { ib: false, sub: '', bg: '' });
   await sleep(200);
   let c2 = await chips(view);
@@ -303,7 +308,9 @@ async function run(browser, { lang, scheme, full }) {
   assert.ok(ids.indexOf('exec_just') >= 0 && ids.indexOf('exec_just') < ids.indexOf('exec_run'), 'an ok job that just ended is pinned ahead of the running job: ' + ids);
   const okVisible = ids.includes('exec_ok');
   assert.ok(okVisible, 'an ok job inside its 12 s window is still shown at load: ' + ids);
-  await sleep(1100);
+  await view.waitForFunction(() => ![...document.querySelectorAll('.xgroup .xchip:not(.xagg)')]
+    .some(n => n.getAttribute('data-xid') === 'exec_ok' && n.getClientRects().length));
+  assert.ok(Date.now() - okEndedAt >= 12000 - 250, 'an ok job does not fade before 12 s: ' + (Date.now() - okEndedAt) + ' ms');
   ids = (await chips(view)).filter(x => x.id).map(x => x.id);
   assert.ok(!ids.includes('exec_ok'), 'an ok job fades 12 s after it ended: ' + ids);
   const states = await view.evaluate(() => Object.fromEntries([...document.querySelectorAll('.xchip[data-xid]')].map(n => [n.getAttribute('data-xid'), n.textContent])));
