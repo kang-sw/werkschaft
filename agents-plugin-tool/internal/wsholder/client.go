@@ -70,6 +70,11 @@ type ChildStatus struct {
 	Mode     string `json:"mode,omitempty"`
 	ExitCode *int   `json:"exit_code,omitempty"`
 	Signal   *int   `json:"signal,omitempty"`
+	// Reason and Detail are an exited child's exit reason and its optional
+	// explanation (a failed launch carries the starter's error as Detail).
+	// A holder that predates them sends neither: unknown.
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
 	// InputClosed reports, for a running pipe child, whether an eof closed
 	// its stdin. A holder that predates it sends none (nil): unknown.
 	InputClosed *bool `json:"input_closed,omitempty"`
@@ -101,6 +106,9 @@ type Event struct {
 	From        uint64           `json:"from,omitempty"`
 	To          uint64           `json:"to,omitempty"`
 	Reason      string           `json:"reason,omitempty"`
+	// Detail is the exit record's optional explanation of Reason. A holder
+	// that predates it sends none: unknown.
+	Detail string `json:"detail,omitempty"`
 
 	// The audit channel's fields (holder.py's docstring): an "audit" line's
 	// At (UTC nanoseconds at read), Anchor and Index, with the line in Data;

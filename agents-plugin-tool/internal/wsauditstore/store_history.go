@@ -97,6 +97,9 @@ func (s *Store) restoreHistory(info *sessionInfo, r *ring, segs []segment) {
 }
 
 func (s *Store) recoverHistoryTail(info *sessionInfo, dir string) *ring {
+	if s.opts.retentionRecover != nil {
+		s.opts.retentionRecover()
+	}
 	r := recoverTail(info.session, dir, info.history.Load())
 	if r != nil {
 		s.restoreHistory(info, r, r.segs)

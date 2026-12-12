@@ -44,14 +44,18 @@ func (s *Store) cachedSegment(key pageSegmentKey) *pageSegment {
 }
 
 func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
-	if c.bytes > segmentCacheBytes {
+	total, admission := s.segmentBudgets()
+	if c.bytes > admission {
 		return
 	}
 	// Copy to exact capacity; discarded scan scratch never counts as cache RAM.
 	c.events = append([]eventIndex(nil), c.events...)
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	if key.info.gen.Load() != gen || key.info.busy.Load() != 0 || (key.raw && key.info.view.Load() != nil) || s.isClosed() {
+	// Immutable sealed archive segments (!key.raw) never change when live RAW
+	// appends or flushes advance info.gen or info.busy; only RAW metadata needs
+	// the live writer fence.
+	if s.isClosed() || (key.raw && (key.info.gen.Load() != gen || key.info.busy.Load() != 0 || key.info.view.Load() != nil)) {
 		return
 	}
 	if s.reads.segments == nil {
@@ -63,7 +67,7 @@ func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
 			s.reads.segmentBytes -= v.bytes
 		}
 	}
-	for len(s.reads.segments) >= segmentCacheEntries || s.reads.segmentBytes+c.bytes > segmentCacheBytes {
+	for len(s.reads.segments) >= segmentCacheEntries || s.reads.segmentBytes+c.bytes > total {
 		var oldest pageSegmentKey
 		order := ^uint64(0)
 		for k, v := range s.reads.segments {
@@ -84,14 +88,18 @@ func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
 // ID, time and context selection entirely in RAM. Bodies and RAW handles are
 // acquired only for the selected references, never retained by this cache.
 func (s *Store) inspectPageSegment(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), generation ...uint64) error {
+	return s.inspectPageSegmentReuse(ctx, info, seg, visit, nil, generation...)
+}
+func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), reuse *pageSegmentReuse, generation ...uint64) error {
 	gen := info.gen.Load()
 	if len(generation) > 0 {
 		gen = generation[0]
 	}
 	key := segmentPageKey(info, seg, gen)
-	if c := s.cachedSegment(key); c != nil {
+	if c := s.pageSegment(key, reuse); c != nil {
 		return visitPageSegment(ctx, seg, c, visit)
 	}
+	_, budget := s.segmentBudgets()
 	c := &pageSegment{bytes: 1024 + len(key.name) + len(key.id.dir)}
 	stopped := false
 	overflow, multipleHeaders := false, false
@@ -113,7 +121,7 @@ func (s *Store) inspectPageSegment(ctx context.Context, info *sessionInfo, seg r
 			c.events = append(c.events, e)
 			c.bytes += 256 + len(e.ID) + len(e.CallID) + len(e.ParentID) + len(e.Kind) + len(e.Subkind) + len(e.RequestID) + len(e.RequestPrev)
 		}
-		if c.bytes > segmentCacheBytes {
+		if c.bytes > budget {
 			overflow = true
 			c.events = nil
 		}
@@ -133,6 +141,9 @@ func (s *Store) inspectPageSegment(ctx context.Context, info *sessionInfo, seg r
 		err = s.inspectArchive(ctx, seg, collect)
 	}
 	if err == nil && !overflow && !multipleHeaders && selectedErr == nil {
+		// Publish only complete, validated metadata at exact capacity.
+		c.events = append([]eventIndex(nil), c.events...)
+		reuse.add(key, c)
 		s.cacheSegment(key, c, gen)
 	}
 	// An early selection never used the suffix. A malformed suffix must not

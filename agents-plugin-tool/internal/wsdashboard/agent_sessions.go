@@ -272,6 +272,11 @@ type AgentRecordSnapshot struct {
 	Authority string `json:"authority,omitempty"`
 }
 
+// AgentClosedAtHost supplies closure without constructing a metadata snapshot.
+type AgentClosedAtHost interface {
+	AgentClosedAt(replyID string) (string, bool)
+}
+
 // AgentMetadataHost is an optional AgentHost that answers in-memory agent
 // record lookups without reading agent.json from disk.
 type AgentMetadataHost interface {

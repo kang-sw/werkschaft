@@ -76,6 +76,11 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	argv := append([]string(nil), req.Argv...)
 	remote := req.Probe != nil || req.Lock != nil && req.Lock.Profile != ""
 	remotePayload := req.Probe != nil || remote && req.Lock.Mode != wslockremote.ModeHold
+	if remotePayload {
+		if err := preflightRemotePayload(req); err != nil {
+			return HostedView{}, err
+		}
+	}
 	bin := argv[0]
 	var lookErr error
 	if !remotePayload {
@@ -375,6 +380,23 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	} else if remote {
 		argv = append(argv[:2:2], append([]string{"--cancel-address", j.remoteCancelAddress, "--cancel-token", j.remoteCancelToken}, argv[2:]...)...)
 	}
+	if remotePayload && remoteControllerOversized(argv, goruntime.GOOS == "windows") {
+		h.mu.Lock()
+		if j.row.Terminal() {
+			h.mu.Unlock()
+			unlockAuthority()
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+		argv, err = spillRemoteCommand(argv, true, h.scriptPath(id))
+		if err == nil {
+			j.scriptPath = h.scriptPath(id)
+		}
+		h.mu.Unlock()
+		if err != nil {
+			unlockAuthority()
+			return h.failStart(j, holder, err)
+		}
+	}
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
@@ -384,6 +406,9 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			j.row.PID = st.PID
 			h.mu.Unlock()
 		}
+		// A missing reply PID does not prove non-admission: a disconnected
+		// request can leave a controller still starting and waiting to read its
+		// spill file. failStart retains that file until Stop confirms termination.
 		// A stop waiting for the hand-over stays waiting until failStart has
 		// settled the row (and its holder): it then finds the job ended and
 		// returns, so one outcome stands instead of a second holder stop and
@@ -391,6 +416,12 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		return h.failStart(j, holder, fmt.Errorf("start %s: %w", argv[0], err))
 	}
 	release()
+	if st.Reason == "launch_failed" {
+		// The terminal Spawn reply is authoritative even if its live event
+		// has not arrived (or the daemon reconnects before it does).
+		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail})
+		h.goBackground(func() { h.stopJobHolder(j, holder) })
+	}
 	h.mu.Lock()
 	j.row.PID = st.PID
 	if !j.row.Terminal() {
@@ -593,7 +624,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 		}
 		h.mu.Unlock()
 		if holder != "" {
-			h.goBackground(func() { h.stopHolder(holder) })
+			h.goBackground(func() { h.stopJobHolder(j, holder) })
 		}
 		return h.view(j, OutcomeDone), cause
 	}
@@ -602,7 +633,8 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 	j.stopping = true
 	h.mu.Unlock()
 	if holder != "" {
-		if err := h.opts.Holders.Stop(holder); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+		if err := h.opts.Holders.Stop(holder); err != nil &&
+			(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 			h.mu.Lock()
 			if !j.row.Terminal() {
 				j.stopping = false

@@ -120,11 +120,10 @@
     function ownsBody(p) {
       return !!(p && p.classList && (p.classList.contains("gal-pbody") || p.classList.contains("bc-body") || (p.classList.contains("topic") && p.hasAttribute && p.hasAttribute("data-topic"))));
     }
-    // Per-frame overflowY cache (timestamp-bounded, zero rAF timer overhead)
-    // so ancestor walks across many topics do not repeat getComputedStyle.
-    var overflowCache = null, overflowCacheAt = -Infinity;
-    var scrollerCache = typeof WeakMap === "function" ? new WeakMap() : null, scrollerCacheGen = 0;
-    function clearOverflowCache() { overflowCache = null; overflowCacheAt = -Infinity; scrollerCacheGen++; }
+    // Layout generations share ancestor styles across repeated discovery walks.
+    var overflowStyles = new WeakMap(), layoutGen = 0;
+    var scrollerCache = typeof WeakMap === "function" ? new WeakMap() : null;
+    function invalidate() { layoutGen++; }
     function inOverviewMode() {
       return !!(doc.documentElement && doc.documentElement.hasAttribute && doc.documentElement.hasAttribute("data-overview"));
     }
@@ -150,23 +149,23 @@
       return st;
     }
     function overflowYOf(p) {
-      var now = win.performance ? win.performance.now() : Date.now();
-      if (overflowCache && now >= overflowCacheAt && now - overflowCacheAt < 16) {
-        if (overflowCache.has(p)) return overflowCache.get(p);
-      } else {
-        overflowCache = new Map();
-        overflowCacheAt = now;
-      }
+      var cls = p.className, sty = p.getAttribute ? p.getAttribute('style') : null;
+      var cached = overflowStyles.get(p);
+      if (cached && cached.gen === layoutGen && cached.cls === cls && cached.sty === sty) return cached.oy;
       var oy = win.getComputedStyle(p).overflowY;
-      overflowCache.set(p, oy);
+      overflowStyles.set(p, { gen: layoutGen, cls: cls, sty: sty, oy: oy });
       return oy;
     }
-    if (win.addEventListener) win.addEventListener('resize', clearOverflowCache, { passive: true });
+    if (win.addEventListener) win.addEventListener('resize', invalidate, { passive: true });
+    if (win.MutationObserver && doc.documentElement) {
+      new win.MutationObserver(invalidate).observe(doc.documentElement, { attributes: true, subtree: true,
+        attributeFilter: ['data-max', 'data-overview', 'data-overview-live', 'data-docked', 'data-board-free'] });
+    }
     function scrollerOf(node) {
       var overview = inOverviewMode();
       if (scrollerCache && node && typeof node === "object") {
         var cached = scrollerCache.get(node);
-        if (cached && cached.gen === scrollerCacheGen && cached.overview === overview) {
+        if (cached && cached.gen === layoutGen && cached.overview === overview) {
           var valid = true, p0 = node.parentElement;
           for (var i = 0; i < cached.parents.length; i++, p0 = p0 && p0.parentElement) {
             if (p0 !== cached.parents[i] || scrollerAncestorState(p0) !== cached.states[i]) { valid = false; break; }
@@ -188,7 +187,7 @@
       }
       if (!found) found = docScroller();
       if (scrollerCache && node && typeof node === "object" && !speculative) {
-        scrollerCache.set(node, { scroller: found, parents: parents, states: states, overview: overview, gen: scrollerCacheGen, hitTerminal: hitTerminal });
+        scrollerCache.set(node, { scroller: found, parents: parents, states: states, overview: overview, gen: layoutGen, hitTerminal: hitTerminal });
       }
       return found;
     }
@@ -697,5 +696,5 @@
       }
       return { scroller: scroller, visible: visible, rendered: cachedRendered };
     }
-    return { watch: watch, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
+    return { invalidate: invalidate, watch: watch, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
   }

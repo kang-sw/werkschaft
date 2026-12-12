@@ -168,6 +168,9 @@ func formatGitLog(result wsgit.LogResult) string {
 	if result.Range != "" {
 		fmt.Fprintf(&b, "range: %s\n", result.Range)
 	}
+	if len(result.Paths) > 0 {
+		fmt.Fprintf(&b, "paths: %s\n", strings.Join(result.Paths, ", "))
+	}
 	if len(result.Commits) == 0 {
 		return b.String()
 	}

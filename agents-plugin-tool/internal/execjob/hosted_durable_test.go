@@ -88,3 +88,19 @@ func TestHolderGoneDurableIgnoresLegacyCopyForCore(t *testing.T) {
 		t.Fatalf("Core cleanup removed unrelated legacy copy: %v", err)
 	}
 }
+
+// A census retry can arrive after NewHosted binds but before Start recovers
+// the holder ring. It must leave the row running and Core unacknowledged.
+func TestHolderGoneDurableWaitsForOutputRecovery(t *testing.T) {
+	holder := "gc-0123456789abcdef0123456789abcdef-1"
+	session := json.RawMessage(`{"kind":"exec","exec_id":"job"}`)
+	j := &hostedJob{row: HostedJobRow{ID: "job", HolderID: holder, State: HostedRunning}, recovering: true}
+	h := &Hosted{jobs: map[string]*hostedJob{"job": j}}
+	code := 7
+	if err := h.HolderGoneDurable(wsholder.Descriptor{ID: holder, Session: session}, wsholder.Exit{ExitCode: &code}); err == nil {
+		t.Fatal("unreplayed exit acknowledged")
+	}
+	if j.row.Terminal() {
+		t.Fatal("unreplayed row ended")
+	}
+}

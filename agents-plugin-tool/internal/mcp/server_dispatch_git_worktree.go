@@ -62,7 +62,7 @@ func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) re
 		// control bytes inflate up to 6x when encoded) until the compact
 		// result encoding fits; a JSON string is strictly smaller than that
 		// encoding, so the text branch is bounded by the same call. The
-		// truncated fields point the caller at paths or mode="stat".
+		// truncation notice suggests alternatives based on mode and path count.
 		result = wsgit.TruncateDiffResult(result)
 	}
 	if wantsJSON(args) {
@@ -78,7 +78,8 @@ func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) res
 	}
 	rangeValue, _ := args["range"].(string)
 	includeBody, _ := args["include_body"].(bool)
-	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody})
+	paths := stringList(args["paths"])
+	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody, Paths: paths})
 	if err == nil {
 		shas := make([]string, 0, len(result.Commits))
 		for _, c := range result.Commits {

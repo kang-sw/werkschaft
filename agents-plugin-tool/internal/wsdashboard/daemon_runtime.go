@@ -111,6 +111,7 @@ func (d *Daemon) agentChanged(replyID, _ string) {
 		// Index.Refresh; skip per-conversation RereadLive storms here.
 		return
 	}
+	d.auditAgentChanged(replyID)
 	d.invalidateSnapshot(replyID)
 	// Mail a hosted Brain claims (LeadMailbox.Drain) is appended to the ring
 	// without a slot hand-off; this write hook is where the director sees it.
@@ -210,7 +211,7 @@ func (d *Daemon) refreshAccountView() {
 func (d *Daemon) ExecJobsChanged() {
 	d.execRev.Add(1)
 	if b := d.remoteBridge.Load(); b != nil {
-		b.NotifyDirectoryChanged()
+		b.NotifyTaskCountsChanged()
 	}
 	if d.broker == nil {
 		return

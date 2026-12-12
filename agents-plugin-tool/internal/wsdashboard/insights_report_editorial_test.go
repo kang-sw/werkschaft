@@ -482,11 +482,14 @@ func TestInsightsEditorialDefaultFollowsLatestLead(t *testing.T) {
 		"latest": {session: Session{Registration: Registration{ReplyID: "latest", Harness: "claude"}, SnapshotUpdatedAt: now}},
 		"worker": {session: Session{Registration: Registration{ReplyID: "worker", ParentReplyID: "latest", Harness: "codex"}, SnapshotUpdatedAt: now.Add(time.Minute)}},
 	}
+	d.index.publishRowsForTest()
 	if got := d.insightsLLMChoices().Default; got != "claude" {
 		t.Fatalf("latest lead default=%s", got)
 	}
 	d.index.sessions["latest"].session.LastCallAt = now.Add(2 * time.Minute).Format(time.RFC3339Nano)
+	d.index.publishRowsForTest()
 	d.index.sessions["old"].session.SnapshotUpdatedAt = now.Add(3 * time.Minute)
+	d.index.publishRowsForTest()
 	if got := d.insightsLLMChoices().Default; got != "codex" {
 		t.Fatalf("activity change default=%s", got)
 	}

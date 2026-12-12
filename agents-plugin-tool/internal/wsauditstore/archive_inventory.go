@@ -63,6 +63,11 @@ func newSegmentInventory() *segmentInventory {
 }
 
 func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
+	out, rev, _ := i.snapshotWithSessionRev(dir)
+	return out, rev
+}
+
+func (i *segmentInventory) snapshotWithSessionRev(dir string) ([]retainedSegment, uint64, uint64) {
 	i.mu.RLock()
 	out := make([]retainedSegment, 0)
 	for _, seg := range i.entries {
@@ -72,6 +77,10 @@ func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
 		}
 	}
 	rev := i.revision
+	sessionRev := uint64(0)
+	if dir != "" {
+		sessionRev = i.sessionRevisions[dir]
+	}
 	i.mu.RUnlock()
 	sort.Slice(out, func(a, b int) bool {
 		x, y := out[a].id, out[b].id
@@ -83,7 +92,7 @@ func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
 		}
 		return x.seq < y.seq
 	})
-	return out, rev
+	return out, rev, sessionRev
 }
 
 var archivePattern = regexp.MustCompile(`^seg-([0-9]{16})-(-?[0-9]+)-([0-9a-f]{32})\.jsonl\.gz$`)
@@ -237,7 +246,7 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 	delete(i.floors, dir)
 	i.revision++
 	i.candidateRevision++ // an explicit deletion rearms a stall
-	delete(i.sessionRevisions, dir)
+	i.sessionRevisions[dir]++
 	return bytes
 }
 
@@ -265,8 +274,8 @@ func (seg retainedSegment) sealTime() time.Time { return time.Unix(0, seg.id.sea
 
 // recountCandidates holds i.mu and counts a superset of freeze candidates:
 // keepRAW <= max RAW seq, alive windows protect seq >= floor, and failed
-// sessions have floor zero. Overcounts only cost a pass; stale undercounts
-// (such as callback-only closes) are bounded by the one-minute backoff.
+// sessions have floor zero. Overcounts only cost a pass. Lifecycle pushes and
+// dormancy deadline passes refresh floors before re-latching (decision 3629).
 func (i *segmentInventory) recountCandidates(dir string) {
 	floor, known := i.floors[dir]
 	if !known {

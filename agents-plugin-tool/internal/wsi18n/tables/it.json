@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "Array JSON di stringhe con modelli di esclusione. Combina i modelli globali, del repository, del progetto e del profilo; un array vuoto mantiene le esclusioni ereditate. Unione con sync_excludes per chiamata. Vedere: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "Risolto sul server durante la modifica — la bozza è conservata.",
   "wb.csr.conflict_deleted": "Rimosso dal server durante la modifica — la bozza è conservata.",
-  "wb.csr.conflict_dismiss": "Chiudi"
+  "wb.csr.conflict_dismiss": "Chiudi",
+  "wb.topic.reply.placeholder": "Rispondi a questo argomento…",
+  "wb.topic.reply.title": "Scrivi una risposta o una nota per questo argomento",
+  "js.wb.treply.apply": "Applica",
+  "js.wb.treply.apply.title": "Prepara nota e comprimi (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Invia",
+  "js.wb.treply.send.title": "Invia ora (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Cancella bozza",
+  "js.wb.treply.draft.badge": "Bozza"
 }

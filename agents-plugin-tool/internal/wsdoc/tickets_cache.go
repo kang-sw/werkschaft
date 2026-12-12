@@ -91,11 +91,19 @@ func listStatusDirEntries(statusDir string) ([]os.DirEntry, error) {
 // documents. A scan that snapshotted the map before such an eviction drops
 // the documents it carried instead of publishing them back for a root no
 // longer under the root cap.
+const maxTicketCacheDirs = 12
+
 var ticketCache = struct {
 	sync.Mutex
 	dirs     map[string]map[string]ticketCacheEntry
+	order    map[string]uint64
+	seq      uint64
 	stripped map[string]uint64
-}{dirs: map[string]map[string]ticketCacheEntry{}, stripped: map[string]uint64{}}
+}{
+	dirs:     map[string]map[string]ticketCacheEntry{},
+	order:    map[string]uint64{},
+	stripped: map[string]uint64{},
+}
 
 // scanStatusDir parses every ticket file in one status directory, rereading
 // only files whose listed size or mtime changed since the last scan.
@@ -205,7 +213,29 @@ func scanStatusEntries(root, statusDir, status string, entries []os.DirEntry, wa
 			next[name] = entry
 		}
 	}
+	if ticketCache.order == nil {
+		ticketCache.order = map[string]uint64{}
+	}
+	ticketCache.seq++
 	ticketCache.dirs[statusDir] = next
+	ticketCache.order[statusDir] = ticketCache.seq
+	for len(ticketCache.dirs) > maxTicketCacheDirs {
+		var oldestDir string
+		oldestSeq := ^uint64(0)
+		for dir := range ticketCache.dirs {
+			if dir == statusDir {
+				continue
+			}
+			if seq := ticketCache.order[dir]; seq < oldestSeq {
+				oldestDir, oldestSeq = dir, seq
+			}
+		}
+		if oldestDir == "" {
+			break
+		}
+		delete(ticketCache.dirs, oldestDir)
+		delete(ticketCache.order, oldestDir)
+	}
 	ticketCache.Unlock()
 	return out, vanished, nil
 }

@@ -128,6 +128,11 @@ func (s *Store) handle(j job) {
 		s.finalize(j.session, j.source, j.seq)
 	case jobLoss:
 		s.recordLoss(j.session, *j.id, j.reason)
+	case jobRunnersKnown:
+		if !s.runnersKnown {
+			s.runnersKnown = true
+			s.rearmRetention()
+		}
 	case jobTouch:
 		s.touch(j.session, j.at)
 	case jobDelete:
@@ -354,9 +359,10 @@ func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionI
 	info.bytes = r.bytes
 	info.tombstone = false
 	s.mu.Unlock()
-	// A closed session can receive late capture data in its header-only tail.
-	// Those new bytes need another seal even without an inventory rotation.
-	if cached := info.retentionMetadata; cached != nil && !cached.key.alive && cached.key.bytes != info.bytes {
+	// A closed or dormant session can receive late capture data in its
+	// header-only tail. New bytes invalidate a seal or gate deferral even
+	// without an inventory rotation.
+	if cached := info.retentionMetadata; cached != nil && (!cached.key.alive || cached.key.dormant) && cached.key.bytes != info.bytes {
 		s.rearmRetention()
 	} else {
 		s.scheduleRetention()

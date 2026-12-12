@@ -189,8 +189,9 @@ func TestSegmentCacheCapsAndLifecycle(t *testing.T) {
 	info := s.sessions["sess"]
 	gen := info.gen.Load()
 
-	// 1) Entry cap (segmentCacheEntries = 128).
-	for i := uint64(1); i <= 140; i++ {
+	// 1) Entry cap (segmentCacheEntries).
+	const segInsertCount = segmentCacheEntries + 12
+	for i := uint64(1); i <= segInsertCount; i++ {
 		key := pageSegmentKey{
 			info: info,
 			id:   segmentIdentity{dir: "sess", seq: i, seal: int64(i)},
@@ -204,7 +205,7 @@ func TestSegmentCacheCapsAndLifecycle(t *testing.T) {
 	if nSegs != segmentCacheEntries {
 		t.Fatalf("segment entries=%d want %d", nSegs, segmentCacheEntries)
 	}
-	for i := uint64(1); i <= 140; i++ {
+	for i := uint64(1); i <= segInsertCount; i++ {
 		key := pageSegmentKey{
 			info: info,
 			id:   segmentIdentity{dir: "sess", seq: i, seal: int64(i)},
@@ -212,34 +213,34 @@ func TestSegmentCacheCapsAndLifecycle(t *testing.T) {
 			size: 1024,
 		}
 		got := s.cachedSegment(key) != nil
-		want := i > 140-segmentCacheEntries
+		want := i > segInsertCount-segmentCacheEntries
 		if got != want {
 			t.Fatalf("seg %d cached=%v want %v", i, got, want)
 		}
 	}
 
-	// 2) Byte cap (segmentCacheBytes = 8 MiB) + oversize skip.
+	// 2) Total byte cap (64 MiB), with a distinct 16 MiB admission cap.
 	s.clearPageReads(nil, true)
 	for i := uint64(1); i <= 6; i++ {
 		key := pageSegmentKey{
 			info: info,
 			id:   segmentIdentity{dir: "sess", seq: i, seal: int64(i)},
 			name: fmt.Sprintf("big-%03d.jsonl.gz", i),
-			size: 2 << 20,
+			size: segmentCacheBytes / 4,
 		}
-		s.cacheSegment(key, &pageSegment{bytes: 2 << 20}, gen)
+		s.cacheSegment(key, &pageSegment{bytes: segmentCacheBytes / 4}, gen)
 		assertPageCacheAccounting(t, s)
 	}
 	_, _, nBigSegs, bBigSegs := assertPageCacheAccounting(t, s)
 	if nBigSegs != 4 || bBigSegs != segmentCacheBytes {
-		t.Fatalf("after 6x 2MiB segments: entries=%d bytes=%d want 4/%d", nBigSegs, bBigSegs, segmentCacheBytes)
+		t.Fatalf("after 6x 16MiB segments: entries=%d bytes=%d want 4/%d", nBigSegs, bBigSegs, segmentCacheBytes)
 	}
 	overSeg := pageSegmentKey{
 		info: info,
 		id:   segmentIdentity{dir: "sess", seq: 999, seal: 999},
 		name: "oversize.jsonl.gz",
 	}
-	s.cacheSegment(overSeg, &pageSegment{bytes: segmentCacheBytes + 1}, gen)
+	s.cacheSegment(overSeg, &pageSegment{bytes: segmentCacheBytes/4 + 1}, gen)
 	if s.cachedSegment(overSeg) != nil {
 		t.Fatal("oversize segment was cached")
 	}

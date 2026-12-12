@@ -84,11 +84,14 @@ section.topic[data-size="fold"]:not([data-max]):not([data-overview-live]) > .top
    (a guard on the topic flipped every part at once when focus entered it,
    a suspected Edge renderer crash). Popovers open from the head. */
 section.topic[data-topic] > :not(.tophead) { contain-intrinsic-block-size: auto 480px; }
-section.topic:not([data-max]) > :not(.tophead):not(.wb-asks):not([data-has-panel-max]) { contain: layout style paint; }
-section.topic:not([data-max]) > [data-wbcv]:not(.tophead):not(.wb-asks):not([data-has-panel-max]),
+section.topic:not([data-max]) > :not(.tophead):not(.wb-asks):not(.wb-treply):not([data-has-panel-max]) { contain: layout style paint; }
+section.topic:not([data-max]) > [data-wbcv]:not(.tophead):not(.wb-asks):not(.wb-treply):not([data-has-panel-max]),
 .bcard:not([data-max]):not(:focus-within) > .bc-in > .bc-body { content-visibility: auto; }
-/* .wb-asks: never skipped or contained (Safari lost its paint). */
+/* .wb-asks & .wb-treply: never skipped or contained (Safari lost paint; inline editor must stay live). */
 section.topic[data-topic] > .wb-asks { content-visibility: visible; contain: none; contain-intrinsic-block-size: none; }
+section.topic[data-topic] > .wb-treply { content-visibility: visible; contain: none; contain-intrinsic-block-size: none; }
+/* Show topic @ mention button only when a dashboard chat composer is present. */
+.dgrid[data-has-composer] .wb-treply-mention { display: inline-flex; }
 /* a frame in the body would take the pointer mid-drag */
 .bcard.drag .bc-body { pointer-events: none; }
 .bcard.flash .bc-in { animation: bc-flash .9s ease-out; }

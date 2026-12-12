@@ -14,6 +14,8 @@ const PRESSED_DRAFT_SELECTOR =
   '.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"], button.no-toggle[aria-pressed="true"], [data-no]';
 const OPEN_TRIGGER_SELECTOR = 'button[data-bpc-trigger][aria-expanded="true"]';
 const PENDING_PILL_SELECTOR = ".bpc-pill-slot .bpc-pending-pill";
+const ACTIVE_TREPLY_SELECTOR =
+  '.wb-treply[data-treply-open="1"], .wb-treply[data-treply-has-draft="1"]';
 
 export interface CompositionTracker {
   isComposing(): boolean;
@@ -125,6 +127,13 @@ export function defaultIsProtected(el: Element, composing?: () => boolean): bool
   }
 
   if (el.querySelector(PENDING_PILL_SELECTOR) !== null) {
+    return true;
+  }
+
+  if (
+    el.matches(ACTIVE_TREPLY_SELECTOR) ||
+    el.querySelector(ACTIVE_TREPLY_SELECTOR) !== null
+  ) {
     return true;
   }
 

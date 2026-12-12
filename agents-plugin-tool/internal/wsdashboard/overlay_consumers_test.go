@@ -17,6 +17,7 @@ func overlayConsumerFixture(t *testing.T) (pageReader, *SnapshotCache) {
 	for _, id := range []string{"peer", "delegate", "unknown"} {
 		s := liveSession(id, "/p", testNow)
 		index.sessions[id] = &indexEntry{session: s}
+		index.publishRowsForTest()
 		if err := os.MkdirAll(SessionDir(dir, id), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -97,6 +98,7 @@ func TestOverlayConsumersPeerHistoryParity(t *testing.T) {
 			}
 			if mode == "unserved" {
 				delete(r.index.sessions, "peer")
+				r.index.publishRowsForTest()
 			}
 			contacts := []Contact{{ReplyID: "peer", Address: "peer@machine"}}
 			got := peerGroup(contacts, project, r.lookup(), testNow)

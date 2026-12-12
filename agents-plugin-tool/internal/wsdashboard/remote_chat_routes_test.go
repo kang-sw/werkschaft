@@ -41,6 +41,7 @@ type remoteRouteFixture struct {
 func remotePutSession(d *Daemon, s Session) {
 	d.index.mu.Lock()
 	d.index.sessions[s.ReplyID] = &indexEntry{session: s}
+	d.index.publishRowsForTest()
 	d.index.mu.Unlock()
 	// Match the production Index OnChange callback after fixture mutations.
 	if b := d.remoteBridge.Load(); b != nil {
@@ -279,6 +280,7 @@ func TestRemoteChatSchemasAndValidation(t *testing.T) {
 	}
 	d.index.mu.Lock()
 	d.index.sessions = map[string]*indexEntry{}
+	d.index.publishRowsForTest()
 	d.index.mu.Unlock()
 	if b := d.remoteBridge.Load(); b != nil {
 		b.NotifyDirectoryChanged()
