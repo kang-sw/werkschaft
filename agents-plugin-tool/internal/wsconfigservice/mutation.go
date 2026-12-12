@@ -54,7 +54,10 @@ func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error)
 	if len(rule.Harnesses) > 0 && !slices.Contains(rule.Harnesses, harness) && !barePreferenceReset {
 		return Mutation{}, ErrInvalid
 	}
-	for field := range op.Selectors {
+	for field, value := range op.Selectors {
+		if field == "model" && isHarnessInstructions(op.Key) && op.Action == "reset" && wsconfig.LaunchModelPattern.MatchString(value) {
+			continue
+		}
 		if (field != "harness" || len(rule.Harnesses) == 0) && (field != "tier" || op.Key != "agents.tier") {
 			return Mutation{}, ErrInvalid
 		}
@@ -62,6 +65,10 @@ func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error)
 	m := Mutation{Operation: op, StoredKey: rule.StoreKey(harness)}
 	if rule.Structured {
 		m.IsStructured = true
+		if isHarnessInstructions(op.Key) {
+			// A reset must still target the validated level when applied later.
+			m.Selectors = maps.Clone(op.Selectors)
+		}
 		// An exact structured key has no name part to validate.
 		if rule.ValidateName != nil && rule.ValidateName(strings.TrimPrefix(op.Key, strings.TrimSuffix(FamilyKey(op.Key), "*"))) != nil {
 			return Mutation{}, ErrInvalid
@@ -165,6 +172,9 @@ func (m Mutation) Apply(scope wsconfig.Scope, opts wsconfig.Options, sessionKey 
 	}
 	r := wsconfig.NewResolver(opts, nil, nil, writer)
 	if m.Action == "reset" && m.IsStructured {
+		if model, ok := m.Selectors["model"]; ok && isHarnessInstructions(m.StoredKey) {
+			return r.UnsetModelInstructionsIf(m.StoredKey, model, scope, m.Precondition)
+		}
 		return r.UnsetStructuredIf(m.StoredKey, scope, m.Precondition)
 	}
 	if m.Structured != nil {
@@ -204,7 +214,7 @@ func (m Mutation) writeTier(scope wsconfig.Scope, opts wsconfig.Options) error {
 	return err
 }
 
-// AfterWrite records the committed scalar when refreshing a layer fails
+// AfterWrite records the committed edit when refreshing a layer fails
 // after a successful save. The response marks the resolution stale.
 func (m Mutation) AfterWrite(scope wsconfig.Scope, layers Layers) Layers {
 	if m.Key == "agents.tier" {
@@ -222,7 +232,19 @@ func (m Mutation) AfterWrite(scope wsconfig.Scope, layers Layers) Layers {
 			structured[k] = slices.Clone(v)
 		}
 		prior := structured[m.StoredKey]
-		if m.Action == "reset" {
+		if isHarnessInstructions(m.StoredKey) {
+			next, err := wsconfig.ApplyHarnessInstructions(prior, m.Structured, m.Selectors["model"])
+			if err != nil {
+				// The stale layer cannot represent this edit. Preserve the invalid
+				// row so the snapshot cannot present the shipped value as applied.
+				return layers
+			}
+			if next == nil {
+				delete(structured, m.StoredKey)
+			} else {
+				structured[m.StoredKey] = next
+			}
+		} else if m.Action == "reset" {
 			delete(structured, m.StoredKey)
 		} else {
 			structured[m.StoredKey] = slices.Clone(m.Structured)

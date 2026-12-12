@@ -56,6 +56,29 @@ type Rule struct {
 	LegacyKey         func(harness string) string
 }
 
+// HarnessInstructionsRule registers one admitted backend. Its name is part of
+// the exact key, so there are no harness selectors or fallback buckets.
+func HarnessInstructionsRule(name string) Rule {
+	return Rule{
+		Key: wsconfig.HarnessInstructionsPrefix + name, Type: "object",
+		Structured: true, Editable: true, GlobalOnly: true,
+		NormalizeObject: func(value any, _ wsconfig.Scope) (json.RawMessage, error) {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			if _, err := wsconfig.ParseHarnessInstructions(raw); err != nil {
+				return nil, err
+			}
+			return raw, nil
+		},
+	}
+}
+
+func isHarnessInstructions(key string) bool {
+	return strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix)
+}
+
 type Catalog struct {
 	rules map[string]Rule
 	keys  []string
@@ -66,6 +89,9 @@ func NewCatalog(rules []Rule) (*Catalog, error) {
 	for _, rule := range rules {
 		if rule.Key == "" {
 			return nil, errors.New("configuration key is empty")
+		}
+		if name, ok := strings.CutPrefix(rule.Key, wsconfig.HarnessInstructionsPrefix); ok && (name == "" || strings.Contains(name, "*")) {
+			return nil, errors.New("expected an exact instruction harness name")
 		}
 		if _, exists := c.rules[rule.Key]; exists {
 			return nil, fmt.Errorf("duplicate configuration key %q", rule.Key)
@@ -100,7 +126,7 @@ func (c *Catalog) rule(key string) (Rule, bool) {
 }
 
 func FamilyKey(key string) string {
-	for _, prefix := range []string{"preference.", "prompt.", "worktree.profile.", "agent.profile."} {
+	for _, prefix := range []string{"preference.", "prompt.", "worktree.profile.", "agent.profile.", wsconfig.HarnessInstructionsPrefix} {
 		if strings.HasPrefix(key, prefix) {
 			return prefix + "*"
 		}

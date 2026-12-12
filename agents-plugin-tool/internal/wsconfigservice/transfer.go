@@ -148,6 +148,16 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 				bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: code, Key: key, Scope: scope})
 				return
 			}
+			if isHarnessInstructions(key) {
+				if scope != wsconfig.ScopeGlobal {
+					bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: "global_only", Key: key, Scope: scope})
+					return
+				}
+				if _, err := wsconfig.ParseHarnessInstructions(raw); err != nil {
+					bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: "invalid_value", Key: key, Scope: scope})
+					return
+				}
+			}
 			bundle.Records = append(bundle.Records, r)
 		}
 		for _, key := range c.keys {
@@ -234,7 +244,10 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 	return bundle, nil
 }
 
-func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord) (Mutation, TransferRecord, error) {
+// prepareTransfer returns the destination record after merging into the
+// supplied snapshot. Preview keeps the incoming patch separate for display.
+// Apply calls this again with the revision-checked file under its write lock.
+func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord, current wsconfig.Config) (Mutation, TransferRecord, error) {
 	_, disposition := TransferClassification(r.Key)
 	if disposition != "portable" || !portableJSON(r.Value) {
 		return Mutation{}, r, ErrInvalid
@@ -265,6 +278,25 @@ func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord) (Mutat
 	}
 	if rule.GlobalOnly && scope == wsconfig.ScopeProject && !rule.projectStored(scope) {
 		return Mutation{}, r, ErrScope
+	}
+	if isHarnessInstructions(r.Key) {
+		if r.Scope != wsconfig.ScopeGlobal {
+			return Mutation{}, r, ErrScope
+		}
+		m, err := c.Validate(scope, Operation{Key: r.Key, Selectors: r.Selectors, Action: "set", Value: r.Value})
+		if err != nil {
+			return Mutation{}, r, err
+		}
+		prior := current.StructuredOverrides[m.StoredKey]
+		next, err := wsconfig.ApplyHarnessInstructions(prior, m.Structured, "")
+		if err != nil {
+			return Mutation{}, r, ErrInvalid
+		}
+		if jsonEqual(prior, next) {
+			next = prior // Preserve member order and revision on a no-op import.
+		}
+		r.Value = next
+		return m, r, nil
 	}
 	var value any
 	if transferDecode(r.Value, &value) != nil {
@@ -429,7 +461,7 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 		case !portableJSON(r.Value):
 			row.Status = "unsafe_value"
 		default:
-			m, _, err := c.prepareTransfer(scope, r)
+			m, destination, err := c.prepareTransfer(scope, r, cfg)
 			if err != nil {
 				row.Status = "invalid_value"
 				if errors.Is(err, ErrScope) {
@@ -448,7 +480,7 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 					row.Applicable = true
 					row.Status = "changed"
 					row.Current = transferCurrent(cfg, r, m)
-					if jsonEqual(row.Current, r.Value) {
+					if jsonEqual(row.Current, destination.Value) {
 						row.Status = "unchanged"
 					}
 					if r.Key == "agents.tier" || r.Key == "agents.model_aliases" {
@@ -463,7 +495,8 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 				}
 			}
 		}
-		if row.Status == "excluded" || row.Status == "unknown_key" || row.Status == "unsafe_value" {
+		if row.Status == "excluded" || row.Status == "unknown_key" || row.Status == "unsafe_value" ||
+			(isHarnessInstructions(r.Key) && !row.Applicable) {
 			row.Value = nil
 			row.Current = nil
 		}
@@ -502,6 +535,10 @@ func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([
 		if disposition != "portable" {
 			continue
 		} // never confer authority
+		// Check source scope before coalescing identical destination records.
+		if isHarnessInstructions(r.Key) && r.Scope != wsconfig.ScopeGlobal {
+			return nil, ErrScope
+		}
 		identity := r
 		identity.Scope = ""
 		destination := TransferRecordID(identity)
@@ -560,7 +597,7 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 		records := make([]TransferRecord, 0, len(selected))
 		for _, original := range selected {
 			r, _ := transferCandidate(original, scope)
-			m, _, err := c.prepareTransfer(scope, r)
+			m, r, err := c.prepareTransfer(scope, r, *current)
 			if err != nil {
 				return err
 			}
@@ -658,10 +695,13 @@ func (c *Catalog) TransferSourceRows(bundle TransferBundle) TransferPreview {
 	preview := TransferPreview{Rows: []TransferRow{}, Diagnostics: bundle.Diagnostics}
 	for _, r := range bundle.Records {
 		category, _ := TransferClassification(r.Key)
-		_, _, err := c.prepareTransfer(r.Scope, r)
+		_, _, err := c.prepareTransfer(r.Scope, r, wsconfig.Config{})
 		row := TransferRow{TransferRecord: r, Category: category, Applicable: err == nil, Status: "stored", Warnings: []string{}}
 		if err != nil {
 			row.Status = "invalid_value"
+			if isHarnessInstructions(r.Key) {
+				row.Value = nil
+			}
 		}
 		preview.Rows = append(preview.Rows, row)
 	}

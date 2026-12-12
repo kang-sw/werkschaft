@@ -145,7 +145,10 @@ func TransferClassification(key string) (category, disposition string) {
 		return "adapters", "skip"
 	case "dashboard.voice_backend_order":
 		return "adapters", "skip"
-	case "preference.*", "prompt.*":
+	case "preference.*", "prompt.*", wsconfig.HarnessInstructionsPrefix + "*":
+		return "prompts", "portable"
+	}
+	if isHarnessInstructions(key) && key != wsconfig.HarnessInstructionsPrefix && transferToken(key) {
 		return "prompts", "portable"
 	}
 	if wsconfig.ValidPreferenceKey(key) || strings.HasPrefix(key, "prompt.") && transferToken(key) && len(key) > len("prompt.") {

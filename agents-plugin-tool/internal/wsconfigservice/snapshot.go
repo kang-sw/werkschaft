@@ -96,7 +96,10 @@ func (c *Catalog) Entries(scope wsconfig.Scope, layers Layers) []Entry {
 }
 
 func (c *Catalog) KeyEntries(key string, scope wsconfig.Scope, layers Layers) []Entry {
-	rule, _ := c.rule(key)
+	rule, ok := c.rule(key)
+	if !ok && isHarnessInstructions(key) {
+		return nil
+	}
 	switch {
 	case key == "agents.tier":
 		var entries []Entry
@@ -141,6 +144,9 @@ func buildEntry(rule Rule, selectors map[string]string, scope wsconfig.Scope, la
 	e.Editable = e.DisabledReason == ""
 	e.SourceScope = wsconfig.ScopeBuiltin
 	e.Seed = rule.Seed
+	if name, ok := strings.CutPrefix(rule.Key, wsconfig.HarnessInstructionsPrefix); ok {
+		return e.instructionEntry(name, rule, layers)
+	}
 	harness := selectors["harness"]
 	if rule.Key == "agents.tier" {
 		var tier wsconfig.TierInspection
@@ -250,6 +256,45 @@ func buildEntry(rule Rule, selectors map[string]string, scope wsconfig.Scope, la
 	}
 	if fixed != "" {
 		e.Value = e.Default
+	}
+	return e
+}
+
+// A model selector targets a reset only. Its response still describes the
+// whole harness. Never look in a narrower file or a fallback bucket.
+func (e Entry) instructionEntry(name string, rule Rule, layers Layers) Entry {
+	e.Selectors = map[string]string{}
+	e.Default = wsconfig.DefaultHarnessInstructions(name)
+	e.Value = e.Default
+	raw, present := layers.Files[wsconfig.ScopeGlobal].StructuredOverrides[e.Key]
+	if present {
+		e.SourceScope = wsconfig.ScopeGlobal
+		edit, err := wsconfig.ParseHarnessInstructions(raw)
+		if err != nil {
+			// The editor falls back to Default for missing fields. Suppress
+			// both projections instead of showing a seed that cannot apply.
+			e.Editable, e.DisabledReason = false, "invalid_value"
+			e.Default, e.Value = wsconfig.HarnessInstructions{}, wsconfig.HarnessInstructions{}
+			raw = nil
+		} else {
+			e.Value = edit.Effective(name)
+		}
+	}
+	for _, s := range precedence {
+		layer := layerStatus(rule, s, layers)
+		switch s {
+		case wsconfig.ScopeBuiltin:
+			layer.set("", e.Default, true)
+		case wsconfig.ScopeGlobal:
+			layer.set("", nil, present)
+			if present && raw == nil {
+				layer.Status = "invalid_value"
+			} else if present {
+				layer.Value = slices.Clone(raw)
+				layer.Selected = layer.Value
+			}
+		}
+		e.Layers = append(e.Layers, layer)
 	}
 	return e
 }
