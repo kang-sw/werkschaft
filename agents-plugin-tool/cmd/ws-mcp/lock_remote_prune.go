@@ -36,6 +36,16 @@ type remotePruneOptions struct {
 	GocacheMaxBytes     int64
 	GocacheProtectHours int
 	RemoveFile          func(string) error
+
+	// Filesystem free-space watermark (prune_min_free_bytes; 0 disables) and
+	// idle-workspace build-cache subpath budget (prune_cache_subpaths with the
+	// profile-wide aggregate prune_cache_max_bytes; 0 or empty disables).
+	MinFreeBytes  int64
+	CacheSubpaths []string
+	CacheMaxBytes int64
+	// FreeBytes reports filesystem bytes available to this user at a path;
+	// nil uses remoteAvailableBytes. Deterministic injection for tests.
+	FreeBytes func(string) (int64, error)
 }
 
 type remotePruneCandidate struct {
@@ -237,6 +247,16 @@ func remotePrune(o remotePruneOptions) error {
 	}
 	if o.GocacheProtectHours < 0 || o.GocacheProtectHours > 87600 {
 		return fmt.Errorf("invalid prune limits")
+	}
+	if err := wslockremote.ValidatePruneStorageLimits(o.MinFreeBytes, 0, o.CacheMaxBytes); err != nil {
+		return fmt.Errorf("invalid prune limits: %w", err)
+	}
+	var err error
+	if o.CacheSubpaths, err = wslockremote.ValidatePruneCacheSubpaths(o.CacheSubpaths); err != nil {
+		return fmt.Errorf("invalid prune limits: %w", err)
+	}
+	if o.FreeBytes == nil {
+		o.FreeBytes = remoteAvailableBytes
 	}
 	if o.RemoveFile == nil {
 		o.RemoveFile = os.Remove

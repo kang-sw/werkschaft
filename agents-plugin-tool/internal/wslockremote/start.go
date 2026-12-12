@@ -96,6 +96,12 @@ func ValidateStart(s *Control) error {
 	if s.PruneGocacheProtectHours < 0 || s.PruneGocacheProtectHours > 87600 {
 		return fmt.Errorf("invalid prune gocache limits")
 	}
+	if err := ValidatePruneStorageLimits(s.PruneMinFreeBytes, s.WarnFreeBytes, s.PruneCacheMaxBytes); err != nil {
+		return err
+	}
+	if s.PruneCacheSubpaths, err = ValidatePruneCacheSubpaths(s.PruneCacheSubpaths); err != nil {
+		return err
+	}
 	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
 		return fmt.Errorf("invalid keepalive_sec")
 	}

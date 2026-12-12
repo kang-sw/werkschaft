@@ -53,6 +53,7 @@ func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io
 			Root: s.RemoteRoot, LockRoot: lockRoot, TTLHours: s.PruneTTLHours, MaxBytes: s.PruneMaxBytes,
 			GocacheMaxBytes: s.PruneGocacheMaxBytes, GocacheProtectHours: s.PruneGocacheProtectHours,
 			GuardProcesses: s.GuardProcesses, GuardOverrideFile: s.GuardOverrideFile,
+			MinFreeBytes: s.PruneMinFreeBytes, CacheSubpaths: s.PruneCacheSubpaths, CacheMaxBytes: s.PruneCacheMaxBytes,
 		})
 		if e != nil {
 			err = e
@@ -79,7 +80,8 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 	if json.Unmarshal([]byte(argv[0]), &values) != nil || !filepath.IsAbs(values.Root) || !filepath.IsAbs(values.LockRoot) {
 		return 0
 	}
-	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardOverrideFile: values.GuardOverrideFile}
+	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardOverrideFile: values.GuardOverrideFile,
+		MinFreeBytes: values.MinFreeBytes, CacheSubpaths: values.CacheSubpaths, CacheMaxBytes: values.CacheMaxBytes}
 	// A single bounded-size diagnostic is replaced once per sweep, outside all
 	// payload/sync roots; no growing log, and no inherited controller pipe.
 	err := prune(o)
@@ -111,4 +113,9 @@ type remotePrunePayload struct {
 	MaxBytes            int64
 	GocacheMaxBytes     int64 `json:",omitempty"`
 	GocacheProtectHours int   `json:",omitempty"`
+	// Storage watermark and cache-subpath budget (omitted when disabled, so a
+	// payload from an older worker binary decodes to the disabled defaults).
+	MinFreeBytes  int64    `json:",omitempty"`
+	CacheSubpaths []string `json:",omitempty"`
+	CacheMaxBytes int64    `json:",omitempty"`
 }

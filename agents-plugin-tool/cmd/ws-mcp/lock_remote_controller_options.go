@@ -293,6 +293,12 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 
 	s.PruneGocacheMaxBytes = p.EffectivePruneGocacheMaxBytes()
 	s.PruneGocacheProtectHours = p.EffectivePruneGocacheProtectHours()
+	// Storage limits travel on every mode: warn_free_bytes is checked at worker
+	// entry for run/hold/probe, and the prune fields ride the detached sweep.
+	s.PruneMinFreeBytes = p.PruneMinFreeBytes
+	s.WarnFreeBytes = p.WarnFreeBytes
+	s.PruneCacheSubpaths = append([]string(nil), p.PruneCacheSubpaths...)
+	s.PruneCacheMaxBytes = p.PruneCacheMaxBytes
 	s.SyncMode = opts.Remote.SyncMode
 	if opts.Remote.Probe {
 		s.Mode = wslockremote.ModeProbe

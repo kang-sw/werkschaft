@@ -270,4 +270,12 @@ type Control struct {
 	// (queued and phase transitions) so the Locks view can size idle and
 	// shrunk lanes without waiting for history to expire.
 	DeclaredLanes map[string]DeclaredLane `json:"declared_lanes,omitempty"` // state
+
+	// Remote storage watermark, job-entry free-space warning, and idle-workspace
+	// build-cache subpath budget (T0 additive; older workers ignore them and
+	// zero/empty disables each). Validated by ValidateStart.
+	PruneMinFreeBytes  int64    `json:"prune_min_free_bytes,omitempty"`  // start
+	WarnFreeBytes      int64    `json:"warn_free_bytes,omitempty"`       // start
+	PruneCacheSubpaths []string `json:"prune_cache_subpaths,omitempty"`  // start
+	PruneCacheMaxBytes int64    `json:"prune_cache_max_bytes,omitempty"` // start
 }

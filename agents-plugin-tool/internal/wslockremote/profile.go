@@ -59,6 +59,16 @@ type Profile struct {
 	// Transfer compression override (T0 additive; lenient reads normalize unknown values to auto).
 	// Empty is CompressionAuto.
 	Compression string `json:"compression,omitempty"`
+
+	// Remote storage watermark and job-entry free-space warning (T0 additive;
+	// lenient reads ignore). Zero disables each limit.
+	PruneMinFreeBytes int64 `json:"prune_min_free_bytes,omitempty"`
+	WarnFreeBytes     int64 `json:"warn_free_bytes,omitempty"`
+
+	// Idle-workspace build-cache subpath budget (T0 additive; lenient reads
+	// ignore). A zero cap or an empty list disables subpath trimming.
+	PruneCacheSubpaths []string `json:"prune_cache_subpaths,omitempty"`
+	PruneCacheMaxBytes int64    `json:"prune_cache_max_bytes,omitempty"`
 }
 
 // Transfer compression settings selectable through Profile.Compression.
@@ -205,7 +215,8 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 			switch field {
 			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
 				"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec",
-				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression":
+				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression",
+				"prune_min_free_bytes", "warn_free_bytes", "prune_cache_subpaths", "prune_cache_max_bytes":
 				if string(bytes.TrimSpace(value)) == "null" {
 					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
 				}
@@ -337,6 +348,12 @@ func (p Profile) validate() error {
 	if p.PruneGocacheProtectHours < 0 || p.PruneGocacheProtectHours > 87600 {
 		return fmt.Errorf("prune_gocache_protect_hours must be 0 (default %d) or 1..87600", DefaultPruneGocacheProtectHours)
 	}
+	if err := ValidatePruneStorageLimits(p.PruneMinFreeBytes, p.WarnFreeBytes, p.PruneCacheMaxBytes); err != nil {
+		return err
+	}
+	if _, err := ValidatePruneCacheSubpaths(p.PruneCacheSubpaths); err != nil {
+		return err
+	}
 	if p.ProbeCPUPercent != 0 && (p.ProbeCPUPercent < 10 || p.ProbeCPUPercent > 12800) {
 		return fmt.Errorf("probe_cpu_percent must be 0 (default 150) or 10..12800")
 	}
@@ -385,7 +402,67 @@ const (
 	maxRemoteLinks     = 64
 	maxFetchFilterPats = 128
 	maxGuardProcs      = 128
+	maxCacheSubpaths   = 64
 )
+
+// ValidatePruneStorageLimits rejects negative storage limits; zero disables each.
+func ValidatePruneStorageLimits(minFree, warnFree, cacheMax int64) error {
+	if minFree < 0 {
+		return fmt.Errorf("prune_min_free_bytes must be 0 (disabled) or positive")
+	}
+	if warnFree < 0 {
+		return fmt.Errorf("warn_free_bytes must be 0 (disabled) or positive")
+	}
+	if cacheMax < 0 {
+		return fmt.Errorf("prune_cache_max_bytes must be 0 (disabled) or positive")
+	}
+	return nil
+}
+
+// ValidatePruneCacheSubpaths validates prune_cache_subpaths entries as portable
+// workspace-relative directories (ValidateRelPath: no absolute paths, .., the
+// workspace root, or control characters) and returns them normalized in input
+// order. It rejects worker-owned .ws-staging/.ws-ephemeral segments,
+// duplicates, and nested entries, so every configured root is trimmed at most
+// once. Symlink and junction escapes are refused at prune time by Lstat
+// confinement, which never follows links.
+func ValidatePruneCacheSubpaths(subpaths []string) ([]string, error) {
+	if len(subpaths) == 0 {
+		return nil, nil
+	}
+	if len(subpaths) > maxCacheSubpaths {
+		return nil, fmt.Errorf("prune_cache_subpaths must have at most %d entries", maxCacheSubpaths)
+	}
+	out := make([]string, 0, len(subpaths))
+	seen := make(map[string]string, len(subpaths))
+	for _, raw := range subpaths {
+		if len(raw) > 256 {
+			return nil, fmt.Errorf("prune_cache_subpaths entry %q exceeds 256 bytes", raw)
+		}
+		clean, err := ValidateRelPath(raw)
+		if err != nil {
+			return nil, fmt.Errorf("prune_cache_subpaths entry %q: %w", raw, err)
+		}
+		for _, part := range strings.Split(clean, "/") {
+			if part == ".ws-staging" || part == ".ws-ephemeral" {
+				return nil, fmt.Errorf("prune_cache_subpaths entry %q is reserved for worker-owned transfers", raw)
+			}
+		}
+		if prev, dup := seen[clean]; dup {
+			return nil, fmt.Errorf("prune_cache_subpaths entries %q and %q normalize to the same path %q", prev, raw, clean)
+		}
+		seen[clean] = raw
+		out = append(out, clean)
+	}
+	for _, p := range out {
+		for cur := path.Dir(p); cur != "." && cur != "/"; cur = path.Dir(cur) {
+			if _, overlap := seen[cur]; overlap {
+				return nil, fmt.Errorf("prune_cache_subpaths entries %q and %q overlap", cur, p)
+			}
+		}
+	}
+	return out, nil
+}
 
 // ValidateFetchPatterns validates fetch_includes / fetch_excludes patterns.
 // Each entry must be a non-empty trimmed glob pattern without control
