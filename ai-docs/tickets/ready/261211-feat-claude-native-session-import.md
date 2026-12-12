@@ -287,6 +287,51 @@ Implement the complete backend pipeline and locked HTTP contract:
    - Go unit and HTTP handler tests covering: mangling (macOS/Linux/Windows punctuation + symlinks), pagination + search + LRU cache hits/evictions, tail-64 KiB preview boundary, streaming preprocessor (base64 removal, multi-MB line OOM guard, 192 KiB packing), ephemeral job lifecycle + cancellation + schema validation + error propagation, security tests (traversal, symlink escape, `CLAUDE_CONFIG_DIR/.credentials.json` rejection, non-local viewer rejection, `256 MiB` cap, cross-session and owner-child snapshot read refusal in `server_fs.go`), snapshot part splitting (line boundaries, `48 MiB` parts, oversize single line, byte-exact concatenation), route gates (`TrustedWrite` cross-origin `403` / non-local `404` on `POST`/`DELETE`; `localViewer` on `GET`), launch field and status-code parity with `/agents/leads` and `/agents/leads/permission` (`400`/`403` before preprocessing), cancellation boundary (`DELETE` during `summarize` leaves no session/files; `409` once `create_session` starts; staging or `CreateLead` failure leaves no registered session and no staging residue), handoff files present in `<sessionDir>` before the session is published, unknown-file retention in session directories, and 5-harness handoff injection tests (composed instructions on `claude`, `codex`, `agy`, `pi-rpc`, `werk`; harness-specific read-route nudge; handoff still present after a forced compaction).
    - Record performance measurements (file-op counts per action, 500-file + 50 MiB cold fixture latency, peak memory, LRU eviction) in `### Result`.
 
+### Result (fc33d5c931) - 2026-12-12
+
+Landed on `impl/develop/finch-deck-woven` (`c2e266ef0d..fc33d5c931`):
+
+- `06461fd9fa` contract spine: stdlib-only `internal/wsclaudeimport` (limits, `ImportHandoff`, `Summary`, list/preview/job shapes, `ReadRoute`, part naming) and the dashboard `ClaudeImportBridge` seam (wsdashboard cannot import wsagent).
+- `02b284203a` discovery (`$HOME/.claude/projects` + `CLAUDE_CONFIG_DIR/projects`, managed slot dirs excluded, raw + `EvalSymlinks` mangling with head-`cwd` confirmation), paginated list with 16 KiB head reads and a bounded LRU (512 entries / 2 MiB / idle eviction, keyed by canonical path, size, mtime_ns), tail-64 KiB preview, strict source / session-ID validation.
+- `2eb34cf9e1` streaming preprocessor (single `bufio` pass, 4 MiB per-line cap, 192 KiB digest keeping the first user goal + latest turns, line-boundary 48 MiB part plan), atomic 0600 snapshot parts and handoff, harness-route instruction rendering, summary schema / prompt / parser.
+- `ee9a01bad6` wsagent: `PrepareImportLaunch` (shared pre-create validation, same 400/403 as `/agents/leads[/permission]`), `ImportSummaryTarget` (standalone `CompactionSummaryRole` resolver with launch fallback), `CreateImportedLead` (staged files renamed into the session dir before `persistAgentRecord` / `startConvWith`; full rollback on failure), handoff appended to composed lead instructions on every launch, including compaction restarts. The route is chosen from `ExecReadTools` / the FS cutover decision / agy code mode.
+- `54c8631ede` `/api/claude-import/{sessions,preview,jobs,jobs/{id}}` (GET `localViewer`; POST/DELETE `TrustedWrite` + JSON rule), bounded job manager (2 running, 16 stored, 30 min TTL), staging under `<daemonDir>/claude-import-staging/<job_id>` (removed on failure, on eviction and at daemon start), jobs cancelled at daemon stop, dedicated `cmd/ws-mcp` adapter forwarding schema, both timeouts and `claude-import` attribution to `EphemeralPool.Execute`.
+- `26ca531094` `internal/mcp` ownership guard: `fs.read` (text/JSON/image) and `fs.grep` (both walkers), direct and code-mode, admit `<stateDir>/sessions/<id>/{imported-claude-transcript.NNN.jsonl,import-handoff.json}` only when `wsmailbox.ReplyID(session_key) == <id>`, and refuse the staging tree; `ProviderCredentialProtection` unchanged.
+- `fc33d5c931` review repairs: linear, bounded tool-result accumulation; head-cache string ownership + full byte accounting; snapshot bound to the summarized bytes (streaming SHA-256 of `[0, SourceSize)` computed during preprocessing and verified while copying, source revalidated and `os.SameFile` identity required before `CreateLead`).
+
+Verification (w5090, Linux):
+
+- Integrated at `26ca531094`: gofmt clean on every touched file; `go build ./...` 0; `go vet` and `GOOS=windows go vet` over `wsclaudeimport wsagent wsdashboard mcp cmd/ws-mcp` 0 with no output; `-race` `./internal/wsclaudeimport` ok; `-race -run 'Import|ClaudeImport'` over `wsagent wsdashboard cmd/ws-mcp mcp` ok.
+- After repairs at `fc33d5c931`: scoped vet (Linux + Windows), gofmt, build, `wsclaudeimport` race suite, filtered dashboard/wsagent/ws-mcp race suites and the timing suite all exit 0; 0 warnings.
+- Per-leaf full package runs: `wsagent` + `wsclaudeimport` 5,103 passes (4 existing skips) with the one pre-existing failure skipped; `wsdashboard` and `internal/mcp` full suites green except the pre-existing failures below.
+- Pre-existing failures on base `c2e266ef0d` (none touched by this change): wsagent `TestCommonCodeHasNoHarnessNameBranch` (`spawn_live.go` count; fixed on `impl/develop/fix-hf-wsdoc-wsremote-wsagent-regressions @ 8770d71a60`); wsdashboard `TestAuditLiveRingCutAndStaleCursors`, `TestAuditCaptureKeepsUpDuringALongSearch`, `TestAuditSessionSeenDoesNotPreloadRings` (reproduced with this change removed; fixed on develop `0e666bc6cd`); wsdashboard `TestFSWatchAtomicSaveAndDelete` (w5090 inotify instance exhaustion from a concurrent job; passes in isolation); internal/mcp `TestToolCatalogTiersAndBudget` (30,011 > 30,000 B; fixed on develop `4148c0931e`). gofmt drift in untouched files left as is.
+- Covered by tests: mangling (Unix/Windows punctuation, symlinks, case), pagination/search/LRU hits and evictions, preview boundary, preprocessor (base64, oversized lines, 192 KiB packing), part splitting (boundaries, oversize line, byte-exact concatenation), job lifecycle/cancel/409/failure cleanup/caps/TTL/shutdown, route gates, launch parity, source security (traversal, symlink escape, `.credentials.json`, 256 MiB cap, session-ID regex), rewrite/replacement/append binding, 5-harness injection plus forced compaction, persist-before-publish and rollback, unknown-file retention (wsagent lifecycle and dashboard registry), MCP cross-session / owner-child / staging refusal.
+
+Performance measurements (w5090 Linux; `//go:build timing`; supporting evidence only, as no Windows + scanner baseline was measured):
+
+| Action | Latency | File operations |
+|---|---|---|
+| List, cold (500 transcripts, page of 8) | 3.38 ms | 1 ReadDir, 501 Info, 8 opens, 30,660 B read |
+| List, warm repeat | 2.35 ms | 1 ReadDir, 501 Info, 0 opens, 0 B read |
+| Search over 500 | 44.3 ms | 1 ReadDir, 501 Info, 492 opens (16 KiB heads), 3,679,037 B read |
+| Preview, 50 MiB transcript | 2.05 ms | 1 open, 65,536 B read |
+| Preprocess, 52,455,359 B fixture | 1,087 ms (incl. SHA-256) | 1 open, 2,175 reads, 102,470 B digest |
+| Snapshot copy, same fixture | 47.4 ms | 2 parts |
+| Import job pipeline | — | source open 2, stat 2, close 2; 1 handoff write; 1 write per part |
+
+- Memory: list run HeapAlloc peak 3.67 MB sampled, steady 0.79 MB after GC; preprocess of 50 MiB peak HeapAlloc 3.62 MB sampled, steady 0.72 MB (`TotalAlloc` delta 251 MB of short-lived per-line garbage).
+- LRU: measurement run 16 hits / 500 misses, 500 entries, 140,844 B, no evictions; entry-cap, byte-cap and idle eviction are asserted by correctness tests.
+
+Review (lite): `code-review-lite` and `code-review-performance:medium` found no Critical findings and 3 Important findings, all fixed in `fc33d5c931`: quadratic tool-result concatenation, head-cache substring retention, and a snapshot not bound to the summarized source.
+
+Decisions:
+
+- The `launch` object accepts exactly the ticket's 15 fields. `isolation` maps to plugin isolation `isolated` / default, and empty `approval_strategy` / `permission_mode` mean omitted. Any permission field selects `/agents/leads/permission` semantics with user authority. Computer-use and external-chat access are not accepted and stay at the default (off).
+- The summary schema uses only `type` / `properties` / `required` / `additionalProperties` / `items` (all six fields required). `ParseSummary` enforces the length caps.
+- A nil bridge returns 404 on all routes and an ambiguous session ID returns 409. A DELETE without a body needs no Content-Type; one with a body follows the POST JSON rule.
+- MCP guard residual (accepted): the guard canonicalizes only import-named or state-dir-prefixed paths. An ordinary-named symlink to another session's import file is outside this defense-in-depth guard.
+- Handoff presence is read once per conversation (the file is immutable) and appended inside the existing atomic `instructions.md` write.
+
 ### Phase 2: Frontend Picker Modal, New Session Hook, i18n & Visual Verification
 
 Build the interactive dashboard UI against Phase 1's landed HTTP contract and approved mockup (`ai-docs/assets/mockups/261211/claude-native-session-import/index.html`):
