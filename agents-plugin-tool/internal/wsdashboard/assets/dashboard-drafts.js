@@ -46,6 +46,7 @@
   // database stays at version 1; old pages never open this separate database.
   var draftCaptureDB = null, draftCaptureOpening = null, draftCaptureReadFailed = false;
   var draftCaptureRow = null, draftCaptureBase = null, draftInputKey = null;
+  var draftRecoveryAction = false, draftActiveAmbiguity = null;
   var draftCaptureModule = null, draftCaptureLoading = null, draftHeldView = null;
   var draftCaptureKnown = new Set(), draftCaptureRefs = new Set();
   var draftCaptureLocks = new Map(), draftCaptureChannel = null;
@@ -152,6 +153,7 @@
     var sessions = tx.objectStore("sessions"), drafts = tx.objectStore("drafts");
     var req = sessions.getAll();
     req.onsuccess = function () {
+      try {
       var entries = req.result, old = entries.find(function (entry) { return entry.row === row; });
       var cancels = new Set(old && old.cancels || []);
       if (cancelChange) {
@@ -174,6 +176,7 @@
       if (next) sessions.put(next, row);
       else sessions.delete(row);
       done();
+      } catch (error) { tx.abort(); }
     };
   }
   function captureIndex(row, record, db) {
@@ -184,10 +187,10 @@
       tx.onabort = function () { reject(tx.error || new Error("Capture recovery index full or unavailable")); };
     });
   }
-  function captureKeepVersion(record, active, source) {
+  function captureKeepVersion(record, active, source, ambiguity) {
     if (!active || !active.draft) return;
     var held = record.held || (record.held = []);
-    if (held.some(function (item) {
+    var match = held.find(function (item) {
       var other = item.active;
       if (active.versionKey && other.versionKey) return active.versionKey === other.versionKey;
       return JSON.stringify(active.draft) === JSON.stringify(other.draft) &&
@@ -195,9 +198,10 @@
           JSON.stringify((other.images || []).map(function (p) { return [p.id, p.n, p.ref]; })) &&
         (active.images || []).every(function (p, i) { return other.images[i] && p.blob === other.images[i].blob; }) &&
         !(active.textFiles || []).length && !(other.textFiles || []).length;
-    })) return;
+    });
+    if (match) { if (ambiguity && !match.ambiguity) match.ambiguity = ambiguity; return; }
     if (held.length >= CAPTURE_HELD_CAP) throw new Error("Too many held capture versions");
-    held.push({ id: nextDeliveryID(), source: source || "protected", active: active });
+    held.push({ id: nextDeliveryID(), source: source || "protected", active: active, ambiguity: ambiguity || null });
   }
   // Bind numbers only within the complete version that owns them. Once an ID
   // exists, another tab's equal number must never answer that association.
@@ -293,6 +297,11 @@
     }
     return next;
   }
+  function captureDraftIdentity(draft) {
+    var d = Object.assign({}, draft);
+    delete d.sel; delete d.stamp;
+    return JSON.stringify(d);
+  }
   function captureVersionKey(active) {
     if (!active) return Promise.resolve(null);
     return Promise.all((active.images || []).concat(active.textFiles || []).map(function (p) {
@@ -300,22 +309,158 @@
         if (p.blob && !digest) throw new Error("Capture image identity unavailable");
         return [p.id, p.n, p.name, p.ref, p.blob && p.blob.type, p.blob && p.blob.size, digest];
       });
-    })).then(function (keys) { active.versionKey = JSON.stringify([active.draft, keys]); return active; });
+    })).then(function (keys) {
+      return captureHash(JSON.stringify([captureDraftIdentity(active.draft), keys, active.mine || [], active.textMine || []]));
+    }).then(function (key) { active.versionKey = key; return active; });
   }
-  function captureEvidence(record) {
-    var shared = record.supersedes && record.supersedes.text || "", messages = [];
+  function captureHeldVersionKey(active) {
+    // Only immutable held payloads may reuse their verified SHA-256. Current,
+    // coerced and conflicting versions always go through captureVersionKey.
+    // Older advisory keys were raw JSON; they are never trusted as a digest.
+    return active && /^[a-f0-9]{64}$/.test(active.versionKey || "") ? Promise.resolve(active) : captureVersionKey(active);
+  }
+  function captureEvidence(proof) {
+    var shared = proof && proof.text || "", messages = [];
     q("#r-entries .msg.user").slice(-100).forEach(function (el) {
       var wrap = el.closest(".user-batch[data-entry], [data-entry]"), body = el.querySelector(".bub");
       var time = el.querySelector(".mh time[data-ms]");
       var at = +(el.getAttribute("data-at") || time && time.getAttribute("data-ms")) || 0;
       messages.push({ text: body && body.textContent || "", at: at, id: el.getAttribute("data-entry") || wrap && wrap.getAttribute("data-entry") || "" });
     });
-    return draftCaptureModule.exactCaptureEvidence(shared, record.supersedes && record.supersedes.at || 0, messages);
+    return draftCaptureModule.exactCaptureEvidence(shared, proof && proof.at || 0, messages);
   }
   function captureHeldItems(record) {
     var versions = (record.held || []).slice();
-    if (record.handoff !== "done" && record.active) versions.unshift({ id: "active:" + record.stamp, source: "protected", active: record.active });
+    if (record.handoff !== "done" && record.active) versions.unshift({
+      id: "active:" + record.stamp, source: "protected", active: record.active, ambiguity: record.supersedes
+    });
     return versions;
+  }
+  // A regular projection's text alone is not its identity: attachments, board
+  // state and paused deliveries can differ while that text stays unchanged.
+  function captureRegularVersion(regular) {
+    var active = regular.record && regular.record.active;
+    var draft = regular.draft || active && active.draft;
+    if ((!draft || WsRail.emptyDraft(Object.assign({}, draft, { open: {}, tab: "" }))) &&
+        !(active && ((active.images || []).length || (active.textFiles || []).length))) return Promise.resolve(null);
+    var useActive = active && (!regular.draft || regular.draft.stamp ||
+      regular.proof.projection === active.base || regular.proof.projection === active.projection ||
+      captureDraftIdentity(draft) === captureDraftIdentity(active.draft));
+    var separate = active && regular.draft && captureDraftIdentity(regular.draft) !== captureDraftIdentity(active.draft);
+    // Follow ordinary restore's row authority. A late stamped mirror or an
+    // unchanged base must never replace newer IDB text. Retain a different
+    // mirror separately, without borrowing the authoritative row's Blobs.
+    var mirror = { draft: regular.draft || {}, images: [], textFiles: [], mine: [], textMine: [] };
+    var version = Object.assign({ images: [], textFiles: [], mine: [], textMine: [] }, useActive ? active : mirror);
+    var other = separate ? (useActive ? mirror : active) : null;
+    return Promise.all([captureVersionKey(version), captureVersionKey(other), Promise.all(Object.values(regular.record && regular.record.deliveries || {}).map(function (m) {
+      return captureVersionKey({ draft: { body: m.body, back: m.back, state: m.state, id: m.id, entryID: m.entryID },
+        images: m.pics || [], textFiles: m.tfiles || [] });
+    }))]).then(function (parts) {
+      return captureHash(JSON.stringify([regular.proof.stamp, regular.proof.projection,
+        version.versionKey, other && other.versionKey, parts[2].map(function (v) { return v.versionKey; })])).then(function (key) {
+        return { active: version, other: other, key: key };
+      });
+    });
+  }
+  function captureHoldSnapshot(record, regular, classification) {
+    var next = structuredClone(record), changed = false;
+    return Promise.all((next.held || []).map(function (item) {
+      if (!/^[a-f0-9]{64}$/.test(item.active.versionKey || "")) changed = true;
+      return captureHeldVersionKey(item.active);
+    }).concat([captureVersionKey(next.active)])).then(function () { return captureRegularVersion(regular); }).then(function (version) {
+      if (classification === "held" && next.active) {
+        captureKeepVersion(next, next.active, "protected", next.supersedes);
+        next.active = null; next.handoff = "done"; changed = true;
+      }
+      var independent = version && (regular.proof.projection !== next.supersedes.projection ||
+        regular.proof.stamp !== next.supersedes.stamp ||
+        JSON.stringify(regular.proof.deliveries) !== JSON.stringify(next.supersedes.deliveries) ||
+        (version.active.images || []).length || (version.active.textFiles || []).length);
+      (next.held || []).forEach(function (item) {
+        if (item.regularKey && (!version || item.regularKey !== version.key)) {
+          // A fresh load detaches an older complete copy from the changed
+          // source. Old on-screen controls still fail their protected stamp.
+          delete item.regularKey; changed = true;
+        }
+      });
+      if (independent && next.regularVersion !== version.key) {
+        captureKeepVersion(next, version.active, "regular", classification === "held" ? next.supersedes : null);
+        // Remember consumed/discarded versions as well. An unchanged regular
+        // row must never recreate a version the user explicitly disposed of.
+        next.regularVersion = version.key;
+        changed = true;
+        var linked = next.held.find(function (item) { return item.source === "regular" && item.active.versionKey === version.active.versionKey; });
+        if (linked) linked.regularKey = version.key;
+        if (version.other) captureKeepVersion(next, version.other, "regular", classification === "held" ? next.supersedes : null);
+      }
+      return { record: next, changed: changed, regularKey: version && version.key };
+    });
+  }
+  function captureClearRegular(row, regular) {
+    var marker = nextDeliveryID(), wrote = false, cleared = false;
+    function restore() {
+      return (wrote && draftDB ? draftTransaction(true, function (value) {
+        if (!value || value.stamp !== marker) throw new Error("Regular recovery changed during rollback");
+        return regular.record;
+      }, row, draftDB) : Promise.resolve()).then(function () {
+        if (cleared) {
+          if (draftProjection(draftStore.load(row)) !== null || draftStore.save(row, regular.draft) === false)
+            throw new Error("Regular recovery rollback unavailable; retained version is held");
+        }
+      });
+    }
+    return (draftDB ? draftTransaction(true, function (value) {
+      if ((value && value.stamp || null) !== regular.proof.stamp ||
+          draftProjection(draftStore.load(row)) !== regular.proof.projection) throw new Error("Regular recovery changed");
+      // Only this source's draft moves. Paused deliveries, removed IDs and
+      // cancel journal keys remain owned by their original store.
+      return Object.assign({}, value, { active: null, stamp: marker });
+    }, row, draftDB).then(function () { wrote = true; }) : Promise.resolve()).then(function () {
+      if (draftProjection(draftStore.load(row)) !== regular.proof.projection || draftStore.clear(row) === false)
+        throw new Error("Regular recovery clear failed");
+      cleared = true;
+      return {
+        rollback: restore,
+        finish: function () {
+          return draftDB ? draftTransaction(true, function (value) {
+            if (!value || value.stamp !== marker) return undefined;
+            return Object.keys(value.deliveries || {}).length ? value : null;
+          }, row, draftDB) : Promise.resolve();
+        }
+      };
+    }).catch(function (error) { return restore().then(function () { throw error; }); });
+  }
+  function captureEditorVersion() {
+    var images = imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage);
+    var files = typeof textFiles === "undefined" ? [] : textFiles.filter(function (p) { return !p.ref && p.blob; }).map(savedTextFile);
+    var d = captureBindDraft(structuredClone(readDraft()), images);
+    return { draft: d, images: images, textFiles: files, mine: images.map(function (p) { return p.id; }),
+      textMine: files.map(function (p) { return p.id; }), ambiguity: draftActiveAmbiguity };
+  }
+  function captureEditorKey(active) {
+    // Caret movement is not an edit, but every persisted composer field is.
+    var d = Object.assign({}, active.draft);
+    delete d.sel;
+    return JSON.stringify([d, active.images.map(function (p) { return [p.id, p.n, p.blob && p.blob.size]; }),
+      active.textFiles.map(function (p) { return [p.id, p.n, p.blob && p.blob.size]; })]);
+  }
+  function captureInstallVersion(active) {
+    var d = structuredClone(active.draft), wasSync = syncingInline, wasHold = holdSync, wasRestore = restoring;
+    syncingInline = holdSync = restoring = true;
+    try {
+      // Reuse the complete draft restore, with empty destination collections.
+      // Never run a second restore against equal-number foreign attachments.
+      ctext.value = ""; ctext.wsc.restore([]);
+      imgs = []; imgSeq = 0;
+      if (typeof textRefs !== "undefined") textRefs = [];
+      if (typeof textFiles !== "undefined") textFiles = [];
+      if (typeof txtSeq !== "undefined") txtSeq = 0;
+      chips = {}; chipOrder = []; bselections = []; bmentions = []; closeRequests = []; wpicks = []; wconsoles = [];
+      cmdSel = null; mentions = [];
+      restoreDraft(d, active.images || [], new Set(active.mine || []), active.textFiles || [], new Set(active.textMine || []));
+      renderImgs(); grow();
+    } finally { syncingInline = wasSync; holdSync = wasHold; restoring = wasRestore; }
   }
   function captureShowHeld(record, row, current) {
     if (draftHeldView) { draftHeldView.dispose(); draftHeldView = null; }
@@ -323,55 +468,114 @@
     var versions = captureHeldItems(record), expected = record.stamp;
     draftHeldView = draftCaptureModule.renderHeldRecovery(doc, versions.map(function (item) {
       return { id: item.id, source: item.source, text: item.active.draft.text || "",
-        sharedText: record.supersedes && record.supersedes.text || "", possiblyDelivered: record.handoff !== "done",
-        evidence: captureEvidence(record) };
+        sharedText: item.ambiguity && item.ambiguity.text || "", possiblyDelivered: !!item.ambiguity,
+        evidence: captureEvidence(item.ambiguity) };
     }), { t: wsT, hold: window.WsHoldConfirm, onAction: function (id, action) {
-      captureLock(row, function () {
-        if (!current()) throw new Error("Recovery view changed");
-        return draftTransaction(false, null, row, draftCaptureDB).then(function (latest) {
-          if (!current() || !latest || latest.stamp !== expected) throw new Error("Recovery changed in another window");
-          var held = captureHeldItems(latest), item = held.find(function (v) { return v.id === id; });
-          if (!item) throw new Error("Recovery no longer available");
-          return draftTransaction(true, function (value) {
-            if (!value || value.stamp !== expected) throw new Error("Recovery changed");
-            var next = Object.assign({}, value, { held: (value.held || []).filter(function (v) { return v.id !== id; }) });
-            if (id === "active:" + expected) { next.active = null; next.handoff = "done"; }
-            // Keep/edit is explicit adoption. Preserve the destination until
-            // the merged active version has committed, never on a stale view.
-            if (action !== "discard") {
-              if (next.active) captureKeepVersion(next, next.active);
-              next.active = item.active;
-            }
-            next.stamp = nextDeliveryID();
-            return next;
-          }, row, draftCaptureDB).then(function (next) {
-            if (!current()) return;
-            draftCaptureRow = next;
-            if (action !== "discard") {
-              var d = item.active.draft;
-              restoreHeld([{ text: d.text || "", inline: { text: d.text || "", capsules: d.capsules || [], selections: d.selections || [] },
-                images: (d.refs || []).map(function (p) { return p.ref; }), nums: (d.refs || []).map(function (p) { return p.n; }) }]);
-              // Restore retained Blobs under fresh numbers, preserving capsules
-              // via the ordinary draft restore when the composer was empty.
-              if (item.active.images && item.active.images.length) {
-                var currentDraft = readDraft();
-                restoreDraft(currentDraft, item.active.images, new Set(item.active.mine || []), item.active.textFiles || []);
+      if (draftRecoveryAction) return;
+      draftRecoveryAction = true;
+      var composer = ctext.closest("#composer"), wasInert = composer && composer.inert;
+      if (composer) composer.inert = true;
+      clearTimeout(draftTimer);
+      var own = captureEditorVersion(), ownKey = captureEditorKey(own), installed = false, oldImages = imgs.slice();
+      var sourceClear = null, succeeded = false;
+      // Wait for saves already in flight before acquiring their row lock.
+      Promise.resolve(draftWrite).then(function () {
+        return captureLock(row, function () {
+          if (!current() || outboxInFlight() || mpend) throw new Error("Finish the current edit or delivery before recovery");
+          return Promise.all([draftTransaction(false, null, row, draftCaptureDB),
+            captureReadRegular(row, draftDB, draftStore)]).then(function (parts) {
+            var latest = parts[0], regular = parts[1];
+            if (!current() || !latest || latest.stamp !== expected) throw new Error("Recovery changed in another window");
+            var item = captureHeldItems(latest).find(function (v) { return v.id === id; });
+            if (!item) throw new Error("Recovery no longer available");
+            return Promise.all([captureRegularVersion(regular), captureVersionKey(own), captureVersionKey(latest.active),
+              action === "discard" ? captureHash(captureDraftIdentity(item.active.draft)) : Promise.resolve(null)]).then(function (prepared) {
+              var regularVersion = prepared[0];
+              if (item.regularKey && (!regularVersion || regularVersion.key !== item.regularKey))
+                throw new Error("Regular recovery changed in another window");
+              if (captureEditorKey(captureEditorVersion()) !== ownKey) throw new Error("Composer changed during recovery");
+              var next = structuredClone(latest);
+              next.held = (next.held || []).filter(function (v) { return v.id !== id; });
+              if (action === "discard") {
+                var tombstones = next.removedVersions || [];
+                if (tombstones.length >= CAPTURE_HELD_CAP) throw new Error("Too many recovery decisions; preserve the remaining versions");
+                next.removedVersions = tombstones.concat([prepared[3]]);
               }
-              draftInputKey = null;
-              if (action === "edit") ctext.focus();
-            }
-            captureBroadcast(row);
-            captureShowHeld(next, row, current);
+              if (id === "active:" + expected) { next.active = null; next.handoff = "done"; }
+              if (action !== "discard") {
+                // Explicitly selecting a complete version swaps the editor.
+                // Keep the entire destination as another version; never merge
+                // possibly delivered text, nor silently discard unsaved input.
+                if (next.active && next.active.versionKey !== own.versionKey) captureKeepVersion(next, next.active, "protected", next.active.ambiguity);
+                if (!WsRail.emptyDraft(Object.assign({}, own.draft, { open: {}, tab: "" })))
+                  captureKeepVersion(next, own, "protected", own.ambiguity);
+                next.active = structuredClone(item.active);
+                next.handoff = "done";
+                if (JSON.stringify(own.draft.answers || {}) !== JSON.stringify(next.active.draft.answers || {}) &&
+                    Object.keys(own.draft.answers || {}).length)
+                  throw new Error("Keep both versions held until the current board edits are resolved");
+                var missing = (next.active.draft.lost || []).some(function (n) { return !(next.active.images || []).some(function (p) { return p.n === n && p.blob; }); });
+                var missingText = (next.active.draft.lostTextFiles || []).some(function (n) { return !(next.active.textFiles || []).some(function (p) { return p.n === n && p.blob; }); });
+                if (missing || missingText) throw new Error("Recovery attachment bytes unavailable");
+                // Stage synchronously in memory. A failed durable commit rolls
+                // this back before restoring controls, with no async IPC gap.
+                captureInstallVersion(next.active); installed = true;
+                // restoreDraft assigns fresh numbers to foreign ownership. Persist
+                // exactly that installed result, including all metadata and bytes.
+                next.active = captureEditorVersion();
+                next.active.ambiguity = item.ambiguity || null;
+                next.active.base = draftProjection(next.active.draft);
+                next.active.projection = next.active.base;
+              }
+              next.stamp = nextDeliveryID();
+              return (item.regularKey ? captureClearRegular(row, regular).then(function (clear) { sourceClear = clear; }) : Promise.resolve()).then(function () {
+              return draftTransaction(true, function (value) {
+                if (!current() || !value || value.stamp !== expected ||
+                    draftProjection(draftStore.load(row)) !== (sourceClear ? null : regular.proof.projection)) throw new Error("Recovery changed");
+                if (!next.active && !next.held.length && !Object.keys(next.deliveries || {}).length &&
+                    (!regularVersion || sourceClear)) return null;
+                return next;
+              }, row, draftCaptureDB);
+              }).then(function (saved) {
+                succeeded = true;
+                // The protected decision is already durable. Finalize only
+                // the empty source shell; its unrelated deliveries stay put.
+                if (sourceClear) sourceClear.finish().catch(function () { noteWarn(wsT("js.delivery.savefailed")); });
+                if (!current()) return;
+                draftCaptureRow = saved;
+                draftActiveAmbiguity = saved && saved.active && saved.active.ambiguity || null;
+                draftCaptureBase = structuredClone(readDraft());
+                draftCaptureKnown = new Set(draftCaptureModule.captureKeys(draftCaptureBase));
+                draftCaptureRefs = new Set((draftCaptureBase.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
+                draftInputKey = null; draftUnsaved = false;
+                if (action !== "discard") {
+                  oldImages.forEach(release);
+                  draftKnownImages = new Map();
+                  imgs.forEach(function (p) { draftKnow(p.id); });
+                  if (action === "edit") ctext.focus();
+                }
+                captureBroadcast(row);
+                captureShowHeld(saved, row, current);
+              });
+            });
           });
         });
-      }).catch(function () {
+      }).catch(function (error) {
+        return (sourceClear && !succeeded ? sourceClear.rollback() : Promise.resolve()).catch(function () {}).then(function () {
         if (!current()) return;
+        if (installed) { imgs.forEach(release); captureInstallVersion(own); }
         draftUnsaved = true;
-        noteWarn(wsT("js.delivery.savefailed"));
-        // Buttons disable synchronously. A fresh view makes failure retryable.
-        draftTransaction(false, null, row, draftCaptureDB).then(function (latest) {
-          if (current()) captureShowHeld(latest, row, current);
-        }).catch(function () { if (current()) captureShowHeld(record, row, current); });
+        noteWarn(wsT("js.delivery.savefailed") + " " + error.message);
+        // Keep the same reviewable actions on failure. A refreshed load may
+        // show a changed version; it must never silently activate stale data.
+        captureShowHeld(record, row, current);
+        });
+      }).finally(function () {
+        draftRecoveryAction = false;
+        // The node belongs to this operation even when a session swap has
+        // reused its parent. Never leave an old operation's inert latch set.
+        if (composer) composer.inert = wasInert;
+        if (current() && action === "edit") ctext.focus();
       });
     } });
     var composer = ctext.closest("#composer") || ctext.parentNode;
@@ -379,7 +583,7 @@
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     if (draftHeldView) draftHeldView.dispose();
-    draftHeldView = null; draftCaptureRow = draftCaptureBase = draftInputKey = null;
+    draftHeldView = null; draftCaptureRow = draftCaptureBase = draftInputKey = draftActiveAmbiguity = null;
     draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = false;
   });
 
@@ -553,7 +757,7 @@
     return JSON.stringify([record && draftProjection(record.draft), images.map(function (p) { return [p.n, p.name]; }), tfiles.map(function (f) { return [f.n, f.name, f.bytes]; }), [...states]]);
   }
   function saveDraft() {
-    if (!draftStore || !draftLoaded || restoring || draftDetached) return Promise.resolve(!draftUnsaved);
+    if (!draftStore || !draftLoaded || restoring || draftDetached || draftRecoveryAction) return Promise.resolve(!draftUnsaved);
     var saved = commitDraft();
     retireSavedCancels(saved);
     return saved;
@@ -678,6 +882,7 @@
     var ownSnapshot = structuredClone(d), sourceDraft = ownSnapshot, captureNumbers = null, protectedImages = null, completedTransfer = false;
     var removedForWrite = new Set(), removedImagesForWrite = new Set();
     var retiring = null, acknowledge = false, protectedTextFiles = null, textNumbers = null;
+    var heldWrite = null, writtenProtected = null;
     function mirrorRegular(value, textKey) {
       // The lock has affirmed this destination is regular. A late save keeps
       // its own store and projection, and never settles the next session.
@@ -714,7 +919,7 @@
             if (existing && existing.handoff !== "done") {
               var classification = mod.classifyCaptureRecovery(existing, regular.proof, regular.draft && regular.draft.captureTransfer || null);
               if (classification === "held") {
-                captureKeepVersion(protectedMeta, existing.active);
+                captureKeepVersion(protectedMeta, existing.active, "protected", existing.supersedes);
                 protectedMeta.active = null;
                 protectedMeta.handoff = "done";
               } else if (classification === "retired") {
@@ -723,16 +928,27 @@
               }
             }
             var importedImages = !existing && regular.record && regular.record.active && regular.record.active.images || [];
-            return Promise.all([Promise.all([protectedMeta.active].concat(protectedMeta.held.map(function (v) { return v.active; })).map(captureVersionKey)),
-              Promise.all(importedImages.map(draftContentKey))]).then(function (prepared) {
+            return Promise.all([Promise.all([captureVersionKey(protectedMeta.active)].concat(protectedMeta.held.map(function (v) { return captureHeldVersionKey(v.active); }))),
+              Promise.all(importedImages.map(draftContentKey)),
+              (protectedMeta.removedVersions || []).length && ownBase ? captureHash(captureDraftIdentity(ownBase)) : Promise.resolve(null)]).then(function (prepared) {
               importedImages = importedImages.map(function (p, i) {
                 var id = p.id || (prepared[1][i] ? "legacy:" + prepared[1][i] : "");
                 if (!id) throw new Error("Imported image identity unavailable");
                 return Object.assign({}, p, { id: id });
               });
               var current = protectedMeta.active;
+              var baseKeys = new Set(mod.captureKeys(ownBase));
+              var heldBase = (protectedMeta.held || []).find(function (v) {
+                return v.ambiguity && (mod.captureKeys(v.active.draft).some(function (id) { return baseKeys.has(id); }) ||
+                  ownBase && ownBase.text && ownBase.text === v.ambiguity.text);
+              });
+              if (heldBase) heldWrite = heldBase.ambiguity;
+              if (prepared[2] && (protectedMeta.removedVersions || []).indexOf(prepared[2]) >= 0)
+                throw new Error("This recovery version was discarded in another window");
               completedTransfer = !existing && regular.draft && typeof regular.draft.captureTransfer === "string" &&
                 ownBase && ownBase.captureTransfer !== regular.draft.captureTransfer && mod.captureKeys(ownBase).length > 0;
+              if (!existing && ownCaptures.size && !completedTransfer)
+                throw new Error("Capture recovery was removed in another window");
               if (completedTransfer) {
                 current = regular.record && regular.record.active || { draft: regular.draft, images: [], textFiles: [], mine: [] };
                 current = Object.assign({}, current, { draft: regular.draft });
@@ -864,7 +1080,13 @@
                 });
                 d.lostTextFiles = protectedTextFiles.map(function (p) { return p.n; });
                 record = { base: previous, projection: draftProjection(d), draft: d, images: protectedImages, textFiles: protectedTextFiles,
+                  ambiguity: draftActiveAmbiguity,
                   mine: protectedImages.map(function (p) { return p.id; }), textMine: protectedTextFiles.map(function (p) { return p.id; }) };
+                if (heldWrite) {
+                  captureKeepVersion(protectedMeta, record, "protected", heldWrite);
+                  record = current || { draft: {}, images: [], textFiles: [], mine: [], textMine: [] };
+                  d = record.draft;
+                }
               }
               if (completedTransfer && !hasWindowCapture(d) && !deliveries.length && !protectedMeta.held.length) {
                 d.captureTransfer = regular.draft.captureTransfer;
@@ -999,7 +1221,8 @@
         var refCount = (record.draft.refs || []).length +
           (record.draft.textFiles || []).filter(function (p) { return p.ref; }).length;
         if (record.images.length + record.textFiles.length + refCount > IMG_MAX) throw new Error("Merged capture attachments exceed limit");
-        pass.active = record;
+        pass.active = WsRail.emptyDraft(Object.assign({}, record.draft, { open: {}, tab: "" })) &&
+          !record.images.length && !record.textFiles.length ? null : record;
         pass.removed = Array.from(removedImages).slice(-DRAFT_TOMBSTONES);
         pass.loose = [];
         // The final canonical set above, including refs and text files, is
@@ -1007,10 +1230,12 @@
         pass.full = false;
       }
       if (retiring) return Object.assign({}, retiring, { stamp: stamp });
-      if (!pass.active && !Object.keys(merged).length && !pass.removed.length) return null;
+      if (!pass.active && !Object.keys(merged).length && !pass.removed.length &&
+          !(protectedMeta && protectedMeta.held && protectedMeta.held.length)) return null;
       // stamp marks this write: a second pass applies only to the row as
       // this one left it (an older page's write drops the field).
-      return Object.assign({}, protectedMeta || {}, { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp });
+      writtenProtected = Object.assign({}, protectedMeta || {}, { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp });
+      return writtenProtected;
     }
     var superseded = false;
     // A session swap since leaves the write its own row and nothing else:
@@ -1098,6 +1323,7 @@
       // This renderer has seen its input, not foreign text merged into the
       // shared row. Reusing that unseen row as its next base loses edits.
       draftCaptureBase = ownSnapshot;
+      if (writtenProtected) captureShowHeld(writtenProtected, row, live);
       if (protectedMeta) {
         draftCaptureKnown = new Set(draftCaptureModule.captureKeys(ownSnapshot));
         draftCaptureRefs = new Set((ownSnapshot.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
@@ -1118,8 +1344,11 @@
     draftWriteKey = inputKey;
     return write;
   }
-  function queueDraft() {
-    if (!draftStore || restoring || draftDetached) return;
+  function queueDraft(event) {
+    // Recovery controls own their durable decision. Their click is not a
+    // composer edit, and must not replace a pending hold-confirm target.
+    if (event && event.target instanceof Element && event.target.closest(".wcr")) return;
+    if (!draftStore || restoring || draftDetached || draftRecoveryAction) return;
     clearTimeout(draftTimer);
     draftTimer = setTimeout(saveDraft, 400);
   }
@@ -1168,30 +1397,30 @@
                   }
                   function loaded(record) {
                     if (!live()) return regular;
-                    if (record.active) record = Object.assign({}, record, { active: Object.assign({}, record.active, {
-                      draft: captureBindDraft(record.active.draft, record.active.images)
-                    }) });
-                    draftCaptureRow = record;
-                    var result = Object.assign({}, record);
-                    if (classification === "held") result.active = null;
-                    var heldRecord = Object.assign({}, record, { held: (record.held || []).slice() });
-                    var independent = legacy && proof.projection !== record.supersedes.projection;
-                    if (independent) captureKeepVersion(heldRecord, regular[0] && regular[0].active ||
-                      { draft: legacy, images: [], textFiles: [], mine: [] }, "regular");
-                    captureShowHeld(heldRecord, row, live);
-                    result.deliveries = Object.assign({}, regular[0] && regular[0].deliveries, record.deliveries);
-                    // Protected deliveries win dedup, and every restored request
-                    // stays paused. A held draft never silently enters the editor.
-                    if (classification === "held") {
-                      legacy = null; draftLegacy = null;
-                    } else if (record.active) {
-                      legacy = record.active.draft;
-                      draftLegacy = record.active.base;
-                      draftCaptureBase = structuredClone(record.active.draft);
-                      draftCaptureKnown = new Set(mod.captureKeys(record.active.draft));
-                      draftCaptureRefs = new Set((record.active.draft.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
-                    }
-                    return [result, combinedCancels];
+                    return captureHoldSnapshot(record, snapshot, classification).then(function (held) {
+                      if (!held.changed) return held.record;
+                      held.record.stamp = nextDeliveryID();
+                      return draftTransaction(true, function (value) {
+                        if (!value || value.stamp !== record.stamp ||
+                            draftProjection(store.load(row)) !== proof.projection) throw new Error("Recovery changed");
+                        return held.record;
+                      }, row, db);
+                    }).then(function (record) {
+                      if (!live()) return regular;
+                      draftCaptureRow = record;
+                      draftActiveAmbiguity = record.active && record.active.ambiguity || null;
+                      var result = Object.assign({}, record);
+                      captureShowHeld(record, row, live);
+                      result.deliveries = Object.assign({}, regular[0] && regular[0].deliveries, record.deliveries);
+                      legacy = record.active ? record.active.draft : null;
+                      draftLegacy = record.active ? record.active.base : null;
+                      if (record.active) {
+                        draftCaptureBase = structuredClone(record.active.draft);
+                        draftCaptureKnown = new Set(mod.captureKeys(record.active.draft));
+                        draftCaptureRefs = new Set((record.active.draft.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
+                      }
+                      return [result, combinedCancels];
+                    });
                   }
                   if (classification !== "finish") return loaded(protectedRecord);
                   return (regularDB ? draftTransaction(true, function (value) {
@@ -1333,7 +1562,7 @@
     try {
       var available = new Set(recoveredImages.filter(bound).map(function (p) { return p.n; }));
       var lost = (Array.isArray(d.lost) ? d.lost : []).filter(function (n) { return !available.has(n); });
-      var availableTF = new Set(recoveredTextFiles.filter(function (f) { return f && f.blob; }).map(function (f) { return f.n; }));
+      var availableTF = new Set(recoveredTextFiles.filter(function (f) { return f && f.blob && (!textMine || textMine.has(f.id)); }).map(function (f) { return f.n; }));
       var lostTF = (Array.isArray(d.lostTextFiles) ? d.lostTextFiles : []).filter(function (n) { return !availableTF.has(n); });
       var named = "";
       var split = splitSelectionText(typeof d.text === "string" ? d.text : "");

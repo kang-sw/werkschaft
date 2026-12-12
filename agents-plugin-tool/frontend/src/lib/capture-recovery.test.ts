@@ -284,7 +284,7 @@ function bootFixture() {
       }
     }),
     readLocalCancels:(_row: string,entries: Map<string,unknown>) => entries,
-    captureKeepVersion:() => {},captureShowHeld:() => {},boardDraft:(d: unknown) => d,
+    captureKeepVersion:() => {},captureShowHeld:() => {},captureHoldSnapshot:async (record: unknown) => ({record,changed:false}),boardDraft:(d: unknown) => d,
     draftContentKey:async () => "",restoreDraft:() => {},restoreDeliveries:() => {},draftRecoveryKey:() => "key",cancelReceipts:() => [],
     wsT:(key: string) => key,noteWarn:() => {},
   };
@@ -339,8 +339,8 @@ test("acknowledged draft cleanup retains cancel-only pinning until journal clean
 test("held deduplication includes stable IDs and exact Blob bytes, not just equal draft text", async () => {
   let sequence=0;
   const context={window:{crypto:globalThis.crypto},draftDigests:new WeakMap(),CAPTURE_HELD_CAP:64,
-    Uint8Array,Promise,Array,JSON,Error,nextDeliveryID:()=>String(++sequence)};
-  const glue=vm.runInNewContext(["draftDigest","captureVersionKey","captureKeepVersion"].map(n=>productionFunction(draftSource,n)).join("\n")+
+    Uint8Array,TextEncoder,Promise,Array,JSON,Error,nextDeliveryID:()=>String(++sequence)};
+  const glue=vm.runInNewContext(["draftDigest","captureHash","captureDraftIdentity","captureVersionKey","captureKeepVersion"].map(n=>productionFunction(draftSource,n)).join("\n")+
     "\n({captureVersionKey,captureKeepVersion})",context) as {
       captureVersionKey(active: unknown): Promise<unknown>;
       captureKeepVersion(record: unknown,active: unknown): void;
@@ -348,7 +348,33 @@ test("held deduplication includes stable IDs and exact Blob bytes, not just equa
   const active=(id: string,bytes: string)=>({draft:version("same note"),images:[{id,n:1,name:"same.png",blob:new Blob([bytes],{type:"image/png"})}]});
   const record={held:[] as unknown[]};
   for (const item of [active("same-id","one"),active("same-id","two"),active("another-id","one"),active("same-id","one")]) {
-    await glue.captureVersionKey(item);glue.captureKeepVersion(record,item);
+    const keyed = await glue.captureVersionKey(item) as { versionKey: string };
+    assert.match(keyed.versionKey,/^[a-f0-9]{64}$/,"persist only the digest, not a second copy of note/context");
+    glue.captureKeepVersion(record,item);
   }
   assert.equal(record.held.length,3,"exact duplicate dedupes; distinct bytes or IDs stay complete");
+});
+
+test("immutable held digests avoid Blob rereads; current edits and raw legacy keys recompute", async () => {
+  let reads = 0;
+  const context = {window:{crypto:globalThis.crypto},draftDigests:new WeakMap(),Uint8Array,TextEncoder,Promise,Array,JSON,Error};
+  const glue = vm.runInNewContext(["draftDigest","captureHash","captureDraftIdentity","captureVersionKey","captureHeldVersionKey"].map(n=>productionFunction(draftSource,n)).join("\n")+
+    "\n({captureVersionKey,captureHeldVersionKey})",context) as {
+      captureVersionKey(active: unknown): Promise<{versionKey: string}>;
+      captureHeldVersionKey(active: unknown): Promise<{versionKey: string}>;
+    };
+  function active(key = "", note = "original") {
+    const blob = new Blob(["exact png bytes"],{type:"image/png"});
+    const read = blob.arrayBuffer.bind(blob);
+    blob.arrayBuffer = () => { reads++; return read(); };
+    return {draft:version(note),images:[{id:"stable",n:1,blob}],versionKey:key};
+  }
+  const first = await glue.captureVersionKey(active());
+  assert.equal(reads,1);
+  await glue.captureHeldVersionKey(active(first.versionKey));
+  assert.equal(reads,1,"a fresh IDB Blob with an immutable verified digest needs no byte read");
+  const current = await glue.captureVersionKey(active(first.versionKey,"changed"));
+  assert.equal(reads,2);assert.notEqual(current.versionKey,first.versionKey,"mutable current ignores its old digest");
+  await glue.captureHeldVersionKey(active(JSON.stringify({text:"old raw identity"})));
+  assert.equal(reads,3,"raw advisory identities from the older writer must be verified once");
 });
