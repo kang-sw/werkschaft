@@ -151,7 +151,14 @@
       }
     },
     "261007-bug-sage-gate-keeps-stale-skipped-design-posture": {
-      "registered_at": "2026-10-07T05:20:30Z"
+      "registered_at": "2026-10-07T05:20:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:48:39Z"
+      }
     },
     "261007-feat-stale-agenda-pruning-nudge": {
       "registered_at": "2026-10-07T05:36:00Z"
