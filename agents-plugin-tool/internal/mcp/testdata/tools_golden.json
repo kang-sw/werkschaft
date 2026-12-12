@@ -2308,11 +2308,11 @@
     "name": "git.merge"
   },
   {
-    "description": "Workflow-aware commit of explicit paths.",
+    "description": "Commit explicit paths.",
     "inputSchema": {
       "properties": {
         "ai_context": {
-          "description": "AI Context bullets.",
+          "description": "AI Context list.",
           "items": {
             "type": "string"
           },
@@ -2327,7 +2327,7 @@
           "type": "string"
         },
         "followups": {
-          "description": "Root lead only: ownerless work; IDs in order.",
+          "description": "Root lead only; workers omit/report to lead; ownerless work; IDs in order.",
           "items": {
             "properties": {
               "category": {
@@ -2365,7 +2365,7 @@
           "type": "string"
         },
         "paths": {
-          "description": "Only these paths are staged.",
+          "description": "Stage only these paths.",
           "items": {
             "type": "string"
           },
@@ -2383,7 +2383,7 @@
           "type": "string"
         },
         "title": {
-          "description": "Commit title.",
+          "description": "Title.",
           "type": "string"
         },
         "updated_tickets": {
