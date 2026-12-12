@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
@@ -57,8 +58,13 @@ func (d *Daemon) handleMetaSessionPromote(w http.ResponseWriter, r *http.Request
 		return
 	}
 	promoted, err := d.PromoteSession(r.Context(), req.ReplyID)
+	if errors.Is(err, ErrArchiveMissing) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(metaSessionPromoteResponse{"missing"})
+		return
+	}
 	if err != nil {
-		http.Error(w, "session promotion unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "session promotion failed", http.StatusInternalServerError)
 		return
 	}
 	loc := "unknown"

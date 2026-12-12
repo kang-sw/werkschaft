@@ -88,6 +88,9 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 		return nil
 	}
 	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), cache: make(map[string]wsmeta.CatalogRow)}
+	if d.index != nil {
+		d.index.archive = a
+	}
 	a.recheck = a.recheckLadder
 	return a
 }

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -229,7 +230,8 @@ func (x *Index) effective(reg Registration, now time.Time) Registration {
 // Index is the daemon's view of the registered sessions, rebuilt from disk
 // and a derived SQLite cache, validated against the registry on replacement.
 type Index struct {
-	opts IndexOptions
+	archive *sessionArchive
+	opts    IndexOptions
 
 	// lanesMu guards lanes, inflight, closing, and closed; idle is signaled when
 	// inflight drops to zero (Settle/Close).
@@ -829,30 +831,52 @@ func (x *Index) rereadWithSweep(replyID string, sweep *RefreshSweep) {
 }
 
 // purge deletes one session's registry directory from disk and drops it from
-// the index under its lane, calling OnChange when an entry was removed.
+// the index under its lane, calling OnChange after release when an entry was removed.
 func (x *Index) purge(replyID string) error {
 	if !ValidReplyID(replyID) {
 		return fmt.Errorf("invalid reply-id %q", replyID)
 	}
-	x.lanesMu.Lock()
-	l := x.hold(replyID)
-	x.lanesMu.Unlock()
-	defer func() {
+	changed := false
+	err := func() error {
+		paths := []string{SessionDir(x.opts.Dir, replyID)}
+		if a := x.archive; a != nil {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			// Owner before lane, like relocation. No archive mutex acquisition below.
+			row, err := a.row(context.Background(), replyID)
+			if err != nil {
+				return err
+			}
+			if validArchiveBucket(row.BucketDate) {
+				paths = append(paths, ArchivedSessionDir(x.opts.Dir, row.BucketDate, replyID))
+			}
+		}
 		x.lanesMu.Lock()
-		x.unhold(replyID, l)
+		l := x.hold(replyID)
 		x.lanesMu.Unlock()
+		defer func() { x.lanesMu.Lock(); x.unhold(replyID, l); x.lanesMu.Unlock() }()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, path := range paths {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
+		if a := x.archive; a != nil {
+			if err := a.meta.CatalogDelete(context.Background(), []string{replyID}); err != nil {
+				return err
+			}
+			a.invalidate(replyID)
+		}
+		seq := x.registrationSequence(replyID)
+		changed = x.apply(replyID, nil)
+		x.reclaimRegistration(replyID, seq)
+		return nil
 	}()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	err := os.RemoveAll(SessionDir(x.opts.Dir, replyID))
-	if err != nil {
-		return err
-	}
-	seq := x.registrationSequence(replyID)
-	if x.apply(replyID, nil) && x.opts.OnChange != nil {
+	// Removal callbacks can consult the runner/locator; release relocation locks.
+	if err == nil && changed && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
 	}
-	x.reclaimRegistration(replyID, seq)
 	return err
 }
 

@@ -494,6 +494,9 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 		return toolTextResponse(id, "dashboard off: nothing recorded\n", nil)
 	}
 
+	if err := ensureHotSession(context.Background(), filepath.Dir(filepath.Dir(dir)), wsmailbox.ReplyID(key), sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
+		return toolTextResponse(id, "", err)
+	}
 	var releaseRow func()
 	if s.live.host != nil && s.ownerPID > 0 {
 		stateDir := filepath.Dir(filepath.Dir(dir))

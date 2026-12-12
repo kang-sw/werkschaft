@@ -353,7 +353,7 @@ func (s *Server) dashboardReconnect() {
 					unregisterSeq = seq
 				}
 			} else {
-				if written, err := dashboardWriteRow(dir, sess, reg); err == nil && written {
+				if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err == nil && written {
 					s.queueDashboardNudge(sess)
 				}
 			}
@@ -490,7 +490,7 @@ retry:
 	reg.LastCallAt = dashboardStamp(sess.lastCall)
 	reg.HeartbeatAt = dashboardStamp(now)
 	reg.EndedAt = ""
-	if written, err := dashboardWriteRow(dir, sess, reg); err != nil {
+	if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
 		s.debugEvent("dashboard.register_failed", map[string]any{"error": err.Error()})
 		return
 	} else if !written {
@@ -508,7 +508,10 @@ retry:
 // process go). Then nothing is written and this server stops writing the
 // row for good. The read and the write are one step under the row's lock,
 // as the daemon's takeover is. The caller holds d.mu.
-func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Registration) (written bool, err error) {
+func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Registration, options ...sessionHotOptions) (written bool, err error) {
+	if err := ensureHotSession(context.Background(), dir, reg.ReplyID, options...); err != nil {
+		return false, err
+	}
 	unlock, err := wsdashboard.LockRegistration(dir, reg.ReplyID)
 	if err != nil {
 		return false, err
@@ -646,7 +649,7 @@ func (s *Server) dashboardHeartbeat() {
 		reg := sess.reg
 		reg.LastCallAt = dashboardStamp(sess.lastCall)
 		reg.HeartbeatAt = dashboardStamp(now)
-		if _, err := dashboardWriteRow(dir, sess, reg); err != nil {
+		if _, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
 			s.debugEvent("dashboard.heartbeat_failed", map[string]any{"error": err.Error()})
 		}
 	}
@@ -674,7 +677,7 @@ func (s *Server) dashboardEnd() {
 		reg := sess.reg
 		reg.LastCallAt = dashboardStamp(sess.lastCall)
 		reg.EndedAt = dashboardStamp(now)
-		if written, err := dashboardWriteRow(dir, sess, reg); err == nil && written {
+		if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err == nil && written {
 			sess.idle = true
 		}
 	}
