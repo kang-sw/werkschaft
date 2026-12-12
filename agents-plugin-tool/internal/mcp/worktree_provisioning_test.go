@@ -343,16 +343,11 @@ func TestWorktreeProvisioningFreshPhaseARollback(t *testing.T) {
 				}
 				return (wsgit.ExecRunner{}).RunGit(ctx, dir, args...)
 			})
-			unlockTx, err := wsgit.LockGitTransaction(context.Background(), runner, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer unlockTx()
 			res, err := acquireWorktreeWithOptions(context.Background(), runner, nil, root, "develop", target,
 				builtinProfile(t, worktreeProfileFull), pool, "parent",
 				func(string) (string, error) { t.Error("Phase A failure reached mint"); return "", nil },
 				worktreeAcquireOptions{
-					ReleaseRepoTx: func() { globalReleased = true; unlockTx() },
+					RepoTxReleased: func() { globalReleased = true },
 					FenceExec: func(string) (func(), error) {
 						if failure == "fence" {
 							return nil, injected

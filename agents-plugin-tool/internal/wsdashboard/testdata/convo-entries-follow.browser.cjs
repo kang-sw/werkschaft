@@ -141,10 +141,10 @@ const entry = async (f, tag) => {
       if (g.mode !== 'follow' && !g.jump) await mode(f, 'follow');
     }
 
-    // Use real WebSocket updates and the server-rendered live summary, ticker and mail.
+    // Use real WebSocket updates and the server-rendered live tools, ticker and mail.
     await call('stage=tool');
-    const turn = f.locator('#r-convlive .d-turn-live');
-    await turn.waitFor();
+    const tools = f.locator('#r-convlive .au-tools[data-key="tools-live"]');
+    await tools.waitFor();
     await f.waitForFunction(() => document.querySelector('#r-convlive .activity')?.textContent.includes('mcp_ws_mailbox_send'));
     await f.locator('#bgbadge').waitFor();
     await frames(f, 5);
@@ -157,21 +157,8 @@ const entry = async (f, tag) => {
     await editor.fill('');
     await atBottom(f, 'composer shrinks');
 
-    // A layout flush after closing a real live turn clamps the browser. Reopening it
-    // before scroll dispatch restores the old max, but the clamped offset persists.
-    await turn.evaluate(t => { t.open = true; });
-    await atBottom(f, 'expanded live tool and mail');
-    const clamp = await turn.evaluate(t => {
-      const c = document.getElementById('convo');
-      const top = c.scrollTop, client = c.clientHeight, height = c.scrollHeight;
-      t.open = false;
-      const clamped = c.scrollTop;
-      t.open = true;
-      return { top, clamped, client, height, after: c.scrollHeight };
-    });
-    assert(clamp.top - clamp.clamped > 20 && clamp.height === clamp.after, JSON.stringify(clamp));
-    await frames(f, 5);
-    await checkFollow('live turn clamp followed by regrowth');
+    // Live tool containers have no turn disclosure to collapse; the actual
+    // composer resize and incoming stream below still exercise bottom-follow.
 
     // The new stream data must reach the DOM while a one-pixel wheel is still
     // in the recovery window. Freeze Date while the real stream and frames run.

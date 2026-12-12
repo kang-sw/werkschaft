@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,7 +109,7 @@ func TestImplMergeOccupiedRootPreservesBytes(t *testing.T) {
 					runGit(t, root, "pack-refs", "--all")
 					before := occupiedMergeSnapshot(t, root)
 					runner := mergeInterceptRunner{intercept: func(ctx context.Context, root string, args []string) ([]byte, error, bool) {
-						if args[0] == "status" || args[0] == "switch" || args[0] == "branch" || isGitMergeArgs(args) {
+						if slices.Contains(args, "status") || args[0] == "switch" || args[0] == "branch" || isGitMergeArgs(args) {
 							t.Fatalf("refused merge attempted status or mutation: %v", args)
 						}
 						return nil, nil, false
@@ -137,7 +138,7 @@ func TestImplMergeOccupiedRootRechecksBeforeSwitch(t *testing.T) {
 		if args[0] == "switch" || args[0] == "branch" || isGitMergeArgs(args) {
 			t.Fatalf("merge attempted mutation after another worker arrived: %v", args)
 		}
-		if args[0] == "status" {
+		if slices.Contains(args, "status") {
 			statuses++
 			if before != nil {
 				t.Fatal("status ran after occupancy changed")
@@ -171,7 +172,7 @@ func TestImplMergeOccupiedRootInspectionFailsClosed(t *testing.T) {
 			root, source := mergeFixture(t, "develop")
 			reads, statuses := 0, 0
 			runner := mergeInterceptRunner{intercept: func(ctx context.Context, root string, args []string) ([]byte, error, bool) {
-				if args[0] == "status" {
+				if slices.Contains(args, "status") {
 					statuses++
 				}
 				if args[0] == "switch" || args[0] == "branch" || isGitMergeArgs(args) {

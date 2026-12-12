@@ -1,6 +1,7 @@
 package wsdoc
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -124,4 +125,36 @@ func TestTicketInventoryMatchesFreshScanAndSkipsRereads(t *testing.T) {
 	mustWrite(t, root, board+"idea/260504-idea-demo.md", "---\ntitle: Idea2\n---\n# Idea\n")
 	step("racy write", 1)
 	step("racy write again", 1)
+}
+
+func TestTicketCacheEvictionMetadataBounded(t *testing.T) {
+	ticketCache.Lock()
+	savedDirs, savedOrder, savedSeq, savedEpoch := ticketCache.dirs, ticketCache.order, ticketCache.seq, ticketCache.stripEpoch
+	ticketCache.dirs = map[string]map[string]ticketCacheEntry{}
+	ticketCache.order = map[string]uint64{}
+	ticketCache.Unlock()
+	t.Cleanup(func() {
+		ticketCache.Lock()
+		defer ticketCache.Unlock()
+		ticketCache.dirs, ticketCache.order, ticketCache.seq, ticketCache.stripEpoch = savedDirs, savedOrder, savedSeq, savedEpoch
+	})
+	for i := 0; i < 1000; i++ {
+		if _, _, err := scanStatusEntries("/unused", fmt.Sprintf("/unused/dir-%d", i), "todo", nil, false); err != nil {
+			t.Fatal(err)
+		}
+		ticketCache.Lock()
+		// Every directory-indexed map must obey the same bound, including
+		// eviction metadata; checking only cached payloads misses tombstones.
+		state := reflect.ValueOf(&ticketCache).Elem()
+		for f := 0; f < state.NumField(); f++ {
+			field := state.Field(f)
+			if field.Kind() == reflect.Map && field.Len() > maxTicketCacheDirs {
+				t.Errorf("%s grew to %d entries", state.Type().Field(f).Name, field.Len())
+			}
+		}
+		ticketCache.Unlock()
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
 }

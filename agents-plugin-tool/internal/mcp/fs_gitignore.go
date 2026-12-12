@@ -285,6 +285,7 @@ func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 type fsWalkOptions struct {
 	// maxDepth bounds glob descent; zero preserves unrestricted traversal.
 	maxDepth                   int
+	denied                     func(string) bool
 	protectionErr              error
 	deadline                   time.Time
 	now                        func() time.Time

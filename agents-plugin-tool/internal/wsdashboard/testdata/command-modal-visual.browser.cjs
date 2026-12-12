@@ -91,7 +91,7 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await control('visual-stream', { rid: cfg.miniA, text: 'Streaming read-only context lookup' });
       await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
       const frame = await miniFrame();
-      await frame.locator('.d-turn:not([hidden])').first().waitFor();
+      await frame.locator('.turnline:not([hidden])').first().waitFor();
       const viewSelector = '#r-entries .doc-frame[data-srcdoc*="Read-only workspace context verified."]';
       // History frames mount only near the transcript viewport. Locate this
       // turn's document before scrolling so an older mounted view cannot win.

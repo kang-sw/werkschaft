@@ -54,12 +54,12 @@ export function mount(doc: Document, win: Window): () => void {
   function close(): void {
     win.clearTimeout(timer); win.clearTimeout(leaving);
     generation++;
-    if (active) {
+    if (active?.getAttribute("aria-describedby")?.split(/\s+/).includes(pop.id)) {
       const ids = (active.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== pop.id);
       if (ids.length) active.setAttribute("aria-describedby", ids.join(" ")); else active.removeAttribute("aria-describedby");
     }
     active = null;
-    pop.hidden = true;
+    if (!pop.hidden) pop.hidden = true;
   }
   // Focusout, Escape and pointer exit can all arrive for one frame reference.
   // Keep one cancellable close so an old signal cannot dismiss the next hover.
@@ -156,9 +156,28 @@ export function mount(doc: Document, win: Window): () => void {
   const visibility = (): void => { if (doc.hidden) close(); };
   // Stream updates invalidate endpoint previews; observing mutations needs no
   // layout, polling, or file access and ignores this popover's own writes.
+  // Drafts and composer decoration are not committed reference content. Walk
+  // ancestors because typing commonly mutates a text node inside a pill.
+  const transient = (node: Node): boolean => {
+    let el = node.nodeType === 1 ? node as Element : node.parentElement;
+    for (; el; el = el.parentElement) {
+      if (el.matches(".wb-treply, [contenteditable], textarea, input") ||
+          [...el.classList].some(name => name.startsWith("bpc-")) ||
+          [...el.attributes].some(attr => attr.name.startsWith("data-bpc-"))) return true;
+    }
+    return false;
+  };
   const observer = new MutationObserver(records => {
     if (active && !active.isConnected) close();
-    if (records.some(r => r.type === "attributes" && r.target === doc.documentElement || (r.target.nodeType === 1 ? r.target as Element : r.target.parentElement)?.closest?.("#r-board, section.topic"))) {
+    if (records.some(r => {
+      if (r.type === "attributes" && r.target === doc.documentElement) return true;
+      if (transient(r.target)) return false;
+      const el = r.target.nodeType === 1 ? r.target as Element : r.target.parentElement;
+      if (!el?.closest("#r-board, section.topic")) return false;
+      // Composer/pill insertion and removal may be reported on the board itself.
+      const changed = [...r.addedNodes, ...r.removedNodes];
+      return r.type !== "childList" || !changed.length || changed.some(node => !transient(node));
+    })) {
       cache.clear();
       if (!active || !active.isConnected) close();
     }

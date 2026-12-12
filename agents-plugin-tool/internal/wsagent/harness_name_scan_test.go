@@ -163,7 +163,7 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsagent/hosted_plugins.go", "${CLAUDE_PLUGIN_ROOT}", 2, classExternal, "the root placeholder shipped manifests carry", "TestHostedPluginEnvironmentUsesNativeTemplatePaths"),
 		site("internal/wsagent/record.go", `json:"agy_bypass,omitempty"`, 1, classPersisted, "Record.AgyBypass, a persisted record member older daemons wrote", "TestAgyBypassScopeAndLegacyRecordRewrite"),
 		site("internal/wsagent/registration.go", "BackendPi", 1, classPersisted, "legacy Pi permission values accepted on reads and ignored at launch", "TestPermissionModesLegacyFallback"),
-		site("internal/wsagent/spawn_live.go", "pi:", 4, classPersisted, "the live agent id prefix of a Pi child row in snapshots written by older daemons", "TestAgentSpawnHostedWorkerRows"),
+		site("internal/wsagent/spawn_live.go", "pi:", 1, classPersisted, "the live agent id prefix of a Pi child row in snapshots written by older daemons, including bounded reseed selection and omission", "TestAgentSpawnHostedWorkerRows", "TestSeedSpawnRowsOverCapSelectionAndWake", "TestSeedSpawnRowsKnownIntermediateProtectsOmittedAncestor"),
 	)
 
 	// internal/mcp

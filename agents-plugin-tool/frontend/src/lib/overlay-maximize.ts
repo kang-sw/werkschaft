@@ -1,3 +1,4 @@
+import { inOverlayDraft, changedElements } from "./overlay-mutations.ts";
 import type { Descriptor, Hooks, OverlayRouter } from "./overlay-protocol.ts";
 type Request = (d: Descriptor, hooks?: Hooks) => ReturnType<OverlayRouter["request"]>;
 /** Observe existing owners rather than copy live editors, frames or videos. */
@@ -6,8 +7,10 @@ export function installMaximizeAdapter(win: Window, request: Request) {
   let handle: ReturnType<Request> | null = null;
   let closing = false;
   const doc = win.document;
+  const selector = ".bcard[data-max]:not([data-float]), section.topic[data-max], .entry-panel[data-max], .fpane[data-max], .gwin-back:not([hidden])";
+  const owners = ".bcard, section.topic, .entry-panel, .fpane, .gwin-back";
   const sync = () => {
-    const sheet = doc.querySelector<HTMLElement>(".bcard[data-max]:not([data-float]), section.topic[data-max], .entry-panel[data-max], .fpane[data-max], .gwin-back:not([hidden])");
+    const sheet = doc.querySelector<HTMLElement>(selector);
     if (sheet && !handle && !closing) {
       handle = request({ kind: "frame-expand" }, {
         opened() { win.dispatchEvent(new Event("wsoverlayopened")); },
@@ -23,7 +26,17 @@ export function installMaximizeAdapter(win: Window, request: Request) {
       const old = handle; handle = null; old.close();
     }
   };
-  const observer = new MutationObserver(sync);
+  const observer = new MutationObserver(records => {
+    const relevant = records.some(record => {
+      if (record.type === "attributes") {
+        return record.target.nodeType === 1 && (record.target as Element).matches(owners);
+      }
+      if (record.type !== "childList" || inOverlayDraft(record.target)) return false;
+      return changedElements(record).some(el => !inOverlayDraft(el) &&
+        (el.matches(selector) || (!/^(SPAN|BR|BUTTON|INPUT|TEXTAREA)$/.test(el.tagName) && !!el.querySelector(selector))));
+    });
+    if (relevant) sync();
+  });
   observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-max", "data-float", "hidden"] });
   sync();
 }

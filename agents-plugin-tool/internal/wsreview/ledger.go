@@ -84,6 +84,17 @@ func LedgerPath(root string) string {
 	return filepath.Join(root, "ai-docs", ledgerFileName)
 }
 
+// ParseEntries returns every matching entry in file order, skipping comments and malformed lines.
+func ParseEntries(content string) []Entry {
+	var entries []Entry
+	for _, line := range strings.Split(content, "\n") {
+		if m := entryLineRE.FindStringSubmatch(line); m != nil {
+			entries = append(entries, Entry{Base: m[1], Head: m[2], Verdict: m[3], Ref: m[4]})
+		}
+	}
+	return entries
+}
+
 // ParseLatest scans content top to bottom and returns the last line that
 // matches entryLineRE, keeping the running last match rather than stopping
 // at the first. Lines that don't match — comments, banners, blank lines, or
@@ -191,22 +202,15 @@ func Frontier(root string) (Entry, bool, error) {
 // requirement is block-only, since the release gate's forcing function
 // blocks promotion on an unresolved *blocking* finding only.
 func Append(root string, e Entry) error {
-	if !shaLikeRE.MatchString(e.Base) {
-		return fmt.Errorf("review ledger append: Base is not SHA-shaped: %q", e.Base)
-	}
-	if !shaLikeRE.MatchString(e.Head) {
-		return fmt.Errorf("review ledger append: Head is not SHA-shaped: %q", e.Head)
-	}
-	switch e.Verdict {
-	case VerdictPass, VerdictConcern, VerdictBlock, VerdictRouted, VerdictBootstrap:
-	default:
-		return fmt.Errorf("review ledger append: unknown verdict: %q", e.Verdict)
-	}
-	if e.Verdict == VerdictBlock && strings.TrimSpace(e.Ref) == "" {
-		return fmt.Errorf("review ledger append: verdict %q requires a non-empty Ref (routed ticket stem)", VerdictBlock)
-	}
-	if e.Ref != "" && !refShapeRE.MatchString(e.Ref) {
-		return fmt.Errorf("review ledger append: Ref must not contain whitespace or newlines: %q", e.Ref)
+	unlock := lockLedger(context.Background(), root)
+	defer unlock()
+	return appendLocked(root, e)
+}
+
+// appendLocked requires the ledger lock; all physical writes converge here.
+func appendLocked(root string, e Entry) error {
+	if err := ValidateEntry(e); err != nil {
+		return err
 	}
 
 	path := LedgerPath(root)
@@ -236,6 +240,29 @@ func Append(root string, e Entry) error {
 	if _, err := f.WriteString(out); err != nil {
 		return fmt.Errorf("write review ledger %s: %w", path, err)
 	}
+	return nil
+}
+
+// ValidateEntry checks the append grammar without touching the ledger.
+func ValidateEntry(e Entry) error {
+	if !shaLikeRE.MatchString(e.Base) {
+		return fmt.Errorf("review ledger append: Base is not SHA-shaped: %q", e.Base)
+	}
+	if !shaLikeRE.MatchString(e.Head) {
+		return fmt.Errorf("review ledger append: Head is not SHA-shaped: %q", e.Head)
+	}
+	switch e.Verdict {
+	case VerdictPass, VerdictConcern, VerdictBlock, VerdictRouted, VerdictBootstrap:
+	default:
+		return fmt.Errorf("review ledger append: unknown verdict: %q", e.Verdict)
+	}
+	if e.Verdict == VerdictBlock && strings.TrimSpace(e.Ref) == "" {
+		return fmt.Errorf("review ledger append: verdict %q requires a non-empty Ref (routed ticket stem)", VerdictBlock)
+	}
+	if e.Ref != "" && !refShapeRE.MatchString(e.Ref) {
+		return fmt.Errorf("review ledger append: Ref must not contain whitespace or newlines: %q", e.Ref)
+	}
+
 	return nil
 }
 
@@ -277,6 +304,8 @@ func Bootstrap(ctx context.Context, root string) (Entry, bool, error) {
 
 // BootstrapWith is Bootstrap resolving HEAD through runner.
 func BootstrapWith(ctx context.Context, runner wsgit.Runner, root string) (Entry, bool, error) {
+	unlock := lockLedger(ctx, root)
+	defer unlock()
 	existing, found, err := Read(root)
 	if err != nil {
 		return Entry{}, false, err
@@ -292,7 +321,7 @@ func BootstrapWith(ctx context.Context, runner wsgit.Runner, root string) (Entry
 	head := strings.TrimSpace(string(out))
 
 	entry := Entry{Base: head, Head: head, Verdict: VerdictBootstrap}
-	if err := Append(root, entry); err != nil {
+	if err := appendLocked(root, entry); err != nil {
 		return Entry{}, false, err
 	}
 	return entry, true, nil
