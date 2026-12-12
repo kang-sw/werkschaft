@@ -8,7 +8,7 @@ const init = source.match(/\n  function shFrameInit\(\) \{[\s\S]*?\n  \}\n  \/\/
 const c = vm.createContext({console});
 vm.runInContext(`
 var reads = [], writes = [], posts = [], frames = new Map(), seq = 0, observers = [], listeners = {}, attrs = {};
-var menus = [], dialogs = [], overlays = [], overlaySelectors = [], toastNodes = [], scenery = [], shHidden = false, shTrackerRev = null;
+var backdrops = [], menus = [], dialogs = [], overlays = [], overlaySelectors = [], toastNodes = [], scenery = [], shHidden = false, shTrackerRev = null;
 var toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }};
 var header = {innerHTML: "head", offsetHeight: 40};
 Object.defineProperty(header, "offsetHeight", {get: function () { reads.push("height"); return 40; }});
@@ -31,11 +31,12 @@ var location = {origin: "http://localhost", hash: ""}, history = {};
 function region() { return header; }
 function $() { return null; }
 function q(sel) {
+  if (sel === ".ssu-back") return backdrops;
   if (sel === "dialog[open]") return dialogs;
   if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return menus;
   if (sel === ".gal-plus[data-scenery]") return scenery;
   overlaySelectors.push(sel);
-  return overlays;
+  return sel.includes(".ssu-back.open") ? overlays.concat(backdrops.filter(el => el.open)) : overlays;
 }
 function shPost(kind, m) { posts.push([kind, m]); }
 ` + init + '\nshFrameInit(); flush();', c);
@@ -235,39 +236,48 @@ for (const mode of ['absent', false, true]) {
   }
 }
 
-// Session telemetry modal: its backdrop opens by a class toggle. Only that
-// backdrop's class is observed; unrelated class churn queues nothing.
+// Route class mutations through the registered filters, including any
+// subtree watches. A second open reuses the same node without appending it.
 {
-  const bodyChildren = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.childList && !opts.subtree));
-  assert.ok(bodyChildren, 'body child-list observer exists');
-  const modalObs = c.observers.find(o => o.nodes.length === 0 || o.nodes.every(([, opts]) => opts && opts.attributeFilter && opts.attributeFilter.length === 1 && opts.attributeFilter[0] === 'class'));
-  assert.ok(modalObs, 'modal class observer exists');
-  run('flush(); reads = []; writes = [];');
-  const back = {getClientRects: () => [{}]};
-  run('overlays = [];');
-  c.overlays.push(back);
-  bodyChildren.fn([]); // the modal is appended to body
-  run('flush();');
-  const watched = modalObs.nodes.find(([n]) => n === back);
-  assert.ok(watched, 'the appended .ssu-back is observed');
-  assert.deepEqual(Array.from(watched[1].attributeFilter), ['class']);
-  assert.equal(watched[1].subtree, undefined, 'only the backdrop itself, no subtree');
-  bodyChildren.fn([]); run('flush();');
-  assert.equal(modalObs.nodes.filter(([n]) => n === back).length, 1, 'a backdrop is bound once');
-  // Unrelated class churn never reaches post: the body attribute observer has no class filter.
-  const bodyAttr = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter));
-  assert.ok(!Array.from(bodyAttr.nodes.find(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter)[1].attributeFilter).includes('class'));
-  assert.equal(c.frames.size, 0, 'nothing queued by unrelated class changes');
-  // Open: the class toggle schedules one post whose dim is the backdrop alpha.
-  modalObs.fn([]); modalObs.fn([]);
-  assert.equal(c.frames.size, 1, 'open toggle schedules one frame');
-  run('flush();');
-  assert.equal(run('posts[posts.length - 1][1].dim'), 0.5, 'open .ssu-back dims the shell');
-  assert.ok(Array.from(c.overlaySelectors).some(s => s.includes('.ssu-back.open')), 'dim() queries .ssu-back.open');
-  // Close: the backdrop leaves the open set, dim clears.
-  run('overlays = [];');
-  modalObs.fn([]); run('flush();');
-  assert.equal(run('posts[posts.length - 1][1].dim'), 0, 'closing clears the dim');
+  const body = c.doc.body;
+  const row = {nodeType: 1, parentNode: body, matches: () => false};
+  const back = {nodeType: 1, parentNode: body, matches: s => s === '.ssu-back', getClientRects: () => [{}], open: false};
+  const child = {parentNode: back};
+  function changeClass(target) {
+    for (const observer of c.observers) {
+      if (observer.nodes.some(([node, opts]) => {
+        if (!opts.attributes || (opts.attributeFilter && !opts.attributeFilter.includes('class'))) return false;
+        for (let el = target; el; el = opts.subtree && el.parentNode) if (el === node) return true;
+        return false;
+      })) observer.fn([{type: 'attributes', target, attributeName: 'class'}]);
+    }
+  }
+  c.backdrops.push(back);
+  bodyChildObserver.fn([{addedNodes: [row, back], removedNodes: []}]);
+  run('flush(); posts = []; reads = []; overlaySelectors = [];');
+  function churn() {
+    for (let i = 0; i < 50; i++) {
+      changeClass(row);
+      changeClass(child);
+    }
+    assert.equal(c.frames.size, 0, 'unrelated classes schedule no layout');
+    run('flush();');
+    assert.equal(c.overlaySelectors.length, 0, 'no dim query');
+    assert.equal(c.reads.length, 0, 'no geometry or style reads');
+    assert.equal(c.posts.length, 0, 'no shell messages');
+  }
+  churn();
+  for (const open of [true, false, true, false]) {
+    back.open = open;
+    changeClass(back);
+    changeClass(back);
+    assert.equal(c.frames.size, 1, 'backdrop changes coalesce');
+    run('flush();');
+    assert.deepEqual(Array.from(c.posts, ([kind, data]) => [kind, data.dim]), [['layout', open ? .5 : 0]]);
+    assert.deepEqual(Array.from(c.reads), open ? ['style'] : [], 'only an open backdrop needs style');
+    run('posts = []; reads = []; overlaySelectors = [];');
+    churn();
+  }
 }
 
 console.log('shell post layout: cached header, closed-overlay fast path, frame coalescing and open/close geometry passed');

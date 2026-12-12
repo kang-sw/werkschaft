@@ -545,23 +545,25 @@
         if (top) new MutationObserver(queueHead).observe(top, { subtree: true, childList: true, attributes: true, characterData: true });
         mo.observe(root, { attributes: true, attributeFilter: ["style", "data-pincol"] });
         mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
+        // Telemetry appends a single backdrop directly to body and reuses
+        // it. Observe its class without subscribing to other class changes.
+        function watchBackdrop(el) {
+          mo.observe(el, { attributes: true, attributeFilter: ["class"] });
+        }
+        q(".ssu-back").forEach(watchBackdrop);
         // A second observe() of the same node on one observer replaces its
         // options, so the body's direct children (a popover appended already
         // shown) need their own observer.
-        new MutationObserver(function () { bindToastObserver(); bindModalBack(); queue(); }).observe(doc.body, { childList: true });
-        bindToastObserver();
-        // The session telemetry modal opens by a class toggle, which the
-        // body's open/hidden filter misses; watch only that backdrop's class
-        // (not every class change on the page).
-        var modalObserver = new MutationObserver(queue);
-        function bindModalBack() {
-          q(".ssu-back").forEach(function (el) {
-            if (el.__wsDimBound) return;
-            el.__wsDimBound = true;
-            modalObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+        new MutationObserver(function (records) {
+          records.forEach(function (record) {
+            record.addedNodes.forEach(function (el) {
+              if (el.nodeType === 1 && el.matches(".ssu-back")) watchBackdrop(el);
+            });
           });
-        }
-        bindModalBack();
+          bindToastObserver();
+          queue();
+        }).observe(doc.body, { childList: true });
+        bindToastObserver();
       }
       window.addEventListener("resize", queueHead);
       window.addEventListener("scroll", function () { send("scroll", { y: Math.round(window.scrollY) }); });
