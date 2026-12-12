@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -958,6 +959,7 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 		OnExit:       onExit,
 		AuditChannel: true,
 	})
+	opts.PrepareLaunch = dashboardHolderLaunch(dir, logw, opts)
 	coreManager, err := wsholdergo.NewManager(opts)
 	if err != nil {
 		panic(err)
@@ -981,10 +983,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		if err != nil {
 			return err
 		}
-		if strict {
-			return wsdashboard.SpawnDetachedStrict(exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir)
-		}
-		return wsdashboard.SpawnDetached(exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir)
+		return wsdashboard.SpawnDetachedContext(ctx, exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir, strict)
 	}
 	prepare := func(args []string) (func(bool) error, error) {
 		exe, err := candidate()
@@ -1052,7 +1051,7 @@ func serveDashboard(server *mcp.Server) {
 	var contentHash string
 	if exe, err := os.Executable(); err == nil {
 		buildTime = wsdashboard.ExecutableBuildTime(exe)
-		contentHash = wsdashboard.ExecutableContentHash(exe)
+		contentHash, _ = hashExecutableWithStableInfo(exe)
 	}
 	ctx := context.Background()
 	candidate := func() (string, error) {
@@ -1060,11 +1059,13 @@ func serveDashboard(server *mcp.Server) {
 		if err != nil {
 			return "", err
 		}
-		exe, err = wsdashboard.DaemonExecutable(exe, dir)
-		if err != nil {
-			return "", err
+		if runtime.GOOS != "windows" {
+			exe, err = wsdashboard.DaemonExecutable(exe, dir)
+			if err != nil {
+				return "", err
+			}
 		}
-		return wsdashboard.LaunchExecutable(exe, dir)
+		return wsdashboard.LaunchCandidate(exe, dir)
 	}
 	spawn, prepare := dashboardStarters(ctx, dir, candidate, false)
 	startDashboard(ctx, settings, dir, buildTime, contentHash, spawn, prepare, os.Stderr)

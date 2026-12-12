@@ -33,6 +33,9 @@ func (e *ErrHolderDraining) Error() string {
 }
 
 type EnsureOptions struct {
+	// PrepareLaunch binds an optional mutable launch path until the child proves
+	// its identity. Both Core and PTY go through this same bootstrap boundary.
+	PrepareLaunch                              func(context.Context) (ExecutableIdentity, func(), error)
 	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity

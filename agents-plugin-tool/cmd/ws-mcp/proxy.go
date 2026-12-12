@@ -321,7 +321,7 @@ func (h *proxyHost) applyLANChange(server *mcp.Server) {
 			if err != nil {
 				return "", err
 			}
-			return wsdashboard.LaunchExecutable(exe, h.dir)
+			return wsdashboard.LaunchCandidate(exe, h.dir)
 		}
 		spawn, prepare := dashboardStarters(ctx, h.dir, candidate, false)
 		outcome, err := wsdashboard.Ensure(ctx, wsdashboard.EnsureOptions{
@@ -573,17 +573,17 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	// come from an older launcher that holds the lock without the marker.
 	strict := *independent || *desktop
 	candidate := func() (string, error) {
-		if strict {
+		if strict && runtime.GOOS != "windows" {
 			return exe, nil
 		}
-		return wsdashboard.LaunchExecutable(exe, dir)
+		return wsdashboard.LaunchCandidate(exe, dir)
 	}
 	spawn, prepare := dashboardStarters(ctx, dir, candidate, strict)
 	opts := wsdashboard.EnsureOptions{
 		Dir:                 dir,
 		Version:             version,
 		BuildTime:           *buildTime,
-		ContentHash:         wsdashboard.ExecutableContentHash(exe),
+		ContentHash:         wsdashboard.StartupExecutableHash(exe),
 		Replace:             *replace,
 		BelowFloor:          *belowFloor,
 		SpawnBeforeShutdown: true,
