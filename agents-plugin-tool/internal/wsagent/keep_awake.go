@@ -35,15 +35,15 @@ func newKeepAwake(opts Options) *wsawake.Core {
 }
 
 // ReloadGlobalConfig rereads the runner's global settings that change at
-// runtime: keep-awake and provider settings. The daemon calls it once its
-// endpoint is published and after every invalidation (an MCP config.tune
-// set or reset, a dashboard settings write). The read and the publish are
-// one serialized step, so of overlapping reloads the last read wins, and a
-// change applies at once to turns already running.
+// runtime, once after endpoint publication and after each invalidation.
+// Serialize reads through publication so a slower reload cannot roll back
+// a newer one. Keep-awake applies to live turns immediately. Instructions
+// affect status immediately and take effect at the next natural setup.
 func (r *Runner) ReloadGlobalConfig() {
-	r.awakeReloadMu.Lock()
-	defer r.awakeReloadMu.Unlock()
+	r.globalReloadMu.Lock()
+	defer r.globalReloadMu.Unlock()
 	r.awake.SetEnabled(r.readKeepAwake())
+	r.reloadHarnessInstructions()
 	r.reloadProviderConfig()
 }
 

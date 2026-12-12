@@ -551,13 +551,16 @@ type Runner struct {
 	expiryOnce sync.Once
 	expiry     time.Duration
 	// awake holds the idle-sleep assertion while live turns run and
-	// agent.keep_awake_during_turns is on (keep_awake.go); awakeReloadMu
-	// serializes the setting's read with its publish.
-	awake         *wsawake.Core
-	awakeReloadMu sync.Mutex
-	quit          chan struct{}
-	wg            sync.WaitGroup
-	once          sync.Once
+	// agent.keep_awake_during_turns is on (keep_awake.go).
+	awake *wsawake.Core
+	// globalReloadMu serializes global reads through publication. Setup and
+	// status only need the last immutable instruction snapshot.
+	globalReloadMu sync.Mutex
+	instructions   atomic.Pointer[instructionSnapshot]
+	daemonNonce    string
+	quit           chan struct{}
+	wg             sync.WaitGroup
+	once           sync.Once
 	// summaryMu only guards the two maps below, briefly; it is never held
 	// across another lock or I/O (summaryLock, setSummaryOwner,
 	// summaryOwner). summaryLocks holds one mutex per reply-id, created

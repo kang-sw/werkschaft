@@ -283,6 +283,9 @@ type Record struct {
 	// admitted (AdmitCompletion), at most acceptedEventsCap: they keep a
 	// replayed notice out once its inbox entry has been drained and trimmed.
 	AcceptedEvents []string `json:"accepted_events,omitempty"`
+	// AppliedInstructions is immutable across Record copies. Replace only
+	// on confirmed setup or continuity, and check identity before use.
+	AppliedInstructions *AppliedInstructions `json:"applied_instructions,omitempty"`
 	// ExecCutoverHolder is the holder of a process started under the exec
 	// cutover (exec_cutover.go). A rejoin restores the cutover only when the
 	// holder it attaches is this one, so a process an older daemon started
