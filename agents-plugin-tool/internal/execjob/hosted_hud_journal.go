@@ -148,6 +148,10 @@ func (h *Hosted) hudTouchLocked(j *hostedJob) bool {
 		return false
 	}
 	s := h.summaryLocked(j)
+	// Argv is immutable after admission. Comparison needs only the row's
+	// command, avoiding a retained, uncharged displayCommand join of argv.
+	// Wire snapshots still use summaryLocked's complete display command.
+	s.Command = j.row.Command
 	if j.hudSummary != nil && *j.hudSummary == s {
 		return false
 	}
