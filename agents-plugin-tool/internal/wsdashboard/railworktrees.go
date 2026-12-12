@@ -23,7 +23,8 @@ import (
 // rail starts to show between those reads (a session registered in it) is
 // read on its own at once; the others keep their lists. One goroutine runs
 // every read, so a burst of refresh requests never runs git concurrently.
-// With no viewer a render shows the lists last read, and reads nothing.
+// With no viewer page renders use cached lists. Hot squad membership may
+// separately request a coalesced one-shot background read.
 
 // railListRepoKey is the broker token the worktree lister wakes after a
 // read that changed a list; the rail streams depend on every token, so the
@@ -80,6 +81,8 @@ type railLister struct {
 	// directoryChanged observes only fields used by the remote directory.
 	// Like changed, it runs after releasing mu.
 	directoryChanged func()
+	// identityResolved observes newly learned legacy identity, outside mu.
+	identityResolved func()
 	// sweep runs before each full read, on the lister's goroutine and never
 	// under mu: the stored workspaces' own re-read (workspaceStore.sweep).
 	// It reports a change the rail shows. Nil sweeps nothing.
@@ -99,11 +102,17 @@ type railLister struct {
 	lastFull time.Time
 	lastRead time.Time
 	gates    map[string]gitReadGate
-	// wanted holds the repositories the last rail render showed, with the
-	// registrations of their sessions; pending the wanted ones not read yet.
-	wanted  map[string][]Registration
-	pending map[string]bool
-	repos   map[string]railRepo
+	readAt   map[string]time.Time // completed list freshness, independent of probe success
+	// wanted is the union of pageWanted and squadWanted. Only the latter
+	// may schedule reads without viewers. Unresolved identities are bounded
+	// by the projection membership and discovered on the same worker.
+	pageWanted       map[string][]Registration
+	squadWanted      map[string][]Registration
+	identities       map[string]Registration
+	unresolvedWanted map[string]Registration
+	wanted           map[string][]Registration
+	pending          map[string]bool
+	repos            map[string]railRepo
 	// reading holds the repositories the goroutine is reading now: a render
 	// that lands meanwhile (a second stream opening) waits for that read
 	// rather than queuing the repository again.
@@ -121,6 +130,7 @@ func newRailLister(read func(string, []Registration) (RepoWorktrees, error), cha
 		now:      time.Now,
 		probe:    gitMetadataStamp,
 		gates:    map[string]gitReadGate{},
+		readAt:   map[string]time.Time{},
 		changed:  changed,
 		stop:     stop,
 		wake:     make(chan struct{}, 1),
@@ -212,6 +222,7 @@ func (l *railLister) reread(repo string) {
 			directoryChanged = true
 			delete(l.repos, key)
 			delete(l.gates, key)
+			delete(l.readAt, key)
 		}
 		return
 	}
@@ -296,6 +307,19 @@ func (l *railLister) lists(wanted map[string][]Registration) map[string]railRepo
 	if l == nil {
 		return nil
 	}
+	return l.updateWanted(wanted, nil, false)
+}
+
+// squadLists keeps hot membership alive independently of page renders and asks
+// the existing background worker for one coalesced read, even without viewers.
+func (l *railLister) squadLists(wanted map[string][]Registration, unresolved []Registration) map[string]railRepo {
+	if l == nil {
+		return nil
+	}
+	return l.updateWanted(wanted, unresolved, true)
+}
+func (l *railLister) updateWanted(wanted map[string][]Registration, unresolved []Registration, squad bool) map[string]railRepo {
+
 	directoryChanged := false
 	l.mu.Lock()
 	defer func() {
@@ -304,6 +328,38 @@ func (l *railLister) lists(wanted map[string][]Registration) map[string]railRepo
 			l.directoryChanged()
 		}
 	}()
+	if squad {
+		l.squadWanted = wanted
+	} else {
+		l.pageWanted = wanted
+	}
+	if l.identities == nil {
+		l.identities = map[string]Registration{}
+	}
+	if squad {
+		nextUnknown := map[string]Registration{}
+		for _, reg := range unresolved {
+			nextUnknown[reg.Project] = reg
+			old, had := l.unresolvedWanted[reg.Project]
+			if !had || old.GitCommonDir != reg.GitCommonDir {
+				l.identities[reg.Project] = reg
+			}
+		}
+		l.unresolvedWanted = nextUnknown
+		for path := range l.identities {
+			if _, ok := nextUnknown[path]; !ok {
+				delete(l.identities, path)
+			}
+		}
+	}
+	union := map[string][]Registration{}
+	for p, regs := range l.pageWanted {
+		union[p] = regs
+	}
+	for p, regs := range l.squadWanted {
+		union[p] = regs
+	}
+	wanted = union
 	out := make(map[string]railRepo, len(wanted))
 	next := make(map[string][]Registration, len(wanted))
 	missing := false
@@ -322,6 +378,7 @@ func (l *railLister) lists(wanted map[string][]Registration) map[string]railRepo
 			directoryChanged = true
 			delete(l.repos, key)
 			delete(l.gates, key)
+			delete(l.readAt, key)
 		}
 	}
 	for key := range l.pending {
@@ -330,14 +387,32 @@ func (l *railLister) lists(wanted map[string][]Registration) map[string]railRepo
 		}
 	}
 	l.wanted = next
-	if missing && l.viewers > 0 {
+	if (missing && l.viewers > 0) || (squad && l.squadPendingLocked()) || len(l.identities) > 0 {
 		signal(l.wake)
+		if !l.running && squad {
+			l.running = true
+			go l.run()
+		}
 	}
 	return out
 }
 
+// squadPendingLocked ignores page-only work when the last viewer closes.
+func (l *railLister) squadPendingLocked() bool {
+	if len(l.identities) > 0 {
+		return true
+	}
+	for root := range l.squadWanted {
+		if l.pending[root] {
+			return true
+		}
+	}
+	return false
+}
+
 // run is the lister's goroutine: it reads on each wake or interval while a
-// page watches, and ends once none does.
+// page watches, or for a squad one-shot. It ends when no viewer or
+// projection request remains.
 func (l *railLister) run() {
 	// The first wake of a run arms the interval from the last full read
 	// when it reads less than everything (a recent full read was kept).
@@ -357,11 +432,46 @@ func (l *railLister) run() {
 			l.mu.Unlock()
 		}
 		l.mu.Lock()
-		if l.viewers == 0 {
+		if l.viewers == 0 && !l.squadPendingLocked() {
 			l.running = false
 			l.mu.Unlock()
 			return
 		}
+		identities := l.identities
+		l.identities = map[string]Registration{}
+		l.mu.Unlock()
+		identityResolved := false
+		for _, reg := range identities {
+			// Resolve legacy registrations off every interactive read path.
+			_, known := squadIdentity(reg)
+			root := railRepoRoot(reg)
+			if !known {
+				identityResolved = true
+			}
+			worktreeMain(reg.Project)
+			if root != "" {
+				l.mu.Lock()
+				if l.squadWanted == nil {
+					l.squadWanted = map[string][]Registration{}
+				}
+				// Canonical root identity coalesces legacy discovery with
+				// page-driven pending, in-flight, and fresh completed reads.
+				if keys := railRepoKeys(l.wanted, root); len(keys) > 0 {
+					root = keys[0]
+				}
+				l.squadWanted[root] = append(l.squadWanted[root], reg)
+				l.wanted[root] = append(l.wanted[root], reg)
+				fresh := l.repos[root].Read && !l.readAt[root].IsZero() && l.now().Sub(l.readAt[root]) < l.interval
+				if !l.pending[root] && !l.reading[root] && !fresh {
+					l.pending[root] = true
+				}
+				l.mu.Unlock()
+			}
+		}
+		if identityResolved && l.identityResolved != nil {
+			l.identityResolved()
+		}
+		l.mu.Lock()
 		if wait := l.gap - l.now().Sub(l.lastRead); l.fresh && !l.lastRead.IsZero() && wait > 0 {
 			l.mu.Unlock()
 			select {
@@ -397,13 +507,27 @@ func (l *railLister) run() {
 		todo := map[string][]Registration{}
 		forced := map[string]bool{}
 		for repo, regs := range l.wanted {
+			if l.viewers == 0 {
+				if _, ok := l.squadWanted[repo]; !ok {
+					continue
+				}
+			}
 			if full || l.pending[repo] {
 				todo[repo] = regs
 				forced[repo] = force || l.pending[repo]
 				l.reading[repo] = true
 			}
 		}
-		l.pending = map[string]bool{}
+		for repo := range todo {
+			delete(l.pending, repo)
+		}
+		if !full && len(todo) > 0 && len(todo) == len(l.wanted) {
+			// A one-shot covering all wanted roots is also a full cache read;
+			// the first viewer shares it even while it is still in flight.
+			l.lastFull = l.now()
+			rearm = l.interval
+		}
+
 		l.mu.Unlock()
 		changed := false
 		directoryChanged := false
@@ -442,6 +566,14 @@ func (l *railLister) run() {
 				if !had || !reflect.DeepEqual(old, r) {
 					changed = true
 				}
+				if l.readAt == nil {
+					l.readAt = map[string]time.Time{}
+				}
+				if r.Read {
+					l.readAt[repo] = l.now()
+				} else {
+					delete(l.readAt, repo)
+				}
 				l.repos[repo] = r
 				l.gates[repo] = gate
 			}
@@ -464,6 +596,15 @@ func (l *railLister) run() {
 		}
 		if changed && l.changed != nil {
 			l.changed()
+		}
+		l.mu.Lock()
+		done := l.viewers == 0 && !l.squadPendingLocked()
+		if done {
+			l.running = false
+		}
+		l.mu.Unlock()
+		if done {
+			return
 		}
 	}
 }

@@ -724,6 +724,7 @@ type Daemon struct {
 	rail       *railLister
 	railMsgs   *railMessages
 	railInputs railInputCache
+	squad      squadState // the Squad Leader projection (squad.go)
 	// workspaces holds the stored workspaces, nil without them
 	// (workspaces.go); wsAdmission holds rejected unregistered workspaces
 	// (workspace_admission.go); pathHost is the machine whose rules read a

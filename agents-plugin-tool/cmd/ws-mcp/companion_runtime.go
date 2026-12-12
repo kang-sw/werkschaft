@@ -165,6 +165,9 @@ func (r *companionRuntime) Close() {
 		close(r.stopCh)
 	})
 	r.wg.Wait()
+	if d := r.liveDaemon(); d != nil {
+		d.SetSquadChanged(nil)
+	}
 }
 
 // IsHolderAlive reports whether holder currently names a live hosted

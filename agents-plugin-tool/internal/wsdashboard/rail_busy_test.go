@@ -163,12 +163,12 @@ func TestRailMarkupBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(region.HTML)
-	for _, want := range []string{`data-rid="par" data-asks="" data-busy="1" data-active="1" `, `data-rid="kid" data-asks="" data-busy="1" data-star=`} {
+	for _, want := range []string{`data-rid="par" data-asks="" data-busy="1" data-active="1"`, `data-rid="kid" data-asks="" data-busy="1"`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the rail lacks %s:\n%s", want, html)
 		}
 	}
-	if !strings.Contains(html, `data-rid="idle" data-asks="" data-star=`) || strings.Count(html, "data-busy") != 2 || strings.Count(html, "data-active") != 1 {
+	if !strings.Contains(html, `data-rid="idle" data-asks="">`) || strings.Count(html, "data-busy") != 2 || strings.Count(html, "data-active") != 1 {
 		t.Errorf("an idle row carries data-busy:\n%s", html)
 	}
 }

@@ -1,20 +1,25 @@
 package wsagent
 
+import "strings"
+
 // compactionAmbientState remembers directive values in the current context.
 // A fresh conversation (including daemon restore) starts with no known values.
 // Epoch changes discard them before the continuation prompt is constructed.
 type compactionAmbientState struct {
-	address        string
-	pendingAddress string
-	steerAddresses map[string]string
-	compactions    int
-	values         map[string]bool
-	pending        map[string]bool
-	steers         map[string]map[string]bool
+	squad, pendingSquad squadDelivery
+	address             string
+	pendingAddress      string
+	steerAddresses      map[string]string
+	compactions         int
+	values              map[string]bool
+	pending             map[string]bool
+	steers              map[string]map[string]bool
 }
 
 func (c *conv) compactionAmbientSteerQueued(id string) {
 	s := &c.compactionAmbient
+	// AmbientID queues cannot confirm squad delivery; next admission may repeat it.
+	s.pendingSquad = squadDelivery{}
 	// A completed turn requeues unaccepted steers without a receipt. Retain
 	// only IDs still in its durable or confirmed-steer queues, keeping the
 	// RAM mirror bounded.
@@ -116,10 +121,13 @@ func (c *conv) compactionAmbientBlock() string {
 	}
 	parallel := c.compactionAmbient.delta("parallel-worktree", c.parallelWorktree,
 		ParallelWorktreeDirective, parallelWorktreeInactiveDirective)
-	if address != "" && parallel != "" {
-		return address + "\n" + parallel
+	var lines []string
+	for _, line := range []string{address, parallel, c.squadBlock()} {
+		if line != "" {
+			lines = append(lines, line)
+		}
 	}
-	return address + parallel
+	return strings.Join(lines, "\n")
 }
 
 // compactionAmbientSettled commits only accepted input. A rejected steer or
@@ -127,6 +135,9 @@ func (c *conv) compactionAmbientBlock() string {
 func (c *conv) compactionAmbientSettled(sent bool) {
 	s := &c.compactionAmbient
 	if sent {
+		if s.pendingSquad.digest != "" {
+			s.squad = s.pendingSquad
+		}
 		if s.pendingAddress != "" {
 			s.address = s.pendingAddress
 		}
@@ -138,5 +149,6 @@ func (c *conv) compactionAmbientSettled(sent bool) {
 		}
 	}
 	s.pending = nil
+	s.pendingSquad = squadDelivery{}
 	s.pendingAddress = ""
 }

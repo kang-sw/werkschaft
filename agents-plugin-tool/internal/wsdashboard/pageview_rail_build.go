@@ -95,8 +95,35 @@ func buildRailView(sessions []railInput, repos map[string]railRepo, stored []sto
 	return buildRailViewWith(sessions, repos, stored, now, wsstate.Options{})
 }
 
-func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored []storedWorkspace, now time.Time, stateOpts wsstate.Options) RailView {
-	var view RailView
+// railMembership is the RAM-only grouping evidence shared by rail and squad.
+// A fallback remains visible on the rail but cannot confer a squad identity.
+type railMembership struct {
+	in               railInput
+	workspace, path  string
+	entry            railWorktreeEntry
+	resolved, pooled bool
+}
+type railMemberships struct {
+	byWS             map[string][]railMembership
+	repoOf, storedAt map[string]bool
+	listOf           map[string]string
+}
+
+func membershipRepo(key, list string, repos map[string]railRepo) railRepo {
+	if r, ok := repos[list]; ok {
+		return r
+	}
+	if r, ok := repos[key]; ok {
+		return r
+	}
+	for p, r := range repos {
+		if admissionPathKey(p) == admissionPathKey(key) {
+			return r
+		}
+	}
+	return railRepo{}
+}
+func groupRailMembership(sessions []railInput, repos map[string]railRepo, stored []storedWorkspace) railMemberships {
 	storedAt := map[string]bool{}
 	var folders []string
 	// One workspace per identity (admissionPathKey, case-folded on Windows),
@@ -120,11 +147,8 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 			folders = append(folders, p)
 		}
 	}
-	type member struct {
-		in  railInput
-		row RailRow
-	}
-	byWS := map[string][]member{}
+
+	byWS := map[string][]railMembership{}
 	repoOf := map[string]bool{}
 	// listOf is the repos key a workspace's sessions name (git's spelling of
 	// the root): that list was read with their registrations, so it carries
@@ -132,7 +156,6 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 	listOf := map[string]string{}
 	for _, in := range sessions {
 		reg := in.Session.Registration
-		row := railRow(in, reg.Live(now), now)
 		key := filepath.Clean(reg.Project)
 		if in.Repo != "" {
 			own := filepath.Clean(in.Repo)
@@ -144,11 +167,7 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 			if _, ok := byWS[key]; !ok {
 				byWS[key] = nil
 			}
-			if railPooled(repos[own], own, in.Session.Project) {
-				// Hidden, live or ended, and left out of every count; its
-				// repository still shows as it would without it.
-				continue
-			}
+
 		} else {
 			best := ""
 			for _, f := range folders {
@@ -162,17 +181,7 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 				key = canonical(key)
 			}
 		}
-		byWS[key] = append(byWS[key], member{in: in, row: row})
-		if row.Live {
-			view.Live++
-			view.CountPolicy += row.CountPolicy
-			if row.Approval != nil {
-				view.CountApproval++
-			}
-			if row.Hosted && !row.Stopped() && !row.Working && row.Subagents == 0 && row.runningAgents == 0 && row.BackgroundTasks == 0 && row.Approval == nil {
-				view.CountSleep++
-			}
-		}
+		byWS[key] = append(byWS[key], railMembership{in: in, workspace: key})
 	}
 	for _, w := range stored {
 		p := canonical(filepath.Clean(w.Path))
@@ -180,6 +189,70 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 			byWS[p] = nil
 			if w.Repo {
 				repoOf[p] = true
+			}
+		}
+	}
+	for key, members := range byWS {
+		repo := membershipRepo(key, listOf[key], repos)
+		for i := range members {
+			m := &members[i]
+			m.path = key
+			m.resolved = !repoOf[key]
+			if !repoOf[key] {
+				continue
+			}
+			m.pooled = railPooled(repos[filepath.Clean(m.in.Repo)], filepath.Clean(m.in.Repo), m.in.Session.Project)
+			project := filepath.Clean(m.in.Session.Project)
+			if repo.Read {
+				for _, e := range repo.Entries {
+					p := filepath.Clean(e.Path)
+					if railPathUnder(admissionPathKey(p), admissionPathKey(project)) && (!m.resolved || len(p) > len(m.path)) {
+						m.path, m.entry, m.resolved = p, e, true
+					}
+				}
+			}
+			if !m.resolved {
+				if railPathUnder(admissionPathKey(key), admissionPathKey(project)) && !m.in.Linked {
+					m.path = key
+				} else {
+					m.path = project
+				}
+				m.entry = railWorktreeEntry{Path: m.path}
+			}
+		}
+		byWS[key] = members
+	}
+	return railMemberships{byWS: byWS, repoOf: repoOf, storedAt: storedAt, listOf: listOf}
+}
+
+func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored []storedWorkspace, now time.Time, stateOpts wsstate.Options) RailView {
+	var view RailView
+	grouped := groupRailMembership(sessions, repos, stored)
+	storedAt, repoOf, listOf := grouped.storedAt, grouped.repoOf, grouped.listOf
+	type member struct {
+		in         railInput
+		row        RailRow
+		membership railMembership
+	}
+	byWS := map[string][]member{}
+	for key, ms := range grouped.byWS {
+		byWS[key] = nil
+		for _, m := range ms {
+			if m.pooled {
+				continue
+			}
+			in := m.in
+			row := railRow(in, in.Session.Registration.Live(now), now)
+			byWS[key] = append(byWS[key], member{in, row, m})
+			if row.Live {
+				view.Live++
+				view.CountPolicy += row.CountPolicy
+				if row.Approval != nil {
+					view.CountApproval++
+				}
+				if row.Hosted && !row.Stopped() && !row.Working && row.Subagents == 0 && row.runningAgents == 0 && row.BackgroundTasks == 0 && row.Approval == nil {
+					view.CountSleep++
+				}
 			}
 		}
 	}
@@ -226,18 +299,7 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 		// The list is picked by workspace identity: the one the sessions'
 		// registrations were read with, else the exact spelling, else one
 		// read under a spelling the stored one folds to.
-		repo, ok := repos[listOf[key]]
-		if !ok {
-			repo, ok = repos[key]
-		}
-		if !ok {
-			for p, r := range repos {
-				if admissionPathKey(p) == admissionPathKey(key) {
-					repo = r
-					break
-				}
-			}
-		}
+		repo := membershipRepo(key, listOf[key], repos)
 		entries := repo.Entries
 		if !repo.Read {
 			entries = nil
@@ -267,27 +329,7 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 			return a
 		}
 		for _, m := range members {
-			project := filepath.Clean(m.in.Session.Project)
-			best := ""
-			for _, e := range entries {
-				p := filepath.Clean(e.Path)
-				if railPathUnder(admissionPathKey(p), admissionPathKey(project)) && len(p) > len(best) {
-					best = p
-				}
-			}
-			var a *wtAcc
-			if best != "" {
-				for _, e := range entries {
-					if filepath.Clean(e.Path) == best {
-						a = addWT(e)
-						break
-					}
-				}
-			} else if railPathUnder(admissionPathKey(key), admissionPathKey(project)) && !m.in.Linked {
-				a = addWT(railWorktreeEntry{Path: key})
-			} else {
-				a = addWT(railWorktreeEntry{Path: project})
-			}
+			a := addWT(m.membership.entry)
 			m.row.settingsWorktree = a.wt.SettingsID()
 			if m.row.InSessionList() {
 				a.wt.Sessions = append(a.wt.Sessions, m.row)

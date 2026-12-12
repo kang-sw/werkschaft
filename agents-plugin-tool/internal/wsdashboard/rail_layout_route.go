@@ -117,7 +117,8 @@ func (d *Daemon) handleRailLayout(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: rail layout %s: %v\n", req.Op, err)
 	}
-	if answer.Changed {
+	if answer.Changed && err == nil {
+		d.squadDirty()
 		d.broker.wake(railListRepoKey)
 	}
 	reply := railLayoutReply{Applied: answer.Reason == "", Reason: answer.Reason, Gen: answer.Gen}

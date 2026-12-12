@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c4f3f492151fe167
 sage-review-completeness-reviewed: c4f3f492151fe167
+completed: 2026-12-13
 ---
 # Worktree Squad Leader and Favorite-Star Deprecation (Track A)
 
@@ -497,6 +498,31 @@ Acceptance and verification:
 - On w5090 iterate narrow tests, then build/test touched `wsmeta` and
   `wsdashboard` once with `-count=1`, plus tooling-wide compile/typecheck.
 
+### Result (7818ca48c9) - 2026-12-13
+
+Commits `84f436666a`, `75844bf69b`, `7818ca48c9` on `impl/develop/email-whiny-doozy` (base `a2e4eba9d7`).
+
+**Landed:**
+- **Projection spine (`84f436666a`):** `SquadView`/`SquadAttr`, `Daemon.SquadFor(replyID)` (RAM-only snapshot read), `Daemon.SetSquadChanged(fn)` (non-blocking, schedule-only hook), and `RailRow.SquadLeader`/`SquadEligible` (`wsdashboard/squad.go`, `pageview_rail_row.go`, `daemon.go`).
+- **Election and eligibility (`75844bf69b`, `7818ca48c9`):** each worktree's leader is the topmost eligible row in effective rail order (star descending, rank, pos), using clauses a–e (index membership, not Unlisted/mini/card-bound/support; not Agent and no parent; runner Lead with no Parent or CompanionRole; active_on/asleep/stopped, or Live(now) for non-hosted; top-level in layout; resolved worktree identity). Parallel Worktree Mode is never read. Election takes the min key over eligible candidates with indexed order ranks, so retained ended rows only contribute parent/lifecycle facts. The snapshot is atomic with a dirty flag and lazy rebuild. The earliest non-hosted liveness deadline triggers a rebuild on read, with no timer.
+- **Triggers (`75844bf69b`, `7818ca48c9`):** `sessionChanged` (filtered by a RAM-only squad fingerprint that excludes `HeartbeatAt` and includes the live bit), committed layout applies (`Changed && err == nil`) in `rail_layout_route.go` and `session_hire.go`, visibility changes, meaningful lister directory changes, and newly resolved legacy identities. Failed writes never notify. Hooks run outside the squad, index, layout and lister locks.
+- **Background identity resolution (`75844bf69b`):** `railworktrees.go` keeps the union of the page and projection wanted sets. Squad-only jobs run with no page open. Missing legacy repository evidence stays unresolved until the lister resolves it. `sessionChanged` stays RAM-only.
+- **Legacy star fold (`75844bf69b`, `7818ca48c9`):** `rail_layout.go` folds before move, detach or attach stores a group's order: `place(effectiveSeq(group))`, then clears that group's `Stars`. Attach folds its source group and the destination orphan settlement. It runs only when stars exist, so unchanged documents write nothing. The `layoutStars` refusal is removed. Legacy star, unstar and import ops, schema 1, and unknown JSON fields are retained.
+- **Tests:** `TestSquadEligibility`, `TestSquadElectionGroupsAndTail`, `TestSquadSerialRootIgnoresParallelToggle`, `TestSquadBackgroundResolutionAndWantedUnion`, `TestSquadHeartbeatDeadline`, `TestSquadTriggerHooks`, `TestSquadHookOutsideLocksAndNil`, `TestSquadFoldCompatibilityStores`, `TestSquadAttachFoldStores`, `TestSquadCrossGroupFoldPaths`, `TestSquadMinKeyEquivalent`, `TestSquadFingerprintRecord`, `TestSquadSessionFingerprint`, `TestSquadFingerprintHeartbeatResurrection`, `TestSquadRetainedElectionWork`, `TestRailLayoutFoldGroupMembers`. `meta_stores_test.go` now expects attach to clear folded stars.
+
+**Directional grade:** T0 for both the file and SQLite stores. Folded documents stay schema 1 and contain only order and stars, which an old reader can already represent as legacy unstar plus move. Raw-field codecs retain unknown fields (`rail_layout.go` file apply, SQLite patch, `wsmeta/live.go`). Fold fixtures pin the following sequence: `order[A,B]+stars[B]` shows B,A and elects B with zero writes; promoting A stores `order[A,B], stars[]` for that group only; the old reader shows A,B; an old-binary star of B followed by a new reopen elects B. A failed write emits no leadership notification.
+
+**Verification:** see the integrated run under Phase 3. Leaf runs: `go build ./...` and vet exited 0. Dashboard `Squad|RailLayout|Rail|RemoteDirectory|SessionPages`: 316 pass, 1 pre-existing skip (assets not built). wsmeta: 163 pass. After the repair: dashboard selector 407 pass/0 fail/1 skip, wsmeta 163 pass, and `-race -count=3 -run Squad` 384 pass. Warnings: 0.
+- Large-group work bound (5000 ended rows + 3 live leads): the old order scan needed 12,517,506 comparisons. The repaired election indexes 5,003 entries and evaluates 3 candidate keys.
+- Omitted: archive not landed. The archive landing-contract tests (fold clears shadowed stars, restore never re-adds folded stars, hard-pinned sessions stay unarchivable) and rail shadow/pagination interplay were not run. Reciprocal fold item 1 belongs to `261212-feat-session-index-hot-archive-buckets-and-lazy-load`.
+
+**Decisions:**
+- Pooled listed worktrees participate in squad membership and ambient context, while their rail rows stay hidden.
+- The projection reads the layout store's immutable RAM document and never hydrates history or spawns git.
+- Dirty is cleared before the build, so a concurrent change leaves the new snapshot dirty.
+- Unchanged list reads stay quiet: `directoryChanged` fires only on meaningful remote changes, and `identityResolved` covers newly learned identity. This preserves `TestRemoteDirectoryTracksCompletedRailReadsOnlyWhenChanged`.
+- The hiring outer lock may surround hook calls because hooks only schedule work.
+
 ### Phase 2: Rail badge, promotion and favorite cleanup
 
 Depends on Phase 1's landed projection. Replace favorite toggle/pins with the
@@ -525,6 +551,23 @@ Acceptance and verification:
 - On w5090 build frontend, run frontend verify, generate embedded assets and
   run touched `wsdashboard`/`wsi18n` suites once. Run rail VM/browser fixtures
   with `-tags browser`; missing Node/Playwright is omitted evidence, not pass.
+
+### Result (1ac42af2bf) - 2026-12-13
+
+Commits `4b44986bc0`, `1ac42af2bf` on `impl/develop/email-whiny-doozy`.
+
+**Landed:**
+- **Badge (`4b44986bc0`):** an always-visible 15×15 tonal primary `.sqb` chip with a `#i-squad-leader` crown, placed after `.rid` inside `.rl`. It renders only from the authoritative `RailRow.SquadLeader` (`data-squad-leader`, `data-squad-eligible`) in every worktree, regardless of Parallel Worktree Mode, and carries a localized tooltip. Page loads cannot move it.
+- **Promotion (`4b44986bc0`):** the row menu replaces the favorite toggle with `Promote to Squad Leader` / `분대장으로 올리기` (`.rmpromote`). It sends the existing `{op:"move", rid, before: <first live top-level row>}` with no new op or argument. Repeated and slot-0 promotions are no-ops that post nothing.
+- **Favorite cleanup (`4b44986bc0`):** removed star partitions, boundaries and UI from `rail.js`, `dashboard-rail.js`, `dashboard-rail-interactions.js`, `dashboard-rail-row-menu.js`, CSS and `dashboard.tmpl`. `data-stored-child` replaces `data-star-was`. `LAYOUT_REFUSALS.stars` (`js.rail.layout.stars`) is kept so an old server's `layoutStars` refusal rolls back with a toast. The legacy localStorage import is kept.
+- **i18n:** all 11 tables gain `rail.squad.leader`, `rail.squad.leader.title` and `js.rail.menu.promote_squad_leader`. `js.rail.menu.star`, `js.rail.menu.unstar` and `js.rail.starred` are removed. `rail.star` (referenced by a historical fixture) is retained.
+- **Tests (`1ac42af2bf`):** `TestRailRowMenuSquadPromotionScript` (real `rail.js` VM covering wording, payload, no-op, `layoutStars` and network rollback, keyboard, SSE badge handoff, and no retired star UI). `railJSCases` now covers the former star-boundary drops, `keyMove` and `restoreOp`. `TestRailSquadLeaderMarkup` covers 11 locales × 7 row states. `TestRailSquadLeaderTemplateScenarios` covers one session with Parallel Worktree Mode on and off, multiple worktrees with page-load immutability, hidden/closed transfer, and empty and all-ineligible groups. Browser fixtures `rail-session-row.browser.cjs`, `rail-row-meta.browser.cjs` and `rail-horizontal-scroll.test.cjs` cover narrow 200/260 px geometry, keyboard promotion and refusal rollback. `TestSquadLeaderI18nContracts` checks parity, exact wording, downstream-neutral tooltips and escaping.
+
+**Directional grade:** T0. The client uses only the existing `move` op. The server still accepts legacy star and unstar, and an old server's `stars` refusal rolls back.
+
+**Verification:** `npm run --prefix frontend verify`: 3221 pass, 0 warnings. Browser `Rail|Squad|Template` and wsi18n: see the integrated run under Phase 3. Captures: 12 Playwright PNGs (light and dark; 1280/760 rows and menu; narrow 200/260) were inspected: the chip is crisp and unclipped, and the menu shows the Korean wording. These came from the authorized fixture harness, not a live Werkschaft-Dev Electron session.
+
+**Decisions:** the chip sits after `.rid` so docked 216 px approval rows keep `.rid` and the 5 px `.hb` gap. The Go `RailRow.Starred`/`StarHidden` fields and the server legacy ops stay for mixed versions.
 
 ### Phase 3: Epoch-aware live ambient and shipped role guidance
 
@@ -578,6 +621,42 @@ Acceptance and verification:
   `python3 -m unittest discover agents-plugin-wsflow/tests` and package asset
   generation, `--check`, and `--inventory`; report expected generator skips.
 
+### Result (a7b3afe943) - 2026-12-13
+
+Commits `2c8cb2979d`, `a7b3afe943` on `impl/develop/email-whiny-doozy`.
+
+**Landed:**
+- **Renderer (`2c8cb2979d`):** `wsagent/squad.go` `RenderSquadBlock` is a pure, namespace-parametric function. It emits the leader, member and changed variants (with or without a previous leader, and label-only changes without `event`), the optional extension attrs, and escaped labels, using the locked Decision 6 wording. The digest excludes `event` and the previous leader, so an accepted change does not repeat.
+- **Epoch delivery (`2c8cb2979d`):** a per-conversation delivered digest lives in `compactionAmbientState` (`ambient_epoch.go`). It commits on `settled(true)` or a successful non-confirm Steer, is discarded on `AmbientID` queue paths, and resets on epoch (compaction restore or new process). No squad-specific receipt state exists.
+- **Live notifier (`squad_live.go`):** debounced and wired through `SetSquadChanged` in `cmd/ws-mcp` (`dashboard_runner.go`, `companion_runtime.go`, `companion_workspace.go`, `dashboard_session_records.go`; `Options.SquadContext`). It fans out only to resident ordinary leads and never calls `conv()`, wakes or unparks. Unsupported or failed steering leaves the digest unchanged, so the next admission re-renders.
+- **Runner-less guard (`a7b3afe943`):** `squadBlock` renders nothing when `c.r == nil`, as `session_address.go:37` does.
+- **Tests:** `TestSquadGolden` (default and custom namespace), `TestSquadUntrustedAndDigest`, `TestSquadExclusionAndResolution`, `TestSquadHotOperationCounts`, `TestSquadEpochAdmission` (1 at start, 0 unchanged, 1 per restore across multiple compactions, A→B immediate then 0), `TestSquadLiveCapabilities`, `TestSquadNotifierResidentFanoutAndStopDuringRound`, `TestSquadNotifierStop`, `TestSquadManualUnchanged`, `TestSquadAmbientRunnerHooksBeforeRegistration` (cmd/ws-mcp), `TestSquadAmbientProjectionOperationCounts` (wsdashboard).
+
+**Directional grade:** T0. The block is additive model-only ambient context, with no persisted schema or API change. No canonical `agents-plugin-wsflow/` resource changed, so the manifest and wsflow unittest steps did not apply.
+
+**Operation counts:** hot projection reads and unchanged admission or notification: 0 file operations, 0 process starts, 0 history hydrations. File-backed promotion: 1 before and 1 after the hook install.
+
+**Fresh-reader audit (emitted text):** the audit flagged "top active", peer discovery and action boundaries as ambiguous. These are intentional and owner-locked, so the wording is unchanged. Alternatives are emitted conditionally, never together. The lead workflow manual is unchanged, and `TestSquadManualUnchanged` asserts that.
+
+**Integrated verification (w5090, tested SHA `7818ca48c9`, covers all three phases):**
+- The frontend build and `generate-package-assets.py` exited 0 with 0 warnings. `go build ./...` and `go vet` over wsagent, wsdashboard, wsmeta, wsi18n and cmd/ws-mcp exited 0 with no output.
+- wsagent: 5146 pass, 1 fail, 4 skip. The failure, `TestCommonCodeHasNoHarnessNameBranch` (9 claude-import lines), fails identically at base `a2e4eba9d7`. The 18 "warning" text matches in the log are test names and log text, not compiler warnings.
+- wsagent race: `GOMAXPROCS=2 -race -count=5 -run 'Squad|Ambient|CompanionLive'` gave 405 pass, 0 fail.
+- cmd/ws-mcp unfiltered (`-timeout=60m`): 1289 pass, 0 fail, 5 skip. cmd/ws-mcp race (`-run 'Squad|Ambient|SessionAddress|Companion' -timeout=30m`): ok.
+- wsmeta: 163 pass (repair leaf at `7818ca48c9`).
+- wsi18n: 51 pass, 1 fail at `a7b3afe943`; its inputs are unchanged since. The failure, `TestEveryEnglishKeyIsUsed` (17 `conv.*` keys), fails identically at base.
+- wsdashboard non-browser unfiltered `-race` (`-timeout=60m`): no data races and 1 failure. `TestCSSInfiniteAnimationBudget` flags `dashboard-claude-import.css` `.ci-step-active .ci-step-dot`, a file this branch does not touch. Run alone it fails identically at base `a2e4eba9d7`, with or without generated assets. Squad race (`GOMAXPROCS=2 -race -count=5 -run Squad`): ok, 0 fail.
+- wsdashboard browser (`-tags browser`) ran paired with base `a2e4eba9d7` under the same w5090 load, with pattern `Rail|Squad|Dashboard|Layout|Appearance|Template|Band3|BgExec|Board|Session|Shell|Overview|Landing|FirstPaint|Titlebar` and `-skip TestBoardJSONMetricsBrowser`. Branch: 669 pass, 37 fail. Base: 650 pass, 37 fail.
+  - 35 failures are identical on both: Board*, SnapDeck*, SessionSwap*, Landing, ShellVanish, ParentSession, IdeShellPhase2, AppearanceFonts, Band3, and the rail fixtures already known to fail at base.
+  - Base-only failures: `TestBgExecMonitorBrowser` and `TestRailSessionRowBrowser`.
+  - Branch-only failures were rerun in isolation. `TestUnifiedTitlebarBrowser` passed 3/3 on both branch and base, so it failed only under load. `TestSessionSwapLoafBrowser` passed 6/10 on both branch and base, with the same `cjs:207` anchor drift. `TestBgExecMonitorBrowser` passed 1/3 on both. These are flakes that exist at base, not regressions.
+- Omitted: the unfiltered full browser run was stopped at 24 minutes and 585 passes, inside `TestBoardJSONMetricsBrowser` (a node metrics script with its own 35-minute budget, unrelated to this change). The targeted paired run replaced it.
+
+**Review:**
+- code-review-lite: 1 Important. Attach skipped the source-group star fold, so a cross-group attach could store a group order that still carried legacy stars. Repaired in `7818ca48c9` with `TestSquadAttachFoldStores` and `TestSquadCrossGroupFoldPaths`.
+- code-review-performance (medium): 1 Important. `buildSquad` ranked retained rows with `slices.Index` (O(N²) per large group), and activity-only `sessionChanged` invalidated the projection. Repaired in `7818ca48c9` with min-key election over indexed ranks and the squad fingerprint, covered by `TestSquadMinKeyEquivalent`, `TestSquadRetainedElectionWork` and `TestSquadSessionFingerprint`.
+- No Minor findings.
+
 ### Shared verification execution contract
 
 Routine Go/build/browser jobs use `ws/exec.locked(profile: "w5090",
@@ -603,3 +682,8 @@ warnings and skips before reporting pass, and report warning totals.
 Current ticket authoring checks are structural verification and content/intent
 review only. The implementation suites above are future acceptance criteria,
 not already-run implementation results.
+
+
+## Resolution (2026-12-13)
+
+Worktree Squad Leader landed on impl/develop/email-whiny-doozy (a2e4eba9d7..409de41b1c). It covers the per-worktree authoritative projection with a T0 legacy-star fold, the rail badge and menu promotion via the existing move op with the favorite UI retired, and epoch-aware model-only <ws:squad> ambient with live notification of resident leads.
