@@ -451,3 +451,50 @@ check('observer attributes', options, { attributes:true, subtree:true, attribute
 mutation(); discover(); check('attribute generation', reads, 7);
 `)
 }
+
+func TestViewKitSnapshotScrollerShortCircuitUnderNode(t *testing.T) {
+	runViewKit(t, `
+var styleReads = 0, geomReads = 0, originalStyle = win.getComputedStyle;
+win.getComputedStyle = function (el) { styleReads++; return originalStyle(el); };
+function instrumentGeom(el, sh, ch) {
+  el._sh = sh; el._ch = ch;
+  Object.defineProperty(el, 'scrollHeight', { get: function () { geomReads++; return this._sh; }, configurable: true });
+  Object.defineProperty(el, 'clientHeight', { get: function () { geomReads++; return this._ch; }, configurable: true });
+}
+var gal = body.add(new El('gal')); gal.className = 'gal-pbody'; gal.oy = 'auto';
+gal.classList = { contains: function (c) { return c === 'gal-pbody'; } };
+instrumentGeom(gal, 2000, 400);
+var card = gal.add(new El('card'));
+var bc = body.add(new El('bc')); bc.className = 'bc-body'; bc.oy = 'auto';
+bc.classList = { contains: function (c) { return c === 'bc-body'; } };
+instrumentGeom(bc, 1600, 300);
+var bcItem = bc.add(new El('bcItem'));
+instrumentGeom(bcol, 4000, 500);
+var rboard = bcol.add(new El('r-board'));
+var bItem = rboard.add(new El('bItem'));
+
+var k = viewKit(win);
+// 1) Before wbScrollOwner is set, ownsBody(p) is checked before scrollHeight/clientHeight.
+styleReads = 0; geomReads = 0;
+check('gal owner without forced geom', k.snapshot().scroller(card) === gal, true);
+check('ownsBody skips scrollHeight/clientHeight on first walk', geomReads, 0);
+check('overflowYOf runs once on unowned first walk', styleReads, 1);
+
+// 2) Repeated snapshot().scroller() reuses persistent scrollerCache with 0 style and 0 geom reads.
+styleReads = 0; geomReads = 0;
+check('cached gal scroller across fresh snapshot', k.snapshot().scroller(card) === gal, true);
+check('persistent cache skips getComputedStyle', styleReads, 0);
+check('persistent cache skips scrollHeight/clientHeight', geomReads, 0);
+
+// 3) Known body owners with wbScrollOwner skip both getComputedStyle and forced layout even on cold cache.
+k.own([gal, bc, bcol]);
+k.invalidate();
+styleReads = 0; geomReads = 0;
+var snap = k.snapshot();
+check('owned gal fast path', snap.scroller(card) === gal, true);
+check('owned bc fast path', snap.scroller(bcItem) === bc, true);
+check('owned bcol fast path', snap.scroller(bItem) === bcol, true);
+check('fast scroll owners perform zero getComputedStyle reads', styleReads, 0);
+check('fast scroll owners perform zero scrollHeight/clientHeight reads', geomReads, 0);
+`)
+}

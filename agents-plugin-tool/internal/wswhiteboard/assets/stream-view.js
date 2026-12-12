@@ -136,11 +136,17 @@
     function isOverviewClippedTopic(p, overview) {
       return !!(overview && p && p.classList && p.classList.contains("topic") && p.hasAttribute && p.hasAttribute("data-topic") && !p.hasAttribute("data-overview-live") && !p.hasAttribute("data-max"));
     }
-    function isFastScrollOwner(p) {
-      return !!(p && p.wbScrollOwner && (p.id === "bcol" || (p.classList && p.classList.contains("gal-pbody"))));
+    function isFastScrollOwner(p, overview) {
+      if (!p || !p.wbScrollOwner || isOverviewClippedTopic(p, overview)) return false;
+      if (p.id === "bcol") return true;
+      var cl = p.classList;
+      if (!cl) return false;
+      if (cl.contains("gal-pbody") || cl.contains("bc-body")) return true;
+      return cl.contains("topic") && p.hasAttribute && p.hasAttribute("data-topic") &&
+        (p.hasAttribute("data-max") || p.hasAttribute("data-overview-live"));
     }
-    function scrollerAncestorState(p) {
-      var st = isFastScrollOwner(p) ? 1 : 0;
+    function scrollerAncestorState(p, overview) {
+      var st = isFastScrollOwner(p, overview) ? 1 : 0;
       if (p.hasAttribute) {
         if (p.hasAttribute("data-max")) st |= 2;
         if (p.hasAttribute("data-overview-live")) st |= 4;
@@ -161,23 +167,25 @@
       new win.MutationObserver(invalidate).observe(doc.documentElement, { attributes: true, subtree: true,
         attributeFilter: ['data-max', 'data-overview', 'data-overview-live', 'data-docked', 'data-board-free'] });
     }
+    function scrollerCacheLookup(node, overview) {
+      if (!scrollerCache || !node || typeof node !== "object") return null;
+      var cached = scrollerCache.get(node);
+      if (!cached || cached.gen !== layoutGen || cached.overview !== overview) return null;
+      var p0 = node.parentElement;
+      for (var i = 0; i < cached.parents.length; i++, p0 = p0 && p0.parentElement) {
+        if (p0 !== cached.parents[i] || scrollerAncestorState(p0, overview) !== cached.states[i]) return null;
+      }
+      return cached.hitTerminal || !p0 || p0 === doc.body || p0 === doc.documentElement ? cached : null;
+    }
     function scrollerOf(node) {
       var overview = inOverviewMode();
-      if (scrollerCache && node && typeof node === "object") {
-        var cached = scrollerCache.get(node);
-        if (cached && cached.gen === layoutGen && cached.overview === overview) {
-          var valid = true, p0 = node.parentElement;
-          for (var i = 0; i < cached.parents.length; i++, p0 = p0 && p0.parentElement) {
-            if (p0 !== cached.parents[i] || scrollerAncestorState(p0) !== cached.states[i]) { valid = false; break; }
-          }
-          if (valid && (cached.hitTerminal || !p0 || p0 === doc.body || p0 === doc.documentElement)) return cached.scroller;
-        }
-      }
+      var cached = scrollerCacheLookup(node, overview);
+      if (cached) return cached.scroller;
       var parents = [], states = [], found = null, speculative = false, hitTerminal = false;
       for (var p = node && node.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
         parents.push(p);
-        states.push(scrollerAncestorState(p));
-        if (isFastScrollOwner(p)) { found = p; hitTerminal = true; break; }
+        states.push(scrollerAncestorState(p, overview));
+        if (isFastScrollOwner(p, overview)) { found = p; hitTerminal = true; break; }
         if (isNonScrollWrapper(p) || isOverviewClippedTopic(p, overview)) continue;
         var oy = overflowYOf(p);
         if (oy === "auto" || oy === "scroll" || oy === "overlay") {
@@ -666,17 +674,36 @@
       function read(node) { if (!rects.has(node)) rects.set(node, node.getBoundingClientRect()); return rects.get(node); }
       var overview = inOverviewMode();
       function scroller(node) {
-        var chain = [], found = null;
-        for (var p = node && node.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
-          if (under.has(p)) { found = under.get(p); break; }
+        var parent = node && node.parentElement;
+        if (parent && under.has(parent)) return under.get(parent).scroller;
+        var cached = scrollerCacheLookup(node, overview);
+        if (cached) return cached.scroller;
+        var chain = [], parents = [], states = [], found = null, speculative = false, hitTerminal = false;
+        for (var p = parent; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
+          if (under.has(p)) {
+            var hit = under.get(p);
+            found = hit.scroller;
+            if (hit.speculative) speculative = true;
+            if (hit.hitTerminal) hitTerminal = true;
+            break;
+          }
           chain.push(p);
-          if (isFastScrollOwner(p)) { found = p; break; }
+          parents.push(p);
+          states.push(scrollerAncestorState(p, overview));
+          if (isFastScrollOwner(p, overview)) { found = p; hitTerminal = true; break; }
           if (isNonScrollWrapper(p) || isOverviewClippedTopic(p, overview)) continue;
           var oy = overflowYOf(p);
-          if ((oy === "auto" || oy === "scroll" || oy === "overlay") && (p.scrollHeight > p.clientHeight || ownsBody(p))) { found = p; break; }
+          if (oy === "auto" || oy === "scroll" || oy === "overlay") {
+            if (ownsBody(p) || p.scrollHeight > p.clientHeight) { found = p; hitTerminal = true; break; }
+            speculative = true;
+          }
         }
         if (!found) found = docScroller();
-        chain.forEach(function (c) { under.set(c, found); });
+        var entry = { scroller: found, speculative: speculative, hitTerminal: hitTerminal };
+        chain.forEach(function (c) { under.set(c, entry); });
+        if (scrollerCache && node && typeof node === "object" && !speculative && parents.length) {
+          scrollerCache.set(node, { scroller: found, parents: parents, states: states, overview: overview, gen: layoutGen, hitTerminal: hitTerminal });
+        }
         return found;
       }
       // rendered() reads style (checkVisibility): once per node per pass.
