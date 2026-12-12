@@ -97,6 +97,7 @@
     this._store = (options && options.store) || global.WsBoardNotes;
     this._hooks = {};
     this._active = null;
+    this._barsByTopic = new Map();
     this._docBound = false;
     this._storeUnsub = null;
     this._docPointerDownBound = false;
@@ -301,8 +302,19 @@
   TopicReplyController.prototype.sync = function (root) {
     var scope = root && typeof root.querySelectorAll === "function" ? root : this._doc;
     if (!scope || typeof scope.querySelectorAll !== "function") return;
+    // Index during mounting, not during typing. Drop detached sections so
+    // repeated board swaps do not retain historical DOM trees.
+    var doc = this._doc;
+    this._barsByTopic.forEach(function (set, topic, index) {
+      set.forEach(function (bar) { if (!isConnectedNode(doc, bar)) set.delete(bar); });
+      if (!set.size) index.delete(topic);
+    });
     var bars = scope.querySelectorAll(".wb-treply[data-treply-topic]");
     for (var i = 0; i < bars.length; i++) {
+      var topic = bars[i].getAttribute("data-treply-topic");
+      var set = this._barsByTopic.get(topic);
+      if (!set) { set = new Set(); this._barsByTopic.set(topic, set); }
+      set.add(bars[i]);
       this._syncBarPreview(bars[i]);
     }
   };
@@ -571,6 +583,13 @@
     var prevEntry = store && typeof store.get === "function" ? store.get(act.key) : null;
     var prevText = prevEntry ? String(prevEntry.text || "") : "";
     var changed = prevText !== state.text || (!!prevEntry !== hasContent);
+    var bars = this._barsByTopic.get(act.topic);
+    if (!bars) { bars = new Set(); this._barsByTopic.set(act.topic, bars); }
+    bars.add(act.bar);
+    var self = this;
+    bars.forEach(function (bar) {
+      if (!isConnectedNode(self._doc, bar)) bars.delete(bar);
+    });
 
     if (store) {
       act.syncFromStore = true;
@@ -587,13 +606,16 @@
         } else {
           store.delete(act.key);
         }
-        var scope = act.bar.closest("section.topic") || act.bar;
-        if (typeof store.syncPills === "function") store.syncPills(scope);
+        var scopes = new Set();
+        bars.forEach(function (bar) { scopes.add(bar.closest("section.topic") || bar); });
+        if (typeof store.syncPills === "function") {
+          scopes.forEach(function (scope) { store.syncPills(scope); });
+        }
       } finally {
         act.syncFromStore = false;
       }
     }
-    this._syncBarPreview(act.bar);
+    bars.forEach(function (bar) { self._syncBarPreview(bar); });
     if (changed || forceNotify) {
       this._emitNoteChange(act.bar, act.key, act.topic, reason || "input");
     }
@@ -1163,6 +1185,7 @@
 
   TopicReplyController.prototype.destroy = function () {
     this.collapseActive("destroy");
+    this._barsByTopic.clear();
     if (this._docBound && this._doc && typeof this._doc.removeEventListener === "function") {
       this._doc.removeEventListener("click", this._onDocClick);
       this._docBound = false;

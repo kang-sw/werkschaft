@@ -373,9 +373,12 @@ var replyEl = byId("reply-text"), reads = 0;
 Object.defineProperty(replyEl, "scrollHeight", { get: function () { reads++; return 44; } });
 var trigger = byId("item-1").querySelector("button.note-toggle");
 type(trigger, "hello");
+check("reply growth waits for a frame", reads, 0);
+frame();
 check("reply auto-grows for the answer block", [replyEl.style.height, reads > 0], ["44px", true]);
 replyEl.classList.add("wsc-backing"); reads = 0;
 type(trigger, "more");
+frame();
 check("hidden backing reply skips layout reads", reads, 0);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()

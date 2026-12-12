@@ -717,3 +717,28 @@ test("typing persists immediately without board rebuilds, scans or synchronous l
   win.flushFrames();
   assert.equal(layouts, before, "closed editor must not measure");
 });
+
+test("typing updates matching sibling bars without unrelated scans and releases detached siblings", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  const sibling = makeTopicBar(doc, "alpha", "Alpha mirror");
+  const beta = makeTopicBar(doc, "beta", "Beta");
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  win.flushFrames();
+  doc.querySelectorAll = () => { throw Error("document scan during input"); };
+  beta.sec.querySelectorAll = () => { throw Error("unrelated topic scan"); };
+  const ta = win.WsTopicReply.getTextarea();
+  for (const text of ["same topic draft", "edited draft", ""]) {
+    ta.value = text;
+    ta.dispatchEvent({type: "input", bubbles: true});
+    assert.equal(sibling.preview.textContent, text || "Reply to this topic…");
+    assert.equal(sibling.bar.getAttribute("data-treply-has-draft"), text ? "1" : "0");
+    assert.equal(sibling.pen.getAttribute("data-bpc-has-note"), text ? "1" : null);
+  }
+  doc.body.removeChild(sibling.sec);
+  sibling.sec.querySelectorAll = () => { throw Error("detached sibling scan"); };
+  ta.value = "surviving draft";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(alpha.preview.textContent, "surviving draft");
+});
