@@ -184,6 +184,14 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 		streams.close()
 		return nil, err
 	}
+	unregister := func() {}
+	if force := opts.lockRuntime().Force; force != nil {
+		unregister = force.register(func() {
+			bounded, done := context.WithCancel(context.Background())
+			done()
+			_ = d.Fence(bounded)
+		})
+	}
 	ctx, cancel := context.WithCancel(parent)
 	p := &localHoldProcess{identity: d.Identity(), cancel: cancel, done: make(chan struct{})}
 	waited := make(chan error, 1)
@@ -197,6 +205,7 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 		defer cancel()
 		defer streams.close()
 		defer d.Close()
+		defer unregister()
 		defer d.Abort()
 		var payloadErr error
 		joined := false

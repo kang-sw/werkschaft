@@ -718,3 +718,20 @@ func (h *Hub) retireOtherHashes() {
 		}
 	}
 }
+
+// SharedProcessPIDs reports known Go generation processes from the active
+// census. These are infrastructure, never a child row's private sampling root.
+// Retained uncertain generations stay excluded until a later complete census.
+func (h *Hub) SharedProcessPIDs() []int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	seen := map[int]bool{}
+	var pids []int
+	for _, g := range h.generations {
+		if pid := g.record.PID; pid > 0 && !seen[pid] {
+			seen[pid] = true
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}

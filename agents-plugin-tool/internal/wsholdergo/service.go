@@ -44,6 +44,8 @@ func ScrubServiceEnvironment() {
 }
 
 type ServeOptions struct {
+	// Starter defaults to the native process backend when nil.
+	Starter                                    Starter
 	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
@@ -242,7 +244,7 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 		defer lock.Close()
 		return guardedUnlink(dir, r, o.Observe)
 	}
-	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Clock: o.Clock, Hooks: hooks})
+	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Clock: o.Clock, Starter: o.Starter, Hooks: hooks})
 	if err != nil {
 		return err
 	}

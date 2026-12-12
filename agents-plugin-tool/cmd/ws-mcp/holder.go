@@ -89,7 +89,13 @@ func holderMain(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
+	var starter wsholdergo.Starter
+	var executable wsholdergo.ExecutableIdentity
+	if o.kind == "core" {
+		locks := newHolderLockStarter()
+		starter, executable = locks, locks.identity
+	}
+	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Executable: executable, Starter: starter, Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
 	if err != nil {
 		fmt.Fprintf(stderr, "ws-mcp holder: %v\n", err)
 		return 1

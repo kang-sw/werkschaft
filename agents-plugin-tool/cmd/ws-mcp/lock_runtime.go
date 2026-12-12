@@ -25,6 +25,8 @@ type lockRuntime struct {
 	Stdin           io.Reader
 	Stdout, Stderr  io.Writer
 	Stops           <-chan os.Signal
+	// Hosted invocations own forced cleanup independently of cooperative stops.
+	Force *lockForce
 }
 
 func processLockRuntime() lockRuntime {

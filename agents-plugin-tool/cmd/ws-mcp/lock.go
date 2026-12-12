@@ -468,6 +468,15 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		return fail(3, err)
 	}
 	defer d.Close()
+	if force := opts.lockRuntime().Force; force != nil {
+		defer force.register(func() {
+			// A canceled fence still sends the kernel kill before its first
+			// wait. The controller owns the subsequent drain and proof.
+			bounded, done := context.WithCancel(context.Background())
+			done()
+			_ = d.Fence(bounded)
+		})()
+	}
 	defer d.Abort()
 	fenced := false
 	defer func() {

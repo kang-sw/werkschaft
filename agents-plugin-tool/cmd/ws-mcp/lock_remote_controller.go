@@ -176,7 +176,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if deps.Keepalive > 0 {
 		budget = deps.Keepalive
 	}
-	sess, miss, err := dialLockRemoteWorker(parent, remoteWorkerDialRequest{Dir: opts.lockRuntime().Dir,
+	sess, miss, err := dialLockRemoteWorker(parent, remoteWorkerDialRequest{Force: opts.lockRuntime().Force, Dir: opts.lockRuntime().Dir,
 		Profile: profile, DetectedOS: opts.Remote.Platform.OS, Binary: bin, SSHProgram: opts.Remote.SSHProgram, Env: opts.Env,
 		Nonce: nonce, KeepaliveSec: start.KeepaliveSec, Stderr: opts.Stderr,
 		ConnOptions: wslockremote.ConnOptions{Keepalive: budget, Clock: deps.Clock}, OnWorkerStart: deps.Started,
@@ -188,6 +188,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		return lockError(opts.Stderr, 3, err)
 	}
 	defer sess.Close()
+	if force := opts.lockRuntime().Force; force != nil {
+		defer force.register(sess.forceStop)()
+	}
 	c := sess.Conn
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)

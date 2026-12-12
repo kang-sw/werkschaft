@@ -146,6 +146,7 @@ func buildTunnelForwardArgs(p wslockremote.Profile, localPort, remotePort int) [
 }
 
 type remoteWorkerDialRequest struct {
+	Force                          *lockForce
 	Dir                            string
 	Profile                        wslockremote.Profile
 	DetectedOS, Binary, SSHProgram string
@@ -168,6 +169,34 @@ type remoteWorkerSession struct {
 	forwardDrain chan struct{}
 	once         sync.Once
 	killOnClose  bool
+}
+
+// forceStop interrupts transports without joining: the controller still owns
+// Close and all waiter joins. This keeps holder KILL independent of remote
+// keepalive and graceful cancel deadlines.
+func (s *remoteWorkerSession) forceStop() {
+	if s.Conn != nil {
+		_ = s.Conn.Close()
+	}
+	s.forward.forceStop()
+	s.worker.forceStop()
+}
+func (p *tunnelProcess) forceStop() {
+	if p == nil {
+		return
+	}
+	if p.input != nil {
+		_ = p.input.Close()
+	}
+	if p.cmd != nil && p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
+	if p.output != nil {
+		_ = p.output.Close()
+	}
+	if p.warningsPipe != nil {
+		_ = p.warningsPipe.Close()
+	}
 }
 
 func (s *remoteWorkerSession) SSHFailed() bool { return s.worker.failed.Load() }
@@ -390,6 +419,9 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 	if err != nil {
 		return nil, false, fmt.Errorf("remote worker connection lost: %w", err)
 	}
+	if req.Force != nil {
+		defer req.Force.register(worker.forceStop)()
+	}
 	sess := &remoteWorkerSession{worker: worker, killOnClose: req.KillOnClose}
 	success := false
 	defer func() {
@@ -469,6 +501,9 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 		forward, err := startTunnelProcess(fcmd, false, nil)
 		if err != nil {
 			return nil, false, fmt.Errorf("start tunnel forwarder: %w", err)
+		}
+		if req.Force != nil {
+			defer req.Force.register(forward.forceStop)()
 		}
 		sess.forward = forward
 		// Forward stdout is never a control transport.
