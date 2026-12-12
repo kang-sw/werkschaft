@@ -86,6 +86,10 @@
       },
       save: function (rid, d) {
         if (emptyDraft(d)) return clear(rid);
+        // Interrupted empty capture exits need an exact token+hash proof, but
+        // have no ordinary content to admit or to evict another session for.
+        if (d.captureTransfer && emptyDraft(Object.assign({}, d, { captureTransfer: null })))
+          return store.save(DRAFT + rid, JSON.stringify(d));
         var ids = index().filter(function (x) { return x !== rid; });
         ids.push(rid);
         while (ids.length > cap) store.save(DRAFT + ids.shift(), null);

@@ -46,7 +46,7 @@
   // database stays at version 1; old pages never open this separate database.
   var draftCaptureDB = null, draftCaptureOpening = null, draftCaptureReadFailed = false;
   var draftCaptureRow = null, draftCaptureBase = null, draftInputKey = null;
-  var draftRecoveryAction = false, draftActiveAmbiguity = null;
+  var draftRecoveryAction = false, draftActiveAmbiguity = null, draftExitHeld = false;
   var draftCaptureModule = null, draftCaptureLoading = null, draftHeldView = null;
   var draftCaptureKnown = new Set(), draftCaptureRefs = new Set();
   var draftCaptureLocks = new Map(), draftCaptureChannel = null;
@@ -182,14 +182,6 @@
       } catch (error) { tx.abort(); }
     };
   }
-  function captureIndex(row, record, db) {
-    return new Promise(function (resolve, reject) {
-      var tx = db.transaction(["sessions", "drafts"], "readwrite");
-      captureUpdateIndex(tx, row, record, null, function () {});
-      tx.oncomplete = resolve;
-      tx.onabort = function () { reject(tx.error || new Error("Capture recovery index full or unavailable")); };
-    });
-  }
   function captureKeepVersion(record, active, source, ambiguity) {
     if (!active || !active.draft) return;
     var held = record.held || (record.held = []);
@@ -302,7 +294,7 @@
   }
   function captureDraftIdentity(draft) {
     var d = Object.assign({}, draft);
-    delete d.sel; delete d.stamp;
+    delete d.sel; delete d.stamp; delete d.captureTransfer;
     return JSON.stringify(d);
   }
   function captureVersionKey(active) {
@@ -335,7 +327,7 @@
   function captureHeldItems(record) {
     var versions = (record.held || []).slice();
     if (record.handoff !== "done" && record.active) versions.unshift({
-      id: "active:" + record.stamp, source: "protected", active: record.active, ambiguity: record.supersedes
+      id: "active:" + record.stamp, source: "protected", active: record.active, ambiguity: record.transferProof || record.supersedes
     });
     return versions;
   }
@@ -346,13 +338,16 @@
     var draft = regular.draft || active && active.draft;
     if ((!draft || WsRail.emptyDraft(Object.assign({}, draft, { open: {}, tab: "" }))) &&
         !(active && ((active.images || []).length || (active.textFiles || []).length))) return Promise.resolve(null);
-    var useActive = active && (!regular.draft || regular.draft.stamp ||
+    var unstamped = Object.assign({}, regular.draft);
+    delete unstamped.stamp;
+    var useActive = active && (!regular.draft ||
+      regular.draft.stamp && draftProjection(unstamped) === active.base ||
       regular.proof.projection === active.base || regular.proof.projection === active.projection ||
       captureDraftIdentity(draft) === captureDraftIdentity(active.draft));
     var separate = active && regular.draft && captureDraftIdentity(regular.draft) !== captureDraftIdentity(active.draft);
-    // Follow ordinary restore's row authority. A late stamped mirror or an
-    // unchanged base must never replace newer IDB text. Retain a different
-    // mirror separately, without borrowing the authoritative row's Blobs.
+    // A changed projection is independent even if a legacy board writer kept
+    // its old stamp. Never label stale IDB text as that fresh legacy edit.
+    // Retain the other complete version without borrowing its Blobs.
     var mirror = { draft: regular.draft || {}, images: [], textFiles: [], mine: [], textMine: [] };
     var version = Object.assign({ images: [], textFiles: [], mine: [], textMine: [] }, useActive ? active : mirror);
     var other = separate ? (useActive ? mirror : active) : null;
@@ -471,17 +466,70 @@
       });
     });
   }
+  function captureRetireTransaction(row, expected, db, action, projection, store, regularDB) {
+    // Finite positive CAS checks supplement the Web Lock for older WebViews.
+    // Never keep a transaction alive by repeatedly deserializing complete rows.
+    return draftTransaction(false, null, row, db, true).then(function (parts) {
+      var value = parts[0];
+      if (parts[1].size || !value || value.stamp !== expected.stamp || value.transferId !== expected.transferId ||
+          value.transferHash !== expected.transferHash || value.handoff !== "retiring")
+        throw new Error("Capture retirement superseded");
+      return action();
+    }).then(function () {
+      return draftTransaction(true, function (value) {
+        if (!value || value.stamp !== expected.stamp || value.transferId !== expected.transferId ||
+            value.transferHash !== expected.transferHash || value.handoff !== "retiring" ||
+            draftProjection(store.load(row)) !== projection)
+          throw new Error("Capture retirement superseded");
+        return null;
+      }, row, db);
+    }).then(function () {
+      return captureCleanupEmptyTransfer(row, expected.transferId, regularDB, store, projection);
+    });
+  }
+  function captureCleanupEmptyTransfer(row, token, db, store, projection) {
+    var d = store.load(row);
+    if (!d || d.captureTransfer !== token || draftProjection(d) !== projection ||
+        !WsRail.emptyDraft(Object.assign({}, d, { captureTransfer: null }))) return Promise.resolve();
+    // Keep the exact empty proof until protected deletion commits. A crash
+    // before deletion can still correlate; one after deletion can finish here.
+    return draftTransaction(true, function (value) {
+      if (draftProjection(store.load(row)) !== projection ||
+          value && (value.stamp !== token || !value.active || value.active.projection !== projection ||
+            Object.keys(value.deliveries || {}).length)) throw new Error("Empty transfer changed");
+      return null;
+    }, row, db).then(function () {
+      if (draftProjection(store.load(row)) === projection && store.clear(row) === false)
+        throw new Error("Empty capture transfer cleanup failed");
+    });
+  }
+  function captureTransferComplete(record, regular) {
+    if (!record || record.handoff !== "retiring" || !record.transferId ||
+        !regular.draft || regular.draft.captureTransfer !== record.transferId ||
+        regular.proof.hash !== record.transferHash || regular.proof.projection === null ||
+        regular.cancels.size || Object.keys(record.deliveries || {}).length ||
+        (record.held || []).length || regular.proof.deliveries.length) return false;
+    // New exits correlate their regular IDB commit as well as the LS token.
+    // A partial write or a later legacy row cannot authorize protected deletion.
+    return !record.transferActive || !!(regular.record && regular.record.stamp === record.transferId &&
+      regular.record.active && regular.record.active.projection === regular.proof.projection &&
+      JSON.stringify(regular.record.active.draft) === regular.proof.projection);
+  }
   function captureHoldSnapshot(record, regular, classification) {
-    var next = structuredClone(record), changed = false;
+    var next = structuredClone(record), changed = false, ambiguity = record.transferProof || record.supersedes;
     return Promise.all((next.held || []).map(function (item) {
       if (!/^[a-f0-9]{64}$/.test(item.active.versionKey || "")) changed = true;
       return captureHeldVersionKey(item.active);
-    }).concat([captureVersionKey(next.active)])).then(function () { return captureRegularVersion(regular); }).then(function (version) {
+    }).concat([captureVersionKey(next.active), captureVersionKey(next.transferActive)])).then(function () { return captureRegularVersion(regular); }).then(function (version) {
       if (classification === "held" && next.active) {
-        captureKeepVersion(next, next.active, "protected", next.supersedes);
+        captureKeepVersion(next, next.active, "protected", ambiguity);
         next.active = null; next.handoff = "done"; changed = true;
       }
-      var independent = version && (regular.proof.projection !== next.supersedes.projection ||
+      if (classification === "held" && next.transferActive) {
+        captureKeepVersion(next, next.transferActive, "protected", ambiguity);
+        delete next.transferActive; next.handoff = "done"; changed = true;
+      }
+      var independent = version && (classification === "held" || regular.proof.projection !== next.supersedes.projection ||
         regular.proof.stamp !== next.supersedes.stamp ||
         JSON.stringify(regular.proof.deliveries) !== JSON.stringify(next.supersedes.deliveries) ||
         (version.active.images || []).length || (version.active.textFiles || []).length);
@@ -493,14 +541,14 @@
         }
       });
       if (independent && next.regularVersion !== version.key) {
-        captureKeepVersion(next, version.active, "regular", classification === "held" ? next.supersedes : null);
+        captureKeepVersion(next, version.active, "regular", classification === "held" ? ambiguity : null);
         // Remember consumed/discarded versions as well. An unchanged regular
         // row must never recreate a version the user explicitly disposed of.
         next.regularVersion = version.key;
         changed = true;
         var linked = next.held.find(function (item) { return item.source === "regular" && item.active.versionKey === version.active.versionKey; });
         if (linked) linked.regularKey = version.key;
-        if (version.other) captureKeepVersion(next, version.other, "regular", classification === "held" ? next.supersedes : null);
+        if (version.other) captureKeepVersion(next, version.other, "regular", classification === "held" ? ambiguity : null);
       }
       return { record: next, changed: changed, regularKey: version && version.key };
     });
@@ -585,7 +633,7 @@
       if (composer) composer.inert = true;
       clearTimeout(draftTimer);
       var own = captureEditorVersion(), ownKey = captureEditorKey(own), installed = false, oldImages = imgs.slice();
-      var sourceClear = null, succeeded = false;
+      var sourceClear = null, succeeded = false, discardEditor = false;
       // Wait for saves already in flight before acquiring their row lock.
       Promise.resolve(draftWrite).then(function () {
         return captureLock(row, function () {
@@ -610,12 +658,25 @@
                 next.removedVersions = tombstones.concat([prepared[3]]);
               }
               if (id === "active:" + expected) { next.active = null; next.handoff = "done"; }
+              if (action === "discard" && draftExitHeld) {
+                discardEditor = item.active.versionKey === own.versionKey;
+                if (discardEditor) {
+                  captureInstallVersion({ draft: {}, images: [], textFiles: [], mine: [], textMine: [] });
+                  installed = true;
+                } else {
+                  // Preserve edits entered after the ambiguous save as their
+                  // own choice; discarding another item grants no send consent.
+                  captureKeepVersion(next, own, "protected", own.ambiguity);
+                }
+              }
               if (action !== "discard") {
                 // Explicitly selecting a complete version swaps the editor.
                 // Keep the entire destination as another version; never merge
                 // possibly delivered text, nor silently discard unsaved input.
-                if (next.active && next.active.versionKey !== own.versionKey) captureKeepVersion(next, next.active, "protected", next.active.ambiguity);
-                if (!WsRail.emptyDraft(Object.assign({}, own.draft, { open: {}, tab: "" })))
+                if (next.active && next.active.versionKey !== own.versionKey && next.active.versionKey !== item.active.versionKey)
+                  captureKeepVersion(next, next.active, "protected", next.active.ambiguity);
+                if (own.versionKey !== item.active.versionKey &&
+                    !WsRail.emptyDraft(Object.assign({}, own.draft, { open: {}, tab: "" })))
                   captureKeepVersion(next, own, "protected", own.ambiguity);
                 next.active = structuredClone(item.active);
                 next.handoff = "done";
@@ -651,11 +712,13 @@
                 if (sourceClear) sourceClear.finish().catch(function () { noteWarn(wsT("js.delivery.savefailed")); });
                 if (!current()) return;
                 draftCaptureRow = saved;
-                draftActiveAmbiguity = saved && saved.active && saved.active.ambiguity || null;
+                draftActiveAmbiguity = draftExitHeld && action === "discard" && !discardEditor ? own.ambiguity :
+                  saved && saved.active && saved.active.ambiguity || null;
                 draftCaptureBase = structuredClone(readDraft());
                 draftCaptureKnown = new Set(draftCaptureModule.captureKeys(draftCaptureBase));
                 draftCaptureRefs = new Set((draftCaptureBase.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
                 draftInputKey = null; draftUnsaved = false;
+                if (action !== "discard" || discardEditor) draftExitHeld = false;
                 if (action !== "discard") {
                   oldImages.forEach(release);
                   draftKnownImages = new Map();
@@ -694,7 +757,7 @@
   if (typeof onSessionReset === "function") onSessionReset(function () {
     if (draftHeldView) draftHeldView.dispose();
     draftHeldView = null; draftCaptureRow = draftCaptureBase = draftInputKey = draftActiveAmbiguity = null;
-    draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = false;
+    draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = false; draftExitHeld = false;
   });
 
   function draftDatabase() {
@@ -876,6 +939,7 @@
     return JSON.stringify([record && draftProjection(record.draft), images.map(function (p) { return [p.n, p.name]; }), tfiles.map(function (f) { return [f.n, f.name, f.bytes]; }), [...states]]);
   }
   function saveDraft() {
+    if (draftExitHeld) return Promise.resolve(false);
     if (!draftStore || !draftLoaded || restoring || draftDetached || draftRecoveryAction) return Promise.resolve(!draftUnsaved);
     var saved = commitDraft();
     retireSavedCancels(saved);
@@ -1001,7 +1065,7 @@
     var ownSnapshot = structuredClone(d), sourceDraft = ownSnapshot, captureNumbers = null, protectedImages = null, completedTransfer = false;
     var removedForWrite = new Set(), removedImagesForWrite = new Set();
     var retiring = null, acknowledge = false, protectedTextFiles = null, textNumbers = null;
-    var heldWrite = null, writtenProtected = null, protectedBefore = null, firstEntry = false;
+    var heldWrite = null, writtenProtected = null, protectedBefore = null, firstEntry = false, uncertainExit = false;
     var consumedClaims = new Map(), regularDeliveryMoves = new Map();
     function mirrorRegular(value, textKey) {
       // The lock has affirmed this destination is regular. A late save keeps
@@ -1010,7 +1074,7 @@
       if (textSaved && live()) draftLegacy = textKey;
     }
     function prepareStore() {
-      if (readFailed) return Promise.reject(new Error("Initial capture recovery read failed"));
+      if (readFailed || draftExitHeld) return Promise.reject(new Error("Initial capture recovery read failed"));
       return captureDatabase().then(function (db) {
         captureDB = db;
         if (!db) {
@@ -1021,7 +1085,12 @@
       }).then(function (existing) {
         if (!existing && !desktop) {
           var ordinary = store.load(row);
-          if (ordinary && ordinary.captureTransfer) {
+          if (d.captureTransfer && WsRail.emptyDraft(Object.assign({}, d, { captureTransfer: null }))) {
+            delete d.captureTransfer; delete ownSnapshot.captureTransfer;
+            projection = draftProjection(d); mirror = Object.assign({}, d, { stamp: stamp });
+            written = mirrorNow ? projection : draftProjection(mirror);
+          }
+          if (ordinary && ordinary.captureTransfer && !WsRail.emptyDraft(Object.assign({}, d, { captureTransfer: null }))) {
             d.captureTransfer = ordinary.captureTransfer;
             ownSnapshot.captureTransfer = ordinary.captureTransfer;
             projection = draftProjection(d); mirror = Object.assign({}, d, { stamp: stamp });
@@ -1040,13 +1109,20 @@
               { handoff: "pending", supersedes: regular.proof, held: [], removedCapsules: [], removedRefs: [] };
             if (existing && existing.handoff !== "done") {
               var classification = mod.classifyCaptureRecovery(existing, regular.proof, regular.draft && regular.draft.captureTransfer || null);
+              if (classification === "retired" && !captureTransferComplete(existing, regular)) classification = "held";
               if (classification === "held") {
-                captureKeepVersion(protectedMeta, existing.active, "protected", existing.supersedes);
+                captureKeepVersion(protectedMeta, existing.active, "protected", existing.transferProof || existing.supersedes);
+                captureKeepVersion(protectedMeta, existing.transferActive, "protected", existing.transferProof || existing.supersedes);
+                delete protectedMeta.transferActive;
                 protectedMeta.active = null;
                 protectedMeta.handoff = "done";
+                heldWrite = existing.transferProof || existing.supersedes;
+                uncertainExit = existing.handoff === "retiring";
               } else if (classification === "retired") {
-                protectedMeta.active = null;
-                protectedMeta.handoff = "done";
+                // This renderer still owns pre-transfer editor state. Reopen
+                // through correlated cleanup before accepting another commit;
+                // otherwise a stale save could revive the removed capsules.
+                throw new Error("Capture transfer completed; reopen before saving");
               }
             }
             completedTransfer = !existing && regular.draft && typeof regular.draft.captureTransfer === "string" &&
@@ -1060,13 +1136,21 @@
                 return v.ambiguity && (mod.captureKeys(v.active.draft).some(function (id) { return baseKeys.has(id); }) ||
                   ownBase && ownBase.text && ownBase.text === v.ambiguity.text);
               });
-              if (heldBase) heldWrite = heldBase.ambiguity;
+              // An explicit Keep/Edit already adopted this exact ambiguous
+              // version. Its remaining sibling's shared-text warning must not
+              // turn an unchanged pagehide back into another held copy.
+              var adoptedBase = current && current.ambiguity && draftActiveAmbiguity &&
+                JSON.stringify(current.ambiguity) === JSON.stringify(draftActiveAmbiguity) &&
+                ownBase && captureDraftIdentity(current.draft) === captureDraftIdentity(ownBase);
+              if (heldBase && !adoptedBase) heldWrite = heldBase.ambiguity;
               if (prepared[1] && (protectedMeta.removedVersions || []).indexOf(prepared[1]) >= 0)
                 throw new Error("This recovery version was discarded in another window");
               if (!existing && ownCaptures.size && !completedTransfer)
                 throw new Error("Capture recovery was removed in another window");
               if (completedTransfer) {
-                current = regular.record && regular.record.active || { draft: regular.draft, images: [], textFiles: [], mine: [] };
+                current = regular.record && regular.record.active &&
+                  regular.record.active.projection === regular.proof.projection ? regular.record.active :
+                  { draft: regular.draft, images: [], textFiles: [], mine: [] };
                 current = Object.assign({}, current, { draft: regular.draft });
               }
               var removedCapsules = new Set(protectedMeta.removedCapsules || []), currentKeys = new Set(mod.captureKeys(d));
@@ -1207,14 +1291,8 @@
                 d.captureTransfer = regular.draft.captureTransfer;
                 images = record.images;
                 ownSnapshot = mod.removeCaptureVersions(ownSnapshot, Array.from(removedCapsules));
-                var missingImage = (d.lost || []).some(function (n) {
-                if (images.some(function (p) { return p.n === n; })) return false;
-                var r = (d.capsules || []).find(function (r) { return r.kind === "capture" && r.payload && r.payload.capture && r.payload.capture.image === n; });
-                return !(r && (removedCapsules.has(r.key || r.id) || r.payload.captureImageId && (existing && existing.removed || []).indexOf(r.payload.captureImageId) >= 0));
-              });
-              var missingText = (d.lostTextFiles || []).some(function (n) { return !savedTFiles.some(function (p) { return p.n === n; }); });
-              if (missingImage || missingText) throw new Error("Capture draft attachment bytes unavailable");
-              ownSnapshot = captureBindDraft(ownSnapshot, images);
+                savedTFiles = record.textFiles;
+                ownSnapshot = captureBindDraft(ownSnapshot, images);
                 ownSnapshot.captureTransfer = d.captureTransfer;
                 ownSnapshot.lost = images.map(function (p) { return p.n; });
                 protectedMeta = null; firstEntry = false; targetDB = regularDB;
@@ -1226,12 +1304,21 @@
               // correlated projection commits, even when that projection is empty.
               var removedLast = current && hasWindowCapture(current.draft) && !hasWindowCapture(d) && ownCaptures.size;
               acknowledge = !hasDraft && before.size > 0 && !deliveries.length && !protectedMeta.held.length;
-              if (removedLast && !deliveries.length && !protectedMeta.held.length && ctext && !acknowledge) {
-                retiring = Object.assign({}, existing, { handoff: "retiring", transferId: stamp });
+              if (removedLast && !deliveries.length && !Object.keys(existing.deliveries || {}).length &&
+                  !regular.cancels.size && !regular.proof.deliveries.length && !protectedMeta.held.length && ctext && !acknowledge) {
+                retiring = Object.assign({}, existing, { handoff: "retiring", transferId: stamp,
+                  stamp: stamp, transferOrigin: regular.proof });
                 d = Object.assign({}, d, { captureTransfer: stamp });
                 mirror = d; written = draftProjection(d); projection = written;
                 record = Object.assign({}, record, { draft: d, projection: written });
-                return captureHash(written).then(function (hash) { retiring.transferHash = hash; });
+                return captureHash(written).then(function (hash) {
+                  retiring.transferHash = hash; retiring.transferActive = record;
+                  // Ambiguous EXIT evidence concerns the outgoing text and time,
+                  // which may differ completely from the original entry autosave.
+                  retiring.transferProof = Object.assign({}, regular.proof, {
+                    projection: written, hash: hash, text: d.text || "", at: Date.now()
+                  });
+                });
               }
             });
             });
@@ -1261,24 +1348,57 @@
         return Promise.resolve();
       }
       if (retiring) {
-        return draftTransaction(true, function (existing) {
-          if (!existing || existing.stamp !== stamp) throw new Error("Capture transfer superseded");
-          return retiring;
-        }, row, captureDB).then(function () {
-          return draftTransaction(true, function () {
-            return { active: record, deliveries: {}, removed: pass.removed, stamp: stamp };
-          }, row, regularDB);
-        }).then(function () {
-          if (store.save(row, d) === false) throw new Error("Capture transfer mirror failed");
-          return draftTransaction(true, function (existing) {
-            if (!existing || existing.transferId !== stamp) throw new Error("Capture transfer superseded");
-            return null;
-          }, row, captureDB);
-        }).then(function () { return captureIndex(row, null, captureDB); }).then(function () { captureBroadcast(row); });
+        // updateRecord committed the single retiring mark with the PRE-exit
+        // version intact. No regular write is allowed until its origin still
+        // matches, including absence, deliveries, journals and the exact text.
+        return captureRetireTransaction(row, retiring, captureDB, function () {
+          return captureReadRegular(row, regularDB, store).then(function (latest) {
+            if (latest.proof.projection !== null || latest.record && latest.record.active ||
+                latest.cancels.size || latest.proof.deliveries.length ||
+                !captureSameProof(latest.proof, regularRead.proof)) throw new Error("Capture transfer origin changed");
+            return draftTransaction(true, function (value) {
+              if (JSON.stringify(value) !== JSON.stringify(regularRead.record) ||
+                  draftProjection(store.load(row)) !== regularRead.proof.projection)
+                throw new Error("Capture transfer origin changed");
+              return Object.assign({}, value, { active: record, stamp: stamp });
+            }, row, regularDB);
+          }).then(function () {
+            if (draftProjection(store.load(row)) !== regularRead.proof.projection)
+              throw new Error("Capture transfer projection changed");
+            if (store.save(row, d) === false) throw new Error("Capture transfer mirror failed");
+            return captureReadRegular(row, regularDB, store);
+          }).then(function (latest) {
+            if (!captureTransferComplete(retiring, latest)) throw new Error("Capture transfer changed");
+          });
+        }, written, store, regularDB).then(function () {
+          if (live()) draftLegacy = draftProjection(store.load(row));
+          captureBroadcast(row);
+        }).catch(function () {
+          // A racing legacy edit, delete or partial commit is never retried by
+          // overwriting it. Keep both complete protected versions held; the
+          // regular snapshot remains separate with explicit recovery controls.
+          return captureReadRegular(row, regularDB, store).then(function (latest) {
+            return captureHoldSnapshot(retiring, latest, "held").then(function (held) {
+              held.record.stamp = nextDeliveryID();
+              return draftTransaction(true, function (value) {
+                if (!value || value.stamp !== stamp || value.transferId !== stamp ||
+                    draftProjection(store.load(row)) !== latest.proof.projection)
+                  throw new Error("Capture transfer recovery changed");
+                return held.record;
+              }, row, captureDB);
+            });
+          }).then(function (held) {
+            writtenProtected = held;
+            if (live()) { draftExitHeld = true; draftActiveAmbiguity = held.transferProof || held.supersedes; }
+            captureBroadcast(row);
+          });
+        });
       }
-      return draftTransaction(false, null, row, captureDB).then(function (latest) {
+      return draftTransaction(false, null, row, captureDB, true).then(function (parts) {
+        var latest = parts[0];
         if (!latest || latest.stamp !== stamp) { superseded = true; return; }
-        if (acknowledge && !Object.keys(latest.deliveries || {}).length &&
+        if (acknowledge && !latest.active && !(latest.held || []).length && !parts[1].size && !regularRead.cancels.size &&
+            !Object.keys(latest.deliveries || {}).length &&
             !(latest.removedDeliveries || []).some(function (id) { return regularRead.record && regularRead.record.deliveries && regularRead.record.deliveries[id]; })) {
           return draftTransaction(true, function (value) { return value && value.stamp === stamp ? null : undefined; }, row, captureDB);
         }
@@ -1478,12 +1598,14 @@
       // This renderer has seen its input, not foreign text merged into the
       // shared row. Reusing that unseen row as its next base loses edits.
       draftCaptureBase = ownSnapshot;
+      if (uncertainExit) { draftExitHeld = true; draftActiveAmbiguity = heldWrite; }
       if (writtenProtected) captureShowHeld(writtenProtected, row, live);
       if (protectedMeta) {
         draftCaptureKnown = new Set(draftCaptureModule.captureKeys(ownSnapshot));
         draftCaptureRefs = new Set((ownSnapshot.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
       }
       // A superseded save's mirror would only be outranked by the row.
+      if (draftExitHeld) { draftInputKey = null; draftUnsaved = true; return false; }
       draftUnsaved = !protectedMeta && missingBlob || !protectedMeta && !superseded && !textSaved && !rich && hasDraft;
       return !draftUnsaved;
     }, function () {
@@ -1559,17 +1681,36 @@
               var protectedRecord = protectedRecords[0];
               var combinedCancels = new Map(snapshot.cancels);
               protectedRecords[1].forEach(function (payload, id) { combinedCancels.set(id, payload); });
-              if (!protectedRecord) return [regular[0], combinedCancels];
+              if (!protectedRecord) {
+                if (snapshot.draft && snapshot.draft.captureTransfer && !snapshot.cancels.size &&
+                    WsRail.emptyDraft(Object.assign({}, snapshot.draft, { captureTransfer: null }))) {
+                  return captureCleanupEmptyTransfer(row, snapshot.draft.captureTransfer, regularDB, store, snapshot.proof.projection).then(function () {
+                    legacy = null; draftLegacy = null;
+                    return [null, combinedCancels];
+                  });
+                }
+                return [regular[0], combinedCancels];
+              }
               if (!regularDB) throw new Error("Regular recovery unavailable");
               return captureModule().then(function (mod) {
                 return captureProof(snapshot.record, snapshot.cancels, snapshot.draft).then(function (proof) {
                   if (draftProjection(store.load(row)) !== proof.projection) throw new Error("Regular draft changed during capture recovery read");
+                  snapshot.proof = proof;
                   var classification = mod.classifyCaptureRecovery(protectedRecord, proof, snapshot.draft && snapshot.draft.captureTransfer || null);
+                  if (classification === "retired" && (!captureTransferComplete(protectedRecord, snapshot) || protectedRecords[1].size)) classification = "held";
                   if (classification === "retired") {
-                    return draftTransaction(true, function (value) {
-                      return value && value.stamp === protectedRecord.stamp &&
-                        draftProjection(store.load(row)) === proof.projection ? null : undefined;
-                    }, row, db).then(function (remaining) { return captureIndex(row, remaining, db); }).then(function () { return regular; });
+                    return captureRetireTransaction(row, protectedRecord, db, function () {
+                      return captureReadRegular(row, regularDB, store).then(function (latest) {
+                        if (!captureTransferComplete(protectedRecord, latest) || !captureSameProof(proof, latest.proof))
+                          throw new Error("Capture transfer changed during cleanup");
+                      });
+                    }, proof.projection, store, regularDB).then(function () {
+                      if (WsRail.emptyDraft(Object.assign({}, snapshot.draft, { captureTransfer: null }))) {
+                        legacy = null; draftLegacy = null;
+                        regular[0] = null;
+                      }
+                      return regular;
+                    });
                   }
                   function loaded(record) {
                     if (!live()) return regular;
@@ -1658,7 +1799,8 @@
       // after a newer window's: between new pages the row decides. An older
       // page writes it without a stamp, and an edit it made shows as a
       // projection matching neither the row's base nor its projection.
-      var stampedLegacy = !!(legacy && typeof legacy.stamp === "string");
+      var stampedLegacy = !!(legacy && typeof legacy.stamp === "string") &&
+        !(active && active.draft.captureTransfer && draftLegacy !== active.projection);
       var useActive = active && (stampedLegacy || draftLegacy === active.base || draftLegacy === active.projection);
       var prepared = useActive ? active.draft : legacy;
       if (!ctext) {
