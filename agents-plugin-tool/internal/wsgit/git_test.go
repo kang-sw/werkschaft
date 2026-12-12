@@ -196,7 +196,7 @@ func TestClientStatusUsesPorcelainBranchArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"status", "--porcelain=v2", "--branch"}
+	want := []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch"}
 	if runner.root != "/repo" || !reflect.DeepEqual(runner.args, want) {
 		t.Fatalf("root,args = %q,%#v; want /repo,%#v", runner.root, runner.args, want)
 	}

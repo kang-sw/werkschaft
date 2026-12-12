@@ -105,7 +105,7 @@ function makeFakeElement(tag, opts = {}) {
         if (sel === ".activity" || sel === ".clive .activity") return node.classList.contains("activity");
         if (sel === ".spin") return node.classList.contains("spin");
         if (sel === "[data-motion-mute]") return node.hasAttribute("data-motion-mute");
-        if (sel === ".d-turn-live [data-conv-turn-tokens]" || sel === "[data-conv-turn-tokens]") return node.hasAttribute("data-conv-turn-tokens");
+        if (sel === "[data-conv-turn] .turn-tok" || sel === "[data-conv-turn-tokens]") return node.classList.contains("turn-tok");
         if (sel === "[data-conv-turn-summary]") return node.hasAttribute("data-conv-turn-summary");
         return false;
       }
@@ -312,15 +312,15 @@ function createHarness(opts = {}) {
         "data-done": String(done),
         "data-failed": String(failed),
         "data-turn": String(turn),
-        "data-turn-tokens": String(turnTokens),
+        "data-turn-tokens": String(estimated ? 0 : turnTokens),
         "data-activity-at": String(activityAt)
       }
     });
     if (tool) clive.setAttribute("data-tool", tool);
 
     if (done > 0 || failed > 0 || turnTokens > 0 || estimated) {
-      const turnEl = makeFakeElement("details", { classes: ["toolsline", "d-turn", "live", "d-turn-live"] });
-      const sumEl = makeFakeElement("summary", { classes: ["conv-row", "d-turn-sum"], attrs: { "data-conv-turn-summary": "" }, rect: { left: 12, top: 14, width: 420, height: 22 } });
+      const turnEl = makeFakeElement("details", { classes: ["turnline"] });
+      const sumEl = makeFakeElement("summary", { classes: ["conv-row", "d-turn-sum"], attrs: { "data-conv-turn": "1" }, rect: { left: 12, top: 14, width: 420, height: 22 } });
       if (hasFails) {
         const failEl = makeFakeElement("span", { classes: ["d-turn-fails"], attrs: { "data-conv-turn-fails": "" }, textContent: "실패 " + failed });
         sumEl.appendChild(failEl);
@@ -329,7 +329,7 @@ function createHarness(opts = {}) {
       if (estimated) tokAttrs["data-estimated"] = "1";
       else if (turnTokens > 0) tokAttrs["data-tokens"] = String(turnTokens);
       const tokEl = makeFakeElement("span", {
-        classes: ["d-turn-tok"],
+        classes: ["turn-tok"],
         attrs: tokAttrs,
         textContent: estimated ? "~+1.1k tok" : ("+" + turnTokens + " tok"),
         rect: { left: tokenX, top: 14, width: tokenWidth, height: 20 }

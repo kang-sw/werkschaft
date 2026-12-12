@@ -10,9 +10,8 @@ const [base, shots] = process.argv.slice(2);
       const page = await browser.newPage({ viewport: { width, height: 850 }, colorScheme: 'dark' });
       await page.goto(base + '/s/livesession');
       const convo = page.frameLocator('iframe.sframe.on').locator('#convo');
-      const turnSummary = convo.locator('details.d-turn > summary.d-turn-sum').first();
+      const turnSummary = convo.locator('.turnline > summary.conv-row').first();
       await turnSummary.waitFor({ timeout: 5000 });
-      await turnSummary.click();
       await convo.locator('.mailline.sent .mpeer').filter({ hasText: 'id:recipientmailgeometry' }).waitFor({ timeout: 5000 });
       if (shots) await convo.screenshot({ path: path.join(shots, width + '.png') });
 
@@ -27,21 +26,16 @@ const [base, shots] = process.argv.slice(2);
           icon: bounds(row.querySelector('.row-icon > .i') || row.querySelector('.row-icon')),
         });
         const turnMetrics = row => {
-          const main = row.querySelector('.d-turn-main');
-          const meta = row.querySelector('.d-turn-meta');
-          const tok = row.querySelector('[data-conv-turn-tokens]');
-          const dot = tok ? tok.previousElementSibling : null;
+          const main = row.querySelector('.row-content');
+          const reason = row.querySelector('.d-turn-reason');
+          const tok = row.querySelector('.turn-tok');
           return {
-            ...rowMetrics(row),
-            main: bounds(main),
-            meta: meta ? bounds(meta) : null,
-            metaDisplay: meta ? getComputedStyle(meta).display : '',
-            metaEllipsized: !!meta && getComputedStyle(meta).textOverflow === 'ellipsis' && meta.scrollWidth > meta.clientWidth,
-            tok: tok ? bounds(tok) : null,
-            dot: dot ? bounds(dot) : null,
-            tokText: tok ? tok.textContent.trim() : '',
-            tokShrink: tok ? getComputedStyle(tok).flexShrink : '',
-            tokClipped: !!tok && (tok.scrollWidth > tok.clientWidth || getComputedStyle(tok).overflow === 'hidden'),
+            ...rowMetrics(row), main: bounds(main),
+            height: row.getBoundingClientRect().height,
+            reasonEllipsized: !!reason && getComputedStyle(reason).textOverflow === 'ellipsis' && reason.scrollWidth > reason.clientWidth,
+            tok: bounds(tok), tokText: tok.textContent.trim(),
+            tokShrink: getComputedStyle(tok).flexShrink,
+            tokClipped: tok.scrollWidth > tok.clientWidth,
           };
         };
         const mail = [...el.querySelectorAll('.mailline > .conv-row')]
@@ -57,19 +51,8 @@ const [base, shots] = process.argv.slice(2);
             };
           });
         const tool = el.querySelector('.conv-row[data-call="overflow-call"]');
-        const turns = [...el.querySelectorAll('details.d-turn > summary.d-turn-sum')];
-        // Populate async audit-counts & whiteboard-fold badges on turn 2 to verify middle overflow without .d-turn-reason.
+        const turns = [...el.querySelectorAll('.turnline > summary.conv-row')];
         const secondTurn = turns[1];
-        if (secondTurn) {
-          const fold = secondTurn.querySelector('[data-conv-turn-folded]');
-          if (fold) fold.hidden = false;
-          const counts = secondTurn.querySelector('.turn-audit-counts');
-          if (counts) {
-            counts.textContent = 'system 10 · think 2 · mcp 4 · read 12 · write 8 · extra-long-audit-segment';
-            counts.hidden = false;
-          }
-          void secondTurn.offsetWidth;
-        }
         return {
           scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
           mail, tool: rowMetrics(tool), turn: turnMetrics(turns[0]),
@@ -91,13 +74,11 @@ const [base, shots] = process.argv.slice(2);
         assert(!t.tokClipped, 'turn token count must never clip');
         assert(t.tok.width > 0 && t.tok.right <= t.main.right + 0.5 && t.tok.right <= t.trailing.left,
           'turn token count fits unclipped before row-time');
-        assert(t.dot && t.dot.right <= t.tok.left, 'separator dot before token count stays intact');
+        assert(t.height < 30, 'turn footer stays one line');
         assert(t.tokText.startsWith('+') && t.tokText.endsWith(' tok'), 'expected formatted token count');
       }
       if (width <= 440) {
-        assert(metrics.turn.metaEllipsized, '440px viewport ellipsizes long turn middle metadata');
-        assert(metrics.turnReasonless && metrics.turnReasonless.metaEllipsized,
-          '440px viewport ellipsizes reasonless middle metadata before token count');
+        assert(metrics.turn.reasonEllipsized, '440px viewport ellipsizes long turn reason');
       }
       for (const mail of metrics.mail) {
         assert.equal(mail.count, '+188');

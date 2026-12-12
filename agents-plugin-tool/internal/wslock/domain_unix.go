@@ -14,7 +14,6 @@ import (
 var (
 	errIdentityMismatch = errors.New("wslock: process start time mismatch; refusing to fence unrelated session")
 	errDomainUnknown    = errors.New("wslock: supervisor liveness is unknown")
-	errUnstableSnapshot = errors.New("wslock: process table churn prevented stable emptiness proof")
 )
 
 type unixProcMember struct {
@@ -41,7 +40,7 @@ func prepareSessionCmd(cmd *exec.Cmd, extra func(*syscall.SysProcAttr)) {
 	cmd.SysProcAttr = &attr
 }
 
-func unixFenceBackoff(ctx context.Context, attempt int) error {
+func unixFenceDelay(attempt int) time.Duration {
 	delay := 5 * time.Millisecond
 	for i := 0; i < attempt && delay < 50*time.Millisecond; i++ {
 		delay *= 2
@@ -49,7 +48,11 @@ func unixFenceBackoff(ctx context.Context, attempt int) error {
 	if delay > 50*time.Millisecond {
 		delay = 50 * time.Millisecond
 	}
-	timer := time.NewTimer(delay)
+	return delay
+}
+
+func unixFenceBackoff(ctx context.Context, attempt int) error {
+	timer := time.NewTimer(unixFenceDelay(attempt))
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -74,4 +77,27 @@ func signalUnixMembers(members []unixProcMember, killVerified func(unixProcMembe
 		}
 	}
 	return denied
+}
+
+// unixProofWindow records evidence across all retries, including S2 restarts.
+type unixProofWindow struct {
+	attempts   int
+	memberSeen bool
+}
+
+func (w *unixProofWindow) classify(ctx context.Context, state Liveness, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == errUnstableSnapshot && !w.memberSeen && state == Dead {
+		return &ProofChurnError{Attempts: w.attempts}
+	}
+	return err
+}
+
+// Leave room for another pass pair and classification before the drain deadline.
+// This is admission control, not a promise that a kernel syscall cannot stall.
+func unixProofRetryFits(ctx context.Context, now time.Time, elapsed time.Duration, attempt int) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || deadline.Sub(now) > unixFenceDelay(attempt)+elapsed+10*time.Millisecond
 }

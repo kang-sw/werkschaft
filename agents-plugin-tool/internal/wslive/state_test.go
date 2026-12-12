@@ -1166,7 +1166,7 @@ func TestTurnTelemetry(t *testing.T) {
 	check(want)
 	mustApply(t, st, Event{Kind: KindAgent, AgentID: "child", Batches: batchesJSON(t, finished(1, 5, 0, "Read"))}, 302)
 	check(want)
-	st.RecordDoSubCall("call", "read", "", 310, 320, false)
+	st.RecordDoSubCall("call", "", "read", "", 310, 320, false)
 	want.ToolBatches, want.ToolCallsDone = 2, 3
 	check(want)
 	tokens = 160

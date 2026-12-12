@@ -469,15 +469,18 @@ func TestAgentWSToolsIncludeReviewLedgerToolsUnderReadOnlyGate(t *testing.T) {
 	}
 
 	t.Run("workdir-write-calls-both", func(t *testing.T) {
-		s, key, _ := newWorkerServer(t, wsagent.PermissionWorkdirWrite)
+		s, key, root := newWorkerServer(t, wsagent.PermissionWorkdirWrite)
 		defer s.Close()
+		runGit(t, root, "add", "AGENTS.md")
+		runGit(t, root, "commit", "-m", "seed review permission fixture")
+		head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 		if out := callToolWithKey(t, s, 1, key, "review.marker", nil); strings.Contains(out, "permission denied") || !strings.Contains(out, "review ledger has no entry yet") {
 			t.Fatalf("workdir-write review.marker = %q", out)
 		}
-		if out := callToolWithKey(t, s, 2, key, "review.stamp", map[string]any{"base": "abcdef0", "head": "abcdef1", "verdict": "pass"}); !strings.Contains(out, "stamped review ledger") {
+		if out := callToolWithKey(t, s, 2, key, "review.stamp", map[string]any{"base": head, "head": head, "verdict": "pass"}); !strings.Contains(out, "stamped review ledger") {
 			t.Fatalf("workdir-write review.stamp = %q", out)
 		}
-		if out := callToolWithKey(t, s, 3, key, "review.marker", nil); !strings.Contains(out, "abcdef0..abcdef1: pass") {
+		if out := callToolWithKey(t, s, 3, key, "review.marker", nil); !strings.Contains(out, head+".."+head+": pass") {
 			t.Fatalf("workdir-write review.marker after stamp = %q", out)
 		}
 	})

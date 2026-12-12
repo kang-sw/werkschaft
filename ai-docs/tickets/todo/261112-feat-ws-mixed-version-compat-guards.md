@@ -250,3 +250,13 @@ change the existing compatibility policy, or claim a test pass.
   schema and that a same-version round-trip preserves unknown fields where the
   audit says it must. Include old-data reads by the new binary (T4 is forbidden),
   and cite actual new reopen recovery before claiming any T2 overwrite.
+
+## Absorbed residual requirement - 2026-12-12
+
+From 261113-bug-ws-installed-plugin-locked-out-by-newer-minor-dev-daemon:
+show the actual plugin/daemon minor mismatch in the MCP error, including
+update-plugin and reconnect/restart recovery guidance, rather than hiding it
+behind a generic daemon-unreachable timeout. Verify the diagnostic reaches
+the MCP caller. This diagnostic targets T0 with admission and persistence
+behavior preserved; it does not authorize bypassing the existing T3 refusal.
+Owner approved consolidation ((2762)–(2766)=a).

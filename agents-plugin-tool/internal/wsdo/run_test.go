@@ -602,3 +602,12 @@ func TestRunLateSuccessFinallyBoundaryAndHardDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestRunCallCapHints(t *testing.T) {
+	for _, code := range []string{`ws.tick(); ws.tick();`, `try { ws.tick(); ws.tick(); } finally { ws.worktree.release(); ws.worktree.release(); }`} {
+		r := executeTest(code, func(context.Context, CallRequest) CallResult { return CallResult{} }, Limits{MaxMainCalls: 1, MaxCleanupCalls: 1})
+		if !strings.Contains(r.Formatted, "split work across multiple ws/do calls") {
+			t.Fatal(r.Formatted)
+		}
+	}
+}

@@ -77,7 +77,7 @@ func newFakeMergeGit(t *testing.T, target string) (string, string, *fakeMergeGit
 		}
 		return []byte("origin/" + g.originHead + "\n"), nil
 	}, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-	g.script(func() ([]byte, error) { return []byte(g.status), nil }, "status", "--porcelain=v1", "--untracked-files=all")
+	g.script(func() ([]byte, error) { return []byte(g.status), nil }, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all")
 	g.script(func() ([]byte, error) {
 		if g.mergeHead == "" {
 			return nil, g.exitOne

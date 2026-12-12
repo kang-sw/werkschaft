@@ -178,12 +178,12 @@ test("rigStudio validates keys, descriptions, and pack authorability rules", () 
   assert.equal(rs.isPackAuthorable({ id: "handmade_vrm", renderer: "vrm" }).ok, true);
 });
 
-test("Settings companion Open Studio button enables only for authorable local VRM packs", () => {
+test("Settings companion Open Studio entry uses pack eligibility", () => {
   const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-companion-packs.js"), "utf8");
   assert.match(src, /function studioEligibility\(pack\)/);
   assert.match(src, /\/companion\/studio\?pack=/);
   assert.match(src, /dataset\.companionOpenStudio/);
-  assert.match(src, /open_studio_disabled_remote/);
+  assert.match(src, /open_studio_readonly_tip/);
 });
 
 test("rigStudio.mergeManifestIntoItems preserves dirty drafts, dirty edits, and dirty calibration on .vrma import", () => {
@@ -594,9 +594,15 @@ test("quick menu opens the loaded VRM state machine only for local writers", () 
 });
 
 test("settings avatar hero state-machine button follows studio eligibility and search", () => {
-  for (const kind of ["local", "remote"]) {
+  for (const [pack, allowed, hint] of [
+    [{renderer: "vrm", origin: {kind: "zip", source: "official"}, source: "official"}, true, "js.settings.companion.open_studio_readonly_tip"],
+    ...["git", "url", "official"].map(kind => [{renderer: "vrm", origin: {kind}}, true, "js.settings.companion.open_studio_readonly_tip"]),
+    [{renderer: "vrm", origin: {kind: "local"}}, true, ""],
+    ...[{source: "builtin"}, {source: "embedded"}, {builtin: true}, {id: "default"}].map(fields => [{renderer: "vrm", ...fields}, false, "js.settings.companion.open_studio_disabled_builtin"]),
+    [{renderer: "sprite"}, false, "js.settings.companion.open_studio_disabled_non_vrm"]
+  ]) {
     const opened = [], buttons = [];
-    const active = {id: "pack one", renderer: "vrm", origin: {kind}};
+    const active = {id: "pack one", ...pack};
     let keywords;
     const shared = {
       state: {}, canEditKey: () => false, resolveActivePack: () => ({active, isAuto: true, packs: []}),
@@ -612,13 +618,20 @@ test("settings avatar hero state-machine button follows studio eligibility and s
     const window = {WsSettingsCompanionShared: shared, open: (...args) => opened.push(args)};
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-settings-companion-packs.js"), "utf8"),
       {window, document: {createElementNS: (ns, tag) => studioEntryNode(tag)}});
+    const eligibility = window.WsSettingsCompanionPacks.studioEligibility(active);
+    assert.equal(eligibility.ok, allowed);
+    assert.equal(eligibility.reasonKey, hint);
     window.WsSettingsCompanionPacks.renderAvatarGroup(ctx);
     const sm = buttons.find(n => n.dataset.companionOpenStudioSm);
     assert.ok(sm);
     assert.equal(sm.textContent, "js.settings.companion.open_studio_sm");
-    assert.equal(sm.disabled, kind !== "local");
-    sm.click();
-    assert.deepEqual(opened, kind === "local" ? [["/companion/studio?pack=pack%20one&tab=sm", "_blank", "noopener"]] : []);
+    const studio = buttons.find(n => n.dataset.companionOpenStudio);
+    for (const [button, suffix, tip] of [[studio, "", "js.settings.companion.open_studio_tip"], [sm, "&tab=sm", "js.settings.companion.open_studio_sm_tip"]]) {
+      assert.equal(button.disabled, !allowed);
+      assert.equal(button.title, hint || tip);
+      button.click();
+      assert.deepEqual(opened.splice(0), allowed ? [["/companion/studio?pack=" + encodeURIComponent(active.id) + suffix, "_blank", "noopener"]] : []);
+    }
     assert.ok(keywords.includes("state machine"));
     assert.ok(keywords.includes("js.settings.companion.open_studio_sm"));
   }

@@ -387,7 +387,7 @@ func (st *State) BatchesEnded() uint64 { return st.batchesEnded }
 
 // RecordDoSubCall records a finished orchestration call in memory. It deliberately
 // leaves the adapter's current batches and their deduplication map untouched.
-func (st *State) RecordDoSubCall(callID, tool, argsPreview string, startedAt, endedAt int64, failed bool) {
+func (st *State) RecordDoSubCall(callID, parentID, tool, argsPreview string, startedAt, endedAt int64, failed bool) {
 	st.batchesEnded++
 	st.turnBatches++
 	failures := 0
@@ -401,6 +401,7 @@ func (st *State) RecordDoSubCall(callID, tool, argsPreview string, startedAt, en
 		Epoch: "ws-do", Seq: int64(st.batchesEnded), ToolNames: []string{tool},
 		CallCount: 1, Failed: failures, StartedAt: startedAt, EndedAt: endedAt,
 		Calls: []BatchCall{{Name: tool, ID: cleanLine(callID, CallIDMaxBytes),
+			ParentID:    cleanLine(parentID, CallIDMaxBytes),
 			ArgsPreview: cleanLine(st.scrub.scrub(argsPreview), ArgsPreviewCap),
 			StartedAt:   startedAt, EndedAt: endedAt, Failed: failed}},
 	})
