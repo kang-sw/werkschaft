@@ -278,7 +278,6 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		strategy = c.r.derivedChildApprovalStrategy(rec, def, level)
 	}
 	var injectedBytes int
-	var hasInjectedBytes bool
 	spec := StartSpec{
 		lookPath:         c.r.lookPathFn(),
 		binaryResolver:   c.r.harnessResolver(),
@@ -422,7 +421,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.decideFSCutover(rec, def, &spec, level)
 	}
 	c.decideScratchWrites(rec, def, &spec, level)
+	var setup instructionSetup
 	if !attach {
+		setup = c.launchInstructions(rec)
 		instructions := ""
 		instrBytes := 0
 		var err error
@@ -438,9 +439,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
 		c.mu.Unlock()
 		if rec.WebResearchOnly {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "")
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "", setup)
 		} else {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), catalog)
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), setup, catalog)
 		}
 		if err != nil {
 			c.r.revokeToken(rec.ReplyID)
@@ -475,29 +476,30 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	// rejoins the process instead of sweeping it as an orphan.
 	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
 	recorded := false
-	recordHolder := func(id string, pid int) {
-		recorded = true
+	recordHolder := func(rec *Record, id string, pid int) {
 		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
-		c.update(func(rec *Record) {
-			rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
-			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
-			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
-			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
-			rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
-			rec.forgetMCP()
-			if s := spec.MCPSession; s != nil {
-				rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder = s.Token, s.URL, spec.WSMCP.Env, id
-			}
-		})
+		rec.AppliedInstructions = nil
+		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+		rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
+		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
+		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
+		rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
+		rec.forgetMCP()
+		if s := spec.MCPSession; s != nil {
+			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder = s.Token, s.URL, spec.WSMCP.Env, id
+		}
 	}
 	if spec.Holder != nil && !attach {
-		spec.Holder.spawned = recordHolder
+		spec.Holder.spawned = func(id string, pid int) {
+			recorded = true
+			c.update(func(rec *Record) { recordHolder(rec, id, pid) })
+		}
 	}
 	if !attach {
-		spec.onInjectedPrompt = func(n int) {
-			injectedBytes = n
-			hasInjectedBytes = true
-		}
+		// File-only adapters need no callback. An adapter that adds its own
+		// parts reports the final byte count instead.
+		injectedBytes = spec.instructionsBytes
+		spec.onInjectedPrompt = func(n int) { injectedBytes = n }
 	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
@@ -515,11 +517,23 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		return err
 	}
-	c.setStatus(func() {
-		c.proc = proc
+	id, pid, held := "", 0, false
+	if hp, ok := proc.(holderProcess); ok {
+		id, pid, held = hp.HolderInfo()
+	}
+	wantListed := def.ListInIndex && rec.CompanionRole == ""
+	c.publishLaunch(attach, proc, setup, func() {
 		c.procGen++
 		c.workerApprovalProfile = &def
 		c.launchedNativeAuto = !attach && strategy == ApprovalStrategyNativeAuto
+	}, func(rec *Record) {
+		if held && (!recorded || rec.HolderID != id) {
+			recordHolder(rec, id, pid)
+		} else if !held {
+			rec.HolderID = ""
+		}
+		rec.Listed = wantListed
+		rec.InjectedPromptBytes = injectedBytes
 	})
 	if c.r.escalations != nil {
 		c.r.escalations.rootStarted(rec.ReplyID)
@@ -542,36 +556,16 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.steerSeq, c.steerAnswers = 0, 0
 	}
 	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
-	if hp, ok := proc.(holderProcess); ok {
-		id, pid, held := hp.HolderInfo()
-		if held {
-			if attach {
-				c.replaying, c.seq = true, rec.HolderSeq
-				// Hold runner events until ownership and downgrade reconciliation
-				// finish; Scan may already be delivering buffered output.
-				c.events = nil
-				return nil
-			}
-			if !recorded {
-				// A host whose start did not report the spawn: one write now.
-				recordHolder(id, pid)
-			}
-		}
+	if held && attach {
+		c.replaying, c.seq = true, rec.HolderSeq
+		// Hold runner events until ownership and downgrade reconciliation
+		// finish; Scan may already be delivering buffered output.
+		c.events = nil
+		return nil
 	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyPermission = false, false, false
-	wantListed := def.ListInIndex && rec.CompanionRole == ""
-	listedChanged := wantListed != rec.Listed
-	promptChanged := hasInjectedBytes && injectedBytes != rec.InjectedPromptBytes
-	if listedChanged || promptChanged {
-		c.update(func(rec *Record) {
-			rec.Listed = wantListed
-			if hasInjectedBytes {
-				rec.InjectedPromptBytes = injectedBytes
-			}
-		})
-		if listedChanged {
-			c.writeRegistration()
-		}
+	if !attach && wantListed != rec.Listed {
+		c.writeRegistration()
 	}
 	if rec.SessionID != "" || rec.SessionFile != "" {
 		c.queryRecoveryUsage()

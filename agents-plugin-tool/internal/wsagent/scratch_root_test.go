@@ -248,9 +248,9 @@ func TestScratchStaticGuidanceAndReplyIDSecurity(t *testing.T) {
 				var path string
 				var err error
 				if member.Lead {
-					path, _, err = composeLeadInstructionsWithBytes(dir, member, "manual", "", false, line)
+					path, _, err = composeLeadInstructionsWithBytes(dir, member, "manual", "", false, line, instructionSetup{})
 				} else {
-					path, _, err = composeInstructionsWithBytes(dir, member, p, level, "system", "", "", line)
+					path, _, err = composeInstructionsWithBytes(dir, member, p, level, "system", "", "", line, instructionSetup{})
 				}
 				if err != nil {
 					t.Fatal(err)

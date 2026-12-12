@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -156,10 +157,19 @@ func TestInjectedPromptBytesCodexLaunchAndResume(t *testing.T) {
 		t.Fatalf("expected 1 thread/start capture, got %d", len(captured))
 	}
 	wantV1 := len(captured[0])
+	first := captured[0]
 	mu.Unlock()
-	if wantV1 == 0 {
-		t.Fatal("captured empty developerInstructions on thread/start")
+	seed := *wsconfig.DefaultHarnessInstructions(BackendCodex).Text
+	if strings.Count(first, seed) != 1 || !strings.Contains(first, manualText) {
+		t.Fatalf("expected the manual and one harness default on thread/start: %q", first)
 	}
+	before := h.record(id).AppliedInstructions
+	if before == nil || before.HolderID != holder1 {
+		t.Fatalf("fresh launch evidence = %+v", before)
+	}
+	editInstructions(t, h.opts.Config, BackendCodex, `{"text":"pending edit"}`)
+	h.runner.ReloadGlobalConfig()
+	checkInstructionStatus(t, h.runner, id, wsdashboard.InstructionsPendingHarness)
 	if got := h.record(id).InjectedPromptBytes; got != wantV1 {
 		t.Fatalf("codex launch InjectedPromptBytes = %d, want %d", got, wantV1)
 	}
@@ -180,7 +190,16 @@ func TestInjectedPromptBytesCodexLaunchAndResume(t *testing.T) {
 	}
 	wantV2 := len(captured[1])
 	hasUpdatedManual := strings.Contains(captured[1], manualText)
+	resumed := captured[1]
 	mu.Unlock()
+	if strings.Contains(resumed, seed) || strings.Contains(resumed, "pending edit") {
+		t.Fatalf("thread/resume resent harness instructions: %q", resumed)
+	}
+	after := h.record(id)
+	if after.HolderID == holder1 || after.AppliedInstructions == nil || *after.AppliedInstructions != *h.runner.bindInstructions(before, after.HolderID) {
+		t.Fatalf("resume lost the original evidence: %+v", after.AppliedInstructions)
+	}
+	checkInstructionStatus(t, h.runner, id, wsdashboard.InstructionsPendingHarness)
 	if !hasUpdatedManual {
 		t.Fatalf("expected updated manual in resumed developerInstructions: v1=%d v2=%d", wantV1, wantV2)
 	}
@@ -544,7 +563,9 @@ func TestInjectedPromptBytesClaudeReattachPermissionChange(t *testing.T) {
 	id, holder := h.runLead("one")
 	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
 	h.idle(id)
-	want := h.record(id).InjectedPromptBytes
+	before := h.record(id)
+	want := before.InjectedPromptBytes
+	editInstructions(t, h.opts.Config, BackendClaude, `{"text":"next launch only"}`)
 	if want <= 0 {
 		t.Fatal("expected nonempty launch prompt")
 	}
@@ -555,6 +576,10 @@ func TestInjectedPromptBytesClaudeReattachPermissionChange(t *testing.T) {
 		c.do(func() { ready = c.proc != nil && !c.replaying && !c.turn })
 		return ready
 	})
+	if got := h.record(id).AppliedInstructions; got == nil || before.AppliedInstructions == nil || *got != *before.AppliedInstructions {
+		t.Fatalf("reattach changed launch evidence: %+v, want %+v", got, before.AppliedInstructions)
+	}
+	checkInstructionStatus(t, h.runner, id, wsdashboard.InstructionsPendingHarness)
 	if _, err := h.runner.SetPermissionMode(id, "plan"); err != nil {
 		t.Fatal(err)
 	}

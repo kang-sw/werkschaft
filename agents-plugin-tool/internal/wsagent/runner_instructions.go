@@ -10,7 +10,72 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
-// Instruction files a process appends to its system prompt, and the lead workflow manual.
+// retiredInstructions only survives in the conversation that verified the
+// recipient before clearing its holder. The stamp pointer must still be the
+// same one in the record. A cold load cannot reconstruct this proof.
+type retiredInstructions struct {
+	stamp                  *AppliedInstructions
+	sessionID, sessionFile string
+}
+
+func (c *conv) rememberInstructions(rec Record) {
+	c.retiredInstructions = retiredInstructions{
+		stamp:     c.r.trustedInstructions(rec),
+		sessionID: rec.SessionID, sessionFile: rec.SessionFile,
+	}
+}
+
+// launchInstructions runs after retirement, only for a real launch. A
+// retaining resume carries the old hashes and model without resending text.
+func (c *conv) launchInstructions(rec Record) instructionSetup {
+	policy := c.r.lifecycle(rec.Backend).InstructionResume
+	resume := rec.SessionID != "" || (rec.SessionFile != "" && policy != RetainInstructionsByID)
+	if !resume || policy == ReapplyInstructions {
+		return c.r.instructionSetup(rec.Backend, rec.Model)
+	}
+	old := c.retiredInstructions
+	if old.stamp == nil || old.stamp.Harness != rec.Backend ||
+		old.sessionID != rec.SessionID || old.sessionFile != rec.SessionFile {
+		return instructionSetup{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rec.HolderID != "" || c.rec.AppliedInstructions != old.stamp ||
+		c.rec.Backend != rec.Backend || c.rec.SessionID != rec.SessionID || c.rec.SessionFile != rec.SessionFile {
+		return instructionSetup{}
+	}
+	return instructionSetup{stamp: old.stamp}
+}
+
+// publishLaunch makes the confirmed process visible with its actual recipient
+// and evidence in one critical section, sharing the launch metadata write.
+// Reattaching publishes only process state and leaves the record untouched.
+func (c *conv) publishLaunch(attach bool, proc Process, setup instructionSetup, install func(), update func(*Record)) {
+	if attach {
+		c.setStatus(func() {
+			c.proc = proc
+			install()
+		})
+		return
+	}
+	// An adapter that already knows the opened session can reject a remap
+	// before the first queued SessionID event reaches the conversation loop.
+	if old := c.retiredInstructions; old.stamp != nil && old.stamp == setup.stamp {
+		if opened, ok := proc.(interface{ instructionSessionID() string }); ok && opened.instructionSessionID() != old.sessionID {
+			setup.stamp = nil
+		}
+	}
+	c.update(func(rec *Record) {
+		update(rec)
+		rec.AppliedInstructions = c.r.bindInstructions(setup.stamp, rec.HolderID)
+		c.retiredInstructions = retiredInstructions{}
+		c.proc = proc
+		install()
+		if !c.turn {
+			c.turnGenPrepared = false
+		}
+	})
+}
 
 const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake this session across manual sleep or auto-parking, prefer daemon-persistent `ws/cron` over harness-local in-process timers such as a native `schedule` tool."
 
@@ -18,30 +83,26 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // harness's own system prompt: agent.spawn's system prompt, the profile's
 // instruction file or builtin text, workerNotes (when non-empty, for every
 // profile unless PlaybookNoRepoContextMarker suppresses ambient repo context),
-// and, when the profile allows ws tools, the conversation's ws
+// harness and model defaults, and, when the profile allows ws tools, the conversation's ws
 // session key and direct parent's reply address, followed by steer, the
 // native-subagent line (Runner.subagentSteer; "" for none), and the checkout
 // manuals summary index when present (also omitted under
 // PlaybookNoRepoContextMarker). It returns "" when there is nothing to append.
 func composeInstructions(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
-	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, "", toolCatalog...)
+	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, "", instructionSetup{}, toolCatalog...)
 	return path, err
 }
 
-func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch string, toolCatalog ...string) (string, int, error) {
-	if rec.WebResearchOnly || webResearchPrompt(system) {
-		path := filepath.Join(dir, "instructions.md")
-		data := []byte(strings.TrimSpace(system) + "\n")
-		if err := writeFileAtomic(path, data, 0o600); err != nil {
-			return "", 0, err
-		}
-		return path, len(data), nil
-	}
-	noRepoContext := noRepoContextPrompt(system)
+func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch string, setup instructionSetup, toolCatalog ...string) (string, int, error) {
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)
 	}
+	if rec.WebResearchOnly || webResearchPrompt(system) {
+		// Preserve the isolated worker's file even for an empty caller prompt.
+		return writeInstructionParts(dir, setup.appendTo(parts))
+	}
+	noRepoContext := noRepoContextPrompt(system)
 	if text, ok := p.BuiltinInstructions(); ok {
 		parts = append(parts, strings.TrimSpace(text))
 	} else if path := p.InstructionsPath(rec.Root); path != "" {
@@ -56,6 +117,7 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 			parts = append(parts, text)
 		}
 	}
+	parts = setup.appendTo(parts)
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
 		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
@@ -111,6 +173,20 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	if len(parts) == 0 {
 		return "", 0, nil
 	}
+	return writeInstructionParts(dir, parts)
+}
+
+func (setup instructionSetup) appendTo(parts []string) []string {
+	if setup.harnessText != "" {
+		parts = append(parts, setup.harnessText)
+	}
+	if setup.modelText != "" {
+		parts = append(parts, setup.modelText)
+	}
+	return parts
+}
+
+func writeInstructionParts(dir string, parts []string) (string, int, error) {
 	path := filepath.Join(dir, "instructions.md")
 	data := []byte(strings.Join(parts, "\n\n") + "\n")
 	if err := writeFileAtomic(path, data, 0o600); err != nil {
@@ -119,8 +195,8 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	return path, len(data), nil
 }
 
-// composeLeadInstructions writes the instruction file a hosted lead (Claude,
-// agy, Codex) appends to its system prompt: the session key the daemon minted for
+// composeLeadInstructions writes the instruction file a hosted lead
+// appends to its system prompt: the session key the daemon minted for
 // it and, when one rendered, its workflow manual. This prompt teaches both
 // from the first turn without depending on a plugin or a tool call. The
 // manual is a snapshot of this launch. steer is the native-subagent line
@@ -129,11 +205,11 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 // prompt says what a `/lead-*` reference is, and the manual it carries is
 // the only copy it is told to read.
 func composeLeadInstructions(dir string, rec Record, manual, steer string, commands bool) (string, error) {
-	path, _, err := composeLeadInstructionsWithBytes(dir, rec, manual, steer, commands, "")
+	path, _, err := composeLeadInstructionsWithBytes(dir, rec, manual, steer, commands, "", instructionSetup{})
 	return path, err
 }
 
-func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool, scratch string) (string, int, error) {
+func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool, scratch string, setup instructionSetup) (string, int, error) {
 	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
 	text := hostedLeadCronGuidance + " "
@@ -180,12 +256,7 @@ Read ws/convention.read(name: "ws-view") only for advanced tags or state express
 	if scratch != "" {
 		text += "\n\n" + scratch
 	}
-	path := filepath.Join(dir, "instructions.md")
-	data := []byte(text + "\n")
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
-		return "", 0, err
-	}
-	return path, len(data), nil
+	return writeInstructionParts(dir, setup.appendTo([]string{text}))
 }
 
 // combineLeadManualAndAddendum joins a companion-work Brain persona/memory
@@ -204,29 +275,22 @@ func combineLeadManualAndAddendum(manual, addendum string) string {
 }
 
 // composeCompanionInstructions writes the instruction file for a daemon-managed
-// companion hosted session (Tier-1 companion-body or Tier-2 companion-work).
+// companion hosted session that does not use the full lead manual.
 // It injects the minted ws session key and the companion prompt directly,
 // bypassing the standard lead workflow manual.
 func composeCompanionInstructions(dir string, rec Record) (string, error) {
-	path, _, err := composeCompanionInstructionsWithBytes(dir, rec)
+	path, _, err := composeCompanionInstructionsWithBytes(dir, rec, instructionSetup{})
 	return path, err
 }
 
-func composeCompanionInstructionsWithBytes(dir string, rec Record) (string, int, error) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
+func composeCompanionInstructionsWithBytes(dir string, rec Record, setup instructionSetup) (string, int, error) {
+	key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement.", rec.WSKey)
+	parts := []string{key}
 	if prompt := strings.TrimSpace(rec.CompanionSystemPrompt); prompt != "" {
-		b.WriteString("\n\n")
-		b.WriteString(prompt)
+		parts = append(parts, prompt)
 	}
-	b.WriteByte('\n')
-	path := filepath.Join(dir, "instructions.md")
-	data := []byte(b.String())
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
-		return "", 0, err
-	}
-	return path, len(data), nil
+	return writeInstructionParts(dir, setup.appendTo(parts))
 }
 
 // leadManual is the workflow manual rec's lead reads from its first turn

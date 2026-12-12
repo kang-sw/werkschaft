@@ -118,6 +118,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 			FileWriteTools:                true,
 			AsyncResumeErrors:             true,
 			ComposedLeadInstructions:      true,
+			InstructionResume:             ReapplyInstructions,
 			LeadHTTPMCP:                   true,
 			ExecReadTools:                 true,
 			ReadOnlyRemovesNativeReads:    true,

@@ -47,6 +47,7 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 			FileWriteTools:           true,
 			AsyncResumeErrors:        true,
 			ComposedLeadInstructions: true,
+			InstructionResume:        ReapplyInstructions,
 			LeadHTTPMCP:              true,
 			// Without a route a Claude lead runs the same server over stdio
 			// (its --mcp-config entry).

@@ -82,6 +82,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 		Lifecycle: LifecyclePolicy{
 			// Durable compaction waits for a quiescent boundary.
 			ComposedLeadInstructions: true,
+			InstructionResume:        ReapplyInstructions,
 			LeadHTTPMCP:              true,
 			RestoreUsage:             true,
 			ExecReadTools:            true,

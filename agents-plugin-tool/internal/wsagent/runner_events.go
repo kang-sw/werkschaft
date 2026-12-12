@@ -82,7 +82,15 @@ func (c *conv) handle(ev Event) {
 		}
 	case ev.SessionID != "":
 		if ev.SessionID != c.rec.SessionID || c.rec.NativeDiscardedAt != "" {
-			c.update(func(rec *Record) { rec.SessionID = ev.SessionID; rec.NativeDiscardedAt = "" })
+			c.update(func(rec *Record) {
+				// A first ID can arrive after Start. A different live ID on a
+				// retaining resume breaks the proof of native continuity.
+				if !ev.Replay && rec.SessionID != "" && rec.SessionID != ev.SessionID &&
+					c.r.lifecycle(rec.Backend).InstructionResume != ReapplyInstructions {
+					rec.AppliedInstructions = nil
+				}
+				rec.SessionID, rec.NativeDiscardedAt = ev.SessionID, ""
+			})
 		}
 	case ev.ReasoningSummary != nil:
 		c.summaryProjection(ev, quiet)

@@ -112,6 +112,7 @@ func (c *conv) processGone() {
 	})
 	c.clearWorkerRejoin()
 	c.update(func(rec *Record) {
+		c.rememberInstructions(*rec)
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		if !rec.Lead {
 			rec.HandedOffAt = ""
@@ -239,7 +240,11 @@ func (c *conv) clearAgyInternalPrompt() bool {
 // before anything runs (retireHolder).
 func (c *conv) releaseHolder(proc Process) {
 	hp, ok := proc.(holderProcess)
-	if !ok || c.rec.HolderID == "" {
+	if c.rec.HolderID == "" {
+		c.rememberInstructions(c.record())
+		return
+	}
+	if !ok {
 		return
 	}
 	if c.replaying && !c.r.scanDone() {
@@ -255,6 +260,7 @@ func (c *conv) releaseHolder(proc Process) {
 	}
 	c.seqDirty, c.live.ringDirty = false, false
 	c.update(func(rec *Record) {
+		c.rememberInstructions(*rec)
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		if !rec.Lead {
 			rec.HandedOffAt = ""
@@ -442,6 +448,7 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 	})
 	c.seqDirty, c.live.ringDirty = false, false
 	c.update(func(rec *Record) {
+		c.rememberInstructions(*rec)
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		rec.HandedOffAt = ""
 	})

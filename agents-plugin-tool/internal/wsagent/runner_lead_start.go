@@ -140,7 +140,6 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var nativeReadsRemoved bool
 	leadSubagent := c.r.leadSubagentPolicy(rec)
 	var injectedBytes int
-	var hasInjectedBytes bool
 	spec := StartSpec{
 		lookPath:         c.r.lookPathFn(),
 		binaryResolver:   c.r.harnessResolver(),
@@ -217,6 +216,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 				c.setStatus(func() { c.launchedNativeAuto = launchedAuto })
 				c.update(func(rec *Record) {
 					rec.HolderID, rec.HostPID, rec.HolderSeq = holderID, pid, 0
+					rec.AppliedInstructions = nil
 					rec.ExecCutoverHolder = cutoverHolder(cutover, holderID)
 					rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, holderID)
 				})
@@ -381,26 +381,26 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.decideFSCutover(rec, def, &spec, level)
 	}
 	c.decideScratchWrites(rec, def, &spec, level)
+	var setup instructionSetup
 	if !attach {
-		if life.ComposedLeadInstructions {
-			instructions := ""
-			instrBytes := 0
-			// Written on every launch, --resume included, so each process
-			// carries the key and the manual in its prompt. Pi leads get
-			// them from their extension, or from its bridge fallback
-			// (writePiLeadBridge, LeadSpec.Manual).
-			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
-				instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec)
-			} else {
-				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites))
+		setup = c.launchInstructions(rec)
+		// Composed leads (including Pi RPC) get their key and manual on
+		// every launch. Extensions with their own manual get only defaults.
+		switch {
+		case !life.ComposedLeadInstructions:
+			if parts := setup.appendTo(nil); len(parts) != 0 {
+				spec.Instructions, spec.instructionsBytes, err = writeInstructionParts(c.dir, parts)
 			}
-			if err != nil {
-				c.r.revokeToken(rec.ReplyID)
-				c.spawning = false
-				c.writeRegistration()
-				return err
-			}
-			spec.Instructions, spec.instructionsBytes = instructions, instrBytes
+		case rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork:
+			spec.Instructions, spec.instructionsBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec, setup)
+		default:
+			spec.Instructions, spec.instructionsBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites), setup)
+		}
+		if err != nil {
+			c.r.revokeToken(rec.ReplyID)
+			c.spawning = false
+			c.writeRegistration()
+			return err
 		}
 	}
 	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
@@ -423,10 +423,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		launchedAuto = true
 	}
 	if !attach {
-		spec.onInjectedPrompt = func(n int) {
-			injectedBytes = n
-			hasInjectedBytes = true
-		}
+		// File-only adapters need no callback. An adapter that adds its own
+		// parts reports the final byte count instead.
+		injectedBytes = spec.instructionsBytes
+		spec.onInjectedPrompt = func(n int) { injectedBytes = n }
 	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
@@ -467,12 +467,25 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if attach {
 		catalogHash = readInstalledCatalogHash(c.dir)
 	}
-	c.setStatus(func() {
-		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+	c.publishLaunch(attach, proc, setup, func() {
+		c.activeMode, c.dashboardControlEffective = activeMode, dashboardControlEffective
 		c.installedCatalogHash = catalogHash
 		c.launchedNativeAuto = launchedAuto
 		if !attach {
 			c.installedLeadSections = sections
+		}
+	}, func(rec *Record) {
+		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
+		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
+		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
+		rec.InjectedPromptBytes = injectedBytes
+		rec.forgetMCP()
+		if s := spec.MCPSession; s != nil && !durable {
+			rec.MCPExtChatAccess = slices.Clone(extChatEffective)
+			rec.MCPComputerUseAccess = computerUseEffective
+			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective
+			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
 		}
 	})
 	if c.r.escalations != nil {
@@ -503,22 +516,6 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
 	c.steerSeq, c.steerAnswers = 0, 0
 	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
-	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
-		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
-		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
-		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
-		if hasInjectedBytes {
-			rec.InjectedPromptBytes = injectedBytes
-		}
-		rec.forgetMCP()
-		if s := spec.MCPSession; s != nil && !durable {
-			rec.MCPExtChatAccess = slices.Clone(extChatEffective)
-			rec.MCPComputerUseAccess = computerUseEffective
-			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective
-			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
-		}
-	})
 	c.writeRegistration()
 	if rec.SessionID != "" || rec.SessionFile != "" {
 		c.queryRecoveryUsage()
@@ -543,6 +540,7 @@ func (c *conv) retireHolder() error {
 		}
 	}
 	c.update(func(rec *Record) {
+		c.rememberInstructions(*rec)
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		if !rec.Lead {
 			rec.HandedOffAt = ""

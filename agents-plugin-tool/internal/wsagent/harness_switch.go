@@ -245,6 +245,7 @@ func (c *conv) switchBusy(rec Record) bool {
 
 type harnessSwitchState struct {
 	prevRec                 Record
+	prevInstructions        retiredInstructions
 	hadQuotaContinuation    bool
 	hadRetiredHostState     bool
 	hadHostAlert            bool
@@ -321,6 +322,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	hadRetiredHostState := c.bgTasks != 0 || c.background != nil || c.monitors != nil || c.retry != nil || c.alerted || c.reportedModel != ""
 	s := &harnessSwitchState{
 		prevRec:                 prevRec,
+		prevInstructions:        c.retiredInstructions,
 		prevCheckedOrphanClaims: c.checkedOrphanClaims,
 		hadQuotaContinuation:    prevRec.QuotaContinuation != nil,
 		hadRetiredHostState:     hadRetiredHostState,
@@ -417,6 +419,8 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.wmu.Lock()
 	c.deferRecordPersist = true
 	c.mu.Lock()
+	c.retiredInstructions = retiredInstructions{}
+	c.rec.AppliedInstructions = nil
 	c.rec.Profile = target.profile
 	c.rec.Backend = target.backend
 	c.rec.Model = target.model
@@ -493,6 +497,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.PluginIsolation = prev.PluginIsolation
 	c.rec.PluginWarning = prev.PluginWarning
 	c.rec.InjectedPromptBytes = prev.InjectedPromptBytes
+	c.rec.AppliedInstructions = prev.AppliedInstructions
 	c.rec.PendingCompaction = clonePendingCompaction(prev.PendingCompaction)
 }
 
@@ -508,6 +513,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.wmu.Lock()
 	c.mu.Lock()
 	c.restoreSwitchRecordLocked(s.prevRec)
+	c.retiredInstructions = s.prevInstructions
 	c.harnessSlotCursor = s.prevSlotCursor
 	c.rec.HolderID = ""
 	c.rec.HostPID = 0

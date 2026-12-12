@@ -121,6 +121,17 @@ func (p PermissionPolicy) quality(level PermissionLevel, active string) string {
 	return "advisory"
 }
 
+// InstructionResumePolicy describes which launches replace the two defaults.
+// A backend that makes no declaration retains them on any native resume.
+type InstructionResumePolicy uint8
+
+const (
+	RetainInstructions InstructionResumePolicy = iota
+	ReapplyInstructions
+	// A session file alone does not resume an ID-only backend.
+	RetainInstructionsByID
+)
+
 // LifecyclePolicy is how a backend's hosted sessions start, run, and end where
 // that differs between harnesses. Every field is runtime-only registration
 // data; the zero value asks for none of it.
@@ -133,6 +144,9 @@ type LifecyclePolicy struct {
 	// instruction file the daemon composes on every launch (key and workflow
 	// manual); another obtains them through its own extension or bridge.
 	ComposedLeadInstructions bool
+	// InstructionResume concerns only harness and model defaults. The rest
+	// of the launch file follows the adapter's existing resume contract.
+	InstructionResume InstructionResumePolicy
 	// LeadHTTPMCP marks a backend whose hosted lead reaches ws-mcp over the
 	// daemon's HTTP route with a token drawn at each launch.
 	LeadHTTPMCP bool

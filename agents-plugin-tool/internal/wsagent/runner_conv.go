@@ -32,6 +32,9 @@ type conv struct {
 	turnDaemonInternal   bool
 	alarmNudgeSuppressed bool
 
+	// Loop-owned proof of native continuity across a local process retirement.
+	retiredInstructions retiredInstructions
+
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string
 	r                 *Runner

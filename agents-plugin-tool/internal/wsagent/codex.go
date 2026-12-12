@@ -56,9 +56,11 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 			FileWriteTools:            true,
 			ReadOnlyLeadWriteApproval: true,
 			ComposedLeadInstructions:  true,
-			LeadHTTPMCP:               true,
-			ExecReadTools:             true,
-			PerTurnWriteGrants:        codexWritableRootsSupported,
+			// thread/resume has no verified developerInstructions replacement.
+			InstructionResume:  RetainInstructionsByID,
+			LeadHTTPMCP:        true,
+			ExecReadTools:      true,
+			PerTurnWriteGrants: codexWritableRootsSupported,
 		},
 		// No OneShot, probed 2026-11-22 with codex-cli 0.170.0: `codex exec
 		// --ignore-user-config --ephemeral -s read-only -c
@@ -271,6 +273,9 @@ type codexProcess struct {
 	ephemeralDisableMCP []string
 	promptBytes         int
 }
+
+// The open reply has been mapped by the time Start succeeds.
+func (p *codexProcess) instructionSessionID() string { return p.m.session() }
 
 func (p *codexProcess) injectedPromptBytes() int { return p.promptBytes }
 
