@@ -569,7 +569,7 @@ func (s *Server) checkWorktreeLiveExecJobs(target string) error {
 	if len(parts) == 0 {
 		return nil
 	}
-	return fmt.Errorf("worktree.release refuses %s: running exec job(s) have their cwd in this worktree (%s). Nothing was changed. exec.list and exec.stop must be used in each owning conversation; a lead should ask each owning child to stop its jobs, or let them finish, then release again; force: true does not override a running exec job", target, strings.Join(parts, ", "))
+	return fmt.Errorf("worktree.release refuses %s: running exec job(s) have their cwd in this worktree (%s). Nothing was changed. exec.list and exec.stop must be used in each owning conversation; have each owning conversation stop its jobs (for a child-owned job, ask the child), or let them finish, then release again; force: true does not override a running exec job", target, strings.Join(parts, ", "))
 }
 
 // releaseWorktreeAs is releaseWorktree on behalf of caller (nil: no lease
