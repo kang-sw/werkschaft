@@ -181,7 +181,14 @@
       }
     },
     "261020-bug-worktree-profiles-review-followups": {
-      "registered_at": "2026-10-20T13:35:50Z"
+      "registered_at": "2026-10-20T13:35:50Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:49:00Z"
+      }
     },
     "261029-chore-wsflow-no-agent-env-rename-and-setup-tool-removal": {
       "registered_at": "2026-10-29T00:09:05Z"
