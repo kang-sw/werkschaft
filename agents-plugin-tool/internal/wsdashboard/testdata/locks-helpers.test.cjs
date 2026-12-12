@@ -1169,7 +1169,8 @@ test('telemetry cadence: visible closed pill at 2s, open modal at 1.5s, hidden p
 test('slot telemetry: compact middot values, existing byte-rate units, EXT and degraded reasons', () => {
   const { env, Element } = telemetryEnv();
   const item = { attempt_id: 'a', host_id: 'local', slot: 'default#0' };
-  env.lk.view = { active: [item], history: [], queued: [] };
+  env.lk.view = { hosts: [{ id: "local", name: "local", domain: "local" }, { id: "builder", name: "builder", domain: "remote" }], active: [item], history: [], queued: [] };
+  if (env.window.WsLockPool) env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
   const el = new Element();
   el.attrs = { 'data-slot': item.slot, 'data-lk-item': item.attempt_id };
   const sm = { cpu_pct: 35, mem_bytes: 2.1 * 1073741824, io_read_bps: 15.2 * 1048576, procs: 6 };
@@ -1203,7 +1204,8 @@ test('telemetry series: 24h retention, shared preset slices, and modal-only remo
   for (let ts = NOW - day - 15000; ts <= NOW; ts += 15000) local.series.push(p(ts));
   const remote = { status: 'ok', cpu_pct: 45, mem_pct: 60, sampled_at: local.sampled_at };
   env.lk.metrics = { hosts: { local, builder: remote } };
-  env.lk.view = { active: [] };
+  env.lk.view = { hosts: [{ id: "local", name: "local", domain: "local" }, { id: "builder", name: "builder", domain: "remote" }], active: [], history: [], queued: [] };
+  if (env.window.WsLockPool) env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
   env.lkSeriesCollect();
   assert.equal(env.lkSeries.local[0].ts, NOW - day);
   assert.equal(env.lkSeries.local.length, 5761);
@@ -1380,7 +1382,8 @@ function telemetryDOM() {
   env.lkTeleInit();
   env.lk.open = true;
   env.lk.tw = 500;
-  env.lk.view = { summary: {}, active: [], history: [], queued: [] };
+  env.lk.view = { hosts: [{ id: "local", name: "local", domain: "local" }, { id: "builder", name: "builder", domain: "remote" }], summary: {}, active: [], history: [], queued: [] };
+  if (env.window.WsLockPool) env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
   const hosts = new Element(), groups = {};
   for (const id of ['local', 'builder']) {
     const g = hosts.appendChild(new Element());

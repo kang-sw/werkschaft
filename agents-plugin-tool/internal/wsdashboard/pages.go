@@ -668,6 +668,15 @@ func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error
 }
 
 func embeddedDashboardAsset(name string) ([]byte, error) {
+	// Logical dashboard sources include this generated fragment as well as
+	// static files. Direct source readers must use the same embedded bytes.
+	if name == "lock-pool-classic.mjs" {
+		raw, err := generatedAssetFrom(nil, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return raw, err
+	}
 	return dashboardFS.ReadFile("assets/" + name)
 }
 
@@ -715,7 +724,9 @@ func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, e
 // buildDashboardAssets reads every dashboard asset by file name through read
 // and parses the template for each language.
 func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error)) (*dashboardAssets, error) {
-	sourceRead := read
+	// Resolve generated fragments from the captured build snapshot before both
+	// logical source assembly and source-map assembly; never read assets/*.mjs.
+	sourceRead := readWithWordNavFor(snap, read)
 	type sourceResult struct {
 		raw []byte
 		err error

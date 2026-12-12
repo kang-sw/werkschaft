@@ -1,9 +1,12 @@
 package wsdashboard
 
 import (
+	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
@@ -62,3 +65,31 @@ func TestReadWithWordNavServesLockPool(t *testing.T) {
 	}
 }
 
+// Verify the complete production assembler, not just the optional module reader.
+func TestLockPoolShipsInDashboardScript(t *testing.T) {
+	wsdevassets.Revert()
+	raw, err := generatedAssetFrom(nil, "lock-pool-classic.mjs")
+	if errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
+		t.Skip("frontend build has not run")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte("WsLockPool =")) {
+		t.Fatal("missing typed pool export")
+	}
+	direct, err := readDashboardSource(embeddedDashboardAsset, "dashboard.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, source := range map[string]string{"direct": string(direct), "page": string(built.data.Script), "inline": string(built.data.InlineScript)} {
+		gen, locks := strings.Index(source, "WsLockPool ="), strings.Index(source, "function lkLoad()")
+		if gen < 0 || locks < gen || strings.Count(source, "WsLockPool =") != 1 {
+			t.Fatalf("%s grouping module order/count: generated=%d locks=%d", label, gen, locks)
+		}
+	}
+}
