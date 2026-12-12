@@ -106,6 +106,7 @@ window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 {{with .Assets.TopbarGitDiffFile}}<script type="module" src="/s/{{.}}"></script>{{end}}{{with .Assets.ContextBarFile}}<script type="module" src="/s/{{.}}"></script>{{end}}{{with .Assets.SessionUsageFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
 {{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
+{{with .Assets.ClaudeImportPickerFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if and .SysOpen .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>
 {{end}}
@@ -183,6 +184,7 @@ window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 {{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
+{{with .Assets.ClaudeImportPickerFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 </body></html>
 {{end}}
 
@@ -547,6 +549,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 {{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
+{{with .Assets.ClaudeImportPickerFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if and .Local .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>
 {{end}}

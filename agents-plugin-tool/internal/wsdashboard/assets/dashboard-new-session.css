@@ -639,12 +639,46 @@
 }
 .rpop.ns-modal .pmerr b { color: var(--wb-fail); }
 
-/* collapsed Advanced native mode disclosure */
+/* collapsed Advanced native mode disclosure + bottom-right Claude import hook */
+.rpop.ns-modal .ns-foot-bot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 14px;
+  min-width: 0;
+}
 .rpop.ns-modal .ns-adv {
-  width: 100%;
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
+}
+.rpop.ns-modal .ns-import-btn {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 600 11.5px/1.35 var(--wb-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .1s, color .1s;
+}
+.rpop.ns-modal .ns-import-btn:hover:not(:disabled) {
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+}
+.rpop.ns-modal .ns-import-btn:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+.rpop.ns-modal .ns-import-btn:disabled {
+  opacity: .45;
+  cursor: not-allowed;
 }
 .rpop.ns-modal .ns-adv > summary {
   cursor: pointer;

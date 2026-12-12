@@ -303,6 +303,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-overview.css",
 	"dashboard-overview-agents.css",
 	"dashboard-new-session.css",
+	"dashboard-claude-import.css",
 	"dashboard-shell.css",
 	"dashboard-account-consent.css",
 	"dashboard-daemon-confirm.css",
@@ -576,8 +577,9 @@ type pageAssetsData struct {
 	WrefHoverFile      string
 	TopbarGitDiffFile  string
 	ContextBarFile     string
-	SessionUsageFile   string
-	RailFolderDropFile string
+	SessionUsageFile       string
+	RailFolderDropFile     string
+	ClaudeImportPickerFile string
 	BoardAuditFile     string
 	LockTraceFile      string
 	BoardJSONFile      string
@@ -773,6 +775,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	contextBarName, _ := asset(contextBarAssetFor(snap))
 	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
+	claudeImportPickerName, _ := asset(claudeImportPickerAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
 	lockTraceName, _ := asset(lockTraceAssetFor(snap))
 	boardJSONName, _ := asset(boardJSONAssetFor(snap))
@@ -915,8 +918,9 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
 			ContextBarFile:      contextBarName,
-			SessionUsageFile:    sessionUsageName,
-			RailFolderDropFile:  railFolderDropName,
+			SessionUsageFile:       sessionUsageName,
+			RailFolderDropFile:     railFolderDropName,
+			ClaudeImportPickerFile: claudeImportPickerName,
 			BoardAuditFile:      boardAuditName,
 			LockTraceFile:       lockTraceName,
 			BoardJSONFile:       boardJSONName,
