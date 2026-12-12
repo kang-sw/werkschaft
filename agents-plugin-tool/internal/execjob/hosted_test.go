@@ -1858,6 +1858,9 @@ func TestHostedStaleHolderEndLeavesTheJob(t *testing.T) {
 // delete that succeeded removes it.
 func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
+	var now atomic.Int64
+	now.Store(time.Now().UnixMilli())
+	fx.h.opts.Now = func() time.Time { return time.UnixMilli(now.Load()) }
 	v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1876,7 +1879,8 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		got, _ := fx.h.Get("lead", v.ID)
 		return got.Notice == NoticeDelivered
 	})
-	time.Sleep(3 * time.Millisecond) // the oldest end: the cap drops it first
+	// Advance fixture time so the cap deterministically drops this end first.
+	now.Add(1)
 	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v.ID})
 	gone := func() {
 		fx.h.HolderGone(wsholder.Descriptor{ID: v.HolderID, Session: session}, wsholder.Exit{ExitCode: &code, Reason: "stop"})
@@ -1901,6 +1905,10 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 	goneRacing(4)
 	rowKeepsCopy("repeated ends before the prune")
 
+	deleteEntered, releaseDelete := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseDelete) })
+	t.Cleanup(release)
+	var blockDelete sync.Once
 	fx.store.mu.Lock()
 	fx.store.failPut = nil
 	fx.store.failDelete = true
@@ -1908,6 +1916,10 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		if slices.Contains(ids, v.ID) {
 			goneRacing(4)
 			rowKeepsCopy("ends racing the failing delete")
+			blockDelete.Do(func() {
+				close(deleteEntered)
+				waitExecSignal(t, "release the failing delete", releaseDelete)
+			})
 		}
 	}
 	fx.store.mu.Unlock()
@@ -1916,12 +1928,25 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 	for i := 0; i <= HostedMaxJobs; i++ {
 		fx.launchFinished()
 	}
+	waitExecSignal(t, "the target delete entered", deleteEntered)
 	fx.h.mu.Lock()
-	_, pending := fx.h.deleting[v.ID]
+	tomb := fx.h.deleting[v.ID]
+	pending := tomb != nil && tomb.claim != 0
 	fx.h.mu.Unlock()
 	if !pending {
 		t.Fatalf("job %s is not pending delete", v.ID)
 	}
+	goneRacing(4)
+	rowKeepsCopy("repeated ends while the failed delete is claimed")
+	release()
+	// Existence alone is insufficient: an in-flight delete cannot be retried.
+	// Keep this barrier before replacing the failing store hook.
+	eventuallyExec(t, "the target failed delete released its claim", func() bool {
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		tomb := fx.h.deleting[v.ID]
+		return tomb != nil && tomb.claim == 0
+	})
 	goneRacing(4)
 	rowKeepsCopy("repeated ends after the failed delete")
 
@@ -1935,7 +1960,19 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		}
 	}
 	fx.store.mu.Unlock()
+	// A launch observes done before the exit callback saves and prunes.
+	// Join that callback before reading the hook result or deleted copy.
+	retryDone := make(chan struct{})
+	fx.holders.mu.Lock()
+	fx.holders.onSpawn = func(id string) {
+		go func() {
+			defer close(retryDone)
+			fx.holders.exit(id, 0)
+		}()
+	}
+	fx.holders.mu.Unlock()
 	fx.launchFinished()
+	waitExecSignal(t, "the retry exit callback completed", retryDone)
 	if during != nil {
 		t.Fatalf("the exit copy went before the retried delete answered: %v", during)
 	}
