@@ -28,6 +28,7 @@
   // carry: a data-* attribute, or an element the sanitizer drops (textarea,
   // button, label).
   function bind(root) {
+    window.wbReplyItems = null;
     q(".card.policy[data-id]", root).forEach(function (card) {
       q(".opt[data-opt]", card).forEach(function (btn) {
         if (!once(btn)) return;
@@ -180,8 +181,8 @@
         voiceInput: state.voiceInput, capsules: state.capsules, mentions: state.commentMentions,
         keepEmpty: state.hasAttachments
       });
-      store.syncPills(doc);
-      var owner = noteTrigger(key) || doc;
+      store.syncPills(row || topicEl || pen);
+      var owner = pen.isConnected === false ? (noteTrigger(key) || doc) : pen;
       owner.dispatchEvent(new CustomEvent("wb:note-change", {
         bubbles: true, detail: { key: key, topic: topic, itemId: itemId, reason: state.reason }
       }));
@@ -223,8 +224,15 @@
   // Skip hidden backing textareas owned by WsCapsules so typing does not force a layout flush.
   function grow(n) {
     if (n.classList && n.classList.contains("wsc-backing")) return;
-    n.style.height = "auto";
-    if (n.scrollHeight) n.style.height = n.scrollHeight + "px";
+    if (n.wbGrowPending) return;
+    n.wbGrowPending = true;
+    requestAnimationFrame(function () {
+      n.wbGrowPending = false;
+      if (n.isConnected === false) return;
+      n.style.height = "auto";
+      var height = n.scrollHeight;
+      if (height) n.style.height = height + "px";
+    });
   }
   // Bulk acknowledge: checks every ack row. Policy items stay manual.
   if (all && once(all)) all.addEventListener("change", function () {
@@ -234,7 +242,7 @@
   });
   function syncAll() {
     if (!all) return;
-    var acks = q("label.ack > input");
+    var acks = window.wbReplyAcks || [];
     var on = acks.filter(function (c) { return c.checked; }).length;
     var total = acks.length;
     all.checked = total > 0 && on === total;
@@ -279,16 +287,22 @@
     }
     replyEls();
     if (!ta) return;
-    var items = [];
-    q(".card.policy[data-id], .ckrow[data-id], .arow[data-id], .srow[data-id]").forEach(function (row) {
+    // Full builds establish board order; typing patches only the dirty topic.
+    // Shared state survives script reloads whose existing controls retain handlers.
+    if (!scope || !window.wbReplyItems) {
+      scope = null;
+      window.wbReplyItems = new Map();
+      window.wbReplyAcks = q("label.ack > input");
+    }
+    q(".card.policy[data-id], .ckrow[data-id], .arow[data-id], .srow[data-id]", scope || doc).forEach(function (row) {
       var pick = row.querySelector('.opt[data-opt][aria-pressed="true"]');
       var box = row.querySelector("label.ack > input, label.ck > input");
       var answer = row.hasAttribute("data-no") ? "no" : pick ? pick.getAttribute("data-opt") : box && box.checked ? "ok" : "";
       var note = itemNote(row);
       if (row.classList.contains("ckrow") && (!scope || scope.contains(row))) row.classList.toggle("staged", !!(answer || note.trim()));
-      items.push({ id: row.getAttribute("data-id"), answer: answer, note: note });
+      window.wbReplyItems.set(row, { id: row.getAttribute("data-id"), answer: answer, note: note });
     });
-    var text = window.wbAnswers.block(items, window.WsBoardNotes.topics());
+    var text = window.wbAnswers.block(Array.from(window.wbReplyItems.values()), window.WsBoardNotes.topics());
     ta.value = text;
     // The block makes the reply several lines tall.
     ta.style.height = "";

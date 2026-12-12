@@ -337,6 +337,9 @@ function makeTopicBar(doc, topic, label) {
 
 function bootEnv() {
   const { doc, win } = createFakeDom();
+  const frames = [];
+  win.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+  win.flushFrames = () => { const pending = frames.splice(0); pending.forEach(fn => fn()); };
   const ctx = vm.createContext({
     window: win,
     globalThis: win,
@@ -677,4 +680,40 @@ test("@ mention button invokes addTopicMention and switches narrow/tabs layout t
   assert.equal(activeTab, "convo", "switched narrow layout tab to convo");
   assert.equal(activeCtab, "convo", "switched convo sub-tab to convo");
   assert.equal(ctextFocused, 1, "focused main chat composer ctext");
+});
+
+test("typing persists immediately without board rebuilds, scans or synchronous layout", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  const beta = makeTopicBar(doc, "beta", "Beta");
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  win.flushFrames();
+  let builds = 0, layouts = 0, events = 0;
+  win.wbBuildReply = () => builds++;
+  doc.addEventListener("wb:note-change", () => events++);
+  const ta = win.WsTopicReply.getTextarea();
+  Object.defineProperty(ta, "scrollHeight", {get() { layouts++; return 100; }});
+  const query = doc.querySelectorAll;
+  doc.querySelectorAll = () => { throw Error("whole-document input scan"); };
+  beta.sec.querySelectorAll = () => { throw Error("unrelated topic scan"); };
+  for (const text of ["타", "타이", "타이핑"]) {
+    ta.value = text;
+    ta.dispatchEvent({type: "input", bubbles: true});
+    assert.equal(win.WsBoardNotes.getText("topic:alpha"), text);
+  }
+  assert.equal(events, 3);
+  assert.equal(builds, 0);
+  assert.equal(layouts, 0);
+  win.flushFrames();
+  assert.equal(layouts, 1);
+  assert.equal(ta.style.height, "100px");
+  assert.equal(alpha.preview.textContent, "타이핑");
+  ta.value = "";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  doc.querySelectorAll = query;
+  win.WsTopicReply.collapse();
+  const before = layouts;
+  win.flushFrames();
+  assert.equal(layouts, before, "closed editor must not measure");
 });

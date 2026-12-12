@@ -498,9 +498,16 @@
     act.sendBtn.disabled = !hasContent;
     var ta = act.ta;
     if (ta && !ta.wsc && ta.style) {
-      ta.style.height = "auto";
-      var sh = ta.scrollHeight || 0;
-      ta.style.height = (sh > 38 ? Math.min(sh, 220) : 38) + "px";
+      if (act.growPending) return;
+      act.growPending = true;
+      var self = this;
+      this._win.requestAnimationFrame(function () {
+        act.growPending = false;
+        if (self._active !== act || !isConnectedNode(self._doc, ta)) return;
+        ta.style.height = "auto";
+        var sh = ta.scrollHeight || 0;
+        ta.style.height = (sh > 38 ? Math.min(sh, 220) : 38) + "px";
+      });
     }
   };
 
@@ -580,12 +587,13 @@
         } else {
           store.delete(act.key);
         }
-        if (typeof store.syncPills === "function") store.syncPills(this._doc);
+        var scope = act.bar.closest("section.topic") || act.bar;
+        if (typeof store.syncPills === "function") store.syncPills(scope);
       } finally {
         act.syncFromStore = false;
       }
     }
-    this._syncTopicBars(this._doc, act.topic);
+    this._syncBarPreview(act.bar);
     if (changed || forceNotify) {
       this._emitNoteChange(act.bar, act.key, act.topic, reason || "input");
     }
@@ -603,7 +611,7 @@
       }
       if (ev) target.dispatchEvent(ev);
     }
-    if (this._win && typeof this._win.wbBuildReply === "function") {
+    if (!ev && this._win && typeof this._win.wbBuildReply === "function") {
       this._win.wbBuildReply();
     }
   };

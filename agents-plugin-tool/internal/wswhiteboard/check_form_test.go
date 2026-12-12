@@ -387,7 +387,7 @@ process.stdout.write(bad.join("\n"));`
 	}
 }
 
-// TestPillRedrawsTypingOnceAFrame pins the input wiring, deduplication, shared
+// TestPillRedrawsTypingOnceAFrame pins filtered input wiring, deduplication, shared
 // read phase and standalone frame fallback. Retained shared callbacks must
 // stop after teardown, while standalone frame IDs are cancelled. Behavioral
 // coverage lives in pill-layout.test.cjs and frontend-loaf-phase1.test.js.
@@ -398,8 +398,8 @@ func TestPillRedrawsTypingOnceAFrame(t *testing.T) {
 	}
 	js := string(data)
 	for _, want := range []string{
-		`host.addEventListener("input", redrawSoon);`,
-		`host.removeEventListener("input", redrawSoon);`,
+		`host.addEventListener("input", onAskInput);`,
+		`host.removeEventListener("input", onAskInput);`,
 		`if (stopped || typed) return;`,
 		`var read = function () { typed = 0; if (!stopped) update(); };`,
 		`if (window.wsReadPhase) { typed = -1; window.wsReadPhase(read); }`,
