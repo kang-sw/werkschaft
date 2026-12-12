@@ -9,6 +9,7 @@ related:
   260824-feat-review-release-gate-policy: Release gate remains enforced
 sage-review-completeness-reviewed: 890b5a7df31b2d62
 sage-review-design-reviewed: 890b5a7df31b2d62
+completed: 2026-12-12
 ---
 
 # Non-Blocking Immediate Review-Watermark Sweeps with Serial and Parallel Modes
@@ -577,3 +578,8 @@ Commits `0bb960cc97..910612ad66` on `impl/develop/floss-mule-blast`.
 - Each refusal names a shape-specific recovery plus the shared debt-reset bootstrap; a superseded stamp is dropped.
 - A ledger frontier with no merge base fails open before `warn`, so no handoff is emitted; the stamp guard still refuses.
 - A garbage-collected frontier object makes even a debt-reset `review.stamp` bootstrap refuse as an unresolvable object (inspection-failure rule); `review.marker(bootstrap: true)` still bypasses the guard.
+
+
+## Resolution (2026-12-12)
+
+Non-blocking immediate review-watermark sweeps (serial/parallel), review.stamp ordering guard, and visible stops landed on impl/develop/floss-mule-blast (0bb960cc97..910612ad66).
