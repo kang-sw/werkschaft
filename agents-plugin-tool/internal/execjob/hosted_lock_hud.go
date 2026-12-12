@@ -47,7 +47,7 @@ func (h *Hosted) CancelQueuedLock(domain string) error {
 	}
 	var owner, id, lane, profile string
 	h.mu.Lock()
-	for _, j := range h.jobs {
+	for _, j := range h.hud.domains[domain] {
 		if j.row.LockDomain == domain && !j.row.Terminal() {
 			owner, id, lane, profile = j.row.Owner, j.row.ID, j.row.LockLane, j.row.LockProfile
 			break

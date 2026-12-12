@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,9 @@ import (
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
 	remoteCleanupMu sync.Mutex // Serializes cleanup-proof persistence and retry.
+	hudLockMu       sync.Mutex // Serializes source reconciliation, never lifecycle tracking.
+	hudLockRevision uint64
+	hud             hostedHUD // Protected by mu; secret is immutable after construction.
 
 	opts        HostedOptions
 	rings       *OutputRings
@@ -131,7 +135,8 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
-	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
+	hudSummary           *HostedSummary // Last indexed base summary; protected by h.mu.
+	remoteCleanupPending bool           // Proof is census-ineligible until a terminal store write succeeds.
 
 	remoteCancelAddress, remoteCancelToken string
 	lastOutputAt                           int64 // Memory-only activity time; restored jobs fall back to their start.
@@ -254,6 +259,10 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 		opts.TotalBytes = hostedTotalBytes
 	}
 	h := &Hosted{opts: opts, rings: NewOutputRings(opts.JobBytes, opts.TotalBytes), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
+	h.initHUD()
+	if _, err := rand.Read(h.hud.secret[:]); err != nil {
+		return nil, fmt.Errorf("initialize exec HUD cursor: %w", err)
+	}
 	rows, err := opts.Store.Load()
 	if err != nil {
 		return nil, fmt.Errorf("load hosted exec jobs: %w", err)
@@ -276,6 +285,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 			j.real = restoredPlaces(row.Root, row.Cwd)
 		}
 		h.jobs[row.ID] = j
+		h.hudTouchLocked(j)
 	}
 	if registrar, ok := opts.Holders.(interface {
 		SetDomainSurvivors(func() []wsholder.StopFailure)
@@ -283,6 +293,9 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 		registrar.SetDomainSurvivors(h.LockSurvivors)
 	}
 	h.syncRemoteCleanupProofs()
+	if _, ok := opts.Locks.(HUDLockSource); ok {
+		h.goBackground(h.watchHUDLocks)
+	}
 	return h, nil
 }
 
@@ -315,10 +328,8 @@ func (h *Hosted) RunningOwners() map[string]int {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, j := range h.jobs {
-		if !j.row.Terminal() && j.row.Owner != "" {
-			out[j.row.Owner]++
-		}
+	for owner, count := range h.hud.running {
+		out[owner] = count
 	}
 	return out
 }
@@ -333,10 +344,8 @@ func (h *Hosted) RunningAgentOwners() map[string]int {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, j := range h.jobs {
-		if !j.row.Terminal() && j.row.Owner != "" && j.origin != OriginUser {
-			out[j.row.Owner]++
-		}
+	for owner, count := range h.hud.agentRunning {
+		out[owner] = count
 	}
 	return out
 }
@@ -344,9 +353,7 @@ func (h *Hosted) RunningAgentOwners() map[string]int {
 // runningChanged calls OnRunning; h.mu must not be held.
 func (h *Hosted) runningChanged() {
 	h.syncLockJobs()
-	if h.opts.OnRunning != nil {
-		h.opts.OnRunning()
-	}
+	h.hudChanged()
 }
 
 func (h *Hosted) logf(format string, args ...any) {
@@ -663,7 +670,6 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		if len(ev.Data) > 0 {
 			j.lastOutputAt = h.opts.Now().UnixMilli()
 		}
-		h.mu.Unlock()
 		stream := StreamStdout
 		if ev.Stream == "stderr" {
 			stream = StreamStderr
@@ -676,6 +682,14 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		} else {
 			h.rings.Append(j.out, stream, ev.Data)
 		}
+		if !j.row.Terminal() {
+			h.hud.pendingOutput[j.row.ID] = j
+		} else {
+			// Late replay output is sequenced immediately; the active pending
+			// set stays bounded by HostedMaxJobs and no global wake is sent.
+			h.hudTouchLocked(j)
+		}
+		h.mu.Unlock()
 		return
 	}
 	if j.row.Terminal() {
@@ -838,6 +852,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	default:
 		close(j.done)
 	}
+	h.hudTouchLocked(j)
 }
 
 // rowLocked is j's row with its current output totals and, once ended, its
@@ -857,6 +872,7 @@ func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
 // snapLocked is j's row for the store, numbered after every earlier
 // snapshot. h.mu is held.
 func (h *Hosted) snapLocked(j *hostedJob) (HostedJobRow, uint64) {
+	h.hudTouchLocked(j)
 	j.rev++
 	row := h.rowLocked(j)
 	if j.publishing {
@@ -902,6 +918,10 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		// Only the state actually committed by this snapshot becomes eligible.
 		if j.remoteCleanupPending && j.row.RemoteCleanupState == row.RemoteCleanupState {
 			j.remoteCleanupPending = false
+			h.hudProofChangedLocked(j)
+			if h.jobs[j.row.ID] == j {
+				h.hudAppendLocked(h.summaryLocked(j))
+			}
 			publishCleanup = true
 		}
 		h.mu.Unlock()

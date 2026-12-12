@@ -37,7 +37,12 @@ func (h *Hosted) RecordRemoteCleanup(profile, lane, domain string, remote json.R
 	h.remoteCleanupMu.Lock()
 	defer h.remoteCleanupMu.Unlock()
 	h.mu.Lock()
-	for _, j := range h.jobs {
+	jobs := h.hud.domains[domain]
+	if domain == "" {
+		// Preserve legacy empty-domain matching; real lock wakes use the index.
+		jobs = h.jobs
+	}
+	for _, j := range jobs {
 		if profile == "" || j.row.LockDomain != domain || j.row.LockLane != lane || j.row.LockProfile != profile {
 			continue
 		}
@@ -51,6 +56,8 @@ func (h *Hosted) RecordRemoteCleanup(profile, lane, domain string, remote json.R
 		}
 		j.row.RemoteCleanupState = state
 		j.remoteCleanupPending = true
+		h.hudProofChangedLocked(j)
+		h.hudAppendLocked(h.summaryLocked(j))
 		terminal := j.row.Terminal()
 		var row HostedJobRow
 		var rev uint64
@@ -74,19 +81,50 @@ func (h *Hosted) RecordRemoteCleanup(profile, lane, domain string, remote json.R
 // syncRemoteCleanupProofs pins commit eligibility for every retained remote row.
 // The projector's bounded transient wake cache is not durable authority.
 func (h *Hosted) syncRemoteCleanupProofs() {
-	if sink, ok := h.opts.Locks.(interface{ SetRemoteCleanupProofs([]HostedJobRow) }); ok {
+	sink, ok := h.opts.Locks.(interface{ SetRemoteCleanupProofs([]HostedJobRow) })
+	if !ok {
 		h.mu.Lock()
-		rows := make([]HostedJobRow, 0)
-		for _, j := range h.jobs {
-			if j.row.LockProfile != "" && j.row.LockDomain != "" {
-				row := j.row
-				if j.remoteCleanupPending {
-					row.RemoteCleanupState = ""
-				}
-				rows = append(rows, row)
+		clear(h.hud.proofDirty)
+		h.mu.Unlock()
+		return
+	}
+	h.mu.Lock()
+	if h.hud.proofSeeded && len(h.hud.proofDirty) == 0 {
+		h.mu.Unlock()
+		return
+	}
+	delta, incremental := h.opts.Locks.(RemoteCleanupDeltaSink)
+	incremental = incremental && h.hud.proofSeeded
+	var rows []HostedJobRow
+	var removed []string
+	appendRow := func(j *hostedJob) {
+		row := j.row
+		// Pending Put is never durable proof, even if a controller wake
+		// already exposed an acknowledgement in the transient cache.
+		if j.remoteCleanupPending {
+			row.RemoteCleanupState = ""
+		}
+		rows = append(rows, row)
+	}
+	if incremental {
+		for domain := range h.hud.proofDirty {
+			if j := h.hud.remote[domain]; j != nil {
+				appendRow(j)
+			} else {
+				removed = append(removed, domain)
 			}
 		}
-		h.mu.Unlock()
+	} else {
+		for _, j := range h.hud.remote {
+			appendRow(j)
+		}
+	}
+	clear(h.hud.proofDirty)
+	h.hud.proofSeeded = true
+	h.mu.Unlock()
+	if incremental {
+		delta.UpdateRemoteCleanupProofs(rows, removed)
+	} else {
 		sink.SetRemoteCleanupProofs(rows)
 	}
 }

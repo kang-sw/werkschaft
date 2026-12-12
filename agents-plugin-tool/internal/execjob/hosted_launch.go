@@ -328,6 +328,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	defer release()
 	j.spawned = spawned
 	j.row.StartedAt = h.opts.Now().UnixMilli()
+	h.hudTouchLocked(j)
 	h.mu.Unlock()
 	if req.BindJob != nil {
 		select {
@@ -446,16 +447,24 @@ func (h *Hosted) convert(j *hostedJob, onConvert func(HostedView) error) HostedV
 		h.mu.Unlock()
 		return h.view(j, OutcomeDone)
 	}
+	converted := !j.row.Notify
 	j.row.Notify = true
+	h.hudTouchLocked(j)
 	j.publishing = onConvert != nil
 	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: OutcomeConverted}
 	if onConvert == nil {
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
+		if converted {
+			h.hudChanged()
+		}
 		h.save(j, row, rev)
 		return h.lockView(v)
 	}
 	h.mu.Unlock()
+	if converted {
+		h.hudChanged()
+	}
 	v = h.lockView(v)
 	err := onConvert(v)
 	h.mu.Lock()
@@ -544,6 +553,7 @@ func (h *Hosted) admit(j *hostedJob) error {
 	}
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
+	h.hudTouchLocked(j)
 	dropped, ids, drop := h.pruneHistoryLocked()
 	// If eligibility guards alone exceed the history safety ceiling, keep
 	// their records and apply admission backpressure until guards clear.
@@ -555,6 +565,7 @@ func (h *Hosted) admit(j *hostedJob) error {
 	}
 	var admissionErr error
 	if history > h.opts.MaxHistoryJobs {
+		h.hudRemoveLocked(j)
 		delete(h.jobs, j.row.ID)
 		admissionErr = fmt.Errorf("exec: retained history is full; waiting for protected finished jobs to become eligible")
 	}
@@ -587,6 +598,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 		return h.view(j, OutcomeDone), cause
 	}
 	j.row.Notify = false
+	h.hudTouchLocked(j)
 	j.stopping = true
 	h.mu.Unlock()
 	if holder != "" {
@@ -598,6 +610,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 				row, rev := h.snapLocked(j)
 				h.mu.Unlock()
 				h.save(j, row, rev)
+				h.hudChanged()
 				return h.view(j, 0), fmt.Errorf("%w; its holder did not stop, so the job may still run: %v", cause, err)
 			}
 			h.mu.Unlock()

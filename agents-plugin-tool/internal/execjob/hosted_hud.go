@@ -374,6 +374,7 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 	}
 	h.mu.Lock()
 	j.stopNotice = outcome
+	h.hudTouchLocked(j)
 	if outcome == StopNoticePending {
 		h.scheduleRetryLocked()
 	}

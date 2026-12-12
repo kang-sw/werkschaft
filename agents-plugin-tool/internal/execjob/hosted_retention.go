@@ -81,6 +81,9 @@ func (h *Hosted) pruneBeforeAdmit() {
 	}
 	dropped, ids, claim := h.pruneHistoryLocked()
 	h.mu.Unlock()
+	if len(dropped) > 0 {
+		h.runningChanged()
+	}
 	h.forget(dropped, ids, claim)
 }
 
@@ -211,6 +214,7 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 		old := victim.job
 		used -= victim.bytes
 		finished--
+		h.hudRemoveLocked(old)
 		delete(h.jobs, old.row.ID)
 		h.recordEvictedLocked(old.row.ID, old.row.Owner)
 		if h.byHolder[old.row.HolderID] == old {

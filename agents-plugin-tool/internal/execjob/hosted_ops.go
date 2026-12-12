@@ -44,7 +44,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	j.stopAttempt = a
 	if terminal {
 		h.mu.Unlock()
-		return h.finishStopAttempt(j, a, h.fenceStoppedLock(j))
+		return h.finishStopAttempt(j, a, h.fenceStoppedLockHUD(j))
 	}
 	if !j.stopping {
 		j.stopIntent = byUser
@@ -71,14 +71,30 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		h.runningChanged()
 		h.save(j, row, rev)
 		if holder != "" {
-			return h.finishStopAttempt(j, a, errors.Join(h.retireHolder(j, holder), h.fenceStoppedLock(j)))
+			return h.finishStopAttempt(j, a, errors.Join(h.retireHolder(j, holder), h.fenceStoppedLockHUD(j)))
 		}
 		return h.finishStopAttempt(j, a, nil)
 	}
 	h.mu.Unlock()
 	err := h.stopHolderOf(j)
-	err = errors.Join(err, h.fenceStoppedLock(j))
+	err = errors.Join(err, h.fenceStoppedLockHUD(j))
 	return h.finishStopAttempt(j, a, err)
+}
+
+// fenceStoppedLockHUD preserves the cleanup action while publishing a changed
+// diagnostic even when the terminal state itself did not change.
+func (h *Hosted) fenceStoppedLockHUD(j *hostedJob) error {
+	h.mu.Lock()
+	beforeError, beforeNotice := j.row.Error, j.row.LockNotice
+	h.mu.Unlock()
+	err := h.fenceStoppedLock(j)
+	h.mu.Lock()
+	changed := beforeError != j.row.Error || beforeNotice != j.row.LockNotice
+	h.mu.Unlock()
+	if changed {
+		h.hudChanged()
+	}
+	return err
 }
 
 // finishStopAttempt publishes one outcome for holder termination and domain
