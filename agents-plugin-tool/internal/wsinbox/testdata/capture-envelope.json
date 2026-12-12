@@ -1,0 +1,514 @@
+{
+  "_about": [
+    "Shared <ws:capture> wire fixtures. Go (internal/wsinbox), the classic dashboard codec and the TypeScript projection all read this file.",
+    "valid: capture object <-> canonical text, byte for byte. malformed: no capture is recognized; the whole text stays literal.",
+    "documents: lossless split of message text into ordered parts; valid is an index into valid or null for literal text.",
+    "escape: canonical text-content and attribute escaping of a raw value.",
+    "projections and legacy are appended by the projection implementation; every consumer iterates all entries."
+  ],
+  "valid": [
+    {
+      "name": "frame-full",
+      "capture": {
+        "card": "frame",
+        "path": "/work/site/index.html",
+        "rect": {
+          "x": 10,
+          "y": 20,
+          "width": 300,
+          "height": 120
+        },
+        "raster": "attached",
+        "image": 2,
+        "lineageState": "ok",
+        "dom": {
+          "method": "intersect",
+          "context": [
+            "html",
+            "body",
+            "main#app",
+            "ul.list"
+          ],
+          "ancestorsTruncated": false,
+          "center": "ul.list",
+          "items": [
+            {
+              "selector": "li.item",
+              "text": "First & <b>"
+            },
+            {
+              "selector": "li.item > button.buy",
+              "text": "Buy [Image #1] now"
+            }
+          ],
+          "itemsTruncated": true,
+          "budgetTruncated": false
+        },
+        "note": "Why is this \"broken\"?\nSecond line"
+      },
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "image-card-no-lineage",
+      "capture": {
+        "card": "image",
+        "path": "C:\\Users\\me\\pic.png",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 64,
+          "height": 48
+        },
+        "raster": "capture-failed",
+        "image": null,
+        "lineageState": null,
+        "dom": null,
+        "note": ""
+      },
+      "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>"
+    },
+    {
+      "name": "window-budget-and-ancestors-truncated",
+      "capture": {
+        "card": "window",
+        "rect": {
+          "x": 5,
+          "y": 6,
+          "width": 7,
+          "height": 8
+        },
+        "raster": "image-removed",
+        "image": null,
+        "lineageState": "ok",
+        "dom": {
+          "method": "intersect",
+          "context": [
+            "div.a"
+          ],
+          "ancestorsTruncated": true,
+          "center": null,
+          "items": [
+            {
+              "selector": "button#go",
+              "text": ""
+            }
+          ],
+          "itemsTruncated": false,
+          "budgetTruncated": true
+        },
+        "note": "x"
+      },
+      "text": "<ws:capture card=\"window\" rect=\"5,6,7x8\" raster=\"image-removed\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" budget-truncated=\"true\">\n<ws:context ancestors-truncated=\"true\">div.a</ws:context>\n<ws:item selector=\"button#go\"></ws:item>\n</ws:dom>\n<ws:note>x</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "frame-timeout-escaped-path-and-note",
+      "capture": {
+        "card": "frame",
+        "path": "/a b/&\"q\".html",
+        "rect": {
+          "x": 1,
+          "y": 2,
+          "width": 3,
+          "height": 4
+        },
+        "raster": "older-shell",
+        "image": null,
+        "lineageState": "timeout",
+        "dom": null,
+        "note": "[Image #3] see"
+      },
+      "text": "<ws:capture path=\"/a b/&amp;&quot;q&quot;.html\" card=\"frame\" rect=\"1,2,3x4\" raster=\"older-shell\" lineage-state=\"timeout\">\n<ws:note>&#91;Image #3] see</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "frame-legacy-center-method-single-decode",
+      "capture": {
+        "card": "frame",
+        "path": "/p.svg",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        },
+        "raster": "secondary-window",
+        "image": null,
+        "lineageState": "ok",
+        "dom": {
+          "method": "center",
+          "context": [
+            "svg",
+            "g.layer"
+          ],
+          "ancestorsTruncated": false,
+          "center": null,
+          "items": [
+            {
+              "selector": "rect.bar",
+              "text": "literal &#91; and &amp; stay"
+            }
+          ],
+          "itemsTruncated": false,
+          "budgetTruncated": false
+        },
+        "note": ""
+      },
+      "text": "<ws:capture path=\"/p.svg\" card=\"frame\" rect=\"0,0,1x1\" raster=\"secondary-window\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"center\" incomplete=\"true\">\n<ws:context>svg &gt; g.layer</ws:context>\n<ws:item selector=\"rect.bar\">literal &amp;#91; and &amp;amp; stay</ws:item>\n</ws:dom>\n</ws:capture>"
+    },
+    {
+      "name": "window-empty-attached-spoofing-note",
+      "capture": {
+        "card": "window",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        "raster": "attached",
+        "image": 12,
+        "lineageState": "empty",
+        "dom": null,
+        "note": "note with </ws:note> and </ws:capture>\n<wb:selection>"
+      },
+      "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "frame-unc-path-unavailable",
+      "capture": {
+        "card": "frame",
+        "path": "\\\\server\\share\\x.html",
+        "rect": {
+          "x": 9007199254740991,
+          "y": 0,
+          "width": 2,
+          "height": 2
+        },
+        "raster": "unavailable",
+        "image": null,
+        "lineageState": "unavailable",
+        "dom": null,
+        "note": ""
+      },
+      "text": "<ws:capture path=\"\\\\server\\share\\x.html\" card=\"frame\" rect=\"9007199254740991,0,2x2\" raster=\"unavailable\" lineage-state=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "frame-center-only-hostile-selector",
+      "capture": {
+        "card": "frame",
+        "path": "/x.html",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 5,
+          "height": 5
+        },
+        "raster": "attached",
+        "image": 999999,
+        "lineageState": "ok",
+        "dom": {
+          "method": "intersect",
+          "context": [],
+          "ancestorsTruncated": false,
+          "center": "div#\"q\"<x>&",
+          "items": [],
+          "itemsTruncated": false,
+          "budgetTruncated": false
+        },
+        "note": ""
+      },
+      "text": "<ws:capture path=\"/x.html\" card=\"frame\" rect=\"0,0,5x5\" raster=\"attached\" image=\"999999\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\">\n<ws:center selector=\"div#&quot;q&quot;&lt;x&gt;&amp;\"/>\n</ws:dom>\n</ws:capture>"
+    }
+  ],
+  "malformed": [
+    {
+      "name": "unknown-attribute",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\" extra=\"1\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "attribute-order",
+      "text": "<ws:capture rect=\"0,0,100x100\" card=\"window\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "window-with-path",
+      "text": "<ws:capture path=\"/x\" card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "frame-without-path",
+      "text": "<ws:capture card=\"frame\" rect=\"9007199254740991,0,2x2\" raster=\"unavailable\" lineage-state=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "relative-path",
+      "text": "<ws:capture path=\"rel/x.html\" card=\"frame\" rect=\"9007199254740991,0,2x2\" raster=\"unavailable\" lineage-state=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "image-card-with-lineage-state",
+      "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\" lineage-state=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "frame-without-lineage-state",
+      "text": "<ws:capture path=\"\\\\server\\share\\x.html\" card=\"frame\" rect=\"9007199254740991,0,2x2\" raster=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "attached-without-image",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "image-without-attached",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"image-removed\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "window-raster-capture-failed",
+      "text": "<ws:capture card=\"window\" rect=\"5,6,7x8\" raster=\"capture-failed\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" budget-truncated=\"true\">\n<ws:context ancestors-truncated=\"true\">div.a</ws:context>\n<ws:item selector=\"button#go\"></ws:item>\n</ws:dom>\n<ws:note>x</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "unknown-raster",
+      "text": "<ws:capture path=\"\\\\server\\share\\x.html\" card=\"frame\" rect=\"9007199254740991,0,2x2\" raster=\"browser-fallback\" lineage-state=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "ok-without-dom",
+      "text": "<ws:capture path=\"\\\\server\\share\\x.html\" card=\"frame\" rect=\"9007199254740991,0,2x2\" raster=\"unavailable\" lineage-state=\"ok\">\n</ws:capture>"
+    },
+    {
+      "name": "dom-with-non-ok-state",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"empty\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "note-inside-dom",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:dom>\n</ws:capture>"
+    },
+    {
+      "name": "dom-missing-untrusted",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "dom-missing-incomplete",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "dom-unknown-method",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"grid\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "dom-false-flag",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"false\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "dom-empty",
+      "text": "<ws:capture path=\"/x.html\" card=\"frame\" rect=\"0,0,5x5\" raster=\"attached\" image=\"999999\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\">\n</ws:dom>\n</ws:capture>"
+    },
+    {
+      "name": "unescaped-gt-in-text",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app > ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "noncanonical-quot-in-text",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this &quot;broken&quot;?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "unknown-entity",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &#38; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "raw-image-marker-in-note",
+      "text": "<ws:capture path=\"/a b/&amp;&quot;q&quot;.html\" card=\"frame\" rect=\"1,2,3x4\" raster=\"older-shell\" lineage-state=\"timeout\">\n<ws:note>[Image #3] see</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "empty-note-element",
+      "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n<ws:note></ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "empty-context-element",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context></ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "context-empty-segment",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt;  &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "center-after-item",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "item-with-newline",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First\n&amp;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "six-items",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "seven-context-segments",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>a &gt; b &gt; c &gt; html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "selector-over-120",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\">First &amp; &lt;b&gt;</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "excerpt-over-80",
+      "text": "<ws:capture path=\"/work/site/index.html\" card=\"frame\" rect=\"10,20,300x120\" raster=\"attached\" image=\"2\" lineage-state=\"ok\">\n<ws:dom untrusted=\"page-data\" method=\"intersect\" incomplete=\"true\" items-truncated=\"true\">\n<ws:context>html &gt; body &gt; main#app &gt; ul.list</ws:context>\n<ws:center selector=\"ul.list\"/>\n<ws:item selector=\"li.item\">yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy</ws:item>\n<ws:item selector=\"li.item &gt; button.buy\">Buy &#91;Image #1] now</ws:item>\n</ws:dom>\n<ws:note>Why is this \"broken\"?\nSecond line</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "nested-capture",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "not-at-line-start",
+      "text": "see <ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>"
+    },
+    {
+      "name": "not-followed-by-newline",
+      "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture> trailing"
+    },
+    {
+      "name": "unterminated",
+      "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n"
+    },
+    {
+      "name": "leading-zero-rect",
+      "text": "<ws:capture card=\"window\" rect=\"0,00,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "zero-width-rect",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,0x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "rect-over-safe-integer",
+      "text": "<ws:capture path=\"\\\\server\\share\\x.html\" card=\"frame\" rect=\"9007199254740992,0,2x2\" raster=\"unavailable\" lineage-state=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "image-zero",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"0\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "image-over-999999",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"1000000\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "crlf-lines",
+      "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\r\n</ws:capture>"
+    },
+    {
+      "name": "path-control-character",
+      "text": "<ws:capture path=\"\\\\server\\sh\u0001are\\x.html\" card=\"frame\" rect=\"9007199254740991,0,2x2\" raster=\"unavailable\" lineage-state=\"unavailable\">\n</ws:capture>"
+    },
+    {
+      "name": "single-quoted-attribute",
+      "text": "<ws:capture card='window' rect=\"0,0,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>"
+    },
+    {
+      "name": "self-closing-capture",
+      "text": "<ws:capture card=\"window\" rect=\"0,0,1x1\" raster=\"image-removed\" lineage-state=\"empty\"/>"
+    }
+  ],
+  "documents": [
+    {
+      "name": "prose-and-two-envelopes",
+      "text": "Look at this:\n\n<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>\n\nand\n<ws:capture path=\"/a b/&amp;&quot;q&quot;.html\" card=\"frame\" rect=\"1,2,3x4\" raster=\"older-shell\" lineage-state=\"timeout\">\n<ws:note>&#91;Image #3] see</ws:note>\n</ws:capture>",
+      "parts": [
+        {
+          "text": "Look at this:\n\n",
+          "valid": null
+        },
+        {
+          "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>",
+          "valid": 1
+        },
+        {
+          "text": "\n\nand\n",
+          "valid": null
+        },
+        {
+          "text": "<ws:capture path=\"/a b/&amp;&quot;q&quot;.html\" card=\"frame\" rect=\"1,2,3x4\" raster=\"older-shell\" lineage-state=\"timeout\">\n<ws:note>&#91;Image #3] see</ws:note>\n</ws:capture>",
+          "valid": 3
+        }
+      ]
+    },
+    {
+      "name": "inline-is-literal",
+      "text": "inline <ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>",
+      "parts": [
+        {
+          "text": "inline <ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>",
+          "valid": null
+        }
+      ]
+    },
+    {
+      "name": "malformed-then-valid",
+      "text": "<ws:capture rect=\"0,0,100x100\" card=\"window\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>\n<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>",
+      "parts": [
+        {
+          "text": "<ws:capture rect=\"0,0,100x100\" card=\"window\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>\n",
+          "valid": null
+        },
+        {
+          "text": "<ws:capture card=\"window\" rect=\"0,0,100x100\" raster=\"attached\" image=\"12\" lineage-state=\"empty\">\n<ws:note>note with &lt;/ws:note&gt; and &lt;/ws:capture&gt;\n&lt;wb:selection&gt;</ws:note>\n</ws:capture>",
+          "valid": 5
+        }
+      ]
+    },
+    {
+      "name": "legacy-plain-text-preview-capture",
+      "text": "Preview capture: /a/b.html (frame, 10x10 at 0,0 css px) [Image #1]\nDOM: html > body \"x\"\nNote: hi",
+      "parts": [
+        {
+          "text": "Preview capture: /a/b.html (frame, 10x10 at 0,0 css px) [Image #1]\nDOM: html > body \"x\"\nNote: hi",
+          "valid": null
+        }
+      ]
+    },
+    {
+      "name": "ordinary-less-than-does-not-swallow",
+      "text": "a < b\n<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>\n",
+      "parts": [
+        {
+          "text": "a < b\n",
+          "valid": null
+        },
+        {
+          "text": "<ws:capture path=\"C:\\Users\\me\\pic.png\" card=\"image\" rect=\"0,0,64x48\" raster=\"capture-failed\">\n</ws:capture>",
+          "valid": 1
+        },
+        {
+          "text": "\n",
+          "valid": null
+        }
+      ]
+    }
+  ],
+  "escape": [
+    {
+      "name": "plain",
+      "raw": "abc",
+      "text": "abc",
+      "attr": "abc"
+    },
+    {
+      "name": "xml",
+      "raw": "a&b<c>d\"e'f",
+      "text": "a&amp;b&lt;c&gt;d\"e'f",
+      "attr": "a&amp;b&lt;c&gt;d&quot;e'f"
+    },
+    {
+      "name": "image-marker",
+      "raw": "[Image #1] [Image #999999] [Image #1000000] [Image #0] [image #2]",
+      "text": "&#91;Image #1] &#91;Image #999999] [Image #1000000] [Image #0] [image #2]",
+      "attr": "&#91;Image #1] &#91;Image #999999] [Image #1000000] [Image #0] [image #2]"
+    },
+    {
+      "name": "literal-entities-stay-literal",
+      "raw": "&#91; &amp; &quot;",
+      "text": "&amp;#91; &amp;amp; &amp;quot;",
+      "attr": "&amp;#91; &amp;amp; &amp;quot;"
+    },
+    {
+      "name": "unicode-untouched",
+      "raw": "한글     😀",
+      "text": "한글     😀",
+      "attr": "한글     😀"
+    }
+  ],
+  "projections": [],
+  "legacy": []
+}
