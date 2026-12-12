@@ -7,6 +7,7 @@ related:
   261212-bug-wslock-domain-proc-churn-and-payload-result-isolation: Independent domain-proof and payload-result correctness work; preserve its contracts when integrating lock coordination.
 sage-review-design-reviewed: 96388b2419de9d50
 sage-review-completeness-reviewed: 96388b2419de9d50
+completed: 2026-12-13
 ---
 
 # Consolidate ws-mcp-dashboard into Three Processes and One Stable Windows Executable Path
@@ -630,3 +631,144 @@ accepted. Implementation may use multiple commits inside this phase.
 **Out of scope:** Main's Perf hotfixes, proc-churn scanner/result policy,
 new UI, removing compatibility fallbacks, a T3 migration, or changing the
 owner's confirmed full-delivery choice.
+
+### Result (5cef2e87b6) - 2026-12-13
+
+- **Landed (`26ae8faed1..5cef2e87b6`, branch `impl/develop/pug-fetal-spiny`):**
+  - Holder generations (8c93439971). New pipe work goes only to the Core generation whose binary hash equals the daemon build, and new PTY work only to the matching PTY generation. Kind routing is unchanged. Other-hash generations of either kind are drain/recovery only. Each is Shut down once every inventory page holds only reserved or exited+acked children. Live, pending or unacknowledged children, List/Shutdown/authentication errors, an unknown expected hash and uncertain generations all keep the generation. Retirement reuses the startup executable hash and adds only protocol RPCs: no new file reads, scans, timers or record deletion.
+  - Per-job lock anchors: contract 19a47bb187, implementation a3f2b906f8.
+    - POSIX: a `/bin/sh` gate session leader runs fixed script source. Argv is passed positionally and validated control lines arrive over a CLOEXEC admission pipe.
+    - After Acquire, nice is applied to the gate PID and the slot env lines (`WS_LOCK_SLOT`, `WS_LOCK_SLOTS`, `WS_LOCK_CAPACITY`, `WS_LOCK_EXCLUSIVE`, `WS_LOCK_PRIORITY`) are written to the gate. The gate then `exec`s the payload in place, so the published PID/start/session never change.
+    - Linux sets Pdeathsig on a pinned OS thread.
+    - Windows follows (3741)=a; see Decisions.
+  - Controller runtime (ea6f924c70, 67f7878c2d, 8ef894f7f1, 1559a79816, 5527e4693e, 46e07719a3, 0a32dda7e3).
+    - Controller invocation is isolated into an in-process `lockRuntime` with an explicit environment and directory. Transfer helpers carry the runtime environment.
+    - Supervisors are replaced by per-job anchors. The legacy `lock-supervisor` subcommand stays for older callers.
+    - Exit mapping is unchanged: 125 abort, 127 lookup failure, 126 start failure, 128+N signal.
+    - Remote protocol lifetime and hold-stream cleanup are preserved under cancellation and failed containment.
+  - Core holder hosts lock controllers (2d12fb0e4d).
+    - Pipe-mode `lock`/`lock probe` child specs whose argv[0] is the holder's own build run in process. Queued, running and probe lock jobs therefore add no ws-mcp process. Mismatched builds and PTY or other argv fall through to the native starter unchanged.
+    - Each locked job stays a protocol-1 exec child of the Core holder from queue time. Wake, notice and result-trailer lines go to that child's ring.
+    - TERM/INT/HUP/QUIT on a queued job cancel it through the queue gate; on an admitted job they fence only that job's domain. KILL fences the registered anchors.
+  - Hosted transport (c1395257f4): (3753)=a; see Decisions.
+  - Windows canonical executable (9b674ac36b).
+    - Daemon, Core holder and PTY holder launches execute `<dir>/bin/ws-mcp-dashboard.exe`. The retained `ws-mcp-dashboard-<sha256[:16]>.exe` twin and the schema-1 `last-running-executable.json` are kept for older launchers and never executed by new paths.
+    - Writers and launchers serialize on the share-mode-0 `ws-mcp-dashboard.publish.lock` (lock order: launcher-start.lock, then publisher).
+    - Publishing uses rename-aside with rollback and opportunistic aside cleanup.
+    - The `WS_EXECUTABLE_IDENTITY <sha>` early identity line is emitted only when an expected hash is passed (`WS_DASHBOARD_EXPECTED_HASH`; holders use `WS_HOLDER_GO_*`). The lock is held only until that line.
+    - Before any holder launch the daemon restores its own bytes, or defers while a starter handoff is pending.
+  - In-process daemon-start (8d51dc22fe). Opted-in (`WS_MCP_DAEMON_START_SERVE=1`) winners whose own image equals the launch path serve the daemon in process instead of spawning a second process. Without the opt-in, the arguments, outcome JSON, exit codes and detached start are unchanged. Windows job membership falls back to the legacy path unless `WS_MCP_DAEMON_JOB_LIFETIME=1`.
+  - Launchers. Electron (263111ba72) and the Python `ws-mcp-launcher.py` (2e0a582129) publish to the canonical path under the shared publisher lock and use the in-process starter protocol. Electron joins the starter lock through its child, because Node cannot take the byte-range lock. Both keep twin/schema-1 evidence and the legacy/offline fallback.
+  - Runtime fetch (ae977c60d8).
+    - New machine-only route `POST /api/runtime/fetch`: loopback, no Origin, endpoint bearer, bounded body.
+    - A daemon-wide gate serializes fetches. The route returns the CLI `--json` Result line with HTTP 200.
+    - Electron's scheduled update calls the route. It falls back to `ws-mcp runtime fetch --json` only when the endpoint is absent, changed or unreachable, or returns 404/405; no other failure triggers a second fetch.
+    - `mcp.ProtocolVersion` now aliases a new `mcpframe.ProtocolVersion`, which breaks an import cycle; the value is unchanged.
+  - Docs (6a4151a6d9): `ai-docs/manuals/ws-mcp.md`, release-compatibility rows 51–55 and the shipped `exec-locked-setup.md` sync_driver row. The shipped text is project-neutral.
+  - Review repairs (6624207359, b71dc565ea) and manifest regeneration (5cef2e87b6); see Review and Verification.
+- **Decisions:**
+  - (3741)=a, option B, the Windows anchor (amends the Q1 Windows bullet). The anchor Identity is a per-job, never-resumed, suspended `%SystemRoot%\System32\cmd.exe` inside a fresh per-job named Job. An unnamed `KILL_ON_JOB_CLOSE` sub-job is nested in that Job and held only by the caller. After Acquire, the payload is created suspended in the sub-job and resumed. Fence and Empty act only on the per-job Job, so neither old nor new reapers can reach the holder. An accidental resume of the anchor exits 125. Proofs (native Windows):
+    - `TestWindowsAnchorSuspendedNeverResumedAndAccidentalResume125`
+    - `TestWindowsAnchorSubJobKillOnClose`
+    - `TestWindowsAnchorCallerDeathKillsDomain`
+    - `TestWindowsAnchorPayloadContainmentAndFence`
+    - `TestWindowsAnchorQueuedOpenDomainFence`
+    - `TestWindowsAnchorNestedDescendantIOCPAndAccounting`
+    - `TestWindowsAnchorSubJobBreakawayMirror`
+    - `TestWindowsAnchorAbort125`
+    - `TestWindowsAnchorLookupFailure127`
+    - `TestWindowsAnchorInvalidExecutable126`
+  - (3753)=a, R2 `tar_push`. Lock runs hosted by the Core holder always use the tar transport and skip the local rsync capability probe. When another driver is configured they print a notice. Hold/probe keep driver none. CLI `ws-mcp lock` still honors `sync_driver`. The `exec.lock_profiles` schema is unchanged. Proofs: `TestHostedLockForcesTarAndSkipsRsyncProbe`, `TestHostedLockHoldAndProbeSelectNone`.
+  - Dashboard metrics. Lock rows whose PID equals a live Go generation record PID (`Hub.SharedProcessPIDs`, an in-memory census) get no per-row CPU/RSS, so lock rows are not each charged the whole holder tree. This is a deliberate display decision: per-job anchor roots would need a new protocol field. Proofs: `TestHolderTraceSharedInfrastructure*`, `TestSharedProcessPIDsUsesGenerationCensus`.
+  - F3 repair: the Windows launch candidate is selected and digested once, before publisher ownership and identity retries. A persistent digest cache was rejected as extra lifecycle complexity.
+- **Q1–Q4 proofs:**
+  - Q1, supervisor-free queue identity.
+    - POSIX anchor: `TestAnchorAbort`, `TestAnchorLookupFailure`, `TestAnchorEnvironmentDirArgvStdio`, `TestAnchorPeerFence`, `TestAnchorShellVariables`, `TestAnchorResolver`, `TestAnchorExecutableFormat`.
+    - Slot env/nice handoff: `TestAnchorSignalNiceIdentity`.
+    - Linux exec in place and caller death: `TestAnchorLinuxImageAndStart`, `TestAnchorLinuxCallerDeath`.
+    - Controller and legacy peers: `TestLockControllerUsesAnchorAndLegacyPeer`, `TestLockControllerAnchorRunsWithoutExecutable`, `TestLockAnchorBridge*`, `TestLockRuntime*`.
+    - In-holder control: `TestInProcessCoreHolderGatePIDSlotsAndTrailer`, `TestInProcessCoreHolderTERMKILLSOnlyTarget` (cancellation never fences siblings, the daemon or either holder), `TestInProcessCoreHolderHostedStopQueued`, `TestInProcessCoreHolderProbeUnreachableTrailer`, `TestInProcessCoreHolderNativeFallbackMismatch`.
+    - Zero self-spawns: `TestInProcessCoreHolderLinuxChildrenDoNotStartWsMCP` and `TestInProcessCoreHolderWindowsToolhelpChildren` assert no ws-mcp child process.
+    - **PID-keyed reader audit:**
+      - Under (3741)=a, each Windows lock record carries its own anchor PID/start, so no two records share the holder PID.
+      - wslock `inspect`, Acquire cancellation and explicit Fence require Fence plus Empty. `Lease.Release` requires Empty. `reap.go` delegates to `inspect`. Old Fence waits for Identity.PID exit and old reapers act on Dead only.
+      - `cmd/ws-mcp/lock.go` and `lock_remote_hold.go` fence before joining or releasing. The wslockremote Empty calls are fetch filters, not domain assumptions.
+      - Hosted rows live in the daemon `exec-jobs.db`. `Store.Abort`, `reconcile` and `cancelProcess` read only the legacy worktree `state.sqlite`. Hosted stop routes by `gc-`/`gp-` child ID through `Hub.Stop` → `Client.Stop`. `KillTree` callers pass freshly started cmd PIDs.
+      - All of these are unchanged from base, so a rolled-back daemon never kills by the holder PID either.
+      - No incompatibility was found, so nothing was returned to the owner.
+  - Q2, per-kind same-hash selection:
+    - `TestOtherHashRetirementInventory`, `TestOtherHashRetirementAfterAck`, `TestOtherHashRetirementPreservesUncertaintyAndCurrent`, `TestOtherHashRepeatedReloadCensus`, `TestOtherHashAdmissionRetirementBarrier`, `TestOtherHashInventoryErrorKeepsAuthenticatedClient`, `TestOtherHashDelayedSocketCloseHasNoGhost`.
+    - Extended: `TestHolderPTYDistinctExecutableGenerations` (real executable generations, with old Core/PTY live-child retention, then prompt cleanup) and `TestHolderPTYDashboardProductionWiring`.
+  - Q3, steady state is daemon + Core holder + PTY holder.
+    - Locked work adds no ws-mcp-dashboard process: `TestInProcessCoreHolderLinuxChildrenDoNotStartWsMCP`, `TestInProcessCoreHolderWindowsToolhelpChildren`.
+    - `TestCanonicalDaemonAndBothHolderImages` (native Windows): the daemon and both holders run the canonical image.
+    - Daemon-start adds no second process: `TestDaemonServeLifecycle`, where the cold-start PID equals the serving daemon.
+    - Native cold starts by Python and by Electron, in isolated caches, each left exactly one canonical-image daemon (QueryFullProcessImageName plus OS census). Repeated attach kept the same PID.
+    - Scheduled fetch now runs inside the daemon: `TestRuntimeFetch*`, `TestRuntimeFetchServiceMatchesCLIJSON`, and the Electron runtime-manager tests with an injected schedule.
+  - Q4, identity bound through the launch:
+    - `TestPublisherLockHelper`, `TestPublisherExclusionCloseAndProcessDeath`, `TestCanonicalRenameAsideRunningImageAndCleanup`, `TestCanonicalRenameAsideRollbackAndShortPath`, `TestCanonicalIdentityWaitCancellationReleasesPublisher`.
+    - `TestCanonicalHolderRestoreDeferDecision`, `TestCanonicalHolderRestoreAndPendingStarter`, `TestCanonicalCacheGCKeepsPublisherAndAsides`, `TestCanonicalLaunchDigestReads`.
+    - `TestIdentity*`, `TestHolderIdentity*`, `TestDaemonServeInheritedStarterLock`.
+    - Node↔Go publisher-lock exclusion was proven both ways through a FileStream share-0 open.
+- **Affected readers and writers:**
+  - Unchanged, readers and writers alike: holder protocol-1 records under `holders-go/` and `holders-go/pty/`; the wslock v1 record, filename and Identity; the schema-1 `last-running-executable.json` and the hashed twin; the `exec.lock_profiles` schema; runtime fetch staged artifacts and Result JSON.
+  - Writes onto existing data: in-holder lock rows (existing `exec-jobs.db`); new-path canonical writers (Go, Python and Electron) on the canonical exe.
+  - New coordination files: `ws-mcp-dashboard.publish.lock` and rename-aside siblings, pinned by cache GC.
+  - New internal env opt-ins (`WS_MCP_DAEMON_START_SERVE`, `WS_DASHBOARD_EXPECTED_HASH`, `WS_MCP_LAUNCHER_START_LOCK_HELD`, `WS_HOLDER_GO_*`). Older runtimes ignore them.
+  - The new loopback route `POST /api/runtime/fetch` is exempt from Origin checks; daemon curl policy is `false`.
+- **T0 scenarios** (release-compatibility rows 51–55, all T0):
+  - Row 51: an older launcher after a new Windows daemon, via the schema-1 record and retained twin.
+  - Row 52: new launchers against an older daemon. The opt-ins are ignored and the legacy outcome is accepted.
+  - Row 53: an older or newer daemon draining Core/PTY generations, plus other-hash retirement.
+  - Row 54: hosted tar versus CLI `sync_driver`.
+  - Row 55: runtime fetch skew. An older desktop keeps using the CLI. A new desktop falls back on a missing route or an unreachable daemon.
+- **Review** (lite: `code-review-lite` ×2 plus `code-review-performance:medium`, fresh read-only reviewers):
+  - Important F1: on Windows, a non-PE payload returned controller code 3 instead of 126. Fixed in 6624207359: `PayloadStartError` with a single diagnostic, and Wait reports 126. Tests: `TestWindowsAnchorInvalidExecutable126`, `TestLockAnchorInvalidExecutable126`.
+  - Important F2: the POSIX `/bin/sh` ENOEXEC fallback ran no-shebang or empty files as shell scripts.
+    - Fixed in 6624207359. A 4-byte header check covers `#!`, ELF on Linux and Mach-O on Darwin; anything else sends the gate a new `X` line, which exits 126.
+    - b71dc565ea lets an unreadable header (execute-only binary) fall through to the kernel. Test: `TestAnchorExecutableFormat`, including `execute-only`.
+  - Important F3 (performance): a Windows detached start digested the candidate twice. Fixed in 6624207359: one digest for cold start and for prepared upgrade (`TestCanonicalLaunchDigestReads`, count=5).
+  - The second lite reviewer found nothing. Both lite reviewers reported partial coverage.
+  - Worker sweep: no exported Go symbol was removed, and `lock-supervisor` is retained.
+- **Verification:**
+  - w5090, after repair, at b71dc565ea:
+    - Frontend build OK (0 warning lines) and asset `--check` OK. `go build ./...` OK. `go vet` on linux/windows/darwin over wslock, wsdashboard and cmd/ws-mcp reported 0 lines.
+    - `-race -count=1` passed for wslock (44.0s), for wsdashboard `Canonical|Publisher|Stage|Launch|RunningExecutable|RuntimeFetch` (11.9s) and for cmd/ws-mcp `Lock|Anchor|InProcess|HostedLock|DaemonServe` (525.6s).
+    - `GOMAXPROCS=2 -race -count=5` over `TestAnchorExecutableFormat|TestAnchorLookupFailure|TestAnchorAbort` passed with 0 skips. The `execute-only` subtest passed 5/5 as a non-root uid.
+    - wsrsrc failed `TestShippedManifestUpToDate` and `TestValidateRealTree` because 6a4151a6d9 had left the shipped rsrc manifest stale. After regeneration (5cef2e87b6) both pass under `-race`.
+  - w5090, at 5cef2e87b6: `-race -count=1 -timeout=60m ./internal/wsrsrc/... ./internal/execjob/... ./internal/wsruntimeupdate/... ./internal/wsagent/...`. wsrsrc (191.3s), execjob (65.8s) and wsruntimeupdate (1.7s) pass. wsagent fails only `TestCommonCodeHasNoHarnessNameBranch` (`internal/wsagent/spawn_live.go`: "pi:" occurs 5 times, allowlist 4). That failure is pre-existing: this branch changes no file under `internal/wsagent`, and `spawn_live.go` is outside this ticket's scope.
+  - w5090, before repair, at 6a4151a6d9:
+    - Frontend build and asset generation OK. `go build ./...` OK. `go vet` on linux/windows/darwin reported 0 lines.
+    - `-race -count=1` passed for wslock (40.8s), wslockremote (101.8s), wsholdergo (124.8s), holderhub (10.0s), wsexecidentity (3.1s), mcpframe and mcp/toolgen.
+    - `GOMAXPROCS=2 -race -count=5` passed for holderhub, wsexecidentity, wsholdergo identity/ensure, the wslock anchors and the wslockremote sync runtime.
+    - Python wsflow: 233 OK, 6 skipped. Python wsholder: 73 OK, 2 skipped.
+  - w5090 `go test -race -count=1 -timeout=60m ./cmd/ws-mcp/...` (1169s): everything passes except:
+    - `TestAgentMCPHostedWorkerDescriptorThroughProxy` ("listed 63 tools, want 3"), pre-existing: it fails identically on a full base 26ae8faed1 tree;
+    - `TestRemoteClaimConcurrentIncrementalPromotion`, the known process-table churn flake tracked by `261212-bug-wslock-domain-proc-churn-and-payload-result-isolation`. Run alone with `-race -count=3` it passes (35.8s).
+    - Stress `GOMAXPROCS=2 -race -count=5` over DaemonServe, HostedLock, InProcess, RuntimeFetchService, LockRuntime, LockAnchor, LockController and HolderPTY passes (649.8s).
+  - w5090 `go test -race -count=1 -timeout=60m ./internal/wsdashboard/...` (2004s): everything passes except:
+    - `TestAuditCaptureKeepsUpDuringALongSearch` and `TestAuditSessionSeenDoesNotPreloadRings`, pre-existing: identical failures on base;
+    - `TestFSWatchAtomicSaveAndDelete`, a load flake that passes alone on HEAD and on base;
+    - `TestScriptLineStartMetadata` (source map 580062 > 450000), environment only. It fails only in the synced workspace and passes on a fresh HEAD export with an identical asset file list; no frontend input changed.
+    - Stress `GOMAXPROCS=2 -race -count=5` over Canonical, Publisher, RuntimeFetch, HolderTraceShared, DaemonCurlAccessExempt, LauncherStarterSingleFlight, EnsureDesktopStart, EnsureElectron and DesktopGated passes.
+  - w5090 `internal/mcp`: only `TestToolCatalogTiersAndBudget` fails (full lead catalog 30011 > 30000 bytes). This is pre-existing: the result is identical with the base versions of every changed package overlaid, and deterministic over 4 runs.
+  - The ticket's combined race command was run as the separate package jobs above. `./internal/execjob/...`, `./internal/wsagent/...` and `./internal/wsruntimeupdate/...` were covered by the 5cef2e87b6 job; this branch changed no files in them.
+  - Native Windows, local `ws/exec.locked`:
+    - wsdashboard `Canonical|Publisher|RenameAside` passes (31.7s). `GOMAXPROCS=2 -count=5` publisher, cancellation and restore/defer pass (19.3s).
+    - `^TestDaemonServe` passes (60.1s) with 1 skip: the runner job denies breakaway, so the uncontained Toolhelp census did not run.
+    - `TestWindowsAnchor*` and `TestLockAnchor*` pass. `TestCanonicalLaunchDigestReads` count=5 passes.
+    - Windows Python: 240 OK, 4 opt-in skips.
+    - Electron daemon tests: 83 pass, 1 opt-in Chromium skip. Runtime-fetch focused tests: 93 pass.
+    - Full desktop `npm test` at 5cef2e87b6: 688 tests, 668 pass, 19 skip, 1 fail, 0 warning lines. The failure is the pre-existing `update-portable` rollback test's temp-directory cleanup EPERM; that test and its dependencies are unchanged from base.
+  - Warnings: 0 Go build/vet warnings and 0 Python warnings. One pre-existing npm install-scripts notice for esbuild appears during remote asset setup.
+- **Outstanding acceptance:**
+  - No corporate Windows/AhnLab trace was taken (acceptance item 7): per-action file-operation counts, startup and visible latency, and peak/steady memory are unmeasured. No AV alert-absence claim is made.
+  - macOS native acceptance was not run. Darwin is covered by cross-compile and vet only.
+  - Rollback was never exercised with a real base-build binary. That covers an old daemon draining new holders and stopping a hosted queued job, and an old launcher executing the retained twin. The rollback direction rests on the unchanged wire, record and Identity readers listed above, legacy-peer tests and in-holder Stop tests, not on old-binary integration.
+  - Rename-aside files are cleaned opportunistically at later publish or startup. Files still mapped or locked (by AV or a running image) are retained and logged. No count was measured on a corporate host.
+- **Known limitations:**
+  - Only the main controller goroutine in the Core holder is panic-recovered. A panic in a controller helper goroutine would crash the holder.
+  - On Linux hosts with any binfmt_misc handler registered, a no-shebang text or empty payload keeps the shell fallback instead of exit 126.
+  - When a live daemon runs a readable but different canonical build, launchers treat it as another build and Go arbitration decides.
+  - Electron cannot hold the byte-range `launcher-start.lock`; its Go child joins it.
+  - An upgrade with a live daemon and a differing canonical build uses one transient starter.
