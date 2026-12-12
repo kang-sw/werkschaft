@@ -34,6 +34,9 @@ type conv struct {
 
 	// Loop-owned proof of native continuity across a local process retirement.
 	retiredInstructions retiredInstructions
+	// Loop-owned ID minted for an unopened durable session. Retain across
+	// failed starts, clear on successful open, and never reconstruct on load.
+	freshInstructionSessionID string
 
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string

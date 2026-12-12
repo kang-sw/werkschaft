@@ -246,6 +246,7 @@ func (c *conv) switchBusy(rec Record) bool {
 type harnessSwitchState struct {
 	prevRec                 Record
 	prevInstructions        retiredInstructions
+	prevFreshInstructionID  string
 	hadQuotaContinuation    bool
 	hadRetiredHostState     bool
 	hadHostAlert            bool
@@ -323,6 +324,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	s := &harnessSwitchState{
 		prevRec:                 prevRec,
 		prevInstructions:        c.retiredInstructions,
+		prevFreshInstructionID:  c.freshInstructionSessionID,
 		prevCheckedOrphanClaims: c.checkedOrphanClaims,
 		hadQuotaContinuation:    prevRec.QuotaContinuation != nil,
 		hadRetiredHostState:     hadRetiredHostState,
@@ -420,6 +422,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.deferRecordPersist = true
 	c.mu.Lock()
 	c.retiredInstructions = retiredInstructions{}
+	c.freshInstructionSessionID = ""
 	c.rec.AppliedInstructions = nil
 	c.rec.Profile = target.profile
 	c.rec.Backend = target.backend
@@ -431,6 +434,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		// The durable loop opens its journal during startLoop, before init events
 		// can publish an ID. Stage it here without writing target authority.
 		c.rec.SessionID = newReportID()
+		c.freshInstructionSessionID = c.rec.SessionID
 		c.rec.NativeDiscardedAt = ""
 	}
 	c.rec.SessionFile = ""
@@ -514,6 +518,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.mu.Lock()
 	c.restoreSwitchRecordLocked(s.prevRec)
 	c.retiredInstructions = s.prevInstructions
+	c.freshInstructionSessionID = s.prevFreshInstructionID
 	c.harnessSlotCursor = s.prevSlotCursor
 	c.rec.HolderID = ""
 	c.rec.HostPID = 0

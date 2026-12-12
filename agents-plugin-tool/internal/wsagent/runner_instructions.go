@@ -30,7 +30,8 @@ func (c *conv) rememberInstructions(rec Record) {
 func (c *conv) launchInstructions(rec Record) instructionSetup {
 	policy := c.r.lifecycle(rec.Backend).InstructionResume
 	resume := rec.SessionID != "" || (rec.SessionFile != "" && policy != RetainInstructionsByID)
-	if !resume || policy == ReapplyInstructions {
+	fresh := c.freshInstructionSessionID != "" && c.freshInstructionSessionID == rec.SessionID
+	if fresh || !resume || policy == ReapplyInstructions {
 		return c.r.instructionSetup(rec.Backend, rec.Model)
 	}
 	old := c.retiredInstructions
@@ -69,6 +70,7 @@ func (c *conv) publishLaunch(attach bool, proc Process, setup instructionSetup, 
 		update(rec)
 		rec.AppliedInstructions = c.r.bindInstructions(setup.stamp, rec.HolderID)
 		c.retiredInstructions = retiredInstructions{}
+		c.freshInstructionSessionID = ""
 		c.proc = proc
 		install()
 		if !c.turn {

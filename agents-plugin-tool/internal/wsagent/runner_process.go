@@ -156,6 +156,7 @@ func (c *conv) startProcessOnce() error {
 		if err := c.commitDurableRecord(func(rec *Record) { rec.SessionID = session; rec.NativeDiscardedAt = "" }, nil); err != nil {
 			return fmt.Errorf("save the backend session identity: %w", err)
 		}
+		c.freshInstructionSessionID = session
 		rec.SessionID = session
 		rec.NativeDiscardedAt = ""
 	}
