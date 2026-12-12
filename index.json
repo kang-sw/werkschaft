@@ -503,19 +503,6 @@
     "261211-feat-session-rail-cross-workspace-move": {
       "registered_at": "2026-12-11T12:27:07Z"
     },
-    "261212-bug-audit-readpage-archive-storm-and-raw-cap-trap": {
-      "registered_at": "2026-12-12T04:56:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T05:57:05Z",
-        "impl": {
-          "branch": "impl/develop/tyke-molar-femur"
-        }
-      }
-    },
     "261212-bug-daemon-hotpath-cache-alloc-and-tracker-poll": {
       "registered_at": "2026-12-12T04:56:14Z",
       "lease": {
@@ -559,7 +546,14 @@
       "registered_at": "2026-12-12T02:13:32Z"
     },
     "261212-feat-chat-panel-chronological-stream-and-sumi-rework": {
-      "registered_at": "2026-12-12T06:59:25Z"
+      "registered_at": "2026-12-12T06:59:25Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T09:58:46Z"
+      }
     },
     "261212-feat-companion-canonical-model-picker": {
       "registered_at": "2026-12-11T23:11:15Z",
