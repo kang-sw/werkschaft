@@ -10,7 +10,8 @@ import (
 
 // CheckStampOrder checks duplicates before ancestry using the working-tree ledger,
 // which may contain an uncommitted prefix stamp. Call ValidateEntry first.
-// It never writes; BootstrapWith deliberately bypasses this stamp-only guard.
+// It never writes or locks; writers must use StampChecked to keep the check and
+// append atomic. BootstrapWith deliberately bypasses this stamp-only guard.
 func CheckStampOrder(ctx context.Context, runner wsgit.Runner, root string, e Entry) (duplicate bool, err error) {
 	refuse := func(shape string, detail any) (bool, error) {
 		hint := ""

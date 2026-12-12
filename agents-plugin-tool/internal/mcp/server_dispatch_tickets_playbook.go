@@ -290,15 +290,12 @@ func (s *Server) handleReviewStamp(id json.RawMessage, args, meta map[string]any
 	if err := wsreview.ValidateEntry(entry); err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	duplicate, err := wsreview.CheckStampOrder(context.Background(), s.gitRunner(), root, entry)
+	duplicate, err := wsreview.StampChecked(context.Background(), s.gitRunner(), root, entry)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
 	if duplicate {
 		return toolTextResponse(id, fmt.Sprintf("review ledger already records %s..%s: %s%s; nothing written\n", base, head, verdict, reviewRefSuffix(ref)), nil)
-	}
-	if err := wsreview.Append(root, entry); err != nil {
-		return toolTextResponse(id, "", err)
 	}
 	return toolTextResponse(id, fmt.Sprintf("stamped review ledger: %s..%s: %s%s\n", base, head, verdict, reviewRefSuffix(ref)), nil)
 }

@@ -202,6 +202,13 @@ func Frontier(root string) (Entry, bool, error) {
 // requirement is block-only, since the release gate's forcing function
 // blocks promotion on an unresolved *blocking* finding only.
 func Append(root string, e Entry) error {
+	unlock := lockLedger(context.Background(), root)
+	defer unlock()
+	return appendLocked(root, e)
+}
+
+// appendLocked requires the ledger lock; all physical writes converge here.
+func appendLocked(root string, e Entry) error {
 	if err := ValidateEntry(e); err != nil {
 		return err
 	}
@@ -297,6 +304,8 @@ func Bootstrap(ctx context.Context, root string) (Entry, bool, error) {
 
 // BootstrapWith is Bootstrap resolving HEAD through runner.
 func BootstrapWith(ctx context.Context, runner wsgit.Runner, root string) (Entry, bool, error) {
+	unlock := lockLedger(ctx, root)
+	defer unlock()
 	existing, found, err := Read(root)
 	if err != nil {
 		return Entry{}, false, err
@@ -312,7 +321,7 @@ func BootstrapWith(ctx context.Context, runner wsgit.Runner, root string) (Entry
 	head := strings.TrimSpace(string(out))
 
 	entry := Entry{Base: head, Head: head, Verdict: VerdictBootstrap}
-	if err := Append(root, entry); err != nil {
+	if err := appendLocked(root, entry); err != nil {
 		return Entry{}, false, err
 	}
 	return entry, true, nil
