@@ -701,3 +701,35 @@ func (s *Server) inspectWorktreeAcquireOccupancy(ctx context.Context, target str
 	}
 	return occupants, nil
 }
+
+// worktreeIdleCloser is an optional daemon capability, separate from occupancy.
+type worktreeIdleCloser interface {
+	CloseIdleWorktreeChildren(worktree, callerKey string) error
+}
+
+func (s *Server) closeOwnedIdleWorktreeChildren(ctx context.Context, target, key string) error {
+	if closer, ok := s.worktreeChildren.(worktreeIdleCloser); ok {
+		return closer.CloseIdleWorktreeChildren(target, key)
+	}
+	if s.workerForwards() {
+		occ, err := s.worktreeOccupancy(ctx, target)
+		if err != nil {
+			return fmt.Errorf("could not check bound child agents: %w", err)
+		}
+		children := currentBindings(occ.Children)
+		if len(children) == 0 {
+			return nil
+		}
+		var answer struct {
+			ClosedIdle bool `json:"closed_idle"`
+		}
+		if err := s.workerCall(ctx, "worktree.children", map[string]any{"worktree": target, "close_owned_idle": true}, workerForwardTimeout, &answer); err != nil {
+			return err
+		}
+		if !answer.ClosedIdle {
+			return fmt.Errorf("worktree.release refuses: bound children %v; daemon did not acknowledge safe idle closure; update the daemon. Nothing was changed", children)
+		}
+		return nil
+	}
+	return s.checkWorktreeBoundChildren(ctx, target)
+}

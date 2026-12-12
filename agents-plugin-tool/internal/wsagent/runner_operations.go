@@ -963,11 +963,25 @@ func (r *Runner) releaseParent(id string) {
 
 // closeOne closes conversation id alone.
 func (r *Runner) closeOne(id string) (State, error) {
+	return r.closeOneWhen(id, nil)
+}
+
+func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, error) {
 	var closedRec Record
 	var commands []wslive.SlashCommand
 	st, err := r.act(id, func(c *conv) error {
-		if err := c.close(); err != nil {
-			return err
+		if permitted == nil {
+			if err := c.close(); err != nil {
+				return err
+			}
+		} else {
+			closed, err := c.closeIfPermitted(func() bool { return permitted(c) })
+			if err != nil {
+				return err
+			}
+			if !closed {
+				return errExpiryAborted
+			}
 		}
 		closedRec = c.record()
 		commands = c.cachedCommands()
