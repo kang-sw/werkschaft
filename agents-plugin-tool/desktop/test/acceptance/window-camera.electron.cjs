@@ -474,7 +474,10 @@ async function runElectron() {
       } finally { ipcMain.removeListener('camera-acceptance:stale-sent', ack); }
     }
     await step('old stale reply acknowledged', () => sendStale(oldReply));
-    await step('paint secondary before stale freeze', () => paint(secondaryWC));
+    // Its ordered IPC acknowledgement proves both foreign replies reached
+    // main. No secondary pixels change here. Xvfb can stop rAF for this
+    // occluded, unfocused window despite visibilityState=visible and
+    // backgroundThrottling=false; waiting for its paint adds no evidence.
     await step('paint main before stale freeze', () => paint(wc));
     assert.equal(await step('state before stale freeze', state), 'armed');
     let forgedWhileCollecting = false;
