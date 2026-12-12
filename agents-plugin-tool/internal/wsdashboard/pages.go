@@ -700,7 +700,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -812,7 +812,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if mErr != nil {
 		return nil, mErr
 	}
-	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{overviewAgentsModule, hudExecBadgesModule, hudCardModule, "overview.js"}, "\n;\n")
+	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{overviewAgentsModule, hudExecBadgesModule, execHudModelModule, hudCardModule, "overview.js"}, "\n;\n")
 	if ovErr != nil {
 		return nil, ovErr
 	}

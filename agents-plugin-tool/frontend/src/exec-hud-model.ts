@@ -1,0 +1,492 @@
+// Pure owner/subtree exec state shared by the classic dashboard consumers.
+// Fetching, DOM work, retries and clocks belong to the adapters. Every ordinary
+// update touches changed IDs and balanced indexes, never retained history.
+import { OrderIndex } from "./lib/exec-hud-order.ts";
+import type { Cost, OrderItem, Totals } from "./lib/exec-hud-order.ts";
+
+export interface Job {
+  id: string;
+  state: string;
+  origin?: string;
+  tool?: string;
+  command?: string;
+  cwd?: string;
+  error?: string;
+  async?: boolean;
+  exit_code?: number | null;
+  signal?: number | null;
+  started_at?: number;
+  enqueued_at?: number;
+  last_output_at?: number;
+  ended_at?: number;
+  written?: number;
+  evicted?: number;
+  stopped_by_user?: boolean;
+  stop_notice?: string;
+  owner_id?: string;
+  owner_label?: string;
+  owner_depth?: number;
+  owner_path?: readonly string[];
+  lock_outcome?: string;
+  lock_state?: string;
+  queue_position?: number;
+  lock_lane?: string;
+  lock_profile?: string;
+  lock_eta?: string;
+  lock_notice?: string;
+  lock_exclusive?: boolean;
+  lock_priority?: string;
+  lock_job_breakaway?: boolean;
+  /** Local first observation of an end lacking an authoritative timestamp. */
+  seenEnded?: number;
+}
+
+export interface Aggregates {
+  self_running: number;
+  descendant_running: number;
+  total_running: number;
+  total_finished: number;
+}
+export interface Changes extends Aggregates {
+  cursor: string;
+  reset: boolean;
+  upserts: readonly Job[];
+  removed: readonly string[];
+  can_control: boolean;
+}
+export interface FullList extends Partial<Aggregates> {
+  jobs: readonly Job[];
+  can_control?: boolean;
+  rev?: number;
+}
+export type Scope = "owner" | "subtree";
+export type Order = "list" | "peek" | "live" | "strip" | "quiet";
+export type DisplayState = "running" | "stopping" | "ok" | "failed" | "nostart" | "lost" | "stopped";
+export interface Issue {
+  readonly serial: number;
+  readonly epoch: number;
+  readonly kind: "list" | "output" | "stop";
+  readonly id?: string;
+  readonly cursor: string;
+  readonly legacy: boolean;
+}
+export interface Update {
+  accepted: boolean;
+  stable: boolean;
+  reset: boolean;
+  changed: string[];
+  removed: string[];
+  retry: boolean;
+  fallback: boolean;
+  absent: boolean;
+}
+export interface Strip {
+  /** Only the bounded measurement prefix, never the full visible history. */
+  jobs: Job[];
+  total: number;
+  quiet: number;
+  folded: number;
+  /** First folded row in display order (or first quiet row in quiet mode). */
+  first?: Job;
+  /** Aggregate chip representative: attention, then live, then first folded. */
+  lead?: Job;
+  worst: "fail" | "warn" | null;
+  attention: number;
+  /** Any visible running clock; the adapter may narrow this to drawn chips. */
+  ticking: boolean;
+  nextDeadline: number;
+  changed: string[];
+}
+export interface Options {
+  scope?: Scope;
+  now?: () => number;
+  dismissed?: readonly string[];
+}
+
+export const PIN_MS = 10_000;
+export const FADE_MS = 12_000;
+export const MAX_CHIPS = 12;
+
+export function displayState(j: Job, stopping = false): DisplayState {
+  if (j.state === "running") return stopping ? "stopping" : "running";
+  if (j.state === "exited") return j.exit_code === 0 && j.signal == null ? "ok" : "failed";
+  if (j.state === "failed") return "nostart";
+  return j.state === "stopped" || j.state === "lost" ? j.state : "failed";
+}
+export function attention(j: Job, stopping = false): boolean {
+  const s = displayState(j, stopping);
+  return s === "failed" || s === "lost" || s === "nostart" || s === "stopping" ||
+    (s === "stopped" && !!j.stopped_by_user && j.origin !== "user" && (j.stop_notice === "failed" || j.stop_notice === "closed"));
+}
+export function skipSyncAgent(j: Job, stopping = false): boolean {
+  return j.state !== "running" && !attention(j, stopping) && j.origin !== "user" && !j.async;
+}
+function counts(): Aggregates {
+  return { self_running: 0, descendant_running: 0, total_running: 0, total_finished: 0 };
+}
+function update(): Update {
+  return { accepted: false, stable: true, reset: false, changed: [], removed: [], retry: false, fallback: false, absent: false };
+}
+function same(a: Job, b: Job): boolean {
+  const keys = Object.keys(a) as (keyof Job)[];
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(k => k === "owner_path" ?
+    a.owner_path?.length === b.owner_path?.length && (a.owner_path ?? []).every((v, i) => v === b.owner_path?.[i]) : a[k] === b[k]);
+}
+function copy(j: Job): Job { return { ...j, ...(j.owner_path ? { owner_path: [...j.owner_path] } : {}) }; }
+const terminalKeys = ["state", "exit_code", "signal", "ended_at", "stopped_by_user", "stop_notice", "error"] as const;
+
+interface Overlay { job: Partial<Job>; serial: number }
+interface Entry {
+  base: Job;
+  view: Job;
+  listSerial: number;
+  overlay?: Overlay;
+  stopping: boolean;
+  seenEnded: number;
+  deadline: number;
+}
+interface ReadBinding { entry: Entry; epoch: number }
+
+export class ExecHudModel {
+  readonly scope: Scope;
+  /** Stable null-prototype lookup, updated only at changed/removed keys. */
+  readonly byId: Record<string, Job> = Object.create(null) as Record<string, Job>;
+  cursor = "";
+  legacy = false;
+  canControl = false;
+  aggregates = counts();
+  rev = -1;
+  private cost: Cost = { visits: 0, indexVisits: 0, sorts: 0 };
+  private entries = new Map<string, Entry>();
+  private orders: Record<Order, OrderIndex>;
+  private deadlines: OrderIndex;
+  private dismissed = new Set<string>();
+  private clock: () => number;
+  private epoch = 0;
+  private serial = 0;
+  private pendingList?: Issue;
+  // Weak bindings avoid retaining deleted IDs or abandoned/finished requests.
+  private reads = new WeakMap<Issue, ReadBinding>();
+  constructor(options: Options = {}) {
+    this.scope = options.scope ?? "owner";
+    this.clock = options.now ?? Date.now;
+    this.orders = { list: new OrderIndex(this.cost), peek: new OrderIndex(this.cost), live: new OrderIndex(this.cost), strip: new OrderIndex(this.cost), quiet: new OrderIndex(this.cost) };
+    this.deadlines = new OrderIndex(this.cost);
+    this.dismissed = new Set((options.dismissed ?? []).slice(-400));
+  }
+  get size(): number { return this.entries.size; }
+  get(id: string): Job | undefined { this.cost.visits++; return this.byId[id]; }
+  isStopping(id: string): boolean { return this.entries.get(id)?.stopping ?? false; }
+  isDismissed(id: string): boolean { return this.dismissed.has(id); }
+  stats(reset = false): Cost {
+    const out = { ...this.cost };
+    if (reset) this.cost.visits = this.cost.indexVisits = this.cost.sorts = 0;
+    return out;
+  }
+  /** All explicit scope boundaries invalidate list, output and stop issues. */
+  resetSession(): void {
+    this.boundary();
+    this.clear();
+    this.dismissed.clear();
+    this.legacy = false;
+    this.canControl = false;
+    this.rev = -1;
+  }
+  /** Keep the last complete view while requesting an inline full reset. */
+  resetCursor(): void { this.boundary(); }
+  private boundary(): void {
+    this.epoch++;
+    this.serial++;
+    this.cursor = "";
+    this.pendingList = undefined;
+    this.reads = new WeakMap();
+  }
+  private clear(): void {
+    this.entries.clear();
+    for (const id of Object.keys(this.byId)) delete this.byId[id];
+    for (const order of Object.values(this.orders)) order.clear();
+    this.deadlines.clear();
+    this.aggregates = counts();
+  }
+  issueList(): Issue {
+    const token: Issue = { kind: "list", serial: ++this.serial, epoch: this.epoch, cursor: this.cursor, legacy: this.legacy };
+    this.pendingList = token;
+    return token;
+  }
+  listURL(sessionID: string, token: Issue): string {
+    const root = "/s/" + encodeURIComponent(sessionID) + "/exec/" + (this.scope === "subtree" ? "bg/" : "");
+    return root + (token.legacy ? "jobs" : "changes" + (token.cursor ? "?cursor=" + encodeURIComponent(token.cursor) : ""));
+  }
+  /** Consume 304 without a list pass; callers can still settle pending work. */
+  applyList(token: Issue, status: number, body?: Changes | FullList | null): Update {
+    const out = update();
+    if (this.pendingList !== token || token.epoch !== this.epoch || token.cursor !== this.cursor) return out;
+    this.pendingList = undefined;
+    if (status === 404 && !token.legacy) { this.legacy = true; out.fallback = true; return out; }
+    if (status === 401 || status === 403 || (status === 404 && token.legacy)) {
+      out.removed = this.orders.list.keys();
+      this.boundary();
+      this.clear();
+      this.canControl = false;
+      out.absent = out.reset = true;
+      out.stable = false;
+      return out;
+    }
+    if (status === 304) { out.accepted = true; return out; }
+    if (status !== 200 || !body) { out.retry = true; return out; }
+    const full = token.legacy ? body as FullList : undefined;
+    const delta = token.legacy ? undefined : body as Changes;
+    if ((full && !Array.isArray(full.jobs)) || (delta && (!Array.isArray(delta.upserts) || !Array.isArray(delta.removed) || typeof delta.cursor !== "string"))) {
+      out.retry = true; return out;
+    }
+    const reset = !!full || !!delta?.reset;
+    if (delta && !reset && !token.cursor) { out.retry = true; return out; }
+    const now = this.clock(), rows = full?.jobs ?? delta!.upserts;
+    const changed = new Set<string>();
+    if (reset && delta) {
+      // A new server epoch/generation may authorize same-ID jobs anew. The
+      // reset itself is accepted, but all other previously issued reads lose.
+      this.boundary();
+      out.removed = this.orders.list.keys();
+      this.clear();
+      out.reset = true;
+    }
+    if (full) {
+      // Legacy snapshots have no generation signal. Preserve terminal/read
+      // dominance, and remove only rows absent from this complete snapshot.
+      const ids = new Set(rows.map(j => j.id));
+      for (const id of this.entries.keys()) if (!ids.has(id)) this.remove(id, out);
+    }
+    for (const id of delta?.removed ?? []) this.remove(id, out);
+    for (const row of rows) {
+      this.cost.visits++;
+      if (!row || !row.id) continue;
+      if (this.scope === "subtree" && row.origin !== "agent") { this.remove(row.id, out); continue; }
+      if (this.upsert(row, token.serial, now)) changed.add(row.id);
+    }
+    if (out.reset) {
+      out.removed = out.removed.filter(id => !this.entries.has(id));
+      // Drop dismissal IDs removed by this reset; initial storage is bounded.
+      for (const id of this.dismissed) if (!this.entries.has(id)) this.dismissed.delete(id);
+    }
+    this.canControl = !!body.can_control;
+    if (full && typeof full.rev === "number") this.rev = full.rev;
+    this.aggregates = delta ? {
+      self_running: delta.self_running, descendant_running: delta.descendant_running,
+      total_running: delta.total_running, total_finished: delta.total_finished,
+    } : this.fullCounts(full!);
+    if (delta) this.cursor = delta.cursor;
+    out.accepted = true;
+    out.changed = [...changed];
+    out.stable = !out.reset && !out.changed.length && !out.removed.length;
+    return out;
+  }
+  private fullCounts(full: FullList): Aggregates {
+    const out = counts();
+    for (const e of this.entries.values()) {
+      this.cost.visits++;
+      if (e.base.state === "running") {
+        out.total_running++;
+        if ((e.base.owner_depth ?? 0) > 0) out.descendant_running++;
+        else out.self_running++;
+      } else out.total_finished++;
+    }
+    for (const key of Object.keys(out) as (keyof Aggregates)[]) if (typeof full[key] === "number") out[key] = full[key];
+    return out;
+  }
+  private remove(id: string, out: Update): void {
+    if (!this.entries.delete(id)) return;
+    this.cost.visits++;
+    delete this.byId[id];
+    this.dismissed.delete(id);
+    for (const order of Object.values(this.orders)) order.delete(id);
+    this.deadlines.delete(id);
+    out.removed.push(id);
+  }
+  private upsert(row: Job, serial: number, now: number): boolean {
+    let e = this.entries.get(row.id);
+    if (!e) {
+      const base = copy(row);
+      e = { base, view: base, listSerial: serial, stopping: false, seenEnded: 0, deadline: 0 };
+      this.entries.set(row.id, e);
+    } else {
+      const base = copy(row);
+      // Issue order is not snapshot order. Only an explicit reset can undo a
+      // terminal state; all other list fields still apply before cursor commit.
+      if (e.base.state !== "running" && base.state === "running") {
+        for (const key of terminalKeys) Object.assign(base, { [key]: e.base[key] });
+      }
+      e.base = base;
+      e.listSerial = serial;
+      if (e.overlay && serial >= e.overlay.serial && !(e.overlay.job.state && e.overlay.job.state !== "running" && base.state === "running")) e.overlay = undefined;
+    }
+    return this.project(e, now);
+  }
+  issueRead(id: string, kind: "output" | "stop" = "output"): Issue | undefined {
+    const e = this.entries.get(id);
+    if (!e) return undefined;
+    const token: Issue = { kind, id, serial: ++this.serial, epoch: this.epoch, cursor: this.cursor, legacy: this.legacy };
+    this.reads.set(token, { entry: e, epoch: this.epoch });
+    return token;
+  }
+  /** Check before adapter side effects (tail offsets, stop toasts or flags). */
+  isCurrent(token: Issue | undefined): boolean {
+    if (!token || token.epoch !== this.epoch) return false;
+    if (token.kind === "list") return this.pendingList === token;
+    const binding = this.reads.get(token);
+    return !!binding && binding.epoch === this.epoch && binding.entry === this.entries.get(token.id ?? "");
+  }
+  finishRead(token: Issue | undefined): void { if (token) this.reads.delete(token); }
+  /** Partial replies never create rows or replace authoritative list fields. */
+  applyRead(token: Issue | undefined, patch?: Partial<Job> | null, complete = true): Update {
+    const out = update();
+    if (!token || !patch || !token.id || (patch.id && patch.id !== token.id)) return out;
+    const binding = this.reads.get(token);
+    if (complete) this.reads.delete(token);
+    const e = this.entries.get(token.id);
+    if (!binding || binding.epoch !== this.epoch || binding.entry !== e || !e) return out;
+    this.cost.visits++;
+    const old = e.view, incomingState = patch.state ?? old.state;
+    if (old.state !== "running" && incomingState === "running") return out;
+    const terminalWins = old.state === "running" && incomingState !== "running";
+    if (!terminalWins && Math.max(e.listSerial, e.overlay?.serial ?? 0) > token.serial) return out;
+    const job = { ...e.overlay?.job, ...patch };
+    // Tree presentation comes only from the complete list snapshot. Output
+    // reads may carry no tree fields, or fields from an older tree projection.
+    delete job.owner_id; delete job.owner_label; delete job.owner_depth; delete job.owner_path;
+    e.overlay = { job, serial: token.serial };
+    out.accepted = true;
+    if (this.project(e, this.clock())) out.changed.push(token.id);
+    out.stable = !out.changed.length;
+    return out;
+  }
+  private project(e: Entry, now: number): boolean {
+    const old = this.byId[e.base.id];
+    const view: Job = { ...e.base, ...e.overlay?.job, id: e.base.id };
+    // A later-issued output request can have taken an earlier running
+    // snapshot than this list. A running overlay cannot mask a terminal base.
+    const terminal = e.base.state !== "running" ? e.base : old?.state !== "running" ? old : undefined;
+    if (view.state === "running" && terminal) {
+      for (const key of terminalKeys) Object.assign(view, { [key]: terminal[key] });
+    }
+    // Output byte/activity counters are monotonic within a job lifetime.
+    for (const key of ["written", "last_output_at", "evicted"] as const) {
+      const n = Math.max(view[key] ?? 0, old?.[key] ?? 0);
+      if (n || view[key] !== undefined) view[key] = n;
+    }
+    if (view.state !== "running") {
+      e.stopping = false;
+      if (!view.ended_at && !e.seenEnded) e.seenEnded = now;
+    }
+    if (e.seenEnded) view.seenEnded = e.seenEnded;
+    const changed = !old || !same(old, view);
+    e.view = changed ? view : old;
+    this.byId[view.id] = e.view;
+    this.index(e, now);
+    return changed;
+  }
+  private item(e: Entry, group: number, time: number): OrderItem {
+    const s = displayState(e.view, e.stopping);
+    return { id: e.view.id, group, time, attention: attention(e.view, e.stopping) ? 1 : 0,
+      failures: s === "failed" ? 1 : 0, warnings: s === "lost" || s === "nostart" ? 1 : 0,
+      live: e.view.state === "running" ? 1 : 0, ticking: s === "running" ? 1 : 0 };
+  }
+  private index(e: Entry, now: number): void {
+    const j = e.view, ended = j.state !== "running", start = j.started_at ?? 0;
+    const end = j.ended_at || e.seenEnded || 0;
+    this.orders.list.set(this.item(e, ended ? 1 : 0, -(ended ? j.ended_at ?? 0 : start)));
+    if (!ended && j.origin === "agent") this.orders.live.set(this.item(e, 0, -start));
+    else this.orders.live.delete(j.id);
+    const eligible = !this.dismissed.has(j.id) && !skipSyncAgent(j, e.stopping);
+    if (eligible) this.orders.peek.set(this.item(e, 0, start));
+    else this.orders.peek.delete(j.id);
+    const attn = attention(j, e.stopping), age = now - end;
+    const visible = eligible && (!ended || attn || age < FADE_MS);
+    if (visible) {
+      const rank = attn || (ended && age < PIN_MS) ? 0 : !ended ? 1 : 2;
+      this.orders.strip.set(this.item(e, rank, rank === 1 ? start : -end));
+    } else this.orders.strip.delete(j.id);
+    if (eligible && !visible) this.orders.quiet.set(this.item(e, 0, -(j.ended_at ?? 0)));
+    else this.orders.quiet.delete(j.id);
+    e.deadline = eligible && ended && !attn && age < FADE_MS ? end + (age < PIN_MS ? PIN_MS : FADE_MS) : 0;
+    if (e.deadline) this.deadlines.set(this.item(e, 0, e.deadline));
+    else this.deadlines.delete(j.id);
+  }
+  setStopping(id: string, stopping: boolean): string[] {
+    const e = this.entries.get(id);
+    if (!e || e.view.state !== "running" || e.stopping === stopping) return [];
+    this.cost.visits++;
+    e.stopping = stopping;
+    this.index(e, this.clock());
+    return [id];
+  }
+  dismiss(id: string, dismissed = true): string[] {
+    const e = this.entries.get(id);
+    if (!e || this.dismissed.has(id) === dismissed) return [];
+    this.cost.visits++;
+    if (dismissed) this.dismissed.add(id); else this.dismissed.delete(id);
+    this.index(e, this.clock());
+    return [id];
+  }
+  keys(order: Order = "list", offset = 0, limit?: number): string[] { return this.orders[order].keys(offset, limit); }
+  jobs(order: Order = "list", offset = 0, limit?: number): Job[] {
+    return this.keys(order, offset, limit).map(id => this.get(id)!);
+  }
+  neighbor(id: string, direction: number, order: Order = "list"): string | undefined { return this.orders[order].neighbor(id, direction); }
+  liveAgentJobs(): Job[] { return this.jobs("live"); }
+  /** Explicit peek access may enumerate history; ordinary wakes need not. */
+  peekJobs(selectedID = ""): Job[] {
+    const jobs = this.jobs("peek"), selected = this.byId[selectedID];
+    if (selected && !this.orders.peek.has(selectedID)) {
+      this.cost.visits++;
+      let lo = 0, hi = jobs.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1, j = jobs[mid]!;
+        this.cost.visits++;
+        const cmp = (j.started_at ?? 0) - (selected.started_at ?? 0) || (j.id < selected.id ? -1 : 1);
+        if (cmp < 0) lo = mid + 1; else hi = mid;
+      }
+      jobs.splice(lo, 0, selected);
+    }
+    return jobs;
+  }
+  advance(now = this.clock()): string[] {
+    const changed: string[] = [];
+    for (;;) {
+      const id = this.deadlines.first();
+      if (!id) break;
+      const e = this.entries.get(id)!;
+      if (e.deadline > now) break;
+      this.cost.visits++;
+      this.index(e, now);
+      changed.push(id);
+    }
+    return changed;
+  }
+  nextDeadline(): number {
+    const id = this.deadlines.first();
+    return id ? this.entries.get(id)!.deadline : 0;
+  }
+  private foldedSummary(offset: number): { totals: Totals; lead?: Job; worst: "fail" | "warn" | null } {
+    const order = this.orders.strip, totals = order.totals(offset);
+    const id = order.first(offset, "attention") ?? order.first(offset, "live") ?? order.first(offset);
+    return { totals, lead: id ? this.get(id) : undefined, worst: totals.failures ? "fail" : totals.warnings ? "warn" : null };
+  }
+  strip(now = this.clock(), limit = MAX_CHIPS, shown = 0): Strip {
+    const changed = this.advance(now);
+    const offset = Math.max(0, Math.floor(shown));
+    const summary = this.foldedSummary(offset);
+    const firstID = this.orders.strip.size ? this.orders.strip.first(offset) : this.orders.quiet.first();
+    return { jobs: this.jobs("strip", 0, Math.min(MAX_CHIPS, Math.max(0, limit))), total: this.orders.strip.size,
+      quiet: this.orders.quiet.size, folded: summary.totals.count, first: firstID ? this.get(firstID) : undefined, lead: summary.lead, worst: summary.worst,
+      attention: summary.totals.attention, ticking: this.orders.strip.totals().ticking > 0,
+      nextDeadline: this.nextDeadline(), changed };
+  }
+  /** Explicit tooltip access is lazy; quiet mode lists eligible ended history. */
+  foldedJobs(shown = 0, limit = 6): Job[] {
+    return this.orders.strip.size ? this.jobs("strip", shown, limit) : this.jobs("quiet", 0, limit);
+  }
+}
+
+export function createModel(options: Options = {}): ExecHudModel { return new ExecHudModel(options); }
