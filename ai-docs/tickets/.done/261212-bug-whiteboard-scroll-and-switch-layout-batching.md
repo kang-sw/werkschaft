@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9fef16b79234b382
 sage-review-completeness-reviewed: 9fef16b79234b382
+completed: 2026-12-12
 ---
 
 # Batch Whiteboard Geometry Measurements and Bound History Fill on Scroll and View Switches
@@ -113,3 +114,72 @@ Because replacing these paths involves shared geometry transaction ownership, ca
   - The existing `assertPanelMeasurementCost` contract still holds: 24 probes for 12 changed headers and 0 for a body-only refresh (`agents-plugin-tool/internal/wswhiteboard/testdata/panel-header-rows.browser.cjs#L135-L181`).
   - `stream-view.js` ancestor overflow/scroller cache invalidates on explicit layout-generation bumps rather than a 16ms timestamp expiry.
   - `stream-navigation.js` `fill()` stops once `WINDOW_PX` is met and respects the global per-frame measurement budget across multiple active histories while preserving visible window restoration and reading-anchor stability.
+
+### Result (2654f1580c) - 2026-12-12
+
+Commits `556a8a4807..2654f1580c` on `impl/develop/wham-tummy-maker`.
+
+**Landed:**
+- **`rail.js` (`64522660ef`):**
+  - The scroll listener marks scroll-triggered frames.
+  - A dirty panel pass that coincides with scroll defers for up to `DEFER_FRAMES = 6` consecutive frames. Deferred frames select sticky state from the cached `panelRows` only, with no panel rect inventory and no clone probes. The write step re-kicks while the panel inventory is still dirty.
+  - The first quiet frame (settle) or the 7th consecutive scroll frame (deadline) runs one measurement transaction, in this order:
+    1. inventory reads (panel and parent rects, topic head height, cache keys) and topic reads;
+    2. probe insert;
+    3. probe measure;
+    4. probe removal and cache update;
+    5. build, select and draw.
+    Steps 2–5 run as a follow-up `wsReadPhase` step when the dashboard scheduler exists, and inline otherwise.
+  - Keep-stuck rule: when `refresh()` has cleared `panelRows`, the connected stuck head keeps `wb-panel-stuck`, `--wb-stuck-comp` and its pill clearance until fresh metrics publish.
+  - Probe cost is unchanged: one resting/compact pair per invalidated panel.
+- **`stream-view.js` (`64522660ef`):**
+  - The 16 ms timestamp overflow cache is retired.
+  - A single `layoutGen` generation validates a per-element `{gen, className, style}` overflow entry and the scroller cache.
+  - The generation bumps on window resize, on a filtered `documentElement` attribute observer (`data-max`, `data-overview`, `data-overview-live`, `data-docked`, `data-board-free`), and on an exported `kit.invalidate()`.
+- **`stream.js`, `stream-hydrate.js`, `stream-navigation.js` (`d113374763`, `2654f1580c`):**
+  - Global budget: `MEASURE_BUDGET = 64` rows per resume frame, counting rows inserted or fold-opened for measurement, renewed only in the `resume()` frame. Automatic ops take `min(32, grant)` and requeue through `resume(h)` when granted nothing; owner, explicit and loaded ops are unlimited. Unused grants are refunded.
+  - `fill(h)` is now a wrapper over `fillBatch(list)` in `stream-hydrate.js`.
+    - It walks each tail bottom-up using cached or closed heights as lower bounds and stops once `WINDOW_PX` is reached.
+    - It opens and measures only the granted stale-fold rows, in one `foldOpen`/`fullHeight`/`foldShut` pass across histories.
+    - It commits today's whole-row cut and resumes when it reaches an unmeasured row.
+  - The resume frame progresses pending ops, then runs `fillBatch`, then one shared `progressBatch`, so a frame mixing pending and filling histories uses one admission transaction.
+  - `restore()` now runs in phases: resolve every history, then one scroller snapshot and `own`, then capture all keeps, then per-history mutations, then one batched progress, then apply all keeps.
+- **Tests (`3a409dbc0b`, `2654f1580c`):**
+  - `rail_scroll_deferral_browser_test.go` + `testdata/rail-scroll-deferral.browser.cjs`: covers settle and deadline, with and without the dashboard layout-phase scheduler. Asserts 0 probes and 0 panel rect reads in deferred scroll frames, exactly 2 probes at the measurement frame, stuck class, comp and pill retained in every frame, and idle after settle.
+  - `frontend-loaf-phase2-contracts-3.cjs`: covers the bounded tail measurement, the shared admission and fold budget with convergence, the owner exemption, batched restore, and the single mixed resume transaction.
+  - `view_kit_test.go` `TestViewKitOverflowGenerationUnderNode`: the overflow cache survives elapsed time and re-reads on invalidate, resize, class, style and observed-attribute changes.
+  - Changed expectation: in `frontend-history.test.js`, the 27-topic first round is now `[33,33,1…]`, and the layout-flush bound scales per 64-row round. Final exact windows are unchanged.
+
+**Verification (w5090, `exec.locked`, at `2654f1580c`):**
+- Frontend build and assets: exit 0.
+- `go vet ./internal/wswhiteboard/ ./internal/wsdashboard/`: exit 0, 0 lines.
+- `go test -count=1 -timeout=30m ./internal/wswhiteboard/`: ok, 974 pass, 10 skip, 0 fail. This includes `TestRailScrollDeferralBrowser`, `TestPanelHeaderRowsBrowser` (24/0 probe contract), `TestWbRefreshBrowser` and `TestViewKitOverflowGenerationUnderNode`.
+- `go test -tags browser ./internal/wsdashboard/ -run 'TestBoardScrollUpdateBoundary|TestBoardReadingRestoreBrowser|TestBoardScrollStabilityBrowser|TestWbUpdateVirtualStorePerf|TestBoardVirtualizeContracts|TestBoardAnchorContracts|TestFrontendLoafPhase|TestFrontendHistoryBounded|TestFrontendLoafHotfix|TestFrontendRailLayout|TestBoardIdlePanel|TestWhiteboardPillEdges|TestFrameScriptSourceMap|TestBoardScrollController'`: ok, 17 pass.
+- Bare `node --test` passes for:
+  - `frontend-history` (3/3)
+  - `frontend-history-cache` (6/6)
+  - `frontend-interaction` (19/19)
+  - `frontend-stream-message` (2/2)
+  - `frontend-loaf-phase2-contracts-3` (5/5)
+- Failures that also occur at base `556a8a4807` (stale extractions, unrelated):
+  - `frontend-perf-1642` #2–#4; case #6, the scroller cache, passes.
+  - `frontend-idle`: 4 failures.
+  - `frontend-perf-switch-scroll`: 3 failures.
+- `TestTopicTicketIconBrowser` failed once at base and passed at HEAD, so it is flaky and unrelated.
+- Mutation checks:
+  - `DEFER_FRAMES = 0` fails the rail test (2 probes where 0 are expected).
+  - `MEASURE_BUDGET = 100000` fails the budget contracts (320 and 250 rows measured where at most 64 are allowed).
+  - Restoring the old resume order fails the mixed-frame contract (1 anchor capture before insertion, 2 expected).
+- Warnings: 0.
+
+**Review (lite):**
+- `code-review-lite` was clean.
+- `code-review-performance` found 1 Important issue: a frame that mixed pending and filling histories ran two admission transactions. It is fixed in `2654f1580c`.
+
+**Decisions:**
+- `fillBatch` lives in `stream-hydrate.js` so that `stream-navigation.js` stays under the 40 KiB source guard (39,205 B); the guard itself is unchanged.
+- Owner resume actions still run first, so owner materialization stays immediate.
+- Accepted trade: many-history convergence now spreads over about ceil(rows/64) frames instead of parallel 32-row rounds per history.
+
+**Caveat:**
+- The overflow cache does not observe stylesheet-only or ancestor-driven `overflow-y` changes outside the filtered attributes or resize. Owners can call `kit.invalidate()`, which has no production callers yet.
