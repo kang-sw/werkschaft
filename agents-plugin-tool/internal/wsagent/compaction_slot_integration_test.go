@@ -184,7 +184,7 @@ func TestCompactionSlotLatePendingBeforeIdleRotation(t *testing.T) {
 				}
 			}
 			c.do(func() {
-				if c.compactNativeFallback != nil || c.compactPending != nil || c.compactCommand || c.rec.WSKey != key {
+				if c.compactPending != nil || c.compactCommand || c.rec.WSKey != key {
 					t.Errorf("rotation did not settle with original authority")
 				}
 			})

@@ -76,8 +76,8 @@ func TestCompactionDirectRotationHoldsParentReport(t *testing.T) {
 		t.Fatalf("rotation published an aborted report before resumed completion: %+v", reports)
 	}
 	c.doT(t, func(failf func(string, ...any)) {
-		if !c.turn || c.compactRecoveryHold {
-			failf("continuation must run with recovery fence released: turn=%v fence=%v", c.turn, c.compactRecoveryHold)
+		if !c.turn {
+			failf("continuation must run: turn=%v", c.turn)
 		}
 		if c.compactTurnRotations != compactTurnRotationCap {
 			failf("rotation lost the logical turn's rotation cap: rotations=%d", c.compactTurnRotations)
@@ -177,9 +177,6 @@ func TestCompactionDirectRotationNaturalEndThenNewTask(t *testing.T) {
 	}
 	h.send(id, "Task B: preserve this new instruction and finish B.")
 	c.doT(t, func(failf func(string, ...any)) {
-		if c.compactNativeFallback != nil {
-			failf("ordinary task B retained task A's native recovery")
-		}
 		c.handle(hardUsage(250_000, 320_000))
 	})
 	bt := newBatchTracker("task-b")
@@ -198,23 +195,6 @@ func TestCompactionDirectRotationNaturalEndThenNewTask(t *testing.T) {
 	}
 	h.holders.out(next2, recoveryWorkerReply("B completed")...)
 	eventually(t, "B completes after recovery", func() bool { return h.state(id).Status == StatusIdle })
-}
-
-func TestCompactionNativeResetClearsFallback(t *testing.T) {
-	h, id, _ := wsWorkerHarness(t)
-	c := h.runner.conv(id)
-	c.doT(t, func(failf func(string, ...any)) {
-		c.compactNativeFallback = &nativeCompactFallback{awaitingUsage: true, preTokens: 250_000}
-		c.apply(wslive.Event{Kind: wslive.KindReset})
-		if c.compactNativeFallback != nil {
-			failf("KindReset retained native recovery from cleared conversation")
-		}
-		c.apply(wslive.Event{Kind: wslive.KindTurnStart})
-		c.handle(hardUsage(240_000, 320_000))
-		if c.compactPending != nil && c.compactPending.fromNativeNoShrink {
-			failf("reset conversation escalated a stale native cut")
-		}
-	})
 }
 
 func TestPooledSummaryDirectRotationBoundary(t *testing.T) {

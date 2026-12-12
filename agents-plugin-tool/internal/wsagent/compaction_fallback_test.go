@@ -167,8 +167,8 @@ func TestNativeFallbackMissedStage1DefersUntilConfiguredPoint(t *testing.T) {
 				t.Fatalf("deferred fallback did not rotate directly: starts=%d", len(starts))
 			}
 			c.do(func() {
-				if c.compactNativeFallbackDeferred || c.compactNativeFallback != nil {
-					t.Errorf("deferred dispatch state: deferred=%v native=%+v", c.compactNativeFallbackDeferred, c.compactNativeFallback)
+				if c.compactNativeFallbackDeferred {
+					t.Errorf("deferred dispatch state: deferred=%v", c.compactNativeFallbackDeferred)
 				}
 			})
 			if st, err := c.r.Get(c.record().ReplyID); err != nil || st.Compactions != 1 {

@@ -293,10 +293,8 @@ type conv struct {
 	compactTurnRotations                                                                                          int
 	compactPostRotationCheck                                                                                      bool
 	compactPostRotationNoShrink                                                                                   int
-	compactNativeFallback                                                                                         *nativeCompactFallback
 	compactNativeFallbackPercent                                                                                  int
 	compactStage1Reinduced, compactNativeFallbackDeferred                                                         bool
-	compactRecoveryHold                                                                                           bool
 	compactContinueAtIdle, compactIdleInternal                                                                    bool
 	replayCompactEnded, replayCompactFailed                                                                       bool
 	compactStage1Active, compactStage1Resume, compactStage1Internal, compactStage1Auto, compactStage1UsageLimited bool

@@ -202,7 +202,6 @@ type compactRequest struct {
 	stage1              bool
 	forceRotate         bool
 	promptRefresh       bool
-	fromNativeNoShrink  bool
 	nativeReconcile     bool
 	reconcileOwnsResume bool
 	triggerPath         string
@@ -212,23 +211,6 @@ type compactRequest struct {
 	target              *harnessTarget
 	slotOverrideRev     uint64
 	targetSlotID        string
-}
-
-// nativeCompactFallback tracks a summary-less ws-mode compaction that tried
-// native compaction first (Stage 1), so a command error, timeout, process exit,
-// or post-compaction no-shrink escalates to external session rotation (Stage 2)
-// in the same recovery path. Loop-owned, in memory only.
-type nativeCompactFallback struct {
-	resume        bool
-	internal      bool
-	auto          bool
-	crossing      bool
-	trigger       string
-	triggerPath   string
-	preTokens     float64
-	preWindow     float64
-	hardAtStart   bool
-	awaitingUsage bool
 }
 
 // recordWorkerInstruction persists a worker's bounded original prompt and
@@ -366,9 +348,6 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			out = CompactResult{"queued", "compaction already pending" + dest.compactQueuedGuidance(dest == own)}
 			return
 		}
-		if lead != nil {
-			dest.compactNativeFallback = nil
-		}
 		internal := dest.compactInternalTurn
 		crossing := dest.aboveCompactHard()
 		triggerPath := "manual"
@@ -481,7 +460,6 @@ func (c *conv) loadCompaction() {
 	if !c.compacting {
 		c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 		c.resetHardOverflow()
-		c.compactNativeFallback = nil
 		c.compactOrigin = ""
 	}
 }
@@ -518,51 +496,6 @@ func (c *conv) canNativeCompact() bool {
 	}
 	if c.caps != nil && !c.caps.Allows(ItemCompaction) {
 		return false
-	}
-	return true
-}
-
-func (c *conv) buildFallbackRotationRequest(fb *nativeCompactFallback, triggerPath string, fromNoShrink bool) *compactRequest {
-	return &compactRequest{
-		resume:             fb.resume,
-		internal:           fb.internal,
-		auto:               fb.auto,
-		crossing:           fb.crossing,
-		triggerPath:        triggerPath,
-		rotate:             true,
-		forceRotate:        true,
-		fromNativeNoShrink: fromNoShrink,
-	}
-}
-
-func (c *conv) stageNativeFallbackRotation(fb *nativeCompactFallback, triggerPath string, fromNoShrink bool) {
-	if fb == nil || c.quitting || c.closed || c.replaying {
-		return
-	}
-	c.compactPending = c.buildFallbackRotationRequest(fb, triggerPath, fromNoShrink)
-	c.publishCompaction(false)
-}
-
-// recoverNativeCompaction fences report publication across teardown: teardown
-// clears the normal compaction latches before Stage 2 can own the continuation.
-// The fence is RAM-only and ends after kick either resumes or abandons recovery.
-func (c *conv) recoverNativeCompaction(triggerPath string, teardown func()) bool {
-	fb := c.compactNativeFallback
-	if fb == nil || fb.awaitingUsage || (!c.compacting && !c.compactCommand) || c.quitting || c.closed || c.replaying {
-		return false
-	}
-	c.compactNativeFallback = nil
-	c.compactRecoveryHold = true
-	rotations := c.compactTurnRotations
-	teardown()
-	c.compactTurnRotations = rotations
-	c.stageNativeFallbackRotation(fb, triggerPath, false)
-	c.kick()
-	c.compactRecoveryHold = false
-	c.releaseHeld()
-	if (triggerPath == "native_fallback_exit" || triggerPath == "native_fallback_fatal") &&
-		c.proc == nil && c.compactPending == nil && !c.compactResume {
-		c.notifyProcessCrash()
 	}
 	return true
 }
@@ -838,13 +771,8 @@ func (c *conv) refreshCompaction() {
 func (c *conv) observeCompaction(ev wslive.Event) {
 	if ev.Kind == wslive.KindReset {
 		c.resetIdleCompactionNudge()
-		c.compactNativeFallback = nil
 	}
 	if ev.Kind == wslive.KindTurnStart {
-		if fb := c.compactNativeFallback; fb != nil && fb.awaitingUsage {
-			// A live successor must resume if its first usage sample escalates.
-			fb.resume = true
-		}
 		c.compactUsageFresh, c.compactAwaitTurn = false, false
 		c.compactContinueAtIdle = false
 		c.compactHardInterrupt, c.compactHardAbort, c.compactHardBoundaries = false, false, 0
@@ -880,14 +808,6 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 			c.compactHardHandled = c.compactNoShrink >= compactNoShrinkCap
 		} else {
 			c.compactPostRotationNoShrink = 0
-		}
-	}
-	if fb := c.compactNativeFallback; fb != nil && fb.awaitingUsage {
-		c.compactNativeFallback = nil
-		noShrink := (fb.hardAtStart && c.aboveCompactHard()) || (fb.preTokens > 0 && c.compactTokens >= fb.preTokens)
-		if noShrink && !c.replaying && !c.quitting && !c.closed &&
-			c.compactNoShrink < compactNoShrinkCap && c.compactTurnRotations <= compactTurnRotationCap {
-			c.stageNativeFallbackRotation(fb, "native_fallback_no_shrink", true)
 		}
 	}
 	c.disarmCompactionLatches()
@@ -937,15 +857,6 @@ func (c *conv) checkUsageDropCompaction(ev wslive.Event) {
 	c.compactAwaitTurn = false
 	c.compactTokens, c.compactWindow, c.compactUsageFresh = float64(used), float64(max(window, 0)), true
 	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
-	if fb := c.compactNativeFallback; fb != nil && fb.awaitingUsage {
-		c.compactNativeFallback = nil
-		if fb.hardAtStart && c.aboveCompactHard() && !c.replaying && !c.quitting && !c.closed &&
-			c.compactNoShrink < compactNoShrinkCap && c.compactTurnRotations <= compactTurnRotationCap {
-			c.stageNativeFallbackRotation(fb, "native_fallback_no_shrink", true)
-		} else if !c.aboveCompactHard() {
-			c.disarmCompactionLatches()
-		}
-	}
 	c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: trigger})
 	if !c.compactCommand {
 		c.stopCompactWatchdog()
@@ -1094,14 +1005,13 @@ func (c *conv) compactIdle() bool {
 		}
 		hasDelta := true
 		if req.lead == nil {
-			_, _, hasDelta = c.ringPostCutState(req.fromNativeNoShrink)
+			_, _, hasDelta = c.ringPostCutState()
 		}
 		if req.lead == nil && req.auto && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
 			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta {
 			c.compactPending = nil
 			c.compactCommand = false
 			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
-			c.compactNativeFallback = nil
 			c.publishCompaction(false)
 			c.releaseHeld()
 			return false
@@ -1171,7 +1081,6 @@ func (c *conv) compactIdle() bool {
 		}
 		c.compactOrigin = trigger
 		_, acceptsSummary := c.proc.(leadSummaryCompactor)
-		useNativeFirst := false
 		if !acceptsSummary && req.target == nil && req.lead == nil && c.wsManagedCompaction() {
 			// A fresh session installs static instructions once and keeps prior
 			// recovery messages out of the harness's retained native history.
@@ -1211,21 +1120,6 @@ func (c *conv) compactIdle() bool {
 				goto postCompact
 			}
 		}
-		var nativeFB *nativeCompactFallback
-		if useNativeFirst {
-			nativeFB = &nativeCompactFallback{
-				resume:      req.resume,
-				internal:    req.internal,
-				auto:        req.auto,
-				crossing:    req.crossing,
-				trigger:     trigger,
-				triggerPath: req.triggerPath,
-				preTokens:   c.compactTokens,
-				preWindow:   c.compactWindow,
-				hardAtStart: c.aboveCompactHard() || c.compactHardSteered || req.crossing,
-			}
-			c.compactNativeFallback = nativeFB
-		}
 		cmd := wsinbox.Command{Name: "compact"}
 		// The compaction starts with its command, behind the last release
 		// check: a refused one leaves no started compaction to unwind.
@@ -1247,7 +1141,6 @@ func (c *conv) compactIdle() bool {
 		})
 		if checkout, ok := releasedInput(err); ok {
 			req.err = err
-			c.compactNativeFallback = nil
 			c.compactOrigin = ""
 			c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
@@ -1258,53 +1151,10 @@ func (c *conv) compactIdle() bool {
 			return false
 		}
 		if err != nil {
-			c.compactNativeFallback = nil
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			if nativeFB != nil {
-				// Stage 2 escalation: native compaction failed synchronously;
-				// rotate immediately with automatic fallback summary.
-				fallbackReq := c.buildFallbackRotationRequest(nativeFB, "native_fallback_error", false)
-				c.compactResume, c.compactCommand = fallbackReq.resume, true
-				c.compactResumeInternal = fallbackReq.resume && fallbackReq.internal
-				c.compactOrigin = nativeFB.trigger
-				c.compactHardAtStart = nativeFB.hardAtStart
-				rotated, rotErr := c.rotateExternalSession(fallbackReq, nativeFB.trigger)
-				if c.deferCompactRotation(req, rotErr) {
-					return true
-				}
-				if checkout, ok := releasedInput(rotErr); ok {
-					req.err = rotErr
-					c.compactOrigin = ""
-					c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
-					c.dropReleasedInput("compaction", checkout)
-					c.releaseHeld()
-					return false
-				}
-				if rotErr != nil {
-					req.err = rotErr
-					c.compactCommand = false
-					c.stopCompactWatchdog()
-					if c.compacting {
-						c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-						c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: rotErr.Error()})
-					} else {
-						c.compactResume, c.compactResumeInternal, c.compactOrigin = false, false, ""
-						c.publishCompaction(false)
-					}
-					if !c.rec.Lead && c.rec.PendingCompaction != nil {
-						c.update(func(rec *Record) { rec.PendingCompaction = nil })
-					}
-					c.setStatus(func() { c.lastErr = "compaction: " + rotErr.Error() })
-					c.releaseHeld()
-					return false
-				}
-				if rotated {
-					goto postCompact
-				}
-			}
 			req.err = err
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
 				c.update(func(rec *Record) { rec.PendingCompaction = nil })
@@ -1560,10 +1410,6 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	}
 	tools := c.captureCompactionEvidence(rec.ReplyID)
 	records := c.readRingRecords()
-	if req.fromNativeNoShrink {
-		// A useless native cut must not hide prior recovery evidence.
-		records = withoutNewestRingCompact(records)
-	}
 	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
 	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
 	dialogRes := wscompact.BuildRingDialog(records, "ring", rec.WSKey)
@@ -1821,7 +1667,6 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 
 		prevPostRotationNoShrink := max(c.compactPostRotationNoShrink, c.compactNoShrink)
-		c.compactNativeFallback = nil
 		c.compactOrigin = trigger
 		c.compactCommand = false
 		c.compactRotated = true
@@ -1840,9 +1685,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 		if req.target == nil {
 			if trigger == wslive.TriggerAuto {
-				if !req.fromNativeNoShrink {
-					c.compactTurnRotations++
-				}
+				c.compactTurnRotations++
 			} else {
 				c.compactTurnRotations = 0
 			}
@@ -2185,21 +2028,6 @@ func (c *conv) workerUsesMidTurnCompactionSteers() bool {
 	return !c.rec.Lead && c.allowsCompactionSteer()
 }
 
-// withoutNewestRingCompact returns records with the newest successful
-// RingCompact cut removed so a no-shrink native compaction escalation still
-// recovers dialog, metadata, and file activity preceding the failed shrink.
-func withoutNewestRingCompact(records []wslive.RingRecord) []wslive.RingRecord {
-	for i := len(records) - 1; i >= 0; i-- {
-		if records[i].Kind == wslive.RingCompact && !records[i].CompactFailed {
-			out := make([]wslive.RingRecord, 0, len(records)-1)
-			out = append(out, records[:i]...)
-			out = append(out, records[i+1:]...)
-			return out
-		}
-	}
-	return records
-}
-
 // stageCompactionNudge prepares the note and the levels its delivery covers.
 // A jump from below soft still uses the first advisory's wording.
 func (c *conv) stageCompactionNudge(hard float64) {
@@ -2334,15 +2162,12 @@ func (c *conv) compactTimedOut() {
 		return
 	}
 	teardown := func() {
-		c.compactNativeFallback = nil
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "compaction timed out"})
 		c.setStatus(func() { c.lastErr = "compaction timed out" })
 		c.stopProcess("compaction_timeout")
 	}
-	if !c.recoverNativeCompaction("native_fallback_timeout", teardown) {
-		teardown()
-	}
+	teardown()
 	c.changed(false)
 	c.kick()
 	c.releaseHeld()
@@ -2382,11 +2207,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactNudge = compactionNudge{}
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued = true, true, true, true
 	case wslive.CompactFailed:
-		var fb *nativeCompactFallback
-		if c.compactNativeFallback != nil && !c.compactNativeFallback.awaitingUsage {
-			fb = c.compactNativeFallback
-			c.compactNativeFallback = nil
-		}
 		c.compacting, c.compactResume = false, false
 		c.compactResumeInternal = false
 		c.compactHardAtStart = false
@@ -2394,11 +2214,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		if c.rec.PendingCompaction != nil && (c.compactCutResume || !c.rec.Lead && !c.replaying) {
 			c.compactCutResume = false
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
-		if fb != nil && !c.replaying && !c.quitting && !c.closed {
-			c.compactCommand = false
-			c.stopCompactWatchdog()
-			c.stageNativeFallbackRotation(fb, "native_fallback_error", false)
 		}
 	case wslive.CompactEnd:
 		c.clearNativeFallbackState()
@@ -2408,9 +2223,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		}
 		c.onIdleCompactionEnd()
 		c.compacting = false
-		if !c.compactRotated && c.compactNativeFallback != nil {
-			c.compactNativeFallback.awaitingUsage = true
-		}
 		c.passive.clearAdvisory()
 		completed = true
 		origin := c.compactOrigin

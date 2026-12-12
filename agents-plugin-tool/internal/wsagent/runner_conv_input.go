@@ -999,7 +999,6 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		c.compactNativeFallback = nil
 		c.compactTurnRotations = 0
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil

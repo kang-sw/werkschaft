@@ -56,7 +56,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		}
 		stageContinuation, resumeInternal = true, c.compactStage1Internal
 		c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
-		c.compactPending, c.compactNativeFallback = nil, nil
+		c.compactPending = nil
 		c.compactResume, c.compactContinueAtIdle = false, false
 		c.compactInternalTurn = resumeInternal
 		c.publishCompaction(false)

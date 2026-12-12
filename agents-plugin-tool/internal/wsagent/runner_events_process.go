@@ -12,9 +12,7 @@ import (
 // processExited handles a process whose output ended without the runner
 // stopping it.
 func (c *conv) processExited() {
-	if !c.recoverNativeCompaction("native_fallback_exit", c.processExitedWithoutRecovery) {
-		c.processExitedWithoutRecovery()
-	}
+	c.processExitedWithoutRecovery()
 }
 
 func (c *conv) processExitedWithoutRecovery() {
@@ -24,7 +22,6 @@ func (c *conv) processExitedWithoutRecovery() {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
-	c.compactNativeFallback = nil
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
@@ -90,9 +87,7 @@ func (c *conv) processExitedWithoutRecovery() {
 }
 
 func (c *conv) notifyProcessCrash() {
-	// A recovering companion keeps its binding through holder replacement.
-	// Recovery emits a crash only if the replacement cannot be resumed.
-	if !c.compactRecoveryHold && !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
+	if !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
 		c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "crash")
 	}
 }
@@ -273,11 +268,9 @@ func (c *conv) stopProcess(reason string) {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
 	if c.compacting {
-		c.compactNativeFallback = nil
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 	}
-	c.compactNativeFallback = nil
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
