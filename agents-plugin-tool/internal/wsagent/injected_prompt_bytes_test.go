@@ -265,9 +265,8 @@ func TestInjectedPromptBytesAgyLaunchResumeAndExecCutover(t *testing.T) {
 	}
 }
 
-func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
-	t.Parallel()
-	manualText := "PiRPC manual v1"
+func newInstructionPiHarness(t *testing.T) *leadHarness {
+	t.Helper()
 	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
 	h := newLeadHarness(t)
 	h.opts.PiRuntime = sharedMgr
@@ -276,9 +275,6 @@ func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 	h.opts.Backends[BackendPiRPC] = piReg
 	h.opts.WSMCP = func(root string) (MCPCommand, error) {
 		return MCPCommand{Command: "ws-mcp", Env: map[string]string{"WS_MCP_PROJECT_ROOT": root}}, nil
-	}
-	h.opts.LeadManual = func(_, _, _ string) (string, error) {
-		return manualText, nil
 	}
 	h.holders.onInput = func(id string, data []byte, _ bool) {
 		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
@@ -319,6 +315,16 @@ func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 				)
 			}
 		}
+	}
+	return h
+}
+
+func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
+	t.Parallel()
+	manualText := "PiRPC manual v1"
+	h := newInstructionPiHarness(t)
+	h.opts.LeadManual = func(_, _, _ string) (string, error) {
+		return manualText, nil
 	}
 	h.startAt("http://127.0.0.1:1")
 
@@ -499,9 +505,13 @@ func TestInjectedPromptBytesRotationAndFailedSwitchRollback(t *testing.T) {
 		}
 		return "Codex short manual", nil
 	}
+	// Use the same model ID on both harnesses to catch cross-harness reuse.
+	const model = "gemini-3.8-flash"
+	editInstructions(t, h.opts.Config, BackendCodex, `{"text":"source-base","models":{"gemini-3.8-flash":{"text":"source-model"}}}`)
+	editInstructions(t, h.opts.Config, BackendAgy, `{"text":"target-base","models":{"gemini-3.8-flash":{"text":"target-model"}}}`)
 	h.startAt(codexSyntheticEndpoint)
 
-	id := h.lead(BackendCodex, LeadOptions{}).ID
+	id := h.lead(BackendCodex, LeadOptions{Model: model}).ID
 	codexF.replyID = id
 	agyF.replyID = id
 	h.send(id, "first turn on codex")
@@ -510,8 +520,14 @@ func TestInjectedPromptBytesRotationAndFailedSwitchRollback(t *testing.T) {
 	h.idle(id)
 
 	mu.Lock()
-	wantCodexBytes := len(codexDevInstr)
+	source := codexDevInstr
+	wantCodexBytes := len(source)
 	mu.Unlock()
+	checkInstructionLaunch(t, h, id, BackendCodex, model, source, "source-base", "source-model")
+	beforeSwitch := h.record(id)
+	if strings.Contains(source, "target-") {
+		t.Fatalf("target instructions on source: %q", source)
+	}
 	if got := h.record(id).InjectedPromptBytes; got != wantCodexBytes || got == 0 {
 		t.Fatalf("initial codex InjectedPromptBytes = %d, want %d", got, wantCodexBytes)
 	}
@@ -520,28 +536,43 @@ func TestInjectedPromptBytesRotationAndFailedSwitchRollback(t *testing.T) {
 	mu.Lock()
 	failAgyOpen = true
 	mu.Unlock()
-	if err := h.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: BackendAgy}); err == nil {
+	target := HarnessSwitchSpec{Backend: BackendAgy, Model: model}
+	if err := h.runner.SwitchHarness(context.Background(), id, target); err == nil {
 		t.Fatal("expected SwitchHarness to fail when agy session/new errors")
 	}
 	if got := h.record(id).InjectedPromptBytes; got != wantCodexBytes {
 		t.Fatalf("failed switch did not roll back InjectedPromptBytes: got %d, want %d", got, wantCodexBytes)
 	}
 
+	if rec := h.record(id); rec.Backend != BackendCodex || rec.HolderID != "" || rec.AppliedInstructions == nil || *rec.AppliedInstructions != *beforeSwitch.AppliedInstructions {
+		t.Fatalf("failed switch changed the source evidence: %+v", rec.AppliedInstructions)
+	}
 	// Successful switch rotation updates InjectedPromptBytes to agy's exact append length.
 	mu.Lock()
 	failAgyOpen = false
 	mu.Unlock()
-	if err := h.runner.SwitchHarness(context.Background(), id, HarnessSwitchSpec{Backend: BackendAgy}); err != nil {
+	if err := h.runner.SwitchHarness(context.Background(), id, target); err != nil {
 		t.Fatalf("SwitchHarness(codex -> agy): %v", err)
 	}
 	mu.Lock()
-	wantAgyBytes := len(agyAppendText)
+	destination := agyAppendText
+	wantAgyBytes := len(destination)
 	mu.Unlock()
+	checkInstructionLaunch(t, h, id, BackendAgy, model, destination, "target-base", "target-model")
+	if strings.Contains(destination, "source-") || strings.Contains(destination, "Codex short manual") {
+		t.Fatalf("source instructions on target: %q", destination)
+	}
 	if wantAgyBytes == 0 || wantAgyBytes == wantCodexBytes {
 		t.Fatalf("expected distinct agy prompt bytes: codex=%d agy=%d", wantCodexBytes, wantAgyBytes)
 	}
 	if got := h.record(id).InjectedPromptBytes; got != wantAgyBytes {
 		t.Fatalf("rotated agy InjectedPromptBytes = %d, want %d", got, wantAgyBytes)
+	}
+	h.send(id, "follow up on agy")
+	restored := agyPromptTexts(h, h.record(id).HolderID)
+	if len(restored) != 1 || !strings.Contains(restored[0], "first turn on codex") ||
+		strings.Contains(restored[0], "source-") || strings.Contains(restored[0], "target-") {
+		t.Fatalf("expected restored dialog without launch instructions: %q", restored)
 	}
 	// Stop background persistence before measuring the resident projection.
 	h.runner.Close()

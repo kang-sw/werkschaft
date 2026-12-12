@@ -265,6 +265,9 @@ func webResearchHarness(t *testing.T) *harness {
 func TestPlaybookWebResearchDirectSandboxAndRestart(t *testing.T) {
 	t.Parallel()
 	h := webResearchHarness(t)
+	editInstructions(t, h.config.Config, BackendClaude, `{"text":"research harness","models":{"claude-small":{"text":"research model"}}}`)
+	h.runner.ReloadGlobalConfig()
+	const want = PlaybookWebResearchOnlyMarker + "\nResearch external sources.\n\nresearch harness\n\nresearch model\n"
 	render := func(_ AgentCaller, ref AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
 		tier := WebResearchTierRole + ":small"
 		if ref.Group != "" {
@@ -300,7 +303,7 @@ func TestPlaybookWebResearchDirectSandboxAndRestart(t *testing.T) {
 			t.Fatalf("valid scratch rejected: %s", gone)
 		}
 		body, err := os.ReadFile(spec.Instructions)
-		if err != nil || strings.Contains(string(body), rec.WSKey) || strings.Contains(string(body), h.root) || !webResearchPrompt(string(body)) {
+		if err != nil || string(body) != want || strings.Contains(string(body), rec.WSKey) || strings.Contains(string(body), h.root) || !webResearchPrompt(string(body)) {
 			t.Fatalf("prompt leaked checkout/key: %s %v", body, err)
 		}
 	}
@@ -324,6 +327,9 @@ func TestPlaybookWebResearchDirectSandboxAndRestart(t *testing.T) {
 	h.backend.waitProc(t, n).nextSent(t)
 	if spec := h.backend.start(n); !spec.WebResearchOnly || spec.Root != rec.Cwd || spec.MCPSession != nil || spec.WSMCP != nil {
 		t.Fatalf("cold marker recovery: %+v", spec)
+	}
+	if got := instructionsOf(t, h.backend.start(n)); got != want {
+		t.Fatalf("cold research prompt = %q, want %q", got, want)
 	}
 }
 
