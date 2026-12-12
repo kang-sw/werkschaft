@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"os"
@@ -320,26 +321,39 @@ func TestMockupGCBudgetEvictionOrder(t *testing.T) {
 		{"far over keeps only the newest open version", 100, []int{4}},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			b, ids := gcBoard(t, t.TempDir(), topics, size, BoardDBOptions{})
-			all := []string{ids["closed"][0], ids["closed"][1], ids["open"][0], ids["open"][1], ids["open"][2]}
-			b.opts.MockupBudgetBytes = max(1, live(b)-int64(tc.over)*size)
-			entries, panels := gcCount(t, b, "entries"), gcCount(t, b, "panels")
-			if _, err := b.PruneMockups(); err != nil {
-				t.Fatal(err)
-			}
-			var want []string
-			for _, i := range tc.keep {
-				want = append(want, all[i])
-			}
-			slices.Sort(want)
-			if got := gcKept(b); !slices.Equal(got, want) {
-				t.Fatalf("kept %v, want %v", got, want)
-			}
-			if gcCount(t, b, "entries") != entries || gcCount(t, b, "panels") != panels {
-				t.Fatal("budget eviction touched entries or panels")
-			}
-		})
+		for _, hydrated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/hydrated=%v", tc.name, hydrated), func(t *testing.T) {
+				dir := t.TempDir()
+				b, ids := gcBoard(t, dir, topics, size, BoardDBOptions{})
+				if err := b.Close(); err != nil {
+					t.Fatal(err)
+				}
+				b = openTestBoardDB(t, dir, nil, BoardDBOptions{Now: gcClock()})
+				if b.full {
+					t.Fatal("reopen unexpectedly hydrated history")
+				}
+				if hydrated {
+					b.State()
+				}
+				all := []string{ids["closed"][0], ids["closed"][1], ids["open"][0], ids["open"][1], ids["open"][2]}
+				b.opts.MockupBudgetBytes = max(1, live(b)-int64(tc.over)*size)
+				entries, panels := gcCount(t, b, "entries"), gcCount(t, b, "panels")
+				if _, err := b.PruneMockups(); err != nil {
+					t.Fatal(err)
+				}
+				var want []string
+				for _, i := range tc.keep {
+					want = append(want, all[i])
+				}
+				slices.Sort(want)
+				if got := gcKept(b); !slices.Equal(got, want) {
+					t.Fatalf("kept %v, want %v", got, want)
+				}
+				if gcCount(t, b, "entries") != entries || gcCount(t, b, "panels") != panels {
+					t.Fatal("budget eviction touched entries or panels")
+				}
+			})
+		}
 	}
 }
 
@@ -499,5 +513,133 @@ func TestMockupGCConcurrentWithUpdatesAndReads(t *testing.T) {
 	}
 	if got, want := gcKept(b), []string{ids["live"][3], ids["live"][4]}; !slices.Equal(got, want) {
 		t.Fatalf("kept %v, want %v", got, want)
+	}
+}
+
+// Reopen both variants from durable data; only the hydrated variant may load
+// history. Exact IDs catch parity bugs even when victim counts happen to match.
+func TestMockupGCColdHydratedParity(t *testing.T) {
+	for _, budget := range []bool{false, true} {
+		for _, hydrated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("budget=%v/hydrated=%v", budget, hydrated), func(t *testing.T) {
+				dir := t.TempDir()
+				b, ids := gcBoard(t, dir, []gcTopic{
+					{name: "open-a", versions: []gcPanelVersion{{1, 30 * day}, {1, 20 * day}, {1, 7 * day}, {1, day}, {2, 30 * day}}},
+					// Multiple topics and panels each keep their own newest bundles.
+					{name: "open-b", versions: []gcPanelVersion{{3, 40 * day}, {3, 30 * day}, {3, 20 * day}}},
+					{name: "old-close", closedAgo: 15 * day, versions: []gcPanelVersion{{4, 40 * day}}},
+					{name: "recent-close", closedAgo: day, versions: []gcPanelVersion{{5, 40 * day}}},
+					{name: "fallback", versions: []gcPanelVersion{{6, 20 * day}}},
+					{name: "boundary", closedAgo: 14 * day, versions: []gcPanelVersion{{7, 40 * day}}},
+					{name: "unknown", versions: []gcPanelVersion{{8, day}}},
+				}, 4096, BoardDBOptions{})
+				// Imported closed topics need not contain a close event. The last valid
+				// timestamp can precede arbitrarily many malformed timestamps.
+				if err := b.Update(func(s *State) error {
+					s.ClosedTopics = append(s.ClosedTopics, "fallback", "unknown")
+					for i := range s.Topics {
+						doc := &s.Topics[i]
+						appendEntry := func(kind string, text, at string) {
+							s.EntrySeq++
+							doc.Entries = append(doc.Entries, Entry{ID: fmt.Sprintf("e%d", s.EntrySeq), Kind: kind, Text: text, At: at})
+						}
+						switch doc.Name {
+						case "old-close":
+							// A newer non-close entry must not replace the actual close time.
+							appendEntry(EntryAgent, "after close", gcNow.Format(time.RFC3339Nano))
+							appendEntry(EntrySystem, "Topic closed.", "invalid")
+						case "recent-close":
+							// Latest valid close in append order wins, even with a malformed close.
+							appendEntry(EntrySystem, "Topic closed.", gcNow.Add(-2*day).Format(time.RFC3339Nano))
+							appendEntry(EntrySystem, "Topic closed.", "invalid")
+						case "fallback":
+							for j := 0; j < 12; j++ {
+								appendEntry(EntryAgent, "invalid tail", "invalid")
+							}
+						}
+					}
+					s.Seq++
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				// Entry JSON is a format, not a compact-byte substring contract. A pretty
+				// printed close event must have the same meaning as a compact one.
+				for _, doc := range b.State().Topics {
+					for _, e := range doc.Entries {
+						if doc.Name == "unknown" {
+							e.At = "invalid"
+						} else if e.Kind != EntrySystem {
+							continue
+						}
+						raw, err := json.MarshalIndent(e, "", "  ")
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := b.db.Exec(`UPDATE entries SET entry_json=? WHERE entry_id=?`, raw, e.ID); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if err := b.Close(); err != nil {
+					t.Fatal(err)
+				}
+				b = openTestBoardDB(t, dir, nil, BoardDBOptions{Now: gcClock()})
+				if b.full {
+					t.Fatal("reopen unexpectedly hydrated history")
+				}
+				if hydrated {
+					b.State()
+					if !b.full {
+						t.Fatal("State did not hydrate")
+					}
+				}
+				all := gcKept(b)
+				entries, panels := gcCount(t, b, "entries"), gcCount(t, b, "panels")
+				var want []string
+				if budget {
+					b.opts.MockupBudgetBytes = 1
+					want = []string{ids["open-a"][3], ids["open-a"][4], ids["open-b"][2]}
+				} else {
+					want = []string{ids["open-a"][2], ids["open-a"][3], ids["open-a"][4], ids["open-b"][1], ids["open-b"][2], ids["recent-close"][0], ids["boundary"][0], ids["unknown"][0]}
+				}
+				slices.Sort(want)
+				var wantPruned []string
+				for _, id := range all {
+					if !slices.Contains(want, id) {
+						wantPruned = append(wantPruned, id)
+					}
+				}
+				n, err := b.PruneMockups()
+				if err != nil || n != len(wantPruned) {
+					t.Fatalf("prune=%d,%v want IDs %v", n, err, wantPruned)
+				}
+				if got := gcKept(b); !slices.Equal(got, want) {
+					t.Fatalf("kept=%v want=%v", got, want)
+				}
+				for _, id := range all {
+					_, found, err := b.ReadMockupBundle(id)
+					if err != nil || found != slices.Contains(want, id) {
+						t.Fatalf("bundle %s found=%v err=%v; pruned IDs=%v", id, found, err, wantPruned)
+					}
+				}
+				if b.full != hydrated {
+					t.Fatal("GC changed hydration state")
+				}
+				if gcCount(t, b, "entries") != entries || gcCount(t, b, "panels") != panels {
+					t.Fatal("GC changed history")
+				}
+				if n, err := b.PruneMockups(); err != nil || n != 0 {
+					t.Fatalf("second prune=%d,%v", n, err)
+				}
+				if err := b.Close(); err != nil {
+					t.Fatal(err)
+				}
+				re := openTestBoardDB(t, dir, nil, BoardDBOptions{Now: gcClock()})
+				if got := gcKept(re); !slices.Equal(got, want) {
+					t.Fatalf("durable kept=%v want=%v", got, want)
+				}
+			})
+		}
 	}
 }
