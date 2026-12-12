@@ -569,27 +569,27 @@ type pageAssetsData struct {
 	CompanionCSS    template.CSS
 	// CompanionVrmFile is the content-hashed filename of the lazy-loaded pure-VRM
 	// runtime ES module (/s/<CompanionVrmFile>); never inlined into dashboard.tmpl.
-	CompanionVrmFile   string
-	StageWindowFile    string
-	SceneFiles         map[string]string
-	TextFileScript     template.JS
-	TextFileFile       string
-	WrefHoverFile      string
-	TopbarGitDiffFile  string
-	ContextBarFile     string
+	CompanionVrmFile       string
+	StageWindowFile        string
+	SceneFiles             map[string]string
+	TextFileScript         template.JS
+	TextFileFile           string
+	WrefHoverFile          string
+	TopbarGitDiffFile      string
+	ContextBarFile         string
 	SessionUsageFile       string
 	RailFolderDropFile     string
 	ClaudeImportPickerFile string
-	BoardAuditFile     string
-	LockTraceFile      string
-	BoardJSONFile      string
-	GallerySceneryFile string
-	RemoteChatFile     string
-	UserAlertFile      string
-	AlarmCommandFile   string
-	PreviewRegionFile  string
-	AlertHistoryFile   string
-	EphemeralAuditFile string
+	BoardAuditFile         string
+	LockTraceFile          string
+	BoardJSONFile          string
+	GallerySceneryFile     string
+	RemoteChatFile         string
+	UserAlertFile          string
+	AlarmCommandFile       string
+	PreviewRegionFile      string
+	AlertHistoryFile       string
+	EphemeralAuditFile     string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
 	// window.WsGallery),
@@ -885,74 +885,74 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		data: pageAssetsData{
 			CardScrollStoreScript: template.JS(cardScrollStoreScript),
 
-			CSS:                 template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
-			Script:              template.JS(script),
-			InlineScript:        template.JS(normalizeInlineScript(script)),
-			InlineScriptFile:    sourceMap.InlineScriptFile,
-			ScriptSourceMap:     template.JS(sourceMapJSON),
-			Sprite:              template.HTML(strings.TrimSpace(get("sprite.svg"))),
-			TrackerCSS:          template.CSS(get("tracker.css") + "\n" + get("ext-chat-drawer.css")),
-			TrackerScript:       template.JS(trackerJoined),
-			MentionScript:       template.JS(mentionJoined),
-			CaptureScript:       template.JS(get("dashboard-frontend-capture.js")),
-			ToastScript:         template.JS(get("toast.js")),
-			ConfirmScript:       template.JS(get("confirm.js")),
-			HoldConfirmScript:   template.JS(get("hold-confirm.js")),
-			RailScript:          template.JS(get("rail.js")),
-			MemoScript:          template.JS(get("memo.js")),
-			UsageScript:         template.JS(usageJoined),
-			ShellScript:         template.JS(commandScripts + "\n;\n" + get("shell.js")),
-			CompanionScript:     template.JS(get("dashboard-companion.js")),
-			CompanionCSS:        template.CSS(get("dashboard-companion.css")),
-			CompanionVrmFile:    companionVrmName,
-			StageWindowFile:     companionStageWindowName,
-			SceneFiles:          sceneFiles,
-			TextFileScript:      template.JS(textFileScript),
-			TextFileFile:        textFileName,
-			EphemeralAuditFile:  ephemeralAuditName,
-			RemoteChatFile:      remoteChatName,
-			UserAlertFile:       userAlertName,
-			AlarmCommandFile:    alarmCommandName,
-			PreviewRegionFile:   previewRegionName,
-			AlertHistoryFile:    alertHistoryName,
-			WrefHoverFile:       wrefHoverName,
-			TopbarGitDiffFile:   topbarGitDiffName,
-			ContextBarFile:      contextBarName,
+			CSS:                    template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
+			Script:                 template.JS(script),
+			InlineScript:           template.JS(normalizeInlineScript(script)),
+			InlineScriptFile:       sourceMap.InlineScriptFile,
+			ScriptSourceMap:        template.JS(sourceMapJSON),
+			Sprite:                 template.HTML(strings.TrimSpace(get("sprite.svg"))),
+			TrackerCSS:             template.CSS(get("tracker.css") + "\n" + get("ext-chat-drawer.css")),
+			TrackerScript:          template.JS(trackerJoined),
+			MentionScript:          template.JS(mentionJoined),
+			CaptureScript:          template.JS(get("dashboard-frontend-capture.js")),
+			ToastScript:            template.JS(get("toast.js")),
+			ConfirmScript:          template.JS(get("confirm.js")),
+			HoldConfirmScript:      template.JS(get("hold-confirm.js")),
+			RailScript:             template.JS(get("rail.js")),
+			MemoScript:             template.JS(get("memo.js")),
+			UsageScript:            template.JS(usageJoined),
+			ShellScript:            template.JS(commandScripts + "\n;\n" + get("shell.js")),
+			CompanionScript:        template.JS(get("dashboard-companion.js")),
+			CompanionCSS:           template.CSS(get("dashboard-companion.css")),
+			CompanionVrmFile:       companionVrmName,
+			StageWindowFile:        companionStageWindowName,
+			SceneFiles:             sceneFiles,
+			TextFileScript:         template.JS(textFileScript),
+			TextFileFile:           textFileName,
+			EphemeralAuditFile:     ephemeralAuditName,
+			RemoteChatFile:         remoteChatName,
+			UserAlertFile:          userAlertName,
+			AlarmCommandFile:       alarmCommandName,
+			PreviewRegionFile:      previewRegionName,
+			AlertHistoryFile:       alertHistoryName,
+			WrefHoverFile:          wrefHoverName,
+			TopbarGitDiffFile:      topbarGitDiffName,
+			ContextBarFile:         contextBarName,
 			SessionUsageFile:       sessionUsageName,
 			RailFolderDropFile:     railFolderDropName,
 			ClaudeImportPickerFile: claudeImportPickerName,
-			BoardAuditFile:      boardAuditName,
-			LockTraceFile:       lockTraceName,
-			BoardJSONFile:       boardJSONName,
-			GallerySceneryFile:  gallerySceneryName,
-			TransferFile:        settingsTransferName,
-			AppearanceFontsFile: appearanceFontsName,
-			LegacyNoticeFile:    settingsLegacyNoticeName,
-			ExtChatFile:         extChatName,
-			SettingsCSS:         template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
-			SettingsScript:      template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + string(badgeJS) + "\n;\n" + get("dashboard-settings-tiers-badges.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + harnessBinaryPickerScript + "\n;\n" + get("dashboard-settings-account-binary.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-appearance-messenger.js") + "\n;\n" + get("dashboard-settings-weather.js") + "\n;\n" + get("dashboard-shader-pack-feed.js") + "\n;\n" + get("dashboard-settings-appearance-shader-dev.js") + "\n;\n" + get("dashboard-settings-appearance.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
-			SettingsCatalog:     template.JS(get("dashboard-settings-catalog.json")),
-			OverviewScript:      template.JS(overviewJoined),
-			CardsScript:         template.JS(cardsJoined),
-			PreviewScript:       template.JS(get("preview.js")),
-			PanelScript:         template.JS(get("panelcard.js")),
-			FilesScript:         template.JS(filesJoined),
-			TerminalScript:      template.JS(get("terminal.js")),
-			WebScript:           template.JS(webJoined),
-			XtermCSS:            xtermStyle(),
-			LucideSprite:        lucide,
-			TitlebarLogo:        desktopTitlebarLogo(get("brand/werkschaft-light.svg")),
-			Logo:                template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
-			WhiteboardCSS:       wb.CSS,
-			WhiteboardSprite:    wb.Sprite,
-			FormScript:          wb.FormScript,
-			AnswersScript:       wb.AnswersScript,
-			MermaidInit:         wb.MermaidInit,
-			MermaidFile:         mermaidName,
-			MathInit:            wb.MathInit,
-			KaTeXFile:           katexName,
-			ViewerScript:        wb.ViewerScript,
-			SelectAllScript:     wb.SelectAllScript,
+			BoardAuditFile:         boardAuditName,
+			LockTraceFile:          lockTraceName,
+			BoardJSONFile:          boardJSONName,
+			GallerySceneryFile:     gallerySceneryName,
+			TransferFile:           settingsTransferName,
+			AppearanceFontsFile:    appearanceFontsName,
+			LegacyNoticeFile:       settingsLegacyNoticeName,
+			ExtChatFile:            extChatName,
+			SettingsCSS:            template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
+			SettingsScript:         template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + string(badgeJS) + "\n;\n" + get("dashboard-settings-tiers-badges.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + harnessBinaryPickerScript + "\n;\n" + get("dashboard-settings-account-binary.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-appearance-messenger.js") + "\n;\n" + get("dashboard-settings-weather.js") + "\n;\n" + get("dashboard-shader-pack-feed.js") + "\n;\n" + get("dashboard-settings-appearance-shader-dev.js") + "\n;\n" + get("dashboard-settings-appearance.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsCatalog:        template.JS(get("dashboard-settings-catalog.json")),
+			OverviewScript:         template.JS(overviewJoined),
+			CardsScript:            template.JS(cardsJoined),
+			PreviewScript:          template.JS(get("preview.js")),
+			PanelScript:            template.JS(get("panelcard.js")),
+			FilesScript:            template.JS(filesJoined),
+			TerminalScript:         template.JS(get("terminal.js")),
+			WebScript:              template.JS(webJoined),
+			XtermCSS:               xtermStyle(),
+			LucideSprite:           lucide,
+			TitlebarLogo:           desktopTitlebarLogo(get("brand/werkschaft-light.svg")),
+			Logo:                   template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
+			WhiteboardCSS:          wb.CSS,
+			WhiteboardSprite:       wb.Sprite,
+			FormScript:             wb.FormScript,
+			AnswersScript:          wb.AnswersScript,
+			MermaidInit:            wb.MermaidInit,
+			MermaidFile:            mermaidName,
+			MathInit:               wb.MathInit,
+			KaTeXFile:              katexName,
+			ViewerScript:           wb.ViewerScript,
+			SelectAllScript:        wb.SelectAllScript,
 		}}
 	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl") + get("dashboard-permission.tmpl")
 	if err != nil {
