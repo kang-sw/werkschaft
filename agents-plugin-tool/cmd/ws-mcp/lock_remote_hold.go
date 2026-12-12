@@ -212,6 +212,9 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 		done()
 		if fenceErr == nil {
 			streams.close()
+		} else {
+			// Failed containment must not let surviving writers wedge cleanup.
+			streams.interruptOutputs()
 		}
 		if !joined {
 			bounded, done = context.WithTimeout(context.Background(), lockDrainTimeout)
