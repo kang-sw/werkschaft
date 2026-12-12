@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "Instruções padrão de harness e modelo",
+  "js.settings.key.agent.harness_instructions.description": "Edite, desative ou redefina instruções globais de um harness e IDs exatos de modelo. Outros modelos permanecem inalterados.",
   "js.tiers.playbook.whiteboard-explore.description": "Pesquisa em modo somente leitura no quadro do líder e nos arquivos citados e retorna um resumo compacto em inglês com comandos whiteboard.query precisos.",
   "js.bpc.badge.capture": "Captura",
   "js.composer.capture.apply": "Aplicar nota",

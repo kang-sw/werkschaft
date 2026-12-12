@@ -86,6 +86,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(frontendDumpRoute, d.handleFrontendDump)
 	mux.HandleFunc("/api/release-notes", d.handleReleaseNotes)
 	mux.HandleFunc("/api/conv/search", d.handleConvSearchHTTP)
+	mux.HandleFunc("/api/config/harness-instructions", d.handleHarnessInstructions)
 	mux.HandleFunc("/api/config/snapshot", d.handleConfigSnapshot)
 	mux.HandleFunc("/api/config/transfer/", d.handleConfigTransfer)
 	mux.HandleFunc("/api/weather/state", d.handleWeatherState)

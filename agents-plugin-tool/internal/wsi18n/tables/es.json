@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "Instrucciones predeterminadas del arnés y del modelo",
+  "js.settings.key.agent.harness_instructions.description": "Edita, desactiva o restablece las instrucciones globales de un arnés y de IDs exactos de modelo. Los demás modelos no cambian.",
   "js.tiers.playbook.whiteboard-explore.description": "Busca en modo de solo lectura en la pizarra del líder y los archivos citados y devuelve un resumen breve en inglés con comandos whiteboard.query precisos.",
   "js.bpc.badge.capture": "Captura",
   "js.composer.capture.apply": "Aplicar nota",

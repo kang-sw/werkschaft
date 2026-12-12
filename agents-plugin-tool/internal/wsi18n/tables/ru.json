@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "Инструкции по умолчанию для harness и модели",
+  "js.settings.key.agent.harness_instructions.description": "Изменяйте, отключайте или сбрасывайте глобальные инструкции для harness и точных идентификаторов моделей. Другие модели не изменяются.",
   "js.tiers.playbook.whiteboard-explore.description": "Ищет в режиме только чтения на доске ведущего и в указанных файлах и возвращает краткое резюме на английском с точными командами whiteboard.query.",
   "js.bpc.badge.capture": "Снимок",
   "js.composer.capture.apply": "Применить заметку",

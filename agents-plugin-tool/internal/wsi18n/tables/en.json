@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "Harness and model default instructions",
+  "js.settings.key.agent.harness_instructions.description": "Edit, disable or reset global instructions for a harness and exact model IDs. Other models stay unchanged.",
   "js.tiers.playbook.whiteboard-explore.description": "Search the lead's whiteboard and cited files read-only and return a compact English summary with pinpoint whiteboard.query commands.",
   "js.bpc.badge.capture": "Capture",
   "js.composer.capture.apply": "Apply note",

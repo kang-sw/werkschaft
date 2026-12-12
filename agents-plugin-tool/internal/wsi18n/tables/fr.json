@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "Instructions par défaut du harnais et du modèle",
+  "js.settings.key.agent.harness_instructions.description": "Modifiez, désactivez ou réinitialisez les instructions globales d’un harnais et d’identifiants de modèle exacts. Les autres modèles restent inchangés.",
   "js.tiers.playbook.whiteboard-explore.description": "Recherche en lecture seule dans le tableau du responsable et les fichiers cités, puis renvoie un résumé concis en anglais avec des commandes whiteboard.query précises.",
   "js.bpc.badge.capture": "Capture",
   "js.composer.capture.apply": "Appliquer la note",

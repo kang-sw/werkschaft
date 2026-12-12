@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "Standardanweisungen für Harness und Modell",
+  "js.settings.key.agent.harness_instructions.description": "Globale Anweisungen für einen Harness und exakte Modell-IDs bearbeiten, deaktivieren oder zurücksetzen. Andere Modelle bleiben unverändert.",
   "js.tiers.playbook.whiteboard-explore.description": "Durchsucht das Whiteboard des Leads und zitierte Dateien schreibgeschützt und liefert eine kompakte englische Zusammenfassung mit präzisen whiteboard.query-Befehlen.",
   "js.bpc.badge.capture": "Aufnahme",
   "js.composer.capture.apply": "Notiz übernehmen",

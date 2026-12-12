@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "ハーネスとモデルの既定の指示",
+  "js.settings.key.agent.harness_instructions.description": "ハーネスと完全一致するモデルIDのグローバルな指示を編集、無効化、リセットします。他のモデルには影響しません。",
   "js.tiers.playbook.whiteboard-explore.description": "リードのホワイトボードと引用ファイルを読み取り専用で検索し、的確な whiteboard.query コマンドを含む簡潔な英語の要約を返します。",
   "js.bpc.badge.capture": "キャプチャ",
   "js.composer.capture.apply": "メモを適用",

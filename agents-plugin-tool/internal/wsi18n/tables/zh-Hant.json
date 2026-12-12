@@ -1,4 +1,6 @@
 {
+  "js.settings.key.agent.harness_instructions.label": "框架和模型預設指令",
+  "js.settings.key.agent.harness_instructions.description": "編輯、停用或重設框架及精確模型 ID 的全域指令。其他模型不受影響。",
   "js.tiers.playbook.whiteboard-explore.description": "以唯讀方式搜尋主代理的白板和引用檔案，傳回精簡的英文摘要及精確的 whiteboard.query 命令。",
   "js.bpc.badge.capture": "擷取",
   "js.composer.capture.apply": "套用備註",
