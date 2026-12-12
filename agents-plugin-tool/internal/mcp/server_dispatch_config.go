@@ -70,6 +70,14 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 		}
 		entry = declared.entry()
 	}
+	if entry.Key == wsconfig.ItemCompanionWorkBinding {
+		return toolTextResponse(id, "", fmt.Errorf("config.tune: Companion Brain choices are read-only here; use the Companion model picker"))
+	}
+	if entry.Key == wsconfig.ItemCompanionWorkTier {
+		if value, _ := args["value"].(string); wsconfig.IsCompanionWorkMarker(value) {
+			return toolTextResponse(id, "", fmt.Errorf("config.tune: choose a Companion model with the Companion model picker"))
+		}
+	}
 	// prompt.* keys fold the point id into the generic key; a bare "prompt."
 	// leaves an empty point id. The removed config.prompt.set/unset guarded
 	// this with "pointId must be non-empty"; restore that here so config.tune

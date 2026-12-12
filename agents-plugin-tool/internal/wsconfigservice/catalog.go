@@ -57,8 +57,12 @@ type Rule struct {
 }
 
 type Catalog struct {
-	rules map[string]Rule
-	keys  []string
+	// ValidateCompanionChoice performs cached runtime admission and effort
+	// validation for import. Install before serving; it must never probe or
+	// write configuration because Apply calls it under the global writer lock.
+	ValidateCompanionChoice func(wsconfig.CompanionModelChoice) error
+	rules                   map[string]Rule
+	keys                    []string
 }
 
 func NewCatalog(rules []Rule) (*Catalog, error) {

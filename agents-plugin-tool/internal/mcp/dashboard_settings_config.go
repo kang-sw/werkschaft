@@ -87,7 +87,10 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				return ""
 			}
 		}
-		if entry.Key == wsconfig.ItemAgentTierRouting {
+		if entry.Key == wsconfig.ItemCompanionWorkBinding {
+			// Only the Companion writer and portable importer may mint pairs.
+			rule.Type, rule.ReadOnly = "object", true
+		} else if entry.Key == wsconfig.ItemAgentTierRouting {
 			// The one exact-key structured setting: no name part, validated as
 			// a whole graph against the package's roles and the built-in
 			// harnesses, the daemon runner's registered backends

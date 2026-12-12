@@ -672,6 +672,14 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		},
 	},
 	{
+		Key:                   wsconfig.ItemCompanionWorkBinding,
+		NoAgentVisible:        true,
+		HideFromDiscovery:     true,
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+		Structured:            true,
+	},
+	{
 		// One structured (JSON object) value in the project or global file's
 		// structured_overrides member (config.tune's structured path); the
 		// project value replaces the global one whole.

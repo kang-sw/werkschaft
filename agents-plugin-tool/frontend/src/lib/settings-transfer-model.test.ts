@@ -56,7 +56,7 @@ test("sugar defaults survive mode switches and uploads; header defaults include 
 });
 
 test("all skipped statuses are disabled even if applicability is inconsistent; provider warnings do not block", () => {
-  const statuses = ["unknown_key", "excluded", "unsafe_value", "invalid_value", "global_only", "project_bundle", "future_status"];
+  const statuses = ["unknown_key", "excluded", "unsafe_value", "invalid_value", "companion_unavailable", "global_only", "project_bundle", "future_status"];
   const rows = statuses.map(status => row(status, "workflow", { status }));
   const provider = row("tier", "fixed_tiers", { warnings: ["missing_provider"] });
   const model = ready();
@@ -67,6 +67,7 @@ test("all skipped statuses are disabled even if applicability is inconsistent; p
   assert.ok(rows.every(row => !selectable(row)));
   assert.equal(selectable(provider), true);
   assert.equal(diagnosticKey("missing_provider"), "js.settings.transfer.missing_provider");
+  assert.equal(diagnosticKey("companion_unavailable"), "js.settings.transfer.companion_unavailable");
   assert.equal(diagnosticKey("project_bundle"), "js.settings.transfer.project_bundle");
   assert.equal(diagnosticKey("<img>"), "js.settings.transfer.skipped");
 });

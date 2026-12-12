@@ -174,7 +174,7 @@ func buildEntry(rule Rule, selectors map[string]string, scope wsconfig.Scope, la
 	if e.Seed != nil && rule.Default == "" {
 		e.Default = *e.Seed
 	}
-	if rule.Structured {
+	if rule.Structured && rule.Key != wsconfig.ItemCompanionWorkBinding {
 		e.Default = safeStructured(rule.Key, layers.Structured[rule.Key])
 	}
 	var fixed string
@@ -306,6 +306,16 @@ func (r Rule) StoreKey(harness string) string {
 }
 
 func layerValue(r Rule, s wsconfig.Scope, state Layers, keys, buckets []string, harness string) (any, string, string, bool, any) {
+	if r.Key == wsconfig.ItemCompanionWorkBinding {
+		if s != wsconfig.ScopeGlobal {
+			return nil, r.Key, "", false, nil
+		}
+		choice, active := wsconfig.ActiveCompanionWorkChoice(state.Files[s])
+		if !active {
+			return nil, r.Key, "", false, nil
+		}
+		return choice, r.Key, "", true, choice
+	}
 	if r.Structured {
 		raw, ok := state.Files[s].StructuredOverrides[r.Key]
 		value := safeStructured(r.Key, raw)

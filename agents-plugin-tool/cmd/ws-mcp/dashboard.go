@@ -326,6 +326,9 @@ func dashboardCommand(args []string) {
 	var settings *wsdashboard.ConfigBackend
 	if packageErr == nil {
 		settings, packageErr = mcp.DashboardConfigBackend(packageName, wsconfig.Options{}, sessions, agents.RefreshAmbient, agents.HarnessAvailability, agents.BackendRegistrations())
+		if packageErr == nil {
+			settings.Catalog.ValidateCompanionChoice = agents.ValidateCompanionModelChoice
+		}
 	}
 	if packageErr != nil {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)

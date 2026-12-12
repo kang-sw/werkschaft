@@ -109,6 +109,9 @@ func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error)
 	if !ok {
 		return Mutation{}, ErrInvalid
 	}
+	if op.Key == wsconfig.ItemCompanionWorkTier && wsconfig.IsCompanionWorkMarker(value) {
+		return Mutation{}, ErrInvalid
+	}
 	if rule.Normalize != nil {
 		var err error
 		value, err = rule.Normalize(value)
@@ -228,6 +231,10 @@ func (m Mutation) AfterWrite(scope wsconfig.Scope, layers Layers) Layers {
 			structured[m.StoredKey] = slices.Clone(m.Structured)
 		}
 		if m.StoredKey == wsconfig.ItemAgentTierRouting && scope == wsconfig.ScopeGlobal {
+			// The snapshot is shared; the routing guard can rewrite the selector.
+			file.Overrides = maps.Clone(file.Overrides)
+			file.StructuredOverrides = structured
+			_ = wsconfig.GuardCompanionWorkRouting(&file, prior, m.TierBundleRename)
 			wsconfig.SyncTierRoutingBadges(structured, prior, m.TierBundleRename)
 			if m.TierRoutingBadges != nil {
 				structured[wsconfig.ItemAgentTierRoutingBadges] = slices.Clone(m.TierRoutingBadges)

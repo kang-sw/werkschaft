@@ -204,6 +204,12 @@ func parseConfigManifestBytes(path string, data []byte, builtinKeys map[string]s
 		}
 	}
 	for key := range builtinKeys {
+		// Companion's private structured sibling cannot live in a scalar-only
+		// adapter manifest. It shares dashboard's namespace, while the exact
+		// key stays reserved by the per-key check below.
+		if namespace == "dashboard." && key == wsconfig.ItemCompanionWorkBinding {
+			continue
+		}
 		if namespace != "mcp." && strings.HasPrefix(key, namespace) {
 			return "", nil, fmt.Errorf("namespace %q collides with built-in key %q", namespace, key)
 		}
