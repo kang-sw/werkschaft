@@ -13,6 +13,7 @@ const tmplSrc = fs.readFileSync(path.join(assetsDir, 'dashboard.tmpl'), 'utf8');
 const composerCssSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-composer.css'), 'utf8');
 
 const scopeSrc = readAssetSource('wsdashboard', 'dashboard-session-scope.js');
+const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream-input.js');
 const layoutSrc = readAssetSource('wsdashboard', 'dashboard-layout-phase.js');
 const animSrc = readAssetSource('wsdashboard', 'dashboard-animation.js');
 const hudSrc = readAssetSource('wsdashboard', 'dashboard-hud.js');
@@ -172,7 +173,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   ctx.window.history = ctx.history;
   vm.createContext(ctx);
   vm.runInContext(
-    scopeSrc + '\n' + layoutSrc + '\n' + animSrc + '\n' + hudSrc + '\n' +
+    scopeSrc + '\n' + streamSrc + '\n' + layoutSrc + '\n' + animSrc + '\n' + hudSrc + '\n' +
     'var compactAgentStateKey = "";\n' + extractFn(leadsSrc, 'compactRelayAgentState') + '\n' +
     'var boardSwapGen = 0;\n' + statusSrc + '\n' + resetSrc + '\n' +
     fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8') + '\n' +

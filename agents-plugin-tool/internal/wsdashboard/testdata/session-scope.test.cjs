@@ -18,6 +18,7 @@ function scope() {
     cancelAnimationFrame(id) { timers.delete(id); },
     AbortController,
   });
+  context.window = context;
   vm.runInContext('(function () {' + readAssetSource('wsdashboard', 'dashboard-session-scope.js') +
     '\nthis.api = { sessionScoped, sessionInterval, sessionTimeout, sessionRaf, sessionObserve, sessionOn, sessionAbort, sessionDispose,' +
     ' onSessionReset, onSessionBoot, sessionCurrent, sessionRun, hooks: function () { return [sessionResetHooks, sessionBootHooks]; },' +
@@ -103,7 +104,7 @@ test('hooks outlive resets, and a check holds only until the next one', () => {
   api.onSessionBoot(() => ran.push('boot'));
   api.onSessionBoot('not a function');
   const [resets, boots] = api.hooks();
-  assert.equal(resets.length, 4);
+  assert.equal(resets.length, 5);
   assert.equal(boots.length, 1);
   api.sessionRun(resets);
   api.sessionRun(resets);

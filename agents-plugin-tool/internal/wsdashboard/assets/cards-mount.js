@@ -403,7 +403,7 @@
         var onActivePage = !!(activeRefs && activeRefs.has(ref));
         var isPinned = !!(+r.pinned || (gal && G.pageOf && G.pageOf(gal, ref) >= 0));
         var defer = false;
-        if (!kind.unpinCloses && !onActivePage) {
+        if (typeof IntersectionObserver === "function" && !kind.unpinCloses && !onActivePage) {
           if (isPinned) defer = true;
           else if (r.fold || syncBoardCards >= 2) defer = true;
           else syncBoardCards++;
