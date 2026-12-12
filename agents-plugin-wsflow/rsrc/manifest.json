@@ -30,7 +30,7 @@
     "lead-ticket/lead-ticket.md": "33412af31e0f3bac3dd681b206bd4fc0ed28d7cd36277c6e8f4115e2683f289e",
     "lead-tune/lead-tune.md": "50cdeebb63eca2bf2f87c39e37c90db2957b01cde4f784a1e7eb2b960f44d784",
     "lead-workflow-manual/command-syntax.md": "239ee8e5e0f396070f1edc0022be27d2bbe720bb5ddee67b69924d1c188e6ff5",
-    "lead-workflow-manual/lead-workflow-manual.md": "fb2a37bc1af784f679d626ea23feeefa6555d0c10fdd1ceb3095690b17fee47a",
+    "lead-workflow-manual/lead-workflow-manual.md": "dde1b1db4429ee07feb4ca26ae372dae9a8bbc03604eb7e53df2a856a250890e",
     "lead-workflow-manual/native-spawn-binding.claude.md": "fc7258226abd15ad2baef2ef8a361f6777d8390868a595853f61812def0cf310",
     "lead-workflow-manual/native-spawn-binding.codex.md": "ea1977984de016a95df292c3384e93982aa67b12bbd5e8850c7ed792acbdf284",
     "lead-workflow-manual/native-spawn-binding.md": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -70,7 +70,7 @@
     "worker-stop-protocol.md": "b436be3895f3c3fa676fcf20a6a82ad0b482bc44dca27e34d69f9908307a2e20",
     "worker-supervisor-alert/worker-supervisor-alert.md": "9501b29beee827596176fce2801a162e763f97f6fc319a983d3f417b8d4086c4",
     "worker-supervisor-triage/worker-supervisor-triage.md": "bd0aadbfb4011728533601bac5f4118d95e4de5989cfe78adaade70a5215f7c6",
-    "wsflow-guide-capabilities-and-flows.md": "cd02917f538c5a6ef700f3a0d46dbf59324c827c77a0bac1e71164cdf5428153",
+    "wsflow-guide-capabilities-and-flows.md": "fcc635528ce26721d4d7a64ef5eef500c57e628173d9bbff018c0c957d219a31",
     "wsflow-guide-config-tuning.md": "fed7a6ba21b49099ee53c07afb9d1e30569c236dd5c42e91819aadab70e1bce6",
     "wsflow-guide-worktrees.md": "84d2ace222aed37baec62ff50fea858aa14ff25927241f10628308fd58da1b87",
     "wsflow-guide/wsflow-guide.md": "ba56c22a5832eb7b41a2db8fc276386bc5a8bec3b529a7018d0b3ffeed9399b9"
