@@ -92,6 +92,8 @@ func TestCompanionChoiceRejectsAmbiguousJSON(t *testing.T) {
 		`{"harness":"claude","model":"one","model":"two"}`,
 		`{"harness":"claude","Model":"one"}`,
 		`{"harness":"claude","model":"one","effort":null}`,
+		`{"harness":"claude","model":null}`,
+		`{"harness":"claude","model":"","model":""}`,
 		`{"preset":"auto","effort":""}`,
 		`{"harness":"claude"}`,
 		`{"preset":"companion.d-aaaaaaaaaaaaaa"}`,
@@ -186,5 +188,35 @@ func TestCompanionChoiceDirectLaunchAdmissionUsesExactProvider(t *testing.T) {
 	}
 	if rec := env.diskRecord(ordinary.ID); rec.Provider != "openai" || rec.Effort != "high" || rec.Model != "profile-model" {
 		t.Fatalf("ordinary defaults changed: %+v", rec)
+	}
+}
+
+func TestCompanionChoiceProviderRequiresConcreteModel(t *testing.T) {
+	env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
+		reg := regs[BackendWerk]
+		reg.Backend = WerkBackend{}
+		regs[BackendWerk] = reg
+	})
+	st := env.createLead(BackendClaude, LeadOptions{CompanionRole: companionRoleWork, Model: "before"})
+	src := &choiceTestSource{id: st.ID, opts: env.runner.opts.Config}
+	env.runner.SetCompanionPromptSource(src)
+	if _, err := env.runner.SetSettings(st.ID, ptr("before"), nil); err != nil {
+		t.Fatal(err)
+	}
+	setChoiceProfileDefault(t, env, BackendWerk, "configured-model", "high")
+	selector, prior, _, err := wsconfig.CompanionWorkSelection(src.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := choicePost(t, env, st.ID, "companion-choice", `{"harness":"werk","provider":"openrouter","model":""}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("provider accepted no model: %d %s", w.Code, w.Body.String())
+	}
+	current, chosen, active, err := wsconfig.CompanionWorkSelection(src.opts)
+	if err != nil || !active || current != selector || chosen != prior {
+		t.Fatalf("provider refusal changed choice: %+v %v", chosen, err)
+	}
+	if rec := env.diskRecord(st.ID); rec.Backend != BackendClaude || rec.Model != "before" {
+		t.Fatalf("provider refusal changed record: %+v", rec)
 	}
 }

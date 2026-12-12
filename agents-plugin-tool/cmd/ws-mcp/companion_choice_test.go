@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -141,17 +144,16 @@ func TestCompanionChoiceRuntimeRejectsStaleTarget(t *testing.T) {
 	}
 }
 
-// Exercise actual resolution and CreateLead, including reattachment after the
-// runtime loses its in-memory reply ID. No model listing or process is needed.
-func TestCompanionChoiceDirectEnsurePreservesExactDefaults(t *testing.T) {
+func companionChoiceLaunchRuntime(t *testing.T, harness string, backend wsagent.Backend) (*companionRuntime, wsconfig.Options) {
+	t.Helper()
 	root, dir := t.TempDir(), t.TempDir()
 	opts := wsconfig.Options{RepoRoot: root, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	t.Setenv("WS_CONFIG_HOME", opts.ConfigHome)
 	t.Setenv("WS_CACHE_HOME", opts.CacheHome)
 	regs := wsagent.BuiltinBackendRegistrations()
-	reg := regs[wsagent.BackendWerk]
-	reg.Backend = wsagent.WerkBackend{}
-	regs = map[string]wsagent.BackendRegistration{wsagent.BackendWerk: reg}
+	reg := regs[harness]
+	reg.Backend = backend
+	regs = map[string]wsagent.BackendRegistration{harness: reg}
 	store, err := wsmeta.Open(dir, wsmeta.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -166,9 +168,13 @@ func TestCompanionChoiceDirectEnsurePreservesExactDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	holders := wsholder.New(wsholder.Options{Dir: filepath.Join(dir, "holders")})
+	t.Cleanup(holders.Close)
 	keys := mcp.NewAgentKeyStore()
 	runner := wsagent.NewRunner(wsagent.Options{
 		Dir: dir, Config: opts, Backends: regs, Keys: keys, LeadKeys: keys, Log: io.Discard,
+		Holders: wsagent.ManagerHost{Manager: holders},
+		Trusted: func(*http.Request) (bool, bool) { return true, true },
 		WSMCP: func(string) (wsagent.MCPCommand, error) {
 			return wsagent.MCPCommand{Command: filepath.Join(dir, "unused-ws-mcp")}, nil
 		},
@@ -178,6 +184,17 @@ func TestCompanionChoiceDirectEnsurePreservesExactDefaults(t *testing.T) {
 	runner.Start(nil)
 	rt := newCompanionRuntime(dir, root, runner, nil, nil)
 	rt.configOpts = opts
+
+	t.Cleanup(rt.Close)
+	return rt, opts
+}
+
+// Exercise actual resolution and CreateLead, including reattachment after the
+// runtime loses its in-memory reply ID. No model listing or process is needed.
+func TestCompanionChoiceDirectEnsurePreservesExactDefaults(t *testing.T) {
+	rt, opts := companionChoiceLaunchRuntime(t, wsagent.BackendWerk, wsagent.WerkBackend{})
+	runner, root := rt.agents, rt.root
+	regs := runner.BackendRegistrations()
 
 	name := wsagent.LeadProfileFor(wsagent.BackendWerk, regs)
 	profile, err := wsagent.ResolveProfile(opts, root, name, regs)
@@ -253,5 +270,85 @@ func TestCompanionChoiceDirectEnsurePreservesExactDefaults(t *testing.T) {
 	}
 	if next := ensure(choice.Model); next != changed {
 		t.Fatalf("changed direct choice handed off again: %s -> %s", changed, next)
+	}
+}
+
+type companionDefaultChoiceBackend struct{ companionTestBackend }
+
+func (*companionDefaultChoiceBackend) Executable() string { return "" }
+func (*companionDefaultChoiceBackend) Choices(context.Context) ([]wsagent.ModelChoice, []string, error) {
+	return nil, []string{"low", "high"}, nil
+}
+
+func TestCompanionChoiceEmptyModelEnsureAndRelaunch(t *testing.T) {
+	rt, opts := companionChoiceLaunchRuntime(t, wsagent.BackendClaude, &companionDefaultChoiceBackend{})
+	runner, root := rt.agents, rt.root
+	regs := runner.BackendRegistrations()
+	name := wsagent.LeadProfileFor(wsagent.BackendClaude, regs)
+	profile, err := wsagent.ResolveProfile(opts, root, name, regs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := profile.Definition
+	def.Model, def.Effort = "configured-model", "high"
+	raw, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setCompanionStructured(t, opts, wsagent.ProfilePrefix+name, string(raw))
+	resolved, err := wsagent.ResolveProfile(opts, root, name, regs)
+	if err != nil || resolved.Definition.Model != def.Model || resolved.Definition.Effort != def.Effort {
+		t.Fatalf("profile fixture: %+v %v", resolved, err)
+	}
+	support := wsagent.NewSupport(wsagent.SupportOptions{Runner: runner, Dir: rt.dir, DeferLoad: true})
+	_ = support.Choices(context.Background())
+	concrete := wsconfig.CompanionModelChoice{Harness: wsagent.BackendClaude, Model: "initial", Effort: "low"}
+	if err := wsconfig.SaveCompanionWorkChoice(opts, "", &concrete); err != nil {
+		t.Fatal(err)
+	}
+	first, err := rt.EnsureBrainSession(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, wsagent.RoutePrefix+"/"+first.ReplyID+"/companion-choice", strings.NewReader(`{"harness":"claude","model":"","effort":"low"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	runner.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("direct default: %d %s", w.Code, w.Body.String())
+	}
+	ensure := func() string {
+		t.Helper()
+		info, err := rt.EnsureBrainSession(nil)
+		rec, ok := runner.CompanionRecord(info.ReplyID)
+		if err != nil || !info.Ready || info.Tier != "" || info.Model != "" || !ok || rec.Model != "" || rec.Effort != "low" || rec.Provider != "" {
+			t.Fatalf("default ensure: info=%+v rec=%+v err=%v", info, rec, err)
+		}
+		read := rt.AgentsReadback().(companionAgentsReadback).Work
+		if !read.Direct || read.Model != "" || read.Effort != "low" || read.Configured != "" {
+			t.Fatalf("default readback: %+v", read)
+		}
+		return info.ReplyID
+	}
+	if id := ensure(); id != first.ReplyID {
+		t.Fatalf("accepted default handed off: %s -> %s", first.ReplyID, id)
+	}
+	// Reattach without a capability cache, then reopen from the durable choice.
+	_ = wsagent.NewSupport(wsagent.SupportOptions{Runner: runner, Dir: rt.dir, DeferLoad: true})
+	rt.mu.Lock()
+	rt.workReplyID, rt.workWSKey = "", ""
+	rt.mu.Unlock()
+	if id := ensure(); id != first.ReplyID {
+		t.Fatalf("cold default reattachment handed off: %s -> %s", first.ReplyID, id)
+	}
+	if _, err := runner.CloseConversation(first.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	reopened := ensure()
+	if reopened == first.ReplyID {
+		t.Fatal("closed Brain reused")
+	}
+	if id := ensure(); id != reopened {
+		t.Fatalf("relaunched default handed off again: %s -> %s", reopened, id)
 	}
 }

@@ -40,9 +40,6 @@ func (r *Runner) companionChoiceAct(id string, changing bool, fn func(*conv, fun
 // capability reads and lead admission only, with no model discovery or config
 // writes. Backend availability may cold-check its executable.
 func (r *Runner) ValidateCompanionModelChoice(choice wsconfig.CompanionModelChoice) error {
-	if choice.Model == "" {
-		return badRequest("choose a model or the auto preset")
-	}
 	if err := wsconfig.ValidateCompanionModelChoice(choice); err != nil {
 		return badRequest("%v", err)
 	}
@@ -147,15 +144,6 @@ func (c *conv) prepareCompanionSettings(model, effort *string, save func(string,
 	}
 	if effort != nil {
 		choice.Effort = *effort
-	}
-	// Empty model retains the generic return-to-profile-default behavior, but a
-	// direct binding always stores the concrete default when one is available.
-	if choice.Model == "" {
-		rp, err := c.r.resolve(rec.Profile, rec.Root)
-		if err != nil {
-			return nil, err
-		}
-		choice.Model = rp.Definition.Model
 	}
 	if model != nil && choice.Model != rec.Model && effort == nil {
 		if _, supported := c.r.companionEffortSupported(choice); !supported {
@@ -298,11 +286,13 @@ func (r *Runner) setCompanionChoice(ctx context.Context, id string, req companio
 func (c *conv) checkCompanionPermission(body settingsRequest, level PermissionLevel, strategy ApprovalStrategy, ack, common bool) error {
 	rec := c.record()
 	if common {
+		if strategy == ApprovalStrategyNativeAuto {
+			// A Brain is never a plain hosted lead. Reuse the setter's
+			// pre-mutation refusal so mixed requests retain its status/order.
+			return c.setPermissionSelection(level, strategy, true, ack)
+		}
 		if !c.r.supportsLeadPermission(rec.Backend, level) {
 			return badRequest("permission_level %q is not supported on %s", level, rec.Backend)
-		}
-		if strategy == ApprovalStrategyNativeAuto {
-			return badRequest("approval_strategy native_auto applies to top-level lead sessions only")
 		}
 		current, _, err := c.r.leadPermission(rec, c.dir)
 		if err != nil {

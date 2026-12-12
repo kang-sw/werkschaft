@@ -121,7 +121,10 @@ func TestCompanionChoiceMixedFailurePreservesState(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := env.diskRecord(st.ID)
-			selector, _, _, _ := wsconfig.CompanionWorkSelection(src.opts)
+			selector, priorChoice, priorActive, loadErr := wsconfig.CompanionWorkSelection(src.opts)
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
 			action, raw := "settings", `{"model":"after","effort":"high","computer_use_access":true,"dashboard_control_access":true}`
 			status := http.StatusBadRequest
 			switch kind {
@@ -143,7 +146,8 @@ func TestCompanionChoiceMixedFailurePreservesState(t *testing.T) {
 				status = http.StatusInternalServerError
 			case "permission":
 				action = "settings/permission"
-				raw = `{"model":"after","permission_level":"read-only","approval_strategy":"native_auto","computer_use_access":true}`
+				raw = `{"model":"after","permission_level":"workdir-write","approval_strategy":"native_auto","computer_use_access":true}`
+				status = http.StatusForbidden
 			case "busy":
 				c := env.runner.resident(st.ID)
 				c.do(func() { c.setStatus(func() { c.turn = true }) })
@@ -166,12 +170,15 @@ func TestCompanionChoiceMixedFailurePreservesState(t *testing.T) {
 			if w.Code != status {
 				t.Fatalf("status %d want %d: %s", w.Code, status, w.Body.String())
 			}
+			if kind == "permission" && !strings.Contains(w.Body.String(), "approval_strategy native_auto applies to top-level lead sessions only") {
+				t.Fatal(w.Body.String())
+			}
 			after := env.diskRecord(st.ID)
-			if after.Model != before.Model || after.Effort != before.Effort || after.ComputerUseAccess != before.ComputerUseAccess || after.DashboardControlAccess != before.DashboardControlAccess {
+			if after.Model != before.Model || after.Effort != before.Effort || after.ComputerUseAccess != before.ComputerUseAccess || after.DashboardControlAccess != before.DashboardControlAccess || after.PermissionMode != before.PermissionMode {
 				t.Fatalf("failed choice mutated record: before=%+v after=%+v", before, after)
 			}
-			current, _, _, _ := wsconfig.CompanionWorkSelection(src.opts)
-			if current != selector {
+			current, picked, active, loadErr := wsconfig.CompanionWorkSelection(src.opts)
+			if loadErr != nil || current != selector || picked != priorChoice || active != priorActive {
 				t.Fatalf("failed choice changed selector %q -> %q", selector, current)
 			}
 		})
@@ -326,25 +333,54 @@ func TestCompanionChoiceSaveFailureRestoresBothProcessKinds(t *testing.T) {
 	}
 }
 
-func TestCompanionChoiceUnrepresentableDefaultPreservesSelection(t *testing.T) {
-	for _, action := range []string{"settings", "harness"} {
+func TestCompanionChoiceExplicitHarnessDefault(t *testing.T) {
+	for _, action := range []string{"settings", "settings/permission", "companion-choice"} {
 		t.Run(action, func(t *testing.T) {
-			env, st, _ := newChoiceTest(t)
-			if _, err := env.runner.SetSettings(st.ID, ptr("before"), nil); err != nil {
-				t.Fatal(err)
-			}
+			env, st, src := newChoiceTest(t)
+			setChoiceProfileDefault(t, env, BackendClaude, "configured-model", "high")
 			raw := `{"model":""}`
-			if action == "harness" {
-				raw = `{"harness":"codex"}`
+			if action == "settings/permission" {
+				raw = `{"model":"","permission_level":"workdir-write"}`
+			} else if action == "companion-choice" {
+				raw = `{"harness":"claude","model":"","effort":"low"}`
 			}
 			w := choicePost(t, env, st.ID, action, raw)
-			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "choose a model or the auto preset") {
+			if w.Code != http.StatusOK {
 				t.Fatalf("%d %s", w.Code, w.Body.String())
 			}
-			assertChoice(t, env, "before", "low")
+			var got State
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Model != "" || got.Effort != "low" || got.CompanionRole != companionRoleWork {
+				t.Fatalf("default response: %+v", got)
+			}
+			if action == "settings/permission" && (got.PermissionLevel != PermissionWorkdirWrite || got.PermissionSource != "explicit") {
+				t.Fatalf("permission choice lost: %+v", got)
+			}
+			assertChoice(t, env, "", "low")
 			rec := env.diskRecord(st.ID)
-			if rec.Backend != BackendClaude || rec.Model != "before" {
-				t.Fatalf("rejection mutated source: %+v", rec)
+			if rec.Backend != BackendClaude || rec.Model != "" || rec.Effort != "low" || rec.Provider != "" {
+				t.Fatalf("raw default not persisted: %+v", rec)
+			}
+			resolved := env.runner.ResolveCompanionWork(src.opts, "medium")
+			if !resolved.Direct || !resolved.Available || resolved.Harness != BackendClaude || resolved.Model != "" || resolved.Effort != "low" || resolved.Configured != "" {
+				t.Fatalf("default readback: %+v", resolved)
+			}
+			selector, before, active, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil || !active {
+				t.Fatalf("saved default unavailable: %+v %v", before, err)
+			}
+			w = choicePost(t, env, st.ID, "settings", `{"effort":"unsupported"}`)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("unsupported default effort %d %s", w.Code, w.Body.String())
+			}
+			now, after, enabled, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil || now != selector || after != before || !enabled {
+				t.Fatalf("refused effort changed default: %+v %v", after, err)
+			}
+			if rec := env.diskRecord(st.ID); rec.Model != "" || rec.Effort != "low" {
+				t.Fatalf("refused effort changed record: %+v", rec)
 			}
 		})
 	}
@@ -373,17 +409,53 @@ func setChoiceProfileDefault(t *testing.T, env *switchTestEnv, harness, model, e
 	}
 }
 
-func TestCompanionChoiceConcreteProfileDefault(t *testing.T) {
+func TestCompanionChoiceHarnessProfileDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, effort string
+		configured          bool
+	}{
+		{"concrete", "concrete-default", "high", true},
+		{"harness_default_with_effort", "", "high", true},
+		{"unconfigured_default", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, st, _ := newChoiceTest(t)
+			if tc.configured {
+				setChoiceProfileDefault(t, env, BackendCodex, tc.model, tc.effort)
+			}
+			w := choicePost(t, env, st.ID, "harness", `{"harness":"codex"}`)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+			var got State
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			assertChoice(t, env, tc.model, tc.effort)
+			rec := env.diskRecord(st.ID)
+			if got.Backend != BackendCodex || got.Model != tc.model || got.Effort != tc.effort || rec.Backend != BackendCodex || rec.Model != tc.model || rec.Effort != tc.effort {
+				t.Fatalf("actual target default not applied: state=%+v rec=%+v", got, rec)
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceExplicitCrossHarnessDefaultIsExact(t *testing.T) {
 	env, st, _ := newChoiceTest(t)
-	setChoiceProfileDefault(t, env, BackendCodex, "concrete-default", "high")
-	w := choicePost(t, env, st.ID, "harness", `{"harness":"codex"}`)
+	setChoiceProfileDefault(t, env, BackendCodex, "configured-model", "high")
+	env.sendAndSettle(st.ID, "keep our history", env.claude, "source-default-test")
+	w := choicePost(t, env, st.ID, "companion-choice", `{"harness":"codex","model":"","effort":"low"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
-	assertChoice(t, env, "concrete-default", "high")
+	assertChoice(t, env, "", "low")
 	rec := env.diskRecord(st.ID)
-	if rec.Backend != BackendCodex || rec.Model != "concrete-default" || rec.Effort != "high" {
-		t.Fatalf("actual default not applied: %+v", rec)
+	if rec.Backend != BackendCodex || rec.Model != "" || rec.Effort != "low" || rec.Provider != "" {
+		t.Fatalf("staged default replaced by profile: %+v", rec)
+	}
+	starts, _, _ := env.codex.snapshot()
+	if len(starts) == 0 || starts[len(starts)-1].Model != "" || starts[len(starts)-1].Effort != "low" || starts[len(starts)-1].Provider != "" {
+		t.Fatalf("staged default launch: %+v", starts)
 	}
 }
 
@@ -427,6 +499,14 @@ func TestCompanionChoiceBlankAndOmittedSettings(t *testing.T) {
 			if err != nil || now != selector || picked != choice || enabled != active || src.saves != saves {
 				t.Fatalf("blank/rejected request changed global choice: %q %+v %v %v saves=%d", now, picked, enabled, err, src.saves)
 			}
+			w = choicePost(t, env, st.ID, "settings", `{"dashboard_control_access":true}`)
+			if w.Code != http.StatusOK || !env.diskRecord(st.ID).DashboardControlAccess {
+				t.Fatalf("independent settings %d %s", w.Code, w.Body.String())
+			}
+			now, picked, enabled, err = wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil || now != selector || picked != choice || enabled != active || src.saves != saves {
+				t.Fatalf("non-model settings changed global choice: %q %+v %v %v", now, picked, enabled, err)
+			}
 		})
 	}
 }
@@ -463,6 +543,7 @@ func TestCompanionChoiceEffortOnlyDefaultBoundary(t *testing.T) {
 						t.Fatal(setupErr)
 					}
 				}
+				setChoiceProfileDefault(t, env, BackendClaude, "configured-model", "low")
 				before := env.diskRecord(st.ID)
 				selector, prior, active, err := wsconfig.CompanionWorkSelection(src.opts)
 				if err != nil {
@@ -470,22 +551,15 @@ func TestCompanionChoiceEffortOnlyDefaultBoundary(t *testing.T) {
 				}
 				saves := src.saves
 				w := choicePost(t, env, st.ID, "settings", `{"effort":"high"}`)
-				if brain && !concrete {
-					if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "choose a model or the auto preset") {
-						t.Fatalf("unrepresentable effort write %d %s", w.Code, w.Body.String())
-					}
-					now, got, enabled, err := wsconfig.CompanionWorkSelection(src.opts)
-					rec := env.diskRecord(st.ID)
-					if err != nil || now != selector || got != prior || enabled != active || rec.Model != before.Model || rec.Effort != before.Effort || src.saves != saves {
-						t.Fatalf("rejected effort mutated state: selector=%q choice=%+v active=%v rec=%+v err=%v", now, got, enabled, rec, err)
-					}
-					return
-				}
 				if w.Code != http.StatusOK {
 					t.Fatalf("%d %s", w.Code, w.Body.String())
 				}
+				var got State
+				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
 				rec := env.diskRecord(st.ID)
-				if rec.Model != before.Model || rec.Effort != "high" {
+				if got.Model != before.Model || got.Effort != "high" || rec.Model != before.Model || rec.Effort != "high" {
 					t.Fatalf("effort-only changed model: %+v", rec)
 				}
 				if brain {
