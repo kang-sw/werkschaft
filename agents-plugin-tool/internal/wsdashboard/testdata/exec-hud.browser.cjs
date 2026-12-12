@@ -18,6 +18,53 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const report = [];
 const note = (k, v) => { report.push(k + ' = ' + v); console.log('MEASURE ' + k + ' = ' + v); };
 
+
+async function chooseTheme(page, view, theme) {
+  // Use the shipped preference: media colorScheme does not select the app theme.
+  const openedRail = !await page.locator('#gear').isVisible();
+  if (openedRail) await page.locator('#railbtn').click();
+  await page.locator('#gear').click();
+  await page.locator(`#gmenu [data-theme-set="${theme}"]`).click();
+  await page.locator(`html[data-theme="${theme}"]`).waitFor();
+  await view.locator(`html[data-theme="${theme}"]`).waitFor();
+  await page.keyboard.press('Escape');
+  if (openedRail) {
+    await page.keyboard.press('Escape');
+    await page.locator('html:not(.rail-open)').waitFor();
+  }
+  page.hudCaptureTheme = theme;
+}
+
+async function assertTheme(page, view, name) {
+  const theme = page.hudCaptureTheme;
+  assert.ok(theme === 'light' || theme === 'dark', 'capture theme was selected through the gear menu');
+  const palette = theme === 'light' ? ['#f3f3f0', '#ffffff', '#1b1d21'] : ['#141518', '#1e2024', '#e7e7e4'];
+  const sample = () => {
+    const root = document.documentElement, css = getComputedStyle(root);
+    const surfaces = {};
+    for (const selector of ['#rail', '#composer', '.xchip', '.xpeek', '#bgpop', '.bgp-tail']) {
+      const node = [...document.querySelectorAll(selector)].find(n => !n.closest('[hidden]') && n.getClientRects().length);
+      if (node) {
+        const style = getComputedStyle(node);
+        surfaces[selector] = { background: style.backgroundColor, color: style.color };
+      }
+    }
+    return {
+      theme: root.getAttribute('data-theme'),
+      palette: ['--wb-bg', '--wb-card', '--wb-fg'].map(key => css.getPropertyValue(key).trim().toLowerCase()),
+      colorScheme: css.colorScheme,
+      surfaces,
+    };
+  };
+  const shell = await page.evaluate(sample), frame = await view.evaluate(sample);
+  for (const [where, actual] of [['shell', shell], ['frame', frame]]) {
+    assert.equal(actual.theme, theme, name + ' ' + where + ' data-theme');
+    assert.deepEqual(actual.palette, palette, name + ' ' + where + ' computed palette');
+    assert.equal(actual.colorScheme, theme, name + ' ' + where + ' computed color-scheme');
+  }
+  console.log('CAPTURE_THEME ' + JSON.stringify({ name, theme, shell, frame }));
+}
+
 async function openPage(browser, { lang, scheme, width = 1280, reduced = false, filterExecEvent = false, list404 = false }) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === 'ko' ? 'ko-KR' : 'en-US', colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
@@ -66,6 +113,7 @@ async function openPage(browser, { lang, scheme, width = 1280, reduced = false, 
   }
   // Lazy agents stub: its idle fill would redo the faked badges.
   await view.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
+  await chooseTheme(page, view, scheme);
   return { ctx, page, view, errors, requests };
 }
 const chips = view => view.evaluate(() => [...document.querySelectorAll('.xgroup .xchip:not(.xagg), .xgroup .xmore')].filter(n => n.getClientRects().length).map(n => ({ id: n.getAttribute('data-xid'), kind: n.getAttribute('data-xkind'), text: n.textContent, st: n.getAttribute('data-st') })));
@@ -110,6 +158,7 @@ async function metrics(view) {
 }
 async function snap(page, view, name, extra = 0) {
   if (!shots) return;
+  await assertTheme(page, view, name);
   const box = await view.evaluate(() => { const c = document.getElementById('composer').getBoundingClientRect(); return { top: c.top, bottom: c.bottom, right: c.right }; });
   const fb = await (await view.frameElement()).boundingBox();
   const y = Math.max(0, fb.y + box.top - 480 - extra), bottom = Math.min(fb.y + fb.height, fb.y + box.bottom + 14);
