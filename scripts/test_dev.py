@@ -1464,6 +1464,24 @@ class PerfTest(unittest.TestCase):
                 dev.run_daemon_start(None, Path('binary'), 1, perf_watch=False)
             self.assertNotIn('WS_MCP_DASHBOARD_PPROF', run.call_args.kwargs['env'])
 
+class ReplacementVersionTest(unittest.TestCase):
+    def test_running_different_version_refuses_without_health_polling(self):
+        launcher = mock.Mock()
+        launcher.read_runtime_metadata.return_value = {"version": "0.55.6-dev"}
+        with self.assertRaisesRegex(dev.ReplacementRefusedError, "running daemon version 0.55.7-dev.*target version 0.55.6-dev"):
+            dev.check_replacement_version(launcher, Path("staged"), {
+                "outcome": "running", "version": "0.55.7-dev", "pid": 42})
+        launcher.daemon_health.assert_not_called()
+
+    def test_started_or_same_version_remains_eligible_for_confirmation(self):
+        launcher = mock.Mock()
+        launcher.read_runtime_metadata.return_value = {"version": "0.55.6-dev"}
+        for report in ({"outcome": "started", "version": "0.55.7-dev"},
+                       {"outcome": "running", "version": "0.55.6-dev"},
+                       {"outcome": "unavailable"}, {"outcome": "running"}):
+            with self.subTest(report=report):
+                dev.check_replacement_version(launcher, Path("staged"), report)
+
 
 if __name__ == "__main__":
     unittest.main()

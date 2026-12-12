@@ -136,3 +136,44 @@ func TestDoAgentListDefaultsToCompactJSON(t *testing.T) {
 		t.Fatalf("ws.agent_list({full:true}) = %T with %d children, want full array of %d: %v", full, len(children), len(agents.agent.children), full)
 	}
 }
+
+func TestAgentListActiveExecJobs(t *testing.T) {
+	for _, state := range []string{wsagent.AgentIdle, wsagent.AgentWaiting} {
+		t.Run(state, func(t *testing.T) {
+			agents := newFakePiAgents()
+			agents.agent.children = []wsagent.AgentChild{{Address: "id:exec-child", State: state, ActiveExecJobs: 2}}
+			f := agentLeadFixture(t, wsManifests(), agents)
+			for _, full := range []bool{false, true} {
+				text := callToolWithKey(t, f.server, 2, f.key, "agent.list", map[string]any{"full": full, "format": "json"})
+				if full {
+					var rows []wsagent.AgentChild
+					if err := json.Unmarshal([]byte(text), &rows); err != nil || len(rows) != 1 || rows[0].ActiveExecJobs != 2 || rows[0].State != state {
+						t.Fatalf("full = %s (%v)", text, err)
+					}
+				} else {
+					var view compactAgentList
+					if err := json.Unmarshal([]byte(text), &view); err != nil || len(view.Active) != 1 || len(view.RecentInactive) != 0 || view.Active[0].ActiveExecJobs != 2 {
+						t.Fatalf("compact = %s (%v)", text, err)
+					}
+				}
+				text = callToolWithKey(t, f.server, 2, f.key, "agent.list", map[string]any{"full": full})
+				if !strings.Contains(text, "active_exec_jobs: 2") {
+					t.Fatalf("text = %s", text)
+				}
+			}
+			agents.agent.children[0].ActiveExecJobs = 0
+			view := summarizeAgentChildren(agents.agent.children)
+			if len(view.Active) != 0 || len(view.RecentInactive) != 1 {
+				t.Fatalf("settled = %+v", view)
+			}
+		})
+	}
+}
+
+func TestAgentListClosedExecChildStaysInactive(t *testing.T) {
+	children := []wsagent.AgentChild{{Address: "id:closed", State: wsagent.AgentClosed, ActiveExecJobs: 1}}
+	view := summarizeAgentChildren(children)
+	if len(view.Active) != 0 || len(view.RecentInactive) != 1 {
+		t.Fatalf("closed child = %+v", view)
+	}
+}

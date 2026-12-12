@@ -331,6 +331,9 @@ func formatAgentList(children []wsagent.AgentChild) string {
 		if c.Label != "" {
 			fmt.Fprintf(&b, "  %q", oneLine(c.Label))
 		}
+		if c.ActiveExecJobs > 0 {
+			fmt.Fprintf(&b, "  active_exec_jobs: %d", c.ActiveExecJobs)
+		}
 		if c.Held > 0 {
 			fmt.Fprintf(&b, "  held %d", c.Held)
 		}
