@@ -292,3 +292,26 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	}
 	return withRecommendedTier(body, recommendedTier), nil
 }
+
+// Append after rendering so migration comments and template syntax stay literal.
+func appendBootstrapTemplates(body, namespace string) (string, error) {
+	for _, item := range []struct{ stem, title string }{
+		{"lead-bootstrap-agents-template", "AGENTS.template.md"},
+		{"lead-bootstrap-workflow", "WORKFLOW.md"},
+	} {
+		source, err := wsrsrc.ReadBootstrapTemplate(namespace, item.stem)
+		if err != nil {
+			return "", fmt.Errorf("load bootstrap %s: %w", item.title, err)
+		}
+		fence := "~~~~"
+		for strings.Contains(source, fence) {
+			fence += "~"
+		}
+		body += "\n\n## Shipped template: " + item.title + "\n\n" + fence + "markdown\n" + source
+		if !strings.HasSuffix(source, "\n") {
+			body += "\n"
+		}
+		body += fence + "\n"
+	}
+	return body, nil
+}

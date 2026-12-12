@@ -8,7 +8,7 @@ Mode: user request
 
 ## Invariants
 
-- Template sources are `AGENTS.template.md` and `WORKFLOW.md` in this skill directory.
+- Template sources `AGENTS.template.md` and `WORKFLOW.md` are appended verbatim to this playbook through `/lead-bootstrap` or `{{.McpNamespace}}/playbook.read(name: "lead-bootstrap")`. Delegated subagents can read them individually through `{{.McpNamespace}}/infra.read(name: "lead-bootstrap-agents-template")` and `{{.McpNamespace}}/infra.read(name: "lead-bootstrap-workflow")`. When MCP is unavailable, use the local `skills/lead-bootstrap/` files as the standalone fallback.
 - Canonical downstream workflow context is `AGENTS.md`; `CLAUDE.md` is a compatibility shim whose body is `@AGENTS.md`.
 - Never overwrite project-specific sections: Architecture Rules, custom Project Knowledge entries, and any project-specific rules a project keeps under a legacy `## Code Standards` (v0052 removes only the generic defaults).
 - Merge surgically; flag unresolved conflicts inline with `<!-- CONFLICT: ... -->`.
@@ -24,7 +24,7 @@ Mode: user request
 1. Read both template sources before any action, then downstream `AGENTS.md` and `CLAUDE.md` if they exist.
 2. Detect mode:
    - **fresh** - neither root file exists.
-   - **upgrade** - `AGENTS.md` has `<!-- Template Version: vNNNN -->` at or below this skill directory's own `AGENTS.template.md` head.
+   - **upgrade** - `AGENTS.md` has `<!-- Template Version: vNNNN -->` at or below the supplied package's own `AGENTS.template.md` head.
    - **refuse** - `AGENTS.md` has a `Template Version` marker whose value is above that head, or one that does not parse as `vNNNN` at all.
    - **adopt** - `AGENTS.md` exists without a version tag.
    - **claude-migrate** - `CLAUDE.md` exists and `AGENTS.md` does not.

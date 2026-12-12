@@ -109,3 +109,12 @@ Before claiming a capability is missing or unsupported, check live discovery:
 - `project_tree`: project document map and active ticket inventory.
 - `playbook.read`, `convention.read`, and `infra.read`: inspect bundled
   procedures, conventions, and guide topics on demand.
+
+### Bootstrap template access
+
+Hosted leads receive the exact shipped `AGENTS.template.md` and `WORKFLOW.md`
+appended to `/lead-bootstrap` and `playbook.read(name: "lead-bootstrap")`.
+Leads and delegated subagents can read each source independently through
+`infra.read(name: "lead-bootstrap-agents-template")` and
+`infra.read(name: "lead-bootstrap-workflow")`.
+Local `skills/lead-bootstrap/` files are the standalone fallback when MCP is unavailable.
