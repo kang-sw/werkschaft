@@ -628,6 +628,7 @@ func (r *Runner) indexChildEdgeLocked(parent *ParentRef, childID string) {
 		ids[childID] = true
 		r.descendantRev.Add(1)
 		r.descendantCache = nil
+		r.execPresentationChangedLocked()
 	}
 }
 

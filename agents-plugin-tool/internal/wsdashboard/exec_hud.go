@@ -189,6 +189,9 @@ type execOutputView struct {
 // non-cross-site fetch. The session must be an open hosted lead right now.
 func (d *Daemon) handleExecJobs(w http.ResponseWriter, r *http.Request, replyID, rest string) {
 	rest = strings.TrimPrefix(rest, "/")
+	if rest == "changes" || rest == "bg/changes" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	write := r.Method == http.MethodPost
 	bgRoute := rest == "bg" || strings.HasPrefix(rest, "bg/")
 	local, own := TrustedWrite(r)
@@ -232,6 +235,10 @@ func (d *Daemon) handleExecJobs(w http.ResponseWriter, r *http.Request, replyID,
 			http.Error(w, "unknown session", http.StatusNotFound)
 			return
 		}
+		if rest == "bg/changes" && r.Method == http.MethodGet {
+			d.execChanges(w, r, svcp, replyID, true, local)
+			return
+		}
 		d.handleExecBg(w, r, treeSvc, replyID, strings.TrimPrefix(rest, "bg/"), write, local)
 		return
 	}
@@ -243,6 +250,8 @@ func (d *Daemon) handleExecJobs(w http.ResponseWriter, r *http.Request, replyID,
 	}
 	id, tail, _ := strings.Cut(rest, "/")
 	switch {
+	case rest == "changes" && r.Method == http.MethodGet:
+		d.execChanges(w, r, svcp, replyID, false, local)
 	case rest == "jobs" && !write:
 		d.execJobsList(w, svc, replyID)
 	case id != "jobs" && id != "bg" && execJobID.MatchString(id) && tail == "output" && !write:

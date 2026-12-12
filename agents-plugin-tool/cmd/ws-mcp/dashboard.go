@@ -566,6 +566,8 @@ func dashboardCommand(args []string) {
 			d.ExecJobsChanged()
 		}
 	}
+	agents.SetExecPresentationChanged(execJobsChanged)
+	defer agents.SetExecPresentationChanged(nil)
 	agents.SetWebResearchChanged(execJobsChanged)
 	execjob.SetActiveObserver(execJobsChanged)
 	defer execjob.SetActiveObserver(nil)

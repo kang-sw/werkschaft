@@ -746,6 +746,7 @@ func (r *Runner) unindexChildLocked(rec Record) {
 	}
 	r.descendantRev.Add(1)
 	r.descendantCache = nil
+	r.execPresentationChangedLocked()
 }
 
 // hasLiveDescendantsLocked follows retained closed ancestry under r.mu.

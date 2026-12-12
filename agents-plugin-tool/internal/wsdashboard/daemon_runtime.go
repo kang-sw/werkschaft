@@ -587,3 +587,12 @@ func (d *Daemon) sweepSnapshotCache(now time.Time) {
 		d.snapshots.sweepAt(now)
 	}
 }
+
+// execLockJobsChanged orders the optional in-memory Hosted reconciliation
+// before the existing opaque exec wake. Projectors never call back into Hosted.
+func (d *Daemon) execLockJobsChanged(svc LockService) {
+	if syncer, ok := svc.(interface{ SyncHUDLocks() }); ok {
+		syncer.SyncHUDLocks()
+	}
+	d.ExecJobsChanged()
+}
