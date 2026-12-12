@@ -111,6 +111,11 @@ func doArguments(canonical string, args map[string]any, outerKey string) map[str
 	}
 	if blankDoArgument(args["format"]) && shouldAutoInjectJSONFormat(canonical) {
 		args["format"] = "json"
+		if canonical == "agent.list" {
+			if _, selected := args["full"]; !selected {
+				args["full"] = false
+			}
+		}
 	}
 	_, hasMaxBytes := args["max_bytes"]
 	if canonical == "fs.read" && args["format"] == "json" && doFSReadNeedsDefault(args["max_bytes"], hasMaxBytes) {
