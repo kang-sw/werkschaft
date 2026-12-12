@@ -80,7 +80,7 @@ func renderCaptureInlineHTML(lang string, v *CaptureView) template.HTML {
 	if img := v.Image; img != nil {
 		b.WriteString(`<div class="icapsule-pop-imgs"><div class="icapsule-pop-meta"><b>` + esc(label("image")) + `</b></div>`)
 		if img.Src != "" {
-			b.WriteString(`<a class="thumb" href="` + esc(img.Src) + `" target="_blank" rel="noopener noreferrer" title="` + esc(img.Path) + `"><img src="` + esc(img.Src) + `" alt="` + esc(img.Name) + `" loading="lazy"><span class="tnum">#` + strconv.Itoa(img.Num) + `</span></a>`)
+			b.WriteString(`<a class="thumb" href="` + esc(img.Src) + `" target="_blank" rel="noopener noreferrer" title="` + esc(img.Path) + `"><img class="icapsule-pop-img" src="` + esc(img.Src) + `" alt="` + esc(img.Name) + `" loading="lazy"><span class="tnum">#` + strconv.Itoa(img.Num) + `</span></a>`)
 		} else {
 			fallback := wsinbox.ImageMarker(img.Num)
 			if img.Path != "" {

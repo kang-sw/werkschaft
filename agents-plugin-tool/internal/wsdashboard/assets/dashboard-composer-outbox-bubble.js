@@ -438,6 +438,7 @@
             a.setAttribute("target", "_blank");
             a.setAttribute("rel", "noopener noreferrer");
             a.setAttribute("title", pic.path || pic.name || "");
+            im.className = "icapsule-pop-img";
             im.setAttribute("src", pic.url);
             im.setAttribute("alt", pic.name || "");
             im.setAttribute("loading", "lazy");
