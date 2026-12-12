@@ -258,6 +258,7 @@ func TestRailOpenAsksPeriodicPartialRecovery(t *testing.T) {
 			d.broker.after = func(time.Duration, func()) {}
 			d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
 			reg := Registration{ReplyID: "session", Project: project, Harness: "pi", HeartbeatAt: stampFor(now)}
+			d.index.sortedRows = nil
 			d.index.sessions[reg.ReplyID] = &indexEntry{session: Session{Registration: reg, Rev: 1, HasBoard: true, OpenAskIDs: "1", CountPolicy: 1}}
 			d.snapshots.files.stat = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 			d.snapshots.load = func(string) (parsedSnapshot, error) {

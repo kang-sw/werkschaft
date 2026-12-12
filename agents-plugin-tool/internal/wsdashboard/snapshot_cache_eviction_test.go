@@ -477,6 +477,7 @@ func TestPlanUsageRefreshAboveClosedCapDoesNotThrashSnapshotCache(t *testing.T) 
 			},
 		})
 		ageFile(t, wslive.SnapshotPath(sessionDir), time.Hour)
+		d.index.sortedRows = nil
 		d.index.sessions[id] = &indexEntry{
 			session: Session{
 				Registration: Registration{
@@ -591,6 +592,7 @@ func TestPlanUsageRefreshAboveClosedCapDoesNotThrashSnapshotCache(t *testing.T) 
 		},
 	})
 	ageFile(t, wslive.SnapshotPath(errDir), time.Hour)
+	d.index.sortedRows = nil
 	d.index.sessions[errID] = &indexEntry{
 		session: Session{
 			Registration: Registration{ReplyID: errID, Harness: "claude", EndedAt: staleAt.Format(time.RFC3339)},
@@ -666,6 +668,7 @@ func TestPlanUsageInvalidateDuringInFlightReadDoesNotFreezeStaleSnapshot(t *test
 		index:     NewIndex(IndexOptions{Dir: dir, Now: func() time.Time { return clock }}),
 		snapshots: cache,
 	}
+	d.index.sortedRows = nil
 	d.index.sessions[id] = &indexEntry{
 		session: Session{
 			Registration: Registration{ReplyID: id, Harness: "claude", EndedAt: staleAt.Format(time.RFC3339)},

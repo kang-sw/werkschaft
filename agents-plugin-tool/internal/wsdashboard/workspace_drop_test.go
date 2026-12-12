@@ -323,6 +323,7 @@ func TestWorkspaceDropPools(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			d := workspaceDropDaemon(t)
 			d.index = NewIndex(IndexOptions{})
+			d.index.sortedRows = nil
 			d.index.sessions["listed"] = &indexEntry{session: Session{
 				Registration: Registration{ReplyID: "listed", Project: root, GitCommonDir: filepath.Join(root, ".git"), Unlisted: !c.listed},
 			}}

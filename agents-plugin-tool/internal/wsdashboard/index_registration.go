@@ -62,6 +62,7 @@ func (x *Index) registrationChanged(id string, reg *Registration) {
 		if entry != nil {
 			state.removed = entry
 			state.changed = true
+			x.sortedRows = nil
 			delete(x.sessions, id)
 		}
 		delete(x.readErrors, id)
@@ -76,6 +77,7 @@ func (x *Index) registrationChanged(id string, reg *Registration) {
 		}
 		// Session/Sessions project liveness and runner closure outside x.mu.
 		// Their callbacks must never run while a writer holds its row lock.
+		x.sortedRows = nil
 		entry.session = next
 		entry.retry = true
 		entry.dirStampPersisted = false

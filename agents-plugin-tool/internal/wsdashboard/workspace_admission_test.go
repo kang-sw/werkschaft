@@ -223,6 +223,7 @@ func TestWorkspaceAdmissionSweepAndZeroIOReads(t *testing.T) {
 		wsAdmission: s,
 	}
 	d.rail = newRailLister(nil, nil, make(chan struct{}))
+	d.index.sortedRows = nil
 	d.index.sessions["s1"] = &indexEntry{session: Session{Registration: Registration{
 		ReplyID: "s1", Project: keepDir, Harness: "claude", RegisteredAt: stampFor(now), HeartbeatAt: stampFor(now),
 	}}}

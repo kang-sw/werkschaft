@@ -477,6 +477,7 @@ func TestInsightsEditorialDefaultFollowsLatestLead(t *testing.T) {
 	d.insightsReports.harnesses = append(d.insightsReports.harnesses, insightsLLMHarness{ID: "claude", Label: "claude", Model: "claude-medium"})
 	d.index = NewIndex(IndexOptions{})
 	now := time.Now()
+	d.index.sortedRows = nil
 	d.index.sessions = map[string]*indexEntry{
 		"old":    {session: Session{Registration: Registration{ReplyID: "old", Harness: "codex"}, SnapshotUpdatedAt: now.Add(-time.Hour)}},
 		"latest": {session: Session{Registration: Registration{ReplyID: "latest", Harness: "claude"}, SnapshotUpdatedAt: now}},
@@ -485,7 +486,9 @@ func TestInsightsEditorialDefaultFollowsLatestLead(t *testing.T) {
 	if got := d.insightsLLMChoices().Default; got != "claude" {
 		t.Fatalf("latest lead default=%s", got)
 	}
+	d.index.sortedRows = nil
 	d.index.sessions["latest"].session.LastCallAt = now.Add(2 * time.Minute).Format(time.RFC3339Nano)
+	d.index.sortedRows = nil
 	d.index.sessions["old"].session.SnapshotUpdatedAt = now.Add(3 * time.Minute)
 	if got := d.insightsLLMChoices().Default; got != "codex" {
 		t.Fatalf("activity change default=%s", got)

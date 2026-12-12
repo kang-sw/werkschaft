@@ -36,6 +36,7 @@ func historyTestDaemon(t *testing.T) (*Daemon, *wsalerthistory.Store) {
 	t.Helper()
 	d := &Daemon{dir: t.TempDir(), log: io.Discard, labels: map[string]string{"live": "Live lead"}}
 	d.index = NewIndex(IndexOptions{})
+	d.index.sortedRows = nil
 	d.index.sessions["live"] = &indexEntry{session: Session{
 		Registration: Registration{ReplyID: "live", Project: "/repo/worktree", GitCommonDir: "/repo/.git", Branch: "feature"},
 	}}

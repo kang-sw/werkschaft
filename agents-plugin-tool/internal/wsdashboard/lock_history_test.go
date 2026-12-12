@@ -168,6 +168,7 @@ func TestLockProfilesGlobalReloadHostsInRAM(t *testing.T) {
 func TestLockTimelineRemoteActiveAndSessionAddress(t *testing.T) {
 	d, p, _, _ := lockHistoryFixture(t)
 	d.index = NewIndex(IndexOptions{})
+	d.index.sortedRows = nil
 	d.index.sessions["child"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "child", Project: "/repo/workspace", Branch: "topic", ParentReplyID: "parent"}, Label: "build"}}
 	d.index.opts.ClosedAt = func(string) string { t.Fatal("timeline evaluated lifecycle"); return "" }
 	id := uuid.NewString()

@@ -228,6 +228,7 @@ func TestLocalDashboardSinkLiveFanOutReplayAndUnsubscribe(t *testing.T) {
 func TestDaemonDispatchUserAlertTitleAndDisarmOrder(t *testing.T) {
 	d := &Daemon{log: io.Discard, labels: map[string]string{"lead": "Named lead"}}
 	d.index = NewIndex(IndexOptions{})
+	d.index.sortedRows = nil
 	d.index.sessions["indexed"] = &indexEntry{session: Session{Label: "Indexed lead"}}
 	for _, tc := range []struct{ reply, title, want string }{{"lead", "", "Named lead"}, {"indexed", "", "Indexed lead"}, {"fallback", "", "fallback"}, {"lead", "Custom", "Custom"}} {
 		result, err := d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: tc.reply, Title: tc.title})
@@ -508,6 +509,7 @@ func TestUserAlertCachedAddressDispatchAndReplay(t *testing.T) {
 	d.index = NewIndex(IndexOptions{})
 	// None of these callbacks may run on dispatch, even on a cache miss.
 	d.index.opts.ClosedAt = func(string) string { t.Fatal("lifecycle callback on alert path"); return "" }
+	d.index.sortedRows = nil
 	d.index.sessions["cached"] = &indexEntry{session: Session{
 		Registration: Registration{ReplyID: "cached", Project: root, GitCommonDir: filepath.Join(workspace, ".git"), Harness: "codex", Branch: "registered"},
 		Label:        "Old label",
@@ -583,6 +585,7 @@ func TestUserAlertAddressCacheMissAndOptionalJSON(t *testing.T) {
 		t.Fatal("cache miss started Git watcher")
 	}
 	// Registration evidence remains useful without a live badge or label cache.
+	d.index.sortedRows = nil
 	d.index.sessions["registered"] = &indexEntry{session: Session{Registration: Registration{Project: "cached-project", Branch: "registered-branch", Harness: "claude"}, Label: "Indexed label"}}
 	got := d.enrichUserAlert(UserAlert{ReplyID: "registered"})
 	if got.Workspace != "cached-project" || got.Worktree != "" || got.Branch != "registered-branch" || got.SessionLabel != "Indexed label" {
@@ -599,6 +602,7 @@ func TestUserAlertAddressFolderNames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &Daemon{index: NewIndex(IndexOptions{})}
+			d.index.sortedRows = nil
 			d.index.sessions["session"] = &indexEntry{session: Session{Registration: Registration{
 				Project: filepath.FromSlash(tc.project), GitCommonDir: filepath.FromSlash(tc.common),
 			}}}

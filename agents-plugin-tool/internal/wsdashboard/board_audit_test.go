@@ -92,6 +92,7 @@ func auditTestDaemon(t *testing.T, f *auditFake) *Daemon {
 	t.Helper()
 	idx := NewIndex(IndexOptions{Now: time.Now})
 	for _, rid := range []string{"one", "two"} {
+		idx.sortedRows = nil
 		idx.sessions[rid] = &indexEntry{session: Session{Registration: Registration{ReplyID: rid, Project: "/memory-only"}}}
 	}
 	d := &Daemon{index: idx, boardAuditBackend: f}

@@ -100,6 +100,7 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		// rather than resurrecting one from historical startup state.
 		existing := x.sessions[id] != nil || touched || x.registrationFloor != 0
 		if !existing {
+			x.sortedRows = nil
 			x.sessions[id] = entry
 		}
 		x.mu.Unlock()

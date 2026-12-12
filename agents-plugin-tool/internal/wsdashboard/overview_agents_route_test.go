@@ -46,6 +46,7 @@ func overviewFixture(t *testing.T) (*Daemon, *overviewSource, *overviewHost) {
 	src := &overviewSource{fakeSource: newFakeSource(), links: map[string][]wswhiteboard.TopicAgentLink{}}
 	host := &overviewHost{records: map[string]AgentRecordSnapshot{}}
 	x := NewIndex(IndexOptions{Now: func() time.Time { return testNow }})
+	x.sortedRows = nil
 	x.sessions["owner"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "owner", Project: "/project"}}}
 	d := &Daemon{dir: t.TempDir(), source: agentSessions{inner: src}, agents: host, index: x, snapshots: &SnapshotCache{}}
 	return d, src, host
@@ -140,6 +141,7 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 		"heldclosed":  {Status: "closed", HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339), ClosedAt: testNow.Add(-time.Minute).Format(time.RFC3339)},
 		"nested":      {Label: "Nested", Status: "running", Parent: &AgentRecordParent{ReplyID: "run"}},
 	}
+	d.index.sortedRows = nil
 	d.index.sessions["nested"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "nested"}}}
 	owner := wslive.Snapshot{Agents: []wslive.Agent{
 		{ReplyID: "run", Status: "running", StartedAt: 100, TurnStartedAt: 200, Activity: wslive.Activity{Phase: "tool", Caption: "Editing", Batches: []wslive.BatchView{{Running: &wslive.RunningView{ToolName: "apply_patch"}}}}, ContextTokens: 250, ContextWindow: 1000, Compactions: 3, CompactOrigin: "auto", BackgroundTasks: 2},

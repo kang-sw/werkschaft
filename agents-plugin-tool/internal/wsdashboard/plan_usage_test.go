@@ -59,6 +59,7 @@ func TestPlanUsageClaudeGETIgnoresStaleSessionHeartbeats(t *testing.T) {
 	d := &Daemon{dir: s.dir, planUsage: s, harnesses: testHarnessTraits(), index: NewIndex(IndexOptions{Dir: s.dir}), snapshots: &SnapshotCache{}}
 	writes := usageWriteCounter(s)
 	publish := func(id string, percent float64, observed, updated int64) {
+		d.index.sortedRows = nil
 		d.index.sessions[id] = &indexEntry{session: Session{Registration: Registration{ReplyID: id, Harness: "claude"}}}
 		d.snapshots.setLive(s.dir, id, wslive.Snapshot{Adapter: "claude", UpdatedAt: updated, Usage: &wslive.Usage{
 			LimitsAsOf: observed,

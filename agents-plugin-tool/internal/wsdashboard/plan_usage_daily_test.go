@@ -210,6 +210,7 @@ func TestUsageDailyProjectAttributionWorkspaceRetryAndMemoryReads(t *testing.T) 
 		return RepoWorktrees{}, errors.New("unexpected Git")
 	}
 	for id, root := range map[string]string{"main": main, "linked": linked} {
+		d.index.sortedRows = nil
 		d.index.sessions[id] = &indexEntry{session: Session{Registration: Registration{Project: root, GitCommonDir: filepath.Join(main, ".git")}}}
 	}
 	s := newUsageDailyPlan(t, meta, now, planUsageStoreOptions{workspace: d.usageProjectWorkspace})
@@ -271,6 +272,7 @@ func TestUsageDailyProjectAttributionWorkspaceRetryAndMemoryReads(t *testing.T) 
 	}
 	// Registration arrives after an unresolved map row was persisted.
 	d.index.mu.Lock()
+	d.index.sortedRows = nil
 	d.index.sessions["unknown"] = &indexEntry{session: Session{Registration: Registration{Project: unknown, GitCommonDir: filepath.Join(main, ".git")}}}
 	d.index.mu.Unlock()
 	s.recordTokenUsage(HarnessTokenUsageDelta{ProjectRoot: unknown, AtMs: now.UnixMilli(), Harness: "claude", Model: "h", Input: 1})
@@ -325,6 +327,7 @@ func TestUsageDailyWorkspaceRepositoryEvidenceOnly(t *testing.T) {
 		t.Fatalf("plain-folder guess = %q", got)
 	}
 	// GitCommonDir wins over cached evidence and rail inference.
+	d.index.sortedRows = nil
 	d.index.sessions["r"] = &indexEntry{session: Session{Registration: Registration{Project: cached, GitCommonDir: filepath.Join(linked, ".git")}}}
 	if got := d.usageProjectWorkspace(cached); got != normalizeUsageProjectRoot(linked) {
 		t.Fatalf("registration priority = %q", got)

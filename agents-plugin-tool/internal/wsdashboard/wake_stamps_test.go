@@ -20,6 +20,7 @@ func TestWakeStampAndSnapshotUnchangedFilesAreNotOpened(t *testing.T) {
 	cache.files.now = func() time.Time { return clock }
 	ids := []string{"sessiona", "sessionb", "sessionc"}
 	for _, id := range ids {
+		index.sortedRows = nil
 		index.sessions[id] = &indexEntry{session: Session{Registration: Registration{ReplyID: id, HeartbeatAt: now.UTC().Format(time.RFC3339)}}}
 		if err := os.MkdirAll(SessionDir(dir, id), 0700); err != nil {
 			t.Fatal(err)

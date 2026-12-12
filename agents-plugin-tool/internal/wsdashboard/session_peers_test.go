@@ -36,6 +36,7 @@ func sessionPeersFixture(t *testing.T) *Daemon {
 		if edit != nil {
 			edit(&s)
 		}
+		d.index.sortedRows = nil
 		d.index.sessions[id] = &indexEntry{session: s}
 	}
 	add("caller", "/repo", "", nil)
@@ -111,6 +112,7 @@ func TestWorkspacePeersRootAndChildVisibility(t *testing.T) {
 		"sibling": {ReplyID: "sibling", Parent: &AgentRecordParent{ReplyID: "caller"}},
 		"same":    {ReplyID: "same", Lead: true, ClosedAt: time.Now().Format(time.RFC3339)},
 	}}
+	d.index.sortedRows = nil
 	d.index.sessions["child"].session.ParentReplyID = ""
 	rows, err := d.WorkspacePeers("child")
 	if err != nil || len(rows) != 2 || rows[0].Role != "parent" || rows[1].Role != "sibling" {
@@ -190,6 +192,7 @@ func TestWorkspacePeersPlainFoldersAndUnknownBranch(t *testing.T) {
 	d.rail = nil
 	d.workspaces = &workspaceStore{list: []storedWorkspace{{Path: filepath.Clean("/plain")}, {Path: filepath.Clean("/plain/nested")}}}
 	for id, root := range map[string]string{"caller": "/plain/nested/a", "same": "/plain/nested/b", "cross": "/plain/other"} {
+		d.index.sortedRows = nil
 		s := &d.index.sessions[id].session
 		s.Project, s.GitCommonDir = filepath.Clean(root), ""
 	}
@@ -212,6 +215,7 @@ func TestWorkspacePeersDetachedBranch(t *testing.T) {
 
 func TestWorkspacePeersRigStudioBidirectional(t *testing.T) {
 	d := sessionPeersFixture(t)
+	d.index.sortedRows = nil
 	d.index.sessions["studio"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "studio", Project: "/packs/studio", Hosted: true, Unlisted: true, Harness: "codex"}}}
 	d.agents = &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{"studio": {ReplyID: "studio", Lead: true, CompanionRole: "rig-studio"}}}
 	for _, tc := range []struct {
@@ -245,6 +249,7 @@ func TestWorkspacePeersRigStudioBidirectional(t *testing.T) {
 		func(s *Session) { s.EndedAt = time.Now().Format(time.RFC3339) },
 	} {
 		s := d.index.sessions["studio"].session
+		d.index.sortedRows = nil
 		edit(&d.index.sessions["studio"].session)
 		rows, _ := d.WorkspacePeers("caller")
 		for _, row := range rows {
@@ -252,6 +257,7 @@ func TestWorkspacePeersRigStudioBidirectional(t *testing.T) {
 				t.Fatalf("inactive studio visible: %+v", row)
 			}
 		}
+		d.index.sortedRows = nil
 		d.index.sessions["studio"].session = s
 	}
 	// The rail's input projection still excludes unlisted Studio sessions.
