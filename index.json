@@ -135,7 +135,14 @@
       }
     },
     "261110-chore-ws-claude-mod-dashboard-engine-test-load-flake": {
-      "registered_at": "2026-11-10T14:09:31Z"
+      "registered_at": "2026-11-10T14:09:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:47:24Z"
+      }
     },
     "261110-chore-ws-mcp-ci-windows-rest-shard-speed": {
       "registered_at": "2026-11-10T13:20:08Z",
