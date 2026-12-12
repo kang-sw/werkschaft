@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -319,5 +321,61 @@ func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
 	result := decodeGrep(t, text)
 	if err != nil || len(*result.Matches) != 1 || (*result.Matches)[0].Path != ".git" {
 		t.Fatalf("options changed read set: %s %v", text, err)
+	}
+}
+
+func TestFSGlobDepthPruning(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, root, ".hidden", "x")
+	mustWrite(t, root, "a/x/b", "x")
+	for i := 0; i < 40; i++ {
+		mustWrite(t, root, fmt.Sprintf("a/x/deep/sub/file%02d", i), "x")
+	}
+	// Scoped ignore files below the bound must never be loaded.
+	mustWrite(t, root, "a/x/deep/.gitignore", "*.tmp\n")
+	guard := wsdashboard.NewFileCredentialProtection()
+	for _, tc := range []struct {
+		pattern string
+		entries int
+		paths   []string
+	}{
+		{"*", 2, []string{".hidden", "a"}},
+		{"a/*/b", 5, []string{"a/x/b"}},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			re, err := fsPathPattern(tc.pattern, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan := func(depth int) int {
+				o := &fsWalkOptions{protection: guard, directories: true, maxDepth: depth}
+				if err := fsWalk(root, guard, func(string, fs.DirEntry) error { return nil }, func() {}, o); err != nil {
+					t.Fatal(err)
+				}
+				return o.entries
+			}
+			before, after := scan(0), scan(fsPathPatternMaxDepth(re))
+			if after != tc.entries || before <= after {
+				t.Fatalf("before=%d after=%d want=%d", before, after, tc.entries)
+			}
+			t.Logf("pattern %q scanned entries: before=%d after=%d", tc.pattern, before, after)
+			setCap(t, &fsGrepScanEntries, 10)
+			text, err := fsGlob(root, tc.pattern, true, 0, 200, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := decodeGlob(t, text)
+			var paths []string
+			for _, e := range result.Entries {
+				paths = append(paths, e.Path)
+			}
+			if result.Truncated || !reflect.DeepEqual(paths, tc.paths) {
+				t.Fatalf("result: %s", text)
+			}
+			text, err = fsGlob(root, "**", true, 0, 200, true)
+			if err != nil || !decodeGlob(t, text).Truncated {
+				t.Fatalf("recursive cap: %v %s", err, text)
+			}
+		})
 	}
 }

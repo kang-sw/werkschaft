@@ -118,6 +118,9 @@ func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 			return entry, true
 		}
 	}
+	if strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix) {
+		return harnessInstructionsEntry(key), true
+	}
 	if wsconfig.ValidPreferenceKey(key) {
 		return preferenceKnobEntry(key), true
 	}

@@ -185,8 +185,8 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .dwrap > .top > .qsslot #tkqs:hover { color: var(--wb-fg); }
 /* the strip running short (rail.js topFit) */
 .dwrap > .top.tmeas .tph-id { flex-shrink: 0; }
-.dwrap > .top.tch .tph-chips > :not(.fail):not(.mcpbad) { display: none; }
-.dwrap > .top.tch .tph-chips:not(:has(> .fail, > .mcpbad)) { display: none; }
+.dwrap > .top.tch .tph-chips > :not(.fail):not(.mcpbad):not(.hi-chip) { display: none; }
+.dwrap > .top.tch .tph-chips:not(:has(> .fail, > .mcpbad, > .hi-chip)) { display: none; }
 .dwrap > .top.tch .tph-close { width: var(--toph, 36px); padding: 2px 0 0; justify-content: center; }
 .dwrap > .top.tch .tph-close-lbl { display: none; }
 /* the session name: the display label or reply-id as a copy button, the

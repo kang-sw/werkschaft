@@ -116,38 +116,15 @@ test("Copy uses direct bubble indices and resolves folded replies by their origi
   assert.equal(await h.api.entryText(turn.firstElementChild), blocks.standalone[0]);
 });
 
-test("whiteboard-only keeps one hidden replay source and one reversible batch clone", () => {
+test("whiteboard posture keeps a split reply as one visible chronological entry", () => {
   const h = harness({});
-  const [batch, turn, toggle] = parse(
-    '<div class="reply-batch" data-entry="001"><div class="msg fromlead"></div><div class="msg fromlead is-cont"></div></div>' +
-    '<details data-entry="002" data-conv-turn="1" data-replies="001"><span data-conv-turn-folded hidden></span><div data-conv-turn-drawer></div></details>' +
-    '<button aria-pressed="true"></button>'
-  );
-  h.box.appendChild(batch);
-  h.box.appendChild(turn);
-  h.sandbox.$ = id => id === "wbonly" ? toggle : null;
-  const mutation = node => [{ addedNodes: [node] }];
-  assert.equal(h.api.wbNeedsFoldForMutations(mutation(batch)), true);
-
-  h.api.wbFoldSync();
-  assert.equal(batch.hasAttribute("data-wb-folded"), false, "the atomic tail reply stays visible");
-  assert.equal(turn.querySelector("[data-conv-turn-drawer]").children.length, 0);
-  h.box.appendChild(parse('<div class="wbupdate" data-entry="003"></div>')[0]);
-  h.api.wbFoldSync();
-  const drawer = turn.querySelector("[data-conv-turn-drawer]");
-  const clone = drawer.firstElementChild;
-  assert.equal(clone.getAttribute("data-wb-clone-entry"), "001");
-  assert.equal(clone.hasAttribute("data-entry"), false);
-  assert.equal(clone.children.length, 2);
-  assert.equal(batch.getAttribute("data-wb-folded"), "1");
+  const markup = '<div class="reply-batch" data-entry="001"><div class="msg fromlead"></div><div class="msg fromlead is-cont"></div></div>';
+  h.merge(markup);
+  const batch = h.box.firstElementChild;
+  h.merge('<details class="turnline" data-entry="002" data-conv-turn="1"></details><div class="wbupdate" data-entry="003"></div>');
   assert.equal(h.box.firstElementChild, batch);
-  assert.equal(h.api.wbNeedsFoldForMutations(mutation(clone)), false);
-
-  h.api.wbFoldSync();
-  assert.equal(drawer.firstElementChild, clone);
-  assert.equal(drawer.children.length, 1);
-  toggle.setAttribute("aria-pressed", "false");
-  h.api.wbFoldSync();
-  assert.equal(drawer.children.length, 0);
-  assert.equal(batch.hasAttribute("data-wb-folded"), false);
+  assert.equal(batch.children.length, 2);
+  assert.equal(batch.hidden, false);
+  assert.equal(h.box.querySelectorAll('[data-wb-clone]').length, 0);
+  assert.deepEqual(Object.keys(h.box.wsKeys), ['001', '002', '003']);
 });

@@ -117,6 +117,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		Lifecycle: LifecyclePolicy{
 			FileWriteTools:                true,
 			AsyncResumeErrors:             true,
+			ResumeReappliesInstructions:   true, // --append-system-prompt is sent to every new process.
 			ComposedLeadInstructions:      true,
 			LeadHTTPMCP:                   true,
 			ExecReadTools:                 true,

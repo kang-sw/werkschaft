@@ -92,7 +92,7 @@
   window.wsPersistDraftForWindowClose = async () => ![...drafts.values()].some(draft => draft.size > 0);
   let refresh = null;
   let doRerender = null;
-  let activePrompt = "preference.*";
+  let activePrompt = modalQuery.get("prompt") || "preference.*";
 
   function pending(entry, selection) {
     return selection.scope === "repo" && drafts.get(selection.target)?.get(identity(entry));
@@ -345,7 +345,10 @@
     button.removeAttribute("title");
     if (!entries || !bucketState) return;
     const st = bucketState(entries.filter(entry => key === "preference.*"
-      ? window.WsSettingsPreferences.replaces(entry.key) : entry.key === key));
+      ? window.WsSettingsPreferences.replaces(entry.key)
+      : key === "agent.harness_instructions.*"
+      ? entry.key.startsWith("agent.harness_instructions.")
+      : entry.key === key));
     if (st.kind === "none") return;
     button.dataset.bucketOverride = st.kind;
     const dot = node("span", "bdot " + st.kind);
@@ -383,6 +386,7 @@
       button.type = "button";
       button.dataset.settingsPromptPoint = key;
       if (key === "preference.*") button.append(tr("js.settings.preference.title") + " ");
+      else if (key === "agent.harness_instructions.*") button.append(tr("js.settings.key.agent.harness_instructions.label") + " ");
       button.append(node("code", "", key));
       syncPromptPointDot(button, key, entries, bucketState, bucketTitle);
       button.addEventListener("click", () => {

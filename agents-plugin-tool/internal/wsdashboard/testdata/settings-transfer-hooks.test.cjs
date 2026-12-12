@@ -110,3 +110,22 @@ test("transfer refresh skips project snapshot without workspace context and pass
   assert.ok(urls.some(u => u === "/api/config/snapshot?scope=global"));
   assert.ok(urls.some(u => u.includes("scope=project") && u.includes("target=ws-2") && u.includes("worktree=wt-2")));
 });
+
+test("transfer refresh delegates to harness instructions editor and preserves its draft conflict", async () => {
+  const f = fixture();
+  let calls = 0;
+  f.sandbox.refreshHarnessInstructionsAfterTransfer = async () => { calls++; return false; };
+  assert.equal(await f.run(), false);
+  assert.equal(calls, 1);
+  assert.equal(f.renders(), 1);
+  assert.equal(f.notice.hidden, true);
+
+  const conflict = fixture();
+  let conflictCalls = 0;
+  conflict.sandbox.refreshHarnessInstructionsAfterTransfer = async () => { conflictCalls++; return true; };
+  assert.equal(await conflict.run(), true);
+  assert.equal(conflictCalls, 1);
+  assert.equal(conflict.renders(), 0, "harness instructions draft DOM must remain mounted");
+  assert.equal(conflict.notice.hidden, false);
+  assert.equal(conflict.notice.textContent, "js.settings.transfer.draft_conflict");
+});

@@ -397,7 +397,7 @@
       var p = box.previousElementSibling;
       return p && p.classList.contains("rs") && !p.classList.contains("ended") ? p : null;
     }
-    return kids && kids.classList.contains("rkids") && !row.classList.contains("kcol") && kids.children.length ? row : null;
+    return kids && kids.classList.contains("rkids") && !row.classList.contains("kcol") && kids.querySelector(":scope > .rs") ? row : null;
   }
   // rdHomePeers are a dragged row's top-level peers for a drop over no
   // row: the live rows of its own group's list (WsRail.homeRows), those on

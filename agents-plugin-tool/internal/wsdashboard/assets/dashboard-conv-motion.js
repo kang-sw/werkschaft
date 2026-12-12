@@ -1,10 +1,6 @@
-  // --- conversation live Extra Motion 2D canvas engine & registry ------------
-  // Single swap-stable canvas overlay over #convo driving all #r-convlive live
-  // states (thinking ink-cloud bloom, 5 tool-category 15fps sway signatures,
-  // elastic pop-in transitions, 3-beat Hermite tension OK flights, sputtering
-  // coral-red FAIL flights, dynamic [data-conv-turn-tokens] convergence, and
-  // floating RPG +m popups). Enforces strictly 0 rAF when idle, OFF, hidden,
-  // prefers-reduced-motion: reduce, or stale.
+  // WsConvMotion v2. Entry strokes and the thinking cloud share a single
+  // canvas, frame budget and visibility gate. Counter-only snapshots retain
+  // the turn-token flight when no individual calls were published.
   var WsConvMotion = (function () {
     var STEP_FPS = 15;
     var STEP_DT = 1 / STEP_FPS;
@@ -27,7 +23,7 @@
         agent:    { id: "agent",    hex: "#b392f0", rgb: [179, 146, 240], hi: [230, 217, 253], sway: "orbit",   swayAmp: 11.0 },
         git:      { id: "git",      hex: "#5ccfe6", rgb: [92, 207, 230],  hi: [198, 243, 252], sway: "weave",   swayAmp: 11.8 },
         file:     { id: "file",     hex: "#8ea6c8", rgb: [142, 166, 200], hi: [214, 226, 242], sway: "classic", swayAmp: 11.2 },
-        thinking: { id: "thinking", hex: "#96a8e8", rgb: [150, 168, 232], hi: [221, 228, 252], sway: "cloud",   swayAmp: 0 },
+        thinking: { id: "thinking", hex: "#6d84ad", rgb: [109, 132, 173], hi: [185, 201, 230], sway: "cloud",   swayAmp: 0 },
         ok:       { hex: "#6cc39a", rgb: [108, 195, 154], hi: [200, 242, 220] },
         fail:     { hex: "#f0797e", rgb: [240, 121, 126], hi: [252, 206, 208] },
         popupBg:  "rgba(18, 21, 27, 0.72)"
@@ -493,6 +489,69 @@
       }
     });
 
+    // Each arrival has one target. Sample a tapered brush along the current
+    // curve so scroll can move the entire tail and landing together.
+    var sumi = {
+      wb:    { rgb: [100,123,163], hi: [185,201,230], dur: 1.15, width: 14, wave: 7.5 },
+      user:  { rgb: [109,132,173], hi: [182,200,232], dur: .68, width: 6.5, wave: 3.5 },
+      lead:  { rgb: [122,134,156], hi: [204,212,224], dur: .68, width: 6.5, wave: 3.5 },
+      spawn: { rgb: [124,137,166], hi: [193,202,219], dur: 1.48 },
+      mail:  { rgb: [91,110,130], hi: [143,159,179], dur: .62, width: 2.6, wave: 2 },
+      tool:  { rgb: [111,117,128], hi: [164,173,188], dur: 1.39 }
+    };
+
+    function paintSweep(ctx, a, ink) {
+      var wb = a.kind === "wb", mail = ink === sumi.mail;
+      var u = Math.min(1, a.t / (wb ? 1.05 : ink.dur));
+      var fade = Math.min(1, u / .18) * (1 - Math.pow(u, 1.6));
+      var end = 1 - Math.pow(1 - Math.min(1, u / .68), 2.3);
+      var points = [];
+      for (var i = 0; i <= 14; i++) {
+        var f = lerp(Math.max(0, (u - .18) / .82), end, i / 14);
+        var x = a.left + (a.reverse ? 1 - f : f) * a.width;
+        var y = a.y + Math.sin(f * 6.6 + a.seed) * ink.wave;
+        points.push({ x: x, y: y });
+      }
+      var head = points[14];
+      drawBrushTail(ctx, points, ink.width, ink.rgb, ink.hi, fade * (wb ? .44 : mail ? .36 : .26), ink.width * .13);
+      drawPaintBlob(ctx, head.x, head.y, ink.width + 1, .2, 1.36, ink.rgb, ink.hi, fade * (wb ? .48 : .32), u * 5);
+      if (wb) {
+        var b = a.t / ink.dur;
+        drawPaintBlob(ctx, a.left + .22 * a.width, a.y, 26 + 34 * b, .3, 1.9,
+          ink.rgb, ink.hi, .24 * Math.sin(Math.PI * b), a.seed + 2 * b);
+      }
+    }
+
+    function paintArc(ctx, a, ink, state, pal) {
+      var spawn = a.kind === "spawn", count = a.braid ? 3 : 1;
+      var start = state.anchorVisible ? [state.anchorX, state.anchorY] : [28, state.H - 22];
+      for (var i = 0; i < count; i++) {
+        var u = (a.t - i * .045) / (spawn ? .56 : .44 + i * .03);
+        if (u < 0 || u >= 1) continue;
+        var spread = (i - (count - 1) / 2) * 55;
+        var path = [{ p0: start, m0: spawn ? [140,-220] : [180 + spread,-190 - i * 28],
+          p1: [a.x, a.y], m1: spawn ? [-160,-90] : [90,-110 + spread * .4] }];
+        var tint = i === 1 ? pal.ok : ink, points = [];
+        for (var j = 0; j <= 14; j++) {
+          var f = lerp(Math.max(0, u - .44), u, j / 14);
+          var pt = evalHermite2D(path, 1 - Math.pow(1 - f, 2.1));
+          if (count > 1) pt.y += 6 * Math.sin(4 * Math.PI * f + i * 2.1) * Math.sin(Math.PI * f);
+          points.push(pt);
+        }
+        var head = points[14], prev = points[13];
+        drawBrushTail(ctx, points, spawn ? 4.4 : 2.9, tint.rgb, tint.hi, .86, .25);
+        drawPaintBlob(ctx, head.x, head.y, spawn ? 5.6 : 3.6, Math.atan2(head.y - prev.y, head.x - prev.x),
+          1.24, tint.rgb, tint.hi, .94, a.t * 14);
+      }
+      if (spawn && a.t >= .56) {
+        var b = (a.t - .56) / .92, angle = a.seed + b * 6.9;
+        var dx = Math.cos(angle) * (5 + 6 * b), dy = Math.sin(angle) * (5 + 6 * b);
+        var alpha = Math.sin(Math.PI * b);
+        drawPaintBlob(ctx, a.x + dx, a.y + dy, 6 + 4 * b, angle, 1.25, ink.rgb, ink.hi, .72 * alpha, b * 5);
+        drawPaintBlob(ctx, a.x - dx, a.y - dy, 5 + 3 * b, -angle, 1.18, ink.hi, ink.rgb, .62 * alpha, 2 + b * 4);
+      }
+    }
+
     function createEngine(opts) {
       opts = opts || {};
       var d = opts.doc || (typeof doc !== "undefined" ? doc : (typeof document !== "undefined" ? document : null));
@@ -543,7 +602,7 @@
 
       var mql = opts.reducedMotionMedia || (win && win.matchMedia ? win.matchMedia("(prefers-reduced-motion: reduce)") : null);
       var reducedMotion = !!(mql && mql.matches);
-      var enabled = opts.enabled !== undefined ? !!opts.enabled : (typeof extraMotion !== "undefined" ? !!extraMotion : true);
+      var enabled = opts.enabled !== undefined ? !!opts.enabled : (typeof extraMotion !== "undefined" ? !!extraMotion : rt?.getAttribute("data-extra-motion") !== "off");
       var hidden = opts.hidden !== undefined ? !!opts.hidden : (!!(d && d.hidden) || (typeof shHidden !== "undefined" && !!shHidden));
       var returnSettleMs = typeof opts.returnSettleMs === "number" && opts.returnSettleMs >= 0 ? opts.returnSettleMs : 1500;
       var returnQuietUntil = 0;
@@ -582,6 +641,7 @@
         swayTrail: [],
         swayWeave: [],
         popIn: null,
+        arrivals: [],
         flights: [],
         impacts: [],
         popups: [],
@@ -620,7 +680,7 @@
 
       function hasActiveWork() {
         return state.runnerMode !== "idle" ||
-          state.flights.length > 0 ||
+          state.arrivals.length > 0 || state.flights.length > 0 ||
           state.impacts.length > 0 ||
           state.popups.length > 0 ||
           state.drops.length > 0 ||
@@ -629,7 +689,7 @@
       }
 
       function isHighFpsNeeded() {
-        return state.flights.length > 0 ||
+        return state.arrivals.length > 0 || state.flights.length > 0 ||
           state.impacts.length > 0 ||
           state.popups.length > 0 ||
           state.drops.length > 0 ||
@@ -695,6 +755,9 @@
       }
 
       function clearTransientParticles() {
+        state.arrivals.forEach(retireEntry);
+        state.arrivals.length = 0;
+        if (typeof ConvoScroll !== "undefined") ConvoScroll.finishGlide();
         state.flights.length = 0;
         state.impacts.length = 0;
         state.popups.length = 0;
@@ -734,26 +797,152 @@
         }
       }
 
+      // Revisions move keyed calls between live and completed turns. Seed on
+      // mount and remember recent identities even while motion is disabled.
+      var seen = new Map(), liveNodes = new WeakSet(), streamSegments = new Set(), streamStart = "", settledSegments = new Set(), settledEntry = "";
+      var rowSelector = ".wbupdate, .msg.user, .msg.fromlead, .mailline, .mail-notification, summary.au-row, .au-do-head, .au-hid.au-kind-subagent";
+      function queueEntry(row, play, fresh) {
+        var call = row.getAttribute("data-call");
+        var data = row.getAttribute("data-sumi");
+        var entry = row.closest && row.closest("[data-entry]");
+        var key = call ? "call:" + call : row.getAttribute("data-key") || row.getAttribute("data-au-row-key");
+        if (!key && row.hasAttribute("data-entry")) key = "entry:" + row.getAttribute("data-entry");
+        if (!key && entry) key = "entry:" + entry.getAttribute("data-entry") + ":" + (row.getAttribute("data-reply-seg") || data || "row");
+        if (row.hasAttribute("data-do-group")) {
+          var group = row.getAttribute("data-do-group"), list = row.parentNode && row.parentNode.parentNode;
+          key = "group:" + group;
+          // The Go anchor changes from live to the first RingTools entry.
+          // Its exact child calls retain their identities across that handoff.
+          if (list && list.querySelectorAll) list.querySelectorAll(".au-do-child[data-do-id]").forEach(function (li) {
+            if (li.getAttribute("data-do-id") !== group) return;
+            var child = li.querySelector(".au-row[data-call]");
+            if (child && seen.has("call:" + child.getAttribute("data-call"))) play = false;
+          });
+        }
+        // Content can change on finalization without a matching live snapshot.
+        // Keep observed segment indexes through an empty live tick, then bind
+        // them to exactly one finalized entry (including all its split rows).
+        // History scans seed identities only; only fresh deliveries may settle
+        // or abandon the handoff, even when motion itself is disabled.
+        if (row.hasAttribute("data-live-seg")) {
+          var start = row.getAttribute("data-live-start");
+          if (start && start !== streamStart) { streamSegments.clear(); streamStart = start; }
+          var liveSegment = row.getAttribute("data-live-seg");
+          key = "live:" + streamStart + ":" + liveSegment;
+          if (!seen.has(key)) streamSegments.add(liveSegment);
+        } else if (fresh && row.hasAttribute("data-reply-h") && !seen.has(key)) {
+          var replyEntry = entry && entry.getAttribute("data-entry");
+          if (streamSegments.size && replyEntry !== settledEntry) {
+            settledEntry = replyEntry;
+            settledSegments = new Set(streamSegments);
+            streamSegments.clear();
+          }
+          if (replyEntry && replyEntry === settledEntry &&
+              settledSegments.has(row.getAttribute("data-reply-seg"))) play = false;
+        } else if (fresh && row.matches(".msg.user") && !seen.has(key)) {
+          // A new turn cannot inherit an abandoned streaming handoff.
+          streamSegments.clear();
+        }
+        if (key) {
+          if (seen.has(key)) {
+            seen.set(key, row);
+            // Handoff can replace the element while a stroke is in flight.
+            state.arrivals.forEach(function (a) { if (a.key === key) a.row = row; });
+            return;
+          }
+          seen.set(key, row);
+          // Retain every mounted identity, even large live tool gaps. Only
+          // detached rows leave the recent tail; mounted rerenders never replay.
+          if (seen.size > 512) seen.forEach(function (node, id) {
+            if (seen.size > 512 && node.isConnected === false) seen.delete(id);
+          });
+        } else {
+          if (liveNodes.has(row)) return;
+          liveNodes.add(row);
+        }
+        if (!play) return;
+        var kind = data || (row.matches(".wbupdate") ? "wb" : row.matches(".user") ? "user" :
+          row.matches(".fromlead") ? "lead" : row.matches(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :
+          row.matches(".mailline, .mail-notification") ? (row.matches(".sent") ? "send" : "recv") : "tool");
+        var ink = sumi[kind] || (kind === "recv" || kind === "send" ? sumi.mail : sumi.tool);
+        var a = { row: row, key: key, kind: kind, ink: ink, t: 0, seed: rng() * 6,
+          reverse: kind === "user" || kind === "recv", braid: kind === "wsdo" || row.hasAttribute("data-do-inner") };
+        if (kind === "user" || kind === "lead") {
+          // Clip the paint, never animate the row's measured height.
+          if (row.animate) a.reveal = row.animate([
+            { opacity: 0, clipPath: "inset(92% 0 0)" },
+            { opacity: 1, clipPath: "inset(0 0 0)" }
+          ], { duration: 340, easing: "cubic-bezier(.22,1,.36,1)" });
+          if (typeof ConvoScroll !== "undefined") ConvoScroll.glideToBottom();
+        }
+        if (state.arrivals.length >= 12) retireEntry(state.arrivals.shift());
+        state.arrivals.push(a);
+      }
+
+      function retireEntry(a) {
+        if (a.reveal) a.reveal.cancel();
+        if (a.flash) a.flash.classList.remove("d-motion-tok-flash");
+      }
+
+      function syncEntries(roots, animate) {
+        var play = animate && canAnimate() && !isReturnSettling(nowFn()) &&
+          (typeof ConvoScroll === "undefined" || ConvoScroll.following());
+        roots.forEach(function (root) {
+          if (!root || !root.querySelectorAll) return;
+          if (root.matches && root.matches(rowSelector)) queueEntry(root, play, animate);
+          root.querySelectorAll(rowSelector).forEach(function (row) { queueEntry(row, play, animate); });
+        });
+        if (state.arrivals.length) {
+          if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
+          ensureLoop();
+        }
+      }
+
+      function measureEntries(base) {
+        state.arrivals.forEach(function (a) {
+          var row = a.row;
+          if (!row.isConnected) { a.visible = false; return; }
+          var badge = a.ink === sumi.tool && (row.querySelector(".au-tok:not(:empty)") || row.querySelector(".au-dur:not(:empty)"));
+          var rect = (badge || row).getBoundingClientRect();
+          a.left = rect.left - base.left;
+          a.width = rect.width;
+          var top = rect.top - base.top, bottom = top + rect.height;
+          a.visible = rect.width > 0 && rect.height > 0 && top < base.height && bottom > 0;
+          a.y = (Math.max(0, top) + Math.min(base.height, bottom)) / 2;
+          a.x = a.left + (badge ? rect.width / 2 : a.kind === "spawn" ? 23 : rect.width - 34);
+          a.badge = badge;
+        });
+      }
+
+      function stepEntries(dt, pal) {
+        for (var i = state.arrivals.length - 1; i >= 0; i--) {
+          var a = state.arrivals[i];
+          a.t += dt;
+          if (a.t >= a.ink.dur || !a.row.isConnected) {
+            retireEntry(a);
+            state.arrivals.splice(i, 1);
+            continue;
+          }
+          if (a.ink !== sumi.tool || a.t < .44 || a.landed) continue;
+          a.landed = true;
+          if (!a.visible) continue;
+          state.impacts.push({ kind: "okring", entry: a, t: 0, dur: .48 });
+          if (a.badge) {
+            a.flash = a.badge;
+            a.flash.classList.add("d-motion-tok-flash");
+            var label = a.flash.textContent.trim();
+            if (label[0] === "+") state.popups.push({ text: label, entry: a, t: 0, dur: .95, hex: pal.ok.hex });
+          }
+        }
+      }
+
       function findLiveRegion() {
         return opts.convlive || (d && d.getElementById("r-convlive")) || null;
       }
 
       function findTargetTokenEl() {
-        var liveReg = findLiveRegion();
-        if (liveReg && liveReg.querySelector) {
-          var liveTok = liveReg.querySelector(".d-turn-live [data-conv-turn-tokens]") || liveReg.querySelector("[data-conv-turn-tokens]");
-          if (liveTok) return { el: liveTok, fallbackEdge: false };
-          var liveSum = liveReg.querySelector("[data-conv-turn-summary]");
-          if (liveSum) return { el: liveSum, fallbackEdge: true };
-        }
-        // When a turn just completed and moved from #r-convlive to #r-entries, converge on the newest turn summary.
-        if (convoEl && convoEl.querySelectorAll) {
-          var allToks = convoEl.querySelectorAll("[data-conv-turn-tokens]");
-          if (allToks.length) return { el: allToks[allToks.length - 1], fallbackEdge: false };
-          var allSums = convoEl.querySelectorAll("[data-conv-turn-summary]");
-          if (allSums.length) return { el: allSums[allSums.length - 1], fallbackEdge: true };
-        }
-        return null;
+        var rows = convoEl && convoEl.querySelectorAll ? convoEl.querySelectorAll("[data-conv-turn] .turn-tok") : [];
+        return rows.length ? { el: rows[rows.length - 1], fallbackEdge: false } : null;
       }
 
       // Single batched DOM measurement pass (reads only, zero interleaved writes).
@@ -773,6 +962,8 @@
         var anchorRect = spinEl && spinEl.getBoundingClientRect ? spinEl.getBoundingClientRect() : (actEl && actEl.getBoundingClientRect ? actEl.getBoundingClientRect() : null);
         var tgt = findTargetTokenEl();
         var tgtRect = tgt && tgt.el && tgt.el.getBoundingClientRect ? tgt.el.getBoundingClientRect() : null;
+
+        measureEntries(baseRect);
 
         // Apply canvas backing resize only when dimensions changed.
         if (w > 0 && h > 0 && (state.W !== w || state.H !== h || state.dpr !== dpr)) {
@@ -814,7 +1005,6 @@
         if (isReturnSettling(nowFn())) return;
         var cls = mode === "fail" ? "d-motion-tok-shake" : "d-motion-tok-flash";
         activeTokEl.classList.remove("d-motion-tok-flash", "d-motion-tok-shake");
-        if (typeof activeTokEl.offsetWidth === "number") { void activeTokEl.offsetWidth; }
         activeTokEl.classList.add(cls);
         var el = activeTokEl;
         if (pulseTimer) { clearTimeout(pulseTimer); pulseTimer = 0; }
@@ -941,6 +1131,7 @@
 
       function stepSim(dt) {
         var pal = getPalette();
+        stepEntries(dt, pal);
         if (state.runnerMode === "thinking" || state.runnerMode === "sway") {
           state.runnerT += dt;
           var regKey = state.runnerMode === "thinking" ? "thinking" : "tool";
@@ -961,7 +1152,7 @@
           var u = clamp(fl.t / fl.dur, 0, 1);
           var s = fl.mode === "fail" ? warpFail(u) : warpTension(u);
           var pos = evalHermite2D(fl.prof.segs, s);
-          // Smoothly track any live target X/Y shift (e.g., [data-conv-turn-fails] appearing or scroll).
+          // Smoothly track target shifts as footer metadata or the scroll offset changes.
           var shiftW = s * s;
           var px = pos.x + (state.targetX - fl.prof.origTx) * shiftW;
           var py = pos.y + (state.targetY - fl.prof.origTy) * shiftW;
@@ -1065,6 +1256,12 @@
           }
         }
 
+        state.arrivals.forEach(function (a) {
+          if (!a.visible) return;
+          if (a.ink.width) paintSweep(ctx, a, a.ink);
+          else paintArc(ctx, a, a.ink, state, pal);
+        });
+
         // 3. Active OK/FAIL flights
         for (var fi = 0; fi < state.flights.length; fi++) {
           var fl = state.flights[fi];
@@ -1098,6 +1295,10 @@
         // 4. Impacts (OK absorption ring / FAIL compact splat)
         for (var ii = 0; ii < state.impacts.length; ii++) {
           var imp = state.impacts[ii];
+          if (imp.entry) {
+            if (!imp.entry.visible) continue;
+            imp.x = imp.entry.x; imp.y = imp.entry.y;
+          }
           var iu = clamp(imp.t / imp.dur, 0, 1);
           if (imp.kind === "okring") {
             var rOut = 4 + 17 * (1 - Math.pow(1 - iu, 2.4));
@@ -1140,6 +1341,10 @@
         // 6. RPG floating "+m" damage-number popups
         for (var pi = 0; pi < state.popups.length; pi++) {
           var pop = state.popups[pi];
+          if (pop.entry) {
+            if (!pop.entry.visible) continue;
+            pop.x = pop.entry.x; pop.y = pop.entry.y;
+          }
           var pu = clamp(pop.t / pop.dur, 0, 1);
           var riseY = pop.y - (8 + 20 * (1 - Math.pow(1 - pu, 2.2)));
           var popAlpha = pu < 0.14 ? (pu / 0.14) : (pu > 0.62 ? clamp(1 - (pu - 0.62) / 0.38, 0, 1) : 1);
@@ -1235,19 +1440,7 @@
       }
 
       function readExactTurnTokens(clive) {
-        if (!clive) return 0;
-        var tokEl = clive.querySelector ? clive.querySelector("[data-conv-turn-tokens]") : null;
-        if (tokEl) {
-          if (tokEl.getAttribute("data-estimated") === "1") return 0;
-          var dtAttr = tokEl.getAttribute("data-tokens");
-          if (dtAttr !== null && dtAttr !== "") return Math.max(0, parseInt(dtAttr, 10) || 0);
-        }
-        // Fallback to additive data-turn-tokens on .clive (exact Lead.TurnAddedTokens, 0 when estimated/absent).
-        if (!tokEl || tokEl.getAttribute("data-estimated") !== "1") {
-          var raw = clive.getAttribute("data-turn-tokens");
-          if (raw !== null && raw !== "") return Math.max(0, parseInt(raw, 10) || 0);
-        }
-        return 0;
+        return clive ? Math.max(0, parseInt(clive.getAttribute("data-turn-tokens") || "0", 10) || 0) : 0;
       }
 
       function observe(snap) {
@@ -1294,7 +1487,7 @@
           completedCount = totalDelta;
           var tokenDelta = exactTokens > lastExactTokens ? (exactTokens - lastExactTokens) : 0;
           if (exactTokens > lastExactTokens) lastExactTokens = exactTokens;
-          if (totalDelta > 0) {
+          if (totalDelta > 0 && !snap.hasRows) {
             var launchCat = lastTool ? classifyTool(lastTool) : (state.catId !== "thinking" ? state.catId : classifyTool(tool));
             var count = Math.min(3, totalDelta);
             // Explicit flight list: oks first, then fails; truncation keeps at least one of each kind present.
@@ -1369,6 +1562,7 @@
           turn: clive.getAttribute("data-turn") || "",
           exactTokens: readExactTurnTokens(clive),
           activityAt: parseInt(clive.getAttribute("data-activity-at") || "0", 10) || 0,
+          hasRows: !!clive.querySelector("summary.au-row"),
           hasActivity: !!(clive.querySelector && clive.querySelector(".activity"))
         });
       }
@@ -1457,11 +1651,14 @@
       }
       if (mql && mql.addEventListener) mql.addEventListener("change", handleReducedMotionChange);
 
+      function seedHistory() { syncEntries([convoEl], false); }
+      if (d && d.addEventListener) d.addEventListener("ws-history-page", seedHistory);
       function destroy() {
         clearStaleTimer();
         if (pulseTimer) { clearTimeout(pulseTimer); pulseTimer = 0; }
         stopAllMotion();
         if (d && d.removeEventListener) {
+          d.removeEventListener("ws-history-page", seedHistory);
           d.removeEventListener("ws-extra-motion", handleExtraMotionEvent);
           d.removeEventListener("visibilitychange", handleVisibilityEvent);
           d.removeEventListener("ws-page-visibility", handleVisibilityEvent);
@@ -1472,7 +1669,9 @@
         else if (canvas && canvas.parentNode && !opts.canvas) canvas.parentNode.removeChild(canvas);
       }
 
+      syncEntries([convoEl], false);
       return {
+        syncEntries: syncEntries,
         observe: observe,
         syncFromDOM: syncFromDOM,
         setEnabled: setEnabled,
@@ -1498,6 +1697,7 @@
             rafId: rafId,
             runnerMode: state.runnerMode,
             catId: state.catId,
+            arrivals: state.arrivals.map(function (a) { return a.kind; }),
             flights: state.flights.length,
             impacts: state.impacts.length,
             popups: state.popups.slice(),
@@ -1568,11 +1768,15 @@
       if (jTok) WsJank.end(jTok);
     }
   }
-  function convMotionSync() {
+  function convMotionSync(name, rows) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("convMotion", "convMotionSync") : null;
     try {
       var eng = convMotionInit();
-      if (eng) eng.syncFromDOM();
+      if (eng) {
+        eng.syncFromDOM();
+        if (name === "entries") eng.syncEntries(rows || [], !(typeof swapping !== "undefined" && swapping));
+        if (name === "convlive") eng.syncEntries([doc.getElementById("r-convlive")], !(typeof swapping !== "undefined" && swapping));
+      }
     } finally {
       if (jTok) WsJank.end(jTok);
     }

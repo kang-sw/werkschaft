@@ -441,8 +441,8 @@ func lockWorktreePoolWithMeta(ctx context.Context, runner wsgit.Runner, root, to
 	return func() { once.Do(func() { wsgit.ClearLockHolderMeta(lockPath, token); _ = fl.Unlock() }) }, nil
 }
 
-// acquireWorktree reserves the branch under the pool lock, then materializes
-// and publishes under the continuous per-worktree flock only.
+// acquireWorktree discovers under the pool lock and reserves the branch under
+// the repo transaction, then materializes and publishes under the checkout flock.
 func acquireWorktree(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue, parentKey string, mint func(string) (string, error)) (worktreeAcquireResult, error) {
 	return acquireWorktreeWith(waitCtx, runner, env, root, base, targetBranch, profile, poolConfigValue, parentKey, mint, nil, nil)
 }
@@ -455,7 +455,7 @@ type worktreeExecFenceFunc func(target string) (func(), error)
 var afterWorktreeClaim func(path string)
 
 type worktreeAcquireOptions struct {
-	ReleaseRepoTx    func()
+	RepoTxReleased   func()
 	PoolLockMeta     wsgit.LockHolderMeta
 	Busy             worktreeBusyFunc
 	InspectOccupancy func(context.Context, string) ([]string, error)

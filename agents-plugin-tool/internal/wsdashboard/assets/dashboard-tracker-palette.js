@@ -355,6 +355,8 @@
     window.WsExtChatHost = { openRegister: tkApi.openRegister, closeStore: tkApi.closeStore, height: drMax };
   }
   function tkSearch() {
+    sessionAuxiliaryReady("tracker", tkReload, true);
+    if (!tkApi && !tkBusy) tkReload();
     shCommandRoute({ key: "cmd-k", mode: "open" });
   }
   function trackerStart() {
@@ -362,7 +364,7 @@
     if (!window.WsTracker || !window.fetch) return;
     // A frame the shell opens later revalidates this frame's answers (tkLent).
     window.wsTrackerAnswer = function (id) { return tkAnswers[id] || null; };
-    tkReload();
+    if (sessionAuxiliaryReady("tracker", tkReload, false)) tkReload();
   }
   // trackerNudge handles the stream's tracker event: a revision other than
   // the last one handled reloads. While a reload runs (the page load's, which
@@ -374,6 +376,7 @@
   // holds, so an unchanged store answers it with 304s.
   function trackerNudge(rev) {
     if ((typeof compact !== "undefined" && compact) || !window.WsTracker || !window.fetch) return;
+    if (!sessionAuxiliaryReady("tracker", tkReload, false)) return;
     if (tkBusy) { tkNudgedRev = rev; return; }
     if (rev === tkLastRev) return;
     tkLastRev = rev;

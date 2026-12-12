@@ -358,22 +358,7 @@ func (act *activityState) setPhase(phase string, at int64) {
 // retain keeps every running agent (up to RunningAgentCap, least recently
 // updated dropped first) and the FinishedAgentCap most recently finished.
 func (st *State) retain() {
-	identities := make([]Agent, 0, len(st.agents))
-	for _, a := range st.agents {
-		identities = append(identities, Agent{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind})
-		if a.kind == AgentKindPi && a.replyID != "" {
-			if st.spawnReplies == nil {
-				st.spawnReplies = map[string]string{}
-			}
-			st.spawnReplies[a.replyID] = a.id
-		}
-	}
-	for i, j := range spawnAgentTargets(identities, st.spawnAliases) {
-		if st.spawnAliases == nil {
-			st.spawnAliases = map[string]string{}
-		}
-		st.spawnAliases[identities[i].ID] = identities[j].ID
-	}
+	st.refreshSpawnAliases()
 	groups := make(map[string][]*agentState, len(st.agents))
 	for _, a := range st.agents {
 		id := a.id
@@ -1037,4 +1022,23 @@ func (st *State) TurnTelemetry() TurnTelemetry {
 		}
 	}
 	return out
+}
+
+func (st *State) refreshSpawnAliases() {
+	identities := make([]Agent, 0, len(st.agents))
+	for _, a := range st.agents {
+		identities = append(identities, Agent{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind})
+		if a.kind == AgentKindPi && a.replyID != "" {
+			if st.spawnReplies == nil {
+				st.spawnReplies = map[string]string{}
+			}
+			st.spawnReplies[a.replyID] = a.id
+		}
+	}
+	for i, j := range spawnAgentTargets(identities, st.spawnAliases) {
+		if st.spawnAliases == nil {
+			st.spawnAliases = map[string]string{}
+		}
+		st.spawnAliases[identities[i].ID] = identities[j].ID
+	}
 }

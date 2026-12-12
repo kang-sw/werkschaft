@@ -609,10 +609,12 @@ func TestRailScript(t *testing.T) {
 // slash command selection), the board answers, the chips, the board mentions, the open details, the
 // tab, the notice, and a virtual clock.
 const railDraftPrelude = `
+// This fixture has one renderer; Node's host BroadcastChannel is not a peer.
+var BroadcastChannel = undefined;
 var now = 0, timers = [], tid = 0;
 function setTimeout(fn, ms) { var id = ++tid; timers.push({ id: id, at: now + (ms || 0), fn: fn }); return id; }
 function clearTimeout(id) { timers = timers.filter(function (t) { return t.id !== id; }); }
-function advance(ms) { now += ms; var due = timers.filter(function (t) { return t.at <= now; }); timers = timers.filter(function (t) { return t.at > now; }); due.forEach(function (t) { t.fn(); }); }
+function advance(ms) { now += ms; var due = timers.filter(function (t) { return t.at <= now; }); timers = timers.filter(function (t) { return t.at > now; }); return Promise.all(due.map(function (t) { return t.fn(); })); }
 var listeners = {}, winListeners = {};
 var doc = { hidden: false, addEventListener: function (t, fn) { listeners[t] = fn; } };
 window.addEventListener = function (t, fn) { winListeners[t] = fn; };
@@ -671,8 +673,13 @@ func TestRailDraftRestore(t *testing.T) {
 	src := string(data)
 	block := selectionDraftSource(t)
 	runNode(t, "draft restore", selectionCodecSource(t)+railJSHarness+string(rail)+railDraftPrelude+composerFunc(t, src, "validCloseRequests")+boardBoxSrc(t, src)+block+`
-draftLoaded = true;
+var finished = false;
+process.once("beforeExit", function () {
+  if (!finished) { console.error("draft restore did not complete"); process.exitCode = 1; }
+});
 var outbox = [];
+(async function () {
+draftLoaded = true;
 // type, pick, open, and switch tab; the debounce saves it
 ctext.value = "hi @bob see [Image #1] and [Image #2] end";
 ctext.selectionStart = ctext.selectionEnd = 6;
@@ -687,10 +694,14 @@ openState = { "rended:/w": true, "gone": false };
 grid.setAttribute("data-tab", "board");
 listeners.input();
 check("nothing saved before the debounce", railStore.load("ws.dashboard.draft.sess1"), null);
-advance(400);
+var pendingSave = advance(400);
+check("the debounce starts an asynchronous save", !!draftWrite, true);
+check("the debounce has not synchronously written", railStore.load("ws.dashboard.draft.sess1"), null);
+check("the guard asks while saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
+check("missing bytes keep the completed save unsaved", await pendingSave, [false]);
 var saved = JSON.parse(railStore.load("ws.dashboard.draft.sess1"));
 check("the saved draft", [saved.text, saved.mentions, saved.sel, saved.refs, saved.lost, saved.open, saved.tab],
-  [ctext.value, [{ start: 3, end: 7, text: "@bob" }], [6, 6], [{ ref: "00aa-1.png", name: "a.png", n: 1 }], [2], { "rended:/w": true }, "board"]);
+  [ctext.value, [{ start: 3, end: 7, text: "@bob" }], [6, 6], [{ id: "ref:00aa-1.png", ref: "00aa-1.png", name: "a.png", n: 1 }], [2], { "rended:/w": true }, "board"]);
 check("the saved board mentions", saved.bmentions, [{ topic: "plan", id: "3", entry: "e7", text: "picked text" }]);
 check("the saved close requests", saved.closeRequests, [{ topic: "gone", reason: "", voiceInput: false }, { topic: "plan", reason: "done", voiceInput: false }]);
 check("the saved web picks", [saved.wpicks, saved.wconsoles], [[{ url: "http://localhost:5173/", selector: "#a", text: "A" }], [{ url: "http://localhost:5173/", lines: ["e1"] }]]);
@@ -709,8 +720,19 @@ check("mentions, selection, the reference image", [mentions, [ctext.selectionSta
 check("answers, chips, open details, tab", [boardAnswers, Object.keys(chips), items["3"].answer, openState, grid.getAttribute("data-tab")],
   [{ "3": { answer: "yes" }, "topic:2": { note: "keep it" } }, ["3"], "yes", { "rended:/w": true }, "board"]);
 check("the restore says a pasted image was not kept", notes, ["js.draft.imgslost:1"]);
-check("no guard once only reference images are held", (function () { var e = { preventDefault: function () {} }; return winListeners.beforeunload(e); })(), undefined);
 check("the restore itself saved nothing", timers.length, 0);
+// Save the restored reference-only editor through its real input debounce.
+var beforeReferenceSave = railStore.load("ws.dashboard.draft.sess1");
+listeners.input();
+check("reference-only input does not synchronously save", railStore.load("ws.dashboard.draft.sess1"), beforeReferenceSave);
+pendingSave = advance(400);
+check("the guard asks while the restored editor is saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
+check("the reference-only debounce completes successfully", await pendingSave, [true]);
+check("no guard after reference-only save completes", (function () {
+  var prevented = false, e = { preventDefault: function () { prevented = true; } };
+  winListeners.beforeunload(e);
+  return [prevented, e.returnValue];
+})(), [false, undefined]);
 
 // a typed composer is not overwritten by a later restore
 ctext.value = "typed"; restoreDraft(draftStore.load(rid));
@@ -720,7 +742,10 @@ check("a non-empty composer keeps its text", ctext.value, "typed");
 closeRequests = [];
 ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
 cmdSel = { name: "compact", args: "keep the plan" };
-listeners.input(); advance(400);
+var beforeCommandSave = railStore.load("ws.dashboard.draft.sess1");
+listeners.input();
+check("the command is not saved synchronously", railStore.load("ws.dashboard.draft.sess1"), beforeCommandSave);
+check("the command debounce completes successfully", await advance(400), [true]);
 check("the saved command", JSON.parse(railStore.load("ws.dashboard.draft.sess1")).cmd, { name: "compact", args: "keep the plan" });
 cmdSel = null; restoreDraft(draftStore.load(rid));
 check("the command comes back as the selection", cmdSel, { name: "compact", args: "keep the plan" });
@@ -732,7 +757,8 @@ cmdSel = null;
 ctext.value = ""; imgs = [{ n: 1, name: "a.png", ref: "00aa-1.png" }, { n: 2, name: "pasted.png", data: "xx" }, { n: 3, name: "p2.png", data: "yy" }];
 chips = { "4": { id: "4", answer: "", note: "see [Image #1] and [Image #2]" } };
 boardAnswers = { "4": { note: "see [Image #1] and [Image #2]", noteOpen: true }, "t:plan": { note: "[Image #3] look", noteOpen: true } };
-notes = []; listeners.input(); advance(400);
+notes = []; listeners.input();
+check("the board debounce reports missing bytes", await advance(400), [false]);
 ctext.value = ""; imgs = []; chips = {}; items = {}; boardAnswers = {};
 restoreDraft(draftStore.load(rid));
 check("lost markers leave the notes and the chip", [boardAnswers["4"].note, boardAnswers["t:plan"].note, chips["4"].note], ["see [Image #1] and ", "look", "see [Image #1] and "]);
@@ -743,10 +769,17 @@ ctext.value = ""; imgs = []; chips = {}; items = {}; boardAnswers = {};
 // a send clears the draft; what is left is saved again as the next draft
 closeRequests = [];
 ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
-saveDraft();
-check("cleared at once", railStore.load("ws.dashboard.draft.sess1"), null);
-advance(400);
+var beforeClear = railStore.load("ws.dashboard.draft.sess1");
+var clearing = saveDraft();
+check("clearing is not a synchronous write", railStore.load("ws.dashboard.draft.sess1"), beforeClear);
+check("clearing the draft completes successfully", await clearing, true);
+check("cleared when the save completes", railStore.load("ws.dashboard.draft.sess1"), null);
 check("an empty page saves no draft", [railStore.load("ws.dashboard.draft.sess1"), railStore.load("ws.dashboard.drafts")], [null, null]);
 if (bad.length) console.log(bad.join("\n"));
+})().then(function () { finished = true; }, function (error) {
+  finished = true;
+  console.error(error);
+  process.exitCode = 1;
+});
 `)
 }

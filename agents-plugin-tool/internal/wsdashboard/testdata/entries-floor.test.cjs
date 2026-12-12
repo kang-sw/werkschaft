@@ -182,8 +182,7 @@ function parse(html) {
   return new Node(tag[1], attrs);
 }
 const plain = key => '<div class="convrow" data-entry="' + key + '"></div>';
-const absorbed = key => '<span hidden data-entry="' + key + '" data-turn-absorbed="1"></span>';
-const summary = (key, closing) => '<details class="toolsline d-turn" data-conv-turn="1" data-entry="' + key + '" data-turn-key="' + closing + '" data-turn-rev="1"></details>';
+const footer = key => '<details class="turnline" data-conv-turn="1" data-entry="' + key + '"></details>';
 function rowsInput(order, html) { return { shell: 'shell', order, rows: Object.fromEntries(order.map(key => [key, { html: html(key) }])) }; }
 
 function realHarness(box) {
@@ -216,55 +215,20 @@ function midTurnBox() {
   box.appendChild(new Node('div', { class: 'turnline', 'data-entry': k(49) }));
   return box;
 }
-// completed is the window once the turn completed: its summary stands at its
-// first row r020 (closing r049), its other rows are absorbed markers.
-function completed(order) {
-  return rowsInput(order, key => {
-    if (key === k(5)) return summary(key, k(10));
-    if (key === k(20)) return summary(key, k(49));
-    if ((key > k(5) && key <= k(10)) || (key > k(20) && key <= k(49))) return absorbed(key);
-    return plain(key);
-  });
-}
-function assertTurnKept(box, tail) {
-  assert.deepEqual(box.children.map(c => c.getAttribute('data-entry')), [k(20)].concat(range(26, tail)),
-    'the summary under the floor comes in; the floor leaves r021..r025 and the older turn r005 out');
-  const sum = box.children[0];
-  assert.equal(sum.tagName, 'DETAILS');
-  assert.equal(sum.getAttribute('data-turn-key'), k(49));
-  assert.equal(sum.hasAttribute('hidden'), false, 'the turn shows its summary');
-  assert.equal(box.querySelectorAll('[data-turn-key]').length, 1, 'one summary per turn');
-  range(26, 50).forEach(key => assert.equal(box.children.find(c => c.getAttribute('data-entry') === key).hasAttribute('hidden'), true, key + ' folds into the summary'));
-}
-
-test('a turn straddling the floor keeps its summary when it completes (delta window)', () => {
-  const box = midTurnBox();
-  const ctx = realHarness(box);
-  const base = rowsInput(range(0, 50), key => (key === k(49) ? '<div class="turnline" data-entry="' + key + '"></div>' : plain(key)));
-  const next = completed(range(0, 50));
-  next.rows[k(49)] = base.rows[k(49)];
-  ctx.mergeEntriesRegion({}, next, false, base);
-  assertTurnKept(box, 50);
+function completed(order) { return rowsInput(order, key => key === k(49) ? footer(key) : plain(key)); }
+for (const mode of ["delta", "full"]) test(`flat completion respects the history floor (${mode})`, () => {
+  const box = midTurnBox(), ctx = realHarness(box);
+  const base = rowsInput(range(0, 50), plain), next = completed(mode === "delta" ? range(0, 50) : range(1, 51));
+  ctx.mergeEntriesRegion({ querySelector: () => null }, next, false, base);
+  assert.deepEqual(box.children.map(c => c.getAttribute("data-entry")), range(26, mode === "delta" ? 50 : 51));
+  assert.equal(box.querySelectorAll("[data-conv-turn]").length, 1);
+  assert.equal(box.children.find(c => c.getAttribute("data-entry") === k(49)).hasAttribute("hidden"), false);
 });
-
-test('a turn straddling the floor keeps its summary when it completes (full window)', () => {
-  const box = midTurnBox();
-  const ctx = realHarness(box);
-  const next = completed(range(1, 51));
-  next.rows[k(49)] = { html: '<div class="turnline" data-entry="' + k(49) + '"></div>' };
-  ctx.mergeEntriesRegion({ querySelector: () => null }, next, true, rowsInput(range(0, 50), plain));
-  assertTurnKept(box, 51);
-});
-
-test('underFloor: a row under the floor stays out unless its turn closes at or above it', () => {
-  const ctx = realHarness(new Node('div'));
-  assert.equal(ctx.underFloor(k(3), plain(k(3)), ''), false, 'no floor');
-  assert.equal(ctx.underFloor(k(30), plain(k(30)), k(26)), false, 'at or above the floor');
-  assert.equal(ctx.underFloor(k(3), plain(k(3)), k(26)), true);
-  assert.equal(ctx.underFloor(k(20), summary(k(20), k(26)), k(26)), false, 'closing at the floor');
-  assert.equal(ctx.underFloor(k(5), summary(k(5), k(10)), k(26)), true, 'closing under the floor');
-  assert.equal(ctx.underFloor(k(20), parse(summary(k(20), k(40))), k(26)), false, 'a node reads its attribute');
-  assert.equal(ctx.underFloor(k(3), '<div data-entry="r003"><i data-turn-key="r040"></i></div>', k(26)), true, 'only the row\'s own tag counts');
+test("underFloor has no turn-summary exemption", () => {
+  const ctx = realHarness(new Node("div"));
+  assert.equal(ctx.underFloor(k(3), footer(k(3)), ""), false);
+  assert.equal(ctx.underFloor(k(3), footer(k(3)), k(26)), true);
+  assert.equal(ctx.underFloor(k(26), footer(k(26)), k(26)), false);
 });
 
 test('entry soft cap reclaims synchronously on user re-pin, then stays bounded', () => {

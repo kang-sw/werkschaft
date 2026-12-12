@@ -16,8 +16,11 @@
     if (!pack || pack.renderer !== "vrm") {
       return { ok: false, reasonKey: "js.settings.companion.open_studio_disabled_non_vrm" };
     }
+    if (pack.id === "default" || pack.builtin === true || pack.source === "builtin" || pack.source === "embedded") {
+      return { ok: false, reasonKey: "js.settings.companion.open_studio_disabled_builtin" };
+    }
     if (pack.origin && pack.origin.kind && pack.origin.kind !== "local") {
-      return { ok: false, reasonKey: "js.settings.companion.open_studio_disabled_remote" };
+      return { ok: true, reasonKey: "js.settings.companion.open_studio_readonly_tip" };
     }
     return { ok: true, reasonKey: "" };
   }
@@ -244,14 +247,14 @@
       );
       studioBtn.prepend(ctx.svgIcon("l-external-link"));
       studioBtn.disabled = !studioElig.ok;
-      studioBtn.title = ctx.tr(studioElig.ok ? "js.settings.companion.open_studio_tip" : studioElig.reasonKey);
+      studioBtn.title = ctx.tr(studioElig.reasonKey || "js.settings.companion.open_studio_tip", active.id);
       studioBtn.dataset.companionOpenStudio = active.id || "";
       var studioSmBtn = ctx.button("cs-btn sm ghost", ctx.tr("js.settings.companion.open_studio_sm"), function () {
         if (!studioElig.ok) return;
         window.open("/companion/studio?pack=" + encodeURIComponent(active.id) + "&tab=sm", "_blank", "noopener");
       });
       studioSmBtn.disabled = !studioElig.ok;
-      studioSmBtn.title = ctx.tr(studioElig.ok ? "js.settings.companion.open_studio_sm_tip" : studioElig.reasonKey);
+      studioSmBtn.title = ctx.tr(studioElig.reasonKey || "js.settings.companion.open_studio_sm_tip", active.id);
       studioSmBtn.dataset.companionOpenStudioSm = active.id || "";
       heroRight.append(studioBtn, studioSmBtn);
 

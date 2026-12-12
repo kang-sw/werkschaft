@@ -75,6 +75,8 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 	}
 	_, cv.Running, cv.Generating = splitBatches(lead.Batches)
 	cv.ToolGap = lead.ToolGap
+	var toolBytes, replyBytes int64
+	var previousDo map[string]string
 	for _, r := range ring {
 		atRFC := ""
 		if !r.At.IsZero() {
@@ -116,11 +118,33 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 			}
 			e.suppressPeerLeadBadge = e.suppressPeerLeadBadge || (r.Direction == wslive.MailSent && !e.PeerLinked)
 		}
+
+		switch r.Kind {
+		case wslive.RingTools:
+			if r.Tools != nil {
+				toolBytes += int64(max(r.Tools.InBytes, 0)) + int64(max(r.Tools.OutBytes, 0))
+			}
+			e.DoAnchors = doAnchors(r.Tools, e.Key, previousDo)
+			previousDo = e.DoAnchors
+		case wslive.RingReply:
+			replyBytes += int64(len(r.Text))
+		case wslive.RingTurn:
+			e.TurnTok = r.AddedTokens
+			if e.TurnTok <= 0 {
+				e.TurnTok = estTurnTokens(toolBytes, replyBytes)
+				e.TurnTokEst = e.TurnTok > 0
+			}
+			toolBytes, replyBytes, previousDo = 0, 0, nil
+		}
 		cv.Entries = append(cv.Entries, e)
 	}
 	linkMailWakes(cv.Entries, self.ReplyID)
 	collapseBoardNudges(cv.Entries)
-	cv.LiveTurnSummary = groupTurnSummaries(lead, cv.Entries)
+	// A stale idle snapshot gap must not reappear after the completed turn.
+	if leadTurnRunning(lead) && lead.ToolGap != nil {
+		ctx := makeAuditToolsCtx("", 0, "", lead.ToolGap, doAnchors(lead.ToolGap, "live", previousDo))
+		cv.LiveTools = &ctx
+	}
 	return cv
 }
 

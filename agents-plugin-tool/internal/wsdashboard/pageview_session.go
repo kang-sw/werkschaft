@@ -151,22 +151,9 @@ type ConvEntry struct {
 	// ExecNotice is set when a background_exit wake or a legacy user entry
 	// parses strictly as a hosted ws/exec completion or user-stop notice.
 	ExecNotice *ExecNoticeView
-	// TurnSummary anchors a collapsed turn tool summary at the first RingTools
-	// entry of a turn span (or orphan tool span).
-	TurnSummary *TurnSummaryView
-	// TurnAbsorbed marks subsequent RingTools and closing RingTurn entries
-	// absorbed into their turn's TurnSummary anchor.
-	TurnAbsorbed bool
-	// TurnLiveAbsorbed marks flushed open-span RingTools currently aggregated
-	// into ConversationView.LiveTurnSummary while the turn is running.
-	TurnLiveAbsorbed bool
-	// TurnReasoningOnly marks a closing RingTurn whose .turnline was replaced
-	// by the span's TurnSummary while its .turn-with-summary reasoning host
-	// stays at turn-end position.
-	TurnReasoningOnly bool
-	// TurnPlain is the hidden summary of a completed turn that ran no tool.
-	// It rides the closing turn entry and names the replies it folds.
-	TurnPlain *TurnSummaryView
+	TurnTok    int64
+	TurnTokEst bool
+	DoAnchors  map[string]string
 }
 
 func (e ConvEntry) ReplyActions(last bool) messageActions {
@@ -217,6 +204,8 @@ type pageInputs struct {
 	WhiteboardOnlyRev int64
 	// Model and Effort are the session's configured spawn/selected values.
 	Model, Effort string
+	// HarnessInstructions is the live process's harness/model instruction status.
+	HarnessInstructions *AgentHarnessInstructionsStatus
 	// Lookup resolves the other sessions this daemon serves that the view
 	// names.
 	Lookup sessionLookup
@@ -317,6 +306,13 @@ func buildSessionView(in pageInputs) SessionView {
 	}
 	if v.WhiteboardCapable {
 		v.WhiteboardOnlyRev = in.WhiteboardOnlyRev
+	}
+	if in.HarnessInstructions != nil {
+		v.HarnessInstructions = &AgentHarnessInstructionsStatus{
+			State:        in.HarnessInstructions.State,
+			Stale:        append([]string(nil), in.HarnessInstructions.Stale...),
+			AppliedModel: in.HarnessInstructions.AppliedModel,
+		}
 	}
 	if in.Snapshot != nil {
 		v.ActivityAt = in.Snapshot.UpdatedAt

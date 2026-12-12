@@ -567,10 +567,18 @@ func TestEvictedUnloadedRingKeepsItsFinalizedState(t *testing.T) {
 	if rec := s3.Recover("old", "holder:1"); rec.Boundary != 4 || rec.MaxSeq != 4 {
 		t.Fatalf("recovery after eviction and restart = %+v", rec)
 	}
+	// Closed-tail sealing may freeze every data segment; RAW residency is
+	// not a recovery invariant. Late replay must leave the retained IDs alone,
+	// and the finalized event must remain readable in either storage tier.
+	before := strings.Join(retainedIDs(t, s3, "old"), ",")
 	mustAppend(t, s3, sourced("old", 2, wsaudit.KindToolCall)) // late replay
 	flush(t, s3)
-	if got := sourceSeqs(t, s3, "old"); len(got) != 1 || got[0] != 4 || lossCount(t, s3, "old") != 1 {
-		t.Fatalf("late replay after freeze: %v events, loss %d", got, lossCount(t, s3, "old"))
+	if got := strings.Join(retainedIDs(t, s3, "old"), ","); got != before || lossCount(t, s3, "old") != 1 {
+		t.Fatalf("late replay after freeze: IDs %q -> %q, loss %d", before, got, lossCount(t, s3, "old"))
+	}
+	page, err := s3.ReadPage(ctx, "old", EventReadQuery{IncludeArchived: true, EventID: bigRecord("old", 4, lim).Envelope.ID, MaxRecords: 1, MaxBytes: 2 * mib})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("finalized event lost across storage tiers: %d events, err %v", len(page.Events), err)
 	}
 }
 

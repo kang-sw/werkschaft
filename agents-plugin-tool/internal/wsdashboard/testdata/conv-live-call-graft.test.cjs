@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
 const { El, parse, callLi, turn, harness, flush, eventsFetches, bundle, liveRegionHtml, completedTurn } = require("./conv-live-harness.cjs");
 
 
-test("an open call survives many turn-rev updates and a new sibling call, fetching once", async () => {
+test("an open call survives keyed tool updates and a new sibling call, fetching once", async () => {
   const h = harness({ c1: bundle("c1") });
   h.merge(turn("r1", "1 tool call", [callLi("c1")]));
   const details = h.box.querySelector("details.au-call-details");
@@ -52,8 +52,8 @@ test("an open call survives many turn-rev updates and a new sibling call, fetchi
   assert.equal(h.box.querySelectorAll("details.au-call-details").length, 2);
   const c2 = h.box.querySelector("details.au-call-details[data-key=\"call-c2\"]");
   assert.equal(c2.open, false, "the new sibling is fresh and closed");
-  assert.equal(h.box.querySelector(".d-turn-count").textContent, "2 tool calls", "turn header follows the fresh markup");
-  assert.equal(h.box.firstElementChild.getAttribute("data-turn-rev"), "r7");
+
+
 
   assert.equal(eventsFetches(h, "c1").length, 1, "the audit bundle is fetched once, not per update");
   assert.equal(h.fetches.length, fetchesBefore, "no preview fetch at all after the first load");
@@ -189,13 +189,13 @@ test("LRU recency promotion keeps re-opened entry and history-reset clears cache
 });
 
 
-test("swapConvLive and r-convlive -> r-entries handoff preserve open call and outer turn state in both orders", async () => {
+test("tools-live -> RingTools handoff preserves open calls in both delivery orders", async () => {
   // Order A: r-entries completes while r-convlive still holds LiveTurnSummary.
   const bundlesA = { c1: bundle("c1", { result: false }) };
   const hA = harness(bundlesA);
   hA.swapLive(liveRegionHtml("r1", [callLi("c1", { dur: "" })]));
-  const liveTurnA = hA.convlive.querySelector("details.d-turn-live");
-  liveTurnA.open = true;
+
+
   const callA = hA.convlive.querySelector('details[data-key="call-c1"]');
   callA.open = true;
   await flush();
@@ -206,22 +206,23 @@ test("swapConvLive and r-convlive -> r-entries handoff preserve open call and ou
   hA.swapLive(liveRegionHtml("r2", [callLi("c1", { dur: "" }), callLi("c2", { dur: "" })]));
   await flush();
   assert.equal(hA.convlive.querySelector('details[data-key="call-c1"]'), callA);
-  assert.equal(hA.convlive.querySelector("details.d-turn-live").open, true);
+
   assert.equal(callA.querySelector(".au-call-input"), inputA);
   assert.equal(eventsFetches(hA, "c1").length, 1);
 
   // Live->completed handoff replaces absorbed placeholder in r-entries while r-convlive still holds liveTurnA.
-  hA.merge(`<span hidden data-entry="002" data-turn-live-absorbed="1"></span>`);
+
   hA.sandbox.convoSwapping = 1;
   bundlesA.c1 = bundle("c1");
   hA.merge(completedTurn("002", "done", [callLi("c1", { dur: "" })]));
   hA.sandbox.convoSwapping = 0;
   await flush();
-  const handedTurn = hA.box.querySelector('details[data-entry="002"]');
-  assert.equal(handedTurn.open, false, "completed turn collapses at the live -> completed boundary");
-  assert.equal(handedTurn.querySelector("[data-conv-turn-summary]").getAttribute("aria-expanded"), "false");
+  const handedTurn = hA.box.querySelector('div[data-entry="002"]');
+
+
   assert.equal("k:turn-002" in hA.openState, false, "handoff never persists the completed turn's fold");
   assert.equal("k:turn-live" in hA.openState, false, "the live fold is never persisted");
+  assert.equal(hA.box.querySelectorAll('details[data-key="call-c1"]').length + hA.convlive.querySelectorAll('details[data-key="call-c1"]').length, 1, "one call row across both regions");
   assert.equal(callA.open, true, "inner call preview stays open");
   assert.equal(handedTurn.querySelector('details[data-key="call-c1"]'), callA, "call node grafted across regions");
   assert.equal(callA.querySelector(".au-call-output").textContent, "Output\nOUTPUT res-c1", "completion output fetched on handoff");
@@ -230,7 +231,7 @@ test("swapConvLive and r-convlive -> r-entries handoff preserve open call and ou
   // Order B: r-convlive clears BEFORE r-entries receives the completed TurnSummary.
   const hB = harness({ c9: bundle("c9") });
   hB.swapLive(liveRegionHtml("r1", [callLi("c9", { dur: "" })]));
-  hB.convlive.querySelector("details.d-turn-live").open = true;
+
   const callB = hB.convlive.querySelector('details[data-key="call-c9"]');
   callB.open = true;
   await flush();
@@ -238,13 +239,13 @@ test("swapConvLive and r-convlive -> r-entries handoff preserve open call and ou
   hB.swapLive(`<div class="conv clive" data-phase="idle"></div>`);
   // An older history page merged before handoff is untouched.
   hB.merge(completedTurn("000", "old", [callLi("old1")]));
-  assert.equal(hB.box.querySelector('details[data-entry="000"]').open, false, "history page does not inherit the live fold");
+
   // Now the completed turn arrives in r-entries.
   hB.sandbox.convoSwapping = 1;
   hB.merge(completedTurn("005", "done", [callLi("c9", { dur: "2ms" })]));
   hB.sandbox.convoSwapping = 0;
-  const doneB = hB.box.querySelector('details[data-entry="005"]');
-  assert.equal(doneB.open, false, "Order B handoff also lands collapsed");
+  const doneB = hB.box.querySelector('div[data-entry="005"]');
+
   assert.equal("k:turn-005" in hB.openState, false);
   assert.equal(callB.open, true, "inner call preview stays open");
   assert.equal(doneB.querySelector('details[data-key="call-c9"]'), callB, "callB grafted from liveCallStore stash");
@@ -399,7 +400,7 @@ test("in-flight completion race, non-dur signals (<1ms), and transient error ret
   hDetach.merge(completedTurn("010", "done", [callLi("det1", { dur: "3ms" })]));
   hDetach.sandbox.convoSwapping = 0;
   await flush();
-  const doneDet = hDetach.box.querySelector('details[data-entry="010"]');
+  const doneDet = hDetach.box.querySelector('div[data-entry="010"]');
   assert.equal(doneDet.querySelector('details[data-key="call-det1"]'), dDetach);
   assert.equal(dDetach.hasAttribute("data-au-out-pending"), false);
   assert.equal(dDetach.querySelector(".au-call-output").textContent, "Output\nOUT");
@@ -431,7 +432,7 @@ test("in-flight completion race, non-dur signals (<1ms), and transient error ret
   assert.equal(eventsFetches(hSnap, "snap1").length, 2, "unchanged .au-tok after snap update does not re-fetch");
 });
 
-test("swapConvLive rejects back-to-back live turn aliasing and respects collapsed outer liveTurn on handoff", async () => {
+test("swapConvLive keeps back-to-back tool gaps distinct across handoff", async () => {
   // Back-to-back live turns with identical data-turn-rev must NOT alias oldTurn.
   const hAlias = harness({ t1: bundle("t1"), t2: bundle("t2") });
   hAlias.swapLive(liveRegionHtml("1 call", [callLi("t1", { dur: "" })]));
@@ -457,18 +458,36 @@ test("swapConvLive rejects back-to-back live turn aliasing and respects collapse
   // Explicitly collapsed liveTurn (open=false) stays collapsed on Order A handoff even when nested call is open.
   const hColl = harness({ c1: bundle("c1") });
   hColl.swapLive(liveRegionHtml("r1", [callLi("c1", { dur: "" })]));
-  const liveColl = hColl.convlive.querySelector("details.d-turn-live");
+
   const cColl = hColl.convlive.querySelector('details[data-key="call-c1"]');
   cColl.open = true;
-  liveColl.open = false;
+
   await flush();
   hColl.sandbox.convoSwapping = 1;
   hColl.merge(completedTurn("002", "done", [callLi("c1", { dur: "1ms" })]));
   hColl.sandbox.convoSwapping = 0;
   await flush();
-  const handedColl = hColl.box.querySelector('details[data-entry="002"]');
-  assert.equal(handedColl.open, false, "collapsed liveTurn stays collapsed despite open nested call");
+  const handedColl = hColl.box.querySelector('div[data-entry="002"]');
+
   assert.equal(handedColl.querySelector('details[data-key="call-c1"]'), cColl);
   assert.equal(handedColl.querySelector('details[data-key="call-c1"]'), cColl, "nested open call still grafted");
   assert.equal(cColl.open, true);
+});
+
+test("a flat footer does not consume a stashed live preview before its tools entry", async () => {
+  const h = harness({ keep: bundle("keep") });
+  h.swapLive(liveRegionHtml("1", [callLi("keep")]));
+  const call = h.convlive.querySelector("details.au-call-details"); call.open = true;
+  await flush();
+  const items = call.querySelector(".conv-audit-items"), event = new El("div");
+  items.appendChild(event);
+  h.swapLive('<div class="clive" data-phase="idle"></div>');
+  h.merge('<details class="turnline" data-entry="003" data-key="turn-003" data-conv-turn="1"><summary class="conv-row"></summary><div class="conv-audit-items"></div></details>');
+  h.merge(completedTurn("002", "done", [callLi("keep")]));
+  assert.equal(h.box.querySelector("details.au-call-details"), call);
+  assert.equal(call.querySelector(".conv-audit-items").firstElementChild, event);
+  assert.equal(call.open, true);
+  assert.deepEqual(h.box.children.map(n => n.getAttribute("data-entry")), ["002", "003"]);
+  assert.equal(h.box.querySelectorAll("details.au-call-details").length, 1);
+  assert.equal(h.box.querySelector(".turnline").open, false);
 });

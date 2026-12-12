@@ -119,3 +119,11 @@ func TestFrontendLoafPhase4Contracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/loaf-phase4-attribution.test.cjs")
 	runNodeTestSuite(t, "testdata/loaf-phase4-assets.test.cjs")
 }
+
+func TestFrontendComposerMDIMEUndoContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/composer-md-ime-undo.test.cjs")
+}
+
+func TestFrontendConvTurnSummaryContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/conv-turn-summary.test.cjs")
+}

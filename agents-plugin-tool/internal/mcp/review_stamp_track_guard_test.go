@@ -91,8 +91,9 @@ func TestReviewStampSucceedsOnConfiguredReviewTrack(t *testing.T) {
 	s, key := reviewStampTestServer(t, root)
 	defer s.Close()
 
-	out := callToolWithKey(t, s, 1, key, "review.stamp", reviewStampTestArgs())
-	if !strings.Contains(out, "stamped review ledger: abcdef0..abcdef1: pass") {
+	head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+	out := callToolWithKey(t, s, 1, key, "review.stamp", map[string]any{"base": head, "head": head, "verdict": "pass"})
+	if !strings.Contains(out, "stamped review ledger: "+head+".."+head+": pass") {
 		t.Fatalf("configured-track review.stamp = %q", out)
 	}
 	ledger := filepath.Join(root, "ai-docs", ".review-ledger.md")
@@ -100,7 +101,7 @@ func TestReviewStampSucceedsOnConfiguredReviewTrack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read successful review ledger: %v", err)
 	}
-	if !strings.Contains(string(content), "abcdef0..abcdef1: pass") {
+	if !strings.Contains(string(content), head+".."+head+": pass") {
 		t.Fatalf("successful stamp ledger = %q", content)
 	}
 }

@@ -996,24 +996,33 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
         return result
 
 
-def fast_kill_predecessor(launcher, daemon_dir: Path, pid: int, timeout: float = 5.0) -> None:
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/PID", str(pid)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    else:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            return
+def fast_kill_predecessor(launcher, daemon_dir: Path, before: dict | None,
+                          timeout: float = 5.0) -> None:
+    pid = (before or {}).get("pid")
+    if (type(pid) is not int or pid <= 0 or not before.get("content_hash")
+            or type(before.get("build_time")) is not int):
+        raise RuntimeError("refusing fast-kill: predecessor identity is not confirmed by /health")
+    with ExitStack() as resources:
+        stop = capture_daemon_process(resources, pid)
+        if stop is None:
+            raise RuntimeError("refusing fast-kill: no safe OS process reference is available")
+        # Capture first, then recheck the live daemon. A recycled PID cannot
+        # confirm the original identity; later exits leave stop bound to the
+        # retained OS object, never a replacement process using the same PID.
+        endpoint, health = current_health(launcher, daemon_dir)
+        if (endpoint is None or endpoint.get("pid") != pid or health is None
+                or any(health.get(key) != before.get(key)
+                       for key in ("pid", "content_hash", "build_time"))):
+            raise RuntimeError("refusing fast-kill: predecessor identity changed after process capture")
+        print(f"fast-kill: terminating verified predecessor PID {pid}")
+        if not stop(timeout):
+            raise RuntimeError("fast-kill: predecessor process did not exit")
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if launcher.daemon_absence_proven(daemon_dir):
-            return
-        time.sleep(0.1)
+    while not launcher.daemon_absence_proven(daemon_dir):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("fast-kill: dashboard lock did not release")
+        time.sleep(min(0.1, remaining))
 
 
 def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, digest: str, health_window: float,
@@ -1094,10 +1103,9 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
                     print(f"error: build {failed} failed ({exc}); restored {describe(restored)}", file=sys.stderr)
                 return 1
 
+            if fast_kill:
+                fast_kill_predecessor(launcher, daemon_dir, before, timeout=5.0)
             try:
-                if fast_kill and type(predecessor_pid) is int and predecessor_pid > 0:
-                    print(f"fast-kill: terminating predecessor PID {predecessor_pid}")
-                    fast_kill_predecessor(launcher, daemon_dir, predecessor_pid, timeout=5.0)
                 report = run_daemon_start(launcher, staged, build_time, timeout=start_timeout, perf_watch=not no_perf_watch)
                 endpoint, after = confirm_daemon(launcher, daemon_dir, digest, confirm_deadline, report,
                                                  build_time=target_build_time, predecessor_pid=predecessor_pid)
