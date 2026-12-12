@@ -191,7 +191,14 @@
       }
     },
     "261029-chore-wsflow-no-agent-env-rename-and-setup-tool-removal": {
-      "registered_at": "2026-10-29T00:09:05Z"
+      "registered_at": "2026-10-29T00:09:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:49:07Z"
+      }
     },
     "261030-bug-workflow-manual-sentinel-mints-lead-key-for-subagents": {
       "registered_at": "2026-10-30T14:07:33Z"
