@@ -68,10 +68,19 @@ async function runElectron() {
   app.on('window-all-closed', () => {});
   await app.whenReady();
   assert.equal(process.versions.electron, '45.3.2', 'acceptance is pinned to Electron 45.3.2');
+  console.log('VERSIONS', JSON.stringify(process.versions), process.platform, process.arch);
   const results = [];
   const pass = (name, detail = {}) => { results.push({ name, ...detail }); console.log('PASS', name, JSON.stringify(detail)); };
+  async function deadline(label, work, budget = 20000) {
+    let timer;
+    try {
+      return await Promise.race([Promise.resolve().then(work), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('stalled at ' + label)), budget);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
   const js = async (wc, source, gesture = false) => {
-    try { return await wc.executeJavaScript(source, gesture); }
+    try { return await deadline('executeJavaScript ' + source.slice(0, 100), () => wc.executeJavaScript(source, gesture), 10000); }
     catch (error) { throw new Error('renderer '+wc.id+' at '+wc.getURL()+': '+source.slice(0,180)+'; '+error.message); }
   };
   async function until(name, predicate) {
@@ -134,6 +143,26 @@ async function runElectron() {
   let secondary = make();
   const wc = main.webContents;
   const tracked = () => windows.filter(win => !win.isDestroyed());
+  async function step(label, work) {
+    console.log('STEP', label);
+    try { return await deadline(label, work); }
+    catch (error) {
+      const dump = await Promise.all(windows.map(async win => {
+        if (win.isDestroyed()) return { destroyed: true };
+        const target = win.webContents;
+        const native = { id: win.id, destroyed: false, visible: win.isVisible(), focused: win.isFocused(),
+          url: target.getURL(), loading: target.isLoading(), pid: target.getOSProcessId() };
+        try {
+          native.renderer = await deadline('state dump renderer ' + target.id, () => target.executeJavaScript(`({
+            visibility:document.visibilityState,focus:document.hasFocus(),camera:document.querySelector('#camera')?.getAttribute('data-camera-state'),
+            events:window.nativeEvents?.slice(-5).map(e=>({type:e.type,id:e.id,reason:e.reason}))})`), 2000);
+        } catch (dumpError) { native.rendererError = dumpError.message; }
+        return native;
+      }));
+      fs.writeFileSync(path.join(out, 'stall.json'), JSON.stringify({ label, error: error.message, windows: dump }, null, 2));
+      throw new Error('stalled at ' + label + ': ' + error.message + '; state=' + JSON.stringify(dump));
+    }
+  }
   const details = e => ({ isMainWindow: e.sender === wc, isSecondaryWindow: tracked().some(w => w !== main && w.webContents === e.sender),
     isMainFrame: e.senderFrame === e.sender.mainFrame, frameUrl: e.senderFrame.url, pin: base });
   const init = e => { e.returnValue = policy.initAnswer({ ...details(e), caps }); };
@@ -423,15 +452,15 @@ async function runElectron() {
       await until('lost receiving session cancels ' + stage, async () => await state() === 'idle');
       before = reads; key(wc); await noFreezeSince(start, stage === 'frozen' ? 1 : 0); assert.equal(reads, before);
       pass('4.lost-receiving-session-' + stage);
-      await js(wc, `WsShellHost.navigate('/s/livesession');true;`);
-      await ready();
+      await step('return to live receiver after ' + stage, () => js(wc, `WsShellHost.navigate('/s/livesession');true;`));
+      await step('ready after lost receiver ' + stage, ready);
     }
 
     // Actual raw IPC from a different tracked window. Its production preload
     // remains loaded; a test-only isolated-world probe imports Electron IPC
     // solely to send stale data unavailable through the public page API.
     const oldReply = prepared[0].payload;
-    start = await arm(main);
+    start = await step('stale-reply arm main', () => arm(main));
     const secondaryWC = secondary.webContents;
     async function sendStale(payload) {
       let acknowledged = false;
@@ -444,9 +473,10 @@ async function runElectron() {
         await until('foreign renderer acknowledged stale IPC', () => acknowledged);
       } finally { ipcMain.removeListener('camera-acceptance:stale-sent', ack); }
     }
-    await sendStale(oldReply);
-    await paint(secondaryWC); await paint(wc);
-    assert.equal(await state(), 'armed');
+    await step('old stale reply acknowledged', () => sendStale(oldReply));
+    await step('paint secondary before stale freeze', () => paint(secondaryWC));
+    await step('paint main before stale freeze', () => paint(wc));
+    assert.equal(await step('state before stale freeze', state), 'armed');
     let forgedWhileCollecting = false;
     let transportError;
     const frame = wc.mainFrame, originalSend = frame.send;
@@ -458,25 +488,25 @@ async function runElectron() {
     frame.send = function(channel, payload) {
       if (channel !== DASHBOARD.CAMERA_COLLECT) return originalSend.call(this, channel, payload);
       frame.send = originalSend;
-      sendStale({ ...payload, width: 1, height: 1, density: 1 }).then(() => {
+      step('current-token foreign reply before collect delivery', () => sendStale({ ...payload, width: 1, height: 1, density: 1 })).then(() => {
         forgedWhileCollecting = true;
         originalSend.call(frame, channel, payload);
       }).catch(error => { transportError = error; });
     };
     let valid;
     try {
-      before = reads; key(wc); valid = await frozen(start);
+      before = reads; key(wc); valid = await step('frozen after stale reply', () => frozen(start));
       if (transportError) throw transportError;
     } finally { frame.send = originalSend; }
     assert(forgedWhileCollecting, 'cross-window reply sent while actual target was collecting');
     assert.notEqual(valid.id, oldReply.id); assert.equal(reads - before, 1);
     assert(valid.snapshot, 'foreign snapshot cannot replace the real snapshot');
-    await cancelReview(); pass('4.stale-cross-window-reply-rejected', {
+    await step('cancel review after stale reply', cancelReview); pass('4.stale-cross-window-reply-rejected', {
       exactCurrentTokenWrongSender: true, sharedRendererProcess: wc.getOSProcessId() === secondaryWC.getOSProcessId(),
     });
-    start = await arm(main); runtime.emit('lost');
-    await until('runtime loss releases native state', async () => await state() === 'idle');
-    await cleanCamera();
+    start = await step('runtime-loss arm main', () => arm(main)); runtime.emit('lost');
+    await step('runtime loss releases native state', () => until('runtime loss releases native state', async () => await state() === 'idle'));
+    await step('runtime-loss clean camera', cleanCamera);
     pass('4.runtime-receiver-loss');
   } finally {
     cards.closeAll(); bridges.dispose(); ipcMain.removeListener(DASHBOARD.INIT, init);
