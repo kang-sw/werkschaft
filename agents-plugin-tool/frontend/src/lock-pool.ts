@@ -17,6 +17,15 @@ export interface LockView {
 }
 export interface PoolHost extends LockHost { aliases: string[]; profile_names: string[]; shared: boolean }
 export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } {
+  const currentSlots = (slots: LockSlot[]) => {
+    const unique = new Map<string, LockSlot>();
+    for (const slot of slots) {
+      if (slot.retired) continue;
+      const previous = unique.get(slot.key);
+      if (!previous || previous.capacity_known !== true && slot.capacity_known === true) unique.set(slot.key, slot);
+    }
+    return [...unique.values()];
+  };
   const hosts: PoolHost[] = [], queues = new Map<string, PoolHost>();
   for (const host of view.hosts) {
     // IDs are verified opaque identities; do not merge by endpoint or profile name.
@@ -30,15 +39,21 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
     pool.aliases.push(host.id);
     if (!pool.profile_names.includes(host.name)) pool.profile_names.push(host.name);
     pool.shared = pool.aliases.length > 1;
-    // Alias snapshots may disagree after a resize. Choose one complete verified
-    // layout conservatively; a union could resurrect stale idle capacity.
-    const current = pool.slots || [];
-    const offered = host.slots || [];
-    const known = (rows: LockSlot[]) => rows.some(s => !s.retired) && rows.filter(s => !s.retired).every(s => s.capacity_known === true);
-    if (!current.length || known(offered) && (!known(current) || offered.length < current.length)) {
-      pool.slots = offered.filter((s, i, all) => all.findIndex(x => x.key === s.key) === i).map(s => ({ ...s }));
+    // Choose current capacity independently from retired history: a resized
+    // alias can have fewer current slots but the same total row count.
+    const current = currentSlots(pool.slots || []);
+    const offered = currentSlots(host.slots || []);
+    const known = (rows: LockSlot[]) => rows.length > 0 && rows.every(s => s.capacity_known === true);
+    const selected = !current.length || known(offered) && (!known(current) || offered.length < current.length) ? offered : current;
+    const rows = new Map<string, LockSlot>();
+    for (const slot of selected) if (!rows.has(slot.key)) rows.set(slot.key, { ...slot });
+    // History rows survive either encounter order, but cannot add idle capacity
+    // or override a slot in the selected current declaration.
+    for (const slot of [...(pool.slots || []), ...(host.slots || [])]) {
+      if (slot.retired && !rows.has(slot.key)) rows.set(slot.key, { ...slot });
     }
-    pool.capacity_known = known(pool.slots || []);
+    pool.slots = [...rows.values()];
+    pool.capacity_known = known(selected);
   }
   const byAlias = new Map(hosts.flatMap(h => h.aliases.map(id => [id, h] as const)));
   const itemKey = (it: LockItem) => (byAlias.get(it.host_id)?.id || it.host_id) + ':' + (it.attempt_id || String(it.exec_id || ''));

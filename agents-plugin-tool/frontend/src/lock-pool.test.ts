@@ -46,6 +46,47 @@ test('contradicting alias layouts choose a complete conservative verified declar
     assert.ok(out.hosts[0]!.slots!.every(s => s.capacity === 3));
   }
 });
+test('duplicate current rows count once before comparing alias capacities in either encounter order', () => {
+  const two = host('a', 'q', 2), three = host('b', 'q', 3);
+  two.slots = two.slots!.flatMap(s => [s, { ...s }]);
+  for (const hosts of [[two, three], [three, two]]) {
+    const input = view(hosts), before = JSON.stringify(input);
+    const rows = groupLockView(input).hosts[0]!.slots!;
+    assert.deepEqual(rows.map(s => s.key), ['default#0', 'default#1']);
+    assert.ok(rows.every(s => s.capacity === 2 && s.capacity_known === true));
+    assert.equal(JSON.stringify(input), before);
+  }
+});
+test('retired history never masks a smaller current alias declaration in either encounter order', () => {
+  const stale = host('a', 'q', 6);
+  const resized = host('b', 'q', 3);
+  resized.slots!.push(...slots(6).slice(3).map(s => ({ ...s, retired: true, capacity_known: false })));
+  const history = item('b', 'old', { slot: 'default#5' });
+  for (const hosts of [[stale, resized], [resized, stale]]) {
+    const input = view(hosts, [], [], [history]);
+    const before = JSON.stringify(input);
+    const grouped = groupLockView(input), rows = grouped.hosts[0]!.slots!;
+    const current = rows.filter(s => !s.retired), retired = rows.filter(s => s.retired);
+    assert.deepEqual(current.map(s => s.key), ['default#0', 'default#1', 'default#2']);
+    assert.ok(current.every(s => s.capacity_known === true && s.capacity === 3));
+    assert.deepEqual(retired.map(s => s.key), ['default#3', 'default#4', 'default#5']);
+    assert.equal(rows.length, 6);
+    assert.equal(grouped.hosts[0]!.capacity_known, true);
+    assert.equal(grouped.history[0], history);
+    assert.equal(JSON.stringify(input), before);
+  }
+});
+test('retired rows from either alias survive without inflating or replacing current slots', () => {
+  const a = host('a', 'q', 2), b = host('b', 'q', 3);
+  a.slots!.push({ key: 'old-a#0', retired: true, capacity_known: false });
+  b.slots!.push({ key: 'old-b#0', retired: true, capacity_known: false }, { key: 'default#0', retired: true, capacity_known: false });
+  for (const hosts of [[a, b], [b, a]]) {
+    const rows = groupLockView(view(hosts)).hosts[0]!.slots!;
+    assert.deepEqual(rows.filter(s => !s.retired).map(s => s.key), ['default#0', 'default#1']);
+    assert.deepEqual(rows.filter(s => s.retired).map(s => s.key).sort(), ['old-a#0', 'old-b#0']);
+    assert.equal(rows.filter(s => s.key === 'default#0').length, 1);
+  }
+});
 test('capacity must explicitly be true; guessed alias slots never inflate verified layout', () => {
   const unknown = { ...host('a', 'q', 6), capacity_known: false, slots: slots(6, false) };
   const out = groupLockView(view([unknown, host('b', 'q', 2)]));

@@ -1140,6 +1140,11 @@ function telemetryEnv() {
     setInterval(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearInterval(id) { timers.delete(id); },
   });
+  const poolModule = path.join(assets, 'generated/lock-pool-classic.mjs');
+  assert.ok(fs.existsSync(poolModule), 'build frontend before running the telemetry suite');
+  vm.runInContext(fs.readFileSync(poolModule, 'utf8'), env);
+  assert.equal(typeof env.window.WsLockPool?.groupLockView, 'function', 'real generated pool projection is installed');
+  assert.equal(typeof env.window.WsLockPool.poolMetric, 'function', 'real generated alias metric lookup is installed');
   vm.runInContext(modelSrc + '\n' + viewSrc, env);
   const load = env.lkMetricsLoad;
   env.lkMetricsLoad = scope => requests.push(scope);
@@ -1170,7 +1175,7 @@ test('slot telemetry: compact middot values, existing byte-rate units, EXT and d
   const { env, Element } = telemetryEnv();
   const item = { attempt_id: 'a', host_id: 'local', slot: 'default#0' };
   env.lk.view = { hosts: [{ id: "local", name: "local", domain: "local" }, { id: "builder", name: "builder", domain: "remote" }], active: [item], history: [], queued: [] };
-  if (env.window.WsLockPool) env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
+  env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
   const el = new Element();
   el.attrs = { 'data-slot': item.slot, 'data-lk-item': item.attempt_id };
   const sm = { cpu_pct: 35, mem_bytes: 2.1 * 1073741824, io_read_bps: 15.2 * 1048576, procs: 6 };
@@ -1205,7 +1210,7 @@ test('telemetry series: 24h retention, shared preset slices, and modal-only remo
   const remote = { status: 'ok', cpu_pct: 45, mem_pct: 60, sampled_at: local.sampled_at };
   env.lk.metrics = { hosts: { local, builder: remote } };
   env.lk.view = { hosts: [{ id: "local", name: "local", domain: "local" }, { id: "builder", name: "builder", domain: "remote" }], active: [], history: [], queued: [] };
-  if (env.window.WsLockPool) env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
+  env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
   env.lkSeriesCollect();
   assert.equal(env.lkSeries.local[0].ts, NOW - day);
   assert.equal(env.lkSeries.local.length, 5761);
@@ -1383,7 +1388,7 @@ function telemetryDOM() {
   env.lk.open = true;
   env.lk.tw = 500;
   env.lk.view = { hosts: [{ id: "local", name: "local", domain: "local" }, { id: "builder", name: "builder", domain: "remote" }], summary: {}, active: [], history: [], queued: [] };
-  if (env.window.WsLockPool) env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
+  env.lk.view = env.window.WsLockPool.groupLockView(env.lk.view);
   const hosts = new Element(), groups = {};
   for (const id of ['local', 'builder']) {
     const g = hosts.appendChild(new Element());
@@ -1913,7 +1918,8 @@ test('lock view reads: the closed pill reads history=0 into lk.pill, the open mo
   env.fetch = url => new Promise(resolve => { urls.push(url); pending.push(resolve); });
   const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
   const reply = async (body, status = 200) => { pending.shift()({ ok: status === 200, status, json: async () => body }); await flush(); };
-  const view = extra => Object.assign({ summary: { active: 1 }, hosts: [{ id: 'local', slots: [] }], active: [{ host_id: 'local' }], queued: [], history: [] }, extra);
+  const view = extra => Object.assign({ summary: { active: 1 }, hosts: [{ id: 'local', name: 'local', domain: 'local', slots: [] }], active: [{ host_id: 'local' }], queued: [], history: [] }, extra);
+  const project = value => env.window.WsLockPool.groupLockView(value);
   assert.equal(env.lkLoadUrl(false), '/api/locks?history=0');
   assert.equal(env.lkLoadUrl(true), '/api/locks');
   assert.doesNotMatch(modelSrc, /history\/clear|lkClear/, 'clear history is gone');
@@ -1923,7 +1929,9 @@ test('lock view reads: the closed pill reads history=0 into lk.pill, the open mo
   assert.deepEqual(urls, ['/api/locks?history=0']);
   const pill = view();
   await reply(pill);
-  assert.deepEqual([env.lk.view, env.lk.pill, env.lk.live], [null, pill, pill]);
+  const projectedPill = project(pill);
+  assert.deepEqual([env.lk.view, env.lk.pill, env.lk.live], [null, projectedPill, projectedPill]);
+  assert.equal(env.lk.pill, env.lk.live, 'pill and live share the same projected snapshot');
   assert.match(env.lkTrig.title, /1 local/, 'the pill reads lk.live');
   env.lkOnRailEvent({ rev: 4 });
   assert.equal(urls.length, 1, 'the same revision with the pill loaded is a no-op while closed');
@@ -1936,11 +1944,13 @@ test('lock view reads: the closed pill reads history=0 into lk.pill, the open mo
   const late = view();
   await reply(late);
   assert.equal(env.lk.view, null, 'a history=0 response never becomes lk.view, even with the modal open');
-  assert.equal(env.lk.pill, late);
+  assert.deepEqual(env.lk.pill, project(late));
   assert.deepEqual(urls.slice(2), ['/api/locks']);
   const full = view({ history: [{ attempt_id: 'h1', host_id: 'local' }] });
   await reply(full);
-  assert.deepEqual([env.lk.view, env.lk.live, urls.length], [full, full, 3]);
+  const projectedFull = project(full);
+  assert.deepEqual([env.lk.view, env.lk.live, urls.length], [projectedFull, projectedFull, 3]);
+  assert.equal(env.lk.view, env.lk.live, 'view and live share the same projected snapshot');
   env.lkOnRailEvent({ rev: 5 });
   assert.equal(urls.length, 3, 'the same revision with the full view loaded is a no-op while open');
 
@@ -1960,12 +1970,13 @@ test('lock view reads: the closed pill reads history=0 into lk.pill, the open mo
   env.lk.open = true; env.lkLoad();
   assert.deepEqual(urls.slice(before), ['/api/locks'], 'opening reads the full view whatever the revision');
   await reply(full);
-  assert.equal(env.lk.view, full);
+  assert.deepEqual(env.lk.view, projectedFull);
 
   // A failed pill read errors only the pill.
+  const loadedFull = env.lk.view;
   env.lk.open = false; env.lkLoad();
   await reply(null, 500);
-  assert.equal(env.lk.view, full, 'lk.view is untouched');
+  assert.equal(env.lk.view, loadedFull, 'lk.view is untouched');
   assert.deepEqual([env.lk.pill.error, env.lk.live.error], ['500', '500']);
   assert.equal(env.lkTrig.getAttribute('data-state'), 'error');
   assert.equal(env.lk.busy, false);
@@ -2016,7 +2027,7 @@ test('fallback label helpers, requested_lane search, fold-hidden predicate, UTF-
 
 test('telemetry rings keep prototype-named physical hosts isolated and ignore inherited aliases', () => {
   const { env } = telemetryEnv();
-  if (!env.window.WsLockPool) return;
+  assert.equal(typeof env.window.WsLockPool.poolMetric, 'function');
   const ids = ['constructor', '__proto__', 'toString'];
   env.lk.open = true;
   env.lk.view = env.window.WsLockPool.groupLockView({

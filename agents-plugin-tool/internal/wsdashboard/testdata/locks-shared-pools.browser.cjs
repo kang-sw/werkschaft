@@ -141,8 +141,32 @@ async function shared(browser, width, lang) {
     await page.waitForFunction(() => document.querySelector('.lk-d-call-reason')?.textContent.includes('Updated on stream refresh'));
     assert.equal(await b.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('.lk-detail').getAttribute('data-lk-id'), 'run-1');
+    await page.evaluate(() => {
+      const scroll = document.querySelector('#lk-tl-scroll');
+      const events = window.__sharedTipEvents = [];
+      const record = e => {
+        if (events.length === 32) events.shift();
+        events.push({ type: e.type, target: e.target.dataset?.lkId || e.target.id,
+          hidden: document.querySelector('#lk-tip').hidden, scrollTop: scroll.scrollTop });
+      };
+      scroll.addEventListener('scroll', record);
+      for (const type of ['mouseenter', 'mouseleave', 'focus', 'blur']) {
+        document.querySelector('.lk-bar[data-lk-id="run-1"]').addEventListener(type, record);
+      }
+    });
+    // Opening detail reduces the timeline viewport. Settle any required scroll
+    // before entering the bar: scroll intentionally dismisses an existing tip,
+    // and hover's implicit scroll can otherwise dispatch after mouseenter.
+    await b.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
     await b.hover();
-    await tip.waitFor({ state: 'visible' });
+    try {
+      await tip.waitFor({ state: 'visible' });
+    } catch (err) {
+      err.message += ' Post-refresh tooltip events: ' + JSON.stringify(await page.evaluate(() => window.__sharedTipEvents));
+      throw err;
+    }
     await page.keyboard.press('Escape');
     await tip.waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#lk-modal').getAttribute('data-detail'), 'open', 'first Escape dismisses only tooltip');
