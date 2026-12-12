@@ -52,10 +52,13 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 			serveRevalidatedJSONWithETag(w, r, nil, etag)
 			return
 		}
-		raw := boardTopicResponses.answer(etag, func() []byte {
+		raw := boardTopicResponses.answer(r.Context(), etag, func() []byte {
 			_, raw := boardTopicsAnswer(pr, names)
 			return raw
 		}, time.Now())
+		if raw == nil && r.Context().Err() != nil {
+			return
+		}
 		serveRevalidatedJSONWithETag(w, r, raw, etag)
 	case http.StatusServiceUnavailable:
 		http.Error(w, "session temporarily unavailable", status)

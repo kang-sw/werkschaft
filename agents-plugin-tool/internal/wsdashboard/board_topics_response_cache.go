@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -24,6 +25,12 @@ type boardTopicsResponseCache struct {
 	mu      sync.Mutex
 	entries map[string]boardTopicsResponseEntry
 	bytes   int
+	flights map[string]*boardTopicsFlight
+}
+
+type boardTopicsFlight struct {
+	done chan struct{}
+	raw  []byte
 }
 
 func boardTopicsETag(pr pageRender, names []string) (int, string) {
@@ -50,9 +57,8 @@ func boardTopicsETag(pr pageRender, names []string) (int, string) {
 	return http.StatusOK, "W/\"" + hex.EncodeToString(h.Sum(nil)[:16]) + "\""
 }
 
-func (c *boardTopicsResponseCache) answer(key string, marshal func() []byte, now time.Time) []byte {
+func (c *boardTopicsResponseCache) answer(ctx context.Context, key string, marshal func() []byte, now time.Time) []byte {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	for k, e := range c.entries {
 		if now.Sub(e.used) >= boardTopicsResponseIdle {
 			c.bytes -= len(e.raw)
@@ -62,9 +68,35 @@ func (c *boardTopicsResponseCache) answer(key string, marshal func() []byte, now
 	if e, ok := c.entries[key]; ok {
 		e.used = now
 		c.entries[key] = e
+		c.mu.Unlock()
 		return e.raw
 	}
+	if f := c.flights[key]; f != nil {
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-f.done:
+			return f.raw
+		}
+	}
+	if c.flights == nil {
+		c.flights = make(map[string]*boardTopicsFlight)
+	}
+	f := &boardTopicsFlight{done: make(chan struct{})}
+	c.flights[key] = f
+	c.mu.Unlock()
+	// Publish and release waiters even if assembly panics.
+	defer func() {
+		c.mu.Lock()
+		delete(c.flights, key)
+		close(f.done)
+		c.mu.Unlock()
+	}()
 	raw := marshal()
+	f.raw = raw
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if len(raw) > boardTopicsResponseMaxBytes {
 		return raw
 	}
