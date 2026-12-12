@@ -257,7 +257,7 @@ func (s *runState) mainBudgetLocked(includeCap bool) error {
 		return errors.New("script soft deadline exceeded")
 	}
 	if includeCap && s.mainCalls >= s.l.MaxMainCalls {
-		return fmt.Errorf("main tool call limit exceeded (%d)", s.l.MaxMainCalls)
+		return fmt.Errorf("main tool call limit exceeded (%d); split work across multiple ws/do calls", s.l.MaxMainCalls)
 	}
 	return nil
 }
@@ -494,7 +494,7 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 	if s.cleanup {
 		var err error
 		if s.cleanupCalls >= s.l.MaxCleanupCalls {
-			err = fmt.Errorf("cleanup tool call limit exceeded (%d)", s.l.MaxCleanupCalls)
+			err = fmt.Errorf("cleanup tool call limit exceeded (%d); split work across multiple ws/do calls", s.l.MaxCleanupCalls)
 		}
 		if s.cleanupCtx.Err() != nil || s.elapsedLocked()-s.cleanupStart >= s.l.CleanupGrace {
 			err = errors.New("cleanup grace deadline exceeded")

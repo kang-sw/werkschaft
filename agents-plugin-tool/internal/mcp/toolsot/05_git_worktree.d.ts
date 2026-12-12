@@ -332,22 +332,22 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Workflow-aware commit of explicit paths.
+     * Commit explicit paths.
      * @returnsGo wsgit.CommitResult
      * @tier 1
      * @brief Commit explicit paths on the expected branch with AI Context. Keeps unrelated changes unstaged.
      */
     function commit(args: {
       /**
-       * Only these paths are staged.
+       * Stage only these paths.
        */
       paths: Array<string>;
       /**
-       * Commit title.
+       * Title.
        */
       title: string;
       /**
-       * AI Context bullets.
+       * AI Context list.
        */
       ai_context: Array<string>;
       /**
@@ -363,7 +363,7 @@ declare namespace ws {
        */
       description?: string;
       /**
-       * Root lead only: ownerless work; IDs in order.
+       * Root lead only; workers omit/report to lead; ownerless work; IDs in order.
        */
       followups?: Array<{
         /**

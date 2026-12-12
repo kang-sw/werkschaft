@@ -350,6 +350,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
 	failed := false
 	hooks := session.hooks()
+	hooks.RetainResult = wslockremote.HasFeature(start.Features, wslockremote.FeatureResultRetained)
+	var retainedCause error
+	hooks.ResultRetained = func(err error) { retainedCause = err }
 	hooks.StartPayload = func(p *wslock.StartGatePayload) {
 		if p.Env == nil {
 			p.Env = make(map[string]string)
@@ -443,6 +446,14 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	<-inputDone
 	if failed || session.hasProtocolFailure() {
 		return 1
+	}
+	if retainedCause != nil {
+		if ctx.Err() != nil {
+			remoteError(c, remoteLockCode(retainedCause), retainedCause)
+			return 1
+		}
+		_ = c.SendControl(session.stateControl(wslockremote.StateResultRetained, code, session.outcome))
+		return 0
 	}
 	if ctx.Err() != nil && !session.guardTerminated() {
 		return remoteCanceled(c)

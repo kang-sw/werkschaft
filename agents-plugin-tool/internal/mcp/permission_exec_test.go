@@ -602,3 +602,11 @@ func TestWerkReadOnlyLeadFailClosedAndWorkerAllowlistParity(t *testing.T) {
 		}
 	})
 }
+
+func TestReadOnlyLegacyShellRefusalHint(t *testing.T) {
+	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
+	got := w.worker.permissionRefusal("exec.shell", map[string]any{"command": "pwd", "shell": "sh"})
+	if !strings.Contains(got, "cmd (not legacy command)") {
+		t.Fatal(got)
+	}
+}

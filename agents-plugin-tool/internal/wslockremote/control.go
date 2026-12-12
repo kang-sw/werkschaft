@@ -59,7 +59,21 @@ const (
 	// start HoldEntries. Older controllers never opt in, so their wake lane
 	// always names the directory a worker actually opened.
 	FeatureLaneFallback = "lane_fallback"
+	// FeatureResultRetained is a start-only opt-in, never advertised in hello.
+	// A controller that sends it in start Features accepts a final
+	// StateResultRetained control. Only a worker that received it may preserve
+	// the payload result when cleanup stays unproven after proof-only churn;
+	// without it the worker keeps failing closed with ControlError.
+	FeatureResultRetained = "result_retained"
 )
+
+// StateResultRetained is the final ControlState a worker sends instead of
+// ControlExit when the controller opted in with FeatureResultRetained and
+// cleanup stays unproven: the payload result is settled and the transfer
+// window has ended, but the domain was not proven empty. Code and Outcome repeat the
+// payload result announced on the fetching state. It never acknowledges
+// cleanup, and the worker sends no ControlExit after it.
+const StateResultRetained = "result_retained"
 
 // Control transports selectable through Profile.ControlTransport.
 const (

@@ -312,13 +312,6 @@ func inspectReusableWorktree(ctx context.Context, runner wsgit.Runner, env []str
 	} else if legacyWorktreeProfile(env, target) != profile {
 		return skip("profile_mismatch", nil)
 	}
-	status, err := wtRun(ctx, runner, target, "status", "--porcelain")
-	if err != nil {
-		return skip("status_error", err)
-	}
-	if status != "" {
-		return skip("dirty", errors.New(status))
-	}
 	lease, err := readWorktreeLease(ctx, runner, target)
 	if err != nil {
 		return skip("lease_error", err)
@@ -341,24 +334,53 @@ func inspectReusableWorktree(ctx context.Context, runner wsgit.Runner, env []str
 	} else if opts.Busy != nil && opts.Busy(ctx, target) {
 		return skip("occupied", nil)
 	}
+	status, err := wtRun(ctx, runner, target, "--no-optional-locks", "status", "--porcelain")
+	if err != nil {
+		return skip("status_error", err)
+	}
+	if status != "" {
+		return skip("dirty", errors.New(status))
+	}
 	return marker, nil
 }
 
-// Phase A owns both global locks; Phase B retains only flock -> fence. The
-// returned unclaim clears durable reservations before dropping those guards.
-func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, opts worktreeAcquireOptions) (res worktreeAcquireResult, unclaim func() []string, err error) {
+var errWorktreeCandidateChanged = errors.New("worktree candidate changed during discovery")
+
+// Another allocator may claim a discovered candidate before mutation admission.
+// Retry discovery, then bypass reuse so contention cannot prevent fresh allocation.
+func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, opts worktreeAcquireOptions) (worktreeAcquireResult, func() []string, error) {
+	for attempt := 0; ; attempt++ {
+		res, unclaim, err := provisionWorktreeAttempt(waitCtx, runner, env, root, base, targetBranch, profile, poolConfigValue, opts, attempt < 3)
+		if !errors.Is(err, errWorktreeCandidateChanged) || waitCtx.Err() != nil {
+			return res, unclaim, err
+		}
+		unclaim()
+	}
+}
+
+// Discovery drops the pool lock before taking the repository transaction.
+// Phase B retains only flock -> fence. The returned unclaim clears durable
+// reservations before dropping those guards.
+func provisionWorktreeAttempt(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, opts worktreeAcquireOptions, allowReuse bool) (res worktreeAcquireResult, unclaim func() []string, err error) {
+	runner = worktreePhaseRunner(runner)
 	unclaim = func() []string { return nil }
 	unlockPool, err := lockWorktreePoolWithMeta(waitCtx, runner, root, "worktree.acquire", opts.PoolLockMeta)
 	if err != nil {
 		return res, unclaim, err
 	}
+	var poolOnce sync.Once
+	releasePool := func() { poolOnce.Do(unlockPool) }
+	var releaseRepoTx, releaseFreshPool func()
 	var globalOnce sync.Once
 	releaseGlobalLocks := func() {
 		globalOnce.Do(func() {
-			unlockPool()
-			if opts.ReleaseRepoTx != nil {
-				opts.ReleaseRepoTx()
+			if releaseFreshPool != nil {
+				releaseFreshPool()
 			}
+			if releaseRepoTx != nil {
+				releaseRepoTx()
+			}
+			releasePool()
 		})
 	}
 	defer releaseGlobalLocks()
@@ -440,6 +462,9 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 		}
 	}
 	for _, e := range entries {
+		if !allowReuse {
+			break
+		}
 		if pathsEqual(e.Path, mainRoot) {
 			continue
 		}
@@ -449,11 +474,22 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 			reason = "outside_pool"
 		case inPoolTrash([]string{poolRoot}, e.Path):
 			reason = "in_trash"
-		case !e.Detached:
-			reason = "not_detached"
 		}
 		if reason != "" {
 			recordSkip(skippedWorktree(e.Path, reason, nil))
+			continue
+		}
+		lease, leaseErr := readWorktreeLease(ctx, runner, e.Path)
+		if leaseErr != nil {
+			recordSkip(skippedWorktree(e.Path, "lease_error", leaseErr))
+			continue
+		}
+		if lease != nil {
+			recordSkip(skippedWorktree(e.Path, "leased", nil))
+			continue
+		}
+		if !e.Detached {
+			recordSkip(skippedWorktree(e.Path, "not_detached", nil))
 			continue
 		}
 		candidateLock, lockErr := worktreeReleaseLock(ctx, runner, e.Path)
@@ -489,11 +525,12 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 				continue
 			}
 		}
-		wtPath, claimMarker, lock, unfence = e.Path, marker, candidateLock, candidateUnfence
+		wtPath, claimMarker = e.Path, marker
 		res.Reused = true
-		if afterWorktreeClaim != nil {
-			afterWorktreeClaim(wtPath)
-		}
+		// Never wait for the repo transaction with a checkout flock held:
+		// release/remove take the repo transaction before the checkout flock.
+		candidateUnfence()
+		_ = candidateLock.Unlock()
 		break
 	}
 	if skippedOverflow > 0 {
@@ -565,7 +602,67 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 		}
 	}()
 
+	// Drop all discovery locks before taking the repository transaction, then
+	// re-claim the selected checkout in repo -> flock order. Fresh paths use Mkdir.
+	releasePool()
+	releaseRepoTx, err = wsgit.LockGitTransactionWithMeta(ctx, runner, root, opts.PoolLockMeta)
+	if err != nil {
+		return res, unclaim, err
+	}
+	if opts.RepoTxReleased != nil {
+		unlock := releaseRepoTx
+		releaseRepoTx = func() { unlock(); opts.RepoTxReleased() }
+	}
+	// A commit/merge or checkout may have changed discovery's branch facts.
+	current, listErr := listWorktrees(ctx, runner, root)
+	if listErr != nil {
+		return res, unclaim, listErr
+	}
+	selectedDetached := false
+	for _, entry := range current {
+		if entry.Branch == "refs/heads/"+desiredBranch {
+			return res, unclaim, fmt.Errorf("worktree.acquire: branch %q is checked out at %s", desiredBranch, entry.Path)
+		}
+		if pathsEqual(entry.Path, wtPath) {
+			selectedDetached = entry.Detached
+		}
+	}
+	if res.Reused {
+		if !selectedDetached {
+			return res, unclaim, fmt.Errorf("%w: selected candidate %s is no longer detached", errWorktreeCandidateChanged, wtPath)
+		}
+		lock, err = worktreeReleaseLock(ctx, runner, wtPath)
+		if err != nil {
+			return res, unclaim, err
+		}
+		held, lockErr := lock.TryLock()
+		if lockErr != nil || !held {
+			lock = nil
+			return res, unclaim, fmt.Errorf("%w: selected candidate %s is busy: %v", errWorktreeCandidateChanged, wtPath, lockErr)
+		}
+		var skipped *worktreeSkippedCandidate
+		claimMarker, skipped = inspectReusableWorktree(ctx, runner, env, wtPath, profile.Name, opts)
+		if skipped != nil {
+			return res, unclaim, fmt.Errorf("%w: selected candidate %s changed: %s", errWorktreeCandidateChanged, wtPath, skipped.Reason)
+		}
+		if opts.FenceExec != nil {
+			unfence, err = opts.FenceExec(wtPath)
+			if err != nil {
+				return res, unclaim, fmt.Errorf("%w: %v", errWorktreeCandidateChanged, err)
+			}
+		}
+		if afterWorktreeClaim != nil {
+			afterWorktreeClaim(wtPath)
+		}
+	}
 	if !res.Reused {
+		// Orphan retirement takes only the pool lock. Hold it from Mkdir through
+		// registration (including rollback on failure), in repo -> pool order.
+		// Discovery never waits for the repo transaction while holding the pool.
+		releaseFreshPool, err = lockWorktreePoolWithMeta(ctx, runner, root, "worktree.acquire", opts.PoolLockMeta)
+		if err != nil {
+			return res, unclaim, err
+		}
 		stem, e := wskey.Generate()
 		if e != nil {
 			return res, unclaim, e
@@ -595,6 +692,10 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 			}
 			return res, unclaim, e
 		}
+		// A successful add is registered and no longer eligible for orphan
+		// retirement; drop the pool lock before hooks or materialization.
+		releaseFreshPool()
+		releaseFreshPool = nil
 		if afterFreshWorktreeAdd != nil {
 			afterFreshWorktreeAdd(wtPath)
 		}
