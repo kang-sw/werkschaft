@@ -208,7 +208,6 @@
     }
     if (reserved()) { if (done) done(false); return; }
     var origin = typeof rid === "undefined" ? null : rid;
-    var originals = cancelOriginals(originRid);
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
     function run() {
       if (reserved()) { if (done) done(false); return; }
