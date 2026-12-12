@@ -43,39 +43,43 @@ func readCompanionTransfer(t *testing.T, opts wsconfig.Options) (wsconfig.Config
 }
 
 func TestCompanionTransferProjection(t *testing.T) {
-	c := companionTransferCatalog(t)
-	opts := companionTransferOptions(t)
-	choice := wsconfig.CompanionModelChoice{Harness: "werk", Provider: "local/absent", Model: "raw/model", Effort: "high"}
-	cfg := wsconfig.Config{}
-	if err := wsconfig.SetCompanionWorkChoice(&cfg, choice); err != nil {
-		t.Fatal(err)
-	}
-	marker := cfg.Overrides[wsconfig.ItemCompanionWorkTier]
-	c.ValidateCompanionChoice = func(wsconfig.CompanionModelChoice) error { t.Fatal("export invoked runtime admission"); return nil }
-	saveTransferConfig(t, opts, wsconfig.ScopeGlobal, cfg)
-	bundle, err := c.StoredTransfer(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(bundle.Records) != 1 || bundle.Records[0].Key != wsconfig.ItemCompanionWorkBinding {
-		t.Fatalf("records=%+v", bundle.Records)
-	}
-	expected, _ := json.Marshal(choice)
-	if !jsonEqual(bundle.Records[0].Value, expected) {
-		t.Fatalf("projection=%s", bundle.Records[0].Value)
-	}
-	rows := c.TransferSourceRows(bundle)
-	if len(rows.Rows) != 1 || !rows.Rows[0].Applicable {
-		t.Fatalf("source rows=%+v", rows)
-	}
-	data, err := c.ExportTransfer(opts, []string{bundle.Records[0].ID})
-	if err != nil || bytes.Contains(data, []byte("pair_id")) || bytes.Contains(data, []byte(marker)) {
-		t.Fatalf("export leaked pair: %s %v", data, err)
-	}
-	entry := c.Entry(wsconfig.ItemCompanionWorkBinding, nil, wsconfig.ScopeGlobal, Layers{Files: map[wsconfig.Scope]wsconfig.Config{wsconfig.ScopeGlobal: cfg}})
-	snapshot, _ := json.Marshal(entry)
-	if entry.Editable || bytes.Contains(snapshot, []byte("pair_id")) || bytes.Contains(snapshot, []byte(marker)) {
-		t.Fatalf("snapshot=%s", snapshot)
+	for _, model := range []string{"raw/model", ""} {
+		t.Run(map[bool]string{false: "concrete", true: "harness-default"}[model == ""], func(t *testing.T) {
+			c := companionTransferCatalog(t)
+			opts := companionTransferOptions(t)
+			choice := wsconfig.CompanionModelChoice{Harness: "werk", Provider: "local/absent", Model: model, Effort: "high"}
+			cfg := wsconfig.Config{}
+			if err := wsconfig.SetCompanionWorkChoice(&cfg, choice); err != nil {
+				t.Fatal(err)
+			}
+			marker := cfg.Overrides[wsconfig.ItemCompanionWorkTier]
+			c.ValidateCompanionChoice = func(wsconfig.CompanionModelChoice) error { t.Fatal("export invoked runtime admission"); return nil }
+			saveTransferConfig(t, opts, wsconfig.ScopeGlobal, cfg)
+			bundle, err := c.StoredTransfer(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bundle.Records) != 1 || bundle.Records[0].Key != wsconfig.ItemCompanionWorkBinding {
+				t.Fatalf("records=%+v", bundle.Records)
+			}
+			expected, _ := json.Marshal(choice)
+			if !jsonEqual(bundle.Records[0].Value, expected) {
+				t.Fatalf("projection=%s", bundle.Records[0].Value)
+			}
+			rows := c.TransferSourceRows(bundle)
+			if len(rows.Rows) != 1 || !rows.Rows[0].Applicable {
+				t.Fatalf("source rows=%+v", rows)
+			}
+			data, err := c.ExportTransfer(opts, []string{bundle.Records[0].ID})
+			if err != nil || bytes.Contains(data, []byte("pair_id")) || bytes.Contains(data, []byte(marker)) {
+				t.Fatalf("export leaked pair: %s %v", data, err)
+			}
+			entry := c.Entry(wsconfig.ItemCompanionWorkBinding, nil, wsconfig.ScopeGlobal, Layers{Files: map[wsconfig.Scope]wsconfig.Config{wsconfig.ScopeGlobal: cfg}})
+			snapshot, _ := json.Marshal(entry)
+			if entry.Editable || bytes.Contains(snapshot, []byte("pair_id")) || bytes.Contains(snapshot, []byte(marker)) {
+				t.Fatalf("snapshot=%s", snapshot)
+			}
+		})
 	}
 }
 
@@ -117,46 +121,52 @@ func TestCompanionTransferSuppressesInactivePairs(t *testing.T) {
 }
 
 func TestCompanionTransferPartialMerge(t *testing.T) {
-	for _, checked := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unchecked", true: "checked"}[checked], func(t *testing.T) {
-			c := companionTransferCatalog(t)
-			opts := companionTransferOptions(t)
-			prior := wsconfig.Config{Overrides: map[string]string{"workflow.lang": "en"}, StructuredOverrides: map[string]json.RawMessage{wsconfig.ItemAgentTierRouting: json.RawMessage(`{"bundles":{"keep":{"harness":"codex","model":"keep"}}}`)}}
-			if err := wsconfig.SetCompanionWorkChoice(&prior, wsconfig.CompanionModelChoice{Harness: "claude", Model: "old"}); err != nil {
-				t.Fatal(err)
-			}
-			saveTransferConfig(t, opts, wsconfig.ScopeGlobal, prior)
-			direct := transferRecord(wsconfig.ScopeGlobal, wsconfig.ItemCompanionWorkBinding, `{"harness":"codex","model":"raw/model","effort":"high"}`, nil)
-			lang := transferRecord(wsconfig.ScopeGlobal, "workflow.lang", `"ko"`, nil)
-			bundle := TransferBundle{Records: []TransferRecord{direct, lang}}
-			preview, err := c.PreviewTransfer(opts, wsconfig.ScopeGlobal, bundle)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !preview.Rows[0].Applicable || bytes.Contains(preview.Rows[0].Current, []byte("pair_id")) || bytes.Contains(preview.Rows[0].Current, []byte("companion.d-")) {
-				t.Fatalf("preview=%+v", preview)
-			}
-			selection := []string{lang.ID}
-			if checked {
-				selection = append(selection, direct.ID)
-			}
-			if _, err := c.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, selection, preview.Revision); err != nil {
-				t.Fatal(err)
-			}
-			cfg, _ := readCompanionTransfer(t, opts)
-			choice, active := wsconfig.ActiveCompanionWorkChoice(cfg)
-			model := "old"
-			if checked {
-				model = "raw/model"
-			}
-			if !active || choice.Model != model || cfg.Overrides["workflow.lang"] != "ko" || !jsonEqual(cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting], prior.StructuredOverrides[wsconfig.ItemAgentTierRouting]) {
-				t.Fatalf("merged=%+v choice=%+v", cfg, choice)
-			}
-			if checked && cfg.Overrides[wsconfig.ItemCompanionWorkTier] == prior.Overrides[wsconfig.ItemCompanionWorkTier] {
-				t.Fatal("import reused pair identifier")
-			}
-			if _, err := c.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, selection, preview.Revision); !errors.Is(err, wsconfig.ErrConfigStale) {
-				t.Fatalf("stale apply=%v", err)
+	for _, model := range []string{"raw/model", ""} {
+		t.Run(map[bool]string{false: "concrete", true: "harness-default"}[model == ""], func(t *testing.T) {
+			for _, checked := range []bool{false, true} {
+				t.Run(map[bool]string{false: "unchecked", true: "checked"}[checked], func(t *testing.T) {
+					c := companionTransferCatalog(t)
+					opts := companionTransferOptions(t)
+					prior := wsconfig.Config{Overrides: map[string]string{"workflow.lang": "en"}, StructuredOverrides: map[string]json.RawMessage{wsconfig.ItemAgentTierRouting: json.RawMessage(`{"bundles":{"keep":{"harness":"codex","model":"keep"}}}`)}}
+					if err := wsconfig.SetCompanionWorkChoice(&prior, wsconfig.CompanionModelChoice{Harness: "claude", Model: "old"}); err != nil {
+						t.Fatal(err)
+					}
+					saveTransferConfig(t, opts, wsconfig.ScopeGlobal, prior)
+					incoming := wsconfig.CompanionModelChoice{Harness: "werk", Provider: "local/lab", Model: model, Effort: "high"}
+					choiceJSON, _ := json.Marshal(incoming)
+					direct := transferRecord(wsconfig.ScopeGlobal, wsconfig.ItemCompanionWorkBinding, string(choiceJSON), nil)
+					lang := transferRecord(wsconfig.ScopeGlobal, "workflow.lang", `"ko"`, nil)
+					bundle := TransferBundle{Records: []TransferRecord{direct, lang}}
+					preview, err := c.PreviewTransfer(opts, wsconfig.ScopeGlobal, bundle)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !preview.Rows[0].Applicable || bytes.Contains(preview.Rows[0].Current, []byte("pair_id")) || bytes.Contains(preview.Rows[0].Current, []byte("companion.d-")) {
+						t.Fatalf("preview=%+v", preview)
+					}
+					selection := []string{lang.ID}
+					if checked {
+						selection = append(selection, direct.ID)
+					}
+					if _, err := c.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, selection, preview.Revision); err != nil {
+						t.Fatal(err)
+					}
+					cfg, _ := readCompanionTransfer(t, opts)
+					choice, active := wsconfig.ActiveCompanionWorkChoice(cfg)
+					wantChoice := wsconfig.CompanionModelChoice{Harness: "claude", Model: "old"}
+					if checked {
+						wantChoice = incoming
+					}
+					if !active || choice != wantChoice || cfg.Overrides["workflow.lang"] != "ko" || !jsonEqual(cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting], prior.StructuredOverrides[wsconfig.ItemAgentTierRouting]) {
+						t.Fatalf("merged=%+v choice=%+v", cfg, choice)
+					}
+					if checked && cfg.Overrides[wsconfig.ItemCompanionWorkTier] == prior.Overrides[wsconfig.ItemCompanionWorkTier] {
+						t.Fatal("import reused pair identifier")
+					}
+					if _, err := c.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, selection, preview.Revision); !errors.Is(err, wsconfig.ErrConfigStale) {
+						t.Fatalf("stale apply=%v", err)
+					}
+				})
 			}
 		})
 	}
@@ -171,7 +181,15 @@ func TestCompanionTransferRejectsInvalidInput(t *testing.T) {
 		`{"harness":"werk","provider":"https://provider.invalid","model":"m"}`,
 		`{"harness":"codex","model":"m","effort":"unsupported"}`,
 		`{"harness":"codex","model":"denied"}`,
-		`{"harness":"codex","model":""}`,
+		`{"harness":"codex"}`,
+		`{"harness":"codex","model":null}`,
+		`{"harness":"codex","model":0}`,
+		`{"harness":"codex","model":false}`,
+		`{"harness":"codex","model":[]}`,
+		`{"harness":"codex","model":{}}`,
+		`{"harness":"codex","model":"","model":"m"}`,
+		`{"harness":"codex","model":"m","model":""}`,
+		`{"harness":"codex","model":"https://model.invalid"}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
 			c := companionTransferCatalog(t)
@@ -281,5 +299,63 @@ func TestCompanionRoutingAfterWriteClonesSelector(t *testing.T) {
 	layers := m.AfterWrite(wsconfig.ScopeGlobal, Layers{Files: map[wsconfig.Scope]wsconfig.Config{wsconfig.ScopeGlobal: cfg}})
 	if layers.Files[wsconfig.ScopeGlobal].Overrides[wsconfig.ItemCompanionWorkTier] != "new" || cfg.Overrides[wsconfig.ItemCompanionWorkTier] != "old" {
 		t.Fatalf("source mutated or rename missing: %+v %+v", cfg, layers)
+	}
+}
+
+// Admission can change without a config revision. Revalidate inside apply and
+// leave the previously active pair, routing and unchecked settings untouched.
+func TestCompanionTransferAdmissionChangesPreservePair(t *testing.T) {
+	for _, model := range []string{"raw/model", ""} {
+		for _, change := range []string{"effort", "provider"} {
+			t.Run(map[bool]string{false: "concrete", true: "harness-default"}[model == ""]+"/"+change, func(t *testing.T) {
+				c := companionTransferCatalog(t)
+				opts := companionTransferOptions(t)
+				prior := wsconfig.Config{Overrides: map[string]string{"workflow.lang": "en"}, StructuredOverrides: map[string]json.RawMessage{wsconfig.ItemAgentTierRouting: json.RawMessage(`{"bundles":{"keep":{"harness":"codex","model":"keep"}}}`)}}
+				if err := wsconfig.SetCompanionWorkChoice(&prior, wsconfig.CompanionModelChoice{Harness: "codex", Model: "previous", Effort: "high"}); err != nil {
+					t.Fatal(err)
+				}
+				saveTransferConfig(t, opts, wsconfig.ScopeGlobal, prior)
+				before, revision := readCompanionTransfer(t, opts)
+				choice := wsconfig.CompanionModelChoice{Harness: "werk", Provider: "local/lab", Model: model, Effort: "high"}
+				raw, _ := json.Marshal(choice)
+				record := transferRecord(wsconfig.ScopeGlobal, wsconfig.ItemCompanionWorkBinding, string(raw), nil)
+				bundle := TransferBundle{Records: []TransferRecord{record}}
+				allowedEffort, allowedProvider := "high", "local/lab"
+				c.ValidateCompanionChoice = func(got wsconfig.CompanionModelChoice) error {
+					if got != choice {
+						t.Fatalf("admission changed raw choice: %+v", got)
+					}
+					if got.Effort != allowedEffort {
+						return errors.New("unsupported effort")
+					}
+					if got.Provider != allowedProvider {
+						return errors.New("provider permission denied")
+					}
+					return nil
+				}
+				preview, err := c.PreviewTransfer(opts, wsconfig.ScopeGlobal, bundle)
+				if err != nil || !preview.Rows[0].Applicable {
+					t.Fatalf("preview=%+v %v", preview, err)
+				}
+				if change == "effort" {
+					allowedEffort = "low"
+				} else {
+					allowedProvider = "local/other"
+				}
+				if _, err := c.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, []string{record.ID}, preview.Revision); !errors.Is(err, ErrInvalid) {
+					t.Fatalf("changed admission=%v", err)
+				}
+				after, currentRevision := readCompanionTransfer(t, opts)
+				beforeJSON, _ := json.Marshal(before)
+				afterJSON, _ := json.Marshal(after)
+				if revision != currentRevision || !jsonEqual(beforeJSON, afterJSON) {
+					t.Fatalf("refusal changed destination: before=%s after=%s", beforeJSON, afterJSON)
+				}
+				rejected, err := c.PreviewTransfer(opts, wsconfig.ScopeGlobal, bundle)
+				if err != nil || rejected.Rows[0].Applicable || rejected.Rows[0].Status != "companion_unavailable" || len(rejected.Rows[0].Value) != 0 || len(rejected.Rows[0].Current) != 0 {
+					t.Fatalf("changed preview=%+v %v", rejected, err)
+				}
+			})
+		}
 	}
 }

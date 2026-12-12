@@ -21,6 +21,7 @@ var errCompanionTransferUnavailable error = companionTransferUnavailable{}
 // companionTransferChoice accepts the portable shape only, never the stored
 // binding. Check exact field spelling and string types before the struct decode
 // (encoding/json otherwise accepts case variants and null string members).
+// An explicit empty model means harness default; omission is still invalid.
 func companionTransferChoice(scope wsconfig.Scope, r TransferRecord) (wsconfig.CompanionModelChoice, error) {
 	if scope != wsconfig.ScopeGlobal || r.Scope != wsconfig.ScopeGlobal {
 		return wsconfig.CompanionModelChoice{}, ErrScope
@@ -30,6 +31,9 @@ func companionTransferChoice(scope wsconfig.Scope, r TransferRecord) (wsconfig.C
 	}
 	var fields map[string]json.RawMessage
 	if transferDecode(r.Value, &fields) != nil || fields == nil {
+		return wsconfig.CompanionModelChoice{}, ErrInvalid
+	}
+	if _, present := fields["model"]; !present {
 		return wsconfig.CompanionModelChoice{}, ErrInvalid
 	}
 	for key, raw := range fields {

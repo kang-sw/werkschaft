@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -76,7 +77,10 @@ func TestCompanionBindingRegistryAndGenericRefusal(t *testing.T) {
 
 // Runtime validation must not launch a Brain or fetch models from an import.
 // The test explicitly warms just one fake harness through Support beforehand.
-type companionImportBackend struct{ starts, choices atomic.Int32 }
+type companionImportBackend struct {
+	starts, choices atomic.Int32
+	unsupported     atomic.Bool
+}
 
 func (b *companionImportBackend) Start(context.Context, wsagent.StartSpec) (wsagent.Process, error) {
 	b.starts.Add(1)
@@ -85,7 +89,11 @@ func (b *companionImportBackend) Start(context.Context, wsagent.StartSpec) (wsag
 func (*companionImportBackend) Executable() string { return "" }
 func (b *companionImportBackend) Choices(context.Context) ([]wsagent.ModelChoice, []string, error) {
 	b.choices.Add(1)
-	return []wsagent.ModelChoice{{ID: "raw/model", Efforts: []string{"high"}}}, []string{"high"}, nil
+	efforts := []string{"high"}
+	if b.unsupported.Load() {
+		efforts = []string{"low"}
+	}
+	return []wsagent.ModelChoice{{ID: "raw/model", Efforts: efforts}}, efforts, nil
 }
 
 func TestCompanionProductionCatalogImportValidation(t *testing.T) {
@@ -121,7 +129,7 @@ func TestCompanionProductionCatalogImportValidation(t *testing.T) {
 	if err != nil || !active || choice.Model != "raw/model" || choice.Effort != "high" {
 		t.Fatalf("cfg=%+v choice=%+v %v", cfg, choice, err)
 	}
-	for _, raw := range []string{`{"harness":"codex","model":"raw/model","effort":"low"}`, `{"harness":"werk","provider":"local/lab","model":"raw/model"}`} {
+	for _, raw := range []string{`{"harness":"codex","model":"raw/model","effort":"low"}`, `{"harness":"werk","provider":"local/lab","model":"raw/model"}`, `{"harness":"werk","provider":"local/lab","model":""}`} {
 		r := transferCatalogRecord(wsconfig.ScopeGlobal, wsconfig.ItemCompanionWorkBinding, raw, nil)
 		rejected := transferCatalogBundle(t, r)
 		p := transferCatalogPreview(t, catalog, opts, wsconfig.ScopeGlobal, rejected)
@@ -134,6 +142,199 @@ func TestCompanionProductionCatalogImportValidation(t *testing.T) {
 	}
 	if fake.starts.Load() != 0 || fake.choices.Load() != calls {
 		t.Fatalf("import launched/probed: starts=%d choices=%d prior=%d", fake.starts.Load(), fake.choices.Load(), calls)
+	}
+}
+
+// Both admitted forms travel as raw fields, despite a different destination
+// profile default. A new runner reads them with a cold capability cache.
+func TestCompanionProductionCatalogImportRoundTrip(t *testing.T) {
+	for _, model := range []string{"raw/model", ""} {
+		t.Run(map[bool]string{false: "concrete", true: "harness-default"}[model == ""], func(t *testing.T) {
+			source, sourceOpts := transferCatalogFixture(t)
+			want := wsconfig.CompanionModelChoice{Harness: "codex", Model: model, Effort: "high"}
+			if err := wsconfig.SaveCompanionWorkChoice(sourceOpts, "", &want); err != nil {
+				t.Fatal(err)
+			}
+			sourceConfig, _, err := wsconfig.ReadStoredConfig(sourceOpts, wsconfig.ScopeGlobal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sourceMarker := sourceConfig.Overrides[wsconfig.ItemCompanionWorkTier]
+			assertChoiceJSON := func(raw json.RawMessage) {
+				t.Helper()
+				expected, _ := json.Marshal(want)
+				var gotFields, wantFields map[string]any
+				if json.Unmarshal(raw, &gotFields) != nil || json.Unmarshal(expected, &wantFields) != nil || !reflect.DeepEqual(gotFields, wantFields) {
+					t.Fatalf("portable fields=%s, want=%s", raw, expected)
+				}
+				if value, present := gotFields["model"]; !present || value != model {
+					t.Fatalf("model must be explicit: %s", raw)
+				}
+			}
+			exported := func(catalog *wsconfigservice.Catalog, opts wsconfig.Options) wsconfigservice.TransferBundle {
+				t.Helper()
+				stored, err := catalog.StoredTransfer(opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var selected string
+				for _, row := range catalog.TransferSourceRows(stored).Rows {
+					if row.Key == wsconfig.ItemCompanionWorkTier {
+						t.Fatal("export exposed marker scalar")
+					}
+					if row.Key == wsconfig.ItemCompanionWorkBinding {
+						if !row.Applicable {
+							t.Fatalf("source row=%+v", row)
+						}
+						assertChoiceJSON(row.Value)
+						selected = row.ID
+					}
+				}
+				if selected == "" {
+					t.Fatal("export omitted active choice")
+				}
+				data, err := catalog.ExportTransfer(opts, []string{selected})
+				if err != nil {
+					t.Fatal(err)
+				}
+				bundle, err := wsconfigservice.DecodeTransferBundle(data)
+				if err != nil || len(bundle.Records) != 1 {
+					t.Fatalf("bundle=%+v %v", bundle, err)
+				}
+				assertChoiceJSON(bundle.Records[0].Value)
+				raw, _ := json.Marshal(bundle)
+				if bytes.Contains(raw, []byte("pair_id")) || bytes.Contains(raw, []byte("companion.d")) || bytes.Contains(raw, []byte(sourceMarker)) {
+					t.Fatalf("export leaked local pair: %s", raw)
+				}
+				return bundle
+			}
+			bundle := exported(source, sourceOpts)
+			record := bundle.Records[0]
+			catalog, opts := transferCatalogFixture(t)
+			resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+			profile, err := wsagent.ResolveProfile(opts, opts.ProjectRoot, wsagent.LeadProfileCodex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile.Definition.Model, profile.Definition.Effort = "destination-profile-model", "low"
+			profileJSON, _ := json.Marshal(profile.Definition)
+			if err := resolver.SetStructured(wsagent.ProfilePrefix+wsagent.LeadProfileCodex, profileJSON, wsconfig.ScopeGlobal); err != nil {
+				t.Fatal(err)
+			}
+			routing := json.RawMessage(`{"bundles":{"keep":{"harness":"codex","model":"routing-model"}}}`)
+			_, revision, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := wsconfig.UpdateStoredConfigIf(opts, wsconfig.ScopeGlobal, revision, func(cfg *wsconfig.Config) error {
+				wsconfig.SetStoredOverride(cfg, "workflow.lang", "en")
+				cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting] = routing
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Include an unchecked source row that would change the destination.
+			unchecked := transferCatalogRecord(wsconfig.ScopeGlobal, "workflow.lang", `"ko"`, nil)
+			bundle.Records = append(bundle.Records, unchecked)
+			fake := &companionImportBackend{}
+			agentDir := t.TempDir()
+			open := func() (*wsagent.Runner, *wsagent.Support) {
+				t.Helper()
+				runner := wsagent.NewRunner(wsagent.Options{Dir: agentDir, Config: opts, Backends: map[string]wsagent.BackendRegistration{
+					"codex": {Backend: fake, LeadProfile: wsagent.LeadProfileCodex, WorkerProfile: "codex-worker", WorkerCapable: true},
+				}})
+				support := wsagent.NewSupport(wsagent.SupportOptions{Runner: runner, Dir: t.TempDir(), DeferLoad: true})
+				catalog.ValidateCompanionChoice = runner.ValidateCompanionModelChoice
+				return runner, support
+			}
+			runner, support := open()
+			defer func() { runner.Close() }()
+			cold := transferCatalogPreview(t, catalog, opts, wsconfig.ScopeGlobal, bundle)
+			if cold.Rows[0].Applicable || cold.Rows[0].Status != "companion_unavailable" || fake.choices.Load() != 0 {
+				t.Fatalf("cold preview=%+v", cold)
+			}
+			support.RefreshChoices("codex")
+			calls := fake.choices.Load()
+			preview := transferCatalogPreview(t, catalog, opts, wsconfig.ScopeGlobal, bundle)
+			if !preview.Rows[0].Applicable {
+				t.Fatalf("preview=%+v", preview)
+			}
+			assertChoiceJSON(preview.Rows[0].Value)
+			previewJSON, _ := json.Marshal(preview)
+			if bytes.Contains(previewJSON, []byte("pair_id")) || bytes.Contains(previewJSON, []byte("companion.d")) {
+				t.Fatalf("preview leaked pair: %s", previewJSON)
+			}
+			if _, err := catalog.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, []string{record.ID}, preview.Revision); err != nil {
+				t.Fatal(err)
+			}
+			saved, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+			choice, active := wsconfig.ActiveCompanionWorkChoice(saved)
+			if err != nil || !active || choice != want || saved.Overrides[wsconfig.ItemCompanionWorkTier] == sourceMarker {
+				t.Fatalf("import=%+v choice=%+v %v", saved, choice, err)
+			}
+			for _, key := range []string{wsconfig.ItemAgentTierRouting, wsagent.ProfilePrefix + wsagent.LeadProfileCodex} {
+				var gotValue, priorValue any
+				if json.Unmarshal(saved.StructuredOverrides[key], &gotValue) != nil || json.Unmarshal(before.StructuredOverrides[key], &priorValue) != nil || !reflect.DeepEqual(gotValue, priorValue) {
+					t.Fatalf("unchecked structured setting changed: %s", key)
+				}
+			}
+			if saved.Overrides["workflow.lang"] != "en" {
+				t.Fatal("unchecked language changed")
+			}
+			savedBytes := transferCatalogBytes(t, opts, wsconfig.ScopeGlobal)
+			if _, err := catalog.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, []string{record.ID}, preview.Revision); !errors.Is(err, wsconfig.ErrConfigStale) {
+				t.Fatalf("stale apply=%v", err)
+			}
+			if !bytes.Equal(savedBytes, transferCatalogBytes(t, opts, wsconfig.ScopeGlobal)) {
+				t.Fatal("stale apply changed pair")
+			}
+			if fake.starts.Load() != 0 || fake.choices.Load() != calls {
+				t.Fatal("import launched or probed")
+			}
+			runner.Close()
+			catalog, err = DashboardConfigCatalog("ws")
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner, support = open()
+			resolved := runner.ResolveCompanionWork(opts, "medium")
+			if !resolved.Direct || !resolved.Available || resolved.Harness != want.Harness || resolved.Provider != want.Provider || resolved.Model != want.Model || resolved.Effort != want.Effort {
+				t.Fatalf("cold restart substituted profile: %+v", resolved)
+			}
+			reopened, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+			if err != nil || reopened.Overrides[wsconfig.ItemCompanionWorkTier] != saved.Overrides[wsconfig.ItemCompanionWorkTier] {
+				t.Fatalf("reopen changed pair: %+v %v", reopened, err)
+			}
+			reexported := exported(catalog, opts)
+			assertChoiceJSON(reexported.Records[0].Value)
+			if fake.starts.Load() != 0 || fake.choices.Load() != calls {
+				t.Fatal("reopen/export launched or probed")
+			}
+			// Effort support changes after a successful preview, without a config
+			// revision change. Explicit cache refresh occurs outside apply.
+			support.RefreshChoices("codex")
+			preview = transferCatalogPreview(t, catalog, opts, wsconfig.ScopeGlobal, bundle)
+			if !preview.Rows[0].Applicable {
+				t.Fatalf("reopened preview=%+v", preview)
+			}
+			assertChoiceJSON(preview.Rows[0].Current)
+			fake.unsupported.Store(true)
+			support.RefreshChoices("codex")
+			calls = fake.choices.Load()
+			if _, err := catalog.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, []string{record.ID}, preview.Revision); !errors.Is(err, wsconfigservice.ErrInvalid) {
+				t.Fatalf("changed supported effort=%v", err)
+			}
+			if !bytes.Equal(savedBytes, transferCatalogBytes(t, opts, wsconfig.ScopeGlobal)) {
+				t.Fatal("effort refusal changed saved pair")
+			}
+			if fake.starts.Load() != 0 || fake.choices.Load() != calls {
+				t.Fatal("apply launched or refreshed choices")
+			}
+		})
 	}
 }
 

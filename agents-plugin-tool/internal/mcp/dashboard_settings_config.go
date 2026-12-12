@@ -91,7 +91,7 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			// Only the Companion writer and portable importer may mint pairs.
 			rule.Type, rule.ReadOnly = "object", true
 		} else if entry.Key == wsconfig.ItemAgentTierRouting {
-			// The one exact-key structured setting: no name part, validated as
+			// The routing graph has no name part and is validated as
 			// a whole graph against the package's roles and the built-in
 			// harnesses, the daemon runner's registered backends
 			// (cmd/ws-mcp newAgentRunner), so a dashboard write cannot store a
