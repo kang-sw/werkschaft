@@ -607,7 +607,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T12:55:47Z"
+        "touched_at": "2026-12-12T12:56:15Z",
+        "impl": {
+          "branch": "impl/develop/dingo-evict-stuck"
+        }
       }
     },
     "261212-feat-preview-capture-badge-and-secondary-electron": {
