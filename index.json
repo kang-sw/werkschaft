@@ -224,7 +224,14 @@
       }
     },
     "261108-bug-tracker-reregister-second-member-same-machine-key": {
-      "registered_at": "2026-11-08T10:52:59Z"
+      "registered_at": "2026-11-08T10:52:59Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:49:13Z"
+      }
     },
     "261108-bug-ws-ledger-moved-reissued-events-lose-intra-batch-refs": {
       "registered_at": "2026-11-08T07:47:49Z"
