@@ -57,7 +57,8 @@ func endedError(rec Record) error {
 }
 
 // LeadOptions are a lead conversation's spawn choices; an empty one takes
-// the profile's value (the harness default when it has none).
+// the profile's value (the harness default when it has none), except for
+// an exact direct Work binding.
 type LeadOptions struct {
 	TierBundle string
 	Label      string
@@ -72,11 +73,14 @@ type LeadOptions struct {
 	MiniOwnerReplyID      string
 	CompanionRole         string
 	CompanionSystemPrompt string
-	Model                 string
-	Provider              string
-	Effort                string
-	PermissionMode        string
-	PluginIsolation       string
+	// CompanionWorkDirect preserves exact model, provider and effort, including
+	// empty values, only for internal companion-work launches. Never HTTP.
+	CompanionWorkDirect bool
+	Model               string
+	Provider            string
+	Effort              string
+	PermissionMode      string
+	PluginIsolation     string
 	// AccountSlotID selects the harness account slot for the new lead (empty
 	// uses the harness's active default slot). Additive T0 field.
 	AccountSlotID string
@@ -96,6 +100,9 @@ type LeadOptions struct {
 	PermissionFullAck      bool
 	permissionUser         bool // set by the trusted control owner, never request JSON
 	DashboardControlAccess bool
+	importStagingDir       string
+	// prepareImport returns after all create preflight checks, before key minting.
+	prepareImport *ResolvedProfile
 }
 
 // leadPluginIsolation supplies the additive field's legacy default.
@@ -119,60 +126,68 @@ func (r *Runner) Create(profile, root string) (State, error) {
 // the builtin lead profile of that harness (or the user's definition of the
 // same name). The caller has passed the trusted gate.
 func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, error) {
+	profile, opts, err := r.prepareLeadOptions(backend, opts)
+	if err != nil {
+		return State{}, err
+	}
+	return r.create(profile, root, &opts, nil)
+}
+
+func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, LeadOptions, error) {
 	label, err := wsdashboard.NewSessionLabel(opts.Label)
 	if err != nil {
-		return State{}, badRequest("%s", err)
+		return "", opts, badRequest("%s", err)
 	}
 	opts.Label = label
 	if opts.CompanionRole == companionRoleRigStudio {
 		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
 		if err != nil {
-			return State{}, err
+			return "", opts, err
 		}
 		opts.PermissionMode, opts.PermissionLevel = mode, ""
 		opts.ApprovalStrategy = ""
 	}
 	if opts.CompanionRole != "" && opts.ApprovalStrategy != "" {
-		return State{}, badRequest("approval_strategy does not apply to companion sessions")
+		return "", opts, badRequest("approval_strategy does not apply to companion sessions")
 	}
 	if opts.ApprovalStrategy != "" && opts.ApprovalStrategy != ApprovalStrategyManual && opts.ApprovalStrategy != ApprovalStrategyNativeAuto {
-		return State{}, badRequest("approval_strategy must be manual or native_auto")
+		return "", opts, badRequest("approval_strategy must be manual or native_auto")
 	}
 	profile := LeadProfileFor(strings.TrimSpace(backend), r.opts.Backends)
 	if profile == "" {
-		return State{}, categorized(ErrInvalidProfile, badRequest("harness must be one of %s; got %q", strings.Join(r.leadHarnesses(), ", "), backend))
+		return "", opts, categorized(ErrInvalidProfile, badRequest("harness must be one of %s; got %q", strings.Join(r.leadHarnesses(), ", "), backend))
 	}
 	if opts.Model != "" && !modelPattern.MatchString(opts.Model) {
-		return State{}, categorized(ErrInvalidProfile, badRequest("model %q must match %s", opts.Model, modelPattern.String()))
+		return "", opts, categorized(ErrInvalidProfile, badRequest("model %q must match %s", opts.Model, modelPattern.String()))
 	}
 	if opts.Effort != "" && !effortPattern.MatchString(opts.Effort) {
-		return State{}, categorized(ErrInvalidProfile, badRequest("effort %q must be a lowercase word", opts.Effort))
+		return "", opts, categorized(ErrInvalidProfile, badRequest("effort %q must be a lowercase word", opts.Effort))
 	}
 	modes := permissionModes(strings.TrimSpace(backend), []map[string]BackendRegistration{r.opts.Backends})
 	if opts.PermissionMode != "" && !slices.Contains(modes, opts.PermissionMode) {
-		return State{}, categorized(ErrInvalidProfile, badRequest("permission_mode %q must be one of %s", opts.PermissionMode, strings.Join(modes, ", ")))
+		return "", opts, categorized(ErrInvalidProfile, badRequest("permission_mode %q must be one of %s", opts.PermissionMode, strings.Join(modes, ", ")))
 	}
 	opts.PluginIsolation = leadPluginIsolation(opts.PluginIsolation)
 	if opts.PluginIsolation != "default" && opts.PluginIsolation != "isolated" {
-		return State{}, categorized(ErrInvalidProfile, badRequest("plugin_isolation must be default or isolated; got %q", opts.PluginIsolation))
+		return "", opts, categorized(ErrInvalidProfile, badRequest("plugin_isolation must be default or isolated; got %q", opts.PluginIsolation))
 	}
 	if opts.AccountSlotID != "" {
 		slotID := wscred.NormalizeAccountSlotID(opts.AccountSlotID)
 		if !wscred.ValidAccountSlotID(slotID) {
-			return State{}, categorized(ErrInvalidProfile, badRequest("account_slot_id %q is invalid", opts.AccountSlotID))
+			return "", opts, categorized(ErrInvalidProfile, badRequest("account_slot_id %q is invalid", opts.AccountSlotID))
 		}
 		if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(strings.TrimSpace(backend)) {
 			if _, ok := r.opts.AccountSlots.ResolveSlot(strings.TrimSpace(backend), slotID); !ok {
-				return State{}, categorized(ErrInvalidProfile, badRequest("account_slot_id %q is not registered for %s", opts.AccountSlotID, strings.TrimSpace(backend)))
+				return "", opts, categorized(ErrInvalidProfile, badRequest("account_slot_id %q is not registered for %s", opts.AccountSlotID, strings.TrimSpace(backend)))
 			}
 		}
 	}
-	return r.create(profile, root, &opts, nil)
+	return profile, opts, nil
 }
 
 // create opens a conversation; lead is a lead's spawn choices, spawn a
 // spawned conversation's (Runner.Spawn), at most one of them set.
-func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpec) (State, error) {
+func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpec) (state State, createErr error) {
 	var extChatAccess []string
 	if lead != nil {
 		var err error
@@ -236,13 +251,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil {
 		spawnerBackend = spawn.spawnerBackend
 	}
+	directWork := lead != nil && lead.CompanionRole == companionRoleWork && lead.CompanionWorkDirect
 	if lead != nil {
 		effectiveProvider := rp.Definition.Provider
-		if lead.Provider != "" {
+		if lead.Provider != "" || directWork {
 			effectiveProvider = lead.Provider
 		}
 		effectiveModel := rp.Definition.Model
-		if lead.Model != "" {
+		if lead.Model != "" || directWork {
 			effectiveModel = lead.Model
 		}
 		if choice, ok := r.opts.Backends[rp.Definition.Backend].Backend.(leadProviderAdmitter); ok {
@@ -312,6 +328,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if err := authorizePermission(r.legacyLeadPermission(base), lead.PermissionLevel, lead.permissionUser, lead.PermissionFullAck); err != nil {
 			return State{}, err
 		}
+	}
+	// Import preparation uses this exact pre-create path and never mints a key,
+	// writes a session, or publishes a conversation.
+	if lead != nil && lead.prepareImport != nil {
+		if _, err := r.opts.LeadKeys.LeadRoot(root); err != nil {
+			return State{}, badRequest("a lead session needs a git worktree or a plain folder: %v", err)
+		}
+		*lead.prepareImport = rp
+		return State{}, nil
 	}
 	releaseDurableCreation := func() {}
 	if r.durableProcess(rp.Definition.Backend) {
@@ -413,15 +438,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.CompanionRole = lead.CompanionRole
 			rec.CompanionSystemPrompt = lead.CompanionSystemPrompt
 		}
-		if lead.Provider != "" {
+		if lead.Provider != "" || directWork {
 			rec.Provider = lead.Provider
 		}
 		rec.PluginIsolation = leadPluginIsolation(lead.PluginIsolation)
 		rec.PermissionMode = rp.Definition.PermissionMode
-		if lead.Model != "" {
+		if lead.Model != "" || directWork {
 			rec.Model = lead.Model
 		}
-		if lead.Effort != "" {
+		if lead.Effort != "" || directWork {
 			rec.Effort = lead.Effort
 		}
 		if lead.PermissionMode != "" {
@@ -472,6 +497,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return State{}, err
+	}
+	imported := lead != nil && lead.importStagingDir != ""
+	if imported {
+		defer func() {
+			if createErr != nil {
+				createErr = errors.Join(createErr, r.rollbackImportedLead(rec.ReplyID, dir))
+			}
+		}()
 	}
 	if lead != nil && lead.PermissionLevel != "" {
 		strategyMode := strategyClear
@@ -549,8 +582,13 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, err
 		}
 	}
+	if imported {
+		if err := moveImportFiles(lead.importStagingDir, dir); err != nil {
+			return State{}, err
+		}
+	}
 	if err := r.persistAgentRecord(dir, rec); err != nil {
-		if assignedLabel != "" {
+		if assignedLabel != "" && !imported {
 			var cleanup error
 			if r.rollbackLeadLabel != nil {
 				cleanup = r.rollbackLeadLabel(rec.ReplyID)

@@ -19,6 +19,7 @@ const (
 // State is one conversation as the REST routes report it. It never carries
 // the ws session key.
 type State struct {
+	CompanionRole             string           `json:"companion_role,omitempty"`
 	ApprovalStrategy          ApprovalStrategy `json:"approval_strategy,omitempty"`
 	ApprovalStrategyEffective ApprovalStrategy `json:"approval_strategy_effective,omitempty"`
 	// Transition is captured at an observed lifecycle edge, never reconstructed on replay.
@@ -74,9 +75,10 @@ type State struct {
 	// counts those completed since the runner loaded the conversation, and
 	// CompactOrigin names the latest's origin (wslive.CompactOriginAuto,
 	// Manual or Native).
-	Compacting    bool   `json:"compacting,omitempty"`
-	Compactions   int    `json:"compactions,omitempty"`
-	CompactOrigin string `json:"compactOrigin,omitempty"`
+	Compacting         bool   `json:"compacting,omitempty"`
+	Compactions        int    `json:"compactions,omitempty"`
+	CompactionWarnings int    `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string `json:"compactOrigin,omitempty"`
 	// Held counts the messages waiting for the next turn.
 	Held int `json:"held"`
 	// Page is the conversation's dashboard page path.
@@ -181,6 +183,10 @@ type State struct {
 	// prompt injected at the conversation's latest process launch, resume, or
 	// rotation. Additive T0 field so cold closedSummary preserves it.
 	InjectedPromptBytes int `json:"injected_prompt_bytes,omitempty"`
+	// HarnessInstructions is a running session's harness and model
+	// instruction state (current, pending with its stale levels, or unknown);
+	// nil when no process runs or the session composes none. Additive.
+	HarnessInstructions *HarnessInstructionsStatus `json:"harness_instructions,omitempty"`
 	// ActiveMs excludes the current turn; TurnStartedAt is set only while it runs.
 	ActiveMs      int64 `json:"active_ms,omitempty"`
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
@@ -256,7 +262,7 @@ func (r *Runner) closedRecordState(rec Record) State {
 
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
-	st := State{ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
+	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
 	if rec.Lead {
 		if rec.ClosedAt != "" {
 			st.Lifecycle = wsdashboard.SessionPendingDeletion

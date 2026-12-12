@@ -12,7 +12,7 @@ const TITLE = 'Werkschaft';
 const BASE_FEATURES = Object.freeze([
   'folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1',
   'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
-  'capture.rect.v1',
+  'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1',
 ]);
 
 // Dashboard inspection is available in every build, including packaged releases.
@@ -96,8 +96,7 @@ function isDashboardFrame({ isMainWindow, isMainFrame, frameUrl, pin }) {
 /**
  * The ws:init sendSync answer. The main window's pinned dashboard top frame
  * gets { origin, caps, update }; a secondary window's dashboard top frame
- * gets { origin, secondary: true, audioDuck } with only the narrow audio
- * capability; everything else gets null.
+ * gets its capture and enabled audio capabilities; everything else gets null.
  */
 function initAnswer({ isMainWindow, isSecondaryWindow, isMainFrame, frameUrl, pin, caps, update }) {
   if (!pin || !isMainFrame) return null;
@@ -111,7 +110,15 @@ function initAnswer({ isMainWindow, isSecondaryWindow, isMainFrame, frameUrl, pi
       update: update ? { channel: update.channel ?? null, phase: update.phase ?? { phase: 'unchecked' } } : null,
     };
   }
-  if (isSecondaryWindow) return { origin, secondary: true, meetingRecording: caps?.features?.includes('meeting-recording.v1') === true, audioDuck: caps?.features?.includes('audio-duck.v1') === true };
+  if (isSecondaryWindow) {
+    const audioDuck = caps?.features?.includes('audio-duck.v1') === true;
+    const meetingRecording = caps?.features?.includes('meeting-recording.v1') === true;
+    const features = ['capture.v1', 'capture.rect.v1'];
+    if (audioDuck) features.push('audio-duck.v1');
+    if (meetingRecording) features.push('meeting-recording.v1');
+    return { origin, secondary: true, audioDuck, meetingRecording,
+      caps: { ...caps, features } };
+  }
   return null;
 }
 

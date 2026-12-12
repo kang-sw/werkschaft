@@ -548,7 +548,7 @@ func parseReadOnlyLine(line string) ([]segment, error) {
 				cur.redirects = append(cur.redirects, text)
 				return nil
 			}
-			return refuse("unsupported read-only redirection or control operator in %q (only 2>&1, >/dev/null and 2>/dev/null are allowed; split into separate calls)", text)
+			return refuse("unsupported read-only redirection or control operator in %q (only 2>&1, >/dev/null and 2>/dev/null are allowed; read-only exec cannot write files—use ws/fs.write in the session scratch folder or ws/path.generate plus ws/path.write for cache artifacts)", text)
 		}
 		cur.words = append(cur.words, word{text: text})
 		return nil

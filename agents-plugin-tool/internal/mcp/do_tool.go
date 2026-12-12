@@ -54,6 +54,53 @@ func blankDoArgument(value any) bool {
 	return ok && strings.TrimSpace(str) == ""
 }
 
+func doMissingSessionKeyRefusal(text string) bool {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 2 || !strings.HasSuffix(lines[0], ": invalid arguments; the tool did not run.") {
+		return false
+	}
+	const missingPrefix = "missing required: "
+	for _, line := range lines[1:] {
+		if !strings.HasPrefix(line, missingPrefix) {
+			continue
+		}
+		for _, key := range strings.Split(strings.TrimPrefix(line, missingPrefix), ",") {
+			if strings.TrimSpace(key) == "session_key" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func doOuterSessionKeyGuidance(text, outerKey string) string {
+	if strings.TrimSpace(outerKey) != "" || !doMissingSessionKeyRefusal(text) {
+		return text
+	}
+	return text + "\nPass caller session_key on the outer ws/do call."
+}
+
+// doFSReadDefaultMaxBytes leaves room below wsdo.MaxReturnBytes for JSON
+// escaping and fs.read's continuation metadata. Direct MCP keeps its 65536
+// byte default; this smaller default applies only when ws/do omits the budget.
+const doFSReadDefaultMaxBytes = 24 << 10
+
+func doFSReadNeedsDefault(value any, present bool) bool {
+	if !present {
+		return true
+	}
+	switch value := value.(type) {
+	case float64:
+		return value <= 0
+	case int:
+		return value <= 0
+	case int64:
+		return value <= 0
+	default:
+		return false
+	}
+}
+
 func doArguments(canonical string, args map[string]any, outerKey string) map[string]any {
 	args = maps.Clone(args)
 	if args == nil {
@@ -64,6 +111,15 @@ func doArguments(canonical string, args map[string]any, outerKey string) map[str
 	}
 	if blankDoArgument(args["format"]) && shouldAutoInjectJSONFormat(canonical) {
 		args["format"] = "json"
+		if canonical == "agent.list" {
+			if _, selected := args["full"]; !selected {
+				args["full"] = false
+			}
+		}
+	}
+	_, hasMaxBytes := args["max_bytes"]
+	if canonical == "fs.read" && args["format"] == "json" && doFSReadNeedsDefault(args["max_bytes"], hasMaxBytes) {
+		args["max_bytes"] = doFSReadDefaultMaxBytes
 	}
 	return args
 }
@@ -341,7 +397,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 				return []string{doResponseText(check)}
 			}
 			if refusal := strictDoArguments(canonical, static, site.ArgShape != wsdo.ArgDynamic); refusal != "" {
-				return []string{refusal}
+				return []string{doOuterSessionKeyGuidance(refusal, callerKey)}
 			}
 			return nil
 		},
@@ -456,6 +512,12 @@ func doPreview(text string, keys ...string) string {
 func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, state *doCallState, collectors ...*doImages) wsdo.CallResult {
 	started := time.Now()
 	callID := fmt.Sprintf("do-%d-%d", seq, req.Step)
+	parentID, _ := meta[mcpframe.ToolCallIDMeta].(string)
+	if strings.TrimSpace(parentID) != "" {
+		parentID = wsaudit.NormalizeID(parentID)
+	} else {
+		parentID = ""
+	}
 	innerKey, _ := args["session_key"].(string)
 	input, _ := json.Marshal(args)
 	preview := doPreview(string(input), callerKey, innerKey)
@@ -477,7 +539,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		ev.Subkind, ev.CallID = canonical, callID
 		// Only provider-supplied identity joins the outer harness audit row.
 		// The synthetic do execution id is local and proves no such relation.
-		ev.ParentID, _ = meta[mcpframe.ToolCallIDMeta].(string)
+		ev.ParentID = parentID
 		ev.Meta = map[string]any{"parent_tool": "do", "line": req.Line, "step": req.Step, "finally": req.Finally}
 		if isFSWriteTool(canonical) && state != nil {
 			ev.Meta["mutation_id"] = fmt.Sprintf("%s#%d", state.id, req.Step)
@@ -500,11 +562,14 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	text := doResponseText(resp)
 	failed := responseIsError(resp)
+	if failed {
+		text = doOuterSessionKeyGuidance(text, callerKey)
+	}
 	audit(wsaudit.KindToolResult, text, !failed)
 	if ls := s.live.existing(callerKey); ls != nil {
 		now := time.Now().UnixMilli()
 		ls.mu.Lock()
-		ls.state.RecordDoSubCall(callID, canonical, preview, started.UnixMilli(), now, failed)
+		ls.state.RecordDoSubCall(callID, parentID, canonical, preview, started.UnixMilli(), now, failed)
 		snap := ls.state.Snapshot(now)
 		ls.mu.Unlock()
 		if ls.slot != nil {
@@ -537,7 +602,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	if failed {
 		result.Err = fmt.Errorf("%s", text)
-	} else if format, _ := args["format"].(string); strings.TrimSpace(format) == "json" {
+	} else if format, _ := args["format"].(string); strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}

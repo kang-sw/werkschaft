@@ -102,6 +102,11 @@ var selectionTagPrefix = regexp.MustCompile(`^</?wb:selection(?:[^A-Za-z0-9_.:-]
 // opaque through the end. Outside one, an ordinary non-tag '<' must not
 // prevent discovery of later independent envelopes.
 func selectionTags(text string) [][2]int {
+	return envelopeTags(text, selectionTagPrefix)
+}
+
+// envelopeTags shares the opaque boundary lexer across canonical envelopes.
+func envelopeTags(text string, prefix *regexp.Regexp) [][2]int {
 	var tags [][2]int
 	depth := 0
 	for pos := 0; pos < len(text); {
@@ -132,7 +137,7 @@ func selectionTags(text string) [][2]int {
 			pos = start + end + len(terminator)
 			continue
 		}
-		candidate := selectionTagPrefix.MatchString(body)
+		candidate := prefix.MatchString(body)
 		quote := byte(0)
 		end := start + 1
 		for ; end < len(text); end++ {

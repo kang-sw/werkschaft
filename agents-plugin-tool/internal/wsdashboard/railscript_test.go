@@ -50,7 +50,7 @@ function memStore() {
   var m = {};
   return { m: m, load: function (k) { return k in m ? m[k] : null; }, save: function (k, v) { if (v === null) delete m[k]; else m[k] = v; } };
 }
-function row(rid) { var r = new El("rs", { "data-rid": rid, "data-star": "0" }); r.appendChild(new El("rl")); return r; }
+function row(rid) { var r = new El("rs", { "data-rid": rid }); r.appendChild(new El("rl")); return r; }
 `
 
 const railJSCases = `
@@ -93,20 +93,35 @@ check("no guard without held images", ev.prevented, false);
 held = true; guard(ev);
 check("the guard asks while images are held", [ev.prevented, ev.returnValue], [true, ""]);
 
-// The collapsed workspaces persist; the stars and the order are the
-// daemon's, and a row's star is the one it rendered.
+// The collapsed workspaces persist; squad eligibility/leader are rendered by the daemon.
 var ss = memStore(), box = new El("rsessions");
 ["r1", "r2", "r3"].forEach(function (id) { box.appendChild(row(id)); });
 check("collapsed workspaces persist", [R.collapsed(ss).toggle("/w/repo"), R.collapsed(ss).has("/w/repo")], [true, true]);
-function star(r, on) { r.setAttribute("data-star", on ? "1" : "0"); return r; }
-check("a row's star is the rendered one", [R.starred(star(row("a"), true)), R.starred(row("b")), R.starred(new El("rs")), R.starred(null)], [true, false, false, false]);
+function markSquad(r, eligible, leader) {
+  if (eligible) r.setAttribute("data-squad-eligible", "1"); else r.removeAttribute("data-squad-eligible");
+  if (leader) r.setAttribute("data-squad-leader", "1"); else r.removeAttribute("data-squad-leader");
+  return r;
+}
+check("squad attributes are read from the rendered row", [
+  R.squadEligible(markSquad(row("a"), true, true)),
+  R.squadLeader(markSquad(row("a"), true, true)),
+  R.squadEligible(markSquad(row("b"), true, false)),
+  R.squadLeader(markSquad(row("b"), true, false)),
+  R.squadEligible(row("c")),
+  R.squadLeader(null)
+], [true, true, true, false, false, false]);
+check("retired starred helper is removed", typeof R.starred, "undefined");
 
-// drop: a live row moves within its group on its side of the stars, a
+// drop: a live row moves freely within its group (no star partition), a
 // workspace among the workspaces; never into another group, onto an ended
-// row, onto itself, or across the stars.
-function group(ids, ended, starred) {
+// row, or onto itself.
+function group(ids, ended, legacyStarred) {
   var b = new El("rsessions");
-  ids.forEach(function (id) { b.appendChild(star(row(id), (starred || []).indexOf(id) >= 0)); });
+  ids.forEach(function (id) {
+    var r = row(id);
+    if ((legacyStarred || []).indexOf(id) >= 0) r.setAttribute("data-star", "1");
+    b.appendChild(r);
+  });
   if (ended) {
     var f = new El("rended"), inner = new El("rsessions");
     ended.forEach(function (id) { var r = row(id); r.classList.add("ended"); inner.appendChild(r); });
@@ -123,8 +138,8 @@ check("a drop into another group is refused", [R.drop(ga.children[0], gb.childre
 check("an ended row neither drags nor takes a drop", [R.drop(ga.inner.children[0], ga.inner.children[1], true), R.drop(ga.children[0], ga.inner.children[0], false)], [false, false]);
 check("a drop on itself is refused", R.drop(ga.children[0], ga.children[0], true), false);
 var ga3 = group(["a1", "a2", "a4", "a3"], null, ["a1", "a2"]);
-check("a drop across the stars is refused", [R.drop(ga3.children[3], ga3.children[0], false), ids(ga3)], [false, ["a1", "a2", "a4", "a3"]]);
-check("a drop inside the starred part", [R.drop(ga3.children[1], ga3.children[0], false), ids(ga3)], [true, ["a2", "a1", "a4", "a3"]]);
+check("former star boundary crossing is now allowed", [R.drop(ga3.children[3], ga3.children[0], false), ids(ga3)], [true, ["a3", "a1", "a2", "a4"]]);
+check("a drop among former starred rows still works", [R.drop(ga3.children[2], ga3.children[1], false), ids(ga3)], [true, ["a3", "a2", "a1", "a4"]]);
 function wsList(paths) { var l = new El("rlist"); paths.forEach(function (p) { l.appendChild(new El("rws", { "data-ws": p })); }); return l; }
 var wl = wsList(["/a", "/b", "/c"]);
 wl.children[0].appendChild(group(["w1"], null, ["w1"]));
@@ -206,13 +221,13 @@ var T1 = body1.appendChild(worktree(["p1", "p2", "p3"], ["px"])), T2 = body1.app
 W2.appendChild(new El("wsbar"));
 var F = W2.appendChild(new El("wsbody")).appendChild(group(["f1"]));
 RL.appendChild(W1); RL.appendChild(W2);
-star(T1.g.children[0], true);
+T1.g.children[0].setAttribute("data-star", "1");
 var p2 = T1.g.children[1];
 check("over its own group", [R.dropRefusal(p2, T1.g.children[2]), R.dropRefusal(p2, inside(T1.g.children[2])), R.dropRefusal(p2, T1.g)], ["", "", ""]);
 check("over its own header, bar, ended fold, or itself", [R.dropRefusal(p2, T1.hd), R.dropRefusal(p2, bar1), R.dropRefusal(p2, T1.g.inner.children[0]), R.dropRefusal(p2, inside(p2))], ["", "", "", ""]);
 check("over another worktree", [R.dropRefusal(p2, T2.g.children[0]), R.dropRefusal(p2, T2.hd)], ["group", "group"]);
 check("over another workspace", [R.dropRefusal(p2, F.children[0]), R.dropRefusal(p2, W2), R.dropRefusal(F.children[0], p2)], ["workspace", "workspace", "workspace"]);
-check("over the other side of the stars", [R.dropRefusal(p2, T1.g.children[0]), R.dropRefusal(T1.g.children[0], inside(T1.g.children[2]))], ["stars", "stars"]);
+check("former star boundary is no longer refused", [R.dropRefusal(p2, T1.g.children[0]), R.dropRefusal(T1.g.children[0], inside(T1.g.children[2]))], ["", ""]);
 check("outside the list", [R.dropRefusal(p2, RL), R.dropRefusal(p2, null)], ["", ""]);
 check("a workspace section is never refused", R.dropRefusal(W1, F.children[0]), "");
 
@@ -225,16 +240,17 @@ function kidsBox(parent) { return new El("rkids", { "data-parent": parent }); }
 var TL = new El("rlist"), TW = TL.appendChild(new El("rws", { "data-ws": "/r" })), TB = TW.appendChild(new El("wsbody"));
 var TT = TB.appendChild(new El("rwt", { "data-g": "/r" })), TG = TT.appendChild(new El("rsessions"));
 var TU = TB.appendChild(new El("rwt", { "data-g": "/r/wt" })), TH = TU.appendChild(new El("rsessions"));
-var ts = TG.appendChild(star(row("s"), true)), tm = TG.appendChild(row("m")), tkids = TG.appendChild(kidsBox("m"));
+var ts = TG.appendChild(row("s")), tm = TG.appendChild(row("m")), tkids = TG.appendChild(kidsBox("m"));
+ts.setAttribute("data-star", "1");
 var tk1 = tkids.appendChild(kid("k1", "/r")), tk2 = tkids.appendChild(kid("k2", "/r/wt"));
 var to = TG.appendChild(row("o")), ta = TG.appendChild(row("a")), tfold = TG.appendChild(new El("rended")), te = tfold.appendChild(new El("rsessions")).appendChild(row("e"));
 te.classList.add("ended"); tm.setAttribute("data-kids", "1");
 var tw1 = TH.appendChild(row("w1"));
 var TF = TL.appendChild(new El("rws", { "data-ws": "/f" })), tf1 = TF.appendChild(new El("wsbody")).appendChild(new El("rsessions")).appendChild(row("f1"));
 var F = R.rowFacts;
-check("a parent's facts", F(tm), { rid: "m", ws: "/r", group: "/r", live: true, parent: "", kids: true, star: false, first: "k1" });
-check("a child's facts: its own group", F(tk2), { rid: "k2", ws: "/r", group: "/r/wt", live: true, parent: "m", kids: false, star: false, first: "" });
-check("a starred row, an ended row, a folder workspace's row", [F(ts).star, F(te).live, F(tf1).group], [true, false, "/f"]);
+check("a parent's facts", F(tm), { rid: "m", ws: "/r", group: "/r", live: true, parent: "", kids: true, first: "k1" });
+check("a child's facts: its own group", F(tk2), { rid: "k2", ws: "/r", group: "/r/wt", live: true, parent: "m", kids: false, first: "" });
+check("an ended row and a folder workspace's row", [F(te).live, F(tf1).group], [false, "/f"]);
 tm.classList.add("kcol");
 check("a collapsed parent shows no first child", F(tm).first, "");
 check("the line after a collapsed parent is after its unit", R.dropZone(F(ta), F(tm), 0.9), { zone: "after", ref: "m", op: { op: "move", rid: "a", after: "m" } });
@@ -245,13 +261,13 @@ check("a valid parent's middle attaches", R.dropZone(F(ta), F(tm), 0.5), { zone:
 check("a valid parent's top quarter is before it", R.dropZone(F(ta), F(tm), 0.2), { zone: "before", ref: "m", op: { op: "move", rid: "a", before: "m" } });
 check("a valid parent's bottom quarter is before its first child", R.dropZone(F(ta), F(tm), 0.8), { zone: "before", ref: "k1", op: { op: "attach", rid: "a", parent: "m", before: "k1" } });
 check("an orphan is a valid parent", R.dropZone(F(ta), F(to), 0.5), { zone: "child", ref: "o", op: { op: "attach", rid: "a", parent: "o" } });
-check("an attach crosses the stars, a reorder does not", [R.dropZone(F(ta), F(ts), 0.5).zone, R.dropZone(F(ta), F(ts), 0.1)], ["child", { refusal: "stars" }]);
+check("both attach and reorder cross the former star boundary", [R.dropZone(F(ta), F(ts), 0.5).zone, R.dropZone(F(ta), F(ts), 0.1)], ["child", { zone: "before", ref: "s", op: { op: "move", rid: "a", before: "s" } }]);
 check("an attach crosses the worktrees, a reorder does not", [R.dropZone(F(ta), F(tw1), 0.5).op, R.dropZone(F(ta), F(tw1), 0.9)], [{ op: "attach", rid: "a", parent: "w1" }, { refusal: "group" }]);
 // a parent with children dragged: no middle zone, never onto its own children
 check("a dragged parent finds no child zone", [R.dropZone(F(tm), F(ta), 0.4), R.dropZone(F(tm), F(ta), 0.6).zone], [{ zone: "before", ref: "a", op: { op: "move", rid: "m", before: "a" } }, "after"]);
-check("a parent moves past an expanded parent as a unit", R.dropZone(F(tm), { rid: "other", ws: "/r", group: "/r", live: true, parent: "", kids: true, star: false, first: "otherKid" }, 0.6), { zone: "after", ref: "other", op: { op: "move", rid: "m", after: "other" } });
+check("a parent moves past an expanded parent as a unit", R.dropZone(F(tm), { rid: "other", ws: "/r", group: "/r", live: true, parent: "", kids: true, first: "otherKid" }, 0.6), { zone: "after", ref: "other", op: { op: "move", rid: "m", after: "other" } });
 check("a dragged parent's children are no target, nor itself", [R.dropZone(F(tm), F(tk1), 0.5), R.dropZone(F(tm), F(tm), 0.5)], [null, null]);
-check("a dragged parent among another's children is too deep", R.dropZone(F(tm), { rid: "x", ws: "/r", group: "/r", live: true, parent: "o", kids: false, star: false, first: "" }, 0.5), { refusal: "depth" });
+check("a dragged parent among another's children is too deep", R.dropZone(F(tm), { rid: "x", ws: "/r", group: "/r", live: true, parent: "o", kids: false, first: "" }, 0.5), { refusal: "depth" });
 // cross-workspace, ended targets
 check("another workspace's row refuses", [R.dropZone(F(ta), F(tf1), 0.5), R.dropZone(F(tf1), F(ta), 0.1)], [{ refusal: "workspace" }, { refusal: "workspace" }]);
 check("an ended row refuses", [R.dropZone(F(ta), F(te), 0.5), R.dropZone(F(tk1), F(te), 0.1)], [{ refusal: "ended" }, { refusal: "ended" }]);
@@ -309,36 +325,60 @@ var KL = new El("rlist"), KW = KL.appendChild(new El("rws", { "data-ws": "/k" })
 var KG = KB.appendChild(new El("rwt", { "data-g": "/k" })).appendChild(new El("rsessions"));
 var KH = KB.appendChild(new El("rwt", { "data-g": "/k/wt" })).appendChild(new El("rsessions"));
 KB.appendChild(new El("rwt", { "data-g": "/k/v" }));
-var ks = KG.appendChild(star(row("s"), true)), km = KG.appendChild(row("m")), kbox = KG.appendChild(kidsBox("m"));
+var ks = KG.appendChild(row("s")), km = KG.appendChild(row("m")), kbox = KG.appendChild(kidsBox("m"));
+ks.setAttribute("data-star", "1");
 var kc1 = kbox.appendChild(kid("c1", "/k")), kc2 = kbox.appendChild(kid("c2", "/k/wt")), kc3 = kbox.appendChild(kid("c3", "/k/v"));
 var kb = KG.appendChild(row("b")), ke = KG.appendChild(new El("rended")).appendChild(new El("rsessions")).appendChild(row("e"));
 ke.classList.add("ended"); km.setAttribute("data-kids", "1");
-var kx = KH.appendChild(star(row("x"), true)), ky = KH.appendChild(row("y"));
+var kx = KH.appendChild(row("x")), ky = KH.appendChild(row("y"));
+kx.setAttribute("data-star", "1");
 var KF = KL.appendChild(new El("rws", { "data-ws": "/g" })), kg1 = KF.appendChild(new El("wsbody")).appendChild(new El("rsessions")).appendChild(row("g1"));
 var K = R.keyMove;
 // up and down: past the next live row of its level, by dropZone's rules
 check("up before a parent, not into it", K(kb, "up"), { zone: "before", ref: "m", op: { op: "move", rid: "b", before: "m" } });
 check("down past a row, after its unit", K(km, "down"), { zone: "after", ref: "b", op: { op: "move", rid: "m", after: "b" } });
-check("up across the stars refuses", K(km, "up"), { refusal: "stars" });
+check("up across the former star boundary is allowed", K(km, "up"), { zone: "before", ref: "s", op: { op: "move", rid: "m", before: "s" } });
 check("nothing past the ends (the ended fold is no row to pass)", [K(ks, "up"), K(kb, "down"), K(kg1, "up"), K(kc1, "up"), K(kc3, "down")], [null, null, null, null, null]);
 check("among the children", [K(kc2, "up"), K(kc1, "down")],
   [{ zone: "before", ref: "c1", op: { op: "move", rid: "c2", before: "c1" } }, { zone: "after", ref: "c2", op: { op: "move", rid: "c1", after: "c2" } }]);
 check("an ended row moves no way", ["up", "down", "in", "out"].map(function (k) { return K(ke, k); }), [{ refusal: "ended" }, { refusal: "ended" }, { refusal: "ended" }, { refusal: "ended" }]);
 // in: the previous top-level row takes it as its last child
 check("in attaches to the previous row", K(kb, "in"), { zone: "child", ref: "m", op: { op: "attach", rid: "b", parent: "m" } });
-check("in crosses the stars", K(ky, "in"), { zone: "child", ref: "x", op: { op: "attach", rid: "y", parent: "x" } });
+check("in attaches to previous top-level row regardless of legacy star", K(ky, "in"), { zone: "child", ref: "x", op: { op: "attach", rid: "y", parent: "x" } });
 check("in: a parent or a child goes no deeper", [K(km, "in"), K(kc2, "in")], [{ refusal: "depth" }, { refusal: "depth" }]);
 check("in: no previous row", [K(ks, "in"), K(kx, "in")], [null, null]);
 // out: next to its old parent in the parent's group, else the head of its
-// own group's unstarred rows, else after its last, else unshown
+// own group's live rows, else unshown
 check("out next to the parent", K(kc1, "out"), { zone: "after", ref: "m", op: { op: "detach", rid: "c1" } });
-check("out to its own group's head, past the stars", K(kc2, "out"), { zone: "before", ref: "y", op: { op: "detach", rid: "c2" } });
-star(ky, true);
-check("out after an all-starred group", K(kc2, "out"), { zone: "after", ref: "y", op: { op: "detach", rid: "c2" } });
-star(ky, false);
+check("out to its own group's head (no star partition)", K(kc2, "out"), { zone: "before", ref: "x", op: { op: "detach", rid: "c2" } });
 check("out to a group with no row is not shown", K(kc3, "out"), { zone: "", ref: "", op: { op: "detach", rid: "c3" } });
 check("out: a top-level row has no parent", [K(kb, "out"), K(km, "out")], [{ refusal: "toplevel" }, { refusal: "toplevel" }]);
 check("an unknown key", K(kb, "home"), null);
+
+// promoteSquadLeader: sends the existing move op with before = first live top-level row
+// (identical to dragging to slot 0); no-op for leader, ineligible, child, ended, or already-first.
+var PG = new El("rwt", { "data-g": "/p" }).appendChild(new El("rsessions"));
+var pInelig = PG.appendChild(row("p-inelig")); // slot 0 is ineligible (e.g., agent/card-bound)
+var pLead = PG.appendChild(markSquad(row("p-lead"), true, true));
+var pMem = PG.appendChild(markSquad(row("p-mem"), true, false));
+var pKids = PG.appendChild(kidsBox("p-mem"));
+var pKid = pKids.appendChild(markSquad(kid("p-kid", "/p"), true, false));
+var pEnd = PG.appendChild(markSquad(row("p-end"), true, false));
+pEnd.classList.add("ended");
+check("promote targets slot 0 even when slot 0 is ineligible", R.promoteSquadLeader(pMem), {
+  zone: "before", ref: "p-inelig", op: { op: "move", rid: "p-mem", before: "p-inelig" }
+});
+check("promote matches drag-to-slot-0 op exactly", R.promoteSquadLeader(pMem).op, R.dropZone(F(pMem), F(pInelig), 0.1, true).op);
+check("promote returns null for leader, ineligible, child, ended, or null", [
+  R.promoteSquadLeader(pLead),
+  R.promoteSquadLeader(pInelig),
+  R.promoteSquadLeader(pKid),
+  R.promoteSquadLeader(pEnd),
+  R.promoteSquadLeader(null)
+], [null, null, null, null, null]);
+// Once moved to slot 0 (even before SSE flips data-squad-leader), repeated promotion is a no-op.
+R.moveRow(pMem, pInelig, "before", make);
+check("repeated promotion at slot 0 is a no-op", R.promoteSquadLeader(pMem), null);
 // underRows: every valid parent of the workspace in the rail's order, its
 // own parent aside; none for an ended row or a parent
 function under(r) { var u = R.underRows(r); return { rows: u.rows.map(function (x) { return x.getAttribute("data-rid"); }), refusal: u.refusal }; }
@@ -466,33 +506,33 @@ check("a long input is capped", R.approvalText({ command: new Array(5000).join("
 var lws = new El("rws", { "data-ws": "/w/a" });
 var lwt1 = lws.appendChild(new El("rwt", { "data-g": "/w/a/wt1" }));
 var lbox1 = lwt1.appendChild(new El("rsessions"));
-var actStar = lbox1.appendChild(new El("rs", { "data-rid": "actStar", "data-star": "1" }));
-actStar.appendChild(new El("drgrip", { "data-host": "1", "data-proc": "1", "data-drag": "1" }));
-var act1 = lbox1.appendChild(new El("rs", { "data-rid": "act1", "data-star": "0", "data-kids": "1" }));
+var actLead = lbox1.appendChild(new El("rs", { "data-rid": "actLead", "data-squad-leader": "1", "data-squad-eligible": "1" }));
+actLead.appendChild(new El("drgrip", { "data-host": "1", "data-proc": "1", "data-drag": "1" }));
+var act1 = lbox1.appendChild(new El("rs", { "data-rid": "act1", "data-squad-eligible": "1", "data-kids": "1" }));
 act1.appendChild(new El("drgrip", { "data-host": "1", "data-bg": "1", "data-drag": "1" }));
 var lkids = lbox1.appendChild(new El("rkids", { "data-parent": "act1" }));
-var kid1 = lkids.appendChild(new El("rs", { "data-rid": "kid1", "data-star": "0", "data-g": "/w/a/wt1" }));
+var kid1 = lkids.appendChild(new El("rs", { "data-rid": "kid1", "data-g": "/w/a/wt1" }));
 kid1.appendChild(new El("drgrip", { "data-host": "1", "data-drag": "1" }));
-var actCli = lbox1.appendChild(new El("rs", { "data-rid": "actCli", "data-star": "0" }));
+var actCli = lbox1.appendChild(new El("rs", { "data-rid": "actCli" }));
 actCli.appendChild(new El("drgrip", { "data-drag": "1" }));
 var lfold1 = lbox1.appendChild(new El("rfold", { "data-key": "/w/a/wt1" }));
 var lrfhA = lfold1.appendChild(new El("rfh", { "data-k": "arch" }));
 var lrfhD = lfold1.appendChild(new El("rfh", { "data-k": "del" }));
 var ledA = lfold1.appendChild(new El("rended on", { "data-k": "arch" }));
 var ledABox = ledA.appendChild(new El("rsessions"));
-var archStar = ledABox.appendChild(new El("rs ended archived", { "data-rid": "archStar" }));
-archStar.appendChild(new El("drgrip", { "data-host": "1", "data-star-was": "1", "data-drag": "1" }));
+var archRow = ledABox.appendChild(new El("rs ended archived", { "data-rid": "archRow" }));
+archRow.appendChild(new El("drgrip", { "data-host": "1", "data-drag": "1" }));
 var archPlain = ledABox.appendChild(new El("rs ended archived", { "data-rid": "archPlain" }));
 archPlain.appendChild(new El("drgrip", { "data-host": "1", "data-drag": "1" }));
 var ledD = lfold1.appendChild(new El("rended on", { "data-k": "del" }));
 var ledDBox = ledD.appendChild(new El("rsessions"));
-var delOk = ledDBox.appendChild(new El("rs ended", { "data-rid": "delOk", "data-star": "0" }));
+var delOk = ledDBox.appendChild(new El("rs ended", { "data-rid": "delOk" }));
 delOk.appendChild(new El("drgrip", { "data-host": "1", "data-revive": "reopen", "data-drag": "1" }));
-var delBlk = ledDBox.appendChild(new El("rs ended", { "data-rid": "delBlk", "data-star": "0" }));
+var delBlk = ledDBox.appendChild(new El("rs ended", { "data-rid": "delBlk" }));
 delBlk.appendChild(new El("drgrip", { "data-host": "1", "data-revive": "reopen", "data-revive-blocked": "nosession" }));
-var delStarHidden = ledDBox.appendChild(new El("rs ended", { "data-rid": "delStarHidden" }));
-delStarHidden.appendChild(new El("drgrip", { "data-host": "1", "data-revive": "reopen", "data-star-was": "1", "data-drag": "1" }));
-var delCli = ledDBox.appendChild(new El("rs ended", { "data-rid": "delCli", "data-star": "0" }));
+var delStoredChild = ledDBox.appendChild(new El("rs ended", { "data-rid": "delStoredChild" }));
+delStoredChild.appendChild(new El("drgrip", { "data-host": "1", "data-revive": "reopen", "data-stored-child": "1", "data-drag": "1" }));
+var delCli = ledDBox.appendChild(new El("rs ended", { "data-rid": "delCli" }));
 delCli.appendChild(new El("drgrip"));
 var lwt2 = lws.appendChild(new El("rwt", { "data-g": "/w/a/wt2" }));
 var lbox2 = lwt2.appendChild(new El("rsessions"));
@@ -508,26 +548,26 @@ var flatArch = ledFlatA.appendChild(new El("rsessions")).appendChild(new El("rs 
 flatArch.appendChild(new El("drgrip", { "data-host": "1", "data-drag": "1" }));
 
 check("lifecycle sections & boxes", [
-  R.rowSection(act1), R.rowSection(archStar), R.rowSection(delOk),
-  R.activeRowsBox(archStar) === lbox1, R.activeRowsBox(flatArch) === lboxFlat,
-  R.groupKey(act1) === R.groupKey(archStar), R.groupKey(act1) === R.groupKey(lrfhD),
+  R.rowSection(act1), R.rowSection(archRow), R.rowSection(delOk),
+  R.activeRowsBox(archRow) === lbox1, R.activeRowsBox(flatArch) === lboxFlat,
+  R.groupKey(act1) === R.groupKey(archRow), R.groupKey(act1) === R.groupKey(lrfhD),
   R.groupKey(act1) !== R.groupKey(archWt2)
 ], ["active", "arch", "del", true, true, true, true, true]);
 
-var mStar = R.rowMeta(actStar), mAct1 = R.rowMeta(act1), mKid = R.rowMeta(kid1), mCli = R.rowMeta(actCli);
-var mArchStar = R.rowMeta(archStar), mArchPlain = R.rowMeta(archPlain);
-var mDelOk = R.rowMeta(delOk), mDelBlk = R.rowMeta(delBlk), mDelSH = R.rowMeta(delStarHidden), mDelCli = R.rowMeta(delCli);
+var mLead = R.rowMeta(actLead), mAct1 = R.rowMeta(act1), mKid = R.rowMeta(kid1), mCli = R.rowMeta(actCli);
+var mArchRow = R.rowMeta(archRow), mArchPlain = R.rowMeta(archPlain);
+var mDelOk = R.rowMeta(delOk), mDelBlk = R.rowMeta(delBlk), mDelSC = R.rowMeta(delStoredChild), mDelCli = R.rowMeta(delCli);
 check("rowMeta & risks", [
-  mArchStar.star, mArchStar.starHidden, mDelSH.star, mDelSH.starHidden, mKid.child,
-  R.rowRisks(mStar), R.rowRisks(mAct1), R.rowRisks(mArchPlain)
-], [true, false, false, true, true, ["proc"], ["kids", "bg"], []]);
+  mArchRow.storedChild, mDelSC.storedChild, mKid.child,
+  R.rowRisks(mLead), R.rowRisks(mAct1), R.rowRisks(mArchPlain)
+], [false, true, true, ["proc"], ["kids", "bg"], []]);
 
 check("active->arch/del valid & risky", [
-  R.lifecycleDrop(mStar, { section: "arch", groupKey: R.groupKey(lrfhA) }, { canControl: true }),
+  R.lifecycleDrop(mLead, { section: "arch", groupKey: R.groupKey(lrfhA) }, { canControl: true }),
   R.lifecycleDrop(mAct1, { section: "del", groupKey: R.groupKey(lrfhD) }, { canControl: true }),
   R.lifecycleDrop(mAct1, { section: "active", groupKey: R.groupKey(act1) }, { canControl: true })
 ], [
-  { action: "archive", rid: "actStar", url: "/agents/actStar/hide", body: {}, targetSection: "arch", risks: ["proc"] },
+  { action: "archive", rid: "actLead", url: "/agents/actLead/hide", body: {}, targetSection: "arch", risks: ["proc"] },
   { action: "delete", rid: "act1", url: "/agents/act1/close", body: {}, targetSection: "del", risks: ["kids", "bg"] },
   null
 ]);
@@ -555,25 +595,27 @@ check("lifecycle refusals", [
 var rows1 = R.activeTopRows(lbox1);
 var dDelOkAct = R.lifecycleDrop(mDelOk, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.2 }, { canControl: true, activeRows: rows1 });
 var dWt2EmptyAct = R.lifecycleDrop(R.rowMeta(archWt2), { section: "active", groupKey: R.groupKey(lwt2), targetRow: null, frac: 0 }, { canControl: true, activeRows: [] });
-check("arch <-> del & active restore positions", [
+check("arch <-> del & active restore positions (no star partition)", [
   R.lifecycleDrop(mArchPlain, { section: "del", groupKey: R.groupKey(lrfhD) }, { canControl: true }),
   R.lifecycleDrop(mDelOk, { section: "arch", groupKey: R.groupKey(lrfhA) }, { canControl: true }),
   R.lifecycleDrop(mArchPlain, { section: "arch", groupKey: R.groupKey(lrfhA) }, { canControl: true }),
   R.lifecycleDrop(mArchPlain, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.8 }, { canControl: true, activeRows: rows1 }).restore.op,
-  R.lifecycleDrop(mArchStar, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
+  R.lifecycleDrop(mArchRow, { section: "active", groupKey: R.groupKey(actLead), targetRow: actLead, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
+  R.lifecycleDrop(mArchRow, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
   R.lifecycleDrop(mArchPlain, { section: "active", groupKey: R.groupKey(kid1), targetRow: kid1, frac: 0.5 }, { canControl: true, activeRows: rows1 }).restore.op,
   [dDelOkAct.action, dDelOkAct.rid, dDelOkAct.url, dDelOkAct.body, dDelOkAct.targetSection, dDelOkAct.risks, dDelOkAct.restore.op, dDelOkAct.restore.ref === act1, dDelOkAct.restore.after, dDelOkAct.restore.boxTop],
-  R.lifecycleDrop(mDelSH, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
+  R.lifecycleDrop(mDelSC, { section: "active", groupKey: R.groupKey(act1), targetRow: act1, frac: 0.2 }, { canControl: true, activeRows: rows1 }).restore.op,
   [dWt2EmptyAct.action, dWt2EmptyAct.rid, dWt2EmptyAct.url, dWt2EmptyAct.body, dWt2EmptyAct.targetSection, dWt2EmptyAct.risks, dWt2EmptyAct.restore.op, dWt2EmptyAct.restore.ref, dWt2EmptyAct.restore.after, dWt2EmptyAct.restore.boxTop]
 ], [
   { action: "delete", rid: "archPlain", url: "/agents/archPlain/close", body: {}, targetSection: "del", risks: [] },
   { action: "reopen-archive", rid: "delOk", url: "/agents/delOk/reopen", body: { hidden: true }, targetSection: "arch", risks: [] },
   { noop: true, refusal: "" },
   { op: "move", rid: "archPlain", after: "act1" },
-  { op: "move", rid: "archStar", after: "actStar" },
+  { op: "move", rid: "archRow", before: "actLead" },
+  { op: "move", rid: "archRow", before: "act1" },
   { op: "move", rid: "archPlain", after: "act1" },
   ["reopen-active", "delOk", "/agents/delOk/reopen", { hidden: false }, "active", [], { op: "move", rid: "delOk", before: "act1" }, true, false, false],
-  { op: "detach", rid: "delStarHidden", before: "act1" },
+  { op: "detach", rid: "delStoredChild", before: "act1" },
   ["unarchive", "archWt2", "/agents/archWt2/unhide", {}, "active", [], null, null, false, true]
 ]);
 
@@ -609,10 +651,12 @@ func TestRailScript(t *testing.T) {
 // slash command selection), the board answers, the chips, the board mentions, the open details, the
 // tab, the notice, and a virtual clock.
 const railDraftPrelude = `
+// This fixture has one renderer; Node's host BroadcastChannel is not a peer.
+var BroadcastChannel = undefined;
 var now = 0, timers = [], tid = 0;
 function setTimeout(fn, ms) { var id = ++tid; timers.push({ id: id, at: now + (ms || 0), fn: fn }); return id; }
 function clearTimeout(id) { timers = timers.filter(function (t) { return t.id !== id; }); }
-function advance(ms) { now += ms; var due = timers.filter(function (t) { return t.at <= now; }); timers = timers.filter(function (t) { return t.at > now; }); due.forEach(function (t) { t.fn(); }); }
+function advance(ms) { now += ms; var due = timers.filter(function (t) { return t.at <= now; }); timers = timers.filter(function (t) { return t.at > now; }); return Promise.all(due.map(function (t) { return t.fn(); })); }
 var listeners = {}, winListeners = {};
 var doc = { hidden: false, addEventListener: function (t, fn) { listeners[t] = fn; } };
 window.addEventListener = function (t, fn) { winListeners[t] = fn; };
@@ -671,8 +715,13 @@ func TestRailDraftRestore(t *testing.T) {
 	src := string(data)
 	block := selectionDraftSource(t)
 	runNode(t, "draft restore", selectionCodecSource(t)+railJSHarness+string(rail)+railDraftPrelude+composerFunc(t, src, "validCloseRequests")+boardBoxSrc(t, src)+block+`
-draftLoaded = true;
+var finished = false;
+process.once("beforeExit", function () {
+  if (!finished) { console.error("draft restore did not complete"); process.exitCode = 1; }
+});
 var outbox = [];
+(async function () {
+draftLoaded = true;
 // type, pick, open, and switch tab; the debounce saves it
 ctext.value = "hi @bob see [Image #1] and [Image #2] end";
 ctext.selectionStart = ctext.selectionEnd = 6;
@@ -687,10 +736,14 @@ openState = { "rended:/w": true, "gone": false };
 grid.setAttribute("data-tab", "board");
 listeners.input();
 check("nothing saved before the debounce", railStore.load("ws.dashboard.draft.sess1"), null);
-advance(400);
+var pendingSave = advance(400);
+check("the debounce starts an asynchronous save", !!draftWrite, true);
+check("the debounce has not synchronously written", railStore.load("ws.dashboard.draft.sess1"), null);
+check("the guard asks while saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
+check("missing bytes keep the completed save unsaved", await pendingSave, [false]);
 var saved = JSON.parse(railStore.load("ws.dashboard.draft.sess1"));
 check("the saved draft", [saved.text, saved.mentions, saved.sel, saved.refs, saved.lost, saved.open, saved.tab],
-  [ctext.value, [{ start: 3, end: 7, text: "@bob" }], [6, 6], [{ ref: "00aa-1.png", name: "a.png", n: 1 }], [2], { "rended:/w": true }, "board"]);
+  [ctext.value, [{ start: 3, end: 7, text: "@bob" }], [6, 6], [{ id: "ref:00aa-1.png", ref: "00aa-1.png", name: "a.png", n: 1 }], [2], { "rended:/w": true }, "board"]);
 check("the saved board mentions", saved.bmentions, [{ topic: "plan", id: "3", entry: "e7", text: "picked text" }]);
 check("the saved close requests", saved.closeRequests, [{ topic: "gone", reason: "", voiceInput: false }, { topic: "plan", reason: "done", voiceInput: false }]);
 check("the saved web picks", [saved.wpicks, saved.wconsoles], [[{ url: "http://localhost:5173/", selector: "#a", text: "A" }], [{ url: "http://localhost:5173/", lines: ["e1"] }]]);
@@ -709,8 +762,19 @@ check("mentions, selection, the reference image", [mentions, [ctext.selectionSta
 check("answers, chips, open details, tab", [boardAnswers, Object.keys(chips), items["3"].answer, openState, grid.getAttribute("data-tab")],
   [{ "3": { answer: "yes" }, "topic:2": { note: "keep it" } }, ["3"], "yes", { "rended:/w": true }, "board"]);
 check("the restore says a pasted image was not kept", notes, ["js.draft.imgslost:1"]);
-check("no guard once only reference images are held", (function () { var e = { preventDefault: function () {} }; return winListeners.beforeunload(e); })(), undefined);
 check("the restore itself saved nothing", timers.length, 0);
+// Save the restored reference-only editor through its real input debounce.
+var beforeReferenceSave = railStore.load("ws.dashboard.draft.sess1");
+listeners.input();
+check("reference-only input does not synchronously save", railStore.load("ws.dashboard.draft.sess1"), beforeReferenceSave);
+pendingSave = advance(400);
+check("the guard asks while the restored editor is saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
+check("the reference-only debounce completes successfully", await pendingSave, [true]);
+check("no guard after reference-only save completes", (function () {
+  var prevented = false, e = { preventDefault: function () { prevented = true; } };
+  winListeners.beforeunload(e);
+  return [prevented, e.returnValue];
+})(), [false, undefined]);
 
 // a typed composer is not overwritten by a later restore
 ctext.value = "typed"; restoreDraft(draftStore.load(rid));
@@ -720,7 +784,10 @@ check("a non-empty composer keeps its text", ctext.value, "typed");
 closeRequests = [];
 ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
 cmdSel = { name: "compact", args: "keep the plan" };
-listeners.input(); advance(400);
+var beforeCommandSave = railStore.load("ws.dashboard.draft.sess1");
+listeners.input();
+check("the command is not saved synchronously", railStore.load("ws.dashboard.draft.sess1"), beforeCommandSave);
+check("the command debounce completes successfully", await advance(400), [true]);
 check("the saved command", JSON.parse(railStore.load("ws.dashboard.draft.sess1")).cmd, { name: "compact", args: "keep the plan" });
 cmdSel = null; restoreDraft(draftStore.load(rid));
 check("the command comes back as the selection", cmdSel, { name: "compact", args: "keep the plan" });
@@ -732,7 +799,8 @@ cmdSel = null;
 ctext.value = ""; imgs = [{ n: 1, name: "a.png", ref: "00aa-1.png" }, { n: 2, name: "pasted.png", data: "xx" }, { n: 3, name: "p2.png", data: "yy" }];
 chips = { "4": { id: "4", answer: "", note: "see [Image #1] and [Image #2]" } };
 boardAnswers = { "4": { note: "see [Image #1] and [Image #2]", noteOpen: true }, "t:plan": { note: "[Image #3] look", noteOpen: true } };
-notes = []; listeners.input(); advance(400);
+notes = []; listeners.input();
+check("the board debounce reports missing bytes", await advance(400), [false]);
 ctext.value = ""; imgs = []; chips = {}; items = {}; boardAnswers = {};
 restoreDraft(draftStore.load(rid));
 check("lost markers leave the notes and the chip", [boardAnswers["4"].note, boardAnswers["t:plan"].note, chips["4"].note], ["see [Image #1] and ", "look", "see [Image #1] and "]);
@@ -743,10 +811,366 @@ ctext.value = ""; imgs = []; chips = {}; items = {}; boardAnswers = {};
 // a send clears the draft; what is left is saved again as the next draft
 closeRequests = [];
 ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
-saveDraft();
-check("cleared at once", railStore.load("ws.dashboard.draft.sess1"), null);
-advance(400);
+var beforeClear = railStore.load("ws.dashboard.draft.sess1");
+var clearing = saveDraft();
+check("clearing is not a synchronous write", railStore.load("ws.dashboard.draft.sess1"), beforeClear);
+check("clearing the draft completes successfully", await clearing, true);
+check("cleared when the save completes", railStore.load("ws.dashboard.draft.sess1"), null);
 check("an empty page saves no draft", [railStore.load("ws.dashboard.draft.sess1"), railStore.load("ws.dashboard.drafts")], [null, null]);
 if (bad.length) console.log(bad.join("\n"));
+})().then(function () { finished = true; }, function (error) {
+  finished = true;
+  console.error(error);
+  process.exitCode = 1;
+});
 `)
+}
+
+// TestRailRowMenuSquadPromotionScript runs rail.js together with the real
+// layoutPost, layoutSave, railMove, and rpRowMake functions under Node to test:
+// - Promote to Squad Leader menu visibility (SquadEligible && !SquadLeader only)
+// - exact ko/en labels and no stale favorite/star menu item
+// - move payload ({op:"move", rid, before: firstLiveTopLevelRid}), matching drag to slot 0
+// - repeated / no-op promotion sending nothing
+// - failed-save rollback, including old daemon layoutStars (reason:"stars") refusal
+// - keyboard menu navigation & activation
+// - SSE swap moving the Squad Leader badge and updating menu eligibility
+func TestRailRowMenuSquadPromotionScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	rail, err := dashboardFS.ReadFile("assets/rail.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashRail, err := dashboardFS.ReadFile("assets/dashboard-rail.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashInter, err := dashboardFS.ReadFile("assets/dashboard-rail-interactions.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashMenu, err := dashboardFS.ReadFile("assets/dashboard-rail-row-menu.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := railJSHarness + string(rail) + `
+// Extend minimal El for rpRowMake / railMove / layoutSave VM execution.
+El.prototype.hasAttribute = function (k) { return k in this.attrs; };
+El.prototype.addEventListener = function (t, fn) {
+  if (!this._ev) this._ev = {};
+  (this._ev[t] = this._ev[t] || []).push(fn);
+};
+El.prototype.dispatch = function (t, e) {
+  e = e || {};
+  if (!e.target) e.target = this;
+  if (!e.preventDefault) e.preventDefault = function () { e.defaultPrevented = true; };
+  var cur = this;
+  while (cur) {
+    var ls = cur._ev && cur._ev[t];
+    if (ls) ls.forEach(function (fn) { fn(e); });
+    cur = cur.parentNode;
+  }
+};
+El.prototype.click = function () { this.dispatch("click", { target: this }); };
+El.prototype.focus = function () { doc.activeElement = this; };
+El.prototype.remove = function () { if (this.parentNode) this.parentNode.removeChild(this); };
+El.prototype.cloneNode = function () { return new El(this.className, Object.assign({}, this.attrs)); };
+Object.defineProperty(El.prototype, "isConnected", { get: function () { return !!this.parentNode; } });
+Object.defineProperty(El.prototype, "textContent", {
+  get: function () {
+    if (this._text !== undefined) return this._text;
+    return this.children.map(function (c) { return c.textContent || ""; }).join("");
+  },
+  set: function (v) { this._text = String(v); this.children = []; }
+});
+var origQuery = El.prototype.querySelector;
+El.prototype.querySelector = function (sel) {
+  if (sel.indexOf("[") >= 0) {
+    var m = sel.match(/^\.?([a-z0-9_-]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i);
+    if (m) {
+      var cls = m[1], ak = m[2], av = m[3];
+      for (var i = 0; i < this.children.length; i++) {
+        var k = this.children[i];
+        var clsOk = !cls || k.classList.contains(cls);
+        var attrOk = av === undefined ? k.hasAttribute(ak) : k.getAttribute(ak) === av;
+        if (clsOk && attrOk) return k;
+        var deep = k.querySelector(sel);
+        if (deep) return deep;
+      }
+      return null;
+    }
+  }
+  return origQuery.call(this, sel);
+};
+El.prototype.querySelectorAll = function (sel) {
+  var out = [];
+  var self = this;
+  (function walk(node) {
+    for (var i = 0; i < node.children.length; i++) {
+      var k = node.children[i];
+      if (sel[0] === "." && k.classList.contains(sel.slice(1))) out.push(k);
+      walk(k);
+    }
+  })(self);
+  return out;
+};
+var origEl = El;
+function mk(tag, cls, text) {
+  var e = new origEl(cls || "");
+  e.tag = tag;
+  e.classList.toggle = function (c, on) { if (on) e.classList.add(c); else e.classList.remove(c); };
+  if (text !== undefined) e._text = String(text);
+  return e;
+}
+function rpBtn(cls) { return mk("button", cls); }
+function gIcon(name) { var e = mk("svg", "i"); e.setAttribute("data-icon", name); return e; }
+var rpIds = 0;
+function rpId() { return "rp-" + (++rpIds); }
+
+var WsRail = window.WsRail;
+var doc = {
+  body: mk("body", ""),
+  activeElement: null,
+  createElement: function (tag) { return mk(tag, ""); }
+};
+var shell = false, remoteBindingByRid = new Map();
+var LAYOUT_WAIT = 15000;
+var railSaving = 0, railMinGen = 0, closed = 0, released = 0;
+var toasts = [], said = [], posts = [];
+var nextResponses = [];
+function fetch(url, opts) {
+  var body = JSON.parse(opts.body);
+  posts.push({ url: url, body: body });
+  var resp = nextResponses.shift() || { status: 200, body: { applied: true, gen: railMinGen + 1 } };
+  if (resp.reject) return Promise.reject(new Error("network"));
+  return Promise.resolve({
+    status: resp.status,
+    text: function () { return Promise.resolve(JSON.stringify(resp.body)); }
+  });
+}
+window.fetch = fetch;
+var i18n = {
+  en: {
+    "js.lmenu.actions": "Actions",
+    "js.rail.menu.promote_squad_leader": "Promote to Squad Leader",
+    "js.rail.menu.under": "Move under",
+    "js.rail.menu.nounder": "No session to move under",
+    "js.rail.menu.detach": "Move to top level",
+    "js.rail.layout.stars": "Cannot move across the favorites boundary",
+    "js.rail.layout.invalid": "Move not allowed",
+    "js.rail.moved.before": "moved before",
+    "js.rail.moved.after": "moved after",
+    "js.rail.moved.under": "moved under",
+    "js.rail.moved.top": "moved top",
+    "js.post.unreachable": "Server unreachable"
+  },
+  ko: {
+    "js.lmenu.actions": "작업",
+    "js.rail.menu.promote_squad_leader": "분대장으로 올리기",
+    "js.rail.menu.under": "하위로 이동",
+    "js.rail.menu.nounder": "이동할 세션 없음",
+    "js.rail.menu.detach": "상위로 이동",
+    "js.rail.layout.stars": "즐겨찾기 세션 경계를 넘어 옮길 수 없음",
+    "js.rail.layout.invalid": "이동할 수 없음",
+    "js.rail.moved.before": "앞으로 이동",
+    "js.rail.moved.after": "뒤로 이동",
+    "js.rail.moved.under": "하위로 이동",
+    "js.rail.moved.top": "상위로 이동",
+    "js.post.unreachable": "서버에 연결할 수 없음"
+  }
+};
+var lang = "en";
+function wsT(k) { return (i18n[lang] && i18n[lang][k]) || k; }
+function toast(msg) { toasts.push(msg); }
+function railSay(msg) { said.push(msg); }
+function railMarks() {}
+function railRelease() { released++; }
+function railPopClose() { closed++; }
+function railPopPlace() {}
+function railName(r) { return r ? (r.getAttribute("data-rid") || "") : ""; }
+function railRename() {}
+function railRevive() {}
+function copyText() {}
+function kidFold() {}
+
+var railEl = mk("div", "rail");
+function region(name) { return name === "rail" ? railEl : null; }
+
+function makeRow(id, opts) {
+  opts = opts || {};
+  var r = mk("div", "rs" + (opts.ended ? " ended" : "") + (opts.archived ? " archived" : ""));
+  r.setAttribute("data-rid", id);
+  if (opts.eligible) r.setAttribute("data-squad-eligible", "1");
+  if (opts.leader) r.setAttribute("data-squad-leader", "1");
+  var rl = mk("a", "rl");
+  if (opts.leader) rl.appendChild(mk("span", "sqb"));
+  r.appendChild(rl);
+  if (!opts.noRename) {
+    var pen = mk("button", "drren");
+    pen.setAttribute("aria-label", "Rename");
+    r.appendChild(pen);
+  }
+  return r;
+}
+
+function buildGroup(rows) {
+  railEl.children = [];
+  var g = mk("div", "rsessions");
+  g.setAttribute("data-g", "/w/repo");
+  railEl.appendChild(g);
+  rows.forEach(function (r) { g.appendChild(r); });
+  return g;
+}
+
+function topOrder(g) {
+  return g.children.filter(function (c) { return c.classList.contains("rs") && !c.classList.contains("ended") && !c.classList.contains("archived"); }).map(function (c) { return c.getAttribute("data-rid"); });
+}
+` +
+		composerFunc(t, string(dashRail), "layoutPost") +
+		composerFunc(t, string(dashRail), "layoutSave") +
+		composerFunc(t, "\n"+string(dashInter), "railMove") +
+		composerFunc(t, string(dashMenu), "rpRowMake") + `
+(async function () {
+  var P = rpRowMake();
+  function findPromote() { return P.el.querySelector(".rmpromote"); }
+  function findStar() { return P.el.querySelector(".rmstar"); }
+
+  // 1. Visibility: offered ONLY for SquadEligible && !SquadLeader.
+  var rA = makeRow("a", { eligible: true, leader: true });
+  var rB = makeRow("b", { eligible: true });
+  var rC = makeRow("c", { eligible: true });
+  var rInelig = makeRow("inelig", { eligible: false });
+  var rEnded = makeRow("ended1", { ended: true });
+  var rArch = makeRow("arch1", { archived: true });
+  var g = buildGroup([rA, rB, rC, rInelig, rEnded, rArch]);
+  var kids = mk("div", "rkids");
+  var rKid = makeRow("kid1", {});
+  kids.appendChild(rKid);
+  g.insertBefore(kids, rB);
+
+  P.open("a", rA);
+  check("current leader omits promote item", findPromote(), null);
+  check("no retired star menu item on leader", findStar(), null);
+
+  P.open("inelig", rInelig);
+  check("ineligible live row omits promote item", findPromote(), null);
+
+  P.open("kid1", rKid);
+  check("child row omits promote item", findPromote(), null);
+
+  P.open("ended1", rEnded);
+  check("ended row omits promote item", findPromote(), null);
+
+  P.open("arch1", rArch);
+  check("archived row omits promote item", findPromote(), null);
+
+  // English label + icon check
+  lang = "en";
+  P.open("c", rC);
+  var btnEn = findPromote();
+  check("eligible non-leader shows promote item (en)", !!btnEn, true);
+  check("en promote label exact", btnEn && btnEn.querySelector(".rmt").textContent, "Promote to Squad Leader");
+  check("promote icon uses squad-leader", btnEn && btnEn.querySelector(".i").getAttribute("data-icon"), "squad-leader");
+  check("no retired star menu item on eligible row", findStar(), null);
+
+  // Korean label check
+  lang = "ko";
+  P.open("c", rC);
+  var btnKo = findPromote();
+  check("ko promote label exact", btnKo && btnKo.querySelector(".rmt").textContent, "분대장으로 올리기");
+
+  // 2. Click promotion posts existing move op with before: first live top-level row.
+  nextResponses.push({ status: 200, body: { applied: true, gen: 4 } });
+  btnKo.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  check("promote posts exact move-before-slot-0 payload", posts[posts.length - 1].body, { op: "move", rid: "c", before: "a" });
+  check("promote moves row c to slot 0 optimistically and keeps it on apply", topOrder(g), ["c", "a", "b", "inelig"]);
+  check("applied promotion advances railMinGen", railMinGen, 4);
+
+  // Simulate authoritative SSE update moving badge & attributes from a to c.
+  rA.removeAttribute("data-squad-leader");
+  var oldBadge = rA.querySelector(".sqb"); if (oldBadge) oldBadge.remove();
+  rC.setAttribute("data-squad-leader", "1");
+  rC.querySelector(".rl").appendChild(mk("span", "sqb"));
+  P.open("c", rC);
+  check("after SSE update new leader omits promote item", findPromote(), null);
+  P.open("a", rA);
+  check("after SSE update former leader offers promote item", !!findPromote(), true);
+
+  // 3. Repeated / no-op promotion sends nothing (even if stale menu item clicked after row became leader/slot 0).
+  var postCountBefore = posts.length;
+  check("promoteSquadLeader on leader returns null", WsRail.promoteSquadLeader(rC), null);
+  P.open("a", rA);
+  var stalePromote = findPromote();
+  // Concurrent SSE promotes a to slot 0 and leader before click lands:
+  g.insertBefore(rA, g.children[0]);
+  rA.setAttribute("data-squad-leader", "1");
+  stalePromote.click();
+  await Promise.resolve();
+  check("repeated/no-op promotion sends nothing", posts.length, postCountBefore);
+
+  // 4. Slot 0 is an INELIGIBLE live top-level row: promotion still moves before first live top-level row (slot 0).
+  var x0 = makeRow("x0", { eligible: false });
+  var l1 = makeRow("l1", { eligible: true, leader: true });
+  var l2 = makeRow("l2", { eligible: true });
+  var g2 = buildGroup([x0, l1, l2]);
+  lang = "en";
+  P.open("l2", l2);
+  nextResponses.push({ status: 200, body: { applied: true, gen: 5 } });
+  findPromote().click();
+  await Promise.resolve();
+  await Promise.resolve();
+  check("promote before ineligible slot-0 uses slot-0 rid as before target", posts[posts.length - 1].body, { op: "move", rid: "l2", before: "x0" });
+  check("l2 lands at displayed slot 0 matching drag-to-slot-0", topOrder(g2), ["l2", "x0", "l1"]);
+
+  // 5. Failed-save rollback: old daemon layoutStars (reason:"stars") refusal rolls back DOM & toasts refusal.
+  var f1 = makeRow("f1", { eligible: true, leader: true });
+  var f2 = makeRow("f2", { eligible: true });
+  var f3 = makeRow("f3", { eligible: true });
+  var g3 = buildGroup([f1, f2, f3]);
+  toasts = [];
+  P.open("f2", f2);
+  nextResponses.push({ status: 409, body: { applied: false, reason: "stars" } });
+  findPromote().click();
+  check("optimistic move happens before refusal resolves", topOrder(g3), ["f2", "f1", "f3"]);
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  check("layoutStars refusal rolls back DOM order", topOrder(g3), ["f1", "f2", "f3"]);
+  check("layoutStars refusal surfaces ordinary refused-move toast", toasts, ["Cannot move across the favorites boundary"]);
+
+  // Network/unreachable failure also rolls back cleanly.
+  toasts = [];
+  P.open("f3", f3);
+  nextResponses.push({ reject: true });
+  findPromote().click();
+  check("optimistic move before network failure", topOrder(g3), ["f3", "f1", "f2"]);
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  check("network failure rolls back DOM order", topOrder(g3), ["f1", "f2", "f3"]);
+  check("network failure toasts unreachable", toasts, ["Server unreachable"]);
+
+  // 6. Keyboard operability: focus first menu item, ArrowDown reaches promote item, click/Enter triggers promotion.
+  P.open("f2", f2);
+  P.focus();
+  var listEl = P.el.querySelector(".rmlist");
+  var promoteBtn = findPromote();
+  check("initial menu focus lands on first item (rename)", doc.activeElement !== promoteBtn, true);
+  listEl.dispatch("keydown", { target: doc.activeElement, key: "ArrowDown" });
+  check("ArrowDown moves keyboard focus onto Promote to Squad Leader", doc.activeElement === promoteBtn, true);
+  nextResponses.push({ status: 200, body: { applied: true, gen: 6 } });
+  doc.activeElement.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  check("keyboard-focused promote commits exact move op", posts[posts.length - 1].body, { op: "move", rid: "f2", before: "f1" });
+  check("keyboard-focused promote moves f2 to slot 0", topOrder(g3), ["f2", "f1", "f3"]);
+
+  if (bad.length) console.log(bad.join("\n"));
+})().catch(function (e) { console.log("UNCAUGHT: " + (e && e.stack || e)); });
+`
+	runNode(t, "rail row menu squad promotion", script)
 }

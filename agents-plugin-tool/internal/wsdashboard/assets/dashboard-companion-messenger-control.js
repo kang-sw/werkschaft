@@ -354,8 +354,36 @@
         safeStop: relay ? !!data.safeStop : !!data.safe_stop
       };
       S.brainStateVersion++;
+      // A relay proves the frame's scripts listen; a picker asked for before
+      // then waits for it.
+      if (relay) S.brainRelayRid = rid;
       if (S.brainActionBusy === "interrupt" && !S.brainAgentState.running) finishBrainAction();
       syncBrainControls();
+      deliverPicker();
+    }
+
+    // openPicker shows the Messenger (docked beside a wide Settings) and asks
+    // its Brain frame for the model picker. False when it cannot show here,
+    // such as behind a narrow Settings modal; the caller decides what to close.
+    function openPicker() {
+      if (!S.mounted || !S.popup) return false;
+      let shown;
+      if (settingsSession && !isSettingsDocked()) shown = settingsShortcut();
+      else shown = S.openState || open();
+      if (!shown) return false;
+      // The picker takes focus inside the frame; a later composer focus
+      // from the open handshake would close it again.
+      S.focusRequested = false;
+      S.settingsFocusPending = false;
+      S.pickerWanted = true;
+      deliverPicker();
+      return true;
+    }
+    function deliverPicker() {
+      if (!S.pickerWanted || !S.openState || !S.brainFrame || !S.mountedBrainRid || S.brainRelayRid !== S.mountedBrainRid) return;
+      S.pickerWanted = false;
+      S.brainFrame.focus?.();
+      postToBrainFrame({ wsCompanionCompact: "open-picker" });
     }
 
     function hasAgentRoutes() { return docRef()?.documentElement?.getAttribute?.("data-agents") !== "0"; }
@@ -485,6 +513,10 @@
         S.brainFrame.className = "ws-cm-frame";
         S.brainFrame.setAttribute("title", t("js.companion.messenger.title", "Companion"));
         S.brainFrame.addEventListener("load", () => {
+          try {
+            if (S.brainFrame?.contentWindow?.location?.href === "about:blank") return;
+          } catch (_) { /* cross-origin or unloading */ }
+          S.brainFrameLoaded = true;
           syncTheme(currentTheme());
           syncAppearance();
           syncBrainVisibility(S.openState);
@@ -496,7 +528,9 @@
       if (S.mountedBrainRid !== replyId || S.brainFrame.getAttribute("src") !== src) {
         clearBrainControls();
         S.brainAgentState = null;
+        S.brainRelayRid = "";
         S.brainClosed = false;
+        S.brainFrameLoaded = false;
         S.mountedBrainRid = replyId;
         S.brainFrame.src = src;
         S.brainFrame.setAttribute("src", src);
@@ -645,7 +679,8 @@
         // Settings still owns the outer focus chain. Focus both levels.
         if (S.settingsFocusPending && S.brainFrame) {
           S.brainFrame.focus?.();
-          S.settingsFocusPending = false;
+          try { S.brainFrame.contentWindow?.focus?.(); } catch (_) { /* unloading */ }
+          if (S.brainFrameLoaded !== false) S.settingsFocusPending = false;
         }
         postToBrainFrame({ wsShell: "companion-focus" });
       }
@@ -693,6 +728,7 @@
       }
       S.focusRequested = false;
       S.settingsFocusPending = false;
+      S.pickerWanted = false;
       S.openState = false;
       S.popup.classList.add("is-closed");
       S.popup.setAttribute("aria-hidden", "true");
@@ -841,7 +877,7 @@
 
     return {
       clearCompactInput, clearBrainControls, resetBrainState, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
-      beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
+      beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup, openPicker
     };
   }
 

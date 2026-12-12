@@ -5,8 +5,8 @@
   }
   // --- session rail ------------------------------------------------------------
   // The rail (r-rail) is one render shared by every session page, in the
-  // order, tree, and with the stars of the daemon's rail layout (a drag or
-  // a star posts a layout op, and the rail swap shows it): the page marks
+  // order and tree of the daemon's rail layout (a drag or promotion posts
+  // a layout op, and the rail swap shows it): the page marks
   // its own row, collapses the workspaces and parent rows the user
   // collapsed (rail.js keeps those in storage), and opens the add popovers
   // (the blocks after the drag's).
@@ -694,7 +694,7 @@
     var at = row.querySelector(".drtail");
     if (!id || !s1 || !nm || !pen || !at) return;
     labelStart({
-      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
+      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sqb"), row.querySelector(".sbn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
       label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,
       ph: id, aria: pen.getAttribute("aria-label") || "",
       saved: function (label) {
@@ -757,25 +757,6 @@
       toast(wsT("js.post.unreachable"));
       railRelease();
     });
-  }
-  // Favorite changes show the badge immediately; the existing layout op
-  // moves the row on the next rail render. A refusal restores the badge.
-  function railStar(row, on) {
-    if (!row || !row.hasAttribute("data-star")) return;
-    function show(value) {
-      row.setAttribute("data-star", value ? "1" : "0");
-      var badge = row.querySelector(".hstar"), wrap = row.querySelector(".hiw");
-      if (value && !badge && wrap) {
-        badge = wrap.appendChild(mk("span", "hstar"));
-        badge.setAttribute("role", "img");
-        badge.setAttribute("aria-label", wsT("js.rail.starred"));
-        badge.title = wsT("js.rail.starred");
-        badge.appendChild(gIcon("pin"));
-      } else if (!value && badge) badge.remove();
-    }
-    var was = WsRail.starred(row);
-    show(on);
-    layoutSave({ op: on ? "star" : "unstar", rid: row.getAttribute("data-rid") || "" }, function () { show(was); });
   }
   // railMove shows the session row's move z (WsRail.keyMove's, or the row
   // menu's) at once, the focus kept on the row's link, and posts its op;

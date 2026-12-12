@@ -42,9 +42,11 @@ type registrationBackend interface {
 
 // StartSpec is what a backend launches a process from.
 type StartSpec struct {
-	lookPath         func(string) (string, error)
-	binaryResolver   *wsexec.HarnessResolver
-	ApprovalStrategy ApprovalStrategy
+	// workerDirectTools is nil for legacy exposure; otherwise it is the direct discovery projection.
+	workerDirectTools []string
+	lookPath          func(string) (string, error)
+	binaryResolver    *wsexec.HarnessResolver
+	ApprovalStrategy  ApprovalStrategy
 	// NativeAutoAllowedTools contains the authorized worker MCP catalog split.
 	NativeAutoAllowedTools []string
 	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.

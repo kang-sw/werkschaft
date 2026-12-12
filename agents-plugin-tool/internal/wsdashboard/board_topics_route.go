@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 )
 
 // handleBoardTopics serves /s/<reply-id>/board/topics?name=<topic>[&name=...]:
@@ -10,10 +11,10 @@ import (
 // render holds them, as {"topics":[{"name","hash","html"}]} in board order.
 // hash is the section's data-th. The framed page fetches it to fill the
 // lazy stubs its viewport-first window drew (frame_window.go). A name the
-// board does not hold is left out. It reads the shared render the page's
-// own stream keeps current (and the page request holds for the stream), so
-// it adds no store read while the page is open. It is read-only and serves
-// what the session page shows, so it takes the page's own access rule. The
+// board does not hold is resolved on demand from history. Warm names use
+// the shared render the page's stream keeps current, adding no store reads.
+// Cold names append in source order without changing the shared render.
+// It is read-only and takes the page's own access rule. The
 // answer is revalidated by ETag and gzip-compressed when large.
 func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, replyID string) {
 	tw, tr, finish := beginServerTiming(w, r, boardTopicsServerTimingNames)
@@ -43,11 +44,23 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
 	started := timing.Start()
-	status, raw := boardTopicsAnswer(pr, names)
+	pr = d.boardTopicsHistory(pr, replyID, lang, theme, names)
+	status, etag := boardTopicsETag(pr, names)
 	timing.End("select", started, "")
 	switch status {
 	case http.StatusOK:
-		serveRevalidatedJSON(w, r, raw)
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			serveRevalidatedJSONWithETag(w, r, nil, etag)
+			return
+		}
+		raw := boardTopicResponses.answer(r.Context(), etag, func() []byte {
+			_, raw := boardTopicsAnswer(pr, names)
+			return raw
+		}, time.Now())
+		if raw == nil && r.Context().Err() != nil {
+			return
+		}
+		serveRevalidatedJSONWithETag(w, r, raw, etag)
 	case http.StatusServiceUnavailable:
 		http.Error(w, "session temporarily unavailable", status)
 	default:

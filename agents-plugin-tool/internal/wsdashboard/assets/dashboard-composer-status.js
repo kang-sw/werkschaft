@@ -569,10 +569,16 @@
     interrupting = true;
     interruptedTurn = leadTurn();
     syncBadge();
-    post("interrupt", {}, function (ok, res) {
+    var originRow = rid, originLive = sessionCurrent(), originals = cancelOriginals(rid);
+    post("/s/" + originRow + "/interrupt", {}, trackCancelResponse(function (ok, res) {
       try {
         if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
         var list = res.held || [];
+        if (!originLive() || !cancelRestoreBooted || list.some(hasWindowCapture)) {
+          queueCancelRestoreList(originRow, list.map(function (item) { return { id: item.id, payload: item }; }), originals);
+          if (originLive()) noteOk(wsT("js.interrupt.restored"));
+          return;
+        }
         if (!list.length) { noteOk(wsT("js.interrupt.ok")); return; }
         restoreHeld(list);
         noteOk(wsT("js.interrupt.restored"));
@@ -580,11 +586,18 @@
       } finally {
         if (done) done(ok, ok ? "" : String(res || wsT("js.interrupt.fail", "")));
       }
-    });
+    }));
   }
   if (typeof compact !== "undefined" && compact && window.parent && window.parent !== window) {
     window.addEventListener("message", function (e) {
-      if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.wsCompanionCompact !== "interrupt") return;
+      if (e.origin !== location.origin || e.source !== window.parent || !e.data) return;
+      // The Messenger asks its Brain frame to show the model picker
+      // (dashboard-leads.js owns it); it never opens on its own.
+      if (e.data.wsCompanionCompact === "open-picker") {
+        if (typeof companionRequestPicker === "function") companionRequestPicker();
+        return;
+      }
+      if (e.data.wsCompanionCompact !== "interrupt") return;
       function completed(ok, error, pending) {
         var result = { wsCompanionCompact: "interrupt-result", rid: String(rid || ""), ok: !!ok, error: error || "" };
         if (pending) result.pending = true;

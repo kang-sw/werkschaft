@@ -70,6 +70,14 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 		}
 		entry = declared.entry()
 	}
+	if entry.Key == wsconfig.ItemCompanionWorkBinding {
+		return toolTextResponse(id, "", fmt.Errorf("config.tune: Companion Brain choices are read-only here; use the Companion model picker"))
+	}
+	if entry.Key == wsconfig.ItemCompanionWorkTier {
+		if value, _ := args["value"].(string); wsconfig.IsCompanionWorkMarker(value) {
+			return toolTextResponse(id, "", fmt.Errorf("config.tune: choose a Companion model with the Companion model picker"))
+		}
+	}
 	// prompt.* keys fold the point id into the generic key; a bare "prompt."
 	// leaves an empty point id. The removed config.prompt.set/unset guarded
 	// this with "pointId must be non-empty"; restore that here so config.tune
@@ -145,6 +153,9 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 		return toolTextResponse(id, "", fmt.Errorf("config.tune: agents.tier only supports project or global scope; got %q", explicitScope))
 	}
 	reset, _ := args["reset"].(bool)
+	if strings.HasPrefix(entry.Key, wsconfig.HarnessInstructionsPrefix) {
+		return toolTextResponse(id, "", fmt.Errorf("config.tune: use the Settings page to edit harness and model instructions one level at a time"))
+	}
 	if entry.Structured {
 		text, err := s.tuneStructured(entry, args["value"], sessionKey, explicitScope, reset)
 		return toolTextResponse(id, text, err)

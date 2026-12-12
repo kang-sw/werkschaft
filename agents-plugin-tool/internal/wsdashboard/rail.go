@@ -41,9 +41,32 @@ const railEventsRoute = "/rail/events"
 func (d *Daemon) railOrderedView(r pageReader) RailView {
 	view := d.railBaseView(r)
 	layout, gen := d.layout.current()
+	d.railHiring(&view, layout)
 	orderRailView(&view, layout, railFactsOf(view))
 	splitRailArchived(&view)
 	view.LayoutGen = gen
+	squad := d.squadSnapshot()
+	var badge func([]RailRow)
+	badge = func(rows []RailRow) {
+		for i := range rows {
+			v, ok := squad.views[rows[i].ReplyID]
+			rows[i].SquadEligible = ok
+			rows[i].SquadLeader = ok && v.LeaderID == rows[i].ReplyID
+			badge(rows[i].Children)
+		}
+	}
+	for i := range view.Workspaces {
+		w := &view.Workspaces[i]
+		badge(w.Sessions)
+		badge(w.Ended)
+		badge(w.Archived)
+		for j := range w.Worktrees {
+			wt := &w.Worktrees[j]
+			badge(wt.Sessions)
+			badge(wt.Ended)
+			badge(wt.Archived)
+		}
+	}
 	classifyRailAdmissions(&view, layout)
 	return view
 }

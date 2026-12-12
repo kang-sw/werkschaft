@@ -157,11 +157,13 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"dashboard.companion_soul":                    "companion/portable",
 		"dashboard.companion_soul_dir":                "/excluded",
 		"dashboard.companion_body_tier":               "companion/portable",
+		"dashboard.companion_work_binding":            "companion/portable",
 		"dashboard.companion_work_tier":               "companion/portable",
 		"worktree.profile.*":                          "/excluded",
 		"agent.profile.*":                             "/excluded",
 		"preference.*":                                "prompts/portable",
 		"prompt.*":                                    "prompts/portable",
+		"agent.harness_instructions.*":                "prompts/portable",
 		"agents.model_aliases":                        "fixed_tiers/portable",
 	}
 	observed := map[string]bool{}

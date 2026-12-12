@@ -65,14 +65,11 @@ func (c *conv) readRingRecords() []wslive.RingRecord {
 // whether meaningful activity occurred after it. When c.dir is unset (synthetic
 // in-memory test doubles without a ring), it reports hasPriorCut=false and
 // hasDelta=true.
-func (c *conv) ringPostCutState(fromNativeNoShrink bool) (records []wslive.RingRecord, hasPriorCut, hasDelta bool) {
+func (c *conv) ringPostCutState() (records []wslive.RingRecord, hasPriorCut, hasDelta bool) {
 	if c.dir == "" {
 		return nil, false, true
 	}
 	records = c.readRingRecords()
-	if fromNativeNoShrink {
-		records = withoutNewestRingCompact(records)
-	}
 	for i := len(records) - 1; i >= 0; i-- {
 		if records[i].Kind == wslive.RingCompact && !records[i].CompactFailed {
 			hasPriorCut = true

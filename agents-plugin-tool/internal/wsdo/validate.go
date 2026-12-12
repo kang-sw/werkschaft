@@ -21,6 +21,7 @@ import (
 const scriptHeader = "(async function __ws_do__() { \"use strict\";\n"
 const scriptFooter = "\n})()"
 const typescriptHint = "ws/do runs plain ES6+ JS, not TypeScript — remove TS type annotations and retry."
+const illegalTokenHint = "For raw or multiline text, pass it via blobs and ws.blob(\"KEY\"), or use a JavaScript template literal with String.raw."
 
 // ValidatedScript retains the exact wrapped source and AST used for execution.
 type ValidatedScript struct {
@@ -57,7 +58,7 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 		if es, ok := err.(parser.ErrorList); ok {
 			for _, e := range es {
 				line := userLine(e.Position.Line)
-				message := e.Message
+				message := syntaxDiagnosticHint(e.Message)
 				if hasTypeScriptSyntax(code, line, e.Position.Column) {
 					message += " " + typescriptHint
 				}
@@ -105,10 +106,18 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 			line = userLine(syntax.File.Position(syntax.Offset).Line)
 			message = syntax.Message
 		}
+		message = syntaxDiagnosticHint(message)
 		ds := []Diagnostic{{Line: line, Message: message}}
 		return result, ds, validationError(ds)
 	}
 	return result, nil, nil
+}
+
+func syntaxDiagnosticHint(message string) string {
+	if strings.Contains(message, "Unexpected token ILLEGAL") {
+		return message + " " + illegalTokenHint
+	}
+	return message
 }
 
 func validationError(ds []Diagnostic) error {

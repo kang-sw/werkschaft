@@ -105,6 +105,9 @@ func TestHostedWorkerPlaybookPromptHasOneCredentialAndSpawnSteer(t *testing.T) {
 				if mailbox && scenario.delegates {
 					wantMailbox = 1
 				}
+				if wantMailbox > 0 && !strings.Contains(text, "call mailbox.send through ws/do using ws.mailbox_send({...})") {
+					t.Fatal("missing Code Mode mailbox gateway guidance")
+				}
 				if count := strings.Count(text, "Continue a hosted child with ws `mailbox.send`."); count != wantMailbox {
 					t.Errorf("child mailbox guidance count = %d, want %d:\n%s", count, wantMailbox, text)
 				}

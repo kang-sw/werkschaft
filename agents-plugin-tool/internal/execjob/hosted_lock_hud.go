@@ -28,6 +28,8 @@ func (h *Hosted) summaryLockView(s HostedSummary) HostedSummary {
 		if p, ok := h.opts.Locks.(interface{ Notice(string) string }); ok && s.LockProfile != "" {
 			s.LockNotice = p.Notice(s.lockDomain)
 		}
+	case s.State == HostedTimedOut:
+		s.LockState = "timed_out"
 	case s.State == HostedStopped || s.State == HostedLost || s.Signal != nil:
 		s.LockState = "stopped"
 	default:
@@ -47,7 +49,7 @@ func (h *Hosted) CancelQueuedLock(domain string) error {
 	}
 	var owner, id, lane, profile string
 	h.mu.Lock()
-	for _, j := range h.jobs {
+	for _, j := range h.hud.domains[domain] {
 		if j.row.LockDomain == domain && !j.row.Terminal() {
 			owner, id, lane, profile = j.row.Owner, j.row.ID, j.row.LockLane, j.row.LockProfile
 			break

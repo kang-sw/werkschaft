@@ -772,6 +772,83 @@ func TestEnsureBinaryGenerationsAndReplacement(t *testing.T) {
 	if a.Hash == b.Hash {
 		t.Fatal("separate real builds have same hash")
 	}
+
+	for _, kind := range []string{"core", "pty"} {
+		t.Run("ManagerSameHash/"+kind, func(t *testing.T) {
+			root := t.TempDir()
+			ctx := integrationContext(t)
+			t.Cleanup(func() {
+				records, err := Discover(ctx, DiscoveryOptions{CacheDir: root, Kind: kind})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				dir, _ := discoveryDirForKind(root, holderKind(kind))
+				for _, r := range records {
+					c, err := Attach(ctx, r.Record)
+					if err != nil {
+						t.Error(err)
+						continue
+					}
+					result, err := c.Shutdown(ctx, ShutdownOptions{})
+					c.Close()
+					if err != nil || !result.ShuttingDown || len(result.Remaining) != 0 {
+						t.Errorf("shutdown: %+v %v", result, err)
+					}
+					lock, err := acquireLock(ctx, filepath.Join(dir, r.Record.Generation()+".owner.lock"), true, nil)
+					if err != nil {
+						t.Error(err)
+					} else {
+						lock.Close()
+					}
+				}
+			})
+			old, err := EnsureHolder(ctx, EnsureOptions{CacheDir: root, Kind: kind, Executable: a})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer old.Close()
+			m, err := NewManager(EnsureOptions{CacheDir: root, Kind: kind, Executable: b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			identity, err := m.ExpectedExecutable()
+			if err != nil || identity != b {
+				t.Fatalf("expected identity=%+v %v", identity, err)
+			}
+			if records, err := m.Discover(ctx); err != nil || len(records) != 1 {
+				t.Fatalf("discover older=%d %v", len(records), err)
+			}
+			c, err := m.Ensure(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			currentID := c.Endpoint().ID
+			for _, phase := range []string{"cached", "redial", "after-discovery", "cold"} {
+				if phase == "redial" {
+					c.Close()
+				}
+				if phase == "after-discovery" {
+					if _, err := m.Discover(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if phase == "cold" {
+					m.Close()
+					m, err = NewManager(EnsureOptions{CacheDir: root, Kind: kind, Executable: b})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer m.Close()
+				}
+				c, err = m.Ensure(ctx)
+				if err != nil || c.Endpoint().ID != currentID || c.Endpoint().BinaryHash != b.Hash || c.Endpoint().Kind != kind || currentID == old.Endpoint().ID {
+					t.Fatalf("%s selected wrong generation: %v", phase, err)
+				}
+			}
+		})
+	}
 	root := t.TempDir()
 	t.Cleanup(func() { cleanupCore(t, root) })
 	ctx := integrationContext(t)

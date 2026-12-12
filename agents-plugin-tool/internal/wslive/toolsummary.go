@@ -83,6 +83,7 @@ type ToolBatch struct {
 
 // ToolCallArgs is one call's argument preview in a ToolBatch.
 type ToolCallArgs struct {
+	ParentID    string `json:"parentId,omitempty"`
 	Name        string `json:"name"`
 	ArgsPreview string `json:"argsPreview,omitempty"`
 	// ID is the call's harness tool-call ID as the adapter normalized it
@@ -204,12 +205,15 @@ func (g *toolGap) add(b BatchView) {
 		u := *b.Usage
 		tb.Usage = &u
 	}
-	if slices.ContainsFunc(b.Calls, func(c BatchCall) bool { return c.ArgsPreview != "" || c.ID != "" || c.InBytes > 0 || c.OutBytes > 0 }) {
+	if slices.ContainsFunc(b.Calls, func(c BatchCall) bool {
+		return c.ArgsPreview != "" || c.ID != "" || c.ParentID != "" || c.InBytes > 0 || c.OutBytes > 0
+	}) {
 		for _, c := range b.Calls {
 			tb.CallArgs = append(tb.CallArgs, ToolCallArgs{
 				Name:        c.Name,
 				ArgsPreview: c.ArgsPreview,
 				ID:          c.ID,
+				ParentID:    c.ParentID,
 				Failed:      c.Failed,
 				InBytes:     max(c.InBytes, 0),
 				OutBytes:    max(c.OutBytes, 0),

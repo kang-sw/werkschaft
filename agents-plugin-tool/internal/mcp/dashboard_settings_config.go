@@ -87,8 +87,11 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				return ""
 			}
 		}
-		if entry.Key == wsconfig.ItemAgentTierRouting {
-			// The one exact-key structured setting: no name part, validated as
+		if entry.Key == wsconfig.ItemCompanionWorkBinding {
+			// Only the Companion writer and portable importer may mint pairs.
+			rule.Type, rule.ReadOnly = "object", true
+		} else if entry.Key == wsconfig.ItemAgentTierRouting {
+			// The routing graph has no name part and is validated as
 			// a whole graph against the package's roles and the built-in
 			// harnesses, the daemon runner's registered backends
 			// (cmd/ws-mcp newAgentRunner), so a dashboard write cannot store a
@@ -192,6 +195,7 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 	// The pool is visible in config.show and resolved by worktree tools.
 	// It has no config.tune writer, so the settings sheet can inspect it.
 	rules = append(rules, wsconfigservice.Rule{Key: wsconfig.ItemWorktreePool, Type: "string", Default: defaults[wsconfig.ItemWorktreePool], ReadOnly: true})
+	rules = append(rules, wsconfigservice.Rule{Key: wsconfig.HarnessInstructionsPrefix + "*", Type: "object", Structured: true, GlobalOnly: true})
 	add(preferenceKnobEntry("preference.*"))
 	add(worktreeProfileKnobEntry("*"))
 	add(agentProfileKnobEntry("*"))

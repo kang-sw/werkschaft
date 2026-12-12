@@ -10,14 +10,14 @@ const choices = { harnesses: [
  {harness:'claude',available:true,harness_switch:true,models:Array.from({length:40},(_,i)=>({id:'model-'+i})),efforts:['low','medium','high']},
  {harness:'codex',available:true,harness_switch:true,models:[{id:'target-model',provider:'vendor'}],efforts:['low','high']},
  {harness:'offline',available:false,harness_switch:true,models:[],efforts:[]},
- {harness:'werk',available:true,harness_switch:false,models:[{id:'werk-model'},{id:'werk-other'}],efforts:[]}
+ {harness:'werk',available:true,harness_switch:false,models:[{id:'werk-model'},{id:'werk-other'}],efforts:[],model_providers:['router']}
 ]};
 const perm=A('dashboard-lead-permissions.js');
 const helpers=perm.slice(perm.indexOf('  function leadModelKey('),perm.indexOf('  function leadOptions('));
 const leads=A('dashboard-leads.js');
 const composer=leads.slice(leads.indexOf('  var composerTrigger'),leads.indexOf('  if (typeof onSessionReset',leads.indexOf('  var composerTrigger')));
 const prelude=`
-var doc=document,root=document.documentElement,rid="sess1",leadActions=new Set(),supChoices=null;
+var doc=document,root=document.documentElement,rid="sess1",leadActions=new Set(),supChoices=null,leadEpoch=0;
 var lead={st:{id:rid,lead:true,can_control:true,backend:"claude",model:"model-0",effort:"high",status:"idle"}};
 var busy=false,seq=0;
 function $(id){return document.getElementById(id);}

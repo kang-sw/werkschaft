@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -734,6 +736,18 @@ func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
 					t.Fatalf("%s runtime enforcement: %s", name, doResponseText(resp))
 				}
 			}
+			// Mailbox is child-safe; advertised canonical and flattened paths must
+			// both pass static validation without sending any message.
+			if !visible["mailbox.send"] {
+				t.Fatal("read-only worker lost child-safe mailbox.send")
+			}
+			for _, name := range []string{"mailbox.send", "mailbox_send"} {
+				resp := live.preDispatchCheck(context.Background(), doRequest(nil, name,
+					doArguments("mailbox.send", map[string]any{"to": "id:test", "content": "test"}, key), nil))
+				if responseIsError(resp) {
+					t.Fatalf("%s preflight: %s", name, doResponseText(resp))
+				}
+			}
 			// The safe spawn wrapper remains usable on forwarding connections;
 			// authority capping is enforced by its existing runtime contract.
 			if visible[wsagent.AgentSpawnPlaybookTool] != forwarding {
@@ -1057,6 +1071,52 @@ func TestCodeModeCatalogStateAuthority(t *testing.T) {
 			}
 			if tc.global == "get,getWithRev,keys" && strings.Contains(preamble, "expectedRev") {
 				t.Fatal(preamble)
+			}
+		})
+	}
+}
+
+func TestCodeModeCatalogExecParity(t *testing.T) {
+	for _, mode := range []string{"immutable", "lead", "downgraded", "full", "workdir", "native-auto", "cutover-off"} {
+		t.Run(mode, func(t *testing.T) {
+			w := werkHelloEnvWorker(t)
+			s := w.worker
+			if mode == "lead" {
+				s.fileWrites.LiveAuthority = true
+			}
+			if mode == "downgraded" {
+				s.fileWrites.Authority = wsfs.AuthorityWorkdirWrite
+			}
+			if mode == "full" || mode == "workdir" {
+				level := wsfs.AuthorityFull
+				if mode == "workdir" {
+					level = wsfs.AuthorityWorkdirWrite
+				}
+				s.fileWrites.Authority = level
+				s.fileWrites.CurrentAuthority = func() wsfs.Authority { return level }
+			}
+			if mode == "native-auto" {
+				s.approvalStrategy = func() string { return string(wsagent.ApprovalStrategyNativeAuto) }
+			}
+			if mode == "cutover-off" {
+				s.execCutover = ""
+			}
+			entry, found := s.lookupSession(w.key)
+			block, _, _ := s.codeModeCatalog(w.key, entry, found)
+			ck, sk := s.codeModeCapabilityKeys(w.key, entry, found)
+			visible := discoveryToolNames(s.codeModeVisibleTools(w.key, entry, found, ck, sk))
+			for _, name := range cutoverExecTools {
+				want := mode == "full" || mode == "workdir" || mode == "immutable" && name != "exec.locked" && name != "exec.write"
+				// Native-auto still permits the owner-scoped job readers/control.
+				if mode == "native-auto" {
+					want = !wsagent.IsNativeAutoIndirectBlockedExec(name) && name != "exec.write" && name != "exec.locked"
+				}
+				if visible[name] != want {
+					t.Fatalf("%s visible=%v want=%v", name, visible[name], want)
+				}
+				if want && !strings.Contains(block, "namespace exec {") {
+					t.Fatal(block)
+				}
 			}
 		})
 	}

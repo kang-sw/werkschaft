@@ -17,15 +17,13 @@ applies any capacity cap; you do not.
    present (HEAD is on an impl branch), stop: that ticket finishes before a
    batch starts.
 2. Paginate `ready/` with `{{.McpNamespace}}/tickets.query(statuses: ["ready"],
-   unleased_or_mine: true, assigned_to_me: true, limit: 200, format: "json")`
+   unleased_or_mine: true, assigned_to_me: true, fields: ["path", "stem", "parent", "related", "blocked_by", "blocked_headings"], limit: 100, format: "json")`
    (omit `assigned_to_me` only when `not-assigned` was passed; advance `offset`
-   by 200 while 200 rows return). If zero rows return, check
+   by 100 while 100 rows return). If zero rows return, check
    `statuses: ["ready"], limit: 1, format: "json"` unfiltered to distinguish
    `ready/ empty` from `every remaining ticket blocked`.
-   In `{{.McpNamespace}}/do`, paginate by raw row count and return only needed
-   fields (`path`, `stem`, `parent`, `related`, `blocked_by`,
-   `blocked_headings`) to stay below the 49 KB return cap; on direct MCP
-   calls, read any saved output file in full.
+   Process each projected page separately to stay below the 49 KB return
+   cap; continue pagination until fewer than 100 rows return.
 3. For each filtered candidate:
    - Point-resolve via `{{.McpNamespace}}/tickets.query(ticket_stem: "<stem>",
      format: "json")`; exclude if `dispatch_blocked` is present.

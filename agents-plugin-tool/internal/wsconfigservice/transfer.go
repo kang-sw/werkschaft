@@ -150,7 +150,21 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 			}
 			bundle.Records = append(bundle.Records, r)
 		}
+		// Private storage never crosses machines. A matching pair is projected
+		// without its local identifier; even stale markers suppress the scalar.
+		known[wsconfig.ItemCompanionWorkBinding] = true
+		if wsconfig.IsCompanionWorkMarker(cfg.Overrides[wsconfig.ItemCompanionWorkTier]) {
+			known[wsconfig.ItemCompanionWorkTier] = true
+		}
+		if scope == wsconfig.ScopeGlobal {
+			if choice, active := wsconfig.ActiveCompanionWorkChoice(cfg); active {
+				add(wsconfig.ItemCompanionWorkBinding, nil, choice)
+			}
+		}
 		for _, key := range c.keys {
+			if key == wsconfig.ItemCompanionWorkBinding || key == wsconfig.ItemCompanionWorkTier && known[key] {
+				continue
+			}
 			rule := c.rules[key]
 			if strings.HasSuffix(key, ".*") || key == "agents.tier" {
 				continue
@@ -200,7 +214,13 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 			}
 			bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: code, Key: key, Scope: scope})
 		}
-		for key := range cfg.StructuredOverrides {
+		for key, raw := range cfg.StructuredOverrides {
+			if strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix) {
+				if _, ok := c.rule(key); ok && scope == wsconfig.ScopeGlobal {
+					known[key] = true
+					add(key, nil, raw)
+				}
+			}
 			if known[key] {
 				continue
 			}
@@ -234,13 +254,29 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 	return bundle, nil
 }
 
-func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord) (Mutation, TransferRecord, error) {
+func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord, current wsconfig.Config) (Mutation, TransferRecord, error) {
 	_, disposition := TransferClassification(r.Key)
 	if disposition != "portable" || !portableJSON(r.Value) {
 		return Mutation{}, r, ErrInvalid
 	}
 	if scope != wsconfig.ScopeGlobal && scope != wsconfig.ScopeProject {
 		return Mutation{}, r, ErrScope
+	}
+	if r.Key == wsconfig.ItemCompanionWorkBinding {
+		if _, ok := c.rule(r.Key); !ok {
+			return Mutation{}, r, ErrInvalid
+		}
+		choice, err := companionTransferChoice(scope, r)
+		if err != nil {
+			return Mutation{}, r, err
+		}
+		if c.ValidateCompanionChoice == nil {
+			return Mutation{}, r, errCompanionTransferUnavailable
+		}
+		if err := c.ValidateCompanionChoice(choice); err != nil {
+			return Mutation{}, r, errCompanionTransferUnavailable
+		}
+		return Mutation{StoredKey: r.Key, IsStructured: true}, r, nil
 	}
 	if r.Key == "agents.tier" || r.Key == "agents.model_aliases" {
 		if len(r.Selectors) != 1 && r.Key == "agents.tier" {
@@ -265,6 +301,15 @@ func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord) (Mutat
 	}
 	if rule.GlobalOnly && scope == wsconfig.ScopeProject && !rule.projectStored(scope) {
 		return Mutation{}, r, ErrScope
+	}
+	if strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) {
+		if scope != wsconfig.ScopeGlobal || r.Scope != wsconfig.ScopeGlobal {
+			return Mutation{}, r, ErrScope
+		}
+		if len(r.Selectors) != 0 || wsconfig.ValidateHarnessInstructionsValue(strings.TrimPrefix(r.Key, wsconfig.HarnessInstructionsPrefix), r.Value) != nil {
+			return Mutation{}, r, ErrInvalid
+		}
+		return Mutation{Operation: Operation{Key: r.Key, Action: "set"}, StoredKey: r.Key, IsStructured: true, Structured: r.Value}, r, nil
 	}
 	var value any
 	if transferDecode(r.Value, &value) != nil {
@@ -304,6 +349,17 @@ func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord) (Mutat
 func transferCurrent(cfg wsconfig.Config, r TransferRecord, m Mutation) json.RawMessage {
 	var value any
 	switch r.Key {
+	case wsconfig.ItemCompanionWorkBinding:
+		return companionTransferCurrent(cfg)
+	case wsconfig.ItemCompanionWorkTier:
+		if wsconfig.IsCompanionWorkMarker(cfg.Overrides[r.Key]) {
+			return nil
+		}
+		if value, ok := cfg.Overrides[r.Key]; ok {
+			raw, _ := json.Marshal(value)
+			return raw
+		}
+		return nil
 	case "agents.tier":
 		v, ok := cfg.Agents.Tiers[r.Selectors["tier"]]
 		if !ok {
@@ -414,6 +470,7 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 	if preview.Diagnostics == nil {
 		preview.Diagnostics = []TransferDiagnostic{}
 	}
+	duplicates := duplicateHarnessTransferSources(bundle)
 	for _, original := range bundle.Records {
 		r, stripped := transferCandidate(original, scope)
 		category, disposition := TransferClassification(r.Key)
@@ -422,6 +479,8 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 			row.Warnings = append(row.Warnings, "bare_stripped")
 		}
 		switch {
+		case duplicates[TransferRecordID(r)]:
+			row.Status = "conflicting_sources"
 		case disposition == "excluded":
 			row.Status = "excluded"
 		case disposition != "portable" || !c.transferRegistered(r.Key):
@@ -429,11 +488,14 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 		case !portableJSON(r.Value):
 			row.Status = "unsafe_value"
 		default:
-			m, _, err := c.prepareTransfer(scope, r)
+			m, _, err := c.prepareTransfer(scope, r, cfg)
 			if err != nil {
 				row.Status = "invalid_value"
 				if errors.Is(err, ErrScope) {
 					row.Status = "global_only"
+				}
+				if err == errCompanionTransferUnavailable {
+					row.Status = "companion_unavailable"
 				}
 			} else {
 				if r.Key == wsconfig.ItemAgentTierRouting {
@@ -448,7 +510,15 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 					row.Applicable = true
 					row.Status = "changed"
 					row.Current = transferCurrent(cfg, r, m)
-					if jsonEqual(row.Current, r.Value) {
+					candidate := r.Value
+					if strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) {
+						candidate, err = wsconfig.MergeHarnessInstructions(strings.TrimPrefix(r.Key, wsconfig.HarnessInstructionsPrefix), row.Current, r.Value)
+						if err != nil {
+							row.Applicable = false
+							row.Status = "invalid_value"
+						}
+					}
+					if err == nil && jsonEqual(row.Current, candidate) {
 						row.Status = "unchanged"
 					}
 					if r.Key == "agents.tier" || r.Key == "agents.model_aliases" {
@@ -467,6 +537,9 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 			row.Value = nil
 			row.Current = nil
 		}
+		if !row.Applicable && (r.Key == wsconfig.ItemCompanionWorkBinding || r.Key == wsconfig.ItemCompanionWorkTier) {
+			row.Value, row.Current = nil, nil
+		}
 		// Destination values get the same redaction policy as imported values.
 		if row.Current != nil && !portableJSON(row.Current) {
 			row.Current = nil
@@ -482,6 +555,7 @@ func jsonEqual(a, b json.RawMessage) bool {
 }
 
 func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([]TransferRecord, error) {
+	duplicates := duplicateHarnessTransferSources(bundle)
 	records := map[string]TransferRecord{}
 	for _, r := range bundle.Records {
 		records[r.ID] = r
@@ -497,6 +571,12 @@ func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([
 		r, ok := records[id]
 		if !ok {
 			return nil, ErrInvalid
+		}
+		if duplicates[TransferRecordID(r)] {
+			return nil, errors.New("conflicting_sources")
+		}
+		if strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) && r.Scope != wsconfig.ScopeGlobal {
+			return nil, ErrScope
 		}
 		_, disposition := TransferClassification(r.Key)
 		if disposition != "portable" {
@@ -551,6 +631,9 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 	if len(selected) == 0 {
 		return "", ErrInvalid
 	}
+	if err := checkCompanionTransferSelection(selected); err != nil {
+		return "", err
+	}
 	return wsconfig.UpdateStoredConfigIf(opts, scope, revision, func(current *wsconfig.Config) error {
 		priorRouting := current.StructuredOverrides[wsconfig.ItemAgentTierRouting]
 		routingChanged := false
@@ -560,7 +643,7 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 		records := make([]TransferRecord, 0, len(selected))
 		for _, original := range selected {
 			r, _ := transferCandidate(original, scope)
-			m, _, err := c.prepareTransfer(scope, r)
+			m, _, err := c.prepareTransfer(scope, r, *current)
 			if err != nil {
 				return err
 			}
@@ -589,6 +672,14 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 		for i, m := range prepared {
 			r := records[i]
 			switch r.Key {
+			case wsconfig.ItemCompanionWorkBinding:
+				choice, err := companionTransferChoice(scope, r)
+				if err != nil {
+					return err
+				}
+				if err := wsconfig.SetCompanionWorkChoice(current, choice); err != nil {
+					return err
+				}
 			case "agents.tier":
 				if current.Agents.Tiers == nil {
 					current.Agents.Tiers = map[string]wsconfig.AgentTier{}
@@ -615,12 +706,27 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 					if m.StoredKey == wsconfig.ItemAgentTierRoutingBadges {
 						replacementBadges = r.Value
 					} else {
-						current.StructuredOverrides[m.StoredKey] = r.Value
+						if strings.HasPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix) {
+							merged, err := wsconfig.MergeHarnessInstructions(strings.TrimPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix), current.StructuredOverrides[m.StoredKey], r.Value)
+							if err != nil {
+								return err
+							}
+							if merged == nil {
+								delete(current.StructuredOverrides, m.StoredKey)
+							} else {
+								current.StructuredOverrides[m.StoredKey] = merged
+							}
+						} else {
+							current.StructuredOverrides[m.StoredKey] = r.Value
+						}
 						routingChanged = routingChanged || m.StoredKey == wsconfig.ItemAgentTierRouting
 					}
 				} else {
 					scalarKeys = append(scalarKeys, m.StoredKey)
 					wsconfig.SetStoredOverride(current, m.StoredKey, m.Scalar)
+					if m.StoredKey == wsconfig.ItemCompanionWorkTier {
+						delete(current.StructuredOverrides, wsconfig.ItemCompanionWorkBinding)
+					}
 				}
 			}
 		}
@@ -658,10 +764,20 @@ func (c *Catalog) TransferSourceRows(bundle TransferBundle) TransferPreview {
 	preview := TransferPreview{Rows: []TransferRow{}, Diagnostics: bundle.Diagnostics}
 	for _, r := range bundle.Records {
 		category, _ := TransferClassification(r.Key)
-		_, _, err := c.prepareTransfer(r.Scope, r)
+		var err error
+		if r.Key == wsconfig.ItemCompanionWorkBinding {
+			// Source projection never needs destination provider admission or
+			// capability discovery, even when the source provider was removed.
+			_, err = companionTransferChoice(r.Scope, r)
+		} else {
+			_, _, err = c.prepareTransfer(r.Scope, r, wsconfig.Config{})
+		}
 		row := TransferRow{TransferRecord: r, Category: category, Applicable: err == nil, Status: "stored", Warnings: []string{}}
 		if err != nil {
 			row.Status = "invalid_value"
+			if r.Key == wsconfig.ItemCompanionWorkBinding || r.Key == wsconfig.ItemCompanionWorkTier {
+				row.Value = nil
+			}
 		}
 		preview.Rows = append(preview.Rows, row)
 	}
@@ -674,4 +790,22 @@ func (c *Catalog) transferRegistered(key string) bool {
 	}
 	_, ok := c.rule(key)
 	return ok && !strings.HasSuffix(key, ".*")
+}
+
+// A source identity carries one value in the interchange format. Detect
+// ambiguous in-memory bundles too, rather than silently taking their last row.
+// Field merging is between an explicit source and the existing destination.
+func duplicateHarnessTransferSources(bundle TransferBundle) map[string]bool {
+	seen, duplicates := map[string]bool{}, map[string]bool{}
+	for _, r := range bundle.Records {
+		if !strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) {
+			continue
+		}
+		id := TransferRecordID(r)
+		if seen[id] {
+			duplicates[id] = true
+		}
+		seen[id] = true
+	}
+	return duplicates
 }

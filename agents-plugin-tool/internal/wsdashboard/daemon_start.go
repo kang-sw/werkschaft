@@ -237,6 +237,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		holders:                    opts.Holders,
 		boardAuditBackend:          opts.BoardAudit,
 		ephemeralCalls:             opts.EphemeralCalls,
+		claudeImport:               opts.ClaudeImport,
 		accountChangedHook:         opts.AccountChanged,
 		hireNow:                    opts.hireNow,
 		auth:                       localhostAuth{now: opts.authNow},
@@ -268,6 +269,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 			fmt.Fprintf(logw, "dashboard: load account slots: %v\n", err)
 		}
 		d.accountSlots.SetOnChange(d.accountChanged)
+	}
+	if err := d.initClaudeImport(); err != nil {
+		_ = listener.Close()
+		return nil, err
 	}
 	weatherOptions := wsweather.ServiceOptions{}
 	if opts.WeatherOptions != nil {
@@ -372,10 +377,14 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	}
 	d.railMsgs = newRailMessages()
 	d.rail = newRailLister(railRead, func() { d.broker.wake(railListRepoKey) }, d.stop)
-	d.rail.directoryChanged = d.notifyRemoteDirectory
+	d.rail.directoryChanged = func() { d.squadDirty(); d.notifyRemoteDirectory() }
+	d.rail.identityResolved = d.squadDirty
 	d.rail.probe = gitStamps.probe
 	d.rail.probeFresh = gitStamps.probeFresh
 	d.workspaces = openWorkspaceStore(opts.WorkspacesFile)
+	if d.workspaces != nil {
+		d.workspaces.changed = d.squadDirty
+	}
 	d.wsAdmission = openWorkspaceAdmissionStore(WorkspaceAdmissionFilePath(opts.WorkspacesFile))
 	if d.meta != nil {
 		d.layout = openRailLayoutStoreFromMeta(opts.Dir, d.meta, d.metaSnap)

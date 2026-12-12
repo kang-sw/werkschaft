@@ -93,7 +93,6 @@ const (
 	DefaultPruneTTLHours     = 168
 	DefaultProbeCPUPercent   = 150
 	DefaultProbeCPUWindowSec = 10
-	MaxProbeTimeoutSec       = 3600
 )
 
 // Shared remote Go build cache prune defaults applied when the field is zero.

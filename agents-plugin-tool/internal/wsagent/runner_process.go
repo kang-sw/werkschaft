@@ -422,6 +422,13 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.decideFSCutover(rec, def, &spec, level)
 	}
 	c.decideScratchWrites(rec, def, &spec, level)
+	oldHarnessRecord := rec
+	var harnessParts HarnessInstructionParts
+	harnessSetup := !attach && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
+	if harnessSetup {
+		harnessParts = c.r.resolveHarnessInstructions(rec)
+	}
+	resumedInstructions := spec.SessionID != "" || spec.SessionFile != ""
 	if !attach {
 		instructions := ""
 		instrBytes := 0
@@ -438,9 +445,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
 		c.mu.Unlock()
 		if rec.WebResearchOnly {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "")
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "", "")
 		} else {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), catalog)
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), catalog)
 		}
 		if err != nil {
 			c.r.revokeToken(rec.ReplyID)
@@ -448,11 +455,18 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 	}
+	if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
+		var err error
+		spec.workerDirectTools, err = c.r.opts.WorkerDirectTools(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
+		if err != nil {
+			return err
+		}
+	}
 	if !attach && strategy == ApprovalStrategyNativeAuto && spec.WSMCP != nil {
 		// Workers already use exact, profile-authorized canonical ws tool names.
 		// Unlike lead server-wide grants, these need no catalog expansion.
 		for _, name := range def.WSTools {
-			if IsNativeAutoIndirectBlockedExec(name) {
+			if !workerDirectToolAllowed(spec, name) || IsNativeAutoIndirectBlockedExec(name) {
 				continue
 			}
 			rule := claudeMCPToolName(ReservedMCPServer, name)
@@ -562,8 +576,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	wantListed := def.ListInIndex && rec.CompanionRole == ""
 	listedChanged := wantListed != rec.Listed
 	promptChanged := hasInjectedBytes && injectedBytes != rec.InjectedPromptBytes
-	if listedChanged || promptChanged {
+	if listedChanged || promptChanged || harnessSetup {
 		c.update(func(rec *Record) {
+			c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, c.r.opts.Backends[rec.Backend].Lifecycle.ResumeReappliesInstructions, oldHarnessRecord)
 			rec.Listed = wantListed
 			if hasInjectedBytes {
 				rec.InjectedPromptBytes = injectedBytes

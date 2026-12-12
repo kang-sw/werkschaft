@@ -18,6 +18,7 @@ import (
 // entry files, and snapshot, and the source's caches of it
 // (SessionForgetter), once it left the index.
 func (d *Daemon) sessionChanged(replyID string) {
+	defer d.squadSessionChanged(replyID)
 	defer d.notifyRemoteSession(replyID)
 	defer d.syncCatalogLiveRoots()
 	defer d.syncMailboxActiveSession(replyID)
@@ -373,6 +374,7 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		close(d.stop)
+		d.closeClaudeImport()
 		d.tierBadges.close()
 		d.hudTiers.close()
 		d.closeMeetings()
@@ -587,4 +589,13 @@ func (d *Daemon) sweepSnapshotCache(now time.Time) {
 	if d.snapshots != nil {
 		d.snapshots.sweepAt(now)
 	}
+}
+
+// execLockJobsChanged orders the optional in-memory Hosted reconciliation
+// before the existing opaque exec wake. Projectors never call back into Hosted.
+func (d *Daemon) execLockJobsChanged(svc LockService) {
+	if syncer, ok := svc.(interface{ SyncHUDLocks() }); ok {
+		syncer.SyncHUDLocks()
+	}
+	d.ExecJobsChanged()
 }

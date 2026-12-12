@@ -2,8 +2,7 @@
 
 // Cached-session re-entry hotfix regressions:
 // 1. dashboard-audit-rows.js coalesces event/observer triggers via rAF/timer.
-// 2. dashboard-whiteboard-only.js deduplicates merge + observer folds, skips
-//    clone/audit mutations, and avoids re-cloning unchanged turns.
+// 2. dashboard-whiteboard-only.js skips unchanged server posture revisions.
 // 3. dashboard-companion-relay.js defers reveal reconcile(true) off the reveal
 //    turn and cancels pending reveals on hide/dispose.
 // 4. dashboard-conv-motion.js suppresses catch-up flights, pop-in layout reads,
@@ -174,189 +173,21 @@ test("dashboard-audit-rows coalesces reveal bursts into one scheduled reconcile 
   assert.equal(reconcileScans, initScans + 2);
 });
 
-test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold mutations, and keeps unchanged turns", () => {
-  const src = readAsset("dashboard-whiteboard-only.js");
-
-  class El {
-    constructor(tag, attrs = {}, children = []) {
-      this.nodeType = 1;
-      this.tag = tag;
-      this.attrs = { ...attrs };
-      this.style = {};
-      this.children = [];
-      this.parentNode = null;
-      this.listeners = {};
-      this.cloneCount = 0;
-      children.forEach((c) => this.appendChild(c));
-    }
-    get hidden() {
-      return "hidden" in this.attrs;
-    }
-    set hidden(v) {
-      if (v) this.attrs.hidden = "";
-      else delete this.attrs.hidden;
-    }
-    getAttribute(k) {
-      return k in this.attrs ? this.attrs[k] : null;
-    }
-    setAttribute(k, v) {
-      this.attrs[k] = String(v);
-    }
-    removeAttribute(k) {
-      delete this.attrs[k];
-    }
-    hasAttribute(k) {
-      return k in this.attrs;
-    }
-    toggleAttribute(k, on) {
-      if (on) this.attrs[k] = "";
-      else delete this.attrs[k];
-    }
-    appendChild(c) {
-      c.parentNode = this;
-      this.children.push(c);
-      return c;
-    }
-    insertBefore(c, ref) {
-      if (c.parentNode) c.parentNode.children = c.parentNode.children.filter((x) => x !== c);
-      c.parentNode = this;
-      const at = ref ? this.children.indexOf(ref) : -1;
-      if (at < 0) this.children.push(c); else this.children.splice(at, 0, c);
-      return c;
-    }
-    remove() {
-      if (this.parentNode) {
-        this.parentNode.children = this.parentNode.children.filter((x) => x !== this);
-      }
-      this.parentNode = null;
-    }
-    addEventListener(t, f) {
-      (this.listeners[t] ||= []).push(f);
-    }
-    cloneNode(deep) {
-      this.cloneCount++;
-      return new El(
-        this.tag,
-        this.attrs,
-        deep ? this.children.map((c) => c.cloneNode(true)) : []
-      );
-    }
-    matches(sel) {
-      const classes = new Set((this.attrs.class || "").split(/\s+/).filter(Boolean));
-      return sel.split(",").some((part) => {
-        const tokens = [...part.trim().matchAll(/\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)];
-        if (!tokens.length) return false;
-        for (const m of tokens) {
-          if (m[1] && !classes.has(m[1])) return false;
-          if (m[2] && !(m[2] in this.attrs)) return false;
-          if (m[3] !== undefined && this.attrs[m[2]] !== m[3]) return false;
-        }
-        return true;
-      });
-    }
-    walk(out = []) {
-      this.children.forEach((c) => {
-        out.push(c);
-        c.walk(out);
-      });
-      return out;
-    }
-    querySelectorAll(sel) {
-      return this.walk().filter((n) => n.matches(sel));
-    }
-    querySelector(sel) {
-      return this.querySelectorAll(sel)[0] || null;
-    }
-  }
-
-  const reply1 = new El("article", { class: "msg fromlead", "data-entry": "e1" });
-  const reply1Last = new El("article", { class: "msg fromlead", "data-entry": "e1b" });
-  const drawer1 = new El("div", { "data-conv-turn-drawer": "" });
-  const chip1 = new El("span", { "data-conv-turn-folded": "", hidden: "" });
-  const turn1 = new El("div", { "data-conv-turn": "", "data-replies": "e1 e1b" }, [drawer1, chip1]);
-  const box = new El("div", { class: "centries" }, [reply1, reply1Last, turn1, new El("div", { class: "msg user", "data-entry": "u1" })]);
-  const btn = new El("button", { id: "wbonly", "aria-pressed": "true" });
-  const root = new El("html");
-  let taken = 0;
-  let observerCb = null;
-  const rafs = [];
-
-  const ctx = vm.createContext({
-    rid: "sess-wb",
-    ConvoScroll: { captureAnchor: () => ({}), restoreAnchor() {} },
-    root,
-    Map,
-    Set,
-    WeakMap,
-    Array,
-    localStorage: {
-      getItem: () => "on",
-      setItem() {},
-      removeItem() {},
-    },
-    $: (id) => (id === "wbonly" ? btn : null),
-    entriesBox: () => box,
-    scrollState: () => ({}),
-    restoreScroll() {},
-    queuePinConvo() {},
-    requestAnimationFrame(fn) {
-      rafs.push(fn);
-      return rafs.length;
-    },
-    cancelAnimationFrame() {},
-    MutationObserver: class {
-      constructor(cb) {
-        observerCb = cb;
-      }
-      observe() {}
-      takeRecords() {
-        taken++;
-        return [];
-      }
-    },
-  });
-
-  vm.runInContext(src + "\nthis.__wbFoldSync = wbFoldSync;", ctx);
-
-  // Initial fold ran before observer creation.
-  assert.equal(reply1.cloneCount, 1);
-  assert.equal(taken, 0);
-
-  // Audit row and self-clone mutations should NOT schedule a fold sync.
-  observerCb([
-    { addedNodes: [new El("div", { class: "au-row" })], removedNodes: [] },
-    { addedNodes: [new El("article", { "data-wb-clone": "1" })], removedNodes: [] },
-  ]);
-  assert.equal(rafs.length, 0, "audit and clone mutations must be ignored");
-
-  // Re-running wbFoldSync with unchanged turn1 reuses existing clone and drains takeRecords.
-  ctx.__wbFoldSync();
-  assert.equal(reply1.cloneCount, 1, "unchanged turn must not re-clone reply1");
-  assert.equal(taken, 1);
-
-  // Adding a second turn schedules via rAF when MutationObserver sees it and leaves turn1 untouched.
-  // Between user turns u1 and u2, the first reply after u1 and last reply before u2 stay exempt;
-  // intermediate reply2 folds once.
-  const reply2First = new El("article", { class: "msg fromlead", "data-entry": "e2a" });
-  const reply2 = new El("article", { class: "msg fromlead", "data-entry": "e2" });
-  const reply2Last = new El("article", { class: "msg fromlead", "data-entry": "e2b" });
-  const drawer2 = new El("div", { "data-conv-turn-drawer": "" });
-  const chip2 = new El("span", { "data-conv-turn-folded": "", hidden: "" });
-  const turn2 = new El("div", { "data-conv-turn": "", "data-replies": "e2a e2 e2b" }, [drawer2, chip2]);
-  box.appendChild(reply2First);
-  box.appendChild(reply2);
-  box.appendChild(reply2Last);
-  box.appendChild(turn2);
-  box.appendChild(new El("div", { class: "msg user", "data-entry": "u2" }));
-
-  observerCb([{ addedNodes: [reply2First, reply2, turn2], removedNodes: [] }]);
-  assert.equal(rafs.length, 1, "conversation mutation schedules rAF fold");
-  rafs.shift()();
-  assert.equal(reply1.cloneCount, 1, "existing unchanged turn stays intact");
-  assert.equal(reply2First.cloneCount, 0, "first reply after user stays exempt");
-  assert.equal(reply2.cloneCount, 1, "newly added intermediate turn reply folds once");
-  assert.equal(reply2Last.cloneCount, 0, "last reply before user stays exempt");
-  assert.equal(taken, 2);
+// Ticket 261212 retires visual folding; server posture sync remains live.
+test("dashboard-whiteboard-only skips unchanged server revisions on reentry", () => {
+  let writes = 0, stores = 0;
+  const attrs = {"aria-pressed": "false", title: "off"};
+  const button = {getAttribute: k => attrs[k], setAttribute(k,v) { writes++; attrs[k]=v; }, addEventListener() {}};
+  const live = {getAttribute: k => k === "data-wbonly" ? "1" : "2"};
+  const ctx = vm.createContext({rid: "reentry", $: () => button,
+    root: {toggleAttribute() { writes++; }},
+    region: () => ({querySelector: () => live}),
+    localStorage: {setItem() { stores++; }, removeItem() { stores++; }}});
+  vm.runInContext(readAsset("dashboard-whiteboard-only.js"), ctx);
+  assert.equal(attrs["aria-pressed"], "true", "initial server posture applied");
+  const baseline = [writes, stores];
+  vm.runInContext("wbSyncFromServer(); wbSyncFromServer();", ctx);
+  assert.deepEqual([writes, stores], baseline, "unchanged revision causes no DOM or storage writes");
 });
 
 test("dashboard-companion-relay defers reveal reconcile off visible() and cancels on hide or dispose", () => {
@@ -511,7 +342,7 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
 
   const doc = {
     hidden: false,
-    documentElement: {},
+    documentElement: { getAttribute: () => null },
     getElementById: (id) => (id === "convo" ? convoEl : null),
     addEventListener() {},
     removeEventListener() {},
@@ -551,6 +382,10 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
     },
   });
 
+  const entry = key => ({
+    getAttribute: k => k === "data-call" ? key : k === "data-sumi" ? "tool" : null,
+    hasAttribute: () => false, matches: () => true, querySelectorAll: () => [],
+  });
   // Initial seed while visible.
   engine.observe({ turn: "t1", phase: "tool", tool: "read_file", done: 1, failed: 0, exactTokens: 100, hasActivity: true });
 
@@ -561,6 +396,8 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
   assert.equal(rafs.size, 1, "ensureLoop still starts on reveal");
 
   const rectsBefore = rectReads;
+  engine.syncEntries([entry("catch-up")], true);
+  assert.deepEqual(Array.from(engine.getState().arrivals), [], "catch-up rows must not replay");
   // Re-entry catch-up deltas during 1500ms settle window must NOT spawn flights or synchronous geometry reads.
   engine.observe({ turn: "t1", phase: "tool", tool: "read_file", done: 3, failed: 0, exactTokens: 300, hasActivity: true });
   engine.observe({ turn: "t1", phase: "tool", tool: "edit_file", done: 6, failed: 1, exactTokens: 600, hasActivity: true });
@@ -569,6 +406,10 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
 
   // Once returnSettleMs expires, normal live delta launches flights and syncs geometry cleanly.
   now += 1600;
+  engine.syncEntries([entry("live-after-settle")], true);
+  assert.deepEqual(Array.from(engine.getState().arrivals), ["tool"], "fresh live rows resume after settle");
+  engine.syncEntries([entry("catch-up")], true);
+  assert.deepEqual(Array.from(engine.getState().arrivals), ["tool"], "seeded catch-up identity never replays");
   engine.observe({ turn: "t1", phase: "tool", tool: "run_command", done: 7, failed: 1, exactTokens: 700, hasActivity: true });
   assert.equal(engine.getState().flights, 1, "post-settle live delta launches normal flight");
   assert.ok(rectReads > rectsBefore, "post-settle tool change measures geometry normally");

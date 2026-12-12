@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +31,7 @@ func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
 		go func() { <-ctx.Done(); transport.CloseIdleConnections() }()
 		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		return cachedLockWakeSender(func() (wsdashboard.Endpoint, error) {
-			dir, err := wsdashboard.Dir("")
+			dir, err := wsdashboard.Dir(opts.lockRuntime().cacheHome())
 			if err != nil {
 				return wsdashboard.Endpoint{}, err
 			}
@@ -83,7 +82,7 @@ func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory fu
 	ctx, cancel := context.WithCancel(context.Background())
 	cwd := opts.Cwd
 	if cwd == "" {
-		cwd, _ = os.Getwd()
+		cwd = opts.lockRuntime().Dir
 	}
 	priority := opts.Priority
 	if priority == "" {
@@ -91,7 +90,7 @@ func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory fu
 	}
 	w := &lockWakes{body: wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Profile: opts.Remote.Profile, Notice: notice,
 		Exclusive: opts.Exclusive, Priority: priority, JobBreakaway: opts.JobBreakaway,
-		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: int((opts.Timeout + time.Second - 1) / time.Second),
+		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: lockTimeoutSeconds(opts.Timeout),
 		SyncDirs: append([]string(nil), opts.Remote.Sync...), FetchPaths: append([]string(nil), opts.Remote.Fetch...)},
 		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
 	go func() {
@@ -314,6 +313,8 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	}
 	// Keep the latest snapshot when later transitions omit it.
 	var last struct {
+		QueueID       string                               `json:"queue_id,omitempty"`
+		CapacityKnown bool                                 `json:"capacity_known,omitempty"`
 		DeclaredLanes map[string]wslockremote.DeclaredLane `json:"declared_lanes,omitempty"`
 		Profile       string                               `json:"profile"`
 		State         string                               `json:"state"`
@@ -338,6 +339,16 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		GuardProcess        string `json:"guard_process,omitempty"`
 	}
 	_ = json.Unmarshal(w.body.Remote, &last)
+	if m.QueueID != "" && m.QueueID != last.QueueID {
+		last.DeclaredLanes = nil
+		last.CapacityKnown = false
+	}
+	if m.QueueID != "" || len(m.DeclaredLanes) > 0 {
+		last.QueueID = m.QueueID
+	}
+	if len(m.DeclaredLanes) > 0 {
+		last.CapacityKnown = m.CapacityKnown
+	}
 	if m.Lane != "" {
 		last.Lane = m.Lane
 	}
@@ -348,7 +359,7 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		last.LaneFallback = true
 	}
 	if len(m.DeclaredLanes) > 0 {
-		last.DeclaredLanes = m.DeclaredLanes
+		last.DeclaredLanes = wslock.CloneDeclaredLanes(m.DeclaredLanes)
 	}
 	if m.Tier != "" {
 		last.Tier = m.Tier

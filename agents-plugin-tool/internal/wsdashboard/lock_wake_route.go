@@ -169,7 +169,7 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	}
 	d.drainExternalGone(p)
 	if before != p.Revision() {
-		d.ExecJobsChanged()
+		d.execLockJobsChanged(svc)
 	}
 
 	w.WriteHeader(http.StatusNoContent)

@@ -242,6 +242,29 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 			k == "js.lead.handoff.confirm.one" || k == "js.lead.handoff.confirm.other" {
 			continue
 		}
+		// Compatibility translations retained across the rail/turn UI retirement.
+		// Keeping these keys does not re-enable their former controls.
+		switch k {
+		case "conv.turn.failed",
+			"conv.turn.folded",
+			"conv.turn.mails.one",
+			"conv.turn.mails.other",
+			"conv.turn.plain",
+			"conv.turn.tools.one",
+			"conv.turn.tools.other",
+			"conv.turn.wake",
+			"js.conv.cluster.mails.one",
+			"js.conv.cluster.mails.other",
+			"js.conv.cluster.toggle",
+			"js.conv.cluster.tools.one",
+			"js.conv.cluster.tools.other",
+			"js.conv.cluster.turns.one",
+			"js.conv.cluster.turns.other",
+			"js.rail.menu.star",
+			"js.rail.menu.unstar",
+			"js.rail.starred":
+			continue
+		}
 		if _, ok := keys[k]; !ok {
 			unused = append(unused, k)
 		}

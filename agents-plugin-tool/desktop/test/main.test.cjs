@@ -144,7 +144,7 @@ test('caps: base features, speech only when loaded, frozen', () => {
   const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'darwin' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
     shell: 'electron', platform: 'darwin', apiVersion: 1, shellVersion: '0.1.0',
-    features: ['folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'meeting-recording.v1'],
+    features: ['folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1', 'meeting-recording.v1'],
   });
   assert.ok(policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' }).features.includes('titlebar.v1'));
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
@@ -181,7 +181,7 @@ test('initAnswer: only the pinned dashboard top frame, secondaries get the marke
   assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://127.0.0.1:39418/' }), null);
   assert.equal(policy.initAnswer({ ...base, frameUrl: `${FILE_BASE}/index.html` }), null);
   assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://user@127.0.0.1:39417/' }), null);
-  assert.deepEqual(policy.initAnswer({ ...base, isMainWindow: false, isSecondaryWindow: true }), { origin: PIN, secondary: true, meetingRecording: true, audioDuck: false });
+  assert.deepEqual(policy.initAnswer({ ...base, isMainWindow: false, isSecondaryWindow: true }), { origin: PIN, secondary: true, meetingRecording: true, audioDuck: false, caps: { ...caps, features: ['capture.v1', 'capture.rect.v1', 'meeting-recording.v1'] } });
   assert.equal(policy.initAnswer({ ...base, isMainWindow: false }), null, 'a card or unknown webContents');
 });
 
@@ -650,7 +650,7 @@ test('audio duck frame policy admits tracked secondary top frames at the pin onl
     assert.equal(policy.isAudioDuckFrame({ ...base, ...change }), false);
   }
   const caps = policy.buildCaps({ shellVersion: '1', apiVersion: 1, audioDuck: true });
-  assert.deepEqual(policy.initAnswer({ ...base, caps }), { origin: PIN, secondary: true, meetingRecording: true, audioDuck: true });
+  assert.deepEqual(policy.initAnswer({ ...base, caps }), { origin: PIN, secondary: true, meetingRecording: true, audioDuck: true, caps: { ...caps, features: ['capture.v1', 'capture.rect.v1', 'audio-duck.v1', 'meeting-recording.v1'] } });
 });
 
 
@@ -695,4 +695,32 @@ test('reload menu routes once to the focused document and reconnects local main 
 test('folder drop capability is available across platforms', () => {
   for (const platform of ['darwin', 'linux', 'win32'])
     assert.ok(policy.buildCaps({ platform, shellVersion: '1', apiVersion: 1 }).features.includes('folder-drop.v1'));
+});
+
+test('capture sender shares the tracked top-frame gate without widening other bridges', async () => {
+  const s = await startApp({ nativeBridges: true });
+  const main = s.windows[0];
+  main.webContents.navigate(PIN + '/');
+  main.openHandler({ url: PIN + '/s/secondary' });
+  const secondary = s.windows[1];
+  const { FakeWebContents, senderEvent } = require('./e1-fakes.cjs');
+  const gate = s.bridgeOptions;
+  for (const win of [main, secondary]) {
+    win.webContents.navigate(PIN + '/s/x');
+    const event = senderEvent(win.webContents);
+    assert.equal(gate.isCaptureSender(event), true);
+    assert.equal(gate.isAudioDuckSender(event), true);
+    assert.equal(gate.isDashboardSender(event), win === main);
+    assert.equal(gate.isCaptureSender({ ...event, senderFrame: { url: PIN + '/', parent: null } }), false);
+    assert.equal(gate.isCaptureSender({ ...event, senderFrame: { url: PIN + '/', parent: event.senderFrame } }), false);
+    win.webContents.navigate('https://evil.test/');
+    assert.equal(gate.isCaptureSender(senderEvent(win.webContents)), false);
+    win.webContents.navigate(PIN + '/');
+  }
+  assert.equal(gate.isCaptureSender(senderEvent(new FakeWebContents(PIN + '/'))), false);
+  secondary.destroyed = true;
+  assert.equal(gate.isCaptureSender(senderEvent(secondary.webContents)), false);
+  main.webContents.destroyed = true;
+  assert.equal(gate.isCaptureSender(senderEvent(main.webContents)), false);
+  s.hooks.finalize();
 });

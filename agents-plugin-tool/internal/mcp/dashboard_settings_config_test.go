@@ -27,10 +27,17 @@ func TestDashboardSettingsCatalog(t *testing.T) {
 			normalized := make(map[string]bool)
 			for _, key := range catalog.Keys() {
 				normalized[wsconfigservice.FamilyKey(key)] = true
+				// The private binding is a built-in under the dashboard prefix.
+				if key == wsconfig.ItemCompanionWorkBinding {
+					continue
+				}
 				namespace, _, _ := strings.Cut(key, ".")
 				if _, ok := namespaces[namespace]; ok {
 					actual[namespace]++
 				}
+			}
+			if !normalized[wsconfig.ItemCompanionWorkBinding] {
+				t.Fatalf("missing built-in %q", wsconfig.ItemCompanionWorkBinding)
 			}
 			if !maps.Equal(actual, namespaces) {
 				t.Fatalf("adapter namespaces = %v, want %v", actual, namespaces)

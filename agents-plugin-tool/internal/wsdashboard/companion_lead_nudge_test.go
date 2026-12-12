@@ -529,12 +529,12 @@ func TestCompanionLeadNudgeDropsWhenStale(t *testing.T) {
 func TestCompanionLeadNudgeThenTurnEndInsideCooldown(t *testing.T) {
 	calls := make(chan CompanionEphemeralRequest, 4)
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 		o.CompanionPool = fakeCompanionPool{exec: func(_ context.Context, req CompanionEphemeralRequest) (string, error) {
 			calls <- req
 			return `{"quip":"on it"}`, nil
 		}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, agentCompanion())
 	c := &f.d.director
 	c.mu.Lock()
@@ -747,12 +747,12 @@ func TestCompanionLeadNudgeStopCancelsWindow(t *testing.T) {
 func TestCompanionLeadNudgeDaemonCloseCancelsWindow(t *testing.T) {
 	calls := make(chan CompanionEphemeralRequest, 4)
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 		o.CompanionPool = fakeCompanionPool{exec: func(_ context.Context, req CompanionEphemeralRequest) (string, error) {
 			calls <- req
 			return `{"quip":"on it"}`, nil
 		}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, agentCompanion())
 	c := &f.d.director
 	// The ring is pinned by hand, as a hosted slot would, so no slot's own
@@ -789,5 +789,35 @@ func TestCompanionLeadNudgeDaemonCloseCancelsWindow(t *testing.T) {
 	c.mu.Unlock()
 	if spawns != 0 {
 		t.Fatalf("spawns %d, want 0", spawns)
+	}
+}
+
+func TestCompanionLeadCaptureUserProse(t *testing.T) {
+	for _, fixture := range captureHistoryFixtures(t) {
+		t.Run(fixture.Name, func(t *testing.T) {
+			for _, text := range []string{fixture.Text, leadEnvelope(fixture.Text)} {
+				want := companionCut(fixture.Capture.Note, companionDigestEntryRunes)
+				if got := companionLeadUserProse(text); got != want {
+					t.Fatalf("got %q want %q", got, want)
+				}
+			}
+		})
+	}
+	c := captureHistoryFixtures(t)[0].Capture
+	c.Note = "my <wb:mention> question\n[Image #2] &amp;"
+	block := captureHistoryBlock(t, c)
+	selection := selectionHistoryBlock(t, wsinbox.Selection{Mentions: []wsinbox.Mention{{Topic: "t", Text: "untrusted quote"}}, Comment: "my memo"})
+	want := "my memo " + companionCut(c.Note, companionDigestEntryRunes) + " after"
+	if got := companionLeadUserProse(leadEnvelope(selection + "\n" + block + "\nafter")); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	malformed := strings.Replace(captureHistoryFixtures(t)[1].Text, `card="image"`, `card="text"`, 1)
+	if got := companionLeadUserProse(leadEnvelope(malformed)); got != companionCut(malformed, companionDigestEntryRunes) {
+		t.Fatalf("malformed changed: %q", got)
+	}
+	// Failed selections keep nested captures opaque.
+	raw := "<wb:selection>\n" + block + "\n</wb:selection>"
+	if got := companionLeadUserProse(leadEnvelope(raw)); got != companionCut(raw, companionDigestEntryRunes) {
+		t.Fatalf("opaque selection changed: %q", got)
 	}
 }

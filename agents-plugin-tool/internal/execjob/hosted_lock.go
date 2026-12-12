@@ -17,6 +17,8 @@ import (
 // LockSpec requests a holder-owned lock controller around the payload.
 // Notice is the target host's effective lane-profile notice.
 type LockSpec struct {
+	// CallReason is optional display metadata, retained only in this daemon.
+	CallReason                   string `json:"-"`
 	FetchDest                    string `json:"fetch_dest,omitempty"`
 	SyncMode                     string `json:"sync_mode,omitempty"`
 	Mode                         string `json:"mode,omitempty"`
@@ -34,6 +36,7 @@ type LockSpec struct {
 
 // LockMeta joins a hosted job with an independently owned lock attempt.
 type LockMeta struct {
+	CallReason                                string
 	ExecID, Owner, Lane, Profile, ETA, Notice string
 	Command, Cwd                              string
 	StartedAt                                 int64
@@ -242,10 +245,10 @@ func (h *Hosted) syncLockJobs() {
 	h.syncRemoteCleanupProofs()
 	next := map[string]LockMeta{}
 	h.mu.Lock()
-	for _, j := range h.jobs {
+	for _, j := range h.hud.active {
 		r := j.row
 		if r.LockDomain != "" && !r.Terminal() {
-			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
+			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, CallReason: j.callReason, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
 		}
 	}
 	h.mu.Unlock()
@@ -294,6 +297,8 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 				v.LockState, v.QueuePosition = state, position
 			}
 		}
+	case v.State == HostedTimedOut:
+		v.LockState = "timed_out"
 	case v.State == HostedStopped || v.State == HostedLost || v.Signal != nil:
 		v.LockState = "stopped"
 	default:

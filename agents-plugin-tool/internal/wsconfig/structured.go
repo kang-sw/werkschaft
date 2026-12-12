@@ -33,7 +33,7 @@ func (r *Resolver) ListStructured(prefix string, builtin map[string]json.RawMess
 	winners := map[string]StructuredValue{}
 	for _, layer := range layers {
 		for key, value := range layer.values {
-			if !strings.HasPrefix(key, prefix) {
+			if !strings.HasPrefix(key, prefix) || (strings.HasPrefix(key, HarnessInstructionsPrefix) && layer.scope != ScopeGlobal) {
 				continue
 			}
 			if _, taken := winners[key]; taken {
@@ -133,6 +133,12 @@ type StructuredPrecondition func(current Config) error
 // value cannot be overtaken by another writer of the same file between the
 // compare and the write. The repo scope takes no check.
 func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope Scope, check StructuredPrecondition) error {
+	if itemKey == ItemCompanionWorkBinding || itemKey == ItemCompanionWorkTier {
+		return fmt.Errorf("%s must be written through the Companion selection writer", itemKey)
+	}
+	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
+		return fmt.Errorf("use Settings to edit harness instructions one level at a time")
+	}
 	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)
 	}
@@ -224,6 +230,12 @@ func (r *Resolver) UnsetStructured(itemKey string, scope Scope) error {
 // check runs even when there is nothing to remove, so a refused reset is
 // reported the same way whatever is stored.
 func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check StructuredPrecondition) error {
+	if itemKey == ItemCompanionWorkBinding {
+		return fmt.Errorf("%s is private to the Companion selection writer", itemKey)
+	}
+	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
+		return fmt.Errorf("use Settings to reset harness instructions one level at a time")
+	}
 	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)
 	}
@@ -263,6 +275,9 @@ func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check Structur
 			prior := cfg.StructuredOverrides[itemKey]
 			delete(cfg.StructuredOverrides, itemKey)
 			if syncBadges {
+				if err := GuardCompanionWorkRouting(cfg, prior, nil); err != nil {
+					return err
+				}
 				SyncTierRoutingBadges(cfg.StructuredOverrides, prior, nil)
 			}
 			return nil

@@ -387,3 +387,36 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestRationaleQueryStrictArraysAndBraces(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- included decision\n", map[string]string{"rail.js": "rail", "stream.js": "stream"})
+	commitDated(t, root, "2026-01-02", "other\n\n## AI Context\n- excluded decision\n", map[string]string{"other.js": "other"})
+	server := NewServer(root, "test")
+	key, err := server.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"paths", "kinds"} {
+		for _, value := range []any{"foo", 42, map[string]any{}, []any{42}, []any{nil}} {
+			resp := callToolOnce(t, server, 2, "rationale.query", map[string]any{"session_key": key, name: value})
+			if !toolIsError(t, resp) || !strings.Contains(toolText(t, resp), name+" must be an array of strings") {
+				t.Fatalf("%s %v: %s", name, value, resp)
+			}
+		}
+		for _, value := range []any{nil, []any{}} {
+			resp := callToolOnce(t, server, 2, "rationale.query", map[string]any{"session_key": key, name: value})
+			if toolIsError(t, resp) {
+				t.Fatalf("empty %s: %s", name, resp)
+			}
+		}
+	}
+	resp := callToolOnce(t, server, 2, "rationale.query", map[string]any{"session_key": key, "paths": []any{"{rail,stream}.js"}})
+	text := toolText(t, resp)
+	if toolIsError(t, resp) || !strings.Contains(text, "included decision") || strings.Contains(text, "excluded decision") {
+		t.Fatal(text)
+	}
+}

@@ -25,6 +25,53 @@ async function ctlPost(p, body) {
   return r.json();
 }
 
+
+async function chooseTheme(page, view, theme) {
+  // Use the shipped preference: media colorScheme does not select the app theme.
+  const openedRail = !await page.locator('#gear').isVisible();
+  if (openedRail) await page.locator('#railbtn').click();
+  await page.locator('#gear').click();
+  await page.locator(`#gmenu [data-theme-set="${theme}"]`).click();
+  await page.locator(`html[data-theme="${theme}"]`).waitFor();
+  await view.locator(`html[data-theme="${theme}"]`).waitFor();
+  await page.keyboard.press('Escape');
+  if (openedRail) {
+    await page.keyboard.press('Escape');
+    await page.locator('html:not(.rail-open)').waitFor();
+  }
+  page.hudCaptureTheme = theme;
+}
+
+async function assertTheme(page, view, name) {
+  const theme = page.hudCaptureTheme;
+  assert.ok(theme === 'light' || theme === 'dark', 'capture theme was selected through the gear menu');
+  const palette = theme === 'light' ? ['#f3f3f0', '#ffffff', '#1b1d21'] : ['#141518', '#1e2024', '#e7e7e4'];
+  const sample = () => {
+    const root = document.documentElement, css = getComputedStyle(root);
+    const surfaces = {};
+    for (const selector of ['#rail', '#composer', '.xchip', '.xpeek', '#bgpop', '.bgp-tail']) {
+      const node = [...document.querySelectorAll(selector)].find(n => !n.closest('[hidden]') && n.getClientRects().length);
+      if (node) {
+        const style = getComputedStyle(node);
+        surfaces[selector] = { background: style.backgroundColor, color: style.color };
+      }
+    }
+    return {
+      theme: root.getAttribute('data-theme'),
+      palette: ['--wb-bg', '--wb-card', '--wb-fg'].map(key => css.getPropertyValue(key).trim().toLowerCase()),
+      colorScheme: css.colorScheme,
+      surfaces,
+    };
+  };
+  const shell = await page.evaluate(sample), frame = await view.evaluate(sample);
+  for (const [where, actual] of [['shell', shell], ['frame', frame]]) {
+    assert.equal(actual.theme, theme, name + ' ' + where + ' data-theme');
+    assert.deepEqual(actual.palette, palette, name + ' ' + where + ' computed palette');
+    assert.equal(actual.colorScheme, theme, name + ' ' + where + ' computed color-scheme');
+  }
+  console.log('CAPTURE_THEME ' + JSON.stringify({ name, theme, shell, frame }));
+}
+
 async function openSessionFrame(context, url, errors) {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
@@ -85,6 +132,7 @@ async function main() {
     assert.deepEqual(lanErrors.filter((err) => !err.includes('status of 403')), []);
 
     const { page, view } = await openSessionFrame(context, `${base}/s/livesession`, errors);
+    await chooseTheme(page, view, 'dark');
     await view.waitForSelector('#bgbadge:not([hidden])', { timeout: 10000 });
     await view.waitForSelector('.xgroup .xchip', { timeout: 10000 });
 
@@ -158,6 +206,7 @@ async function main() {
 
     // Capture AFTER screenshot 1: dark desktop popover open with live tail + user HUD chip.
     if (shotsDir) {
+      await assertTheme(page, view, 'after-dark-popover-open');
       await page.screenshot({ path: path.join(shotsDir, 'after-dark-popover-open.png') });
     }
 
@@ -210,6 +259,7 @@ async function main() {
     assert.ok(narrowGeom.scrollWidth <= narrowGeom.innerWidth, `document horizontal overflow: ${JSON.stringify(narrowGeom)}`);
 
     if (shotsDir) {
+      await assertTheme(page, view, 'after-dark-narrow-480');
       await page.screenshot({ path: path.join(shotsDir, 'after-dark-narrow-480.png') });
     }
 
@@ -282,13 +332,35 @@ async function main() {
     await sleep(150);
 
     // 7. Light theme parity screenshot.
-    await page.emulateMedia({ colorScheme: 'light' });
-    await sleep(200);
-    if (shotsDir) {
-      await page.screenshot({ path: path.join(shotsDir, 'after-light-popover-open.png') });
+    // The shell menu can close a frame popover. Reopen through its real badge
+    // and prove the selected job and tail survived before capture/Stop controls.
+    const selectedBeforeTheme = await view.locator('#bgpop .bgp-row.is-selected').getAttribute('data-bg-id');
+    assert.equal(selectedBeforeTheme, 'exec_l1_run');
+    for (const theme of ['light', 'dark']) {
+      await chooseTheme(page, view, theme);
+      if (!await view.locator('#bgpop').isVisible()) await view.locator('#bgbadge').click();
+      await view.locator('#bgpop:not([hidden]) .bgp-row.is-selected[data-bg-id="exec_l1_run"]').waitFor();
+      await view.waitForFunction(() => document.querySelector('#bgpop .bgp-tail')?.textContent.includes('[vite] building'));
+      assert.equal(await view.locator('#bgbadge').getAttribute('aria-expanded'), 'true');
+      await assertTheme(page, view, 'after-' + theme + '-popover-open');
+      assert.equal(await view.locator('#bgpop').evaluate(el => getComputedStyle(el).backgroundColor),
+        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(30, 32, 36)', 'actual popover surface');
+      const tail = await view.locator('#bgpop .bgp-tail').evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        return { ...point, unobscured: el.contains(document.elementFromPoint(point.x, point.y)) };
+      });
+      assert.equal(tail.unobscured, true, 'tail unobscured in the live frame');
+      const frameElement = await view.frameElement();
+      assert.equal(await frameElement.evaluate((el, point) => {
+        const rect = el.getBoundingClientRect();
+        return document.elementFromPoint(rect.left + point.x, rect.top + point.y) === el;
+      }, tail), true, 'shell menu/rail does not obscure the live tail');
+      console.log('THEME_MONITOR ' + JSON.stringify({ theme, selected: selectedBeforeTheme, tail: '[vite] building', unobscured: true }));
+      if (shotsDir && theme === 'light') {
+        await page.screenshot({ path: path.join(shotsDir, 'after-light-popover-open.png') });
+      }
     }
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await sleep(150);
 
     // 8. Hold-to-stop via WsHoldConfirm (1.5s): short click does NOT stop; 1.75s hold DOES stop.
     const stopBtn = view.locator('#bgpop .bgp-stop');
@@ -362,6 +434,7 @@ async function main() {
     assert.match(metaText, /Read-only view/, `expected read-only pill in dock meta, got: ${metaText}`);
 
     if (shotsDir) {
+      await assertTheme(page, view, 'after-dark-readonly');
       await page.screenshot({ path: path.join(shotsDir, 'after-dark-readonly.png') });
     }
 

@@ -606,6 +606,8 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
     }
   });
 
+  const classify = C.vrmActuators.classifyKnock;
+  C.vrmActuators.classifyKnock = opts => { knockCalls.push(opts); return classify(opts); };
   C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
   C.makeVrmAdapter = () => {
     const viewObj = {
@@ -1619,7 +1621,7 @@ test('queued compact shown and focus messages cannot revive a closed messenger',
   let open = true;
   const ctx = { compact: true, window: { parent: { WsCompanionMessenger: { isOpen: () => open } } },
     m: { wsShell: 'shown', shown: true }, shHidden: false, ctext: { focus() { calls.push('focus'); } },
-    hideFrameNow() { ctx.shHidden = true; calls.push('hide'); },
+    hideFrameNow() { ctx.shHidden = true; calls.push('hide'); }, frameCameraClose() {},
     syncPageVisibility() {}, shUnstage() {}, showRegions() { calls.push('show'); }, pauseDocFrames() {},
     mountFramesPaced() {}, boardRevealSchedule() {}, tickTimes() {}, entryJumpRunPending() {},
     doc: {}, shTrackerRev: null, queue() {}, shPost() {} };
@@ -1844,6 +1846,27 @@ test("Messenger ignores stale state reads after a live relay, handoff and dispos
   assert.equal(h.M.isMounted(), false); assert.equal(h.timers.size, 0);
 });
 
+
+test("openPicker shows the Messenger and asks the Brain frame for its picker once that frame relays its state", async () => {
+  const h = lifecycleHarness();
+  const picks = () => h.posted.filter(p => p.payload && p.payload.wsCompanionCompact === "open-picker");
+  const relay = extra => h.message({ wsCompanionCompact: "agent-state", status: "idle", running: false, process: true, canControl: true, ...extra });
+  assert.equal(h.M.openPicker(), true);
+  await settleMessenger();
+  assert.equal(h.M.isOpen(), true, "the picker request opens the Messenger");
+  assert.equal(picks().length, 0, "a frame that has not relayed may not listen yet");
+  relay({ rid: "old", id: "old" });
+  assert.equal(picks().length, 0, "another session's relay does not deliver");
+  relay();
+  assert.equal(picks().length, 1);
+  assert.equal(picks()[0].origin, "http://localhost:1234");
+  relay();
+  assert.equal(picks().length, 1, "delivered once per request");
+  assert.equal(h.M.openPicker(), true);
+  assert.equal(picks().length, 2, "a relayed frame gets the request at once");
+  h.M.dispose();
+  assert.equal(h.M.openPicker(), false, "no picker after dispose");
+});
 
 test("Messenger clears transport failures without removing chat or retaining a timer", async () => {
   const h = lifecycleHarness({ request(url) { if (url.endsWith("/stop")) throw new Error("offline"); } });

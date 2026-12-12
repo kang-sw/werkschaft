@@ -241,7 +241,7 @@
     // unavailable (not desktop-only). Without a declaration nothing changes.
     function speechGated() {
       var caps = win.WsDesktopCaps;
-      return !!(isTop && caps && typeof caps.present === "function" && caps.present() && !caps.has("speech.v1"));
+      return !!(isTop && win.werkschaftSecondary !== true && caps && typeof caps.present === "function" && caps.present() && !caps.has("speech.v1"));
     }
     var GATED_READY = { type: "ready", available: false, on_device: false, locale: "", reason: "" };
 

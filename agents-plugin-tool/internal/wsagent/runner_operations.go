@@ -2,6 +2,7 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -569,21 +571,32 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	if !wbCapable {
 		wbOnlyRev = 0
 	}
+	var hiStatus *wsdashboard.AgentHarnessInstructionsStatus
+	if hasProcess {
+		if st := r.harnessInstructionsStatus(rec); st != nil {
+			hiStatus = &wsdashboard.AgentHarnessInstructionsStatus{
+				State:        st.State,
+				Stale:        append([]string(nil), st.Stale...),
+				AppliedModel: st.AppliedModel,
+			}
+		}
+	}
 	return wsdashboard.AgentSessionMeta{
-		Hosted:            rec.Lead,
-		IsChild:           r.isChildRecord(rec),
-		IsCompanion:       isCompanion,
-		Closed:            closed,
-		Active:            active,
-		HasProcess:        hasProcess,
-		SafeStop:          selfSafe,
-		WhiteboardOnly:    wbCapable && rec.WhiteboardOnly,
-		WhiteboardOnlyRev: wbOnlyRev,
-		Backend:           rec.Backend,
-		Model:             rec.Model,
-		Effort:            rec.Effort,
-		LastActiveAt:      rec.LastActiveAt,
-		TierBundle:        rec.TierBundle,
+		Hosted:              rec.Lead,
+		IsChild:             r.isChildRecord(rec),
+		IsCompanion:         isCompanion,
+		Closed:              closed,
+		Active:              active,
+		HasProcess:          hasProcess,
+		SafeStop:            selfSafe,
+		WhiteboardOnly:      wbCapable && rec.WhiteboardOnly,
+		WhiteboardOnlyRev:   wbOnlyRev,
+		Backend:             rec.Backend,
+		Model:               rec.Model,
+		Effort:              rec.Effort,
+		LastActiveAt:        rec.LastActiveAt,
+		TierBundle:          rec.TierBundle,
+		HarnessInstructions: hiStatus,
 	}, true
 }
 
@@ -952,11 +965,25 @@ func (r *Runner) releaseParent(id string) {
 
 // closeOne closes conversation id alone.
 func (r *Runner) closeOne(id string) (State, error) {
+	return r.closeOneWhen(id, nil)
+}
+
+func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, error) {
 	var closedRec Record
 	var commands []wslive.SlashCommand
 	st, err := r.act(id, func(c *conv) error {
-		if err := c.close(); err != nil {
-			return err
+		if permitted == nil {
+			if err := c.close(); err != nil {
+				return err
+			}
+		} else {
+			closed, err := c.closeIfPermitted(func() bool { return permitted(c) })
+			if err != nil {
+				return err
+			}
+			if !closed {
+				return errExpiryAborted
+			}
 		}
 		closedRec = c.record()
 		commands = c.cachedCommands()
@@ -1001,12 +1028,12 @@ func (r *Runner) SetSettings(id string, model, effort *string) (State, error) {
 	if effort != nil && *effort != "" && !effortPattern.MatchString(*effort) {
 		return State{}, badRequest("effort %q must be a lowercase word", *effort)
 	}
-	return r.act(id, func(c *conv) error {
-		if err := c.checkModelSetting(model); err != nil {
+	return r.companionChoiceAct(context.Background(), id, model != nil || effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+		commit, err := c.prepareCompanionSettings(model, effort, save)
+		if err != nil {
 			return err
 		}
-		c.setSettings(model, effort)
-		return nil
+		return commit()
 	})
 }
 

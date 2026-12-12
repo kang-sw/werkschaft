@@ -129,6 +129,30 @@ func TestReadOnlyShellLineRefused(t *testing.T) {
 	}
 }
 
+func TestReadOnlyShellRedirectionRefusalGuidance(t *testing.T) {
+	_, err := readOnlyLine(t, "echo hi > x")
+	if err == nil {
+		t.Fatal("redirection passed")
+	}
+	if _, ok := err.(*ErrReadOnlyLaunch); !ok {
+		t.Fatalf("redirection error %T %v, want a read-only refusal", err, err)
+	}
+	for _, want := range []string{
+		"only 2>&1",
+		"read-only exec cannot write files",
+		"ws/fs.write",
+		"ws/path.generate",
+		"ws/path.write",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("redirection refusal %q missing %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "split into separate calls") {
+		t.Errorf("redirection refusal retained misleading guidance: %v", err)
+	}
+}
+
 func TestReadOnlyShellReserialization(t *testing.T) {
 	environ := readOnlyEnvironment(os.Environ())
 	git, err := wsgit.LookPathEnv("git", environ)

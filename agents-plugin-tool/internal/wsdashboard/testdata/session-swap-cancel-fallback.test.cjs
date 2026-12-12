@@ -21,37 +21,43 @@ const cancelKey = (row, id) => JSON.stringify(['cancel', row, id]);
 const localCancelKey = (row, id) => 'ws.dashboard.draft-cancel-entry.' + row + ':' + id;
 const copy = value => JSON.parse(JSON.stringify(value));
 
-function storage() {
+function storage(protectedDB = false) {
   const local = new Map(), rows = new Map();
+  const sessions = new Map();
   const state = { local, rows, writes: null, refusal: null, started: 0 };
   const db = {
     transaction(name, mode) {
       let writes = [], requests = [], aborted = false;
       const tx = {
         abort() { aborted = true; },
-        objectStore: () => ({
-          get(key) {
-            const req = {};
-            requests.push([key, req]);
-            return req;
-          },
-          getAll(range) {
-            const req = {};
-            requests.push([range, req]);
-            return req;
-          },
-          put(value, key) { writes.push([key, structuredClone(value)]); },
-          delete(key) { writes.push([key, undefined]); }
-        })
+        objectStore(storeName) {
+          assert.ok(storeName === 'drafts' || protectedDB && storeName === 'sessions', 'only the protected database has a sessions store');
+          const records = storeName === 'sessions' ? sessions : rows;
+          return {
+            get(key) {
+              const req = {};
+              requests.push([records, key, req, false]);
+              return req;
+            },
+            getAll(range) {
+              const req = {};
+              requests.push([records, range, req, true]);
+              return req;
+            },
+            put(value, key) { writes.push([key, structuredClone(value), records]); },
+            delete(key) { writes.push([key, undefined, records]); }
+          };
+        }
       };
       queueMicrotask(async () => {
-        for (const [key, req] of requests) {
-          req.result = key.row
-            ? [...rows].sort().filter(([k]) => {
+        for (const [records, key, req, all] of requests) {
+          req.result = all
+            ? [...records].sort().filter(([k]) => {
+              if (key === undefined) return true;
               const parts = JSON.parse(k);
               return Array.isArray(parts) && parts[0] === 'cancel' && parts[1] === key.row && parts.length === 3;
             }).map(([, value]) => structuredClone(value))
-            : structuredClone(rows.get(JSON.stringify(key)));
+            : structuredClone(records.get(JSON.stringify(key)));
           req.onsuccess?.();
         }
         if (mode === 'readwrite' && writes.length) {
@@ -60,16 +66,21 @@ function storage() {
           if (state.refusal === 'abort' || state.refuseIDBRemoval && writes.some(([key, value]) => Array.isArray(key) && value === undefined)) aborted = true;
         }
         if (aborted) { tx.onabort(); return; }
-        for (const [key, value] of writes) {
-          if (value === undefined) rows.delete(JSON.stringify(key));
-          else rows.set(JSON.stringify(key), value);
+        for (const [key, value, records] of writes) {
+          if (value === undefined) records.delete(JSON.stringify(key));
+          else records.set(JSON.stringify(key), value);
         }
         tx.oncomplete();
       });
       return tx;
     }
   };
-  state.indexedDB = { open() {
+  let protectedState;
+  state.indexedDB = { open(name) {
+    if (name === 'ws.dashboard.recovery.capture') {
+      protectedState ||= storage(true);
+      return protectedState.indexedDB.open('protected-fixture');
+    }
     if (state.refusal === 'throw') throw new Error('SecurityError');
     const req = { result: db };
     queueMicrotask(() => req.onsuccess());
@@ -87,7 +98,7 @@ function page(state, rid = 'A') {
   const c = {
     rid, mode: 'live', framed: true, shell: false, worktree: '', swapGen: 0, swapReset: false, swapping: false,
     live: false, root: { getAttribute: () => 'session' }, history: { replaceState: noop }, WsShell: { src: m => m.path },
-    doc: { addEventListener: noop }, grid: {}, Blob, URL, Event, TextEncoder,
+    doc: { readyState: "loading", addEventListener: noop }, grid: {}, Blob, URL, structuredClone, Event, TextEncoder,
     addEventListener: (name, cb) => events.set(name, cb),
     setTimeout(cb, ms) { timers.set(++timer, { cb, ms }); return timer; },
     clearTimeout: id => timers.delete(id),
@@ -144,6 +155,7 @@ function page(state, rid = 'A') {
   }
   resetComposer();
   c.window = c;
+  c.document = c.doc;
   c.WsBoardNotes = {
     syncPills: noop,
     get(key) { return topic.value ? { text: topic.value } : null; },
@@ -160,10 +172,15 @@ function page(state, rid = 'A') {
   const dashboard = source('dashboard');
   run(dashboard.slice(dashboard.indexOf('  var store = null;'), dashboard.indexOf('  var STAGE_FILL_KEY')) +
     '\nvar railStore = { load: load, save: save };');
-  for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) run(source(name));
+  for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) {
+    // Rail state is loaded without a mounted document; references need its listener stub.
+    if (name === 'dashboard-composer-references') c.document = c.doc;
+    run(source(name));
+  }
   const swap = source('dashboard-session-swap');
   run(fn(swap, 'swapStepBegin') + String.fromCharCode(10) + fn(swap, 'swapStep'));
   run(fn(swap, 'swapCapable') + '\n' + swap.slice(swap.indexOf('  function prepareCancelLeave('), swap.indexOf('  function applySwap(')));
+  run(fn(source('dashboard-composer-delivery'), 'hasWindowCapture') + fn(source('dashboard-composer-delivery'), 'returnedCaptureSlots') + fn(source('dashboard-composer-delivery'), 'returnedWindowCaptureSlots'));
   run(fn(source('dashboard-composer-input'), 'post') + '\n' + fn(source('dashboard-composer-delivery'), 'cancelEntry'));
   c.composerInputEpoch = 0;
   return {
@@ -396,11 +413,11 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const state = storage(), p = page(state);
   await p.open();
   const fragment = p.fragment(), respond = p.cancel('held');
-  const host = source('dashboard-shell-host'), timers = new Map();
+  const host = source('dashboard-shell-host') + source('dashboard-shell-controls'), timers = new Map();
   const ent = { el: { contentWindow: p.c }, f: { rid: 'A', path: '/s/A', hash: '' }, loaded: true };
   let timer = 0;
   const shell = {
-    ent, shOn: ent, shFrames: [ent], WsShell: { src: f => f.path },
+    ent, shOn: ent, shFrames: [ent], shCamBtn: null, WsShell: { src: f => f.path },
     shHistoryIndex: () => 0, shRid: () => {},
     shSend: (_ent, type, message) => { assert.equal(type, 'swap'); p.c.swapSession(message); },
     setTimeout(cb, ms) { timers.set(++timer, { cb, ms }); return timer; },
@@ -416,10 +433,12 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const start = host.indexOf('  var SH_SWAP_MS =');
   assert.ok(start >= 0);
   vm.runInContext(host.slice(start, host.indexOf('\n', start)) + '\n' +
-    ['shSwap', 'shLoadIn', 'shSwapLoad'].map(name => fn(host, name)).join('\n'), shell);
+    ['shCamBump', 'shCamSync', 'shSwap', 'shLoadIn', 'shSwapLoad'].map(name => fn(host, name)).join('\n'), shell);
   const target = { rid: 'B', path: '/s/B?frame=1', hash: '' };
+  const beforeSwapGen = ent.camGen || 0;
   shell.shSwap(ent, target, false);
   await turn();
+  assert.equal(ent.camGen, beforeSwapGen + 1, 'a warm swap invalidates the pinned camera generation');
   state.denyLocal = true;
   state.writes = deferred();
   respond({ text: 'latest' });
@@ -428,6 +447,7 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const timeout = timers.get(ent.swapTimer);
   assert.equal(timeout.ms, 4000);
   timeout.cb();
+  assert.equal(ent.camGen, beforeSwapGen + 3, 'fallback navigation invalidates the generation before loading');
   await turn();
   assert.deepEqual(p.navigation, []);
   fragment.resolve(status409);

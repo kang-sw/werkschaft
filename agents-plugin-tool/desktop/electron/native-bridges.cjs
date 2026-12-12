@@ -1,21 +1,22 @@
 'use strict';
 // The main-process side of every dashboard page bridge (DASHBOARD channels of
 // ipc-channels.cjs, all but ws:init which main.cjs answers). Each handler
-// re-checks the main pinned-origin top frame before doing anything (audio
-// duck alone uses the dedicated tracked-shell-frame predicate), and validates the payload's shape and size
-// as the Rust bridges did. User activation for apply/replace is enforced by
+// re-checks the main pinned-origin top frame (tracked shell frames for
+// audio, recording, rect capture and camera responses), and validates the payload's shape and size
+// as the Rust bridges did. User activation for arm/apply/replace is enforced by
 // the preload; this side only validates.
 //
 // installNativeBridges({ ipcMain, isDashboardSender, getMainWindow, runtime,
 //   updater, cards, speech, audioDuck, Notification, clipboard, shell, dialog,
 //   nativeImage, app, platform, aumid, paths, log, timers,
-//   onTheme?, replaceDaemon?, now?, fs?, iconPath? })
-//   -> { dispose(), speechTeardown(reason), audioDuckRestore(reason), notifier, capturer, dragger }
+//   getWindows, getCards, screen, onTheme?, replaceDaemon?, now?, fs?, iconPath? })
+//   -> { dispose(), camera, speechTeardown(reason), audioDuckRestore(reason), notifier, capturer, dragger }
 
 const { DASHBOARD } = require('./ipc-channels.cjs');
 const { jsonBytes, isPlainObject, safeSend, currentUrl, isDashboardUrl, logger } = require('./bridge-util.cjs');
 const { parseNotice, createNotifier } = require('./notify.cjs');
 const { createCapturer } = require('./capture.cjs');
+const { createWindowCamera } = require('./window-camera.cjs');
 const { createDragger } = require('./drag.cjs');
 const { createSpeechForwarder } = require('./speech-forward.cjs');
 const { createAudioDuckLeases } = require('./audio-duck-leases.cjs');
@@ -66,7 +67,7 @@ function isMainWindowFocusedAndVisible(win) {
 
 function installNativeBridges(options = {}) {
   const {
-    ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
+    ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, isCaptureSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
     Notification, clipboard, app, dock = app?.dock, platform = process.platform, aumid, log, timers,
     nativeImage, onTheme, replaceDaemon, now, fs, iconPath,
   } = options;
@@ -185,6 +186,21 @@ function installNativeBridges(options = {}) {
     return epochs.get(contents);
   };
 
+  // Controls retain the main-only gate. Only the private preload handshake
+  // and replies from the exact collecting frame may come from a secondary.
+  const camera = createWindowCamera({
+    mainWindow, pinned, platform, timers, screen: options.screen, getCards: options.getCards,
+    getWindows: options.getWindows, isTracked: isCaptureSender,
+  });
+  handle(DASHBOARD.CAMERA_LIST, () => [], camera.list);
+  handle(DASHBOARD.CAMERA_ARM, false, camera.arm);
+  on(DASHBOARD.CAMERA_CANCEL, camera.cancel);
+  subscribe(ipcMain, DASHBOARD.CAMERA_READY, camera.ready);
+  subscribe(ipcMain, DASHBOARD.CAMERA_PREPARED, camera.prepared);
+  subscribe(ipcMain, DASHBOARD.CAMERA_RESULT, camera.result);
+  subscribe(runtime, 'lost', camera.invalidate);
+  subscribe(runtime, 'connected', camera.invalidate);
+
   // --- invoke channels -----------------------------------------------------
   handle(DASHBOARD.NOTIFY, false, (_event, payload) => {
     const notice = parseNotice(payload);
@@ -203,7 +219,9 @@ function installNativeBridges(options = {}) {
       push(DASHBOARD.NOTIFY_CLICK, { tag: clicked.tag, sessionId: clicked.sessionId || '', topic: clicked.topic || '' });
     } });
   });
-  handle(DASHBOARD.CAPTURE, () => ({ ok: false, error: 'screenshot_unavailable' }), (event, payload) => capturer.capture(event.sender, payload));
+  handle(DASHBOARD.CAPTURE, () => ({ ok: false, error: 'screenshot_unavailable' }), (event, payload) => capturer.capture(event.sender, payload), (event) => {
+    try { return isCaptureSender(event) === true; } catch { return false; }
+  });
   handle(DASHBOARD.DRAG, () => ({ ok: false, error: 'drag_unavailable' }), (event, payload) => dragger.start(event.sender, payload, epochOf(event.sender)));
   handle(DASHBOARD.MEETING_RECORDING, () => ({ ok: false, error: 'unauthorized' }),
     (event, payload) => recorder.handle(event.sender, payload), (event) => {
@@ -324,6 +342,7 @@ function installNativeBridges(options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    camera.invalidate();
     ducker.dispose();
     recorder.dispose();
     for (const channel of handled) {
@@ -337,7 +356,7 @@ function installNativeBridges(options = {}) {
     }
   }
 
-  return { dispose, clearAttention, attachAttention, attachAudioDuck, speechTeardown: (reason) => speaker.teardown(reason), audioDuckRestore: (reason) => ['suspend', 'shutdown'].includes(reason) ? ducker.restoreAll(reason) : ducker.restore(mainWindow()?.webContents, reason), notifier, capturer, dragger };
+  return { dispose, camera, clearAttention, attachAttention, attachAudioDuck, speechTeardown: (reason) => speaker.teardown(reason), audioDuckRestore: (reason) => ['suspend', 'shutdown'].includes(reason) ? ducker.restoreAll(reason) : ducker.restore(mainWindow()?.webContents, reason), notifier, capturer, dragger };
 }
 
 module.exports = {

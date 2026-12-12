@@ -388,7 +388,7 @@
     return null;
   }
   function syncTurnAria(d) {
-    if (!d || d.tagName !== "DETAILS") return;
+    if (!d || d.tagName !== "DETAILS" || d.classList.contains("turnline")) return;
     var sum = d.firstElementChild;
     if (sum && sum.hasAttribute("data-conv-turn-summary")) {
       sum.setAttribute("aria-expanded", d.open ? "true" : "false");

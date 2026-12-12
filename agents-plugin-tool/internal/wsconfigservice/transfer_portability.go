@@ -123,6 +123,7 @@ var transferPortableKeys = map[string]string{
 	"dashboard.companion_agent_hourly_cap":        "companion",
 	"dashboard.companion_soul":                    "companion",
 	"dashboard.companion_body_tier":               "companion",
+	"dashboard.companion_work_binding":            "companion",
 	"dashboard.companion_work_tier":               "companion",
 }
 
@@ -132,6 +133,9 @@ var transferPortableKeys = map[string]string{
 func TransferClassification(key string) (category, disposition string) {
 	if transferExcludedKey(key) {
 		return "", "excluded"
+	}
+	if strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix) && wsconfig.ValidHarnessInstructionsName(strings.TrimPrefix(key, wsconfig.HarnessInstructionsPrefix)) {
+		return "prompts", "portable"
 	}
 	if category, ok := transferPortableKeys[key]; ok {
 		return category, "portable"
@@ -145,7 +149,7 @@ func TransferClassification(key string) (category, disposition string) {
 		return "adapters", "skip"
 	case "dashboard.voice_backend_order":
 		return "adapters", "skip"
-	case "preference.*", "prompt.*":
+	case wsconfig.HarnessInstructionsPrefix + "*", "preference.*", "prompt.*":
 		return "prompts", "portable"
 	}
 	if wsconfig.ValidPreferenceKey(key) || strings.HasPrefix(key, "prompt.") && transferToken(key) && len(key) > len("prompt.") {

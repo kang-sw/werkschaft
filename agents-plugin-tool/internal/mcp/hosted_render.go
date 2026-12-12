@@ -301,3 +301,28 @@ func HostedPlaybookCommands(env []string) ([]wslive.SlashCommand, error) {
 	}
 	return out, nil
 }
+
+// RenderWorkerDirectTools projects the worker allowlist through connection discovery.
+// Nil preserves legacy exposure when Code Mode is disabled or bypassed.
+func RenderWorkerDirectTools(env []string, root string, render HostedRender, key string, allowed []string) ([]string, error) {
+	s, release, err := hostedRenderServer(env, root, render, key)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if !s.codeModeEnabledForKey(key) || s.codeModeBypassConnection() {
+		return nil, nil
+	}
+	entry, _ := s.lookupSession(key)
+	if s.codeModeBypassEntry(entry) {
+		return nil, nil
+	}
+	s.prepareCodeModeAuthority(key, entry)
+	direct := []string{}
+	for _, name := range allowed {
+		if s.isCodeModeTier0Tool(name) {
+			direct = append(direct, name)
+		}
+	}
+	return direct, nil
+}

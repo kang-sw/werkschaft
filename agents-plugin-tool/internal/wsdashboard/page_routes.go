@@ -281,6 +281,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "settings-harness-instructions-") {
+		if name, data := settingsHarnessInstructionsAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "wref-hover-") {
 		if name, data := wrefHoverAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
@@ -307,6 +313,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "rail-folder-drop-") {
 		if name, data := railFolderDropAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "claude-import-picker-") {
+		if name, data := claudeImportPickerAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}

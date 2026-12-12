@@ -2,6 +2,7 @@ package wsconfigservice
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -37,6 +38,9 @@ type Mutation struct {
 }
 
 func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error) {
+	if strings.HasPrefix(op.Key, wsconfig.HarnessInstructionsPrefix) {
+		return Mutation{}, InvalidValue{Reason: errors.New("use Settings to edit harness instructions one level at a time")}
+	}
 	rule, ok := c.rule(op.Key)
 	if !ok || strings.HasSuffix(op.Key, ".*") || (op.Action != "set" && op.Action != "reset") ||
 		(op.Action == "set" && op.Value == nil) || (op.Action == "reset" && op.Value != nil) {
@@ -109,6 +113,9 @@ func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error)
 	if !ok {
 		return Mutation{}, ErrInvalid
 	}
+	if op.Key == wsconfig.ItemCompanionWorkTier && wsconfig.IsCompanionWorkMarker(value) {
+		return Mutation{}, ErrInvalid
+	}
 	if rule.Normalize != nil {
 		var err error
 		value, err = rule.Normalize(value)
@@ -153,6 +160,9 @@ func validTierObject(value any, tier, harness string) bool {
 }
 
 func (m Mutation) Apply(scope wsconfig.Scope, opts wsconfig.Options, sessionKey string, writer wsconfig.SessionWriter) error {
+	if strings.HasPrefix(m.Key, wsconfig.HarnessInstructionsPrefix) || strings.HasPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix) {
+		return ErrInvalid
+	}
 	if scope == wsconfig.ScopeRepo || scope == wsconfig.ScopeBuiltin {
 		return ErrScope
 	}
@@ -228,6 +238,10 @@ func (m Mutation) AfterWrite(scope wsconfig.Scope, layers Layers) Layers {
 			structured[m.StoredKey] = slices.Clone(m.Structured)
 		}
 		if m.StoredKey == wsconfig.ItemAgentTierRouting && scope == wsconfig.ScopeGlobal {
+			// The snapshot is shared; the routing guard can rewrite the selector.
+			file.Overrides = maps.Clone(file.Overrides)
+			file.StructuredOverrides = structured
+			_ = wsconfig.GuardCompanionWorkRouting(&file, prior, m.TierBundleRename)
 			wsconfig.SyncTierRoutingBadges(structured, prior, m.TierBundleRename)
 			if m.TierRoutingBadges != nil {
 				structured[wsconfig.ItemAgentTierRoutingBadges] = slices.Clone(m.TierRoutingBadges)

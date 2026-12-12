@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -42,6 +43,13 @@ import (
 // and, with WS_MCP_DASHBOARD_DEV_SOURCE set, for editing the page assets
 // live.
 func dashboardCommand(args []string) {
+	if code := dashboardServeCommand(args, nil); code != 0 {
+		os.Exit(code)
+	}
+}
+
+// admission runs at the same pre-lock boundary as detached desktop preflight.
+func dashboardServeCommand(args []string, admission func() bool) int {
 	totalPhase := wsstate.BeginStartupPhase()
 	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
 	port := fs.Int("port", wsdashboard.DefaultPort, "preferred loopback port; 0 lets the OS choose, and a taken port falls back to an OS-chosen one")
@@ -83,6 +91,12 @@ func dashboardCommand(args []string) {
 	hashPhase := wsstate.BeginStartupPhase()
 	contentHash, exeInfo := hashExecutableWithStableInfo(exe)
 	hashPhase = hashPhase.Finish()
+	// Capture once before resources/holders are constructed; both kinds launch
+	// retain this captured identity if its pathname is replaced later.
+	holderExecutable := wsholdergo.ExecutableIdentity{Path: exe, Hash: contentHash}
+	if holderExecutable.Path == "" || holderExecutable.Hash == "" {
+		fatal("dashboard", errors.New("cannot capture holder executable identity"))
+	}
 	configPath, _ := wsconfig.GlobalPath(wsconfig.Options{})
 	logw := openDashboardLog(dir)
 	// Dev assets switch on before the daemon serves its first request. The
@@ -218,7 +232,7 @@ func dashboardCommand(args []string) {
 	cron := &cronHost{}
 	alarmsHost := &userAlarmsHost{}
 	meetingsHost := &meetingHost{}
-	holders := newDashboardHolders(dir, logw, execLink)
+	holders := newDashboardHolders(dir, logw, execLink, holderExecutable)
 	// Mail sender labels read the runner and the daemon once each exists.
 	labels := &mailLabels{}
 	// The one provider credential store: the daemon's token route and its
@@ -326,14 +340,27 @@ func dashboardCommand(args []string) {
 	var settings *wsdashboard.ConfigBackend
 	if packageErr == nil {
 		settings, packageErr = mcp.DashboardConfigBackend(packageName, wsconfig.Options{}, sessions, agents.RefreshAmbient, agents.HarnessAvailability, agents.BackendRegistrations())
+		if packageErr == nil {
+			settings.Catalog.ValidateCompanionChoice = agents.ValidateCompanionModelChoice
+		}
+	}
+	if settings != nil {
+		settings.HarnessInstructionsChanged = agents.HarnessInstructionsChanged
+		settings.HarnessInstructionHarnesses = func() []string {
+			var names []string
+			for name := range agents.BackendRegistrations() {
+				names = append(names, name)
+			}
+			return names
+		}
 	}
 	if packageErr != nil {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)
 	}
-	if *preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout) {
+	if (admission != nil && !admission()) || (*preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout)) {
 		closePool()
 		closeTracker()
-		return
+		return 0
 	}
 	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
 	var trackerHookSnapshot *wsmeta.Snapshot
@@ -413,6 +440,7 @@ func dashboardCommand(args []string) {
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
+		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnCacheGC: func(ctx context.Context) {
@@ -495,7 +523,7 @@ func dashboardCommand(args []string) {
 		closePool()
 		closeTracker()
 		fmt.Fprintln(os.Stderr, "ws-mcp dashboard: another dashboard daemon is running (it holds the lock); exiting")
-		os.Exit(3)
+		return 3
 	}
 	if err != nil {
 		closePool()
@@ -566,6 +594,8 @@ func dashboardCommand(args []string) {
 			d.ExecJobsChanged()
 		}
 	}
+	agents.SetExecPresentationChanged(execJobsChanged)
+	defer agents.SetExecPresentationChanged(nil)
 	agents.SetWebResearchChanged(execJobsChanged)
 	execjob.SetActiveObserver(execJobsChanged)
 	defer execjob.SetActiveObserver(nil)
@@ -691,6 +721,7 @@ func dashboardCommand(args []string) {
 	}
 	drainCancel()
 	closeTracker()
+	return 0
 }
 
 const dashboardBackgroundDrainBudget = 10 * time.Second
@@ -933,8 +964,8 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 	}
 }
 
-func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *holderhub.Hub {
-	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir})
+func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, executable wsholdergo.ExecutableIdentity) *holderhub.Hub {
+	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir, Executable: executable})
 }
 
 func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
@@ -952,6 +983,7 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 		OnExit:       onExit,
 		AuditChannel: true,
 	})
+	opts.PrepareLaunch = dashboardHolderLaunch(dir, logw, opts)
 	coreManager, err := wsholdergo.NewManager(opts)
 	if err != nil {
 		panic(err)
@@ -975,10 +1007,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		if err != nil {
 			return err
 		}
-		if strict {
-			return wsdashboard.SpawnDetachedStrict(exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir)
-		}
-		return wsdashboard.SpawnDetached(exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir)
+		return wsdashboard.SpawnDetachedContext(ctx, exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir, strict)
 	}
 	prepare := func(args []string) (func(bool) error, error) {
 		exe, err := candidate()
@@ -1046,7 +1075,7 @@ func serveDashboard(server *mcp.Server) {
 	var contentHash string
 	if exe, err := os.Executable(); err == nil {
 		buildTime = wsdashboard.ExecutableBuildTime(exe)
-		contentHash = wsdashboard.ExecutableContentHash(exe)
+		contentHash, _ = hashExecutableWithStableInfo(exe)
 	}
 	ctx := context.Background()
 	candidate := func() (string, error) {
@@ -1054,11 +1083,13 @@ func serveDashboard(server *mcp.Server) {
 		if err != nil {
 			return "", err
 		}
-		exe, err = wsdashboard.DaemonExecutable(exe, dir)
-		if err != nil {
-			return "", err
+		if runtime.GOOS != "windows" {
+			exe, err = wsdashboard.DaemonExecutable(exe, dir)
+			if err != nil {
+				return "", err
+			}
 		}
-		return wsdashboard.LaunchExecutable(exe, dir)
+		return wsdashboard.LaunchCandidate(exe, dir)
 	}
 	spawn, prepare := dashboardStarters(ctx, dir, candidate, false)
 	startDashboard(ctx, settings, dir, buildTime, contentHash, spawn, prepare, os.Stderr)

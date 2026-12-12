@@ -166,12 +166,8 @@ func windowRows(rows ...string) *keyedRows {
 
 func visibleRow() string { return `<div class="entry" data-entry="KEY">row</div>` }
 
-// TestFrameWindowEntries pins the conversation window: the newest
-// frameEntryFirst visible rows, the hidden markers among them not counted,
-// every shell byte kept, and data-trimmed naming the rows left out; a turn
-// whose closing row the window keeps keeps its summary (data-turn-key), so
-// the window reaches back to it; a conversation within the window is served
-// whole.
+// TestFrameWindowEntries pins the newest frameEntryFirst visible rows, ignoring
+// suppressed mail wakes. Footers do not pull older spans into the window.
 func TestFrameWindowEntries(t *testing.T) {
 	rows := make([]string, 30)
 	for i := range rows {
@@ -182,27 +178,18 @@ func TestFrameWindowEntries(t *testing.T) {
 		strings.Contains(got, `"k017"`) || !strings.HasSuffix(got, `data-entry="k029">row</div></div></div>`) || strings.Count(got, "data-entry=") != frameEntryFirst || strings.Count(got, "\n") != frameEntryFirst-1 {
 		t.Fatalf("window = %v %q", ok, got)
 	}
-	// Hidden markers are not counted: four absorbed rows in the window reach
+	// Hidden markers are not counted: four suppressed mail wakes in the window reach
 	// it four rows further back.
 	for i := 20; i < 24; i++ {
-		rows[i] = `<span hidden data-entry="KEY" data-turn-absorbed="1"></span>`
+		rows[i] = `<span hidden data-entry="KEY" data-mail-wake="suppressed"></span>`
 	}
 	if start := entryWindowStart(windowRows(rows...), frameEntryFirst); start != 14 {
 		t.Errorf("start with hidden rows = %d", start)
 	}
-	// A turn summary at k003 whose closing row (k025) the window keeps pulls
-	// the window to k003; one at k001 closing outside the window does not.
-	rows[3] = `<div class="entry turnsum" data-entry="KEY" data-turn-key="k025">summary</div>`
-	rows[1] = `<div class="entry turnsum" data-entry="KEY" data-turn-key="k001">summary</div>`
-	if start := entryWindowStart(windowRows(rows...), frameEntryFirst); start != 3 {
-		t.Errorf("start with an outside turn = %d", start)
-	}
-	rows[0] = `<div class="entry turnsum" data-entry="KEY" data-turn-key="k026">summary</div>`
-	if start := entryWindowStart(windowRows(rows...), frameEntryFirst); start != 0 {
-		t.Errorf("start with a kept turn at k000 = %d", start)
-	}
-	if _, ok := windowEntries(windowRows(rows...), frameEntryFirst); ok {
-		t.Error("a window reaching the first row was trimmed")
+	// A footer is a chronological row; it never pulls an earlier span into the window.
+	rows[25] = `<details class="turnline" data-entry="KEY" data-conv-turn="1"></details>`
+	if start := entryWindowStart(windowRows(rows...), frameEntryFirst); start != 14 {
+		t.Errorf("flat footer window start = %d", start)
 	}
 	if _, ok := windowEntries(windowRows(rows[:frameEntryFirst]...), frameEntryFirst); ok {
 		t.Error("a conversation within the window was trimmed")

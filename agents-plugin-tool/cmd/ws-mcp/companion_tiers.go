@@ -43,6 +43,9 @@ func companionTierSetting(opts wsconfig.Options, key string) string {
 // resolveRole is role's launch resolution from the current settings.
 func (r *companionRuntime) resolveRole(role string) wsagent.CompanionTierResolution {
 	key, autoSize := companionRoleTier(role)
+	if role == mcp.CompanionRoleWork {
+		return r.agents.ResolveCompanionWork(r.configOpts, autoSize)
+	}
 	return r.agents.ResolveCompanionTier(r.configOpts, companionTierSetting(r.configOpts, key), autoSize)
 }
 
@@ -51,10 +54,18 @@ func (r *companionRuntime) AgentsReadback() any {
 	if r.agents == nil {
 		return companionAgentsReadback{Options: []wsagent.CompanionTierOption{}}
 	}
+	options := r.agents.CompanionTierOptions(r.configOpts)
+	// The auto preset's staged confirmation needs its current target, while
+	// Body keeps its existing independent launch resolution.
+	auto := r.agents.ResolveCompanionTier(r.configOpts, wsagent.CompanionTierAuto, companionTierWork)
+	if len(options) != 0 {
+		options[0].Harness, options[0].Tier, options[0].Model = auto.Harness, auto.Tier, auto.Model
+		options[0].Effort, options[0].Provider = auto.Effort, auto.Provider
+	}
 	return companionAgentsReadback{
 		Body:    r.resolveRole(mcp.CompanionRoleBody),
 		Work:    r.resolveRole(mcp.CompanionRoleWork),
-		Options: r.agents.CompanionTierOptions(r.configOpts),
+		Options: options,
 	}
 }
 
@@ -62,20 +73,26 @@ func (r *companionRuntime) AgentsReadback() any {
 // (the role's legacy size on the first companion harness). A configured
 // value that cannot launch falls back to auto and logs why.
 func (r *companionRuntime) pickLaunchSpec(role string) (companionLaunchSpec, bool) {
+	spec, _, ok := r.pickLaunchResolution(role)
+	return spec, ok
+}
+
+func (r *companionRuntime) pickLaunchResolution(role string) (companionLaunchSpec, wsagent.CompanionTierResolution, bool) {
 	if r.resolveLaunch != nil {
-		return r.resolveLaunch(role)
+		spec, ok := r.resolveLaunch(role)
+		return spec, wsagent.CompanionTierResolution{}, ok
 	}
 	if r.agents == nil {
-		return companionLaunchSpec{}, false
+		return companionLaunchSpec{}, wsagent.CompanionTierResolution{}, false
 	}
 	res := r.resolveRole(role)
 	if res.FallbackReason != "" {
 		fmt.Fprintf(r.logw, "companion: %s tier: %s\n", role, res.FallbackReason)
 	}
 	if !res.Available {
-		return companionLaunchSpec{}, false
+		return companionLaunchSpec{}, wsagent.CompanionTierResolution{}, false
 	}
-	return companionLaunchSpec{Backend: res.Harness, Model: res.Model, Effort: res.Effort, Provider: res.Provider}, true
+	return companionLaunchSpec{Backend: res.Harness, Model: res.Model, Effort: res.Effort, Provider: res.Provider, Direct: res.Direct}, res, true
 }
 
 // PuppeteerTier resolves dashboard.companion_body_tier (default small) for the

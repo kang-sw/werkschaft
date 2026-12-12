@@ -11,7 +11,8 @@
   var virtualEvictedMeta = new Map();
   var virtualStore = new Map(), virtualExemptSet = new Set(), virtualExemptDirty = new Set(), virtualHydrating = null;
   var virtualStats = { describes: 0, prunes: 0, fullReconciles: 0, deltaReconciles: 0, slotVisits: 0, frameIndexes: 0 };
-  var VIRTUAL_ASK_SEL = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
+  // Only the live ask stack protects bodies; historical answer rows do not.
+  var VIRTUAL_ASK_SEL = '.wb-asks';
   var VIRTUAL_KEEP_ATTRS = {
     "data-wb-virtual": true, "data-wb-offwindow": true, "data-current": true, "data-anchor-cap": true,
     "data-anchor-bot": true, "data-anchor-last": true, "data-state-filtered": true,
@@ -97,10 +98,10 @@
     }
   }
   function virtualHasAskItem(n) {
-    return !!(n && n.nodeType === 1 && ((n.matches && n.matches(VIRTUAL_ASK_SEL)) || (n.querySelector && n.querySelector(VIRTUAL_ASK_SEL))));
+    return !!(n && n.nodeType === 1 && ((n.getAttribute && n.getAttribute("data-open-asks") === "true") || (n.matches && n.matches(VIRTUAL_ASK_SEL)) || (n.querySelector && n.querySelector(VIRTUAL_ASK_SEL))));
   }
   // Map insertion order is recency: collapse, stream stash and fetched stub install.
-  // Protected records may alone exceed the soft cap; never discard their input.
+  // Protected and in-use bodies have a separate allowance from the idle LRU.
   var virtualSearchActive = false;
   function virtualBeginSearch() { virtualSearchActive = true; }
   function virtualEndSearch() {
@@ -109,18 +110,27 @@
   }
   function virtualStorePut(k, rec) {
     virtualStore.delete(k); virtualStore.set(k, rec);
-    virtualReclaim();
+    virtualReclaim(k);
   }
-  function virtualReclaim() {
+  function virtualReclaim(inserted) {
     // Keep demand-loaded bodies searchable through the synchronous jump retry.
     if (virtualSearchActive || (typeof boardJump === "function" && boardJump.attempt && boardJump.attempt.stubPending) || virtualStore.size <= 20) return;
+    var eligible = [];
     for (var pair of virtualStore) {
-      if (virtualStore.size <= 20) break;
       var key = pair[0], r = pair[1], sec = virtualFindTopic(key);
       if (typeof boardLandingHoldsKey === "function" && boardLandingHoldsKey("t:" + key)) continue;
       var roots = (r.children || []).concat(r.stashed ? [r.stashed] : []);
-      if (!sec || virtualIsItemExempt(virtualDescribeNode(sec), sec) || virtualHasAskItem(sec) ||
+      if (!sec || !sec.hasAttribute("data-wb-virtual") || virtualIsNearNode(sec) ||
+          (typeof stubState !== "undefined" && stubState && (stubState.want.has(key) || stubState.mount.indexOf(sec) >= 0)) || virtualIsItemExempt(virtualDescribeNode(sec), sec) || virtualHasAskItem(sec) ||
           roots.some(function (n) { return virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasHeldFrame(n) || !!n.querySelector(".xterm, .tm-host, [data-max]"))); })) continue;
+      eligible.push({ key: key, rec: r, sec: sec });
+    }
+    var excess = eligible.length - 20;
+    for (var candidate of eligible) {
+      if (excess <= 0) break;
+      if (candidate.key === inserted) continue;
+      var key = candidate.key, r = candidate.rec, sec = candidate.sec;
+      excess--;
       // Only plain scalar trees survive. Reject captures containing nodes or cycles.
       var history = null;
       try {
@@ -177,11 +187,11 @@
       }
     }
     if (!det) return false;
-    virtualStorePut(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
     vpInvVirtual(k);
     virtualHoldHeight(s);
     if (typeof boardJsonForget === "function") boardJsonForget(k);
     s.setAttribute("data-wb-virtual", "1");
+    virtualStorePut(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
     s.removeAttribute("data-wb-pending-frame");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
     return true;
@@ -197,7 +207,7 @@
     if (!s || !s.querySelectorAll || (s.getAttribute && s.getAttribute("data-size") === "fold")) return false;
     var tdoc = null;
     for (var c = s.firstElementChild; c; c = c.nextElementSibling) {
-      if (c.classList && c.classList.contains("tdoc") && !c.hidden && c.getAttribute("data-wb-folded") !== "1") { tdoc = c; break; }
+      if (c.classList && c.classList.contains("tdoc") && !c.hidden) { tdoc = c; break; }
     }
     if (!tdoc || !tdoc.querySelectorAll) return false;
     var fs = tdoc.querySelectorAll(".doc-frame[data-srcdoc]");
@@ -259,12 +269,12 @@
       if (ans && Object.keys(ans).length) {
         if (typeof writeAnswers === "function") writeAnswers(live, ans);
         if (typeof bindCapsuleNotes === "function") bindCapsuleNotes(live);
-        vpBindSec(live);
       }
     }
     var curH = live.querySelector && live.querySelector(":scope > .tophead");
     vpSlice.call(live.childNodes || []).forEach(function (c) { if (c !== curH) live.removeChild(c); });
     vpSlice.call(inc.childNodes || []).forEach(function (c) { if (c !== newH && virtualHasAskItem(c)) live.appendChild(c.cloneNode(true)); });
+    vpBindSec(live);
     if (typeof fmtTimes === "function") fmtTimes(live);
     rec.stashed = inc.cloneNode(true); rec.children = null;
     virtualEvictedMeta.delete(k); live.removeAttribute("data-wb-stub");
@@ -285,7 +295,7 @@
     if (s.hasAttribute("data-wb-stub") && (k === null || !virtualStore.has(k))) { if (typeof boardStubWant === "function") boardStubWant(s); return false; }
     var upd = !(o && o.fromReconcile) && !s.hasAttribute("data-overview-live") && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
     var prevHydrating = virtualHydrating;
-    if (upd) virtualHydrating = s;
+    virtualHydrating = s;
     try {
       var rec = k !== null ? virtualStore.get(k) : null;
       s.removeAttribute("data-wb-virtual");
@@ -320,10 +330,12 @@
         if (typeof bandBoard === "function") bandBoard(s);
         if (imm && typeof mountFrames === "function") mountFrames(s); else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
         if (typeof indexFrames === "function") indexFrames(s);
+        vpBindSec(s);
       }
       if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
       virtualSyncPendingFrame(s);
       if (rec.scrollTop) s.scrollTop = rec.scrollTop;
+      if (typeof stubState !== "undefined" && stubState) stubState.want.delete(k);
       if (typeof boardJsonAdopt === "function") boardJsonAdopt(s);
       if (upd) BoardScroll.applyGeometryDelta("hydrate");
       return true;
@@ -376,7 +388,13 @@
     });
     return ns.length ? window.wbHistory.hydrateDetached(virtualSearchRoots, ns) : Promise.resolve(0);
   }
-  function virtualPrune(pKeys) {
+  function virtualDrainSteps(steps) {
+    var next;
+    do { next = steps.next(); } while (!next.done);
+    return next.value;
+  }
+  function virtualPrune(pKeys) { return virtualDrainSteps(virtualPruneSteps(pKeys)); }
+  function* virtualPruneSteps(pKeys) {
     virtualStats.prunes++; anchorCache = null;
     virtualExemptSet.forEach(function (n) { if (!n || !n.isConnected) virtualExemptSet.delete(n); });
     virtualExemptDirty.forEach(function (n) { if (!n || !n.isConnected || !virtualExemptSet.has(n)) virtualExemptDirty.delete(n); });
@@ -389,13 +407,16 @@
     }
     if (doc.querySelectorAll) doc.querySelectorAll(".overview-preview-stage > section.topic[data-topic]").forEach(function (t) { var k = topicKey(t); if (k !== null) p.add(k); });
     var pruned = 0;
-    Array.from(virtualStore.keys()).forEach(function (k) { if (!p.has(k)) { virtualStore.delete(k); vpInvVirtual(k); pruned++; } });
-    virtualEvictedMeta.forEach(function (_, k) { if (!p.has(k)) virtualEvictedMeta.delete(k); });
+    var keys = Array.from(virtualStore.keys());
+    for (var k of keys) { if (!p.has(k)) { virtualStore.delete(k); vpInvVirtual(k); pruned++; } yield; }
+    for (var k of Array.from(virtualEvictedMeta.keys())) { if (!p.has(k)) virtualEvictedMeta.delete(k); yield; }
     return pruned;
   }
-  function virtualBatchCollapse(nodes, cold) {
+  function virtualBatchCollapse(nodes, cold) { return virtualDrainSteps(virtualBatchCollapseSteps(nodes, cold)); }
+  function* virtualBatchCollapseSteps(nodes, cold) {
     var plan = [], i, chg = false;
     for (i = 0; i < nodes.length; i++) {
+      yield;
       var n = nodes[i], d = virtualDescribeNode(n);
       if (!d.isTopic) { virtualExemptSet.delete(n); continue; }
       if (virtualIsItemExempt(d, n)) { virtualExemptSet.add(n); if (d.collapsed) plan.push({ n: n, hyd: true }); continue; }
@@ -403,14 +424,55 @@
       if (!d.collapsed) plan.push({ n: n, d: d, snap: virtualCaptureForCollapse(n, !!cold) });
     }
     for (i = 0; i < plan.length; i++) {
+      yield;
       var p = plan[i];
       if (p.hyd) { if (virtualHydrate(p.n, { immediate: false, fromReconcile: true })) chg = true; }
       else if (virtualCollapse(p.n, p.d, { snapshot: p.snap })) chg = true;
     }
     return chg;
   }
+  // Stub settlement resumes a full pass only while its frame budget and
+  // generation hold; ordinary callers retain their synchronous path.
+  function* virtualFullReconcileSteps(o) {
+    if (typeof dialScrubbing !== "undefined" && dialScrubbing && !o.force) return false;
+    var bnd = BoardViewport.bounded();
+    var list = typeof anchorCards === "function" ? anchorCards(true) : [];
+    var cur = typeof anchorCurrent === "function" ? (anchorCurrent() || list[0] || null) : (list[0] || null), chg = false;
+    if (!bnd) {
+      virtualExemptSet.clear(); virtualExemptDirty.clear();
+      var hid = typeof boardRevealHidden === "function" && boardRevealHidden();
+      for (var k of Array.from(virtualStore.keys())) {
+        yield;
+        var s = virtualFindTopic(k);
+        if (s && (!hid || virtualIsNearNode(s)) && virtualHydrate(s, { immediate: s === cur, fromReconcile: true })) chg = true;
+      }
+      yield* virtualPruneSteps();
+      return chg;
+    }
+    var near = o.nearSet || (BoardViewport.free() ? BoardViewport.mountedSet() : null);
+    if (!near) {
+      near = new Set();
+      for (var nd of list) { yield; if (virtualIsNearNode(nd)) near.add(nd); }
+    }
+    virtualStats.fullReconciles++; virtualExemptSet = new Set(); virtualExemptDirty = new Set();
+    var off = [];
+    for (var nd of list) {
+      yield;
+      virtualStats.slotVisits++;
+      if (!nd || !nd.hasAttribute || !nd.hasAttribute("data-topic")) continue;
+      if (near.has(nd)) { if (nd.hasAttribute("data-wb-virtual") && virtualHydrate(nd, { immediate: nd === cur, fromReconcile: true })) chg = true; }
+      else off.push(nd);
+    }
+    if (off.length && (yield* virtualBatchCollapseSteps(off, !!o.cold))) chg = true;
+    yield;
+    var lp = doc.querySelector && doc.querySelector(".overview-preview-stage > section.topic[data-wb-virtual]");
+    if (lp && virtualHydrate(lp, { immediate: true, fromReconcile: true })) chg = true;
+    if (o.prune) yield* virtualPruneSteps();
+    return chg;
+  }
   // Applies body hydration/collapse strictly from BoardViewport's mounted set.
   function virtualReconcile(o) {
+    if (o && o.full && o.resumable) return virtualFullReconcileSteps(o);
     if (typeof dialScrubbing !== "undefined" && dialScrubbing && !(o && o.force)) return false;
     var bnd = BoardViewport.bounded();
     var list = typeof anchorCards === "function" ? anchorCards(!!(o && o.full)) : [];

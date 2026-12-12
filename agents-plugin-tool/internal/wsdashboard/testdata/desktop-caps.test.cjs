@@ -351,3 +351,44 @@ test('folder drop legacy detection yields to declared capabilities', () => {
   win.werkschaftFolderDrop = undefined;
   assert.equal(win.WsDesktopCaps.has('folder-drop.v1'), true);
 });
+
+test('secondary declaration preserves voice routing and enabled audio bridges', () => {
+  const PTT = read('dashboard-voice-ptt.js');
+  for (const declared of [false, true]) {
+    const win = fakeWindow({ werkschaftSecondary: true, __wsVoiceNativeNoAuto: true,
+      werkschaftAudioDuck: { duck() {}, heartbeat() {}, restore() {} },
+      werkschaftMeetingRecording: { start() {}, heartbeat() {}, stop() {} } });
+    if (declared) win.__wsDesktopCaps = { shell: 'electron', apiVersion: 1, shellVersion: '1',
+      features: ['capture.v1', 'capture.rect.v1', 'audio-duck.v1', 'meeting-recording.v1'] };
+    win.document = { querySelectorAll: () => [] };
+    load(win, CAPS, VOICE, PTT);
+    const adapter = win.WsVoiceNative.create({ window: win, isTop: true });
+    assert.equal(adapter.getStatus().desktop, false);
+    assert.equal(win.WsVoicePTT.detectVoiceSource(null, { window: win }), 'browser');
+    assert.equal(win.WsDesktopCaps.has('audio-duck.v1'), true);
+    assert.equal(win.WsDesktopCaps.has('meeting-recording.v1'), true);
+    const duck = win.WsVoiceAudioDuck.create({ window: win });
+    assert.equal(duck.available(), true);
+    duck.destroy();
+    adapter.destroy();
+  }
+});
+
+test('relay fallback preserves secondary input source with and without the shell user agent', () => {
+  const RELAY = read('dashboard-companion-relay.js');
+  for (const declared of [false, true]) for (const shellUA of [false, true]) {
+    const win = fakeWindow({ werkschaftSecondary: true, performance: { now: () => 100 },
+      navigator: { userAgent: shellUA ? 'Werkschaft/1' : 'Electron/45' } });
+    if (declared) win.__wsDesktopCaps = { shell: 'electron', apiVersion: 1,
+      features: ['capture.v1', 'capture.rect.v1'] };
+    const handlers = {};
+    win.doc = { documentElement: { getAttribute() { return null; } },
+      addEventListener(name, fn) { handlers[name] = fn; } };
+    load(win, CAPS, RELAY);
+    const tracker = win.createRelayInputTracker(() => {});
+    tracker.attachListeners({});
+    handlers.input({ target: { id: 'ctext', tagName: 'TEXTAREA', matches: () => true } });
+    assert.equal(tracker.read(false).typing.source, shellUA ? 'desktop' : 'browser');
+    tracker.detachListeners();
+  }
+});

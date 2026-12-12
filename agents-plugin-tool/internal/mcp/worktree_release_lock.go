@@ -57,14 +57,6 @@ func reserveWorktreeRelease(ctx context.Context, runner wsgit.Runner, path, pool
 		err = releaseHolderCheck(ctx, runner, target, *caller)
 	}
 	unlockPool()
-	// Check daemon-wide bound children while still holding the exclusive
-	// per-worktree lock (and after releasing the pool lock so a forwarded
-	// query never stalls unrelated pool operations). Because agent.spawn takes
-	// a shared lock on this same file while registering its child, no spawn
-	// can slip in between this check and release hygiene.
-	if err == nil && caller != nil && !caller.Force && caller.CheckChildren != nil {
-		err = caller.CheckChildren(ctx, target)
-	}
 	// Running hosted exec jobs live outside the conversations CheckChildren
 	// sees; one whose cwd is in the tree is wiped by hygiene just the same.
 	// A non-forced release names them here.
@@ -84,6 +76,14 @@ func reserveWorktreeRelease(ctx context.Context, runner wsgit.Runner, path, pool
 		} else {
 			err = fmt.Errorf("worktree.release refuses %s: %w. Nothing was changed", target, err)
 		}
+	}
+	// Check daemon-wide bound children while still holding the exclusive
+	// per-worktree lock (and after releasing the pool lock so a forwarded
+	// query never stalls unrelated pool operations). Because agent.spawn takes
+	// a shared lock on this same file while registering its child, no spawn
+	// can slip in between this check and release hygiene.
+	if err == nil && caller != nil && !caller.Force && caller.CheckChildren != nil {
+		err = caller.CheckChildren(ctx, target)
 	}
 	// Learn what is bound before the release, so a notice a daemon cannot take
 	// (one that predates release notices) warns naming the agents it leaves

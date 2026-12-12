@@ -41,22 +41,25 @@ const stagedBinDir = "bin"
 // escapes a utility QoS clamp inherited from the caller's tree; any launchd
 // failure falls back to the plain spawn.
 func SpawnDetached(exe string, args []string, dir string) error {
-	if launchdSpawn(exe, args, dir) == nil {
-		return nil
-	}
-	cmd, err := startDetached(exe, args, dir)
-	if err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	return SpawnDetachedContext(context.Background(), exe, args, dir, false)
 }
 
-// SpawnDetachedStrict reports OS breakaway refusal for the Windows Electron
-// prestart path. Electron may explicitly retry with job lifetime after a numeric
-// access-denied signal; the retry keeps the same drain/compatibility ordering.
+// SpawnDetachedStrict preserves the Electron breakaway refusal contract.
 func SpawnDetachedStrict(exe string, args []string, dir string) error {
-	cmd, err := startDetachedWithPipes(exe, args, dir, nil, nil, detachStrict)
+	return SpawnDetachedContext(context.Background(), exe, args, dir, true)
+}
+
+// SpawnDetachedContext bounds publication and early identity by the starter's
+// context. Full daemon readiness remains owned by Ensure.
+func SpawnDetachedContext(ctx context.Context, exe string, args []string, dir string, strict bool) error {
+	if !strict && launchdSpawn(exe, args, dir) == nil {
+		return nil
+	}
+	mode := detachCold
+	if strict {
+		mode = detachStrict
+	}
+	cmd, err := startLaunchDetached(ctx, exe, args, dir, nil, nil, mode)
 	if err != nil {
 		return err
 	}
@@ -85,7 +88,7 @@ func PrepareDetachedSuccessor(ctx context.Context, exe string, args []string, di
 	if strict {
 		mode = detachStrict
 	}
-	cmd, err := startDetachedWithPipes(exe, args, dir, input, output, mode)
+	cmd, err := startLaunchDetached(ctx, exe, args, dir, input, output, mode)
 	input.Close()
 	output.Close()
 	if err != nil {
@@ -197,7 +200,10 @@ func ExecutableContentHash(path string) string {
 	return sum
 }
 
-func fileSHA256(path string) (string, error) {
+// fileSHA256 is replaceable by serialized launch tests to count full digest reads.
+var fileSHA256 = digestFileSHA256
+
+func digestFileSHA256(path string) (string, error) {
 	f, err := wsstate.Open(path)
 	if err != nil {
 		return "", err

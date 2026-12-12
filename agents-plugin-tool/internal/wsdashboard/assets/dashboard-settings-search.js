@@ -40,6 +40,10 @@
     "compaction.worker_hard": "worker"
   };
 
+  // Private bindings have no control of their own: the Companion Brain
+  // choice is changed in the Messenger's model picker and read back on the
+  // read-only Full Lead (Brain) row, never found as a separate search hit.
+  var privateKeys = { "dashboard.companion_work_binding": true };
   var companionSectionByKey = {
     "dashboard.companion_pack": "companion_avatars",
     "dashboard.companion_sources": "companion_avatars",
@@ -204,6 +208,7 @@
       ctx.catalog.forEach(function (spec) {
         if (spec.section === "appearance") return;
         if (spec.surface === "deprecated" || spec.surface === "unimplemented" || spec.surface === "tier_routing") return;
+        if (privateKeys[spec.key]) return;
         var visibleSection = "";
         var adapterTab = "";
         if (!spec.surface) {
@@ -410,14 +415,17 @@
         if (byTarget) return byTarget;
       }
       if (allowSwitch && item.section === "prompts" && item.key) {
-        var pointKey = item.key.startsWith("preference.") ? "preference.*" : item.key;
+        var pointKey = item.key.startsWith("preference.") ? "preference.*" :
+          item.key.startsWith("agent.harness_instructions.") ? "agent.harness_instructions.*" : item.key;
         var pointBtn = Array.from(content.querySelectorAll("[data-settings-prompt-point]")).find(function (node) {
           return node.dataset.settingsPromptPoint === pointKey;
         });
         if (pointBtn) pointBtn.click();
-        if (pointKey === "preference.*") {
-          var prefCard = content.querySelector("[data-settings-prompt-card]");
-          if (prefCard) return prefCard;
+        if (pointKey === "preference.*" || pointKey === "agent.harness_instructions.*") {
+          var promptCard = Array.from(content.querySelectorAll("[data-settings-prompt-card]")).find(function (node) {
+            return node.dataset.settingsPromptCard === pointKey;
+          });
+          if (promptCard) return promptCard;
         }
       }
       if (allowSwitch && item.key === "dashboard.companion_soul_dir") {
