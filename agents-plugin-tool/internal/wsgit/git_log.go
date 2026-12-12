@@ -12,6 +12,7 @@ import (
 )
 
 type LogOptions struct {
+	Paths       []string
 	Range       string
 	Limit       int
 	IncludeBody bool
@@ -28,6 +29,7 @@ type Commit struct {
 }
 
 type LogResult struct {
+	Paths       []string `json:"paths,omitempty"`
 	Range       string   `json:"range,omitempty"`
 	Limit       int      `json:"limit"`
 	IncludeBody bool     `json:"include_body"`
@@ -43,7 +45,11 @@ func (c Client) Log(ctx context.Context, root string, opts LogOptions) (LogResul
 	if err != nil {
 		return LogResult{}, err
 	}
-	return LogResult{Range: opts.Range, Limit: limit, IncludeBody: opts.IncludeBody, Commits: ParseLog(out, opts.IncludeBody)}, nil
+	result := LogResult{Range: opts.Range, Limit: limit, IncludeBody: opts.IncludeBody, Commits: ParseLog(out, opts.IncludeBody)}
+	if len(opts.Paths) > 0 {
+		result.Paths = opts.Paths
+	}
+	return result, nil
 }
 
 func LogArgs(opts LogOptions) ([]string, int, error) {
@@ -55,11 +61,18 @@ func LogArgs(opts LogOptions) ([]string, int, error) {
 		limit = 100
 	}
 	args := []string{"log", "-n", strconv.Itoa(limit), "--date=iso-strict", "--pretty=format:%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e"}
+	if strings.HasPrefix(opts.Range, "-") {
+		return nil, 0, fmt.Errorf("range must be a revision or range, not a git option; pass path filters via the paths parameter")
+	}
 	if opts.Range != "" {
 		if err := validateRevision("range", opts.Range); err != nil {
 			return nil, 0, err
 		}
 		args = append(args, opts.Range)
+	}
+	if len(opts.Paths) > 0 {
+		args = append(args, "--")
+		args = append(args, opts.Paths...)
 	}
 	return args, limit, nil
 }

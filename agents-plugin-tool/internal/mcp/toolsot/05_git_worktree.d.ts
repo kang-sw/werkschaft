@@ -82,6 +82,10 @@ declare namespace ws {
        * Optional revision range.
        */
       range?: string;
+      /**
+       * Optional path filters appended after --.
+       */
+      paths?: Array<string>;
     }): Record<string, unknown>;
   }
 }
