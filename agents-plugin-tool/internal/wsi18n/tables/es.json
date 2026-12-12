@@ -7941,7 +7941,7 @@
   "js.settings.hinstr.description": "Texto añadido a cada lead y worker de un harness y, después, a las sesiones que ejecutan un modelo exacto. Cada nivel se edita, desactiva o restablece por separado.",
   "js.settings.hinstr.global_note": "Estas instrucciones se guardan solo en la capa {0} y se aplican a todos los proyectos. Esta vista es de solo lectura.",
   "js.settings.hinstr.open_global": "Editar en {0}",
-  "js.settings.hinstr.model_id_invalid": "Usa de 1 a 128 caracteres: letras, dígitos y . _ : / [ ] ~ -",
+  "js.settings.hinstr.model_id_invalid": "Usa de 1 a 128 caracteres ASCII: letras, dígitos y los signos . _ : / [ ] ~ -",
   "js.settings.hinstr.source_global": "Anulación global",
   "js.settings.hinstr.source_default": "Valor predeterminado incluido",
   "js.settings.hinstr.source_none": "Ninguno",
@@ -7958,7 +7958,7 @@
   "js.settings.hinstr.unsaved": "Cambios sin guardar",
   "js.settings.hinstr.text_required": "El texto no puede estar vacío; usa restablecer para quitarlo.",
   "js.settings.hinstr.model_id_help": "Introduce el ID exacto del modelo resuelto; los alias y nombres parciales nunca coinciden.",
-  "js.settings.hinstr.model_id_spaces": "Quita los espacios al principio o al final.",
+  "js.settings.hinstr.model_id_spaces": "Los ID de modelo no pueden contener espacios ni otros caracteres en blanco.",
   "js.settings.hinstr.model_exists": "Este modelo ya tiene una entrada.",
   "js.settings.hinstr.model_id_placeholder": "exact-model-id",
   "js.settings.hinstr.add_text": "Texto de instrucción para este modelo",
@@ -7973,11 +7973,11 @@
   "head.instructions.current": "Instrucciones al día",
   "head.instructions.current.title": "Esta sesión usa las instrucciones predeterminadas actuales del harness y del modelo.",
   "head.instructions.unknown": "Instrucciones desconocidas",
-  "head.instructions.unknown.title": "No se sabe si esta sesión tiene las instrucciones predeterminadas actuales; la próxima configuración las aplica.",
+  "head.instructions.unknown.title": "Ningún registro de configuración indica qué instrucciones predeterminadas recibió esta sesión. La próxima configuración nueva de instrucciones aplica las actuales.",
   "head.instructions.pending_harness": "Harness pendiente",
-  "head.instructions.pending_harness.title": "Las instrucciones predeterminadas del harness cambiaron tras configurar esta sesión. Se aplican en el próximo inicio o hilo.",
+  "head.instructions.pending_harness.title": "Las instrucciones predeterminadas del harness cambiaron después de configurar esta sesión. Se actualizan en la próxima configuración nueva de instrucciones, como un nuevo inicio o un nuevo hilo. Una sesión reanudada puede conservar sus instrucciones actuales.",
   "head.instructions.pending_model": "Modelo pendiente",
-  "head.instructions.pending_model.title": "Las instrucciones predeterminadas del modelo cambiaron tras la configuración, o el modelo cambió. Se aplican en el próximo inicio o hilo.",
+  "head.instructions.pending_model.title": "Las instrucciones predeterminadas del modelo cambiaron, o la sesión cambió de modelo, después de configurarla. Se actualizan en la próxima configuración nueva de instrucciones, como un nuevo inicio o un nuevo hilo. Una sesión reanudada puede conservar sus instrucciones actuales.",
   "head.instructions.pending_both": "Harness + modelo pendientes",
-  "head.instructions.pending_both.title": "Las instrucciones predeterminadas del harness y del modelo cambiaron tras la configuración. Se aplican en el próximo inicio o hilo."
+  "head.instructions.pending_both.title": "Las instrucciones predeterminadas del harness y del modelo cambiaron después de configurar esta sesión. Ambas se actualizan en la próxima configuración nueva de instrucciones, como un nuevo inicio o un nuevo hilo. Una sesión reanudada puede conservar sus instrucciones actuales."
 }

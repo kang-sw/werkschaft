@@ -7941,7 +7941,7 @@
   "js.settings.hinstr.description": "ハーネス上のすべてのリードとワーカーに追加され、続いて特定のモデルを実行するセッションに追加されるテキストです。各レベルは個別に編集、無効化、リセットできます。",
   "js.settings.hinstr.global_note": "この指示は {0} レイヤーにのみ保存され、すべてのプロジェクトに適用されます。この表示は読み取り専用です。",
   "js.settings.hinstr.open_global": "{0} で編集",
-  "js.settings.hinstr.model_id_invalid": "1～128 文字の英字、数字、. _ : / [ ] ~ - のみ使用できます。",
+  "js.settings.hinstr.model_id_invalid": "1～128 文字の ASCII 英字、数字、記号 . _ : / [ ] ~ - のみ使用できます。",
   "js.settings.hinstr.source_global": "グローバル上書き",
   "js.settings.hinstr.source_default": "同梱の既定値",
   "js.settings.hinstr.source_none": "なし",
@@ -7958,7 +7958,7 @@
   "js.settings.hinstr.unsaved": "未保存の変更",
   "js.settings.hinstr.text_required": "テキストは空にできません。削除するにはリセットを使ってください。",
   "js.settings.hinstr.model_id_help": "ルーティング後の正確なモデル ID を入力してください。エイリアスや部分一致は使われません。",
-  "js.settings.hinstr.model_id_spaces": "前後の空白を削除してください。",
+  "js.settings.hinstr.model_id_spaces": "モデル ID に空白文字は使用できません。",
   "js.settings.hinstr.model_exists": "このモデルにはすでにエントリがあります。",
   "js.settings.hinstr.model_id_placeholder": "exact-model-id",
   "js.settings.hinstr.add_text": "このモデルの指示テキスト",
@@ -7973,11 +7973,11 @@
   "head.instructions.current": "指示は最新",
   "head.instructions.current.title": "このセッションは現在のハーネスとモデルの既定の指示で実行されています。",
   "head.instructions.unknown": "指示の状態不明",
-  "head.instructions.unknown.title": "このセッションに現在の既定の指示があるかは不明です。次のセットアップで適用されます。",
+  "head.instructions.unknown.title": "このセッションがどの既定の指示でセットアップされたかの記録がありません。次の新しい指示セットアップで現在の指示が適用されます。",
   "head.instructions.pending_harness": "ハーネス保留",
-  "head.instructions.pending_harness.title": "このセッションのセットアップ後にハーネス既定の指示が変更されました。次の起動またはスレッド開始時に適用されます。",
+  "head.instructions.pending_harness.title": "このセッションのセットアップ後にハーネス既定の指示が変更されました。新しい起動やスレッド開始などの、次の新しい指示セットアップで更新されます。再開したセッションは現在の指示を保持する場合があります。",
   "head.instructions.pending_model": "モデル保留",
-  "head.instructions.pending_model.title": "このセッションのセットアップ後にモデル既定の指示が変更されたか、モデルが切り替わりました。次の起動またはスレッド開始時に適用されます。",
+  "head.instructions.pending_model.title": "このセッションのセットアップ後にモデル既定の指示が変更されたか、モデルが切り替わりました。新しい起動やスレッド開始などの、次の新しい指示セットアップで更新されます。再開したセッションは現在の指示を保持する場合があります。",
   "head.instructions.pending_both": "ハーネス + モデル保留",
-  "head.instructions.pending_both.title": "このセッションのセットアップ後にハーネスとモデルの既定の指示が変更されました。次の起動またはスレッド開始時に適用されます。"
+  "head.instructions.pending_both.title": "このセッションのセットアップ後にハーネスとモデルの既定の指示が変更されました。どちらも新しい起動やスレッド開始などの、次の新しい指示セットアップで更新されます。再開したセッションは現在の指示を保持する場合があります。"
 }

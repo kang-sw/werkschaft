@@ -7941,7 +7941,7 @@
   "js.settings.hinstr.description": "Texto adicionado a cada lead e worker de um harness e, depois, às sessões que executam um modelo exato. Cada nível é editado, desativado ou redefinido separadamente.",
   "js.settings.hinstr.global_note": "Estas instruções ficam salvas apenas na camada {0} e valem para todos os projetos. Esta visualização é somente leitura.",
   "js.settings.hinstr.open_global": "Editar em {0}",
-  "js.settings.hinstr.model_id_invalid": "Use de 1 a 128 caracteres: letras, dígitos e . _ : / [ ] ~ -",
+  "js.settings.hinstr.model_id_invalid": "Use de 1 a 128 caracteres ASCII: letras, dígitos e os sinais . _ : / [ ] ~ -",
   "js.settings.hinstr.source_global": "Substituição global",
   "js.settings.hinstr.source_default": "Padrão incluído",
   "js.settings.hinstr.source_none": "Nenhum",
@@ -7958,7 +7958,7 @@
   "js.settings.hinstr.unsaved": "Alterações não salvas",
   "js.settings.hinstr.text_required": "O texto não pode ficar vazio; use redefinir para removê-lo.",
   "js.settings.hinstr.model_id_help": "Informe o ID exato do modelo resolvido; aliases e nomes parciais nunca correspondem.",
-  "js.settings.hinstr.model_id_spaces": "Remova espaços no início ou no fim.",
+  "js.settings.hinstr.model_id_spaces": "IDs de modelo não podem conter espaços nem outros caracteres em branco.",
   "js.settings.hinstr.model_exists": "Este modelo já tem uma entrada.",
   "js.settings.hinstr.model_id_placeholder": "exact-model-id",
   "js.settings.hinstr.add_text": "Texto da instrução para este modelo",
@@ -7973,11 +7973,11 @@
   "head.instructions.current": "Instruções atualizadas",
   "head.instructions.current.title": "Esta sessão usa as instruções padrão atuais do harness e do modelo.",
   "head.instructions.unknown": "Instruções desconhecidas",
-  "head.instructions.unknown.title": "Não se sabe se esta sessão tem as instruções padrão atuais; a próxima configuração as aplica.",
+  "head.instructions.unknown.title": "Nenhum registro mostra com quais instruções padrão esta sessão foi configurada. A próxima nova configuração de instruções aplica as atuais.",
   "head.instructions.pending_harness": "Harness pendente",
-  "head.instructions.pending_harness.title": "As instruções padrão do harness mudaram após a configuração desta sessão. Valem no próximo início ou thread.",
+  "head.instructions.pending_harness.title": "As instruções padrão do harness mudaram após a configuração desta sessão. Elas são atualizadas na próxima nova configuração de instruções, como um novo início ou uma nova thread. Uma sessão retomada pode manter as instruções atuais.",
   "head.instructions.pending_model": "Modelo pendente",
-  "head.instructions.pending_model.title": "As instruções padrão do modelo mudaram após a configuração, ou o modelo foi trocado. Valem no próximo início ou thread.",
+  "head.instructions.pending_model.title": "As instruções padrão do modelo mudaram, ou a sessão trocou de modelo, após a configuração. Elas são atualizadas na próxima nova configuração de instruções, como um novo início ou uma nova thread. Uma sessão retomada pode manter as instruções atuais.",
   "head.instructions.pending_both": "Harness + modelo pendentes",
-  "head.instructions.pending_both.title": "As instruções padrão do harness e do modelo mudaram após a configuração. Valem no próximo início ou thread."
+  "head.instructions.pending_both.title": "As instruções padrão do harness e do modelo mudaram após a configuração desta sessão. Ambas são atualizadas na próxima nova configuração de instruções, como um novo início ou uma nova thread. Uma sessão retomada pode manter as instruções atuais."
 }

@@ -7941,7 +7941,7 @@
   "js.settings.hinstr.description": "Text, der jedem Lead und Worker eines Harness hinzugefügt wird, danach Sitzungen mit genau einem Modell. Jede Ebene wird einzeln bearbeitet, deaktiviert oder zurückgesetzt.",
   "js.settings.hinstr.global_note": "Diese Anweisungen werden nur in der Ebene {0} gespeichert und gelten für alle Projekte. Diese Ansicht ist schreibgeschützt.",
   "js.settings.hinstr.open_global": "In {0} bearbeiten",
-  "js.settings.hinstr.model_id_invalid": "1–128 Zeichen verwenden: Buchstaben, Ziffern und . _ : / [ ] ~ -",
+  "js.settings.hinstr.model_id_invalid": "1–128 ASCII-Zeichen verwenden: Buchstaben, Ziffern und die Satzzeichen . _ : / [ ] ~ -",
   "js.settings.hinstr.source_global": "Globale Überschreibung",
   "js.settings.hinstr.source_default": "Mitgelieferter Standard",
   "js.settings.hinstr.source_none": "Keine",
@@ -7958,7 +7958,7 @@
   "js.settings.hinstr.unsaved": "Nicht gespeicherte Änderungen",
   "js.settings.hinstr.text_required": "Der Text darf nicht leer sein; zum Entfernen Zurücksetzen verwenden.",
   "js.settings.hinstr.model_id_help": "Exakte aufgelöste Modell-ID eingeben; Aliasse und Teilnamen passen nie.",
-  "js.settings.hinstr.model_id_spaces": "Leerzeichen am Anfang oder Ende entfernen.",
+  "js.settings.hinstr.model_id_spaces": "Modell-IDs dürfen keine Leerzeichen oder anderen Leerraum enthalten.",
   "js.settings.hinstr.model_exists": "Für dieses Modell gibt es bereits einen Eintrag.",
   "js.settings.hinstr.model_id_placeholder": "exact-model-id",
   "js.settings.hinstr.add_text": "Anweisungstext für dieses Modell",
@@ -7973,11 +7973,11 @@
   "head.instructions.current": "Anweisungen aktuell",
   "head.instructions.current.title": "Diese Sitzung läuft mit den aktuellen Standardanweisungen für Harness und Modell.",
   "head.instructions.unknown": "Anweisungen unbekannt",
-  "head.instructions.unknown.title": "Unbekannt, ob diese Sitzung die aktuellen Standardanweisungen hat; die nächste Einrichtung wendet sie an.",
+  "head.instructions.unknown.title": "Kein Einrichtungsnachweis zeigt, welche Standardanweisungen diese Sitzung erhalten hat. Die nächste neue Einrichtung der Anweisungen wendet die aktuellen an.",
   "head.instructions.pending_harness": "Harness ausstehend",
-  "head.instructions.pending_harness.title": "Die Harness-Standardanweisungen haben sich nach der Einrichtung geändert. Sie gelten ab dem nächsten Start oder Thread-Beginn.",
+  "head.instructions.pending_harness.title": "Die Harness-Standardanweisungen haben sich nach der Einrichtung dieser Sitzung geändert. Sie werden bei der nächsten neuen Einrichtung der Anweisungen aktualisiert, etwa bei einem neuen Start oder Thread-Beginn. Eine fortgesetzte Sitzung kann ihre aktuellen Anweisungen behalten.",
   "head.instructions.pending_model": "Modell ausstehend",
-  "head.instructions.pending_model.title": "Die Modell-Standardanweisungen haben sich nach der Einrichtung geändert oder das Modell wurde gewechselt. Sie gelten ab dem nächsten Start oder Thread-Beginn.",
+  "head.instructions.pending_model.title": "Die Modell-Standardanweisungen haben sich nach der Einrichtung dieser Sitzung geändert, oder die Sitzung hat das Modell gewechselt. Sie werden bei der nächsten neuen Einrichtung der Anweisungen aktualisiert, etwa bei einem neuen Start oder Thread-Beginn. Eine fortgesetzte Sitzung kann ihre aktuellen Anweisungen behalten.",
   "head.instructions.pending_both": "Harness + Modell ausstehend",
-  "head.instructions.pending_both.title": "Harness- und Modell-Standardanweisungen haben sich nach der Einrichtung geändert. Sie gelten ab dem nächsten Start oder Thread-Beginn."
+  "head.instructions.pending_both.title": "Harness- und Modell-Standardanweisungen haben sich nach der Einrichtung dieser Sitzung geändert. Beide werden bei der nächsten neuen Einrichtung der Anweisungen aktualisiert, etwa bei einem neuen Start oder Thread-Beginn. Eine fortgesetzte Sitzung kann ihre aktuellen Anweisungen behalten."
 }

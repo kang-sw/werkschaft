@@ -56,9 +56,21 @@ interface Message {
   readonly error: boolean;
 }
 
+// The rendered card that receives write completions. A page re-render (a
+// filter change, for example) replaces the card while a write is in flight,
+// so completion goes to whichever card is current.
+interface CardOwner {
+  readonly host: HTMLElement;
+  readonly finish: (focus: string | undefined, parked: string | undefined) => void;
+}
+
 const drafts = new Map<string, string>();
 const addDrafts = new Map<string, AddDraft>();
 const expanded = new Map<string, boolean>();
+const messages = new Map<string, Message>();
+// Message key of the one write in flight; every card locks its write actions.
+let inflight: string | null = null;
+let owner: CardOwner | null = null;
 
 // The page hosts one card per Settings frame, so module state is that card's.
 export function hasInstructionDrafts(): boolean {
@@ -71,6 +83,7 @@ export function resetInstructionState(): void {
   drafts.clear();
   addDrafts.clear();
   expanded.clear();
+  messages.clear();
 }
 
 // The server's editable flag for the viewed scope decides; other scopes stay
@@ -137,8 +150,8 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
   parts.push(list);
   host.replaceChildren(...parts);
 
-  let busy = false;
-  const messages = new Map<string, Message>();
+  // Rebuilt by each sync: one refresh per rendered level block or add form.
+  let refreshers: Array<() => void> = [];
 
   function errorText(error: unknown): string {
     const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code || "") : "";
@@ -152,21 +165,38 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     return !!entry && canEditInstructions(entry, opts.scope);
   }
 
-  async function mutate(change: InstructionChange, messageKey: string, block: HTMLElement, done?: () => void): Promise<void> {
-    if (busy || !writable(change.key)) return;
-    busy = true;
-    // Disabling the pressed control drops focus, so remember it first.
-    const active = doc.activeElement instanceof HTMLElement && host.contains(doc.activeElement) ? doc.activeElement : null;
+  // A stored value the daemon could not parse is read-only and shows no text;
+  // the error keeps it from reading as a clean, empty level.
+  function invalid(entry: SnapshotInstructionEntry): boolean {
+    return entry.disabled_reason === "invalid_value";
+  }
+
+  // While a write runs, every write action on the card is disabled so a
+  // click cannot be silently dropped. The written level's text is read-only
+  // until the reply lands, so the reply cannot overwrite a concurrent edit;
+  // every other text field stays editable.
+  function lock(): void {
+    if (inflight === null) host.removeAttribute("aria-busy");
+    else host.setAttribute("aria-busy", "true");
+    for (const refresh of refreshers) refresh();
+  }
+
+  async function mutate(change: InstructionChange, messageKey: string, done?: () => void): Promise<void> {
+    if (inflight !== null || !writable(change.key)) return;
+    inflight = messageKey;
+    const active = doc.activeElement instanceof HTMLElement && list.contains(doc.activeElement) ? doc.activeElement : null;
     const focus = active ? active.dataset.hinstrFocus : undefined;
     messages.delete(messageKey);
-    host.setAttribute("aria-busy", "true");
-    for (const control of block.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement | HTMLInputElement>("button, textarea, input")) {
-      control.disabled = true;
-    }
-    const status = block.querySelector<HTMLElement>("[data-hinstr-status]");
-    if (status) {
-      status.className = "hint hinstr-status";
-      status.textContent = tr("js.settings.saving");
+    lock();
+    // A disabled button cannot hold keyboard focus; park it on the same
+    // block's text until the write settles.
+    let parked: string | undefined;
+    if (active instanceof HTMLButtonElement && active.disabled) {
+      const field = active.closest<HTMLElement>(".hinstr-level, .hinstr-add")?.querySelector<HTMLElement>("textarea");
+      if (field) {
+        field.focus({ preventScroll: true });
+        parked = field.dataset.hinstrFocus;
+      }
     }
     try {
       const request = changeRequest(change);
@@ -176,10 +206,20 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     } catch (error) {
       messages.set(messageKey, { text: errorText(error), error: true });
     } finally {
-      busy = false;
-      host.removeAttribute("aria-busy");
-      sync(focus);
+      inflight = null;
+      // The page may have replaced this card meanwhile; the current one
+      // shows the result and the old one stays detached.
+      const card = owner;
+      if (card && card.host.isConnected) card.finish(focus, parked);
     }
+  }
+
+  function finish(focus: string | undefined, parked: string | undefined): void {
+    const current = doc.activeElement instanceof HTMLElement && doc.activeElement !== doc.body ? doc.activeElement : null;
+    // Focus returns only from the parked field or from nowhere; someone who
+    // moved on, inside the card or out of it, keeps that field and its caret.
+    const parkedHere = current !== null && list.contains(current) && parked !== undefined && current.dataset.hinstrFocus === parked;
+    sync(current === null || parkedHere ? focus : undefined);
   }
 
   function sourceText(state: LevelState): string {
@@ -198,7 +238,9 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     hint.textContent = message ? message.text : fallback;
   }
 
-  function levelBlock(entry: SnapshotInstructionEntry, model: string | null, editable: boolean): HTMLElement {
+  // nodeId is unique on the page (row index based), and harnessNameId names
+  // the article's harness, so a model switch reads "Enabled <harness> <model>".
+  function levelBlock(entry: SnapshotInstructionEntry, model: string | null, editable: boolean, nodeId: string, harnessNameId: string): HTMLElement {
     const state = levelState(entry, model);
     const id = draftKey(entry.key, model);
     const block = el("div", "hinstr-level");
@@ -211,6 +253,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
 
     const head = el("header", "hinstr-level-head");
     const name = el("span", "hinstr-level-name");
+    name.id = nodeId + "-name";
     if (model === null) name.textContent = tr("js.settings.hinstr.harness_level", opts.harnessLabel(harnessOf(entry.key)));
     else name.append(el("code", "hinstr-model", model));
     const source = el("span", "hinstr-pill hinstr-source", sourceText(state));
@@ -221,14 +264,16 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     const toggle = btn("hinstr-switch", "", () => {
       if (!editable) return;
       const patch = levelPatch(state, undefined, !state.disabled);
-      if (patch) void mutate(setChange(entry.key, model, patch), id, block);
+      if (patch) void mutate(setChange(entry.key, model, patch), id);
     });
+    toggle.id = nodeId + "-toggle";
     toggle.setAttribute("role", "switch");
     toggle.setAttribute("aria-checked", String(!state.disabled));
     toggle.setAttribute("aria-label", tr("js.settings.hinstr.enabled"));
+    // Its own label, then the level it switches; a model level adds the harness.
+    toggle.setAttribute("aria-labelledby", [toggle.id, ...(model === null ? [] : [harnessNameId]), name.id].join(" "));
     toggle.title = tr("js.settings.hinstr.enabled");
     toggle.dataset.hinstrAction = "toggle";
-    toggle.disabled = !editable;
     toggle.append(el("span", "hinstr-knob"));
     focusKey(toggle, id + "|toggle");
     head.append(name, source, off, toggle);
@@ -239,7 +284,6 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     text.value = draft ?? state.text;
     text.rows = Math.min(10, Math.max(3, text.value.split("\n").length));
     text.placeholder = tr("js.settings.hinstr.placeholder");
-    text.readOnly = !editable;
     text.spellcheck = false;
     text.setAttribute("aria-label", model === null ? name.textContent || entry.key : model);
     text.dataset.hinstrText = "1";
@@ -257,7 +301,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
         sync();
         return;
       }
-      void mutate(setChange(entry.key, model, patch), id, block, () => {
+      void mutate(setChange(entry.key, model, patch), id, () => {
         if (drafts.get(id) === value) drafts.delete(id);
       });
     });
@@ -265,23 +309,27 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     const resetLabel = state.hasDefault ? "js.settings.hinstr.reset_default" : model === null ? "js.settings.hinstr.clear" : "js.settings.hinstr.remove";
     const reset = btn("btn hinstr-reset", tr(resetLabel), () => {
       if (!editable) return;
-      void mutate(resetChange(entry.key, model), id, block, () => drafts.delete(id));
+      void mutate(resetChange(entry.key, model), id, () => drafts.delete(id));
     });
     reset.dataset.hinstrAction = "reset";
-    reset.disabled = !editable || !state.overridden;
     focusKey(save, id + "|save");
     focusKey(reset, id + "|reset");
     footer.append(hint, save, reset);
 
+    const broken: Message | undefined = invalid(entry) ? { text: opts.statusText("config_error"), error: true } : undefined;
     const baseHint = !editable ? tr("js.settings.hinstr.read_only") : state.disabled
       ? tr("js.settings.hinstr.disabled_hint") : !state.hasText ? tr("js.settings.hinstr.empty_hint") : "";
     function refresh(): void {
       const dirty = text.value !== state.text;
+      const locked = inflight !== null;
       save.hidden = !dirty;
       // Hidden Save stays disabled too: the page reads enabled .save-btn as a draft.
-      save.disabled = !dirty || !editable || !text.value.trim();
-      const message = messages.get(id);
+      save.disabled = !dirty || !editable || !text.value.trim() || locked;
+      toggle.disabled = !editable || locked;
+      reset.disabled = !editable || !state.overridden || locked;
+      text.readOnly = !editable || inflight === id;
       const pendingHint = dirty ? tr(text.value.trim() ? "js.settings.hinstr.unsaved" : "js.settings.hinstr.text_required") : baseHint;
+      const message = inflight === id ? { text: tr("js.settings.saving"), error: false } : messages.get(id) ?? (dirty ? undefined : broken);
       applyMessage(hint, message, pendingHint);
     }
     text.addEventListener("input", () => {
@@ -295,11 +343,12 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
       refresh();
     });
     refresh();
+    refreshers.push(refresh);
     block.append(head, text, footer);
     return block;
   }
 
-  function addForm(entry: SnapshotInstructionEntry, ids: readonly string[], editable: boolean): HTMLElement {
+  function addForm(entry: SnapshotInstructionEntry, ids: readonly string[], editable: boolean, hintId: string): HTMLElement {
     const key = entry.key;
     const messageKey = addDraftKey(key);
     const form = el("form", "hinstr-add");
@@ -329,19 +378,20 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     focusKey(submit, messageKey + "|add");
     const hint = el("span", "hint hinstr-status");
     hint.dataset.hinstrStatus = "1";
-    hint.id = "hinstr-add-hint-" + harnessOf(key).replace(/[^a-z0-9_-]/gi, "_");
+    hint.id = hintId;
     idInput.setAttribute("aria-describedby", hint.id);
 
     function refresh(): void {
       const id = idInput.value;
       const error = validateModelId(id);
       const exists = !error && ids.includes(id);
-      submit.disabled = !editable || !!error || exists || !text.value.trim();
+      submit.disabled = !editable || !!error || exists || !text.value.trim() || inflight !== null;
       idInput.setAttribute("aria-invalid", String(!!id && (!!error || exists)));
       const fallback = !id || error === "required" ? tr("js.settings.hinstr.model_id_help")
         : error ? tr(idErrors[error]) : exists ? tr("js.settings.hinstr.model_exists")
         : !text.value.trim() ? tr("js.settings.hinstr.text_required") : "";
-      applyMessage(hint, messages.get(messageKey), fallback);
+      const message = inflight === messageKey ? { text: tr("js.settings.saving"), error: false } : messages.get(messageKey);
+      applyMessage(hint, message, fallback);
     }
     function remember(): void {
       if (!editable) {
@@ -363,7 +413,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
       if (submit.disabled) return;
       const id = idInput.value;
       const value = text.value;
-      void mutate(setChange(key, id, { text: value }), messageKey, form, () => {
+      void mutate(setChange(key, id, { text: value }), messageKey, () => {
         const current = addDrafts.get(key);
         if (current && current.id === id && current.text === value) addDrafts.delete(key);
       });
@@ -374,22 +424,27 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     actions.append(hint, submit);
     form.append(el("h5", "", tr("js.settings.hinstr.add_model")), idLabel, text, actions);
     refresh();
+    refreshers.push(refresh);
     return form;
   }
 
   function harnessArticle(entry: SnapshotInstructionEntry, index: number): HTMLElement {
     const harness = harnessOf(entry.key);
     const editable = canEditInstructions(entry, opts.scope);
+    const broken = invalid(entry);
     const base = levelState(entry, null);
     const ids = modelIds(entry);
     const overridden = hasGlobalOverride(entry);
-    const open = expanded.get(entry.key) ?? (base.hasText || overridden || ids.length > 0);
+    const open = expanded.get(entry.key) ?? (broken || base.hasText || overridden || ids.length > 0);
     const article = el("article", "hinstr-harness");
     article.dataset.configKey = entry.key;
     article.dataset.hinstrHarness = harness;
     article.dataset.hinstrExpanded = String(open);
+    if (broken) article.dataset.hinstrInvalid = "1";
     article.classList.toggle("is-override", overridden);
 
+    // Row-index ids: harness names that differ only by punctuation stay distinct.
+    const nodeId = "hinstr-" + index;
     const bodyId = "hinstr-body-" + index;
     const head = btn("hinstr-head", "", () => {
       expanded.set(entry.key, !open);
@@ -400,9 +455,10 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     head.dataset.hinstrToggle = "1";
     focusKey(head, entry.key + "|head");
     const summary = el("span", "hinstr-summary");
-    const state = el("span", "hinstr-pill", base.disabled ? tr("js.settings.hinstr.disabled") : sourceText(base));
-    state.classList.toggle("is-global", !base.disabled && base.textSource === "global");
-    state.classList.toggle("hinstr-off", base.disabled);
+    const stateText = broken ? opts.statusText("config_error") : base.disabled ? tr("js.settings.hinstr.disabled") : sourceText(base);
+    const state = el("span", "hinstr-pill", stateText);
+    state.classList.toggle("is-global", !broken && !base.disabled && base.textSource === "global");
+    state.classList.toggle("hinstr-off", broken || base.disabled);
     summary.append(state);
     if (ids.length) summary.append(el("span", "hinstr-pill", tr("js.settings.hinstr.models_count", ids.length)));
     if (overridden) {
@@ -412,7 +468,9 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     }
     const chev = el("span", "chev", "▾");
     chev.setAttribute("aria-hidden", "true");
-    head.append(el("span", "hinstr-name", opts.harnessLabel(harness)), el("code", "hinstr-key", entry.key), summary, chev);
+    const name = el("span", "hinstr-name", opts.harnessLabel(harness));
+    name.id = nodeId + "-harness";
+    head.append(name, el("code", "hinstr-key", entry.key), summary, chev);
 
     const body = el("div", "hinstr-body");
     body.id = bodyId;
@@ -422,9 +480,9 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
       const modelsHead = el("header", "hinstr-models-head");
       modelsHead.append(el("h4", "", tr("js.settings.hinstr.models")), el("p", "hint", tr("js.settings.hinstr.models_help")));
       models.append(modelsHead);
-      for (const id of ids) models.append(levelBlock(entry, id, editable));
-      models.append(addForm(entry, ids, editable));
-      body.append(levelBlock(entry, null, editable), models);
+      ids.forEach((id, n) => models.append(levelBlock(entry, id, editable, nodeId + "-m" + n, name.id)));
+      models.append(addForm(entry, ids, editable, nodeId + "-add-hint"));
+      body.append(levelBlock(entry, null, editable, nodeId + "-h", name.id), models);
     }
     article.append(head, body);
     return article;
@@ -436,8 +494,11 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     const range = active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement
       ? [active.selectionStart, active.selectionEnd] as const : null;
     const entries = shown();
+    refreshers = [];
     list.replaceChildren(...entries.map(harnessArticle));
     host.hidden = !entries.length;
+    if (inflight === null) host.removeAttribute("aria-busy");
+    else host.setAttribute("aria-busy", "true");
     if (!focus) return;
     for (const node of list.querySelectorAll<HTMLElement>("[data-hinstr-focus]")) {
       if (node.dataset.hinstrFocus !== focus) continue;
@@ -451,6 +512,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     }
   }
 
+  owner = { host, finish };
   sync();
   return { sync: () => sync() };
 }

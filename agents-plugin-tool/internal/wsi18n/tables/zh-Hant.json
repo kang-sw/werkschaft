@@ -7941,7 +7941,7 @@
   "js.settings.hinstr.description": "新增到某個 harness 上所有主導與工作者的文字，接著再新增到執行某個確切模型的工作階段。每個層級可分別編輯、停用或重設。",
   "js.settings.hinstr.global_note": "這些指示僅儲存在 {0} 層，並適用於所有專案。此檢視為唯讀。",
   "js.settings.hinstr.open_global": "在 {0} 中編輯",
-  "js.settings.hinstr.model_id_invalid": "請使用 1–128 個字元：字母、數字及 . _ : / [ ] ~ -",
+  "js.settings.hinstr.model_id_invalid": "請使用 1–128 個 ASCII 字元：字母、數字及標點 . _ : / [ ] ~ -",
   "js.settings.hinstr.source_global": "全域覆寫",
   "js.settings.hinstr.source_default": "內建預設值",
   "js.settings.hinstr.source_none": "無",
@@ -7958,7 +7958,7 @@
   "js.settings.hinstr.unsaved": "未儲存的變更",
   "js.settings.hinstr.text_required": "文字不可為空；如需移除請使用重設。",
   "js.settings.hinstr.model_id_help": "請輸入路由後的確切模型 ID；別名與部分名稱不會相符。",
-  "js.settings.hinstr.model_id_spaces": "請移除前後空白。",
+  "js.settings.hinstr.model_id_spaces": "模型 ID 不能包含空格或其他空白字元。",
   "js.settings.hinstr.model_exists": "此模型已有項目。",
   "js.settings.hinstr.model_id_placeholder": "exact-model-id",
   "js.settings.hinstr.add_text": "此模型的指示文字",
@@ -7973,11 +7973,11 @@
   "head.instructions.current": "指示已最新",
   "head.instructions.current.title": "此工作階段正以目前的 harness 與模型預設指示執行。",
   "head.instructions.unknown": "指示狀態不明",
-  "head.instructions.unknown.title": "無法確定此工作階段是否具有目前的預設指示；下次設定時會套用。",
+  "head.instructions.unknown.title": "沒有紀錄顯示此工作階段是以哪些預設指示設定的。下次全新指示設定時會套用目前的指示。",
   "head.instructions.pending_harness": "Harness 待生效",
-  "head.instructions.pending_harness.title": "此工作階段設定後 harness 預設指示已變更，將在下次啟動或執行緒開始時生效。",
+  "head.instructions.pending_harness.title": "此工作階段設定後 harness 預設指示已變更。將在下次全新指示設定（如新啟動或新執行緒開始）時更新。繼續執行的工作階段可能保留目前的指示。",
   "head.instructions.pending_model": "模型待生效",
-  "head.instructions.pending_model.title": "此工作階段設定後模型預設指示已變更或模型已切換，將在下次啟動或執行緒開始時生效。",
+  "head.instructions.pending_model.title": "此工作階段設定後模型預設指示已變更或模型已切換。將在下次全新指示設定（如新啟動或新執行緒開始）時更新。繼續執行的工作階段可能保留目前的指示。",
   "head.instructions.pending_both": "Harness + 模型待生效",
-  "head.instructions.pending_both.title": "此工作階段設定後 harness 與模型預設指示皆已變更，將在下次啟動或執行緒開始時生效。"
+  "head.instructions.pending_both.title": "此工作階段設定後 harness 與模型預設指示皆已變更。兩者都將在下次全新指示設定（如新啟動或新執行緒開始）時更新。繼續執行的工作階段可能保留目前的指示。"
 }

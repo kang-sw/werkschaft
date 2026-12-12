@@ -71,6 +71,8 @@ export function normalizeLevel(raw: unknown): InstructionLevel {
   return level;
 }
 
+// Enumerates every model entry once per article; per-level reads go through
+// levelOf instead.
 export function modelLevels(raw: unknown): Map<string, InstructionLevel> {
   const out = new Map<string, InstructionLevel>();
   if (!isRecord(raw) || !has(raw, "models") || !isRecord(raw.models)) return out;
@@ -79,9 +81,13 @@ export function modelLevels(raw: unknown): Map<string, InstructionLevel> {
   return out;
 }
 
+// Reads one level by own-property lookup, so rendering a row never touches
+// the other model entries.
 function levelOf(raw: unknown, model: string | null): InstructionLevel {
   if (model === null) return normalizeLevel(raw);
-  return modelLevels(raw).get(model) ?? {};
+  if (!isRecord(raw) || !has(raw, "models") || !isRecord(raw.models)) return {};
+  const models = raw.models;
+  return has(models, model) ? normalizeLevel(models[model]) : {};
 }
 
 export function globalSelected(entry: InstructionEntry): unknown {
