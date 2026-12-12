@@ -965,14 +965,16 @@ const scenarios = {
       const s = window.__specs[1];
       const bm = await createImageBitmap(s.image);
       const out = { keys: Object.keys(s).sort(), card: s.card, rect: s.rect, raster: s.raster, lineage: s.lineage, lineageState: s.lineageState,
-        note: s.note, type: s.image.type, size: s.image.size, bw: bm.width, bh: bm.height, ctx: s.context };
+        note: s.note, type: s.image.type, size: s.image.size, bw: bm.width, bh: bm.height, ctx: s.context, projection: s.projection };
       bm.close(); return out;
     });
-    assert.deepEqual(spec.keys, ['card', 'context', 'image', 'lineage', 'lineageState', 'note', 'raster', 'rect']);
+    assert.deepEqual(spec.keys, ['card', 'context', 'image', 'lineage', 'lineageState', 'note', 'projection', 'raster', 'rect']);
     assert.equal(spec.card, 'window');
     assert.equal(spec.raster, 'ok');
     assert.equal(spec.lineage, null);
-    assert.equal(spec.lineageState, 'none');
+    assert.equal(spec.lineageState, 'ok');
+    assert.equal(spec.projection.v, 1);
+    assert(spec.projection.items.length > 0 || spec.projection.center, 'Apply stores DOM evidence for ok lineage');
     assert.equal(spec.note, 'the header wraps');
     assert.equal(spec.type, 'image/png');
     assert(spec.size > 0);
