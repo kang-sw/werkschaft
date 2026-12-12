@@ -694,6 +694,11 @@ const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
 // filesSortGroupModule exposes pure sorting and date grouping to classic Files scripts.
 const filesSortGroupModule = "files-sort-group-classic.mjs"
 
+// companionLauncherModule exposes the draggable floating launcher geometry,
+// storage and drag controller (window.WsCompanionLauncher) ahead of the
+// classic messenger host fragment.
+const companionLauncherModule = "companion-launcher-classic.mjs"
+
 // readWithWordNav serves the optional classic frontend bundles from the
 // generated modules and treats a missing build as an empty script, as a
 // checkout without the frontend build ships no other generated module either.
@@ -702,7 +707,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -828,6 +833,10 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if tbErr != nil {
 		return nil, tbErr
 	}
+	companionLauncherJS, clErr := readWithWordNavFor(snap, read)(companionLauncherModule)
+	if clErr != nil {
+		return nil, clErr
+	}
 	usageParts, usageJoined, uErr := readNamedScriptParts(read, usageScriptFiles, "")
 	if uErr != nil {
 		return nil, uErr
@@ -902,7 +911,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			MemoScript:             template.JS(get("memo.js")),
 			UsageScript:            template.JS(usageJoined),
 			ShellScript:            template.JS(commandScripts + "\n;\n" + get("shell.js")),
-			CompanionScript:        template.JS(get("dashboard-companion.js")),
+			CompanionScript:        template.JS(string(companionLauncherJS) + "\n;\n" + get("dashboard-companion.js")),
 			CompanionCSS:           template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:       companionVrmName,
 			StageWindowFile:        companionStageWindowName,
