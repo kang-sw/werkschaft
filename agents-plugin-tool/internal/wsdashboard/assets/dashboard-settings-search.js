@@ -95,6 +95,7 @@
     var jumpTimer = null;
     var jumpedNode = null;
     var activeJumpItem = null;
+    var lazyJump = null;
     var clearBtn = null;
 
     if (search && search.parentElement) {
@@ -355,6 +356,7 @@
       var q = query();
       if (q) {
         activeJumpItem = null;
+        lazyJump = null;
       }
       if (!q) {
         if (wasSearching) {
@@ -397,15 +399,16 @@
       jumpTimer = setTimeout(function () {
         target.classList.remove("krow-jump");
         if (jumpedNode === target) jumpedNode = null;
-        activeJumpItem = null;
+        if (!lazyJump) activeJumpItem = null;
         jumpTimer = null;
       }, 1600);
     }
 
     // Harness instruction rows: the harness name and every exact model ID the
     // card shows (shipped, effective, or Global override) are searchable.
+    var instructionKeyPrefix = "agent.harness_instructions.";
     function instructionKeywords(key, keyEntries) {
-      var words = new Set([key.slice(key.lastIndexOf(".") + 1)]);
+      var words = new Set([key.startsWith(instructionKeyPrefix) ? key.slice(instructionKeyPrefix.length) : key]);
       keyEntries.forEach(function (entry) {
         var sources = [entry.value, entry.default].concat((entry.layers || []).map(function (layer) { return layer.selected; }));
         sources.forEach(function (source) {
@@ -459,10 +462,37 @@
       return content.querySelector(".sec-head") || content.firstElementChild;
     }
 
+    // The harness instruction card mounts after a lazy module import, so the
+    // jump lands on the section head first and scrolls to the real article on
+    // the first rerender that contains it (expanding a collapsed article).
+    function settleLazyJump(item) {
+      var target = findTarget(item, false);
+      if (!target || target.dataset.configKey !== item.key) {
+        if (!content.querySelector("[data-settings-harness-instructions]")) return;
+        lazyJump = null;
+        if (!jumpTimer) activeJumpItem = null;
+        return;
+      }
+      lazyJump = null;
+      if (target.dataset.hinstrExpanded === "false") {
+        var head = target.querySelector("[data-hinstr-toggle]");
+        if (head) {
+          head.click();
+          target = findTarget(item, false);
+        }
+      }
+      applyJumpHighlight(target);
+    }
+
     function reapplyJump() {
       if (!activeJumpItem) return;
       if (ctx.getActiveSection() !== activeJumpItem.section) {
         activeJumpItem = null;
+        lazyJump = null;
+        return;
+      }
+      if (lazyJump === activeJumpItem) {
+        settleLazyJump(lazyJump);
         return;
       }
       var target = findTarget(activeJumpItem, false);
@@ -520,6 +550,7 @@
 
     function jumpTo(item) {
       activeJumpItem = null;
+      lazyJump = null;
       if (item.adapterTab) ctx.setAdapter(item.adapterTab);
       ensureMatchingBucket(item);
       var cmpRole = item.key && compactionRoleByKey[item.key];
@@ -532,6 +563,7 @@
       }
       var target = findTarget(item, true);
       activeJumpItem = item;
+      if (item.key && item.key.startsWith(instructionKeyPrefix) && !(target && target.dataset.configKey === item.key)) lazyJump = item;
       applyJumpHighlight(target);
       if (target && item.target && typeof target.focus === "function") {
         target.focus({preventScroll: true});

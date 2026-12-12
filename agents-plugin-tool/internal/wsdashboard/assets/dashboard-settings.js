@@ -795,9 +795,26 @@ var wsSettingsChoiceLabels = {
   function instructionDrafts() {
     return !!(instructionsModule && instructionsModule.hasInstructionDrafts());
   }
+  // A missing or failed module shows the generic config error inside the card
+  // host; the raw import error never reaches the page.
+  function renderInstructionsError(host) {
+    if (!host.isConnected) return;
+    var head = el("header", "sec-head");
+    head.append(el("h3", "", tr("js.settings.hinstr.title")));
+    var status = el("p", "hint hinstr-status err", rows.statusText("config_error"));
+    status.setAttribute("role", "alert");
+    host.dataset.settingsHarnessInstructions = "1";
+    host.dataset.hinstrLoadError = "1";
+    host.replaceChildren(head, status);
+    host.hidden = false;
+    searchUI.reapplyJump();
+  }
   function renderInstructions(host, unfiltered) {
     var url = view.dataset.settingsHarnessInstructionsModule;
-    if (!url) return;
+    if (!url && !instructionsModule) {
+      Promise.resolve().then(function () { renderInstructionsError(host); });
+      return;
+    }
     Promise.resolve(instructionsModule || import(url)).then(function (mod) {
       instructionsModule = mod;
       if (!host.isConnected) return;
@@ -815,7 +832,7 @@ var wsSettingsChoiceLabels = {
         }
       });
       searchUI.reapplyJump();
-    }).catch(function () {});
+    }).catch(function () { renderInstructionsError(host); });
   }
   function renderLegacyNotice() {
     if (!legacyNoticeHost) return;

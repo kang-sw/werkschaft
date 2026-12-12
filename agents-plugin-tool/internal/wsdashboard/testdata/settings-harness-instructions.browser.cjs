@@ -577,6 +577,22 @@ function applyChange(kind, body) {
     await page.setViewportSize({ width: 1440, height: 720 });
     await page.goto(base + '/s/' + sessions[1]);
     await page.locator('.dwrap > .top .tph-parent').waitFor();
+
+    // ---- Failed module load ----------------------------------------------
+    // The card host shows the localized config error, never the raw failure.
+    // A second page in the signed-in context (login links are single-use).
+    const brokenPage = await context.newPage();
+    await install(brokenPage);
+    await brokenPage.route(url => /\/settings-harness-instructions[^/]*\.m?js$/.test(new URL(url).pathname), route => route.abort());
+    await brokenPage.goto(base + '/settings?scope=global&worktree=' + worktree + '&session=' + sessions[0]);
+    const brokenFrame = brokenPage.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
+    await brokenFrame.locator('[data-settings-section=prompts]').click();
+    const failed = brokenFrame.locator('[data-settings-harness-instructions][data-hinstr-load-error]');
+    await failed.locator('[role=alert]').waitFor();
+    assert.equal((await failed.locator('h3').textContent()).trim(), 'Harness default instructions');
+    assert.equal((await failed.locator('[role=alert]').textContent()).trim(), 'The daemon could not load or save settings.');
+    assert.equal(await failed.locator('article, textarea, button').count(), 0, 'no editor without the module');
+    await brokenPage.close();
     await context.close();
 
     // ---- Korean captures ---------------------------------------------------

@@ -323,12 +323,9 @@ const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
     await hits.first().waitFor();
     const hitKeys = await hits.evaluateAll(nodes => nodes.map(node => node.dataset.searchHitKey));
     assert.deepEqual(hitKeys.filter(key => key.startsWith(prefix)), [prefix + searchHarness], 'search hits ' + JSON.stringify(hitKeys));
-    await frame.locator('.search-hit[data-search-hit-key="' + prefix + searchHarness + '"]').click();
-    await frame.locator('[data-settings-harness-instructions][data-hinstr-scope=global] article[data-hinstr-harness="' + searchHarness + '"].krow-jump').waitFor();
-    await level(searchHarness, dottedModel).waitFor({state: 'visible'});
-    assert.equal(await text(searchHarness, dottedModel).inputValue(), 'Dotted model note.');
-    assert.equal(await search.inputValue(), '', 'the jump leaves search');
-    const jump = await article(searchHarness).evaluate(node => {
+    // The saved model's level block must end fully inside the scroll viewport
+    // (every scrolling ancestor clipped to the window).
+    const measure = locator => locator.evaluate(node => {
       const box = node.getBoundingClientRect();
       const view = node.ownerDocument.defaultView;
       let top = 0, bottom = view.innerHeight;
@@ -339,11 +336,29 @@ const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
         top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom);
       }
       return {top: Math.round(box.top), bottom: Math.round(box.bottom), viewTop: Math.round(top), viewBottom: Math.round(bottom),
-        inView: box.bottom > top && box.top < bottom};
+        inView: box.top >= top - 1 && box.bottom <= bottom + 1};
     });
-    // Reported, not asserted: the lazy card's scroll fix belongs to a later leaf.
-    console.log('search jump to ' + searchHarness + ' article: ' + JSON.stringify(jump));
+    const jumpTo = async label => {
+      await search.fill(dottedModel);
+      await frame.locator('.search-hit[data-search-hit-key="' + prefix + searchHarness + '"]').click();
+      await frame.locator('[data-settings-harness-instructions][data-hinstr-scope=global] article[data-hinstr-harness="' + searchHarness + '"].krow-jump').waitFor();
+      assert.equal(await article(searchHarness).getAttribute('data-hinstr-expanded'), 'true', label + ' expands the article');
+      await level(searchHarness, dottedModel).waitFor({state: 'visible'});
+      assert.equal(await text(searchHarness, dottedModel).inputValue(), 'Dotted model note.');
+      assert.equal(await search.inputValue(), '', label + ' leaves search');
+      let box = await measure(level(searchHarness, dottedModel));
+      for (const deadline = Date.now() + 5000; !box.inView && Date.now() < deadline;) {
+        await page.waitForTimeout(50);
+        box = await measure(level(searchHarness, dottedModel));
+      }
+      assert.ok(box.inView, label + ' scrolls the saved model into view: ' + JSON.stringify(box));
+    };
+    await jumpTo('search jump');
     await shot(page, 'en-search-jump');
+    // A manually collapsed article is expanded by the jump.
+    await article(searchHarness).locator('[data-hinstr-toggle]').click();
+    assert.equal(await article(searchHarness).getAttribute('data-hinstr-expanded'), 'false');
+    await jumpTo('collapsed search jump');
 
     // Resets: harness level keeps its models; each model reset keeps its siblings.
     await write('reset', () => action('codex', null, 'reset').click());
