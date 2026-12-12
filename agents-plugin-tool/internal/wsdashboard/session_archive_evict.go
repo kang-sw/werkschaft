@@ -73,7 +73,11 @@ func (a *sessionArchive) evictPass(ctx context.Context) (int, error) {
 	return moved, nil
 }
 func (a *sessionArchive) notifyArchive(id string) {
-	if a == nil || a.wake == nil {
+	if a == nil {
+		return
+	}
+	a.detachRefused.Delete(id)
+	if a.wake == nil {
 		return
 	}
 	a.dirty.Store(id, struct{}{})
@@ -133,8 +137,12 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 				a.logWorker(err)
 			}
 			previous = a.hotCount()
-			if moved > 0 && previous > archiveHotTarget {
-				due = timer(30 * time.Second)
+			if previous > archiveHotTarget {
+				delay := time.Hour
+				if moved > 0 {
+					delay = 30 * time.Second
+				}
+				due = timer(delay)
 			}
 		}
 	}

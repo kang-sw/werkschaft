@@ -760,7 +760,7 @@ func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, sta
 // through Options.SupervisorAlert. It is never a child report.
 func (r *Runner) deliverSupervisorAlert(parent ParentRef, text string) {
 	if parent.Kind == ParentConversation {
-		if t := r.conv(parent.ReplyID); t != nil {
+		if t := r.convKnown(parent.ReplyID); t != nil {
 			delivered := false
 			t.do(func() {
 				if !t.closed {

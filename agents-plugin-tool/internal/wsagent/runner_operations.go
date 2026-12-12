@@ -955,7 +955,7 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 // parent held for it (releaseHeld), once id closed.
 func (r *Runner) releaseParent(id string) {
 	if rec, ok := r.memoryRecordOf(id); ok && rec.Parent != nil && rec.Parent.Kind == ParentConversation {
-		if parent := r.conv(rec.Parent.ReplyID); parent != nil {
+		if parent := r.convKnown(rec.Parent.ReplyID); parent != nil {
 			parent.do(parent.releaseHeld)
 		}
 	}
@@ -1059,6 +1059,9 @@ func (r *Runner) ConvHistoryAccess(id string) bool {
 // ReviveLead unhides an archived lead or reopens a closed lead. Live leads are
 // a no-op; child/worker sessions and unknown/pruned IDs return a clear error.
 func (r *Runner) ReviveLead(id string) error {
+	if _, err := r.promoteUnknown(id); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	c, open := r.convs[id]
 	rec, closed := r.closedRecordLocked(id)
@@ -1094,6 +1097,9 @@ func (r *Runner) ReviveLead(id string) error {
 // open returns the open conversation id: errClosed for a closed one,
 // errUnknown for one the runner never had.
 func (r *Runner) open(id string) (*conv, error) {
+	if _, err := r.promoteUnknown(id); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	c, open := r.convs[id]
 	rec, closed := r.closedRecordLocked(id)

@@ -33,6 +33,7 @@ type ArchiveRuntimeFacts struct {
 	LastActiveAt, CreatedAt, EndedAt                     time.Time
 	UnreadMail, PendingReports, ExecLive                 int
 	CronHeld, CronScheduled, TurnOpen, Busy              bool
+	CronUnverified                                       bool // RAM has no authoritative inbox proof; ArchiveDetach must verify.
 }
 
 var ErrArchiveBusy = errors.New("wsdashboard: session busy; archive refused")
@@ -71,6 +72,7 @@ type sessionArchive struct {
 	repairReadDir                             func(string) ([]os.DirEntry, error)
 	repairBuckets                             []os.DirEntry
 	wake                                      chan struct{}
+	detachRefused                             sync.Map // hot member ID -> retry time; bounded by refused hot working set
 	dirty                                     sync.Map
 	passing                                   atomic.Bool
 	registrationReads, promotions, rearchives atomic.Int64
@@ -327,6 +329,14 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	for _, m := range g.Members {
+		if until, ok := a.detachRefused.Load(m.ID); ok {
+			if a.now().Before(until.(time.Time)) {
+				return ErrArchiveBusy
+			}
+			a.detachRefused.Delete(m.ID)
+		}
+	}
 	var ids []string
 	var intents []wsmeta.ArchiveIntent
 	var rows []wsmeta.CatalogRow
@@ -393,6 +403,11 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 		}
 		if a.rt != nil {
 			if err := a.rt.ArchiveDetach(in.ReplyID); err != nil {
+				if errors.Is(err, ErrArchiveBusy) {
+					for _, member := range g.Members {
+						a.detachRefused.Store(member.ID, a.now().Add(time.Hour))
+					}
+				}
 				return rollback(err)
 			}
 			detached = append(detached, in.ReplyID)

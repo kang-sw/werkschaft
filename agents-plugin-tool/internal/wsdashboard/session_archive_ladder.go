@@ -28,6 +28,8 @@ func classifyArchiveTier(f archiveFacts, now time.Time) (int, string) {
 	if f.Uncertain || ((s.Hosted || s.Agent) && !r.Known) {
 		return 5, "uncertain"
 	}
+	// CronUnverified deliberately stays eligible: the per-group detach is
+	// authoritative and refusals back off without repeated bulk inbox reads.
 	if f.Support || r.CompanionRole != "" || r.Resident || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.TurnOpen || r.Busy || s.Registration.Live(now) {
 		return 5, "running or protected"
 	}

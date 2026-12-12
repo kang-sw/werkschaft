@@ -115,7 +115,7 @@ func (r *Runner) exhaustionRoute(child Record) exhaustRoute {
 	ref := child.Parent
 	for ref != nil && !seen[ref.ReplyID] {
 		seen[ref.ReplyID] = true
-		a := r.conv(ref.ReplyID)
+		a := r.convKnown(ref.ReplyID)
 		if a == nil {
 			if ref.Kind != ParentConversation {
 				// A lead no hosted conversation answers: the external top.

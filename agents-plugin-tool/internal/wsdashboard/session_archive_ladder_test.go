@@ -45,6 +45,7 @@ func TestArchiveTierLadder(t *testing.T) {
 		{"live", func(f *archiveFacts) { f.Session.HeartbeatAt = now.Format(time.RFC3339) }, 5},
 		{"resident", func(f *archiveFacts) { f.Runtime.Resident = true }, 5},
 		{"exec", func(f *archiveFacts) { f.Runtime.ExecLive = 1 }, 5},
+		{"cron unverified", func(f *archiveFacts) { f.Runtime.CronUnverified = true }, 4},
 		{"cron held", func(f *archiveFacts) { f.Runtime.CronHeld = true }, 5},
 		{"cron scheduled", func(f *archiveFacts) { f.Runtime.CronScheduled = true }, 5},
 		{"turn", func(f *archiveFacts) { f.Runtime.TurnOpen = true }, 5},

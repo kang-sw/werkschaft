@@ -113,6 +113,15 @@ func (r *Runner) resident(replyID string) *conv {
 // conv is the open conversation replyID, rehydrating a parked child: for an
 // action that needs its loop.
 func (r *Runner) conv(replyID string) *conv {
+	if _, err := r.promoteUnknown(replyID); err != nil {
+		return nil
+	}
+	return r.convKnown(replyID)
+}
+
+// convKnown is for internal routing that may already hold a conversation lock.
+// It must never call the archive owner (which can call back into the runner).
+func (r *Runner) convKnown(replyID string) *conv {
 	r.mu.Lock()
 	c, parked := r.convs[replyID], r.parked[replyID]
 	r.mu.Unlock()

@@ -103,8 +103,17 @@ func (r *Runner) CompleteWorktreeHistoryPurge(worktree string) {
 }
 
 func (r *Runner) finishRetiredPiPurge(id string) {
-	if _, err := wsstate.Lstat(wsdashboard.SessionDir(r.opts.Dir, id)); !errors.Is(err, os.ErrNotExist) {
-		return
+	r.archiveHooksMu.RLock()
+	locate := r.archiveLocator
+	r.archiveHooksMu.RUnlock()
+	dirs := []string{wsdashboard.SessionDir(r.opts.Dir, id)}
+	if locate != nil {
+		dirs = append(dirs, locate(id)...)
+	}
+	for _, dir := range dirs {
+		if _, err := wsstate.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+			return
+		}
 	}
 	if err := r.piPurgeStore.FinishRetiredPiPurge(context.Background(), id); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: finish retired Pi deletion: %v\n", id, err)

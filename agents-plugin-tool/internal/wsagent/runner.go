@@ -471,6 +471,12 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	archiveHooksMu  sync.RWMutex
+	archivePromoter func(context.Context, string) (bool, error)
+	archiveLocator  func(string) []string
+	archiveAdoptMu  sync.Mutex
+	parkedWatchMu   sync.Mutex // serializes watch registration with synchronous archive detach
+
 	instance         string            // random per-runner launch identity, never a version
 	scratchRoots     map[string]string // immutable reply-id lineage; under mu
 	scratchCacheOnce sync.Once
