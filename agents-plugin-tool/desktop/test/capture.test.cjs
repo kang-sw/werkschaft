@@ -45,7 +45,7 @@ test('one capture at a time; a failed or empty capture is unavailable', async ()
   };
   const first = capturer.capture(contents, { rect: { x: 1, y: 2, width: 3, height: 4 } });
   assert.equal(capturer.busy(), true);
-  assert.deepEqual(await capturer.capture(contents, {}), { ok: false, error: 'busy' });
+  assert.deepEqual(await capturer.capture({ capturePage: () => { throw new Error('second sender must not capture'); } }, {}), { ok: false, error: 'busy' });
   release();
   assert.equal((await first).ok, true);
   assert.deepEqual(contents.rect, { x: 1, y: 2, width: 3, height: 4 });
