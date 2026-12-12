@@ -266,7 +266,7 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 	if err := loadSessionIndex(ctx, q, snap); err != nil {
 		return err
 	}
-	records, err := loadRecords(ctx, q)
+	records, err := loadRecordsWhere(ctx, q, activeArchiveFilter)
 	if err != nil {
 		return err
 	}
