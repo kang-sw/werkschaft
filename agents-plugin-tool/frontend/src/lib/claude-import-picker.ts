@@ -309,6 +309,9 @@ export function mount(
   pickerView.setAttribute("data-testid", "claude-import-picker-view");
 
   const toolbar = el(doc, "div", "ci-toolbar");
+  const searchWrap = el(doc, "label", "ci-search-wrap");
+  const searchIco = el(doc, "span", "ci-search-ico");
+  searchIco.setAttribute("aria-hidden", "true");
   const searchInput = el(doc, "input", "ci-search");
   searchInput.type = "search";
   searchInput.autocomplete = "off";
@@ -316,9 +319,11 @@ export function mount(
   searchInput.placeholder = t("js.claude_import.search_placeholder");
   searchInput.setAttribute("aria-label", t("js.claude_import.search_aria"));
   searchInput.setAttribute("data-testid", "claude-import-search");
+  searchWrap.appendChild(searchIco);
+  searchWrap.appendChild(searchInput);
   const matchCountEl = el(doc, "span", "ci-match-count");
   matchCountEl.setAttribute("data-testid", "claude-import-match-count");
-  toolbar.appendChild(searchInput);
+  toolbar.appendChild(searchWrap);
   toolbar.appendChild(matchCountEl);
   pickerView.appendChild(toolbar);
 
@@ -437,8 +442,8 @@ export function mount(
   progressFooter.appendChild(progressActions);
 
   progressView.appendChild(progressTitle);
-  progressView.appendChild(progressBarTrack);
   progressView.appendChild(stepListEl);
+  progressView.appendChild(progressBarTrack);
   progressView.appendChild(cancelNoticeEl);
   progressView.appendChild(jobErrorEl);
   progressView.appendChild(progressFooter);
@@ -450,7 +455,7 @@ export function mount(
   doneView.setAttribute("data-testid", "claude-import-done-view");
 
   const doneHead = el(doc, "div", "ci-done-hd");
-  doneHead.appendChild(el(doc, "h3", "ci-sub-title", t("js.claude_import.done_title")));
+  doneHead.appendChild(el(doc, "h3", "ci-sub-title ci-done-title", t("js.claude_import.done_title")));
   doneHead.appendChild(el(doc, "p", "ci-done-sub", t("js.claude_import.done_subtitle")));
   doneView.appendChild(doneHead);
 
@@ -464,6 +469,10 @@ export function mount(
 
   const doneFooter = el(doc, "footer", "ci-ft");
   const doneTargetBadge = el(doc, "div", "ci-target");
+  const doneTargetPrefix = el(doc, "span", "ci-target-lbl", t("js.claude_import.target_prefix"));
+  const doneTargetVal = el(doc, "span", "ci-target-val");
+  doneTargetBadge.appendChild(doneTargetPrefix);
+  doneTargetBadge.appendChild(doneTargetVal);
   const doneActions = el(doc, "div", "ci-ft-actions");
   const reviewBtn = el(doc, "button", "ci-btn ci-btn-ghost", t("js.claude_import.review_btn"));
   reviewBtn.type = "button";
@@ -579,6 +588,9 @@ export function mount(
     } else if (state.items.length === 0) {
       const empty = el(doc, "div", "ci-state ci-empty");
       empty.setAttribute("data-testid", "claude-import-empty");
+      const emptyIco = el(doc, "span", "ci-empty-icon");
+      emptyIco.setAttribute("aria-hidden", "true");
+      empty.appendChild(emptyIco);
       empty.appendChild(el(doc, "p", "ci-empty-title", t("js.claude_import.empty_title")));
       empty.appendChild(el(doc, "p", "ci-empty-desc", t("js.claude_import.empty_desc")));
       listEl.appendChild(empty);
@@ -623,6 +635,11 @@ export function mount(
         listEl.appendChild(row);
       }
     }
+
+    const isEmptyNoPreview =
+      !state.listLoading && !state.listError && state.items.length === 0 && !state.selection;
+    split.className = isEmptyNoPreview ? "ci-split is-empty" : "ci-split";
+    pager.hidden = !state.listLoading && state.items.length === 0;
 
     pagerInfoEl.textContent = t("js.claude_import.pager_info", state.page, totalPages);
     prevBtn.disabled = state.listLoading || state.page <= 1;
@@ -670,33 +687,32 @@ export function mount(
     const metaParts = [extractSessionIdPrefix(data.session_id), formatByteSize(data.size_bytes)].filter(Boolean);
     previewMetaEl.textContent = metaParts.join(" · ");
 
+    if (!data.turns || data.turns.length === 0) {
+      const empty = el(doc, "div", "ci-preview-state", t("js.claude_import.preview_empty"));
+      empty.setAttribute("data-testid", "claude-import-preview-empty");
+      previewBody.appendChild(empty);
+    } else {
+      const turnsWrap = el(doc, "div", "ci-turns");
+      turnsWrap.setAttribute("data-testid", "claude-import-preview-turns");
+      for (const turn of data.turns) {
+        const isUser = turn.role === "user";
+        const card = el(doc, "article", isUser ? "ci-turn ci-turn-user" : "ci-turn ci-turn-assistant");
+        card.setAttribute("data-role", turn.role);
+        const roleLabel = isUser
+          ? t("js.claude_import.role_user")
+          : t("js.claude_import.role_assistant");
+        card.appendChild(el(doc, "div", "ci-turn-role", roleLabel));
+        card.appendChild(el(doc, "div", "ci-turn-text", turn.text));
+        turnsWrap.appendChild(card);
+      }
+      previewBody.appendChild(turnsWrap);
+    }
+
     if (data.truncated_head) {
       const notice = el(doc, "div", "ci-preview-trunc", t("js.claude_import.preview_truncated"));
       notice.setAttribute("data-testid", "claude-import-preview-truncated");
       previewBody.appendChild(notice);
     }
-
-    if (!data.turns || data.turns.length === 0) {
-      const empty = el(doc, "div", "ci-preview-state", t("js.claude_import.preview_empty"));
-      empty.setAttribute("data-testid", "claude-import-preview-empty");
-      previewBody.appendChild(empty);
-      return;
-    }
-
-    const turnsWrap = el(doc, "div", "ci-turns");
-    turnsWrap.setAttribute("data-testid", "claude-import-preview-turns");
-    for (const turn of data.turns) {
-      const isUser = turn.role === "user";
-      const card = el(doc, "article", isUser ? "ci-turn ci-turn-user" : "ci-turn ci-turn-assistant");
-      card.setAttribute("data-role", turn.role);
-      const roleLabel = isUser
-        ? t("js.claude_import.role_user")
-        : t("js.claude_import.role_assistant");
-      card.appendChild(el(doc, "div", "ci-turn-role", roleLabel));
-      card.appendChild(el(doc, "div", "ci-turn-text", turn.text));
-      turnsWrap.appendChild(card);
-    }
-    previewBody.appendChild(turnsWrap);
   }
 
   function renderPickerFooter(): void {
@@ -812,8 +828,8 @@ export function mount(
       snapshotsBox.hidden = true;
     }
 
-    doneTargetBadge.textContent = state.detail
-      ? `${t("js.claude_import.target_prefix")}: ${buildTargetSummary(state.detail.launch, state.detail.targetLabel)}`
+    doneTargetVal.textContent = state.detail
+      ? buildTargetSummary(state.detail.launch, state.detail.targetLabel)
       : "";
     openSessionBtn.disabled = !state.job?.session_url;
   }
