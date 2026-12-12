@@ -135,8 +135,12 @@ func (m *Manager) historicalStart(spec LaunchSpec) (string, error) {
 	if value, ok := testHolderRuns.Load(m.opts.Dir); ok {
 		runs := value.(*testHolderRunSet)
 		started, startErr := processStartTime(cmd.Process.Pid)
+		ticks, ticksErr := processStartTicks(cmd.Process.Pid)
+		if ticksErr != nil {
+			startErr = ticksErr
+		}
 		runs.mu.Lock()
-		runs.runs = append(runs.runs, testHolderRun{pid: cmd.Process.Pid, started: started, startErr: startErr, done: done})
+		runs.runs = append(runs.runs, testHolderRun{pid: cmd.Process.Pid, started: started, ticks: ticks, startErr: startErr, done: done})
 		runs.mu.Unlock()
 	}
 	go func() {

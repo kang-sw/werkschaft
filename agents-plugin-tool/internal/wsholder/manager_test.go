@@ -120,13 +120,15 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 var testHolderRuns sync.Map // directory -> *testHolderRunSet
 
 type testHolderRunSet struct {
-	mu   sync.Mutex
-	runs []testHolderRun
+	waitSignal func(testing.TB, string, <-chan struct{})
+	mu         sync.Mutex
+	runs       []testHolderRun
 }
 
 type testHolderRun struct {
 	pid      int
 	started  time.Time
+	ticks    uint64
 	startErr error
 	done     <-chan struct{}
 }
@@ -144,9 +146,20 @@ func (runs *testHolderRunSet) cleanup(t *testing.T) {
 		}
 		// Use the real OS clock, independent of a manager's injected guard.
 		// Refuse a reused PID or an identity we could not establish at launch.
-		now, err := processStartTime(run.pid)
 		if processAlive(run.pid) {
-			if run.startErr != nil || err != nil || !now.Equal(run.started) {
+			// Linux wall-clock estimates move on each read; boot ticks are stable.
+			// Darwin and Windows expose fixed OS timestamps and zero boot ticks.
+			same := false
+			if run.startErr == nil {
+				if run.ticks != 0 {
+					ticks, err := processStartTicks(run.pid)
+					same = err == nil && ticks == run.ticks
+				} else {
+					now, err := processStartTime(run.pid)
+					same = err == nil && now.Equal(run.started)
+				}
+			}
+			if !same {
 				t.Errorf("refusing cleanup kill of holder %d: process identity unavailable or changed", run.pid)
 				continue
 			}
@@ -154,13 +167,24 @@ func (runs *testHolderRunSet) cleanup(t *testing.T) {
 				t.Errorf("kill test holder %d: %v", run.pid, err)
 			}
 		}
-		wstestutil.WaitSignal(t, fmt.Sprintf("test holder %d Wait completion", run.pid), run.done)
+		wait := runs.waitSignal
+		if wait == nil {
+			wait = wstestutil.WaitSignal
+		}
+		wait(t, fmt.Sprintf("test holder %d Wait completion", run.pid), run.done)
 	}
 }
 
 // testHoldersDir joins its known holder processes before TempDir deletion.
 func testHoldersDir(t *testing.T) string {
 	t.Helper()
+	// Other OSes cannot establish a safe kill identity (proc_other.go).
+	// Skip before launching anything rather than leak or kill an unknown PID.
+	switch runtime.GOOS {
+	case "linux", "darwin", "windows":
+	default:
+		t.Skip("test holder teardown requires readable OS process identity")
+	}
 	dir := filepath.Join(t.TempDir(), DirName)
 	runs := &testHolderRunSet{}
 	testHolderRuns.Store(dir, runs)
@@ -169,6 +193,28 @@ func testHoldersDir(t *testing.T) string {
 		runs.cleanup(t)
 	})
 	return dir
+}
+
+// Keep completion controlled until the cleanup asks to join it. Removing just
+// the join deterministically leaves joined false, regardless of scheduling.
+func TestTestHolderCleanupJoinsCompletion(t *testing.T) {
+	done := make(chan struct{})
+	joined := false
+	runs := &testHolderRunSet{
+		runs: []testHolderRun{{done: done}},
+		waitSignal: func(tb testing.TB, condition string, signal <-chan struct{}) {
+			if signal != done {
+				t.Fatal("cleanup joined a different process")
+			}
+			joined = true
+			close(done)
+			wstestutil.WaitSignal(tb, condition, signal)
+		},
+	}
+	runs.cleanup(t) // PID zero is already gone; completion remains controlled.
+	if !joined {
+		t.Fatal("cleanup returned without joining completion")
+	}
 }
 
 // The nested test runs all cleanup before we inspect its Wait signal and
