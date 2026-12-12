@@ -145,8 +145,15 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     return opts.statusText(code || "config_error");
   }
 
+  // Every write passes here; a row this page may not edit never sends one,
+  // whatever dispatched the event (a disabled control only stops real clicks).
+  function writable(key: string): boolean {
+    const entry = all().find((row) => row.key === key);
+    return !!entry && canEditInstructions(entry, opts.scope);
+  }
+
   async function mutate(change: InstructionChange, messageKey: string, block: HTMLElement, done?: () => void): Promise<void> {
-    if (busy) return;
+    if (busy || !writable(change.key)) return;
     busy = true;
     // Disabling the pressed control drops focus, so remember it first.
     const active = doc.activeElement instanceof HTMLElement && host.contains(doc.activeElement) ? doc.activeElement : null;
@@ -212,6 +219,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     const off = el("span", "hinstr-pill hinstr-off", tr("js.settings.hinstr.disabled"));
     off.hidden = !state.disabled;
     const toggle = btn("hinstr-switch", "", () => {
+      if (!editable) return;
       const patch = levelPatch(state, undefined, !state.disabled);
       if (patch) void mutate(setChange(entry.key, model, patch), id, block);
     });
@@ -226,7 +234,8 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     head.append(name, source, off, toggle);
 
     const text = el("textarea", "hinstr-text");
-    const draft = drafts.get(id);
+    // A read-only view shows the effective value; a Global draft waits for Global.
+    const draft = editable ? drafts.get(id) : undefined;
     text.value = draft ?? state.text;
     text.rows = Math.min(10, Math.max(3, text.value.split("\n").length));
     text.placeholder = tr("js.settings.hinstr.placeholder");
@@ -240,6 +249,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     const hint = el("span", "hint hinstr-status");
     hint.dataset.hinstrStatus = "1";
     const save = btn("btn pri save-btn", tr("js.settings.save"), () => {
+      if (!editable) return;
       const value = text.value;
       const patch = levelPatch(state, value);
       if (!patch) {
@@ -254,6 +264,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     save.dataset.hinstrAction = "save";
     const resetLabel = state.hasDefault ? "js.settings.hinstr.reset_default" : model === null ? "js.settings.hinstr.clear" : "js.settings.hinstr.remove";
     const reset = btn("btn hinstr-reset", tr(resetLabel), () => {
+      if (!editable) return;
       void mutate(resetChange(entry.key, model), id, block, () => drafts.delete(id));
     });
     reset.dataset.hinstrAction = "reset";
@@ -274,6 +285,10 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
       applyMessage(hint, message, pendingHint);
     }
     text.addEventListener("input", () => {
+      if (!editable) {
+        text.value = state.text;
+        return;
+      }
       if (text.value === state.text) drafts.delete(id);
       else drafts.set(id, text.value);
       messages.delete(id);
@@ -289,7 +304,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     const messageKey = addDraftKey(key);
     const form = el("form", "hinstr-add");
     form.dataset.hinstrAdd = "1";
-    const state = addDrafts.get(key) ?? { id: "", text: "" };
+    const state = (editable ? addDrafts.get(key) : undefined) ?? { id: "", text: "" };
     const idInput = el("input", "hinstr-model-input");
     idInput.type = "text";
     idInput.spellcheck = false;
@@ -329,6 +344,11 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
       applyMessage(hint, messages.get(messageKey), fallback);
     }
     function remember(): void {
+      if (!editable) {
+        idInput.value = "";
+        text.value = "";
+        return;
+      }
       messages.delete(messageKey);
       if (idInput.value || text.value) addDrafts.set(key, { id: idInput.value, text: text.value });
       else addDrafts.delete(key);
@@ -338,6 +358,7 @@ export function renderHarnessInstructions(opts: HarnessInstructionsOptions): Har
     text.addEventListener("input", remember);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (!editable) return;
       refresh();
       if (submit.disabled) return;
       const id = idInput.value;

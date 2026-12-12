@@ -444,6 +444,13 @@
   width: 24px;
   padding: 0;
 }
+/* A short strip with the instruction chip folds the parent jump to its arrow
+   (dashboard.css); here it takes the flat 26px icon-button square of the
+   strip's other handles. */
+:root[data-shell] .dwrap > .top.tch:has(.tph-chips > .instr-chip) .tph-parent {
+  width: 26px;
+  padding: 0;
+}
 @media (max-width: 1260px) {
   :root[data-shell] .dwrap > .top .tph-id .tph-r1 {
     display: none;

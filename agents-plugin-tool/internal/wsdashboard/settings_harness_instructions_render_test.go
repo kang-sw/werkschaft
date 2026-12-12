@@ -44,17 +44,26 @@ func (a *instructionStatusAgents) set(replyID string, status InstructionStatus) 
 	a.status[replyID] = status
 }
 
-var instructionChipPattern = regexp.MustCompile(`<span class="chip instr-chip" data-instruction-status="([^"]*)" title="([^"]*)">([^<]*)</span>`)
+// The chip carries its localized caption (the accessible text) and an
+// aria-hidden level glyph that only the short header strip shows.
+var instructionChipPattern = regexp.MustCompile(`<span class="chip instr-chip" data-instruction-status="([^"]*)" title="([^"]*)"><span class="instr-tx">([^<]*)</span><span class="instr-gl" aria-hidden="true">([^<]*)</span></span>`)
 
-type instructionChip struct{ status, title, label string }
+type instructionChip struct{ status, title, label, glyph string }
 
 // instructionChips returns every instruction chip in markup, unescaped.
 func instructionChips(markup string) []instructionChip {
 	var chips []instructionChip
 	for _, m := range instructionChipPattern.FindAllStringSubmatch(markup, -1) {
-		chips = append(chips, instructionChip{html.UnescapeString(m[1]), html.UnescapeString(m[2]), html.UnescapeString(m[3])})
+		chips = append(chips, instructionChip{html.UnescapeString(m[1]), html.UnescapeString(m[2]), html.UnescapeString(m[3]), html.UnescapeString(m[4])})
 	}
 	return chips
+}
+
+// instructionGlyphs names each status's level on the short strip: H for the
+// harness level, M for the model level, both, a check, or a question mark.
+var instructionGlyphs = map[InstructionStatus]string{
+	InstructionsCurrent: "✓", InstructionsUnknown: "?", InstructionsPendingHarness: "H",
+	InstructionsPendingModel: "M", InstructionsPendingBoth: "H+M",
 }
 
 // instructionStatuses lists every rendered status with its label and title
@@ -83,7 +92,7 @@ func assertInstructionChip(t *testing.T, label, markup string, status Instructio
 		t.Fatalf("%s: want one instruction chip, got %+v", label, chips)
 	}
 	got := chips[0]
-	want := instructionChip{string(status), wsi18n.T("en", tipKey), wsi18n.T("en", labelKey)}
+	want := instructionChip{string(status), wsi18n.T("en", tipKey), wsi18n.T("en", labelKey), instructionGlyphs[status]}
 	if got != want {
 		t.Fatalf("%s: chip %+v, want %+v", label, got, want)
 	}
@@ -118,7 +127,7 @@ func TestInstructionChipTemplateStatuses(t *testing.T) {
 		}
 		view.InstructionStatus = "future_status"
 		chips := instructionChips(renderDashboardTemplate(t, "r-head", view))
-		if len(chips) != 1 || chips[0].label != wsi18n.T("en", "head.instructions.unknown") || chips[0].title != wsi18n.T("en", "head.instructions.unknown.title") {
+		if len(chips) != 1 || chips[0].label != wsi18n.T("en", "head.instructions.unknown") || chips[0].title != wsi18n.T("en", "head.instructions.unknown.title") || chips[0].glyph != "?" {
 			t.Fatalf("%s unrecognized status must read as unknown: %+v", role, chips)
 		}
 	}

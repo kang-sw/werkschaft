@@ -336,6 +336,106 @@ function applyChange(kind, body) {
     assert.equal(await text('codex', slashModel).inputValue(), 'Slash model v2.', 'other scope shows the Global value');
     assert.match(await level('codex', null).locator('[data-hinstr-status]').textContent(), /Read-only/);
     await shot(card(), 'en-repo-readonly');
+    // Every read-only control stays inert even when a script re-enables it or
+    // dispatches the event itself, on an overridden level (Claude) and a clean
+    // shipped one (Codex), and the add form never submits. The card calls
+    // fetch and sets aria-busy synchronously inside the dispatch, so a fetch
+    // spy read right after each attempt is the boundary that proves no write
+    // started; the route count below re-checks it on the wire.
+    assert.deepEqual(await attrs('claude', null), { source: 'global', disabled: 'false', model: '' });
+    assert.deepEqual(await attrs('codex', null), { source: 'default', disabled: 'false', model: '' });
+    const attempts = await card().evaluate(host => {
+      const win = host.ownerDocument.defaultView;
+      const original = win.fetch;
+      const calls = [];
+      win.fetch = function (input, init) {
+        calls.push(String(input && input.url || input) + ' ' + (init && init.method || 'GET'));
+        return original.apply(this, arguments);
+      };
+      const submits = [];
+      const watch = event => submits.push(event.defaultPrevented);
+      win.addEventListener('submit', watch);
+      const log = [];
+      const check = name => log.push({ name, calls: calls.length, busy: host.hasAttribute('aria-busy') });
+      const levelOf = (harness, model) => host.querySelector('article[data-hinstr-harness="' + harness + '"] ' +
+        (model ? '[data-hinstr-level=model][data-hinstr-model="' + model + '"]' : '[data-hinstr-level=harness]'));
+      const values = {};
+      try {
+        for (const [harness, model] of [['claude', null], ['claude', 'claude-opus-5-5'], ['codex', null]]) {
+          const name = harness + (model ? '/' + model : '');
+          const q = selector => levelOf(harness, model).querySelector(selector);
+          for (const action of ['toggle', 'reset', 'save']) {
+            q('[data-hinstr-action=' + action + ']').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            check(name + ' ' + action + ' dispatched');
+            const node = q('[data-hinstr-action=' + action + ']');
+            const was = { hidden: node.hidden, disabled: node.disabled };
+            node.hidden = false;
+            node.disabled = false;
+            node.click();
+            check(name + ' ' + action + ' re-enabled click');
+            Object.assign(node, was);
+          }
+          const text = q('textarea[data-hinstr-text]');
+          const before = text.value;
+          text.value = 'read-only edit attempt';
+          text.dispatchEvent(new Event('input', { bubbles: true }));
+          values[name] = { before, after: q('textarea[data-hinstr-text]').value, saveHidden: q('[data-hinstr-action=save]').hidden };
+          check(name + ' text input');
+          const save = q('[data-hinstr-action=save]');
+          save.hidden = false;
+          save.disabled = false;
+          save.click();
+          check(name + ' save after input');
+        }
+        const form = host.querySelector('article[data-hinstr-harness="claude"] [data-hinstr-add]');
+        const id = form.querySelector('[data-hinstr-model-id]');
+        const addText = form.querySelector('[data-hinstr-add-text]');
+        id.value = 'gpt-ro';
+        id.dispatchEvent(new Event('input', { bubbles: true }));
+        addText.value = 'read-only add';
+        addText.dispatchEvent(new Event('input', { bubbles: true }));
+        values.add = { id: id.value, text: addText.value };
+        check('add inputs');
+        id.value = 'gpt-ro';
+        addText.value = 'read-only add';
+        const submit = form.querySelector('[data-hinstr-action=add]');
+        submit.disabled = false;
+        submit.click();
+        check('add re-enabled click');
+        form.requestSubmit();
+        check('add requestSubmit');
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        check('add submit event');
+      } catch (error) {
+        win.fetch = original;
+        win.removeEventListener('submit', watch);
+        throw error;
+      }
+      // The spy stays for the keyboard attempt below.
+      win.__hinstrSpy = { calls, submits, restore: () => { win.fetch = original; win.removeEventListener('submit', watch); } };
+      return { log, values, submits: submits.slice(), calls: calls.slice() };
+    });
+    // Keyboard implicit submission from the read-only model ID field, whose
+    // default button the attempts above left enabled.
+    await card().locator('article[data-hinstr-harness="claude"] [data-hinstr-model-id]').press('Enter');
+    const keyboard = await card().evaluate(host => {
+      const spy = host.ownerDocument.defaultView.__hinstrSpy;
+      spy.restore();
+      return { calls: spy.calls.slice(), submits: spy.submits.slice(), busy: host.hasAttribute('aria-busy') };
+    });
+    assert.deepEqual(keyboard, { calls: [], submits: [...attempts.submits, true], busy: false }, 'Enter in the read-only add form submits nothing');
+    for (const entry of attempts.log) assert.deepEqual(entry, { name: entry.name, calls: 0, busy: false }, 'read-only attempt sent nothing: ' + entry.name);
+    assert.equal(attempts.log.length, 3 * 8 + 4);
+    for (const [name, value] of Object.entries(attempts.values).filter(([name]) => name !== 'add')) {
+      assert.equal(value.after, value.before, name + ': a read-only text input is reverted');
+      assert.equal(value.saveHidden, true, name + ': no draft Save appears');
+    }
+    assert.deepEqual(attempts.values.add, { id: '', text: '' }, 'read-only add form keeps no draft');
+    assert.ok(attempts.submits.length >= 3 && attempts.submits.every(Boolean), 'every add submit was prevented: ' + JSON.stringify(attempts.submits));
+    assert.deepEqual(attempts.calls, []);
+    assert.equal(await card().getAttribute('data-hinstr-scope'), 'repo', 'attempts kept the read-only page');
+    assert.equal(await text('claude', null).inputValue(), 'Claude harness note.');
+    assert.equal(await text('codex', null).inputValue(), codexSeed);
     await card().locator('[data-hinstr-open-global]').click();
     await card().locator('[data-hinstr-open-global]').waitFor({ state: 'detached' });
     await frame().locator('[data-settings-harness-instructions][data-hinstr-scope=global]').waitFor();
@@ -349,6 +449,8 @@ function applyChange(kind, body) {
       current: 'Instructions current', unknown: 'Instructions unknown', pending_harness: 'Harness pending',
       pending_model: 'Model pending', pending_both: 'Harness + model pending',
     };
+    // The short strip's language-neutral level glyphs; the caption stays the accessible text.
+    const chipGlyphs = { current: '✓', unknown: '?', pending_harness: 'H', pending_model: 'M', pending_both: 'H+M' };
     const geometry = () => page.evaluate(() => {
       const top = document.querySelector('.dwrap > .top');
       const chip = top && top.querySelector('.tph-chips .chip.instr-chip');
@@ -375,20 +477,35 @@ function applyChange(kind, body) {
       };
       const c = box(chip);
       const cv = clipBox(chip);
+      const cls = hit => hit ? (hit.className && hit.className.baseVal !== undefined ? hit.className.baseVal || '(svg)' : hit.className || hit.tagName) : null;
       // Hit testing: the chip itself must answer at its left edge, centre and right edge.
       const y = (c.t + c.b) / 2;
       const misses = [c.l + 3, (c.l + c.r) / 2, c.r - 3].map(x => {
         const hit = x >= 0 && x < innerWidth ? document.elementFromPoint(x, y) : null;
-        return hit && chip.contains(hit) ? null : { x: Math.round(x), hit: hit ? (hit.className && hit.className.baseVal !== undefined ? hit.className.baseVal || '(svg)' : hit.className || hit.tagName) : null };
+        return hit && chip.contains(hit) ? null : { x: Math.round(x), hit: cls(hit) };
       }).filter(Boolean);
+      // A control answers at its centre and is not clipped by an ancestor.
+      const reach = node => {
+        if (!node || !shown(node)) return null;
+        const b = box(node), v = clipBox(node);
+        const hit = document.elementFromPoint((b.l + b.r) / 2, (b.t + b.b) / 2);
+        return { box: b, visibleFraction: b.w * b.h > 0 ? (v.w * v.h) / (b.w * b.h) : 0, hit: hit && node.contains(hit) ? null : cls(hit) };
+      };
+      const caption = chip.querySelector('.instr-tx'), glyph = chip.querySelector('.instr-gl');
+      const parentPill = top.querySelector('.tph-parent');
       const name = top.querySelector('.tph-id .snm') || top.querySelector('.snm');
       const hits = others.map(node => ({ cls: node.className && node.className.baseVal !== undefined ? node.className.baseVal : node.className, b: box(node) }))
         .filter(item => item.b.l < c.r - 0.5 && item.b.r > c.l + 0.5 && item.b.t < c.b - 0.5 && item.b.b > c.t + 0.5);
       return {
-        chip: { status: chip.dataset.instructionStatus, text: chip.textContent, title: chip.title, visible: shown(chip), box: c,
+        chip: { status: chip.dataset.instructionStatus, text: caption ? caption.textContent : null, title: chip.title, visible: shown(chip), box: c,
+          glyph: glyph ? glyph.textContent : null, glyphAriaHidden: glyph ? glyph.getAttribute('aria-hidden') : null,
+          glyphShown: !!glyph && shown(glyph), captionShown: !!caption && caption.getBoundingClientRect().width > 2,
           clipped: chip.scrollWidth > chip.clientWidth + 0.5,
           visibleFraction: c.w > 0 ? (cv.w * cv.h) / (c.w * c.h) : 0, misses },
         name: name ? { text: name.textContent, visibleWidth: clipBox(name).w } : null,
+        rename: reach(top.querySelector('.tph-id .sren')),
+        id: box(top.querySelector('.tph-id')),
+        parent: parentPill ? { ...reach(parentPill), title: parentPill.title, name: parentPill.querySelector('.tph-pn').textContent } : null,
         tch: top.classList.contains('tch'), vw: innerWidth, hits,
       };
     });
@@ -416,6 +533,18 @@ function applyChange(kind, body) {
         assert.ok(g.chip, label + ': chip present');
         assert.equal(g.chip.status, status, label);
         assert.equal(g.chip.text, chipLabels[status], label + ' text');
+        assert.equal(g.chip.glyph, chipGlyphs[status], label + ' glyph');
+        assert.equal(g.chip.glyphAriaHidden, 'true', label + ': glyph hidden from assistive tech');
+        assert.ok(g.chip.title.length > g.chip.text.length, label + ': tooltip keeps the full explanation');
+        // Full caption on wide desktop (a short strip there hides the other
+        // chips instead); the level glyph on a short strip at 1260px or less.
+        const compact = g.tch && width <= 1260;
+        assert.equal(g.chip.captionShown, !compact, label + ': caption shown unless the narrow strip runs short');
+        assert.equal(g.chip.glyphShown, compact, label + ': glyph shown iff the narrow strip runs short');
+        if (width === 1440) assert.ok(g.chip.captionShown && !g.chip.glyphShown, label + ': wide desktop keeps full captions');
+        const aria = await page.locator('.dwrap > .top .tph-chips .chip.instr-chip').ariaSnapshot();
+        assert.ok(aria.includes(chipLabels[status]) && !aria.replace(chipLabels[status], '').includes(chipGlyphs[status]),
+          label + ': accessible text is the full caption ' + JSON.stringify(aria));
         assert.ok(g.chip.visible, label + ': chip visible' + (g.tch ? ' on the short strip' : ''));
         assert.ok(!g.chip.clipped, label + ': chip text unclipped');
         assert.ok(g.chip.box.l >= 0 && g.chip.box.r <= g.vw + 0.5, label + ': chip inside the viewport ' + JSON.stringify(g.chip.box));
@@ -427,6 +556,18 @@ function applyChange(kind, body) {
         if (g.chip.visibleFraction < 0.99) defect.visibleFraction = Math.round(g.chip.visibleFraction * 100) / 100;
         if (g.chip.misses.length) defect.misses = g.chip.misses;
         if (!g.name || g.name.visibleWidth < 24) defect.nameVisibleWidth = g.name ? Math.round(g.name.visibleWidth) : null;
+        // The rename pencil stays whole and clickable beside the name.
+        if (!g.rename || g.rename.visibleFraction < 0.99 || g.rename.hit) defect.rename = g.rename && { visibleFraction: Math.round(g.rename.visibleFraction * 100) / 100, hit: g.rename.hit };
+        if (index === 1) {
+          // The child's parent jump: whole, a 24px+ hit target left of the identity, and named.
+          const p = g.parent;
+          if (!p || !p.box || p.visibleFraction < 0.99 || p.hit || p.box.w < 24 || p.box.h < 24 || p.box.r > g.id.l + 0.5) {
+            defect.parent = p && { box: p.box, visibleFraction: Math.round(p.visibleFraction * 100) / 100, hit: p.hit };
+          }
+          assert.ok(p && p.name && p.title.includes(p.name), label + ': parent tooltip names the parent');
+          const parentAria = await page.locator('.dwrap > .top .tph-parent').ariaSnapshot();
+          assert.ok(parentAria.includes(p.name), label + ': parent jump keeps its accessible name ' + JSON.stringify(parentAria));
+        }
         if (Object.keys(defect).length) collisions.push({ label, tch: g.tch, chip: g.chip.box, ...defect });
         if (width === 480) assert.ok(g.tch, label + ': short strip reached');
         chipReport.push({ status, width, tch: g.tch, box: g.chip.box });
@@ -457,7 +598,7 @@ function applyChange(kind, body) {
     await koPage.setViewportSize({ width: 480, height: 720 });
     await koPage.goto(base + '/s/' + sessions[0]);
     await koPage.locator('.dwrap > .top .tph-chips .chip.instr-chip').waitFor();
-    const koChip = await koPage.locator('.dwrap > .top .tph-chips .chip.instr-chip').textContent();
+    const koChip = await koPage.locator('.dwrap > .top .tph-chips .chip.instr-chip .instr-tx').textContent();
     assert.match(koChip, /[가-힣]/, 'Korean chip label');
     await shot(koPage, 'ko-chip-pending_both-480', { clip: { x: 0, y: 0, width: 480, height: 56 } });
     await ko.close();
