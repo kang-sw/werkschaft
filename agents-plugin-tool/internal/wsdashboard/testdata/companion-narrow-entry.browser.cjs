@@ -336,7 +336,8 @@ const POS_KEY = 'ws.companion.launcher.position';
     // 3. Drag cancellation (Escape), cross-divider drag into left column,
     // click suppression, 4-direction popup placement, temporary clamp, reload persistence & keyboard reset.
     const splitOrigin = (await probe()).entryBox;
-    // Escape cancels mid-drag without saving or opening popup
+    // Escape cancels mid-drag without saving or opening popup (far drag AND short drag
+    // staying inside the 44x44 button with delayed release over the restored button).
     await page.mouse.move(splitOrigin.left + 22, splitOrigin.top + 22);
     await page.mouse.down();
     await page.mouse.move(140, 260, { steps: 6 });
@@ -348,6 +349,22 @@ const POS_KEY = 'ws.companion.launcher.position';
       'Escape restores launcher to its pre-drag origin');
     assert.equal(afterEscape.popupOpen, false, 'cancelled drag never opens popup');
     assert.equal(afterEscape.storedPos, null, 'cancelled drag writes no storage');
+
+    // Short 8px horizontal drag inside the button -> Escape -> wait 80ms -> release over restored button
+    await page.mouse.move(splitOrigin.left + 22, splitOrigin.top + 22);
+    await page.mouse.down();
+    await page.mouse.move(splitOrigin.left + 30, splitOrigin.top + 22, { steps: 3 });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(80);
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const afterShortEscape = await probe();
+    assert.ok(Math.abs(afterShortEscape.entryBox.left - splitOrigin.left) <= 2 && Math.abs(afterShortEscape.entryBox.top - splitOrigin.top) <= 2,
+      'short Escape restores launcher to origin');
+    assert.equal(afterShortEscape.popupOpen, false, 'short Escape + delayed release over restored button never toggles popup');
+    assert.equal(afterShortEscape.storedPos, null, 'short Escape writes no storage');
+    // Subsequent clean click still opens and closes Messenger normally
+    await openAndClose('1280x800 after short Escape');
 
     // Drag across two-column divider into the left column (clear of fixed bars)
     const draggedLeft = await dragLauncherTo(140, 260);

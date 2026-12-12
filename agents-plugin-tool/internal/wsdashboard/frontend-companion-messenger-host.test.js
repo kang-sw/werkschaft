@@ -70,7 +70,7 @@ function loadHost({ width = 1280, height = 800, media = mediaFixture(), brain } 
   C.reflex.onBrainState = () => { spy.reflexBrain++; };
   C.messengerPresence = { set(v) { spy.presence.push(!!v); } };
   const mutate = () => observers.filter(o => !o.off).forEach(o => o.fn([]));
-  return { doc, win, C, M, fetches, spy, media, mutate, observers };
+  return { doc, win, C, M, fetches, spy, media, mutate, observers, ctx: context };
 }
 
 // ---------------------------------------------------------------------------
@@ -493,6 +493,85 @@ test("messenger host: dragging the floating launcher suppresses click toggle whi
   assert.equal(store.has("ws.companion.launcher.position"), false, "Home clears saved position");
 
   host.dispose();
+});
+
+test("leaving floating mode disconnects frame observers and releases frame load listeners until re-entry", async () => {
+  const h = loadHost();
+  railFixture(h.doc);
+  const moEvents = [];
+  const roEvents = [];
+  const loadListeners = [];
+
+  const innerGrid = {
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 720, width: 1200, height: 720 })
+  };
+  const innerComposer = {
+    getBoundingClientRect: () => ({ left: 16, top: 650, right: 500, bottom: 710, width: 484, height: 60 })
+  };
+  const innerDoc = {
+    defaultView: { getComputedStyle: () => ({ display: "block", visibility: "visible" }) },
+    getElementById(id) {
+      if (id === "grid") return innerGrid;
+      return null;
+    },
+    querySelector(sel) {
+      if (sel === "#grid") return innerGrid;
+      if (sel.includes(".composer") || sel.includes("#composer")) return innerComposer;
+      return null;
+    }
+  };
+  const activeFrame = {
+    className: "sframe on",
+    contentDocument: innerDoc,
+    ownerDocument: { defaultView: { getComputedStyle: () => ({ display: "block", visibility: "visible" }) } },
+    getBoundingClientRect: () => ({ left: 0, top: 44, right: 1280, bottom: 774, width: 1280, height: 730 }),
+    addEventListener(type, fn) { if (type === "load") loadListeners.push(fn); },
+    removeEventListener(type, fn) {
+      if (type === "load") {
+        const idx = loadListeners.indexOf(fn);
+        if (idx >= 0) loadListeners.splice(idx, 1);
+      }
+    }
+  };
+  const origQuerySelector = typeof h.doc.querySelector === "function" ? h.doc.querySelector.bind(h.doc) : () => null;
+  h.doc.querySelector = sel => (sel === ".sframe.on" ? activeFrame : origQuerySelector(sel));
+
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; }
+    observe(target) { this.targets.push(target); moEvents.push({ op: "observe", target }); }
+    disconnect() { moEvents.push({ op: "disconnect", targets: [...this.targets] }); this.targets = []; }
+  }
+  class FakeResizeObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; }
+    observe(target) { this.targets.push(target); roEvents.push({ op: "observe", target }); }
+    disconnect() { roEvents.push({ op: "disconnect", targets: [...this.targets] }); this.targets = []; }
+  }
+  h.ctx.MutationObserver = FakeMutationObserver;
+  h.ctx.ResizeObserver = FakeResizeObserver;
+
+  const entry = h.C.messengerEntry({ doc: h.doc, onToggle() {} });
+  entry.refresh();
+  assert.equal(entry.place(), "float", "starts floating");
+  assert.equal(loadListeners.length, 1, "active frame load listener attached in float");
+  assert.ok(moEvents.some(e => e.op === "observe" && e.target === innerGrid), "inner grid MutationObserver attached in float");
+  assert.ok(roEvents.some(e => e.op === "observe" && e.target === innerComposer), "inner composer ResizeObserver attached in float");
+
+  // Transition float -> rail (e.g. Home rail or wide dock): frame watch must disconnect immediately.
+  h.doc.documentElement.setAttribute("data-home-rail", "1");
+  entry.refresh();
+  assert.equal(entry.place(), "rail", "docked in rail");
+  assert.equal(loadListeners.length, 0, "frame load listener released when leaving float");
+  assert.ok(moEvents.some(e => e.op === "disconnect" && e.targets.includes(innerGrid)), "inner MutationObserver disconnected on exit from float");
+  assert.ok(roEvents.some(e => e.op === "disconnect" && e.targets.includes(innerComposer)), "inner ResizeObserver disconnected on exit from float");
+
+  // Re-entering float reattaches frame observers cleanly.
+  h.doc.documentElement.removeAttribute("data-home-rail");
+  entry.refresh();
+  assert.equal(entry.place(), "float", "back to float");
+  assert.equal(loadListeners.length, 1, "frame load listener reattached on float re-entry");
+
+  entry.dispose();
+  assert.equal(loadListeners.length, 0, "frame load listener released on dispose");
 });
 
 test("shCompanionConfigure propagates messengerTheme live on mount and config updates", () => {

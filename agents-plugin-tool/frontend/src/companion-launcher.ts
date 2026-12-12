@@ -777,10 +777,18 @@ export function createDragController(opts: DragControllerOptions): DragControlle
   let guardCleanup: (() => void) | null = null;
   let suppressClick = false;
   let suppressTimer: ReturnType<typeof setTimeout> | null = null;
+  let suppressReleaseCleanup: (() => void) | null = null;
   let disposed = false;
+
+  function clearSuppressRelease(): void {
+    const fn = suppressReleaseCleanup;
+    suppressReleaseCleanup = null;
+    if (fn) fn();
+  }
 
   function clearSuppress(): void {
     suppressClick = false;
+    clearSuppressRelease();
     if (suppressTimer !== null) {
       cancelMicroClear(suppressTimer);
       suppressTimer = null;
@@ -794,6 +802,27 @@ export function createDragController(opts: DragControllerOptions): DragControlle
       suppressTimer = null;
       suppressClick = false;
     });
+  }
+
+  // Keep click suppression armed across a cancelled drag until the initiating
+  // pointer actually releases (so Escape + delayed mouseup over the restored
+  // button cannot toggle the popup). Fresh pointerdown, keyboard activation, or
+  // disposal clear the guard immediately.
+  function armSuppressUntilRelease(pointerId: number | null): void {
+    clearSuppress();
+    suppressClick = true;
+    const onRelease = (raw: unknown): void => {
+      const pe = raw as DragPointerEventLike;
+      if (pointerId !== null && pe?.pointerId !== undefined && pe.pointerId !== pointerId) return;
+      clearSuppressRelease();
+      if (suppressClick) armSuppress();
+    };
+    opts.doc.addEventListener("pointerup", onRelease, true);
+    opts.doc.addEventListener("pointercancel", onRelease, true);
+    suppressReleaseCleanup = () => {
+      opts.doc.removeEventListener("pointerup", onRelease, true);
+      opts.doc.removeEventListener("pointercancel", onRelease, true);
+    };
   }
 
   function apply(point: LauncherPoint, bounds: ContentBounds, force = false): void {
@@ -832,7 +861,7 @@ export function createDragController(opts: DragControllerOptions): DragControlle
     return next;
   }
 
-  function finishDrag(commit: boolean, restoreOnCancel = true): void {
+  function finishDrag(commit: boolean, restoreOnCancel = true, releasePending = false): void {
     const d = drag;
     if (!d) return;
     drag = null;
@@ -856,7 +885,8 @@ export function createDragController(opts: DragControllerOptions): DragControlle
     }
 
     if (!commit && d.moved) {
-      armSuppress();
+      if (releasePending) armSuppressUntilRelease(d.pointerId);
+      else armSuppress();
       if (restoreOnCancel) {
         const restored = clampPoint(d.origin, currentBounds);
         apply(restored, currentBounds, true);
@@ -874,13 +904,13 @@ export function createDragController(opts: DragControllerOptions): DragControlle
     currentSafeArea = measured.popupSafeArea;
 
     if (!opts.isFloating()) {
-      if (drag) finishDrag(false, false);
+      if (drag) finishDrag(false, false, true);
       lastAppliedKey = "";
       return getState();
     }
 
     if (drag && layoutChanged) {
-      finishDrag(false, false);
+      finishDrag(false, false, true);
     }
 
     if (drag && drag.moved) {
@@ -962,21 +992,21 @@ export function createDragController(opts: DragControllerOptions): DragControlle
       if (!matchesPointer(raw)) return;
       active.lastX = raw.clientX;
       active.lastY = raw.clientY;
-      finishDrag(true, false);
+      finishDrag(true, false, false);
     };
 
     const onCancel = (raw: unknown): void => {
       if (!matchesPointer(raw)) return;
-      finishDrag(false, true);
+      finishDrag(false, true, false);
     };
 
     const onLostCapture = (raw: unknown): void => {
       if (!matchesPointer(raw)) return;
-      finishDrag(false, true);
+      finishDrag(false, true, true);
     };
 
     const onBlur = (): void => {
-      finishDrag(false, true);
+      finishDrag(false, true, true);
     };
 
     const onKey = (raw: unknown): void => {
@@ -986,7 +1016,7 @@ export function createDragController(opts: DragControllerOptions): DragControlle
         ke.preventDefault?.();
         ke.stopPropagation?.();
       }
-      finishDrag(false, true);
+      finishDrag(false, true, true);
     };
 
     opts.doc.addEventListener("pointermove", onMove, true);
@@ -1027,12 +1057,12 @@ export function createDragController(opts: DragControllerOptions): DragControlle
         event.preventDefault?.();
         event.stopPropagation?.();
       }
-      finishDrag(false, true);
+      finishDrag(false, true, true);
       return true;
     }
     if (event.key === "Home") {
       event.preventDefault?.();
-      if (drag) finishDrag(false, false);
+      if (drag) finishDrag(false, false, true);
       resetLayout(currentLayout);
       return true;
     }
@@ -1058,7 +1088,7 @@ export function createDragController(opts: DragControllerOptions): DragControlle
     }
 
     event.preventDefault?.();
-    if (drag) finishDrag(false, false);
+    if (drag) finishDrag(false, false, true);
     sync();
     const next = clampPoint({ x: currentPoint.x + dx, y: currentPoint.y + dy }, currentBounds);
     if (next.x === currentPoint.x && next.y === currentPoint.y && currentIsCustom) {
@@ -1098,7 +1128,7 @@ export function createDragController(opts: DragControllerOptions): DragControlle
       return true;
     },
     cancel(restore = true) {
-      finishDrag(false, restore);
+      finishDrag(false, restore, true);
       if (!restore) lastAppliedKey = "";
     },
     resetLayout,

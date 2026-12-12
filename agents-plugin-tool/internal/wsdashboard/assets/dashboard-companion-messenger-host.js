@@ -313,6 +313,7 @@
       const changed = next !== place;
       if (changed && place === "float") {
         dragController?.cancel(false);
+        clearFrameWatch();
         clearFloatStyle();
       }
       if (next === "rail") claim(railEls());

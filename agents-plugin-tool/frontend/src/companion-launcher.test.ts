@@ -471,14 +471,72 @@ test("cancellation via Escape, pointercancel, lostpointercapture, blur, and tear
 
     assert.equal(h.ctrl.isDragging(), false, sc.name + ": drag ended");
     assert.equal(storage.writes, 0, sc.name + ": nothing saved on cancel");
-    assert.equal(h.doc.listenerCount(), 0, sc.name + ": doc listeners released");
     assert.equal(h.win.listenerCount(), 0, sc.name + ": win listeners released");
     assert.equal(h.button.listenerCount(), 0, sc.name + ": button listeners released");
+    if (sc.name === "pointercancel") {
+      assert.equal(h.doc.listenerCount(), 0, sc.name + ": doc listeners released immediately");
+    } else {
+      // Mid-drag cancellation while pointer is still held keeps only the release
+      // cleanup guard until the initiating pointer actually releases.
+      h.flushMicro();
+      assert.equal(h.ctrl.isDragging(), false);
+      h.doc.dispatch("pointerup", { pointerId: 7, clientX: origin.x + 10, clientY: origin.y + 10 });
+      assert.equal(h.doc.listenerCount(), 0, sc.name + ": release guard cleaned up after pointerup");
+    }
     if (sc.name !== "docking teardown" && sc.name !== "layout change teardown") {
       assert.deepEqual(h.ctrl.getState().point, origin, sc.name + ": origin restored");
     }
     assert.equal(h.ctrl.getState().preferred.split, undefined, sc.name + ": preferred untouched");
+    assert.equal(h.ctrl.shouldSuppressClick(), true, sc.name + ": trailing click suppressed");
+    h.ctrl.dispose();
   }
+});
+
+test("short drag cancelled with Escape suppresses delayed pointerup click over restored button and clears for new activation", () => {
+  const h = makeHarness();
+  const origin = h.ctrl.sync().point;
+  const storage = h.storage as MemoryStorage;
+
+  // Start at button center, move 8px horizontally (crosses 6px threshold, stays over button), press Escape.
+  const cx = origin.x + 22;
+  const cy = origin.y + 22;
+  h.ctrl.handlePointerDown({ pointerId: 11, button: 0, clientX: cx, clientY: cy });
+  h.doc.dispatch("pointermove", { pointerId: 11, clientX: cx + 8, clientY: cy });
+  h.flushRaf();
+  assert.equal(h.ctrl.isDragging(), true);
+
+  h.doc.dispatch("keydown", { key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.equal(h.ctrl.isDragging(), false);
+  assert.deepEqual(h.ctrl.getState().point, origin, "button restored under still-held pointer");
+  assert.equal(storage.writes, 0);
+
+  // Multiple timer turns elapse while pointer is still held down -> suppression must remain armed.
+  h.flushMicro();
+  h.flushMicro();
+
+  // Pointer finally releases over the restored button -> native click is still suppressed.
+  h.doc.dispatch("pointerup", { pointerId: 11, clientX: cx + 8, clientY: cy });
+  assert.equal(h.doc.listenerCount(), 0, "release listeners removed on pointerup");
+  assert.equal(h.ctrl.shouldSuppressClick(), true, "delayed pointerup click is suppressed");
+  assert.equal(h.ctrl.shouldSuppressClick(), false, "next click is allowed");
+
+  // If pointer releases outside the document after Escape, a fresh Enter or pointerdown clears the guard immediately.
+  h.ctrl.handlePointerDown({ pointerId: 12, button: 0, clientX: cx, clientY: cy });
+  h.doc.dispatch("pointermove", { pointerId: 12, clientX: cx + 10, clientY: cy });
+  h.flushRaf();
+  h.doc.dispatch("keydown", { key: "Escape", preventDefault() {}, stopPropagation() {} });
+  h.ctrl.handleKeyDown({ key: "Enter" });
+  assert.equal(h.doc.listenerCount(), 0, "keyboard activation clears pending release guard");
+  assert.equal(h.ctrl.shouldSuppressClick(), false, "Enter activation is not suppressed");
+
+  h.ctrl.handlePointerDown({ pointerId: 13, button: 0, clientX: cx, clientY: cy });
+  h.doc.dispatch("pointermove", { pointerId: 13, clientX: cx + 10, clientY: cy });
+  h.flushRaf();
+  h.doc.dispatch("keydown", { key: "Escape", preventDefault() {}, stopPropagation() {} });
+  h.ctrl.handlePointerDown({ pointerId: 14, button: 0, clientX: cx, clientY: cy });
+  h.doc.dispatch("pointerup", { pointerId: 14, clientX: cx, clientY: cy });
+  assert.equal(h.ctrl.shouldSuppressClick(), false, "fresh short click after Escape is not suppressed");
+  h.ctrl.dispose();
 });
 
 test("keyboard Arrow movement and Home reset per layout without breaking Enter/Space", () => {
