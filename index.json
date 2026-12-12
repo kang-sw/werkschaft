@@ -953,17 +953,7 @@
       "registered_at": "2026-12-10T11:01:20Z"
     },
     "261211-feat-claude-native-session-import": {
-      "registered_at": "2026-12-11T11:15:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T13:03:15Z",
-        "impl": {
-          "branch": "impl/develop/finch-deck-woven"
-        }
-      }
+      "registered_at": "2026-12-11T11:15:02Z"
     },
     "261211-feat-daemon-shutdown-headerless-rejection": {
       "registered_at": "2026-12-11T11:28:44Z"
