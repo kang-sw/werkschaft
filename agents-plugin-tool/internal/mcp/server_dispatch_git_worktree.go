@@ -354,7 +354,9 @@ func (s *Server) handleWorktreeRelease(ctx context.Context, id json.RawMessage, 
 		}
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), callerEntry.root, poolRV.Value)
-	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
+	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: func(ctx context.Context, target string) error {
+		return s.closeOwnedIdleWorktreeChildren(ctx, target, key)
+	}, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
 	defer wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(path)
 	result, err := releaseWorktreeAs(ctx, s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
 	if err != nil {

@@ -464,7 +464,7 @@ func TestWorktreeReleaseFromTokenBearingWorkerReachesDaemonGuard(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"children": list})
+		_ = json.NewEncoder(w).Encode(map[string]any{"children": list, "closed_idle": len(list) == 0})
 	}))
 	defer daemon.Close()
 
@@ -497,7 +497,7 @@ func TestWorktreeReleaseFromTokenBearingWorkerReachesDaemonGuard(t *testing.T) {
 	statusCode = http.StatusInternalServerError
 	mu.Unlock()
 	relErr := callToolOnce(t, workerServer, 11, "worktree.release", map[string]any{"session_key": acq.WorkerKey, "path": acq.Path})
-	if !toolIsError(t, relErr) || !strings.Contains(toolText(t, relErr), "could not check bound child agents") {
+	if !toolIsError(t, relErr) || !strings.Contains(toolText(t, relErr), "daemon check failed") {
 		t.Fatalf("daemon error must fail closed: %s", relErr)
 	}
 	if _, err := os.Stat(draft); err != nil {
