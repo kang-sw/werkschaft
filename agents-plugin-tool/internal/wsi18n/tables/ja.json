@@ -7944,5 +7944,14 @@
   "js.wb.treply.send": "送信",
   "js.wb.treply.send.title": "すぐに送信 (⌘/Ctrl+Shift+Enter)",
   "js.wb.treply.clear.title": "下書きをクリア",
-  "js.wb.treply.draft.badge": "下書き"
+  "js.wb.treply.draft.badge": "下書き",
+  "js.lk.pool.shared": "共有キュー",
+  "js.lk.pool.verified.shared": "共有プール確認済み",
+  "js.lk.pool.verified": "プール確認済み",
+  "js.lk.pool.unverified": "プール識別未確認",
+  "js.lk.slot.unverified": "スロット未確認",
+  "js.lk.slot.state.unverified": "実行・アイドル状態未確認",
+  "js.lk.profile.requested": "要求プロファイル",
+  "js.lk.reason.execution": "実行理由",
+  "js.lk.reason.context": "コンテキスト（理由なし）"
 }

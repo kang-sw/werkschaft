@@ -7944,5 +7944,14 @@
   "js.wb.treply.send": "Invia",
   "js.wb.treply.send.title": "Invia ora (⌘/Ctrl+Shift+Enter)",
   "js.wb.treply.clear.title": "Cancella bozza",
-  "js.wb.treply.draft.badge": "Bozza"
+  "js.wb.treply.draft.badge": "Bozza",
+  "js.lk.pool.shared": "Coda condivisa",
+  "js.lk.pool.verified.shared": "Pool condiviso verificato",
+  "js.lk.pool.verified": "Pool verificato",
+  "js.lk.pool.unverified": "Identità del pool non verificata",
+  "js.lk.slot.unverified": "Slot non verificati",
+  "js.lk.slot.state.unverified": "Esecuzione / inattività non verificata",
+  "js.lk.profile.requested": "Profilo richiesto",
+  "js.lk.reason.execution": "Motivo di esecuzione",
+  "js.lk.reason.context": "Contesto (nessun motivo)"
 }

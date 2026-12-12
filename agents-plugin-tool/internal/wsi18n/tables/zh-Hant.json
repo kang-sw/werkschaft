@@ -7944,5 +7944,14 @@
   "js.wb.treply.send": "傳送",
   "js.wb.treply.send.title": "立即傳送 (⌘/Ctrl+Shift+Enter)",
   "js.wb.treply.clear.title": "清除草稿",
-  "js.wb.treply.draft.badge": "草稿"
+  "js.wb.treply.draft.badge": "草稿",
+  "js.lk.pool.shared": "共用佇列",
+  "js.lk.pool.verified.shared": "共用池已驗證",
+  "js.lk.pool.verified": "池已驗證",
+  "js.lk.pool.unverified": "池識別未驗證",
+  "js.lk.slot.unverified": "槽位未驗證",
+  "js.lk.slot.state.unverified": "執行 / 閒置狀態未驗證",
+  "js.lk.profile.requested": "請求設定",
+  "js.lk.reason.execution": "執行原因",
+  "js.lk.reason.context": "上下文（無原因）"
 }

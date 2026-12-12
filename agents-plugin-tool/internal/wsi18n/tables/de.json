@@ -7944,5 +7944,14 @@
   "js.wb.treply.send": "Senden",
   "js.wb.treply.send.title": "Sofort senden (⌘/Ctrl+Shift+Enter)",
   "js.wb.treply.clear.title": "Entwurf löschen",
-  "js.wb.treply.draft.badge": "Entwurf"
+  "js.wb.treply.draft.badge": "Entwurf",
+  "js.lk.pool.shared": "Gemeinsame Warteschlange",
+  "js.lk.pool.verified.shared": "Gemeinsamer Pool bestätigt",
+  "js.lk.pool.verified": "Pool bestätigt",
+  "js.lk.pool.unverified": "Pool-Identität unbestätigt",
+  "js.lk.slot.unverified": "Slots unbestätigt",
+  "js.lk.slot.state.unverified": "Ausführung / Leerlauf unbestätigt",
+  "js.lk.profile.requested": "Angefordertes Profil",
+  "js.lk.reason.execution": "Ausführungsgrund",
+  "js.lk.reason.context": "Kontext (kein Grund)"
 }

@@ -7944,5 +7944,14 @@
   "js.wb.treply.send": "Enviar",
   "js.wb.treply.send.title": "Enviar ahora (⌘/Ctrl+Shift+Enter)",
   "js.wb.treply.clear.title": "Borrar borrador",
-  "js.wb.treply.draft.badge": "Borrador"
+  "js.wb.treply.draft.badge": "Borrador",
+  "js.lk.pool.shared": "Cola compartida",
+  "js.lk.pool.verified.shared": "Grupo compartido verificado",
+  "js.lk.pool.verified": "Grupo verificado",
+  "js.lk.pool.unverified": "Identidad del grupo sin verificar",
+  "js.lk.slot.unverified": "Slots sin verificar",
+  "js.lk.slot.state.unverified": "Ejecución / inactividad sin verificar",
+  "js.lk.profile.requested": "Perfil solicitado",
+  "js.lk.reason.execution": "Motivo de ejecución",
+  "js.lk.reason.context": "Contexto (sin motivo)"
 }

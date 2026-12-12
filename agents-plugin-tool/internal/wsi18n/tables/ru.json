@@ -7944,5 +7944,14 @@
   "js.wb.treply.send": "Отправить",
   "js.wb.treply.send.title": "Отправить сейчас (⌘/Ctrl+Shift+Enter)",
   "js.wb.treply.clear.title": "Очистить черновик",
-  "js.wb.treply.draft.badge": "Черновик"
+  "js.wb.treply.draft.badge": "Черновик",
+  "js.lk.pool.shared": "Общая очередь",
+  "js.lk.pool.verified.shared": "Общий пул подтверждён",
+  "js.lk.pool.verified": "Пул подтверждён",
+  "js.lk.pool.unverified": "Идентификатор пула не подтверждён",
+  "js.lk.slot.unverified": "Слоты не подтверждены",
+  "js.lk.slot.state.unverified": "Работа / простой не подтверждены",
+  "js.lk.profile.requested": "Запрошенный профиль",
+  "js.lk.reason.execution": "Причина выполнения",
+  "js.lk.reason.context": "Контекст (без причины)"
 }

@@ -7944,5 +7944,14 @@
   "js.wb.treply.send": "전송",
   "js.wb.treply.send.title": "즉시 전송 (⌘/Ctrl+Shift+Enter)",
   "js.wb.treply.clear.title": "초안 지우기",
-  "js.wb.treply.draft.badge": "초안"
+  "js.wb.treply.draft.badge": "초안",
+  "js.lk.pool.shared": "공유 큐",
+  "js.lk.pool.verified.shared": "공유 풀 확인",
+  "js.lk.pool.verified": "풀 확인",
+  "js.lk.pool.unverified": "풀 식별 미확인",
+  "js.lk.slot.unverified": "슬롯 미확인",
+  "js.lk.slot.state.unverified": "실행 · 유휴 여부 미확인",
+  "js.lk.profile.requested": "요청 프로필",
+  "js.lk.reason.execution": "실행 사유",
+  "js.lk.reason.context": "컨텍스트 (사유 없음)"
 }

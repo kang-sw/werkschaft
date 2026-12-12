@@ -76,6 +76,7 @@ function entryPoints() {
 // Drops generated modules whose source is gone; PLACEHOLDER stays tracked.
 function pruneStale(entries) {
   const keep = new Set(entries.map((e) => path.basename(e, ".ts") + ".mjs"));
+  keep.add("lock-pool-classic.mjs");
   keep.add("textfile-classic.mjs");
   keep.add("macos-word-nav-classic.mjs");
   keep.add("ws-view-classic.mjs");
@@ -148,7 +149,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
+const inlined = ["lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -287,6 +288,8 @@ const commandShortcutOptions = { ...options, entryPoints: { "command-shortcut-cl
 const miniFrameBridgeOptions = { ...options, entryPoints: { "mini-frame-bridge-classic": path.join(srcDir, "mini-frame-bridge.ts") }, format: "iife" };
 const commandModalOptions = { ...options, entryPoints: { "command-modal-classic": path.join(srcDir, "command-modal.ts") }, format: "iife" };
 
+const lockPoolOptions = { ...options, entryPoints: { "lock-pool-classic": path.join(srcDir, "lock-pool.ts") }, format: "iife", globalName: "window.WsLockPool" };
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -300,6 +303,7 @@ if (args.has("--watch")) {
     const voiceChunker = await esbuild.context(voiceChunkerOptions);
     const overviewAgents = await esbuild.context(overviewAgentsOptions);
     const harnessBinaryPicker = await esbuild.context(harnessBinaryPickerOptions);
+    await (await esbuild.context(lockPoolOptions)).watch();
     await classic.watch();
     await wordNav.watch();
     await wsViewClassic.watch();
@@ -325,6 +329,7 @@ if (args.has("--watch")) {
   }
   await esbuild.build(options);
   if (!siteTarget) {
+    await esbuild.build(lockPoolOptions);
     await esbuild.build(classicOptions);
     await esbuild.build(wordNavOptions);
     await esbuild.build(wsViewClassicOptions);
@@ -345,5 +350,5 @@ if (args.has("--watch")) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 14)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 15)} bundle(s) in ${ms}ms`);
 }
