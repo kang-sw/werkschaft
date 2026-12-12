@@ -251,6 +251,8 @@ type linuxDomain struct {
 	uncertain    bool
 	uncertainErr error
 	closed       bool
+	emptyProven  bool
+	scan         func(context.Context, *unixProofWindow) ([]unixProcMember, error)
 }
 
 func linuxRawPriorityToNice(raw int) int {
@@ -420,30 +422,64 @@ func (d *linuxDomain) Probe() Liveness {
 	}
 }
 
-func (d *linuxDomain) Empty() (bool, error) {
+func (d *linuxDomain) scanWindow(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
+	if d.scan != nil {
+		return d.scan(ctx, w)
+	}
+	return linuxSessionMembers(ctx, d.identity.PID, d.identity.Start, true, w)
+}
+
+func (d *linuxDomain) proveEmpty() {
+	d.mu.Lock()
+	d.emptyProven = true
+	d.mu.Unlock()
+}
+
+func (d *linuxDomain) Empty() (bool, error) { return d.emptyContext(context.Background()) }
+
+func (d *linuxDomain) emptyContext(ctx context.Context) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d.mu.Lock()
 	if d.uncertain {
 		err := d.uncertainErr
 		d.mu.Unlock()
 		return false, err
 	}
+	proven := d.emptyProven
 	d.mu.Unlock()
-
+	if proven {
+		return true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	switch d.Probe() {
 	case Alive:
 		return false, nil
 	case Unknown:
 		return false, errDomainUnknown
 	}
-
-	members, err := linuxSessionMembers(d.identity.PID, d.identity.Start, true)
+	w := &unixProofWindow{}
+	members, err := d.scanWindow(ctx, w)
 	if err != nil {
 		if errors.Is(err, errIdentityMismatch) {
 			d.markUncertain(err)
 		}
+		return false, w.classify(ctx, d.Probe(), err)
+	}
+	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	return len(members) == 0, nil
+	if len(members) != 0 {
+		return false, nil
+	}
+	if d.Probe() != Dead {
+		return false, errDomainUnknown
+	}
+	d.proveEmpty()
+	return true, nil
 }
 
 func (d *linuxDomain) Fence(ctx context.Context) (result error) {
@@ -466,11 +502,15 @@ func (d *linuxDomain) Fence(ctx context.Context) (result error) {
 	d.mu.Unlock()
 
 	for attempt := 0; ; attempt++ {
-		members, err := linuxSessionMembers(d.identity.PID, d.identity.Start, true)
+		w := &unixProofWindow{}
+		members, err := d.scanWindow(ctx, w)
 		if err != nil {
 			if errors.Is(err, errIdentityMismatch) {
 				d.markUncertain(err)
 			}
+			return w.classify(ctx, d.Probe(), err)
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		leaderState := d.Probe()
@@ -486,6 +526,7 @@ func (d *linuxDomain) Fence(ctx context.Context) (result error) {
 		}
 		if len(members) == 0 && leaderState == Dead {
 			d.markDead()
+			d.proveEmpty()
 			return nil
 		}
 		if err := signalUnixMembers(members, func(m unixProcMember) error {
@@ -558,56 +599,98 @@ func (d *linuxDomain) markUncertain(err error) {
 	}
 }
 
+// linuxScanner keeps all /proc and syscall seams local to one check.
+type linuxScanner struct {
+	list    func() ([]string, error)
+	getsid  func(int) (int, error)
+	stat    func(int) (linuxProcStat, error)
+	owner   func(string) (uint32, error)
+	backoff func(context.Context, int) error
+	now     func() time.Time
+}
+
 // linuxSessionMembers lists live (non-zombie) processes in session targetSID.
 // If targetSID currently exists with a different raw start time, it fails closed
 // with errIdentityMismatch so an unrelated reused session is never signaled.
 // Because Linux /proc enumeration is not kernel-atomic (pidfd alone does not
 // provide an atomic session snapshot), requireStableEmpty performs a bounded
-// double /proc pass: mid-scan ESRCH vanishes or newly appearing/vanishing PIDs
-// trigger a retry, failing closed with errUnstableSnapshot under sustained churn.
-func linuxSessionMembers(targetSID int, leaderStart uint64, requireStableEmpty bool) ([]unixProcMember, error) {
-	selfUID := uint32(os.Getuid())
-	selfEUID := uint32(os.Geteuid())
+// double /proc pass. Unclassified mid-scan vanishes force retries; verified
+// non-member exits do not. Sustained unclassified churn fails closed.
+func linuxSessionMembers(ctx context.Context, targetSID int, leaderStart uint64, requireStableEmpty bool, w *unixProofWindow) ([]unixProcMember, error) {
+	return linuxSessionMembersWith(ctx, targetSID, leaderStart, requireStableEmpty, w, linuxScanner{
+		list: func() ([]string, error) {
+			dir, err := os.Open("/proc")
+			if err != nil {
+				return nil, err
+			}
+			defer dir.Close()
+			return directoryNames(dir)
+		}, getsid: unix.Getsid, stat: linuxReadProcStat,
+		owner: func(name string) (uint32, error) {
+			var st unix.Stat_t
+			err := unix.Stat("/proc/"+name, &st)
+			return st.Uid, err
+		},
+		backoff: unixFenceBackoff, now: time.Now,
+	})
+}
 
+func linuxSessionMembersWith(ctx context.Context, targetSID int, leaderStart uint64, requireStableEmpty bool, w *unixProofWindow, scan linuxScanner) ([]unixProcMember, error) {
+	// PID plus last observation, revalidated by getsid each pass. Reading stat
+	// for non-members adds I/O without resolving a vanish after PID reuse.
+	nonmembers := make(map[int]bool)
+	var elapsed time.Duration
 	for attempt := 0; attempt < linuxMaxEmptySnapshotRetries; attempt++ {
-		members, checkedPIDs, sawVanished, err := scanLinuxProcPass(targetSID, leaderStart, selfUID, selfEUID)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if attempt > 0 {
+			if !unixProofRetryFits(ctx, scan.now(), elapsed, attempt-1) {
+				break
+			}
+			if err := scan.backoff(ctx, attempt-1); err != nil {
+				return nil, err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		started := scan.now()
+		w.attempts++
+		members, vanished, err := scanLinuxProcPass(targetSID, leaderStart, uint32(os.Getuid()), uint32(os.Geteuid()), nonmembers, scan, w)
+		w.memberSeen = w.memberSeen || len(members) > 0
 		if err != nil {
 			return nil, err
 		}
 		if len(members) > 0 || !requireStableEmpty {
 			return members, nil
 		}
-		if sawVanished {
-			continue
-		}
-		// Second confirmation pass off the hot path to detect fork+exit races
-		// or PID churn across the first non-atomic /proc enumeration.
-		members2, checkedPIDs2, sawVanished2, err := scanLinuxProcPass(targetSID, leaderStart, selfUID, selfEUID)
-		if err != nil {
-			return nil, err
-		}
-		if len(members2) > 0 || sawVanished2 {
-			continue
-		}
-		stable := true
-		for pid := range checkedPIDs {
-			if _, ok := checkedPIDs2[pid]; !ok {
-				stable = false
-				break
+		if !vanished {
+			members, vanished, err = scanLinuxProcPass(targetSID, leaderStart, uint32(os.Getuid()), uint32(os.Geteuid()), nonmembers, scan, w)
+			w.memberSeen = w.memberSeen || len(members) > 0
+			if err != nil {
+				return nil, err
+			}
+			if len(members) > 0 {
+				return members, nil
+			}
+			if !vanished {
+				return nil, ctx.Err()
 			}
 		}
-		if stable {
-			return nil, nil
-		}
+		elapsed = scan.now().Sub(started)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return nil, errUnstableSnapshot
 }
 
-func scanLinuxProcPass(targetSID int, leaderStart uint64, selfUID, selfEUID uint32) (members []unixProcMember, checkedSameUID map[int]struct{}, sawVanished bool, err error) {
-	st, err := linuxReadProcStat(targetSID)
+func scanLinuxProcPass(targetSID int, leaderStart uint64, selfUID, selfEUID uint32, nonmembers map[int]bool, scan linuxScanner, w *unixProofWindow) (members []unixProcMember, sawVanished bool, err error) {
+	st, err := scan.stat(targetSID)
 	if err == nil {
 		if st.start != leaderStart {
-			return nil, nil, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, st.start)
+			return members, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, st.start)
 		}
 		if !st.isDead() {
 			members = append(members, unixProcMember{
@@ -617,50 +700,49 @@ func scanLinuxProcPass(targetSID int, leaderStart uint64, selfUID, selfEUID uint
 			})
 		}
 	} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, unix.ESRCH) {
-		return nil, nil, false, err
+		return members, false, err
 	}
 
-	procDir, err := os.Open("/proc")
+	entries, err := scan.list()
 	if err != nil {
-		return nil, nil, false, err
+		return members, false, err
 	}
-	entries, listErr := directoryNames(procDir)
-	_ = procDir.Close()
-	if listErr != nil {
-		return nil, nil, false, listErr
-	}
-	checkedSameUID = make(map[int]struct{}, len(entries))
 	for _, name := range entries {
 		pid, err := strconv.Atoi(name)
 		if err != nil || pid <= 0 || pid == targetSID {
 			continue
 		}
-		sid, err := unix.Getsid(pid)
+		sid, err := scan.getsid(pid)
 		if errors.Is(err, unix.ESRCH) {
-			sawVanished = true
+			if !nonmembers[pid] {
+				sawVanished = true
+			}
 			continue
 		}
 		if errors.Is(err, unix.EPERM) {
-			var pstat unix.Stat_t
-			if selfEUID != 0 && unix.Stat("/proc/"+name, &pstat) == nil && pstat.Uid != selfUID && pstat.Uid != selfEUID {
+			delete(nonmembers, pid)
+			uid, ownerErr := scan.owner(name)
+			if selfEUID != 0 && ownerErr == nil && uid != selfUID && uid != selfEUID {
 				continue
 			}
-			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+			return members, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
 		}
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+			return members, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
 		}
 		if sid != targetSID {
-			checkedSameUID[pid] = struct{}{}
+			nonmembers[pid] = true
 			continue
 		}
-		childStat, err := linuxReadProcStat(pid)
+		w.memberSeen = true
+		delete(nonmembers, pid)
+		childStat, err := scan.stat(pid)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
 			sawVanished = true
 			continue
 		}
 		if err != nil {
-			return nil, nil, false, err
+			return members, false, err
 		}
 		if childStat.sid != targetSID || childStat.isDead() {
 			continue
@@ -671,5 +753,5 @@ func scanLinuxProcPass(targetSID int, leaderStart uint64, selfUID, selfEUID uint
 			start: childStat.start,
 		})
 	}
-	return members, checkedSameUID, sawVanished, nil
+	return members, sawVanished, nil
 }

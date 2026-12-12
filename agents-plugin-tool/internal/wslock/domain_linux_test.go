@@ -3,7 +3,12 @@
 package wslock
 
 import (
+	"context"
+	"errors"
+	"golang.org/x/sys/unix"
+	"os"
 	"testing"
+	"time"
 )
 
 func TestLinuxGateScansIsOne(t *testing.T) {
@@ -125,5 +130,154 @@ func TestLinuxFenceWaitsForThreadGroupEmpty(t *testing.T) {
 		if err != nil || !empty {
 			t.Fatalf("iter %d fenced domain not empty: empty=%v err=%v", i, empty, err)
 		}
+	}
+}
+
+func fakeLinuxScanner(t *testing.T) linuxScanner {
+	t.Helper()
+	return linuxScanner{
+		list:   func() ([]string, error) { return []string{"20"}, nil },
+		getsid: func(int) (int, error) { return 9, nil },
+		stat: func(pid int) (linuxProcStat, error) {
+			if pid == 10 {
+				return linuxProcStat{}, os.ErrNotExist
+			}
+			t.Fatalf("unexpected stat(%d)", pid)
+			return linuxProcStat{}, nil
+		},
+		owner:   func(string) (uint32, error) { t.Fatal("unexpected owner lookup"); return 0, nil },
+		backoff: func(context.Context, int) error { return nil }, now: time.Now,
+	}
+}
+
+func TestLinuxNonmemberChurnCache(t *testing.T) {
+	for _, mode := range []string{"exit", "reuse", "member", "second-pass"} {
+		t.Run(mode, func(t *testing.T) {
+			scan := fakeLinuxScanner(t)
+			calls, stats := 0, 0
+			scan.getsid = func(int) (int, error) {
+				calls++
+				if mode == "exit" && calls > 1 {
+					return 0, unix.ESRCH
+				}
+				if mode == "member" && calls == 2 {
+					return 10, nil
+				}
+				if mode == "second-pass" && calls == 2 {
+					return 10, nil
+				}
+				return 9, nil
+			}
+			scan.stat = func(pid int) (linuxProcStat, error) {
+				if pid == 10 {
+					return linuxProcStat{}, os.ErrNotExist
+				}
+				stats++
+				return linuxProcStat{sid: 10, pgrp: 10, start: 2, state: 'S'}, nil
+			}
+			w := &unixProofWindow{}
+			members, err := linuxSessionMembersWith(context.Background(), 10, 1, true, w, scan)
+			wantMember := mode == "member" || mode == "second-pass"
+			if err != nil || (len(members) > 0) != wantMember || w.memberSeen != wantMember || calls != 2 {
+				t.Fatalf("members=%v err=%v evidence=%+v calls=%d", members, err, w, calls)
+			}
+			if !wantMember && stats != 0 {
+				t.Fatalf("nonmember stat reads=%d", stats)
+			}
+		})
+	}
+}
+
+func TestLinuxUnclassifiedChurnAndBackoff(t *testing.T) {
+	scan := fakeLinuxScanner(t)
+	calls, pauses := 0, 0
+	scan.getsid = func(int) (int, error) { calls++; return 0, unix.ESRCH }
+	scan.backoff = func(_ context.Context, attempt int) error {
+		if attempt != pauses {
+			t.Fatalf("attempt=%d pauses=%d", attempt, pauses)
+		}
+		pauses++
+		return nil
+	}
+	w := &unixProofWindow{}
+	_, err := linuxSessionMembersWith(context.Background(), 10, 1, true, w, scan)
+	if err != errUnstableSnapshot || w.memberSeen || calls != linuxMaxEmptySnapshotRetries || pauses != calls-1 || w.attempts != calls {
+		t.Fatalf("err=%v evidence=%+v calls=%d pauses=%d", err, w, calls, pauses)
+	}
+}
+
+func TestLinuxSnapshotBackoffCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	scan := fakeLinuxScanner(t)
+	scan.getsid = func(int) (int, error) { return 0, unix.ESRCH }
+	scan.backoff = func(got context.Context, attempt int) error {
+		if got != ctx || attempt != 0 {
+			t.Fatal("lost context/attempt")
+		}
+		cancel()
+		return unixFenceBackoff(got, attempt)
+	}
+	_, err := linuxSessionMembersWith(ctx, 10, 1, true, &unixProofWindow{}, scan)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestLinuxSnapshotDrainBudget(t *testing.T) {
+	// The context deadline and scanner clock share a synthetic epoch; no timer runs.
+	now := time.Unix(100, 0)
+	ctx := proofDeadlineContext{Context: context.Background(), end: now.Add(3 * time.Second)}
+	scan := fakeLinuxScanner(t)
+	scan.getsid = func(int) (int, error) { now = now.Add(700 * time.Millisecond); return 0, unix.ESRCH }
+	scan.now = func() time.Time { return now }
+	scan.backoff = func(_ context.Context, attempt int) error { now = now.Add(unixFenceDelay(attempt)); return nil }
+	d := &linuxDomain{dead: true, pidfd: -1}
+	d.scan = func(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
+		return linuxSessionMembersWith(ctx, 10, 1, true, w, scan)
+	}
+	err := d.Fence(ctx)
+	var churn *ProofChurnError
+	if !errors.As(err, &churn) || churn.Attempts != 4 || !now.Before(ctx.end) || ctx.Err() != nil {
+		t.Fatalf("err=%v now=%v", err, now)
+	}
+}
+
+func TestLinuxCacheAcrossRetryAndReusedMemberVanish(t *testing.T) {
+	for _, reuse := range []bool{false, true} {
+		t.Run(map[bool]string{false: "classified-exit", true: "reuse-then-vanish"}[reuse], func(t *testing.T) {
+			scan := fakeLinuxScanner(t)
+			passes, pauses := 0, 0
+			scan.list = func() ([]string, error) {
+				passes++
+				if passes == 1 {
+					return []string{"20", "30"}, nil
+				}
+				return []string{"20"}, nil
+			}
+			scan.getsid = func(pid int) (int, error) {
+				if pid == 30 {
+					return 0, unix.ESRCH
+				}
+				if passes == 1 {
+					return 9, nil
+				}
+				if reuse && passes == 2 {
+					return 10, nil
+				}
+				return 0, unix.ESRCH
+			}
+			scan.stat = func(int) (linuxProcStat, error) { return linuxProcStat{}, os.ErrNotExist }
+			scan.backoff = func(context.Context, int) error { pauses++; return nil }
+			w := &unixProofWindow{}
+			_, err := linuxSessionMembersWith(context.Background(), 10, 1, true, w, scan)
+			if reuse {
+				if err != errUnstableSnapshot || !w.memberSeen {
+					t.Fatalf("err=%v w=%+v", err, w)
+				}
+			} else if err != nil || passes != 3 || pauses != 1 || w.memberSeen {
+				t.Fatalf("err=%v passes=%d pauses=%d w=%+v", err, passes, pauses, w)
+			}
+		})
 	}
 }
