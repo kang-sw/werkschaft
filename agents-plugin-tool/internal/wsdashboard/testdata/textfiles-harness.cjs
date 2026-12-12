@@ -293,7 +293,7 @@ function createEnv() {
     },
   };
 
-  return { doc, root, body, register, FakeEvent, fakeIndexedDB, fakeDB, idbData };
+  return { doc, root, body, register, FakeEvent, FakeNode, fakeIndexedDB, fakeDB, idbData };
 }
 
 function buildFullFixture(opts) {
@@ -378,6 +378,7 @@ function buildFullFixture(opts) {
     window: windowObj,
     composerComputerUseIntercept: () => false,
     document: doc,
+    Element: env.FakeNode,
     doc,
     root,
     $: id => doc.getElementById(id),
@@ -410,6 +411,9 @@ function buildFullFixture(opts) {
     boardIncarnation: '2026-01-01T00:00:00Z',
     openState: {},
     railStore,
+    protectedCancelPayload: payload => ctx.hasWindowCapture(payload) || !!(payload && payload.windowCaptureCancelGroup),
+    pendingCancelRestores: new Map(),
+    cancelOriginals: () => [],
     draftCancelReceipts: [],
     cancelRestoreBooted: true,
     assetsSkewed: false,

@@ -612,6 +612,7 @@ test('a frame the shell drops from its session cache closes its native children 
   const order = [], win = { id: 'w' };
   const ctx = {
     shHandoff: null, shFrames: [], shOn: null, shWant: null, window: { WsNativeBrowser: { release: w => order.push(['release', w.id]), frameShown: (w, s) => order.push(['shown', w.id, s]) } },
+    shCamBump(ent) { ent.camGen = (ent.camGen || 0) + 1; },
     clearTimeout() {},
   };
   const ent = { el: { contentWindow: win, remove: () => order.push(['remove']) }, headTimer: null };

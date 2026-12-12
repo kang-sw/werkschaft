@@ -125,6 +125,8 @@ function setup(opts = {}) {
     "var userAlarmApi = null, userAlarmLoading = null, userAlarmQueue = [], userAlarmBridgeGen = 0;" +
       "var composerSleepBusy = false, composerSleepDialog = null;" +
       [
+        "hasWindowCapture",
+        "composerWindowSendError",
         "hostCommandList",
         "composerCanSleep",
         "composerCanAlarm",
