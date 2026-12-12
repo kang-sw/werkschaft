@@ -581,15 +581,54 @@ They are listed under Limitations. Nothing in the shell or daemon was changed.
 
   The successor report gap is described above.
 
+#### Edition (90a35ccc1) - 2026-12-13
+
+This Edition records the macOS owner-present sitting, held 2026-12-12
+15:01–15:12Z (2026-12-13 00:01–00:12 KST) on the same `8e1b9cc77` build. It
+closes the macOS half.
+
+- Launch: the owner closed the live app (`~/Applications/Werkschaft.app`,
+  PID 90231) with its normal Close, which leaves the live background running.
+  A read-only check then found no Werkschaft process. The isolated app ran as
+  PID 65685 from a fresh `<base>` (`p4mac-sit-5JrwPh`). The identity and
+  no-holder checks passed, with the isolated daemon as PID 66024 on port
+  53504. The window was hidden to the tray right after launch.
+- `call_user` normal, 15:01:41.98Z, "P4 check: normal": one native
+  notification, with `show` after 1 ms. No browser notification or toast
+  appeared, and the alert bar fired.
+- `call_user` alarm, 15:01:47.34Z, "P4 check: alarm": one native
+  notification, urgency critical, with `show` after 1 ms. No browser
+  notification or toast appeared, and the alarm bar fired.
+- The fresh profile had the in-app alert sound at its default, which is on.
+- Owner observations: the Dock icon bounced, and the in-page alert sound
+  played three times. No banner and no Notification Center entry appeared.
+  The owner believes notifications for Werkschaft are turned off in
+  Notification Center on this Mac.
+- `usernoted`: both notifications were delivered to alert, lock screen, and
+  Notification Center, then logged "Presenting … as none (["badge", "sound",
+  "alert"])". That matches the owner's per-app setting.
+- Teardown, 15:11:59Z: the lead ran a tray full quit on the isolated app. The
+  daemon logged `full stop: 0 session(s) stopped`, no confirmation was
+  shown, and the app and the isolated daemon exited. No Werkschaft process
+  remained. The live daemon (PID 69203, port 29417, started
+  2026-12-11T22:38:41Z) kept running.
+- Owner decision ((3728)=a, confirmed at the 00:11 KST wrap-up): the
+  remaining macOS checks are accepted as recorded limitations:
+  - the visual check of banners and Notification Center attribution;
+  - clicks on each native kind;
+  - the run with notifications turned off in System Settings;
+  - the hosted-session checks listed under the Result's Limitations;
+  - physical tray, Cmd+Q, and Dock input.
+- Successor report (2145) timing gap: the follow-up ticket is
+  `261213-bug-full-quit-successor-probe-timing` ((3729)=a).
+
 ## Blocked - pending Windows Edition (2026-12-12)
 
 Phase 4's portable Windows half has not run. It belongs to the Office PC /
 ThinkPad, with the `.zip` containing `werkschaft-desktop.exe`. That host's
 worker appends a `#### Edition` under Phase 4's Result, removes this
 section, and closes the ticket (3726). This section bars only routine ticket
-selection; it does not bar the explicit Windows-half dispatch. The
-owner-assisted macOS checks under the Result's Limitations are also open.
-The owner decides whether to accept them as limitations or to run them as a
-macOS `#### Edition` under the same Result. The lead records that decision
-under the Result, and the Windows-half worker closes the ticket only after
-the decision is recorded.
+selection; it does not bar the explicit Windows-half dispatch. The macOS
+half is closed: the owner's decision on the remaining macOS checks is
+recorded in the macOS Edition (2026-12-13). Only the Windows portable
+Edition remains before the ticket moves to `.done/`.
