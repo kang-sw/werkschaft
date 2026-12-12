@@ -2,6 +2,7 @@ package wsclaudeimport
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -55,15 +56,22 @@ func parseRecord(line []byte) (record, bool) {
 				r.Blocks = append(r.Blocks, block{"tool_use", "[tool: " + truncateRunes(b.Name, 100) + "]", truncateBytes(string(b.Input), 512)})
 			case "tool_result":
 				var text string
+				var bounded resultText
 				if json.Unmarshal(b.Content, &text) != nil {
 					var parts []struct{ Type, Text string }
 					if json.Unmarshal(b.Content, &parts) == nil {
 						for _, p := range parts {
 							if p.Type == "text" {
-								text += p.Text + "\n"
+								bounded.write(p.Text)
+								bounded.write("\n")
 							}
 						}
 					}
+				}
+				if bounded.total > 0 {
+					text = bounded.string()
+				} else {
+					text = shortResult(text)
 				}
 				r.Blocks = append(r.Blocks, block{"tool_result", text, ""})
 			case "image", "document":
@@ -122,4 +130,44 @@ func truncateBytes(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// resultText accumulates tool_result text blocks in linear time and bounded
+// memory: it keeps only the first 2048 bytes and the last 768 bytes plus the
+// total byte count, and string() renders exactly what shortResult would
+// render for the full concatenation.
+type resultText struct {
+	head  strings.Builder
+	tail  []byte
+	total int
+}
+
+func (b *resultText) write(s string) {
+	b.total += len(s)
+	if n := 2048 - b.head.Len(); n > 0 {
+		if n > len(s) {
+			n = len(s)
+		}
+		b.head.WriteString(s[:n])
+	}
+	if len(s) >= 768 {
+		b.tail = append(b.tail[:0], s[len(s)-768:]...)
+		return
+	}
+	if excess := len(b.tail) + len(s) - 768; excess > 0 {
+		copy(b.tail, b.tail[excess:])
+		b.tail = b.tail[:len(b.tail)-excess]
+	}
+	b.tail = append(b.tail, s...)
+}
+
+func (b *resultText) string() string {
+	if b.total <= 2048 {
+		return b.head.String()
+	}
+	tail := b.tail
+	for len(tail) > 0 && tail[0]&0xc0 == 0x80 {
+		tail = tail[1:]
+	}
+	return truncateBytes(b.head.String(), 768) + fmt.Sprintf("\n[tool result: %d bytes; middle omitted]\n", b.total) + string(tail)
 }

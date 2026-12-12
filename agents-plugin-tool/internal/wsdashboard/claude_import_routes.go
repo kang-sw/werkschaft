@@ -348,6 +348,7 @@ func (d *Daemon) runImport(ctx context.Context, j *claudeImportJob, path string,
 		failed()
 		return
 	}
+	original := st
 	pre, err := ci.Preprocess(ctx, io.LimitReader(f, st.Size()), ci.PreprocessOptions{})
 	j.fileOps.SourceCloses++
 	closeErr := f.Close()
@@ -380,6 +381,11 @@ func (d *Daemon) runImport(ctx context.Context, j *claudeImportJob, path string,
 	// User cancellation ends at the locked transition above. Daemon shutdown
 	// cancels earlier phases and waits for this finite commit section.
 	commitCtx := context.WithoutCancel(ctx)
+	path, err = d.importSource(path, "")
+	if err != nil {
+		failed()
+		return
+	}
 	if err = os.MkdirAll(staging, 0700); err != nil {
 		failed()
 		return
@@ -392,13 +398,13 @@ func (d *Daemon) runImport(ctx context.Context, j *claudeImportJob, path string,
 	}
 	j.fileOps.SourceStats++
 	st, err = f.Stat()
-	if err != nil || st.Size() < pre.SourceSize {
+	if err != nil || !os.SameFile(original, st) || !st.Mode().IsRegular() || st.Size() < pre.SourceSize {
 		f.Close()
 		failed()
 		return
 	}
 	j.fileOps.SnapshotParts = len(pre.Parts)
-	names, err := ci.WriteSnapshotParts(commitCtx, f, pre.Parts, staging)
+	names, err := ci.WriteVerifiedSnapshotParts(commitCtx, f, pre, staging)
 	j.fileOps.SourceCloses++
 	closeErr = f.Close()
 	if err != nil || closeErr != nil {

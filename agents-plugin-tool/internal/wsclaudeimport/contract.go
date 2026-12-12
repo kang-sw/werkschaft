@@ -201,6 +201,9 @@ type Preprocessed struct {
 	Digest string
 	// SourceSize is the byte prefix consumed; the snapshot copies exactly it.
 	SourceSize int64
+	// SourceSHA256 hashes exactly [0, SourceSize), including skipped records,
+	// binding summary input to snapshot bytes without another source read.
+	SourceSHA256 [32]byte
 	// Parts is the line-boundary snapshot plan over [0, SourceSize).
 	Parts []PartRange
 	// SessionID, Cwd and FirstPrompt come from the first records carrying

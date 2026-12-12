@@ -2,6 +2,7 @@ package wsclaudeimport
 
 import (
 	"container/list"
+	"strings"
 	"sync"
 	"time"
 )
@@ -79,6 +80,9 @@ func (c *headCache) put(k headKey, h head) {
 	if c.entries[k] != nil {
 		return
 	}
+	// Clone on ownership transfer to avoid retaining sliced backing buffers.
+	k.path = strings.Clone(k.path)
+	h = head{strings.Clone(h.prompt), strings.Clone(h.id), strings.Clone(h.cwd)}
 	n := int64(len(k.path) + len(h.prompt) + len(h.id) + len(h.cwd) + 160)
 	e := c.order.PushFront(cacheEntry{k, h, c.now(), n})
 	c.entries[k] = e

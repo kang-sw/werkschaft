@@ -2,7 +2,9 @@ package wsclaudeimport
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,6 +43,14 @@ func atomicFile(dir, name string, write func(*os.File) error) (err error) {
 	return os.Rename(tmp, filepath.Join(dir, name))
 }
 func WriteSnapshotParts(ctx context.Context, src io.ReaderAt, parts []PartRange, dir string) (names []string, err error) {
+	return writeSnapshotParts(ctx, src, parts, dir, nil, nil)
+}
+
+// WriteVerifiedSnapshotParts verifies the copied prefix before publication.
+func WriteVerifiedSnapshotParts(ctx context.Context, src io.ReaderAt, p Preprocessed, dir string) ([]string, error) {
+	return writeSnapshotParts(ctx, src, p.Parts, dir, sha256.New(), &p.SourceSHA256)
+}
+func writeSnapshotParts(ctx context.Context, src io.ReaderAt, parts []PartRange, dir string, digest hash.Hash, expected *[32]byte) (names []string, err error) {
 	names = []string{}
 	defer func() {
 		if err != nil {
@@ -60,7 +70,11 @@ func WriteSnapshotParts(ctx context.Context, src io.ReaderAt, parts []PartRange,
 		}
 		name := SnapshotPartName(i + 1)
 		err = atomicFile(dir, name, func(f *os.File) error {
-			n, e := io.CopyBuffer(f, contextReader{ctx, io.NewSectionReader(src, p.Offset, p.Length)}, buf)
+			var dst io.Writer = f
+			if digest != nil {
+				dst = io.MultiWriter(f, digest)
+			}
+			n, e := io.CopyBuffer(dst, contextReader{ctx, io.NewSectionReader(src, p.Offset, p.Length)}, buf)
 			if e == nil && n != p.Length {
 				e = io.ErrUnexpectedEOF
 			}
@@ -71,5 +85,9 @@ func WriteSnapshotParts(ctx context.Context, src io.ReaderAt, parts []PartRange,
 		}
 		names = append(names, name)
 	}
+	if expected != nil && string(digest.Sum(nil)) != string(expected[:]) {
+		err = fmt.Errorf("snapshot source changed")
+	}
+
 	return
 }

@@ -672,3 +672,60 @@ func TestClaudeImportSourceBoundsAndSlotExclusion(t *testing.T) {
 		t.Fatalf("managed slot discovered: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestClaudeImportSnapshotBindsSummarizedPrefix(t *testing.T) {
+	for _, kind := range []string{"rewrite", "replace", "append"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newImportRouteFixture(t)
+			f.fake.summarize = func(context.Context, ClaudeImportLaunch, ClaudeImportSummaryRequest) (string, error) {
+				var err error
+				switch kind {
+				case "rewrite":
+					changed := bytes.ReplaceAll(f.raw, []byte("Fix the route"), []byte("Mix the route"))
+					err = os.WriteFile(f.source, changed, 0600)
+				case "replace":
+					replacement := f.source + ".new"
+					err = os.WriteFile(replacement, f.raw, 0600)
+					if err == nil {
+						err = os.Rename(f.source, f.source+".old")
+					}
+					if err == nil {
+						err = os.Rename(replacement, f.source)
+					}
+				case "append":
+					var file *os.File
+					file, err = os.OpenFile(f.source, os.O_APPEND|os.O_WRONLY, 0600)
+					if err == nil {
+						_, err = file.Write(f.raw)
+						ce := file.Close()
+						if err == nil {
+							err = ce
+						}
+					}
+				}
+				return importTestSummary, err
+			}
+			var captured []byte
+			f.fake.create = func(_ ClaudeImportLaunch, dir string) (string, error) {
+				data, err := os.ReadFile(filepath.Join(dir, wsclaudeimport.SnapshotPartName(1)))
+				captured = data
+				return "importedtestsession", err
+			}
+			id := f.submit(t)
+			want := "failed"
+			if kind == "append" {
+				want = "done"
+			}
+			j := f.terminal(t, id, want)
+			f.d.claudeImports.wg.Wait()
+			f.noStaging(t, id)
+			if kind == "append" {
+				if f.fake.creates.Load() != 1 || !bytes.Equal(captured, f.raw) {
+					t.Fatal("snapshot is not original prefix")
+				}
+			} else if f.fake.creates.Load() != 0 || j.Error != "Claude import failed" {
+				t.Fatalf("changed source published: %+v", j)
+			}
+		})
+	}
+}

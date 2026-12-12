@@ -3,6 +3,7 @@ package wsclaudeimport
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"strings"
@@ -28,7 +29,10 @@ func preprocess(ctx context.Context, r io.Reader, o PreprocessOptions, max int64
 	if o.PartMaxBytes <= 0 {
 		o.PartMaxBytes = SnapshotPartMaxBytes
 	}
-	br := bufio.NewReaderSize(io.LimitReader(r, max+1), 32<<10)
+	// The hash sees every byte the reader consumes; preprocessing reads to
+	// EOF, so it covers exactly [0, SourceSize) in the same streaming pass.
+	hash := sha256.New()
+	br := bufio.NewReaderSize(io.TeeReader(io.LimitReader(r, max+1), hash), 32<<10)
 	var recent []string
 	used := 0
 	goal := ""
@@ -155,6 +159,7 @@ func preprocess(ctx context.Context, r io.Reader, o PreprocessOptions, max int64
 	}
 	p.Digest = truncateBytes(strings.TrimSpace(goal+"\n"+marker+strings.Join(recent, "\n")), o.DigestBudgetBytes)
 	p.Stats.KeptTurns = len(recent)
+	copy(p.SourceSHA256[:], hash.Sum(nil))
 	return p, nil
 }
 func shortResult(s string) string {
