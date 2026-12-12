@@ -104,3 +104,52 @@ func TestLiveAdmissionSummaryCallbacksReuseProof(t *testing.T) {
 		t.Fatal("stopped summary owner reused proof")
 	}
 }
+
+func TestLiveAdmissionStandaloneRingAndAttachedReuse(t *testing.T) {
+	f := newLiveFixture(t, true)
+	fastLive(t, time.Hour)
+	var admissions, writes atomic.Int32
+	refused := true
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error {
+			admissions.Add(1)
+			if refused {
+				return errors.New("ring admission refused")
+			}
+			return nil
+		}
+		s.appendRing = func(string, []wslive.RingEntry) error { writes.Add(1); return nil }
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	dir := f.sessionDir(f.replyA)
+	if f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+		t.Fatal("refused standalone ring reported success")
+	}
+	if writes.Load() != 0 {
+		t.Fatal("refused standalone ring wrote")
+	}
+	refused = false
+	if !f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+		t.Fatal("admitted standalone ring failed")
+	}
+	if admissions.Load() != 2 || writes.Load() != 1 {
+		t.Fatal("standalone ring did not admit before writing")
+	}
+	intake(t, f.server, f.keyA)
+	before := admissions.Load()
+	for i := 0; i < 20; i++ {
+		if !f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+			t.Fatal("attached ring failed")
+		}
+	}
+	if admissions.Load() != before {
+		t.Fatal("attached ring repeated admission")
+	}
+	f.server.live.existing(f.keyA).stop()
+	if !f.server.appendLiveRing(f.keyA, dir, nil, nil) {
+		t.Fatal("standalone ring after stop failed")
+	}
+	if admissions.Load() != before+1 {
+		t.Fatal("stopped attachment retained ring proof")
+	}
+}

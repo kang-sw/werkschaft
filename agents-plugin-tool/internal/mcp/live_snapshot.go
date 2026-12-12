@@ -965,6 +965,16 @@ func writeLiveSnapshot(dir string, data []byte) error {
 // surfaced. Its return value records projection success for callers that
 // report it separately from their authoritative mutation.
 func (s *Server) appendLiveRing(sessionKey, dir string, slot wsdashboard.HostedSlot, entries []wslive.RingEntry) bool {
+	// Mail and whiteboard effects may open a ring before the first intake.
+	// Such one-shot writes need admission too, but cannot retain a proof
+	// without an owning live attachment to revoke it.
+	attached := s.live.existing(sessionKey)
+	if attached == nil || attached.dir != dir || attached.isStopped() || !attached.hasAdmission() {
+		if err := currentLiveSeams().admit(context.Background(), filepath.Dir(filepath.Dir(dir)), wsmailbox.ReplyID(sessionKey), sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
+			s.debugEvent("dashboard.ring_admission_error", map[string]any{"error": err.Error()})
+			return false
+		}
+	}
 	write := func() error { return currentLiveSeams().appendRing(wslive.RingDir(dir), entries) }
 	var err error
 	if owner, ok := slot.(wsdashboard.LiveSlotOwner); ok {
