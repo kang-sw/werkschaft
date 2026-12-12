@@ -566,7 +566,14 @@
       }
     },
     "261212-feat-desktop-status-camera": {
-      "registered_at": "2026-12-11T23:21:11Z"
+      "registered_at": "2026-12-11T23:21:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T13:42:59Z"
+      }
     },
     "261212-feat-exec-hud-incremental-updates": {
       "registered_at": "2026-12-12T02:14:58Z"
