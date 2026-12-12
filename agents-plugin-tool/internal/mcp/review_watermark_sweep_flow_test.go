@@ -1,0 +1,173 @@
+package mcp
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsreview"
+)
+
+// These fixtures exercise real Git landing and the public lease/stamp/marker
+// tools. Handler dispatch and suite orchestration are prose contracts; the
+// shared clean snapshot inspected by both is proved here without fake sleeps.
+func TestWatermarkSweepFlow(t *testing.T) {
+	for _, mode := range []string{"serial", "parallel", "blocked snapshot"} {
+		t.Run(mode, func(t *testing.T) {
+			useLeadProfile(t)
+			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			root, branch, frontier := watermarkFixture(t, "develop")
+			mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\nmerges: 2\nlines: 5000\n")
+			runGit(t, root, "add", "ai-docs/_review.local.md")
+			runGit(t, root, "commit", "-m", "checkpoint thresholds")
+			head := func(path string) string { return strings.TrimSpace(string(runGitOutput(t, path, "rev-parse", "HEAD"))) }
+			land := func(source, from string) implMergeResult {
+				t.Helper()
+				r, err := watermarkMerge(t, root, source, implMergeAcknowledgement{}, nil)
+				if err != nil || r.Status != "merged" || r.Commit != head(root) {
+					t.Fatalf("landing: %+v %v", r, err)
+				}
+				count := 0
+				for _, d := range r.Diagnostics {
+					if d.Code == "review_watermark_sweep" {
+						count++
+						if !strings.Contains(d.Resolution, from+".."+r.Commit) {
+							t.Fatalf("moving handoff: %+v", d)
+						}
+					}
+				}
+				if count != 1 {
+					t.Fatalf("want one post-landing handoff: %+v", r)
+				}
+				return r
+			}
+			crossing := land(branch, frontier).Commit
+			s := NewServer(root, "test")
+			t.Cleanup(s.Close)
+			key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stamp := func(base, end, verdict, ref string) string {
+				return callToolWithKey(t, s, 10, key, "review.stamp", map[string]any{"base": base, "head": end, "verdict": verdict, "ref": ref})
+			}
+			marker := func(want int) {
+				t.Helper()
+				out := callToolWithKey(t, s, 11, key, "review.marker", nil)
+				if strings.Count(out, "review-watermark:") != want {
+					t.Fatalf("marker due lines want %d: %s", want, out)
+				}
+			}
+			assertFrontier := func(want string) {
+				t.Helper()
+				f, found, err := wsreview.Frontier(root)
+				if err != nil || !found || f.Head != want {
+					t.Fatalf("frontier=%+v found=%v err=%v want=%s", f, found, err, want)
+				}
+			}
+			releaseEvidence := func(want string) {
+				t.Helper()
+				runGit(t, root, "branch", "-f", "main", frontier)
+				r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, "develop", "main", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
+				if err != nil || r.Status != "policy_blocked" || r.Review == nil || r.Review.Frontier == nil || r.Review.Frontier.Head != want || r.Review.UncoveredCount == nil || *r.Review.UncoveredCount == 0 || !strings.Contains(r.Review.UncoveredRange, "^"+want) {
+					t.Fatalf("release gate lost uncovered range from %s: %+v err=%v", want, r, err)
+				}
+			}
+			later := func(label string) string {
+				t.Helper()
+				source := "impl/develop/" + label
+				runGit(t, root, "switch", "-c", source)
+				mustWrite(t, root, label+".txt", label+"\n")
+				runGit(t, root, "add", label+".txt")
+				runGit(t, root, "commit", "-m", label)
+				return source
+			}
+			if mode != "serial" {
+				scratch := "review/snapshot"
+				acq := acquireForTest(t, s, 12, key, crossing, scratch)
+				if acq.Head != crossing || head(acq.Path) != crossing {
+					t.Fatalf("snapshot: %+v want=%s", acq, crossing)
+				}
+				// A held checkout proves in-flight ordering synchronously: another merge
+				// completes before this lease is released or its stamp is appended.
+				land(later("later"), frontier)
+				assertFrontier(frontier)
+				if head(acq.Path) != crossing || len(runGitOutput(t, acq.Path, "status", "--porcelain")) != 0 {
+					t.Fatal("reviewer/suite snapshot changed or became dirty")
+				}
+				if _, err := (wsgit.ExecRunner{}).RunGit(context.Background(), root, "branch", "-D", scratch); err == nil {
+					t.Fatal("deleted held scratch branch")
+				}
+				out := callToolOnce(t, s, 13, "worktree.release", map[string]any{"session_key": key, "key": acq.WorkerKey})
+				if toolIsError(t, out) {
+					t.Fatalf("release: %s", out)
+				}
+				runGit(t, root, "branch", "-D", scratch)
+			}
+			if mode == "blocked snapshot" {
+				if out := stamp(frontier, crossing, "block", "snapshot-fix"); !strings.Contains(out, "stamped review ledger:") {
+					t.Fatal(out)
+				}
+				runGit(t, root, "add", "ai-docs/.review-ledger.md")
+				runGit(t, root, "commit", "-m", "blocked snapshot")
+				assertFrontier(frontier)
+				status := wsreview.CheckpointStatusAtCommit(context.Background(), wsgit.ExecRunner{}, root, "develop", head(root), wsreview.ResolveCheckpointPolicy(root, nil))
+				if status.Frontier.Head != frontier || status.State != wsreview.CheckpointWarn {
+					t.Fatalf("failed review hid release debt: %+v", status)
+				}
+				marker(1)
+				releaseEvidence(frontier)
+				return
+			}
+			if out := stamp(frontier, crossing, "pass", ""); !strings.Contains(out, "stamped review ledger:") {
+				t.Fatal(out)
+			}
+			runGit(t, root, "add", "ai-docs/.review-ledger.md")
+			runGit(t, root, "commit", "-m", "snapshot passed")
+			assertFrontier(crossing)
+			marker(0)
+			before, err := os.ReadFile(wsreview.LedgerPath(root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := stamp(frontier, crossing, "pass", ""); !strings.Contains(out, "already records") {
+				t.Fatal(out)
+			}
+			if out := stamp(frontier, frontier, "concern", ""); !strings.Contains(out, "refused: superseded") {
+				t.Fatal(out)
+			}
+			after, err := os.ReadFile(wsreview.LedgerPath(root))
+			if err != nil || string(before) != string(after) {
+				t.Fatal("late stamp rewrote ledger", err)
+			}
+			if mode == "parallel" {
+				status := wsreview.CheckpointStatusAtCommit(context.Background(), wsgit.ExecRunner{}, root, "develop", head(root), wsreview.ResolveCheckpointPolicy(root, nil))
+				if status.Frontier.Head != crossing || status.MergesBehind != 1 {
+					t.Fatalf("later merge covered: %+v", status)
+				}
+				releaseEvidence(crossing)
+				land(later("due-again"), crossing)
+				marker(1)
+			}
+		})
+	}
+}
+
+func TestWatermarkSweepLeaseHeadMismatch(t *testing.T) {
+	s, root, base, key := worktreeListServer(t)
+	runGit(t, root, "branch", "review/existing", base)
+	runGit(t, root, "commit", "--allow-empty", "-m", "new base")
+	requested := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+	acq := acquireForTest(t, s, 1, key, requested, "review/existing")
+	if acq.Head != base || acq.Head == requested {
+		t.Fatalf("expected retained mismatch: %+v requested=%s", acq, requested)
+	}
+	out := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": key, "key": acq.WorkerKey})
+	if toolIsError(t, out) {
+		t.Fatal(out)
+	}
+}
