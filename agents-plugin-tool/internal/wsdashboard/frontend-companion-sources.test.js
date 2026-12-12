@@ -3,7 +3,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 // Minimal DOM for testing WsSettingsCompanion's pack/VRM/source/zip surfaces
 // while recording every tag created to prove pack metadata never becomes markup.
@@ -613,11 +612,12 @@ test("companion disabled runs zero WebGL contexts and zero extra fetches", async
     handle.dispose = function () { disposeCalls++; return origDispose.apply(this, arguments); };
     return handle;
   };
-  const lifecycleSrc = readAssetSource("wsdashboard", "dashboard.js");
-  const start = lifecycleSrc.indexOf("  var shCompanion = null");
-  const end = lifecycleSrc.indexOf("  function shHistoryIndex()");
-  assert.ok(start > 0 && end > start, "dashboard-lifecycle.js companion gate block found");
-  const gateBlock = lifecycleSrc.slice(start, end);
+  // The gate block is its own fragment; reading it directly keeps the shell
+  // host's initialization (doc, shell) out of this VM.
+  const gateSrc = fs.readFileSync(path.join(__dirname, "assets", "dashboard-shell-companion.js"), "utf8");
+  const start = gateSrc.indexOf("  var shCompanion = null");
+  assert.ok(start >= 0, "dashboard-shell-companion.js companion gate block found");
+  const gateBlock = gateSrc.slice(start);
   vm.runInContext(`var shWant = null, shOn = null; function shSend() {}\n${gateBlock}\nwindow.__testConfigure = shCompanionConfigure;`, context);
 
   // Disabled config: real shCompanionConfigure must not mount, fetch, or create WebGL contexts.

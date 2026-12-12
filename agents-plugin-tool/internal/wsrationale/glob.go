@@ -45,6 +45,19 @@ func hasGlobMeta(pattern string) bool {
 // error, not a silent empty result. `**` is validated by collapsing it to a
 // single `*` before delegating to path.Match's syntax check.
 func validateGlob(pattern string) error {
+	patterns, err := expandBraces(pattern)
+	if err != nil {
+		return err
+	}
+	for _, expanded := range patterns {
+		if err := validatePlainGlob(expanded); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validatePlainGlob(pattern string) error {
 	if strings.TrimSpace(pattern) == "" {
 		return fmt.Errorf("path glob may not be empty")
 	}
@@ -60,28 +73,125 @@ func validateGlob(pattern string) error {
 	return nil
 }
 
+func matchSegmentPrefix(prefix, p string) bool {
+	if prefix == "" {
+		return p == ""
+	}
+	if len(p) < len(prefix) || !strings.HasPrefix(p, prefix) {
+		return false
+	}
+	return len(p) == len(prefix) || p[len(prefix)] == '/'
+}
+
 // matchPath reports whether a repo-relative path matches one glob pattern.
 // A metacharacter-free pattern is a leading segment-prefix match
 // (`internal/mcp` matches `internal/mcp/server.go`). A pattern with `*`/`**`
 // is a whole-path segment-wise match where `*` stays within one segment and
 // `**` spans zero or more segments.
 func matchPath(pattern, p string) bool {
+	patterns, err := expandBraces(pattern)
+	if err != nil {
+		return false
+	}
+	for _, expanded := range patterns {
+		if matchPlainPath(expanded, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchPlainPath(pattern, p string) bool {
 	pattern = strings.Trim(pattern, "/")
 	p = strings.Trim(p, "/")
 	if !hasGlobMeta(pattern) {
-		patSegs := strings.Split(pattern, "/")
-		pathSegs := strings.Split(p, "/")
-		if len(patSegs) > len(pathSegs) {
-			return false
-		}
-		for i, seg := range patSegs {
-			if pathSegs[i] != seg {
-				return false
-			}
-		}
-		return true
+		return matchSegmentPrefix(pattern, p)
 	}
 	return matchSegments(strings.Split(pattern, "/"), strings.Split(p, "/"))
+}
+
+type compiledGlob struct {
+	trimmed       string
+	hasMeta       bool
+	segs          []string
+	literalPrefix string
+	hasDoubleStar bool
+}
+
+func compileGlobs(patterns []string) []compiledGlob {
+	if len(patterns) == 0 {
+		return nil
+	}
+	var out []compiledGlob
+	for _, pattern := range patterns {
+		expanded, err := expandBraces(pattern)
+		if err != nil {
+			// validateOptions rejects invalid patterns before assembly. Keep this
+			// helper fail-closed for its package-local callers as well.
+			continue
+		}
+		for _, pattern := range expanded {
+			out = append(out, compileGlob(pattern))
+		}
+	}
+	return out
+}
+
+func compileGlob(pattern string) compiledGlob {
+	trimmed := strings.Trim(pattern, "/")
+	g := compiledGlob{
+		trimmed: trimmed,
+		hasMeta: hasGlobMeta(trimmed),
+	}
+	if g.hasMeta {
+		g.segs = strings.Split(trimmed, "/")
+		var prefixSegs []string
+		for _, seg := range g.segs {
+			if seg == "**" {
+				g.hasDoubleStar = true
+			}
+		}
+		for _, seg := range g.segs {
+			if hasGlobMeta(seg) {
+				break
+			}
+			prefixSegs = append(prefixSegs, seg)
+		}
+		if len(prefixSegs) > 0 {
+			g.literalPrefix = strings.Join(prefixSegs, "/")
+		}
+	}
+	return g
+}
+
+func (g compiledGlob) match(p string) bool {
+	p = strings.Trim(p, "/")
+	if !g.hasMeta {
+		return matchSegmentPrefix(g.trimmed, p)
+	}
+	if g.literalPrefix != "" && !matchSegmentPrefix(g.literalPrefix, p) {
+		return false
+	}
+	if !g.hasDoubleStar {
+		if p == "" {
+			return len(g.segs) == 1 && matchSegments(g.segs, []string{""})
+		}
+		if strings.Count(p, "/")+1 != len(g.segs) {
+			return false
+		}
+	}
+	return matchSegments(g.segs, strings.Split(p, "/"))
+}
+
+func matchAnyCompiled(globs []compiledGlob, paths []string) bool {
+	for _, g := range globs {
+		for _, p := range paths {
+			if g.match(p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matchSegments matches segment lists with `**` spanning zero or more segments.
@@ -118,4 +228,111 @@ func matchAnyGlob(patterns, paths []string) bool {
 		}
 	}
 	return false
+}
+
+// expandBraces bounds both recursion and the Cartesian product. Escapes and
+// character classes retain path.Match semantics, including literal braces.
+func expandBraces(pattern string) ([]string, error) {
+	const cap = 64
+	var expand func(string, int) ([]string, error)
+	expand = func(p string, depth int) ([]string, error) {
+		if depth > 16 {
+			return nil, fmt.Errorf("path glob brace nesting exceeds 16")
+		}
+		start, level, class := -1, 0, false
+		var parts []string
+		part := 0
+		for i := 0; i < len(p); i++ {
+			if p[i] == '\\' {
+				i++
+				continue
+			}
+			if p[i] == '[' {
+				class = true
+			}
+			if p[i] == ']' {
+				class = false
+				continue
+			}
+			if class {
+				continue
+			}
+			switch p[i] {
+			case '{':
+				if level == 0 {
+					start = i
+					part = i + 1
+				}
+				level++
+				if level > 16 {
+					return nil, fmt.Errorf("path glob brace nesting exceeds 16")
+				}
+			case ',':
+				if level == 1 {
+					parts = append(parts, p[part:i])
+					part = i + 1
+				}
+			case '}':
+				if level == 0 {
+					return nil, fmt.Errorf("unbalanced path glob braces")
+				}
+				level--
+				if level != 0 {
+					continue
+				}
+				parts = append(parts, p[part:i])
+				if len(parts) < 2 {
+					return nil, fmt.Errorf("path glob braces require alternatives")
+				}
+				var out []string
+				for _, option := range parts {
+					if option == "" {
+						return nil, fmt.Errorf("empty path glob brace alternative")
+					}
+					expanded, err := expand(p[:start]+option+p[i+1:], depth+1)
+					if err != nil {
+						return nil, err
+					}
+					if len(out)+len(expanded) > cap {
+						return nil, fmt.Errorf("path glob brace expansion exceeds 64 patterns")
+					}
+					out = append(out, expanded...)
+				}
+				return out, nil
+			}
+		}
+		if level != 0 {
+			return nil, fmt.Errorf("unbalanced path glob braces")
+		}
+		return []string{p}, nil
+	}
+	return expand(pattern, 0)
+}
+
+// scanPathspecs selects a superset of matching paths. Text ranking needs the
+// global corpus. Complex globs use a literal prefix or fall back to a global
+// scan; user syntax is never interpreted as Git magic. Ticket records still
+// inherit matching paths from the selected commits in buildRecords.
+func scanPathspecs(opts Options) []string {
+	if len(tokenize(opts.Query)) > 0 {
+		return nil
+	}
+	var specs []string
+	for _, g := range compileGlobs(opts.Paths) {
+		prefix := g.trimmed
+		if g.hasMeta {
+			prefix = g.literalPrefix
+		}
+		if prefix == "" || strings.ContainsRune(prefix, 0) || strings.ContainsRune(prefix, 92) {
+			return nil
+		}
+		// Git normalizes dot and empty segments, unlike the post-scan matcher.
+		for _, seg := range strings.Split(prefix, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return nil
+			}
+		}
+		specs = append(specs, ":(top,literal)"+prefix)
+	}
+	return specs
 }

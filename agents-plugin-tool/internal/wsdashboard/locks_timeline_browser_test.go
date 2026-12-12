@@ -155,6 +155,15 @@ func TestLocksTimelineBrowser(t *testing.T) {
 		lanes[fmt.Sprintf("lane-%02d", i)] = struct{}{}
 	}
 	lanesJSON, _ := json.Marshal(lanes)
+	// These fixtures exercise known physical rows. Explicit declarations are
+	// evidence of capacity; a legacy empty lane snapshot is not.
+	declared := map[string]map[string]int{}
+	for lane := range lanes {
+		declared[lane] = map[string]int{"capacity": 1}
+	}
+	declared["multi"] = map[string]int{"capacity": 3}
+	declared["excl-lane"] = map[string]int{"capacity": 2}
+	declaredJSON, _ := json.Marshal(declared)
 	track := func(lane, execID, cmd string, timeout int, fetch []string, enqueued int64) string {
 		id := uuid.NewString()
 		p.Track(id, execjob.LockMeta{ExecID: execID, Owner: "lockowner", Lane: lane, Profile: "builder", Command: cmd, Cwd: "agents-plugin-tool", StartedAt: enqueued, TimeoutSec: timeout, Fetch: fetch})
@@ -175,7 +184,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	// A real local holder: an external attempt without a session.
 	publishDashboardHolder(t, root, "heavy")
 	run := track("heavy", "exec_run", "go test -race ./internal/...", 1800, []string{"out/report.xml"}, ago(26*time.Minute))
-	wake(run, "heavy", "held", `{"state":"running","holder":{"pid":4242},"lanes":`+string(lanesJSON)+`}`, ago(25*time.Minute))
+	wake(run, "heavy", "held", `{"state":"running","holder":{"pid":4242},"declared_lanes":`+string(declaredJSON)+`,"lanes":`+string(lanesJSON)+`}`, ago(25*time.Minute))
 	syncing := track("lane-02", "exec_sync", "cargo build --release", 0, nil, ago(6*time.Minute))
 	wake(syncing, "lane-02", "held", `{"state":"syncing","holder":{"pid":4243}}`, ago(5*time.Minute))
 	q1 := track("heavy", "exec_q1", "npm run e2e", 900, nil, ago(4*time.Minute))

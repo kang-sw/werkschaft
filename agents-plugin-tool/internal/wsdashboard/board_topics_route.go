@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 )
 
 // handleBoardTopics serves /s/<reply-id>/board/topics?name=<topic>[&name=...]:
@@ -43,11 +44,22 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
 	started := timing.Start()
-	status, raw := boardTopicsAnswer(pr, names)
+	status, etag := boardTopicsETag(pr, names)
 	timing.End("select", started, "")
 	switch status {
 	case http.StatusOK:
-		serveRevalidatedJSON(w, r, raw)
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			serveRevalidatedJSONWithETag(w, r, nil, etag)
+			return
+		}
+		raw := boardTopicResponses.answer(r.Context(), etag, func() []byte {
+			_, raw := boardTopicsAnswer(pr, names)
+			return raw
+		}, time.Now())
+		if raw == nil && r.Context().Err() != nil {
+			return
+		}
+		serveRevalidatedJSONWithETag(w, r, raw, etag)
 	case http.StatusServiceUnavailable:
 		http.Error(w, "session temporarily unavailable", status)
 	default:

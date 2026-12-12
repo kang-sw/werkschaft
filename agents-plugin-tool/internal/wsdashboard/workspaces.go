@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -52,6 +53,8 @@ type storedWorkspace struct {
 // the copy in memory.
 type workspaceStore struct {
 	file string
+	// changed is installed before the store is shared; called after unlocking.
+	changed func()
 
 	mu   sync.Mutex
 	list []storedWorkspace
@@ -131,11 +134,28 @@ func (s *workspaceStore) workspaces() []storedWorkspace {
 	return append([]storedWorkspace(nil), s.list...)
 }
 
+// finishMutation publishes only committed changes, after releasing the store lock.
+// Failed transactions and previews retain the previous RAM projection too.
+func (s *workspaceStore) finishMutation(before []storedWorkspace, committed *bool) {
+	if !*committed {
+		s.list = before
+	}
+	changed := !slices.Equal(before, s.list)
+	s.mu.Unlock()
+	if changed && s.changed != nil {
+		s.changed()
+	}
+}
+
 // preflight catches an unreadable or malformed external edit before a batch
 // begins writing to the workspace and admission stores.
 func (s *workspaceStore) preflight() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	before := append([]storedWorkspace(nil), s.list...)
+	defer func() {
+		s.list = before
+		s.mu.Unlock()
+	}()
 	return s.reload()
 }
 
@@ -183,7 +203,9 @@ func (s *workspaceStore) add(dir string, dry bool) (workspaceAdd, error) {
 	loc := locateWorkspace(dir)
 	out := workspaceAdd{Path: filepath.Clean(dir), Root: loc.Root, Repo: loc.Repo, Worktree: loc.Worktree}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	before := append([]storedWorkspace(nil), s.list...)
+	committed := false
+	defer s.finishMutation(before, &committed)
 	if err := s.reload(); err != nil {
 		return out, err
 	}
@@ -193,12 +215,14 @@ func (s *workspaceStore) add(dir string, dry bool) (workspaceAdd, error) {
 		return out, s.reload()
 	}
 	if !changed {
+		committed = true
 		return out, nil
 	}
 	if err := s.save(); err != nil {
 		_ = s.reload()
 		return out, err
 	}
+	committed = true
 	return out, nil
 }
 
@@ -236,11 +260,13 @@ func (s *workspaceStore) addBatch(dirs []string, commit func([]workspaceAdd) err
 		locs[i] = locateWorkspace(dir)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	before := append([]storedWorkspace(nil), s.list...)
+	committed := false
+	defer s.finishMutation(before, &committed)
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
-	before := append([]storedWorkspace(nil), s.list...)
+	rollback := append([]storedWorkspace(nil), s.list...)
 	outs := make([]workspaceAdd, len(dirs))
 	changed := false
 	for i, loc := range locs {
@@ -256,19 +282,22 @@ func (s *workspaceStore) addBatch(dirs []string, commit func([]workspaceAdd) err
 		}
 	}
 	if commit == nil {
+		committed = true
 		return outs, nil
 	}
 	if err := commit(outs); err != nil {
 		if !changed {
 			return nil, err
 		}
-		s.list = before
+		s.list = rollback
 		if rerr := s.save(); rerr != nil {
 			_ = s.reload()
+			committed = true // Undo failed: the retained durable list must be published.
 			return nil, errors.Join(err, errWorkspaceRestore, rerr)
 		}
 		return nil, err
 	}
+	committed = true
 	return outs, nil
 }
 
@@ -276,11 +305,14 @@ func (s *workspaceStore) addBatch(dirs []string, commit func([]workspaceAdd) err
 func (s *workspaceStore) forget(path string) (bool, error) {
 	path = filepath.Clean(path)
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	before := append([]storedWorkspace(nil), s.list...)
+	committed := false
+	defer s.finishMutation(before, &committed)
 	if err := s.reload(); err != nil {
 		return false, err
 	}
 	if s.index(path) < 0 {
+		committed = true
 		return false, nil
 	}
 	// Every spelling of the path goes, so none shows again after it.
@@ -291,6 +323,7 @@ func (s *workspaceStore) forget(path string) (bool, error) {
 		_ = s.reload()
 		return false, err
 	}
+	committed = true
 	return true, nil
 }
 
@@ -303,8 +336,9 @@ func (s *workspaceStore) sweep() bool {
 		return false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	before := append([]storedWorkspace(nil), s.list...)
+	committed := false
+	defer s.finishMutation(before, &committed)
 	if err := s.reload(); err != nil {
 		return false
 	}
@@ -313,6 +347,7 @@ func (s *workspaceStore) sweep() bool {
 			_ = s.reload()
 		}
 	}
+	committed = true
 	if len(before) != len(s.list) {
 		return true
 	}

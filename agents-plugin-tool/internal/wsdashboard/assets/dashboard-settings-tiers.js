@@ -311,22 +311,17 @@
       if (S.modelReload === "loading") return;
       S.modelReload = "loading";
       renderHeader();
-      try {
-        const response = await fetch("/support/choices/refresh", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-          credentials: "same-origin",
-          cache: "no-store"
-        });
-        if (!response.ok) throw new Error("model choices refresh failed");
-        await response.json();
-        await window.WsSettingsCombobox.reloadChoices();
-        S.modelReload = "success";
-      } catch (error) {
-        S.modelReload = "error";
-      }
+      S.modelReload = await window.WsSettingsCombobox.reloadModels();
       if (!disposed) renderHeader();
+    }
+    // Stay in sync with the Capability Tier Matrix reload button (shared in-flight state).
+    if (window.WsSettingsCombobox && window.WsSettingsCombobox.onModelReload) {
+      if (window.WsSettingsCombobox.modelReloadState() === "loading") S.modelReload = "loading";
+      window.WsSettingsCombobox.onModelReload(function (state) {
+        if (disposed || S.modelReload === state) return;
+        S.modelReload = state;
+        renderHeader();
+      }, function () { return disposed; });
     }
     function projectLabel() { return ctx.workspaceName || tr("js.settings.tier_routing.prec.project"); }
 

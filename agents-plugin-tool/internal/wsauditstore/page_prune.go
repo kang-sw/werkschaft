@@ -2,7 +2,8 @@ package wsauditstore
 
 // knownPageSource prunes only exact, already validated event metadata. IDs and
 // timestamps need not be monotonic, and IDs can recur in archived generations:
-// neither a sequence guess nor a resident cursor alone can discard that prefix.
+// ascending cursors prefer RAW unless an explicit archive position is supplied.
+// Other scans cannot discard the archive prefix from a sequence guess.
 // A cold unknown source is scanned once; subsequent parameter combinations use
 // these immutable indexes before acquiring any file handle.
 func (s *Store) knownPageSource(info *sessionInfo, seg retainedSegment, q EventReadQuery, cursor string, generation ...uint64) (empty, hasEvents bool) {
@@ -27,6 +28,9 @@ func pageSourceEmpty(seg retainedSegment, c *pageSegment, q EventReadQuery, curs
 
 func (s *Store) knownContextSource(info *sessionInfo, seg retainedSegment, calls, requests map[string]bool, generation ...uint64) bool {
 	c := s.cachedSegment(segmentPageKey(info, seg, generation...))
+	return contextSourceMatches(seg, c, calls, requests)
+}
+func contextSourceMatches(seg retainedSegment, c *pageSegment, calls, requests map[string]bool) bool {
 	if c == nil {
 		return true
 	}

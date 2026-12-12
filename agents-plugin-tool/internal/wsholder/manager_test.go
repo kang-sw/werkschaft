@@ -12,28 +12,32 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/pythonresolve"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // These tests run real holders: the embedded script under the python3 (or
 // python) on PATH, started detached as the daemon starts them. Every holder
-// a test leaves behind is killed by its descriptor's PID in cleanup.
+// a test leaves behind is killed by its recorded launch identity and joined.
 
 // testPython is the interpreter the tests run holders under.
 func testPython(t *testing.T) string {
 	t.Helper()
-	for _, name := range []string{"python3", "python"} {
-		if path, err := exec.LookPath(name); err == nil {
-			if out, err := exec.Command(path, "-c", "import sys; print(sys.version_info >= (3, 10))").Output(); err == nil && strings.TrimSpace(string(out)) == "True" {
-				return path
-			}
+	path, prefix, err := pythonresolve.Resolve(runtime.GOOS, os.Getenv, nil, nil)
+	if err == nil {
+		if len(prefix) != 0 {
+			t.Skipf("Python launcher requires prefix args %v", prefix)
 		}
+		return path
 	}
-	t.Skip("no python3 (3.10 or newer) on PATH")
+	t.Skipf("no Python >= 3.10 interpreter on PATH: %v", err)
 	return ""
 }
 
@@ -111,21 +115,141 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// testHoldersDir is a holders directory whose leftover holders are killed
-// when the test ends.
-func testHoldersDir(t *testing.T) string {
+// testHolderRuns records only processes launched by this test harness, never
+// PIDs read from descriptors that tests can forge or rewrite.
+var testHolderRuns sync.Map // directory -> *testHolderRunSet
+
+type testHolderRunSet struct {
+	waitSignal func(testing.TB, string, <-chan struct{})
+	mu         sync.Mutex
+	runs       []testHolderRun
+}
+
+type testHolderRun struct {
+	pid      int
+	started  time.Time
+	ticks    uint64
+	startErr error
+	done     <-chan struct{}
+}
+
+func (runs *testHolderRunSet) cleanup(t *testing.T) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), DirName)
-	t.Cleanup(func() {
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			// A test may write a descriptor that names its own process.
-			if desc, err := ReadDescriptor(filepath.Join(dir, entry.Name())); err == nil && desc.PID != os.Getpid() && processAlive(desc.PID) {
-				_ = killHolder(desc.PID)
+	runs.mu.Lock()
+	owned := append([]testHolderRun(nil), runs.runs...)
+	runs.mu.Unlock()
+	for _, run := range owned {
+		select {
+		case <-run.done:
+			continue
+		default:
+		}
+		// Use the real OS clock, independent of a manager's injected guard.
+		// Refuse a reused PID or an identity we could not establish at launch.
+		if processAlive(run.pid) {
+			// Linux wall-clock estimates move on each read; boot ticks are stable.
+			// Darwin and Windows expose fixed OS timestamps and zero boot ticks.
+			same := false
+			if run.startErr == nil {
+				if run.ticks != 0 {
+					ticks, err := processStartTicks(run.pid)
+					same = err == nil && ticks == run.ticks
+				} else {
+					now, err := processStartTime(run.pid)
+					same = err == nil && now.Equal(run.started)
+				}
+			}
+			if !same {
+				t.Errorf("refusing cleanup kill of holder %d: process identity unavailable or changed", run.pid)
+				continue
+			}
+			if err := killHolder(run.pid); err != nil {
+				t.Errorf("kill test holder %d: %v", run.pid, err)
 			}
 		}
+		wait := runs.waitSignal
+		if wait == nil {
+			wait = wstestutil.WaitSignal
+		}
+		wait(t, fmt.Sprintf("test holder %d Wait completion", run.pid), run.done)
+	}
+}
+
+// testHoldersDir joins its known holder processes before TempDir deletion.
+func testHoldersDir(t *testing.T) string {
+	t.Helper()
+	// Other OSes cannot establish a safe kill identity (proc_other.go).
+	// Skip before launching anything rather than leak or kill an unknown PID.
+	switch runtime.GOOS {
+	case "linux", "darwin", "windows":
+	default:
+		t.Skip("test holder teardown requires readable OS process identity")
+	}
+	dir := filepath.Join(t.TempDir(), DirName)
+	runs := &testHolderRunSet{}
+	testHolderRuns.Store(dir, runs)
+	t.Cleanup(func() {
+		defer testHolderRuns.Delete(dir)
+		runs.cleanup(t)
 	})
 	return dir
+}
+
+// Keep completion controlled until the cleanup asks to join it. Removing just
+// the join deterministically leaves joined false, regardless of scheduling.
+func TestTestHolderCleanupJoinsCompletion(t *testing.T) {
+	done := make(chan struct{})
+	joined := false
+	runs := &testHolderRunSet{
+		runs: []testHolderRun{{done: done}},
+		waitSignal: func(tb testing.TB, condition string, signal <-chan struct{}) {
+			if signal != done {
+				t.Fatal("cleanup joined a different process")
+			}
+			joined = true
+			close(done)
+			wstestutil.WaitSignal(tb, condition, signal)
+		},
+	}
+	runs.cleanup(t) // PID zero is already gone; completion remains controlled.
+	if !joined {
+		t.Fatal("cleanup returned without joining completion")
+	}
+}
+
+// The nested test runs all cleanup before we inspect its Wait signal and
+// directory. Corrupt discovery data to ensure ownership comes from launch.
+func TestTestHoldersDirJoinsOwnedHolder(t *testing.T) {
+	var done <-chan struct{}
+	var dir string
+	outer := t
+	t.Run("owner", func(t *testing.T) {
+		dir = testHoldersDir(t)
+		m := testManager(t, dir, nil)
+		id, err := m.historicalLaunch(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, _ := testHolderRuns.Load(dir)
+		runs := value.(*testHolderRunSet)
+		// Also reap on a regression assertion failure.
+		outer.Cleanup(func() { runs.cleanup(outer) })
+		runs.mu.Lock()
+		done = runs.runs[0].done
+		runs.mu.Unlock()
+		rewriteDescriptor(t, dir, id, map[string]any{"pid": os.Getpid()})
+	})
+	if done == nil {
+		t.Fatal("holder was not launched")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("directory cleanup returned before holder Wait completed")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("holder directory survived TempDir cleanup: %v", err)
+	}
 }
 
 // testManager is a manager on dir with short holder periods; it is closed
@@ -619,6 +743,7 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 	none := testManager(t, testHoldersDir(t), nil, func(o *Options) {
 		o.Python = ""
 		o.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+		o.pythonProbe = func(string, []string) (bool, error) { return false, nil }
 	})
 	_, err = none.historicalLaunch(json.RawMessage(`{"label":"lost"}`))
 	if err == nil || !strings.Contains(err.Error(), PythonEnv) || !strings.Contains(err.Error(), "python3") {
@@ -642,16 +767,18 @@ func TestInterpreterFallsBackToPyLauncherOnWindows(t *testing.T) {
 			return `C:\Windows\py.exe`, nil
 		}
 		return "", exec.ErrNotFound
-	}})
+	}, pythonProbe: func(string, []string) (bool, error) { return true, nil }})
 	exe, args, err := m.pythonForOS("windows")
-	if err != nil || exe != `C:\Windows\py.exe` || !slices.Equal(args, []string{"-3"}) || !slices.Equal(asked, []string{"python3", "py"}) {
+	if err != nil || exe != `C:\Windows\py.exe` || !slices.Equal(args, []string{"-3"}) || !slices.Equal(asked, []string{"python3", "py", "python"}) {
 		t.Fatalf("Windows resolver = %q %v %v; lookups %v", exe, args, err, asked)
 	}
 	asked = nil
+	m.opts.pythonProbe = func(string, []string) (bool, error) { return false, nil }
 	if _, _, err := m.pythonForOS("linux"); err == nil || !slices.Equal(asked, []string{"python3"}) {
 		t.Fatalf("Linux resolver error = %v; lookups %v", err, asked)
 	}
 	m.opts.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	m.opts.pythonProbe = func(string, []string) (bool, error) { return false, nil }
 	if _, _, err := m.pythonForOS("windows"); err == nil || !strings.Contains(err.Error(), PythonEnv) || !strings.Contains(err.Error(), "python3") || !strings.Contains(err.Error(), "py") {
 		t.Fatalf("Windows missing interpreter = %v", err)
 	}

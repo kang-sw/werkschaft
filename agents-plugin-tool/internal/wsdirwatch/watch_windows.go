@@ -181,7 +181,7 @@ func newWindowsWatcher(dir string, changed func(string), failed func(), hooks wi
 		dir: windowsWatchSlot{
 			h:          h,
 			event:      dirEvent,
-			buf:        make([]byte, 64*1024),
+			buf:        make([]byte, 16*1024),
 			overlap:    &windows.Overlapped{HEvent: dirEvent},
 			notifyMask: dirNotifyMask,
 		},
@@ -230,7 +230,7 @@ func newWindowsWatcher(dir string, changed func(string), failed func(), hooks wi
 		}
 		w.parent.h = ph
 		w.parent.event = pe
-		w.parent.buf = make([]byte, 64*1024)
+		w.parent.buf = make([]byte, 4*1024)
 		w.parent.overlap = &windows.Overlapped{HEvent: pe}
 		w.base = base
 		if armErr := w.armSlot(&w.parent); armErr != nil && armErr != windows.ERROR_IO_PENDING {

@@ -30,6 +30,7 @@ type companionRunnerHooks struct {
 	endpoint              wsdashboard.EndpointProvider
 	registrationLookup    func(string, string) (wsdashboard.Registration, bool)
 	sessionAddressContext func(string, string, string) (string, string, string)
+	squadContext          func(string) (wsdashboard.SquadView, bool)
 	remote                *remoteMailbox
 	nativeAutoOptions     func(wsdashboard.ProxyHello) mcp.ServerOptions
 	onTurnEnd             func(role, replyID, wsKey, status, errText string)
@@ -96,6 +97,11 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		wakeRefused, undeliverable, released = companion.remote.wakeRefused(), companion.remote.undeliverable(), companion.remote.checkoutReleased()
 	}
 	runner = wsagent.NewRunner(wsagent.Options{
+		HarnessInstructions: func(backend, model string) (wsagent.HarnessInstructionParts, error) {
+			value, err := wsconfig.GlobalHarnessInstructions(wsconfig.Options{}, backend)
+			harness, exactModel := value.Effective(model)
+			return wsagent.HarnessInstructionParts{Harness: harness, Model: exactModel}, err
+		},
 		ParentHarness:              lookupParentHarness,
 		RemoteMail:                 remote,
 		LoadProviderConfig:         loadProviderConfig,
@@ -198,6 +204,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnCompanionFilesWritten: companion.onFilesWritten,
 		CompanionStudioContext:  companion.studioContext,
 		SessionAddressContext:   companion.sessionAddressContext,
+		SquadContext:            companion.squadContext,
 		OnCompanionClose:        companion.onClose,
 		OnRevokeDaemonGrants:    onRevokeDaemonGrants,
 		OnLeadBusy:              alarms.onLeadBusy,

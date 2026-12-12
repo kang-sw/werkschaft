@@ -55,13 +55,16 @@ func ReadInfraForPackage(name, namespace string) (string, error) {
 		strings.ContainsAny(stem, `/\`) || strings.Contains(stem, "..") {
 		return "", fmt.Errorf("infra document name must be a bare filename or stem")
 	}
+	if wsrsrc.BootstrapTemplatePath(stem) != "" {
+		return wsrsrc.ReadBootstrapTemplate(namespace, stem)
+	}
 	root, err := wsrsrc.PackageResources(namespace)
 	if err != nil {
 		return "", fmt.Errorf("resolve rsrc root: %w", err)
 	}
 	pb, err := wsrsrc.LoadFS(root, stem, "", "", nil)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w; bootstrap templates: lead-bootstrap-agents-template, lead-bootstrap-workflow", err)
 	}
 	return pb.Body, nil
 }

@@ -49,6 +49,17 @@ class LauncherStartContractTest(unittest.TestCase):
             patcher = mock.patch.object(subprocess, name, side_effect=AssertionError("unexpected executable spawn"))
             self.spawns[name] = patcher.start()
             self.addCleanup(patcher.stop)
+        # Coordination fixtures simulate Windows on POSIX too; native lock
+        # and real Popen behavior are covered by starter_protocol tests.
+        patcher = mock.patch.object(self.m, "PublisherLock")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        def starter(argv, env, budget, os_name, release):
+            release()
+            return subprocess.run(argv, env=env, timeout=budget), mock.Mock(poll=lambda: 0)
+        patcher = mock.patch.object(self.m, "run_daemon_starter", side_effect=starter)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         watch_patcher = mock.patch.object(self.m, "watch_parent_exit")
         watch_patcher.start()
         self.addCleanup(watch_patcher.stop)
@@ -80,8 +91,9 @@ class LauncherStartContractTest(unittest.TestCase):
             self.assertEqual(argv[1], "daemon-start")
             self.assertFalse(any("lock-held" in arg for arg in argv))
             self.assertGreater(kwargs["timeout"], 0)
-            self.assertEqual(kwargs["timeout"], self.m.DAEMON_DEFAULT_START_WAIT +
-                             2 * (self.m.DAEMON_SUCCESSOR_LOCK_WAIT + self.link.start_budget))
+            total = self.m.DAEMON_DEFAULT_START_WAIT + 2 * (self.m.DAEMON_SUCCESSOR_LOCK_WAIT + self.link.start_budget)
+            self.assertLessEqual(kwargs["timeout"], total)
+            self.assertGreater(kwargs["timeout"], total - 10)
             other = self.m.LauncherStartLock(self.link.daemon_dir)
             try:
                 self.assertFalse(other.acquire())
@@ -584,10 +596,11 @@ def starter_child(root, crash=False):
             f.write("start\n")
         time.sleep(0.2)
         (root / "healthy").touch()
-        return subprocess.CompletedProcess([], 0, "{}", "")
-    with mock.patch.object(m, "read_runtime_metadata", return_value={"version": "0.50.1"}), \
+        return subprocess.CompletedProcess([], 0, "{}", ""), mock.Mock(poll=lambda: 0)
+    with mock.patch.object(m, "run_daemon_starter", side_effect=run), \
+         mock.patch.object(m, "read_runtime_metadata", return_value={"version": "0.50.1"}), \
          mock.patch.object(m, "stage_daemon_binary", return_value=binary), \
-         mock.patch.object(subprocess, "run", side_effect=run), \
+         mock.patch.object(subprocess, "run", side_effect=AssertionError("unexpected spawn")), \
          mock.patch.object(subprocess, "Popen", side_effect=AssertionError("unexpected spawn")), \
          mock.patch.object(subprocess, "call", side_effect=AssertionError("unexpected spawn")):
         link.ensure_healthy()

@@ -25,6 +25,7 @@ func (r *Runner) Close() {
 		}
 		// No live-context round may fire into a closing runner.
 		r.stopCompanionLive()
+		r.stopSquadLive()
 		r.mu.Lock()
 		r.closing = true
 		stops := make([]func(), 0, len(r.parkStop))

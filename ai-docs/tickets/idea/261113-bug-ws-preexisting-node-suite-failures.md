@@ -39,3 +39,16 @@ shipped behavior.
 
 - Run these suites locally on Windows, or add Node to the remote? w5090 has no
   Node installed today.
+
+## Consolidated load-flake evidence - 2026-12-12
+
+Absorbs 261110-chore-ws-claude-mod-dashboard-engine-test-load-flake.
+Historical dashboard-engine.test.ts passed 38/38 alone but lost 1–2 intake
+assertions under concurrent load around 1.1 seconds; the pre-change full
+suite also failed. Its wall-time now/mock-clock scheduling mismatch was a
+hypothesis, not a proven first-flush cause (first flush used zero delay).
+A scoped niced Windows run timed out after 120 seconds without an assertion.
+After agents-plugin/ and agents-plugin-pi/ retirement, re-establish which
+surviving suites still own this behavior before applying the old mirror or
+host instructions. No new reproduction or test pass is claimed. Owner
+approved consolidation ((2762)–(2766)=a).

@@ -33,27 +33,61 @@ const [base] = process.argv.slice(2);
     assert.equal(await ansCap.evaluate(el => getComputedStyle(el).cursor), 'pointer');
 
     // 2. Pending inline topic-note capsule gets data-wb-topic / data-wb-nav.
-    await page.locator(`#${alphaTopic} button.wb-tbar-toggle`).click();
+    await page.locator(`#${alphaTopic} .tophead`).hover();
     await page.locator(`#${alphaTopic} button.tnote-toggle`).click();
-    const tnoteEditor = page.locator(`#${alphaTopic} textarea.tnote + .wsc-editor`);
+    const pop = page.locator('.bpc-pop');
+    const tnoteEditor = pop.locator('.bpc-flow .wsc-editor');
     await tnoteEditor.waitFor({ state: 'visible' });
     await tnoteEditor.click();
     await tab.keyboard.type('Alpha pending memo');
-    const tnCap = composer.locator('.wsc-capsule[data-wsc-kind="topic-note"]');
+    await pop.locator('.bpc-close').click();
+    await pop.waitFor({ state: 'hidden' });
+    const tnCap = composer.locator('.wsc-capsule[data-wsc-kind="topic-note"][data-wsc-key="Alpha"]');
     await tnCap.waitFor({ state: 'visible' });
     assert.equal(await tnCap.getAttribute('data-wb-topic'), alphaTopic);
     assert.equal(await tnCap.getAttribute('data-wb-nav'), alphaTopic);
     assert.equal(await tnCap.evaluate(el => getComputedStyle(el).cursor), 'pointer');
 
-    // 3. Pending inline panel mention capsule gets data-wb-topic / data-wb-nav="p1".
+    // The panel pen now edits a panel-owned note in the shared popup.
     const pfBtn = page.locator(`#${alphaTopic} button.pfmention`).first();
-    if (await pfBtn.count() > 0) {
-      await pfBtn.click();
-      const panelCap = composer.locator('.wsc-capsule[data-wsc-kind="mention"][data-wb-nav="p1"]');
-      await panelCap.waitFor({ state: 'visible' });
-      assert.equal(await panelCap.getAttribute('data-wb-topic'), alphaTopic);
-      assert.equal(await panelCap.evaluate(el => getComputedStyle(el).cursor), 'pointer');
-    }
+    assert.equal(await pfBtn.count(), 1, 'fixture renders panel control');
+    await pfBtn.click();
+    await tnoteEditor.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => {
+      const target = window.BoardPopupComposer.shared().currentTarget();
+      const editor = document.querySelector('.bpc-flow .wsc-editor');
+      return target && target.kind === 'panel' && target.key === 'panel:Alpha:p1' &&
+        editor && editor.contains(document.activeElement) && editor.textContent === '';
+    });
+    await tnoteEditor.fill('Alpha panel memo');
+    await pop.locator('.bpc-close').click();
+    await pop.waitFor({ state: 'hidden' });
+    const panelNote = composer.locator('.wsc-capsule[data-wsc-kind="topic-note"][data-wsc-key="panel:Alpha:p1"]');
+    await panelNote.waitFor({ state: 'visible' });
+    assert.equal(await panelNote.getAttribute('data-wb-topic'), alphaTopic);
+    assert.equal(await panelNote.getAttribute('data-wb-nav'), alphaTopic);
+    await panelNote.click();
+    await page.waitForFunction(() => {
+      const target = window.BoardPopupComposer.shared().currentTarget();
+      const editor = document.querySelector('.bpc-flow .wsc-editor');
+      return target && target.kind === 'panel' && target.key === 'panel:Alpha:p1' &&
+        editor && editor.contains(document.activeElement) && editor.textContent === 'Alpha panel memo';
+    });
+    // Clear through the UI so the original panel mention case starts independently.
+    await pop.locator('.bpc-trash').click();
+    await pop.waitFor({ state: 'hidden' });
+    assert.equal(await panelNote.count(), 0);
+    assert.equal(await composer.locator('.wsc-capsule[data-wb-nav="p1"]').count(), 0);
+
+    // 3. The public panel-reference API retains mention/p1 navigation.
+    await page.evaluate(() => window.WsComposer.addPanelMention({
+      panel: 'p1', topic: 'Alpha', entry: 'e1', recap: 'Architecture panel'
+    }));
+    const panelCap = composer.locator('.wsc-capsule[data-wsc-kind="mention"][data-wb-nav="p1"]');
+    await panelCap.waitFor({ state: 'visible' });
+    assert.equal(await panelCap.getAttribute('data-wb-topic'), alphaTopic);
+    assert.equal(await panelCap.getAttribute('data-wb-nav'), 'p1');
+    assert.equal(await panelCap.evaluate(el => getComputedStyle(el).cursor), 'pointer');
 
     // 4. Pending inline selection mention capsule on Beta #e2 gets data-wb-topic / data-wb-nav="e2".
     await page.locator('#e2').evaluate(el => {
@@ -63,7 +97,9 @@ const [base] = process.argv.slice(2);
     await page.evaluate(() => {
       const target = document.querySelector('#e2');
       const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
-      const textNode = walker.nextNode();
+      let textNode;
+      while ((textNode = walker.nextNode()) && !textNode.nodeValue.includes('Beta quote target text for selection')) {}
+      if (!textNode) throw new Error('Beta entry quote text missing');
       const r = document.createRange();
       r.setStart(textNode, 0);
       r.setEnd(textNode, Math.min(10, textNode.nodeValue.length));
@@ -71,12 +107,15 @@ const [base] = process.argv.slice(2);
       s.removeAllRanges();
       s.addRange(r);
     });
-    const pop = page.locator('[data-wbmention-pop]');
-    const mnote = pop.getByRole('textbox', { name: 'Note about this selection (optional)' });
+    await page.locator('[data-wbsel-memo]').click();
+    const mnote = pop.locator('.bpc-flow .wsc-editor');
     await mnote.waitFor({ state: 'visible' });
+    assert.equal(await pop.count(), 1, 'one shared popup owns the selection');
+    assert.equal(await pop.locator('.bpc-quote-src').textContent(), 'e2');
+    assert.equal(await pop.locator('.bpc-quote-text').textContent(), 'Beta quote');
     await mnote.fill('Check Beta quote');
-    await page.locator('[data-wbmention]').click();
-    await pop.waitFor({ state: 'hidden' }).catch(() => {});
+    await pop.locator('.bpc-apply').click();
+    await pop.waitFor({ state: 'hidden' });
     const selCap = composer.locator('.wsc-capsule[data-wsc-kind="mention"][data-wb-nav="e2"]').last();
     await selCap.waitFor({ state: 'visible' });
     assert.equal(await selCap.getAttribute('data-wb-topic'), betaTopic);
@@ -103,28 +142,33 @@ const [base] = process.argv.slice(2);
     await ansCap.click();
     await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'item-44');
 
-    // 7. Clicking panel mention capsule jumps to #p1 cleanly (when panel rendered).
-    const panelCap = composer.locator('.wsc-capsule[data-wsc-kind="mention"][data-wb-nav="p1"]');
-    if (await panelCap.count() > 0) {
-      await page.locator('#e2').evaluate(el => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
-      await panelCap.click();
-      await page.waitForFunction(() => document.activeElement && (document.activeElement.id === 'p1' || document.activeElement.id === 'e1'));
-    }
+    // 7. Clicking panel mention capsule jumps to #p1 cleanly.
+    assert.equal(await panelCap.count(), 1, 'panel pending capsule exists');
+    await page.locator('#e2').evaluate(el => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
+    await panelCap.click();
+    await page.waitForFunction(() => document.activeElement &&
+      (document.activeElement.id === 'p1' || document.activeElement.id === 'e1'));
 
-    // 8. Clicking topic-note capsule jumps to Alpha and focuses Alpha's topic note editor.
+    // 8. Clicking topic-note capsule jumps to Alpha and focuses its shared note popup.
     await tnCap.click();
-    await page.waitForFunction(tid => {
-      const top = document.getElementById(tid);
-      return top && document.activeElement && top.contains(document.activeElement) && document.activeElement.classList.contains('wsc-editor');
-    }, alphaTopic);
+    await page.waitForFunction(() => {
+      const target = window.BoardPopupComposer.shared().currentTarget();
+      const editor = document.querySelector('.bpc-flow .wsc-editor');
+      return target && target.kind === 'topic' && target.key === 'topic:Alpha' &&
+        editor && editor.contains(document.activeElement) && editor.textContent === 'Alpha pending memo';
+    });
 
     // 9. Clicking selection capsule navigates to Beta #e2 AND opens selection popover without stealing mnote focus.
     await selCap.click();
     await mnote.waitFor({ state: 'visible' });
+    assert.equal(await pop.count(), 1, 'one shared popup owns the restored selection');
+    assert.equal(await pop.locator('.bpc-quote-text').textContent(), 'Beta quote');
+    assert.equal(await mnote.textContent(), 'Check Beta quote');
+    assert.equal(await pop.getAttribute('data-kind'), 'selection');
+    assert.equal(await pop.locator('.bpc-quote-src').textContent(), 'e2');
     assert.equal(await mnote.evaluate(el => el === document.activeElement || el.contains(document.activeElement)), true, 'selection popover note stays focused after jump');
-    await page.evaluate(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
+    await mnote.press('Escape');
+    await pop.waitFor({ state: 'hidden' });
 
     // 10. Clicking non-whiteboard /skill capsule leaves focus in the editor without navigating away.
     await skillCap.click();
@@ -172,10 +216,14 @@ const [base] = process.argv.slice(2);
       strip.appendChild(chip);
     }, [alphaTopic]);
     await page.locator('#cchips .achip[data-tchip="Alpha"] .anote').click();
-    await page.waitForFunction(tid => {
-      const top = document.getElementById(tid);
-      return top && document.activeElement && top.contains(document.activeElement);
-    }, alphaTopic);
+    await page.waitForFunction(() => {
+      const target = window.BoardPopupComposer.shared().currentTarget();
+      const editor = document.querySelector('.bpc-flow .wsc-editor');
+      return target && target.key === 'topic:Alpha' && editor &&
+        editor.contains(document.activeElement) && editor.textContent === 'Alpha pending memo';
+    });
+    await pop.locator('.bpc-close').click();
+    await pop.waitFor({ state: 'hidden' });
     await composer.focus();
     await page.evaluate(() => {
       document.querySelectorAll('.palette-flash').forEach(el => el.classList.remove('palette-flash'));

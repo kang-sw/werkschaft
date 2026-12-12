@@ -5,8 +5,8 @@ import "sync"
 const (
 	pageCacheBytes      = 8 << 20
 	pageCacheEntries    = 32
-	segmentCacheBytes   = 8 << 20
-	segmentCacheEntries = 128
+	segmentCacheBytes   = 64 << 20
+	segmentCacheEntries = 512
 )
 
 type pageFence struct {
@@ -44,16 +44,30 @@ func (s *Store) pageFence(info *sessionInfo, inventory uint64) pageFence {
 // The same revision used by View fences publication. In particular a decoder
 // that finishes after an append or retirement cannot populate the new revision.
 func (s *Store) pageCurrent(f pageFence) bool {
-	if f.info.busy.Load() != 0 || f.info.gen.Load() != f.gen || f.info.view.Load() != f.ring || s.InventoryRevision() != f.inventory {
-		return false
+	exact, _ := s.pageConsistency(f)
+	return exact
+}
+
+// pageConsistency distinguishes an exact fence match (safe to cache under
+// pageKey) from a structurally consistent snapshot where only live ring
+// appends advanced ring.revision while older segments/archives were scanned
+// (safe to return without caching, avoiding retry storms on active sessions).
+func (s *Store) pageConsistency(f pageFence) (exact, consistent bool) {
+	sessionRev, _ := s.segments.sessionFence(f.info.dir)
+	if f.info.busy.Load() != 0 || f.info.gen.Load() != f.gen || f.info.view.Load() != f.ring || sessionRev != f.inventory {
+		return false, false
 	}
 	if f.ring != nil {
 		f.ring.view.RLock()
-		ok := !f.ring.unloaded && f.ring.revision == f.revision
+		unloaded := f.ring.unloaded
+		rev := f.ring.revision
 		f.ring.view.RUnlock()
-		return ok
+		if unloaded {
+			return false, false
+		}
+		return rev == f.revision, true
 	}
-	return true
+	return true, true
 }
 
 func clonePage(p EventPage) EventPage {
@@ -88,7 +102,8 @@ func (s *Store) cachePage(key pageKey, p EventPage) {
 	}
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	if key.info.busy.Load() != 0 || key.info.gen.Load() != key.gen || key.info.view.Load() != key.ring || s.InventoryRevision() != key.inventory || s.isClosed() {
+	sessionRev, _ := s.segments.sessionFence(key.info.dir)
+	if key.info.busy.Load() != 0 || key.info.gen.Load() != key.gen || key.info.view.Load() != key.ring || sessionRev != key.inventory || s.isClosed() {
 		return
 	}
 	if s.reads.pages == nil {
@@ -160,4 +175,48 @@ func (s *Store) clearPageReads(info *sessionInfo, raw bool) {
 			s.reads.segmentBytes -= v.bytes
 		}
 	}
+}
+
+// pageSegmentReuse belongs to one page attempt, never to the Store. Its charge
+// includes shared-cache hits so eviction during context cannot grow the map.
+type pageSegmentReuse struct {
+	segments     map[pageSegmentKey]*pageSegment
+	bytes, limit int
+}
+
+func (r *pageSegmentReuse) get(key pageSegmentKey) *pageSegment {
+	if r == nil {
+		return nil
+	}
+	return r.segments[key]
+}
+func (r *pageSegmentReuse) add(key pageSegmentKey, c *pageSegment) {
+	if r == nil || r.get(key) != nil || c.bytes > r.limit-r.bytes {
+		return
+	}
+	if r.segments == nil {
+		r.segments = make(map[pageSegmentKey]*pageSegment)
+	}
+	r.segments[key] = c
+	r.bytes += c.bytes
+}
+func (s *Store) segmentBudgets() (total, admission int) {
+	total, admission = segmentCacheBytes, segmentCacheBytes/4
+	if s.opts.pageSegmentBytes > 0 {
+		total = s.opts.pageSegmentBytes
+	}
+	if s.opts.pageSegmentAdmission > 0 {
+		admission = s.opts.pageSegmentAdmission
+	}
+	return total, min(total, admission)
+}
+func (s *Store) pageSegment(key pageSegmentKey, reuse *pageSegmentReuse) *pageSegment {
+	if c := reuse.get(key); c != nil {
+		return c
+	}
+	c := s.cachedSegment(key)
+	if c != nil {
+		reuse.add(key, c)
+	}
+	return c
 }

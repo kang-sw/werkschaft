@@ -92,10 +92,16 @@ func TestZeroToolOverflowStatusAndNativeResume(t *testing.T) {
 	for _, generating := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "thinking"}[generating], func(t *testing.T) {
 			h := nativeCompactionHarness(t)
+			// Parallel compaction tests invalidate the shared config generation.
+			// Persist this fixture's threshold so a reload keeps the same ceiling.
+			resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+			if err := resolver.Set("compaction.lead_hard."+BackendClaude, "250k", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			NotifyCompactionConfigChanged()
 			id, holder := h.runLead("work")
 			c := h.runner.conv(id)
 			c.do(func() {
-				c.compactHard = wsconfig.Threshold{Tokens: 250_000}
 				if generating {
 					c.batches = []wslive.BatchView{{Generating: &wslive.GeneratingView{}}}
 				}

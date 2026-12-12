@@ -24,7 +24,7 @@ Configure SSH targets via `ws/config.tune` with `key: "exec.lock_profiles"`, `sc
 | `default_timeout_sec` | `0` (`0..604800`) | `0` disables timeout; per-call `timeout_sec` overrides. |
 | `remote_bin_path` | auto on release | Absolute path to target `ws-mcp`; required for unreleased dev builds. |
 | `os_hint` | `""` (`windows`, `linux`, `darwin`) | Required `"windows"` (or `control_transport: "tunnel"`) when setting `remote_bin_path` on Windows before first run. |
-| `sync_driver`, `symlink_policy` | `"auto"`, `"preserve"` | Drivers: `auto`, `rsync`, `sftp`, `tar`, `none`, `external` (`sync_external_cmd`). Symlinks: `preserve`, `skip`, `error`. |
+| `sync_driver`, `symlink_policy` | `"auto"`, `"preserve"` | Drivers: `auto`, `rsync`, `sftp`, `tar`, `none`, `external` (`sync_external_cmd`); runs hosted by the dashboard always use the tar transport (emitting a CLI-only notice when another driver is configured), while the configured driver applies to CLI `ws-mcp lock` runs. Symlinks: `preserve`, `skip`, `error`. |
 | `sync_excludes` | `[]` (max `128`) | Profile-level sync exclude globs. |
 | `probe_cpu_percent`, `probe_cpu_window_sec` | `150` (`10..12800`), `10` (`2..600`) | Unlocked `exec.shell`/`exec.run` remote probe CPU breaker. |
 
@@ -151,3 +151,4 @@ Confirm replies report `lane: default`, `lock_outcome: pass`, and no unexpected 
 | `lock_notice: wslock: ... clamping` | Out-of-range `sys_lock_profile.json` field or `max_slots <= max_concurrent`; fix values to bounds. |
 | Elastic slots never open | Missing `max_slots`, `max_slots <= max_concurrent`, `ahead > 0`, sampler not warm (`< 2` samples / `< 500ms`), `cooldown_sec` active, or free CPU/RAM below threshold. |
 | `hold_nesting` refusal | `exec.locked` called inside `mode: "hold"` for same `host` + `remote_root`; use `exec.shell` unlocked or release hold. |
+| Hosted job reports `lost` after interruption | A daemon restart can reattach to a surviving holder and replay output and exit status. Losing the holder without an exit record (for example, after a client reboot) leaves no trustworthy exit status. Inspect `exec.list` and `exec.tail`; output may be partial or absent. Before retrying a remote command, check independent job-specific evidence or effects: `lost` alone establishes neither success, failure, nor remote cleanup. |

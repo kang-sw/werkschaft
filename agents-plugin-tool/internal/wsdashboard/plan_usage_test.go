@@ -60,6 +60,7 @@ func TestPlanUsageClaudeGETIgnoresStaleSessionHeartbeats(t *testing.T) {
 	writes := usageWriteCounter(s)
 	publish := func(id string, percent float64, observed, updated int64) {
 		d.index.sessions[id] = &indexEntry{session: Session{Registration: Registration{ReplyID: id, Harness: "claude"}}}
+		d.index.publishRowsForTest()
 		d.snapshots.setLive(s.dir, id, wslive.Snapshot{Adapter: "claude", UpdatedAt: updated, Usage: &wslive.Usage{
 			LimitsAsOf: observed,
 			Limits:     []wslive.UsageLimit{{Kind: wslive.LimitSevenDay, Percent: percent, ResetsAt: reset}},

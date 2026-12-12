@@ -46,9 +46,14 @@ func seedCtxMorphRing(t *testing.T, dir, id string, tokens int64) {
 
 // ctxMorphUsage is a hosted context tracked against the hard threshold.
 func ctxMorphUsage(tokens int64) *wslive.Usage {
+	return ctxMorphUsageAt(tokens, 110000, 180000, 1000000)
+}
+
+// ctxMorphUsageAt tracks tokens against explicit soft/hard thresholds and window.
+func ctxMorphUsageAt(tokens, soft, hard, window int64) *wslive.Usage {
 	return &wslive.Usage{Context: &wslive.UsageContext{
-		Tokens: i64p(tokens), Window: 1000000,
-		Compaction: &wslive.UsageCompaction{Soft: 110000, Hard: 180000, AdvisoryEnabled: true},
+		Tokens: i64p(tokens), Window: window,
+		Compaction: &wslive.UsageCompaction{Soft: soft, Hard: hard, AdvisoryEnabled: true},
 	}}
 }
 
@@ -61,22 +66,30 @@ func TestContextBarMorphBrowser(t *testing.T) {
 	ensurePlaywrightBrowsersPath(t)
 	f := startPageFixture(t)
 	now := time.Now()
+	register(t, f.dir, "thsession", f.project, now)
+	f.src.setPage("thsession", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "threshold board")})
 	for _, s := range []struct {
 		id     string
 		tokens int64
-	}{{"livesession", 60000}, {"boardsession", 171000}} { // wide fill-to-soft gutter; fill past soft
+		usage  *wslive.Usage
+	}{
+		{"livesession", 60000, ctxMorphUsage(60000)},   // wide fill-to-soft gutter
+		{"boardsession", 171000, ctxMorphUsage(171000)}, // fill past soft
+		// The reported popup: soft at 87.5% of a 206,720 hard track, window appended to the hard label.
+		{"thsession", 35911, ctxMorphUsageAt(35911, 180880, 206720, 258400)},
+	} {
 		writeSnapshot(t, f.dir, s.id, &wslive.Snapshot{
 			SchemaVersion: 1, Adapter: "codex", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000,
 			Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying},
 				Reply: &wslive.Reply{Text: "Context bar reply"}},
-			Usage: ctxMorphUsage(s.tokens),
+			Usage: s.usage,
 		})
 		seedCtxMorphRing(t, f.dir, s.id, s.tokens)
 		f.d.snapshots.Invalidate(f.dir, s.id)
 		f.src.set(s.id, SessionData{HasBoard: true, Fingerprint: "ctx-morph-" + s.id, SnapshotUpdatedAt: now})
 	}
 	f.d.Index().Refresh()
-	for _, id := range []string{"livesession", "boardsession"} {
+	for _, id := range []string{"livesession", "boardsession", "thsession"} {
 		_, html := get(t, f.base+"/s/"+id+"?frame=1")
 		if !strings.Contains(html, `class="sb-segment cbd-k-file"`) || !strings.Contains(html, `data-reply-id="`+id+`"`) {
 			i := max(strings.Index(html, `id="r-ctx"`), 0)

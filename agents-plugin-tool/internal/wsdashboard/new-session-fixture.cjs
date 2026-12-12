@@ -33,12 +33,23 @@ function makeEnv(opts = {}) {
     showModal() { this.open = true; }
     close() { this.open = false; }
   }
-  const dialogs = [], sessionWrites = [];
+  const dialogs = [], sessionWrites = [], docEvents = [];
+  class CustomEventPolyfill {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  }
   const c = {
+    window: {},
+    CustomEvent: CustomEventPolyfill,
     mode: 'index', root: { hasAttribute: () => false }, supChoices: opts.supChoices ?? null,
     localStorage: opts.localStorage || { getItem: () => null, setItem() {} },
     sessionStorage: { setItem(k, v) { sessionWrites.push([k, v]); } },
-    doc: { body: { appendChild(e) { e.parentNode = this; dialogs.push(e); return e; } } },
+    doc: {
+      body: { appendChild(e) { e.parentNode = this; dialogs.push(e); return e; } },
+      dispatchEvent(ev) { docEvents.push(ev); return true; }
+    },
     supHarness(k) { return c.supChoices && c.supChoices.harnesses.find(h => h.harness === k); },
     tkFetch: opts.tkFetch || (() => {}),
     wsT: opts.wsT || ((k, ...a) => a.length ? [k, ...a].join('|') : k),
@@ -115,7 +126,7 @@ function makeEnv(opts = {}) {
     return b;
   }
   return {
-    c, p, btn, dialogs, sessionWrites, all, find, texts,
+    c, p, btn, dialogs, sessionWrites, docEvents, all, find, texts,
     tierInput, tierBox, tierList, pickTier,
     modelInput, modelList, modelTag, typeModel, pickModel, modelOptions,
     effortKnob, effortReset, effortDots, pickEffort,

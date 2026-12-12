@@ -143,7 +143,8 @@ function createDOM() {
       attrs: {},
       children: [],
       parentNode: null,
-      style: {
+    style: {
+      getPropertyValue(k) { return this[k] || ''; },
         setProperty(k, v) { this[k] = v; },
         removeProperty(k) { delete this[k]; },
       },

@@ -72,9 +72,12 @@ function load(options = {}) {
   };
   const document = new FakeTarget();
   document.documentElement = html || null;
-  document.querySelector = () => null;
+  document.querySelector = (selector) => selector === '#studioApp' && options.studioApp ? {} : null;
   const window = new FakeTarget();
   window.top = top ? window : {};
+  const frames = [];
+  Object.assign(window, { innerWidth: 512, innerHeight: 320, devicePixelRatio: 2.5,
+    requestAnimationFrame: (fn) => frames.push(fn) });
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
   class Event { constructor(type) { this.type = type; } }
   class CustomEvent extends Event { constructor(type, init2 = {}) { super(type); this.detail = init2.detail; } }
@@ -84,7 +87,7 @@ function load(options = {}) {
     disconnect() { this.disconnected = true; }
   }
   const context = vm.createContext({
-    window, document, location: { origin }, navigator: { userActivation: activation },
+    window, document, location: new URL(options.route || '/', origin), URL, TextEncoder, navigator: { userActivation: activation },
     Event, CustomEvent, MutationObserver, Promise, Array, Object, String, Number,
     setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length - 1; },
     clearTimeout: (id) => { if (timers[id]) timers[id].cleared = true; },
@@ -96,7 +99,7 @@ function load(options = {}) {
     throw new Error(`preload required ${name}`);
   }, module, module.exports);
   return {
-    exposed, sent, invoked, on, observers, timers, document, window, activation,
+    exposed, sent, invoked, on, observers, timers, document, window, activation, frames,
     emit: (channel, payload) => { for (const fn of on.get(channel) || []) fn({}, payload); },
     fireTimers: () => { for (const t of timers) if (!t.cleared) { t.cleared = true; t.fn(); } },
   };
@@ -194,9 +197,9 @@ test('degraded Linux caps reach the page with no tray feature or speech bridge',
   assert.equal(h.exposed.werkschaftSpeech, undefined);
 });
 
-test('a secondary window learns only that it is a secondary', () => {
+test('a secondary window receives its marker and capture bridge', () => {
   const h = load({ init: { origin: ORIGIN, secondary: true } });
-  assert.deepEqual(keys(h), ['werkschaftSecondary']);
+  assert.deepEqual(keys(h), ['__wsDesktopCaps', 'werkschaftSecondary', 'wsDaemonNativeCapture']);
   assert.equal(h.exposed.werkschaftSecondary, true);
 });
 
@@ -217,6 +220,89 @@ test('<html> inserted later: the MutationObserver installs, DOMContentLoaded is 
   fallback.document.documentElement = element();
   fallback.document.dispatchEvent({ type: 'DOMContentLoaded' });
   assert.deepEqual(keys(fallback), DASHBOARD_GLOBALS);
+});
+
+function cameraPage(options = {}) {
+  return load({
+    init: { origin: ORIGIN, caps: { ...CAPS, features: ['capture.window.v1', 'capture.region-context.v1'] } },
+    html: element({ 'data-assets': 'abc', 'data-mode': 'shell' }),
+    ...options,
+  });
+}
+
+test('camera requires the dashboard document and arm needs transient user activation', async () => {
+  for (const options of [{ route: '/s/x/fs/view' }, { route: '/login' }, { route: '/?login=abc' },
+    { html: element({ 'data-mode': 'shell', 'data-assets': 'abc', 'data-login-gate': '' }) },
+    { html: element() }, { top: false }, { origin: 'https://other.test' }]) {
+    const h = cameraPage(options);
+    assert.equal(h.exposed.wsWindowCamera, undefined);
+    assert.ok(!h.sent.some(([c]) => c === DASHBOARD.CAMERA_READY));
+  }
+  const h = cameraPage({ activation: { isActive: false } });
+  const camera = h.exposed.wsWindowCamera;
+  assert.deepEqual(Object.keys(camera).sort(), ['arm', 'cancel', 'list', 'onCollect', 'onEvent']);
+  assert.ok(Object.isFrozen(camera));
+  assert.equal(await camera.arm('a', 4), false);
+  assert.equal(h.invoked.length, 0);
+  h.activation.isActive = true;
+  await camera.list();
+  assert.equal(await camera.arm('a', 4), true);
+  assert.deepEqual(plain(h.invoked), [[DASHBOARD.CAMERA_LIST, null], [DASHBOARD.CAMERA_ARM, { id: 'a', target: 4 }]]);
+  h.activation.isActive = false;
+  camera.cancel('a');
+  assert.deepEqual(h.sent.at(-1), [DASHBOARD.CAMERA_CANCEL, 'a']);
+  const events = [];
+  const off = camera.onEvent((...args) => events.push(args));
+  h.emit(DASHBOARD.CAMERA_EVENT, { type: 'cancelled' });
+  off();
+  h.emit(DASHBOARD.CAMERA_EVENT, {});
+  assert.deepEqual(events, [[{ type: 'cancelled' }]]);
+});
+
+test('preload sends private paint confirmation only after two frames with camera controls hidden', async () => {
+  const h = cameraPage();
+  const ids = [];
+  const off = h.exposed.wsWindowCamera.onCollect(async (...args) => {
+    ids.push(args);
+    h.document.documentElement.setAttribute('data-camera-chrome', 'hidden');
+    return { nodes: [] };
+  });
+  const request = { id: 'a', token: 'secret' };
+  h.emit(DASHBOARD.CAMERA_COLLECT, request);
+  h.frames.shift()();
+  assert.ok(!h.sent.some(([c]) => c === DASHBOARD.CAMERA_PREPARED));
+  h.frames.shift()();
+  assert.deepEqual(plain(h.sent.at(-1)), [DASHBOARD.CAMERA_PREPARED, { ...request, width: 512, height: 320, density: 2.5 }]);
+  await new Promise(setImmediate);
+  assert.deepEqual(plain(h.sent.at(-1)), [DASHBOARD.CAMERA_RESULT, { ...request, snapshot: '{"nodes":[]}' }]);
+  off();
+  h.document.documentElement.setAttribute('data-camera-chrome', '');
+  h.emit(DASHBOARD.CAMERA_COLLECT, request);
+  h.frames.shift()();
+  h.frames.shift()();
+  assert.deepEqual(ids, [['a']]);
+  assert.equal(h.sent.filter(([c]) => c === DASHBOARD.CAMERA_PREPARED).length, 1);
+});
+
+test('secondary exposes just a bounded responder, including the dedicated studio document', async () => {
+  const init = { origin: ORIGIN, secondary: true };
+  const studio = { init, route: '/companion/studio?pack=user', html: element({ 'data-mode': 'rig-studio' }) };
+  for (const options of [studio, { ...studio, studioApp: true, route: '/other' }, { init, route: studio.route }]) {
+    assert.ok(!cameraPage(options).sent.some(([c]) => c === DASHBOARD.CAMERA_READY));
+  }
+  for (const options of [{ init, route: '/s/abc' }, { ...studio, studioApp: true }]) {
+    const h = cameraPage(options);
+    assert.ok(h.sent.some(([c]) => c === DASHBOARD.CAMERA_READY));
+    assert.deepEqual(keys(h), ['__wsDesktopCaps', 'werkschaftSecondary', 'wsDaemonNativeCapture', 'wsWindowCamera']);
+    assert.deepEqual(Object.keys(h.exposed.wsWindowCamera), ['onCollect']);
+    assert.ok(!h.on.has(DASHBOARD.CAMERA_EVENT));
+    for (const data of [{ nodes: Array(1501).fill(null) }, { nodes: ['界'.repeat(800000)] }]) {
+      h.exposed.wsWindowCamera.onCollect(async () => data);
+      h.emit(DASHBOARD.CAMERA_COLLECT, { id: 'a', token: 'private' });
+      await new Promise(setImmediate);
+      assert.deepEqual(plain(h.sent.at(-1)), [DASHBOARD.CAMERA_RESULT, { id: 'a', token: 'private', snapshot: null }]);
+    }
+  }
 });
 
 test('update commands and runtime apply / daemon replace need user activation', async () => {
@@ -406,10 +492,10 @@ test('audio-duck.v1 independently exposes a frozen tokenized IPC bridge', async 
   }
 });
 
-test('secondary exposes only audio duck after the origin, top-frame and login gates', () => {
+test('secondary audio duck respects the origin, top-frame and login gates', () => {
   const init = { origin: ORIGIN, secondary: true, audioDuck: true };
   const h = load({ init });
-  assert.deepEqual(Object.keys(h.exposed).sort(), ['werkschaftAudioDuck', 'werkschaftSecondary']);
+  assert.deepEqual(Object.keys(h.exposed).sort(), ['__wsDesktopCaps', 'werkschaftAudioDuck', 'werkschaftSecondary', 'wsDaemonNativeCapture']);
   for (const options of [{ top: false }, { origin: 'https://evil.test' }, { html: element({ 'data-login-gate': '' }) }]) {
     assert.equal(load({ init, ...options }).exposed.werkschaftAudioDuck, undefined);
   }
@@ -442,4 +528,25 @@ test('folder-drop bridge is gated, frozen, and returns only paths', () => {
   for (const p of [null, undefined, 42]) assert.equal(load({ init, pathFor: () => p }).exposed.werkschaftFolderDrop.pathFor(file), '');
   for (const opts of [{ top: false }, { origin: 'http://evil' }, { html: element({ 'data-login-gate': '' }) }])
     assert.equal(load({ init, ...opts }).exposed.werkschaftFolderDrop, undefined);
+});
+
+test('secondary declarations match capture and enabled audio installations', () => {
+  const policy = require('../electron/main-policy.cjs');
+  for (const audioDuck of [false, true]) for (const meeting of [false, true]) {
+    const caps = policy.buildCaps({ shellVersion: '1', apiVersion: 1, audioDuck });
+    const init = policy.initAnswer({ isSecondaryWindow: true, isMainFrame: true,
+      frameUrl: ORIGIN + '/', pin: ORIGIN,
+      caps: { ...caps, features: caps.features.filter(f => meeting || f !== 'meeting-recording.v1') } });
+    const h = load({ init });
+    assert.deepEqual(plain(h.exposed.__wsDesktopCaps.features), ['capture.v1', 'capture.rect.v1',
+      ...(audioDuck ? ['audio-duck.v1'] : []), ...(meeting ? ['meeting-recording.v1'] : [])]);
+    assert.equal(typeof h.exposed.wsDaemonNativeCapture.capture, 'function');
+    assert.equal(!!h.exposed.werkschaftAudioDuck, audioDuck);
+    assert.equal(!!h.exposed.werkschaftMeetingRecording, meeting);
+    for (const options of [{ top: false }, { origin: 'https://evil.test' }, { html: element({ 'data-login-gate': '' }) }]) {
+      const denied = load({ init, ...options });
+      assert.equal(denied.exposed.__wsDesktopCaps, undefined);
+      assert.equal(denied.exposed.wsDaemonNativeCapture, undefined);
+    }
+  }
 });

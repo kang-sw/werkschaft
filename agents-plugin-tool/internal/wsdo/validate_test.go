@@ -291,6 +291,37 @@ func TestValidateSyntaxLinesAndTypeScriptHint(t *testing.T) {
 	}
 }
 
+func TestValidateIllegalTokenHint(t *testing.T) {
+	_, ds, err := Validate("ws.echo(\"line one\nline two\");", nil, Limits{})
+	if err == nil || len(ds) == 0 || !strings.Contains(err.Error(), "Unexpected token ILLEGAL") {
+		t.Fatalf("expected ILLEGAL syntax error: %v %+v", err, ds)
+	}
+	for _, want := range []string{"blobs", `ws.blob("KEY")`, "template literal", "String.raw"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in diagnostic: %v", want, err)
+		}
+	}
+
+	_, ds, err = Validate("const = ;", nil, Limits{})
+	if err == nil || len(ds) == 0 || strings.Contains(err.Error(), "blobs") || strings.Contains(err.Error(), "String.raw") {
+		t.Fatalf("ordinary syntax error got ILLEGAL hint: %v %+v", err, ds)
+	}
+}
+
+func TestValidateRawTextAlternatives(t *testing.T) {
+	for _, code := range []string{
+		`ws.blob("KEY");`,
+		"const text = `line one\nline two`; ws.echo(text);",
+		"const text = String.raw`line one\\nline two`; ws.echo(text);",
+	} {
+		t.Run(code, func(t *testing.T) {
+			if _, ds, err := Validate(code, nil, Limits{}); err != nil {
+				t.Fatalf("valid raw-text alternative refused: %v %+v", err, ds)
+			}
+		})
+	}
+}
+
 func TestValidateTrySpans(t *testing.T) {
 	code := "try {\n  ws.body();\n} catch (e) {\n  ws.recover();\n} finally {\n  try { ws.cleanup(); } finally { ws.other(); }\n}"
 	v, ds, err := Validate(code, nil, Limits{})
@@ -498,5 +529,26 @@ func TestValidateExecutionProgramControlFlow(t *testing.T) {
 				t.Fatalf("state=%v result=%v", p.State(), p.Result())
 			}
 		})
+	}
+}
+
+func TestValidateScriptSizeHint(t *testing.T) {
+	_, ds, err := Validate(strings.Repeat(" ", 32769), nil, Limits{})
+	if err == nil || len(ds) == 0 {
+		t.Fatal("oversized script accepted")
+	}
+	for _, want := range []string{"script exceeds 32768 byte limit", "blobs", `ws.blob("KEY")`, "split"} {
+		if !strings.Contains(ds[0].Message, want) {
+			t.Fatalf("missing %q: %s", want, ds[0].Message)
+		}
+	}
+}
+
+func TestValidateBackticksInQuotedStrings(t *testing.T) {
+	for _, code := range []string{"return 'a`b';", "return \"a`b\";", "ws.tick({text: '```js'});", "return `template`;"} {
+		_, ds, err := Validate(code, nil, Limits{})
+		if err != nil {
+			t.Fatalf("%q refused: %v / %+v", code, err, ds)
+		}
 	}
 }

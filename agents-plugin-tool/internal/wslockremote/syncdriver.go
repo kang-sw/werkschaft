@@ -100,7 +100,7 @@ func (d muxSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 			return err
 		}
 	}
-	return PushSync(ctx, p.Transport, SyncOptions{LocalRoot: p.LocalRoot, Dirs: p.Dirs,
+	return PushSync(ctx, p.Transport, SyncOptions{Env: p.Env, LocalRoot: p.LocalRoot, Dirs: p.Dirs,
 		Excludes: p.Excludes, RemoteLinkRoots: linkRoots, Transport: d.Name(), BridgeExe: p.BridgeExe,
 		Rsync: p.LocalRsync, SymlinkPolicy: p.SymlinkPolicy,
 		ContentCheck: p.forceContentCheck || (HasFeature(p.Hello.Features, FeatureSyncV2) && !HasFeature(p.Hello.Features, FeatureTarLazyHash)),
@@ -254,7 +254,7 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 			return fmt.Errorf("external sync driver accepts directories only; sync path %q is not a directory", dir)
 		}
 	}
-	cmd := externalSyncCommand(ctx, p.Profile.SyncExternalCmd)
+	cmd := externalSyncCommand(ctx, p.Profile.SyncExternalCmd, root, p.Env)
 	cmd.Dir = root
 	array := func(v []string) string { b, _ := json.Marshal(append([]string{}, v...)); return string(b) }
 	policy := p.SymlinkPolicy
@@ -269,7 +269,11 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		"WS_SYNC_EXCLUDES": array(combineExcludes(p.Excludes, rootLinkExcludes)), "WS_SYNC_REMOTE_HOST": p.Profile.Host,
 		"WS_SYNC_REMOTE_ROOT": p.Profile.RemoteRoot, "WS_SYNC_REMOTE_WORKDIR": p.RemoteWorkdir,
 		"WS_SYNC_SYMLINK_POLICY": policy, "WS_SYNC_MODE": mode}
-	for _, env := range os.Environ() {
+	environ := p.Env
+	if environ == nil {
+		environ = os.Environ()
+	}
+	for _, env := range environ {
 		key, _, _ := strings.Cut(env, "=")
 		if _, override := values[strings.ToUpper(key)]; !override {
 			cmd.Env = append(cmd.Env, env)

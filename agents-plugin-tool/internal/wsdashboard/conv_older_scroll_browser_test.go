@@ -49,10 +49,8 @@ func TestConvOlderScrollBrowser(t *testing.T) {
 	t.Run("at-top", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "edge", floor: 1000}) })
 }
 
-// TestConvOlderScrollTurnsBrowser is the lead conversation of 261129-1735:
-// every completed turn is longer than a 50-entry page, so each page boundary
-// cuts a turn and the box's top row is that turn's summary, which the next
-// page supersedes (dedupTurn absorbs it into a hidden marker).
+// TestConvOlderScrollTurnsBrowser cuts each long chronological turn across
+// history pages; original tool/reply rows remain stable scroll anchors.
 func TestConvOlderScrollTurnsBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -77,13 +75,8 @@ func TestConvOlderScrollTurnsBrowser(t *testing.T) {
 	t.Run("at-top", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "edge", floor: 160}) })
 }
 
-// TestConvOlderScrollWhiteboardOnlyBrowser is the owner's mode in 261129-1735:
-// whiteboard-only folds every reply of a completed turn and collapses a run
-// of completed turns behind one cluster header. Each 50-entry period is two
-// questions and four turns [Q Q' t1 t2 t3 t4], and the ring ends 5 entries
-// into one, so every page starts at t2: the box's top row is the header of
-// t2..t4, with 42+ hidden rows after it. The older page brings t1, which
-// joins the run, so the header is rebuilt above and the old one removed.
+// TestConvOlderScrollWhiteboardOnlyBrowser checks paging with prompt posture
+// enabled. Long runs of replies remain visible in chronological order.
 func TestConvOlderScrollWhiteboardOnlyBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -115,8 +108,7 @@ func TestConvOlderScrollWhiteboardOnlyBrowser(t *testing.T) {
 		}
 	}
 	// The framed page draws only the newest 12 rows (frame_window.go
-	// frameEntryFirst), and the pages that follow are cut 12 rows from the
-	// ring's end, so a 12-row tail keeps every page boundary at t2 as above.
+	// frameEntryFirst); the 12-row tail cuts each page across long reply runs.
 	question(9, "a")
 	turn(33, 9)
 	if len(entries)%50 != 17 {

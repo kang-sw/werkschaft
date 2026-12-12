@@ -2,14 +2,16 @@ import {compileProgramSteps, mulberry32} from './math-utils.ts';
 import {trackInitResources} from './init-tasks.ts';
 import type {InitTasks} from './init-tasks.ts';
 import {makeSolid, buildNoiseSteps, saveGL, restoreGL} from './sky-gl.ts';
-import {createUnitTargets} from './sky-tier.ts';
+import {makeAtmosphere} from './sky-atmosphere.ts';
+import {TRANSMITTANCE_FRAGMENT, MULTIPLE_FRAGMENT, VIEW_FRAGMENT} from './sky-shaders-air.ts';
+import {allocatedProfile, createUnitTargets} from './sky-tier.ts';
 import {SHADOW_UNIT} from './sky-presets.ts';
-import type {SkyResources} from './sky-engine-types.ts';
+import type {SkyOptions, SkyResources} from './sky-engine-types.ts';
 import type {resolveSkyProfile} from './sky-profile.ts';
 import {FULLSCREEN_VERTEX, SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT, HERO_FRAGMENT, PUFF_FRAGMENT,
   CIRRUS_FRAGMENT, SHADOW_FRAGMENT, DEBUG_LAYER_FRAGMENT, PRECIP_VERTEX, PRECIP_FRAGMENT} from './sky-shaders.ts';
 
-export function* buildSkyResources(context: WebGL2RenderingContext, profile: ReturnType<typeof resolveSkyProfile>, tasks: InitTasks): Generator<string, SkyResources, void> {
+export function* buildSkyResources(context: WebGL2RenderingContext, profile: ReturnType<typeof resolveSkyProfile>, tasks: InitTasks, display?: SkyOptions['display']): Generator<string, SkyResources, void> {
   if (!context || typeof context.texStorage3D !== 'function') {
     throw new Error('sky-base.js requires a WebGL2 context');
   }
@@ -20,17 +22,20 @@ export function* buildSkyResources(context: WebGL2RenderingContext, profile: Ret
   try {
     gl.activeTexture(gl.TEXTURE0);
     made.vao = gl.createVertexArray();
-    made.fallbackLayer = makeSolid(gl, [0, 0, 0, 0], gl.CLAMP_TO_EDGE);
+    made.fallbackLayer = makeSolid(gl, [0, 0, 0, 255], gl.CLAMP_TO_EDGE);
     made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
     yield 'sky context prep';
     for (const [key, vs, fs] of [
+      ['transmittance', FULLSCREEN_VERTEX, TRANSMITTANCE_FRAGMENT],
+      ['multiple', FULLSCREEN_VERTEX, MULTIPLE_FRAGMENT],
+      ['skyView', FULLSCREEN_VERTEX, VIEW_FRAGMENT],
       ['hero', FULLSCREEN_VERTEX, HERO_FRAGMENT],
       ['puff', FULLSCREEN_VERTEX, PUFF_FRAGMENT],
       ['cirrus', FULLSCREEN_VERTEX, CIRRUS_FRAGMENT],
       ['shadow', FULLSCREEN_VERTEX, SHADOW_FRAGMENT],
-      ['backdrop', SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT],
+      ['backdrop', SKY_BACKDROP_VERTEX, display?.backdropFragment ?? SKY_BACKDROP_FRAGMENT],
       ['debug', FULLSCREEN_VERTEX, DEBUG_LAYER_FRAGMENT],
-      ['precip', PRECIP_VERTEX, PRECIP_FRAGMENT],
+      ['precip', display?.precipVertex ?? PRECIP_VERTEX, PRECIP_FRAGMENT],
     ] as const) {
       made[key]! = yield* compileProgramSteps(gl, vs, fs, 'sky ' + key, tasks.parallelCompile);
       made.programs.push(made[key]!);
@@ -72,6 +77,8 @@ export function* buildSkyResources(context: WebGL2RenderingContext, profile: Ret
       made.targets.push(unit.A, unit.B, unit.S);
       yield 'sky render targets';
     }
+    made.air = makeAtmosphere(gl);
+    made.profile = allocatedProfile(profile, made);
     complete = true;
     return made;
   } finally {
@@ -81,7 +88,7 @@ export function* buildSkyResources(context: WebGL2RenderingContext, profile: Ret
 }
 
 export function destroySkyResources(gl: WebGL2RenderingContext, res: SkyResources) {
-  for (const t of res.targets) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
+  for (const t of [...res.targets, ...Object.values(res.air)]) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
   for (const p of res.programs) gl.deleteProgram(p.program);
   for (const tex of [res.noise, res.fallbackLayer, res.fallbackShadow]) if (tex) gl.deleteTexture(tex);
   for (const vao of [res.vao, res.precipVao]) if (vao) gl.deleteVertexArray(vao);

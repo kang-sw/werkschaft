@@ -79,7 +79,8 @@ const (
 	// row's place is a child, or a child's place is not its sibling, or an
 	// attach's place is not one of the parent's children).
 	layoutLevel = "level"
-	// layoutStars: a reorder across the starred sessions' boundary.
+	// layoutStars is still returned by old daemons for cross-star moves;
+	// clients must keep handling this legacy refusal.
 	layoutStars = "stars"
 	// layoutChild: a star on a child.
 	layoutChild = "child"
@@ -835,6 +836,26 @@ func (s layoutScope) seq(group string) []string {
 	return ids
 }
 
+// effectiveSeq matches orderRows: stars first, then rank, then stable Pos.
+func (s layoutScope) effectiveSeq(group string) []string {
+	ids := s.seq(group)
+	sort.SliceStable(ids, func(i, j int) bool { return s.starOn(ids[i]) && !s.starOn(ids[j]) })
+	return ids
+}
+
+// fold writes nothing for an untouched group without legacy stars.
+func (s layoutScope) fold(group string) {
+	if s.w == nil {
+		return
+	}
+	ids := s.f.groups[group]
+	if !slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(s.w.Stars, id) }) {
+		return
+	}
+	s.place(s.effectiveSeq(group))
+	s.w.Stars = slices.DeleteFunc(s.w.Stars, func(id string) bool { return slices.Contains(ids, id) })
+}
+
 // place stores seq (one group's top-level rows, in their new order) in the
 // order: the group's ids give way to seq at the first of them, every other
 // id (another group's, an id not listed now) keeps its place. An entry of a
@@ -952,7 +973,7 @@ func applyRailLayoutOp(doc *railLayoutDoc, req railLayoutRequest, f railFacts, l
 }
 
 // layoutMove reorders id at its level: among its group's top-level rows on
-// its side of the stars, or among its parent's children.
+// in effective order, or among its parent's children.
 func layoutMove(doc *railLayoutDoc, f railFacts, id, ref string, after bool) string {
 	r, ok := f.rows[id]
 	switch {
@@ -978,6 +999,7 @@ func layoutMove(doc *railLayoutDoc, f railFacts, id, ref string, after bool) str
 		if !s.child(ref) || s.parent(ref) != p {
 			return layoutLevel
 		}
+		s.fold(r.Group)
 		s.w.Children[p] = insertAt(s.w.Children[p], id, ref, after)
 		return ""
 	}
@@ -986,9 +1008,8 @@ func layoutMove(doc *railLayoutDoc, f railFacts, id, ref string, after bool) str
 		return layoutLevel
 	case t.Group != r.Group:
 		return layoutGroup
-	case s.starOn(id) != s.starOn(ref):
-		return layoutStars
 	}
+	s.fold(r.Group)
 	s.settle(id)
 	s.place(insertAt(s.seq(r.Group), id, ref, after))
 	return ""
@@ -1030,6 +1051,11 @@ func layoutAttach(doc *railLayoutDoc, f railFacts, id, parent, ref string, after
 			return layoutLevel
 		}
 	}
+	// Removing the row stores its source order, even for a normal live parent.
+	s.fold(r.Group)
+	if s.orphan(parent) {
+		s.fold(p.Group)
+	}
 	s.settle(parent)
 	s.unlink(id)
 	s.w.Order = slices.DeleteFunc(s.w.Order, func(x string) bool { return x == id })
@@ -1070,6 +1096,7 @@ func layoutDetach(doc *railLayoutDoc, f railFacts, id, ref string, after bool) s
 			return layoutGroup
 		}
 	}
+	s.fold(r.Group)
 	s.unlink(id)
 	s.w.Order = slices.DeleteFunc(s.w.Order, func(x string) bool { return x == id })
 	seq := slices.DeleteFunc(s.seq(r.Group), func(x string) bool { return x == id })

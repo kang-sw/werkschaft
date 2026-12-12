@@ -51,10 +51,11 @@ E.prototype.insertBefore=function(n,b){dirty=true;return baseInsert.call(this,n,
 E.prototype.getBoundingClientRect=function(){reads++;if(dirty){flushes++;dirty=false;}return baseRect.call(this);};
 ` + asset + `
 flush();
-check('round 1 yields after 32 admitted rows per topic',histories.map(function(h){return liveIDs(h).length;}),Array(27).fill(33));
+check('round 1 shares 64 measured rows across topics',histories.map(function(h){return liveIDs(h).length;}),[33,33].concat(Array(25).fill(1)));
 while(frames.length)flush();
 check('27 exact bottom windows',histories.map(function(h){return liveIDs(h).length;}),Array(27).fill(141));
-check('batch layout flushes bounded across topics',flushes<=7,true);
+// Each global-budget round batches admission and anchor compensation.
+check('batch layout flushes bounded per 64-row round',flushes<=2*Math.ceil(27*140/64)+2,true);
 check('history events fired after sliced fill',loads>=27,true);
 var prior=loads;histories.forEach(function(h){h._wbHistoryObserver.fn();h._wbHistoryObserver.fn();});flush();flush();
 check('settled resize does not add rows or notifications',loads,prior);

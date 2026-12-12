@@ -76,6 +76,9 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	if c.proc != nil && !c.closed {
+		st.HarnessInstructions = c.r.harnessInstructionsStatus(c.rec)
+	}
 	st.ExtChatAccess = slices.Clone(c.rec.ExtChatAccess)
 	if c.proc != nil && !c.closed {
 		st.ExtChatAccessEffective = slices.Clone(c.extChatAccessEffective)
@@ -124,6 +127,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	st.ContextTokens = c.contextTokens
 	st.ContextWindow, st.ContextCompaction = c.contextWindow, cloneUsageCompaction(c.contextCompaction)
 	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
+	st.CompactionWarnings = c.cmpWarn
 	if c.observed != nil {
 		observed := *c.observed
 		st.Observed = &observed

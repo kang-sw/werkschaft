@@ -406,6 +406,13 @@ func TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes(t *testing
 	for _, holderGoes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("holder goes %v", holderGoes), func(t *testing.T) {
 			fx := newHostedFixture(t, time.Second)
+			// Retention orders millisecond timestamps, then IDs. Advance a
+			// logical clock so later quick jobs cannot tie the stopped job's
+			// age and make this test depend on random ID ordering.
+			var ticks atomic.Int64
+			ticks.Store(time.Now().UnixMilli())
+			fx.h.opts.Now = func() time.Time { return time.UnixMilli(ticks.Add(1)) }
+			fx.h.opts.MaxHistoryJobs = HostedMaxJobs - 1
 			entered, release := make(chan struct{}, 1), make(chan struct{})
 			fx.holders.mu.Lock()
 			fx.holders.beforeLaunch = func() {
@@ -446,11 +453,45 @@ func TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes(t *testing
 				})
 			}
 			// Finished jobs fill the cap; a holder that does not go keeps
-			// failing its retried stops meanwhile.
-			fx.quickJobs()
-			for i := 0; i < HostedMaxJobs; i++ {
-				fx.launchFinished()
+			// failing its retried stops meanwhile. For the retired holder,
+			// hold its store deletion at a known boundary: launch completion
+			// closes done before the exit callback saves and prunes the row.
+			deleteEntered, deleteRelease := make(chan struct{}), make(chan struct{})
+			releaseDelete := sync.OnceFunc(func() { close(deleteRelease) })
+			if holderGoes {
+				fx.store.mu.Lock()
+				fx.store.duringDelete = func(ids []string) {
+					if slices.Contains(ids, v.ID) {
+						close(deleteEntered)
+						<-deleteRelease
+					}
+				}
+				fx.store.mu.Unlock()
 			}
+			fx.quickJobs()
+			filled := make(chan struct{})
+			go func() {
+				defer close(filled)
+				for i := 0; i < HostedMaxJobs; i++ {
+					fx.launchFinished()
+				}
+			}()
+			t.Cleanup(func() {
+				releaseDelete()
+				waitExecSignal(t, "retention fixture launches joined", filled)
+			})
+			if holderGoes {
+				waitExecSignal(t, "retired holder's row selected for deletion", deleteEntered)
+				releaseDelete()
+				// Selection removes the resident row before Store.Delete returns.
+				// Wait for the durable result, not merely the launch or pin lift.
+				eventuallyExec(t, "retired holder's row deleted", func() bool {
+					fx.store.mu.Lock()
+					defer fx.store.mu.Unlock()
+					return slices.Contains(fx.store.deleted, v.ID)
+				})
+			}
+			waitExecSignal(t, "retention fixture filled the history cap", filled)
 			fx.store.mu.Lock()
 			dropped := slices.Contains(fx.store.deleted, v.ID)
 			fx.store.mu.Unlock()
@@ -529,7 +570,7 @@ func TestHostedPinnedJobsCountTowardTheCap(t *testing.T) {
 
 // The cap counts every id that stays taken together: undeletable dropped
 // rows plus pinned ended jobs refuse a launch once they fill it, and bare
-// reserved ids take room in the prune as job rows do.
+// reserved ids count toward live admission independently of finished history.
 func TestHostedCapCountsTombstonesPinsAndReservationsTogether(t *testing.T) {
 	half := HostedMaxJobs / 2
 	t.Run("tombstones and pins", func(t *testing.T) {
@@ -568,8 +609,16 @@ func TestHostedCapCountsTombstonesPinsAndReservationsTogether(t *testing.T) {
 		fx.h.mu.Lock()
 		jobs := len(fx.h.jobs)
 		fx.h.mu.Unlock()
-		if jobs+reserved > HostedMaxJobs {
-			t.Fatalf("%d jobs and %d reserved ids, over the cap of %d", jobs, reserved, HostedMaxJobs)
+		if jobs != half+1 {
+			t.Fatalf("finished history was charged to live reservations: %d jobs", jobs)
+		}
+		fx.h.mu.Lock()
+		for i := reserved; i < HostedMaxJobs; i++ {
+			fx.h.retiring[fmt.Sprintf("exec_reserved-%d", i)] = 1
+		}
+		fx.h.mu.Unlock()
+		if _, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true}); err == nil {
+			t.Fatal("full live reservations admitted a job")
 		}
 	})
 }

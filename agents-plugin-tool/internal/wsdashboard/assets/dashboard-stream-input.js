@@ -2,6 +2,17 @@
   // holder resolves once; its hash identifies exactly the bytes it represents.
   // Parsed shell/row caches are consumable scratch, separate from those bytes.
   var streamBaselines = Object.create(null), streamConnected = false;
+  // A swap fragment retains canonical hashes even where its HTML is windowed.
+  // Only complete transport inputs can resume keyed deltas; never seed those
+  // hashes from mounted DOM or from a lazy tree / trimmed conversation.
+  function streamInputSeedFragment(regions) {
+    ["tree", "entries", "panels"].forEach(function (name) {
+      var r = regions && regions[name];
+      if (!r || typeof r.html !== "string" || /data-lazy-tree|data-trimmed/.test(r.html)) return;
+      streamInputRecord(name, r.h, r.html, false);
+      streamConnected = true;
+    });
+  }
   function streamInputBuild(name, html) {
     if (typeof html !== "string") return html;
     if (name === "board") return boardInputFull(html);

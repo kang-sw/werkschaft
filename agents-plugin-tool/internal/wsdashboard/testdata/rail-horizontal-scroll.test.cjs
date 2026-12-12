@@ -48,13 +48,16 @@ test('rail list prevents horizontal scroll and constrains descendant widths', ()
   assert.match(rule(popCSS, '.rail .unreg-filter'), /box-sizing:\s*border-box;/);
 });
 
-test('session links retain their left overhang room and clipping boundary', () => {
+test('session links retain their left overhang room, squad leader badge, and clipping boundary', () => {
   const rl = rule(railCSS, '.rail .rl');
   assert.match(rl, /overflow:\s*hidden;/, 'session link still clips its row contents');
-  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding covers the hstar overhang');
+  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding preserves the spinner/badge overhang room');
   assert.match(rl, /margin-left:\s*-5px;/, 'negative margin preserves the row width after adding left room');
 
-  assert.match(rule(railCSS, '.rail .hstar'), /left:\s*-4px;/);
+  const sqb = rule(railCSS, '.rail .sqb');
+  assert.match(sqb, /flex:\s*0 0 auto;/, 'squad leader badge does not shrink');
+  assert.match(sqb, /border-radius:/, 'squad leader badge uses tonal chip geometry');
+  assert.doesNotMatch(railCSS, /\.rail\s+\.hstar\b/, 'retired favorite badge CSS removed');
 });
 
 test('rail stylesheets stay below 40,960 B and add no :has() selectors', () => {

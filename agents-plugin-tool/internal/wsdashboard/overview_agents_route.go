@@ -41,38 +41,39 @@ type overviewAgentGit struct {
 	Behind   *int   `json:"behind,omitempty"`
 }
 type overviewAgentItem struct {
-	Usage             *agentUsageSummary   `json:"usage,omitempty"`
-	ReplyID           string               `json:"replyId"`
-	Label             string               `json:"label"`
-	Role              string               `json:"role,omitempty"`
-	Harness           string               `json:"harness,omitempty"`
-	Model             string               `json:"model,omitempty"`
-	Effort            string               `json:"effort,omitempty"`
-	Tier              string               `json:"tier,omitempty"`
-	Status            string               `json:"status"`
-	Phase             string               `json:"phase,omitempty"`
-	Tool              string               `json:"tool,omitempty"`
-	Activity          string               `json:"activity,omitempty"`
-	ActivityKind      string               `json:"activityKind,omitempty"`
-	StartedAtMs       int64                `json:"startedAtMs,omitempty"`
-	TurnStartedAtMs   int64                `json:"turnStartedAtMs,omitempty"`
-	EndedAtMs         int64                `json:"endedAtMs,omitempty"`
-	LastActiveAtMs    int64                `json:"lastActiveAtMs,omitempty"`
-	ActiveMs          int64                `json:"activeMs,omitempty"`
-	ContextPct        *int                 `json:"contextPct,omitempty"`
-	ContextUsed       int64                `json:"contextUsed,omitempty"`
-	ContextMax        int64                `json:"contextMax,omitempty"`
-	Compactions       int                  `json:"compactions,omitempty"`
-	LastCompactOrigin string               `json:"lastCompactOrigin,omitempty"`
-	Cwd               string               `json:"cwd,omitempty"`
-	Git               *overviewAgentGit    `json:"git,omitempty"`
-	RSSBytes          uint64               `json:"rssBytes,omitempty"`
-	UnreadMail        int                  `json:"unreadMail,omitempty"`
-	PendingReports    int                  `json:"pendingReports,omitempty"`
-	BgJobs            int                  `json:"bgJobs,omitempty"`
-	LastTurn          *AgentTurnSnapshot   `json:"lastTurn,omitempty"`
-	Children          []overviewAgentChild `json:"children,omitempty"`
-	Href              string               `json:"href"`
+	Usage              *agentUsageSummary   `json:"usage,omitempty"`
+	ReplyID            string               `json:"replyId"`
+	Label              string               `json:"label"`
+	Role               string               `json:"role,omitempty"`
+	Harness            string               `json:"harness,omitempty"`
+	Model              string               `json:"model,omitempty"`
+	Effort             string               `json:"effort,omitempty"`
+	Tier               string               `json:"tier,omitempty"`
+	Status             string               `json:"status"`
+	Phase              string               `json:"phase,omitempty"`
+	Tool               string               `json:"tool,omitempty"`
+	Activity           string               `json:"activity,omitempty"`
+	ActivityKind       string               `json:"activityKind,omitempty"`
+	StartedAtMs        int64                `json:"startedAtMs,omitempty"`
+	TurnStartedAtMs    int64                `json:"turnStartedAtMs,omitempty"`
+	EndedAtMs          int64                `json:"endedAtMs,omitempty"`
+	LastActiveAtMs     int64                `json:"lastActiveAtMs,omitempty"`
+	ActiveMs           int64                `json:"activeMs,omitempty"`
+	ContextPct         *int                 `json:"contextPct,omitempty"`
+	ContextUsed        int64                `json:"contextUsed,omitempty"`
+	ContextMax         int64                `json:"contextMax,omitempty"`
+	Compactions        int                  `json:"compactions,omitempty"`
+	CompactionWarnings int                  `json:"compactionWarnings,omitempty"`
+	LastCompactOrigin  string               `json:"lastCompactOrigin,omitempty"`
+	Cwd                string               `json:"cwd,omitempty"`
+	Git                *overviewAgentGit    `json:"git,omitempty"`
+	RSSBytes           uint64               `json:"rssBytes,omitempty"`
+	UnreadMail         int                  `json:"unreadMail,omitempty"`
+	PendingReports     int                  `json:"pendingReports,omitempty"`
+	BgJobs             int                  `json:"bgJobs,omitempty"`
+	LastTurn           *AgentTurnSnapshot   `json:"lastTurn,omitempty"`
+	Children           []overviewAgentChild `json:"children,omitempty"`
+	Href               string               `json:"href"`
 }
 
 // handleOverviewAgents reads only resident board, record, index and telemetry
@@ -324,6 +325,7 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 	}
 	item.BgJobs = max(item.BgJobs, row.BackgroundTasks)
 	item.Compactions, item.LastCompactOrigin = row.Compactions, row.CompactOrigin
+	item.CompactionWarnings = row.CompactionWarnings
 	item.ContextUsed, item.ContextMax = row.ContextTokens, row.ContextWindow
 	if snap != nil && snap.Usage != nil && snap.Usage.Context != nil {
 		ctx := snap.Usage.Context

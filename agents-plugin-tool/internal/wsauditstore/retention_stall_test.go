@@ -79,7 +79,7 @@ func TestRetentionStallCutRearmsAndFreezes(t *testing.T) {
 func TestRetentionStallSweepAndObservedCloseRearm(t *testing.T) {
 	for _, trigger := range []string{"explicit", "scheduled", "touch"} {
 		t.Run(trigger, func(t *testing.T) {
-			s, clock, _ := stalledRetentionFixture(t)
+			s, _, _ := stalledRetentionFixture(t)
 			var closed atomic.Bool
 			windowWriter(t, s, func() error {
 				s.opts.IsAlive = func(string) bool { return !closed.Load() }
@@ -97,8 +97,7 @@ func TestRetentionStallSweepAndObservedCloseRearm(t *testing.T) {
 				// real-time wait or racing an uncontrolled ticker against counts.
 				windowWriter(t, s, func() error { s.sweep(); return nil })
 			case "touch":
-				clock.Advance(time.Minute)
-				s.Touch("parked", clock.Now())
+				s.Touch("parked", time.Time{})
 				flush(t, s)
 			}
 			assertRetentionPassDelta(t, s, start, 1)
@@ -199,14 +198,14 @@ func TestRetentionStallAgeDeadlineFromFakeClock(t *testing.T) {
 		return nil
 	})
 	clock.Advance(due.Sub(clock.Now()) - time.Nanosecond)
-	flush(t, s) // the jump crosses the safety backoff, but not the age deadline
-	assertRetentionPassDelta(t, s, start, 1)
+	flush(t, s) // exact age equality is still protected
+	assertRetentionPassDelta(t, s, start, 0)
 	if raw, zip := retentionHasSeq(s, "past", 1); raw || !zip {
-		t.Fatal("backoff evicted the archive at exact age equality")
+		t.Fatal("deadline evicted the archive at exact age equality")
 	}
 	windowWriter(t, s, func() error {
 		if s.retentionStall == nil || !s.retentionStall.ageDue.Equal(due) {
-			return fmt.Errorf("backoff did not re-latch the same age deadline")
+			return fmt.Errorf("latch lost the same age deadline")
 		}
 		return nil
 	})

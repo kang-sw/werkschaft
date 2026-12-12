@@ -24,6 +24,7 @@ func TestPreviewRegionBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium preview region capture acceptance")
 	}
+	ensurePlaywrightBrowsersPath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
@@ -41,16 +42,21 @@ func TestPreviewRegionBrowser(t *testing.T) {
 	if err := os.WriteFile(script, []byte(previewRegionBrowserScript), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	fallback := filepath.Join(t.TempDir(), "fallback.js")
+	if err := os.WriteFile(fallback, []byte(previewLineageResponder), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, scenario := range []string{
 		"capture_note_above_preview", "presence", "hidden", "session_loss", "draw_clamp", "crop", "escape", "frame", "narrow",
-		"frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
+		"frame_context", "frame_geometry", "frame_fallback", "frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
 		"frame_electron", "frame_busy", "frame_busy_timeout", "frame_cancel", "frame_legacy",
 		"coalesced_drag", "clear_note", "frame_clip", "frame_embed_clip",
+		"frame_deep_dom", "frame_multi_items", "frame_center_gap", "frame_secondary",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, node, script, f.base, f.project, scenario).CombinedOutput()
+			out, err := exec.CommandContext(ctx, node, script, f.base, f.project, scenario, fallback).CombinedOutput()
 			t.Log(string(out))
 			if err != nil {
 				t.Fatalf("Chromium preview region %s: %v", scenario, err)
@@ -65,7 +71,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, root, scenario] = process.argv.slice(2);
+const [base, root, scenario, fallback] = process.argv.slice(2);
 const budget = process.env.CI && !/^(0|false)$/i.test(process.env.CI) ? 45000 : 15000;
 const shots = process.env.WS_PREVIEW_REGION_SHOT_DIR;
 const prefix = 'preview-region-' + scenario;
@@ -226,7 +232,8 @@ async function frameSetup(mode, svg) {
         if (mode === 'hostile') {
           const long = 'div#' + 'x'.repeat(150) + '\n.a.b.c.d.e';
           parent.postMessage({ wsPreviewLineage: { id: q.id - 1, ok: true, chain: ['STALE'], target: 'STALE', text: 'STALE' } }, '*');
-          parent.postMessage({ wsPreviewLineage: { id: q.id, ok: true, chain: Array(20).fill(long), target: 'h1#target\n.a.b.c.d.e', text: ('long\n text ').repeat(80) } }, '*');
+          parent.postMessage({ wsPreviewLineage: { id: q.id, ok: true, chain: Array(20).fill(long), target: 'h1#target\n.a.b.c.d.e',
+            context: { v: 1, source: 'frame', nodes: [{ id: 1, parent: null, segment: 'div', children: [], value: 'private' }], hits: [1], partial: false, truncated: false }, text: ('long\n text ').repeat(80) } }, '*');
         }
       }
       const reply = e.data && e.data.testReply;
@@ -253,9 +260,15 @@ async function settled() {
 async function result() {
   return page.evaluate(() => {
     const s = previewTestCard._pvRegion;
-    return { rect: s.result && s.result.rect, lineage: s.result && s.result.lineage, raster: s.result && s.result.raster,
+    return { context: s.result && s.result.context, rect: s.result && s.result.rect, lineage: s.result && s.result.lineage, raster: s.result && s.result.raster,
       id: s.lineagePending && s.lineagePending.id, seq: s.resultSeq };
   });
+}
+async function captureWire(text) {
+  const parts = await page.evaluate(text => window.WsCaptureCodec.parseCaptures(text), text);
+  const captures = parts.filter(part => part.capture).map(part => part.capture);
+  assert.equal(captures.length, 1, text);
+  return captures[0];
 }
 async function attachFrame(text) {
   await note().waitFor({ state: 'visible' });
@@ -331,7 +344,79 @@ async function assertCaptureRestored(c, target) {
   await note().waitFor({ state: 'visible' });
 }
 
+// Real sandboxed frame -> camera collector -> Apply-time projection -> composer
+// -> HTTP send. Geometry is explicit so each scenario runs independently.
+async function projectedFrame(kind) {
+  let body;
+  if (kind === 'deep') body = Array.from({length:10},(_,i) => '<div id="level'+i+'">').join('') +
+    '<button id="deep" style="width:300px;height:150px">Deep action</button>'+'</div>'.repeat(10);
+  else if (kind === 'multi') body = '<main id="many" style="position:relative;width:320px;height:100px">' +
+    Array.from({length:7},(_,i) => '<button id="item'+i+'" style="position:absolute;left:'+(i*44)+'px;top:10px;width:38px;height:40px">Action '+i+'</button>').join('')+'</main>';
+  else body = '<main id="gap" style="position:relative;width:320px;height:180px">' +
+    [[0,0],[240,0],[0,100],[240,100]].map(([x,y],i) => '<button id="corner'+i+'" style="position:absolute;left:'+x+'px;top:'+y+'px;width:60px;height:40px">Corner '+i+'</button>').join('')+'</main>';
+  fs.writeFileSync(path.join(root,htmlName),'<!doctype html><body style="margin:0">'+body+'</body>');
+  const c = await openSession(htmlName);
+  const fr = await (await c.locator('.pv-sand-stage > iframe').elementHandle()).contentFrame();
+  await fr.waitForFunction(() => document.readyState === 'complete' && document.querySelector('button'));
+  await startCamera(c);
+  const r = await rectOf(c,'.pv-sand-stage > iframe');
+  if (kind === 'deep') await select(c,r.x+15,r.y+12,r.x+135,r.y+72);
+  else await select(c,r.x+2,r.y+2,r.x+310,r.y+(kind === 'multi' ? 70 : 150));
+  await settled();
+  const context = (await result()).context;
+  assert(context && context.nodes.length && context.hits.length,'real camera context collected');
+  const sent = await attachFrame('projected '+kind);
+  const wire = await captureWire(sent.text);
+  const stored = await page.evaluate(() => document.getElementById('ctext').wsc.snapshot()[0].payload.capture);
+  assert.deepEqual(stored.context,context,'Apply keeps the original camera context');
+  const {v,...dom} = stored.projection;
+  assert.equal(v,1);
+  assert.deepEqual(wire.dom,dom,'send consumes the projection stored at Apply');
+  assert.equal(wire.lineageState,'ok');
+  const request = tab.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/s/livesession/message'));
+  await page.locator('#csend').click();
+  const response = await request;
+  assert.equal(response.status(),200,await response.text());
+  assert.equal(response.request().postDataJSON().text,sent.text,'projected envelope reaches HTTP unchanged');
+  return {wire,context};
+}
+
 const tests = {
+  async frame_deep_dom() {
+    const {wire} = await projectedFrame('deep');
+    assert.equal(wire.dom.ancestorsTruncated,true);
+    assert.deepEqual(wire.dom.context,['div#level4','div#level5','div#level6','div#level7','div#level8','div#level9']);
+    // The crop clips the button's painted text, so its excerpt stays redacted.
+    assert.deepEqual(wire.dom.items,[{selector:'button#deep',text:''}]);
+  },
+  async frame_multi_items() {
+    const {wire,context} = await projectedFrame('multi');
+    assert(context.hits.length > 5,'collector provides more than five candidates');
+    assert.equal(wire.dom.itemsTruncated,true);
+    assert.equal(wire.dom.items.length,5);
+    assert.equal(wire.dom.items[0].selector,'button#item3','centre candidate remains first');
+    assert(wire.dom.items.every(it => /^button#item[0-6]$/.test(it.selector)));
+    assert.equal(new Set(wire.dom.items.map(it => it.selector)).size,5);
+  },
+  async frame_center_gap() {
+    const {wire} = await projectedFrame('gap');
+    assert.equal(wire.dom.center,'main#gap');
+    assert.deepEqual(wire.dom.items.map(it => it.selector).sort(),
+      ['button#corner0','button#corner1','button#corner2','button#corner3']);
+    assert.equal(wire.dom.itemsTruncated,false);
+  },
+  async frame_secondary() {
+    await tab.evaluate(() => {
+      window.werkschaftSecondary = true;
+      window.__wsDesktopCaps = {shell:'electron',apiVersion:1,features:['audio.duck.v1']};
+    });
+    await frameSetup();
+    await settled();
+    assert.equal((await result()).raster,'secondary-window');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(),await ko('js.preview.capture.fallback.secondary-window'));
+    const sent = await attachFrame('secondary fallback');
+    assert.equal((await captureWire(sent.text)).raster,'secondary-window');
+  },
   async coalesced_drag() {
     const c = await openSession(pngName);
     await startCamera(c);
@@ -390,7 +475,9 @@ const tests = {
     near(b.w, 110, 'cancel flushes final width');
     near(b.h, 70, 'cancel flushes final height');
     const sent = await attachFrame();
-    assert(/image, 11[01]x7[01]/.test(sent.text), sent.text);
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.card, 'image');
+    assert([110,111].includes(wire.rect.width) && [70,71].includes(wire.rect.height), sent.text);
     console.log('50 pointermoves: 0 synchronous probes/writes; one rAF: 10 geometry probes, 4 box writes, no read after write');
   },
   async clear_note() {
@@ -408,7 +495,7 @@ const tests = {
     await draw();
     assert.equal(await note().locator('.bpc-input').inputValue(), '', 'cleared note stays empty after reselect');
     const sent = await attachFrame();
-    assert(!sent.text.includes('Note:') && !sent.text.includes('erase this note'), sent.text);
+    assert.equal((await captureWire(sent.text)).note, '');
   },
   async frame_clip() {
     const target = await captureStub('local', 'ok');
@@ -480,27 +567,250 @@ const tests = {
     assert(b.r + frameOffset.x <= clip.r + 1 && b.b + frameOffset.y <= clip.b + 1, 'drawable bounds include embedding frame clip');
   },
 
+  async frame_geometry() {
+    const value = await page.evaluate(async () => {
+      const mod = await import(document.documentElement.dataset.previewRegionModule);
+      const container = document.createElement('iframe');
+      container.style.cssText = 'border:0;width:500px;height:300px;position:fixed;inset:0';
+      container.srcdoc = '<!doctype html><body style="margin:0"><div style="position:absolute;left:10px;top:20px;width:105px;height:70px;overflow:hidden">' +
+        '<iframe style="border:2px solid;width:120px;height:60px;transform:scale(2);transform-origin:0 0;display:block"></iframe></div>';
+      await new Promise(resolve => { container.onload = resolve; document.body.appendChild(container); });
+      const doc = container.contentDocument, child = doc.querySelector('iframe');
+      await new Promise(resolve => {
+        child.onload = resolve;
+        child.srcdoc = '<!doctype html><body style="margin:0"><div id="scaled" style="position:absolute;left:5px;top:8px;width:80px;height:50px">entire phrase does not fit</div>' +
+          '<div id="clipped" style="position:absolute;left:90px;top:8px">outside</div>';
+      });
+      const other = doc.createElement('iframe');
+      other.setAttribute('sandbox','allow-scripts');
+      other.style.cssText = 'position:absolute;top:110px;border:0;width:200px;height:100px';
+      other.srcdoc = '<script>let count=0; onmessage=e=>{if(e.data.wsPreviewSnapshot)count++;if(e.data.check)parent.postMessage({count},"*")}</script>';
+      await new Promise(resolve => { other.onload = resolve; doc.body.appendChild(other); });
+      const snap = await mod.collectFrozenDOM(doc, { deadline: performance.now()+750, maxNodes: 1500 });
+      const count = await new Promise(resolve => {
+        doc.defaultView.onmessage = e => { if (e.source === other.contentWindow) resolve(e.data.count); };
+        other.contentWindow.postMessage({check:true}, '*');
+      });
+      container.remove();
+      return { snapshot: mod.validSnapshot(snap), count };
+    });
+    assert.equal(value.count, 0, 'no requests to unregistered opaque frames');
+    assert(value.snapshot.partial, 'honest partial for unregistered frames');
+    const scaled = value.snapshot.nodes.find(n => n.segment === 'div#scaled');
+    assert.deepEqual(scaled.rect, { x: 24, y: 40, width: 91, height: 50 });
+    assert.equal(scaled.text, undefined, 'partially clipped text omitted');
+    assert(!JSON.stringify(value).includes('clipped'));
+  },
+  async frame_context() {
+    const name = prefix + '.html';
+    fs.writeFileSync(path.join(root, name), '<!doctype html><body style="margin:0">' +
+      '<section style="position:relative;width:300px;height:200px;font:14px/20px sans-serif">' +
+      '<div id="behind" style="position:absolute;left:25px;top:22px">Behind</div>' +
+      '<div id="front" style="position:absolute;left:25px;top:22px;width:100px;height:50px;z-index:5">Front' +
+      '<span hidden>hidden-leak</span><input style="position:absolute;top:40px" value="input-leak"><textarea style="position:absolute;top:40px">form-leak</textarea></div>' +
+      '<span style="position:absolute;left:0;top:45px">clipped-leak</span>' +
+      '<span style="position:absolute;top:100px">outside-leak</span>' +
+      '<span id="secret-leak" style="position:absolute;left:25px;top:40px">Bearer token-leak</span>' +
+      '<div contenteditable><b>editor-leak</b></div><div data-ws-dom-exclude="1">private-leak</div></section>');
+    const c = await openSession(name);
+    const fr = await (await c.locator('.pv-sand-stage > iframe').elementHandle()).contentFrame();
+    await fr.waitForFunction(() => document.readyState === 'complete' && document.getElementById('front'));
+    await page.evaluate(() => {
+      const apply = WsComposer.addPreviewRegionCapture;
+      WsComposer.addPreviewRegionCapture = spec => { window.submittedContext = spec.context; return apply(spec); };
+    });
+    await startCamera(c);
+    const r = await rectOf(c, '.pv-sand-stage > iframe');
+    await select(c, r.x+15, r.y+12, r.x+135, r.y+72);
+    await settled();
+    const value = await result(), context = value.context;
+    assert.equal(value.raster, 'unavailable');
+    assert.equal(value.lineage.target, 'div#front');
+    assert.equal(value.lineage.text, 'Front');
+    assert.equal(context.source, 'frame');
+    const row = id => context.nodes.find(n => n.id === id);
+    assert.equal(row(context.hits[0]).segment, 'div#front');
+    assert(context.hits.some(id => row(id).text === 'Behind'));
+    assert(!JSON.stringify(value).includes('-leak'), JSON.stringify(value));
+    const frozen = await page.evaluate(async () => {
+      const mod = await import(document.documentElement.dataset.previewRegionModule);
+      // Dispatch both mismatches synchronously before the genuine reply.
+      let injected = false;
+      function spoof(e) {
+        if (injected || !e.data?.wsPreviewSnapshot) return;
+        injected = true;
+        const wrong = structuredClone(e.data);
+        wrong.wsPreviewSnapshot.snapshot.nodes = [];
+        for (const source of [window, e.source]) {
+          if (source === e.source) wrong.wsPreviewSnapshot.token += '-old';
+          dispatchEvent(new MessageEvent('message', { source, origin: 'null', data: wrong }));
+        }
+      }
+      addEventListener('message', spoof, true);
+      try {
+        const snap = await mod.collectFrozenDOM(document, { deadline: performance.now()+750, maxNodes: 1500 });
+        return injected && mod.validSnapshot(snap);
+      } finally { removeEventListener('message', spoof, true); }
+    });
+    assert(frozen.nodes.some(n => n.segment === 'div#front'), 'opaque frame joins a Desktop generation');
+    assert(!/editor-leak|private-leak|hidden-leak|input-leak|form-leak|token-leak/.test(JSON.stringify(frozen)));
+    await attachFrame();
+    assert.deepEqual(await page.evaluate(() => window.submittedContext), context);
+  },
+  async frame_fallback() {
+    const replies = await page.evaluate(async script => {
+      const f = document.createElement('iframe');
+      f.setAttribute('sandbox', 'allow-scripts');
+      f.style.cssText = 'position:fixed;width:320px;height:230px;inset:0';
+      f.srcdoc = '<!doctype html><body style="margin:0;font:14px/20px sans-serif">' +
+        '<div id="visible" style="height:40px">Public<span hidden>hidden-leak</span><textarea hidden>private-leak</textarea></div>' +
+        '<div contenteditable style="height:40px">edit-leak</div>' +
+        '<div data-ws-dom-exclude="1" style="height:40px">private-leak</div>' +
+        '<div style="height:40px;opacity:0">opacity-leak</div><script>' + script + '</script>';
+      await new Promise(resolve => { f.onload = resolve; document.body.appendChild(f); });
+      const ask = (id, x, y) => new Promise(resolve => {
+        function receive(e) {
+          if (e.source !== f.contentWindow || e.data?.wsPreviewLineage?.id !== id) return;
+          removeEventListener('message', receive);
+          resolve(e.data.wsPreviewLineage);
+        }
+        addEventListener('message', receive);
+        f.contentWindow.postMessage({ wsPreviewLineage: { id, rect: { x, y, width: 150, height: 30 } } }, '*');
+      });
+      const all = await Promise.all([ask(1,0,0), ask(2,10,0), ask(3,0,40), ask(4,0,80), ask(5,0,120)]);
+      f.remove();
+      return all;
+    }, fs.readFileSync(fallback,'utf8'));
+    assert.equal(replies[0].target, 'div#visible');
+    assert.equal(replies[0].text, 'Public');
+    assert.equal(replies[1].text, '');
+    assert(replies.slice(2).every(v => !v.ok));
+    assert(!JSON.stringify(replies).includes('leak'));
+
+    // Exercise both actual responders. frame_legacy tests the separate
+    // missing-rect capability path, not the no-generated-module fallback.
+    for (const [kind, script] of [
+      ['classic', fs.readFileSync(fallback, 'utf8')],
+      ['compiled', fs.readFileSync(path.join('assets', 'generated', 'capture-responder.mjs'), 'utf8')],
+    ]) {
+      const results = await page.evaluate(async script => {
+        const results = [], text = 'Public phrase';
+        const cases = [
+          ['plain', '', true],
+          ['masked', '-webkit-text-security:disc', false],
+          ['inherited', '-webkit-text-security:square', false, 'span'],
+          ['alpha', 'color:rgba(127,7,3,0)', false],
+          ['fill', '-webkit-text-fill-color:rgba(0,220,0,0)', false],
+          ['modern', 'color:color(display-p3 1 0 0 / 0)', false],
+          ['filtered', 'filter:opacity(0%)', false],
+          ['filter-child', 'filter:opacity(0)', false, 'span'],
+          ['clip', 'position:absolute;clip:rect(0,0,0,0)', false],
+          ['inset', 'clip-path:inset(100%)', false, 'span'],
+          ['mask', 'mask-image:linear-gradient(transparent,transparent)', false, 'span'],
+          ['visible', 'color:rgba(120,80,0,.72)', true],
+          ['visible-filter', 'filter:opacity(.6)', true],
+          ['override', 'color:transparent', true, 'span', 'color:red'],
+          ['svg-alpha', 'fill:rgba(127,7,3,0)', false, 'svg'],
+          ['svg-none', 'fill:none;stroke:none', false, 'svg'],
+          ['svg-opacity', 'fill-opacity:0', false, 'svg'],
+          ['svg-stroke-zero', 'fill:none;stroke:red;stroke-opacity:0', false, 'svg'],
+          ['svg-visible', 'fill:rgba(210,20,50,.8);color:transparent', true, 'svg'],
+          ['svg-stroke', 'fill:none;stroke:red;stroke-width:1;stroke-opacity:.5', true, 'svg'],
+        ];
+        // CSSOM writes work even when the dashboard's inherited CSP blocks
+        // style attributes and inline style sheets in srcdoc markup.
+        const setup = function(css, childCSS) {
+          document.documentElement.style.cssText = 'width:320px;height:180px';
+          document.body.style.cssText = 'margin:0;width:320px;height:180px;color:black;font:20px/180px sans-serif';
+          const holder = document.getElementById('holder'), paint = document.getElementById('paint') || holder;
+          holder.style.cssText = 'display:block;width:320px;height:180px;text-align:center;' + css;
+          if (paint !== holder) paint.style.cssText = 'display:block;width:320px;height:180px;' + (childCSS || '');
+          if (paint.namespaceURI === 'http://www.w3.org/2000/svg') {
+            holder.style.textAlign = '';
+            paint.style.pointerEvents = 'all';
+          }
+        };
+        for (let i = 0; i < cases.length; i++) {
+          const [name, css, visible, tag, childCSS] = cases[i];
+          const f = document.createElement('iframe');
+          f.sandbox = 'allow-scripts';
+          f.style.cssText = 'position:fixed;inset:0;width:320px;height:180px;border:0';
+          const markup = tag === 'svg' ? '<svg id="holder" width="320" height="180"><text id="paint" x="20" y="100" textLength="280" lengthAdjust="spacingAndGlyphs">' + text + '</text></svg>' :
+            tag === 'span' ? '<div id="holder"><span id="paint">' + text + '</span></div>' : '<div id="holder">' + text + '</div>';
+          const parentProbe = 'addEventListener("message",function(e){if(e.data?.probeParent){' +
+            'dispatchEvent(new MessageEvent("message",{source:window,data:{wsPreviewLineage:{id:9000,rect:{x:0,y:0,width:320,height:180}}}}));' +
+            'window.postMessage({checkedParent:true},"*");' +
+            '}else if(e.source===window&&e.data?.checkedParent){parent.postMessage({checkedParent:true},"*");}});';
+          f.srcdoc = '<!doctype html><body>' + markup + '<script>(' + setup.toString() + ')(' + JSON.stringify(css) + ',' + JSON.stringify(childCSS || '') + ');' + script + parentProbe + '</script>';
+          await new Promise(resolve => { f.onload = resolve; document.body.appendChild(f); });
+          const value = await new Promise(resolve => {
+            function receive(e) {
+              if (e.source !== f.contentWindow || e.origin !== 'null' || e.data?.wsPreviewLineage?.id !== i + 1) return;
+              removeEventListener('message', receive);
+              resolve(e.data.wsPreviewLineage);
+            }
+            addEventListener('message', receive);
+            f.contentWindow.postMessage({ wsPreviewLineage: { id: i + 1, rect: { x: 0, y: 0, width: 320, height: 180 } } }, '*');
+          });
+          // The next posted event is a barrier after all microtasks from
+          // the synthetic wrong-source request; no elapsed-time assertion.
+          const parentOnly = await new Promise(resolve => {
+            let wrongReply = false;
+            function receive(e) {
+              if (e.source !== f.contentWindow || e.origin !== 'null') return;
+              if (e.data?.wsPreviewLineage?.id === 9000) wrongReply = true;
+              if (!e.data?.checkedParent) return;
+              removeEventListener('message', receive);
+              resolve(!wrongReply);
+            }
+            addEventListener('message', receive);
+            f.contentWindow.postMessage({ probeParent: true }, '*');
+          });
+          f.remove();
+          results.push({ name, visible, value, parentOnly });
+        }
+        return results;
+      }, script);
+      for (const { name, visible, value, parentOnly } of results) {
+        const label = kind + '/' + name;
+        assert(parentOnly, label + ': only the direct parent can request lineage');
+        assert.equal(value.text, visible ? 'Public phrase' : '', label + ': centre excerpt');
+        if (visible) assert(value.ok, label + ': visible centre retained');
+        if (kind === 'classic') assert.equal(value.context, undefined, label + ': single-centre fallback');
+        else {
+          const texts = value.context.nodes.flatMap(n => n.text ? [n.text] : []);
+          assert.deepEqual(texts, visible ? ['Public phrase'] : [], label + ': multi-element context');
+        }
+      }
+      console.log(kind + ': ' + results.length + ' sandboxed text paint cases passed');
+    }
+  },
   async frame_svg() {
     const { c } = await frameSetup(null, true);
     await settled();
     assert.deepEqual((await result()).lineage, { chain: ['svg'], target: 'rect#tile.paint', text: '' });
+    const ctx = (await result()).context;
+    assert.equal(ctx.nodes.find(n => n.id === ctx.hits[0]).segment, 'rect#tile.paint');
     const sent = await attachFrame();
-    assert(sent.text.includes('DOM: svg > rect#tile.paint'), sent.text);
+    const wire = await captureWire(sent.text);
+    assert.deepEqual(wire.dom.context, ['svg']);
+    assert.equal(wire.dom.items[0].selector, 'rect#tile.paint');
   },
   async frame_hostile() {
     await frameSetup('hostile');
     await settled();
     const l = (await result()).lineage;
+    assert.deepEqual((await result()).context, { v: 1, source: 'frame', nodes: [], hits: [], partial: true, truncated: false });
     assert.equal(l.chain.length, 12);
     assert(l.chain.every(s => s.length <= 120 && s.split('.').length <= 4 && !/[\r\n]/.test(s)));
     assert.equal(l.target, 'h1#target .a.b.c');
     assert.equal(l.text.length, 200);
     assert(!/[\r\n]/.test(l.text));
     const sent = await attachFrame('preserved note');
-    const lines = sent.text.trim().split('\n');
-    assert.equal(lines.length, 3, sent.text);
-    assert(lines[1].startsWith('DOM: ') && !lines[1].includes('STALE'));
-    assert.equal(lines[2], 'Note: preserved note');
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.note, 'preserved note');
+    assert.equal(wire.dom, null, 'invalid legacy selector cannot become canonical DOM');
+    assert.equal(wire.lineageState, 'unavailable');
   },
   async frame_supersede() {
     const { c, fr } = await frameSetup('defer');
@@ -517,16 +827,24 @@ const tests = {
     await replyLineage(fr, second, 'LATEST');
     await settled();
     const sent = await attachFrame('latest note');
-    assert(sent.text.includes('DOM: html > body > LATEST "latest text"'), sent.text);
+    const wire = await captureWire(sent.text);
+    assert.deepEqual(wire.dom.context, ['html','body']);
+    assert.deepEqual(wire.dom.items, [{selector:'LATEST',text:'latest text'}]);
     assert(!sent.text.includes('OLD') && !sent.text.includes('SPOOF'));
   },
   async frame_timeout() {
     await frameSetup('timeout');
     await settled();
     assert.equal((await result()).lineage, null);
+    assert.equal((await result()).context.partial, true);
     const sent = await attachFrame('still attach');
-    assert(sent.text.includes('[raster omitted: browser fallback]\nDOM: (lineage unavailable)\nNote: still attach'), sent.text);
-    assert(/Preview capture: \/\S+ \(frame, \d+x\d+ at \d+,\d+ css px\)/.test(sent.text));
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.raster, 'unavailable');
+    assert.equal(wire.dom, null);
+    assert.equal(wire.lineageState, 'timeout');
+    assert.equal(wire.note, 'still attach');
+    assert.equal(wire.card, 'frame');
+    assert(wire.path.startsWith('/'));
   },
   async frame_reload() {
     const { c, fr } = await frameSetup('defer');
@@ -587,8 +905,8 @@ const tests = {
     await shot(note(), 'region-frame-electron-note');
     await shot(c, 'region-frame-electron-card');
     const sent = await attachFrame();
-    assert.equal((sent.text.match(/\[Image #\d+\]/g) || []).length, 1, sent.text);
-    assert(sent.text.includes('Note: keep typed note'), sent.text);
+    assert.equal((sent.text.match(/ image="[1-9][0-9]*"/g) || []).length, 1, sent.text);
+    assert.equal((await captureWire(sent.text)).note, 'keep typed note');
     assert.equal((await composerState()).images, 1);
   },
   async frame_busy() {
@@ -599,7 +917,7 @@ const tests = {
     assert.equal((await captureState(target)).calls.length, 2, 'busy retried');
     await assertCaptureRestored(c, target);
     const sent = await attachFrame();
-    assert.equal((sent.text.match(/\[Image #\d+\]/g) || []).length, 1);
+    assert.equal((sent.text.match(/ image="[1-9][0-9]*"/g) || []).length, 1);
   },
   async frame_busy_timeout() {
     const target = await captureStub('local', 'always-busy');
@@ -610,7 +928,7 @@ const tests = {
     assert(st.calls.length > 1 && st.calls.length < 20, 'bounded busy retry count ' + st.calls.length);
     await assertCaptureRestored(c, target);
     const sent = await attachFrame('no raster');
-    assert(sent.text.includes('[raster omitted: capture failed]'), sent.text);
+    assert.equal((await captureWire(sent.text)).raster, 'capture-failed');
     assert.equal((await composerState()).images, 0);
   },
   async frame_cancel() {
@@ -632,10 +950,10 @@ const tests = {
     await frameSetup();
     await settled();
     assert.equal((await captureState(target)).calls.length, 0, 'capture.v1 is insufficient');
-    assert.equal((await result()).raster, 'browser-fallback');
-    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback'));
+    assert.equal((await result()).raster, 'older-shell');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback.older-shell'));
     const sent = await attachFrame();
-    assert(sent.text.includes('[raster omitted: browser fallback]'), sent.text);
+    assert.equal((await captureWire(sent.text)).raster, 'older-shell');
   },
 
   async capture_note_above_preview() {
@@ -814,11 +1132,15 @@ const tests = {
     const sent = await page.evaluate(() => captureTest.inlineSend());
     const abs = await page.evaluate(() => previewTestCard._previewAbs);
     assert(/^\//.test(abs) && abs.endsWith('/' + wideName), 'absolute path ' + abs);
-    const re = new RegExp('Preview capture: ' + abs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\(image, (\\d+)x100 at (\\d+),0 px\\) \\[Image #(\\d+)\\]\\nNote: make this blue darker');
-    const got = re.exec(sent.text);
-    assert(got, 'inline send text: ' + JSON.stringify(sent.text));
-    assert.equal(+got[1] + +got[2], 400, 'crop reaches the intrinsic right edge');
-    assert.equal(+got[1], +m[1]);
+    const wire = await captureWire(sent.text);
+    assert.equal(wire.path, abs);
+    assert.equal(wire.card, 'image');
+    assert.equal(wire.rect.height, 100);
+    assert.equal(wire.rect.y, 0);
+    assert.equal(wire.raster, 'attached');
+    assert.equal(wire.note, 'make this blue darker');
+    assert.equal(wire.rect.width + wire.rect.x, 400, 'crop reaches the intrinsic right edge');
+    assert.equal(wire.rect.width, +m[1]);
     const decoded = await page.evaluate(async () => {
       const urls = captureTest.images().map(i => i.url);
       const im = new Image(); im.src = urls[0]; await im.decode();
@@ -828,10 +1150,10 @@ const tests = {
       return { w: im.naturalWidth, h: im.naturalHeight, n: urls.length, px: Array.from(px) };
     });
     assert.equal(decoded.n, 1);
-    assert.equal(decoded.w, +got[1], 'PNG width equals the intrinsic crop');
+    assert.equal(decoded.w, wire.rect.width, 'PNG width equals the intrinsic crop');
     assert.equal(decoded.h, 100, 'PNG height equals the intrinsic crop');
     assert.deepEqual(decoded.px.slice(0, 3), [0, 0, 255], 'crop holds the right (blue) half');
-    assert.equal(+got[3], 1);
+    assert.equal(wire.image, 1);
   },
   async escape() {
     const c = await openSession(pngName);
@@ -858,9 +1180,15 @@ const tests = {
     await startCamera(c);
     const fr = await rectOf(c, '.pv-sand-stage > iframe');
     await select(c, fr.x + 15, fr.y + 12, fr.x + 135, fr.y + 72);
-    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback'));
-    assert.equal(await note().locator('.pv-rc-lineage-chain').textContent(), 'html > body > h1');
-    assert.equal(await note().locator('.pv-rc-lineage-excerpt').textContent(), 'Region');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(), await ko('js.preview.capture.fallback.unavailable'));
+    assert.equal(await note().locator('.pv-rc-lineage-chain').textContent(), 'html > body');
+    assert.equal(await note().locator('.pv-rc-lineage').getAttribute('data-lineage'), 'ok');
+    // The selection intersects the heading and the top of the paragraph box
+    // below it (whose text lies outside the selection).
+    const rows = await note().locator('.pv-rc-lineage-item').evaluateAll(ns => ns.map(n =>
+      [n.querySelector('.pv-rc-lineage-sel').textContent, n.querySelector('.pv-rc-lineage-excerpt')?.textContent ?? null]));
+    assert.deepEqual(rows.map(r => r[0]), ['h1', 'p']);
+    assert.deepEqual(rows[0], ['h1', 'Region']);
     assert.equal(await note().locator('.pv-rc-thumb').count(), 0);
     const chip = /^\d+, \d+ · (\d+)×(\d+) css px$/.exec(await note().locator('.pv-rc-rect').textContent());
     assert(chip && Math.abs(+chip[1] - 120) <= 2 && Math.abs(+chip[2] - 60) <= 2, 'frame rect chip ' + (chip && chip[0]));
@@ -868,10 +1196,15 @@ const tests = {
     await note().locator('.bpc-apply').click();
     await noCapture(c);
     const sent = await page.evaluate(() => captureTest.inlineSend());
-    const got = /Preview capture: \/\S+preview-region-frame\.html \(frame, (\d+)x(\d+) at (\d+),(\d+) css px\) \[raster omitted: browser fallback\]\nDOM: html > body > h1 "Region"/.exec(sent.text);
-    assert(got, 'frame send text: ' + JSON.stringify(sent.text));
-    assert.deepEqual([+got[1], +got[2]], [+chip[1], +chip[2]], 'sent rect matches the chip');
-    assert(Math.abs(+got[3] - 15) <= 1 && Math.abs(+got[4] - 12) <= 1, 'frame-relative origin ' + got[3] + ',' + got[4]);
+    const wire = await captureWire(sent.text);
+    assert(wire.path.endsWith('preview-region-frame.html'));
+    assert.equal(wire.card, 'frame');
+    assert.equal(wire.raster, 'unavailable');
+    assert.deepEqual(wire.dom.context, ['html','body']);
+    assert.deepEqual(wire.dom.items.map(it => it.selector), ['h1','p']);
+    assert.deepEqual(wire.dom.items[0], {selector:'h1',text:'Region'});
+    assert.deepEqual([wire.rect.width, wire.rect.height], [+chip[1], +chip[2]], 'sent rect matches the chip');
+    assert(Math.abs(wire.rect.x - 15) <= 1 && Math.abs(wire.rect.y - 12) <= 1, 'frame-relative origin');
     assert.equal((await composerState()).images, 0, 'no raster in the browser fallback');
   },
   async narrow() {
@@ -895,7 +1228,7 @@ const tests = {
   }
 };
 (async () => {
-  fs.writeFileSync(path.join(root, htmlName), '<!doctype html><body style="margin:0;background:#eef"><h1 style="margin:12px">Region</h1><p>frame text</p></body>');
+  fs.writeFileSync(path.join(root, htmlName), '<!doctype html><body style="margin:0;background:#eef"><h1 style="margin:18px;font:20px/30px sans-serif">Region</h1><p>frame text</p></body>');
   fs.writeFileSync(path.join(root, txtName), 'plain text\n');
   browser = await chromium.launch({ headless: true });
   try {

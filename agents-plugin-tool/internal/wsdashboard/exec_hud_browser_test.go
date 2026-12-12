@@ -264,7 +264,7 @@ func TestExecHUDBrowser(t *testing.T) {
 }
 
 // TestExecHUDReviewBrowser drives the review-fix scenarios against the same
-// fixture: the keyboard, the drawer's Escape, serialized and stale-guarded
+// fixture: the keyboard, command search modal Escape isolation, serialized and stale-guarded
 // output reads, long lines, the folded strip's bounds and dismissal, the toast
 // and the copy label.
 func TestExecHUDReviewBrowser(t *testing.T) {
@@ -282,6 +282,17 @@ func runExecHUDBrowser(t *testing.T, script, scriptEnv string) {
 
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
+	}
+	if selected := os.Getenv(scriptEnv); selected != "" {
+		script = selected
+	}
+	t.Logf("exec HUD script (%s): %s", scriptEnv, script)
+	info, err := os.Stat(script)
+	if err != nil {
+		t.Fatalf("selected exec HUD script %q (%s): %v", script, scriptEnv, err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("selected exec HUD script %q (%s) is not a regular file", script, scriptEnv)
 	}
 	shots := os.Getenv("WS_EXEC_HUD_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
@@ -499,9 +510,6 @@ func runExecHUDBrowser(t *testing.T, script, scriptEnv string) {
 			}
 		}
 	}()
-	if d := os.Getenv(scriptEnv); d != "" {
-		script = d
-	}
 	out, err := exec.CommandContext(ctx, "node", script, f.base, ctlSrv.URL, shots, mockup).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {

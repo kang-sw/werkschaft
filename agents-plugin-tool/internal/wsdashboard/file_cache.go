@@ -35,7 +35,7 @@ import (
 // value is ready; a nil cache reads every time.
 type FileCache[T any] struct {
 	mu      sync.Mutex
-	entries map[string]fileCacheEntry[T]
+	entries map[string]*fileCacheEntry[T]
 	checks  map[string]fileCacheCheck // validation retained for uncached loads
 	slots   map[string]*fileCacheSlot // per-path I/O singleflight
 	seq     uint64                    // monotonic access counter for LRU order
@@ -121,6 +121,10 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 	defer slot.mu.Unlock()
 	generation := slot.generation
 	e, ok := c.entries[path]
+	var checkedAt time.Time
+	if ok {
+		checkedAt = e.checkedAt
+	}
 	check, checked := c.checks[path]
 	clock := time.Now
 	if c.now != nil {
@@ -129,7 +133,7 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 	stat := c.stat
 	c.mu.Unlock()
 	now := clock()
-	if elapsed := now.Sub(e.checkedAt); ok && elapsed >= 0 && elapsed < fileCacheValidationInterval {
+	if elapsed := now.Sub(checkedAt); ok && elapsed >= 0 && elapsed < fileCacheValidationInterval {
 		c.mu.Lock()
 		if c.slots[path] == slot && slot.generation == generation {
 			if cur, still := c.entries[path]; still {
@@ -169,10 +173,10 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 	}
 	size, mod := info.Size(), info.ModTime().UnixNano()
 	if ok && (identity || !e.racy) && e.size == size && e.mod == mod && (!identity || wsstate.SameFileMetadata(e.info, info)) {
-		e.checkedAt = now
 		c.mu.Lock()
 		if c.slots[path] == slot && slot.generation == generation {
 			c.seq++
+			e.checkedAt = now
 			e.lastUsedAt = now
 			e.seq = c.seq
 			c.entries[path] = e
@@ -203,10 +207,10 @@ func (c *FileCache[T]) load(path string, load func(path string) (T, error), iden
 	}
 	delete(c.checks, path)
 	if c.entries == nil {
-		c.entries = map[string]fileCacheEntry[T]{}
+		c.entries = map[string]*fileCacheEntry[T]{}
 	}
 	c.seq++
-	c.entries[path] = fileCacheEntry[T]{info: info, size: size, mod: mod, val: v, checkedAt: check.at, lastUsedAt: now, seq: c.seq, racy: racy}
+	c.entries[path] = &fileCacheEntry[T]{info: info, size: size, mod: mod, val: v, checkedAt: check.at, lastUsedAt: now, seq: c.seq, racy: racy}
 	return v, nil
 }
 

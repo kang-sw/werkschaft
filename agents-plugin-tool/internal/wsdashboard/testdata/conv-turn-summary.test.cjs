@@ -169,246 +169,22 @@ function matchSimple(el, sel) {
   return true;
 }
 
-function makeTurnSummaryEl({ entry, key, turnKey, rev = "1:7:0:11400:2800:0:2", at = "2026-11-06T12:00:02Z", turnAt = "2026-11-06T12:00:08Z", failed = 0, live = false, wake = false, est = false, tokens = "+2.8k tok", countText = "7 tool calls", calls = [] }) {
-  const countSpan = new FakeEl("span", { class: "d-turn-count", "data-conv-turn-count": true });
-  countSpan.textContent = countText;
-  const failsSpan = new FakeEl("span", { class: "d-turn-fails", "data-conv-turn-fails": true, hidden: failed === 0 });
-  failsSpan.textContent = failed > 0 ? `${failed} failed` : "";
-  const auditCounts = new FakeEl("span", { class: "turn-audit-counts" });
-  const metaSpan = new FakeEl("span", { class: "d-turn-meta" }, [failsSpan, auditCounts]);
-  const headSpan = new FakeEl("span", { class: "d-turn-head" }, [countSpan, metaSpan]);
-  const mainChildren = [headSpan];
-  if (tokens) {
-    const tokAttrs = { class: "d-turn-tok" + (est ? " d-turn-est" : ""), "data-conv-turn-tokens": true };
-    if (est) tokAttrs["data-estimated"] = "1";
-    const tokSpan = new FakeEl("span", tokAttrs);
-    tokSpan.textContent = tokens;
-    mainChildren.push(tokSpan);
-  }
-  const summary = new FakeEl("summary", {
-    class: "conv-row d-turn-sum",
-    "data-conv-turn-summary": true,
-    "aria-expanded": "false",
-  }, [new FakeEl("span", { class: "row-content d-turn-main" }, mainChildren)]);
-
-  const drawer = new FakeEl("div", { class: "d-turn-drawer", "data-conv-turn-drawer": true }, calls);
-  const attrs = {
-    class: "toolsline d-turn" + (live ? " live d-turn-live" : "") + (failed ? " d-turn-has-fail" : ""),
-    "data-conv-turn": "1",
-    "data-key": key || (live ? "turn-live" : `turn-${entry}`),
-    "data-turn-rev": rev,
-  };
-  if (entry) attrs["data-entry"] = entry;
-  if (turnKey) attrs["data-turn-key"] = turnKey;
-  if (at) attrs["data-at"] = at;
-  if (turnAt) attrs["data-turn-at"] = turnAt;
-  if (failed > 0) attrs["data-turn-failed"] = String(failed);
-  if (wake) attrs["data-wake-turn"] = "1";
-  const children = [summary, drawer];
-  if (!live && turnAt) children.push(new FakeEl("div", { class: "conv-audit-items" }));
-  return new FakeEl("details", attrs, children);
+function makeTurnSummaryEl({ entry, at = "2026-11-06T12:00:02Z", turnAt = "2026-11-06T12:00:08Z", failed = 0, wrapped = false }) {
+  const attrs = { class: wrapped ? "turn-with-summary" : "turnline", "data-entry": entry, "data-conv-turn": "1", "data-at": at, "data-turn-at": turnAt };
+  if (failed) attrs["data-turn-failed"] = String(failed);
+  return new FakeEl(wrapped ? "div" : "details", attrs, [new FakeEl("div", { class: "conv-audit-items" })]);
 }
 
-test("default collapsed state, toggle aria-expanded, and zero storage/disk writes on toggle", () => {
-  const docListeners = new Map();
-  let storageWrites = 0;
-  const openSection = sliceBetween(dashSrc, "  // --- open details:", "\n  // --- scroll offsets");
-  const rootEl = new FakeEl("div");
-  const turn = makeTurnSummaryEl({ entry: "002", failed: 0 });
-  rootEl.appendChild(turn);
-
-  const sandbox = {
-    rid: "sess-1",
-    railSets: null,
-    load: () => null,
-    save: () => { storageWrites++; },
-    q: (sel, scope) => (scope || rootEl).querySelectorAll(sel),
-    doc: {
-      addEventListener(type, fn) { docListeners.set(type, fn); },
-    },
-    window: { addEventListener() {}, wbHistory: null },
-    Object, Array, JSON, String, RegExp,
-  };
-  vm.runInNewContext(openSection + ";globalThis.__open = { openState, restoreOpen, syncTurnAria };", sandbox);
-
-  const summary = turn.querySelector("[data-conv-turn-summary]");
-  assert.equal(turn.open, false);
-  assert.equal(summary.getAttribute("aria-expanded"), "false");
-  assert.equal(turn.querySelector("[data-conv-turn-fails]").hidden, true);
-  assert.equal(turn.querySelectorAll("[data-conv-turn-tokens]").length, 1);
-
-  // User clicks to expand: fires toggle event, updates aria-expanded and openState, zero storage writes.
-  turn._onToggle = (el) => docListeners.get("toggle")({ target: el });
-  turn.open = true;
-  assert.equal(summary.getAttribute("aria-expanded"), "true");
-  assert.equal(sandbox.__open.openState["k:turn-002"], true);
-  assert.equal(storageWrites, 0, "interactive turn drawer toggle must perform zero storage/disk I/O");
-
-  // User clicks to collapse again.
-  turn.open = false;
-  assert.equal(summary.getAttribute("aria-expanded"), "false");
-  assert.equal(sandbox.__open.openState["k:turn-002"], false);
-  assert.equal(storageWrites, 0);
-});
-
-test("SSE mergeEntries preserves expanded state across turn updates and never snapshots or restores #convo's pixel offset", () => {
-  const docListeners = new Map();
-  const openSection = sliceBetween(dashSrc, "  // --- open details:", "\n  // --- scroll offsets");
-  const scrollSection = sliceBetween(dashSrc, "  var scrollSnap = null;", "\n  // #convo's scroll position");
-  const mergeSection = sliceBetween(convSrc, "  function entryKeys(box) {", "\n  // gapped reports");
-
-  const box = new FakeEl("div", { class: "conv centries" });
-  const initial = makeTurnSummaryEl({ entry: "002", rev: "0:2:0:1500:0:300:1", turnAt: "", est: true, tokens: "~+300 tok", countText: "2 tool calls" });
-  box.appendChild(initial);
-
-  let scrollTop = 240;
-  const convo = {
-    isConnected: true,
-    wbScrollOwner: false,
-    scrollHeight: 1200,
-    clientHeight: 300,
-    get scrollTop() { return scrollTop; },
-    set scrollTop(v) { scrollTop = Math.max(0, Math.min(900, v)); },
-    addEventListener(type, fn) { this._ev = this._ev || {}; (this._ev[type] = this._ev[type] || []).push(fn); },
-    dispatch(type, ev) { ((this._ev && this._ev[type]) || []).forEach(fn => fn(ev || {})); },
-  };
-  const rafs = [];
-  let sideTop = 70;
-  const side = {
-    isConnected: true, wbScrollOwner: false,
-    get scrollTop() { return sideTop; }, set scrollTop(v) { sideTop = v; },
-  };
-
-  const sandbox = {
-    rid: "sess-1",
-    railSets: null,
-    PANES: ["convo", "side"],
-    paneObserver: null,
-    paneVisible: { convo: true, side: true },
-    visible: () => true,
-    $: (id) => (id === "convo" ? convo : id === "side" ? side : null),
-    load: () => null,
-    save: () => {},
-    fmtTimes: () => {},
-    q: (sel, scope) => (scope || box).querySelectorAll(sel),
-    doc: {
-      scrollingElement: null,
-      addEventListener(type, fn) { docListeners.set(type, fn); },
-      dispatchEvent() {},
-    },
-    window: { addEventListener() {}, wbHistory: null, ResizeObserver: null },
-    requestAnimationFrame: (fn) => { rafs.push(fn); return rafs.length; },
-    Date, Math, Map, Object, Array, JSON, String, RegExp,
-  };
-  vm.runInNewContext(
-    openSection + "\n" + scrollSection + "\n" + mergeSection +
-    ";globalThis.__api = { openState, restoreOpen, mergeEntries, scrollState, restoreScroll };",
-    sandbox
-  );
-
-  // The snapshot covers the other scrollers but never #convo: its position
-  // belongs to ConvoScroll's anchor, not to a pixel written back after a swap.
-  const snap = sandbox.__api.scrollState();
-  assert.deepEqual(Array.from(snap, (p) => p[0]), [side], "#convo is not part of the scroll snapshot");
-
-  // User opens the collapsed turn summary drawer.
-  initial._onToggle = (el) => docListeners.get("toggle")({ target: el });
-  initial.open = true;
-  assert.equal(initial.querySelector("[data-conv-turn-summary]").getAttribute("aria-expanded"), "true");
-
-  // Incoming SSE update transitions orphan -> completed with exact +2.8k tok and 1 failure.
-  const incoming = new FakeEl("div", {}, [
-    makeTurnSummaryEl({ entry: "002", rev: "1:7:1:11400:2800:0:2", failed: 1, est: false, tokens: "+2.8k tok", countText: "7 tool calls" }),
-    new FakeEl("span", { hidden: true, "data-entry": "004", "data-turn-absorbed": "1" }),
-  ]);
-  const added = sandbox.__api.mergeEntries(box, incoming);
-  assert.equal(added.length, 2, "changed data-turn-rev must replace turn summary node and insert absorbed marker");
-  const updated = box.children[0];
-  assert.equal(updated.open, true, "expanded state must survive SSE mergeEntries");
-  assert.equal(updated.querySelector("[data-conv-turn-summary]").getAttribute("aria-expanded"), "true");
-  assert.equal(updated.querySelector("[data-conv-turn-fails]").hidden, false);
-  assert.equal(updated.querySelector("[data-conv-turn-tokens]").textContent, "+2.8k tok");
-  assert.equal(updated.querySelector("[data-conv-turn-tokens]").hasAttribute("data-estimated"), false);
-
-  // Restore after swap: #convo is never written back, the others are.
-  convo.scrollTop = 500;
-  sideTop = 0;
-  sandbox.__api.restoreScroll(snap);
-  while (rafs.length) rafs.shift()();
-  assert.equal(convo.scrollTop, 500, "restoreScroll must not write #convo");
-  assert.equal(sideTop, 70, "other scrollers still restore");
-
-  // Unchanged rev on next SSE tick performs zero replacement (returns empty array).
-  const unchanged = new FakeEl("div", {}, [
-    makeTurnSummaryEl({ entry: "002", rev: "1:7:1:11400:2800:0:2", failed: 1, est: false, tokens: "+2.8k tok", countText: "7 tool calls" }),
-  ]);
-  assert.equal(sandbox.__api.mergeEntries(box, unchanged).length, 0);
-});
-
-// One completed turn must never appear twice in #convo: a newest window or
-// history page that truncates the turn's head re-anchors its summary at a later
-// entry (new data-entry, smaller counts) while the closing turn is unchanged.
-test("mergeEntries keeps one summary per data-turn-key across window truncation and history paging", () => {
-  const mergeSection = sliceBetween(convSrc, "  function entryKeys(box) {", "\n  // gapped reports");
-  const sandbox = {
-    restoreOpen() {}, fmtTimes() {},
-    doc: { createElement: (tag) => new FakeEl(tag) },
-    Object, Array, JSON, String, RegExp,
-  };
-  vm.runInNewContext(mergeSection + ";globalThis.__merge = mergeEntries;", sandbox);
-  const merge = sandbox.__merge;
-  const T = "009";
-  const sum = (entry, mails) => makeTurnSummaryEl({ entry, turnKey: T, rev: `1:1:0:27000:2000:0:${mails}`, countText: `${mails} mails` });
-  const absorbed = (entry) => new FakeEl("span", { hidden: true, "data-entry": entry, "data-turn-absorbed": "1" });
-  const footer = (entry) => new FakeEl("details", { class: "turnline", "data-entry": entry, "data-key": `turn-${entry}` });
-  const visible = (box) => box.children.filter((c) => !c.hasAttribute("data-turn-absorbed"));
-  const summaries = (box) => box.querySelectorAll("[data-conv-turn-summary]").length;
-  const src = (...nodes) => new FakeEl("div", {}, nodes);
-
-  // 1. Newest window holds the whole turn: anchor 002 (5 mails), rest absorbed.
-  const box = new FakeEl("div", { class: "conv centries" });
-  merge(box, src(new FakeEl("div", { "data-entry": "001" }), sum("002", 5), absorbed("003"), absorbed("004"), absorbed("009")));
-  assert.equal(summaries(box), 1);
-
-  // 2. Window slides: 002 is gone, so the server anchors the same turn at 003
-  //    (new key, 3 mails) and absorbs the rest. The earlier anchor wins.
-  merge(box, src(sum("003", 3), absorbed("004"), absorbed("009")));
-  assert.equal(summaries(box), 1, "re-anchored later summary must not stack");
-  assert.equal(box.children.find((c) => c.getAttribute("data-entry") === "002").hasAttribute("data-conv-turn"), true);
-  assert.equal(box.children.find((c) => c.getAttribute("data-entry") === "003").getAttribute("data-turn-absorbed"), "1");
-
-  // 3. Window slides again and the closing turn alone remains as a footer: it
-  //    must stay hidden while the box already shows the turn's summary.
-  merge(box, src(footer("009")));
-  assert.equal(summaries(box), 1);
-  const f = box.children.find((c) => c.getAttribute("data-entry") === "009");
-  assert.equal(f.getAttribute("data-turn-absorbed"), "1", "closing turn must not surface as a footer");
-  assert.deepEqual(visible(box).map((c) => c.getAttribute("data-entry")), ["001", "002"]);
-
-  // 4. Order stays chronological and a repeat of the same window is a no-op.
-  assert.deepEqual(box.children.map((c) => c.getAttribute("data-entry")), ["001", "002", "003", "004", "009"]);
-  assert.equal(merge(box, src(sum("003", 3), absorbed("004"), absorbed("009"))).length, 0, "idempotent re-merge must not churn the DOM");
-
-  // 5. History pages in the full turn after a truncated tail was rendered: a
-  //    fresh box starts at the truncated anchor, then the older anchor arrives.
-  const hbox = new FakeEl("div", { class: "conv centries" });
-  merge(hbox, src(sum("003", 3), absorbed("004"), footer("009")));
-  assert.equal(summaries(hbox), 1);
-  merge(hbox, src(sum("002", 5), absorbed("003")));
-  assert.equal(summaries(hbox), 1, "older history anchor must supersede the later one");
-  assert.equal(hbox.children[0].getAttribute("data-entry"), "002");
-  assert.equal(hbox.children[0].hasAttribute("data-conv-turn"), true);
-  assert.equal(hbox.children.find((c) => c.getAttribute("data-entry") === "003").getAttribute("data-turn-absorbed"), "1");
-  assert.equal(hbox.children.find((c) => c.getAttribute("data-entry") === "009").getAttribute("data-turn-absorbed"), "1", "footer rendered before its summary is retired when the summary arrives");
-
-  // 6. A reasoning-summary host for the closing turn survives; its nested
-  //    footer is stripped when the summary is shown.
-  const rbox = new FakeEl("div", { class: "conv centries" });
-  const host = new FakeEl("div", { class: "turn-with-summary", "data-entry": T }, [new FakeEl("details", { class: "turnline" })]);
-  merge(rbox, src(host));
-  merge(rbox, src(sum("002", 5)));
-  assert.equal(rbox.children.find((c) => c.getAttribute("data-entry") === T).querySelector(".turnline"), null);
-  assert.equal(summaries(rbox), 1);
+test("flat footers are excluded from live identity, graft and ARIA ownership", () => {
+  const { harness } = require("./conv-live-harness.cjs");
+  const h = harness({});
+  h.merge('<details class="turnline" data-entry="001" data-key="turn-001" data-conv-turn="1"><summary class="conv-row"></summary><div class="conv-audit-items"></div></details>');
+  const footer = h.box.firstElementChild;
+  footer.open = true;
+  assert.equal(h.sandbox.liveReplyKey(footer), null);
+  assert.equal(h.sandbox.liveReplyKey(h.parse('<div class="au-tools" data-key="tools-live"></div>')[0]), "tools-live");
+  assert.equal(h.box.querySelectorAll("[data-conv-turn]").length, 1);
+  assert.doesNotMatch(convSrc, /dedupTurn|data-turn-absorbed|data-turn-key|data-turn-rev|preserveTurnOpen/);
 });
 
 test("dashboard-audit-rows recognizes [data-conv-turn=1][data-turn-at] as turn footer", () => {
@@ -434,7 +210,7 @@ test("dashboard-audit-rows recognizes [data-conv-turn=1][data-turn-at] as turn f
   assert.equal(turnEntry.at, "2026-11-06T12:00:08Z", "turn footer must use data-turn-at timestamp");
 });
 
-test("dashboard-companion-relay fires session.error and session.celebrate across live-absorbed -> completed transition", () => {
+test("dashboard-companion-relay fires session.error and session.celebrate from flat entries at completed footers", () => {
   const start = relaySrc.indexOf("  function startCompanionRelay() {");
   const end = relaySrc.indexOf("\n    function schedule(", start);
   const celebrateAndArchived = sliceBetween(relaySrc, "    function celebrate(row) {", "\n    function publish(");
@@ -447,7 +223,7 @@ test("dashboard-companion-relay fires session.error and session.celebrate across
     rid: "sess-1",
     baseline: false,
     newest: "",
-    liveAbsorbed: new Set(),
+    turnError: false,
     agents: new Map(),
     directCommit: /^(?:mcp__[^\s]+__)?(?:git_commit|git_merge|(?:ws\/)?git\.(?:commit|merge))$/i,
     shellTool: /^(?:mcp__[^\s]+__)?(?:bash|shell(?:_command)?|exec_command|run_command|terminal)$/i,
@@ -467,52 +243,39 @@ test("dashboard-companion-relay fires session.error and session.celebrate across
   };
   vm.runInNewContext(celebrateAndArchived + ";globalThis.__archived = archived;", sandbox);
 
-  // Step 1: Active turn flushes RingTools (002) as live-absorbed and an interim reply (003).
-  box.appendChild(new FakeEl("span", { hidden: true, "data-entry": "002", "data-turn-live-absorbed": "1" }));
-  box.appendChild(new FakeEl("div", { class: "msg fromlead", "data-entry": "003" }));
-  sandbox.__archived();
-  assert.deepEqual(events, [], "live-absorbed span should not prematurely emit error/celebrate");
-
   // Step 2: Turn completes -> 002 becomes completed turn summary with passing go test call.
   const auTool = new FakeEl("span", { class: "au-tool", title: "Bash" });
   auTool.textContent = "Bash";
   const auArgs = new FakeEl("span", { class: "au-args au-pv", title: "command: go test ./internal/wsdashboard/..." });
   const auRow = new FakeEl("summary", { class: "conv-row au-row au-done", "data-call": "c1" }, [auTool, auArgs]);
-  box.replaceChild(makeTurnSummaryEl({ entry: "002", failed: 0, calls: [auRow] }), box.children[0]);
+  box.appendChild(new FakeEl("div", { class: "au-tools", "data-entry": "002" }, [auRow]));
   sandbox.__archived();
-  assert.deepEqual(events, [{ kind: "session.celebrate", key: "002" }]);
+  assert.deepEqual(events, [], "passing calls wait for their completed footer");
+  box.appendChild(makeTurnSummaryEl({ entry: "004" }));
+  sandbox.__archived();
+  assert.deepEqual(events, [{ kind: "session.celebrate", key: "004" }]);
 
   // Step 3: Next turn completes with failure -> emits session.error (and not celebrate).
   box.appendChild(makeTurnSummaryEl({ entry: "005", failed: 1 }));
   sandbox.__archived();
   assert.deepEqual(events, [
-    { kind: "session.celebrate", key: "002" },
+    { kind: "session.celebrate", key: "004" },
     { kind: "session.error", key: "005" },
   ]);
 
+  box.appendChild(new FakeEl("div", { class: "au-tools", "data-entry": "006" }, [new FakeEl("summary", { class: "au-row au-fail" })]));
+  sandbox.__archived();
+  box.appendChild(new FakeEl("div", { class: "au-tools", "data-entry": "007" }, [new FakeEl("summary", { class: "au-row au-fail" })]));
+  box.appendChild(makeTurnSummaryEl({ entry: "008", failed: 2, wrapped: true }));
+  sandbox.__archived();
+  assert.deepEqual(events.slice(2), [{ kind: "session.error", key: "006" }], "first failing tools entry owns the turn error, including wrapped footer");
   // Step 4: Older history pagination prepends an old failed turn (000) -> ignored.
   box.insertBefore(makeTurnSummaryEl({ entry: "000", failed: 1 }), box.firstChild);
   sandbox.__archived();
-  assert.equal(events.length, 2, "prepended historical turns must not trigger live relay events");
+  assert.equal(events.length, 3, "prepended historical turns must not trigger live relay events");
 });
 
-test("template and CSS expose the shared DOM contract and reduced-motion guard", () => {
-  for (const attr of [
-    "data-conv-turn=\"1\"",
-    "data-conv-turn-summary",
-    "data-conv-turn-drawer",
-    "data-conv-turn-count",
-    "data-conv-turn-fails",
-    "data-conv-turn-tokens",
-    "data-estimated=\"1\"",
-    "data-turn-rev=\"{{.TurnRev}}\"",
-    "class=\"d-turn-meta\"",
-  ]) {
-    assert.ok(tmplSrc.includes(attr), `dashboard.tmpl missing ${attr}`);
-  }
-  assert.ok(convCss.includes(".d-turn"), "dashboard-conversation.css missing .d-turn styles");
-  assert.ok(convCss.includes(".d-turn-main > .d-turn-head"), "dashboard-conversation.css missing .d-turn-head rule");
-  assert.ok(convCss.includes(".d-turn-head > .d-turn-meta"), "dashboard-conversation.css missing .d-turn-meta rule");
-  assert.ok(convCss.includes(".toolsline .tsum > .tsn"), "dashboard-conversation.css missing .toolsline .tsn flex-shrink rule");
-  assert.ok(convCss.includes("prefers-reduced-motion: reduce"), "dashboard-conversation.css missing reduced-motion rule");
+test("template exposes flat tools and footer anchors", () => {
+  for (const attr of ['data-conv-turn="1"', 'data-turn-at=', 'data-turn-failed=', 'class="conv-audit-items"', 'class="au-tools"', 'data-key="tools-live"']) assert.ok(tmplSrc.includes(attr), attr);
+  assert.doesNotMatch(tmplSrc, /data-turn-absorbed|data-turn-live-absorbed|data-conv-turn-summary|data-conv-turn-drawer|data-replies/);
 });

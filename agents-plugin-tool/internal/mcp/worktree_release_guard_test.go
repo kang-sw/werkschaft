@@ -464,7 +464,7 @@ func TestWorktreeReleaseFromTokenBearingWorkerReachesDaemonGuard(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"children": list})
+		_ = json.NewEncoder(w).Encode(map[string]any{"children": list, "closed_idle": len(list) == 0})
 	}))
 	defer daemon.Close()
 
@@ -497,7 +497,7 @@ func TestWorktreeReleaseFromTokenBearingWorkerReachesDaemonGuard(t *testing.T) {
 	statusCode = http.StatusInternalServerError
 	mu.Unlock()
 	relErr := callToolOnce(t, workerServer, 11, "worktree.release", map[string]any{"session_key": acq.WorkerKey, "path": acq.Path})
-	if !toolIsError(t, relErr) || !strings.Contains(toolText(t, relErr), "could not check bound child agents") {
+	if !toolIsError(t, relErr) || !strings.Contains(toolText(t, relErr), "daemon check failed") {
 		t.Fatalf("daemon error must fail closed: %s", relErr)
 	}
 	if _, err := os.Stat(draft); err != nil {
@@ -620,6 +620,9 @@ func TestWorktreeReleaseRefusesRunningHostedExecJobInTree(t *testing.T) {
 
 	acq := acquireForTest(t, s, 1, leadA, base, "impl/test/exec-job")
 	draft := writeDraft(t, acq.Path)
+	children := &idleReleaseReader{owner: leadA}
+	children.set(acq.Path, wsagent.BoundWorktreeChild{Address: "id:execquietchild", State: wsagent.AgentIdle, Cwd: acq.Path})
+	s.worktreeChildren = children
 	nested := filepath.Join(acq.Path, "nested", "dir")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
@@ -666,6 +669,9 @@ func TestWorktreeReleaseRefusesRunningHostedExecJobInTree(t *testing.T) {
 		t.Fatalf("refusal names the job outside the tree %s: %s", elsewhere, text)
 	}
 	assertUntouched("running job")
+	if children.calls != 0 || children.ActiveChildrenInWorktree(acq.Path)[0].State != wsagent.AgentIdle {
+		t.Fatal("active exec job closed an owned idle occupant")
+	}
 
 	// Once the job is finished, release goes through.
 	if _, err := fx.hosted.Stop("lead", inTree); err != nil {

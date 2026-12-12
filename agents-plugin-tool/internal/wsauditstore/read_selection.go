@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -157,7 +158,7 @@ func (s *Store) inspectRaw(ctx context.Context, dir string, seg retainedSegment,
 	}
 	rd := &segmentReader{file: f, refs: 1}
 	defer rd.release()
-	return scanLines(ctx, io.LimitReader(archiveReader{f}, seg.rawSize), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+	return scanLines(ctx, io.LimitReader(pageInspectReader{f}, seg.rawSize), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 		m, err := metadata(raw)
 		if err != nil {
 			return false, err
@@ -174,7 +175,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 		return err
 	}
 	defer closeFile(f)
-	gz, err := openGzip(contextReader{ctx, archiveReader{f}})
+	gz, err := openGzip(bufio.NewReaderSize(contextReader{ctx, pageInspectReader{f}}, archiveVerifyBufferBytes))
 	if err != nil {
 		return err
 	}
@@ -258,7 +259,7 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Env
 		if err != nil {
 			return nil, err
 		}
-		gz, e := openGzip(contextReader{ctx, archiveReader{f}})
+		gz, e := openGzip(bufio.NewReaderSize(contextReader{ctx, pageDecodeReader{f}}, archiveVerifyBufferBytes))
 		if e == nil {
 			e = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 				i, ok := wanted[off]

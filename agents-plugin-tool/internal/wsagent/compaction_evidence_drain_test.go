@@ -126,8 +126,8 @@ func TestCompactionEvidenceBarrierPendingFenceAndSaturation(t *testing.T) {
 	wstestutil.WaitSignal(t, "resolved barrier", b.done)
 	// Full queue admission still obeys cancellation; markers are never dropped
 	// and reported as success. No running capture is needed for this invariant.
-	full := &auditCapture{in: make(chan auditItem, 1), done: make(chan struct{})}
-	full.in <- auditItem{}
+	full := &auditCapture{in: make(chan *auditItem, 1), done: make(chan struct{})}
+	full.in <- &auditItem{}
 	if err := full.flushAccepted(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}

@@ -377,10 +377,10 @@ export const SHADOW_UNIT = 4;
 export const BURST_TILES = 12;
 export const BURST_ORDER = [3, 1, 2, 0, SHADOW_UNIT];
 export const ROUND_ROBIN = [1, SHADOW_UNIT, 2, 0, 3];
-export const MORPH_FADE = { slow: 5.0, normal: 4.0, off: 4.0 } as const;
+export const MORPH_FADE = { slow: 1.6, normal: 1.2, off: 1.2 } as const;
 export const BURST_FADE = 0.3;
 export const SWEEP_REF_M = 1000;
-export const RISE_SPEED = 5.0;
+export const RISE_SPEED = 0.85;
 export const SUN_REBAKE_RAD = 4 * DEG;
 export const STATS_WINDOW = 180;
 export const LAYER_TINTS = [[0.35, 1.0, 0.95], [0.55, 0.8, 1.0], [0.85, 0.65, 1.0], [1.0, 0.62, 0.78]];
@@ -389,7 +389,7 @@ export const LAYER_TINTS = [[0.35, 1.0, 0.95], [0.55, 0.8, 1.0], [0.85, 0.65, 1.
 export function computeMoonLighting(sunDir: Vec3, sunColor: RgbTuple, nightFactor: number, overcast: number, fogBoost: number): {
   moonDir: Vec3; moonColor: RgbTuple; keyDir: Vec3; keyCol: RgbTuple;
 } {
-  const x = 0.24 - sunDir[0] * 0.12, y = 0.58 + sunDir[1] * 0.06, z = -0.82;
+  const x = 0.10 - sunDir[0] * 0.12, y = 0.36 + sunDir[1] * 0.06, z = -0.82;
   const length = Math.hypot(x, y, z);
   const moonDir: Vec3 = [x / length, y / length, z / length];
   const radiance = smoothstep(0.05, 0.65, nightFactor)

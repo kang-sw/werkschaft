@@ -296,8 +296,10 @@ func TestWorktreeAcquireConcurrentProcesses(t *testing.T) {
 				if a.Path == b.Path || a.WorkerKey == b.WorkerKey {
 					t.Fatalf("concurrent acquires share ownership: %+v / %+v", a, b)
 				}
-				if idle && (!a.Reused || a.Path != idlePath || b.Reused) {
-					t.Fatalf("one idle candidate must serve only first: %+v / %+v, idle %s", a, b, idlePath)
+				// Releasing discovery admission does not decide which process wins
+				// the repository transaction. Exactly one may claim the idle tree.
+				if idle && (a.Reused == b.Reused || (a.Path != idlePath && b.Path != idlePath)) {
+					t.Fatalf("one idle candidate must serve exactly one caller: %+v / %+v, idle %s", a, b, idlePath)
 				}
 				if !idle && (a.Reused || b.Reused) {
 					t.Fatalf("both acquisitions must create when no idle entry exists: %+v / %+v", a, b)

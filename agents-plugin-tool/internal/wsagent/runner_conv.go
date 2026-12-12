@@ -17,6 +17,7 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	importHandoffCache
 	// tokenUsageParentID is immutable after construction; readable under r.mu.
 	tokenUsageParentID string
 
@@ -249,6 +250,7 @@ type conv struct {
 	// fields above are not readable there.
 	cmpActive bool
 	cmpCount  int
+	cmpWarn   int
 	cmpLast   string
 
 	// A nudge and any requested post-compaction continuation have no parent result.
@@ -294,12 +296,11 @@ type conv struct {
 	compactHardInterrupt, compactHardAbort                                                                        bool
 	compactHardForce                                                                                              bool
 	compactTurnRotations                                                                                          int
+	compactFloorCheck                                                                                             compactionFloorCheck
 	compactPostRotationCheck                                                                                      bool
 	compactPostRotationNoShrink                                                                                   int
-	compactNativeFallback                                                                                         *nativeCompactFallback
 	compactNativeFallbackPercent                                                                                  int
 	compactStage1Reinduced, compactNativeFallbackDeferred                                                         bool
-	compactRecoveryHold                                                                                           bool
 	compactContinueAtIdle, compactIdleInternal                                                                    bool
 	replayCompactEnded, replayCompactFailed                                                                       bool
 	compactStage1Active, compactStage1Resume, compactStage1Internal, compactStage1Auto, compactStage1UsageLimited bool

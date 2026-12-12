@@ -43,6 +43,7 @@ func (p *Projector) domainAction(ctx context.Context, lane, domain string, fence
 func (p *Projector) openRecordedDomain(lane, domain string) (wslock.Domain, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	p.lastErr = p.refresh()
 	if p.lastErr != nil {
 		return nil, p.lastErr
@@ -99,6 +100,27 @@ func (p *Projector) SetRemoteCleanupProofs(rows []execjob.HostedJobRow) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.durableCleanup = make(map[string]execjob.HostedJobRow, len(rows))
+	p.updateRemoteCleanupProofs(rows, nil)
+}
+
+var _ execjob.RemoteCleanupDeltaSink = (*Projector)(nil)
+
+// UpdateRemoteCleanupProofs applies retained-row changes by lock domain. An
+// unproven upsert remains authoritative over transient acknowledgements, just
+// as it does during the full startup seed. Proof changes do not alter HUD fields.
+func (p *Projector) UpdateRemoteCleanupProofs(rows []execjob.HostedJobRow, removed []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.durableCleanup == nil {
+		p.durableCleanup = make(map[string]execjob.HostedJobRow)
+	}
+	p.updateRemoteCleanupProofs(rows, removed)
+}
+
+func (p *Projector) updateRemoteCleanupProofs(rows []execjob.HostedJobRow, removed []string) {
+	for _, domain := range removed {
+		delete(p.durableCleanup, domain)
+	}
 	for _, row := range rows {
 		if row.LockProfile != "" && row.LockDomain != "" {
 			p.durableCleanup[row.LockDomain] = execjob.HostedJobRow{LockDomain: row.LockDomain, LockProfile: row.LockProfile, LockLane: row.LockLane, State: row.State, RemoteCleanupState: row.RemoteCleanupState}

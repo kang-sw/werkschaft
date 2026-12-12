@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -34,11 +34,15 @@ func New(opts wsholder.Options) *Host { return &Host{Manager: wsholder.New(opts)
 func (m *Host) Launch(session json.RawMessage) (string, error) {
 	return m.LaunchWith(wsholder.LaunchSpec{Session: session})
 }
-func (m *Host) python() (string, error) {
+func (m *Host) python() (string, []string, error) {
 	if m.opts.Python != "" {
-		return m.opts.Python, nil
+		return m.opts.Python, nil, nil
 	}
-	return exec.LookPath("python3")
+	path, prefix, err := pythonresolve.Resolve(runtime.GOOS, os.Getenv, nil, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	return path, prefix, nil
 }
 func startTimeout() time.Duration {
 	if ci := strings.ToLower(os.Getenv("CI")); ci != "" && ci != "0" && ci != "false" {
@@ -124,7 +128,7 @@ func (m *Host) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	if len(session) == 0 {
 		session = json.RawMessage("{}")
 	}
-	python, err := m.python()
+	python, prefix, err := m.python()
 	if err != nil {
 		return "", err
 	}
@@ -141,7 +145,7 @@ func (m *Host) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	args := []string{scriptPath, "--dir", dir, "--id", id, "--session", string(session)}
+	args := append(append([]string(nil), prefix...), scriptPath, "--dir", dir, "--id", id, "--session", string(session))
 	ring := spec.RingBytes
 	if ring <= 0 {
 		ring = m.opts.RingBytes

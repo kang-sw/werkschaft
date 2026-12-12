@@ -33,6 +33,9 @@ func (e *ErrHolderDraining) Error() string {
 }
 
 type EnsureOptions struct {
+	// PrepareLaunch binds an optional mutable launch path until the child proves
+	// its identity. Both Core and PTY go through this same bootstrap boundary.
+	PrepareLaunch                              func(context.Context) (ExecutableIdentity, func(), error)
 	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
@@ -289,12 +292,15 @@ func emptyDraining(err error) bool {
 // Manager lazily resolves identity/root and caches connected reuse. Construction
 // does no hashing, file access, socket work or process creation. Close detaches.
 type Manager struct {
-	opts   EnsureOptions
-	gate   chan struct{}
-	mu     sync.Mutex
-	client *Client
-	index  []Discovered
-	closed bool
+	opts         EnsureOptions
+	gate         chan struct{}
+	mu           sync.Mutex
+	client       *Client
+	index        []Discovered
+	closed       bool
+	identityOnce sync.Once
+	identity     ExecutableIdentity
+	identityErr  error
 }
 
 func NewManager(o EnsureOptions) (*Manager, error) {
@@ -310,6 +316,19 @@ func NewManager(o EnsureOptions) (*Manager, error) {
 	}
 	return &Manager{opts: o, gate: make(chan struct{}, 1)}, nil
 }
+
+// ExpectedExecutable returns the launch identity without creating directories,
+// connecting to holders or spawning. Ensure shares this immutable lazy cache.
+func (m *Manager) ExpectedExecutable() (ExecutableIdentity, error) {
+	m.identityOnce.Do(func() {
+		m.identity = m.opts.Executable
+		if m.identity.Hash == "" {
+			m.identity, m.identityErr = CurrentExecutableIdentity(m.opts.Observe)
+		}
+	})
+	return m.identity, m.identityErr
+}
+
 func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 	select {
 	case m.gate <- struct{}{}:
@@ -357,14 +376,13 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 		}
 		c.Close()
 	}
+	opts := m.opts
 	var err error
-	if m.opts.Executable.Hash == "" {
-		m.opts.Executable, err = CurrentExecutableIdentity(m.opts.Observe)
-		if err != nil {
-			return nil, err
-		}
+	opts.Executable, err = m.ExpectedExecutable()
+	if err != nil {
+		return nil, err
 	}
-	c, err = EnsureHolder(ctx, m.opts)
+	c, err = EnsureHolder(ctx, opts)
 	if err != nil {
 		return nil, err
 	}

@@ -381,18 +381,25 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.decideFSCutover(rec, def, &spec, level)
 	}
 	c.decideScratchWrites(rec, def, &spec, level)
+	oldHarnessRecord := rec
+	var harnessParts HarnessInstructionParts
+	harnessSetup := !attach && life.ComposedLeadInstructions && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
+	if harnessSetup {
+		harnessParts = c.r.resolveHarnessInstructions(rec)
+	}
+	resumedInstructions := spec.SessionID != "" || spec.SessionFile != ""
+	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
 	if !attach {
 		if life.ComposedLeadInstructions {
 			instructions := ""
 			instrBytes := 0
 			// Written on every launch, --resume included, so each process
-			// carries the key and the manual in its prompt. Pi leads get
-			// them from their extension, or from its bridge fallback
-			// (writePiLeadBridge, LeadSpec.Manual).
+			// carries the key and manual through the registered adapter
+			// instruction-file mechanism.
 			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
 				instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec)
 			} else {
-				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites))
+				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), c.importHandoffInstructions(nativeReadsRemoved))
 			}
 			if err != nil {
 				c.r.revokeToken(rec.ReplyID)
@@ -400,10 +407,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 				c.writeRegistration()
 				return err
 			}
+
 			spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 		}
 	}
-	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
 	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && c.r.opts.LeadNativeAutoAllowedTools != nil {
 		launchRec := rec
 		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")
@@ -505,6 +512,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
 		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0

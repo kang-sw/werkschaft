@@ -213,7 +213,7 @@ class LauncherProxyCliTest(LauncherProxyBase):
                     self.assertGreater(timeout, 0.5, "confirmation needs its own fresh budget")
                     return {"port": 2}, {"version": "0.48.16"}
                 def run(argv, **kwargs):
-                    self.assertEqual(kwargs["timeout"], 420.0)
+                    self.assertEqual(kwargs["timeout"], 735.0)
                     if fails:
                         now[0] += kwargs["timeout"]
                         raise self.launcher.subprocess.TimeoutExpired(argv, kwargs["timeout"])

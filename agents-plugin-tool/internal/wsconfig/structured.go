@@ -33,7 +33,7 @@ func (r *Resolver) ListStructured(prefix string, builtin map[string]json.RawMess
 	winners := map[string]StructuredValue{}
 	for _, layer := range layers {
 		for key, value := range layer.values {
-			if !strings.HasPrefix(key, prefix) {
+			if !strings.HasPrefix(key, prefix) || (strings.HasPrefix(key, HarnessInstructionsPrefix) && layer.scope != ScopeGlobal) {
 				continue
 			}
 			if _, taken := winners[key]; taken {
@@ -136,6 +136,9 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 	if itemKey == ItemCompanionWorkBinding || itemKey == ItemCompanionWorkTier {
 		return fmt.Errorf("%s must be written through the Companion selection writer", itemKey)
 	}
+	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
+		return fmt.Errorf("use Settings to edit harness instructions one level at a time")
+	}
 	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)
 	}
@@ -229,6 +232,9 @@ func (r *Resolver) UnsetStructured(itemKey string, scope Scope) error {
 func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check StructuredPrecondition) error {
 	if itemKey == ItemCompanionWorkBinding {
 		return fmt.Errorf("%s is private to the Companion selection writer", itemKey)
+	}
+	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
+		return fmt.Errorf("use Settings to reset harness instructions one level at a time")
 	}
 	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)

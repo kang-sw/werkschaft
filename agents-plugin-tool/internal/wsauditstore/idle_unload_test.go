@@ -536,7 +536,11 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 
 	if _, err := s2.call(ctx, job{kind: jobBarrier, fn: func() {
 		s2.opts.IsAlive = closedSession
-		s2.enforceCaps()
+		// Candidate-only retention no longer seals a small, unexpired ring
+		// eagerly. Exercise the cold seal itself while tracking its handles.
+		if err := s2.sealClosedTail(s2.sessions[sessionDirName("old")]); err != nil {
+			t.Error(err)
+		}
 	}}); err != nil {
 		t.Fatal(err)
 	}

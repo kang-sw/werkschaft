@@ -80,8 +80,9 @@ func TestMetaStoresRailLayoutAndImportIssue(t *testing.T) {
 	s2 := openRailLayoutStoreFromMeta(dir, store, snap2)
 	doc, _ := s2.current()
 	wdoc := doc.Workspaces[ws]
-	if wdoc == nil || len(wdoc.Stars) != 1 || wdoc.Stars[0] != "sess1" {
-		t.Fatalf("reloaded stars = %+v, want [sess1]", wdoc)
+	// Attach folds this group before storing its order.
+	if wdoc == nil || len(wdoc.Stars) != 0 {
+		t.Fatalf("reloaded stars = %+v, want folded empty stars", wdoc)
 	}
 	if kids := wdoc.Children["sess1"]; len(kids) != 1 || kids[0] != "sess2" {
 		t.Fatalf("reloaded children[sess1] = %v, want [sess2]", kids)

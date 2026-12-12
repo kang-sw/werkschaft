@@ -55,7 +55,14 @@
 .pv-rc-lineage-lbl { font-size: 9.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wb-muted-fg); }
 .pv-rc-lineage-count { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--wb-ok); }
 .pv-rc-lineage-chain { color: var(--wb-fg); font: 10px/1.3 var(--wb-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pv-rc-lineage[data-lineage="unavailable"] .pv-rc-lineage-chain { color: var(--wb-muted-fg); font-family: var(--wb-sans); font-style: italic; }
+.pv-rc-lineage:is([data-lineage="unavailable"], [data-lineage="empty"], [data-lineage="timeout"], [data-lineage="pending"]) .pv-rc-lineage-chain { color: var(--wb-muted-fg); font-family: var(--wb-sans); font-style: italic; }
+.pv-rc-lineage-items { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.pv-rc-lineage-center, .pv-rc-lineage-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.pv-rc-lineage-key { flex: none; font-size: 9.5px; font-weight: 700; color: var(--wb-muted-fg); }
+.pv-rc-lineage-sel { flex: 0 1 auto; max-width: 62%; min-width: 0; color: var(--wb-fg); font: 10px/1.3 var(--wb-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-rc-lineage-center .pv-rc-lineage-sel { max-width: none; }
+.pv-rc-lineage-item .pv-rc-lineage-excerpt { flex: 1 1 0; }
+.pv-rc-lineage-flags { color: var(--wb-muted-fg); font-size: 9.5px; font-style: italic; }
 .pv-rc-lineage-excerpt { color: var(--wb-muted-fg); font-size: 10.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 @media (prefers-reduced-motion: reduce) {

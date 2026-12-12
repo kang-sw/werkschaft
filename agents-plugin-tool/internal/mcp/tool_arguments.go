@@ -83,17 +83,7 @@ func harvestToolSummary(arguments, properties map[string]any) string {
 // declared property. It checks names only - no types, no nested objects - and
 // returns ok=false with the refusal text when the call must not run.
 func (s *Server) precheckToolArguments(name string, arguments map[string]any) (string, bool) {
-	schema := toolInputSchema(name)
-	properties, _ := schema["properties"].(map[string]any)
-	if name == "compact" {
-		if _, legacyDescription := arguments["summary"].(string); legacyDescription {
-			// Before compact owned an object-valued summary, callers used this
-			// string as hidden call metadata alongside lead_summary or alone.
-			// Harvest it as before; objects and invalid types remain handler input.
-			properties = maps.Clone(properties)
-			delete(properties, "summary")
-		}
-	}
+	schema, properties := toolArgumentSchema(name, arguments)
 	harvestToolSummary(arguments, properties)
 	if schema == nil {
 		return "", true
@@ -296,4 +286,20 @@ func nonNilStrings(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+// toolArgumentSchema keeps call context and argument harvesting consistent.
+func toolArgumentSchema(name string, arguments map[string]any) (map[string]any, map[string]any) {
+	schema := toolInputSchema(name)
+	properties, _ := schema["properties"].(map[string]any)
+	if name == "compact" {
+		if _, legacyDescription := arguments["summary"].(string); legacyDescription {
+			// Before compact owned an object-valued summary, callers used this
+			// string as hidden call metadata alongside lead_summary or alone.
+			// Harvest it as before; objects and invalid types remain handler input.
+			properties = maps.Clone(properties)
+			delete(properties, "summary")
+		}
+	}
+	return schema, properties
 }

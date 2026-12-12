@@ -122,13 +122,15 @@ func TestObservedHistoryIsReadableWithoutLiveActivity(t *testing.T) {
 func TestSessionHoverTooltipBoundary(t *testing.T) {
 	row := RailRow{ReplyID: "reply123", Label: "label", Harness: "pi", Live: true, Message: "last message", Child: true, LastTool: testNow.UnixMilli()}
 	html := renderNamed(t, "rrow", row)
-	contains(t, "row tooltips", html, `class="rid lbl">label</span>`, `title="pi · lead waiting"`, `title="last message"`, `data-star="0"`, `class="shp-source"`, `data-tl="last tool call"`)
-	if strings.Contains(html, `class="star"`) || strings.Contains(html, `class="hstar"`) {
-		t.Error("unstarred row has an inline favorite button or badge")
+	contains(t, "row tooltips", html, `class="rid lbl">label</span>`, `title="pi · lead waiting"`, `title="last message"`, `class="shp-source"`, `data-tl="last tool call"`)
+	if strings.Contains(html, `class="star"`) || strings.Contains(html, `class="hstar"`) || strings.Contains(html, `data-star=`) {
+		t.Error("row has retired favorite button, badge, or attribute")
 	}
-	row.Starred = true
-	favorite := renderNamed(t, "rrow", row)
-	contains(t, "favorite badge tooltip", favorite, `data-star="1"`, `class="hstar" role="img" aria-label="Favorite" title="Favorite"`)
+	row.Child = false
+	row.SquadEligible = true
+	row.SquadLeader = true
+	leader := renderNamed(t, "rrow", row)
+	contains(t, "squad leader badge tooltip", leader, `data-squad-leader="1"`, `data-squad-eligible="1"`, `class="sqb" role="img" aria-label="Squad Leader" title="Squad Leader`)
 	if strings.Contains(html, `class="rid lbl" title=`) {
 		t.Error("rail reply-ID tooltip remains")
 	}
