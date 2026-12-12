@@ -22,8 +22,8 @@
   // xhBuilt: the job lifetimes whose chip has entered (the enter motion plays
   // once); xhFoldSeen: the fold's drawn values (xhFoldKey).
   var xhVis = [], xhBuilt = Object.create(null), xhFoldSeen = null;
-  var XH_STATE_KEY = { running: "js.xhud.st.running", stopping: "js.xhud.st.stopping", ok: "js.xhud.st.ok", stopped: "js.xhud.st.stopped", lost: "js.xhud.st.lost", nostart: "js.xhud.st.nostart" };
-  var XH_SHORT_KEY = { ok: "js.xhud.sh.ok", stopped: "js.xhud.sh.stopped", lost: "js.xhud.sh.lost", nostart: "js.xhud.sh.nostart", stopping: "js.xhud.sh.stopping" };
+  var XH_STATE_KEY = { running: "js.xhud.st.running", stopping: "js.xhud.st.stopping", ok: "js.xhud.st.ok", stopped: "js.xhud.st.stopped", lost: "js.xhud.st.lost", nostart: "js.xhud.st.nostart", timed_out: "js.xhud.st.timed_out" };
+  var XH_SHORT_KEY = { ok: "js.xhud.sh.ok", stopped: "js.xhud.sh.stopped", lost: "js.xhud.sh.lost", nostart: "js.xhud.sh.nostart", stopping: "js.xhud.sh.stopping", timed_out: "js.xhud.sh.timed_out" };
   function xhEl(tag, cls, text) {
     var e = doc.createElement(tag);
     if (cls) e.className = cls;
@@ -56,8 +56,8 @@
     return a || String(cmd || "").slice(0, 24);
   }
   // The display state of a job: running, stopping (a stop sent, the daemon has
-  // not answered), ok, failed (exit status), stopped, lost, or nostart (the
-  // process never started).
+  // not answered), ok, failed (exit status), timed_out (ran past its timeout_sec
+  // deadline), stopped, lost, or nostart (the process never started).
   function xhStopFlag(j) { return !!(xoModel && j && xoModel.isStopping(j.id)); }
   function xhSt(j) { return XHM.displayState(j, xhStopFlag(j)); }
   function xhEnded(j) { var s = xhSt(j); return s !== "running" && s !== "stopping"; }
@@ -93,7 +93,7 @@
   }
   function xhTone(j) {
     var s = xhSt(j);
-    return s === "running" || s === "stopping" ? "" : s === "ok" ? "ok" : s === "failed" ? "fail" : s === "lost" || s === "nostart" ? "warn" : "mute";
+    return s === "running" || s === "stopping" ? "" : s === "ok" ? "ok" : s === "failed" || s === "timed_out" ? "fail" : s === "lost" || s === "nostart" ? "warn" : "mute";
   }
   function xhShortText(j) {
     var s = xhSt(j);
@@ -124,7 +124,7 @@
     animationRingSvg(ring, st === "running");
     if (st === "running") animationPhaseDelay(ring, ANIMATION_PERIOD_MS.xring, j.id || "", "xring");
     n.appendChild(ring);
-    if (st === "ok") bd = ["ok", "✓"]; else if (st === "failed") bd = ["fail", "×"]; else if (st === "lost") bd = ["warn", "?"]; else if (st === "nostart") bd = ["warn", "!"]; else if (st === "stopped") bd = ["mute", "■"];
+    if (st === "ok") bd = ["ok", "✓"]; else if (st === "failed" || st === "timed_out") bd = ["fail", "×"]; else if (st === "lost") bd = ["warn", "?"]; else if (st === "nostart") bd = ["warn", "!"]; else if (st === "stopped") bd = ["mute", "■"];
     if (bd) n.appendChild(xhEl("span", "xbadge " + bd[0], bd[1]));
     return n;
   }
@@ -525,6 +525,8 @@
       var s = xhSt(j), note = "";
       if (s === "lost") note = wsT("js.xhud.tt.lost");
       else if (s === "nostart") note = wsT("js.xhud.tt.nostart");
+      // The backend's reason (e.g. "timed out after timeout_sec=30") when present; else the generic explanation.
+      else if (s === "timed_out") note = j.error || wsT("js.xhud.tt.timed_out");
       else if (s === "stopped" && j.stopped_by_user) note = xhStoppedNote(j);
       if (note) tip.appendChild(xhEl("div", "xtt-note", note));
       if (j.lock_notice) tip.appendChild(xhEl("div", "xtt-note", wsT("js.lk.tip.notice", j.lock_notice)));

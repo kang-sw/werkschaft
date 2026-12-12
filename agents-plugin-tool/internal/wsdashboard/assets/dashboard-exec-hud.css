@@ -16,7 +16,7 @@
 .xchip:hover, .xchip[aria-expanded="true"], .xchip.is-hovered { background: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card)); }
 .xchip[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--wb-fg), var(--wb-shadow-hi); }
 .xchip:focus-visible, .xmore:focus-visible, .xstop:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
-.xchip[data-st="failed"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ring-fail) 60%, transparent), var(--wb-shadow-hi); }
+.xchip[data-st="failed"], .xchip[data-st="timed_out"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ring-fail) 60%, transparent), var(--wb-shadow-hi); }
 .xchip[data-st="lost"], .xchip[data-st="nostart"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-warn-ink) 55%, transparent), var(--wb-shadow-hi); }
 .xchip.ended { color: color-mix(in srgb, var(--wb-fg) 78%, var(--wb-muted-fg)); }
 .xlab { max-width: 92px; overflow: hidden; text-overflow: ellipsis; font: 600 11px/1 var(--wb-mono); }
@@ -32,7 +32,7 @@
 [data-st="running"] .xring { --ws-ring-c: var(--ring-tool); }
 [data-st="stopping"] .xring { --ws-ring-c: var(--ring-fail);  }
 [data-st="ok"] .xring { --ws-ring-c: var(--wb-ok); }
-[data-st="failed"] .xring { --ws-ring-c: var(--ring-fail); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
+[data-st="failed"] .xring, [data-st="timed_out"] .xring { --ws-ring-c: var(--ring-fail); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
 [data-st="stopped"] .xring { --ws-ring-c: var(--ring-idle); }
 [data-st="lost"] .xring, [data-st="nostart"] .xring { --ws-ring-c: var(--wb-warn-ink); }
 [data-st]:not([data-st="running"]) .xring .ws-ring-trk { opacity: 1; }
@@ -86,7 +86,7 @@
 .xpeek .xp-tab:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .xp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ring-tool); }
 .xp-dot[data-st="running"] { color: var(--wb-ok); background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite; }
-.xp-dot[data-st="ok"] { background: var(--wb-ok); } .xp-dot[data-st="failed"] { background: var(--wb-fail); }
+.xp-dot[data-st="ok"] { background: var(--wb-ok); } .xp-dot[data-st="failed"], .xp-dot[data-st="timed_out"] { background: var(--wb-fail); }
 .xp-dot[data-st="stopped"], .xp-dot[data-st="stopping"] { background: var(--wb-muted-fg); }
 .xp-dot[data-st="lost"], .xp-dot[data-st="nostart"] { background: var(--wb-warn-ink); }
 .xibtn { flex: none; width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 13px/1 var(--wb-sans); }
