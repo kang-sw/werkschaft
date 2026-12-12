@@ -15,6 +15,7 @@
     var FOLLOW = "follow", READING = "reading", JUMPING = "jumping";
     var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700, REST_MS = 280, intentAt = 0, restTimer = 0;
     var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo && !(typeof swapBoot !== "undefined" && swapBoot) ? convo.scrollTop : 0, canScroll = true;
+    var glide = null, glideFrame = 0;
     var pendingReadTop = null, phasedTop = null, phasedPin = false;
     var pinFrame = 0, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
     var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
@@ -35,6 +36,7 @@
     function live(el) { return !!el && el.isConnected !== false; }
     function setMode(m) {
       if (m === mode) return;
+      if (m !== FOLLOW) cancelGlide();
       mode = m;
       // Reclaim before the caller pins against the resulting content height.
       if (m === FOLLOW && onFollow) onFollow();
@@ -67,9 +69,37 @@
       return hit;
     }
     // --- FOLLOW ---------------------------------------------------------------
+    // Only FOLLOW can ease a live message into view. ResizeObserver and
+    // stream pins share this target. User intent immediately owns the offset.
+    function cancelGlide() {
+      if (glideFrame) cancelAnimationFrame(glideFrame);
+      glideFrame = 0;
+      glide = null;
+    }
+    function glideToBottom() {
+      if (mode !== FOLLOW || onBar || glide || typeof requestAnimationFrame !== "function") return;
+      glide = { start: now(), from: null };
+      queuePin();
+    }
+    function finishGlide() {
+      if (!glide) return;
+      cancelGlide();
+      queuePin();
+    }
     function pin() {
       if (mode !== FOLLOW || !shown() || onBar) return;
       mark();
+      if (glide) {
+        var top = convo.scrollTop, remaining = lastMax - top;
+        var t = Math.min(1, (now() - glide.start) / 280);
+        if (t < 1 && remaining > NEAR) {
+          if (glide.from === null) glide.from = Math.max(top, lastMax - lastClient * .65);
+          set(Math.max(top, lastMax - (lastMax - glide.from) * Math.pow(1 - t, 3)), "glide");
+          if (!glideFrame) glideFrame = raf(function () { glideFrame = 0; pin(); });
+          return;
+        }
+        cancelGlide();
+      }
       set(convo.scrollHeight, "pin");
     }
     function queuePin() {
@@ -435,6 +465,7 @@
     // (dashboard-session-reset.js) starts the next session at its bottom,
     // as a load does. The listeners stay: #convo itself is kept.
     function reset() {
+      cancelGlide();
       [pinFrame, compFrame, capFrame, btnFrame].forEach(function (f) { if (f && typeof cancelAnimationFrame === "function") cancelAnimationFrame(f); });
       pinFrame = compFrame = capFrame = btnFrame = 0;
       clearTimeout(restTimer); clearTimeout(jumpTimer);
@@ -518,6 +549,7 @@
       return true;
     }
     Object.assign(api, {
+      glideToBottom: glideToBottom, finishGlide: finishGlide,
       watch: watch, mode: function () { return mode; }, following: function () { return mode === FOLLOW; }, shown: shown,
       atBottom: function () { return gap() <= REARM; }, set: set, pin: pin, queuePin: queuePin, follow: follow, jump: jump,
       captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn,

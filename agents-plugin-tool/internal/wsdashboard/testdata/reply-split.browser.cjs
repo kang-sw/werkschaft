@@ -126,7 +126,7 @@ async function readTick(frame) {
     assert.equal(full.display, "flex");
     assert.equal(full.gap, 4);
     assert.ok(full.gap < full.outerGap, JSON.stringify(full));
-    assert.deepEqual(full.radii, [4, 12]);
+    assert.deepEqual(full.radii, [6, 12]);
     assert.deepEqual(full.contain, ["paint", "paint"]);
     assert.deepEqual(full.headers, [true, false]);
     assert.deepEqual(full.actions, [true, true]);

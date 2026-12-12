@@ -288,6 +288,22 @@ function assertMetrics(m, isCompact) {
         await page.waitForTimeout(100);
         await frame.locator('#convo').screenshot({ path: path.join(shotsDir, 'live-desktop-convo-bottom.png') });
       }
+      // Group inspector: cached exact-id list spans the mail-flush continuation.
+      await frame.locator('.au-do-head').first().click();
+      await frame.locator('.au-win .au-panel [data-au-group-call="do-20-1"]').waitFor();
+      assert.equal(await frame.locator('.au-win .au-panel [data-au-group-call]').count(), 2);
+      await frame.locator('.au-win .au-panel [data-au-group-call="do-20-2"]').waitFor();
+      await frame.locator('.au-win .au-close').click();
+      // A standalone parented head uses the same server head shape as an
+      // unparented one; the outer call can live outside this tools fragment.
+      await frame.locator('.au-do-head').first().evaluate(el => el.setAttribute('data-do-parent', 'call-do-outer'));
+      const parentRequest = page.waitForRequest(r => r.url().includes('/audit/events?call=call-do-outer'));
+      await frame.locator('.au-do-head').first().focus();
+      await frame.locator('.au-do-head').first().press('Enter');
+      await parentRequest;
+      await frame.locator('.au-win').waitFor({state:'visible'});
+      assert.equal(await frame.locator('.au-win .au-panel [data-au-group-call]').count(), 0);
+      assert((await frame.locator('.au-win').textContent()).includes('ws/do'));
       await ctx.close();
     }
 

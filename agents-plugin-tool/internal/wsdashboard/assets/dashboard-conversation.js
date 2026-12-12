@@ -386,6 +386,7 @@
         });
         var inserted = mergeEntries(box, incoming, changed);
         inserted.forEach(sweepOutImgs); mermaid(inserted); math(inserted);
+        if (typeof convMotionSync === "function") convMotionSync("entries", inserted.filter(function (n) { return !have[n.getAttribute("data-entry")]; }));
         if (pin && evictEntries(box)) histReset();
         var oldestA = firstEntryEl(box);
         emitAuditEvent("ws-entries-merged", { oldestAt: oldestA ? (oldestA.getAttribute("data-at") || "") : "", empty: !oldestA });
@@ -396,6 +397,7 @@
       if (!box || !nbox) {
         el.replaceChildren.apply(el, Array.from(src.childNodes)); restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
         var freshBox = entriesBox(), freshOld = firstEntryEl(freshBox);
+        if (typeof convMotionEngine !== "undefined" && convMotionEngine) convMotionEngine.syncEntries([freshBox], false);
         emitAuditEvent("ws-entries-merged", { oldestAt: freshOld ? (freshOld.getAttribute("data-at") || "") : "", empty: !freshOld });
         return;
       }
@@ -403,10 +405,12 @@
       if (gapped(box, nbox)) { resetEntries(box); histReset(); }
       var floor = entryFloor(box);
       if (floor) Array.prototype.slice.call(nbox.children).forEach(function (n) { var k = n.getAttribute("data-entry"); if (k && underFloor(k, n, floor)) nbox.removeChild(n); });
+      var had = entryKeys(box);
       var added = mergeEntries(box, nbox, changed);
       added.forEach(sweepOutImgs);
       mermaid(added);
       math(added);
+      if (typeof convMotionSync === "function") convMotionSync("entries", added.filter(function (n) { return !had[n.getAttribute("data-entry")]; }));
       if (pin && evictEntries(box)) histReset();
       var oldestB = firstEntryEl(box);
       emitAuditEvent("ws-entries-merged", { oldestAt: oldestB ? (oldestB.getAttribute("data-at") || "") : "", empty: !oldestB });
