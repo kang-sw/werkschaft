@@ -58,7 +58,14 @@
       "registered_at": "2026-09-30T02:49:06Z"
     },
     "261002-bug-lead-run-effort-agent-type-missing-fallback": {
-      "registered_at": "2026-10-02T13:27:17Z"
+      "registered_at": "2026-10-02T13:27:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:46:06Z"
+      }
     },
     "261007-bug-sage-gate-keeps-stale-skipped-design-posture": {
       "registered_at": "2026-10-07T05:20:30Z"
