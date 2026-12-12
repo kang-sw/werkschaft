@@ -113,8 +113,9 @@ func (c *conv) handleACPDeadSession(err error) bool {
 	c.setStatus(func() { c.bgTasks = 0; c.background, c.monitors = nil, nil })
 	c.live.endAgents()
 	c.companionLiveReset()
-	// Forced batch closure precedes Fatal but no logical TurnEnd follows to
-	// flush the live tool gap. Commit that evidence before building the dialog.
+	// Forced batch closure precedes Fatal and no logical TurnEnd follows. Lead
+	// completions already persist as their events apply; drain anything still
+	// pending so that evidence is committed before building the dialog.
 	c.live.write(wslive.Result{Ring: c.live.st.FlushTools()}, nil, wslive.RingTools, false)
 	c.queueACPRecoveryRestore()
 	recoveryErr := c.retireCompactionProcess()
