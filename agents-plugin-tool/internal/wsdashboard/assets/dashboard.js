@@ -829,10 +829,12 @@
   // script does: the row carries data-no while it stages "no".
   function setCheckNo(item, on) {
     var b = item.querySelector("button.no-toggle");
-    if (!b) return;
-    if (b.getAttribute("aria-pressed") !== (on ? "true" : "false")) b.setAttribute("aria-pressed", on ? "true" : "false");
-    if (on) { if (!item.hasAttribute("data-no")) item.setAttribute("data-no", ""); }
-    else if (item.hasAttribute("data-no")) item.removeAttribute("data-no");
+    if (!b) return false;
+    var pressed = on ? "true" : "false", changed = false;
+    if (b.getAttribute("aria-pressed") !== pressed) { b.setAttribute("aria-pressed", pressed); changed = true; }
+    if (on) { if (!item.hasAttribute("data-no")) { item.setAttribute("data-no", ""); changed = true; } }
+    else if (item.hasAttribute("data-no")) { item.removeAttribute("data-no"); changed = true; }
+    return changed;
   }
   function writeAnswers(el, saved) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("dash", "writeAnswers") : null;
@@ -860,10 +862,7 @@
           changed = restoreNote("item:" + id, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput, topic: section ? section.getAttribute("data-topic") : "" }, item) || changed;
         }
         if (box && s.checked && !box.checked) { box.checked = true; changed = true; }
-        if (s.no) {
-          var no = item.querySelector("button.no-toggle");
-          if (no && (!item.hasAttribute("data-no") || no.getAttribute("aria-pressed") !== "true")) { setCheckNo(item, true); changed = true; }
-        }
+        if (s.no && setCheckNo(item, true)) changed = true;
         if (changed) {
           changedIds.push(id);
           hints[id] = { openEl: item, skipVirtual: true };
