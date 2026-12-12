@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"errors"
 	"math"
 	"time"
 )
@@ -24,6 +25,7 @@ type retentionMetadataKey struct {
 	bytes            int64
 	windowKnown      bool
 	alive            bool
+	dormant          bool
 	session          string
 	forceRotate      bool
 	pending          bool
@@ -71,7 +73,7 @@ func (s *Store) candidateFloor(info *sessionInfo) uint64 {
 	if info.evictFailed {
 		return 0
 	}
-	if m := info.retentionMetadata; m == nil || !m.key.alive {
+	if m := info.retentionMetadata; m == nil || !m.key.alive || m.state.dormant {
 		return math.MaxUint64
 	}
 	start, known := info.window()
@@ -126,7 +128,7 @@ func (s *Store) rearmRetention() {
 // Callback changes without a Touch are observed by the stall's safety backoff
 // and every sweep.
 func (s *Store) observeRetentionLifecycle(info *sessionInfo) {
-	if cached := info.retentionMetadata; cached != nil && cached.key.alive != s.alive(info) {
+	if cached := info.retentionMetadata; cached != nil && (cached.key.alive != s.alive(info) || cached.key.dormant != s.dormant(info, s.alive(info))) {
 		info.retentionMetadata = nil
 		s.refreshCandidateFloor(info)
 		s.rearmRetention()
@@ -136,7 +138,7 @@ func (s *Store) observeRetentionLifecycle(info *sessionInfo) {
 func (s *Store) retentionKey(info *sessionInfo, alive bool) retentionMetadataKey {
 	window, known := info.window()
 	key := retentionMetadataKey{revision: s.segments.retentionRevision(info.dir),
-		bytes: info.bytes, window: window, windowKnown: known, alive: alive,
+		bytes: info.bytes, window: window, windowKnown: known, alive: alive, dormant: s.dormant(info, alive),
 		session: info.session, limits: s.limits}
 	if r := info.ring; r != nil {
 		key.forceRotate = r.forceRotate || r.readOnly != nil
@@ -159,14 +161,22 @@ func (s *Store) retentionState(info *sessionInfo) (retentionSession, error) {
 		}
 		alive = s.alive(info)
 	}
-	if !alive && info.bytes > 0 {
-		if err := s.sealClosedTail(info); err != nil {
+	dormant := s.dormant(info, alive)
+	deferred := false
+	if (!alive || dormant) && info.bytes > 0 {
+		if err := s.sealClosedTail(info); errors.Is(err, errDormantUncovered) {
+			deferred = true
+		} else if err != nil {
 			return retentionSession{}, err
 		}
 	}
+	// A coverage deferral is a valid protected state cached under its candidate
+	// key, so later passes neither recover nor scan its RAW identities again.
 	state, err := s.retentionRecoveryPoint(info, alive)
 	if err == nil {
-		info.retentionMetadata = &retentionMetadata{key: s.retentionKey(info, alive), state: state}
+		key := s.retentionKey(info, alive)
+		state.dormant = dormant && !deferred && key.dormant
+		info.retentionMetadata = &retentionMetadata{key: key, state: state}
 	}
 	return state, err
 }

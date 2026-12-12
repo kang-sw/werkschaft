@@ -32,6 +32,7 @@ func (s *Store) runRetention() {
 type retentionSession struct {
 	info    *sessionInfo
 	alive   bool
+	dormant bool
 	keepRAW uint64
 	keepZip segmentIdentity
 }
@@ -80,7 +81,7 @@ func (s *Store) retentionPass() {
 			}
 			state, ok := states[seg.id.dir]
 			if !ok || state.info.evictFailed || !seg.raw || !seg.sealed ||
-				protectedSegment(seg, state.info, state.alive) || state.keeps(seg) {
+				protectedSegment(seg, state.info, state.alive && !state.dormant) || state.keeps(seg) {
 				continue
 			}
 			if err := s.freezeSegment(seg.id); err != nil {
@@ -88,6 +89,11 @@ func (s *Store) retentionPass() {
 			} else {
 				progress = true
 				froze = true
+				// This writer-owned representation change preserves the seal
+				// gate; allow the remaining data segments in the same pass.
+				if m := state.info.retentionMetadata; m != nil && state.dormant {
+					m.key = s.retentionKey(state.info, state.alive)
+				}
 			}
 		}
 	}

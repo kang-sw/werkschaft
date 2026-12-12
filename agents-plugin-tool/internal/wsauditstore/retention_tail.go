@@ -13,7 +13,9 @@ import (
 // the writer, after registry startup, with no store locks held. Cold sessions
 // remain cold: their transient ledger and handles are retired before returning.
 func (s *Store) sealClosedTail(info *sessionInfo) error {
-	if !s.inventoryReady || !s.retentionStarted || info.bytes == 0 || s.alive(info) {
+	alive := s.alive(info)
+	dormant := s.dormant(info, alive)
+	if !s.inventoryReady || !s.retentionStarted || info.bytes == 0 || (alive && !dormant) {
 		return nil
 	}
 	if info.evictFailed || info.newer {
@@ -24,7 +26,9 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 			info.evictFailed = true
 			return err
 		}
-		if s.alive(info) {
+		alive = s.alive(info)
+		dormant = s.dormant(info, alive)
+		if alive && !dormant {
 			return nil
 		}
 	}
@@ -45,6 +49,11 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 		}
 		defer r.retire()
 	}
+	if dormant {
+		if err := s.dormantSealCovered(info, r); err != nil {
+			return err
+		}
+	}
 	if len(r.segs) == 0 {
 		return nil
 	}
@@ -59,6 +68,9 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 	if at.IsZero() {
 		info.evictFailed = true
 		return errors.New("closed session tail has no age evidence")
+	}
+	if dormant {
+		at = s.lastRetentionActivity(info)
 	}
 	at = at.Truncate(100 * time.Nanosecond)
 	seal := r.seal
@@ -81,6 +93,14 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 		if err == nil {
 			r.clearPending()
 			delete(s.dirty, info)
+		}
+		if err == nil && dormant {
+			// A header-only snapshot is not activity. Its mtime must keep
+			// cold inventory after Open at the real last activity time.
+			r.close()
+			stub := &r.segs[len(r.segs)-1]
+			err = sealSegmentTime(filepath.Join(r.dir, segmentName(stub.seq)), at)
+			stub.modified = at
 		}
 		if cold {
 			s.segments.syncRaw(info.dir, info.session, r.segs)
