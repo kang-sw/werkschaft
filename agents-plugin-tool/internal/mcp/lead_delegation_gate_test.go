@@ -689,3 +689,114 @@ func TestLeadDelegationAnchorConcurrentMissesPublishOnce(t *testing.T) {
 		t.Fatalf("cache=%q err=%v resolver calls=%d", cached, err, calls.Load())
 	}
 }
+
+type leadHotfixReader struct {
+	*leadGateCounter
+	relaxed bool
+	calls   int
+}
+
+func (r *leadHotfixReader) HotfixRelaxed(id string) bool {
+	r.calls++
+	return id == r.key && r.relaxed
+}
+
+func TestLeadDelegationHotfixDispatch(t *testing.T) {
+	for _, inner := range []bool{false, true} {
+		t.Run(fmt.Sprint(inner), func(t *testing.T) {
+			f, counter := newLeadGateFixture(t)
+			reader := &leadHotfixReader{leadGateCounter: counter, relaxed: true}
+			f.s.leadDelegationGate = NewLeadDelegationGate(reader)
+			path, err := wsconfig.GlobalPath(f.s.configOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if inner {
+					resp := runDo(t, f.s, f.key, "return ws.fs_read({path:'src/foo.go'});")
+					if responseIsError(resp) {
+						t.Fatal(doResponseText(resp))
+					}
+				} else if text, failed := f.call("fs.read", map[string]any{"path": "src/foo.go"}); failed {
+					t.Fatal(text)
+				}
+			}
+			if reader.calls != 2 || len(f.s.leadDelegationGate.sessions) != 0 {
+				t.Fatal("hotfix armed a window or missed live reader")
+			}
+			reader.relaxed = false
+			if inner {
+				resp := runDo(t, f.s, f.key, "return ws.fs_read({path:'src/foo.go'});")
+				if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "lead delegation check") {
+					t.Fatal(doResponseText(resp))
+				}
+			} else {
+				assertLeadNudge(t, f)
+			}
+			if text, failed := f.call("fs.read", map[string]any{"path": "src/foo.go"}); failed {
+				t.Fatal(text)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				t.Fatal("hotfix changed config bytes")
+			}
+		})
+	}
+}
+
+func TestLeadDelegationHotfixFallback(t *testing.T) {
+	for _, kind := range []string{"member", "old reader", "nil reader", "nil gate"} {
+		t.Run(kind, func(t *testing.T) {
+			f, counter := newLeadGateFixture(t)
+			switch kind {
+			case "member":
+				f.s.leadDelegationGate = NewLeadDelegationGate(&leadHotfixReader{leadGateCounter: counter})
+			case "nil reader":
+				f.s.leadDelegationGate = NewLeadDelegationGate(nil)
+			case "nil gate":
+				f.s.leadDelegationGate = nil
+			}
+			if kind == "nil reader" || kind == "nil gate" {
+				if f.s.leadDelegationGate.hotfixRelaxed(f.s.conversation) {
+					t.Fatal("nil source relaxed")
+				}
+			} else {
+				assertLeadNudge(t, f)
+			}
+		})
+	}
+}
+
+func TestLeadDelegationHotfixIneligible(t *testing.T) {
+	for _, kind := range []string{"child", "companion"} {
+		t.Run(kind, func(t *testing.T) {
+			f, counter := newLeadGateFixture(t)
+			parent, companion := f.key, ""
+			if kind == "companion" {
+				parent, companion = "", CompanionRoleBody
+			}
+			key, err := f.s.sessions.mintWithCompanionRole(f.root, roleLead, parent, "", companion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.s.hostedKey = key
+			f.s.conversation = wsmailbox.ReplyID(key)
+			counter.key = f.s.conversation
+			reader := &leadHotfixReader{leadGateCounter: counter, relaxed: true}
+			f.s.leadDelegationGate = NewLeadDelegationGate(reader)
+			if got := f.s.leadDelegationRefusal("fs.read", gateArgs(key, "src/foo.go"), nil); got != "" {
+				t.Fatal(got)
+			}
+			if reader.calls != 0 || len(f.s.leadDelegationGate.sessions) != 0 {
+				t.Fatal("ineligible session reached hotfix overlay")
+			}
+		})
+	}
+}

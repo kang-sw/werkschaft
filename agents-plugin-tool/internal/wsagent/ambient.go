@@ -14,7 +14,7 @@ const ambientBlockName = "ws-ambient"
 // ParallelWorktreeDirective is the canonical instruction injected into both
 // workflow_manual and hosted-lead <ws-ambient> blocks when per-worktree parallel
 // worktree mode is active.
-const ParallelWorktreeDirective = "Parallel worktree mode is active for this worktree. Never check out another branch in this worktree; whenever work requires a branch checkout or isolated edits, acquire a pooled worktree via ws/worktree.acquire and release it via ws/worktree.release when finished. Treat worktree-based parallel mode as already active for /lead-run and delegated work."
+const ParallelWorktreeDirective = "Parallel worktree mode is active for this worktree. Never check out another branch in this worktree; whenever work requires a branch checkout or isolated edits, acquire a pooled worktree via ws/worktree.acquire and release it via ws/worktree.release when finished. Treat worktree-based parallel mode as already active for /lead-run and delegated work. The only exception is the Squad Leader's user-approved hotfix switch to `hotfix/<branch>` and back (/lead-hotfix)."
 
 // WorkflowLanguageInstruction is the canonical workflow.lang instruction used
 // by both rendered workflow text and hosted-lead turn ambient.

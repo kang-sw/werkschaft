@@ -89,6 +89,15 @@ func (g *LeadDelegationGate) refresh(key string) (*leadGateSession, bool) {
 	return st, true
 }
 
+// hotfixRelaxed does not arm or consume a compaction window.
+func (g *LeadDelegationGate) hotfixRelaxed(key string) bool {
+	if g == nil {
+		return false
+	}
+	reader, ok := g.reader.(HotfixPostureReader)
+	return ok && reader.HotfixRelaxed(key)
+}
+
 func (g *LeadDelegationGate) armed(key string) (int, bool) {
 	if g == nil {
 		g = fallbackLeadDelegationGate
@@ -289,6 +298,9 @@ func (s *Server) leadDelegationRefusal(name string, args, meta map[string]any) s
 	gate := s.leadDelegationGate
 	if gate == nil {
 		gate = fallbackLeadDelegationGate
+	}
+	if gate.hotfixRelaxed(s.conversation) {
+		return ""
 	}
 	// conversation is already a reply ID, not a session key.
 	epoch, armed := gate.armed(s.conversation)

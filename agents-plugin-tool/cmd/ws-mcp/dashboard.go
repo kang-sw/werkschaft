@@ -37,6 +37,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
+// Keep the live hotfix overlay on the concrete daemon gate reader.
+var _ mcp.HotfixPostureReader = (*wsagent.Runner)(nil)
+
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
 // The launcher's `daemon-start` (and a direct `ws-mcp serve`) starts it
 // detached through wsdashboard.Ensure; running it by hand is for diagnosis

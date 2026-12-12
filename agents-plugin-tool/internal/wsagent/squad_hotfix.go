@@ -2,6 +2,15 @@ package wsagent
 
 import "fmt"
 
+// HotfixRelaxed derives posture from the live, RAM-only squad projection.
+func (r *Runner) HotfixRelaxed(replyID string) bool {
+	if r == nil || r.opts.SquadContext == nil {
+		return false
+	}
+	v, ok := r.opts.SquadContext(replyID)
+	return ok && v.LeaderID == replyID && v.HotfixOrig != ""
+}
+
 // Hotfix addendum of the <ws:squad> block. The wording is owner-locked: change
 // it only with an owner decision. %[1]s is the sanitized <orig> branch name;
 // the hotfix branch is always "hotfix/" + <orig>.
