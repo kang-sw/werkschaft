@@ -396,7 +396,6 @@ func (s *hostedChangesService) AgentJobsForOwners(owners map[string]bool) []exec
 
 func TestExecHUDChangesHosted4096And8AuthorizedRoutes(t *testing.T) {
 	f, s := changesFixture(t)
-	useSecretClock(f.d) // Keep warm guard measurements inside one revalidation window.
 	rows := make([]execjob.HostedJobRow, 0, 4104)
 	for i := 0; i < 4104; i++ {
 		owner := "livesession"
@@ -421,7 +420,7 @@ func TestExecHUDChangesHosted4096And8AuthorizedRoutes(t *testing.T) {
 		}
 	})
 	f.d.SetExecJobs(&hostedChangesService{changesService: s, h: h})
-	f.d.index.Settle() // Join cold registration/index reads before counting.
+	settleHUDMeasurement(t, f.d)
 	const rounds = 9
 	measure := func(name, path string, want int, before func()) *httptest.ResponseRecorder {
 		t.Helper()
@@ -544,7 +543,6 @@ func (s *changesScaleService) AgentJobsForOwners(owners map[string]bool) []execj
 
 func TestExecHUDChangesServiceFake4096And8RouteEncodingCost(t *testing.T) {
 	f, s := changesFixture(t)
-	useSecretClock(f.d) // Keep warm guard measurements inside one revalidation window.
 	// This fixture measures guard + route encoding only. Hosted indexing and
 	// journal costs are included in TestExecHUDChangesHosted4096And8AuthorizedRoutes.
 	rows := make([]execjob.HostedSummary, 0, 4104)
@@ -569,7 +567,7 @@ func TestExecHUDChangesServiceFake4096And8RouteEncodingCost(t *testing.T) {
 		}
 		return d, nil
 	}
-	f.d.index.Settle()
+	settleHUDMeasurement(t, f.d)
 	const rounds = 9
 	for _, suffix := range []string{"", "bg/"} {
 		path := "/s/livesession/exec/" + suffix

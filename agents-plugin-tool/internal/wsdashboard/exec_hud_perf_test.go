@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fileOps is the process's counted file operations (wsstate's wrappers, the
@@ -27,6 +28,31 @@ func median(ds []time.Duration) time.Duration {
 	return ds[len(ds)/2]
 }
 
+// settleHUDMeasurement joins setup before observing process-global counters.
+// These HUD fixtures do not call conversation search/sessions, the only
+// producers of further asynchronous backfill after startup.
+func settleHUDMeasurement(t *testing.T, d *Daemon) {
+	t.Helper()
+	wstestutil.WaitSignal(t, "initial HUD fixture refresh", d.InitialRefreshDone())
+	d.index.Settle()
+	// sync.Once ensures startup's Add precedes Wait even during scheduling.
+	d.scheduleConvBackfill()
+	d.convBackfillWG.Wait()
+	d.convBackfillMu.Lock()
+	q := d.convReadQueue
+	d.convBackfillMu.Unlock()
+	if q != nil {
+		waitConvQueue(t, q)
+	}
+	if err := d.FlushInsights(); err != nil {
+		t.Fatalf("flush HUD fixture insights: %v", err)
+	}
+	// Secret readers hold tokenMu; install before warm requests.
+	d.tokenMu.Lock()
+	useSecretClock(d)
+	d.tokenMu.Unlock()
+}
+
 // TestExecHUDRoutesTouchNoFilesBeyondTheRequestGuard pins the performance
 // contract of the HUD's interactive paths (ai-docs/manuals/performance.md,
 // Rules 1 and 5): the job list, the output read and the stop route make
@@ -36,6 +62,7 @@ func median(ds []time.Duration) time.Duration {
 // measurement.
 func TestExecHUDRoutesTouchNoFilesBeyondTheRequestGuard(t *testing.T) {
 	f, svc := startHUDFixture(t)
+	settleHUDMeasurement(t, f.d)
 	const rounds = 15
 	measure := func(name string, do func() int) (ops int64, latency time.Duration) {
 		do() // warm
@@ -48,10 +75,13 @@ func TestExecHUDRoutesTouchNoFilesBeyondTheRequestGuard(t *testing.T) {
 			}
 			ds = append(ds, time.Since(start))
 		}
-		return (fileOps() - before) / rounds, median(ds)
+		return fileOps() - before, median(ds)
 	}
 	baseOps, baseLatency := measure("baseline", func() int { return hudGet(f, "/s/livesession/exec/nope").Code })
-	t.Logf("baseline (a 404 under the same guard): %d file ops/request, p50 %v", baseOps, baseLatency)
+	t.Logf("baseline (a 404 under the same guard): %d file ops/15 requests, p50 %v", baseOps, baseLatency)
+	if baseOps != 0 {
+		t.Fatalf("warm guard made %d file operations across %d requests, want zero", baseOps, rounds)
+	}
 	for _, n := range []int{0, 1, 50, 200} {
 		jobs := make([]execjob.HostedSummary, 0, n)
 		for i := 0; i < n; i++ {
@@ -62,23 +92,23 @@ func TestExecHUDRoutesTouchNoFilesBeyondTheRequestGuard(t *testing.T) {
 		svc.mu.Unlock()
 		ops, latency := measure("list", func() int { return hudGet(f, "/s/livesession/exec/jobs").Code })
 		res := hudGet(f, "/s/livesession/exec/jobs")
-		t.Logf("list with %3d jobs: %d file ops/request (baseline %d), p50 %v, %d bytes", n, ops, baseOps, latency, res.Body.Len())
+		t.Logf("list with %3d jobs: %d file ops/15 requests (baseline %d), p50 %v, %d bytes", n, ops, baseOps, latency, res.Body.Len())
 		if ops != baseOps {
-			t.Fatalf("list with %d jobs made %d file ops per request, the guard alone %d", n, ops, baseOps)
+			t.Fatalf("list with %d jobs made %d file ops across 15 requests, the guard alone %d", n, ops, baseOps)
 		}
 	}
 	ops, latency := measure("output", func() int { return hudGet(f, "/s/livesession/exec/exec_a-b-c/output?from=0").Code })
-	t.Logf("output read (service fake): %d file ops/request (baseline %d), p50 %v", ops, baseOps, latency)
+	t.Logf("output read (service fake): %d file ops/15 requests (baseline %d), p50 %v", ops, baseOps, latency)
 	if ops != baseOps {
-		t.Fatalf("output read made %d file ops per request, the guard alone %d", ops, baseOps)
+		t.Fatalf("output read made %d file ops across 15 requests, the guard alone %d", ops, baseOps)
 	}
 	post := func() int {
 		return composerHTTP(f.d, http.MethodPost, "/s/livesession/exec/exec_a-b-c/stop", "", "http://127.0.0.1", "127.0.0.1:1", nil).Code
 	}
 	ops, latency = measure("stop", post)
-	t.Logf("stop route (service fake): %d file ops/request (baseline %d), p50 %v", ops, baseOps, latency)
+	t.Logf("stop route (service fake): %d file ops/15 requests (baseline %d), p50 %v", ops, baseOps, latency)
 	if ops != baseOps {
-		t.Fatalf("stop made %d file ops per request, the guard alone %d", ops, baseOps)
+		t.Fatalf("stop made %d file ops across 15 requests, the guard alone %d", ops, baseOps)
 	}
 }
 
