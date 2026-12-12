@@ -664,7 +664,8 @@ function peekHarness() {
     window: { addEventListener() {} }, doc: dom.doc, wsT,
     clearInterval() {}, xhConfT: 0, xhGroup: null, xhOut: null, xhPeekSince: null,
     xhPk: { open: false, id: '', origin: '', confirm: '', pinned: false, follow: true, pending: 0, wrap: true, cmdOpen: false, sig: '' },
-    xhPeekEl: null, xhToastEl: null, xhTopEl: null, xhTabsEl: null, xhTabEls: Object.create(null), xhTabN: 0
+    xhPeekEl: null, xhToastEl: null, xhTopEl: null, xhTabsEl: null, xhTabEls: Object.create(null), xhTabN: 0,
+    xhOutEl: null, xhNoticeBusy: Object.create(null), xhStopWait: Object.create(null)
   };
   ctx.composer = dom.doc.createElement('div');
   dom.body.appendChild(ctx.composer);
@@ -693,6 +694,42 @@ function peekHarness() {
     tabs() { return ctx.xhTabsEl.childNodes.map((t) => t.getAttribute('data-xtab')); }
   };
 }
+
+test('peek: a session swap frees notice retries; a late answer, resolved or rejected, unlocks nothing', () => {
+  for (const settle of ['resolve', 'reject']) {
+    const p = peekHarness(), now = p.clock.now, posts = [];
+    vm.runInContext(['xhRetryNotice', 'xhNoticeState', 'xhStopApply', 'xhPeekDestroy'].map((n) => fn(peekSrc, n)).join('') +
+      '\nfunction xhPollStop() {} function xhFetch() { __fetches.n++; } function xhToastRefresh() {} function xhOnRead() {}' +
+      '\nfunction xhStopRequest(id, done) { __posts.push({ id, done }); }', Object.assign(p.ctx, { __posts: posts, __fetches: { n: 0 } }));
+    const failed = { id: 'a', state: 'stopped', stopped_by_user: true, stop_notice: 'failed', origin: 'agent', command: 'old', started_at: now - 50, ended_at: now - 10 };
+    p.list([failed], { reset: true });
+    p.ctx.xhOpenPeek('a', 'a');
+    p.ctx.xhPk.confirm = 'a';
+    p.ctx.xhOut = { id: 'a', next: 4096 };
+    p.ctx.xhRetryNotice('a');
+    assert.equal(posts.length, 1);
+    assert.equal(p.ctx.xhNoticeState(p.ctx.xoModel.get('a')), 'sending');
+
+    // The swap: the old model goes, the HUD unmounts the peek, a new model reads.
+    p.ctx.xoModel.resetSession();
+    p.ctx.xhPeekDestroy();
+    assert.equal(p.ctx.xhPk.confirm, '');
+    assert.equal(p.ctx.xhOut, null, 'no old offsets');
+    p.ctx.xoModel = p.ctx.XHM.createModel({ scope: 'owner', now: () => p.clock.now });
+    const fresh = Object.assign({}, failed, { command: 'fresh', started_at: now - 5, ended_at: now - 1 });
+    p.list([fresh], { reset: true });
+    assert.equal(p.ctx.xhNoticeState(p.ctx.xoModel.get('a')), 'failed', 'the same ID is retryable in the new session');
+    p.ctx.xhRetryNotice('a');
+    assert.equal(posts.length, 2, 'the new session sends its own retry');
+    const fetches = p.ctx.__fetches.n;
+    if (settle === 'resolve') posts[0].done({ ok: true, status: 200 }, { job: Object.assign({}, failed, { stop_notice: 'sent' }) }, '');
+    else posts[0].done(null, null, 'unreachable');
+    assert.equal(p.ctx.xhNoticeState(p.ctx.xoModel.get('a')), 'sending', settle + ': the old answer cannot unlock the current retry');
+    assert.equal(p.ctx.__fetches.n, fetches, settle + ': the old answer reads nothing');
+    posts[1].done({ ok: true, status: 200 }, null, '');
+    assert.equal(p.ctx.xhNoticeState(p.ctx.xoModel.get('a')), 'failed', 'the current answer frees it');
+  }
+});
 
 test('peek: the open tab that left the order keeps its place, identity and keyboard', () => {
   const p = peekHarness(), now = p.clock.now;

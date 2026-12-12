@@ -118,11 +118,19 @@
     if (!b) { var ed = typeof ctext !== "undefined" && ctext ? (ctext.wsc && ctext.wsc.editor) || ctext : null; if (ed && ed.focus) ed.focus(); return; }
     b.focus();
   }
+  // peekDestroy ends the session's peek: its confirmation, output offsets,
+  // waiting stop toasts and notice retries go too, so a same ID in the next
+  // session starts free (a late retry answer finds its marker gone).
   function xhPeekDestroy() {
     xhPk.open = false;
+    xhPk.confirm = "";
+    xhPk.pending = 0;
     clearInterval(xhConfT);
     xhStopWait = Object.create(null);
+    xhNoticeBusy = Object.create(null);
     xhPollStop();
+    xhOut = null;
+    xhOutEl = null;
     xhPeekSince = null;
     if (xhTabsEl) { xhTabsEl.textContent = ""; xhTabEls = Object.create(null); xhTabN = 0; }
     if (xhPeekEl) xhPeekEl.hidden = true;
