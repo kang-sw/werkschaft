@@ -78,7 +78,8 @@ func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) res
 	}
 	rangeValue, _ := args["range"].(string)
 	includeBody, _ := args["include_body"].(bool)
-	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody})
+	paths := stringList(args["paths"])
+	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody, Paths: paths})
 	if err == nil {
 		shas := make([]string, 0, len(result.Commits))
 		for _, c := range result.Commits {
