@@ -140,6 +140,7 @@
   var el = node, h = options || {}, rid = h.rid || doc.documentElement.getAttribute("data-rid") || "";
   var directoriesOnly = !!h.directoriesOnly, routeBase = h.routeBase || "/s/" + rid + "/", rootPending = false;
   var mkdirAttempt = 0, mkdirBusy = false;
+  var paneVisible = false, overlayUnsupported = false, applyingMarks = false;
   var gen = 0, rootAttempt = 0, previewAttempt = 0, started = false, destroyed = false, listeners = [];
   var lists = {}, open = {}, sel = null, sels = [], anchor = null, cur = null, info = null, rootAbs = "";
   var marquee = null, skipEmptyClick = false;
@@ -458,10 +459,67 @@
     });
   }
   function listDir(dir, root) {
-    return fsGet("list", { dir: dir, root: root === undefined ? rootAbs : root }).then(function (a) {
+    return fsGet("list", { dir: dir, root: root === undefined ? rootAbs : root, marks: "0" }).then(function (a) {
       // The picker never puts files, symlinks or vanished folders into any view.
       return directoriesOnly ? Object.assign({}, a, { entries: (a.entries || []).filter(opens) }) : a;
     });
+  }
+
+  // Installed listings own their overlay. Generation includes navigation and tabs.
+  function hydrateMarks() {
+    if (!paneVisible || !shows(el) || destroyed) return;
+    Object.keys(lists).forEach(function (folder) {
+      var listing = lists[folder];
+      if (!listing.marksPending) return;
+      var token = [rid, rootAbs, dir, gen, navAttempt].join(" ");
+      if (listing._marksFlight === token) return;
+      if (overlayUnsupported) { listing.marksState = "unavailable"; return; }
+      listing._marksFlight = token;
+      listing.marksState = "pending";
+      var root = rootAbs, requestedDir = listing.dir == null ? folder : listing.dir;
+      function current() {
+        return !destroyed && paneVisible && shows(el) && lists[folder] === listing &&
+          token === [rid, rootAbs, dir, gen, navAttempt].join(" ");
+      }
+      function repaint() {
+        applyingMarks = true;
+        try { render(); } finally { applyingMarks = false; }
+      }
+      fsGet("git-marks", { dir: requestedDir, root: root }).then(function (overlay) {
+        if (!current() || overlay.dir !== requestedDir) return;
+        var byName = Object.create(null);
+        (listing.entries || []).concat(overlay.deleted || []).forEach(function (entry) {
+          var e = Object.assign({}, entry), mark = overlay.marks && overlay.marks[e.name];
+          delete e.st; delete e.ign;
+          if (mark) Object.assign(e, mark);
+          if (e.name === ".git") e.ign = true;
+          if (!directoriesOnly || opens(e)) byName[e.name] = e;
+        });
+        var merged = Object.keys(byName).map(function (name) { return byName[name]; });
+        merged.sort(function (a, b) {
+          if (!!a.dir !== !!b.dir) return a.dir ? -1 : 1;
+          var x = a.name.toLowerCase(), y = b.name.toLowerCase();
+          return x < y ? -1 : x > y ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+        });
+        listing.more = !!(listing.more || overlay.more || merged.length > overlay.limit);
+        listing.entries = merged.slice(0, overlay.limit);
+        listing.repo = overlay.repo;
+        listing.marksPending = false;
+        listing.marksState = overlay.gitAllowed ? "ready" : "unavailable";
+        repaint();
+      }, function (err) {
+        if (err && (err.status === 404 || err.status === 405)) overlayUnsupported = true;
+        if (!current()) return;
+        listing.marksPending = false;
+        listing.marksState = "unavailable";
+        repaint();
+      });
+    });
+  }
+  function paintMarksState(row, listing) {
+    var state = listing && (listing.marksState || (listing.marksPending ? "pending" : "ready"));
+    row.setAttribute("data-marks", state || "ready");
+    if (state === "pending" || state === "unavailable") row.appendChild(mk("span", "gmk", state === "pending" ? "…" : "—"));
   }
 
   // --- View toggles, per root ------------------------------------------------

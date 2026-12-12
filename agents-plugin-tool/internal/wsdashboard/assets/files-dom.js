@@ -484,6 +484,7 @@
     // browser may use one), later it restores the scroll and refreshes.
     shown: function () {
       if (destroyed) return;
+      paneVisible = true;
       searchPaused = false;
       paintHead();
       if (!started) {
@@ -508,6 +509,7 @@
     // unfinished query. Other visible explorers keep their requests.
     hidden: function () {
       if (destroyed) return;
+      paneVisible = false;
       searchPaused = true;
       closeFolder(false);
       closePath(false);

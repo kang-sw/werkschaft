@@ -504,7 +504,70 @@ async function arrangeChecks() {
   y.instance.destroy();
   delete win.WsFilesSortGroup; now = clock;
 }
+
+async function gitMarksChecks() {
+  var x = explorer('marks');
+  x.instance.shown();
+  var req = take('marks', 'list');
+  check('filename requests defer git', req.url.searchParams.get('marks'), '0');
+  function pending(entries, dir = '') { return Object.assign(listing('/marks', entries, true), { dir, marksPending: true }); }
+  function overlay(dir, marks = {}, deleted = [], more = false) { return { dir, gitAllowed: true, repo: true, marks, deleted, limit: 2000, more }; }
+  await answer(req, pending([{ name: 'src', dir: true }, { name: 'kept' }]));
+  var first = take('marks', 'git-marks');
+  check('pending differs from clean', x.at('[data-entry="kept"]').getAttribute('data-marks'), 'pending');
+  event(x.at('[data-entry="kept"]'), 'click', { ctrlKey: true });
+  x.at('.fdirectory').scrollTop = 47; event(x.at('.fdirectory'), 'scroll');
+  await answer(first, overlay('', { kept: { st: 'M' } }, [{ name: 'deleted', gone: true, st: 'D' }]));
+  check('overlay merges deletes and preserves selection and scroll', [x.all('.fentry').map(n => n.getAttribute('data-entry')), x.instance.selection().path, x.at('.fdirectory').scrollTop, x.at('[data-entry="kept"]').getAttribute('data-marks')], [['src', 'deleted', 'kept'], 'kept', 47, 'ready']);
+  x.instance.shown();
+  await answer(take('marks', 'list'), pending([{ name: 'src', dir: true }, { name: 'kept' }]));
+  var stale = take('marks', 'git-marks');
+  x.instance.navigate('src');
+  await answer(take('marks', 'list', 'src'), pending([{ name: 'inside' }], 'src'));
+  var fresh = take('marks', 'git-marks', 'src');
+  await answer(stale, overlay('', {}, [{ name: 'stale', gone: true }]));
+  check('navigation rejects stale overlay', !!x.at('[data-entry="stale"]'), false);
+  await refuse(fresh);
+  check('404 keeps filenames but marks unavailable', x.at('[data-entry="src/inside"]').getAttribute('data-marks'), 'unavailable');
+  var before = requests.filter(r => r.url.pathname.endsWith('/git-marks')).length;
+  x.instance.shown(); await answer(take('marks', 'list'), pending([{ name: 'src', dir: true }]));
+  await answer(take('marks', 'list', 'src'), pending([{ name: 'inside' }], 'src'));
+  check('unsupported route is not retried on refresh', requests.filter(r => r.url.pathname.endsWith('/git-marks')).length, before);
+  x.instance.destroy();
+
+  var filtered = explorer('filtered-marks'); filtered.instance.shown();
+  await answer(take('filtered-marks', 'list'), pending([{name:'kept'}, {name:'secret'}]));
+  filtered.at('.fview-pop input').checked = false; event(filtered.at('.fview-pop input'), 'change');
+  event(filtered.at('[data-entry="secret"]'), 'click', {ctrlKey:true});
+  await answer(take('filtered-marks', 'git-marks'), overlay('', {secret:{ign:true}}));
+  check('overlay reapplies ignored filter while preserving primary selection', [!!filtered.at('[data-entry="secret"]'), filtered.instance.selection().path], [false, 'secret']);
+  filtered.instance.destroy();
+
+  var cap = explorer('cap'); cap.instance.shown();
+  var disk = Array.from({length: 2000}, (_, i) => ({name: 'b' + String(i).padStart(4, '0')}));
+  await answer(take('cap', 'list'), Object.assign(pending(disk), { more: false }));
+  await answer(take('cap', 'git-marks'), overlay('', {}, [{name:'a', gone:true, st:'D'}]));
+  check('cap merge equals full listing top 2000', cap.all('.fentry').map(n => n.getAttribute('data-entry')), ['a'].concat(disk.slice(0, 1999).map(e => e.name)));
+  cap.instance.shown(); await answer(take('cap', 'list'), pending([]));
+  await answer(take('cap', 'git-marks'), overlay('', {}, disk.map(e => ({name:e.name, gone:true, st:'D'})), true));
+  check('mass deletion retains overlay more', cap.at('.fcap').hidden, false);
+  cap.instance.destroy();
+
+  var hidden = explorer('hidden-marks'); hidden.instance.shown(); hidden.instance.hidden();
+  before = requests.length;
+  await answer(take('hidden-marks', 'list'), pending([{name:'held'}]));
+  check('hidden pane starts no overlay', requests.length, before);
+  hidden.instance.shown(); await answer(take('hidden-marks', 'list'), pending([{name:'held'}]));
+  await answer(take('hidden-marks', 'git-marks'), overlay(''));
+  hidden.instance.destroy();
+
+  var old = explorer('old-marks'); old.instance.shown(); before = requests.length;
+  await answer(take('old-marks', 'list'), listing('/legacy', [{name:'legacy', st:'M'}], true));
+  check('legacy daemon needs no overlay', [requests.length, old.at('[data-entry="legacy"]').getAttribute('data-marks')], [before, 'ready']);
+  old.instance.destroy();
+}
 (async function () {
+  await gitMarksChecks();
   await previewHookChecks();
   await multiSelectChecks();
   // Candidate-root refusal must not cancel legitimate active-root work.
