@@ -198,8 +198,11 @@
     var Q = hire.queue;
     if (!Q || !Q.anchor || !Q.anchor.getBoundingClientRect) return;
     var r = Q.anchor.getBoundingClientRect(), w = Q.el.offsetWidth || 340, vw = window.innerWidth || 1024;
-    Q.el.style.top = Math.round(r.bottom + 6) + "px";
-    Q.el.style.left = Math.round(Math.max(8, Math.min(r.left, vw - w - 8))) + "px";
+    // From the rail the popover opens beside it, so the requester's own
+    // rows (the ghosts it lists) stay readable; elsewhere it drops below.
+    var rail = hireRail(), inRail = rail && rail.contains(Q.anchor), rr = inRail ? rail.getBoundingClientRect() : null;
+    Q.el.style.top = Math.round(inRail ? Math.max(8, r.top - 4) : r.bottom + 6) + "px";
+    Q.el.style.left = Math.round(Math.max(8, Math.min(inRail ? rr.right + 8 : r.left, vw - w - 8))) + "px";
   }
   function hireQueueDraw() {
     var Q = hire.queue;
@@ -694,6 +697,7 @@
     b.classList.add("d-hire-mi");
     b.hidden = true;
     var pill = b.appendChild(mk("span", "d-hire-mi-sw"));
+    var why = b.appendChild(mk("span", "d-hire-mi-why"));
     function draw() {
       var v = HIRE_MODEL.toggleView(meta);
       b.setAttribute("aria-checked", String(v.checked));
@@ -702,6 +706,8 @@
       if (v.disabled) b.setAttribute("aria-disabled", "true");
       else b.removeAttribute("aria-disabled");
       b.title = v.disabled ? wsT(v.reasonKey) : wsT("js.hire.root.desc");
+      why.textContent = v.disabled ? wsT(v.reasonKey) : "";
+      why.hidden = !v.disabled;
     }
     hireFlag(rid, undefined, function (status, m) {
       if (!live() || status !== 200) return;
