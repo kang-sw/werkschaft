@@ -582,7 +582,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T13:42:59Z"
+        "touched_at": "2026-12-12T13:44:10Z",
+        "impl": {
+          "branch": "impl/develop/mushy-duo-flint"
+        }
       }
     },
     "261212-feat-exec-hud-incremental-updates": {
