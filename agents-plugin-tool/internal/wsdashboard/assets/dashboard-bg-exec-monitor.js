@@ -313,7 +313,10 @@
     if (bgRootObserver && doc.documentElement) {
       bgRootObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-rail-collapsed", "style"] });
     }
-    if (bgbadge) bgbadge.setAttribute("aria-expanded", "true");
+    if (bgbadge) {
+      bgbadge.setAttribute("aria-expanded", "true");
+      if (typeof bgBadge === "function") bgBadge(doc.querySelector("#r-convlive .clive"));
+    }
     // The opening draw is the full one; updates after it patch by key.
     bgRenderHeader();
     bgRenderListFull();
