@@ -72,6 +72,8 @@ func (d *Daemon) closeClaudeImport() {
 	m.mu.Unlock()
 	m.wg.Wait()
 }
+
+// Retained name check: CLAUDE_CONFIG_DIR locates the provider transcript directory.
 func (d *Daemon) importRoots() []string {
 	home, _ := os.UserHomeDir()
 	exclude := wscred.RegisteredSlotDirs()

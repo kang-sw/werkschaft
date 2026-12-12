@@ -103,6 +103,19 @@ var harnessNameAllowlist = func() []nameSite {
 		credentials = "TestFSLocalDeniedProviderCredentials"
 	)
 
+	// Import package and widget declarations; none selects a launch backend.
+	add(
+		site("internal/mcp/server_fs.go", "github.com/kang-sw/devenv/internal/wsclaudeimport", 1, classDeclarative, "import of the transcript artifact protection package", "TestClaudeImportUnknownSessionFilesSurviveRegistryOperations"),
+		site("internal/wsdashboard/claude_import_routes.go", "github.com/kang-sw/devenv/internal/wsclaudeimport", 1, classDeclarative, "import of the transcript format package", "TestClaudeImportHappyPipeline"),
+		site("internal/wsdashboard/claude_import_picker_asset.go", "claude-import-picker", 2, classDeclarative, "embedded picker asset basename", "TestClaudeImportPickerModuleDevRoot"),
+		site("internal/wsdashboard/claude_import_picker_asset.go", "claude-import-picker.mjs", 1, classDeclarative, "embedded picker module filename", "TestClaudeImportPickerModuleDevRoot"),
+		site("internal/wsdashboard/claude_import_routes.go", "/api/claude-import/", 1, classDeclarative, "the transcript import endpoint declaration", "TestClaudeImportHTTPGates"),
+		site("internal/wsdashboard/claude_import_routes.go", "CLAUDE_CONFIG_DIR", 1, classExternal, "provider transcript directory environment variable", "TestClaudeImportListPreviewAndValidation"),
+		site("internal/wsdashboard/claude_import_routes.go", "Claude import failed", 1, classDeclarative, "import job display diagnostic", "TestClaudeImportFailuresCleanStaging"),
+		site("internal/wsdashboard/page_routes.go", "claude-import-picker-", 1, classDeclarative, "content hashed picker route prefix", "TestClaudeImportPickerAssetRoute"),
+		site("internal/wsdashboard/pages.go", "dashboard-claude-import.css", 1, classDeclarative, "embedded picker stylesheet filename", "TestDashboardAssetSourceAssembly"),
+	)
+
 	// Pi retirement compatibility paths.
 	add(
 		site("internal/mcp/server_harness.go", "ws-pi-bridge", 1, classExternal, "legacy exact MCP client name", "TestDetectHarnessFromInitializeParamsPrecedence"),

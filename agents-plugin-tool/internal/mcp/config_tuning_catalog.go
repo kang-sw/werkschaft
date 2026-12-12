@@ -6,6 +6,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"io/fs"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -36,6 +38,31 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		catalog.Knobs = append(catalog.Knobs, knob)
 	}
 
+	values, valuesErr := wsconfig.GlobalHarnessInstructionValues(configOpts)
+	if valuesErr != nil {
+		return tuningCatalog{}, valuesErr
+	}
+	names := map[string]bool{}
+	for name := range values {
+		names[name] = true
+	}
+	for _, name := range wsconfig.ShippedHarnessInstructionHarnesses() {
+		names[name] = true
+	}
+	for _, registry := range registries {
+		for name := range registry {
+			names[name] = true
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		key := wsconfig.HarnessInstructionsKey(name)
+		h, err := wsconfig.GlobalHarnessInstructions(configOpts, name)
+		knob := tuningKnob{ID: key, Kind: "harness_instructions", Description: "Global harness and exact-model instructions. Edit one level at a time on the Settings page.", Current: h}
+		if err != nil {
+			knob.Error = err.Error()
+		}
+		appendKnob(harnessInstructionsEntry(key), knob)
+	}
 	for _, p := range promptListing {
 		entry := promptKnobEntry(p.PointId)
 		appendKnob(entry, tuningKnob{

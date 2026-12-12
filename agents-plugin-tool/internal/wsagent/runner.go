@@ -216,6 +216,15 @@ type Options struct {
 	// appends nothing; an error is logged and degrades without failing the
 	// spawn.
 	WorkerNotes func(root string) (string, error)
+	// HarnessInstructions resolves the effective harness-level and
+	// harness-plus-model-level instruction text for an exact backend
+	// registration name and exact resolved model ID ("" when unknown, which
+	// resolves the harness level alone) from global settings only. Every
+	// lead and worker launch composes the result as its own part
+	// (composeInstructions, composeLeadInstructions). Nil composes none; an
+	// error is logged and the returned parts are still used. It runs on
+	// launches and on State reads, so it must answer from memory.
+	HarnessInstructions func(backend, model string) (HarnessInstructionParts, error)
 	// WorkerToolCatalog renders the role-filtered catalog once per worker launch.
 	// workerForwards reports whether the launch will issue a forwarding capability
 	// token (mayHoldToken), without passing any bearer secret to the renderer.
@@ -462,6 +471,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	instance         string            // random per-runner launch identity, never a version
 	scratchRoots     map[string]string // immutable reply-id lineage; under mu
 	scratchCacheOnce sync.Once
 	scratchCacheRoot string

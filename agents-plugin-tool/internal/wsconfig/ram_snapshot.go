@@ -39,6 +39,8 @@ type fileSnapshot struct {
 	untracked                 bool
 	effectiveOnce, globalOnce sync.Once
 	effective, global         Config
+	harnessMu                 sync.Mutex
+	harnessInstructions       map[string]cachedHarnessInstructions
 }
 type configDirectory struct {
 	revision     atomic.Uint64

@@ -162,6 +162,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.profile.*":                             "/excluded",
 		"preference.*":                                "prompts/portable",
 		"prompt.*":                                    "prompts/portable",
+		"agent.harness_instructions.*":                "prompts/portable",
 		"agents.model_aliases":                        "fixed_tiers/portable",
 	}
 	observed := map[string]bool{}

@@ -410,14 +410,17 @@
         if (byTarget) return byTarget;
       }
       if (allowSwitch && item.section === "prompts" && item.key) {
-        var pointKey = item.key.startsWith("preference.") ? "preference.*" : item.key;
+        var pointKey = item.key.startsWith("preference.") ? "preference.*" :
+          item.key.startsWith("agent.harness_instructions.") ? "agent.harness_instructions.*" : item.key;
         var pointBtn = Array.from(content.querySelectorAll("[data-settings-prompt-point]")).find(function (node) {
           return node.dataset.settingsPromptPoint === pointKey;
         });
         if (pointBtn) pointBtn.click();
-        if (pointKey === "preference.*") {
-          var prefCard = content.querySelector("[data-settings-prompt-card]");
-          if (prefCard) return prefCard;
+        if (pointKey === "preference.*" || pointKey === "agent.harness_instructions.*") {
+          var promptCard = Array.from(content.querySelectorAll("[data-settings-prompt-card]")).find(function (node) {
+            return node.dataset.settingsPromptCard === pointKey;
+          });
+          if (promptCard) return promptCard;
         }
       }
       if (allowSwitch && item.key === "dashboard.companion_soul_dir") {

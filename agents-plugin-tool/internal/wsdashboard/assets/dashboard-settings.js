@@ -770,6 +770,17 @@ var wsSettingsChoiceLabels = {
 
   var legacyNoticeModule = null;
   var legacyNoticeHost = view.querySelector("[data-settings-legacy-notice]");
+  var harnessInstructionsModule = null;
+  var harnessInstructionsHandle = null;
+  function teardownHarnessInstructions() {
+    if (harnessInstructionsHandle) {
+      harnessInstructionsHandle.destroy();
+      harnessInstructionsHandle = null;
+    }
+  }
+  function refreshHarnessInstructionsAfterTransfer() {
+    return harnessInstructionsHandle ? harnessInstructionsHandle.refresh(true) : false;
+  }
   async function reloadSnapshot() {
     var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
     if (!Array.isArray(loaded.entries)) throw new Error();
@@ -810,6 +821,7 @@ var wsSettingsChoiceLabels = {
     }
     if (searchUI.query()) {
       preferenceEditor = null;
+      teardownHarnessInstructions();
       searchUI.renderResults();
       return;
     }
@@ -817,6 +829,7 @@ var wsSettingsChoiceLabels = {
     if (activeSection === "appearance" && appearancePanel) {
       if (!appearancePanel.element.isConnected) {
         preferenceEditor = null;
+        teardownHarnessInstructions();
         content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("appearance")),
           el("p", "", tr(sectionNotes.appearance))), appearancePanel.element);
       }
@@ -827,6 +840,7 @@ var wsSettingsChoiceLabels = {
     if (activeSection === "account") {
       if (!account.panel.isConnected) {
         preferenceEditor = null;
+        teardownHarnessInstructions();
         content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("account")),
           el("p", "", tr(sectionNotes.account))), account.panel);
       }
@@ -836,6 +850,7 @@ var wsSettingsChoiceLabels = {
     if (activeSection === "voice" && voice && voicePanel) {
       if (!voicePanel.isConnected) {
         preferenceEditor = null;
+        teardownHarnessInstructions();
         content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("voice")),
           el("p", "", tr(sectionNotes.voice))), voicePanel);
       }
@@ -845,6 +860,7 @@ var wsSettingsChoiceLabels = {
     if (activeSection === "extensions" && extensionsPanel) {
       if (!extensionsPanel.element.isConnected) {
         preferenceEditor = null;
+        teardownHarnessInstructions();
         content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("extensions")),
           el("p", "", tr(sectionNotes.extensions))), extensionsPanel.element);
         extensionsPanel.refresh();
@@ -852,6 +868,7 @@ var wsSettingsChoiceLabels = {
       return;
     }
     preferenceEditor = null;
+    teardownHarnessInstructions();
     content.replaceChildren();
     if (!snapshot) {
       var note = el("p", "info-note", failure ? rows.statusText(failure) : tr("js.settings.loading"));
@@ -948,10 +965,66 @@ var wsSettingsChoiceLabels = {
       });
       if (preferenceEditor) list.append(preferenceEditor.card);
     }
+    if (activeSection === "prompts") {
+      var showHarnessInstructions = filter === "all" ||
+        (filter === "editable" && scope === "global") ||
+        (filter === "overridden" && entries.some(function (entry) {
+          return entry.key.startsWith("agent.harness_instructions.") && rows.selected(entry) !== undefined;
+        }));
+      if (showHarnessInstructions) {
+        var hiCard = el("section", "settings-harness-instructions");
+        hiCard.dataset.settingsPromptCard = "agent.harness_instructions.*";
+        hiCard.dataset.configKey = "agent.harness_instructions.*";
+        hiCard.append(el("p", "hi-status-note", tr("js.settings.harness_instructions.loading")));
+        list.append(hiCard);
+        var hiUrl = view.dataset.settingsHarnessInstructionsModule;
+        if (hiUrl) {
+          var hiScope = scope;
+          Promise.resolve(harnessInstructionsModule || import(hiUrl)).then(function (mod) {
+            harnessInstructionsModule = mod;
+            if (!hiCard.isConnected) return;
+            teardownHarnessInstructions();
+            harnessInstructionsHandle = mod.mountHarnessInstructionsSettings({
+              host: hiCard,
+              scope: hiScope,
+              tr: tr,
+              request: request,
+              statusText: rows.statusText,
+              onEditGlobal: function () {
+                var href = scopeHref("global");
+                navigate(href + (href.includes("?") ? "&" : "?") + "prompt=" + encodeURIComponent("agent.harness_instructions.*"));
+              },
+              onChanged: function () {
+                void request("/api/config/snapshot" + (query.size ? "?" + query.toString() : "")).then(function (loaded) {
+                  if (!Array.isArray(loaded.entries)) return;
+                  snapshot = loaded;
+                  renderCounts();
+                  if (extension.onMutate) {
+                    extension.onMutate({
+                      section: activeSection,
+                      list: content.querySelector(".klist"),
+                      entries: sectionEntries(activeSection),
+                      bucketState: rows.bucketState,
+                      bucketTitle: rows.bucketTitle
+                    });
+                  }
+                }).catch(function () {});
+              }
+            });
+          }).catch(function () {
+            if (!hiCard.isConnected) return;
+            var err = el("p", "hi-status-note err", tr("js.settings.harness_instructions.load_failed"));
+            err.setAttribute("role", "alert");
+            hiCard.replaceChildren(err);
+          });
+        }
+      }
+    }
     var grouper = searchUI.createGrouper(list);
     var cmpMounted = false;
     for (var spec of catalog) {
       if (spec.section !== (activeSection === "adapters" ? adapter : activeSection)) continue;
+      if (spec.control === "harness_instructions") continue;
       for (var [key, listRows] of byKey) {
         if (specFor(key) !== spec) continue;
         if (preferences && preferences.replaces(key, listRows)) continue;
@@ -1013,7 +1086,8 @@ var wsSettingsChoiceLabels = {
       if (selection.context.session && wt === selection.context.worktree) params.set("session", selection.context.session);
       return request("/api/config/snapshot?" + params);
     }));
-    var drafts = graphConflicts.some(Boolean) ||
+    var hiDraftConflict = typeof refreshHarnessInstructionsAfterTransfer === "function" ? await refreshHarnessInstructionsAfterTransfer() : false;
+    var drafts = hiDraftConflict || graphConflicts.some(Boolean) ||
       Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
       !!(extension.operations && extension.operations(selection).length);
     var current = loaded.find(function (item) { return item.scope === scope; });
@@ -1073,7 +1147,8 @@ var wsSettingsChoiceLabels = {
     if (event.target && event.target.matches && event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
   });
   function hasUnsavedDrafts() {
-    return Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
+    return Boolean(harnessInstructionsHandle && harnessInstructionsHandle.hasDrafts()) ||
+      Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
       Array.from(content.querySelectorAll(".save-btn")).some(function (btn) { return !btn.disabled; }) ||
       !!(extension.operations && extension.operations(selection).length);
   }
@@ -1106,6 +1181,7 @@ var wsSettingsChoiceLabels = {
     renderHeader();
     renderSections();
     renderContent();
+    window.addEventListener("pagehide", teardownHarnessInstructions);
     if (extensionsPanel && typeof extensionsPanel.destroy === "function") {
       window.addEventListener("pagehide", function () {
         extensionsPanel.destroy();

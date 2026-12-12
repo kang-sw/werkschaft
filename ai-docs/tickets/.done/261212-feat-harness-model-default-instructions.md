@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a8862bcdaeb854f7
 sage-review-completeness-reviewed: a8862bcdaeb854f7
+completed: 2026-12-12
 ---
 
 # Add harness defaults and exact harness-model instructions
@@ -96,3 +97,25 @@ Expose the two levels, their effective values and global controls in Settings. I
 - Applied state: an older-daemon relaunch (new holder), a Record rewritten without the member, and a daemon restart over a holderless stamp each read as unknown. This includes sessions whose effective text is disabled or empty. Only a setup by this version makes the state current.
 - Codex resume: either a recorded probe shows that re-sent developerInstructions replace earlier ones, or a resumed session stays pending until thread start. Attach and native compaction never clear the pending state.
 - Round-trip custom text and disabled entries through settings transfer without exporting packaged defaults. Record versions and source lines for older reads and unrelated writes, and verify the new version recovers all values on reopen.
+
+### Result (4513fcd836) - 2026-12-12
+
+Landed on `impl/develop/onyx-shell-zoom`, range `522f517ad3..4513fcd836`. Paths below are relative to `agents-plugin-tool/`.
+
+- Storage (`internal/wsconfig/harness_instructions.go`): global-only `structured_overrides` family `agent.harness_instructions.<harness>` with the shape in (51). Exact harness and exact model lookup, with no alias matching and no bucketed fallback. Each edit changes one field and leaves sibling fields and models untouched. Reset deletes the field, and an object left empty deletes the key. Only the Codex harness level ships seed text, as a Go-side reset target; exports never include it. `GlobalOnly` and `DefaultScope` recognise the whole prefix. `ListStructured` ignores narrower layers for the family. The generic `SetStructuredIf`/`UnsetStructuredIf` and `config.tune` refuse the family. Parsed values are cached on the global config snapshot, so repeated status reads do not reparse; the cache resets with each new snapshot (8995f5ead5).
+- Transfer (`internal/wsconfigservice/transfer.go`): export takes only stored global values, and import merges per field and per model. Preview and apply refuse duplicate source identities and project-scope sources in the same way. The family is classified as prompts/portable.
+- Composition (`internal/wsagent`): the harness part and the harness-plus-model part form their own slot. For workers it comes after system text, profile instructions and worker notes, and before the ws session-key part. For leads it goes in `composeLeadInstructionsWithBytes`. This applies to every registered backend, including extensions, with no harness-name branches. `hostedAsyncWaitGuidance` is unchanged. The stale `writePiLeadBridge` comment is corrected.
+- Applied state: optional Record member `harness_instructions_applied` holding harness, model, both fingerprints, `holder_id` and `daemon_instance`. The daemon-instance value is a crypto/rand nonce minted in `NewRunner`.
+  - A setup counts only when it is not an attach and is either a fresh launch or a resume on a backend that sets `LifecyclePolicy.ResumeReappliesInstructions`: claude, pi-rpc and werk do; codex, agy and extensions do not. No Codex re-send probe was recorded, so Codex resume stays pending until the next thread start. Attach and native compaction never count.
+  - Status is current, pending (naming the stale harness and/or model level, plus `applied_model`) or unknown, and is derived only for live procs. A Settings edit or import calls `HarnessInstructionsChanged()`, which republishes live sessions.
+- UI: a Settings editor module (`frontend/src/settings-harness-instructions.ts`) shows effective and shipped values, edits, disables or resets one level at a time, and adds exact model entries. Outside global scope it is read-only with an Edit-in-Global link. Session views carry a server-rendered pending/unknown chip in `#r-head .tph-chips`; the session page-cache stamp changes with the status, so the chip updates over SSE without a reload. New strings exist in all 11 locales.
+- Compatibility: `ai-docs/manuals/release-compatibility.md` row 51 grades T0 (patch-safe) for both shared surfaces across v0.55.0–v0.55.6, with old-read, old-unrelated-rewrite and new-reopen citations per tag group. A stale, dropped or foreign-instance stamp reads as unknown.
+- Verification on w5090 at `4513fcd836` (earlier runs at `dc88bb9580`):
+  - Frontend build and check, package-asset generation and `--check`, `go build ./...` and `go vet` of the touched packages pass with 0 warnings. `npm run --prefix frontend verify` passes 3196/3196.
+  - `go test -race` passes for `./internal/wsagent` and `./internal/wsconfig` (wsconfig was rerun after w5090 inotify exhaustion, 123/128 instances, had caused watcher-health tests to fail at both base and head), `./internal/wsconfigservice` and `./internal/wsi18n`. `go test -race ./cmd/ws-mcp -run 'Runner|Dashboard|Config|Settings|Harness'` passes.
+  - The `wsdashboard` filter `HarnessInstructions|SessionStamp|Settings|Config|Page` passes. Browser-tagged `TestHarnessInstructionsUIBrowser`, `TestSettingsTransferHooks` and `TestFrontendSettingsSearch` pass.
+  - Failures that also occur at base `522f517ad3`, with identical messages, and are left untouched: `internal/mcp` `TestToolCatalogTiersAndBudget` (30011 > 30000 bytes); `wsdashboard` `TestAudit{LiveRingCutAndStaleCursors,CaptureKeepsUpDuringALongSearch,SessionSeenDoesNotPreloadRings}`; and 12 browser Settings and Companion tests (`TestSettingsProductionBrowser` 55 !== 31, `TestSettingsIAReorgBrowser` '16' !== '11', and others).
+- Review: lite correctness review clean, with one Minor (`__proto__` model ID) fixed in 8995f5ead5. Performance review: one Important (status-path reparse) fixed in 8995f5ead5.
+- Not covered by a dedicated deterministic test:
+  - Notification-driven continuation with real child report ordering. The shipped Codex text is static and composition-tested.
+  - A live model switch while background work is active. `TestHarnessInstructionsLiveSwitchAndNotify` covers the switch, pending state and republish without a restart, but without concurrent background jobs.
