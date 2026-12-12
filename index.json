@@ -407,7 +407,17 @@
       "registered_at": "2026-12-12T15:12:56Z"
     },
     "261213-feat-chat-panel-per-call-ring-and-chronological-stream": {
-      "registered_at": "2026-12-12T22:46:46Z"
+      "registered_at": "2026-12-12T22:46:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T22:49:30Z",
+        "impl": {
+          "branch": "impl/develop/glue-both-runny"
+        }
+      }
     },
     "261213-feat-companion-knock-gaze-and-live-parity": {
       "registered_at": "2026-12-12T22:39:03Z",
