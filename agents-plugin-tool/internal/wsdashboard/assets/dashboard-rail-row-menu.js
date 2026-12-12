@@ -197,7 +197,12 @@
           colAct.appendChild(P.sess.life);
         }
         P.sess.open(id);
-      } else if (P.sess) P.sess.close();
+      } else {
+        if (P.sess) P.sess.close();
+        // A CLI lead's "can request sessions" switch (dashboard-session-hire.js).
+        var gen = P.gen;
+        if (typeof hireMenuItem === "function") hireMenuItem(function (icon, text, fn) { return item(list, icon, text, fn); }, id, function () { return P.gen === gen && P.rid === id; });
+      }
       idDraw(id, row);
     };
     P.remoteSync = function () {

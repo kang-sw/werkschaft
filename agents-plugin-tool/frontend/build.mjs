@@ -90,6 +90,7 @@ function pruneStale(entries) {
   keep.add("files-sort-group-classic.mjs");
   keep.add("hud-exec-badges-classic.mjs");
   keep.add("bundle-badge-classic.mjs");
+  keep.add("session-hire-model-classic.mjs");
   keep.add("hud-card-classic.mjs");
   keep.add("card-scroll-store-classic.mjs");
   keep.add("companion-launcher-classic.mjs");
@@ -150,7 +151,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
+const inlined = ["session-hire-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -285,6 +286,15 @@ const bundleBadgeOptions = {
   globalName: "window.WsBundleBadge",
 };
 
+// Hire approval queue model (ordering, countdowns, prefill, request bodies)
+// for the dashboard hire approval UI, as a classic global.
+const sessionHireModelOptions = {
+  ...options,
+  entryPoints: { "session-hire-model-classic": path.join(srcDir, "session-hire-model.ts") },
+  format: "iife",
+  globalName: "window.WsSessionHireModel",
+};
+
 // Draggable floating Companion Messenger launcher geometry, storage and drag
 // controller, consumed ahead of dashboard-companion-messenger-host.js.
 const companionLauncherOptions = {
@@ -330,6 +340,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(hudCardOptions)).watch();
     await (await esbuild.context(cardScrollStoreOptions)).watch();
     await (await esbuild.context(bundleBadgeOptions)).watch();
+    await (await esbuild.context(sessionHireModelOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
@@ -357,6 +368,7 @@ if (args.has("--watch")) {
     cardScrollStoreOptions,
     bundleBadgeOptions,
     companionLauncherOptions,
+    sessionHireModelOptions,
   ];
   for (const buildOptions of secondaryBuilds) {
     await esbuild.build(buildOptions);

@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c62feac214d063fb
 sage-review-design-reviewed: c62feac214d063fb
+completed: 2026-12-13
 ---
 
 # Owner-approved nonblocking hosted-session hiring
@@ -551,6 +552,46 @@ provider/service checks. These were outside Phase 1 or prohibited by the caller.
     arrival flow (chip, badge, toast, queue) against the two mockups in
     `ai-docs/tickets/assets/261115-feat-ws-session-hire-approval/`, rendered the same way.
 
+### Result (7189612eef) - 2026-12-13
+
+Phase 2 landed in `e4cad58b19`, `b9a71ec20d`, `10a49ea671` and the review repair `7189612eef`.
+
+- Rail data (server-rendered, presentation only): `RailRow.HireOn`, `HireLock` (`nested`/`hired`/`ended`, the same rule as the flag route's refusal) and `HirePending` come from memory. A dedicated pending index is refreshed only after a successful proposal save or a good read; the rail render path takes no `hireMu` and reads no proposal file. The row shows an icon root chip, a `.d-hire-chip` count button, and pending ghost rows placed first inside the requester's single children box. The shell topbar carries the static `#d-hire-badge` mount. `GET /s/<rid>/hiring` adds a response-only `locked` field (T0 additive; never persisted).
+- Client: the pure model is `frontend/src/session-hire-model.ts`, built as the classic `session-hire-model-classic.mjs` (`window.WsSessionHireModel`) in the mention bundle. DOM glue is the classic fragment `dashboard-session-hire.{js,css}`, placed after `dashboard-tier-picker.js`. It covers the arrival toast (newly seen ids only, 8 s, never takes focus), the badge (distinct pending ids), one oldest-first queue opened from the badge or a chip, and the approval modal with a pager. The modal shows the requester, reason, recovery context collapsed with a character count, the harness segment plus `leadRows` model/mode/effort prefilled from the request (owner edits win; a requested/changed hint), label, the requester's worktree read-only, expiry countdown, reject reason, Reject and Approve & create. The rail-row capture shows the requester's id where it has no label. Requests go to the Phase 1 trusted routes through same-origin `tkFetch`. Close is inert while a decision is in flight. `dashboard-new-session.js` is reused read-only, not refactored.
+- Root toggle: one helper mounted as a card in the hosted session menu (`dashboard-lead-menu.js`) and as a menu item on CLI lead rows (`dashboard-rail-row-menu.js`). It is disabled with a localized reason when nested, hired or ended.
+- i18n: `rail.hire.*` and 46 `js.hire.*` keys in all 11 locales.
+- Review (lite: correctness plus performance) found one Important issue: ghost rows formed a second children box, which broke rail collapse, drag and first-child logic. It is fixed in `7189612eef`, with `TestHiringRailGhostsShareChildrenBox`. Also fixed: the root chip clipping, the result lost when the modal closed mid-request, `hiringMu` held across per-row work, the pending index advancing before a failed save, and the row lookup.
+
+Verification from `agents-plugin-tool/` (`GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local`), all passing:
+
+```text
+go build ./... ; go vet ./internal/wsdashboard
+go test ./internal/wsdashboard -run 'SessionHire|TestHiring|TestRailScript$|TestRailRow|TestRailLayout|Asset|Pages|Template|Rail' -count=1
+go test ./internal/wsi18n -count=1
+(cd frontend && node build.mjs --install && npm run verify)   # 3195 pass, 0 fail
+node --test internal/wsdashboard/frontend-session-hire.test.js # 18+ pass; mutation-checked
+node --test frontend-{rail-layout,rail-row-signals,rail-scrollbar,interaction,choices-refresh}.test.js
+go test -tags browser -run TestSessionHireCaptureBrowser ./internal/wsdashboard  # opt-in headless capture
+```
+
+Visual comparison (headless Playwright capture against the in-process fixture daemon; the mockups were rendered at their declared sizes):
+
+- compared live-a-arrival vs arrival-flow A: match.
+- compared live-b-queue vs arrival-flow B: match.
+- compared live-c-modal (dark and light) vs approval-modal / arrival-flow C: match.
+- compared live-d-toggle enabled and locked vs the approval-modal settings inset: match.
+
+Intentional deviations: dashboard dark tokens and IDE shell chrome, supported harness names instead of the mockups' Pi, an icon root chip, and model/mode/effort stacked as `leadRows` rows. The worktree stays read-only as mocked; whether it becomes editable is the owner's call on the live screen ((951)).
+
+Known pre-existing, unrelated failures, reproduced against the base sources: wsdashboard `TestAuditLiveRingCutAndStaleCursors`, `TestAuditCaptureKeepsUpDuringALongSearch`, `TestAuditSessionSeenDoesNotPreloadRings`, `TestBoardJSONGoldenParity`, and a `TestAuditLiveStoredTruncBody` panic; the node suites `frontend-harness-switch` (1) and `frontend-settings` (3, catalog drift).
+
+Remaining minor items, not fixed:
+
+- The badge and toast come from rail ghost rows, so a request whose requester row is not rendered shows only in the queue.
+- The rail MutationObserver binds once to `#rail`.
+- The queue tick is O(n^2) in the number of pending requests.
+- The captures did not cover the full claude/codex/agy/werk harness segment or a real nested-lock row; the fixture admits one harness and only root rows, so the lock was stubbed.
+
 ### Phase 3: Shipped lead guidance
 
 - Lead-facing guidance in the workflow manual or playbook covers:
@@ -563,3 +604,25 @@ provider/service checks. These were outside Phase 1 or prohibited by the caller.
   Wording stays downstream-neutral and is mirrored to wsflow through
   the existing pipelines. Pi retires per `261123-chore-ws-retire-pi-harness`.
 - Verification: manifest/mirror tests and product-mode playbook checks.
+
+### Result (e2ba405ed2) - 2026-12-13
+
+Phase 3 landed in `e2ba405ed2`. The lead workflow manual (`agents-plugin-wsflow/rsrc/lead-workflow-manual/lead-workflow-manual.md`) gains `### Hiring hosted peers` after `### Peer leads`. It covers:
+
+- when to hire, and that a hired peer cannot hire;
+- the nonblocking request, and the approved/rejected/expired/withdrawn outcome arriving by mail;
+- `recovery_context` written to stand alone after compaction (at most 16 KiB, echoed in the outcome mail);
+- an approved peer as an ordinary top-level session shown under the requester, with no turn reports and no stop/close authority for the requester;
+- `session.roster` for least-loaded allocation, rebalancing when a peer has more than three unstarted items (782);
+- strengths kept in the lead's agenda (788=d).
+
+`wsflow-guide-capabilities-and-flows.md` carries a one-line pointer only. The wording is downstream-neutral and names no Pi.
+
+Verification, all passing:
+
+- `WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc -run TestRegenerateShippedManifest` regenerated `rsrc/manifest.json`.
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py` then `--check`: clean.
+- `go test ./internal/wsrsrc -count=1`: ok.
+- `go test ./internal/mcp -run TestPlaybook -count=1`: ok, including the product-mode `TestPlaybookPrintAgentlessManualKeepsNativeExploration`.
+- `go test ./internal/wsi18n -count=1`: ok.
+- `python3 -m unittest discover agents-plugin-wsflow/tests`: 226 tests OK, 3 skipped.
