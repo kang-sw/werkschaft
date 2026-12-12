@@ -7938,7 +7938,7 @@
   "wb.csr.conflict_dismiss": "닫기",
   "js.settings.hinstr.title": "하네스 기본 지침",
   "js.settings.hinstr.global_only": "글로벌 전용",
-  "js.settings.hinstr.description": "하네스의 모든 리드와 워커에 추가되고, 이어서 특정 모델을 실행하는 세션에 추가되는 텍스트입니다. 각 수준은 따로 편집, 비활성화, 재설정됩니다.",
+  "js.settings.hinstr.description": "하네스의 모든 리드와 워커에게 먼저 하네스 지침이 추가됩니다. 이어서 정확히 이 모델의 지침이 추가됩니다. 각 수준은 따로 편집, 비활성화, 재설정할 수 있습니다.",
   "js.settings.hinstr.global_note": "이 지침은 {0} 레이어에만 저장되며 모든 프로젝트에 적용됩니다. 이 화면은 읽기 전용입니다.",
   "js.settings.hinstr.open_global": "{0}에서 편집",
   "js.settings.hinstr.model_id_invalid": "ASCII 영문자, 숫자, 문장 부호 . _ : / [ ] ~ - 로 1–128자를 사용하세요.",

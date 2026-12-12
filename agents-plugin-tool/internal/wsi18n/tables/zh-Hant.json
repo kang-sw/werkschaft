@@ -7938,7 +7938,7 @@
   "wb.csr.conflict_dismiss": "關閉",
   "js.settings.hinstr.title": "Harness 預設指示",
   "js.settings.hinstr.global_only": "僅全域",
-  "js.settings.hinstr.description": "新增到某個 harness 上所有主導與工作者的文字，接著再新增到執行某個確切模型的工作階段。每個層級可分別編輯、停用或重設。",
+  "js.settings.hinstr.description": "所有主導與工作者會先接收 harness 指示，接著接收該確切模型的指示。每個層級可分別編輯、停用或重設。",
   "js.settings.hinstr.global_note": "這些指示僅儲存在 {0} 層，並適用於所有專案。此檢視為唯讀。",
   "js.settings.hinstr.open_global": "在 {0} 中編輯",
   "js.settings.hinstr.model_id_invalid": "請使用 1–128 個 ASCII 字元：字母、數字及標點 . _ : / [ ] ~ -",

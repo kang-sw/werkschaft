@@ -7938,7 +7938,7 @@
   "wb.csr.conflict_dismiss": "关闭",
   "js.settings.hinstr.title": "Harness 默认指令",
   "js.settings.hinstr.global_only": "仅全局",
-  "js.settings.hinstr.description": "添加到某个 harness 上所有主导与工作者的文本，随后再添加到运行某个确切模型的会话。每个级别可单独编辑、停用或重置。",
+  "js.settings.hinstr.description": "所有主导与工作者会先接收 harness 指令，随后接收该确切模型的指令。每个级别可单独编辑、停用或重置。",
   "js.settings.hinstr.global_note": "这些指令仅保存在 {0} 层，并适用于所有项目。此视图为只读。",
   "js.settings.hinstr.open_global": "在 {0} 中编辑",
   "js.settings.hinstr.model_id_invalid": "请使用 1–128 个 ASCII 字符：字母、数字及标点 . _ : / [ ] ~ -",

@@ -7938,7 +7938,7 @@
   "wb.csr.conflict_dismiss": "閉じる",
   "js.settings.hinstr.title": "ハーネス既定の指示",
   "js.settings.hinstr.global_only": "グローバルのみ",
-  "js.settings.hinstr.description": "ハーネス上のすべてのリードとワーカーに追加され、続いて特定のモデルを実行するセッションに追加されるテキストです。各レベルは個別に編集、無効化、リセットできます。",
+  "js.settings.hinstr.description": "すべてのリードとワーカーには、まずハーネスの指示が追加されます。続いて、その正確なモデルの指示が追加されます。各レベルは個別に編集、無効化、リセットできます。",
   "js.settings.hinstr.global_note": "この指示は {0} レイヤーにのみ保存され、すべてのプロジェクトに適用されます。この表示は読み取り専用です。",
   "js.settings.hinstr.open_global": "{0} で編集",
   "js.settings.hinstr.model_id_invalid": "1～128 文字の ASCII 英字、数字、記号 . _ : / [ ] ~ - のみ使用できます。",
