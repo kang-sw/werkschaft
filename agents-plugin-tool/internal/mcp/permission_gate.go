@@ -56,11 +56,25 @@ func (s *Server) readOnlyChildSafeRefusal(name string) string {
 	if isWebResearchTool(name) && s.webResearchBackend() {
 		return ""
 	}
+	if s.immutableReadOnlyWorker() {
+		switch name {
+		case "exec.run", "exec.shell", "exec.list", "exec.tail", "exec.stop":
+			return ""
+		}
+	}
 	if s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, name) &&
 		!(isFSWriteTool(name) && s.scratchWritesAdmitted()) {
 		return name + ": permission denied: read-only ws/do calls require ChildSafeWSTools"
 	}
 	return ""
+}
+
+// immutableReadOnlyWorker shares the direct checked-exec authority distinction.
+// Live leads and workers whose authority changed must never inherit this exemption.
+func (s *Server) immutableReadOnlyWorker() bool {
+	return s.fileWrites != nil && !s.fileWrites.LiveAuthority &&
+		s.fileWrites.Authority == wsfs.AuthorityReadOnly &&
+		s.fileWrites.AuthorityForCall() == wsfs.AuthorityReadOnly
 }
 
 // readOnlyRefusedExecForm reports an exec launch form a read-only worker
@@ -91,9 +105,7 @@ func (s *Server) refuseBoundReadOnlyExec(tool string) bool {
 	// exec parity (exec.run and shell-free exec.shell checked by execjob;
 	// unchecked forms refused by readOnlyRefusedExecForm). Read-only
 	// leads (LiveAuthority) and downgraded/revoked workers stay fail-closed.
-	if s.fileWrites != nil && !s.fileWrites.LiveAuthority &&
-		s.fileWrites.Authority == wsfs.AuthorityReadOnly &&
-		s.fileWrites.AuthorityForCall() == wsfs.AuthorityReadOnly {
+	if s.immutableReadOnlyWorker() {
 		return false
 	}
 	backend := s.execCutover
