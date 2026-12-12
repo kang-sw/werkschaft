@@ -106,6 +106,14 @@ func FormatLockHolderMeta(lockPath string) string {
 		return ""
 	}
 	out := fmt.Sprintf("last_observed_holder={pid=%d operation=%q acquired_at=%q", meta.PID, meta.Operation, meta.AcquiredAt)
+	out += fmt.Sprintf(" pid_status=%s (best-effort)", lockPIDStatus(meta.PID))
+	if acquired, err := time.Parse(time.RFC3339Nano, meta.AcquiredAt); err == nil {
+		held := time.Since(acquired)
+		if held < 0 {
+			held = 0
+		}
+		out += fmt.Sprintf(" held_for=%s", held.Round(time.Second))
+	}
 	if meta.SessionKey != "" {
 		out += fmt.Sprintf(" session_key=%q", meta.SessionKey)
 	}

@@ -461,14 +461,16 @@ func TestPageCacheDelayedReaderAfterInvalidationCannotRepublish(t *testing.T) {
 		}
 	})
 
-	// 4) Direct cacheSegment rejection when gen moved, busy, or closed.
+	// 4) RAW publication fences reject stale/busy readers; immutable archives
+	// remain cacheable across live writer changes. Close rejects both.
 	t.Run("stale_cacheSegment_fences", func(t *testing.T) {
 		s := windowStore(t)
 		mustAppend(t, s, sourced("sess", 1, wsaudit.KindToolResult))
 		flush(t, s)
+		windowUnload(t, s)
 		info := s.sessions["sess"]
 		gen := info.gen.Load()
-		key := pageSegmentKey{info: info, id: segmentIdentity{dir: "sess", seq: 1, seal: 1}, name: "a.jsonl.gz"}
+		key := pageSegmentKey{info: info, id: segmentIdentity{dir: "sess", seq: 1, seal: 1}, raw: true}
 
 		s.cacheSegment(key, &pageSegment{bytes: 1024}, gen-1)
 		if s.cachedSegment(key) != nil {
@@ -482,11 +484,21 @@ func TestPageCacheDelayedReaderAfterInvalidationCannotRepublish(t *testing.T) {
 			t.Fatal("cacheSegment published while busy")
 		}
 
+		archiveKey := key
+		archiveKey.raw, archiveKey.name = false, "a.jsonl.gz"
+		end = info.changing()
+		s.cacheSegment(archiveKey, &pageSegment{bytes: 1024}, gen-1)
+		end()
+		if s.cachedSegment(archiveKey) == nil {
+			t.Fatal("cacheSegment rejected immutable archive across live writer changes")
+		}
+
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
 		s.cacheSegment(key, &pageSegment{bytes: 1024}, info.gen.Load())
-		if s.cachedSegment(key) != nil {
+		s.cacheSegment(archiveKey, &pageSegment{bytes: 1024}, info.gen.Load())
+		if s.cachedSegment(key) != nil || s.cachedSegment(archiveKey) != nil {
 			t.Fatal("cacheSegment published after Close")
 		}
 	})

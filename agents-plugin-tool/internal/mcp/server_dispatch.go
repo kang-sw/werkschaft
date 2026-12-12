@@ -317,6 +317,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.convAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	ctx = withToolCallContext(ctx, params.Name, params.Arguments)
 	if !opts.preflight {
 		// Scripts enforce the complete schema; direct calls retain handler-guided
 		// validation and metadata harvesting for backward compatibility.

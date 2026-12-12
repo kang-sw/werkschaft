@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -156,7 +157,11 @@ func TestDarwinEmptySnapshotRetriesBackOffAndRemainBounded(t *testing.T) {
 				if calls%2 == 0 && (persistent || calls == 2) {
 					return nil, nil
 				}
-				return []unix.KinfoProc{*kp}, nil
+				copy := *kp
+				if persistent {
+					copy.Proc.P_starttime.Usec += int32(calls)
+				}
+				return []unix.KinfoProc{copy}, nil
 			}
 			backoff := func(_ context.Context, attempt int) error {
 				if attempt != pauses || calls != 2*(pauses+1) {
@@ -206,5 +211,117 @@ func TestDarwinEmptySnapshotCancellationAtRetryAdmission(t *testing.T) {
 	_, err = darwinSessionMembersWith(ctx, -1, 0, nil, true, snapshot, backoff)
 	if !errors.Is(err, context.Canceled) || calls != 2 || pauses != 1 {
 		t.Fatalf("err=%v snapshots=%d pauses=%d", err, calls, pauses)
+	}
+}
+
+func fakeDarwinProc(pid int, start int32) unix.KinfoProc {
+	var kp unix.KinfoProc
+	kp.Proc.P_pid = int32(pid)
+	kp.Proc.P_starttime.Sec = 1
+	kp.Proc.P_starttime.Usec = start
+	kp.Proc.P_stat = 1
+	kp.Eproc.Pcred.P_ruid = uint32(os.Getuid())
+	kp.Eproc.Ucred.Uid = uint32(os.Geteuid())
+	return kp
+}
+
+func TestDarwinVerifiedNonmembersConverge(t *testing.T) {
+	for _, mode := range []string{"exit", "reuse", "member"} {
+		t.Run(mode, func(t *testing.T) {
+			calls, queries, pauses := 0, 0, 0
+			snapshot := func() ([]unix.KinfoProc, error) {
+				calls++
+				good := fakeDarwinProc(20, 1)
+				// S1/S2 verify pid 20 while a fresh pid 30 appears and vanishes.
+				if calls == 1 || calls == 2 {
+					return []unix.KinfoProc{good, fakeDarwinProc(30, int32(calls))}, nil
+				}
+				if calls == 3 {
+					if mode != "exit" {
+						good = fakeDarwinProc(20, 2)
+					}
+					return []unix.KinfoProc{good}, nil
+				}
+				return nil, nil
+			}
+			getsid := func(pid int) (int, error) {
+				queries++
+				if mode == "member" && calls == 3 && pid == 20 {
+					return 10, nil
+				}
+				return 9, nil
+			}
+			w := &unixProofWindow{}
+			members, err := darwinSessionWindow(context.Background(), 10, 1, nil, true, w, snapshot, getsid, func(context.Context, int) error { pauses++; return nil }, time.Now)
+			if mode == "member" {
+				if err != nil || len(members) != 1 || !w.memberSeen {
+					t.Fatalf("members=%v err=%v w=%+v", members, err, w)
+				}
+				return
+			}
+			// Reused pid20 was checked fresh but vanished from S2: one more retry.
+			wantCalls, wantQueries := 4, 3
+			if mode == "reuse" {
+				wantCalls, wantQueries = 6, 4
+			}
+			if err != nil || len(members) != 0 || calls != wantCalls || queries != wantQueries || pauses != calls/2-1 || w.memberSeen {
+				t.Fatalf("members=%v err=%v calls=%d queries=%d pauses=%d w=%+v", members, err, calls, queries, pauses, w)
+			}
+		})
+	}
+}
+
+func TestDarwinS2ChurnMemberEvidence(t *testing.T) {
+	for _, kind := range []string{"vanish", "leader", "pgrp", "tracked", "session"} {
+		t.Run(kind, func(t *testing.T) {
+			calls := 0
+			tracked := map[int]uint64{20: darwinStartTime(fakeDarwinProc(20, 1).Proc.P_starttime)}
+			if kind != "tracked" {
+				tracked = nil
+			}
+			snapshot := func() ([]unix.KinfoProc, error) {
+				calls++
+				if calls%2 == 1 {
+					return nil, nil
+				}
+				kp := fakeDarwinProc(20, 1)
+				if kind == "leader" {
+					kp = fakeDarwinProc(10, 0)
+				}
+				if kind == "pgrp" {
+					kp.Eproc.Pgid = 10
+				}
+				return []unix.KinfoProc{kp}, nil
+			}
+			getsid := func(int) (int, error) {
+				if kind == "vanish" {
+					return 0, unix.ESRCH
+				}
+				return 10, nil
+			}
+			w := &unixProofWindow{}
+			_, err := darwinSessionWindow(context.Background(), 10, 1_000_000, tracked, true, w, snapshot, getsid, func(context.Context, int) error { return nil }, time.Now)
+			if err != errUnstableSnapshot || w.memberSeen != (kind != "vanish") || w.attempts != darwinMaxEmptySnapshotRetries {
+				t.Fatalf("err=%v w=%+v", err, w)
+			}
+		})
+	}
+}
+
+func TestDarwinSnapshotDrainBudget(t *testing.T) {
+	now := time.Unix(100, 0)
+	ctx := proofDeadlineContext{Context: context.Background(), end: now.Add(3 * time.Second)}
+	snapshot := func() ([]unix.KinfoProc, error) {
+		now = now.Add(700 * time.Millisecond)
+		return []unix.KinfoProc{fakeDarwinProc(20, 1)}, nil
+	}
+	d := &darwinDomain{dead: true, kq: -1}
+	d.scan = func(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
+		return darwinSessionWindow(ctx, 10, 1, nil, true, w, snapshot, func(int) (int, error) { return 0, unix.ESRCH }, func(_ context.Context, attempt int) error { now = now.Add(unixFenceDelay(attempt)); return nil }, func() time.Time { return now })
+	}
+	var churn *ProofChurnError
+	err := d.Fence(ctx)
+	if !errors.As(err, &churn) || churn.Attempts != 4 || !now.Before(ctx.end) || ctx.Err() != nil {
+		t.Fatalf("err=%v now=%v", err, now)
 	}
 }

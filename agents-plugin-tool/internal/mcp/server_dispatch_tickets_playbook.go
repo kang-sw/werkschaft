@@ -264,7 +264,14 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 	if !found {
 		return toolTextResponse(id, "review ledger has no entry yet; call review.marker(bootstrap: true) to establish a baseline\n", nil)
 	}
-	return toolTextResponse(id, fmt.Sprintf("review ledger latest entry: %s..%s: %s%s\n", entry.Base, entry.Head, entry.Verdict, reviewRefSuffix(entry.Ref)), nil)
+	text := fmt.Sprintf("review ledger latest entry: %s..%s: %s%s\n", entry.Base, entry.Head, entry.Verdict, reviewRefSuffix(entry.Ref))
+	if !s.rootIsPlain(root) {
+		key, _ := args["session_key"].(string)
+		if advisory := s.reviewMarkerWatermarkNudge(root, key); advisory != "" {
+			text += "review-watermark: " + advisory + "\n"
+		}
+	}
+	return toolTextResponse(id, text, nil)
 }
 
 func (s *Server) handleReviewStamp(id json.RawMessage, args, meta map[string]any) response {
@@ -279,8 +286,16 @@ func (s *Server) handleReviewStamp(id json.RawMessage, args, meta map[string]any
 	head, _ := args["head"].(string)
 	verdict, _ := args["verdict"].(string)
 	ref, _ := args["ref"].(string)
-	if err := wsreview.Append(root, wsreview.Entry{Base: base, Head: head, Verdict: verdict, Ref: ref}); err != nil {
+	entry := wsreview.Entry{Base: base, Head: head, Verdict: verdict, Ref: ref}
+	if err := wsreview.ValidateEntry(entry); err != nil {
 		return toolTextResponse(id, "", err)
+	}
+	duplicate, err := wsreview.StampChecked(context.Background(), s.gitRunner(), root, entry)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	if duplicate {
+		return toolTextResponse(id, fmt.Sprintf("review ledger already records %s..%s: %s%s; nothing written\n", base, head, verdict, reviewRefSuffix(ref)), nil)
 	}
 	return toolTextResponse(id, fmt.Sprintf("stamped review ledger: %s..%s: %s%s\n", base, head, verdict, reviewRefSuffix(ref)), nil)
 }

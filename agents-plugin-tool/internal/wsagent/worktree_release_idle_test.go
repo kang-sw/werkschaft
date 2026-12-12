@@ -1,0 +1,183 @@
+package wsagent
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func TestWorktreeReleaseOwnedIdleChildren(t *testing.T) {
+	for _, mode := range []string{"idle", "waiting", "running", "foreign_idle", "foreign_waiting", "mixed_running", "mixed_foreign", "parked"} {
+		t.Run(mode, func(t *testing.T) {
+			h, _ := agentHarness(t, func(o *Options) { o.ParkIdleChildren = mode == "parked" })
+			parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+			key := h.record(parent).WSKey
+			caller := h.holderOf(parent)
+			if mode == "foreign_idle" || mode == "foreign_waiting" {
+				caller = h.leadCaller()
+			}
+			child, proc := h.agentRunning(caller, AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
+			// Put only the child in the checkout; the sublead remains active elsewhere.
+			c := h.runner.conv(parent)
+			outside := canonicalWorktreePath(t.TempDir())
+			c.mu.Lock()
+			c.canonRoot, c.canonCwd = outside, outside
+			c.mu.Unlock()
+			if mode != "running" {
+				proc.reply("done")
+				wstestutil.Wait(t, "child quiet", func() (bool, string) {
+					rec := h.record(child)
+					return rec.LastTurn != nil && !rec.TurnOpen, "turn not settled"
+				})
+				if mode == "waiting" || mode == "foreign_waiting" || mode == "parked" {
+					h.asleep(child)
+				}
+			}
+			if mode == "mixed_running" || mode == "mixed_foreign" {
+				laterCaller := h.holderOf(parent)
+				if mode == "mixed_foreign" {
+					laterCaller = h.leadCaller()
+				}
+				_, _ = h.agentRunning(laterCaller, AgentSpawnRequest{Prompt: "later active occupant", Tier: "small", Authority: "workdir-write"})
+			}
+			if mode == "parked" {
+				wstestutil.Wait(t, "child parked", func() (bool, string) {
+					return h.runner.isParked(child) && !h.runner.residentConv(child), "loop still resident"
+				})
+			}
+			err := h.runner.CloseIdleWorktreeChildren(h.root, key)
+			wantClose := mode == "idle" || mode == "waiting" || mode == "parked"
+			if (err == nil) != wantClose {
+				t.Fatalf("close err=%v want success=%v", err, wantClose)
+			}
+			if wantClose && !proc.isClosed() {
+				t.Fatal("idle child process leaked")
+			}
+			if closed := h.record(child).ClosedAt != ""; closed != wantClose {
+				t.Fatalf("closed=%v want=%v", closed, wantClose)
+			}
+		})
+	}
+}
+
+// releaseIdleFixture leaves a token-bearing parent active outside the checkout
+// and its child quiet within it.
+func releaseIdleFixture(t *testing.T, configure func(*Options)) (*harness, string, string, *fakeProc) {
+	h, _ := agentHarness(t, configure)
+	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+	child, p := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
+	outside := canonicalWorktreePath(t.TempDir())
+	c := h.runner.conv(parent)
+	c.mu.Lock()
+	c.canonRoot, c.canonCwd = outside, outside
+	c.mu.Unlock()
+	p.reply("done")
+	wstestutil.Wait(t, "quiet child", func() (bool, string) {
+		rec := h.record(child)
+		return rec.LastTurn != nil && !rec.TurnOpen, "turn not settled"
+	})
+	return h, parent, child, p
+}
+
+func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
+	for _, mode := range []string{"idle", "waiting", "running", "foreign"} {
+		t.Run(mode, func(t *testing.T) {
+			h, _, child, p := releaseIdleFixture(t, nil)
+			if mode == "waiting" {
+				h.asleep(child)
+			}
+			if mode == "running" {
+				if _, err := h.runner.Send(child, "wake"); err != nil {
+					t.Fatal(err)
+				}
+				p.nextSent(t)
+			}
+			if mode == "foreign" {
+				// A different live token holder is not this child's ancestor.
+				_, _ = h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "other", Tier: "medium", Authority: "workdir-write"})
+			}
+			token := h.backend.start(0).WSMCP.Env[EnvPiToken]
+			if mode == "foreign" {
+				token = h.backend.start(h.backend.startCount() - 1).WSMCP.Env[EnvPiToken]
+			}
+			if token == "" {
+				t.Fatal("missing fixture token")
+			}
+			body, _ := json.Marshal(map[string]any{"worktree": h.root, "close_owned_idle": true})
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:12345"+RoutePrefix+"/"+tokenRoute+"/worktree.children", bytes.NewReader(body))
+			req.RemoteAddr = "127.0.0.1:12345"
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			h.runner.Handler().ServeHTTP(response, req)
+			var answer struct {
+				ClosedIdle bool `json:"closed_idle"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &answer); response.Code == http.StatusOK && err != nil {
+				t.Fatal(err)
+			}
+			success := mode == "idle" || mode == "waiting"
+			if success {
+				if response.Code != http.StatusOK || !answer.ClosedIdle || h.record(child).ClosedAt == "" || !p.isClosed() {
+					t.Fatalf("close response=%d %s", response.Code, response.Body.String())
+				}
+			} else if answer.ClosedIdle || h.record(child).ClosedAt != "" || !strings.Contains(response.Body.String(), "refuses") {
+				t.Fatalf("refusal=%d %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestWorktreeReleaseQuietCloseRaces(t *testing.T) {
+	for _, mode := range []string{"wake", "self_close"} {
+		t.Run(mode, func(t *testing.T) {
+			entered, resume := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(resume) }) }
+			t.Cleanup(unblock)
+			h, parent, child, p := releaseIdleFixture(t, func(o *Options) {
+				o.beforeWorktreeIdleClose = func(string) { close(entered); <-resume }
+			})
+			result := make(chan error, 1)
+			key := h.record(parent).WSKey
+			done := make(chan struct{})
+			go func() { defer close(done); result <- h.runner.CloseIdleWorktreeChildren(h.root, key) }()
+			t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "release joined", done) })
+			wstestutil.WaitSignal(t, "closure passed initial validation", entered)
+			if mode == "wake" {
+				if _, err := h.runner.Send(child, "wake at close boundary"); err != nil {
+					unblock()
+					t.Fatal(err)
+				}
+				p.nextSent(t)
+			} else {
+				if _, err := h.runner.CloseConversation(child); err != nil {
+					unblock()
+					t.Fatal(err)
+				}
+			}
+			unblock()
+			timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+			defer timer.Stop()
+			select {
+			case err := <-result:
+				if mode == "wake" {
+					if err == nil || !strings.Contains(err.Error(), "active") || h.record(child).ClosedAt != "" || p.isClosed() {
+						t.Fatalf("active turn interrupted: %v", err)
+					}
+				} else if err != nil || h.record(child).ClosedAt == "" {
+					t.Fatalf("self-close failed release: %v", err)
+				}
+			case <-timer.C:
+				t.Fatal("close did not complete")
+			}
+		})
+	}
+}

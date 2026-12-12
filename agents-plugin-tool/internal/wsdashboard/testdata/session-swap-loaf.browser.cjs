@@ -54,8 +54,8 @@ function probe() {
       let body = await response.text();
       body = body.replace('  function fetchHistoryPage(opts) {',
         '  window.__phase2 = {history:fetchHistoryPage, stubs:function () {return boardStubs().filter(s => !virtualEvictedMeta.has(topicKey(s)));}, evicted:function () {return Array.from(virtualEvictedMeta.keys());}, canonical:function () {return boardRendered;}};\n  function fetchHistoryPage(opts) {');
-      body = body.replace('  function reconcile() {\n    var seq = ++listSeq',
-        '  window.__terminalReconcile = reconcile;\n  function reconcile() {\n    var seq = ++listSeq');
+      body = body.replace('  function reconcile(saved) {\n    var seq = ++listSeq',
+        '  window.__terminalReconcile = reconcile;\n  function reconcile(saved) {\n    var seq = ++listSeq');
       await route.fulfill({response, body});
     });
     await tab.route('**/__loaf_host', route => route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
@@ -72,10 +72,16 @@ function probe() {
     await tab.goto(base+'/__loaf_host');
     await tab.evaluate(() => {
       window.loafs=[];
+      window.longTasks=[];
       new PerformanceObserver(list => {
         for (const e of list.getEntries()) loafs.push({duration:e.duration,blocking:e.blockingDuration,
           scripts:e.scripts.map(s => ({duration:s.duration,forced:s.forcedStyleAndLayoutDuration,invoker:s.invoker}))});
       }).observe({type:'long-animation-frame'});
+      try {
+        new PerformanceObserver(list => {
+          for (const e of list.getEntries()) longTasks.push(e.duration);
+        }).observe({type:'longtask'});
+      } catch (_) {}
       window.messages = [];
       addEventListener('message', e => {if (e.data?.wsShell === 'swapped') messages.push(e.data);});
       const f = document.createElement('iframe'); f.id='f';
@@ -146,7 +152,10 @@ function probe() {
     // Hold the response so a real docked stub is still available to move.
     let boardRoute, boardArrived;
     const boardRequested=new Promise(resolve => {boardArrived=resolve;});
-    await tab.route(/\/s\/livepeer\/board\/topics\?/, route => {boardRoute=route; boardArrived();});
+    await tab.route(/\/s\/livepeer\/board\/topics\?/, route => {
+      if (!boardRoute) { boardRoute=route; boardArrived(); }
+      else route.continue();
+    });
     await swap('livepeer');
     await f.waitForFunction(() => __phase2.stubs().length > 0);
     await f.evaluate(() => {
@@ -247,6 +256,7 @@ function probe() {
     await cdp.send('Tracing.end'); await traceDone;
     const report=await f.evaluate(() => ({spans:__p.spans,rid:WsSessionState().rid,frames:__p.frame}));
     report.loafs=await tab.evaluate(() => loafs);
+    report.longTasks=await tab.evaluate(() => longTasks);
     const scripts=traceEvents.filter(e => e.ph==='X' && ['FunctionCall','RunMicrotasks','EvaluateScript'].includes(e.name));
     const layouts=traceEvents.filter(e => e.ph==='X' && e.name==='Layout' && scripts.some(s => s.pid===e.pid && s.tid===e.tid && s.ts<=e.ts && s.ts+s.dur>=e.ts+e.dur));
     const required=['applySessionFragment','fragmentWrites','bootSession','boot-hooks','postSwap','wsLayoutFlush',
@@ -271,6 +281,9 @@ function probe() {
       maxSpanMs:max(report.spans.map(s=>s.durMs)),loafs:report.loafs.length,
       maxLoafMs:max(report.loafs.map(s=>s.duration)),maxScriptMs:max(report.loafs.flatMap(s=>s.scripts.map(t=>t.duration))),
       maxForcedMs:max(report.loafs.flatMap(s=>s.scripts.map(t=>t.forced))),
+      longTaskCount:report.longTasks.length,
+      longTaskMaxMs:max(report.longTasks),
+      longTaskTotalMs:Math.round(report.longTasks.reduce((a,b)=>a+b,0)*100)/100,
       traceScriptMaxMs:max(scripts.map(e=>e.dur/1000)),traceForcedLayoutMaxMs:max(layouts.map(e=>e.dur/1000)),traceForcedLayouts:layouts.length}));
   } finally {await browser.close();}
 })().catch(e => {console.error(e); process.exitCode=1;});

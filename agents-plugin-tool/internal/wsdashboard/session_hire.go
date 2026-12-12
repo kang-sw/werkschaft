@@ -79,10 +79,15 @@ func (d *Daemon) hireClock() time.Time {
 
 func (d *Daemon) readHires() ([]HireProposal, error) {
 	if d.hireRead != nil {
-		return d.hireRead()
+		p, err := d.hireRead()
+		if err == nil {
+			d.indexHirePending(p)
+		}
+		return p, err
 	}
 	raw, err := os.ReadFile(filepath.Join(d.dir, hireProposalsFile))
 	if errors.Is(err, os.ErrNotExist) {
+		d.indexHirePending(nil)
 		return []HireProposal{}, nil
 	}
 	if err != nil {
@@ -90,6 +95,9 @@ func (d *Daemon) readHires() ([]HireProposal, error) {
 	}
 	var proposals []HireProposal
 	err = json.Unmarshal(raw, &proposals)
+	if err == nil {
+		d.indexHirePending(proposals)
+	}
 	return proposals, err
 }
 
@@ -101,6 +109,7 @@ func (d *Daemon) saveHires(p []HireProposal) error {
 	if err := writePrivateFile(d.dir, hireProposalsFile, append(raw, '\n')); err != nil {
 		return err
 	}
+	d.indexHirePending(p)
 	if !d.hireInLoop {
 		d.pokeHires()
 	}
@@ -142,6 +151,11 @@ func (d *Daemon) hiringEligible(replyID string) (Registration, error) {
 // hireParent deliberately reads display hierarchy only, never key lineage.
 func (d *Daemon) hireParent(replyID string) string {
 	doc, _ := d.layout.current()
+	// No stored edge can become a projected edge; avoid building the rail
+	// for the common root-only case (including lightweight route fixtures).
+	if layoutParentOf(doc, replyID, func(string) bool { return true }) == "" {
+		return ""
+	}
 	facts := railFactsOf(d.railBaseView(d.pages()))
 	row, ok := facts.rows[replyID]
 	if !ok {
@@ -315,6 +329,9 @@ func (d *Daemon) settleHiresLocked(proposals []HireProposal) error {
 
 // Retained name check: legacy hire harness request (TestHiringRegistryAdmission).
 func (d *Daemon) settleHiresDeadlineLocked(proposals []HireProposal) (time.Time, error) {
+	// The pending index follows saveHires (after a successful write) and
+	// readHires (after a good parse); an unsaved in-memory outcome or a failed
+	// read never reaches it, so the last good index stays published.
 	var next time.Time
 	arm := func(at time.Time) {
 		if next.IsZero() || at.Before(next) {

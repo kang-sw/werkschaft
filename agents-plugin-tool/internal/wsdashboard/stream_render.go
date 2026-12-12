@@ -224,3 +224,66 @@ func (c *pageCache) renderFresh(p *sharedPage, src pageSource) pageRender {
 	finished = true
 	return r
 }
+
+// renderSwitch validates a fresh read before reusing a full publication.
+// Preserve the old watermark on reuse so concurrent wakes remain pending.
+func (c *pageCache) renderSwitch(p *sharedPage, src pageSource, assetsStable bool) pageRender {
+	var prev publishedPage
+	for {
+		c.lockPage(p, src.timing)
+		if done := p.flight; done != nil {
+			p.mu.Unlock()
+			c.waitRenderFlight(done, src.timing)
+			continue
+		}
+		prev = p.published()
+		prev.full = p.fullGeneration == p.generation.Load()
+		p.flight = make(chan struct{})
+		p.mu.Unlock()
+		break
+	}
+	finished := false
+	defer func() {
+		// HTTP recovers source panics; release the flight on every abnormal
+		// exit so a failed request cannot strand the page.
+		if !finished {
+			c.finishFlight(p, src, publishedPage{}, false, false)
+		}
+	}()
+	at := c.broker.current()
+	stamp, stampOK := c.stampPage(src, prev)
+	var previous *liveRender
+	if assetsStable && prev.rendered && prev.r.err == nil && prev.r.ok && prev.r.regions != nil && prev.r.view != nil && prev.r.reads != nil && prev.full && c.broker.unchangedSince(prev.r.deps, prev.at) && stampOK && prev.stampOK && stamp == prev.stamp {
+		previous = &liveRender{prev: prev.r}
+	}
+	started := src.timing.Start()
+	r := src.render(previous)
+	reused := previous != nil && r.view == prev.r.view
+	desc := "fresh"
+	if reused {
+		desc = "reuse"
+	}
+	src.timing.End("render", started, desc)
+	if r.err != nil || !r.ok {
+		c.finishFlight(p, src, publishedPage{}, false, false)
+		finished = true
+		return r
+	}
+	completed := c.now()
+	if reused {
+		prev.checked = completed
+		c.finishFlight(p, src, prev, true, false)
+		finished = true
+		return prev.r
+	}
+	next := publishedPage{
+		rendered: true, r: r, at: at, completed: completed, stamp: stamp, full: true,
+		stampOK: stampOK && r.inputs.equal(prev.r.inputs) && r.regions != nil,
+	}
+	if next.stampOK {
+		next.checked = completed
+	}
+	c.finishFlight(p, src, next, true, true)
+	finished = true
+	return r
+}

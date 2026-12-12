@@ -373,6 +373,7 @@
 
   function bgExecFetchList() {
     if (!rid || !(bgSt.open || (hudXk && hudXkRoots > 0))) return;
+    if (!sessionAuxiliaryReady("background-exec", bgXkPull, bgSt.open)) return;
     if (bgPageHidden() || bgListRequest) { bgListDirty = true; return; }
     bgListDirty = false;
     var request = { controller: window.AbortController ? new AbortController() : null };

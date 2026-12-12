@@ -120,6 +120,9 @@ func (d *Daemon) handleConfigTransfer(w http.ResponseWriter, r *http.Request) {
 				if disposition != "portable" {
 					continue
 				}
+				if strings.HasPrefix(record.Key, wsconfig.HarnessInstructionsPrefix) && d.config.HarnessInstructionsChanged != nil {
+					d.config.HarnessInstructionsChanged()
+				}
 				if d.config.Changed != nil {
 					d.config.Changed(record.Key)
 				}

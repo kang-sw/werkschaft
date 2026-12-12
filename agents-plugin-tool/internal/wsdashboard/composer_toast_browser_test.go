@@ -17,6 +17,20 @@ func composerFunc(t *testing.T, src, name string) string {
 	if block == "" {
 		t.Fatalf("dashboard.js holds no function %s", name)
 	}
+	// Extraction fixtures must carry the actual sibling helpers their target
+	// reads, as the assembled page does; do not add production fallback guards.
+	var siblings []string
+	switch name {
+	case "sendMessageNow":
+		siblings = []string{"composerWindowSendError", "hasWindowCapture", "windowCaptureProtectionReady", "boundedCapture", "captureBlock", "captureSingleLine", "captureSegment"}
+	case "restoreHeld":
+		siblings = []string{"hasWindowCapture", "restoreWindowCaptureHeld", "windowCaptureProtectionReady"}
+	case "restoreHeldNow":
+		siblings = []string{"returnedWindowCaptureSlots"}
+	}
+	for _, sibling := range siblings {
+		block = composerFunc(t, src, sibling) + block
+	}
 	return block
 }
 
@@ -28,6 +42,7 @@ var doc = typeof doc !== "undefined" ? doc : { querySelector: function () { retu
 var q = typeof q !== "undefined" ? q : function () { return []; };
 var marker = typeof marker !== "undefined" ? marker : function (n) { return "[Image #" + n + "]"; };
 var queueDraft = typeof queueDraft !== "undefined" ? queueDraft : function () {};
+var draftCaptureDB = null, draftCaptureReadFailed = false;
 var restoring = false, draftDetached = false, draftLoaded = true, draftStore = null;
 var saveDraft = typeof saveDraft !== "undefined" ? saveDraft : function () {};
 var restoreHeld = typeof restoreHeld !== "undefined" ? restoreHeld : function () {};
@@ -112,7 +127,7 @@ func TestComposerOutcomesToast(t *testing.T) {
 	for _, name := range []string{"cancelHeld", "steerHeld", "interruptTurn"} {
 		fns.WriteString(composerFunc(t, src, name))
 	}
-	runNode(t, "composer toasts", selectionCodecSource(t)+composerToastPrelude+notes+"var sending = false;\n"+fns.String()+`
+	runNode(t, "composer toasts", selectionCodecSource(t)+composerToastPrelude+composerFunc(t, src, "sessionCurrent")+notes+"var sending = false, rid = 'toast-session', sessionEpoch = 0;\n"+fns.String()+`
 sendMessage();
 check("an empty send warns", toasts, [["js.send.empty", "warn"]]);
 toasts = []; ctext.value = "hi"; answer = [false, "busy"]; sendMessage();

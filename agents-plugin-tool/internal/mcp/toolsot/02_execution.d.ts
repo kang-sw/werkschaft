@@ -38,7 +38,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling. On Windows, Git Bash's default MSYS path conversion can rewrite native `/flag` arguments (for example, `tasklist /FI "PID eq 37760"`); use `exec.run` with literal argv for such commands, or set `MSYS_NO_PATHCONV=1` for that command.
      * @tier 0
      * @brief Run Bash via cmd. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      */

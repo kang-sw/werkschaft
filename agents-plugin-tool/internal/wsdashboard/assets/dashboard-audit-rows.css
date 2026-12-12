@@ -67,3 +67,197 @@
 .au-call-details > summary.au-row[data-call]::-webkit-details-marker { display: none; }
 .au-call-details > summary.au-row[data-call]::marker { content: ""; }
 .au-call-details > summary.au-row[data-call] > .au-call-chevron { visibility: hidden; }
+
+/* Sumi tool-row hierarchy, truncation priority, centered inline lens, and ws/do groups.
+   Every class selector here uses the au- prefix (TestAuditCSSUsesAuPrefix). */
+.au-calls { gap: 1px; }
+.au-calls > li { min-width: 0; }
+.au-calls .au-row {
+  position: relative;
+  display: grid;
+  box-sizing: border-box;
+  height: var(--sumi-height, 25px);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--sumi-tool, var(--conv-trace-dim));
+  opacity: .60;
+  transition: opacity .15s ease, background-color .15s ease;
+}
+.au-calls .au-row .au-tool {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  font: 600 11px/1.3 var(--wb-mono);
+  color: color-mix(in srgb, var(--wb-fg) 68%, var(--sumi-tool, var(--conv-trace-dim)));
+}
+.au-calls .au-row .au-args {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--sumi-tool, var(--conv-trace-dim));
+}
+.au-calls .au-row .au-right {
+  flex-shrink: 0;
+  font: 400 10.5px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  transition: padding-inline-end .16s cubic-bezier(.22,1,.36,1);
+}
+.au-calls .au-row:is([data-call], .au-do-head):is(:hover, :focus-visible, .au-cur, .au-sel) .au-right {
+  padding-inline-end: 24px;
+}
+.au-calls .au-row .au-tok {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--wb-wash);
+  color: var(--wb-muted-fg);
+  font-size: 10px;
+}
+
+/* Compact inline inspect magnifier, centered on the row midline (0px delta). */
+.au-lens {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: calc(50% - 10px);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(4px);
+  transition: transform .18s cubic-bezier(.22,1,.36,1), opacity .14s ease;
+}
+.au-lens > svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+.au-row:is(:hover, :focus-visible, .au-cur, .au-sel) .au-lens {
+  opacity: 1;
+  transform: none;
+}
+@media (hover: none) {
+  .au-lens { opacity: .72; transform: none; }
+  .au-calls .au-row:is([data-call], .au-do-head) .au-right { padding-inline-end: 24px; }
+}
+
+/* Hover, focus, selection, and error contrast */
+.au-calls .au-row:is(:hover, :focus-visible, .au-cur, .au-sel),
+.au-call-details[open] > summary.au-row {
+  opacity: 1;
+  background: var(--wb-muted);
+  --sumi-tool: var(--wb-fg);
+  --conv-trace-dim: var(--wb-muted-fg);
+}
+.au-calls .au-row.au-fail {
+  opacity: .95;
+  --sumi-tool: var(--wb-fail);
+}
+.au-calls .au-row.au-fail .au-tool,
+.au-calls .au-row.au-fail .au-mk {
+  color: var(--wb-fail);
+}
+
+/* ws/do group head (synthetic or outer call) and indented child calls */
+.au-calls .au-row[data-sumi="wsdo"] {
+  opacity: .72;
+}
+.au-calls .au-row[data-sumi="wsdo"]:is(:hover, :focus-visible, .au-cur, .au-sel),
+.au-call-details[open] > summary.au-row[data-sumi="wsdo"] {
+  opacity: 1;
+}
+.au-calls .au-row.au-do-head {
+  cursor: pointer;
+  user-select: none;
+}
+.au-calls .au-row.au-do-head .au-tool {
+  font: 600 11px/1.3 var(--wb-mono);
+  color: color-mix(in srgb, var(--wb-fg) 74%, var(--sumi-tool, var(--conv-trace-dim)));
+}
+.au-calls .au-row.au-do-head:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1.5px;
+}
+.au-calls > li.au-do-child {
+  margin-inline-start: var(--sumi-indent, 18px);
+  padding-inline-start: 8px;
+  border-left: 1px solid color-mix(in srgb, var(--wb-fg) 12%, transparent);
+}
+.au-calls > li.au-do-child > .au-call-details > summary.au-row {
+  opacity: .56;
+}
+.au-calls > li.au-do-child > .au-call-details > summary.au-row:is(:hover, :focus-visible, .au-cur, .au-sel),
+.au-calls > li.au-do-child > .au-call-details[open] > summary.au-row {
+  opacity: 1;
+}
+
+/* Sumi tier accents for tool calls carrying server-side data-sumi */
+.au-calls .au-row[data-sumi="wb"] {
+  height: 32px;
+  border-radius: 10px;
+  margin-block: 2px;
+  opacity: 1;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--sumi-wb-a) 18%, transparent), transparent 70%), var(--sumi-board);
+  --sumi-tool: var(--sumi-title);
+}
+.au-calls .au-row[data-sumi="wb"] .au-tool {
+  font: 700 12.5px/1.3 var(--wb-sans);
+  color: var(--sumi-title);
+}
+.au-calls .au-row[data-sumi="spawn"] {
+  height: auto;
+  min-height: 34px;
+  padding-block: 4px;
+  border-radius: 10px;
+  margin-block: 2px;
+  opacity: 1;
+  background: color-mix(in srgb, var(--sumi-spawn-a) 9%, var(--wb-card));
+  --sumi-tool: var(--sumi-spawn);
+}
+.au-calls .au-row[data-sumi="spawn"]:is(:hover, :focus-visible, .au-cur, .au-sel) {
+  background: color-mix(in srgb, var(--sumi-spawn-a) 15%, var(--wb-card));
+}
+.au-calls .au-row[data-sumi="spawn"] .au-tool {
+  font: 700 12.5px/1.3 var(--wb-sans);
+  color: var(--sumi-spawn);
+}
+.au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]) {
+  height: auto;
+  min-height: 28px;
+  padding-block: 3px;
+  border-radius: 8px;
+  margin-block: 1px;
+  opacity: 1;
+  background: color-mix(in srgb, var(--sumi-mail-a) 5.5%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--sumi-mail-a) 45%, transparent);
+  --sumi-tool: var(--sumi-mail);
+  font-size: 12px;
+}
+.au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]):is(:hover, :focus-visible, .au-cur, .au-sel) {
+  background: color-mix(in srgb, var(--sumi-mail-a) 11%, transparent);
+}
+.au-calls .au-row[data-sumi="recv"] .au-mk::before { content: "↙"; color: var(--sumi-mail); }
+.au-calls .au-row[data-sumi="send"] .au-mk::before { content: "↗"; color: var(--sumi-mail); }
+.au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]) .au-mk > svg { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .au-calls .au-row, .au-calls .au-row .au-right, .au-lens { transition: none; }
+  .au-lens { transform: none; }
+}
+:root[data-extra-motion="off"] :is(.au-calls .au-row, .au-calls .au-row .au-right, .au-lens) {
+  transition: none;
+  transform: none;
+}

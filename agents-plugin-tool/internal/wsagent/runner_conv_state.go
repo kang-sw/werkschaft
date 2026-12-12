@@ -70,6 +70,9 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	if c.proc != nil && !c.closed {
+		st.HarnessInstructions = c.r.harnessInstructionsStatus(c.rec)
+	}
 	st.ExtChatAccess = slices.Clone(c.rec.ExtChatAccess)
 	if c.proc != nil && !c.closed {
 		st.ExtChatAccessEffective = slices.Clone(c.extChatAccessEffective)

@@ -100,6 +100,11 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 		return visitPageSegment(ctx, seg, c, visit)
 	}
 	_, budget := s.segmentBudgets()
+	// Shared admission and attempt reuse have independent limits. Keep enough
+	// metadata for either owner; a full reuse map must not disable caching.
+	if reuse != nil {
+		budget = max(budget, reuse.limit-reuse.bytes)
+	}
 	c := &pageSegment{bytes: 1024 + len(key.name) + len(key.id.dir)}
 	stopped := false
 	overflow, multipleHeaders := false, false

@@ -145,21 +145,15 @@
   margin: 2px 0 4px 40px;
   padding: 4px 0;
 }
-/* Calm 7px category-colored dots per tool family (v10 Axis A) */
+/* Calm 4px category dot per tool family (Sumi). */
 .d-turn-cat {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   flex: none;
-  background: var(--wb-muted-fg);
+  background: currentColor;
 }
-.d-turn-cat[data-cat="exec"] { background: var(--wb-ck-ok, #3fb950); }
-.d-turn-cat[data-cat="tickets"] { background: var(--wb-warn, #d29922); }
-.d-turn-cat[data-cat="agent"] { background: #9b72f2; }
-.d-turn-cat[data-cat="git"] { background: #d66ba0; }
-.d-turn-cat[data-cat="file"] { background: var(--wb-primary, #58a6ff); }
-.d-turn-cat[data-cat="think"] { background: var(--wb-muted-fg); opacity: .7; }
 .au-fail .d-turn-cat, .brow.fail .d-turn-cat { background: var(--wb-fail); opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .d-turn > summary.d-turn-sum,
@@ -283,7 +277,7 @@
 /* The answer summary is not rendered in the row; it lives in the capsule title tooltip. The node stays as a hidden live-state carrier. */
 .wbupdate-ans { display: none; }
 
-/* Whiteboard-only mode: the composer toggle and the folded replies. */
+/* Whiteboard-first prompt toggle (composer button only; folded-cluster DOM is retired). */
 .composer .cfoot-actions .wbonly-btn { margin-left: 0; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; position: relative; overflow: hidden; }
 .wbonly-btn:hover { color: var(--wb-fg); }
 .wbonly-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }

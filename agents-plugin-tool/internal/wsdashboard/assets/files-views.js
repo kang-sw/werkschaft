@@ -22,6 +22,7 @@
     d.setAttribute("aria-selected", String(sel === r.path));
     d.setAttribute("data-path", r.path);
     d.tabIndex = cur === r.path ? 0 : -1;
+    paintMarksState(d, lists[r.dir]);
     d.title = r.path;
     d.draggable = !directoriesOnly && !e.gone;
     if (opens(e)) d.setAttribute("aria-expanded", String(r.open));
@@ -59,11 +60,12 @@
   // render draws the tree's rows again, keeping its scroll and, when a row
   // had the focus, the focus on the current row.
   function render() {
+    hydrateMarks();
     var t = ui.tree, had = t.contains(doc.activeElement), top = shows(t) ? t.scrollTop : treeTop;
     // The side tree navigates folders; files belong to the directory pane.
     rows = info ? flatRows(lists, open, view).filter(function (r) { return r.more || r.e.dir; }) : [];
     var nav = navRows();
-    if (sel !== null && sel !== dir && !rowOf(sel) && !(lists[dir] && (lists[dir].entries || []).some(function (e) { return joinRel(dir, e.name) === sel; }))) resetSelection(null);
+    if (!applyingMarks && sel !== null && sel !== dir && !rowOf(sel) && !(lists[dir] && (lists[dir].entries || []).some(function (e) { return joinRel(dir, e.name) === sel; }))) resetSelection(null);
     if (cur === null || !rowOf(cur)) cur = sel !== null && rowOf(sel) ? sel : nav.length ? nav[0].path : null;
     var frag = doc.createDocumentFragment();
     frag.appendChild(ui.treeHead);
@@ -152,7 +154,7 @@
     endMarquee();
     if (ui.cap) ui.cap.hidden = !(listing && listing.more);
     paintViewPop();
-    if (viewMode !== "column" && lists[dir]) {
+    if (!applyingMarks && viewMode !== "column" && lists[dir]) {
       var visible = visiblePaths();
       sels = sels.filter(function (p) { return visible.indexOf(p) >= 0; });
       if (sel !== null && visible.indexOf(sel) < 0) sel = sels.length ? sels[sels.length - 1] : null;
@@ -199,6 +201,7 @@
     if (column && opens(e)) {
       var ch = mk("span", "fcolumn-chevron"); ch.innerHTML = licon("chevron-right"); row.appendChild(ch);
     }
+    paintMarksState(row, lists[folder]);
     row.title = p;
     function choose(ev) {
       if (column && (opens(e) || folder !== dir)) { navigate(opens(e) ? p : folder, p, p); return; }

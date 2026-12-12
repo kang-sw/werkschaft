@@ -60,7 +60,7 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{payload, "payload argument"}, Display: "payload payload argument", Environ: os.Environ(), Async: true, Lock: &LockSpec{Lane: "BUILD", ETA: "15m"}}
+	req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{payload, "payload argument"}, Display: "payload payload argument", Environ: os.Environ(), Async: true, Lock: &LockSpec{Lane: "BUILD", ETA: "15m", CallReason: "verify the lock change"}}
 	var approved HostedCall
 	req.ApproveModel = func(_ context.Context, call HostedCall, _ bool) (bool, error) { approved = call; return true, nil }
 	req.BindJob = func(string) error { return nil }
@@ -99,7 +99,7 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	projection.mu.Lock()
 	meta := projection.tracked[v.LockDomain]
 	projection.mu.Unlock()
-	if meta.ExecID != v.ID || meta.Owner != "lead" || meta.Lane != "build" {
+	if meta.ExecID != v.ID || meta.Owner != "lead" || meta.Lane != "build" || meta.CallReason != "verify the lock change" {
 		t.Fatal(meta)
 	}
 	fx.holders.exit(v.HolderID, 0)

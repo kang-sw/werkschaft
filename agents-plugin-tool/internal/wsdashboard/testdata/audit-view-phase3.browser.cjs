@@ -33,7 +33,6 @@ const SHOTS = process.env.AUDIT_P3_SHOTS || "";
     const frame = await frameEl.contentFrame();
     await frame.waitForLoadState("load").catch(() => {});
     await frame.waitForSelector('.au-row[data-call="p3-c-multi"]', { state: 'attached' });
-    await frame.locator('[data-conv-turn]:not([open]) > summary').click();
     await frame.waitForSelector('.au-row[data-call="p3-c-multi"]');
     // Let call hydration settle before looking.
     await frame.waitForFunction(() => document.querySelector('.au-row[data-call="p3-c-multi"]').getAttribute("data-au-hydrated") === "1");

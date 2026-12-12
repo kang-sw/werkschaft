@@ -13,8 +13,7 @@ const floor = Number(floorArg), wbOnly = wbArg === '1';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // The first two laid-out entries whose bottom is below the pane's top, with
-// their offsets. The first can be a turn summary an older page supersedes
-// (absorbed into a hidden marker); the reader's place is then the second.
+// their offsets. Both original chronological rows must survive paging.
 const probe = () => {
   const c = document.getElementById('convo'), top = c.getBoundingClientRect().top + c.clientTop;
   const all = Array.from(c.querySelectorAll('[data-entry]'));
@@ -52,9 +51,6 @@ const offOf = (key) => {
     await sleep(800);
     if (wbOnly) {
       assert.equal(await frame.evaluate(() => document.getElementById('wbonly')?.getAttribute('aria-pressed')), 'true', 'whiteboard-only is on');
-      // ?frame=1 draws only the newest 12 rows (viewport-first window), so
-      // the long hidden run only builds up as older pages land.
-      await frame.waitForFunction(() => document.querySelectorAll('#convo .centries > [data-wb-folded]').length > 0, null, { timeout: 5000 });
       const win = await frame.evaluate(() => { const b = document.querySelector('#convo .centries'); return { trimmed: Number(b.getAttribute('data-trimmed') || 0), n: b.querySelectorAll('[data-entry]').length }; });
       assert(win.trimmed > 0 && win.n < 50, 'framed page draws a windowed entry set: ' + JSON.stringify(win));
     }
@@ -81,20 +77,12 @@ const offOf = (key) => {
       assert(before.st < 160, `cycle ${cycle}: page requested away from the top: ${before.st}`);
       if (scenario === 'edge') assert.equal(before.st, 0, `cycle ${cycle}: the pane is not at its top edge`);
       assert(before.seen.length === 2, `cycle ${cycle}: two entries in view: ${JSON.stringify(before)}`);
-      if (wbOnly) {
-        // The scenario holds: the top laid-out row is a cluster header, with
-        // more than 32 hidden rows before the next laid-out one. Cycle 1 sits
-        // on the 12-row window (no long run yet); from cycle 2 the run spans
-        // the boundary of the page that landed in cycle 1.
-        const run = await frame.evaluate(() => {
-          const kids = Array.from(document.querySelector('#convo .centries').children);
-          const i = kids.findIndex(k => k.getBoundingClientRect().height > 0);
-          let hidden = 0;
-          for (let j = i + 1; j < kids.length && !kids[j].getBoundingClientRect().height; j++) hidden++;
-          return { header: kids[i] && kids[i].classList.contains('wb-turn-cluster'), hidden };
-        });
-        assert(cycle < 2 || (run.header && run.hidden > 32), `cycle ${cycle}: no cluster header over a long hidden run: ${JSON.stringify(run)}`);
-      }
+      const chronology = await frame.evaluate(() => {
+        const rows = [...document.querySelector('#convo .centries').children].filter(n => n.hasAttribute('data-entry'));
+        return { keys: rows.map(n => n.getAttribute('data-entry')), hidden: rows.filter(n => n.hidden || n.hasAttribute('data-wb-folded')).length };
+      });
+      assert.deepEqual(chronology.keys, [...new Set(chronology.keys)].sort(), 'unique chronological rows');
+      assert.equal(chronology.hidden, 0, 'prompt posture never hides ring rows');
       // 1. The page lands with no input: the reader's row stays put.
       await held.continue();
       held = null;
@@ -103,7 +91,8 @@ const offOf = (key) => {
       const settled = await frame.evaluate(probe);
       const kept = [];
       for (const s of before.seen) kept.push({ key: s.key, was: s.off, now: await frame.evaluate(offOf, s.key) });
-      const watch = kept.find(k => k.now !== null);
+      assert(kept.every(k => k.now !== null), "both chronological anchors survive paging");
+      const watch = kept[0];
       assert(watch, `cycle ${cycle}: the reader's rows vanished: ${JSON.stringify([before, settled])}`);
       assert(Math.abs(watch.now - watch.was) <= 2, `cycle ${cycle}: the reader's row moved in the viewport: ${JSON.stringify({ kept, before, settled })}`);
       assert(settled.st > Math.max(floor, 1000), `cycle ${cycle}: scroll rocketed to the top: ${JSON.stringify(settled)}`);

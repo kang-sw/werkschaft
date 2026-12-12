@@ -32,9 +32,12 @@ func requestTiming(r *http.Request) *ServerTiming {
 }
 
 const (
-	fragmentServerTimingNames    = "lock flight cadence stamp meta contacts mailbox board conv regions tree split theme window envelope compress body_write render total"
+	fragmentServerTimingNames    = "lock flight cadence stamp meta contacts mailbox board conv regions tree split theme window envelope rbytes jbytes rcount compress body_write render total"
 	boardTopicsServerTimingNames = "lock flight cadence stamp meta contacts mailbox board conv regions tree split theme select compress body_write render total"
 )
+
+const fsListServerTimingNames = "readdir gitallow gitmarks gitignore links total"
+const closedServerTimingNames = "source write total"
 
 func (t *ServerTiming) Start() time.Time {
 	if t == nil {

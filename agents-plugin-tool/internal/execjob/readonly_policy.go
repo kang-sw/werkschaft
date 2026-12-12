@@ -118,7 +118,7 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 		if name == "cd" {
 			return refuse("program %q is not an allowed read command (allowed: %s); pass the working directory via the cwd parameter instead", name, readOnlyProgramsHint)
 		}
-		return refuse("program %q is not an allowed read command (allowed: %s)", name, readOnlyProgramsHint)
+		return refuse("program %q is not an allowed read command (allowed: %s); use allowed read tools, or ask the spawning session for agent.grant extra_commands", name, readOnlyProgramsHint)
 	}
 	// A granted alias of an allowlisted program keeps that program's checks.
 	identity := ReadOnlyProgramIdentity(name)
@@ -783,7 +783,7 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 	}
 	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 	if err != nil {
-		return HostedLaunch{}, err
+		return HostedLaunch{}, fmt.Errorf("%w; use a cwd within granted roots, or ask the spawning session for agent.grant extra_paths", err)
 	}
 	if strings.TrimSpace(line) == "" {
 		return HostedLaunch{}, fmt.Errorf("%s: cmd is required", tool)
@@ -854,7 +854,7 @@ func ReadOnlyArgvLaunchReach(owner, tool, root, cwd string, argv []string, envir
 	}
 	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwd)
 	if err != nil {
-		return HostedLaunch{}, err
+		return HostedLaunch{}, fmt.Errorf("%w; use a cwd within granted roots, or ask the spawning session for agent.grant extra_paths", err)
 	}
 	env := readOnlyEnvironment(environ)
 	bin, err := resolveReadOnly(argv[0], env)

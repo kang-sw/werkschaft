@@ -209,3 +209,34 @@ func TestCompanionRigStudioBrowser(t *testing.T) {
 		t.Fatalf("Chromium Control-Rig Studio verification: %v", err)
 	}
 }
+
+// Uses the isolated dashboard fixture and an onCollect-only preload mock;
+// no installed app, authoring session or native capture is started.
+func TestCompanionRigStudioCameraBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium secondary capture")
+	}
+	ensurePlaywrightBrowsersPath(t)
+	if name, _ := previewRegionAsset(); name == "" {
+		t.Fatal("build frontend modules before running secondary capture acceptance")
+	}
+	root := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "WS_CACHE_HOME", "WS_CONFIG_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "APPDATA", "LOCALAPPDATA", "GH_CONFIG_DIR", "PI_CODING_AGENT_DIR", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "TMPDIR", "TEMP", "TMP"} {
+		dir := filepath.Join(root, key)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(key, dir)
+	}
+	for _, key := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AZURE_OPENAI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY"} {
+		t.Setenv(key, "")
+	}
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Home = os.Getenv("HOME") })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/companion-rig-studio.browser.cjs", f.base, "--camera-responder").CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium secondary capture responder: %v", err)
+	}
+}
