@@ -181,7 +181,7 @@ type auditCapture struct {
 	log     io.Writer
 	wait    time.Duration
 
-	in      chan auditItem
+	in      chan *auditItem
 	refused atomic.Uint64
 	// over holds the control markers the queue had no room for, coalesced
 	// to the newest connection's (Conn grows with every attach, and a newer
@@ -260,7 +260,7 @@ func newAuditCapture(tap *auditTap, harness, source string, adapter auditAdapter
 	c := &auditCapture{
 		session: tap.Session, harness: harness, source: source, sink: tap.Sink, adapter: adapter,
 		log: tap.Log, wait: auditFenceWait,
-		in: make(chan auditItem, auditQueueItems+auditControlItems), overWake: make(chan struct{}, 1),
+		in: make(chan *auditItem, auditQueueItems+auditControlItems), overWake: make(chan struct{}, 1),
 		stop: make(chan struct{}), done: make(chan struct{}),
 		pending: map[uint64][]wsholder.Event{}, nextSeq: 1,
 	}
@@ -312,7 +312,7 @@ func (c *auditCapture) commitCheckpoint(ctx context.Context, id wsaudit.SourceID
 	}
 	cut := &auditCheckpoint{id: id, ev: ev, done: make(chan error, 1)}
 	select {
-	case c.in <- auditItem{kind: auditItemCheckpoint, checkpoint: cut}:
+	case c.in <- &auditItem{kind: auditItemCheckpoint, checkpoint: cut}:
 	case <-c.done:
 		return errors.New("the audit capture is closed")
 	case <-ctx.Done():
@@ -390,7 +390,7 @@ func (c *auditCapture) enqueue(it auditItem) {
 		return
 	}
 	select {
-	case c.in <- it:
+	case c.in <- &it:
 	default:
 		c.refused.Add(1)
 	}
@@ -419,7 +419,7 @@ func (c *auditCapture) enqueueControl(it auditItem) {
 	defer c.overMu.Unlock()
 	if c.over.empty() {
 		select {
-		case c.in <- it:
+		case c.in <- &it:
 			return
 		default:
 		}
@@ -502,7 +502,7 @@ func (c *auditCapture) run(reattaching bool) {
 		select {
 		case it := <-c.in:
 			c.takeOverflow()
-			c.handle(it)
+			c.handle(*it)
 			c.idle()
 		case <-c.overWake:
 			c.takeOverflow()
@@ -516,7 +516,7 @@ func (c *auditCapture) run(reattaching bool) {
 				c.takeOverflow()
 				select {
 				case it := <-c.in:
-					c.handle(it)
+					c.handle(*it)
 				default:
 					break drain
 				}
