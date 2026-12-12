@@ -82,6 +82,7 @@ func (p *Projector) Fencing(domain string) bool {
 func (p *Projector) BeginFence(domain string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	if p.closed {
 		return false
 	}
@@ -90,6 +91,7 @@ func (p *Projector) BeginFence(domain string) bool {
 		return false
 	}
 	_, marked := p.fenced[domain]
+	p.rememberHUDMeta(domain)
 	p.fenced[domain] = true
 	if !marked {
 		p.bump()
@@ -99,9 +101,11 @@ func (p *Projector) BeginFence(domain string) bool {
 func (p *Projector) EndFence(domain string, success bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	if p.closed {
 		return
 	}
+	p.rememberHUDMeta(domain)
 	inflight, marked := p.fenced[domain]
 	if !success {
 		delete(p.fenced, domain)
@@ -130,6 +134,7 @@ func (p *Projector) forgetFences(next State) {
 	}
 	for id, inflight := range p.fenced {
 		if _, own := p.own[id]; !own && !present[id] && !inflight {
+			p.rememberHUDMeta(id)
 			delete(p.fenced, id)
 		}
 	}

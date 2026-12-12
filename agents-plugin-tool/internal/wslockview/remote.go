@@ -236,8 +236,12 @@ func (p *Projector) remoteState() []RemoteProfile {
 						if raw.Tier != "" {
 							a.Tier = raw.Tier
 						}
-						if a.State == "queued" && raw.Phase == "held" {
-							a.State, a.Position = "running", 0
+						if a.State == "queued" {
+							if raw.Phase == "held" {
+								a.State, a.Position = "running", 0
+							} else if raw.Phase == "waiting" {
+								a.Position = raw.Position
+							}
 						}
 						if cap > a.Capacity {
 							a.Capacity = cap

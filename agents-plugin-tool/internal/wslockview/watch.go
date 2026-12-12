@@ -66,6 +66,7 @@ var ErrUnknownAttempt = errors.New("unknown lock attempt")
 func (p *Projector) Fence(ctx context.Context, lane, domain string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	name, err := wslock.NormalizeLane(lane)
 	if err != nil {
 		return fmt.Errorf("%w: %s", ErrUnknownAttempt, lane)

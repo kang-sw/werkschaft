@@ -101,6 +101,7 @@ type Projector struct {
 	closed             bool
 	lastErr            error
 	changed            chan struct{}
+	hud                hudLockJournal
 	now                func() time.Time
 	seenAt             map[attemptPhase]int64
 }
@@ -128,7 +129,7 @@ func New(root string) (*Projector, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Projector{changed: make(chan struct{}), now: time.Now, seenAt: make(map[attemptPhase]int64), root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), fenced: make(map[string]bool), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
+	return &Projector{hud: hudLockJournal{changed: make(chan struct{})}, changed: make(chan struct{}), now: time.Now, seenAt: make(map[attemptPhase]int64), root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), fenced: make(map[string]bool), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
 }
 
 // Close releases the held root and lane observers. Repeated calls are harmless.
@@ -141,6 +142,8 @@ func (p *Projector) Close() error {
 	p.closed = true
 	close(p.changed)
 	p.changed = nil
+	close(p.hud.changed)
+	p.hud.changed = nil
 	var err error
 	for _, l := range p.lanes {
 		err = errors.Join(err, l.Close())
@@ -152,6 +155,7 @@ func (p *Projector) Close() error {
 func (p *Projector) Track(domain string, meta execjob.LockMeta) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	if p.closed {
 		return
 	}
@@ -163,6 +167,7 @@ func (p *Projector) Track(domain string, meta execjob.LockMeta) {
 	meta.Lane = lane
 	meta.Sync = append([]string(nil), meta.Sync...)
 	meta.Fetch = append([]string(nil), meta.Fetch...)
+	p.rememberHUDMeta(domain)
 	p.own[domain] = meta
 	p.lastErr = p.refresh()
 }
@@ -173,9 +178,11 @@ func (p *Projector) Track(domain string, meta execjob.LockMeta) {
 func (p *Projector) Untrack(domain string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	if p.closed {
 		return
 	}
+	p.rememberHUDMeta(domain)
 	if meta, ok := p.own[domain]; ok && meta.Profile != "" {
 		delete(p.own, domain)
 		delete(p.wakes, domain)
@@ -207,6 +214,7 @@ func (p *Projector) Untrack(domain string) {
 func (p *Projector) Wake(meta WakeMeta) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	if p.closed {
 		return os.ErrClosed
 	}
@@ -262,6 +270,7 @@ func (p *Projector) Wake(meta WakeMeta) error {
 		p.sequence++
 		p.wakeSeq[meta.Domain] = p.sequence
 	}
+	p.rememberHUDMeta(meta.Domain)
 	p.wakes[meta.Domain] = meta
 	p.lastErr = p.refresh()
 	return p.lastErr
@@ -271,6 +280,7 @@ func (p *Projector) Wake(meta WakeMeta) error {
 func (p *Projector) Refresh() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	p.lastErr = p.refresh()
 	return p.lastErr
 }
@@ -280,6 +290,7 @@ func (p *Projector) Refresh() error {
 func (p *Projector) State() (State, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	p.lastErr = p.refresh()
 	return clone(p.state), p.lastErr
 }
@@ -325,6 +336,7 @@ func clone(s State) State {
 func (p *Projector) Status(lane, domain string) (string, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	if p.own[domain].Profile == "" {
 		p.lastErr = p.refresh()
 	}
@@ -538,12 +550,14 @@ func (p *Projector) refresh() error {
 	p.observePhases(&next)
 	for domain := range p.wakes {
 		if meta, own := p.own[domain]; !seen[domain] && (!own || meta.Profile == "") && (p.wakes[domain].Profile == "" || p.wakes[domain].Event == "" || TerminalWake(p.wakes[domain].Event)) {
+			p.rememberHUDMeta(domain)
 			delete(p.wakes, domain)
 			delete(p.wakeSeq, domain)
 		}
 	}
 	if !reflect.DeepEqual(next.Lanes, p.state.Lanes) || !reflect.DeepEqual(next.Remote, p.state.Remote) {
 		next.Revision = p.state.Revision + 1
+		p.rememberHUDProjection(next)
 		p.state = next
 		close(p.changed)
 		p.changed = make(chan struct{})
@@ -555,6 +569,7 @@ func (p *Projector) refresh() error {
 func (p *Projector) SetConfiguredProfiles(names []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.publishHUD()
 	p.configuredProfiles = map[string]bool{}
 	for _, name := range names {
 		p.configuredProfiles[name] = true
