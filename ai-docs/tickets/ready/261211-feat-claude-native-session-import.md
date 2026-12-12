@@ -353,3 +353,63 @@ Build the interactive dashboard UI against Phase 1's landed HTTP contract and ap
    - Extend `new-session.test.js` (`node:test`) to verify the bottom-right button hook, modal launch spec handoff, and zero regression on existing New Session tests.
    - Extend/add Go `browser`-tagged Playwright E2E test (`new_session_modal_browser_test.go` or sibling browser test) exercising New Session → button click → paginated picker → search → A-variant preview → manual fallback → mocked/live 4-step import → session open.
    - Capture live Chromium screenshots of the implemented New Session modal + picker (list + A-variant preview + empty/manual fallback + 4-step completion) and perform a **side-by-side visual comparison against `ai-docs/assets/mockups/261211/claude-native-session-import/index.html`**, recording the comparison result in `### Result`.
+
+### Result (fdc9515ac6) - 2026-12-13
+
+Landed on `impl/develop/finch-deck-woven` (`1a5848a636..fdc9515ac6`):
+
+- `3ef622dbe2` adds the picker UI, the New Session hook and translations:
+  - A TypeScript picker module: `frontend/src/claude-import-picker.ts` is the entry, `lib/claude-import-picker.ts` holds the controller and DOM, and `lib/claude-import-picker-model.ts` holds state and URL builders. It compiles to a generated ESM bundle served at `/s/claude-import-picker-<sha>.mjs`.
+  - The session, shell and index pages inject the bundle only when it was built (`ClaudeImportPickerFile`). Without a build there is no script tag and the open event does nothing.
+  - `dashboard-claude-import.css` is added to `dashboardStyleFiles`.
+  - In New Session, a `.ns-foot-bot` row places the `기존 Claude 채팅에서 이어받기` trigger opposite the advanced disclosure. The trigger is disabled whenever Start is. It maps the form through `WsRail.leadBody` into the 15-field `launch` object, runs the full-permission confirmation through `permFullAsk`, then dispatches `ws:claude-import-open` on `document`.
+  - 68 `js.claude_import.*` keys are added to all 11 locale tables.
+- `b5e1309b6c` runs gofmt on `pageAssetsData`.
+- `a91bd9058f` aligns the picker with the mockup and fixes two problems found by the E2E test:
+  - Mockup alignment: surface, radius and rim; header metadata; recessed search field and preview pane; selection bar; step cards; completion card; tonal trigger button.
+  - Fix: the header no longer overflows horizontally at 480 px.
+  - Fix: the rail popover's outside-click and Escape handlers now skip the open picker (`.ci-scrim`, like `.pmdlg`). Clicking or pressing Escape in the picker no longer closes New Session.
+- `9abaf59831` adds the browser test `TestClaudeImportPickerBrowser` (`//go:build browser`) with `testdata/claude-import-picker.browser.cjs`. It drives rail → New Session → trigger → picker and checks:
+  - 11 mocked sessions, paging 1/2 ↔ 2/2 with the query parameters asserted;
+  - debounced search;
+  - a preview requested only when a row is selected, with the tail indicator;
+  - a zero-match empty state, then a manual source;
+  - the POST body (source plus the full launch object);
+  - the polled four-step transitions (`data-state`), then the done view, then navigation to `session_url`;
+  - DELETE cancellation.
+
+  `WS_CLAUDE_IMPORT_SHOTS` and `WS_CLAUDE_IMPORT_MOCKUP` are registered in `fixture_env_test.go`.
+- `fdc9515ac6` fixes the review findings:
+  - Submission tokens discard stale POST results after close/reopen or a newer submit.
+  - A DELETE 409 re-fetches the full job and applies the normal transition, so a job that finished during cancellation reaches the done view.
+  - A 404 or other permanent error stops polling and offers Back. Retryable failures back off exponentially up to 15 s and reset on success.
+  - Unchanged progress rows are reused rather than rebuilt.
+
+Verification (w5090, integrated at `fdc9515ac6`): every command exited 0 with 0 warnings. A grep for "warning" matched 10 lines, all of them test names.
+
+- `node frontend/build.mjs --install` (60 bundles), `generate-package-assets.py`, `npm run --prefix frontend verify` (typecheck; 3,207 pass, 0 fail, 0 skip), `node frontend/build.mjs --check`, `node --test internal/wsdashboard/new-session.test.js` (20/20).
+- gofmt on the touched Go files, `go build ./...`, `go vet` (wsdashboard, wsi18n), `go vet -tags browser` and `GOOS=windows go vet ./internal/wsdashboard` all produced no output.
+- `go test ./internal/wsi18n` ok.
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -run 'Page|Asset|Script|Style|Generated|NewSession|I18n|Inline|ClaudeImport' ./internal/wsdashboard` ok (62.4 s).
+- `go test -tags browser -run 'ClaudeImport|NewSessionModal' ./internal/wsdashboard`: `TestClaudeImportPickerBrowser` and `TestNewSessionModalBrowser` pass.
+
+Visual comparison: Chromium on w5090 in Korean and dark theme, at 1280×800 and 480×800. Production screenshots come from the browser test and reference screenshots from the mockup opened via `file://`; each pair was reviewed side by side.
+
+- compared ns-foot-prod.png vs ns-foot-mock.png: match
+- compared list-preview-prod.png vs list-preview-mock.png: match. Differences: the data comes from the test fixture; the assistant label reads `어시스턴트` (mockup: `Claude`); the long fixture path wraps the header metadata onto two lines.
+- compared list-preview-480-prod.png vs list-preview-480-mock.png: match. List and preview stack, with no horizontal overflow.
+- compared empty-manual-prod.png vs empty-manual-mock.png: match. Production shows a zero-match search where the mockup shows an empty workspace, so the copy differs. Production also leaves out the second manual-input button because the manual panel is already open.
+- compared progress-prod.png vs progress-mock.png: match in structure. The step labels (대화 기록 정리 / 핵심 맥락 요약 / 새 세션 생성 / 완료) follow the job contract `preprocess → summarize → create_session → done`, not the mockup's sample order. The mockup copies the snapshot first, but snapshots are actually staged during `create_session`. The footer shows a working `이어받기 취소` button instead of a disabled submit button.
+- compared done-prod.png vs done-mock.png: match in structure. The summary renders as its six schema sections plus a read-only snapshot-path card, where the mockup shows raw handoff text.
+
+Review (lite): `code-review-lite` and `code-review-performance:medium` over `1a5848a636..9abaf59831` reported no Critical or Minor findings and 3 Important findings, all fixed in `fdc9515ac6`:
+
+- a stale POST result was taken over by the picker after close/reopen;
+- a race between cancellation and completion left a finished import stuck in the progress view;
+- error responses were polled every 900 ms with no bound.
+
+Decisions:
+
+- The translation keys use the `js.claude_import.*` snake-case prefix, matching the tables, and exist in all 11 locales because `wsi18n` enforces key parity.
+- The picker is an event-opened ESM module. `dashboard-new-session.js` gains only the trigger, the launch mapper and the event dispatch, and the trigger does nothing when the bundle is absent.
+- `new-session-fixture.cjs` gains `window`, a `CustomEvent` polyfill and dispatch recording; no defensive checks were added to production JS.
