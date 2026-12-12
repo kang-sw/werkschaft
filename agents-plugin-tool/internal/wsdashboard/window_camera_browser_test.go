@@ -20,7 +20,9 @@ import (
 // note retention, fail-closed and intercepted Apply), footer fit against the
 // real right telemetry in en/ko/de/fr/es/ja, Esc and close-button
 // release, reload cancellation, the live-receiver gate (board-only and
-// history routes, swap and receiver loss), and the held recovery UI. Set
+// history routes, swap and receiver loss), direct-owner opaque preview
+// snapshots through scaled session frames with stale bounds/navigation
+// rejection, and the held recovery UI. Set
 // WS_CAMERA_SHOT_DIR to keep screenshots (never committed).
 func TestWindowCameraBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
@@ -31,7 +33,7 @@ func TestWindowCameraBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"layout", "fit", "order", "nosession", "older", "picker", "flow", "escape", "reload", "receiver", "recovery"} {
+	for _, scenario := range []string{"layout", "fit", "order", "owner", "nosession", "older", "picker", "flow", "escape", "reload", "receiver", "recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))

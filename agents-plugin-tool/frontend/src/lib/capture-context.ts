@@ -219,7 +219,7 @@ function segment(el: Element, state: FrozenDOM): string {
   return label;
 }
 
-type Projection = { x: number; y: number; sx: number; sy: number; clip: Rect };
+type Projection = { x: number; y: number; sx: number; sy: number; clip: Rect; current: () => boolean };
 function project(r: Rect, p: Projection): Rect {
   return { x: p.x + p.sx * r.x, y: p.y + p.sy * r.y, width: p.sx * r.width, height: p.sy * r.height };
 }
@@ -249,11 +249,35 @@ export function previewFrame(frame: HTMLIFrameElement): boolean {
   return url.origin === frame.ownerDocument.defaultView?.origin && /^\/s\/[^/]+\/fs\/(?:o?cap|mock)\/[^/]+\//.test(url.pathname);
 }
 
-// A WindowProxy survives navigation. Pin the frame, opaque origin, nonce and
-// geometry, and invalidate the pending request on load. No dashboard data is sent.
-function requestSnapshot(frame: HTMLIFrameElement, viewport: Size, maxNodes: number, deadline: number): Promise<FrozenDOM | null> {
-  const owner = frame.ownerDocument.defaultView!, target = frame.contentWindow;
-  if (!target) return Promise.resolve(null);
+type SnapshotOwner = Window & {
+  wsPreviewSnapshotOwner?: (frame: HTMLIFrameElement, token: string, maxNodes: number, remaining: number) => boolean;
+};
+
+// This function must be created in the direct owner's realm: Chromium uses
+// the incumbent realm for MessageEvent.source, even for a same-origin caller.
+export function registerPreviewSnapshotOwner(doc: Document): void {
+  if (doc !== document) return;
+  (window as SnapshotOwner).wsPreviewSnapshotOwner = (frame, token, maxNodes, remaining) => {
+    if (!(frame instanceof HTMLIFrameElement) || doc !== window.document || !doc.documentElement.isConnected || frame.ownerDocument !== doc ||
+        !frame.isConnected || !previewFrame(frame) || !frame.contentWindow ||
+        typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token) ||
+        !Number.isSafeInteger(maxNodes) || maxNodes <= 0 || maxNodes > CONTEXT_MAX_NODES ||
+        !Number.isFinite(remaining) || remaining <= 0 || remaining > COLLECT_DEADLINE_MS) return false;
+    const style = window.getComputedStyle(frame), box = frame.getBoundingClientRect();
+    if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) === 0 ||
+        box.width <= 0 || box.height <= 0) return false;
+    // Construct the sole permitted payload here; never forward caller objects.
+    frame.contentWindow.postMessage({ wsPreviewSnapshot: { token, maxNodes, remaining } }, "*");
+    return true;
+  };
+}
+
+// A WindowProxy survives navigation. Pin the owner chain, opaque origin,
+// nonce, viewport and geometry, and invalidate the pending request on load.
+function requestSnapshot(frame: HTMLIFrameElement, viewport: Size, maxNodes: number, deadline: number,
+  current: () => boolean): Promise<FrozenDOM | null> {
+  const owner = frame.ownerDocument.defaultView! as SnapshotOwner, target = frame.contentWindow;
+  if (!target || !current() || !previewFrame(frame)) return Promise.resolve(null);
   const token = crypto.randomUUID();
   return new Promise(resolve => {
     const remaining = Math.max(0, deadline - performance.now());
@@ -268,13 +292,22 @@ function requestSnapshot(frame: HTMLIFrameElement, viewport: Size, maxNodes: num
     function receive(e: MessageEvent) {
       if (e.source !== target || e.origin !== "null" || e.data?.wsPreviewSnapshot?.token !== token) return;
       const raw = e.data.wsPreviewSnapshot.snapshot;
-      finish(performance.now() < deadline && frame.isConnected && target === frame.contentWindow &&
-        Array.isArray(raw?.nodes) && raw.nodes.length <= maxNodes ? validSnapshot(raw, viewport) : null);
+      try {
+        finish(performance.now() < deadline && current() && previewFrame(frame) && target === frame.contentWindow &&
+          Array.isArray(raw?.nodes) && raw.nodes.length <= maxNodes ? validSnapshot(raw, viewport) : null);
+      } catch { failed(); } // A same-origin owner may have navigated away.
     }
     frame.addEventListener("load", failed);
     owner.addEventListener("message", receive);
-    try { target.postMessage({ wsPreviewSnapshot: { token, maxNodes, remaining } }, "*"); }
-    catch { failed(); }
+    try {
+      if (!current() || !previewFrame(frame)) { failed(); return; }
+      if (owner.wsPreviewSnapshotOwner) {
+        if (!owner.wsPreviewSnapshotOwner(frame, token, maxNodes, remaining)) failed();
+      } else if (owner === window) {
+        // Standalone/browser documents predate owner registration.
+        target.postMessage({ wsPreviewSnapshot: { token, maxNodes, remaining } }, "*");
+      } else failed();
+    } catch { failed(); }
   });
 }
 
@@ -408,8 +441,23 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     const x = box.x + frame.clientLeft * sx, y = box.y + frame.clientTop * sy;
     const visible = clip({ x, y, width: width * sx, height: height * sy }, entry.row.rect);
     if (!visible) return;
-    const nested: Projection = { x, y, sx, sy, clip: visible };
-    const child = frame.contentDocument;
+    const ownerDoc = frame.ownerDocument, owner = ownerDoc.defaultView!;
+    const target = frame.contentWindow, child = frame.contentDocument;
+    const signature = () => {
+      const r = frame.getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height, frame.clientWidth, frame.clientHeight,
+        frame.clientLeft, frame.clientTop, frame.offsetWidth, frame.offsetHeight,
+        frame.getAttribute("src"), frame.getAttribute("srcdoc"), frame.getAttribute("sandbox"),
+        owner.innerWidth, owner.innerHeight, ownerDoc.documentElement.getAttribute("data-rid"),
+        ownerDoc.documentElement.getAttribute("data-mode"), child?.documentElement.getAttribute("data-rid")].join("|");
+    };
+    const pinned = signature();
+    const current = () => p.current() && owner.document === ownerDoc && ownerDoc.documentElement.isConnected &&
+      frame.isConnected && frame.ownerDocument === ownerDoc && frame.contentWindow === target &&
+      frame.contentDocument === child && signature() === pinned &&
+      (!frame.matches("iframe.sframe") || (frame === guards.activeFrame && frame.matches(".on"))) &&
+      !guards.exclude?.(frame);
+    const nested: Projection = { x, y, sx, sy, clip: visible, current };
     if (child?.documentElement) {
       entry.nested = walk(child.documentElement, nested, entry.row.id, depth + 1);
       rankDocument(entry.nested, child, nested, paintBudget, state);
@@ -423,7 +471,7 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     const base = nextID;
     count += budget;
     nextID += budget;
-    pending.push(requestSnapshot(frame, { width, height }, budget, deadline).then(snapshot => {
+    pending.push(requestSnapshot(frame, { width, height }, budget, deadline, current).then(snapshot => {
       if (!snapshot) { state.partial = true; return; }
       state.partial ||= snapshot.partial;
       state.truncated ||= snapshot.truncated;
@@ -512,7 +560,9 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     return result;
   }
 
-  const root: Projection = { x: 0, y: 0, sx: 1, sy: 1, clip: { x: 0, y: 0, ...viewport } };
+  const root: Projection = { x: 0, y: 0, sx: 1, sy: 1, clip: { x: 0, y: 0, ...viewport },
+    current: () => view.document === doc && doc.documentElement.isConnected &&
+      view.innerWidth === viewport.width && view.innerHeight === viewport.height };
   const entries = walk(doc.documentElement, root, null, 0);
   // Finish every local probe before yielding to asynchronous frame replies.
   if (!centre) rankDocument(entries, doc, root, paintBudget, state);

@@ -20,7 +20,7 @@ import {
   LINEAGE_MAX_SEGMENTS, LINEAGE_SEGMENT_MAX, LINEAGE_TEXT_MAX, LINEAGE_MAX_CLASSES, safeCaptureText,
 } from "./lib/capture-context.ts";
 export {
-  LINEAGE_MAX_SEGMENTS, LINEAGE_SEGMENT_MAX, LINEAGE_TEXT_MAX, LINEAGE_MAX_CLASSES, previewFrame, validFrameContext,
+  LINEAGE_MAX_SEGMENTS, LINEAGE_SEGMENT_MAX, LINEAGE_TEXT_MAX, LINEAGE_MAX_CLASSES, previewFrame, registerPreviewSnapshotOwner, validFrameContext,
 } from "./lib/capture-context.ts";
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

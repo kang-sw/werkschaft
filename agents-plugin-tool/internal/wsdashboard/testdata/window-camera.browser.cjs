@@ -352,6 +352,123 @@ const scenarios = {
     } finally { await ctx.close(); }
   },
 
+  // The real shell collector must dispatch from the session owner, while
+  // opaque previews retain the direct-parent guard and stale-frame rejection.
+  async owner(browser) {
+    for (const secondary of [false, true]) {
+      const { ctx, tab, errors } = await open(browser, { camera: true, secondary,
+        features: ['capture.window.v1', 'capture.region-context.v1'] });
+      try {
+        const opaque = '/s/livesession/fs/cap/example/owner.html';
+        const responder = fs.readFileSync(path.join(__dirname, '../assets/generated/capture-responder.mjs'), 'utf8');
+        await tab.route('**' + opaque, route => route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><style>body{margin:0}div{width:90px;height:60px}</style>' +
+          '<div id="opaqueTop" style="position:absolute">Opaque card</div><div id="opaqueBottom"></div>' +
+          '<script>addEventListener("message",e=>{if(e.data?.wsPreviewSnapshot)parent.postMessage({ownerTrace:{parent:e.source===parent,top:e.source===top,keys:Object.keys(e.data.wsPreviewSnapshot).sort()}},"*")});' +
+          responder + '</script>' }));
+        await tab.goto(base + '/s/livesession');
+        const { frame } = await sessionFrame(tab);
+        await frame.waitForFunction(() => typeof window.wsPreviewSnapshotOwner === 'function');
+        if (!secondary) {
+          await ready(tab);
+          await cam(tab).click();
+          await tab.locator('#wcam-pop .wcam-opt').first().click();
+          await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
+        }
+        await tab.evaluate(() => {
+          const f = document.querySelector('iframe.sframe.on');
+          f.style.cssText = 'position:fixed;left:180px;top:90px;width:900px;height:650px;transform-origin:0 0;transform:scale(.8);border:3px solid';
+        });
+        await frame.evaluate(async opaque => {
+          window.__ownerTrace = []; window.__opaqueReplies = 0; window.__invalidate = '';
+          const stage = document.createElement('section');
+          stage.className = 'pv-sand-stage';
+          stage.style.cssText = 'position:fixed;left:20px;top:30px;width:300px;height:200px;z-index:99999';
+          const f = document.createElement('iframe'); f.id = 'owned'; f.sandbox = 'allow-scripts'; f.src = opaque;
+          f.style.cssText = 'position:absolute;left:10px;top:10px;width:100px;height:70px;border:2px solid;transform-origin:0 0;transform:scale(1.5)';
+          await new Promise(resolve => { f.onload = resolve; stage.appendChild(f); document.body.prepend(stage); });
+          addEventListener('message', e => {
+            if (e.source !== f.contentWindow || e.origin !== 'null') return;
+            if (e.data?.ownerTrace) __ownerTrace.push({ ...e.data.ownerTrace, origin: e.origin });
+            if (e.data?.wsPreviewSnapshot) {
+              __opaqueReplies++;
+              if (__invalidate === 'bounds') f.style.left = (parseInt(f.style.left) + 4) + 'px';
+              if (__invalidate === 'session') parent.document.querySelector('iframe.sframe.on').style.left = '184px';
+              if (__invalidate === 'eligibility') f.parentElement.className = '';
+              if (__invalidate === 'navigation') {
+                window.__navigated = new Promise(resolve => f.addEventListener('load', resolve, { once: true }));
+                f.src = opaque + '?navigated';
+              }
+            }
+          });
+          // An unrelated sandbox receives no snapshot asks.
+          const unsupported = document.createElement('iframe'); unsupported.sandbox = 'allow-scripts';
+          unsupported.style.cssText = 'position:fixed;left:400px;top:30px;width:100px;height:70px';
+          unsupported.srcdoc = '<script>onmessage=e=>{if(e.data?.wsPreviewSnapshot)parent.postMessage({unsupportedAsk:true},"*")}</script>';
+          await new Promise(resolve => { unsupported.onload = resolve; document.body.prepend(unsupported); });
+          window.__unsupportedAsks = 0;
+          addEventListener('message', e => { if (e.data?.unsupportedAsk) __unsupportedAsks++; });
+        }, opaque);
+        assert.equal(await tab.evaluate(() => {
+          const outer = document.querySelector('iframe.sframe.on');
+          return outer.contentWindow.wsPreviewSnapshotOwner(outer, '00000000-0000-0000-0000-000000000000', 10, 100);
+        }), false, 'owner function rejects a target from a different document');
+        assert.equal(await frame.evaluate(() => wsPreviewSnapshotOwner(document.querySelector('iframe[sandbox][srcdoc]'),
+          '00000000-0000-0000-0000-000000000000', 10, 100)), false, 'owner function rejects unsupported local frames');
+        // A parked session must never be visited.
+        await tab.evaluate(async () => {
+          const f = document.createElement('iframe'); f.className = 'sframe';
+          f.srcdoc = '<div id="parked">Parked card</div>';
+          await new Promise(resolve => { f.onload = resolve; document.body.prepend(f); });
+        });
+        const collect = () => tab.evaluate(() => __camMock.collect(__camMock.armed?.id || 'owner-test'));
+        const snapshot = await collect();
+        assert(snapshot && snapshot.partial, 'unsupported frames make the generation partial');
+        const top = snapshot.nodes.find(n => n.segment === 'div#opaqueTop');
+        assert(top && top.text === 'Opaque card', 'nested opaque responder joins the production shell generation');
+        const geometry = await tab.evaluate(() => {
+          const outer = document.querySelector('iframe.sframe.on'), d = outer.contentDocument;
+          const inner = d.getElementById('owned'), a = outer.getBoundingClientRect(), b = inner.getBoundingClientRect();
+          const sx = a.width / outer.offsetWidth, sy = a.height / outer.offsetHeight;
+          return { x: a.x + (outer.clientLeft + b.x + inner.clientLeft * b.width / inner.offsetWidth) * sx,
+            y: a.y + (outer.clientTop + b.y + inner.clientTop * b.height / inner.offsetHeight) * sy,
+            width: 90 * b.width / inner.offsetWidth * sx, height: 60 * b.height / inner.offsetHeight * sy };
+        });
+        for (const k of Object.keys(geometry)) assert(Math.abs(top.rect[k] - geometry[k]) < .01, k + ': shell/session/card projection');
+        const context = await tab.evaluate(async rect => {
+          const mod = await import(document.documentElement.dataset.previewRegionModule);
+          return mod.regionContext(__camMock.snapshot, { x: rect.x + 2, y: rect.y + 2, width: rect.width - 4, height: rect.height - 4 }, 'main');
+        }, top.rect);
+        assert.equal(context.nodes.find(n => n.id === context.hits[0]).segment, 'div#opaqueTop');
+        assert(context.nodes.some(n => n.segment === 'div#opaqueBottom'), 'overlapping sibling retained in crop context');
+        assert(!/Parked card|parked/.test(JSON.stringify(snapshot)), 'non-owner parked frame excluded');
+        assert.deepEqual(await frame.evaluate(() => __ownerTrace), [{ parent: true, top: false,
+          keys: ['maxNodes', 'remaining', 'token'], origin: 'null' }]);
+        // Same-origin top can address the child WindowProxy, but is still
+        // not its parent. The real responder must reject this wrong sender.
+        await tab.evaluate(() => {
+          const d = document.querySelector('iframe.sframe.on').contentDocument;
+          d.getElementById('owned').contentWindow.postMessage({ wsPreviewSnapshot: {
+            token: '00000000-0000-0000-0000-000000000000', maxNodes: 100, remaining: 700 } }, '*');
+        });
+        await frame.waitForFunction(() => __ownerTrace.length === 2);
+        // Drain both message queues using a positive owner collection.
+        await collect();
+        assert.equal(await frame.evaluate(() => __opaqueReplies), 2, 'wrong/non-owner sender receives no snapshot');
+        assert.deepEqual(await frame.evaluate(() => __ownerTrace[1]), { parent: false, top: true,
+          keys: ['maxNodes', 'remaining', 'token'], origin: 'null' });
+        for (const invalidation of ['bounds', 'session', 'navigation', 'eligibility']) {
+          await frame.evaluate(kind => { __invalidate = kind; }, invalidation);
+          const stale = await collect();
+          if (invalidation === 'navigation') await frame.evaluate(() => __navigated.then(() => true));
+          assert(stale.partial && !stale.nodes.some(n => n.segment === 'div#opaqueTop'), invalidation + ': stale snapshot rejected');
+        }
+        assert.equal(await frame.evaluate(() => __unsupportedAsks), 0, 'no asks to unrelated unsupported frames');
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  },
+
   // Wide and compact status bars: the camera sits right of the gear and fits.
   async layout(browser) {
     for (const v of [{ width: 1280, height: 800 }, { width: 760, height: 800 }, { width: 360, height: 740 }]) {
@@ -523,10 +640,17 @@ const scenarios = {
   // bridge without declarations, both show an honest unavailable control. A
   // plain browser shows nothing.
   async older(browser) {
+    const lazyPreview = async frame => {
+      assert.equal(await frame.evaluate(() => typeof window.wsPreviewSnapshotOwner), 'undefined');
+      assert.equal(await frame.evaluate(() => {
+        const url = new URL(document.documentElement.dataset.previewRegionModule, location.href).href;
+        return performance.getEntriesByType('resource').some(e => e.name === url);
+      }), false, 'browser and older-host sessions keep the preview module lazy');
+    };
     for (const opt of [{ features: [] }, { features: ['capture.window.v1'] }, { legacyDesktop: true }]) {
       const { ctx, tab, errors } = await open(browser, opt);
       await tab.goto(base + '/s/livesession');
-      await sessionFrame(tab);
+      await lazyPreview((await sessionFrame(tab)).frame);
       await tab.waitForFunction(() => { const b = document.getElementById('camera'); return b && !b.hidden; });
       assert.equal(await cam(tab).getAttribute('data-camera'), 'unavailable', JSON.stringify(opt));
       assert.equal(await cam(tab).getAttribute('aria-disabled'), 'true');
@@ -540,7 +664,7 @@ const scenarios = {
     }
     const { ctx, tab } = await open(browser, {});
     await tab.goto(base + '/s/livesession');
-    await sessionFrame(tab);
+    await lazyPreview((await sessionFrame(tab)).frame);
     assert.equal(await cam(tab).getAttribute('hidden'), '', 'plain browser: no camera');
     await ctx.close();
   },

@@ -796,6 +796,20 @@
       event.preventDefault(); shPost("key", { key: "remote-chat" });
     }
   });
+  // Register in this document's realm so a nested opaque preview sees its
+  // direct session owner as MessageEvent.source. Keep ordinary card previews lazy.
+  (function () {
+    if (!framed) return;
+    try {
+      var parentCamera = window.parent.wsWindowCamera;
+      if (window.parent.location.origin !== window.location.origin || !parentCamera || typeof parentCamera.onCollect !== "function") return;
+    } catch (e) { return; }
+    var url = root.getAttribute("data-preview-region-module");
+    if (!url) return;
+    import(url).then(function (mod) {
+      if (mod.registerPreviewSnapshotOwner) mod.registerPreviewSnapshotOwner(doc);
+    }).catch(function () { /* Older pages keep their local capture path. */ });
+  })();
   // A secondary app-owned window (any top-level dashboard page, shell or
   // not) gets only the Desktop CaptureResponder half of wsWindowCamera:
   // it answers a collection request with its DOM snapshot within the host's deadline, or null.
