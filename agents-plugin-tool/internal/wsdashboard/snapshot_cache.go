@@ -41,11 +41,13 @@ const (
 // adding evidence beside the copy's (shareObserved) returns the session to
 // the overlay until ClearLive.
 type SnapshotCache struct {
-	files       FileCache[parsedSnapshot]
+	files       FileCache[*parsedSnapshot]
 	observed    wslive.ObservedCache
 	outputRates wslive.OutputRateCache
 	// load is an instance-local snapshot opener/decoder seam for tests.
 	load func(string) (parsedSnapshot, error)
+	// parse is an instance-local decode counter seam, configured before use.
+	parse func([]byte) (parsedSnapshot, error)
 	// now, closedIdleTTL, closedMaxEntries, and viewedPaths are optional
 	// instance-local seams; zero values use production defaults. viewedPaths is
 	// always invoked outside liveMu and files.mu so callers can read broker
@@ -56,7 +58,7 @@ type SnapshotCache struct {
 	viewedPaths      func() map[string]bool
 
 	liveMu sync.Mutex
-	live   map[string]parsedSnapshot // by snapshot path
+	live   map[string]*parsedSnapshot // by snapshot path
 	// shared names the hosted sessions, by snapshot path, whose evidence
 	// store another writer may add to; under liveMu, cleared by ClearLive.
 	shared map[string]bool
@@ -122,9 +124,10 @@ func parseSnapshot(raw []byte) (parsedSnapshot, error) {
 }
 
 // read returns the parsed snapshot file at path.
-func (c *SnapshotCache) read(path string) (parsedSnapshot, error) {
+func (c *SnapshotCache) read(path string) (*parsedSnapshot, error) {
 	if c == nil {
-		return loadSnapshot(path)
+		p, err := loadSnapshot(path)
+		return &p, err
 	}
 	c.liveMu.Lock()
 	p, ok := c.live[path]
@@ -136,7 +139,10 @@ func (c *SnapshotCache) read(path string) (parsedSnapshot, error) {
 	if load == nil {
 		load = loadSnapshot
 	}
-	v, err := c.files.LoadIdentity(path, load)
+	v, err := c.files.LoadIdentity(path, func(path string) (*parsedSnapshot, error) {
+		p, err := load(path)
+		return &p, err
+	})
 	c.maybeSweepAt(c.clock())
 	return v, err
 }
@@ -168,6 +174,7 @@ func (c *SnapshotCache) FreshSnapshot(stateDir, replyID string) *wslive.Snapshot
 // lastKnown returns snapshot evidence already read by the index or a page,
 // without probing disk. The index polling backstop/nudges keep file evidence
 // current; the clock still ages it on every stamp. Live copies take priority.
+// The returned snapshot and all reachable data are immutable; callers only read.
 func (c *SnapshotCache) lastKnown(stateDir, replyID string) *wslive.Snapshot {
 	if c == nil {
 		// Uncached standalone readers retain their existing read-through behavior.
@@ -231,10 +238,21 @@ func (c *SnapshotCache) setLive(stateDir, replyID string, snap wslive.Snapshot, 
 	c.liveMu.Lock()
 	p, reuse := c.live[path]
 	c.liveMu.Unlock()
-	if !reuse || !bytes.Equal(p.beat, raw) {
-		if p, err = parseSnapshot(raw); err != nil {
+	if reuse && bytes.Equal(p.beat, raw) {
+		// Readers may retain the old timestamp/fold marker across publication.
+		// Nested data is immutable, so a shallow wrapper copy is sufficient.
+		next := *p
+		p = &next
+	} else {
+		parse := c.parse
+		if parse == nil {
+			parse = parseSnapshot
+		}
+		next, err := parse(raw)
+		if err != nil {
 			return false
 		}
+		p = &next
 		p.beat = raw
 	}
 	p.snap.UpdatedAt = updatedAt
@@ -245,7 +263,7 @@ func (c *SnapshotCache) setLive(stateDir, replyID string, snap wslive.Snapshot, 
 	defer c.liveMu.Unlock()
 	prev, had := c.live[path]
 	if c.live == nil {
-		c.live = map[string]parsedSnapshot{}
+		c.live = map[string]*parsedSnapshot{}
 	}
 	c.live[path] = p
 	if c.usageSeq == nil {
@@ -352,10 +370,12 @@ func (c *SnapshotCache) snapshotResult(stateDir, replyID string) (*wslive.Snapsh
 	if p, ok := c.foldedCopy(path); ok {
 		return &p.snap, nil
 	}
-	p, err := c.read(path)
+	cached, err := c.read(path)
 	if err != nil {
 		return nil, err
 	}
+	// Overlays replace fields on a private wrapper and clone any changed containers.
+	p := *cached
 	dir := SessionDir(stateDir, replyID)
 	var observed *wslive.ObservedCache
 	var outputRates *wslive.OutputRateCache
@@ -380,9 +400,9 @@ func (c *SnapshotCache) snapshotResult(stateDir, replyID string) (*wslive.Snapsh
 // record the copy lacks, and the overlay would rebuild the copy's own fold:
 // the same Current and History per producer. No copy, an undeclared one, or a
 // shared one (another writer) is overlaid instead.
-func (c *SnapshotCache) foldedCopy(path string) (parsedSnapshot, bool) {
+func (c *SnapshotCache) foldedCopy(path string) (*parsedSnapshot, bool) {
 	if c == nil {
-		return parsedSnapshot{}, false
+		return nil, false
 	}
 	c.liveMu.Lock()
 	defer c.liveMu.Unlock()
@@ -559,7 +579,7 @@ func (c *SnapshotCache) sweepAt(now time.Time) int {
 	}
 
 	var evictEntries map[string]uint64
-	var survivingClosed []fileCacheEntrySnapshot[parsedSnapshot]
+	var survivingClosed []fileCacheEntrySnapshot[*parsedSnapshot]
 	for _, e := range entries {
 		if protected[e.path] || !e.val.snap.Stale(now) {
 			continue

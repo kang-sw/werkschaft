@@ -487,6 +487,7 @@ func TestPlanUsageRefreshAboveClosedCapDoesNotThrashSnapshotCache(t *testing.T) 
 				Rev: 1,
 			},
 		}
+		d.index.publishRowsForTest()
 	}
 
 	// First usage build walks all closed sessions once, evicting past the 128 cap.
@@ -597,6 +598,7 @@ func TestPlanUsageRefreshAboveClosedCapDoesNotThrashSnapshotCache(t *testing.T) 
 			Rev:          1,
 		},
 	}
+	d.index.publishRowsForTest()
 	failID.Store(errID)
 	_ = d.buildPlanUsagePayload(false)
 	if d.claudeUsageAlreadyPushed(errID, 1, cache.usageSeqFor(dir, errID)) {
@@ -672,6 +674,7 @@ func TestPlanUsageInvalidateDuringInFlightReadDoesNotFreezeStaleSnapshot(t *test
 			Rev:          1,
 		},
 	}
+	d.index.publishRowsForTest()
 
 	firstDone := make(chan struct{})
 	go func() {

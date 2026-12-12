@@ -41,7 +41,7 @@ func (p remoteSessionDirectory) ListSessions() []wsremote.SessionDirectoryEntry 
 	entries := []wsremote.SessionDirectoryEntry{}
 	owned := p.d.remoteHostedOwners()
 	if p.d.index != nil {
-		for _, s := range p.d.index.Sessions() {
+		for s := range p.d.index.sessionRows() {
 			if p.eligible(s) {
 				entries = append(entries, p.entryWithOwners(s, owned))
 			}

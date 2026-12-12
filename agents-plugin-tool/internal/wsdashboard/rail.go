@@ -103,7 +103,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	}
 	seen := map[string]bool{}
 	agentMeta, _ := d.agents.(AgentSessionMetaHost)
-	for _, s := range d.index.Sessions() {
+	for s := range d.index.sessionRows() {
 		if s.Unlisted || d.isMiniSession(s.ReplyID) {
 			continue
 		}

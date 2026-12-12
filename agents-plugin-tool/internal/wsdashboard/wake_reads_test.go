@@ -34,6 +34,7 @@ func BenchmarkWakeReads112(b *testing.B) {
 	for _, id := range ids {
 		reg := Registration{ReplyID: id, HeartbeatAt: now.UTC().Format(time.RFC3339)}
 		index.sessions[id] = &indexEntry{session: Session{Registration: reg}}
+		index.publishRowsForTest()
 		sd := SessionDir(dir, id)
 		if err := os.MkdirAll(sd, 0700); err != nil {
 			b.Fatal(err)
