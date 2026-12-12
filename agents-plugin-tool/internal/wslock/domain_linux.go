@@ -601,12 +601,31 @@ func (d *linuxDomain) markUncertain(err error) {
 
 // linuxScanner keeps all /proc and syscall seams local to one check.
 type linuxScanner struct {
-	list    func() ([]string, error)
+	list    func(visit func(string) error) error
 	getsid  func(int) (int, error)
 	stat    func(int) (linuxProcStat, error)
 	owner   func(string) (uint32, error)
 	backoff func(context.Context, int) error
 	now     func() time.Time
+}
+
+// visitLinuxProcNames classifies each bounded batch before reading the next,
+// limiting both transient listing memory and the listing-to-getsid race window.
+func visitLinuxProcNames(dir *os.File, visit func(string) error) error {
+	for {
+		names, err := dir.Readdirnames(128)
+		for _, name := range names {
+			if visitErr := visit(name); visitErr != nil {
+				return visitErr
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // linuxSessionMembers lists live (non-zombie) processes in session targetSID.
@@ -618,13 +637,13 @@ type linuxScanner struct {
 // non-member exits do not. Sustained unclassified churn fails closed.
 func linuxSessionMembers(ctx context.Context, targetSID int, leaderStart uint64, requireStableEmpty bool, w *unixProofWindow) ([]unixProcMember, error) {
 	return linuxSessionMembersWith(ctx, targetSID, leaderStart, requireStableEmpty, w, linuxScanner{
-		list: func() ([]string, error) {
+		list: func(visit func(string) error) error {
 			dir, err := os.Open("/proc")
 			if err != nil {
-				return nil, err
+				return err
 			}
 			defer dir.Close()
-			return directoryNames(dir)
+			return visitLinuxProcNames(dir, visit)
 		}, getsid: unix.Getsid, stat: linuxReadProcStat,
 		owner: func(name string) (uint32, error) {
 			var st unix.Stat_t
@@ -703,55 +722,55 @@ func scanLinuxProcPass(targetSID int, leaderStart uint64, selfUID, selfEUID uint
 		return members, false, err
 	}
 
-	entries, err := scan.list()
-	if err != nil {
-		return members, false, err
-	}
-	for _, name := range entries {
+	err = scan.list(func(name string) error {
 		pid, err := strconv.Atoi(name)
 		if err != nil || pid <= 0 || pid == targetSID {
-			continue
+			return nil
 		}
 		sid, err := scan.getsid(pid)
 		if errors.Is(err, unix.ESRCH) {
 			if !nonmembers[pid] {
 				sawVanished = true
 			}
-			continue
+			return nil
 		}
 		if errors.Is(err, unix.EPERM) {
 			delete(nonmembers, pid)
 			uid, ownerErr := scan.owner(name)
 			if selfEUID != 0 && ownerErr == nil && uid != selfUID && uid != selfEUID {
-				continue
+				return nil
 			}
-			return members, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+			return fmt.Errorf("wslock: getsid(%d): %w", pid, err)
 		}
 		if err != nil {
-			return members, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+			return fmt.Errorf("wslock: getsid(%d): %w", pid, err)
 		}
 		if sid != targetSID {
 			nonmembers[pid] = true
-			continue
+			return nil
 		}
-		w.memberSeen = true
 		delete(nonmembers, pid)
 		childStat, err := scan.stat(pid)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+			// Target session observed, but liveness is unknown after the vanish.
+			w.memberSeen = true
 			sawVanished = true
-			continue
+			return nil
 		}
 		if err != nil {
-			return members, false, err
+			return err
 		}
 		if childStat.sid != targetSID || childStat.isDead() {
-			continue
+			return nil
 		}
+		// Only a stat-confirmed live target member supplies member evidence.
+		w.memberSeen = true
 		members = append(members, unixProcMember{
 			pid:   pid,
 			pgid:  childStat.pgrp,
 			start: childStat.start,
 		})
-	}
-	return members, sawVanished, nil
+		return nil
+	})
+	return members, sawVanished, err
 }

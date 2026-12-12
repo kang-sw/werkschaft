@@ -7,6 +7,8 @@ import (
 	"errors"
 	"golang.org/x/sys/unix"
 	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -136,7 +138,7 @@ func TestLinuxFenceWaitsForThreadGroupEmpty(t *testing.T) {
 func fakeLinuxScanner(t *testing.T) linuxScanner {
 	t.Helper()
 	return linuxScanner{
-		list:   func() ([]string, error) { return []string{"20"}, nil },
+		list:   func(visit func(string) error) error { return visit("20") },
 		getsid: func(int) (int, error) { return 9, nil },
 		stat: func(pid int) (linuxProcStat, error) {
 			if pid == 10 {
@@ -248,12 +250,15 @@ func TestLinuxCacheAcrossRetryAndReusedMemberVanish(t *testing.T) {
 		t.Run(map[bool]string{false: "classified-exit", true: "reuse-then-vanish"}[reuse], func(t *testing.T) {
 			scan := fakeLinuxScanner(t)
 			passes, pauses := 0, 0
-			scan.list = func() ([]string, error) {
+			scan.list = func(visit func(string) error) error {
 				passes++
 				if passes == 1 {
-					return []string{"20", "30"}, nil
+					if err := visit("20"); err != nil {
+						return err
+					}
+					return visit("30")
 				}
-				return []string{"20"}, nil
+				return visit("20")
 			}
 			scan.getsid = func(pid int) (int, error) {
 				if pid == 30 {
@@ -279,5 +284,107 @@ func TestLinuxCacheAcrossRetryAndReusedMemberVanish(t *testing.T) {
 				t.Fatalf("err=%v passes=%d pauses=%d w=%+v", err, passes, pauses, w)
 			}
 		})
+	}
+}
+
+func TestLinuxFinalWindowMemberEvidence(t *testing.T) {
+	for _, mode := range []string{"zombie", "vanished", "reused"} {
+		t.Run(mode, func(t *testing.T) {
+			scan := fakeLinuxScanner(t)
+			passes := 0
+			scan.list = func(visit func(string) error) error {
+				passes++
+				if err := visit("20"); err != nil {
+					return err
+				}
+				return visit("30")
+			}
+			scan.getsid = func(pid int) (int, error) {
+				if pid == 30 {
+					return 0, unix.ESRCH
+				}
+				return 10, nil
+			}
+			scan.stat = func(pid int) (linuxProcStat, error) {
+				if pid == 10 || mode == "vanished" && passes == linuxMaxEmptySnapshotRetries {
+					return linuxProcStat{}, os.ErrNotExist
+				}
+				if mode == "reused" {
+					return linuxProcStat{sid: 9, state: 'S'}, nil
+				}
+				return linuxProcStat{sid: 10, state: 'Z', threads: 1}, nil
+			}
+			d := &linuxDomain{dead: true, pidfd: -1}
+			var evidence *unixProofWindow
+			d.scan = func(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
+				evidence = w
+				return linuxSessionMembersWith(ctx, 10, 1, true, w, scan)
+			}
+			err := d.Fence(context.Background())
+			var churn *ProofChurnError
+			wantSeen := mode == "vanished"
+			if !errors.Is(err, errUnstableSnapshot) || errors.As(err, &churn) == wantSeen || evidence.memberSeen != wantSeen || passes != linuxMaxEmptySnapshotRetries {
+				t.Fatalf("err=%v evidence=%+v passes=%d", err, evidence, passes)
+			}
+		})
+	}
+}
+
+func TestLinuxListingClassifiesBeforeAdvancing(t *testing.T) {
+	scan := fakeLinuxScanner(t)
+	classified, vanished := false, false
+	scan.list = func(visit func(string) error) error {
+		if err := visit("20"); err != nil {
+			return err
+		}
+		if !classified {
+			t.Fatal("listing advanced before classification")
+		}
+		vanished = true
+		return nil
+	}
+	scan.getsid = func(int) (int, error) {
+		if vanished {
+			return 0, unix.ESRCH
+		}
+		classified = true
+		return 9, nil
+	}
+	w := &unixProofWindow{}
+	members, sawVanished, err := scanLinuxProcPass(10, 1, 0, 0, make(map[int]bool), scan, w)
+	if err != nil || sawVanished || len(members) != 0 || w.memberSeen {
+		t.Fatalf("members=%v vanished=%v err=%v evidence=%+v", members, sawVanished, err, w)
+	}
+}
+
+func TestLinuxProcNamesBatchesAndVisitorError(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 300; i++ {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stop := range []bool{false, true} {
+		f, err := os.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sentinel := errors.New("stop")
+		count := 0
+		err = visitLinuxProcNames(f, func(string) error {
+			count++
+			if stop {
+				return sentinel
+			}
+			return nil
+		})
+		f.Close()
+		if stop {
+			if err != sentinel || count != 1 {
+				t.Fatalf("count=%d err=%v", count, err)
+			}
+		} else if err != nil || count != 300 {
+			t.Fatalf("count=%d err=%v", count, err)
+		}
 	}
 }
