@@ -33,9 +33,11 @@ function zero(): Totals {
   return { count: 0, attention: 0, failures: 0, warnings: 0, live: 0, ticking: 0 };
 }
 function value(item: OrderItem, key: Weight): number { return key === "count" ? 1 : item[key]; }
-function compare(a: OrderItem, b: OrderItem): number {
+export type OrderKey = Pick<OrderItem, "id" | "group" | "time">;
+export function compareOrder(a: OrderKey, b: OrderKey): number {
   return a.group - b.group || a.time - b.time || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
+const compare = compareOrder;
 
 class Node {
   item: OrderItem;
@@ -79,6 +81,20 @@ export class OrderIndex {
   get size(): number { return this.root?.sum.count ?? 0; }
   clear(): void { this.root = null; this.items.clear(); }
   has(id: string): boolean { return this.items.has(id); }
+  /** Strict upper bound, including for a key absent from this index. No wrap. */
+  upperBound(item: OrderKey): string | undefined {
+    let n = this.root, next: string | undefined;
+    while (n) {
+      this.cost.indexVisits++;
+      if (compare(item, n.item) < 0) { next = n.item.id; n = n.left; }
+      else n = n.right;
+    }
+    return next;
+  }
+  successor(id: string): string | undefined {
+    const item = this.items.get(id);
+    return item ? this.upperBound(item) : undefined;
+  }
   set(item: OrderItem): void {
     const old = this.items.get(item.id);
     if (old && compare(old, item) === 0 && weights.every(k => value(old, k) === value(item, k))) return;

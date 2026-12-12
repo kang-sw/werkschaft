@@ -1,8 +1,9 @@
 // Pure owner/subtree exec state shared by the classic dashboard consumers.
 // Fetching, DOM work, retries and clocks belong to the adapters. Every ordinary
 // update touches changed IDs and balanced indexes, never retained history.
-import { OrderIndex } from "./lib/exec-hud-order.ts";
+import { OrderIndex, compareOrder } from "./lib/exec-hud-order.ts";
 import type { Cost, OrderItem, Totals } from "./lib/exec-hud-order.ts";
+export { RelativeAgeSchedule, nextRelativeAgeDeadline } from "./lib/exec-hud-age.ts";
 
 export interface Job {
   id: string;
@@ -61,6 +62,8 @@ export interface FullList extends Partial<Aggregates> {
 }
 export type Scope = "owner" | "subtree";
 export type Order = "list" | "peek" | "live" | "strip" | "quiet";
+export interface Placement { id: string; before: string | null }
+export interface Placements { drop: string[]; place: Placement[] }
 export type DisplayState = "running" | "stopping" | "ok" | "failed" | "nostart" | "lost" | "stopped";
 export interface Issue {
   readonly serial: number;
@@ -458,6 +461,42 @@ export class ExecHudModel {
     return this.keys(order, offset, limit).map(id => this.get(id)!);
   }
   neighbor(id: string, direction: number, order: Order = "list"): string | undefined { return this.orders[order].neighbor(id, direction); }
+  /**
+   * Patch only requested keys against an otherwise reconciled list. Drop first,
+   * then replay place in order, ensuring/rebuilding each node before insertBefore.
+   * Changed successors must move first even when already mounted. Lifetime
+   * removals (including a reused ID) remain the adapter's separate cleanup.
+   * When peek selection changes, request both the previous and new selected IDs.
+   */
+  placements(ids: readonly string[], order: "list" | "peek" = "list", selectedID = ""): Placements {
+    const index = this.orders[order], out: Placements = { drop: [], place: [] };
+    const selected = order === "peek" && selectedID && !index.has(selectedID) ? this.byId[selectedID] : undefined;
+    const peekKey = (j: Job) => ({ id: j.id, group: 0, time: j.started_at ?? 0 });
+    const pending = new Map<string, Placement>();
+    for (const id of new Set(ids)) {
+      this.cost.visits++;
+      if (!index.has(id) && (!selected || selected.id !== id)) { out.drop.push(id); continue; }
+      let before = selected?.id === id ? index.upperBound(peekKey(selected)) : index.successor(id);
+      if (selected && selected.id !== id && compareOrder(peekKey(this.byId[id]!), peekKey(selected)) < 0 &&
+          (!before || compareOrder(peekKey(selected), peekKey(this.byId[before]!)) < 0)) before = selected.id;
+      pending.set(id, { id, before: before ?? null });
+    }
+    // Each key enters one iterative chain. Only changed successors are followed;
+    // unchanged history is an indexed anchor, never traversed or sorted.
+    for (const id of pending.keys()) {
+      const chain: Placement[] = [];
+      let next: string | null = id;
+      while (next !== null) {
+        const step = pending.get(next);
+        if (!step) break;
+        pending.delete(next);
+        chain.push(step);
+        next = step.before;
+      }
+      while (chain.length) out.place.push(chain.pop()!);
+    }
+    return out;
+  }
   liveAgentJobs(): Job[] { return this.jobs("live"); }
   /** Explicit peek access may enumerate history; ordinary wakes need not. */
   peekJobs(selectedID = ""): Job[] {
