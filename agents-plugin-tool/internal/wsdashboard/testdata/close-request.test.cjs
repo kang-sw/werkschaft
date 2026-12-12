@@ -44,7 +44,7 @@ Object.assign(context, {
   wsT: (k, topic) => topic === undefined ? k : `${k}:${topic}`,
   q: (s, n) => n ? n.querySelectorAll(s) : [], dropImg: noop, release: noop, imgTrash: {},
   setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, child: (n, cls) => n.children.find(c => c.classList.contains(cls)) || null,
-  syncUnheldAsks: noop, countTopics: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], topicNoteEntries: () => [], wireTopicNotes: xs => xs || [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
+  syncUnheldAsks: noop, countTopics: noop, viewFlush: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], topicNoteEntries: () => [], wireTopicNotes: xs => xs || [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
   sendText: () => ctext.value, followConvo: noop, boardFlushViewed: noop, clearTrash: noop, clearMentions: noop,
   commitOpenMention: noop, syncVoicePin: () => false, recomputeVoiceInput: noop, noteVoiceInputCommitted: noop, grow: noop, renderImgs: noop, closeTopicNotes: noop, clearDraft: noop, saveDraft: noop,
   noteWarn: s => context.warns.push(s), post: (route, body, done) => { context.posted.push({ route, body }); context.done = done; },
@@ -56,6 +56,14 @@ Object.assign(context, {
 vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-bundles.js'), 'utf8'), context);
 const docked = cards.match(/\n  function docked\(u\) \{[^\n]+\}/);
 assert.ok(docked, 'docked sibling for decorate');
+const decorateState = cards.match(/\n  var decorateQueue = \[\], decorateTimer = 0, decoratePassGen = 0;/);
+assert.ok(decorateState, 'decorate state for decorate');
+const decorateBudget = cards.match(/\n  var DECORATE_SYNC_HEAD = 12, CARD_SLICE_MS = 6;/);
+assert.ok(decorateBudget, 'decorate budget for decorate');
+vm.runInContext(decorateState[0], context);
+vm.runInContext(decorateBudget[0], context);
+vm.runInContext(fn(cards, 'cancelDecorateQueue'), context);
+vm.runInContext(fn(cards, 'decorateTopicNode'), context);
 vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'filtered', 'decorate'].map(n => fn(cards, n)).join('\n') + ['animationSpinBlocks', 'validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessageNow', 'sendMessage', 'inlineRows', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
 context.persistOutbox = done => done(true);
 // Only the production delegated click block: the rest owns unrelated menus.

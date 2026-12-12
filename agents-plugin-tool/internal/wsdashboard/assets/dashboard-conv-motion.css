@@ -149,7 +149,9 @@
 }
 
 /* Subtle arrival highlight / micro-shake on [data-conv-turn-tokens]. */
-.d-turn-tok.d-motion-tok-flash {
+.d-turn-tok.d-motion-tok-flash,
+.au-call-details .au-row .au-tok.d-motion-tok-flash,
+.au-do-child .au-tok.d-motion-tok-flash {
   color: var(--wb-ok);
   background: color-mix(in srgb, var(--wb-ok) 14%, transparent);
   border-radius: 5px;
@@ -173,4 +175,13 @@
   .d-conv-motion-canvas { display: none !important; }
   .clive .activity .d-motion-mute { display: none !important; }
   .d-turn-tok.d-motion-tok-shake { animation: none; }
+}
+
+:root[data-extra-motion="off"] .d-conv-motion-canvas { display: none; }
+:root[data-extra-motion="off"] .clive .activity .spin {
+  visibility: visible;
+  width: 8px; height: 8px; min-width: 8px; flex: 0 0 8px;
+  border: 0; border-radius: 50%;
+  background: var(--d-motion-dot, var(--wb-muted-fg));
+  animation: none;
 }

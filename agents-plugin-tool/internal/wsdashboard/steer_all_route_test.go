@@ -146,6 +146,7 @@ func TestSteerAllBoardIncarnationAdmission(t *testing.T) {
 				}},
 				source: incarnationSource{folder: wswhiteboard.FolderStore{Dir: filepath.Join(root, "unopened")}},
 			}
+			d.index.publishRowsForTest()
 			dir := sessionInbox(root, reg.ReplyID)
 			n1, _, err := wsinbox.Send(dir, wsinbox.Entry{Parts: []string{"plain"}}, time.Now())
 			if err != nil {

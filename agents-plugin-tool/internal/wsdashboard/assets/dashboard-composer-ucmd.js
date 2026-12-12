@@ -551,11 +551,13 @@
     ucmdSyncHud();
   }
 
+  var ucmdLoadedGen = -1;
   function ucmdOpenPopover() {
     if (!ucmdEnabled || ucmdDenied) return;
     ucmdEnsureUI();
     if (!ucmdPop) return;
     ucmdOpen = true;
+    if (ucmdLoadedGen !== ucmdGen && !ucmdFetching) ucmdFetch();
     ucmdPop.hidden = false;
     ucmdBadge.setAttribute("aria-expanded", "true");
     ucmdResetSub();
@@ -807,6 +809,7 @@
   }
   function ucmdFetch() {
     if (!ucmdEnabled || ucmdFetching) return;
+    if (!sessionAuxiliaryReady("user-commands", ucmdFetch, ucmdOpen)) return;
     ucmdFetching = true;
     ucmdDirty = false;
     var gen = ucmdGen;
@@ -816,6 +819,7 @@
       return r.json();
     }).catch(function () { return null; }).then(function (list) {
       if (gen !== ucmdGen) return;
+      ucmdLoadedGen = gen;
       ucmdFetching = false;
       if (list && list.denied) {
         ucmdDenied = true;

@@ -318,14 +318,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 }
 
 func validateLockRemoteStartFrame(s wslockremote.Control) error {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return fmt.Errorf("marshal remote start: %w", err)
-	}
-	if len(raw) > wslockremote.MaxFramePayload {
-		return fmt.Errorf("remote start payload (%d bytes) exceeds max frame size (%d bytes)", len(raw), wslockremote.MaxFramePayload)
-	}
-	return nil
+	return wslockremote.ValidateStartFrame(s)
 }
 
 // defaultLockRemoteProject derives the implicit remote project the same way

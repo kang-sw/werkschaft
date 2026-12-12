@@ -210,6 +210,9 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 			if e.replay != nil && e.replay.reset {
 				from = e.replay.from
 			}
+			if e.recovery != nil && e.recovery.reset {
+				from = e.recovery.from
+			}
 			h.mu.Unlock()
 			// An already-owned attachment must not be replaced during a routine list:
 			// it may have queued records still draining through the existing sink.
@@ -254,6 +257,11 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	if e.replay != nil && e.replay.reset {
 		from = e.replay.from
 	}
+	// Before the first fresh delivery, the pre-store cursor proves nothing
+	// about the late-bound sink. Overflow/reconnect must still start at zero.
+	if e.recovery != nil && e.recovery.reset {
+		from = e.recovery.from
+	}
 	h.mu.Unlock()
 	f, err := c.Attach(ctx, e.raw, from)
 	if err != nil {
@@ -264,6 +272,9 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	e.attachedClient = c
 	e.attachedNext = f.NextSeq
 	e.needsReattach = false
+	if e.recovery != nil {
+		e.recovery.epoch = f.AttachmentEpoch
+	}
 	if e.replay != nil {
 		if e.generation.record.Kind == "pty" {
 			// PTY delivery filters strictly by e.status.AttachmentEpoch, so keep
@@ -383,6 +394,7 @@ func translate(ev core.Event) wsholder.Event {
 		v.ExitCode = &ev.Exit.Code
 		v.Signal = signalNumber(ev.Exit.Signal)
 		v.Reason = ev.Exit.Reason
+		v.Detail = ev.Exit.Detail
 		if ev.Exit.Signal != "" && v.Signal == nil {
 			v.Reason = ev.Exit.Signal
 		}
@@ -427,6 +439,11 @@ func (h *Hub) resync(e *entry) {
 	if e.replay != nil && e.replay.reset {
 		from = e.replay.from
 	}
+	// Before the first fresh delivery, the pre-store cursor proves nothing
+	// about the late-bound sink. Overflow/reconnect must still start at zero.
+	if e.recovery != nil && e.recovery.reset {
+		from = e.recovery.from
+	}
 	h.mu.Unlock()
 	ctx, cancel := h.callContext()
 	attachFn := h.attachForResync
@@ -459,6 +476,19 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		return
 	}
 	ev := d.event
+	recovery := e.recovery
+	beginRecovery := false
+	if recovery != nil {
+		if ev.AttachmentEpoch != recovery.epoch {
+			h.mu.Unlock()
+			return
+		}
+		if recovery.reset {
+			recovery.reset = false
+			e.seq = 0
+			beginRecovery = true
+		}
+	}
 	if e.generation.record.Kind == "pty" {
 		if ev.AttachmentEpoch != e.status.AttachmentEpoch {
 			h.mu.Unlock()
@@ -496,6 +526,11 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		audit = 1
 	}
 	h.mu.Unlock()
+	if beginRecovery {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_begin"})
+		}
+	}
 	if audit != 0 && *auditEpoch != ev.AttachmentEpoch {
 		for _, sink := range sinks {
 			sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditAttached, Next: next, Conn: ev.AttachmentEpoch})
@@ -542,6 +577,21 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	h.mu.Unlock()
+	if recovery != nil && ev.Op == "replay_done" {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done"})
+		}
+		// Clearing the consumer gate precedes the durable retry. Both calls
+		// run outside Hub.mu and transportMu, on the ordered delivery worker.
+		h.mu.Lock()
+		e.recovery = nil
+		exited := e.exitSeen
+		h.mu.Unlock()
+		if exited {
+			_ = h.persistExit(e)
+		}
+		close(recovery.done)
+	}
 	if ev.Op == "exit" && e.generation.record.Kind != "pty" {
 		_ = h.persistExit(e)
 	}
@@ -585,7 +635,7 @@ func (h *Hub) persistExit(e *entry) error {
 	}
 	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
 	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
-	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt}
+	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt, Detail: exit.Detail}
 	if exit.Signal != "" && durable.Signal == nil {
 		durable.Reason = exit.Signal
 	}

@@ -161,3 +161,47 @@ test('async creation uses presentation delivered during its initial yield', asyn
   assert.equal(f.calls.filter(c => c.name === 'blitFramebuffer').length, 4);
   f.host.dispose();
 });
+
+test('capable native cadence: interaction 60, transition 60, weather-only 30, dry idle 6', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture(); t.after(() => f.host.dispose());
+  f.frame(0);
+  let transitioning = false, wet = true;
+  f.sky.isTransitioning = () => transitioning;
+  const environment = f.sky.getEnvironmentFrame();
+  f.sky.getEnvironmentFrame = () => ({ ...environment, precipEnabled: wet, precipType: 1, precipIntensity: .5 });
+  const check = (fps: number, idle: boolean) => {
+    const stats = f.host.getStats();
+    assert.equal(stats.fpsMode, fps); assert.equal(stats.idle, idle);
+    assert.deepEqual((f.canvas as unknown as { __wsSceneryStats: unknown }).__wsSceneryStats, stats);
+  };
+  f.frame(4999); check(60, false);
+  f.frame(5000); check(30, false);
+  let frames = f.host.getStats().frames;
+  f.frame(5017); assert.equal(f.host.getStats().frames, frames);
+  f.frame(5034); assert.equal(f.host.getStats().frames, frames + 1);
+  transitioning = true; f.frame(5051); check(60, false);
+  transitioning = false; f.frame(5068); check(30, false);
+  f.host.setPointer(1, 1); check(60, false);
+  f.frame(5085); check(60, false);
+  // Recent input expires, but camera convergence still holds active cadence.
+  f.frame(11000); check(60, false);
+  for (let time = 11017; time < 14000; time += 17) f.frame(time);
+  check(30, false);
+  wet = false; f.frame(14000); check(6, true);
+  frames = f.host.getStats().frames;
+  f.frame(14017); assert.equal(f.host.getStats().frames, frames);
+  f.frame(14167); assert.equal(f.host.getStats().frames, frames + 1);
+  f.doc.hidden = true; f.doc.dispatchEvent(new Event('visibilitychange'));
+  check(0, true); assert.equal(f.rafs.size, 0);
+});
+
+test('unsupported host retains active 30 and dry idle 6', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture(1920, 1080, false, 2048); t.after(() => f.host.dispose());
+  f.frame(0); f.sky.isTransitioning = () => false;
+  const env = f.sky.getEnvironmentFrame();
+  f.sky.getEnvironmentFrame = () => ({ ...env, precipEnabled: false });
+  f.frame(34); assert.equal(f.host.getStats().fpsMode, 30);
+  f.frame(6000); assert.equal(f.host.getStats().fpsMode, 6);
+});

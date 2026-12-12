@@ -183,6 +183,11 @@ var defaultProbeCache = struct {
 }{values: make(map[probeCacheKey]probeCacheValue)}
 
 func probePython(path string, prefixArgs []string) (bool, error) {
+	return probePythonCached(path, prefixArgs, defaultProbeCache.values, &defaultProbeCache.Mutex, probePythonUncached)
+}
+
+// Explicit dependencies let tests exercise cache decisions without global hooks.
+func probePythonCached(path string, prefixArgs []string, values map[probeCacheKey]probeCacheValue, mu *sync.Mutex, probe Probe) (bool, error) {
 	var key probeCacheKey
 	if info, err := os.Stat(path); err == nil && !info.IsDir() {
 		key = probeCacheKey{
@@ -191,22 +196,23 @@ func probePython(path string, prefixArgs []string) (bool, error) {
 			mtime:      info.ModTime().UnixNano(),
 			size:       info.Size(),
 		}
-		defaultProbeCache.Lock()
-		cached, ok := defaultProbeCache.values[key]
-		defaultProbeCache.Unlock()
+		mu.Lock()
+		cached, ok := values[key]
+		mu.Unlock()
 		if ok {
 			return cached.ok, cached.err
 		}
 	}
-	finish := func(ok bool, err error) (bool, error) {
-		if key.path != "" {
-			defaultProbeCache.Lock()
-			defaultProbeCache.values[key] = probeCacheValue{ok: ok, err: err}
-			defaultProbeCache.Unlock()
-		}
-		return ok, err
+	ok, err := probe(path, prefixArgs)
+	if key.path != "" && !errors.Is(err, context.DeadlineExceeded) {
+		mu.Lock()
+		values[key] = probeCacheValue{ok: ok, err: err}
+		mu.Unlock()
 	}
+	return ok, err
+}
 
+func probePythonUncached(path string, prefixArgs []string) (bool, error) {
 	args := append(append([]string(nil), prefixArgs...), "-c", "import sys; print(sys.version_info[0]); print(sys.version_info[1])")
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
@@ -215,20 +221,20 @@ func probePython(path string, prefixArgs []string) (bool, error) {
 		return false, fmt.Errorf("Python version probe timed out after %s: %w", probeTimeout, ctx.Err())
 	}
 	if err != nil {
-		return finish(false, err)
+		return false, err
 	}
 	lines := strings.Fields(string(out))
 	if len(lines) < 2 {
-		return finish(false, errors.New("version probe returned no major/minor version"))
+		return false, errors.New("version probe returned no major/minor version")
 	}
 	major, err := strconv.Atoi(lines[0])
 	if err != nil {
-		return finish(false, fmt.Errorf("invalid Python major version %q", lines[0]))
+		return false, fmt.Errorf("invalid Python major version %q", lines[0])
 	}
 	minor, err := strconv.Atoi(lines[1])
 	if err != nil {
-		return finish(false, fmt.Errorf("invalid Python minor version %q", lines[1]))
+		return false, fmt.Errorf("invalid Python minor version %q", lines[1])
 	}
 	ok := major > 3 || (major == 3 && minor >= 10)
-	return finish(ok, nil)
+	return ok, nil
 }

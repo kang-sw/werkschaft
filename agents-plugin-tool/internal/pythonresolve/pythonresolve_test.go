@@ -1,12 +1,16 @@
 package pythonresolve
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestResolveCustomLookPathDoesNotScanHost(t *testing.T) {
@@ -29,28 +33,101 @@ func TestResolveCustomLookPathDoesNotScanHost(t *testing.T) {
 }
 
 func TestProbePythonCachesByFileMetadata(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a POSIX shell shim")
-	}
-	dir := t.TempDir()
-	counter := filepath.Join(dir, "count")
-	path := filepath.Join(dir, "python3")
-	script := fmt.Sprintf("#!/bin/sh\nn=0\nif [ -f %q ]; then n=$(cat %q); fi\nn=$((n + 1))\nprintf '%%s' \"$n\" > %q\nprintf '3\\n10\\n'\n", counter, counter, counter)
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "python3")
+	if err := os.WriteFile(path, []byte("fixture"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		ok, err := probePython(path, nil)
-		if err != nil || !ok {
-			t.Fatalf("probePython = %v, %v; want cached Python >= 3.10 result", ok, err)
+	values := make(map[probeCacheKey]probeCacheValue)
+	var mu sync.Mutex
+	calls := 0
+	probe := func(got string, prefix []string) (bool, error) {
+		calls++
+		if got != path {
+			t.Fatalf("path = %q, want %q", got, path)
+		}
+		return true, nil
+	}
+	check := func(prefix []string, want int) {
+		t.Helper()
+		ok, err := probePythonCached(path, prefix, values, &mu, probe)
+		if !ok || err != nil || calls != want {
+			t.Fatalf("probe = %v, %v; calls = %d, want %d", ok, err, calls, want)
 		}
 	}
-	count, err := os.ReadFile(counter)
+	check(nil, 1)
+	check(nil, 1)
+	check([]string{"-3"}, 2)
+	check([]string{"-3"}, 2)
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(count)) != "1" {
-		t.Fatalf("probe invocation count = %q, want 1", count)
+	// Change size alone, then mtime alone, to exercise both key fields.
+	if err := os.WriteFile(path, []byte("longer fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, 3)
+	check(nil, 3)
+	mtime := info.ModTime().Add(time.Hour)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, 4)
+	check(nil, 4)
+}
+
+func TestProbePythonCacheErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantCalls int
+	}{
+		{"ordinary", errors.New("probe failed"), 1},
+		{"timeout", fmt.Errorf("probe timed out: %w", context.DeadlineExceeded), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "python3")
+			if err := os.WriteFile(path, nil, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			values := make(map[probeCacheKey]probeCacheValue)
+			var mu sync.Mutex
+			calls := 0
+			probe := func(string, []string) (bool, error) { calls++; return false, tc.err }
+			for range 2 {
+				ok, err := probePythonCached(path, nil, values, &mu, probe)
+				if ok || !errors.Is(err, tc.err) {
+					t.Fatalf("probe = %v, %v; want false, %v", ok, err, tc.err)
+				}
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("calls = %d, want %d", calls, tc.wantCalls)
+			}
+		})
+	}
+}
+
+func TestProbePythonSubprocess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell shim")
+	}
+	path := filepath.Join(t.TempDir(), "python3")
+	// Exercise prefix forwarding and version parsing across the subprocess boundary.
+	script := `#!/bin/sh
+[ "$1" = '-3' ] && [ "$2" = '-c' ] || exit 1
+printf '3\n10\n'
+`
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := probePython(path, []string{"-3"})
+	if !ok || err != nil {
+		t.Fatalf("probePython = %v, %v; want true, nil", ok, err)
 	}
 }
 
@@ -63,7 +140,7 @@ func TestProbePythonTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := probePython(path, nil)
-	if err == nil || !strings.Contains(err.Error(), "timed out") {
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("probePython timeout error = %v, want bounded timeout", err)
 	}
 }

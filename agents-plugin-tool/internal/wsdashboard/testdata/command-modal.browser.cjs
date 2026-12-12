@@ -105,7 +105,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     assert.equal(await frame.locator('#composer, #ctext, #csend').count(), 0, 'no duplicate composer');
     assert.equal(await page.locator('.cq-frame-host > iframe').getAttribute('src'), `/s/${cfg.miniA}?frame=1&compact=1&hide_composer=1`);
     await frame.locator('.conv').first().waitFor();
-    await frame.locator('.d-turn').first().waitFor();
+    await frame.locator('details.turnline').first().waitFor();
     await frame.locator('.doc-frame').first().waitFor();
     console.log('PASS literal composer/card/transcript mounts');
 

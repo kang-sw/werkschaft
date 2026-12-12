@@ -175,6 +175,8 @@ func nodeIdentity(name string, data any) (key, kind, match string) {
 		return key, NodeStream, ".history-live"
 	case "asks":
 		return key, NodeAsks, ".wb-asks"
+	case "treply":
+		return key, NodeStatic, ".wb-treply"
 	case "group":
 		d := data.(askGroupData)
 		return "group:" + d.Kind + ":" + strconv.Itoa(d.Asks[0].Item.ID), NodeGroup, map[bool]string{true: ".checks", false: ".acks"}[d.Kind == "check"]

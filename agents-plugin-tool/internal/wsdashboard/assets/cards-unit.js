@@ -1,88 +1,132 @@
-  function decorate(scope) {
-    function decorateTopic(sec, inGallery) {
-      var head = child(sec, "tophead"), bar = head && child(head, "tbar");
-      if (!bar) return;
-      sec.setAttribute("data-wb-fold-owner", "dashboard");
-      var foldIcon = bar.querySelector(".topic-state");
-      if (!foldIcon) {
-        foldIcon = ibtn("topic-state wb-topic-fold", "chevron-down", wsT("js.card.fold"));
-        bar.insertBefore(foldIcon, bar.firstChild);
-      }
-      var actions = child(bar, "wb-tbar-actions") || bar;
-      var r = topics[sec.getAttribute("data-topic")], on = !!(r && docked(r) && r.el === sec);
-      var b = child(actions, "tpin");
-      if (!b) {
-        b = ibtn("tpin", "pin", wsT("js.card.pin"));
-        actions.insertBefore(b, child(actions, "tnote-toggle"));
-      }
-      [["d-max", "maximize-2", "js.card.max"], ["d-min", "minimize-2", "js.card.back"]].forEach(function (a) {
-        if (!child(actions, a[0])) actions.insertBefore(ibtn(a[0], a[1], wsT(a[2])), child(actions, "tnote-toggle"));
-      });
-      sec.setAttribute("data-size", r && r.folded ? "fold" : "base");
-      bar.querySelector(".topic-state").setAttribute("aria-expanded", String(!(r && r.folded)));
-      b.setAttribute("aria-pressed", String(on));
-      if (on) sec.setAttribute("data-docked", ""); else sec.removeAttribute("data-docked");
-      if (inGallery) filtered(sec, false);
-      if (on && inGallery) wrapTopic(sec); else unwrapTopic(sec);
-      Array.prototype.forEach.call(sec.querySelectorAll("details.entry-panel, div.entry-panel"), function (det) {
-        if (det.classList.contains("msg")) return;
-        var art = det.parentNode;
-        var isPanel = !!(art && art.classList && art.classList.contains("wb-entry") && art.classList.contains("panel"));
-        var isHistorical = !!(art && art.classList && art.classList.contains("historical"));
-        var sum = panelRow(det);
-        if (!sum) return;
-        var dmax = child(sum, "d-max");
-        if (isPanel && !isHistorical && dmax) {
-          var pp = child(sum, "ppin");
-          if (!pp) {
-            pp = ibtn("ppin", "pin", wsT("js.card.pin"));
-            sum.insertBefore(pp, dmax);
-          }
-          var pid = art.getAttribute && art.getAttribute("data-panel");
-          var pOn = !!(pid && window.WsPanelCard && window.WsPanelCard.isPinned && window.WsPanelCard.isPinned(pid));
-          pp.setAttribute("aria-pressed", String(pOn));
-        }
-        var mwrap = det.querySelector(".doc-body > .mockup-wrap") || det.querySelector(".mockup-wrap");
-        var zkey = mwrap ? mockupKeyOfWrap(mwrap) : "";
-        if (mwrap && dmax && zkey) {
-          det.setAttribute("data-zoom-ctrl", "");
-          if (child(sum, "ppin")) det.setAttribute("data-zoom-pin", "");
-          else det.removeAttribute("data-zoom-pin");
-          var zgrp = child(sum, "d-zoom-grp");
-          if (!zgrp) {
-            zgrp = buildZoomGroup(function (dir) {
-              stepMockupZoom(mockupKeyOfWrap(mwrap) || zkey, dir);
-            });
-            sum.insertBefore(zgrp, dmax);
-          }
-          var curZ = getMockupZoom(zkey);
-          applyZoomToGroup(zgrp, curZ);
-          applyZoomToTarget(mwrap, curZ);
-        } else {
-          det.removeAttribute("data-zoom-ctrl");
-          det.removeAttribute("data-zoom-pin");
-          var stale = child(sum, "d-zoom-grp");
-          if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
-        }
-      });
+  var decorateQueue = [], decorateTimer = 0, decoratePassGen = 0;
+  var DECORATE_SYNC_HEAD = 12, CARD_SLICE_MS = 6;
+  function cardNow() { return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now(); }
+  function cancelDecorateQueue() {
+    decorateQueue = [];
+    if (decorateTimer) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(decorateTimer);
+      else clearTimeout(decorateTimer);
+      decorateTimer = 0;
     }
+  }
+  function decorateTopicNode(sec, inGallery, deferView) {
+    var head = child(sec, "tophead"), bar = head && child(head, "tbar");
+    if (!bar) return;
+    if (sec.getAttribute("data-wb-fold-owner") !== "dashboard") sec.setAttribute("data-wb-fold-owner", "dashboard");
+    var foldIcon = bar.querySelector(".topic-state");
+    if (!foldIcon) {
+      foldIcon = ibtn("topic-state wb-topic-fold", "chevron-down", wsT("js.card.fold"));
+      bar.insertBefore(foldIcon, bar.firstChild);
+    }
+    var actions = child(bar, "wb-tbar-actions") || bar;
+    var r = topics[sec.getAttribute("data-topic")], on = !!(r && docked(r) && r.el === sec);
+    var b = child(actions, "tpin");
+    if (!b) {
+      b = ibtn("tpin", "pin", wsT("js.card.pin"));
+      actions.insertBefore(b, child(actions, "tnote-toggle"));
+    }
+    [["d-max", "maximize-2", "js.card.max"], ["d-min", "minimize-2", "js.card.back"]].forEach(function (a) {
+      if (!child(actions, a[0])) actions.insertBefore(ibtn(a[0], a[1], wsT(a[2])), child(actions, "tnote-toggle"));
+    });
+    var sizeVal = r && r.folded ? "fold" : "base";
+    if (sec.getAttribute("data-size") !== sizeVal) sec.setAttribute("data-size", sizeVal);
+    var expVal = String(!(r && r.folded));
+    if (foldIcon.getAttribute("aria-expanded") !== expVal) foldIcon.setAttribute("aria-expanded", expVal);
+    var pinVal = String(on);
+    if (b.getAttribute("aria-pressed") !== pinVal) b.setAttribute("aria-pressed", pinVal);
+    if (on) { if (!sec.hasAttribute("data-docked")) sec.setAttribute("data-docked", ""); }
+    else if (sec.hasAttribute("data-docked")) sec.removeAttribute("data-docked");
+    if (inGallery) filtered(sec, false);
+    if (on && inGallery) wrapTopic(sec, deferView); else unwrapTopic(sec);
+    Array.prototype.forEach.call(sec.querySelectorAll("details.entry-panel, div.entry-panel"), function (det) {
+      if (det.classList.contains("msg")) return;
+      var art = det.parentNode;
+      var isPanel = !!(art && art.classList && art.classList.contains("wb-entry") && art.classList.contains("panel"));
+      var isHistorical = !!(art && art.classList && art.classList.contains("historical"));
+      var sum = panelRow(det);
+      if (!sum) return;
+      var dmax = child(sum, "d-max");
+      if (isPanel && !isHistorical && dmax) {
+        var pp = child(sum, "ppin");
+        if (!pp) {
+          pp = ibtn("ppin", "pin", wsT("js.card.pin"));
+          sum.insertBefore(pp, dmax);
+        }
+        var pid = art.getAttribute && art.getAttribute("data-panel");
+        var pOn = !!(pid && window.WsPanelCard && window.WsPanelCard.isPinned && window.WsPanelCard.isPinned(pid));
+        pp.setAttribute("aria-pressed", String(pOn));
+      }
+      var mwrap = det.querySelector(".doc-body > .mockup-wrap") || det.querySelector(".mockup-wrap");
+      var zkey = mwrap ? mockupKeyOfWrap(mwrap) : "";
+      if (mwrap && dmax && zkey) {
+        det.setAttribute("data-zoom-ctrl", "");
+        if (child(sum, "ppin")) det.setAttribute("data-zoom-pin", "");
+        else det.removeAttribute("data-zoom-pin");
+        var zgrp = child(sum, "d-zoom-grp");
+        if (!zgrp) {
+          zgrp = buildZoomGroup(function (dir) {
+            stepMockupZoom(mockupKeyOfWrap(mwrap) || zkey, dir);
+          });
+          sum.insertBefore(zgrp, dmax);
+        }
+        var curZ = getMockupZoom(zkey);
+        applyZoomToGroup(zgrp, curZ);
+        applyZoomToTarget(mwrap, curZ);
+      } else {
+        det.removeAttribute("data-zoom-ctrl");
+        det.removeAttribute("data-zoom-pin");
+        var stale = child(sum, "d-zoom-grp");
+        if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+      }
+    });
+    sec._wsDecoratedGen = decoratePassGen;
+  }
+  function ensureTopicDecorated(sec) {
+    if (!sec || sec._wsDecoratedGen === decoratePassGen && sec.hasAttribute("data-wb-fold-owner")) return;
+    var inGal = !!((galEl && (sec === galEl || galEl.contains(sec))) || (typeof cvPages !== "undefined" && cvPages && (sec === cvPages || cvPages.contains(sec))));
+    decorateTopicNode(sec, inGal, false);
+  }
+  function scheduleDecorateSlice(epoch, passGen) {
+    if (decorateTimer || !decorateQueue.length) return;
+    var sched = typeof requestAnimationFrame === "function" ? requestAnimationFrame : function (fn) { return setTimeout(fn, 0); };
+    decorateTimer = sched(function () {
+      decorateTimer = 0;
+      if (epoch !== mountEpoch || passGen !== decoratePassGen || !board || !opt) { decorateQueue = []; return; }
+      var start = cardNow(), count = 0;
+      while (decorateQueue.length && (count === 0 || cardNow() - start < CARD_SLICE_MS)) {
+        var sec = decorateQueue.shift();
+        if (!sec || sec.isConnected === false || sec._wsDecoratedGen === passGen) continue;
+        var inGal = !!((galEl && galEl.contains(sec)) || (typeof cvPages !== "undefined" && cvPages && cvPages.contains(sec)));
+        decorateTopicNode(sec, inGal, true);
+        count++;
+      }
+      if (decorateQueue.length) scheduleDecorateSlice(epoch, passGen);
+      else {
+        viewFlush();
+        syncUnheldAsks();
+      }
+    });
+  }
+  function decorate(scope, deferFlush) {
+    function decorateTopic(sec, inGallery, deferView) { decorateTopicNode(sec, inGallery, deferView); }
     if (scope && scope.nodeType === 1) {
       var cvHit = !!(typeof cvPages !== "undefined" && cvPages && (scope === cvPages || cvPages.contains(scope)));
       var inGal = !!((galEl && (scope === galEl || galEl.contains(scope))) || cvHit);
       if (scope.matches && scope.matches("section.topic[data-topic]")) {
-        decorateTopic(scope, inGal);
+        decorateTopic(scope, inGal, false);
         if (maxed && !maxed.files && !(maxed instanceof Card) && (maxed.el === scope || scope.contains(maxed.el))) follow(maxed);
       } else {
         var secs = scope.querySelectorAll ? scope.querySelectorAll("section.topic[data-topic]") : [];
         if (secs.length) {
           Array.prototype.forEach.call(secs, function (sec) {
-            decorateTopic(sec, inGal);
+            decorateTopic(sec, inGal, true);
           });
+          viewFlush();
           if (maxed && !maxed.files && !(maxed instanceof Card)) follow(maxed);
         } else {
           var owner = scope.closest && scope.closest("section.topic[data-topic]");
           if (owner) {
-            decorateTopic(owner, inGal);
+            decorateTopic(owner, inGal, false);
             if (maxed && !maxed.files && !(maxed instanceof Card) && (maxed.el === owner || owner.contains(maxed.el))) follow(maxed);
           }
         }
@@ -90,15 +134,36 @@
       viewFinish(scope);
       return;
     }
-    [board, galEl, cvPages].forEach(function (box) {
+    var passGen = ++decoratePassGen;
+    cancelDecorateQueue();
+    [galEl, cvPages].forEach(function (box) {
       if (!box) return;
       Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (sec) {
-        decorateTopic(sec, box !== board);
+        decorateTopic(sec, true, true);
       });
     });
+    if (board) {
+      var mounted = window.WsBoardViewport && window.WsBoardViewport.mountedSet ? window.WsBoardViewport.mountedSet() : null;
+      var list = Array.prototype.slice.call(board.querySelectorAll("section.topic[data-topic]"));
+      var syncCount = 0;
+      for (var i = 0; i < list.length; i++) {
+        var sec = list[i], name = sec.getAttribute("data-topic"), rec = topics[name];
+        var immediate = (mounted && mounted.has(sec)) || (rec && (rec.folded || docked(rec))) || syncCount < DECORATE_SYNC_HEAD;
+        if (immediate) {
+          decorateTopic(sec, false, true);
+          syncCount++;
+        } else {
+          var sizeVal = rec && rec.folded ? "fold" : "base";
+          if (sec.getAttribute("data-size") !== sizeVal) sec.setAttribute("data-size", sizeVal);
+          decorateQueue.push(sec);
+        }
+      }
+    }
     if (maxed && !maxed.files && !(maxed instanceof Card)) follow(maxed);
     countTopics();
     syncUnheldAsks();
+    if (!deferFlush) viewFlush();
+    if (decorateQueue.length) scheduleDecorateSlice(mountEpoch, passGen);
   }
   // wrapTopic separates a docked topic's head from its body: the parts
   // after .tophead go into one scroller (.gal-pbody) that fills the pane
@@ -107,7 +172,7 @@
   // idempotent, and parts a board update brings beside an existing wrapper
   // (a graft keeps the wrapper) move in alone. unwrapTopic gives the stock
   // markup back.
-  function wrapTopic(sec) {
+  function wrapTopic(sec, deferView) {
     if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) window.WsBoardAnchor.hydrate(sec, { immediate: true });
     var head = child(sec, "tophead");
     if (!head) return null;
@@ -123,7 +188,7 @@
     var first = body.firstChild;
     before.forEach(function (x) { put(body, x, first); });
     after.forEach(function (x) { put(body, x, null); });
-    viewRestoreBody(body, "t:" + topicName(sec));
+    viewRestoreBody(body, "t:" + topicName(sec), !!deferView);
     return body;
   }
   function unwrapTopic(sec) {
@@ -203,6 +268,7 @@
   // raise puts an unpinned unit at the head of the flow, and a docked
   // unit's page first in the gallery (shown).
   function raise(u) {
+    if (u instanceof Card && typeof finishCard === "function") finishCard(u);
     if (u.convo) { cvActivate(G.cvTabOf(cv, refOf(u))); return; }
     if (u.pinned) {
       var g = G.movePage(gal, G.pageOf(gal, refOf(u)), 0);
@@ -540,6 +606,7 @@
   Card.prototype.sized = function () { if (!this.disposed) { viewSized(this); } };
   Card.prototype.fold = function (on) {
     if (this.disposed) return;
+    if (!on && typeof finishCard === "function") finishCard(this);
     foldUnit(this, on);
   };
   // pin docks the card on a new page, shown, or undocks it (its page goes
@@ -547,6 +614,7 @@
   // on unpin instead of returning to the Main Board flow.
   Card.prototype.pin = function (on) {
     if (this.disposed) return;
+    if (on && typeof finishCard === "function") finishCard(this);
     if (!on && this.k.unpinCloses) { this.close(); return; }
     galSet(on ? G.dock(gal, refOf(this)) : G.undock(gal, refOf(this)), this, on);
   };
@@ -562,6 +630,7 @@
   // show brings the card into view and marks it with a short flash.
   Card.prototype.show = function () {
     if (this.disposed) return;
+    if (typeof finishCard === "function") finishCard(this);
     // A file preview (or a row-menu terminal) must not open behind Files.
     if (maxed && maxed.files) maximize(null);
     var el = this.el;
@@ -581,9 +650,11 @@
     if (maxed === this) maximize(null);
     if (lmenuEl && lmenuEl.getAttribute("data-card") === this.id) closeCardMenu(false);
     cards.splice(i, 1);
+    var unopened = !!this._deferredOpen;
+    this._deferredOpen = false;
     this.disposed = true;
     viewClose(this);
-    if (this.k.close) this.k.close(this);
+    if (!unopened && this.k.close) this.k.close(this);
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
     if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); cvNotify(); }
     else if (this.pinned) { gal = G.undock(gal, refOf(this)); sync(); arrange(null); }

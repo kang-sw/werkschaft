@@ -59,7 +59,21 @@ const (
 	// start HoldEntries. Older controllers never opt in, so their wake lane
 	// always names the directory a worker actually opened.
 	FeatureLaneFallback = "lane_fallback"
+	// FeatureResultRetained is a start-only opt-in, never advertised in hello.
+	// A controller that sends it in start Features accepts a final
+	// StateResultRetained control. Only a worker that received it may preserve
+	// the payload result when cleanup stays unproven after proof-only churn;
+	// without it the worker keeps failing closed with ControlError.
+	FeatureResultRetained = "result_retained"
 )
+
+// StateResultRetained is the final ControlState a worker sends instead of
+// ControlExit when the controller opted in with FeatureResultRetained and
+// cleanup stays unproven: the payload result is settled and the transfer
+// window has ended, but the domain was not proven empty. Code and Outcome repeat the
+// payload result announced on the fetching state. It never acknowledges
+// cleanup, and the worker sends no ControlExit after it.
+const StateResultRetained = "result_retained"
 
 // Control transports selectable through Profile.ControlTransport.
 const (
@@ -153,51 +167,54 @@ type TransferStats struct {
 // unknown fields and preserves unknown Type values for the caller to handle.
 // Code holds a string for error messages and an integer for exit messages.
 type Control struct {
-	Type         string            `json:"type"`
-	Version      int               `json:"version,omitempty"`
-	Release      string            `json:"release,omitempty"`
-	OS           string            `json:"os,omitempty"`
-	Arch         string            `json:"arch,omitempty"`
-	Features     []string          `json:"features,omitempty"`
-	TimeoutSec   int               `json:"timeout_sec,omitempty"`
-	Outcome      string            `json:"outcome,omitempty"`
-	HasRsync     bool              `json:"has_rsync,omitempty"`
-	Lane         string            `json:"lane,omitempty"`
-	Domain       string            `json:"domain,omitempty"`
-	ETA          string            `json:"eta,omitempty"`
-	Priority     string            `json:"priority,omitempty"`
-	Exclusive    bool              `json:"exclusive,omitempty"`
-	JobBreakaway bool              `json:"job_breakaway,omitempty"`
-	Tier         string            `json:"tier,omitempty"`
-	BaseCapacity int               `json:"base_capacity,omitempty"`
-	Capacity     int               `json:"capacity,omitempty"`
-	Slot         int               `json:"slot,omitempty"`
-	Slots        []int             `json:"slots,omitempty"`
-	Project      string            `json:"project,omitempty"`
-	WorktreeKey  string            `json:"worktree_key,omitempty"`
-	RemoteRoot   string            `json:"remote_root,omitempty"`
-	KeepaliveSec int               `json:"keepalive_sec,omitempty"`
-	Env          map[string]string `json:"env,omitempty"`
-	Cwd          string            `json:"cwd,omitempty"`
-	Shell        string            `json:"shell,omitempty"`
-	Argv         []string          `json:"argv,omitempty"`
-	StdinOpen    bool              `json:"stdin_open,omitempty"`
-	Sync         []string          `json:"sync,omitempty"`
-	Fetch        []string          `json:"fetch,omitempty"`
-	Excludes     []string          `json:"excludes,omitempty"`
-	Transport    string            `json:"transport,omitempty"`
-	State        string            `json:"state,omitempty"`
-	Position     int               `json:"position,omitempty"`
-	Holder       json.RawMessage   `json:"holder,omitempty"`
-	Lanes        json.RawMessage   `json:"lanes,omitempty"`
-	Text         string            `json:"text,omitempty"`
-	Code         any               `json:"code,omitempty"`
-	Channel      uint32            `json:"channel,omitempty"`
-	Kind         string            `json:"kind,omitempty"`
-	Path         string            `json:"path,omitempty"`
-	Signal       string            `json:"signal,omitempty"`
-	Error        string            `json:"error,omitempty"`
-	Attempt      string            `json:"attempt,omitempty"`
+	QueueID string `json:"queue_id,omitempty"`
+	// CapacityKnown summarizes DeclaredLanes; optional per-lane evidence is authoritative.
+	CapacityKnown bool              `json:"capacity_known,omitempty"`
+	Type          string            `json:"type"`
+	Version       int               `json:"version,omitempty"`
+	Release       string            `json:"release,omitempty"`
+	OS            string            `json:"os,omitempty"`
+	Arch          string            `json:"arch,omitempty"`
+	Features      []string          `json:"features,omitempty"`
+	TimeoutSec    int               `json:"timeout_sec,omitempty"`
+	Outcome       string            `json:"outcome,omitempty"`
+	HasRsync      bool              `json:"has_rsync,omitempty"`
+	Lane          string            `json:"lane,omitempty"`
+	Domain        string            `json:"domain,omitempty"`
+	ETA           string            `json:"eta,omitempty"`
+	Priority      string            `json:"priority,omitempty"`
+	Exclusive     bool              `json:"exclusive,omitempty"`
+	JobBreakaway  bool              `json:"job_breakaway,omitempty"`
+	Tier          string            `json:"tier,omitempty"`
+	BaseCapacity  int               `json:"base_capacity,omitempty"`
+	Capacity      int               `json:"capacity,omitempty"`
+	Slot          int               `json:"slot,omitempty"`
+	Slots         []int             `json:"slots,omitempty"`
+	Project       string            `json:"project,omitempty"`
+	WorktreeKey   string            `json:"worktree_key,omitempty"`
+	RemoteRoot    string            `json:"remote_root,omitempty"`
+	KeepaliveSec  int               `json:"keepalive_sec,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	Cwd           string            `json:"cwd,omitempty"`
+	Shell         string            `json:"shell,omitempty"`
+	Argv          []string          `json:"argv,omitempty"`
+	StdinOpen     bool              `json:"stdin_open,omitempty"`
+	Sync          []string          `json:"sync,omitempty"`
+	Fetch         []string          `json:"fetch,omitempty"`
+	Excludes      []string          `json:"excludes,omitempty"`
+	Transport     string            `json:"transport,omitempty"`
+	State         string            `json:"state,omitempty"`
+	Position      int               `json:"position,omitempty"`
+	Holder        json.RawMessage   `json:"holder,omitempty"`
+	Lanes         json.RawMessage   `json:"lanes,omitempty"`
+	Text          string            `json:"text,omitempty"`
+	Code          any               `json:"code,omitempty"`
+	Channel       uint32            `json:"channel,omitempty"`
+	Kind          string            `json:"kind,omitempty"`
+	Path          string            `json:"path,omitempty"`
+	Signal        string            `json:"signal,omitempty"`
+	Error         string            `json:"error,omitempty"`
+	Attempt       string            `json:"attempt,omitempty"`
 
 	// Wave 2b additive fields (T0; older peers ignore them).
 	Mode              string  `json:"mode,omitempty"`                 // start: run|hold|probe

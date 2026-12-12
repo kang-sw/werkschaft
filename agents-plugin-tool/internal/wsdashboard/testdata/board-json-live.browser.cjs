@@ -66,6 +66,35 @@ function transportProbe(kind) {
   try {
     const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
     await context.addInitScript(transportProbe, transport);
+    // Expose closure state only in this fixture. Scheduling, patching and legacy
+    // fallback remain the shipped implementations; wrappers only count calls.
+    await context.route('**/s/**', async route => {
+      if (route.request().resourceType() !== 'script') return route.continue();
+      const response = await route.fetch();
+      let body = await response.text();
+      const marker = '  doc.addEventListener("focusout", boardJsonRetry);';
+      if (body.includes(marker)) body = body.replace(marker, `
+        window.__jsonTest = {
+          state: () => ({pending:Object.keys(boardPending), retry:boardJsonRetryPending,
+            queued:pendingRegions.has("board"), dirty:boardJsonReconcileDirty,
+            th:boardJsonInput?.hashes.alpha}),
+          slow: () => { boardJsonSlow = true; },
+          calls: {},
+        };
+        const track = (name, fn) => function (...args) {
+          const calls = window.__jsonTest.calls;
+          calls[name] = (calls[name] || 0) + 1;
+          return fn.apply(this, args);
+        };
+        bindCapsuleNotes = track("bindCapsuleNotes", bindCapsuleNotes);
+        applySent = track("applySent", applySent);
+        syncChips = track("syncChips", syncChips);
+        syncWbUpdateItems = track("syncWbUpdateItems", syncWbUpdateItems);
+        boardJsonApplied = track("boardJsonApplied", boardJsonApplied);
+        queueRegionApply = track("queueRegionApply", queueRegionApply);
+      ` + marker);
+      await route.fulfill({response, body});
+    });
     const tab = await context.newPage(), errors=[];
     tab.on('pageerror', e=>errors.push(e.message));
     async function open(tab, origin=base) {
@@ -103,11 +132,69 @@ function transportProbe(kind) {
     }
     const page=await open(tab);
     await page.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
-    await draft(page);
+    // Establish the initial adopted apply, then deliver idle edit events in one
+    // task. Two frame boundaries drain the region scheduler deterministically.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const idle = await page.evaluate(async ()=>{
+      const stats=window.__wsBoardJsonStats;
+      const before=[stats.retries,stats.patched,stats.mutations];
+      for (const name of ['compositionend','focusout','wb:note-change']) document.dispatchEvent(new Event(name,{bubbles:true}));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return [before,[stats.retries,stats.patched,stats.mutations]];
+    });
+    assert.deepEqual(idle[0],idle[1],'idle IME/blur/note events perform no board pass');
     const update=async op=>{ const res=await fetch(controls+'?op='+op); assert.equal(res.status,204); };
+    async function drained(frame) {
+      await frame.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    }
+    // Two independent deferrals, then a slow/legacy retry, with no new server
+    // message after protection ends. Each cycle must return to a truly idle queue.
+    for (const protection of ['ime', 'field', 'fallback']) {
+      await page.addStyleTag({content:'section.topic[data-topic="alpha"] .wb-history { margin-top:1500px; }'});
+      const before = await page.evaluate(kind=>{
+        const head=document.querySelector('section.topic[data-topic="alpha"] .tophead');
+        const control=document.createElement(kind==='ime'?'button':'input');
+        head.append(control); control.focus(); window.__heldControl=control;
+        if(kind==='ime') control.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+        return document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th');
+      }, protection);
+      await update('append');
+      await page.waitForFunction(()=>window.__jsonTest.state().pending.includes('alpha'));
+      assert.equal(await page.evaluate(()=>document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')),before);
+      const fallbackBefore=await page.evaluate(()=>window.__jsonTest.calls.boardJsonApplied||0);
+      const gated=await page.evaluate(kind=>{
+        const queuedBefore=window.__jsonTest.calls.queueRegionApply||0;
+        const c=window.__heldControl;
+        if(kind==='ime') c.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+        c.blur(); c.remove(); getSelection().removeAllRanges();
+        // The first event queues a real retry; later events hit the pending gate.
+        document.dispatchEvent(new Event('wb:note-change'));
+        const first=window.__jsonTest.state();
+        document.dispatchEvent(new Event('wb:note-change'));
+        if(kind==='fallback') window.__jsonTest.slow();
+        return [first,window.__jsonTest.state(),(window.__jsonTest.calls.queueRegionApply||0)-queuedBefore];
+      }, protection);
+      assert.equal(gated[0].retry,true); assert.equal(gated[0].queued,true);
+      assert.deepEqual(gated[0],gated[1],'duplicate triggers preserve one pending retry');
+      assert.equal(gated[2],1,'pending retry suppresses additional scheduler calls');
+      await page.waitForFunction(()=>{
+        const s=window.__jsonTest.state();
+        return !s.pending.length && !s.retry && !s.queued &&
+          document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')===s.th;
+      });
+      if(protection==='fallback') assert(await page.evaluate(n=>(window.__jsonTest.calls.boardJsonApplied||0)>n,fallbackBefore),'legacy apply clears retry gate');
+      const stable=await page.evaluate(()=>[window.__wsBoardJsonStats.retries,window.__jsonTest.calls.boardJsonApplied||0]);
+      await page.evaluate(()=>{
+        for(const name of ['focusout','compositionend','wb:note-change']) document.dispatchEvent(new Event(name));
+      });
+      assert.deepEqual(await page.evaluate(()=>window.__jsonTest.state().queued),false,'idle events queue nothing');
+      await drained(page);
+      assert.deepEqual(await page.evaluate(()=>[window.__wsBoardJsonStats.retries,window.__jsonTest.calls.boardJsonApplied||0]),stable);
+    }
+    await draft(page);
     for(let i=1;i<=3;i++) {
       await update('append');
-      await page.waitForFunction(n=>window.__wsBoardJsonStats.deltas>=n,i);
+      await page.waitForFunction(n=>window.__wsBoardJsonStats.deltas>=n,i+3);
       await page.evaluate(()=>new Promise(requestAnimationFrame));
       assert.deepEqual(await page.evaluate(()=>{
         const x=window.__identity;
@@ -118,7 +205,7 @@ function transportProbe(kind) {
       }),[true,true,true,true,true,'unsent IME draft',2,8,'true']);
     }
     const probe=await (await fetch(controls+'?op=probe')).json(); assert.equal(probe['render/topic-html']||0,0);
-    assert.equal(await page.evaluate(()=>window.__wsBoardJsonStats.slow),0,'equal SSR snapshot adopts without DOM work');
+
     assert(await page.evaluate(()=>window.__wsBoardJsonStats.patched>0),'gate reached fast patching');
 
     await update('settle');
@@ -132,8 +219,19 @@ function transportProbe(kind) {
     });
     await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,retries);
     assert.equal(await page.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
+    const noteRetries=await page.evaluate(()=>window.__wsBoardJsonStats.retries);
+    await page.evaluate(()=>document.dispatchEvent(new Event('wb:note-change',{bubbles:true})));
+    await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,noteRetries);
+    const dismissCalls=await page.evaluate(()=>({...window.__jsonTest.calls}));
     await page.locator('.wb-csr-conflict-dismiss').click();
-    await page.waitForFunction(()=>!document.querySelector('.wb-csr-conflict'));
+    await page.waitForFunction(()=>!document.querySelector('.wb-csr-conflict') && !window.__jsonTest.state().retry);
+    for(const name of ['bindCapsuleNotes','applySent','syncChips','syncWbUpdateItems']) {
+      assert(await page.evaluate(({name,before})=>(window.__jsonTest.calls[name]||0)>(before[name]||0),{name,before:dismissCalls}),name+' reconciles after synchronous dismissal');
+    }
+    const correction=page.locator('section.topic[data-topic="alpha"] button[data-bpc-trigger]').first();
+    await correction.evaluate(el=>{ if(!el.wbBound) throw new Error('dismissed control is unbound'); el.click(); });
+    assert.equal(await page.evaluate(()=>window.BoardPopupComposer.shared().isOpen()),true,'new correction control opens editor');
+    await page.evaluate(()=>window.BoardPopupComposer.shared().discard());
 
     for(const tamper of ['base','fragment']) {
       const before=await page.evaluate(()=>window.__wsBoardJsonStats.snapshots);

@@ -253,12 +253,14 @@ func (m *Manager) cleanupEntry(expected *entry, desc Descriptor, fallback string
 		if !m.closed && cur.everAttached && !cur.exitDelivered {
 			cur.exitDelivered = true
 			cur.child.State, cur.child.ExitCode, cur.child.Signal = "exited", exit.ExitCode, exit.Signal
+			cur.child.Reason, cur.child.Detail = exit.Reason, exit.Detail
 			sinks = m.sinks
 			ev = Event{
 				Event:    "exit",
 				ExitCode: exit.ExitCode,
 				Signal:   exit.Signal,
 				Reason:   exit.Reason,
+				Detail:   exit.Detail,
 			}
 			emitExit = true
 		}
@@ -470,6 +472,7 @@ func (m *Manager) event(id string, ev Event) {
 			}
 			e.exitDelivered = true
 			e.child.State, e.child.ExitCode, e.child.Signal = "exited", ev.ExitCode, ev.Signal
+			e.child.Reason, e.child.Detail = ev.Reason, ev.Detail
 		case "gap":
 			// Only records this process never received are lost: a
 			// replay a consumer asked for from an earlier sequence

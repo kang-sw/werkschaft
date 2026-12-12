@@ -264,20 +264,70 @@ func TestHostedRetentionStartupCeiling(t *testing.T) {
 	}
 }
 
+func TestHostedRetentionStartupCeilingCountOnly(t *testing.T) {
+	store := newMemHostedStore()
+	for i := 0; i < HostedMaxHistoryJobs+1; i++ {
+		if err := store.Put(HostedJobRow{ID: fmt.Sprintf("old-%04d", i), Owner: fmt.Sprint(i / 10), State: HostedExited, EndedAt: int64(i + 1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for reload := 0; reload < 2; reload++ {
+		holders := newFakeExecHolders()
+		h, err := NewHosted(HostedOptions{Holders: holders, Store: store, Sessions: newFakeExecSessions(), ExitDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = h.Close() })
+		holders.sink = h
+		h.Start()
+		if len(h.jobs) != HostedMaxHistoryJobs || h.jobs["old-0000"] != nil {
+			t.Fatalf("reload %d: retained %d, oldest=%v", reload, len(h.jobs), h.jobs["old-0000"] != nil)
+		}
+		rows, err := store.Load()
+		if err != nil || len(rows) != HostedMaxHistoryJobs {
+			t.Fatalf("durable count %d: %v", len(rows), err)
+		}
+		var used int64
+		for _, j := range h.jobs {
+			used += h.residentBytesLocked(j)
+		}
+		if used >= h.opts.MaxResidentBytes {
+			t.Fatal("fixture exceeds byte budget")
+		}
+		admitRetentionJob(t, h, "new", fmt.Sprintf("launch-%d", reload), 0, 1, false)
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestHostedRetentionProtectedHistoryBackpressure(t *testing.T) {
-	fx := newHostedFixture(t, time.Second)
-	fx.h.opts.MaxHistoryJobs = 2
-	fx.h.opts.MinOwnerRetained = 2
-	for _, id := range []string{"a", "b", "c"} {
-		admitRetentionJob(t, fx.h, id, id, 1, 1, true)
-	}
-	j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "other", State: HostedRunning}, out: fx.h.rings.NewJob()}
-	defer fx.h.rings.Release(j.out)
-	if err := fx.h.admit(j); err == nil {
-		t.Fatal("protected history allowed unbounded admission")
-	}
-	if len(fx.h.jobs) != 3 || fx.h.jobs["overflow"] != nil {
-		t.Fatal("refused admission changed protected history")
+	for _, guarded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guarded=%v", guarded), func(t *testing.T) {
+			fx := newHostedFixture(t, time.Second)
+			fx.h.opts.MaxHistoryJobs = 2
+			fx.h.opts.MinOwnerRetained = 2
+			for _, id := range []string{"a", "b", "c"} {
+				admitRetentionJob(t, fx.h, id, id, 1, 1, true)
+				fx.h.jobs[id].holderPinned = guarded
+			}
+			j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "other", State: HostedRunning}, out: fx.h.rings.NewJob()}
+			defer fx.h.rings.Release(j.out)
+			err := fx.h.admit(j)
+			if guarded {
+				if err == nil || len(fx.h.jobs) != 3 || fx.h.jobs["overflow"] != nil {
+					t.Fatal("guarded history did not refuse admission")
+				}
+				fx.h.jobs["a"].holderPinned = false
+				err = fx.h.admit(j)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(fx.h.jobs) != 3 || fx.h.jobs["a"] != nil || fx.h.jobs["b"] == nil || fx.h.jobs["c"] == nil || fx.h.jobs["overflow"] != j {
+				t.Fatal("count pressure did not evict oldest eligible history and admit")
+			}
+		})
 	}
 }
 

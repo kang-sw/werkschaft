@@ -70,6 +70,7 @@ func insightsTestDaemon(t *testing.T, rows []wsinsights.Bucket, registrations ..
 	index := NewIndex(IndexOptions{Dir: t.TempDir(), Source: fakeConvSessionSource{}})
 	for _, reg := range registrations {
 		index.sessions[reg.ReplyID] = &indexEntry{session: Session{Registration: reg}}
+		index.publishRowsForTest()
 		p.resolve(reg.Project)
 	}
 	return &Daemon{index: index, insights: &insightsHost{aggregate: wsinsights.New(wsinsights.State{Buckets: rows}), projects: p}}

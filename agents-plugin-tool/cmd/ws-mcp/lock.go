@@ -21,6 +21,14 @@ import (
 
 const lockDrainTimeout = 3 * time.Second
 
+// Proof seams. Production fences the supervisor domain and releases the lease
+// directly; tests replace them (before any controller runs, and restore them
+// afterwards) to inject scanner classifications such as *wslock.ProofChurnError.
+var (
+	lockFenceDomain  = func(ctx context.Context, d wslock.Domain) error { return d.Fence(ctx) }
+	lockReleaseLease = func(ctx context.Context, lease *wslock.Lease) error { return lease.ReleaseContext(ctx) }
+)
+
 // lockControllerOptions makes controller inputs explicit. Hosted holders invoke
 // the same native entry point with their domain UUID, cwd, environment and stdio.
 type lockControllerOptions struct {
@@ -62,6 +70,8 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.Remote.Hold, "hold", false, "hold a remote slot while running the command locally")
 	fs.StringVar(&opts.Remote.SyncMode, "sync-mode", "", "remote sync mode")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
+	var cmdFile string
+	fs.StringVar(&cmdFile, "cmd-file", "", "")
 	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory or regular file to sync, or . for the worktree (repeatable)")
 	fs.Var((*lockPathFlags)(&opts.Remote.SyncExcludes), "sync-exclude", "Profile only: extra sync exclude glob (repeatable; merged with exec.lock_sync_excludes)")
 	fs.StringVar(&opts.Remote.FetchDest, "fetch-dest", "", "local root-relative fetch destination prefix")
@@ -110,6 +120,9 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
 	}
 	opts.Payload = argv[split+1:]
+	if err := loadLockCommandFile(&opts, cmdFile); err != nil {
+		return lockError(stderr, 2, err)
+	}
 	if probe {
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {
@@ -246,7 +259,7 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	if opts.Remote.Profile != "" {
 		return runLockRemoteController(parent, opts, stops)
 	}
-	return runLockControllerCore(parent, opts, stops, lockControllerHooks{})
+	return runLockControllerCore(parent, opts, stops, lockControllerHooks{RetainResult: true})
 }
 
 // Called during resolved remote preparation before SSH or any acquisition.
@@ -286,6 +299,16 @@ type lockControllerHooks struct {
 	PayloadStop       <-chan struct{}
 	// Result replaces the final diagnostic trailer for framed remote workers.
 	Result func(outcome string, code int)
+	// RetainResult opts into preserving a known payload result when the only
+	// teardown failure is proof-only churn (*wslock.ProofChurnError) from the
+	// post-payload fence or the lease release: AfterFence still runs, the lease
+	// and its lock record stay held for dead-holder reaping, cleanup is never
+	// acknowledged, and the run finishes "released" with the payload code.
+	// Without it every teardown failure fails closed with exit 3.
+	RetainResult bool
+	// ResultRetained runs once when a RetainResult run completes with cleanup
+	// unproven, receiving the classified churn error.
+	ResultRetained func(error)
 }
 
 func runLockControllerCore(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, hooks lockControllerHooks) (code int) {
@@ -418,7 +441,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	wakes.configure(effective.Capacity(), effectiveBreakaway, notice, baseCapacity)
 	if hooks.Configured != nil {
-		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway, profile.DeclaredLanes())
+		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway, profile.ValidatedDeclaredLanes(loadNotice))
 	}
 	if notice != "" {
 		if hooks.Notice != nil {
@@ -440,7 +463,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	drain := func() error {
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
 		defer done()
-		return d.Fence(bounded)
+		return lockFenceDomain(bounded, d)
 	}
 	join := func() (error, error) {
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
@@ -512,6 +535,12 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		hooks.Acquired(lease)
 	}
 	wakes.send("acquired")
+	// A payload stop cancels ctx; cleanup gets an independent bounded window.
+	release := func() error {
+		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+		defer done()
+		return lockReleaseLease(bounded, lease)
+	}
 	if hooks.Hold != nil {
 		code, outcome = hooks.Hold(ctx)
 		_ = gate.Abort()
@@ -521,7 +550,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if err := errors.Join(fenceErr, waitErr); err != nil {
 			return fail(3, err)
 		}
-		if err := lease.Release(); err != nil {
+		if err := release(); err != nil {
 			return fail(3, err)
 		}
 		wakes.finish("released", outcome, code, lockSignal(ctx))
@@ -565,23 +594,30 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			}
 		}
 	}
-	// Fence first, then wait, then release. On any failed proof retain the record
-	// for a later proven-dead GC; ErrDomainNotEmpty must never look like success.
-	if err = drain(); err != nil {
+	// Only classified proof churn may pass through to a known payload result.
+	fenceErr := drain()
+	var churn *wslock.ProofChurnError
+	unproven := fenceErr != nil && hooks.RetainResult && started && errors.As(fenceErr, &churn)
+	if fenceErr != nil && !unproven {
 		drainNotices()
-		return fail(3, err)
+		return fail(3, fenceErr)
 	}
 	if !joined {
 		var waitErr error
 		payloadErr, waitErr = join()
 		if waitErr != nil {
 			drainNotices()
-			return fail(3, waitErr)
+			return fail(3, errors.Join(fenceErr, waitErr))
 		}
 	}
 	drainNotices()
 	// Determine the payload result after fencing and joining, before fetch.
 	// The session parent remains usable when only PayloadStop was cancelled.
+	var exitErr *exec.ExitError
+	resultKnown := started && (guardProcess != "" || timedOut || ctx.Err() != nil || payloadErr == nil || errors.As(payloadErr, &exitErr))
+	if unproven && !resultKnown {
+		return fail(3, fenceErr)
+	}
 	code = lockPayloadCode(payloadErr)
 	var guardBlocked remoteGuardBlockedError
 	switch {
@@ -619,8 +655,16 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			lockError(diagnostic, code, err)
 		}
 	}
-	if err = lease.Release(); err != nil {
-		return fail(3, err)
+	if err = release(); err != nil {
+		if !hooks.RetainResult || !resultKnown || !errors.As(err, &churn) {
+			return fail(3, err)
+		}
+		// This is the sole retained completion point. A late successful release
+		// above proves cleanup even when the earlier fence was unproven.
+		emitNotice("payload result kept, but process-table churn prevented proving the payload process domain empty; the lock record stays until a later dead-holder reap proves it empty")
+		if hooks.ResultRetained != nil {
+			hooks.ResultRetained(err)
+		}
 	}
 	wakes.finish("released", outcome, code, lockSignal(ctx))
 	return code
@@ -781,4 +825,29 @@ func lockStartPayload(lease *wslock.Lease, nice int) wslock.StartGatePayload {
 		},
 		Nice: &niceVal,
 	}
+}
+
+// The same-binary controller reads a daemon-owned blob; stdin remains exclusively
+// the payload input channel. No file is opened for ordinary argv launches.
+func loadLockCommandFile(opts *lockControllerOptions, path string) error {
+	if path == "" {
+		return nil
+	}
+	if opts.Remote.Profile == "" || opts.Remote.Hold || !opts.Remote.Shell || len(opts.Payload) != 0 {
+		return errors.New("--cmd-file requires a remote --shell command with no payload after --")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("read --cmd-file: %w", err)
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, wslockremote.MaxFramePayload+1))
+	if err != nil {
+		return fmt.Errorf("read --cmd-file: %w", err)
+	}
+	if err := wslockremote.ValidateStartFrame(wslockremote.Control{Type: wslockremote.ControlStart, Shell: string(raw)}); err != nil {
+		return err
+	}
+	opts.Payload = []string{string(raw)}
+	return nil
 }

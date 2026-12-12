@@ -60,6 +60,16 @@ func validateGlob(pattern string) error {
 	return nil
 }
 
+func matchSegmentPrefix(prefix, p string) bool {
+	if prefix == "" {
+		return p == ""
+	}
+	if len(p) < len(prefix) || !strings.HasPrefix(p, prefix) {
+		return false
+	}
+	return len(p) == len(prefix) || p[len(prefix)] == '/'
+}
+
 // matchPath reports whether a repo-relative path matches one glob pattern.
 // A metacharacter-free pattern is a leading segment-prefix match
 // (`internal/mcp` matches `internal/mcp/server.go`). A pattern with `*`/`**`
@@ -69,19 +79,81 @@ func matchPath(pattern, p string) bool {
 	pattern = strings.Trim(pattern, "/")
 	p = strings.Trim(p, "/")
 	if !hasGlobMeta(pattern) {
-		patSegs := strings.Split(pattern, "/")
-		pathSegs := strings.Split(p, "/")
-		if len(patSegs) > len(pathSegs) {
-			return false
-		}
-		for i, seg := range patSegs {
-			if pathSegs[i] != seg {
-				return false
-			}
-		}
-		return true
+		return matchSegmentPrefix(pattern, p)
 	}
 	return matchSegments(strings.Split(pattern, "/"), strings.Split(p, "/"))
+}
+
+type compiledGlob struct {
+	trimmed       string
+	hasMeta       bool
+	segs          []string
+	literalPrefix string
+	hasDoubleStar bool
+}
+
+func compileGlobs(patterns []string) []compiledGlob {
+	if len(patterns) == 0 {
+		return nil
+	}
+	out := make([]compiledGlob, len(patterns))
+	for i, pattern := range patterns {
+		trimmed := strings.Trim(pattern, "/")
+		g := compiledGlob{
+			trimmed: trimmed,
+			hasMeta: hasGlobMeta(trimmed),
+		}
+		if g.hasMeta {
+			g.segs = strings.Split(trimmed, "/")
+			var prefixSegs []string
+			for _, seg := range g.segs {
+				if seg == "**" {
+					g.hasDoubleStar = true
+				}
+			}
+			for _, seg := range g.segs {
+				if hasGlobMeta(seg) {
+					break
+				}
+				prefixSegs = append(prefixSegs, seg)
+			}
+			if len(prefixSegs) > 0 {
+				g.literalPrefix = strings.Join(prefixSegs, "/")
+			}
+		}
+		out[i] = g
+	}
+	return out
+}
+
+func (g compiledGlob) match(p string) bool {
+	p = strings.Trim(p, "/")
+	if !g.hasMeta {
+		return matchSegmentPrefix(g.trimmed, p)
+	}
+	if g.literalPrefix != "" && !matchSegmentPrefix(g.literalPrefix, p) {
+		return false
+	}
+	if !g.hasDoubleStar {
+		if p == "" {
+			return len(g.segs) == 1 && matchSegments(g.segs, []string{""})
+		}
+		if strings.Count(p, "/")+1 != len(g.segs) {
+			return false
+		}
+	}
+	return matchSegments(g.segs, strings.Split(p, "/"))
+}
+
+func matchAnyCompiled(globs []compiledGlob, paths []string) bool {
+	for _, g := range globs {
+		for _, p := range paths {
+			if g.match(p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matchSegments matches segment lists with `**` spanning zero or more segments.

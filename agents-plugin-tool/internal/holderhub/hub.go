@@ -66,8 +66,10 @@ type replayBarrier struct {
 }
 
 type entry struct {
-	replayMu         sync.Mutex
-	replay           *replayBarrier
+	replayMu sync.Mutex
+	replay   *replayBarrier
+	// recovery is a startup-only fresh attachment; completion follows sinks and Ack.
+	recovery         *replayBarrier
 	id               string
 	done, workerDone chan struct{}
 	// overflowClient/overflowEpoch name the attachment whose event did not fit
@@ -529,6 +531,8 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 		v.PID = 0
 		v.ExitCode = &st.Exit.Code
 		v.Signal = signalNumber(st.Exit.Signal)
+		v.Reason = st.Exit.Reason
+		v.Detail = st.Exit.Detail
 	}
 	return v
 }

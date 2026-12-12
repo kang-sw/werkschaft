@@ -31,6 +31,12 @@ import (
 // caller's interrupt) stops the job; drain's (a daemon replacement)
 // converts it instead.
 func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLaunch) (HostedView, error) {
+	return h.launchForPlatform(ctx, drain, req, goruntime.GOOS == "windows")
+}
+
+// launchForPlatform keeps platform command preparation on the production path
+// while allowing tests to exercise Windows argv limits on every host.
+func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, req HostedLaunch, windows bool) (HostedView, error) {
 	if len(req.Argv) == 0 || strings.TrimSpace(req.Argv[0]) == "" {
 		return HostedView{}, errors.New("nothing to run")
 	}
@@ -76,6 +82,11 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	argv := append([]string(nil), req.Argv...)
 	remote := req.Probe != nil || req.Lock != nil && req.Lock.Profile != ""
 	remotePayload := req.Probe != nil || remote && req.Lock.Mode != wslockremote.ModeHold
+	if remotePayload {
+		if err := preflightRemotePayload(req); err != nil {
+			return HostedView{}, err
+		}
+	}
 	bin := argv[0]
 	var lookErr error
 	if !remotePayload {
@@ -160,6 +171,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
+			j.callReason = req.Lock.CallReason
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
 			j.row.LockMode = req.Lock.Mode
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec
@@ -345,7 +357,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// CreateProcess refuses \\?\ as a current directory. A Windows cwd past
 	// MAX_PATH fails at process start, as it did before admission resolved
 	// it (the path reached the same CreateProcess).
-	if !remotePayload && windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
+	if !remotePayload && windowsScriptIndex(argv, windows) >= 0 {
 		// Serialize script creation with terminal cleanup. Stops already wait for
 		// the spawn hand-over; a holder exit must not remove a half-written script.
 		h.mu.Lock()
@@ -374,6 +386,23 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	} else if remote {
 		argv = append(argv[:2:2], append([]string{"--cancel-address", j.remoteCancelAddress, "--cancel-token", j.remoteCancelToken}, argv[2:]...)...)
 	}
+	if remotePayload && remoteControllerOversized(argv, windows) {
+		h.mu.Lock()
+		if j.row.Terminal() {
+			h.mu.Unlock()
+			unlockAuthority()
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+		argv, err = spillRemoteCommand(argv, true, h.scriptPath(id))
+		if err == nil {
+			j.scriptPath = h.scriptPath(id)
+		}
+		h.mu.Unlock()
+		if err != nil {
+			unlockAuthority()
+			return h.failStart(j, holder, err)
+		}
+	}
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
@@ -383,6 +412,9 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			j.row.PID = st.PID
 			h.mu.Unlock()
 		}
+		// A missing reply PID does not prove non-admission: a disconnected
+		// request can leave a controller still starting and waiting to read its
+		// spill file. failStart retains that file until Stop confirms termination.
 		// A stop waiting for the hand-over stays waiting until failStart has
 		// settled the row (and its holder): it then finds the job ended and
 		// returns, so one outcome stands instead of a second holder stop and
@@ -390,6 +422,12 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		return h.failStart(j, holder, fmt.Errorf("start %s: %w", argv[0], err))
 	}
 	release()
+	if st.Reason == "launch_failed" {
+		// The terminal Spawn reply is authoritative even if its live event
+		// has not arrived (or the daemon reconnects before it does).
+		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail})
+		h.goBackground(func() { h.stopJobHolder(j, holder) })
+	}
 	h.mu.Lock()
 	j.row.PID = st.PID
 	if !j.row.Terminal() {
@@ -545,9 +583,8 @@ func (h *Hosted) admit(j *hostedJob) error {
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
 	dropped, ids, drop := h.pruneHistoryLocked()
-	// If guards or owner floors alone exceed the history safety ceiling,
-	// keep their records and apply admission backpressure instead of allowing
-	// pending notices or many quiet owners to grow startup history forever.
+	// If eligibility guards alone exceed the history safety ceiling, keep
+	// their records and apply admission backpressure until guards clear.
 	history := 0
 	for _, have := range h.jobs {
 		if have.row.Terminal() {
@@ -583,7 +620,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 		}
 		h.mu.Unlock()
 		if holder != "" {
-			h.goBackground(func() { h.stopHolder(holder) })
+			h.goBackground(func() { h.stopJobHolder(j, holder) })
 		}
 		return h.view(j, OutcomeDone), cause
 	}
@@ -591,7 +628,8 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 	j.stopping = true
 	h.mu.Unlock()
 	if holder != "" {
-		if err := h.opts.Holders.Stop(holder); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+		if err := h.opts.Holders.Stop(holder); err != nil &&
+			(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 			h.mu.Lock()
 			if !j.row.Terminal() {
 				j.stopping = false

@@ -728,10 +728,25 @@
   if (framed) {
     window.wsSaveSessionDraft = saveDraft;
     window.wsPersistDraftForWindowClose = persistForWindowClose;
-    window.wsPrepareSessionLeave = async function () {
+    window.wsPrepareSessionLeave = async function (options) {
       await draftReady;
-      await saveDraft();
-      return draftUnsaved || outboxInFlight() || !!(window.WsPreview && window.WsPreview.hasDirty && window.WsPreview.hasDirty());
+      // Capture again after every write: input or a cancel restore may arrive
+      // while IndexedDB (including protected draft stores) is committing.
+      var before, saved;
+      do {
+        before = JSON.stringify(readDraft());
+        saved = await saveDraft();
+      } while (saved && before !== JSON.stringify(readDraft()));
+      var answers = readDraft().answers;
+      var unrepresented = window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) {
+        if (!entry.text.trim()) return false;
+        var key = entry.key.indexOf("item:") === 0 ? entry.key.slice(5) : entry.key.indexOf("topic:") === 0 ? "t:" + entry.key.slice(6) : entry.key;
+        return !answers[key] || answers[key].note !== entry.text;
+      });
+      var needsDecision = !saved || draftUnsaved || outboxUnsent() || unrepresented ||
+        !!(window.BoardPopupComposer && window.BoardPopupComposer.shared().isOpen()) ||
+        !!(window.WsPreview && window.WsPreview.hasDirty && window.WsPreview.hasDirty());
+      return options && options.status ? { saved: saved === true && !draftUnsaved, needsDecision: needsDecision, answers: answers } : needsDecision;
     };
     window.wsFinishSessionLeave = function () {
       draftDetached = true;

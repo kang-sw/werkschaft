@@ -33,8 +33,8 @@ var fragmentSlots = []string{"wpsession", "composer-harness", "wbonly", "wb-item
 //	 "boot":{"rid","mode","root":{attr:value},"body":{attr:value},"title"},
 //	 "regions":{name:{"h","html"}},"slots":{id:outerHTML}}
 //
-// It reads as the framed page reads (framedPage: a fresh render of the
-// shared page, held for the stream the swapped page opens next) and windows
+// It reads as the framed page reads (a fresh read of the shared page,
+// held for the stream the swapped page opens next) and windows
 // the same way, so the regions and their hashes are the stream's baseline.
 // root and body are the framed page's <html> and <body> attributes, title its
 // title. kind (frameKind) names everything outside those that differs from
@@ -61,7 +61,7 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		d.serveTreeFragment(w, r, replyID)
 		return
 	}
-	page, pr, status := d.framedPageFor(snap, r, replyID)
+	page, pr, status := d.switchPageFor(snap, r, replyID)
 	switch status {
 	case http.StatusServiceUnavailable:
 		http.Error(w, "session temporarily unavailable", status)
@@ -101,6 +101,7 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
+	fragmentCompositionTiming(timing, page.regions, pr, len(raw))
 	serveNoStoreJSON(w, r, http.StatusOK, raw)
 }
 
@@ -186,6 +187,46 @@ func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	return page, pr, 0
 }
 
+// switchPageFor mirrors framedPageFor, validating reuse only for fragments.
+func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, replyID string) (sessionPageData, pageRender, int) {
+	a, err := loadDashboardAssetsFor(snap)
+	if err != nil {
+		return sessionPageData{}, pageRender{assetErr: err}, 0
+	}
+	timing := requestTiming(r)
+	started := timing.Start()
+	lang, pref := requestLang(r)
+	theme := requestTheme(r)
+	timing.End("theme", started, "")
+	src := d.sessionSwitchReadSource(snap, a, replyID, lang, theme, timing)
+	held := d.cache.acquire(src.key, timing)
+	pr := d.cache.renderSwitch(held, src, !snap.Active())
+	if pr.err != nil || !pr.ok || pr.view == nil {
+		d.cache.release(src.key, held)
+		if pr.err != nil {
+			return sessionPageData{}, pr, http.StatusServiceUnavailable
+		}
+		return sessionPageData{}, pr, http.StatusNotFound
+	}
+	metaStart := timing.Start()
+	d.cache.holdFor(src.key, held, pageHandoffHold)
+	view := *pr.view
+	view.Lang, view.LangPref, view.Theme = lang, pref, theme
+	// The shared render already set Git and rendered the regions, which
+	// depend on neither Worktrees, Holders nor LangPref.
+	view.Worktrees = d.worktrees != nil
+	view.Holders = d.holdersOffered()
+	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
+	compact := r.URL.Query().Get("compact") == "1"
+	page := sessionPageData{resolvedAssets: a, SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: compact, HideComposer: compact && r.URL.Query().Get("hide_composer") == "1", Companion: d.companion.current().config}
+	if d.offersTerminals(r) {
+		page.Terminal, _ = XtermAsset()
+	}
+	page.Kind = frameKindFor(snap, page)
+	timing.End("meta", metaStart, "")
+	return page, pr, 0
+}
+
 // frameKind names what a framed session page holds outside its regions,
 // its <html> and <body> attributes, its title and its slots: its scripts
 // and stylesheets, and the layout its mode and capabilities draw. Two framed
@@ -236,7 +277,10 @@ func sessionFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, 
 		return nil, err
 	}
 	p.resolvedAssets = a
-	doc, err := renderSessionPageDataFor(snap, p)
+	// Tokenize only the outer envelope; region bodies go straight to JSON.
+	skeleton := p
+	skeleton.regions = nil
+	doc, err := renderSessionPageDataFor(snap, skeleton)
 	if err != nil {
 		return nil, err
 	}

@@ -87,7 +87,7 @@ function page(state, rid = 'A') {
   const c = {
     rid, mode: 'live', framed: true, shell: false, worktree: '', swapGen: 0, swapReset: false, swapping: false,
     live: false, root: { getAttribute: () => 'session' }, history: { replaceState: noop }, WsShell: { src: m => m.path },
-    doc: { addEventListener: noop }, grid: {}, Blob, URL, Event, TextEncoder,
+    doc: { readyState: "loading", addEventListener: noop }, grid: {}, Blob, URL, Event, TextEncoder,
     addEventListener: (name, cb) => events.set(name, cb),
     setTimeout(cb, ms) { timers.set(++timer, { cb, ms }); return timer; },
     clearTimeout: id => timers.delete(id),
@@ -144,6 +144,7 @@ function page(state, rid = 'A') {
   }
   resetComposer();
   c.window = c;
+  c.document = c.doc;
   c.WsBoardNotes = {
     syncPills: noop,
     get(key) { return topic.value ? { text: topic.value } : null; },

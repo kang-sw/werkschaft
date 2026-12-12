@@ -2354,6 +2354,16 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    Python launchers and `scripts/dev.py` acquire `launcher-start.lock` before
    invoking the Go starter and hold it through health confirmation or bounded
    failure. Waiting launchers poll health within the 75-second budget.
+   Detached successors wait up to 180 seconds for predecessor lock release;
+   the default post-handoff start wait is 195 seconds. The Go starter's outer
+   default budget is 945 seconds (195 + 2 * (180 + 195)); Python mirrors it,
+   and Electron's explicit 90-second start wait gives a 735-second budget.
+   `scripts/dev.py` gives the starter at least 960 seconds (975-second lifecycle
+   budget before contention), but an exited `unavailable` starter gets only a
+   five-second REST reconciliation window, capped by the remaining deadline.
+   Failure diagnostics report the PID captured before replacement and whether
+   the singleton lock is free or held/unqueryable. These observations never
+   authorize terminating the predecessor or durable children.
    Plain `daemon-start` leaves this lock to its caller, including same-minor
    launchers that predate `WS_MCP_LAUNCHER_START_LOCK_HELD=1`. When supplied,
    the Go starter consumes the marker before spawning a child.

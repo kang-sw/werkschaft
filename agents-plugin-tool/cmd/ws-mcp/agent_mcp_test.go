@@ -314,8 +314,14 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 	cache, configHome, root := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", configHome)
+	// Select both modes explicitly so the fixture does not depend on defaults.
+	resolver := wsconfig.NewResolver(wsconfig.Options{ConfigHome: configHome}, nil, nil, nil)
+	mode := "on"
 	if codeModeOff {
-		ordinaryCLIInventory(t, configHome)
+		mode = "off"
+	}
+	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
 	}
 	dashDir, err := wsdashboard.Dir(cache)
 	if err != nil {
@@ -359,6 +365,9 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		ProjectRoot: root,
 		OwnerPID:    os.Getpid(),
 		Env: map[string]string{
+			// Project config identity runs Git in the caller environment.
+			"PATH":                     os.Getenv("PATH"),
+			"SystemRoot":               os.Getenv("SystemRoot"),
 			"WS_CACHE_HOME":            cache,
 			"WS_CONFIG_HOME":           configHome,
 			wsrsrc.EnvRsrcRoot:         os.Getenv(wsrsrc.EnvRsrcRoot),
