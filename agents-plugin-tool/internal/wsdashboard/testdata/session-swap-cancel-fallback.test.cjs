@@ -400,7 +400,7 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const ent = { el: { contentWindow: p.c }, f: { rid: 'A', path: '/s/A', hash: '' }, loaded: true };
   let timer = 0;
   const shell = {
-    ent, shOn: ent, shFrames: [ent], WsShell: { src: f => f.path },
+    ent, shOn: ent, shFrames: [ent], shCamBtn: null, WsShell: { src: f => f.path },
     shHistoryIndex: () => 0, shRid: () => {},
     shSend: (_ent, type, message) => { assert.equal(type, 'swap'); p.c.swapSession(message); },
     setTimeout(cb, ms) { timers.set(++timer, { cb, ms }); return timer; },
@@ -416,10 +416,12 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const start = host.indexOf('  var SH_SWAP_MS =');
   assert.ok(start >= 0);
   vm.runInContext(host.slice(start, host.indexOf('\n', start)) + '\n' +
-    ['shSwap', 'shLoadIn', 'shSwapLoad'].map(name => fn(host, name)).join('\n'), shell);
+    ['shCamBump', 'shCamSync', 'shSwap', 'shLoadIn', 'shSwapLoad'].map(name => fn(host, name)).join('\n'), shell);
   const target = { rid: 'B', path: '/s/B?frame=1', hash: '' };
+  const beforeSwapGen = ent.camGen || 0;
   shell.shSwap(ent, target, false);
   await turn();
+  assert.equal(ent.camGen, beforeSwapGen + 1, 'a warm swap invalidates the pinned camera generation');
   state.denyLocal = true;
   state.writes = deferred();
   respond({ text: 'latest' });
@@ -428,6 +430,7 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const timeout = timers.get(ent.swapTimer);
   assert.equal(timeout.ms, 4000);
   timeout.cb();
+  assert.equal(ent.camGen, beforeSwapGen + 3, 'fallback navigation invalidates the generation before loading');
   await turn();
   assert.deepEqual(p.navigation, []);
   fragment.resolve(status409);

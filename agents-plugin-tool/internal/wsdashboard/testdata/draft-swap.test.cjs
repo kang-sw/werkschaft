@@ -67,7 +67,7 @@ function renderer(db, legacy, rid) {
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [], restored: [],
     ctext: { value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } },
     cchips: null, ccmd: null, cmdSel: null, boardIncarnation: null, IMG_MAX: 8,
-    marker: n => '[Image #' + n + ']', markerNums: () => ({}), inlineEditor: () => null, region: () => null, attachSrc: ref => ref,
+    marker: n => '[Image #' + n + ']', markerNums: () => ({}), inlineRows: () => [], inlineEditor: () => null, region: () => null, attachSrc: ref => ref,
     splitSelectionText: text => ({ text, cuts: [], groups: [] }), selectionRanges: r => r,
     liveMention: () => true, grow() {}, paintMentions() {}, renderImgs() {}, setTab() {}, restoreOpen() {},
     insertMarkers() {}, nextNum: () => ++ctx.imgSeq, wsT: k => k, noteWarn(m) { ctx.warnings.push(m); },
