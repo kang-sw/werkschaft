@@ -65,6 +65,15 @@ test('global catalog mount: queued once and explicit catalog fetch wins idle rac
  f.c.globalLoaded=true;f.settle();assert.equal(requests,0);
  f.c.globalLoaded=false;f.c.deferGlobalPanels();f.settle();assert.equal(requests,1);
 });
+test('global catalog cold mount: a memo-seeded catalog still revalidates after paint',()=>{
+ const f=fixture();let requests=0;
+ Object.assign(f.c,{globalLoaded:true,globalFetching:false,fetchGlobalPanels(){requests++}});
+ vm.runInContext(read('cards-gallery-global').split('  var globalReadQueued = false;')[1].split('  function onCardsMountGlobal')[0].replace(/^/,'var globalReadQueued = false;'),f.c);
+ assert.match(read('cards-gallery-global'),/seedGlobalSnapshot\(\);\s+deferGlobalPanels\(true\);/);
+ f.c.deferGlobalPanels();f.settle();assert.equal(requests,0);
+ f.c.deferGlobalPanels(true);f.c.deferGlobalPanels(true);assert.equal(requests,0);
+ f.settle();assert.equal(requests,1);
+});
 test('terminal restoration and closed dock fetch retain ownership guards',()=>{
  const term=read('terminal');
  assert.match(term,/wsSessionAfterPaint\(function/);

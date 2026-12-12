@@ -835,11 +835,13 @@
 
   // --- mount / unmount hooks for warm session swaps ---------------------------
   var globalReadQueued = false;
-  function deferGlobalPanels() {
-    if (globalLoaded || globalFetching || globalReadQueued) return;
+  // refresh revalidates a memo-seeded catalog after paint (cold frame load);
+  // without it a seeded catalog skips the read, as a warm swap does.
+  function deferGlobalPanels(refresh) {
+    if ((globalLoaded && !refresh) || globalFetching || globalReadQueued) return;
     if (!window.wsSessionAfterPaint) { fetchGlobalPanels(); return; }
     globalReadQueued = true;
-    window.wsSessionAfterPaint(function () { globalReadQueued = false; if (!globalLoaded) fetchGlobalPanels(); });
+    window.wsSessionAfterPaint(function () { globalReadQueued = false; if (refresh || !globalLoaded) fetchGlobalPanels(); });
   }
   var globalLaunchReadEl = null;
   function onCardsMountGlobal(first) {
@@ -854,7 +856,7 @@
     }
     if (first) {
       seedGlobalSnapshot();
-      deferGlobalPanels();
+      deferGlobalPanels(true);
     } else {
       reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
       deferGlobalPanels();
