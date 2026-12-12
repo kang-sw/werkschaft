@@ -186,6 +186,14 @@ func TestInstructionChipSessionPages(t *testing.T) {
 // pageStampInterval instead of waiting it out.
 func TestInstructionStatusMovesSessionStamp(t *testing.T) {
 	f, host := startInstructionChipFixture(t)
+	// Instruction status is the only changing stamp input in this test.
+	// A first stamp can start an asynchronous tier load for the child's
+	// separate project; its publication would otherwise change the revision
+	// between the current-status baseline and the return to current. Fence
+	// new loads and join any existing loaders before measuring either role.
+	f.d.hudTiers.close()
+	f.d.tierBadges.close()
+	stampTime := time.Now()
 	for _, id := range []string{"livesession", "childsession"} {
 		host.set(id, InstructionsCurrent)
 		regPath := RegistrationPath(f.dir, id)
@@ -199,10 +207,15 @@ func TestInstructionStatusMovesSessionStamp(t *testing.T) {
 		cache.now = func() time.Time { return now }
 		cache.wait = func(delay time.Duration) { now = now.Add(delay) }
 		src := f.d.sessionPageSource(id, "en", "")
+		reader := f.d.pagesIn("en")
+		// Keep registration, snapshot and contact liveness fixed while the
+		// independent cache clock advances through refresh intervals. Use
+		// the real sessionStamp for both direct and page-cache checks.
+		reader.now = func() time.Time { return stampTime }
+		src.stamp = func(in refreshInputs) (string, bool) { return reader.sessionStamp(id, in) }
 		page := cache.acquire(src.key)
 		first, _ := cache.get(page, src, true)
 		assertInstructionChip(t, id+" first render", string(first.regions[regionHead].content()), InstructionsCurrent, instructionLabelKey(InstructionsCurrent), instructionLabelKey(InstructionsCurrent)+".title")
-		reader := f.d.pagesIn("en")
 		current, ok := reader.sessionStamp(id, first.inputs)
 		if !ok {
 			t.Fatalf("%s: stamp unavailable", id)
