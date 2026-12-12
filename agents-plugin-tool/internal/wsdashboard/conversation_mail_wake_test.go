@@ -265,7 +265,7 @@ func TestConversationMailRendersBodyOnceWithoutDuplicateDeliveryDump(t *testing.
 		}
 	})
 
-	t.Run("folded turnmailitem", func(t *testing.T) {
+	t.Run("flat mail entries", func(t *testing.T) {
 		ring := []wslive.RingRecord{
 			ringRecord(1, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: peer, HistoryKey: "h-matched", Title: "Matched first line"}),
 			ringRecord(2, wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Text: wakeText}),
@@ -279,8 +279,8 @@ func TestConversationMailRendersBodyOnceWithoutDuplicateDeliveryDump(t *testing.
 			t.Fatal(err)
 		}
 		html := string(set[regionEntries].HTML)
-		if !strings.Contains(html, `class="d-turn-gap d-turn-mail-gap"`) {
-			t.Fatalf("expected mails to fold into turn drawer: %s", html)
+		if strings.Contains(html, `class="d-turn-gap d-turn-mail-gap"`) {
+			t.Fatalf("mails must remain flat: %s", html)
 		}
 		assertSingleBodyHTML(t, html)
 	})
