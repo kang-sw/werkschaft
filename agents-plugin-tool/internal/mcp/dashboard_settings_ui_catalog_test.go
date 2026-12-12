@@ -48,6 +48,14 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 			t.Error("native fallback must remain in compaction")
 		}
 
+		if row.Key == wsconfig.HarnessInstructionsPrefix+"*" {
+			const id = "js.settings.key.agent.harness_instructions.*."
+			if row.Section != "prompts" || row.Subgroup != "prompts-main" || row.Control != "harness_instructions" ||
+				row.Surface != "" || row.Selectors == nil || len(row.Selectors) != 0 ||
+				row.Label != id+"label" || row.Description != id+"description" {
+				t.Errorf("unexpected harness instruction editor: %+v", row)
+			}
+		}
 		keys = append(keys, row.Key)
 		if row.Surface != "" && !validCatalogSurface(row.Surface) {
 			t.Errorf("%s: surface %q is not one of %v", row.Key, row.Surface, catalogSurfaces)

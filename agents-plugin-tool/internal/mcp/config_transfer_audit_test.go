@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 )
 
@@ -163,6 +165,10 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"preference.*":                                "prompts/portable",
 		"prompt.*":                                    "prompts/portable",
 		"agents.model_aliases":                        "fixed_tiers/portable",
+	}
+	expected[wsconfig.HarnessInstructionsPrefix+"*"] = "prompts/portable"
+	for name := range wsagent.BuiltinBackendRegistrations() {
+		expected[wsconfig.HarnessInstructionsPrefix+name] = "prompts/portable"
 	}
 	observed := map[string]bool{}
 	check := func(source, key string) {

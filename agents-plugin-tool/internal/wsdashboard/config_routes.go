@@ -482,7 +482,10 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var value any
-	if request.Value != nil {
+	if request.Value != nil && strings.HasPrefix(request.Key, wsconfig.HarnessInstructionsPrefix) {
+		// Preserve duplicate model IDs and level fields for strict validation.
+		value = request.Value
+	} else if request.Value != nil {
 		dec := json.NewDecoder(strings.NewReader(string(request.Value)))
 		dec.UseNumber()
 		if action == "reset" || dec.Decode(&value) != nil {

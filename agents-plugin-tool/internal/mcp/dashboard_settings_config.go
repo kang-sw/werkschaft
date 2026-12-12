@@ -30,7 +30,7 @@ func DashboardConfigCatalog(packageName string) (*wsconfigservice.Catalog, error
 	return dashboardConfigCatalog(pkg, rsrc)
 }
 
-func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
+func dashboardConfigCatalog(pkg, rsrc fs.FS, registries ...map[string]wsagent.BackendRegistration) (*wsconfigservice.Catalog, error) {
 	defaults := builtinConfigAndPromptDefaults()
 	rules := make([]wsconfigservice.Rule, 0, len(configRegistry)+40)
 	add := func(entry configKeyEntry) {
@@ -88,7 +88,7 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			}
 		}
 		if entry.Key == wsconfig.ItemAgentTierRouting {
-			// The one exact-key structured setting: no name part, validated as
+			// This exact-key structured setting has no name part. Validate it as
 			// a whole graph against the package's roles and the built-in
 			// harnesses, the daemon runner's registered backends
 			// (cmd/ws-mcp newAgentRunner), so a dashboard write cannot store a
@@ -189,6 +189,17 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 	for _, key := range extraDeclaredConfigKeys() {
 		add(key.entry())
 	}
+	// Only admitted backend names are editable. Never infer them from stored
+	// overrides or tier routing, which also knows legacy names.
+	var backends map[string]wsagent.BackendRegistration
+	if len(registries) == 0 {
+		backends = wsagent.BuiltinBackendRegistrations()
+	} else {
+		backends = registries[0]
+	}
+	for name := range backends {
+		rules = append(rules, wsconfigservice.HarnessInstructionsRule(name))
+	}
 	// The pool is visible in config.show and resolved by worktree tools.
 	// It has no config.tune writer, so the settings sheet can inspect it.
 	rules = append(rules, wsconfigservice.Rule{Key: wsconfig.ItemWorktreePool, Type: "string", Default: defaults[wsconfig.ItemWorktreePool], ReadOnly: true})
@@ -228,15 +239,15 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 // (wsagent Runner.HarnessAvailability) the tier routing view reports at each
 // terminal, for the view's simulated caller harness; nil reports none.
 func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *DashboardSessionSource, ambient func(), available func(caller, harness string) (why string, known bool), registries ...map[string]wsagent.BackendRegistration) (*wsdashboard.ConfigBackend, error) {
-	catalog, err := DashboardConfigCatalog(packageName)
-	if err != nil {
-		return nil, err
-	}
 	pkg, err := wspackage.Open(packageName)
 	if err != nil {
 		return nil, err
 	}
 	rsrc, err := fs.Sub(pkg, "rsrc")
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := dashboardConfigCatalog(pkg, rsrc, registries...)
 	if err != nil {
 		return nil, err
 	}
