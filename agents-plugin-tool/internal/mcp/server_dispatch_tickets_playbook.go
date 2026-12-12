@@ -18,6 +18,10 @@ import (
 )
 
 func (s *Server) handleTicketsQuery(id json.RawMessage, args, meta map[string]any) response {
+	fields, fieldErr := ticketQueryFields(args)
+	if fieldErr != nil {
+		return toolTextResponse(id, "", fieldErr)
+	}
 	if hasSpecStemArgument(args) {
 		return toolTextResponse(id, "", fmt.Errorf("tickets tools use ticket_stem, not spec_stem"))
 	}
@@ -84,7 +88,7 @@ func (s *Server) handleTicketsQuery(id json.RawMessage, args, meta map[string]an
 			}
 		}
 		if wantsJSON(args) {
-			return toolJSONResponse(id, result, err)
+			return ticketQueryJSONResponse(id, result, fields, err)
 		}
 		if result == nil {
 			return toolTextResponse(id, "", err)
@@ -146,7 +150,7 @@ func (s *Server) handleTicketsQuery(id json.RawMessage, args, meta map[string]an
 		annotateImplBranchStaleness(context.Background(), s.gitRunner(), root, ticketOwnerships(result)...)
 	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, result, err)
+		return ticketQueryJSONResponse(id, result, fields, err)
 	}
 	rawLimit, hasLimit := args["limit"]
 	budget := ticketDiscoveryTextBudget

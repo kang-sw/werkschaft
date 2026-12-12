@@ -3686,12 +3686,19 @@
     "name": "dashboard.inbox_drain"
   },
   {
-    "description": "Find tickets. ticket_stem alone resolves any status or errors; other arguments run discovery, paginated by offset and limit. Flags unmet blocked-by (single-ticket only), ## Blocked headings (advisory), and, where enabled, assignee and lease.",
+    "description": "Discovery paginated by offset and limit; ticket_stem alone resolves any status or errors.",
     "inputSchema": {
       "properties": {
         "assigned_to_me": {
           "description": "Drop others' tickets (assignee flag on).",
           "type": "boolean"
+        },
+        "fields": {
+          "description": "JSON keys to retain (format=json); empty keeps all. Invalid keys error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "format": {
           "description": "\"json\" for structured output.",
