@@ -1,5 +1,7 @@
 import { validCaptureContext } from "./capture-context.ts";
-import type { CaptureContext } from "./window-capture-contract.ts";
+import { validCaptureProjection } from "./capture-projection.ts";
+import type { CaptureProjection } from "./capture-projection.ts";
+import type { CaptureContext, CaptureLineageState } from "./window-capture-contract.ts";
 import type { Rect } from "../preview-region-capture.ts";
 
 const encoder = new TextEncoder();
@@ -38,11 +40,11 @@ export function boundedCaptureContext(raw: unknown, source: CaptureContext["sour
 }
 export type WindowCapture = {
   card: "window"; rect: Rect; image: number | null; raster: "ok" | "image-removed";
-  lineage: null; lineageState: "none"; note: string; context: CaptureContext;
+  lineage: null; lineageState: CaptureLineageState; note: string; context?: CaptureContext; projection?: CaptureProjection | null;
 };
 export function boundedWindowCapture(raw: unknown): WindowCapture | null {
   if (!object(raw) || raw.card !== "window" || raw.path !== undefined ||
-      raw.lineage !== null || raw.lineageState !== "none" || typeof raw.note !== "string" ||
+      raw.lineage !== null || typeof raw.lineageState !== "string" || !["none", "ok", "empty", "timeout", "unavailable"].includes(raw.lineageState) || typeof raw.note !== "string" ||
       raw.note.length > MAX_NOTE || bytes(raw.note) > MAX_NOTE || !object(raw.rect)) return null;
   const r = raw.rect;
   if (Object.keys(r).length !== 4 || !["x", "y", "width", "height"].every(k =>
@@ -50,16 +52,23 @@ export function boundedWindowCapture(raw: unknown): WindowCapture | null {
   const image = raw.image;
   if (!(image === null && raw.raster === "image-removed" ||
       typeof image === "number" && Number.isSafeInteger(image) && image > 0 && image <= 999999 && raw.raster === "ok")) return null;
-  if (!object(raw.context) || (raw.context.source !== "main" && raw.context.source !== "secondary")) return null;
-  const context = boundedCaptureContext(raw.context, raw.context.source);
-  if (!context) return null;
+  let context: CaptureContext | undefined;
+  if (raw.context !== undefined) {
+    if (!object(raw.context) || (raw.context.source !== "main" && raw.context.source !== "secondary")) return null;
+    context = boundedCaptureContext(raw.context, raw.context.source) ?? undefined;
+    if (!context) return null;
+  }
+  const projection = raw.projection == null ? raw.projection : validCaptureProjection(raw.projection);
+  if (raw.projection != null && !projection) return null;
   return { card: "window", rect: { x: r.x as number, y: r.y as number, width: r.width as number, height: r.height as number },
     image: image as number | null, raster: image === null ? "image-removed" : "ok",
-    lineage: null, lineageState: "none", note: raw.note, context };
+    lineage: null, lineageState: raw.lineageState as CaptureLineageState, note: raw.note,
+    ...(context === undefined ? {} : { context }),
+    ...(projection === undefined ? {} : { projection: projection as CaptureProjection | null }) };
 }
 export function windowCaptureBlock(raw: unknown): string {
   const c = boundedWindowCapture(raw);
-  if (!c) return "";
+  if (!c || !c.context) return "";
   const r = c.rect;
   return "Window capture v1 (" + r.width + "x" + r.height + " at " + r.x + "," + r.y + " css px) " +
     (c.image === null ? "[raster omitted: image removed]" : "[Image #" + c.image + "]") +

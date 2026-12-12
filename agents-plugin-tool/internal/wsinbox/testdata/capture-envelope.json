@@ -509,6 +509,1450 @@
       "attr": "한글     😀"
     }
   ],
-  "projections": [],
-  "legacy": []
+  "projections": [
+    {
+      "name": "semantic-normalization-and-dedupe",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          4,
+          5,
+          7
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "html",
+            "children": [
+              2
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "main",
+            "children": [
+              3,
+              6
+            ]
+          },
+          {
+            "id": 3,
+            "parent": 2,
+            "segment": "button#save",
+            "children": [
+              4,
+              5
+            ]
+          },
+          {
+            "id": 4,
+            "parent": 3,
+            "segment": "span.icon",
+            "text": "Save  now",
+            "children": []
+          },
+          {
+            "id": 5,
+            "parent": 3,
+            "segment": "span.caption",
+            "text": "Duplicate",
+            "children": []
+          },
+          {
+            "id": 6,
+            "parent": 2,
+            "segment": "div.product-card",
+            "children": [
+              7
+            ]
+          },
+          {
+            "id": 7,
+            "parent": 6,
+            "segment": "span",
+            "text": "Card",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 3
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "html",
+          "main"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#save",
+            "text": "Save now"
+          },
+          {
+            "selector": "div.product-card",
+            "text": "Card"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "drop-container-candidates",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          4,
+          1,
+          2,
+          3
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "main",
+            "text": "Root",
+            "children": [
+              2,
+              4
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "section",
+            "text": "Section",
+            "children": [
+              3
+            ]
+          },
+          {
+            "id": 3,
+            "parent": 2,
+            "segment": "button",
+            "text": "Button",
+            "children": []
+          },
+          {
+            "id": 4,
+            "parent": 1,
+            "segment": "a",
+            "text": "Link",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 4
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "main"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "a",
+            "text": "Link"
+          },
+          {
+            "selector": "section > button",
+            "text": "Button"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "centre-first-and-items-truncated",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          6,
+          2,
+          3,
+          4,
+          5,
+          7,
+          8
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "main",
+            "children": [
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "button#b0",
+            "text": "B0",
+            "children": []
+          },
+          {
+            "id": 3,
+            "parent": 1,
+            "segment": "button#b1",
+            "text": "B1",
+            "children": []
+          },
+          {
+            "id": 4,
+            "parent": 1,
+            "segment": "button#b2",
+            "text": "B2",
+            "children": []
+          },
+          {
+            "id": 5,
+            "parent": 1,
+            "segment": "button#b3",
+            "text": "B3",
+            "children": []
+          },
+          {
+            "id": 6,
+            "parent": 1,
+            "segment": "button#b4",
+            "text": "B4",
+            "children": []
+          },
+          {
+            "id": 7,
+            "parent": 1,
+            "segment": "button#b5",
+            "text": "B5",
+            "children": []
+          },
+          {
+            "id": 8,
+            "parent": 1,
+            "segment": "button#b6",
+            "text": "B6",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 7
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "main"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#b4",
+            "text": "B4"
+          },
+          {
+            "selector": "button#b0",
+            "text": "B0"
+          },
+          {
+            "selector": "button#b1",
+            "text": "B1"
+          },
+          {
+            "selector": "button#b2",
+            "text": "B2"
+          },
+          {
+            "selector": "button#b3",
+            "text": "B3"
+          }
+        ],
+        "itemsTruncated": true,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "centre-in-gap-and-surrounding-items",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          2,
+          3,
+          4
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "html",
+            "children": [
+              2
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "main#gap",
+            "text": "Gap",
+            "children": [
+              3,
+              4
+            ]
+          },
+          {
+            "id": 3,
+            "parent": 2,
+            "segment": "button#one",
+            "text": "One",
+            "children": []
+          },
+          {
+            "id": 4,
+            "parent": 2,
+            "segment": "a#two",
+            "text": "Two",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 3
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "html"
+        ],
+        "ancestorsTruncated": false,
+        "center": "main#gap",
+        "items": [
+          {
+            "selector": "button#one",
+            "text": "One"
+          },
+          {
+            "selector": "a#two",
+            "text": "Two"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "deep-dom-nearest-six-ancestors",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          10
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "div#level0",
+            "children": [
+              2
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "div#level1",
+            "children": [
+              3
+            ]
+          },
+          {
+            "id": 3,
+            "parent": 2,
+            "segment": "div#level2",
+            "children": [
+              4
+            ]
+          },
+          {
+            "id": 4,
+            "parent": 3,
+            "segment": "div#level3",
+            "children": [
+              5
+            ]
+          },
+          {
+            "id": 5,
+            "parent": 4,
+            "segment": "div#level4",
+            "children": [
+              6
+            ]
+          },
+          {
+            "id": 6,
+            "parent": 5,
+            "segment": "div#level5",
+            "children": [
+              7
+            ]
+          },
+          {
+            "id": 7,
+            "parent": 6,
+            "segment": "div#level6",
+            "children": [
+              8
+            ]
+          },
+          {
+            "id": 8,
+            "parent": 7,
+            "segment": "div#level7",
+            "children": [
+              9
+            ]
+          },
+          {
+            "id": 9,
+            "parent": 8,
+            "segment": "div#level8",
+            "children": [
+              10
+            ]
+          },
+          {
+            "id": 10,
+            "parent": 9,
+            "segment": "button#deep",
+            "text": "Deep",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 1
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "div#level3",
+          "div#level4",
+          "div#level5",
+          "div#level6",
+          "div#level7",
+          "div#level8"
+        ],
+        "ancestorsTruncated": true,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#deep",
+            "text": "Deep"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "dot-in-id-opaque-segment",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          2
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "main",
+            "children": [
+              2
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "button#v1.2.3.4.5.6",
+            "text": "Dots",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 1
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "main"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#v1.2.3.4.5.6",
+            "text": "Dots"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "literal-image-marker-excerpt",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          1
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "button#save",
+            "text": "Keep [Image #1] <ws:capture> & \"x\"",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 1
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#save",
+            "text": "Keep [Image #1] <ws:capture> & \"x\""
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "hostile-context-trim-keeps-centre-and-items",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          7,
+          8,
+          9
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+            "children": [
+              2
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+            "children": [
+              3
+            ]
+          },
+          {
+            "id": 3,
+            "parent": 2,
+            "segment": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+            "children": [
+              4
+            ]
+          },
+          {
+            "id": 4,
+            "parent": 3,
+            "segment": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+            "children": [
+              5
+            ]
+          },
+          {
+            "id": 5,
+            "parent": 4,
+            "segment": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+            "children": [
+              6
+            ]
+          },
+          {
+            "id": 6,
+            "parent": 5,
+            "segment": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+            "children": [
+              7
+            ]
+          },
+          {
+            "id": 7,
+            "parent": 6,
+            "segment": "main#gap",
+            "children": [
+              8,
+              9
+            ]
+          },
+          {
+            "id": 8,
+            "parent": 7,
+            "segment": "button#one",
+            "text": "One",
+            "children": []
+          },
+          {
+            "id": 9,
+            "parent": 7,
+            "segment": "button#two",
+            "text": "Two",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 3
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+        ],
+        "ancestorsTruncated": true,
+        "center": "main#gap",
+        "items": [
+          {
+            "selector": "button#one",
+            "text": ""
+          },
+          {
+            "selector": "button#two",
+            "text": ""
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": true
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "identity-is-id-not-label",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          3,
+          2
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "main",
+            "children": [
+              2,
+              3
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "button",
+            "text": "Same",
+            "children": []
+          },
+          {
+            "id": 3,
+            "parent": 1,
+            "segment": "button",
+            "text": "Same",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 2
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "main"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": "Same"
+          },
+          {
+            "selector": "button",
+            "text": "Same"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "mixed-hits-win-deadline",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [
+          4,
+          5,
+          7
+        ],
+        "nodes": [
+          {
+            "id": 1,
+            "parent": null,
+            "segment": "html",
+            "children": [
+              2
+            ]
+          },
+          {
+            "id": 2,
+            "parent": 1,
+            "segment": "main",
+            "children": [
+              3,
+              6
+            ]
+          },
+          {
+            "id": 3,
+            "parent": 2,
+            "segment": "button#save",
+            "children": [
+              4,
+              5
+            ]
+          },
+          {
+            "id": 4,
+            "parent": 3,
+            "segment": "span.icon",
+            "text": "Save  now",
+            "children": []
+          },
+          {
+            "id": 5,
+            "parent": 3,
+            "segment": "span.caption",
+            "text": "Duplicate",
+            "children": []
+          },
+          {
+            "id": 6,
+            "parent": 2,
+            "segment": "div.product-card",
+            "children": [
+              7
+            ]
+          },
+          {
+            "id": 7,
+            "parent": 6,
+            "segment": "span",
+            "text": "Card",
+            "children": []
+          }
+        ],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "timedOut": true,
+        "answered": false,
+        "hits": 3
+      },
+      "projection": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "html",
+          "main"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#save",
+            "text": "Save now"
+          },
+          {
+            "selector": "div.product-card",
+            "text": "Card"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "lineageState": "ok"
+    },
+    {
+      "name": "empty-answer",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [],
+        "nodes": [],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true,
+        "hits": 0
+      },
+      "projection": null,
+      "lineageState": "empty"
+    },
+    {
+      "name": "deadline-wins-empty-answer",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [],
+        "nodes": [],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "timedOut": true,
+        "answered": true,
+        "hits": 0
+      },
+      "projection": null,
+      "lineageState": "timeout"
+    },
+    {
+      "name": "missing-responder",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [],
+        "nodes": [],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {},
+      "projection": null,
+      "lineageState": "unavailable"
+    },
+    {
+      "name": "partial-zero-hits-no-deadline-evidence",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [],
+        "nodes": [],
+        "partial": true,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": false,
+        "hits": 0
+      },
+      "projection": null,
+      "lineageState": "unavailable"
+    },
+    {
+      "name": "answered-with-unknown-hits",
+      "context": {
+        "v": 1,
+        "source": "frame",
+        "hits": [],
+        "nodes": [],
+        "partial": false,
+        "truncated": false
+      },
+      "outcome": {
+        "answered": true
+      },
+      "projection": null,
+      "lineageState": "unavailable"
+    }
+  ],
+  "legacy": [
+    {
+      "name": "null",
+      "lineage": null,
+      "projection": null
+    },
+    {
+      "name": "single-target",
+      "lineage": {
+        "chain": [
+          "html",
+          "body",
+          "main"
+        ],
+        "target": "button#ok",
+        "text": "Hello"
+      },
+      "projection": {
+        "v": 1,
+        "method": "center",
+        "context": [
+          "html",
+          "body",
+          "main"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#ok",
+            "text": "Hello"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      }
+    },
+    {
+      "name": "deep-chain",
+      "lineage": {
+        "chain": [
+          "div#d0",
+          "div#d1",
+          "div#d2",
+          "div#d3",
+          "div#d4",
+          "div#d5",
+          "div#d6",
+          "div#d7",
+          "div#d8"
+        ],
+        "target": "a",
+        "text": "Deep"
+      },
+      "projection": {
+        "v": 1,
+        "method": "center",
+        "context": [
+          "div#d3",
+          "div#d4",
+          "div#d5",
+          "div#d6",
+          "div#d7",
+          "div#d8"
+        ],
+        "ancestorsTruncated": true,
+        "center": null,
+        "items": [
+          {
+            "selector": "a",
+            "text": "Deep"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      }
+    },
+    {
+      "name": "invalid-root-side-segments",
+      "lineage": {
+        "chain": [
+          "html",
+          "bad root",
+          "main",
+          "bad\tsegment",
+          "section",
+          "div#v1.2.3.4"
+        ],
+        "target": "button",
+        "text": "Tail"
+      },
+      "projection": {
+        "v": 1,
+        "method": "center",
+        "context": [
+          "section",
+          "div#v1.2.3.4"
+        ],
+        "ancestorsTruncated": true,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": "Tail"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      }
+    },
+    {
+      "name": "all-context-invalid",
+      "lineage": {
+        "chain": [
+          "bad root"
+        ],
+        "target": "button",
+        "text": ""
+      },
+      "projection": {
+        "v": 1,
+        "method": "center",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": ""
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      }
+    },
+    {
+      "name": "surrogate-safe-excerpt",
+      "lineage": {
+        "chain": [],
+        "target": "button",
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀tail"
+      },
+      "projection": {
+        "v": 1,
+        "method": "center",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      }
+    },
+    {
+      "name": "invalid-target",
+      "lineage": {
+        "chain": [
+          "html"
+        ],
+        "target": "bad target",
+        "text": "No"
+      },
+      "projection": null
+    },
+    {
+      "name": "control-in-excerpt",
+      "lineage": {
+        "chain": [
+          "html"
+        ],
+        "target": "button",
+        "text": "bad\ntext"
+      },
+      "projection": null
+    },
+    {
+      "name": "literal-marker-and-entities",
+      "lineage": {
+        "chain": [
+          "html"
+        ],
+        "target": "button#v1.2",
+        "text": "[Image #9] &amp; <ws:item>"
+      },
+      "projection": {
+        "v": 1,
+        "method": "center",
+        "context": [
+          "html"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#v1.2",
+            "text": "[Image #9] &amp; <ws:item>"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      }
+    }
+  ],
+  "fits": [
+    {
+      "name": "already-fits",
+      "input": {
+        "v": 1,
+        "method": "intersect",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": "Hello"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "output": {
+        "v": 1,
+        "method": "intersect",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": "Hello"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      }
+    },
+    {
+      "name": "excerpts-last-to-first",
+      "input": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "html"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#0",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#1",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#2",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#3",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#4",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "output": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "html"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button#0",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#1",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#2",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#3",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          },
+          {
+            "selector": "button#4",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": true
+      }
+    },
+    {
+      "name": "excerpt-surrogate-pairs",
+      "input": {
+        "v": 1,
+        "method": "intersect",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "b0",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b1",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b2",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b3",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b4",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "output": {
+        "v": 1,
+        "method": "intersect",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "b0",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b1",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b2",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b3",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&😀😀"
+          },
+          {
+            "selector": "b4",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": true
+      }
+    },
+    {
+      "name": "root-context-before-last-item",
+      "input": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+        ],
+        "ancestorsTruncated": false,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "output": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+        ],
+        "ancestorsTruncated": true,
+        "center": null,
+        "items": [
+          {
+            "selector": "button",
+            "text": ""
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": true
+      }
+    },
+    {
+      "name": "drop-items-after-all-context-centre-retained",
+      "input": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "html"
+        ],
+        "ancestorsTruncated": false,
+        "center": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
+        "items": [
+          {
+            "selector": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"0",
+            "text": "Text0"
+          },
+          {
+            "selector": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"1",
+            "text": "Text1"
+          },
+          {
+            "selector": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"2",
+            "text": "Text2"
+          },
+          {
+            "selector": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"3",
+            "text": "Text3"
+          },
+          {
+            "selector": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"4",
+            "text": "Text4"
+          }
+        ],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "output": {
+        "v": 1,
+        "method": "intersect",
+        "context": [],
+        "ancestorsTruncated": false,
+        "center": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
+        "items": [
+          {
+            "selector": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"0",
+            "text": ""
+          }
+        ],
+        "itemsTruncated": true,
+        "budgetTruncated": true
+      }
+    },
+    {
+      "name": "centre-only-retained",
+      "input": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+        ],
+        "ancestorsTruncated": false,
+        "center": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
+        "items": [],
+        "itemsTruncated": false,
+        "budgetTruncated": false
+      },
+      "output": {
+        "v": 1,
+        "method": "intersect",
+        "context": [
+          "&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&"
+        ],
+        "ancestorsTruncated": true,
+        "center": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
+        "items": [],
+        "itemsTruncated": false,
+        "budgetTruncated": true
+      }
+    }
+  ]
 }

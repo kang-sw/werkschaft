@@ -24,6 +24,7 @@ type captureFixtures struct {
 	Escape      []struct{ Name, Raw, Text, Attr string }
 	Projections []json.RawMessage
 	Legacy      []json.RawMessage
+	Fits        []json.RawMessage
 }
 
 func readCaptureFixtures(t *testing.T) captureFixtures {
@@ -101,12 +102,45 @@ func TestCaptureSharedFixtures(t *testing.T) {
 			}
 		})
 	}
-	// Projection/legacy entries describe client-side capsule conversion. Their
-	// algorithms are not Go parser inputs; canonical outputs are covered above.
-	for name, entries := range map[string][]json.RawMessage{"projections": f.Projections, "legacy": f.Legacy} {
+	// Client-side algorithms share their expected canonical outputs with Go.
+	for name, entries := range map[string][]json.RawMessage{"projections": f.Projections, "legacy": f.Legacy, "fits": f.Fits} {
 		t.Run(name, func(t *testing.T) {
-			for i := range entries {
-				t.Run(string(rune('a'+i)), func(t *testing.T) { t.Skip("client-only projection/capsule conversion fixture") })
+			for _, entry := range entries {
+				var row struct {
+					Name       string
+					Projection *CaptureDOM
+					Output     *CaptureDOM
+				}
+				if err := json.Unmarshal(entry, &row); err != nil {
+					t.Fatal(err)
+				}
+				t.Run(row.Name, func(t *testing.T) {
+					dom := row.Projection
+					if name == "fits" {
+						dom = row.Output
+						if dom == nil {
+							t.Fatal("fit output is null")
+						}
+					}
+					if dom == nil {
+						return
+					}
+					state := "ok"
+					capture := Capture{Card: "frame", Path: "/fixture.html", Rect: CaptureRect{Width: 1, Height: 1},
+						Raster: "unavailable", LineageState: &state, DOM: dom}
+					block, err := CaptureBlock(capture)
+					if err != nil {
+						t.Fatalf("client output rejected: %v", err)
+					}
+					parts := ParseCaptures(block)
+					if len(parts) != 1 || parts[0].Text != block || !reflect.DeepEqual(parts[0].Capture, &capture) {
+						t.Fatalf("client output round trip: %+v; want %+v", parts, capture)
+					}
+					round, err := CaptureBlock(*parts[0].Capture)
+					if err != nil || round != block {
+						t.Fatalf("client output reserialization: %v %q; want %q", err, round, block)
+					}
+				})
 			}
 		})
 	}

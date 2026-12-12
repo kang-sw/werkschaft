@@ -62,3 +62,5 @@ export type HeldRecovery = {
   possiblyDelivered: boolean;
 };
 export type RecoveryAction = "keep" | "edit" | "discard";
+
+export type CaptureLineageState = "none" | "ok" | "empty" | "timeout" | "unavailable";
