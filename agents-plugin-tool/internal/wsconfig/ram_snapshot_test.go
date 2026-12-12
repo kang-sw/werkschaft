@@ -487,3 +487,48 @@ func TestRAMSnapshotRepeatedNativeFailuresKeepRetryBounded(t *testing.T) {
 		t.Fatalf("stopped %d/%d watchers", stops, starts)
 	}
 }
+
+func TestRAMSnapshotLinuxNativeWatchBudget(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux instance budget")
+	}
+	CloseWatchers()
+	original := startConfigWatch
+	starts, stops := 0, 0
+	startConfigWatch = func(string, func(string), func()) (func(), error) {
+		starts++
+		return func() { stops++ }, nil
+	}
+	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
+	root := wstestutil.CanonicalTempDir(t)
+	var last string
+	for i := range maxLinuxConfigWatchers + 3 {
+		last = filepath.Join(root, fmt.Sprint(i), "config.json")
+		if err := os.MkdirAll(filepath.Dir(last), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(last, []byte(`{"overrides":{"x":"one"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := configSnapshot(last); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if starts != maxLinuxConfigWatchers {
+		t.Fatalf("starts = %d, want %d", starts, maxLinuxConfigWatchers)
+	}
+	if err := os.WriteFile(last, []byte(`{"overrides":{"x":"two"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshots.Lock()
+	snapshots.files[last].checked = time.Now().Add(-2 * configRevalidate)
+	snapshots.Unlock()
+	snap, err := configSnapshot(last)
+	if err != nil || snap.cfg.Overrides["x"] != "two" {
+		t.Fatalf("fallback failed to refresh: %+v, %v", snap, err)
+	}
+	CloseWatchers()
+	if stops != starts {
+		t.Fatalf("stops = %d, starts = %d", stops, starts)
+	}
+}

@@ -5,6 +5,8 @@ package wsdirwatch
 import (
 	"encoding/binary"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"unsafe"
@@ -107,5 +109,62 @@ func TestLinuxWatchReportsOverflowAndReadFailure(t *testing.T) {
 			stop()
 			stop()
 		})
+	}
+}
+
+// Count this process's instances, rather than assuming an idle host or changing
+// per-user limits shared by concurrent suite jobs.
+func linuxInstanceCount(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, entry := range entries {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", entry.Name()))
+		if err == nil && strings.Contains(target, "inotify") {
+			count++
+		}
+	}
+	return count
+}
+
+func TestLinuxNamespaceUsesOneInstanceAndReleases(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	dir := filepath.Join(root, "one", "two", "three", "four")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	baseline := linuxInstanceCount(t)
+	for _, file := range []bool{false, true} {
+		var stop func()
+		var err error
+		if file {
+			stop, err = StartFile(filepath.Join(dir, "config.json"), nil, nil)
+		} else {
+			stop, err = Start(dir, nil, nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(stop)
+		if got := linuxInstanceCount(t); got != baseline+1 {
+			t.Fatalf("armed instances = %d, want %d", got, baseline+1)
+		}
+		stop()
+		stop()
+		if got := linuxInstanceCount(t); got != baseline {
+			t.Fatalf("stopped instances = %d, want %d", got, baseline)
+		}
+	}
+	for range 10 {
+		if stop, err := Start(filepath.Join(dir, "missing"), nil, nil); err == nil {
+			stop()
+			t.Fatal("missing leaf admitted")
+		}
+	}
+	if got := linuxInstanceCount(t); got != baseline {
+		t.Fatalf("failed admission leaked instances: %d, want %d", got, baseline)
 	}
 }

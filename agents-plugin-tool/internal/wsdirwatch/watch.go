@@ -37,7 +37,7 @@ import (
 // a non-blocking channel) and must not call stop synchronously from inside
 // changed or failed because stop joins the watcher goroutine.
 func Start(dir string, changed func(name string), failed func()) (stop func(), err error) {
-	return startWithNamespace(dir, changed, failed, platformNamespaceStart, platformStart)
+	return platformStartWithNamespace(dir, changed, failed)
 }
 
 const maxNamespaceDepth = 64

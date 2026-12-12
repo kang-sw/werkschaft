@@ -22,6 +22,11 @@ import (
 const snapshotLimit = 256
 const configRevalidate = 2 * time.Second
 
+// Linux limits instances per user, across processes. Reserve headroom for
+// other daemon subsystems and concurrent processes independently of the RAM
+// snapshot capacity; excess directories keep the bounded revalidation lease.
+const maxLinuxConfigWatchers = 32
+
 var snapshots struct {
 	sync.Mutex
 	files  map[string]*fileSnapshot
@@ -63,6 +68,19 @@ func (d *configDirectory) start(dir string, now time.Time) {
 		d.stop = nil
 	}
 	d.attempted = now
+	if runtime.GOOS == "linux" {
+		active := 0
+		for _, other := range snapshots.dirs {
+			if other.stop != nil {
+				active++
+			}
+		}
+		if active >= maxLinuxConfigWatchers {
+			d.healthy.Store(false)
+			d.revision.Add(1)
+			return
+		}
+	}
 	d.healthy.Store(true)
 	// Missing optional directories are covered by their nearest existing parent.
 	// A creation/rename of the next path component re-arms the more specific

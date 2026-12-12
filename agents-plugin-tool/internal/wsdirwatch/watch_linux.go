@@ -163,3 +163,49 @@ func parseInotifyEvents(buf []byte) ([]string, bool) {
 	}
 	return names, false
 }
+
+// One subscription owns one instance, regardless of namespace depth. Ancestor
+// guards need distinct watch descriptors, not separate event queues and FDs.
+// Their masks contain only terminal events, so only the leaf emits names.
+func platformStartWithNamespace(dir string, changed func(string), failed func()) (func(), error) {
+	wsstate.CountFileIO("open")
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), "wsdirwatch-namespace-inotify")
+	var stopReader func()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			if stopReader != nil {
+				stopReader()
+			} else {
+				_ = file.Close()
+			}
+		})
+	}
+	add := func(path string, mask uint32) error {
+		wsstate.CountFileIO("watch")
+		_, err := unix.InotifyAddWatch(fd, path, mask)
+		return err
+	}
+	namespace := func(path string, invalid func()) (func(), error) {
+		if err := add(path, unix.IN_ONLYDIR|unix.IN_DELETE_SELF|unix.IN_MOVE_SELF); err != nil {
+			return nil, err
+		}
+		return stop, nil
+	}
+	leaf := func(path string, notify func(string), invalid func()) (func(), error) {
+		if err := add(path, linuxWatchMask); err != nil {
+			return nil, err
+		}
+		stopReader = startLinuxWatcher(file, notify, invalid)
+		return stop, nil
+	}
+	result, err := startWithNamespace(dir, changed, failed, namespace, leaf)
+	if err != nil {
+		stop()
+	}
+	return result, err
+}
