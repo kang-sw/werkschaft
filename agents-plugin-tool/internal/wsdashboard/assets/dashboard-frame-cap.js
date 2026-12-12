@@ -185,7 +185,7 @@
         if (reclaim && (frameCap.size || frameCapParked.size)) frameCapSchedule();
       });
       frameCapChanges.observe(doc.body, { childList: true, subtree: true, attributes: true,
-        attributeFilter: ["data-docked", "data-active", "data-overview-live", "data-max", "data-has-panel-max", "hidden", "open", "data-wb-folded", "aria-pressed"] });
+        attributeFilter: ["data-docked", "data-active", "data-overview-live", "data-max", "data-has-panel-max", "hidden", "open", "aria-pressed"] });
     }
   });
   ["focusin", "focusout", "selectionchange", "pointerup", "keyup", "toggle"].forEach(function (name) {

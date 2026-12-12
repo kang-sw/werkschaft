@@ -177,7 +177,7 @@
     // A box child hidden by attribute (absorbed marker, folded reply, clustered
     // turn) has no box; telling so reads no layout.
     function shut(n) {
-      return n.hasAttribute("hidden") || n.hasAttribute("data-turn-absorbed") || n.hasAttribute("data-wb-folded") || n.hasAttribute("data-wb-clustered");
+      return n.hasAttribute("hidden");
     }
     // The element, its entry row (re-found by key when a merge replaces the
     // node), then its region, deepest first: the first one still laid out wins.
