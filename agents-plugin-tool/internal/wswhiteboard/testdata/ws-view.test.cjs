@@ -599,6 +599,32 @@ test('ws-view.css defines Option A attached folder tabs, compact overflow rules 
   assert.match(panel.body, /background:\s*var\(--wsv-tab-surface\)/);
   assert.match(panel.body, /border-radius:\s*0 0 12px 12px/);
 
-  assert.match(css, /@container wsv \(max-width:\s*440px\)[\s\S]*?\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tabs/);
+  // Compact <=440px overrides must appear after all base attached-tab rules so equal-specificity padding/gap win cascade order.
+  const compactHeaderRe = /@container wsv \(max-width:\s*440px\)\s*\{/g;
+  const compactBlocks = [];
+  for (let m; (m = compactHeaderRe.exec(css)); ) {
+    let depth = 1, i = m.index + m[0].length;
+    while (i < css.length && depth > 0) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}') depth--;
+      i++;
+    }
+    compactBlocks.push({ index: m.index, end: i, body: css.slice(m.index + m[0].length, i - 1) });
+  }
+  const tabCompact = compactBlocks.find(b => b.body.includes('.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs'));
+  assert.ok(tabCompact, 'compact <=440px container block for attached tabs exists');
+  const beforeCompact = css.slice(0, tabCompact.index);
+  const afterCompact = css.slice(tabCompact.end);
+  for (const sel of [
+    '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs {',
+    '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab {',
+    '.wsv-tab-panel {',
+  ]) {
+    assert.ok(beforeCompact.includes(sel), 'base rule precedes compact override: ' + sel);
+    assert.equal(afterCompact.includes(sel), false, 'no later rule overwrites compact override: ' + sel);
+  }
+  assert.match(tabCompact.body, /\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tabs\s*\{[^}]*padding:\s*5px 6px 0;\s*gap:\s*2px;/);
+  assert.match(tabCompact.body, /\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tabs\s*>\s*\.wsv-tab\s*\{[^}]*padding:\s*7px 11px 8px;\s*font-size:\s*12px;/);
+  assert.match(tabCompact.body, /\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tab-panel\s*\{[^}]*padding:\s*12px 12px 14px;/);
   assert.ok(rules.some(r => r.selector.includes('.wsv-tab-panel :is(.wsv-card') && r.body.includes('--wsv-tab-card')));
 });

@@ -796,17 +796,25 @@ test("attached folder tabs manage inline panels, ARIA attributes and arrow/Home/
 test("v:tabs attaches matching sibling v:when panels in view and editorial layouts without swallowing unrelated nodes", t => {
   const f = fixture(t);
   const { root, view } = f.mount(
-    '<ws:view state="tab=overview;other=1">' +
+    '<ws:view state="tab=overview;mode=tab;other=1">' +
     '<v:tabs state="tab">' +
     '<v:tab value="overview" label="Overview" />' +
     '<v:tab value="details" label="Details" />' +
+    '<v:tab value="extra" label="Extra" />' +
     '<v:tab value="empty" label="Empty" />' +
     '</v:tabs>' +
     '<v:when expr="tab == overview"><v:card title="Summary card"><p>Overview body</p></v:card></v:when>' +
-    '<v:when expr="tab == details"><p>Details body</p></v:when>' +
+    '<v:when expr="tab in details,extra && mode == tab"><p>Details body</p></v:when>' +
+    '<v:when expr="mode == tab"><p>Literal rhs eq</p></v:when>' +
+    '<v:when expr="mode in tab,other"><p>Literal rhs in</p></v:when>' +
     '<v:when expr="other == 1"><p>Independent conditional</p></v:when>' +
-    '<v:steps><v:step title="Step"><v:tabs state="sub"><v:tab value="a" label="A" /><v:tab value="b" label="B" /></v:tabs>' +
-    '<v:when expr="sub == a"><p>Step A</p></v:when><v:when expr="sub == b"><p>Step B</p></v:when><v:card title="Sibling Card" /></v:step></v:steps>' +
+    '<v:steps><v:step title="Step" state="sub=a">' +
+    '<v:tabs state="sub"><v:tab value="a" label="A" /><v:tab value="b" label="B" /></v:tabs>' +
+    '<v:when expr="sub"><p>Step A</p></v:when>' +
+    '<v:when expr="sub == b || !sub"><p>Step B</p></v:when>' +
+    '<v:when expr="mode == sub"><p>Editorial literal rhs eq</p></v:when>' +
+    '<v:when expr="mode in sub,other"><p>Editorial literal rhs in</p></v:when>' +
+    '<v:card title="Sibling Card" /></v:step></v:steps>' +
     '</ws:view>'
   );
 
@@ -821,15 +829,17 @@ test("v:tabs attaches matching sibling v:when panels in view and editorial layou
   assert.equal(mainWhens.length, 2, "only matching state-key v:when siblings attach");
   assert.equal(mainWhens[0]!.hidden, false);
   assert.equal(mainWhens[1]!.hidden, true);
-  // Independent conditional stays as a top-level child of .wsv-view, outside .wsv-tabs-wrap.
+  // Equality/membership RHS literals ("mode == tab", "mode in tab,other") and independent conditionals stay outside .wsv-tabs-wrap.
   const rootChildren = root.children;
-  assert.ok(rootChildren.some(n => n.classList.contains("wsv-when") && n.textContent.includes("Independent conditional")));
+  for (const label of ["Literal rhs eq", "Literal rhs in", "Independent conditional"]) {
+    assert.ok(rootChildren.some(n => n.classList.contains("wsv-when") && n.textContent.includes(label)), label + " stays outside main wrap");
+  }
 
   const mainTabs = mainWrap.querySelectorAll(".wsv-tab");
   assert.equal(mainTabs[0]!.getAttribute("aria-controls"), mainWhenPanel.getAttribute("id"));
   assert.equal(mainWhenPanel.getAttribute("aria-labelledby"), mainTabs[0]!.getAttribute("id"));
 
-  // Switch to Details.
+  // Switch to Details (compound `tab in details,extra && mode == tab`).
   mainTabs[1]!.emit("click");
   assert.equal(view.state.tab, "details");
   assert.equal(mainWhens[0]!.hidden, true);
@@ -839,11 +849,11 @@ test("v:tabs attaches matching sibling v:when panels in view and editorial layou
   assert.equal(mainWhenPanel.getAttribute("aria-labelledby"), mainTabs[1]!.getAttribute("id"));
 
   // Switch to a tab without any matching panel: clears attached card chrome cleanly.
-  mainTabs[2]!.emit("click");
+  mainTabs[3]!.emit("click");
   assert.equal(mainWhenPanel.hidden, true);
   assert.equal(mainWrap.classList.contains("wsv-tabs-attached"), false);
 
-  // Editorial <v:step> layout (useProseBox=true): sub-tabs attach matching v:whens while leaving trailing v:card outside wrap.
+  // Editorial <v:step> layout (useProseBox=true): sub-tabs attach genuine operands while leaving RHS literal matches & trailing v:card outside wrap.
   const stepWrap = wraps[1]!;
   assert.equal(stepWrap.classList.contains("wsv-tabs-attached"), true);
   const stepWhenPanel = requireNode(stepWrap, ".wsv-tabs-when-panel");
@@ -851,6 +861,10 @@ test("v:tabs attaches matching sibling v:when panels in view and editorial layou
   assert.equal(stepWrap.querySelectorAll(".wsv-card").length, 0);
   const step = requireNode(root, ".wsv-step");
   assert.equal(step.querySelectorAll(".wsv-card").length, 1);
+  for (const label of ["Editorial literal rhs eq", "Editorial literal rhs in"]) {
+    assert.ok(!stepWhenPanel.textContent.includes(label), label + " not swallowed into step wrap");
+    assert.ok(step.children.some(n => n.classList.contains("wsv-when") && n.textContent.includes(label)), label + " stays child of step");
+  }
   stepWrap.querySelectorAll(".wsv-tab")[1]!.emit("click");
   assert.equal(view.state.sub, "b");
   assert.equal(stepWhenPanel.querySelectorAll(".wsv-when")[1]!.hidden, false);

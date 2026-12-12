@@ -1,4 +1,4 @@
-import { assignSourceLocators, evalExpr, expandSelfClosing, extractPrimaryKey, extractTermBodies, parseStateSpec, preprocessDsl, stripQuotes } from "./dsl.ts";
+import { assignSourceLocators, evalExpr, expandSelfClosing, exprReferencesStateKey, extractPrimaryKey, extractTermBodies, parseStateSpec, preprocessDsl, stripQuotes } from "./dsl.ts";
 import { DANGEROUS_TAGS, EMBED_BLOCK_TAGS, SAFE_TAGS, SVG_SAFE_ATTRS, SVG_SAFE_TAGS, isChipEvent, normalizeTone, safeClasses, safeURL, toneClass, validAct, validChip } from "./sanitize.ts";
 import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
 import { viewT } from "./i18n-theme.ts";
@@ -24,13 +24,6 @@ export interface MountTargetWithDiff extends HTMLElement {
 }
 const activeViews: ViewInstance[] = [];
 let nextViewSeq = 0;
-
-function exprReferencesStateKey(expr: string | null | undefined, key: string): boolean {
-  if (!expr || !key) return false;
-  const unquoted = expr.replace(/'[^']*'|"[^"]*"/g, " ");
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp("(?:^|[^a-zA-Z0-9_.-])" + escaped + "(?=$|[^a-zA-Z0-9_.-])").test(unquoted);
-}
 
 function collectAttachedWhenNodes(nodes: Node[], startIdx: number, stateKey: string): Array<{ index: number; el: Element }> {
   const matched: Array<{ index: number; el: Element }> = [];

@@ -303,9 +303,6 @@
 }
 @container wsv (max-width: 440px) {
   .wsv-grid-2, .wsv-grid-3, .wsv-grid-4 { grid-template-columns: minmax(0, 1fr); }
-  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs { padding: 5px 6px 0; gap: 2px; }
-  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab { padding: 7px 11px 8px; font-size: 12px; }
-  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tab-panel { padding: 12px 12px 14px; }
 }
 
 
@@ -374,6 +371,11 @@
 .wsv-tab-panel[hidden] { display: none; }
 .wsv-tab-panel :is(.wsv-card.wsv-tone-default:not([data-ws-active="true"]):not(.pdg-b), .wsv-metric.wsv-tone-default:not(.pdg-b), .wsv-step:not(.pdg-b)) {
   background: var(--wsv-tab-card);
+}
+@container wsv (max-width: 440px) {
+  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs { padding: 5px 6px 0; gap: 2px; }
+  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab { padding: 7px 11px 8px; font-size: 12px; }
+  .wsv-tabs-wrap.wsv-tabs-attached > .wsv-tab-panel { padding: 12px 12px 14px; }
 }
 
 /* Machined tactile cards (<v:card>) */
