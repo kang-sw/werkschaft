@@ -138,6 +138,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-remote-chat.js",
 	"dashboard-rail-forget.js",
 	"dashboard-holders.js",
+	"lock-pool-classic.mjs",
 	"dashboard-locks.js",
 	"dashboard-locks-view.js",
 	"dashboard-ephemeral.js",
@@ -669,6 +670,15 @@ func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error
 }
 
 func embeddedDashboardAsset(name string) ([]byte, error) {
+	// Logical dashboard sources include this generated fragment as well as
+	// static files. Direct source readers must use the same embedded bytes.
+	if name == "lock-pool-classic.mjs" {
+		raw, err := generatedAssetFrom(nil, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return raw, err
+	}
 	return dashboardFS.ReadFile("assets/" + name)
 }
 
@@ -707,7 +717,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -721,7 +731,9 @@ func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, e
 // buildDashboardAssets reads every dashboard asset by file name through read
 // and parses the template for each language.
 func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error)) (*dashboardAssets, error) {
-	sourceRead := read
+	// Resolve generated fragments from the captured build snapshot before both
+	// logical source assembly and source-map assembly; never read assets/*.mjs.
+	sourceRead := readWithWordNavFor(snap, read)
 	type sourceResult struct {
 		raw []byte
 		err error

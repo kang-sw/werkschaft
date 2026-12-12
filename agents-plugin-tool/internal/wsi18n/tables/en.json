@@ -8013,5 +8013,15 @@
   "js.claude_import.title": "Import from Claude chat",
   "js.claude_import.trigger": "Import from Claude chat",
   "js.claude_import.trigger.hint": "Continue a Claude Code transcript in a new session with automatic compaction",
-  "js.claude_import.workspace_label": "Target workspace"
+  "js.claude_import.workspace_label": "Target workspace",
+  "js.settings.companion.open_studio_disabled_remote": "Remote-sourced packs are replaced on update. Import a local .vrm pack to author clips.",
+  "js.lk.pool.shared": "Shared queue",
+  "js.lk.pool.verified.shared": "Shared pool verified",
+  "js.lk.pool.verified": "Pool verified",
+  "js.lk.pool.unverified": "Pool identity unverified",
+  "js.lk.slot.unverified": "Slots unverified",
+  "js.lk.slot.state.unverified": "Running / idle unverified",
+  "js.lk.profile.requested": "Requested profile",
+  "js.lk.reason.execution": "Execution reason",
+  "js.lk.reason.context": "Context (no reason)"
 }

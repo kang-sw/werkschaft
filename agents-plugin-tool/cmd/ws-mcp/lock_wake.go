@@ -314,6 +314,8 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	}
 	// Keep the latest snapshot when later transitions omit it.
 	var last struct {
+		QueueID       string                               `json:"queue_id,omitempty"`
+		CapacityKnown bool                                 `json:"capacity_known,omitempty"`
 		DeclaredLanes map[string]wslockremote.DeclaredLane `json:"declared_lanes,omitempty"`
 		Profile       string                               `json:"profile"`
 		State         string                               `json:"state"`
@@ -338,6 +340,16 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		GuardProcess        string `json:"guard_process,omitempty"`
 	}
 	_ = json.Unmarshal(w.body.Remote, &last)
+	if m.QueueID != "" && m.QueueID != last.QueueID {
+		last.DeclaredLanes = nil
+		last.CapacityKnown = false
+	}
+	if m.QueueID != "" || len(m.DeclaredLanes) > 0 {
+		last.QueueID = m.QueueID
+	}
+	if len(m.DeclaredLanes) > 0 {
+		last.CapacityKnown = m.CapacityKnown
+	}
 	if m.Lane != "" {
 		last.Lane = m.Lane
 	}
@@ -348,7 +360,7 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		last.LaneFallback = true
 	}
 	if len(m.DeclaredLanes) > 0 {
-		last.DeclaredLanes = m.DeclaredLanes
+		last.DeclaredLanes = wslock.CloneDeclaredLanes(m.DeclaredLanes)
 	}
 	if m.Tier != "" {
 		last.Tier = m.Tier

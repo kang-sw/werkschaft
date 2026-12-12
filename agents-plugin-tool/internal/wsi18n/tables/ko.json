@@ -8013,5 +8013,15 @@
   "js.claude_import.title": "기존 Claude 채팅에서 이어받기",
   "js.claude_import.trigger": "기존 Claude 채팅에서 이어받기",
   "js.claude_import.trigger.hint": "Claude Code 대화 기록을 자동 압축해 새 세션으로 이어받습니다",
-  "js.claude_import.workspace_label": "대상 워크스페이스"
+  "js.claude_import.workspace_label": "대상 워크스페이스",
+  "js.settings.companion.open_studio_disabled_remote": "원격 소스 팩은 업데이트 시 덮어씌워집니다. 클립을 제작하려면 로컬 .vrm 팩을 가져오세요.",
+  "js.lk.pool.shared": "공유 큐",
+  "js.lk.pool.verified.shared": "공유 풀 확인",
+  "js.lk.pool.verified": "풀 확인",
+  "js.lk.pool.unverified": "풀 식별 미확인",
+  "js.lk.slot.unverified": "슬롯 미확인",
+  "js.lk.slot.state.unverified": "실행 · 유휴 여부 미확인",
+  "js.lk.profile.requested": "요청 프로필",
+  "js.lk.reason.execution": "실행 사유",
+  "js.lk.reason.context": "컨텍스트 (사유 없음)"
 }

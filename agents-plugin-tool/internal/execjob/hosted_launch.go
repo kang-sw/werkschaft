@@ -171,6 +171,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
+			j.callReason = req.Lock.CallReason
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
 			j.row.LockMode = req.Lock.Mode
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec

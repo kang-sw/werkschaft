@@ -8013,5 +8013,15 @@
   "js.claude_import.title": "Importar desde chat de Claude",
   "js.claude_import.trigger": "Importar desde chat de Claude",
   "js.claude_import.trigger.hint": "Continúa una transcripción de Claude Code en una nueva sesión con compactación automática",
-  "js.claude_import.workspace_label": "Espacio de trabajo destino"
+  "js.claude_import.workspace_label": "Espacio de trabajo destino",
+  "js.settings.companion.open_studio_disabled_remote": "Los paquetes de fuentes remotas se reemplazan al actualizar. Importa un paquete .vrm local.",
+  "js.lk.pool.shared": "Cola compartida",
+  "js.lk.pool.verified.shared": "Grupo compartido verificado",
+  "js.lk.pool.verified": "Grupo verificado",
+  "js.lk.pool.unverified": "Identidad del grupo sin verificar",
+  "js.lk.slot.unverified": "Slots sin verificar",
+  "js.lk.slot.state.unverified": "Ejecución / inactividad sin verificar",
+  "js.lk.profile.requested": "Perfil solicitado",
+  "js.lk.reason.execution": "Motivo de ejecución",
+  "js.lk.reason.context": "Contexto (sin motivo)"
 }

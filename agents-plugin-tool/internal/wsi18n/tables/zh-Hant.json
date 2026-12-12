@@ -8013,5 +8013,15 @@
   "js.claude_import.title": "從 Claude 對話匯入",
   "js.claude_import.trigger": "從 Claude 對話匯入",
   "js.claude_import.trigger.hint": "自動壓縮 Claude Code 對話記錄並在新工作階段繼續",
-  "js.claude_import.workspace_label": "目標工作區"
+  "js.claude_import.workspace_label": "目標工作區",
+  "js.settings.companion.open_studio_disabled_remote": "遠端來源資源包在更新時會被取代。請匯入本機 .vrm 資源包以製作片段。",
+  "js.lk.pool.shared": "共用佇列",
+  "js.lk.pool.verified.shared": "共用池已驗證",
+  "js.lk.pool.verified": "池已驗證",
+  "js.lk.pool.unverified": "池識別未驗證",
+  "js.lk.slot.unverified": "槽位未驗證",
+  "js.lk.slot.state.unverified": "執行 / 閒置狀態未驗證",
+  "js.lk.profile.requested": "請求設定",
+  "js.lk.reason.execution": "執行原因",
+  "js.lk.reason.context": "上下文（無原因）"
 }

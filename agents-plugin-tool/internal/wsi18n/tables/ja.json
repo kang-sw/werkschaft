@@ -8013,5 +8013,15 @@
   "js.claude_import.title": "Claude チャットからインポート",
   "js.claude_import.trigger": "Claude チャットからインポート",
   "js.claude_import.trigger.hint": "Claude Code の履歴を自動圧縮して新しいセッションに引き継ぎます",
-  "js.claude_import.workspace_label": "対象ワークスペース"
+  "js.claude_import.workspace_label": "対象ワークスペース",
+  "js.settings.companion.open_studio_disabled_remote": "リモートソースのパックは更新時に置き換えられます。ローカル .vrm パックをインポートしてください。",
+  "js.lk.pool.shared": "共有キュー",
+  "js.lk.pool.verified.shared": "共有プール確認済み",
+  "js.lk.pool.verified": "プール確認済み",
+  "js.lk.pool.unverified": "プール識別未確認",
+  "js.lk.slot.unverified": "スロット未確認",
+  "js.lk.slot.state.unverified": "実行・アイドル状態未確認",
+  "js.lk.profile.requested": "要求プロファイル",
+  "js.lk.reason.execution": "実行理由",
+  "js.lk.reason.context": "コンテキスト（理由なし）"
 }

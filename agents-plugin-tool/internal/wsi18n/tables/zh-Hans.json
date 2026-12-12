@@ -8013,5 +8013,15 @@
   "js.claude_import.title": "从 Claude 对话导入",
   "js.claude_import.trigger": "从 Claude 对话导入",
   "js.claude_import.trigger.hint": "自动压缩 Claude Code 对话记录并在新会话中继续",
-  "js.claude_import.workspace_label": "目标工作区"
+  "js.claude_import.workspace_label": "目标工作区",
+  "js.settings.companion.open_studio_disabled_remote": "远程源资源包在更新时会被覆盖。请导入本地 .vrm 资源包以制作片段。",
+  "js.lk.pool.shared": "共享队列",
+  "js.lk.pool.verified.shared": "共享池已验证",
+  "js.lk.pool.verified": "池已验证",
+  "js.lk.pool.unverified": "池标识未验证",
+  "js.lk.slot.unverified": "槽位未验证",
+  "js.lk.slot.state.unverified": "运行 / 空闲状态未验证",
+  "js.lk.profile.requested": "请求配置",
+  "js.lk.reason.execution": "执行原因",
+  "js.lk.reason.context": "上下文（无原因）"
 }
