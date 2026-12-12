@@ -46,12 +46,16 @@ func TestHostedBatchUsageFromAssistantMessages(t *testing.T) {
 			apply(batches.endCall("c1", false, 0, 200))
 			apply(batches.endCall("c2", false, 0, 300))
 			apply([]Event{{Live: &wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true}}})
-			if len(ring) != 2 || ring[0].Tools == nil || len(ring[0].Tools.Batches) != 1 {
+			if len(ring) != 3 || ring[0].Tools == nil || len(ring[0].Tools.Batches) != 1 || ring[1].Tools == nil || len(ring[1].Tools.Batches) != 1 {
 				t.Fatalf("finished batches: %+v", ring)
 			}
 			b := ring[0].Tools.Batches[0]
-			if b.Usage == nil || *b.Usage != want || b.Calls != 2 {
+			if b.Usage == nil || *b.Usage != want || b.Calls != 1 {
 				t.Fatalf("finished usage = %+v, calls = %d", b.Usage, b.Calls)
+			}
+			second := ring[1].Tools.Batches[0]
+			if second.Calls != 1 || second.Usage != nil || ring[1].Tools.Usage != nil || ring[2].Kind != wslive.RingReply {
+				t.Fatalf("second completion must not repeat batch usage: %+v", ring)
 			}
 			// A later batch with no usage stays absent, not the previous
 			// message's usage or a fabricated zero-count chip.

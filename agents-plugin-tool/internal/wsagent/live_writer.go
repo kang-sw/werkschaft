@@ -9,9 +9,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-// newLiveWriter starts from the finished subagents of the snapshot an
-// earlier daemon left in dir: the first write replaces that snapshot, and
-// nothing else remembers them. A missing or unreadable one seeds nothing.
+// newLiveWriter restores finished subagents from the previous snapshot and
+// completed call identities from the retained ring before accepting events.
 func newLiveWriter(dir, key, adapter string, now func() time.Time, log io.Writer) *liveWriter {
 	st := wslive.NewState(key)
 	st.SetAdapter(adapter)
@@ -72,6 +71,13 @@ func newLiveWriter(dir, key, adapter string, now func() time.Time, log io.Writer
 				lastDiskHost = diskPrevHost
 			}
 		}
+	}
+	// Seed retained completion identities once at startup, including when no
+	// snapshot survived. A hosted slot may already hold the ring in memory.
+	if retained, ok := wslive.ReadPinnedRingTail(wslive.RingDir(dir), wslive.RingHistoryCap); ok {
+		st.SeedCallIDs(retained)
+	} else if retained, err := wslive.ReadRingRecords(wslive.RingDir(dir)); err == nil {
+		st.SeedCallIDs(retained)
 	}
 	return &liveWriter{
 		dir: dir, st: st, now: now, log: log,

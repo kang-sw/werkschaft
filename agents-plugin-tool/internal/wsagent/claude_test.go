@@ -485,12 +485,13 @@ func TestClaudeMapperToolTurn(t *testing.T) {
 		t.Fatalf("want a session id and a clean turn end: id %q, end %+v", sessionID, turnEnd)
 	}
 	var kinds []string
-	var tools, turn *wslive.RingEntry
+	var tools []wslive.RingEntry
+	var turn *wslive.RingEntry
 	for i, e := range ring {
 		kinds = append(kinds, e.Kind)
 		switch e.Kind {
 		case wslive.RingTools:
-			tools = &ring[i]
+			tools = append(tools, e)
 		case wslive.RingTurn:
 			turn = &ring[i]
 		}
@@ -507,14 +508,17 @@ func TestClaudeMapperToolTurn(t *testing.T) {
 	if reply != "alpha" {
 		t.Fatalf("the final reply should be in the ring, got %q (kinds %v)", reply, kinds)
 	}
-	if tools == nil || turn == nil || turn.Done != 1 || turn.Failed != 1 {
+	if len(tools) != 2 || turn == nil || turn.Done != 1 || turn.Failed != 1 {
 		t.Fatalf("two Read calls, one failing, should count done 1 failed 1: tools %+v turn %+v", tools, turn)
 	}
 	// Each finished call keeps the argument preview the mapper took when it
 	// added the call, so the hosted tools row shows it as the mod's does.
 	var callArgs []string
-	for _, b := range tools.Tools.Batches {
-		for _, c := range b.CallArgs {
+	for _, entry := range tools {
+		if entry.Tools == nil || entry.Tools.Calls != 1 || len(entry.Tools.Batches) != 1 || len(entry.Tools.Batches[0].CallArgs) != 1 {
+			t.Fatalf("each completion must carry exactly one call: %+v", entry)
+		}
+		for _, c := range entry.Tools.Batches[0].CallArgs {
 			callArgs = append(callArgs, c.Name+" "+c.ArgsPreview)
 		}
 	}
