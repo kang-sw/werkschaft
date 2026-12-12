@@ -202,10 +202,8 @@
   }
 
   function hasClass(el, c) { return (" " + (el.className || "") + " ").indexOf(" " + c + " ") >= 0; }
-  // starred reads the favorite state rendered on the session row.
-  function starred(el) {
-    return !!el && el.getAttribute("data-star") === "1";
-  }
+  function squadEligible(el) { return !!el && attr(el, "data-squad-eligible") === "1"; }
+  function squadLeader(el) { return !!el && attr(el, "data-squad-leader") === "1"; }
 
   // markAttnResync flags a moved session row (or rows inside a moved container)
   // so attention.mark() re-syncs its CSS animation phase after DOM reinsertion.
@@ -220,12 +218,11 @@
   // drop moves item (a live session row, worktree group or workspace section) next to
   // ref, a sibling of its kind, before it or (after) after it, and reports
   // whether it moved. It refuses a ref in another list (a session never
-  // leaves its own group), a ref of another kind or on the other side of
-  // the stars, an ended row, and the item itself.
+  // leaves its own group), a ref of another kind, an ended row, and the item itself.
   function drop(item, ref, after) {
     if (!item || !ref || item === ref || !item.parentNode || ref.parentNode !== item.parentNode) return false;
     var kind = hasClass(item, "rws") ? "rws" : hasClass(item, "rwt") ? "rwt" : "rs";
-    if (!hasClass(ref, kind) || hasClass(item, "ended") || hasClass(ref, "ended") || (kind === "rs" && starred(item) !== starred(ref))) return false;
+    if (!hasClass(ref, kind) || hasClass(item, "ended") || hasClass(ref, "ended")) return false;
     item.parentNode.insertBefore(item, after ? ref.nextSibling : ref);
     markAttnResync(item);
     return true;
@@ -240,8 +237,7 @@
   // pointer is (over, the element under it), as a layout refusal reason
   // (LAYOUT_REFUSALS): "workspace" over another workspace, "group" over
   // another worktree than its own group's (a child's own is where it would
-  // go top-level, not its parent's), "stars" over a live row of its own
-  // list on the other side of the stars; "" anywhere else (its own group,
+  // go top-level, not its parent's); "" anywhere else (its own group,
   // a header, the ended fold, or outside the list, where the drop takes the
   // nearest place). A workspace section is never refused.
   function dropRefusal(item, over) {
@@ -252,8 +248,6 @@
     if (hasClass(item, "rwt")) return "";
     var wt = up(over, "rwt");
     if (wt && wt !== homeWt(item)) return "group";
-    var row = up(over, "rs");
-    if (row && row !== item && row.parentNode === item.parentNode && !hasClass(row, "ended") && starred(row) !== starred(item)) return "stars";
     return "";
   }
 
@@ -279,14 +273,13 @@
   }
   // rowFacts is what a drop reads of a session row: its reply-id, its
   // workspace and group, live, its parent (a child's), kids (a stored
-  // parent), star (its rendered star), and first, its first child while
-  // its children show.
+  // parent), and first, its first child while its children show.
   function rowFacts(row) {
     var box = row.parentNode, kids = kidsOf(row), ws = up(row, "rws");
     return {
       rid: attr(row, "data-rid") || "", ws: attr(ws, "data-ws") || "", group: rowGroup(row),
       live: !hasClass(row, "ended"), parent: box && hasClass(box, "rkids") ? attr(box, "data-parent") || "" : "",
-      kids: attr(row, "data-kids") === "1", star: starred(row),
+      kids: attr(row, "data-kids") === "1",
       first: kids && !hasClass(row, "kcol") && kids.children.length ? attr(kids.children[0], "data-rid") || "" : ""
     };
   }
@@ -301,8 +294,7 @@
   // as its last child, its quarters are before and after; any other row
   // splits in halves. A line among a parent's children attaches d there
   // (among its own siblings it moves); a line at the top level moves a
-  // top-level row (its own group, its side of the stars) or detaches a
-  // child (its own group only; the route checks no stars for a detach).
+  // top-level row (its own group) or detaches a child (its own group only).
   // The line after a parent whose children show is the line before its
   // first child. An orphan shows top-level, so it is a target as one.
   // With halves every row splits in halves (no child zone): the pointer
@@ -313,7 +305,7 @@
     var zone = parentOK && !halves ? (frac < 0.25 ? "before" : frac > 0.75 ? "after" : "child") : (frac < 0.5 ? "before" : "after");
     if (zone === "child") return { zone: zone, ref: t.rid, op: { op: "attach", rid: d.rid, parent: t.rid } };
     if (zone === "after" && parentOK && t.first) {
-      return dropZone(d, { rid: t.first, ws: t.ws, group: "", live: true, parent: t.rid, kids: false, star: false, first: "" }, 0);
+      return dropZone(d, { rid: t.first, ws: t.ws, group: "", live: true, parent: t.rid, kids: false, first: "" }, 0);
     }
     if (!t.live) return { refusal: "ended" };
     if (t.ws !== d.ws) return { refusal: "workspace" };
@@ -323,7 +315,6 @@
       op = d.parent === t.parent ? { op: "move", rid: d.rid } : { op: "attach", rid: d.rid, parent: t.parent };
     } else {
       if (t.group !== d.group) return { refusal: "group" };
-      if (!d.parent && t.star !== d.star) return { refusal: "stars" };
       op = { op: d.parent ? "detach" : "move", rid: d.rid };
     }
     op[zone] = t.rid;
@@ -448,8 +439,7 @@
   function rowMeta(row) {
     if (!row) return null;
     var sec = rowSection(row), grip = gripEl(row), box = activeRowsBox(row);
-    var starRaw = attr(row, "data-star"), rws = up(row, "rws");
-    var starHidden = sec === "del" && starRaw === null;
+    var rws = up(row, "rws");
     return {
       rid: attr(row, "data-rid") || "",
       section: sec,
@@ -463,8 +453,7 @@
       hasBg: !!(grip && attr(grip, "data-bg") === "1"),
       revive: grip ? (attr(grip, "data-revive") || "") : "",
       reviveBlocked: grip ? (attr(grip, "data-revive-blocked") || "") : "",
-      star: starHidden ? false : (starRaw === "1" || !!(grip && attr(grip, "data-star-was") === "1")),
-      starHidden: starHidden
+      storedChild: !!(grip && attr(grip, "data-stored-child") === "1")
     };
   }
   function rowRisks(dm) {
@@ -504,30 +493,20 @@
         if ((attr(topRows[i], "data-rid") || "") === pid) { tgt = topRows[i]; f = 1; break; }
       }
     }
-    var wantStar = !!dm.star;
-    var peers = topRows.filter(function (r) { return (attr(r, "data-star") === "1") === wantStar; });
-    if (!peers.length) {
-      var fallbackOp = dm.starHidden ? { op: "detach", rid: dm.rid } : null;
-      if (!topRows.length) return { op: fallbackOp, ref: null, after: false, boxTop: true };
-      return wantStar
-        ? { op: fallbackOp, ref: topRows[0], after: false, boxTop: false }
-        : { op: fallbackOp, ref: topRows[topRows.length - 1], after: true, boxTop: false };
+    if (!topRows.length) {
+      var fallbackOp = dm.storedChild ? { op: "detach", rid: dm.rid } : null;
+      return { op: fallbackOp, ref: null, after: false, boxTop: true };
     }
     var ref = null, after = false;
-    for (var j = 0; j < peers.length; j++) {
-      if (peers[j] === tgt) { ref = tgt; after = f >= 0.5; break; }
+    for (var j = 0; j < topRows.length; j++) {
+      if (topRows[j] === tgt) { ref = tgt; after = f >= 0.5; break; }
     }
     if (!ref) {
-      if (tgt) {
-        if (wantStar) { ref = peers[peers.length - 1]; after = true; }
-        else { ref = peers[0]; after = false; }
-      } else {
-        if (f <= 0) { ref = peers[0]; after = false; }
-        else { ref = peers[peers.length - 1]; after = true; }
-      }
+      if (f <= 0) { ref = topRows[0]; after = false; }
+      else { ref = topRows[topRows.length - 1]; after = true; }
     }
     var refId = attr(ref, "data-rid") || "";
-    var op = { op: dm.starHidden ? "detach" : "move", rid: dm.rid };
+    var op = { op: dm.storedChild ? "detach" : "move", rid: dm.rid };
     if (after) op.after = refId; else op.before = refId;
     return { op: op, ref: ref, after: after, boxTop: false };
   }
@@ -592,7 +571,24 @@
   // it to the previous top-level row as its last child, and "out" detaches
   // a child, which the route lands right after its old parent when that is
   // in the child's own group, else at the head of its own group (the page
-  // shows it before that group's first unstarred row). It answers
+  // promoteSquadLeader builds the existing move op that places an eligible
+  // non-leader row before the first live top-level row of its group (slot 0),
+  // matching a drag to slot 0. Returns null for ineligible rows, the current
+  // leader, or a no-op (already first).
+  function promoteSquadLeader(row) {
+    if (!row || !hasClass(row, "rs") || hasClass(row, "ended") || hasClass(row, "archived")) return null;
+    if (!squadEligible(row) || squadLeader(row)) return null;
+    var parent = row.parentNode;
+    if (!parent || hasClass(parent, "rkids")) return null;
+    var first = activeTopRows(parent)[0] || null;
+    if (!first || first === row) return null;
+    var rid = attr(row, "data-rid") || "", firstId = attr(first, "data-rid") || "";
+    if (!rid || !firstId || rid === firstId) return null;
+    var z = { zone: "before", ref: firstId, op: { op: "move", rid: rid, before: firstId } };
+    if (dropNoop(row, z)) return null;
+    return z;
+  }
+  // shows it before that group's first live row). It answers
   // dropZone's { zone, ref, op }, read by dropZone's rules where a place is
   // involved (zone and ref empty when the page has no row to show the
   // detach against: the route still places it), or { refusal } with the
@@ -620,9 +616,8 @@
     if (!d.parent) return { refusal: "toplevel" };
     var op = { op: "detach", rid: d.rid }, p = rowOf(up(item, "rws"), d.parent);
     if (p && rowGroup(p) === d.group) return { zone: "after", ref: d.parent, op: op };
-    var home = liveRows(homeRows(item)), first = home.filter(function (r) { return !starred(r); })[0];
+    var home = liveRows(homeRows(item)), first = home[0];
     if (first) return { zone: "before", ref: attr(first, "data-rid") || "", op: op };
-    if (home.length) return { zone: "after", ref: attr(home[home.length - 1], "data-rid") || "", op: op };
     return { zone: "", ref: "", op: op };
   }
   // underRows is where the context menu's "move under" can put the session
@@ -1467,7 +1462,9 @@
     legacyDone: legacyDone,
     layoutRefusal: layoutRefusal,
     staleRail: staleRail,
-    starred: starred,
+    squadEligible: squadEligible,
+    squadLeader: squadLeader,
+    promoteSquadLeader: promoteSquadLeader,
     endedOpen: endedOpen,
     state: state,
     marks: marks,

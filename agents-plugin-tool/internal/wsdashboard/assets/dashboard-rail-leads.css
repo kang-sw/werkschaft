@@ -75,8 +75,6 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
 .rpop .rmi:hover, .rpop .rmi:focus-visible { background: var(--wb-muted); outline: none; }
 .rpop .rmi[aria-disabled="true"] { opacity: .45; cursor: default; }
 .rpop .rmi .i { width: 14px; height: 14px; flex: none; }
-.rpop .rmi .i.rmstar { stroke-width: 1.5; }
-.rpop .rmi[data-on="true"] .i.rmstar { color: var(--star); fill: currentColor; }
 .rpop .rmi .rmt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rpop .rmi .rmgo { transform: rotate(-90deg); transition: transform .12s; }
 .rpop .rmi[aria-expanded="true"] .rmgo { transform: none; }
