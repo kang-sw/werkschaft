@@ -112,7 +112,15 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
-		if _, err := compileFSBasenameMatcher(glob); err != nil {
+		compile := func(g string) error {
+			if name == "fs.grep" {
+				_, err := compileFSGrepGlobMatcher(g)
+				return err
+			}
+			_, err := compileFSBasenameMatcher(g)
+			return err
+		}
+		if err := compile(glob); err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: bad glob %q: %v", name, glob, err))
 		}
 	}
@@ -623,6 +631,140 @@ func compileFSBasenameMatcher(glob string) (*fsBasenameMatcher, error) {
 	return m, nil
 }
 
+// fsGrepGlobMatcher matches scoped clauses relative to the search directory.
+type fsGrepGlobClause struct {
+	re   *regexp.Regexp
+	path bool
+}
+type fsGrepGlobMatcher struct {
+	includes, excludes []fsGrepGlobClause
+	prunes             []*regexp.Regexp
+}
+
+func (c fsGrepGlobClause) match(rel string) bool {
+	if !c.path {
+		rel = filepath.Base(rel)
+	}
+	return c.re.MatchString(rel)
+}
+func (m *fsGrepGlobMatcher) MatchString(rel string) bool {
+	for _, c := range m.excludes {
+		if c.match(rel) {
+			return false
+		}
+	}
+	if len(m.includes) == 0 {
+		return true
+	}
+	for _, c := range m.includes {
+		if c.match(rel) {
+			return true
+		}
+	}
+	return false
+}
+func (m *fsGrepGlobMatcher) pruneDir(rel string) bool {
+	for _, re := range m.prunes {
+		if re.MatchString(rel + "/") {
+			return true
+		}
+	}
+	return false
+}
+
+func compileFSGrepGlobMatcher(glob string) (*fsGrepGlobMatcher, error) {
+	m := &fsGrepGlobMatcher{}
+	if glob == "" {
+		return m, nil
+	}
+	add := func(clause string, afterComma, beforeComma bool) error {
+		if afterComma {
+			clause = strings.TrimLeft(clause, " ")
+		}
+		// Only separator padding is optional. A space escaped by an odd
+		// backslash run belongs to the filename, even immediately before a comma.
+		for beforeComma && strings.HasSuffix(clause, " ") {
+			slashes := 0
+			for i := len(clause) - 2; i >= 0 && clause[i] == '\\'; i-- {
+				slashes++
+			}
+			if slashes%2 != 0 {
+				break
+			}
+			clause = clause[:len(clause)-1]
+		}
+		exclude := strings.HasPrefix(clause, "!")
+		if exclude {
+			clause = clause[1:]
+		}
+		if strings.Trim(clause, " ") == "" && (exclude || afterComma || beforeComma) {
+			return fmt.Errorf("bad glob %q: empty clause", glob)
+		}
+		pathClause := strings.Contains(clause, "/")
+		recursive := false
+		var re *regexp.Regexp
+		var err error
+		if pathClause {
+			for strings.HasPrefix(clause, "/") || strings.HasPrefix(clause, "./") {
+				clause = strings.TrimPrefix(strings.TrimPrefix(clause, "./"), "/")
+			}
+			if strings.HasSuffix(clause, "/") {
+				clause += "**"
+			}
+			// Only a whole recursive suffix guarantees exclusion of every descendant.
+			recursive = strings.HasSuffix(clause, "/**") && !strings.HasSuffix(strings.TrimSuffix(clause, "/**"), "\\")
+			re, err = fsPathPattern(clause, true)
+		} else {
+			re, err = fsBasenamePattern(clause)
+		}
+		if err != nil {
+			return err
+		}
+		if exclude {
+			m.excludes = append(m.excludes, fsGrepGlobClause{re, pathClause})
+			if recursive {
+				m.prunes = append(m.prunes, re)
+			}
+		} else {
+			m.includes = append(m.includes, fsGrepGlobClause{re, pathClause})
+		}
+		return nil
+	}
+	start, depth := 0, 0
+	inClass := false
+	for i := 0; i < len(glob); i++ {
+		if glob[i] == '\\' && (!inClass || filepath.Separator != '\\') && i+1 < len(glob) {
+			i++
+			continue
+		}
+		if inClass {
+			if glob[i] == ']' {
+				inClass = false
+			}
+			continue
+		}
+		switch glob[i] {
+		case '[':
+			inClass = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				if err := add(glob[start:i], start > 0, true); err != nil {
+					return nil, err
+				}
+				start = i + 1
+			}
+		}
+	}
+	if err := add(glob[start:], start > 0, false); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 // fsBasenamePattern compiles once per scan; an empty glob passes every name.
 func fsBasenamePattern(glob string) (*regexp.Regexp, error) {
 	if glob == "" {
@@ -696,7 +838,7 @@ func fsDisplayPath(root, path string) string {
 // skips .git directories, symlinked directories and binary files, and
 // stops at the scan caps: entries visited, files opened, bytes read.
 func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string, error) {
-	matcher, globErr := compileFSBasenameMatcher(glob)
+	matcher, globErr := compileFSGrepGlobMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -718,7 +860,7 @@ func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string,
 	}
 	var out fsBudget
 	matches, skippedBinary, skippedLarge := 0, 0, 0
-	walk := &fsWalkOptions{respectIgnore: true, protection: protection}
+	walk := &fsWalkOptions{respectIgnore: true, protection: protection, pruneDir: matcher.pruneDir}
 	allowGitSearch := false
 	if len(options) > 0 {
 		walk.denied = options[0].denied
@@ -816,7 +958,7 @@ func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string,
 		}
 	} else {
 		walkErr := fsWalk(path, protection, func(p string, d fs.DirEntry) error {
-			if !d.Type().IsRegular() || !matcher.MatchString(d.Name()) {
+			if !d.Type().IsRegular() || !matcher.MatchString(fsGrepRelative(path, p)) {
 				return nil
 			}
 			fi, err := d.Info()
@@ -970,6 +1112,9 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 					continue
 				}
 				if e.IsDir() {
+					if o.pruneDir != nil && o.pruneDir(fsGrepRelative(root, p)) {
+						continue
+					}
 					if o.maxDepth == 0 || current.depth+1 < o.maxDepth {
 						queue = append(queue, directory{p, current.depth + 1, rules})
 					}
@@ -1305,7 +1450,7 @@ type fsGrepResult struct {
 }
 
 func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowGitSearch ...bool) (string, error) {
-	matcher, globErr := compileFSBasenameMatcher(glob)
+	matcher, globErr := compileFSGrepGlobMatcher(glob)
 	if globErr != nil {
 		return "", globErr
 	}
@@ -1346,7 +1491,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 	if err != nil {
 		return "", err
 	}
-	walk := &fsWalkOptions{respectIgnore: o.respectIgnore, protection: protection, denied: o.denied}
+	walk := &fsWalkOptions{respectIgnore: o.respectIgnore, protection: protection, denied: o.denied, pruneDir: matcher.pruneDir}
 	result := fsGrepResult{Root: root, Mode: o.mode}
 	matches := []fsGrepMatch{}
 	files := []fsGrepFile{}
@@ -1499,7 +1644,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 		}
 	} else {
 		err = fsWalk(path, protection, func(p string, d fs.DirEntry) error {
-			if !d.Type().IsRegular() || !matcher.MatchString(d.Name()) {
+			if !d.Type().IsRegular() || !matcher.MatchString(fsGrepRelative(path, p)) {
 				return nil
 			}
 			info, err := d.Info()
@@ -1622,4 +1767,9 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 		fmt.Fprintf(&out.b, "[%s]\n", strings.Join(result.Notes, "; "))
 	}
 	return out.b.String(), nil
+}
+
+func fsGrepRelative(root, path string) string {
+	rel, _ := filepath.Rel(root, path)
+	return filepath.ToSlash(rel)
 }

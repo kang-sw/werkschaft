@@ -288,36 +288,36 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 256 MiB, 100000 entries, 8 MiB per file, 25 seconds). For broad searches over large Git-tracked trees, narrow path or glob, or use git.search when listed. respect_gitignore defaults to true; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
+     * Search text (RE2), skipping binaries and .git directories. Legacy: path:line:text, max 100 matches/4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25 seconds. With respect_gitignore, uses scoped .gitignore and repository info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed.
      * @tier 2
      * @brief Search text files with optional context, file/count modes, and structured paging.
      */
     function grep(args: {
-      /** Regular expression (RE2 syntax), or exact text when literal is true. */
+      /** RE2 pattern; exact text if literal=true. */
       pattern: string;
-      /** File or directory, absolute or relative to the session root. */
+      /** File/directory; absolute or session-root-relative. */
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go). */
+      /** Without /: basename; with /: search-root-relative. Supports **, {a,b}, commas, !exclusions. */
       glob?: string;
-      /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
+      /** Default content; count gives matching-line counts per file. */
       mode?: "content" | "files" | "count";
-      /** Context lines before each match in content mode; clamped to 0..20. */
+      /** Content lines; clamped 0..20. */
       before?: int;
-      /** Context lines after each match in content mode; clamped to 0..20. */
+      /** Content lines; clamped 0..20. */
       after?: int;
-      /** Case-insensitive matching; defaults to false. */
+      /** Default false. */
       case_insensitive?: boolean;
-      /** Quote the pattern as literal text before matching; defaults to false. */
+      /** Default false. */
       literal?: boolean;
-      /** Apply scoped Git ignore rules; defaults to true; pass false to include ignored files. Ignored directories are not descended; a negation cannot re-include their children. */
+      /** Default true. Prunes ignored directories; negation cannot re-include their children. */
       respect_gitignore?: boolean;
-      /** Records to skip (matching lines in content mode, matching files otherwise); default 0. */
+      /** Default 0; skips matching lines in content mode, matching files otherwise. */
       offset?: int;
-      /** Records per page; default 100, maximum 1000. */
+      /** Page size: default 100, max 1000. */
       limit?: int;
-      /** Defaults to text (4 KiB). JSON returns an object string { root: string, mode: "content" | "files" | "count", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. Scan caps report a partial-search frontier notice; scan_stopped, scan_frontier (slash-relative to the search path), and scan_stats are present only on scan stops, distinct from pagination. Counts include ignore-file reads. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation. Direct MCP: JSON text; ws/do: object.
+      /** Default text (4 KiB). JSON: { root: string, mode: "content" | "files" | "count", matches?: { path: string, line: number, text: string, before?: { line: number, text: string }[], after?: { line: number, text: string }[] }[], files?: { path: string, count?: number }[], truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. root=session root; paths relative beneath it, absolute otherwise. next_offset only when more records exist; scan caps may truncate without continuation. scan_* only on scan stops; frontier is slash-relative to search path; counters include ignore reads. Line text cut at 4096 bytes on UTF-8 boundary, noted. Direct MCP: JSON text; ws/do: object.
        */
       format?: "text" | "json";
     }): string;
