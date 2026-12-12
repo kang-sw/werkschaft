@@ -1,0 +1,67 @@
+//go:build browser
+
+package wsdashboard
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+// The package TestMain removes unknown WS_* variables. Retain only this
+// harness's opt-in controls before that isolation, then pass them only to its
+// subprocess; do not widen the shared environment allowlist.
+var cameraElectronEnv = map[string]string{
+	"WS_ELECTRON_ACCEPTANCE": os.Getenv("WS_ELECTRON_ACCEPTANCE"),
+	"WS_ELECTRON_BINARY":     os.Getenv("WS_ELECTRON_BINARY"),
+	"WS_ELECTRON_EVIDENCE":   os.Getenv("WS_ELECTRON_EVIDENCE"),
+}
+
+// Run from agents-plugin-tool after building frontend and installing desktop:
+//
+//	WS_ELECTRON_ACCEPTANCE=1 go test -tags browser -count=1 -timeout 6m \
+//	  ./internal/wsdashboard -run '^TestWindowCameraElectronAcceptance$' -v
+//
+// WS_ELECTRON_EVIDENCE optionally selects the parent of fresh evidence folders.
+// This starts only an isolated page fixture, never the installed Desktop/daemon.
+func TestWindowCameraElectronAcceptance(t *testing.T) {
+	if cameraElectronEnv["WS_ELECTRON_ACCEPTANCE"] != "1" {
+		t.Skip("set WS_ELECTRON_ACCEPTANCE=1 for real Electron window camera acceptance")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := startPageFixture(t)
+	writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
+	f.d.snapshots.Invalidate(f.dir, "livesession")
+	script, err := filepath.Abs("../../desktop/test/acceptance/window-camera.electron.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, script, f.base)
+	link, err := f.d.LoginLink("/s/livesession")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exchange the isolated fixture's one-use login link just as Desktop does.
+	// Keep it out of argv, evidence and process output.
+	cmd.Stdin = strings.NewReader(link)
+	cmd.Env = os.Environ()
+	for key, value := range cameraElectronEnv {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("real Electron window camera acceptance: %v", err)
+	}
+}
