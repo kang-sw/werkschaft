@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "원격 동기화 제외 패턴의 JSON 문자열 배열입니다. 전역, 저장소, 프로젝트 및 프로필 패턴을 합칩니다. 빈 배열은 상속된 제외를 유지합니다. 호출별 sync_excludes와 합집합. 참조: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "편집하는 동안 서버에서 처리되었습니다 — 작성 중인 내용은 유지됩니다.",
   "wb.csr.conflict_deleted": "편집하는 동안 서버에서 삭제되었습니다 — 작성 중인 내용은 유지됩니다.",
-  "wb.csr.conflict_dismiss": "닫기"
+  "wb.csr.conflict_dismiss": "닫기",
+  "wb.topic.reply.placeholder": "이 주제에 답글 또는 메모 작성…",
+  "wb.topic.reply.title": "이 주제에 답글 또는 메모 작성",
+  "js.wb.treply.apply": "적용",
+  "js.wb.treply.apply.title": "메모 저장 및 접기 (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "전송",
+  "js.wb.treply.send.title": "즉시 전송 (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "초안 지우기",
+  "js.wb.treply.draft.badge": "초안"
 }

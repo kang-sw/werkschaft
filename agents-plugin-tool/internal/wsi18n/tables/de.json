@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "JSON-Array von Zeichenfolgen mit Ausschlussmustern. Globale, Repository-, Projekt- und Profilmuster werden kombiniert; leere Arrays behalten geerbte Ausschlüsse bei. Vereinigung mit sync_excludes pro Aufruf. Siehe: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "Während der Bearbeitung auf dem Server erledigt — dein Entwurf bleibt erhalten.",
   "wb.csr.conflict_deleted": "Während der Bearbeitung vom Server entfernt — dein Entwurf bleibt erhalten.",
-  "wb.csr.conflict_dismiss": "Schließen"
+  "wb.csr.conflict_dismiss": "Schließen",
+  "wb.topic.reply.placeholder": "Auf dieses Thema antworten…",
+  "wb.topic.reply.title": "Antwort oder Notiz für dieses Thema schreiben",
+  "js.wb.treply.apply": "Übernehmen",
+  "js.wb.treply.apply.title": "Notiz vormerken & einklappen (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Senden",
+  "js.wb.treply.send.title": "Sofort senden (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Entwurf löschen",
+  "js.wb.treply.draft.badge": "Entwurf"
 }

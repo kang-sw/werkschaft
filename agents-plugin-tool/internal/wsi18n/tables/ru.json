@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "JSON-массив строк с шаблонами исключения. Глобальные шаблоны, шаблоны репозитория, проекта и профиля объединяются; пустой массив сохраняет унаследованные исключения. Объединение с sync_excludes каждого вызова. См.: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "Обработано на сервере, пока вы редактировали — ваш черновик сохранён.",
   "wb.csr.conflict_deleted": "Удалено с сервера, пока вы редактировали — ваш черновик сохранён.",
-  "wb.csr.conflict_dismiss": "Закрыть"
+  "wb.csr.conflict_dismiss": "Закрыть",
+  "wb.topic.reply.placeholder": "Ответить в этой теме…",
+  "wb.topic.reply.title": "Написать ответ или заметку по этой теме",
+  "js.wb.treply.apply": "Применить",
+  "js.wb.treply.apply.title": "Сохранить заметку и свернуть (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Отправить",
+  "js.wb.treply.send.title": "Отправить сейчас (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Очистить черновик",
+  "js.wb.treply.draft.badge": "Черновик"
 }
