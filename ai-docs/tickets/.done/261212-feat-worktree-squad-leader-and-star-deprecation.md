@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c4f3f492151fe167
 sage-review-completeness-reviewed: c4f3f492151fe167
+completed: 2026-12-13
 ---
 # Worktree Squad Leader and Favorite-Star Deprecation (Track A)
 
@@ -681,3 +682,8 @@ warnings and skips before reporting pass, and report warning totals.
 Current ticket authoring checks are structural verification and content/intent
 review only. The implementation suites above are future acceptance criteria,
 not already-run implementation results.
+
+
+## Resolution (2026-12-13)
+
+Worktree Squad Leader landed on impl/develop/email-whiny-doozy (a2e4eba9d7..409de41b1c). It covers the per-worktree authoritative projection with a T0 legacy-star fold, the rail badge and menu promotion via the existing move op with the favorite UI retired, and epoch-aware model-only <ws:squad> ambient with live notification of resident leads.
