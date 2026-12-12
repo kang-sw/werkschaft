@@ -403,6 +403,9 @@
     "261213-bug-full-quit-successor-probe-timing": {
       "registered_at": "2026-12-12T15:12:56Z"
     },
+    "261213-feat-chat-panel-per-call-ring-and-chronological-stream": {
+      "registered_at": "2026-12-12T22:46:46Z"
+    },
     "261213-feat-companion-knock-gaze-and-live-parity": {
       "registered_at": "2026-12-12T22:39:03Z",
       "lease": {
