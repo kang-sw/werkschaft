@@ -21,6 +21,14 @@ import (
 
 const lockDrainTimeout = 3 * time.Second
 
+// Proof seams. Production fences the supervisor domain and releases the lease
+// directly; tests replace them (before any controller runs, and restore them
+// afterwards) to inject scanner classifications such as *wslock.ProofChurnError.
+var (
+	lockFenceDomain  = func(ctx context.Context, d wslock.Domain) error { return d.Fence(ctx) }
+	lockReleaseLease = func(ctx context.Context, lease *wslock.Lease) error { return lease.ReleaseContext(ctx) }
+)
+
 // lockControllerOptions makes controller inputs explicit. Hosted holders invoke
 // the same native entry point with their domain UUID, cwd, environment and stdio.
 type lockControllerOptions struct {
@@ -251,7 +259,7 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	if opts.Remote.Profile != "" {
 		return runLockRemoteController(parent, opts, stops)
 	}
-	return runLockControllerCore(parent, opts, stops, lockControllerHooks{})
+	return runLockControllerCore(parent, opts, stops, lockControllerHooks{RetainResult: true})
 }
 
 // Called during resolved remote preparation before SSH or any acquisition.
@@ -291,6 +299,16 @@ type lockControllerHooks struct {
 	PayloadStop       <-chan struct{}
 	// Result replaces the final diagnostic trailer for framed remote workers.
 	Result func(outcome string, code int)
+	// RetainResult opts into preserving a known payload result when the only
+	// teardown failure is proof-only churn (*wslock.ProofChurnError) from the
+	// post-payload fence or the lease release: AfterFence still runs, the lease
+	// and its lock record stay held for dead-holder reaping, cleanup is never
+	// acknowledged, and the run finishes "released" with the payload code.
+	// Without it every teardown failure fails closed with exit 3.
+	RetainResult bool
+	// ResultRetained runs once when a RetainResult run completes with cleanup
+	// unproven, receiving the classified churn error.
+	ResultRetained func(error)
 }
 
 func runLockControllerCore(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, hooks lockControllerHooks) (code int) {
@@ -445,7 +463,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	drain := func() error {
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
 		defer done()
-		return d.Fence(bounded)
+		return lockFenceDomain(bounded, d)
 	}
 	join := func() (error, error) {
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)

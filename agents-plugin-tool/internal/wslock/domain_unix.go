@@ -14,7 +14,6 @@ import (
 var (
 	errIdentityMismatch = errors.New("wslock: process start time mismatch; refusing to fence unrelated session")
 	errDomainUnknown    = errors.New("wslock: supervisor liveness is unknown")
-	errUnstableSnapshot = errors.New("wslock: process table churn prevented stable emptiness proof")
 )
 
 type unixProcMember struct {
