@@ -47,51 +47,55 @@ func TestLinuxWatchReportsOverflowAndReadFailure(t *testing.T) {
 		{name: "read_eof", write: nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, w, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = w.Close(); _ = r.Close() })
 
-			var (
-				changedCount atomic.Int64
-				failedCount  atomic.Int64
-				failedCh     = make(chan struct{}, 1)
-			)
-			// Drive the production shared queue reader, with two subscribers
-			// representing independent cached consumers of the same descriptor.
-			q := &linuxEventQueue{fd: -1, file: r, refs: 2, done: make(chan struct{}), paths: map[string]*linuxWatchPath{}, descriptors: map[int32]*linuxWatchPath{}}
-			p := &linuxWatchPath{path: "/fixture", wd: 1, subscribers: map[*linuxSubscription]struct{}{}}
-			for range 2 {
-				p.subscribers[&linuxSubscription{leaf: true, changed: func(string) { changedCount.Add(1) }, failed: func() { failedCount.Add(1); notifySignal(failedCh) }}] = struct{}{}
-			}
-			q.paths[p.path] = p
-			q.descriptors[p.wd] = p
-			go q.run()
-			stop := func() { _ = r.Close(); wstestutil.WaitSignal(t, "shared reader exits", q.done) }
-			t.Cleanup(stop)
+			var changedCount, failedCount atomic.Int64
+			failedCh := make(chan struct{}, 2)
+			q, w := newLinuxQueueFixture(t, func(string) { changedCount.Add(1) }, func() { failedCount.Add(1); notifySignal(failedCh) })
 
 			if len(tc.write) > 0 {
 				if _, err := w.Write(tc.write); err != nil {
 					t.Fatal(err)
 				}
 			}
-			// A lifecycle failure invalidates this descriptor, not the whole queue.
-			// EOF then terminates the fixture reader after all callbacks finish.
+			if len(tc.write) == 0 {
+				// Read failure is independently proven by EOF, without any event bytes.
+				_ = w.Close()
+			}
+			// Event failure must arrive with the writer OPEN. Otherwise EOF could
+			// hide missing overflow/lifecycle handling in the production decoder.
+			wstestutil.WaitSignal(t, tc.name+" invalidates first subscriber", failedCh)
+			wstestutil.WaitSignal(t, tc.name+" invalidates second subscriber", failedCh)
 			_ = w.Close()
-
-			wstestutil.WaitSignal(t, tc.name+" triggers failed", failedCh)
 			wstestutil.WaitSignal(t, "shared reader finishes invalidation", q.done)
+
 			if got := failedCount.Load(); got != 2 {
 				t.Fatalf("failedCount = %d, want 2", got)
 			}
 			if got := changedCount.Load(); got != 0 {
 				t.Fatalf("changedCount = %d, want 0", got)
 			}
-			stop()
-			stop()
 		})
 	}
+}
+
+// newLinuxQueueFixture drives the production shared reader with two independent
+// cached consumers of one descriptor. Cleanup always unblocks and joins it.
+func newLinuxQueueFixture(t *testing.T, changed func(string), failed func()) (*linuxEventQueue, *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := &linuxEventQueue{fd: -1, file: r, refs: 2, done: make(chan struct{}), paths: map[string]*linuxWatchPath{}, descriptors: map[int32]*linuxWatchPath{}}
+	p := &linuxWatchPath{path: "/fixture", wd: 1, subscribers: map[*linuxSubscription]struct{}{}}
+	for range 2 {
+		p.subscribers[&linuxSubscription{leaf: true, changed: changed, failed: failed}] = struct{}{}
+	}
+	q.paths[p.path] = p
+	q.descriptors[p.wd] = p
+	go q.run()
+	t.Cleanup(func() { _ = w.Close(); _ = r.Close(); wstestutil.WaitSignal(t, "shared reader exits", q.done) })
+	return q, w
 }
 
 // Count this process's instances, rather than assuming an idle host or changing
@@ -348,6 +352,14 @@ func TestLinuxAncestorMaskUpgradeDowngrade(t *testing.T) {
 			}
 			if !maskFound {
 				t.Fatalf("missing kernel mask: %s", line)
+			}
+			if want == linuxNamespaceMask {
+				// Literal forbidden entry bits make this assertion independent of the
+				// production mask constants: broadening them must fail this test.
+				const forbidden = unix.IN_MODIFY | unix.IN_CLOSE_WRITE | unix.IN_ATTRIB | unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_FROM | unix.IN_MOVED_TO
+				if mask&forbidden != 0 {
+					t.Fatalf("ancestor kernel mask contains entry bits: %#x", mask)
+				}
 			}
 			if uint32(mask)&linuxChangeMask != want&linuxChangeMask {
 				t.Fatalf("kernel mask=%#x want change mask=%#x", mask, want&linuxChangeMask)
