@@ -421,3 +421,166 @@ Execution split per (3582)=a:
 - Phase 4 is complete, and the ticket moves to `.done/`, only after both halves are recorded (3726). The macOS half writes Phase 4's `### Result`, names the Windows half as pending, and adds a `## Blocked - pending Windows Edition (<date>)` section naming the pending Windows Edition and stating that it bars only routine selection, not the explicit Windows-half dispatch, so routine ticket selection skips the ticket and no worker closes it on finding every phase resulted; the default wrap-up rule of moving a ticket when all phases complete does not apply. The heading avoids the `## Blocked (` prefix, which the sage-review recorder retitles or removes, while ticket selection still matches its `## Blocked` prefix. The Windows host is dispatched explicitly for the Edition; its worker appends a `#### Edition` under that Result, removes the `## Blocked` section, and then closes the ticket.
 
 Verification is by hand on the packaged builds (3724). Each half records the platform and OS version, the build artifact and its version, the source commit of the shell and its bundled daemon, signing state, launch conditions and isolation, the identity confounders above, evidence for each check above, and remaining limitations.
+
+### Result (8e1b9cc77) - 2026-12-12
+
+macOS half only, run on the Home Mac per (3582)=a. The portable Windows half
+(Office PC / ThinkPad) is pending. Several macOS checks needed the owner's
+hands, a closed live app, or a hosted agent session, so they were not run.
+They are listed under Limitations. Nothing in the shell or daemon was changed.
+
+- Platform: macOS 26.6.2 (25G83), Mac15,9, arm64.
+- Artifact: `agents-plugin-tool/desktop/target/electron-darwin-arm64/Werkschaft.app`
+  and `Werkschaft-darwin-arm64.dmg` (sha256 `39f4fa71f9d5e5c8b334da20b0ceb438474b45d7d05d90fa96fe894f390479e9`).
+  Both were built in this worktree inside `ws/exec.locked` with
+  `npm run build:package` and a bundled daemon input from
+  `assemble-daemon-input.cjs`. Bundle id `dev.werkschaft.desktop`, version
+  0.1.0, shellRevision `dca91b578665024e`, Electron 45.3.2.
+  `smoke-electron.cjs --app` on the DMG reported ok with `notify.v1` and
+  `tray.v1`.
+- Source commits: the shell and the bundled daemon were both built from
+  `8e1b9cc77`. The daemon reports version `0.55.6-dev`, with
+  `source_commit` `dev` because dev builds carry no stamp; its binary sha256
+  is `455f9fa65dd17ca98dd1c4ae065dfd25274bf0b2c71313ed0c9d19a0315c2960`.
+- Signing: ad-hoc (`codesign` shows `adhoc` and no TeamIdentifier); not
+  notarized.
+- Launch and isolation: the executable ran directly under `env -i`, passing
+  only `PATH`, `HOME=<base>/home`, `WS_CACHE_HOME=<base>/cache`, `TMPDIR`,
+  `USER`, `LOGNAME`, `SHELL`, and `LANG`. `<base>` was a fresh temporary
+  directory. The flags `--remote-debugging-port` and `--inspect` were added
+  so the run could be instrumented. Before every destructive step, four
+  checks passed:
+  - the main process pid equalled the launched pid;
+  - `HOME`, `WS_CACHE_HOME`, and `userData` lay under `<base>`;
+  - `<base>/cache/dashboard/endpoint.json` named a daemon running from the
+    isolated cache;
+  - the page origin matched that endpoint's port.
+
+  There were five launches. The first crashed (SIGBUS in
+  `v8::HeapProfiler::QueryObjects`) when the instrumentation called the CDP
+  method `Runtime.queryObjects`, which Electron 45's main process does not
+  survive. That crash is a harness artifact, not a product finding. A
+  main-process recorder logged every `dialog.showMessageBox` call and every
+  native `Notification` event. Where noted, a dialog was answered by stub
+  rather than by a real modal; the recorder still captured its real
+  arguments.
+- Identity confounders:
+  - Copies with the same bundle id: `~/Applications/Werkschaft.app` (the
+    owner's live app, running throughout); the main checkout's Tauri bundles
+    under `target/{debug,release}/bundle/macos/`; its
+    `target/electron-darwin-arm64/Werkschaft.app` with a mac-updater copy;
+    and this worktree's build.
+  - The live app was not closed during the notification checks. The owner
+    was using it, and the lead forbade touching it. The isolated process saw
+    its own `show`/`failed` events, but on-screen banners cannot be
+    attributed while the live instance runs.
+  - Prior permission: `usernoted` shows earlier deliveries for
+    `dev.werkschaft.desktop` (2026-12-09), so no run was first-run.
+  - No OS setting was toggled. The Focus state could not be read
+    (`Assertions.json` returned EPERM).
+- Close button: closing the main window hid it to the tray with no dialog,
+  and the app kept running.
+- Tray left-click: on darwin the tray has no `click` listeners, so macOS
+  opens the context menu on a left-click (2092). The menu holds Show
+  Werkschaft, Check for Updates…, Close Werkschaft, and Quit Werkschaft and
+  Stop the Background…. No physical menu-bar click was made.
+- Show: tray Show restored the window, visible and focused.
+- Tray Close with an unsaved draft (a synthetic `wsSettingsRepoDrafts`
+  entry): the real native "Close Werkschaft?" sheet (Stay, Close) appeared on
+  the revealed window and was dismissed to Stay. The app stayed open.
+- Tray Close with drafts saved: the app exited within 1 s with no dialog.
+  The daemon and a terminal holder kept running, and a relaunch reattached
+  to them (holders 1).
+- Cmd+Q, app menu, and Dock: `app.quit()`, the `before-quit` path all three
+  take, reached `onBeforeQuit`. It showed the same Close dialog (answered
+  Stay by stub), and the app stayed open. Clicking the role-`quit` menu item
+  from script does nothing on macOS, and no real keystroke or Dock click was
+  sent.
+- Full quit with two terminal holders:
+  - One confirmation appeared, "Quit Werkschaft and stop the background?":
+    "2 running sessions and jobs (agent sessions, subagents, terminals, and
+    exec jobs) will be stopped with the background." (Cancel, Stop and Quit).
+  - Cancel (stub) left the app, the daemon, and both holders running.
+  - Stop and Quit (stub) at 14:45:02Z: the daemon logged `full stop: 2
+    session(s) stopped`. The holders ended at +5.6 s and +10.3 s. The daemon
+    exited and its endpoint was removed at +13.2 s, and the app exited at
+    +14.9 s.
+  - Only terminals were counted. Agent sessions, subagents, and exec jobs
+    were not produced (see Limitations).
+- Full quit with no holders and no other client (14:50:13Z): no dialog was
+  requested, and the window was never shown or focused. The daemon logged
+  `full stop: 0 session(s) stopped`, exited by 14:50:16Z, and removed its
+  endpoint. Its launchd job was gone, and the app exited at 14:50:18Z. No
+  successor daemon or endpoint appeared in the following 15 s.
+- Successor report (2145): an isolated MCP client stayed connected through
+  the two-holder full quit. It was the launcher's `serve --stdio` on the
+  isolated `HOME` and cache, logged in through `ferrule`. The launcher's
+  recovery started a successor daemon, which began listening at
+  14:45:38.07Z, 22.6 s after the old daemon exited at 14:45:15.48Z. The
+  shell checks for a successor once, 1.5 s after the stop
+  (`close.cjs` `SUCCESSOR_DELAY_MS`), so no report was produced. The
+  launcher waits at least 3 s after its connection closes before
+  reconnecting (`ws-mcp-launcher.py` `recover`,
+  `DAEMON_RETRY_POLL_SECONDS`). The 22.6 s gap is consistent with that wait
+  plus its 20 s swap grace. A re-run was skipped: it would cost another
+  foreground run and would miss the same 1.5 s window.
+- Drafts across a real exit: localStorage and IndexedDB markers, written
+  about 20 ms before tray Close, survived the exit and read back unchanged
+  after relaunch. A real session-composer draft was not exercised.
+- `call_user` normal (window hidden in the tray, alert sound muted in the
+  isolated profile with `ws.userAlert.soundEnabled` = `0`):
+  - one native notification fired, with its `show` event after 1 ms; there
+    were no browser notifications and no toasts;
+  - the in-page alert bar fired;
+  - `usernoted` logged delivery to alert, lock screen, and Notification
+    Center for `dev.werkschaft.desktop`, plus "Presenting … as none". Banner
+    visibility was not confirmed by eye.
+- `call_user` alarm: one native notification with critical urgency; the bar
+  showed as `.d-ualert-alarm`; no browser notification or toast.
+- Induced native failure: a `failed` event was emitted from the harness on
+  the real notification. The bridge returned false within 7 ms.
+  `Notification.permission` is `denied` in the shell's pages, so the page
+  showed no browser notification and no toast, and the alert bar still
+  fired. A notification that reported neither event returned true after
+  4003 ms, the `notify.cjs` 4 s rule, so it gets no fallback.
+- Unsigned permission: with the prior grant, the ad-hoc app needed no
+  prompt and delivered natively. The run with notifications turned off in
+  System Settings was not done.
+- Click (non-gating, (3725)): a `click` emitted on the real `call_user`
+  notification revealed and focused the window and navigated it to
+  `/s/<reply_id>`. With the synthetic reply id, the plain "unknown session"
+  page replaced the shell. No physical banner click was made.
+- Focus: each launch shows the window, and `close.cjs` `reveal()` shows and
+  focuses it before every dialog, as do Show and notification clicks. The
+  owner reported focus being stolen during these runs. The final run hid
+  the app with `app.hide()` 0.3 s after its window appeared.
+- Limitations: these macOS checks remain open and need the owner's hands,
+  a closed live app, or deliberately supplied harness credentials:
+  - the notification checks with every live instance closed, including a
+    visual check of banner and Notification Center attribution;
+  - the run with notifications off in System Settings, then restoring the
+    setting;
+  - in an isolated hosted agent session:
+    - an approval wait shown natively once;
+    - a routine full-idle finish and a board question raising no OS
+      notification or toast;
+    - agent-session, subagent, and exec-job holders in the full-quit count;
+    - session-composer draft recovery.
+
+    A bare MCP client session creates no rail session, composer, or
+    exec-job holder.
+  - a physical menu-bar tray click, physical Cmd+Q and Dock Quit, and
+    physical clicks on each native kind.
+
+  The successor report is recorded as a limitation; see above.
+
+## Blocked - pending Windows Edition (2026-12-12)
+
+Phase 4's portable Windows half has not run. It belongs to the Office PC /
+ThinkPad, with the `.zip` containing `werkschaft-desktop.exe`. That host's
+worker appends a `#### Edition` under Phase 4's Result, removes this
+section, and closes the ticket (3726). This section bars only routine ticket
+selection; it does not bar the explicit Windows-half dispatch. The
+owner-assisted macOS checks under the Result's Limitations are also open.
+Unless the owner accepts them as limitations, they are recorded as a macOS
+`#### Edition` under the same Result before the ticket closes.
