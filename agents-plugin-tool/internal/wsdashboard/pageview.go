@@ -39,6 +39,24 @@ const (
 	modeHistory = "history"
 )
 
+// InstructionStatus describes only the two global instruction levels. Empty
+// hides the indicator on pages without a running hosted process.
+type InstructionStatus string
+
+const (
+	InstructionsCurrent        InstructionStatus = "current"
+	InstructionsUnknown        InstructionStatus = "unknown"
+	InstructionsPendingHarness InstructionStatus = "pending_harness"
+	InstructionsPendingModel   InstructionStatus = "pending_model"
+	InstructionsPendingBoth    InstructionStatus = "pending_both"
+)
+
+// AgentInstructionHost reports the resident process's status for rendering
+// and refresh stamps. It must not read files or hydrate historical sessions.
+type AgentInstructionHost interface {
+	InstructionStatus(replyID string) InstructionStatus
+}
+
 // SessionView is what the session page renders.
 // Retained name check: persisted snapshot worker kind and Pi harness (TestRetiredPiAgentRowEndsAndLinks).
 type SessionView struct {
@@ -55,7 +73,8 @@ type SessionView struct {
 	Live      bool
 	Lifecycle SessionLifecycle
 	// ProcessRunning is harness process metadata carried by the head region.
-	ProcessRunning bool
+	ProcessRunning    bool
+	InstructionStatus InstructionStatus
 	// Adapter reports a live host adapter (a fresh snapshot naming one):
 	// the page shows live activity, the subagent tree, the composer, and
 	// the layout control. Saved history does not require an adapter.

@@ -455,6 +455,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	}
 	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)), injectedPromptBytes)
 	view := buildSessionView(in)
+	if host, ok := r.agents.(AgentInstructionHost); ok {
+		view.InstructionStatus = host.InstructionStatus(replyID)
+	}
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
 	r.planUsage.projectHUDUsage(view.Tree.HUD.Roots, r.clock().UnixMilli())
@@ -507,6 +510,10 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	}
 	if r.tiers != nil {
 		fmt.Fprint(h, r.tiers.revision())
+	}
+	if host, ok := r.agents.(AgentInstructionHost); ok {
+		// A global edit can change this session without changing its record.
+		fmt.Fprintf(h, "instructions:%s/", host.InstructionStatus(replyID))
 	}
 	io.WriteString(h, r.boardAgentStamp(replyID, in.boardAgents))
 	for _, id := range in.ids {
