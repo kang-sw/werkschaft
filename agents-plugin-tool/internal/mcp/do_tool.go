@@ -54,6 +54,32 @@ func blankDoArgument(value any) bool {
 	return ok && strings.TrimSpace(str) == ""
 }
 
+func doMissingSessionKeyRefusal(text string) bool {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 2 || !strings.HasSuffix(lines[0], ": invalid arguments; the tool did not run.") {
+		return false
+	}
+	const missingPrefix = "missing required: "
+	for _, line := range lines[1:] {
+		if !strings.HasPrefix(line, missingPrefix) {
+			continue
+		}
+		for _, key := range strings.Split(strings.TrimPrefix(line, missingPrefix), ",") {
+			if strings.TrimSpace(key) == "session_key" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func doOuterSessionKeyGuidance(text, outerKey string) string {
+	if strings.TrimSpace(outerKey) != "" || !doMissingSessionKeyRefusal(text) {
+		return text
+	}
+	return text + "\nPass caller session_key on the outer ws/do call."
+}
+
 // doFSReadDefaultMaxBytes leaves room below wsdo.MaxReturnBytes for JSON
 // escaping and fs.read's continuation metadata. Direct MCP keeps its 65536
 // byte default; this smaller default applies only when ws/do omits the budget.
@@ -366,7 +392,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 				return []string{doResponseText(check)}
 			}
 			if refusal := strictDoArguments(canonical, static, site.ArgShape != wsdo.ArgDynamic); refusal != "" {
-				return []string{refusal}
+				return []string{doOuterSessionKeyGuidance(refusal, callerKey)}
 			}
 			return nil
 		},
@@ -531,6 +557,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	text := doResponseText(resp)
 	failed := responseIsError(resp)
+	if failed {
+		text = doOuterSessionKeyGuidance(text, callerKey)
+	}
 	audit(wsaudit.KindToolResult, text, !failed)
 	if ls := s.live.existing(callerKey); ls != nil {
 		now := time.Now().UnixMilli()
