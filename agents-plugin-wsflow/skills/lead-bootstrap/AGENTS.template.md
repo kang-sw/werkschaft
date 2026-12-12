@@ -53,6 +53,20 @@ Read at every session start, before other action:
      key, or no section at all declares no anchor. Leave the section empty
      until the project declares one, and delete it when it declares none. -->
 
+### Review Policy
+
+<!-- Optional. This section's single `text` code fence is the one home for
+     every review-policy key: `review-track`, `release-boundary`,
+     `rendezvous-backend`, and `full-suite`. A second `### Review Policy`
+     section would be shadowed by the first. When declaring a value, use:
+
+       full-suite: <command or manual path | none>
+
+     The range review sweep runs the declared full suite in parallel with
+     its reviewers and clears a range only when it passes. Absent or `none`
+     runs no suite. Leave the section body empty until the project declares
+     a value. -->
+
 ### Commit Rules
 
 Auto-create one commit per logical unit. Include `## AI Context` explaining why the approach was chosen.
@@ -298,6 +312,9 @@ Adapt structure to the project; this is a starting point, not a schema.
   concrete project-specific rules (move path-scoped rules to manuals
   under `### Implementation Conventions`), drop the section if empty,
   and remove stale references to it.
+- v0053: Add the optional `### Review Policy` comment section when absent.
+  When the project already has that section, keep its values and add only the
+  template's `full-suite:` comment lines inside it. Never fill in a value.
 -->
 
-<!-- Template Version: v0052 -->
+<!-- Template Version: v0053 -->

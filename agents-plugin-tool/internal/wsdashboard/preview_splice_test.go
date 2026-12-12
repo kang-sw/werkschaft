@@ -30,12 +30,12 @@ func TestCapabilityLargeHTMLSplice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			expected := prefix + previewLineageBridgeScript + previewZoomBridgeScript + ending
+			expected := prefix + previewLineageBridgeScript() + previewZoomBridgeScript + ending
 			for _, route := range []string{"cap", "ocap"} {
 				for _, partial := range []bool{false, true} {
 					req := httptest.NewRequest(http.MethodGet, "/s/test/fs/"+route+"/token/large.html?ws_preview=1", nil)
 					start := len(prefix) - 3
-					end := len(prefix) + len(previewLineageBridgeScript) + 10
+					end := len(prefix) + len(previewLineageBridgeScript()) + 10
 					if partial {
 						req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
 					}

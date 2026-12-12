@@ -243,7 +243,11 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       if (handle.kind === "palm" && target.rotation) {
         // Without a sampled rotation playback has no cue base; introducing rot is absolute.
         const orientation = sample.rotation ?? IDENTITY;
-        edits.rotation = { desired: cueHandRotation(target.rotation, tx.baseline.vrm0), orientation };
+        edits.rotation = { desired: cueHandRotation(target.rotation, tx.baseline.vrm0), orientation,
+          ...(!sample.rotation && !sample.palmIndex && !sample.palmLittle &&
+            (options.solver === undefined || options.solver === "two_bone") && options.tip !== "index"
+            ? { twistRef: cueHandRotation(hand.worldRotation, tx.baseline.vrm0) } : {}),
+        };
         if (sample.palmIndex && sample.palmLittle) {
           const delta = multiply(target.rotation, inverse(handle.rotation ?? hand.worldRotation));
           edits.palmIndex = pointEdit("palmIndex", sample.palmIndex, add(sample.point, rotate(sub(sample.palmIndex, sample.point), delta)));

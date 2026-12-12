@@ -188,6 +188,29 @@ func (c composerExec) OpenTree(replyID string) error {
 	return err
 }
 
+// OpenTreeGeneration retains the actual worker open generation as well as
+// the lead's. ComposerOpen alone cannot authorize spawned workers.
+func (c composerExec) OpenTreeGeneration(replyID string) (uint64, error) {
+	if tr, ok := c.runner.(execTreeRunner); ok {
+		owner, err := tr.ExecOwner(replyID)
+		return owner.Gen, err
+	}
+	return c.runner.ComposerOpen(replyID)
+}
+
+// HUDChanges shares Hosted's memory-only indexed read with both scopes.
+func (c composerExec) HUDChanges(scope execjob.HUDScope, cursor string) (execjob.HUDDelta, error) {
+	return c.hosted.HUDChanges(scope, cursor)
+}
+
+// SyncHUDLocks is optional on the dashboard LockService. Controller routes
+// reconcile affected Hosted rows before publishing their opaque wake.
+func (l *hostedExecLink) SyncHUDLocks() {
+	if h := l.hosted.Load(); h != nil {
+		h.SyncHUDLocks()
+	}
+}
+
 // DescendantIDs returns all recursive in-memory descendant conversation IDs
 // under replyID (excluding replyID itself), cycle-safe and deterministic.
 func (c composerExec) DescendantIDs(replyID string) []string {
@@ -264,5 +287,7 @@ var (
 	_ wsdashboard.ComposerCompactionReader = composerExec{}
 	_ wsdashboard.ExecJobsService          = composerExec{}
 	_ wsdashboard.ExecTreeService          = composerExec{}
+	_ wsdashboard.ExecChangesService       = composerExec{}
+	_ wsdashboard.ExecTreeGeneration       = composerExec{}
 	_ execDescendantRunner                 = (*wsagent.Runner)(nil)
 )

@@ -24,7 +24,7 @@ Configure SSH targets via `ws/config.tune` with `key: "exec.lock_profiles"`, `sc
 | `default_timeout_sec` | `0` (`0..604800`) | `0` disables timeout; per-call `timeout_sec` overrides. |
 | `remote_bin_path` | auto on release | Absolute path to target `ws-mcp`; required for unreleased dev builds. |
 | `os_hint` | `""` (`windows`, `linux`, `darwin`) | Required `"windows"` (or `control_transport: "tunnel"`) when setting `remote_bin_path` on Windows before first run. |
-| `sync_driver`, `symlink_policy` | `"auto"`, `"preserve"` | Drivers: `auto`, `rsync`, `sftp`, `tar`, `none`, `external` (`sync_external_cmd`). Symlinks: `preserve`, `skip`, `error`. |
+| `sync_driver`, `symlink_policy` | `"auto"`, `"preserve"` | Drivers: `auto`, `rsync`, `sftp`, `tar`, `none`, `external` (`sync_external_cmd`); runs hosted by the dashboard always use the tar transport (emitting a CLI-only notice when another driver is configured), while the configured driver applies to CLI `ws-mcp lock` runs. Symlinks: `preserve`, `skip`, `error`. |
 | `sync_excludes` | `[]` (max `128`) | Profile-level sync exclude globs. |
 | `probe_cpu_percent`, `probe_cpu_window_sec` | `150` (`10..12800`), `10` (`2..600`) | Unlocked `exec.shell`/`exec.run` remote probe CPU breaker. |
 

@@ -321,7 +321,7 @@ func (h *proxyHost) applyLANChange(server *mcp.Server) {
 			if err != nil {
 				return "", err
 			}
-			return wsdashboard.LaunchExecutable(exe, h.dir)
+			return wsdashboard.LaunchCandidate(exe, h.dir)
 		}
 		spawn, prepare := dashboardStarters(ctx, h.dir, candidate, false)
 		outcome, err := wsdashboard.Ensure(ctx, wsdashboard.EnsureOptions{
@@ -510,6 +510,7 @@ func desktopPredecessor(input io.Reader) (*wsdashboard.DaemonIdentity, error) {
 }
 
 func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboard.EnsureOptions) (wsdashboard.Outcome, error)) {
+	serveRequested := consumeDaemonServeEnvironment()
 	// Consume the launcher's ownership marker before spawning a successor.
 	const inheritedLock = "WS_MCP_LAUNCHER_START_LOCK_HELD"
 	inherited := os.Getenv(inheritedLock) == "1"
@@ -573,17 +574,19 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	// come from an older launcher that holds the lock without the marker.
 	strict := *independent || *desktop
 	candidate := func() (string, error) {
-		if strict {
+		// Opted-in macOS callers retain the stable daemon path even when
+		// this runtime-package image must fall back to detached startup.
+		if strict && runtime.GOOS != "windows" && !(serveRequested && runtime.GOOS == "darwin") {
 			return exe, nil
 		}
-		return wsdashboard.LaunchExecutable(exe, dir)
+		return wsdashboard.LaunchCandidate(exe, dir)
 	}
 	spawn, prepare := dashboardStarters(ctx, dir, candidate, strict)
 	opts := wsdashboard.EnsureOptions{
 		Dir:                 dir,
 		Version:             version,
 		BuildTime:           *buildTime,
-		ContentHash:         wsdashboard.ExecutableContentHash(exe),
+		ContentHash:         wsdashboard.StartupExecutableHash(exe),
 		Replace:             *replace,
 		BelowFloor:          *belowFloor,
 		SpawnBeforeShutdown: true,
@@ -598,12 +601,33 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		StartWait:           *startWait,
 		Log:                 os.Stderr,
 	}
+	var serving *daemonStartServe
+	if serveRequested && daemonServeImageAllowed(runtime.GOOS, exe, dir) && daemonServeLifetimeAllowed(runtime.GOOS, os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1", daemonCurrentProcessInJob) {
+		serving = &daemonStartServe{ctx: ctx, dir: dir}
+		opts.Log = daemonServeDiagnostics{}
+		opts.Spawn = serving.spawn
+		opts.PrepareSuccessor = serving.prepare
+		// Ensure releases its starter handle on return. Marked callers retain
+		// their own ownership until they read the outcome.
+		opts.JoinStarterLock = !inherited
+	}
 	outcome, err := ensure(ctx, opts)
 	if err != nil {
 		fatal("daemon-start", err)
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
-	printJSONOrFatal("daemon-start", map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}, nil)
+	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
+	if serving != nil && serving.output != nil {
+		// Only this duplicated pipe receives the outcome. Daemon writers
+		// already use the normal detached destinations.
+		_ = json.NewEncoder(serving.output).Encode(result)
+		_ = serving.output.Close()
+		if outcome != wsdashboard.OutcomeUnavailable && ep.PID == os.Getpid() {
+			os.Exit(<-serving.done)
+		}
+	} else {
+		printJSONOrFatal("daemon-start", result, nil)
+	}
 	if outcome == wsdashboard.OutcomeUnavailable {
 		os.Exit(1)
 	}

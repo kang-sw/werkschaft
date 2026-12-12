@@ -41,7 +41,7 @@ func TestToolRowsPreferInputSummary(t *testing.T) {
 			}
 			for source, html := range map[string]string{"live": string(liveRegions[regionConvLive].HTML), "history": string(historyRegions[regionEntries].HTML)} {
 				escaped := stdhtml.EscapeString(summary)
-				if !strings.Contains(html, `class="ba" title="`+escaped+`">`+escaped+`</span>`) || strings.Contains(html, "not-the-row-summary") || strings.Contains(html, "<safe>") {
+				if !strings.Contains(html, `class="au-args au-pv" title="`+escaped+`">`+escaped+`</span>`) || strings.Contains(html, "not-the-row-summary") || strings.Contains(html, "<safe>") {
 					t.Fatalf("%s row must prefer and escape summary: %s", source, html)
 				}
 			}

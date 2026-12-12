@@ -147,17 +147,53 @@ func TestTruncateDiffResultSmallDenseShrinksAndPassthrough(t *testing.T) {
 }
 
 func TestTruncateDiffResultModeHint(t *testing.T) {
-	for _, mode := range []string{"", DiffModeStat, DiffModeFull} {
-		for _, output := range []string{strings.Repeat("line\n", 10000), strings.Repeat("\x01", 8000)} {
-			got := TruncateDiffResult(DiffResult{Mode: mode, Output: output})
-			if !got.Truncated || !strings.Contains(got.Output, "paths") {
-				t.Fatalf("mode %q: missing truncation hint", mode)
-			}
-			if strings.Contains(got.Output, "mode=\"stat\"") != (mode == DiffModeFull) {
-				t.Errorf("mode %q: wrong hint: %s", mode, got.Output[len(got.Output)-100:])
-			}
-			if len(got.Output) > DiffOutputByteLimit || encodedDiffSize(got) > DiffJSONByteLimit {
-				t.Errorf("mode %q: transport cap exceeded", mode)
+	for _, mode := range []string{"", DiffModeStat, DiffModeFull, DiffModeNameOnly} {
+		for _, paths := range [][]string{nil, {"golden-steps.json"}, {"a.json", "b.json"}} {
+			for kind, output := range map[string]string{
+				"raw":  strings.Repeat("é", DiffOutputByteLimit),
+				"json": strings.Repeat("\x01", 8000),
+				"both": strings.Repeat("é\x01", DiffOutputByteLimit),
+			} {
+				t.Run(fmt.Sprintf("%s/paths=%d/%s", mode, len(paths), kind), func(t *testing.T) {
+					got := TruncateDiffResult(DiffResult{Mode: mode, Paths: paths, Output: output})
+					if !got.Truncated || got.OutputBytes != len(output) {
+						t.Fatalf("truncated=%v output_bytes=%d; want true, %d", got.Truncated, got.OutputBytes, len(output))
+					}
+					marker := strings.Index(got.Output, "\n... [truncated: showing ")
+					if marker < 0 {
+						t.Fatal("missing truncation notice")
+					}
+					shown := got.Output[:marker]
+					hint := "narrow with paths"
+					stat := mode == "" || mode == DiffModeStat
+					if len(paths) == 1 {
+						if strings.Contains(got.Output, "narrow with paths") {
+							t.Fatal("single path notice suggests narrowing paths")
+						}
+						hint = "single path already narrowed - use mode=\"stat\" or a narrower range, or inspect the file in chunks"
+						if stat {
+							hint = "single path already narrowed - use mode=\"name_only\" or a narrower range"
+						}
+					} else if !stat {
+						hint += " or mode=\"stat\""
+					}
+					want := fmt.Sprintf("\n... [truncated: showing %d of %d bytes; %s]", len(shown), len(output), hint)
+					if got.Output[marker:] != want {
+						t.Errorf("notice = %q, want %q", got.Output[marker:], want)
+					}
+					if !strings.HasPrefix(output, shown) || !utf8.ValidString(got.Output) {
+						t.Fatal("clip must preserve a valid UTF-8 prefix")
+					}
+					if len(got.Output) >= DiffOutputByteLimit || encodedDiffSize(got) > DiffJSONByteLimit {
+						t.Fatal("transport cap exceeded")
+					}
+					if kind == "raw" && len(got.Output) < DiffOutputByteLimit-8 {
+						t.Errorf("single-line raw clip wasted budget: %d", len(got.Output))
+					}
+					if kind != "raw" && encodedDiffSize(got) < DiffJSONByteLimit-32 {
+						t.Errorf("JSON binary search wasted budget: %d", encodedDiffSize(got))
+					}
+				})
 			}
 		}
 	}

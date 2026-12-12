@@ -63,19 +63,13 @@ Classify the request before delegating:
      requirements, options to compare, and relevant style-guide or source/API
      paths from `AGENTS.md` or the codebase. Never pass mockup HTML bodies
      between agents.
-   - **For `live-prototype` (render `delegate-implementer:design[:<size>]`):**
-     Acquire an isolated checkout via `{{.McpNamespace}}/worktree.acquire` if
-     none is already acquired. Call
-     `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:design[:<size>]", session_key: <your key>, root_override: <acquired path>)`
-     (a top-level lead uses `playbook.render` because it reserves a plan file). Write the settled prototype brief to the
-     returned `plan-path` before spawning; leave it immutable afterward and
-     delete it if it remains uncommitted. Name the target surface,
-     `Base: existing | greenfield`, prototype goals/options, and any project
-     live-UI manual from `AGENTS.md` in that brief. Launch via {{.SpawnIdiom}}
-     (or hosted `agent.spawn` with the returned `system_prompt_path` and `tier`,
-     `authority: "workdir-write"`, and `worktree: <same acquired path>`).
-     `root_override` selects only the render destination, not the spawned
-     child's checkout.
+   - **For `live-prototype` (`delegate-implementer:design[:<size>]`):** Acquire
+     an isolated checkout via `{{.McpNamespace}}/worktree.acquire` if none is
+     already acquired, then **Bundled launch**
+     `delegate-implementer:design[:<size>]` (`authority: "workdir-write"`,
+     `worktree: <same acquired path>`) with the settled prototype brief inline
+     in `prompt` (target surface, `Base: existing | greenfield`, prototype
+     goals/options, and any project live-UI manual from `AGENTS.md`).
    - Wait for completion without polling.
 3. **Present, review, and track.**
    - **HTML modes:** mount the returned entry with

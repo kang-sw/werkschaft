@@ -434,8 +434,10 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 	c.slot2aVerifyPending = false
 	c.slot2aFallbackRetried = false
 	c.passive.clearAdvisory()
+	c.compactRotated = true
 	c.queueRestore(RestoreCompaction)
 	c.appendRestoreInstructions()
+	c.compactRotated = false
 	c.update(func(rec *Record) {
 		rec.AccountSlotID = storedAccountSlotID(pending)
 		clearPendingAccountSlotIfApplied(rec, pending)

@@ -121,6 +121,40 @@ function setup(extra = {}) {
 
 const nav = (url) => ({ url, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
 
+test('camera routes only focused live cards and suppression preserves placement and desired visibility', () => {
+  const events = [];
+  const t = setup({ onCameraInput: (...args) => events.push(args) });
+  t.open('a');
+  t.open('b');
+  const [a, b] = t.views;
+  const key = { type: 'keyDown', key: 'A', control: true, shift: true };
+  const press = () => a.webContents.emit('before-input-event', {}, key);
+  a.webContents.isFocused = () => false;
+  press();
+  assert.equal(events.length, 0);
+  a.webContents.isFocused = () => true;
+  press();
+  assert.deepEqual(events, [[t.dash, {}, key]]);
+  assert.equal(t.cards.suppressForCamera(true), true);
+  press();
+  t.run('setBounds', { id: 'a', bounds: t.bounds(43) });
+  t.run('setVisible', { id: 'b', visible: false });
+  t.open('c');
+  const c = t.views[2];
+  assert.deepEqual(t.views.map(v => v.visible), [false, false, false]);
+  t.c.advance(IDLE_TTL + TICK);
+  assert.deepEqual(t.cards.ids(), ['a', 'c']);
+  assert.ok(b.webContents.destroyed);
+  t.cards.suppressForCamera(false);
+  assert.equal(a.visible, true);
+  assert.equal(c.visible, true);
+  assert.equal(a.bounds.x, 43);
+  assert.equal(a.ops.filter(([op]) => op === 'load').length, 1);
+  t.cards.closeAll();
+  press();
+  assert.equal(events.length, 1);
+});
+
 test('lifecycle: open, place, show, navigate, history, close', () => {
   const t = setup();
   t.open('a', 'HTTPS://Example.COM:443/a b');

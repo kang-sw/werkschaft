@@ -15,21 +15,41 @@ import (
 )
 
 func TestComposerExecJobsRetryBrowser(t *testing.T) {
+	runComposerHistoryBrowser(t, "^exec jobs history retries", "")
+}
+
+func TestComposerExecSharedModelHistoryBrowser(t *testing.T) {
+	runComposerHistoryBrowser(t, "^shared model history admits", "SHARED_MODEL_HISTORY verified")
+}
+
+func TestComposerExecHistoryBoundaryBrowser(t *testing.T) {
+	runComposerHistoryBrowser(t, "^history session boundary", "HISTORY_BOUNDARY verified")
+}
+
+func TestComposerExecHistoryFallbackBrowser(t *testing.T) {
+	runComposerHistoryBrowser(t, "^history legacy fallback refusal", "HISTORY_FALLBACK verified")
+}
+
+func runComposerHistoryBrowser(t *testing.T, pattern, marker string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	t.Logf("composer history Node selector: %s", pattern)
 	out, err := exec.CommandContext(ctx, "node", "--test", "--test-name-pattern",
-		"^exec jobs history retries", "testdata/composer-bang.test.cjs").CombinedOutput()
-	if err != nil {
-		t.Fatalf("Chromium exec jobs retry: %v\n%s", err, out)
-	}
+		pattern, "testdata/composer-bang.test.cjs").CombinedOutput()
 	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium composer history: %v", err)
+	}
+	if marker != "" && !strings.Contains(string(out), marker) {
+		t.Fatalf("selected composer history scenario did not run: missing marker %q", marker)
+	}
 }
 
 // TestComposerExecBrowser drives the composer's `!` commands in Chromium

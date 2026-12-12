@@ -328,6 +328,14 @@ class LauncherProxyBase(unittest.TestCase):
         patcher = mock.patch.object(subprocess, "run", side_effect=self.fake_starter)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Keep proxy tests focused on coordination; protocol/process ownership
+        # has its own real-child tests.
+        def starter(argv, env, budget, os_name, release):
+            release()
+            return subprocess.run(argv, env=env, timeout=budget), mock.Mock(poll=lambda: 0)
+        patcher = mock.patch.object(self.launcher, "run_daemon_starter", side_effect=starter)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         # host_os/host_arch otherwise ask platform, which may invoke cmd /c ver.
         for name, value in (("host_os", "windows" if os.name == "nt" else "linux"), ("host_arch", "amd64")):
             patcher = mock.patch.object(self.launcher, name, return_value=value)

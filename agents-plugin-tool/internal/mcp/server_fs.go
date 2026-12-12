@@ -12,12 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsbufio"
+	"github.com/kang-sw/devenv/internal/wsclaudeimport"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -100,6 +102,14 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			grepRoot = eval
 		}
 	}
+	var importDenied func(string) bool
+	if name == "fs.read" || name == "fs.grep" {
+		key, _ := args["session_key"].(string)
+		importDenied = s.fsImportDenied(key)
+		if importDenied(path) {
+			return toolTextResponse(id, "", errors.New("session-private import files are protected"))
+		}
+	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
 		if _, err := compileFSBasenameMatcher(glob); err != nil {
@@ -140,10 +150,10 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			}
 		}
 		if !advanced {
-			text, err = fsGrep(grepRoot, path, pattern, glob)
+			text, err = fsGrep(grepRoot, path, pattern, glob, fsGrepOptions{denied: importDenied, allowGitSearch: s.toolAllowed(gitSearchTool)})
 			break
 		}
-		o := fsGrepOptions{}
+		o := fsGrepOptions{denied: importDenied}
 		o.mode, _ = args["mode"].(string)
 		o.insensitive, _ = args["case_insensitive"].(bool)
 		o.literal, _ = args["literal"].(bool)
@@ -161,7 +171,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 		}
 		if err == nil {
 			o.before, o.after, o.offset, o.limit = values[0], values[1], values[2], values[3]
-			text, err = fsGrepWithOptions(grepRoot, path, pattern, glob, o)
+			text, err = fsGrepWithOptions(grepRoot, path, pattern, glob, o, s.toolAllowed(gitSearchTool))
 		}
 	case "fs.glob":
 		pattern, _ := args["pattern"].(string)
@@ -175,7 +185,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			var limit int
 			limit, err = exactIntegerArgument(args, "limit", 200)
 			if err == nil {
-				text, err = fsGlob(path, pattern, respectIgnore, offset, limit, args["format"] == "json")
+				text, err = fsGlob(path, pattern, respectIgnore, offset, limit, args["format"] == "json", s.toolAllowed(gitSearchTool))
 			}
 		}
 	case "fs.list":
@@ -191,6 +201,71 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
 	return toolTextResponse(id, text, nil)
+}
+
+// fsImportDenied scopes immutable import artifacts to their owning session.
+// Ordinary paths do no filesystem work here. An ordinary-named symlink outside
+// stateDir is consequently outside this defense-in-depth guard; native reads
+// are outside the MCP boundary as well.
+func (s *Server) fsImportDenied(key string) func(string) bool {
+	state, err := s.dashboard.stateDir()
+	if err != nil || state == "" {
+		return func(string) bool { return false }
+	}
+	compare := func(path string) string {
+		path = filepath.Clean(path)
+		if runtime.GOOS == "windows" {
+			path = strings.ToLower(path)
+		}
+		return path
+	}
+	state = filepath.Clean(state)
+	literalState := compare(state)
+	owner := ""
+	if key != "" {
+		owner = compare(s.mailboxReplyID(key))
+	}
+	under := func(path, base string) bool {
+		return path == base || strings.HasPrefix(path, base+string(filepath.Separator))
+	}
+	denied := func(path, base string) bool {
+		if under(path, filepath.Join(base, wsclaudeimport.StagingDirName)) {
+			return true
+		}
+		sessions := filepath.Join(base, "sessions")
+		if !under(path, sessions) {
+			return false
+		}
+		rel, err := filepath.Rel(sessions, path)
+		if err != nil {
+			return false
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		return len(parts) == 2 && wsclaudeimport.IsImportFileName(parts[1]) &&
+			(owner == "" || parts[0] != owner)
+	}
+	var canonicalState string
+	return func(path string) bool {
+		path = filepath.Clean(path)
+		name := compare(filepath.Base(path))
+		literal := compare(path)
+		if !wsclaudeimport.IsImportFileName(name) && !under(literal, literalState) {
+			return false
+		}
+		if denied(literal, literalState) {
+			return true
+		}
+		if canonicalState == "" {
+			canonicalState = literalState
+			if real, err := filepath.EvalSymlinks(state); err == nil {
+				canonicalState = compare(real)
+			}
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			return denied(compare(real), canonicalState)
+		}
+		return false
+	}
 }
 
 // fsResolvePath resolves path: beneath root when relative, as given when
@@ -620,7 +695,7 @@ func fsDisplayPath(root, path string) string {
 // path:line:text with one-based line numbers. A directory walk (fsWalk)
 // skips .git directories, symlinked directories and binary files, and
 // stops at the scan caps: entries visited, files opened, bytes read.
-func fsGrep(root, path, pattern, glob string) (string, error) {
+func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string, error) {
 	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
@@ -644,6 +719,11 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 	var out fsBudget
 	matches, skippedBinary, skippedLarge := 0, 0, 0
 	walk := &fsWalkOptions{respectIgnore: true, protection: protection}
+	allowGitSearch := false
+	if len(options) > 0 {
+		walk.denied = options[0].denied
+		allowGitSearch = options[0].allowGitSearch
+	}
 	stop := ""
 	searchFile := func(file string, size int64) error {
 		if walk.checkTime(file) {
@@ -750,7 +830,7 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		}
 	}
 	if walk.stop != "" {
-		stop = walk.grepNotice(path, true)
+		stop = walk.grepNotice(path, true, allowGitSearch)
 	}
 	if matches == 0 && walk.stop != "" {
 		out.b.WriteString("no matches before the scan stopped.\n")
@@ -809,6 +889,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 	}
 	type directory struct {
 		path  string
+		depth int
 		rules []fsIgnoreRule
 	}
 	var rules []fsIgnoreRule
@@ -822,7 +903,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 			return nil
 		}
 	}
-	queue := []directory{{root, rules}}
+	queue := []directory{{root, 0, rules}}
 	stop := func() error { capped(); return fs.SkipAll }
 	for len(queue) > 0 {
 		if o.checkTime(queue[0].path) {
@@ -879,7 +960,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 					return stop()
 				}
 				p := filepath.Join(dir, e.Name())
-				if protection.DeniesName(p) {
+				if protection.DeniesName(p) || (o.denied != nil && o.denied(p)) {
 					continue
 				}
 				if e.Name() == ".git" && (e.IsDir() || o.directories) {
@@ -889,7 +970,9 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 					continue
 				}
 				if e.IsDir() {
-					queue = append(queue, directory{p, rules})
+					if o.maxDepth == 0 || current.depth+1 < o.maxDepth {
+						queue = append(queue, directory{p, current.depth + 1, rules})
+					}
 					if !o.directories {
 						continue
 					}
@@ -1062,7 +1145,7 @@ type fsGlobEntry struct {
 	Mtime     string `json:"mtime,omitempty"`
 }
 
-func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFormat bool) (string, error) {
+func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFormat bool, allowGitSearch ...bool) (string, error) {
 	if pattern == "" {
 		return "", errors.New("pattern is required")
 	}
@@ -1089,7 +1172,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		return "", fmt.Errorf("%s is not a directory", path)
 	}
 	entries := []fsGlobEntry{}
-	walk := &fsWalkOptions{respectIgnore: respectIgnore, directories: true, protection: protection}
+	walk := &fsWalkOptions{respectIgnore: respectIgnore, directories: true, protection: protection, maxDepth: fsPathPatternMaxDepth(re)}
 	capped := false
 	err = fsWalk(path, protection, func(p string, d fs.DirEntry) error {
 		rel, _ := filepath.Rel(path, p)
@@ -1152,7 +1235,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		result.ScanStopped = true
 		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
 		result.ScanStats = &fsGrepScanStats{walk.bytes, walk.files, walk.entries, walk.reason}
-		result.Notes = []string{walk.grepNotice(path, respectIgnore)}
+		result.Notes = []string{walk.grepNotice(path, respectIgnore, len(allowGitSearch) > 0 && allowGitSearch[0])}
 	}
 	if end < len(entries) {
 		next := end
@@ -1181,12 +1264,14 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		fmt.Fprintf(&out.b, "[truncated: continue with offset=%d]\n", start+shown)
 	}
 	if capped {
-		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.grepNotice(path, respectIgnore))
+		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.grepNotice(path, respectIgnore, len(allowGitSearch) > 0 && allowGitSearch[0]))
 	}
 	return out.b.String(), nil
 }
 
 type fsGrepOptions struct {
+	allowGitSearch                                  bool
+	denied                                          func(string) bool
 	mode                                            string
 	before, after, offset, limit                    int
 	insensitive, literal, respectIgnore, jsonFormat bool
@@ -1219,7 +1304,7 @@ type fsGrepResult struct {
 	ScanStats    *fsGrepScanStats `json:"scan_stats,omitempty"`
 }
 
-func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (string, error) {
+func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowGitSearch ...bool) (string, error) {
 	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
@@ -1261,7 +1346,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 	if err != nil {
 		return "", err
 	}
-	walk := &fsWalkOptions{respectIgnore: o.respectIgnore, protection: protection}
+	walk := &fsWalkOptions{respectIgnore: o.respectIgnore, protection: protection, denied: o.denied}
 	result := fsGrepResult{Root: root, Mode: o.mode}
 	matches := []fsGrepMatch{}
 	files := []fsGrepFile{}
@@ -1435,7 +1520,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		result.ScanStopped = true
 		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
 		result.ScanStats = &fsGrepScanStats{walk.bytes, walk.files, walk.entries, walk.reason}
-		result.Notes = append(result.Notes, walk.grepNotice(path, o.respectIgnore))
+		result.Notes = append(result.Notes, walk.grepNotice(path, o.respectIgnore, len(allowGitSearch) > 0 && allowGitSearch[0]))
 	}
 	if skippedBinary > 0 {
 		result.Notes = append(result.Notes, fmt.Sprintf("%d binary files skipped", skippedBinary))

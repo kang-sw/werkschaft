@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -430,4 +431,27 @@ func TestCompactionWindowlessUsageDrop(t *testing.T) {
 			failf("windowless drop not detected")
 		}
 	})
+}
+
+func TestWorkerOversizedInlinePromptPreservedAtLaunch(t *testing.T) {
+	h := newLeadHarness(t)
+	h.start()
+	h.globalProfile("large-inline", `{"backend":"claude"}`)
+	prompt := strings.Repeat("a", wscompact.WorkerTaskBytes-1) + strings.Repeat("界", 100)
+	worker, err := h.runner.Spawn(SpawnSpec{Profile: "large-inline", Root: h.root, Prompt: prompt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := h.holder(worker.ID)
+	eventually(t, "full initial prompt dispatched", func() bool { return len(h.userInputs(holder)) == 1 })
+	if got := h.userInputs(holder)[0]; got != h.envelope(prompt) {
+		t.Fatalf("launch prompt changed: got %d bytes, want the enveloped %d-byte prompt", len(got), len(prompt))
+	}
+	// Recovery retention is bounded: a UTF-8-safe prefix plus the truncation
+	// marker, never the full oversized launch text.
+	retained := h.record(worker.ID).InitialPrompt
+	kept, marked := strings.CutSuffix(retained, "…")
+	if !marked || len(retained) > wscompact.WorkerTaskBytes || !utf8.ValidString(retained) || kept == "" || !strings.HasPrefix(prompt, kept) {
+		t.Fatalf("invalid retained prefix: %d bytes (marked %v)", len(retained), marked)
+	}
 }

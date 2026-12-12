@@ -143,6 +143,7 @@ merges there; reserve `main` pushes for releases or explicit user request.
 review-track: develop
 release-boundary: present
 rendezvous-backend: canary
+full-suite: ai-docs/manuals/testing.md
 ```
 
 `review-track` is the branch the review sweep tracks (work lands and is
@@ -153,7 +154,8 @@ step, gated by the `lead-ship` release gate: before promoting `develop` to
 since it to be clear. `rendezvous-backend: canary` uses the append-only
 review-ledger canary (no GitHub branch-protection config needed) rather than
 the `platform` backend, matching this project's current
-single-maintainer-serial posture.
+single-maintainer-serial posture. Range review sweeps run that manual's full
+suite in parallel with reviewers and clear only when it passes.
 
 ### Binding Anchor
 
@@ -367,4 +369,4 @@ ai-docs/tickets/.dropped/
      `## Project Orientation` section or the `repo` note layer; a procedure
      goes in `ai-docs/manuals/`; process goes in skills. -->
 
-<!-- Template Version: v0052 -->
+<!-- Template Version: v0053 -->

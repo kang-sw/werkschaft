@@ -39,7 +39,7 @@
     "name": "doc"
   },
   {
-    "description": "Execute plain ES6+ JS with ws tools (no TypeScript). Use ws.blob(\"KEY\") for raw text. Validates syntax, security, visibility and arguments before execution. Trace appears on request, diagnostics or undefined return.",
+    "description": "Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob(\"KEY\"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -661,11 +661,11 @@
     "name": "exec.spawn"
   },
   {
-    "description": "Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.",
+    "description": "Run Bash via cmd. profile enables unlocked/no-sync remote inspection (existing workspace; CPU breaker); writes need authority. Heavy: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.",
     "inputSchema": {
       "properties": {
         "async": {
-          "description": "Return immediately.",
+          "description": "Immediate return.",
           "type": "boolean"
         },
         "cmd": {
@@ -673,30 +673,30 @@
           "type": "string"
         },
         "command": {
-          "description": "Legacy shell line; do not mix forms.",
+          "description": "Legacy; do not mix.",
           "type": "string"
         },
         "cwd": {
-          "description": "Working dir; default root.",
+          "description": "Working dir; root default.",
           "type": "string"
         },
         "env": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Environment overlay.",
+          "description": "Env overlay.",
           "type": "object"
         },
         "lane": {
-          "description": "Remote lane; default \"default\". Requires profile.",
+          "description": "Remote lane; default \"default\"; profile required.",
           "type": "string"
         },
         "max_bytes": {
-          "description": "Output bytes: default 4096, max 65536.",
+          "description": "Bytes: default 4096, max 65536.",
           "type": "integer"
         },
         "profile": {
-          "description": "SSH profile; omit for local.",
+          "description": "SSH profile; local omit.",
           "type": "string"
         },
         "session_key": {
@@ -708,15 +708,15 @@
           "type": "string"
         },
         "stdin": {
-          "description": "Input, then close.",
+          "description": "Input; then close.",
           "type": "string"
         },
         "stdin_open": {
-          "description": "Keep input open; omit stdin.",
+          "description": "Keep open; omit stdin.",
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile.",
+          "description": "Remote seconds 0..3600; 0 disables; profile required.",
           "type": "integer"
         },
         "working_dir": {
@@ -2007,6 +2007,13 @@
           "description": "Maximum commits to return. Defaults to 20 and is capped at 100.",
           "type": "integer"
         },
+        "paths": {
+          "description": "Optional path filters appended after --.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "range": {
           "description": "Optional revision range.",
           "type": "string"
@@ -2301,11 +2308,11 @@
     "name": "git.merge"
   },
   {
-    "description": "Workflow-aware commit of explicit paths.",
+    "description": "Commit explicit paths.",
     "inputSchema": {
       "properties": {
         "ai_context": {
-          "description": "AI Context bullets.",
+          "description": "AI Context list.",
           "items": {
             "type": "string"
           },
@@ -2320,7 +2327,7 @@
           "type": "string"
         },
         "followups": {
-          "description": "Root lead only: ownerless work; IDs in order.",
+          "description": "Root lead only; workers omit/report to lead; ownerless work; IDs in order.",
           "items": {
             "properties": {
               "category": {
@@ -2358,7 +2365,7 @@
           "type": "string"
         },
         "paths": {
-          "description": "Only these paths are staged.",
+          "description": "Stage only these paths.",
           "items": {
             "type": "string"
           },
@@ -2376,7 +2383,7 @@
           "type": "string"
         },
         "title": {
-          "description": "Commit title.",
+          "description": "Title.",
           "type": "string"
         },
         "updated_tickets": {
@@ -4280,14 +4287,14 @@
     "name": "playbook.read"
   },
   {
-    "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer also reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
+    "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer with a non-blank context.plan_stem reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
     "inputSchema": {
       "properties": {
         "context": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Optional template and plan inputs, such as plan_stem.",
+          "description": "Optional template inputs. Optional plan_stem reserves a plan only for a top-level lead rendering delegate-implementer with a non-blank value.",
           "type": "object"
         },
         "name": {
@@ -6183,7 +6190,7 @@
     "name": "agent.spawn"
   },
   {
-    "description": "Spawn a child with an in-memory playbook and one session key. Use playbook.render for plan-reserving or sublead playbooks.",
+    "description": "Spawn a child with an in-memory playbook and one session key. Use playbook.render for sublead playbooks.",
     "inputSchema": {
       "properties": {
         "authority": {

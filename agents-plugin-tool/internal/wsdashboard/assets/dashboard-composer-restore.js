@@ -29,7 +29,24 @@
   // A returned command becomes the composer's selection (see the slash
   // commands section). Only one fits: a second, or one returned while
   // another is selected, comes back as its typed line, with a warning.
-  function restoreHeld(list) {
+  function restoreHeld(list, unsavedMemory) {
+    if (list.some(hasWindowCapture)) {
+      list = restoreWindowCaptureHeld(list, unsavedMemory);
+      if (!list) return false;
+    }
+    if (list.some(hasWindowCapture)) {
+      var slots = new Set(imgs.map(function (p) { return p.id || p.ref || p.name; }));
+      var count = imgs.length + (typeof textFiles !== "undefined" ? textFiles.length : 0);
+      list.forEach(function (res) {
+        (res.images || []).forEach(function (name) { if (!slots.has("ref:" + name) && !imgs.some(function (p) { return p.ref === name; })) { slots.add("ref:" + name); count++; } });
+        var files = typeof stripTextBlocks === "function" ? stripTextBlocks(res.text || "").files : [];
+        (files || []).concat(res.textFiles || []).forEach(function (f) {
+          var ref = f.attachmentName || f.ref, key = "text:" + (ref || f.id);
+          if (!slots.has(key) && !(typeof textFiles !== "undefined" && textFiles.some(function (p) { return ref && p.ref === ref; }))) { slots.add(key); count++; }
+        });
+      });
+      if (count > IMG_MAX) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); return false; }
+    }
     holdSync = true;
     restoringInlineBack = true;
     try { restoreHeldNow(list); } finally { restoringInlineBack = false; holdSync = false; }
@@ -46,6 +63,7 @@
     }
     syncMarkers();
     renderImgs();
+    return true;
   }
   function restoreHeldNow(list) {
     var cmd = null, astext = 0;
@@ -61,7 +79,7 @@
       astext++;
       return { text: "/" + c.name + (c.args ? " " + c.args : "") };
     });
-    var cur = ctext.value.trim(), top = imgSeq, txtTop = typeof txtSeq === "number" ? txtSeq : 0, backs = [], back, restoredSelections = [], backRanges = [];
+    var cur = ctext.value.trim(), top = imgSeq, txtTop = typeof txtSeq === "number" ? txtSeq : 0, backs = [], backOffset = 0, back, restoredSelections = [], backRanges = [];
     // The draft's mentions move with it, past its leading whitespace's trim.
     var lead = ctext.value.length - ctext.value.replace(/^\s+/, "").length;
     // Prepending and trimming are two edits; the generic single-splice matcher
@@ -81,10 +99,23 @@
     list.forEach(function (res) {
       var at = +res.sentAt || 0;
       var names = res.images || [], nums = res.nums || [], renum = {}, offset = top;
+      var captureSlots = returnedWindowCaptureSlots(res).reduce(function (all, block) { return all.concat(block.imageSlots); }, []);
       names.forEach(function (name, i) {
-        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name.replace(/#p[0-9]+$/, ""); })[0];
+        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name.replace(/#p[0-9]+$/, "") || p.id === "ref:" + name; })[0];
         renum[n] = have ? have.n : n + offset;
-        if (!have) imgs.push({ name: name, url: attachSrc(name), data: null, ref: name, n: renum[n] });
+        // A protected journal may supply durable bytes, correlated to this
+        // response's original slot, name and number. Never borrow another image.
+        var materialized = captureSlots.indexOf(i) >= 0 && Array.isArray(res.windowCaptureImages) && res.windowCaptureImages.find(function (p) {
+          return p && p.slot === i && p.ref === name && p.n === n && p.blob instanceof Blob &&
+            p.blob.type === "image/png" && p.blob.size > 0 && p.blob.size <= 10 * 1024 * 1024;
+        });
+        if (have && materialized && !have.blob) {
+          have.url = URL.createObjectURL(materialized.blob);
+          have.id = have.id || "ref:" + name;
+          have.ref = ""; have.blob = materialized.blob; have.data = null;
+        }
+        if (!have) imgs.push(materialized ? { id: "ref:" + name, name: name, url: URL.createObjectURL(materialized.blob), data: null, ref: "", blob: materialized.blob, n: renum[n] }
+          : { name: name, url: attachSrc(name), data: null, ref: name, n: renum[n] });
         top = Math.max(top, renum[n]);
       });
       var strippedTxt = typeof stripTextBlocks === "function" ? stripTextBlocks(res.text || "") : (typeof stripTextRefs === "function" ? Object.assign({ files: [] }, stripTextRefs(res.text || "")) : { text: res.text || "", refs: [], files: [] });
@@ -120,20 +151,34 @@
         return (s || "").replace(new RegExp(TEXT_MARKER, "g"), function (m, k) { return txtRenum[+k] ? textMarker(txtRenum[+k]) : m; });
       };
       var rn = function (s) { return (s || "").replace(new RegExp(MARKER, "g"), function (m, k) { return renum[+k] ? marker(renum[+k]) : m; }); };
-      var split = splitSelectionText(res.inline && inlineEditor() ? res.inline.text : strippedTxt.text), text = rnTxt(rn(split.text));
-      if (res.inline && inlineEditor()) {
-        var offset = backs.join("\n\n").length + (backs.length ? 2 : 0);
-        var rr = window.WsCapsules.shifted(res.inline.text, text, res.inline.capsules || []);
-        rr.forEach(function (r) {
-          if (r.kind === "capture" && r.payload && r.payload.capture) {
-            var c = r.payload.capture;
-            r = Object.assign({}, r, { payload: Object.assign({}, r.payload,
-              { capture: Object.assign({}, c, { image: renum[c.image] || c.image }) }) });
-          }
-          backRanges.push(Object.assign({}, r, { start: r.start + offset, end: r.end + offset }));
+      var originalInline = res.inline && inlineEditor();
+      var split = splitSelectionText(originalInline ? res.inline.text : strippedTxt.text), text = "", rr = [], pos = 0;
+      var sourceRanges = originalInline ? selectionRanges(res.inline.capsules || [], split.cuts || []) : [];
+      if (!originalInline && inlineEditor()) {
+        sourceRanges = returnedWindowCaptureSlots(Object.assign({}, res, { text: split.text })).map(function (block) {
+          var key = "returned-window-" + (res.windowCaptureCancelID ? res.windowCaptureCancelID + "-" + block.start : crypto.randomUUID());
+          return { start: block.start, end: block.end, kind: "capture", id: key, key: key, label: wsT("js.camera.note.title"),
+            payload: { anchor: "[capture:window]", capture: block.capture } };
         });
-        (res.inline.selections || []).forEach(function (s) { restoredSelections.push(s); });
       }
+      var prefixOffset = backOffset + (backs.length ? 2 : 0);
+      // Renumber gaps independently. A single-splice range matcher loses
+      // multiple capsules when surrounding markers change digit width.
+      sourceRanges.forEach(function (r) {
+        text += rnTxt(rn(split.text.slice(pos, r.start)));
+        var anchor = r.kind === "capture" ? r.payload.anchor : rnTxt(rn(split.text.slice(r.start, r.end)));
+        var payload = r.payload && Object.assign({}, r.payload, { anchor: anchor });
+        if (r.kind === "capture" && payload && payload.capture) {
+          var c = payload.capture;
+          payload.capture = Object.assign({}, c, { image: renum[c.image] || c.image });
+        }
+        rr.push(Object.assign({}, r, { start: prefixOffset + text.length, end: prefixOffset + text.length + anchor.length, payload: payload }));
+        text += anchor;
+        pos = r.end;
+      });
+      text += rnTxt(rn(split.text.slice(pos)));
+      backRanges = backRanges.concat(rr);
+      if (originalInline) (res.inline.selections || []).forEach(function (s) { restoredSelections.push(s); });
       split.groups.forEach(function (s) { s.images = s.images.map(function (n) { return renum[n] || n; }); restoredSelections.push(s); });
       (res.chips || []).forEach(function (c) {
         var o = {};
@@ -149,7 +194,7 @@
         : (res.topics || []).map(function (tn) { return { topic: tn.topic, note: rn(tn.note) }; });
       var stray = restoreTopics(topicRestore);
       if (stray.length) text += (text ? "\n\n" : "") + stray.join("\n");
-      if (text) backs.push(text);
+      if (text) { backOffset += (backs.length ? 2 : 0) + text.length; backs.push(text); }
     });
     imgSeq = top;
     if (typeof txtSeq === "number") txtSeq = txtTop;

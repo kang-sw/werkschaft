@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -120,7 +119,8 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	if err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
-	needsBootstrap := prepareLockRemoteAttemptBinary(profile, &opts.Remote)
+	noticeHostedLockSyncDriver(opts, profile)
+	needsBootstrap := prepareLockRemoteAttemptBinary(profile, &opts.Remote, opts.lockRuntime())
 	miss := needsBootstrap
 	deps.CacheMiss = &miss
 	if !needsBootstrap {
@@ -129,7 +129,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 			return code
 		}
 	}
-	_ = os.Remove(lockPlatformFile(profile))
+	_ = os.Remove(lockPlatformFile(profile, opts.lockRuntime()))
 	opts.Remote.Platform = lockPlatformHint{}
 	if err = bootstrapLockRemote(parent, &opts, profile); err != nil {
 		if parent.Err() != nil {
@@ -170,12 +170,6 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if err != nil {
 		return lockError(opts.Stderr, 3, err)
 	}
-	if opts.Executable == "" {
-		opts.Executable, err = os.Executable()
-		if err != nil {
-			return lockError(opts.Stderr, 3, err)
-		}
-	}
 	if opts.Remote.SSHProgram == "" {
 		opts.Remote.SSHProgram = "ssh"
 	}
@@ -183,7 +177,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if deps.Keepalive > 0 {
 		budget = deps.Keepalive
 	}
-	sess, miss, err := dialLockRemoteWorker(parent, remoteWorkerDialRequest{
+	sess, miss, err := dialLockRemoteWorker(parent, remoteWorkerDialRequest{Force: opts.lockRuntime().Force, Dir: opts.lockRuntime().Dir,
 		Profile: profile, DetectedOS: opts.Remote.Platform.OS, Binary: bin, SSHProgram: opts.Remote.SSHProgram, Env: opts.Env,
 		Nonce: nonce, KeepaliveSec: start.KeepaliveSec, Stderr: opts.Stderr,
 		ConnOptions: wslockremote.ConnOptions{Keepalive: budget, Clock: deps.Clock}, OnWorkerStart: deps.Started,
@@ -195,6 +189,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		return lockError(opts.Stderr, 3, err)
 	}
 	defer sess.Close()
+	if force := opts.lockRuntime().Force; force != nil {
+		defer force.register(sess.forceStop)()
+	}
 	c := sess.Conn
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
@@ -221,12 +218,14 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if remoteTelemetryRun(start) {
 		telemetryFactory := deps.Telemetry
 		if telemetryFactory == nil {
-			telemetryFactory = newLockRemoteTelemetryForwarder
+			telemetryFactory = func(profile string) *lockRemoteTelemetryForwarder {
+				return newLockRemoteTelemetryForwarder(profile, opts.lockRuntime())
+			}
 		}
 		telemetry = telemetryFactory(opts.Remote.Profile)
 		defer telemetry.close()
 	}
-	daemonTuner := newLockRemoteTransferTuner(opts.Remote.Profile)
+	daemonTuner := newLockRemoteTransferTuner(opts.Remote.Profile, opts.lockRuntime())
 	tuner := wslockremote.TunerFor(profile.EffectiveCompression(), daemonTuner)
 	router := wslockremote.NewOpenRouter(c)
 	// Continuously drain both output channels, even while sync/fetch is active.
@@ -355,6 +354,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	payloadCode := 0
 	payloadNativeCode := 0
 	payloadEnded := false
+	fetchKnown := false
+	resultRetainedSent := false
 	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
 	result := func() string {
 		if localFailure != nil {
@@ -450,6 +451,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		case result := <-completed:
 			if result.fetch != nil {
 				fetchStatus = *result.fetch
+				fetchKnown = true
 				if fetchStatus.Error != "" {
 					wakes.notice(fetchStatus.Error)
 					lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
@@ -591,8 +593,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				phase = "queued"
 				look := func() string {
-					program, err := wsexec.LookPath("rsync", opts.Env)
-					if err != nil || !wslockremote.RsyncSupportsProtectedArgs(program) {
+					probe := opts.childRuntime().command(parent, "rsync")
+					program, err := probe.Path, probe.Err
+					if err != nil || !wslockremote.RsyncSupportsProtectedArgsEnv(program, opts.Env, opts.lockRuntime().Dir) {
 						return ""
 					}
 					return program
@@ -601,20 +604,24 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					look = deps.LookRsync
 				}
 				rsync := ""
-				if start.Mode != wslockremote.ModeProbe {
+				hostedSync := opts.lockRuntime().HostedInHolder && start.Mode != wslockremote.ModeHold && start.Mode != wslockremote.ModeProbe
+				if !hostedSync && start.Mode != wslockremote.ModeProbe {
 					rsync = look()
 				}
-				driver := profile.EffectiveSyncDriver()
-				if start.Mode == wslockremote.ModeHold || start.Mode == wslockremote.ModeProbe {
-					driver = wslockremote.SyncDriverNone
-				}
-				syncDrivers, err = wslockremote.SelectSyncDriverWithCompression(driver, m, rsync, profile.EffectiveCompression())
+				syncDrivers, err = selectLockRemoteSyncDrivers(profile, start, m, rsync, hostedSync)
 				if err != nil {
 					return lockError(opts.Stderr, 3, err)
 				}
 				start.Transport = syncDrivers[0].Name()
+				if start.Transport == wslockremote.SyncDriverRsync && opts.Executable == "" {
+					return lockError(opts.Stderr, 3, errors.New("rsync transport requires an explicit runtime bridge executable"))
+				}
 				if wslockremote.HasFeature(m.Features, wslockremote.FeatureLaneFallback) {
 					start.Features = append(start.Features, wslockremote.FeatureLaneFallback)
+				}
+				if start.Mode == "" || start.Mode == wslockremote.ModeRun {
+					start.Features = append(start.Features, wslockremote.FeatureResultRetained)
+					resultRetainedSent = true
 				}
 				if remoteTelemetryRun(start) {
 					start.Features = append(start.Features, wslockremote.FeatureTelemetry)
@@ -653,6 +660,23 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				return lockError(opts.Stderr, code, fmt.Errorf("remote worker %v: %s", m.Code, m.Text))
 			case wslockremote.ControlState:
+				if m.State == wslockremote.StateResultRetained {
+					native, portable, ok := parseRemoteExitCode(m.Code)
+					if !resultRetainedSent || (start.Mode != "" && start.Mode != wslockremote.ModeRun) ||
+						phase != "fetching" || !payloadEnded || !fetchKnown || !ok ||
+						int(native) != payloadNativeCode || portable != payloadCode ||
+						!wslock.ValidOutcome(m.Outcome) || m.Outcome != remoteOutcome {
+						return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote state %q after %q", m.State, phase))
+					}
+					emitGuardNoticeOnce(m)
+					wakes.fetch(fetchStatus)
+					wakes.result(remoteOutcome, payloadNativeCode, "")
+					// This is controller completion, not cleanup proof: retain the
+					// ControlState type while publishing the existing terminal event.
+					m.State = "released"
+					wakes.remote("released", m)
+					return payloadCode
+				}
 				valid := m.State == "running" && phase == "queued" && start.Mode == wslockremote.ModeProbe ||
 					m.State == "held" && phase == "queued" && start.Mode == wslockremote.ModeHold ||
 					m.State == "queued" && phase == "queued" ||
@@ -849,6 +873,23 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			}
 		}
 	}
+}
+
+func noticeHostedLockSyncDriver(opts lockControllerOptions, profile wslockremote.Profile) {
+	if !opts.lockRuntime().HostedInHolder || opts.Remote.Hold || opts.Remote.Probe || profile.SyncDriver == "" || profile.SyncDriver == wslockremote.SyncDriverTar {
+		return
+	}
+	fmt.Fprintf(opts.Stderr, "ws-mcp lock: notice: hosted lock runs use the tar sync transport; profile sync_driver %q applies to the CLI\n", profile.SyncDriver)
+}
+
+func selectLockRemoteSyncDrivers(profile wslockremote.Profile, start wslockremote.Control, hello wslockremote.Control, rsync string, hosted bool) ([]wslockremote.SyncDriver, error) {
+	driver := profile.EffectiveSyncDriver()
+	if start.Mode == wslockremote.ModeHold || start.Mode == wslockremote.ModeProbe {
+		driver = wslockremote.SyncDriverNone
+	} else if hosted {
+		driver = wslockremote.SyncDriverTar
+	}
+	return wslockremote.SelectSyncDriverWithCompression(driver, hello, rsync, profile.EffectiveCompression())
 }
 
 func lockRemoteNeedsWave2aOptions(s wslockremote.Control) bool {

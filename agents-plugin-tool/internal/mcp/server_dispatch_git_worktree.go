@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -62,7 +61,7 @@ func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) re
 		// control bytes inflate up to 6x when encoded) until the compact
 		// result encoding fits; a JSON string is strictly smaller than that
 		// encoding, so the text branch is bounded by the same call. The
-		// truncated fields point the caller at paths or mode="stat".
+		// truncation notice suggests alternatives based on mode and path count.
 		result = wsgit.TruncateDiffResult(result)
 	}
 	if wantsJSON(args) {
@@ -78,7 +77,8 @@ func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) res
 	}
 	rangeValue, _ := args["range"].(string)
 	includeBody, _ := args["include_body"].(bool)
-	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody})
+	paths := stringList(args["paths"])
+	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody, Paths: paths})
 	if err == nil {
 		shas := make([]string, 0, len(result.Commits))
 		for _, c := range result.Commits {
@@ -115,6 +115,20 @@ func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]any) response {
+	for _, name := range []string{"paths", "kinds"} {
+		value, present := args[name]
+		if err := typedArrayRejection(name, value, present); err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		if items, ok := value.([]any); ok {
+			for _, item := range items {
+				if _, ok := item.(string); !ok {
+					return toolTextResponse(id, "", fmt.Errorf("%s must be an array of strings; got %s element", name, jsonValueTypeName(item)))
+				}
+			}
+		}
+	}
+
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -257,13 +271,6 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 		return toolTextResponse(id, "", err)
 	}
 	targetBranch, _ := args["target_branch"].(string)
-	unlock, err := wsgit.LockGitTransactionWithMeta(ctx, s.gitRunner(), entry.root, wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch})
-	if err != nil {
-		return toolTextResponse(id, "", err)
-	}
-	var releaseOnce sync.Once
-	releaseRepoTx := func() { releaseOnce.Do(unlock) }
-	defer releaseRepoTx()
 	base, _ := args["base"].(string)
 	if strings.TrimSpace(base) == "" {
 		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: base is required"))
@@ -297,7 +304,7 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 		wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(mintPath)
 		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: mintScope, parent: key})
 		return resolved.key, err
-	}, worktreeAcquireOptions{ReleaseRepoTx: releaseRepoTx, PoolLockMeta: wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch}, InspectOccupancy: s.inspectWorktreeAcquireOccupancy, FenceExec: s.worktreeAcquireExecFence, ActiveExecJobs: s.worktreeActiveExecJobs})
+	}, worktreeAcquireOptions{PoolLockMeta: wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch}, InspectOccupancy: s.inspectWorktreeAcquireOccupancy, FenceExec: s.worktreeAcquireExecFence, ActiveExecJobs: s.worktreeActiveExecJobs})
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -361,7 +368,9 @@ func (s *Server) handleWorktreeRelease(ctx context.Context, id json.RawMessage, 
 		}
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), callerEntry.root, poolRV.Value)
-	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
+	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: func(ctx context.Context, target string) error {
+		return s.closeOwnedIdleWorktreeChildren(ctx, target, key)
+	}, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
 	defer wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(path)
 	result, err := releaseWorktreeAs(ctx, s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
 	if err != nil {
@@ -424,7 +433,7 @@ func (s *Server) handleWorktreeRemove(id json.RawMessage, args map[string]any) r
 	return toolTextResponse(id, result.text(), nil)
 }
 
-const worktreeListTimeout = 30 * time.Second
+const worktreeListTimeout = 90 * time.Second
 
 func (s *Server) handleWorktreeList(ctx context.Context, id json.RawMessage, args map[string]any) response {
 	ctx, cancel := context.WithTimeout(ctx, worktreeListTimeout)
@@ -523,7 +532,7 @@ func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	if followupsPresent {
+	if followupsPresent && len(followups) > 0 {
 		if err := s.requireRootLeadForFollowups(args); err != nil {
 			return toolTextResponse(id, "", err)
 		}

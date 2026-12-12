@@ -124,6 +124,8 @@ func TestFileWriteToolsResolveWorkingDirectoryAndRefuseUnrecordedCalls(t *testin
 }
 
 func TestScopedFileToolsLeaveExternalHardLinkUnchanged(t *testing.T) {
+	isolateFSProviderEnv(t)
+	t.Setenv(wsstate.EnvCacheHome, t.TempDir())
 	for _, tc := range []struct {
 		tool string
 		args map[string]any

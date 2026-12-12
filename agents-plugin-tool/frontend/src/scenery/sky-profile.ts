@@ -2,7 +2,7 @@ import { LAYERS, SHADOW_EXTENT_M, SHADOW_TEX_SIZE, NOISE_SIZE } from './sky-shad
 import type { SkyLayer } from './sky-shaders-contract.ts';
 
 const DEG = Math.PI / 180;
-export const TARGETS_PER_UNIT = 3; // A, B, S RGBA8 render targets per active layer/shadow unit
+export const TARGETS_PER_UNIT = 3; // A, B, S render targets per active layer/shadow unit
 const BYTES_PER_RGBA8 = 4;
 
 export type SkyTier = 1 | 2;
@@ -42,6 +42,7 @@ export interface SkyVramBreakdown {
   readonly layerBytes: readonly [number, number, number, number];
   readonly shadowBytes: number;
   readonly noiseBytes: number;
+  readonly atmosphereBytes: number;
   readonly totalBytes: number;
   readonly totalMiB: number;
 }
@@ -72,7 +73,7 @@ function cloneLayer(layer: SkyLayer, scale = 1): SkyLayer {
 export const FULL_SKY_PROFILE: SkyQualityProfile = {
   id: 'full',
   tier: 1,
-  ambientTilesPerSec: {slow: 24, normal: 48},
+  ambientTilesPerSec: {slow: 100, normal: 120},
   layers: LAYERS.map(layer => cloneLayer(layer, 1)),
   shadowSize: SHADOW_TEX_SIZE,
   shadowExtentM: SHADOW_EXTENT_M,
@@ -88,6 +89,8 @@ export const FULL_SKY_PROFILE: SkyQualityProfile = {
 export const FULL_SKY_PROFILE_2X: SkyQualityProfile = {
   ...FULL_SKY_PROFILE,
   tier: 2,
+  ambientTilesPerSec: {slow: 224, normal: 272},
+  burstTiles: 9,
   layers: LAYERS.map((layer, i) => cloneLayer(layer, i === 1 || i === 2 ? 2 : 1)),
   maxDpr: 1.5,
   maxBackingPixels: 4_000_000,
@@ -96,7 +99,7 @@ export const FULL_SKY_PROFILE_2X: SkyQualityProfile = {
 export const RAIL_COMPACT_SKY_PROFILE: SkyQualityProfile = {
   id: 'rail-compact',
   tier: 1,
-  ambientTilesPerSec: {slow: 12, normal: 24},
+  ambientTilesPerSec: {slow: 25, normal: 30},
   layers: LAYERS.map(layer => cloneLayer(layer, 0.5)),
   shadowSize: Math.max(64, Math.round(SHADOW_TEX_SIZE * 0.5)),
   shadowExtentM: SHADOW_EXTENT_M,
@@ -146,6 +149,8 @@ export function estimateNoise3DBytes(noiseSize: number): number {
 export function estimateSkyVramBytes(
   profile: SkyQualityProfileId | SkyQualityProfile,
   enabledLayers?: readonly SkyLayerName[],
+  halfFloat: readonly boolean[] = [true, true, false, true],
+  airHalfFloat = true,
 ): SkyVramBreakdown {
   const base = typeof profile === 'string'
     ? (SKY_QUALITY_PROFILES[profile] ?? FULL_SKY_PROFILE)
@@ -156,17 +161,19 @@ export function estimateSkyVramBytes(
     if (i === 2 || !enabledMask[i]) continue;
     const L = base.layers[i];
     if (!L) continue;
-    layerBytes[i] = L.w * L.h * BYTES_PER_RGBA8 * TARGETS_PER_UNIT;
+    layerBytes[i] = L.w * L.h * (halfFloat[i] ? 8 : BYTES_PER_RGBA8) * TARGETS_PER_UNIT;
   }
   const shadowBytes = enabledMask[4]
     ? base.shadowSize * base.shadowSize * BYTES_PER_RGBA8 * TARGETS_PER_UNIT
     : 0;
   const noiseBytes = estimateNoise3DBytes(base.noiseSize);
-  const totalBytes = layerBytes[0] + layerBytes[1] + layerBytes[2] + layerBytes[3] + shadowBytes + noiseBytes;
+  const atmosphereBytes = (128 * 48 + 32 * 16 + 2 * 192 * 128) * (airHalfFloat ? 8 : 4);
+  const totalBytes = atmosphereBytes + 8 /* solid fallbacks */ + layerBytes[0] + layerBytes[1] + layerBytes[2] + layerBytes[3] + shadowBytes + noiseBytes;
   return {
     layerBytes,
     shadowBytes,
     noiseBytes,
+    atmosphereBytes,
     totalBytes,
     totalMiB: totalBytes / (1024 * 1024),
   };

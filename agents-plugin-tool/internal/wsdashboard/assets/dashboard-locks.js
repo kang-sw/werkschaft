@@ -213,7 +213,7 @@
     if (filter === "fail" && !(kind === "history" && (o === "fail" || o === "timeout"))) return false;
     q = (q || "").trim().toLowerCase();
     if (!q) return true;
-    var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.lane, it.requested_lane, it.notice, it.reason, it.priority === "user" ? "user" : "", it.exclusive ? "exclusive" : "", it.job_breakaway ? "breakaway" : "", it.exit_code != null ? "exit " + it.exit_code : ""];
+    var parts = [hostName || it.host_id, it.command, it.short_label, it.cwd, it.slot, it.lane, it.requested_lane, it.profile, it.call_reason, it.notice, it.reason, it.priority === "user" ? "user" : "", it.exclusive ? "exclusive" : "", it.job_breakaway ? "breakaway" : "", it.exit_code != null ? "exit " + it.exit_code : ""];
     if (kind !== "history") parts.push(it.session_address);
     var sp = it.session_path;
     if (sp) parts.push(sp.root_dir, sp.branch, sp.worktree, sp.lead_label, (sp.subagents || []).join("\n"));
@@ -225,7 +225,8 @@
     return it.suspected ? "suspect" : it.state || "running";
   }
   function lkHostQueued(v, hostId) {
-    return (v && v.queued || []).filter(function (q) { return q.host_id === hostId; }).sort(function (a, b) {
+    var h = (v && v.hosts || []).filter(function (x) { return x.id === hostId; })[0];
+    return (v && v.queued || []).filter(function (q) { return h && h.aliases ? h.aliases.indexOf(q.host_id) >= 0 : q.host_id === hostId; }).sort(function (a, b) {
       return (a.queue_position || 0) - (b.queue_position || 0) || (a.enqueued_at || 0) - (b.enqueued_at || 0);
     });
   }
@@ -317,7 +318,7 @@
   }
   function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
   // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
-  var LK_SERIES_MS = 86400000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkSeriesSources = {}, lkCollectedMetrics = null;
+  var LK_SERIES_MS = 86400000, lkSeries = Object.create(null), lkSeriesCache = new WeakMap(), lkSeriesSources = Object.create(null), lkCollectedMetrics = null;
   function lkSeriesStep() {
     var step = lkNum(lk.metrics && lk.metrics.step_ms);
     return step > 0 ? step : lk.mWindow === "24h" ? 120000 : lk.mWindow === "6h" ? 30000 : 5000;
@@ -338,7 +339,9 @@
   }
   function lkSeriesCollect() {
     if (!lk.open || document.hidden) return;
-    var now = Date.now(), hosts = lk.metrics && lk.metrics.hosts || {};
+    var now = Date.now(), rawHosts = lk.metrics && lk.metrics.hosts || {}, hosts = Object.create(null);
+    if (lk.view && window.WsLockPool) lk.view.hosts.forEach(function (h) { var m = lkHostM(h.id); if (m) hosts[h.id] = m; });
+    else hosts = rawHosts;
     Object.keys(hosts).forEach(function (id) {
       var m = hosts[id], ring = lkSeries[id] || [];
       if (Array.isArray(m.series)) {
@@ -357,7 +360,7 @@
         } else if (!stamp || stamp.length !== source.length || stamp.tail !== JSON.stringify(source[source.length - 1])) ring = source.slice();
         lkSeriesSources[id] = { first: first, last: last, length: source.length, tail: JSON.stringify(source[source.length - 1]) };
       }
-      else if ((id === "local" || (lk.view && lk.view.active || []).some(function (j) { return j.host_id === id; })) && (m.status || "ok") === "ok" && lkNum(m.cpu_pct) != null) {
+      else if ((id === "local" || (lk.view && lk.view.active || []).some(function (j) { var h = lk.view.hosts.filter(function (x) { return x.id === id; })[0]; return h && h.aliases ? h.aliases.indexOf(j.host_id) >= 0 : j.host_id === id; })) && (m.status || "ok") === "ok" && lkNum(m.cpu_pct) != null) {
         var ts = Date.parse(m.sampled_at) || now;
         if (!ring.length || ts > ring[ring.length - 1].ts) ring.push({ ts: ts, cpu_pct: m.cpu_pct, mem_pct: lkMemPct(m), disk_read_bps: m.disk_read_bps, disk_write_bps: m.disk_write_bps });
       }
@@ -720,7 +723,7 @@
     }).then(function (v) {
       if (!v || !Array.isArray(v.hosts)) throw new Error("bad view");
       ["active", "queued", "history"].forEach(function (k) { if (!Array.isArray(v[k])) v[k] = []; });
-      return v;
+      return window.WsLockPool ? window.WsLockPool.groupLockView(v) : v;
     }).then(null, function (e) {
       return { error: (e && e.message) || "error", summary: {}, hosts: [], active: [], queued: [], history: [] };
     }).then(function (v) {

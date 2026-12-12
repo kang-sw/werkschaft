@@ -267,26 +267,14 @@ function makeConvEnv(pagesByBefore = {}) {
   return { ctx, convo, box, fetched, timers, jumps, jumpOpts };
 }
 
-test('entryJumpFromHash flashes an in-DOM entry and reveals wb-folded turn drawer', async () => {
-  const env = makeConvEnv();
-  const folded = new El('div', 'msg');
-  folded.setAttribute('data-entry', 'e52');
-  folded.setAttribute('data-wb-folded', '1');
-  env.box.appendChild(folded);
-  const turn = new El('details', 'd-turn');
-  turn.setAttribute('data-conv-turn', '1');
-  turn.setAttribute('data-replies', 'e52');
-  const clone = turn.appendChild(new El('div', 'msg'));
-  clone.setAttribute('data-wb-clone', '1');
-  env.box.appendChild(turn);
-
-  const ok = await env.ctx.api.entryJumpFromHash('#entry=e52');
-  assert.equal(ok, true);
-  assert.equal(turn.open, true, 'folded turn drawer opened');
-  assert.equal(clone.classList.contains('conv-entry-flash'), true, 'clone highlighted');
-  assert.equal(clone.scrolled.length, 1);
-  assert.equal(env.jumps.length, 1, 'the target is reached through ConvoScroll.jump');
-  assert.equal(env.fetched.length, 0, 'in-DOM hit makes no history fetch');
+test('entryJumpFromHash flashes the original chronological entry', async () => {
+  const env = makeConvEnv(), row = new El('div', 'msg');
+  row.setAttribute('data-entry', 'e52'); env.box.appendChild(row);
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e52'), true);
+  assert.equal(row.classList.contains('conv-entry-flash'), true);
+  assert.equal(row.scrolled.length, 1);
+  assert.equal(env.jumps.length, 1);
+  assert.equal(env.fetched.length, 0);
 });
 
 test('entryJumpTo paginates history up to 5 pages to find an older entry', async () => {
@@ -323,43 +311,14 @@ test('entryJumpTo stops at 5 pages, shows not-found notice, and preserves visual
   assert.equal(env.jumps.length, 0, 'no jump when not found');
 });
 
-test('entryJumpTo flushes wbFoldSync synchronously for paginated replies and matches partial-window clones by entry key', async () => {
-  let foldCalls = 0;
-  const env = makeConvEnv({
-    e50: { html: ['e40', 'e41'], before: 'e40', end: false }
-  });
-  // Simulate wbOnlyOn() active: turn drawer declares ["e_missing", "e41"] where
-  // only e41 exists in the partial DOM window; wbFoldSync folds e41 on demand.
-  const turn = new El('details', 'd-turn');
-  turn.setAttribute('data-conv-turn', '1');
-  turn.setAttribute('data-replies', 'e_missing e41');
-  const drawer = turn.appendChild(new El('div', 'd-turn-drawer'));
-  drawer.setAttribute('data-conv-turn-drawer', '1');
-  env.box.appendChild(turn);
-
-  let cloned = null;
+test('entryJumpTo reaches the original paginated reply with whiteboard posture enabled', async () => {
+  const env = makeConvEnv({ e50: { html: ['e40', 'e41'], before: 'e40', end: false } });
   env.ctx.wbOnlyOn = () => true;
-  env.ctx.wbFoldSync = () => {
-    foldCalls++;
-    const orig = env.box.querySelector('[data-entry="e41"]');
-    if (orig && orig.getAttribute('data-wb-folded') !== '1') {
-      orig.setAttribute('data-wb-folded', '1');
-      cloned = new El('div', 'msg fromlead', 'e41');
-      cloned.setAttribute('data-wb-clone', '1');
-      cloned.setAttribute('data-wb-clone-entry', 'e41');
-      drawer.appendChild(cloned);
-    }
-  };
-
-  const ok = await env.ctx.api.entryJumpFromHash('#entry=e41');
-  assert.equal(ok, true);
-  assert.equal(foldCalls, 1, 'wbFoldSync flushed synchronously before revealing target');
-  assert.equal(turn.open, true, 'turn drawer opened for newly paginated folded reply');
-  assert.ok(cloned, 'clone created for e41');
-  assert.equal(cloned.classList.contains('conv-entry-flash'), true, 'exact data-wb-clone-entry clone highlighted');
-  assert.equal(cloned.scrolled.length, 1, 'clone scrolled into view');
-  const orig = env.box.querySelector('[data-entry="e41"]');
-  assert.equal(orig.classList.contains('conv-entry-flash'), false, 'hidden original not flashed');
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e41'), true);
+  const row = env.box.querySelector('[data-entry="e41"]');
+  assert.equal(row.classList.contains('conv-entry-flash'), true);
+  assert.equal(row.scrolled.length, 1);
+  assert.equal(env.box.querySelectorAll('[data-wb-clone]').length, 0);
 });
 
 // Session-return scroll travel: a deferred or replayed #entry= jump restores a

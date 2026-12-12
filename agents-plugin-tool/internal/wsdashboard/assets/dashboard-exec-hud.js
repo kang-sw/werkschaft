@@ -2,17 +2,26 @@
 // the composer gap, folded by measurement, with a hover tooltip. The daemon
 // tells the page only that the job set changed (the opaque `execjobs` stream
 // event, a revision); the list itself is read from the localhost-only
-// /s/<id>/exec/jobs route, so commands, directories and output never ride the
-// stream every viewer shares. A daemon without the route never sends the event
-// and a LAN page's read is refused: neither mounts a HUD. The peek, the stop
-// flow and the toast are dashboard-exec-hud-peek.js. Contract 2: the exec chips
+// /s/<id>/exec/changes route (a cursor delta; /exec/jobs for a daemon without
+// it), so commands, directories and output never ride the stream every viewer
+// shares. A daemon without the routes never sends the event and a LAN page's
+// read is refused: neither mounts a HUD. The jobs live in the owner model
+// (xoModel, dashboard-composer-exec.js, over the shared WsExecHudModel): the
+// strip draws its bounded prefix and counts, never the whole history. The peek,
+// the stop flow and the toast are dashboard-exec-hud-peek.js. Contract 2: the exec chips
 // are the lowest-priority element of the strip; the interrupt and subagent
 // badges keep their width and the group below takes only what is left.
-  var xhEnabled = cexecEnabled, xhJobs = [], xhById = Object.create(null), xhAbsent = false, xhFetching = false, xhDirty = false, xhRev = -1, xhSeq = 0;
-  var xhStopping = Object.create(null), xhGroup = null, xhMore = null, xhAgg = null, xhSlots = [], xhShown = [], xhFolded = [], xhSig = "", xhTick = 0, xhFadeTimer = 0;
+  // Without the model bundle (a checkout with no frontend build) there is no HUD.
+  var xhEnabled = cexecEnabled && !!XHM, xhAbsent = false;
+  var xhGroup = null, xhMore = null, xhAgg = null, xhSlots = [], xhSlotById = Object.create(null), xhShown = [], xhFolded = [], xhFoldN = 0, xhSig = "", xhTick = 0, xhFadeTimer = 0;
+  // xhStopReq: the jobs whose stop request this page has in flight (the model
+  // marks them stopping until the answer, whichever list lands meanwhile).
+  var xhStrip = null, xhNow = 0, xhPeekSince = null, xhTipKind = "", xhStopReq = Object.create(null);
   var xhTip = null, xhTipFor = "", xhRo = null, xhDismissed = Object.create(null), xhDismissKey = "ws.xhud.dismissed." + rid, xhHidden = 0, xhActive = "";
   var XH_PIN_MS = 10000, XH_FADE_MS = 12000, XH_NARROW_PX = 320, XH_GAP = 6, XH_MAX_CHIPS = 12;
-  var xhVis = [], xhBuilt = Object.create(null);
+  // xhBuilt: the job lifetimes whose chip has entered (the enter motion plays
+  // once); xhFoldSeen: the fold's drawn values (xhFoldKey).
+  var xhVis = [], xhBuilt = Object.create(null), xhFoldSeen = null;
   var XH_STATE_KEY = { running: "js.xhud.st.running", stopping: "js.xhud.st.stopping", ok: "js.xhud.st.ok", stopped: "js.xhud.st.stopped", lost: "js.xhud.st.lost", nostart: "js.xhud.st.nostart" };
   var XH_SHORT_KEY = { ok: "js.xhud.sh.ok", stopped: "js.xhud.sh.stopped", lost: "js.xhud.sh.lost", nostart: "js.xhud.sh.nostart", stopping: "js.xhud.sh.stopping" };
   function xhEl(tag, cls, text) {
@@ -49,46 +58,31 @@
   // The display state of a job: running, stopping (a stop sent, the daemon has
   // not answered), ok, failed (exit status), stopped, lost, or nostart (the
   // process never started).
-  function xhSt(j) {
-    if (j.state === "running") return xhStopping[j.id] ? "stopping" : "running";
-    if (j.state === "exited") return j.exit_code === 0 && j.signal == null ? "ok" : "failed";
-    if (j.state === "failed") return "nostart";
-    return j.state === "stopped" || j.state === "lost" ? j.state : "failed";
-  }
+  function xhStopFlag(j) { return !!(xoModel && j && xoModel.isStopping(j.id)); }
+  function xhSt(j) { return XHM.displayState(j, xhStopFlag(j)); }
   function xhEnded(j) { var s = xhSt(j); return s !== "running" && s !== "stopping"; }
   // A job that needs a look stays until dismissed: a failure, a lost or never
   // started job, a stop in flight, a user stop whose notice did not land.
-  function xhAttn(j) {
-    var s = xhSt(j);
-    return s === "failed" || s === "lost" || s === "nostart" || s === "stopping" || (s === "stopped" && j.stopped_by_user && j.origin !== "user" && (j.stop_notice === "failed" || j.stop_notice === "closed"));
-  }
+  function xhAttn(j) { return XHM.attention(j, xhStopFlag(j)); }
   // Normally-completed synchronous agent commands disappear from the strip,
   // quiet "ended N" count, and peek list once ended; running, attention,
   // backgrounded/async, and user `!` jobs remain visible.
-  function xhSkipSyncAgent(j) {
-    return xhEnded(j) && !xhAttn(j) && j.origin !== "user" && !j.async;
-  }
+  function xhSkipSyncAgent(j) { return XHM.skipSyncAgent(j, xhStopFlag(j)); }
   function xhEndedAt(j) { return j.ended_at || j.seenEnded || 0; }
-  function xhByStartAsc(a, b) { return (a.started_at || 0) - (b.started_at || 0); }
-  // visible: what the strip may draw now. Timers count from the job's end, so
-  // a job that ended before the page loaded is already past its windows: an ok
-  // job is hidden into the "ended N" chip, a failure is shown.
+  // visible: what the strip may draw now, as the model's strip order keeps it
+  // (attention and the pinned just-ended first, then running by start, then the
+  // fading). Timers count from the job's end, so a job that ended before the
+  // page loaded is already past its windows: an ok job is hidden into the
+  // "ended N" chip, a failure is shown. Only the measurable prefix is returned;
+  // the rest is counts (xhStrip.total, .quiet, .attention, .worst).
   function xhVisible(now) {
-    var vis = [], hid = 0;
-    xhJobs.forEach(function (j) {
-      if (xhDismissed[j.id] || xhSkipSyncAgent(j)) return;
-      if (!xhEnded(j) || xhAttn(j) || now - xhEndedAt(j) < XH_FADE_MS) vis.push(j);
-      else hid++;
-    });
-    xhHidden = hid;
-    function rank(j) { return xhAttn(j) || (xhEnded(j) && now - xhEndedAt(j) < XH_PIN_MS) ? 0 : !xhEnded(j) ? 1 : 2; }
-    vis.forEach(function (j) { j.rank = rank(j); });
-    vis.sort(function (a, b) {
-      if (a.rank !== b.rank) return a.rank - b.rank;
-      if (a.rank === 1) return xhByStartAsc(a, b);
-      return xhEndedAt(b) - xhEndedAt(a);
-    });
-    return vis;
+    xhNow = now;
+    xhStrip = xoModel ? xoModel.strip(now, XH_MAX_CHIPS, 0) : null;
+    xhHidden = xhStrip ? xhStrip.quiet : 0;
+    // The fold follows the model at the drawn count (xhRefold); an open folded
+    // tooltip is redrawn only when one of its values changed.
+    if (xhStrip && xhRefold(now) && xhTip && !xhTip.hidden && xhTipKind && xhTipKind !== "job") xhStrip.refold = true;
+    return xhStrip ? xhStrip.jobs : [];
   }
   function xhOwnerLabel(j) { return j.origin === "user" ? wsT("js.xhud.own.user") : wsT("js.xhud.own.agent"); }
   function xhStateText(j) {
@@ -134,14 +128,9 @@
     if (bd) n.appendChild(xhEl("span", "xbadge " + bd[0], bd[1]));
     return n;
   }
-  function xhWorst(list) {
-    var w = null;
-    list.forEach(function (j) {
-      var s = xhSt(j);
-      if (s === "failed") w = ["fail", "×"]; else if ((s === "lost" || s === "nostart") && (!w || w[0] !== "fail")) w = ["warn", "?"];
-    });
-    return w;
-  }
+  // worst: the corner mark of a folded set, from the model's failure and
+  // warning counts ("fail" or "warn").
+  function xhWorst(w) { return w === "fail" ? ["fail", "×"] : w === "warn" ? ["warn", "?"] : null; }
   function xhBuildChip(j) {
     var slot = xhEl("span", "xslot");
     slot.setAttribute("data-xid", j.id);
@@ -215,39 +204,103 @@
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { xhLayout(); });
     return xhGroup;
   }
-  // render rebuilds the chips when the visible set or any chip's state changed,
-  // else only the elapsed clocks tick. The cost is one pass over the list and
-  // the few chips that fit: a job list of 200 draws no 200 nodes.
-  function xhRender(force) {
-    if (!xhEnabled || xhAbsent) return;
+  // A chip is rebuilt only when what it draws or reads out changed: its state,
+  // label, state text (exit code, signal, a user stop), queue place with its
+  // ETA, notices, start (the elapsed clock), and lock flags. The values stay
+  // apart (xhRender compares them one by one): a command holding a separator
+  // cannot make two chips read alike. Output counters are not among them.
+  function xhChipSig(j) {
+    var st = xhSt(j), q = xhQueueText(j, true);
+    return [j.id, st, j.origin || "", xhCmdHead(j.command), q, q ? "" : xhStateText(j), q || st === "running" ? "" : xhShortText(j),
+      j.lock_priority || "", !!j.lock_exclusive, !!j.lock_job_breakaway, j.stop_notice || "", j.lock_notice || "", j.started_at || 0];
+  }
+  // render patches the chips when the visible prefix or the folded counts
+  // changed, else only the elapsed clocks tick. Chips are keyed by job: a chip
+  // whose job did not change keeps its element (and its focus and hover), a
+  // changed one is replaced in place, and only out-of-place chips move. The
+  // cost is the bounded prefix and the model's counts: a job list of 4000 draws
+  // and walks no 4000 nodes. force rebuilds every chip (a full reset: the same
+  // ID may name a new job). retired: the IDs whose lifetime left the list
+  // (xhOnList): their chips' memory goes, so a newer job under one enters once.
+  function xhRender(force, retired) {
+    if (retired && retired.length) {
+      retired.forEach(function (id) { delete xhBuilt[id]; });
+      xhFoldSeen = null;
+    }
+    if (!xhEnabled || xhAbsent || !xoModel) return;
     var t0 = window.performance && performance.now ? performance.now() : 0;
     var now = Date.now(), vis = xhVisible(now), g = xhGroupEl();
     if (!g) return;
-    var sig = vis.map(function (j) { return j.id + ":" + xhSt(j) + ":" + (j.stop_notice || "") + ":" + xhQueueText(j) + ":" + (j.lock_priority || "") + ":" + (j.lock_exclusive ? 1 : 0) + ":" + (j.lock_notice || "") + ":" + (xhPeekOpen() && xhPeekId() === j.id ? 1 : 0); }).join("|") + "#" + xhHidden;
-    var changed = force || sig !== xhSig;
+    // Drawn values are compared one by one, never joined into one string.
+    function same(a, b) {
+      if (a === b) return true;
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      for (var i = 0; i < a.length; i++) if (!same(a[i], b[i])) return false;
+      return true;
+    }
+    var st = xhStrip, sigs = vis.map(xhChipSig), lead = st.lead;
+    var sig = [sigs, st.total, st.quiet, st.attention, st.worst || "", lead ? lead.id : "", lead ? xhSt(lead) : "", lead ? lead.origin || "" : "", st.first ? st.first.id : ""];
+    var changed = force === true || !same(sig, xhSig);
     if (changed) {
       xhSig = sig;
-      // The rebuild takes the focused chip with it: focus goes back to the same
+      // A replaced chip takes the focus with it: focus goes back to the same
       // chip (or the toolbar's first stop), so the keyboard never falls to the page.
       var held = g.contains(doc.activeElement) ? (doc.activeElement.getAttribute("data-xid") || doc.activeElement.getAttribute("data-xkind") || "") : null;
-      g.textContent = "";
+      var old = xhSlotById, next = Object.create(null), cur, k;
       xhVis = vis;
       // Only as many chips as can ever fit are built; the rest fold by count.
-      xhSlots = vis.slice(0, XH_MAX_CHIPS).map(function (j) { var s = xhBuildChip(j); g.appendChild(s); return { job: j, el: s }; });
-      g.appendChild(xhMore);
-      g.appendChild(xhAgg);
+      xhSlots = vis.map(function (j, i) {
+        var s = old[j.id];
+        if (s && force !== true && same(s.sig, sigs[i])) { s.job = j; delete old[j.id]; }
+        else s = { job: j, el: xhBuildChip(j), sig: sigs[i] };
+        next[j.id] = s;
+        return s;
+      });
+      for (k in old) if (old[k].el.parentNode === g && (!next[k] || next[k].el !== old[k].el)) g.removeChild(old[k].el);
+      xhSlotById = next;
+      cur = g.firstChild;
+      xhSlots.forEach(function (s) { if (s.el === cur) cur = cur.nextSibling; else g.insertBefore(s.el, cur); });
+      if (cur !== xhMore) g.insertBefore(xhMore, cur);
+      if (xhMore.nextSibling !== xhAgg) g.insertBefore(xhAgg, xhMore.nextSibling);
+      xhChipExpanded();
       xhLayout();
-      if (held !== null) {
+      if (held !== null && !g.contains(doc.activeElement)) {
         var back = (held && g.querySelector('.xchip[data-xid="' + held + '"], [data-xkind="' + held + '"]')) || null;
         if (!back || back.hidden || !back.getClientRects().length) back = xhButtons()[0];
         if (back) back.focus();
       }
+      xhTipFollow();
     } else {
+      xhChipExpanded();
       if (xhTickText()) xhLayout();
+      // Only the fold changed under the same chips and counts: its open tooltip follows.
+      if (st.refold) xhTipFollow();
     }
     xhSchedule(vis, now);
     xhPeekSync();
-    if (window.performance && performance.measure && t0) { try { performance.measure("ws.xhud.render", { start: t0, end: performance.now(), detail: { jobs: xhJobs.length, chips: xhSlots.length, rebuilt: changed } }); } catch (e) {} }
+    if (window.performance && performance.measure && t0) { try { performance.measure("ws.xhud.render", { start: t0, end: performance.now(), detail: { jobs: xoModel.size, chips: xhSlots.length, rebuilt: changed } }); } catch (e) {} }
+  }
+  // The open peek's chip says so (aria-expanded): patched in place on the
+  // drawn chips, never a rebuild.
+  function xhChipExpanded() {
+    var open = xhPeekOpen() ? xhPeekId() : "";
+    xhSlots.forEach(function (s) {
+      var b = s.el.firstChild, v = s.job.id === open ? "true" : "false";
+      if (b && b.getAttribute("aria-expanded") !== v) b.setAttribute("aria-expanded", v);
+    });
+  }
+  // A tooltip that is up when the chips change follows them: a job's tooltip
+  // is redrawn on its chip (or hidden with the chip), a folded one is redrawn
+  // with the new fold, so it never describes rows that are gone.
+  function xhTipFollow() {
+    if (!xhTip || xhTip.hidden || !xhTipKind) return;
+    if (xhTipKind === "job") {
+      var s = xhSlotById[xhTipFor], b = s && s.el.firstChild;
+      if (b && !s.el.hidden) xhShowTip("job", xhTipFor, b); else xhHideTip();
+      return;
+    }
+    var a = xhTipKind === "more" ? xhMore : xhAgg;
+    if (a && !a.hidden && !xhGroup.hidden) xhShowTip(xhTipKind, "", a); else xhHideTip();
   }
   function xhTickText() {
     var resized = false;
@@ -256,26 +309,25 @@
       if (n.textContent.length !== next.length) resized = true;
       if (n.textContent !== next) n.textContent = next;
     });
-    (xhTip && !xhTip.hidden ? q("[data-xsince]", xhTip) : []).concat(xhPeekEl && !xhPeekEl.hidden ? q("[data-xsince]", xhPeekEl) : []).forEach(function (n) {
+    // The peek's clock is one known node (its tabs carry none): never a walk of the panel.
+    var more = xhTip && !xhTip.hidden ? q("[data-xsince]", xhTip) : [];
+    if (xhPeekSince && xhPeekSince.isConnected && xhPeekEl && !xhPeekEl.hidden) more.push(xhPeekSince);
+    more.forEach(function (n) {
       var next = xhFmtElapsed(Date.now() - Number(n.getAttribute("data-xsince")));
       if (n.textContent !== next) n.textContent = next;
     });
     return resized;
   }
-  // schedule: a one-second clock while a chip shows elapsed time, and one timer
-  // at the next pin or fade boundary, so an idle page runs neither.
+  // schedule: a one-second clock while a visible job shows elapsed time, and one
+  // timer at the model's next pin or fade boundary, so an idle page runs neither.
   function xhSchedule(vis, now) {
-    var running = vis.some(function (j) { return xhSt(j) === "running"; }) || (xhTip && !xhTip.hidden);
+    var running = !!(xhStrip && xhStrip.ticking) || !!(xhTip && !xhTip.hidden);
     if (running && !xhTick) xhTick = setInterval(function () { if (!doc.hidden) xhRender(false); }, 1000);
     else if (!running && xhTick) { clearInterval(xhTick); xhTick = 0; }
     clearTimeout(xhFadeTimer);
-    var next = 0;
-    xhJobs.forEach(function (j) {
-      if (!xhEnded(j) || xhDismissed[j.id] || xhSkipSyncAgent(j)) return;
-      var at = xhEndedAt(j), cand = [at + XH_PIN_MS, at + XH_FADE_MS];
-      cand.forEach(function (c) { if (c > now && (!next || c < next)) next = c; });
-    });
-    if (next) xhFadeTimer = setTimeout(function () { xhRender(false); }, Math.min(next - now + 30, 30000));
+    xhFadeTimer = 0;
+    var next = xhStrip ? xhStrip.nextDeadline : 0;
+    if (next) xhFadeTimer = setTimeout(function () { xhFadeTimer = 0; xhRender(false); }, Math.min(Math.max(0, next - now) + 30, 30000));
   }
   // layout decides how many chips fit in what is left of the strip. The
   // interrupt badge's slot is reserved even while it is hidden (visibility), and
@@ -308,12 +360,13 @@
   // display:none and a measurement flushes style. Each is set once, at the
   // decision.
   function xhLayoutNow() {
-    var list = xhVis, quiet = !list.length, i;
+    var list = xhVis, st = xhStrip, all = st ? st.total : list.length, quiet = !all, i;
     xhSlots.forEach(function (s) { s.el.hidden = false; });
     if (quiet && !xhHidden) {
       xhMore.hidden = true;
       xhShown = [];
-      xhFolded = [];
+      xhFoldN = 0;
+      xhFoldSet(null);
       xhAgg.classList.remove("compact");
       xhAgg.hidden = true;
       xhGroup.hidden = true;
@@ -331,18 +384,20 @@
       xhAgg.appendChild(xhEl("span", "xst mute", wsT("js.xhud.agg.ended", String(xhHidden))));
       xhAgg.setAttribute("aria-label", wsT("js.xhud.agg.aria", String(xhHidden)));
       xhShown = [];
-      xhFolded = xhJobs.filter(function (j) { return !xhDismissed[j.id] && !xhSkipSyncAgent(j); });
+      // The tooltip's few rows, not the history: the count is xhFoldN.
+      xhFoldN = xhHidden;
+      xhFoldSet(xhFoldKey(xhNow, 0));
     } else {
       // +N is measured as it will be drawn: the widest count it can show (all
       // jobs, three digits included) with the corner badge a failure adds.
       xhMore.hidden = false;
-      xhMore.textContent = "+" + list.length;
-      var attn = xhWorst(list), lead = list.filter(xhAttn)[0] || list.filter(function (j) { return !xhEnded(j); })[0] || list[0];
+      xhMore.textContent = "+" + all;
+      var attn = xhWorst(st.worst), lead = st.lead || list[0];
       xhAgg.className = "xchip xagg";
       xhAgg.appendChild(xhNode(lead));
-      xhAgg.appendChild(xhEl("span", "xn", String(list.length)));
+      xhAgg.appendChild(xhEl("span", "xn", String(all)));
       if (attn) xhAgg.appendChild(xhEl("span", "xst " + attn[0], attn[1]));
-      xhAgg.setAttribute("aria-label", wsT("js.xhud.agg.aria", String(list.length)));
+      xhAgg.setAttribute("aria-label", wsT("js.xhud.agg.aria", String(all)));
     }
     xhAgg.hidden = false;
     // Read phase: the one width snapshot.
@@ -356,7 +411,7 @@
     var n = 0;
     if (!quiet) {
       n = xhSlots.length;
-      var total = function (k) { var sum = 0; for (i = 0; i < k; i++) sum += w[i] + (i ? XH_GAP : 0); if (k < list.length) sum += (k ? XH_GAP : 0) + mw; return sum; };
+      var total = function (k) { var sum = 0; for (i = 0; i < k; i++) sum += w[i] + (i ? XH_GAP : 0); if (k < all) sum += (k ? XH_GAP : 0) + mw; return sum; };
       while (n > 1 && total(n) > avail) n--;
       if (n === 1 && total(1) > avail) n = 0;
       if (narrow) n = 0;
@@ -367,16 +422,12 @@
     // widens).
     if (!quiet) {
       xhShown = list.slice(0, n);
-      xhFolded = list.slice(n);
+      xhFoldN = all - n;
+      xhFoldSet(xhFoldN ? xhFoldKey(xhNow, n) : null);
       xhSlots.forEach(function (s, k) { s.el.hidden = k >= n; });
-      xhMore.hidden = n === 0 || !xhFolded.length;
+      xhMore.hidden = n === 0 || !xhFoldN;
       xhAgg.hidden = n !== 0;
-      if (n > 0 && xhFolded.length) {
-        xhMore.textContent = "+" + xhFolded.length;
-        xhMore.setAttribute("aria-label", wsT("js.xhud.more.aria", String(xhFolded.length)));
-        var at2 = xhWorst(xhFolded);
-        if (at2) xhMore.appendChild(xhEl("span", "xbadge " + at2[0], at2[1]));
-      }
+      if (n > 0 && xhFoldN) xhMoreDraw(xhFoldSeen[1]);
     }
     if (n === 0 && aggW > avail) {
       xhAgg.classList.add("compact");
@@ -384,6 +435,44 @@
     }
     xhGroup.classList.remove("fresh");
     xhRove();
+  }
+  // foldKey: what the fold draws at the drawn count n, as plain values
+  // compared one by one: the folded rows' corner mark (the model's failure and
+  // warning totals past n) and the tooltip's few rows, the first of which is
+  // what a click on +N or the aggregate opens. Output counters are not among
+  // them, so output alone redraws nothing. Bounded: the model's fold totals
+  // and six rows, never the history.
+  function xhFoldKey(now, n) {
+    var key = [n, xoModel.strip(now, 0, n).worst || ""], rows = xoModel.foldedJobs(n, 6);
+    rows.forEach(function (j) { key.push(j.id, j.origin || "", j.command || "", xhSt(j), j.exit_code, j.signal); });
+    return { key: key, jobs: rows };
+  }
+  function xhFoldSet(k) {
+    xhFoldSeen = k ? k.key : null;
+    xhFolded = k ? k.jobs : [];
+  }
+  // refold: the fold follows the model between layouts. A folded job can be
+  // replaced or changed while the strip's counts, lead, first chip and overall
+  // mark stay; its target, corner mark and rows are read again at the drawn
+  // count and written only where a value differs. Nothing is measured: +N is
+  // measured without its corner mark. Returns whether the fold changed.
+  function xhRefold(now) {
+    if (!xhFoldN || !xoModel) return false;
+    var k = xhFoldKey(now, xhShown.length), old = xhFoldSeen, i;
+    if (old && old.length === k.key.length) {
+      for (i = 0; i < old.length && old[i] === k.key[i]; i++);
+      if (i === old.length) return false;
+    }
+    xhFoldSet(k);
+    if (xhMore && !xhMore.hidden && (!old || old[1] !== k.key[1])) xhMoreDraw(k.key[1]);
+    return true;
+  }
+  // moreDraw: +N's count and the corner mark of its folded rows.
+  function xhMoreDraw(worst) {
+    var at = xhWorst(worst);
+    xhMore.textContent = "+" + xhFoldN;
+    xhMore.setAttribute("aria-label", wsT("js.xhud.more.aria", String(xhFoldN)));
+    if (at) xhMore.appendChild(xhEl("span", "xbadge " + at[0], at[1]));
   }
   // The group is a toolbar: one tab stop (the active chip), arrows move.
   function xhButtons() {
@@ -408,9 +497,10 @@
   function xhShowTip(kind, id, anchor) {
     var tip = xhTipEl();
     xhTipFor = id || kind;
+    xhTipKind = kind;
     tip.textContent = "";
     if (kind === "job") {
-      var j = xhById[id];
+      var j = xoModel && xoModel.get(id);
       if (!j) return xhHideTip();
       var head = xhEl("div", "xtt-head");
       head.appendChild(xhNode(j));
@@ -441,7 +531,7 @@
       tip.appendChild(xhEl("div", "xtt-hint", j.origin === "user" ? wsT("js.xhud.tt.hint.user") : wsT("js.xhud.tt.hint.run")));
     } else {
       var list = xhFolded, h2 = xhEl("div", "xtt-head");
-      h2.appendChild(xhEl("span", "xtt-title", kind === "agg" ? wsT("js.xhud.tt.agg", String(list.length)) : wsT("js.xhud.tt.more", String(list.length))));
+      h2.appendChild(xhEl("span", "xtt-title", kind === "agg" ? wsT("js.xhud.tt.agg", String(xhFoldN)) : wsT("js.xhud.tt.more", String(xhFoldN))));
       tip.appendChild(h2);
       var kv2 = xhEl("dl", "xtt-kv");
       list.slice(0, 6).forEach(function (j) {
@@ -471,6 +561,7 @@
   }
   function xhHideTip() {
     xhTipFor = "";
+    xhTipKind = "";
     if (xhTip) xhTip.hidden = true;
     if (xhGroup) q("[aria-describedby]", xhGroup).forEach(function (n) { n.removeAttribute("aria-describedby"); });
   }
@@ -497,7 +588,7 @@
       }
       var c = xhChipOf(e.target);
       if (!c) return;
-      var kind = c.getAttribute("data-xkind"), id2 = kind ? (xhFolded[0] || xhJobs[0] || {}).id : c.getAttribute("data-xid");
+      var kind = c.getAttribute("data-xkind"), id2 = kind ? (xhFolded[0] || (xoModel && xoModel.jobs("list", 0, 1)[0]) || {}).id : c.getAttribute("data-xid");
       if (!id2) return;
       if (xhPeekOpen() && xhPeekId() === id2 && !kind) { xhClosePeek(false); return; }
       xhOpenPeek(id2, kind ? "" : id2);
@@ -516,39 +607,49 @@
     xhDismissed[id] = true;
     xhSaveDismissed();
     xhHideTip();
+    var ch = xoModel ? xoModel.dismiss(id) : [];
     var focusNext = xhGroup && xhGroup.contains(doc.activeElement);
-    xhRender(true);
-    if (focusNext) { var b = xhButtons()[0]; if (b) b.focus(); }
+    xhRender(false);
+    if (ch.length) xhPeekJobsChanged({ reset: false, changed: ch, removed: [] });
+    if (focusNext && !xhGroup.contains(doc.activeElement)) { var b = xhButtons()[0]; if (b) b.focus(); }
   }
   // --- the list ----------------------------------------------------------------
-  // Every read and every stop answer is a snapshot taken between its request and
-  // its response, and answers arrive in any order. Each request takes the next
-  // number when it is issued; a job record carries the number of the request that
-  // produced it, and an answer only replaces a record that is not newer. Two
-  // moves do not wait for the numbers: a job that ended never runs again, and a
-  // job that ended is never shown running again; an answer that says it ended
-  // replaces a running record whatever its number (the issue order is not the
-  // order the daemon took the snapshots in). After a stop or a retry settles, the
-  // list is read again, and that newest list wins.
-  function xhStale(old, job, q) {
-    if (old.state !== "running" && job.state === "running") return true;
-    if (old.state === "running" && job.state !== "running") return false;
-    return (old._q || 0) > q;
+  // The owner model (dashboard-composer-exec.js) reads /exec/changes and calls
+  // xhOnList with the model's update: only changed and removed IDs, so an idle
+  // 304 or an empty delta draws nothing. Stale replies are the model's: every
+  // list, output and stop read is issued a token, and a reply only lands while
+  // its token is current (exec-hud-model.ts).
+  function xhOnList(u) {
+    if (!xhEnabled || xhAbsent || !u) return;
+    if (u.removed.length) xhRetire(u.removed);
+    // A full reset rebuilt every entry: in-flight stops are still in flight.
+    if (u.reset) Object.keys(xhStopReq).forEach(function (id) { xoModel.setStopping(id, true); });
+    if (u.reset || u.changed.length || u.removed.length) {
+      xhRender(u.reset ? true : false, u.removed);
+      xhPeekJobsChanged(u);
+    }
+    xhStopSettle();
   }
-  function xhApplyJobs(jobs, q) {
-    var now = Date.now(), seen = Object.create(null);
-    jobs.forEach(function (j, i) {
-      seen[j.id] = true;
-      var old = xhById[j.id];
-      if (old && xhStale(old, j, q)) { j = jobs[i] = old; } else j._q = q;
-      j.seenEnded = old && old.seenEnded ? old.seenEnded : (j.state !== "running" && !j.ended_at ? now : 0);
-      if (j.state !== "running") delete xhStopping[j.id];
+  // retire forgets what the page held for a job lifetime that left the list:
+  // an eviction, or an ID a newer job reuses (the model then lists it both
+  // removed and changed). Its stop in flight, its dismissal, its chip, and in
+  // the peek its output offsets, confirmation, notice and toast go with it; a
+  // late answer for it finds its marker gone and leaves the new row alone. A
+  // reset lists as removed only the IDs it did not bring back, so the jobs it
+  // kept keep all of this.
+  function xhRetire(ids) {
+    var dis = false;
+    ids.forEach(function (id) {
+      delete xhStopReq[id];
+      if (xhDismissed[id]) { delete xhDismissed[id]; dis = true; }
+      if (xhSlotById[id]) { xhSlotById[id].sig = ""; xhSig = ""; }
     });
-    Object.keys(xhStopping).forEach(function (id) { if (!seen[id]) delete xhStopping[id]; });
-    xhJobs = jobs;
-    xhById = Object.create(null);
-    jobs.forEach(function (j) { xhById[j.id] = j; });
-    if (typeof bangHistOnJobs === "function") bangHistOnJobs(xhJobs);
+    if (dis) xhSaveDismissed();
+    if (typeof xhPeekRetire === "function") xhPeekRetire(ids);
+  }
+  function xhOnAbsent() {
+    xhAbsent = true;
+    xhUnmount();
   }
   // xhGet is a bounded GET: a request that never answers is aborted, so the
   // in-flight flag of its caller is released.
@@ -563,56 +664,26 @@
       return r.json().then(function (b) { return { status: r.status, body: b }; });
     }).then(function (v) { clearTimeout(t); return v; }, function (e) { clearTimeout(t); throw e; });
   }
-  // A list read that fails (a network error, a timeout, a 5xx) keeps the refresh
-  // owed: it is read again after a growing pause, one read in flight, until it
-  // answers. The events that asked for it came once and do not repeat.
-  var xhRetryT = 0, xhRetryMs = 0;
-  function xhRetryLater() {
-    clearTimeout(xhRetryT);
-    xhRetryMs = Math.min(15000, xhRetryMs ? xhRetryMs * 2 : 1000);
-    xhRetryT = setTimeout(function () { xhRetryT = 0; xhFetch(); }, xhRetryMs);
-  }
   function xhFetch() {
-    if (!xhEnabled || xhAbsent) return;
-    if (xhFetching) { xhDirty = true; return; }
-    clearTimeout(xhRetryT);
-    xhRetryT = 0;
-    xhFetching = true;
-    xhDirty = false;
-    var q = ++xhSeq, live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
-    xhGet("/s/" + rid + "/exec/jobs").then(function (x) {
-      if (live && !live()) return null;
-      // A daemon without the route, a LAN viewer and a closed lead all answer
-      // 404: no HUD, and no further reads this page load.
-      if (x.status === 404 || x.status === 403) { xhAbsent = true; return null; }
-      return x.body;
-    }).then(function (res) {
-      if (live && !live()) return;
-      xhFetching = false;
-      if (res && Array.isArray(res.jobs)) {
-        xhRetryMs = 0;
-        xhRev = typeof res.rev === "number" ? res.rev : xhRev;
-        xhApplyJobs(res.jobs, q);
-        xhRender(false);
-        xhPeekJobsChanged();
-        xhStopSettle();
-      } else if (xhAbsent) xhUnmount();
-      if (xhDirty) xhFetch();
-    }, function () {
-      if (live && !live()) return;
-      xhFetching = false;
-      if (xhDirty) xhFetch(); else xhRetryLater();
-    });
+    if (!xhEnabled || xhAbsent || typeof xoRefresh !== "function") return;
+    xoRefresh("hud");
   }
+  // unmount ends the strip for a session that left (a swap) or a list that is
+  // refused (xhOnAbsent): no stop of it is in flight for this page any more, so
+  // a late answer finds its marker gone and shows nothing (xhDoStop).
   function xhUnmount() {
-    clearTimeout(xhRetryT);
-    xhJobs = [];
-    xhById = Object.create(null);
+    clearInterval(xhTick); clearTimeout(xhFadeTimer);
+    xhTick = xhFadeTimer = 0;
+    xhHideTip();
+    xhSlots = []; xhSlotById = Object.create(null); xhVis = []; xhSig = ""; xhStrip = null;
+    xhShown = []; xhFolded = []; xhFoldN = 0; xhFoldSeen = null;
+    xhBuilt = Object.create(null);
+    xhStopReq = Object.create(null);
     if (xhGroup) { xhGroup.hidden = true; xhGroup.textContent = ""; }
     xhPeekDestroy();
   }
   // execWake is the stream's `execjobs` event: the revision moved (or the
-  // stream just connected), so read the list, coalesced to one in flight and
+  // stream just connected), so read the changes, coalesced to one in flight and
   // one queued.
   function execWake(rev) {
     if (!xhEnabled || xhAbsent) return;
@@ -623,15 +694,13 @@
       if (jTok) WsJank.end(jTok);
     }
   }
-  // A swap (dashboard-session-swap.js) ends the old session's HUD: its
-  // jobs, timers and in-flight read (xhSeq) go; the next session's stream
-  // wakes its own read, under its own dismissals.
+  // A swap (dashboard-session-swap.js) ends the old session's HUD: its chips,
+  // timers and stops go (the owner model and its in-flight reads are dropped
+  // by dashboard-composer-exec.js); the next session's stream wakes its own
+  // read, under its own dismissals.
   if (typeof onSessionReset === "function") onSessionReset(function () {
     xhUnmount();
-    clearInterval(xhTick); clearTimeout(xhFadeTimer);
-    xhTick = xhFadeTimer = xhRetryMs = 0; xhSeq++;
-    xhAbsent = xhFetching = xhDirty = false; xhRev = -1; xhSig = "";
-    xhStopping = Object.create(null); xhShown = []; xhFolded = [];
+    xhAbsent = false;
   });
   if (typeof onSessionBoot === "function") onSessionBoot(function () {
     xhDismissKey = "ws.xhud.dismissed." + rid;

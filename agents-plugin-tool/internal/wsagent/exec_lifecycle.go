@@ -429,12 +429,11 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 		return nil
 	}
 	type rawEdge struct {
-		id        string
-		conv      *conv
-		closedRec Record
-		hasClosed bool
-		parentID  string
-		depth     int
+		id       string
+		conv     *conv
+		label    string
+		parentID string
+		depth    int
 	}
 	r.mu.Lock()
 	r.ensureChildrenIndexLocked()
@@ -442,9 +441,8 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 	rootNode := rawEdge{id: rootID}
 	if c := r.convs[rootID]; c != nil {
 		rootNode.conv = c
-	} else if rec, ok := r.closedRecordLocked(rootID); ok {
-		rootNode.closedRec = rec
-		rootNode.hasClosed = true
+	} else {
+		rootNode.label = r.closedExecLabelLocked(rootID)
 	}
 	ordered := []rawEdge{rootNode}
 	for i := 0; i < len(ordered); i++ {
@@ -464,9 +462,8 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 			e := rawEdge{id: cid, parentID: cur.id, depth: cur.depth + 1}
 			if c := r.convs[cid]; c != nil {
 				e.conv = c
-			} else if rec, ok := r.closedRecordLocked(cid); ok {
-				e.closedRec = rec
-				e.hasClosed = true
+			} else {
+				e.label = r.closedExecLabelLocked(cid)
 			}
 			ordered = append(ordered, e)
 		}
@@ -476,11 +473,11 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 	pathByID := make(map[string][]string, len(ordered))
 	out := make([]SubtreeNode, 0, len(ordered))
 	for _, e := range ordered {
-		var label string
+		label := e.label
 		if e.conv != nil {
-			label = e.conv.record().Label
-		} else if e.hasClosed {
-			label = e.closedRec.Label
+			e.conv.mu.Lock()
+			label = e.conv.rec.Label
+			e.conv.mu.Unlock()
 		}
 		if label == "" {
 			label = e.id

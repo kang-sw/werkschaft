@@ -673,6 +673,288 @@
   background: color-mix(in srgb, var(--wb-primary) 12%, transparent);
 }
 
+/* Topic Card Bottom Thread Reply & Mention Bar */
+.wb-treply,
+.wb-treply *,
+.wb-treply *::before,
+.wb-treply *::after {
+  box-sizing: border-box;
+}
+
+.wb-treply {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--wb-line) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-treply[data-treply-open="1"] > .wb-treply-bar {
+  display: none;
+}
+
+.wb-treply-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-treply-trigger {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font: 12.5px/1 var(--wb-sans);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  cursor: text;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.wb-treply-trigger:hover {
+  background: color-mix(in srgb, var(--wb-muted) 72%, var(--wb-fg) 8%);
+  color: var(--wb-fg);
+}
+
+.wb-treply-trigger:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--wb-primary) 75%, transparent);
+  outline-offset: 1px;
+}
+
+.wb-treply-trigger .i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  opacity: .72;
+}
+
+.wb-treply-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-treply[data-treply-has-draft="1"] .wb-treply-trigger {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+
+.wb-treply[data-treply-has-draft="1"] .wb-treply-trigger .i {
+  color: var(--wb-primary);
+  opacity: 1;
+}
+
+.wb-treply[data-treply-has-draft="1"] .wb-treply-trigger:hover {
+  background: color-mix(in srgb, var(--wb-primary) 19%, var(--wb-muted));
+}
+
+/* Topic @ mention button: hidden on standalone whiteboard pages without main chat composer */
+.wb-treply-mention {
+  flex: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font: 700 13px/1 var(--wb-sans);
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.wb-treply-mention:hover {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
+  color: var(--wb-primary);
+}
+
+.wb-treply-mention:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--wb-primary) 75%, transparent);
+  outline-offset: 1px;
+}
+
+/* Expanded inline composer */
+.wb-treply-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-treply-well {
+  border: 0;
+  border-radius: 10px;
+  background: var(--wb-muted);
+  max-height: 220px;
+  overflow-y: auto;
+  transition: outline-color .12s ease;
+}
+
+.wb-treply-well:focus-within {
+  outline: 1.5px solid color-mix(in srgb, var(--wb-primary) 65%, transparent);
+}
+
+.wb-treply-flow {
+  position: relative;
+  padding: 7px 10px 8px;
+  cursor: text;
+}
+
+.wb-treply-input,
+.wb-treply-flow > [contenteditable] {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--wb-fg);
+  font: 13px/21px var(--wb-sans);
+  outline: none;
+  text-indent: 27px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.wb-treply-input {
+  resize: none;
+  overflow: hidden;
+}
+
+.wb-treply-flow > [contenteditable] {
+  white-space: pre-wrap;
+}
+
+.wb-treply-flow > [contenteditable]:focus {
+  outline: none;
+}
+
+.wb-treply-input::placeholder {
+  color: var(--wb-muted-fg);
+  opacity: .78;
+}
+
+.wb-treply-editor[data-no-voice="1"] .wb-treply-mic {
+  display: none;
+}
+
+.wb-treply-editor[data-no-voice="1"] .wb-treply-input,
+.wb-treply-editor[data-no-voice="1"] .wb-treply-flow > [contenteditable] {
+  text-indent: 0;
+}
+
+.wb-treply-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-treply-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-treply-foot .wb-treply-mention {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.wb-treply-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.wb-treply-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  font: 600 11.5px/1 var(--wb-sans);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease, opacity .12s ease;
+}
+
+.wb-treply-btn[hidden] {
+  display: none;
+}
+
+.wb-treply-btn .i {
+  width: 12px;
+  height: 12px;
+}
+
+.wb-treply-clear {
+  width: 26px;
+  padding: 0;
+  color: var(--wb-muted-fg);
+}
+
+.wb-treply-clear:hover {
+  background: color-mix(in srgb, var(--wb-fail, var(--wb-ck-no)) 16%, var(--wb-muted));
+  color: var(--wb-fail, var(--wb-ck-no));
+}
+
+.wb-treply-apply {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
+  color: var(--wb-primary);
+}
+
+.wb-treply-apply:hover {
+  background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-muted));
+}
+
+.wb-treply-send {
+  background: var(--wb-primary);
+  color: var(--wb-on-primary, #fff);
+}
+
+.wb-treply-send:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.wb-treply-send:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+.wb-treply-editor[data-can-send="0"] .wb-treply-send {
+  display: none;
+}
+
+.wb-treply-btn:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--wb-primary) 75%, transparent);
+  outline-offset: 1px;
+}
+
 /* Reduced motion & background window animation pause */
 :root[data-animation-paused] .bpc-pop,
 :root[data-animation-paused] .bpc-mic,

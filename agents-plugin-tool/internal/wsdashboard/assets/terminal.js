@@ -587,6 +587,7 @@
 
   // --- the daemon's list -------------------------------------------------------
   function cardFor(tid) { return cards.list(KIND).filter(function (c) { return c.data.tid === tid; })[0] || null; }
+  var auxiliaryListRead = null;
   function list(done) {
     // Mount, visibility and a drawer/popover can ask concurrently. Share
     // only an in-flight read; a later explicit refresh still reaches the daemon.
@@ -605,6 +606,7 @@
       return r.json();
     }).then(function (v) {
       if (!current()) return;
+      auxiliaryListRead = { value: v, asked: wait.asked };
       folders = v.folders || null;
       finish(null, v);
     }, function (e) { finish(typeof e === "string" ? e : wsT("js.post.unreachable"), null); });
@@ -613,10 +615,10 @@
   // none, at its start time, and drops the cards whose terminal the daemon
   // no longer lists, except viewers that received exit and retain scrollback.
   // A card opened after the list was asked for stays.
-  function reconcile() {
+  function reconcile(saved) {
     var seq = ++listSeq, epoch = sessionEpoch;
     function current() { return sessionActive && epoch === sessionEpoch && seq === listSeq; }
-    list(function (err, v, asked) {
+    function accept(err, v, asked) {
       if (err || !current()) return;
       var jank = window.WsJank, tok = jank ? jank.begin("term", "terminal:reconcile", true) : null;
       var missing = [], at = 0;
@@ -642,7 +644,9 @@
         else if (missingSeq === seq) missingSeq = 0;
       }
       if (missing.length) setTimeout(openMissing, 0);
-    });
+    }
+    if (saved) accept(null, saved.value, saved.asked);
+    else list(accept);
   }
   function record(t) { return { tid: t.id, cwd: t.cwd || "" }; }
   // show opens a card for the terminal t, unless it has one, and shows it.
@@ -843,6 +847,7 @@
     unmount: function () {
       sessionActive = false;
       sessionEpoch++;
+      auxiliaryListRead = false;
       listSeq++;
       missingSeq = 0;
       listWait = null;
@@ -865,7 +870,11 @@
       ui.col = col;
       if (!ui.btn) button();
       if (!ui.btn) return;
-      reconcile();
+      var epoch = sessionEpoch;
+      if (window.wsSessionAfterPaint) window.wsSessionAfterPaint(function () {
+        if (sessionActive && epoch === sessionEpoch) reconcile(auxiliaryListRead);
+      });
+      else reconcile();
       if (visibilityBound) return;
       visibilityBound = true;
       doc.addEventListener("visibilitychange", function () {

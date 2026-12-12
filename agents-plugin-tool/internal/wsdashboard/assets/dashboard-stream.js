@@ -348,6 +348,7 @@
         try { m = JSON.parse(e.data); } catch (x) { return; }
         if (!m || typeof m.event !== "string") return;
         evName = m.event;
+        if (on.message) on.message(m, e.data);
         if (m.event === "ping") { skipCrumb = true; try { ws.send('{"event":"pong"}'); } catch (x) {} return; }
         var fn = on.events && Object.prototype.hasOwnProperty.call(on.events, m.event) && on.events[m.event];
         if (typeof fn === "function") {
@@ -552,7 +553,7 @@
     });
     Object.keys(held).forEach(function (name) { hiddenRegions[name] = held[name]; });
   }
-  function flushRegionApplies() {
+  function flushRegionApplies(paced) {
     // Invalidates an already queued callback, including across hide/show.
     pendingRegionFrame++;
     pendingRegionScheduled = false;
@@ -562,19 +563,27 @@
     }
     if (pageHidden()) { holdPendingRegions(); return; }
     var updates = Array.from(pendingRegions.values());
-    pendingRegions.clear();
+    // Explicit flushes are synchronous barriers (mode, reconnect and DOM
+    // consumers). Ordinary stream bursts install one region per task. Keep
+    // the remainder in this map so hide/reset and reconnect own it as usual.
+    if (paced && updates.length > 1) updates.length = 1;
+    updates.forEach(function (ev) { pendingRegions.delete(ev.name); });
     if (updates.length) applyRegions(updates);
+    if (pendingRegions.size) scheduleRegionApply();
   }
   function queueRegionApply(ev) {
     if (typeof assetsSkewed !== "undefined" && assetsSkewed) return;
     pendingRegions.delete(ev.name);
     pendingRegions.set(ev.name, ev);
+    scheduleRegionApply();
+  }
+  function scheduleRegionApply() {
     if (pendingRegionScheduled) return;
     pendingRegionScheduled = true;
     var token = ++pendingRegionFrame;
     sessionRaf(function () {
       if (pendingRegionFrame !== token) return;
-      flushRegionApplies();
+      flushRegionApplies(true);
     });
   }
   function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
@@ -887,12 +896,40 @@
     if (shell || (!framed && mode !== "index")) rowNames.push("rail");
     if (!shell && !worktree && mode !== "index") rowNames.push("tree", "entries", "panels");
     var resume = streamInputReconnect(heldHashes, rowNames);
+    // Opt-in structural attribution: no DOM reads, contents or network.
+    // The first opening burst ends at the existing resumed acknowledgement.
+    var attributeOpening = !!window.wsStreamAttribution, firstWire = true, firstRegions = Object.create(null);
+    var advertised = Object.create(null);
+    if (attributeOpening) heldHashes.split(",").forEach(function (v) {
+      var dot = v.indexOf("."); if (dot > 0) advertised[v.slice(0, dot)] = v.slice(dot + 1);
+    });
     if (!withoutBoard && boardHeld) streamInputRecord("board", boardHeld.hash, boardHeld.html, typeof boardHeld.html !== "string");
     var railFirst = true;
     // The shell streams the rail alone; a framed session page streams its
     // session without the rail.
     var path = shell ? "/rail/events" : mode === "index" || worktree ? "/events" : "/s/" + rid + "/events";
     var st = openStream(path + "?h=" + encodeURIComponent(heldHashes) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (typeof boardJsonQuery === "function" ? boardJsonQuery(withoutBoard) : "") + "&rowdelta=2" + (resume.length ? "&rowresume=" + resume.join(",") : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
+      message: function (m, raw) {
+        if (!attributeOpening || !current() || typeof WsJank === "undefined" || !WsJank) return;
+        var ev = m.data || {}, name = m.event === "region" ? ev.name :
+          /^(tree|entry|panel|rail)-rows$/.test(m.event) ? ({ "entry-rows": "entries", "panel-rows": "panels" }[m.event] || m.event.split("-")[0]) :
+          /^board-/.test(m.event) ? "board" : "";
+        if (firstWire || (name && !firstRegions[name]) || m.event === "resumed") {
+          var bytes = typeof TextEncoder === "function" ? new TextEncoder().encode(raw).length : raw.length;
+          WsJank.crumb("stream", { op: firstWire ? "opening-first-wire" : "opening-region", event: m.event,
+            region: name, bytes: bytes, reason: /^board-json-/.test(m.event) ? "board-json" : name ? (advertised[name] === ev.hash ? "held-hash-match" : "held-hash-mismatch") : "control",
+            site: name && resume.indexOf(name) >= 0 ? "rowresume" : "no-rowresume",
+            count: Array.isArray(ev.rows) ? ev.rows.length : 0 });
+          if (name) firstRegions[name] = true;
+        }
+        firstWire = false;
+        if (m.event === "resumed") {
+          (ev.regions || []).forEach(function (regionName) {
+            WsJank.crumb("stream", { op: "opening-resumed", region: regionName, event: "resumed", bytes: 0, reason: "held-hash-match", site: "rowresume" });
+          });
+          attributeOpening = false;
+        }
+      },
       open: function () {
         connected(true);
         if (daemonBridgeEnabled) {

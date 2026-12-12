@@ -26,6 +26,82 @@
       window.setTimeout(function () { if (pending) { cancelSlice(handle); run(); } }, 0);
     } else scheduleSlice(run, { label: 'wb-history:fill-loaded' });
   }
+  function fillBatch(list) {
+    var plans = [], rows = [], items = [];
+    // Closed heights are lower bounds: the expanded cut cannot lie above
+    // the last row discovered here. Cache hits need no disclosure writes.
+    (list || []).forEach(function (h) {
+      var live = h.querySelector('.history-live');
+      if (!live || h._wbHistoryPending.length) return;
+      if (!topicVisible(h, initialSnap)) {
+        h._wbHistoryFilling = true;
+        fillLater(h);
+        return;
+      }
+      var kids = Array.from(live.children), heights = new Map(), lower = 0;
+      for (var j = kids.length - 1; j >= 0 && lower < WINDOW_PX; j--) {
+        var row = kids[j];
+        if (row.matches('.history-gap')) break;
+        if (!row.matches('.timeline-row')) continue;
+        var k = row._wbFoldKey = foldKey(row), c = row._wbFullH;
+        var exact = !k || foldFresh(c, k);
+        var height = k && exact ? c.h : readyHeight(row);
+        if (exact || height === null) heights.set(row, height);
+        else rows.push({ row: row, heights: heights });
+        if (height === null) break;
+        lower += height;
+      }
+      plans.push({ h: h, kids: kids, heights: heights });
+    });
+    var grant = measureGrant(rows.length, false), chosen = rows.slice(0, grant);
+    var measured = foldOpen(chosen.map(function (item) { return item.row; }));
+    try {
+      chosen.forEach(function (item) { item.heights.set(item.row, fullHeight(item.row)); });
+    } finally { foldShut(measured); }
+    plans.forEach(function (plan) {
+      var h = plan.h, kids = plan.kids, heights = plan.heights, acc = 0;
+      for (var i = kids.length - 1; i >= 0; i--) {
+        var n = kids[i];
+        if (n.matches('.history-gap')) {
+          if (acc >= WINDOW_PX) break;
+          // The window resumes past lazy history once its topic, near the
+          // view, has fetched it (a bounded host: one range page, rangeFill).
+          if (lazy(n)) { if (bounded()) { rangeFill(h, n); return; } fillLater(h); break; }
+          var op = { gap: n, direction: 'up', fallback: null, height: acc, row: null };
+          h._wbHistoryPending.push(op);
+          items.push({ h: h, op: op });
+          return;
+        }
+        if (n.matches('.timeline-row')) {
+          if (!heights.has(n)) {
+            h._wbHistoryFilling = true;
+            resume(h);
+            return;
+          }
+          var height = heights.get(n);
+          if (height === null) {
+            // Frame sizing still resumes on resize, but fetched content is readable.
+            // Keep the reservation until that sizing pass can preserve the anchor.
+            if (!h._wbHistoryPending.length && !h.querySelector('.history-gap[data-lazy]')) {
+              h._wbFillPending = false;
+              clearPlaceholder(h, false, true);
+            }
+            return;
+          }
+          acc += height;
+          if (acc >= WINDOW_PX) break;
+        }
+      }
+      h._wbHistoryFilling = false;
+      if (acc > 0 && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, Math.max(h._wbHistoryHeight || 0, acc));
+      if (!h._wbHistoryPending.length && !h.querySelector('.history-gap[data-lazy]')) {
+        h._wbFillPending = false;
+        clearPlaceholder(h, false);
+      }
+    });
+    if (initialOps) Array.prototype.push.apply(initialOps, items);
+    else progressBatch(items);
+  }
   // Each active slice moves at most 32 child nodes. Discovery and the single
   // topic parse stay separate from live admission/geometry.
   function drainHydrateWork(work, budget) {

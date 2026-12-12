@@ -2,6 +2,7 @@
   // transport, visibility and coalescing remain with the region scheduler.
   var boardJsonModule = null, boardJsonCtrl = null, boardJsonInput = null;
   var boardJsonActive = false, boardJsonReady = false, boardJsonBoot = null;
+  var boardJsonReconcileDirty = false;
   var boardJsonRetryPending = false, boardJsonLegacyApply = false, boardJsonFramePending = Object.create(null);
   var boardJsonSlow = true, boardJsonShell = "", boardJsonShellRef = null, boardJsonAppliedShell = "";
   var boardJsonStats = window.__wsBoardJsonStats = { snapshots: 0, deltas: 0, patched: 0, deferred: 0, fallback: 0, slow: 0, rejections: 0, downgrades: 0, inserted: 0, mutations: 0, retries: 0, adopted: 0, slowReasons: { overview: 0, coalesced: 0, missing: 0, virtual: 0, framePending: 0, shell: 0, order: 0, removed: 0, panelVersion: 0, history: 0, projection: 0 } };
@@ -28,7 +29,12 @@
         var pending = host.querySelector(".doc-frame-next");
         return pending ? [pending] : [];
       },
-      onConflictDismissed: function (_, __, result) { boardJsonCount(result); boardJsonRetry(); }
+      onConflictDismissed: function (_, __, result) {
+        boardJsonCount(result);
+        // Dismissal patches synchronously, before the scheduler can count it.
+        if (result.mutations) boardJsonReconcileDirty = true;
+        boardJsonRetry();
+      }
     });
   }
   var boardJsonComposition = null;
@@ -65,7 +71,7 @@
   }
   function boardJsonDowngrade() {
     if (boardJsonActive) boardJsonStats.downgrades++;
-    boardJsonActive = false; boardJsonInput = null; boardJsonSlow = true; boardJsonRetryPending = false;
+    boardJsonActive = false; boardJsonInput = null; boardJsonSlow = true; boardJsonRetryPending = false; boardJsonReconcileDirty = false;
     boardJsonShellRef = null; boardJsonAppliedShell = ""; boardJsonFramePending = Object.create(null);
     if (boardJsonModule) boardJsonCreate();
   }
@@ -139,7 +145,9 @@
   function boardJsonEditorHeld(name, section) {
     var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.isOpen() ? popup.currentTarget() : null;
-    if ((target && target.topic === name) || (editing() && a && section.contains(a))) return true;
+    if ((target && target.topic === name) ||
+        (window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.activeTopic() === name) ||
+        (editing() && a && section.contains(a))) return true;
     return !!(window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) {
       return entry.key.indexOf("mention:") !== 0 && entry.topic === name && entry.text.trim();
     }));
@@ -181,6 +189,7 @@
     if (boardJsonSlow) { boardJsonStats.slow++; return null; }
     return function () {
       var previous = boardRendered, latest = boardLatest, unpatched = Object.create(null);
+      var mutations = 0, shellChanged = boardJsonAppliedShell !== input.shellHTML;
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : previous, input: input } : null;
       boardLatest = { hash: hash, html: input };
       boardImmediate = Object.create(null);
@@ -215,6 +224,7 @@
         }
         var result = boardJsonCtrl.patchTopic(section, name);
         boardJsonCount(result);
+        mutations += result.mutations;
         if (result.status === "fallback") {
           boardJsonStats.slowReasons[section.querySelector(".wb-history") ? "history" : "projection"]++;
           unpatched[name] = true; fallback = true; return;
@@ -246,20 +256,29 @@
         return;
       }
       boardJsonAppliedShell = input.shellHTML;
-      el.setAttribute("data-h", hash);
-      indexFrames();
-      if (window.wbForm) window.wbForm();
-      bindCapsuleNotes(); applySent(true); syncChips();
-      if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+      if (el.getAttribute("data-h") !== hash) el.setAttribute("data-h", hash);
+      // Keep staging and CSR lifecycle bookkeeping even when canonical bytes
+      // produced no DOM changes. Global reconciliation would only dirty style.
+      if (mutations || boardJsonReconcileDirty || shellChanged || Object.keys(boardJsonFramePending).length) {
+        indexFrames();
+        if (window.wbForm) window.wbForm();
+        bindCapsuleNotes(); applySent(true); syncChips();
+        if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+        boardJsonReconcileDirty = false;
+      }
+      boardJsonFramePending = Object.create(null);
       boardRecordPending(); boardPendingBadge(); boardHoldIndicators(); boardApplied();
     };
   }
   function boardJsonApplied(input) {
     if (!boardJsonActive || !input || !input.boardJson) return;
+    boardJsonRetryPending = false; boardJsonReconcileDirty = false;
     boardJsonSlow = false; boardJsonAppliedShell = input.shellHTML; boardJsonFramePending = Object.create(null); boardJsonAdoptAll();
   }
   function boardJsonRetry() {
-    if (!boardJsonActive || !boardJsonInput || pageHidden()) return;
+    // boardPending includes read staging, IME/editor deferrals and conflicts.
+    // A queued retry is a scheduling flag, never evidence of remaining work.
+    if (!boardJsonActive || !boardJsonInput || boardJsonRetryPending || (!Object.keys(boardPending).length && !boardJsonReconcileDirty) || pageHidden()) return;
     boardJsonRetryPending = true;
     queueRegionApply({ name: "board", hash: boardJsonInput.rev, html: boardJsonInput });
   }

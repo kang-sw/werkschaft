@@ -188,9 +188,8 @@ func (r *inlinePlaybookRender) loadPlaybook(name, harness, override string, load
 			return pb, "", "", err
 		}
 		r.webResearchOnly = r.webResearchOnly || name == wsagent.WebResearchPlaybookStem || strings.EqualFold(pb.Meta.TierRole, wsagent.WebResearchTierRole)
-		_, plan := renderPlanStem(name, nil, r.topLevelLead)
-		if plan != "" || strings.EqualFold(strings.TrimSpace(pb.Meta.Role), subleadPlaybookRole) {
-			return pb, "", "", fmt.Errorf("playbook %q reserves a plan or sublead marker; use playbook.render then agent.spawn", name)
+		if strings.EqualFold(strings.TrimSpace(pb.Meta.Role), subleadPlaybookRole) {
+			return pb, "", "", fmt.Errorf("playbook %q is a sublead; use playbook.render then agent.spawn", name)
 		}
 		size = override
 		if size == "" {

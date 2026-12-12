@@ -147,6 +147,8 @@ var allowedCSSOverlaps = map[string]string{
 	"wb-topic-fold dashboard,whiteboard":   "dashboard rotates the shared whiteboard fallback fold icon",
 	"wb-rail dashboard,whiteboard":         "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"wb-stuck dashboard,whiteboard":        "dashboard extends the whiteboard board vocabulary it is inlined after",
+	"wb-treply dashboard,whiteboard":       "dashboard exempts the shared whiteboard topic reply bar from content-visibility and paint containment",
+	"wb-treply-mention dashboard,whiteboard": "dashboard reveals the shared whiteboard topic @ mention button when a chat composer is mounted",
 	"why dashboard,whiteboard":             "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"ws-math-block dashboard,whiteboard":   "dashboard compacts the shared whiteboard display-math block margin inside .wbupdate-panel-body.md",
 	"wstoast dashboard,tracker":            "pre-existing dashboard and tracker overlap (host styles the tracker mount), grandfathered",

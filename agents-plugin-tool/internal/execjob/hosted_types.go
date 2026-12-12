@@ -292,7 +292,7 @@ const (
 	// hostedJobBytes and hostedTotalBytes bound the in-memory output
 	// rings, per job and across jobs.
 	hostedJobBytes   = 1 << 20
-	hostedTotalBytes = 32 << 20
+	hostedTotalBytes = 100 << 20
 	// hostedHolderRing is each job holder's own ring: what a restarted
 	// daemon replays from a running job.
 	hostedHolderRing = 1 << 20
@@ -313,10 +313,13 @@ const (
 	// reclaimed to the base ring at once, so the memory is transient: held
 	// only while the relay lags, and by accounting at most this many bytes.
 	hostedHolderRingCeiling = 66<<20 + 64
-	// HostedMaxJobs bounds the jobs kept (running ones always stay; the
-	// oldest finished ones go first) and HostedListMax one listing.
-	HostedMaxJobs = 200
-	HostedListMax = 50
+	// HostedMaxJobs bounds concurrent active jobs; finished history uses the
+	// resident byte budget and safety ceiling. HostedListMax bounds one listing.
+	HostedMaxJobs          = 200
+	HostedMaxResidentBytes = 100 << 20
+	HostedMaxHistoryJobs   = 4096
+	HostedMinOwnerRetained = 10
+	HostedListMax          = 50
 	// noticeRetryEvery paces the retry of notices that could not be
 	// admitted yet.
 	noticeRetryEvery = time.Minute

@@ -373,7 +373,12 @@
       return;
     }
     if (win.tab === "events") {
-      panel.innerHTML = auRenderLinkedEventsTab(win);
+      panel.innerHTML = win.groupCalls ? '<ul class="au-evlist">' + win.groupCalls.map(function (call) {
+        var summary = call.events.find(function (ev) { return ev.kind === "tool_call"; }) || call.events[0];
+        return '<li><button type="button" class="au-evrow" data-au-group-call="' + auEsc(call.id) + '">' +
+          '<span class="au-evkind">' + auEsc(summary ? summary.subkind || summary.kind : call.id) + '</span>' +
+          '<span class="au-evtitle">' + auEsc(summary ? summary.title || call.id : call.id) + '</span></button></li>';
+      }).join("") + '</ul>' : auRenderLinkedEventsTab(win);
       win.currentPlain = "";
       return;
     }
@@ -558,6 +563,7 @@
   function auLoadCallIntoWindow(win, callId, rowEl) {
     if (!auWindowCurrent(win)) return;
     var reqToken = ++win.reqToken;
+    win.groupCalls = null;
     win.callId = callId;
     win.eventId = "";
     win.inspectEventId = null;
@@ -831,6 +837,8 @@
     win.el.addEventListener("pointerdown", function () { auFocusWindow(win); });
     win.el.addEventListener("focusin", function () { auFocusWindow(win); });
     win.el.addEventListener("click", function (e) {
+      var groupCall = e.target && e.target.closest && e.target.closest("[data-au-group-call]");
+      if (groupCall) { auLoadCallIntoWindow(win, groupCall.getAttribute("data-au-group-call"), null); return; }
       var t = e.target;
       if (t.closest(".au-close")) { auCloseWindow(win); return; }
       if (t.closest(".au-pin")) { auTogglePin(win); return; }
@@ -942,6 +950,7 @@
   function auLoadEventIntoWindow(win, eventId, opts) {
     ++win.reqToken;
     opts = opts || {};
+    win.groupCalls = null;
     win.callId = opts.callId || ""; win.eventId = opts.inspectEventId ? "" : eventId; win.inspectEventId = opts.inspectEventId || null;
     win.activeSummary = opts.summary || null; win.callSummary = opts.callSummary || null;
     win.primaryEventId = opts.primaryEventId || ""; win.resultEventId = opts.resultEventId || ""; win.resultEnvelope = null; win.resultError = null; win.resultLoading = false; win.linkedEvents = opts.linkedEvents || [];
@@ -960,6 +969,54 @@
     if (!callId) return;
     var win = auEnsureWindow("in");
     auLoadCallIntoWindow(win, callId, rowEl);
+    win.el.focus();
+  }
+
+  // Server-emitted ids are authoritative, including continuations after a
+  // mail flush. Never infer a group from a do- prefix in audit history.
+  function auDoGroupSelection(head, events) {
+    var group = head.getAttribute("data-do-group"), ids = new Set(), rows = [];
+    q(".au-do-child[data-do-id]", $("convo")).forEach(function (li) {
+      if (li.getAttribute("data-do-id") !== group) return;
+      var row = li.querySelector(".au-row[data-call]");
+      if (row) { ids.add(row.getAttribute("data-call")); rows.push(li.closest("[data-entry]")); }
+    });
+    var first = rows.find(Boolean), last = rows.filter(Boolean).pop();
+    var before = first && first.previousElementSibling;
+    while (before && !before.hasAttribute("data-at")) before = before.previousElementSibling;
+    var since = (before || first) && (before || first).getAttribute("data-at");
+    var until = last && last.getAttribute("data-at");
+    if (!first) {
+      var entries = q("[data-entry][data-at]", $("convo"));
+      since = entries.length ? entries[entries.length - 1].getAttribute("data-at") : "";
+      until = new Date().toISOString();
+    }
+    var selected = events.filter(function (ev) {
+      return ids.has(ev.call_id) && (ev.kind === "tool_call" || ev.kind === "tool_result") &&
+        since && until && auCmpStrNs(ev.at, since) >= 0 && auCmpStrNs(ev.at, until) <= 0;
+    });
+    return Array.from(ids).map(function (id) {
+      return { id: id, events: selected.filter(function (ev) { return ev.call_id === id; }) };
+    });
+  }
+
+  function auOpenDoGroup(head) {
+    var parent = head.getAttribute("data-do-parent");
+    if (parent) { auOpenCall(parent, head); return; }
+    var st = auHydratedSessions[auSessionRid()];
+    var calls = auDoGroupSelection(head, st ? st.events : []);
+    var win = auEnsureWindow("events");
+    // Invalidate any previous envelope request before displaying cached rows.
+    ++win.reqToken;
+    win.callId = ""; win.eventId = ""; win.inspectEventId = null;
+    win.loading = false; win.errorState = null; win.emptyState = false;
+    win.activeEnvelope = null; win.activeSummary = null; win.callSummary = null;
+    win.resultEnvelope = null; win.resultError = null; win.resultLoading = false;
+    win.toolLabel = "ws/do"; win.tab = "events";
+    win.linkedEvents = calls.flatMap(function (call) { return call.events; });
+    win.groupCalls = calls;
+    auSyncSelectedMarks();
+    auRenderWindowBody(win);
     win.el.focus();
   }
 
@@ -1187,6 +1244,12 @@
   // --- Event delegation on #convo, keyboard scope & layout sync ---
   doc.addEventListener("click", function (e) {
     var t = e.target;
+    var group = t && t.closest ? t.closest(".au-do-head[data-do-group]") : null;
+    if (group && $("convo") && $("convo").contains(group)) {
+      var selection = window.getSelection && window.getSelection();
+      if (selection && !selection.isCollapsed) return;
+      e.preventDefault(); auOpenDoGroup(group); return;
+    }
     var button = t && t.closest ? t.closest(".au-open-call[data-call]") : null;
     var row = button ? button.closest(".au-call-details").querySelector("summary.au-row") :
       (t && t.closest ? t.closest(".au-row[data-call]") : null);
@@ -1201,6 +1264,11 @@
 
   doc.addEventListener("keydown", function (e) {
     var t = e.target;
+    if (!e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        (e.key === "Enter" || e.key === " ") && t && t.matches &&
+        t.matches(".au-do-head[data-do-group]") && t.closest("#convo")) {
+      e.preventDefault(); auOpenDoGroup(t); return;
+    }
     if ((e.key === "Enter" || e.key === " ") && t && t.matches && t.matches(".au-row[data-call]") && t.tagName !== "SUMMARY") {
       e.preventDefault();
       auOpenCall(t.getAttribute("data-call"), t);

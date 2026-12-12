@@ -138,16 +138,36 @@ Paths below are relative to `agents-plugin-tool/`.
 
 ## Commands and lanes
 
-Run from `agents-plugin-tool/`. Prepare embedded inputs with
-`node frontend/build.mjs --install` and
-`python3 scripts/generate-package-assets.py` before module-wide verification.
-Existing frontend verification is `npm run --prefix frontend verify`.
+Run from `agents-plugin-tool/`. The review-sweep full suite runs these five
+commands in order:
+
+```bash
+node frontend/build.mjs --install
+npm run --prefix frontend verify
+python3 scripts/generate-package-assets.py
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT bash scripts/ci-test-shard.sh verify
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
+```
+
+Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
+golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives aggregate `lite all`
+enough budget beyond the 840s single-CI-shard default.
+
+The build, frontend verification, asset generation, and both shard lanes provide
+module-wide review evidence; heavy/long `-race` suites, timing lanes, and
+Windows vet remain release-gate, CI, or opt-in checks.
+
+For focused local correctness checks, run:
 
 ```bash
 env -u WS_MCP_NAMESPACE -u CI go test -count=1 -short ./internal/wstestutil
 env -u WS_MCP_NAMESPACE CI=1 go test -count=1 -short ./internal/wstestutil
 env -u WS_MCP_NAMESPACE go test -short -race -count=1 ./internal/wstestutil
-env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify
+```
+
+For the Windows vet lane, run:
+
+```bash
 env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
 ```
 
@@ -172,6 +192,37 @@ are the verification path; a later API change may break a timing file until
 they run. Existing required jobs, heavy/lite/long selection and release skip
 rules remain the verification contract. Local repeated and race tests support
 correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
+
+## Host and environment isolation
+
+Tests MUST isolate `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`,
+provider/credential env vars, temp directories (`TMPDIR`/`TEMP`/`TMP`), and
+shard log directories (`WS_SHARD_LOG_DIR`) so tests never read, depend on, or
+mutate real host state, user `$HOME` credentials, or shared caches across
+parallel shards or runs.
+
+Verify `WS_SHARD_LOG_DIR` isolation whenever running sharded suites via
+`scripts/ci-test-shard.sh` so concurrent or repeated shard runs cannot collide
+on shared log paths (`discovery-*.log`, `shard.log`, `packages.log`,
+`compilation-*.log`, `batch-*.log`). Leave `WS_SHARD_LOG_DIR` unset so each
+invocation allocates its own temporary directory, or assign each concurrent or
+repeated shard run a distinct directory.
+
+## Tiered 2-vCPU contention stress
+
+High-core local machines (Apple Silicon Macs and multi-core workstations)
+spread goroutines across many cores, masking scheduling races and lock
+contention that surface on 2-vCPU GitHub Actions runners. Constrain local
+contention stress with `GOMAXPROCS=2` on a two-tier cadence:
+
+- **Routine / changed-package work:** Run targeted fast checks while iterating,
+  then run bounded contention stress on changed concurrency-sensitive packages
+  at handoff:
+  `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 <changed-pkgs>`.
+- **Release preflight:** Before triggering production CI, run the full suite
+  once (`-race -count=1`), run the core concurrency packages under 2-vCPU stress
+  (`env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 ./internal/wsagent ./internal/wsmailbox ./internal/wsdashboard`),
+  and verify `WS_SHARD_LOG_DIR` isolation across sharded runs.
 
 ## Extracted timing tests
 

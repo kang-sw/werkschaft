@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -12,7 +13,7 @@ import (
 // reports truncation rather than paying an unbounded scan cost. v1 has no
 // cache; a downstream repository that measures above 2s is the follow-up
 // trigger.
-const scanCap = 20000
+var scanCap = 20000
 
 // commitSections are the two commit-body blocks whose bullets and paragraphs
 // carry recorded rationale.
@@ -48,7 +49,7 @@ type rawCommit struct {
 // scanCommits runs a bounded `git log` (optionally a pickaxe `-S` scan) and
 // parses the sentinel stream into raw commits, newest first. truncated is true
 // when history exceeds the scan cap.
-func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe string) (commits []rawCommit, truncated bool, err error) {
+func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since string) (commits []rawCommit, truncated bool, err error) {
 	args := []string{
 		"log",
 		"--date=short",
@@ -56,6 +57,19 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe string)
 		"--name-only",
 		logFormat(),
 		"-n", strconv.Itoa(scanCap + 1),
+	}
+	// Both normal and pickaxe scans use the same seven-day cushion: git filters
+	// committer timestamps, while records expose author-local dates. This covers
+	// timezone offsets and minor date skew, not arbitrarily backdated commits.
+	// since-as-filter keeps walking past old intermediaries on non-monotonic history.
+	// Keep exact inclusive author-date filtering in assemble. Do not infer scan
+	// completeness from the oldest author date: git dates need not be monotonic.
+	if since != "" {
+		date, parseErr := time.Parse("2006-01-02", since)
+		if parseErr != nil {
+			return nil, false, parseErr
+		}
+		args = append(args, "--since-as-filter="+date.AddDate(0, 0, -7).Format("2006-01-02"))
 	}
 	if pickaxe != "" {
 		args = append(args, "-S"+pickaxe)

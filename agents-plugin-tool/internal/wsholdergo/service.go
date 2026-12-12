@@ -12,38 +12,45 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 )
 
 const DefaultStartupTimeout = 20 * time.Second
 const bootstrapEnvironment = "WS_HOLDER_GO_BOOTSTRAP"
+const bootstrapIdentityLine = "WS_HOLDER_GO_IDENTITY_LINE"
 const bootstrapExpectedHash = "WS_HOLDER_GO_EXPECTED_HASH"
 
 // Bootstrap uses private inherited pipes, never a token in argv or diagnostic
 // stdout. The launcher keeps Control open until readiness/authentication. EOF
 // before publication aborts startup; EOF after publication has no lifetime role.
 type Bootstrap struct {
-	Control      io.ReadCloser
-	Ready        io.WriteCloser
-	ExpectedHash string
+	Control          io.ReadCloser
+	Ready            io.WriteCloser
+	ExpectedHash     string
+	IdentityLine     bool
+	identityVerified bool
 }
 
 func BootstrapFromEnvironment() *Bootstrap {
 	if os.Getenv(bootstrapEnvironment) != "stdio-v1" {
 		return nil
 	}
-	return &Bootstrap{Control: os.Stdin, Ready: os.Stdout, ExpectedHash: os.Getenv(bootstrapExpectedHash)}
+	return &Bootstrap{Control: os.Stdin, Ready: os.Stdout, ExpectedHash: os.Getenv(bootstrapExpectedHash), IdentityLine: os.Getenv(bootstrapIdentityLine) == "1"}
 }
 func ScrubServiceEnvironment() {
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		upper := strings.ToUpper(key)
-		if strings.HasPrefix(upper, "WS_") && (strings.HasPrefix(upper, "WS_MCP_") || strings.HasPrefix(upper, "WS_DAEMON_") || strings.Contains(upper, "ENDPOINT") || strings.Contains(upper, "BOOTSTRAP") || strings.HasSuffix(upper, "_TOKEN") || key == bootstrapExpectedHash) {
+		if strings.HasPrefix(upper, "WS_") && (strings.HasPrefix(upper, "WS_MCP_") || strings.HasPrefix(upper, "WS_DAEMON_") || strings.Contains(upper, "ENDPOINT") || strings.Contains(upper, "BOOTSTRAP") || strings.HasSuffix(upper, "_TOKEN") || strings.EqualFold(key, bootstrapExpectedHash) || strings.EqualFold(key, bootstrapIdentityLine) || strings.EqualFold(key, wsexecidentity.ExpectedEnvironment)) {
 			os.Unsetenv(key)
 		}
 	}
 }
 
 type ServeOptions struct {
+	// Starter defaults to the native process backend when nil.
+	Starter                                    Starter
 	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
@@ -70,6 +77,16 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 
 // ServeHolder owns one independently locked kind and generation.
 func ServeHolder(ctx context.Context, o ServeOptions) error {
+	if err := VerifyBootstrapIdentity(o.Bootstrap); err != nil {
+		return err
+	}
+	if o.Bootstrap != nil && o.Bootstrap.IdentityLine {
+		var err error
+		o.Executable, err = CurrentExecutableIdentity(o.Observe)
+		if err != nil {
+			return err
+		}
+	}
 	o.Kind = string(holderKind(o.Kind))
 	if !validKind(o.Kind) {
 		return bad("unsupported holder kind")
@@ -242,7 +259,7 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 		defer lock.Close()
 		return guardedUnlink(dir, r, o.Observe)
 	}
-	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Clock: o.Clock, Hooks: hooks})
+	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Clock: o.Clock, Starter: o.Starter, Hooks: hooks})
 	if err != nil {
 		return err
 	}
@@ -288,5 +305,19 @@ func reclaimTemps(dir, gen string, observe Observer) error {
 			}
 		}
 	}
+	return nil
+}
+
+// VerifyBootstrapIdentity runs before command parsing and process preparation in
+// the executable entrypoint, and before any state access for in-process Serve.
+// Legacy callers keep the replacement-generation behaviour and JSON-only pipe.
+func VerifyBootstrapIdentity(b *Bootstrap) error {
+	if b == nil || !b.IdentityLine || b.identityVerified {
+		return nil
+	}
+	if err := wsexecidentity.Verify(b.ExpectedHash, b.Ready); err != nil {
+		return err
+	}
+	b.identityVerified = true
 	return nil
 }

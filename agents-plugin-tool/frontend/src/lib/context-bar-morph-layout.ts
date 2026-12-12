@@ -25,6 +25,14 @@ export const TH_HARD_RIGHT = 10;
 export const TH_SOFT_LEAD = 7;
 /** Gap between readout parts (the readout's flex gap). */
 const PART_GAP = 6;
+/**
+ * Threshold label rows inside the 30px open bar: one centred row, or, when
+ * the soft and hard labels would come closer than RO_TRAIL, soft above hard.
+ * Centre y per row; dashboard-context-bar.css .sb-th / .sb-th.stk mirror it.
+ */
+export const BAR_H = 30;
+export const TH_H = 10;
+export const TH_ROW_Y = { mid: 15, hi: 8, lo: 22 } as const;
 
 /** Font roles the layout measures; context-bar-morph.ts maps them to CSS fonts. */
 export type FontKind = "name" | "pct" | "sub" | "cname" | "cpct" | "ctok" | "ro" | "robig" | "romono" | "th" | "thb";
@@ -225,15 +233,70 @@ export function pickFit(variants: readonly ReadoutVariant[], avail: number, meas
   return { index: last, width: variants.length ? readoutWidth(variants[last]!, measure) : 0, fits: false };
 }
 
+// ---- threshold labels ----------------------------------------------------
+
+export type ThRow = keyof typeof TH_ROW_Y;
+
+/** One threshold label box: its x-range, row, and whether the fill hides it. */
+export interface ThLabel extends Span { row: ThRow; covered: boolean }
+
+export interface ThresholdPlan {
+  /** Soft marker x, or null without a soft threshold inside the track. */
+  softX: number | null;
+  soft: ThLabel | null;
+  hard: ThLabel | null;
+  /** Soft sits above hard because one row cannot keep them RO_TRAIL apart. */
+  stacked: boolean;
+}
+
+/**
+ * planThresholds places the soft label TH_SOFT_LEAD past its marker, or the
+ * same distance before it when that would run past the hard label's inset
+ * (clipping at the bar end or meeting the hard marker); the hard label stays
+ * TH_HARD_RIGHT from the bar end. Each is covered once the fill reaches it
+ * (soft: 2px before its start, hard: 4px). When both are visible and closer
+ * than RO_TRAIL, they stack: soft in the upper row, hard in the lower.
+ */
+export function planThresholds(W: number, fillEnd: number, softFrac: number | null, softLabelW: number, hardLabelW: number): ThresholdPlan {
+  const softX = softFrac === null ? null : W * softFrac;
+  let soft: ThLabel | null = null;
+  if (softX !== null && softLabelW > 0) {
+    let x0 = softX + TH_SOFT_LEAD;
+    if (x0 + softLabelW > W - TH_HARD_RIGHT) x0 = Math.max(0, softX - TH_SOFT_LEAD - softLabelW);
+    soft = { x0, x1: x0 + softLabelW, row: "mid", covered: fillEnd > x0 - 2 };
+  }
+  let hard: ThLabel | null = null;
+  if (hardLabelW > 0) {
+    const x1 = W - TH_HARD_RIGHT;
+    hard = { x0: x1 - hardLabelW, x1, row: "mid", covered: fillEnd > x1 - hardLabelW - 4 };
+  }
+  const stacked = !!soft && !!hard && !soft.covered && !hard.covered && soft.x0 < hard.x1 + RO_TRAIL && hard.x0 < soft.x1 + RO_TRAIL;
+  if (stacked) { soft!.row = "hi"; hard!.row = "lo"; }
+  return { softX, soft, hard, stacked };
+}
+
+/** thBox is a threshold label's box in bar coordinates (TH_H tall, centred on its row). */
+export function thBox(l: ThLabel): Rect {
+  const cy = TH_ROW_Y[l.row];
+  return { x0: l.x0, x1: l.x1, y0: cy - TH_H / 2, y1: cy + TH_H / 2 };
+}
+
 /**
  * gutterSpan is where the readout may sit beside the fill: from fill end +
  * RO_LEAD to the soft marker - RO_TRAIL, or, once the fill has passed the soft
- * marker (or there is none), to the bar end short of the hard label.
+ * marker (or there is none), to the bar end short of the hard label. A visible
+ * soft label the readout would meet ends the gutter RO_TRAIL before it, or,
+ * when the fill end already sits inside it, moves the start RO_LEAD past it.
  */
-export function gutterSpan(W: number, fillEnd: number, softFrac: number | null, hardLabelW: number): Span {
-  const x0 = fillEnd + RO_LEAD;
-  const softX = softFrac === null ? null : W * softFrac;
-  const x1 = softX !== null && fillEnd < softX ? softX - RO_TRAIL : W - (hardLabelW > 0 ? TH_HARD_RIGHT + hardLabelW + RO_TRAIL : RO_TRAIL);
+export function gutterSpan(W: number, fillEnd: number, th: ThresholdPlan): Span {
+  let x0 = fillEnd + RO_LEAD;
+  let x1 = th.hard ? th.hard.x0 - RO_TRAIL : W - RO_TRAIL;
+  if (th.softX !== null && fillEnd < th.softX) x1 = Math.min(x1, th.softX - RO_TRAIL);
+  const s = th.soft;
+  if (s && !s.covered && s.x1 + RO_LEAD > x0) {
+    if (s.x0 - RO_TRAIL >= x0) x1 = Math.min(x1, s.x0 - RO_TRAIL);
+    else x0 = s.x1 + RO_LEAD;
+  }
   return { x0, x1 };
 }
 
@@ -254,8 +317,8 @@ export interface ReadoutPlan {
  * variant fits there; otherwise (decision 2694) it becomes a contrast-backed
  * chip right-aligned inside the fill, carrying the richest variant that fits.
  */
-export function planReadout(W: number, fillEnd: number, softFrac: number | null, hardLabelW: number, variants: readonly ReadoutVariant[], measure: Measure): ReadoutPlan {
-  const g = gutterSpan(W, fillEnd, softFrac, hardLabelW);
+export function planReadout(W: number, fillEnd: number, th: ThresholdPlan, variants: readonly ReadoutVariant[], measure: Measure): ReadoutPlan {
+  const g = gutterSpan(W, fillEnd, th);
   const narrowest = variants.length ? readoutWidth(variants[variants.length - 1]!, measure) : 0;
   if (narrowest <= g.x1 - g.x0) {
     const f = pickFit(variants, g.x1 - g.x0, measure);
@@ -280,21 +343,24 @@ export interface LayoutInput {
 export interface Layout {
   plan: BarPlan;
   readout: ReadoutPlan;
+  /** Threshold label boxes and rows; the controller positions the soft label and the rows from it. */
+  th: ThresholdPlan;
   /** Threshold labels the fill paints over; the controller hides them. */
   softCovered: boolean;
   hardCovered: boolean;
 }
 
-/** layoutBar plans the readout first, then the segments with the chip (if any) reserved. */
+/** layoutBar plans the threshold labels, then the readout, then the segments with the chip (if any) reserved. */
 export function layoutBar(inp: LayoutInput): Layout {
   const fillEnd = inp.W * clamp01(inp.fillFrac);
-  const readout = planReadout(inp.W, fillEnd, inp.softFrac, inp.hardLabelW, inp.readout, inp.measure);
+  const th = planThresholds(inp.W, fillEnd, inp.softFrac, inp.softLabelW, inp.hardLabelW);
+  const readout = planReadout(inp.W, fillEnd, th, inp.readout, inp.measure);
   const reserve: Span[] = readout.mode === "chip" ? [{ x0: readout.x0 - CHIP_CLEAR, x1: readout.x1 + CHIP_CLEAR }] : [];
   const plan = planBar(inp.W, inp.fillFrac, inp.segs, inp.measure, reserve);
-  const softX = inp.softFrac === null ? null : inp.W * inp.softFrac;
-  const softCovered = softX !== null && fillEnd > softX + TH_SOFT_LEAD - 2;
-  const hardCovered = inp.hardLabelW > 0 && fillEnd > inp.W - TH_HARD_RIGHT - inp.hardLabelW - 4;
-  return { plan, readout, softCovered, hardCovered };
+  // A soft threshold without a label still covers nothing; one with a label follows its box.
+  const softCovered = th.soft ? th.soft.covered : th.softX !== null && fillEnd > th.softX + TH_SOFT_LEAD - 2;
+  const hardCovered = th.hard ? th.hard.covered : false;
+  return { plan, readout, th, softCovered, hardCovered };
 }
 
 /**
@@ -317,9 +383,10 @@ export interface Verdict { ok: boolean; issues: string[]; minGap: number | null 
  * fit their segments, callouts stay inside the lanes at least MIN_GAP apart,
  * no leader crosses another leader or a foreign chip, the readout fits its
  * gutter or chip, no inline label meets the chip, and visible threshold
- * labels do not collide.
+ * labels stay inside the bar, the soft one beside its marker, clear of the readout, and
+ * either RO_TRAIL apart in one row or in disjoint stacked rows.
  */
-export function verifyLayout(L: Layout, softLabelW = 0, hardLabelW = 0, softFrac: number | null = null): Verdict {
+export function verifyLayout(L: Layout): Verdict {
   const p = L.plan;
   const issues: string[] = [];
   let minGap = Infinity;
@@ -352,9 +419,24 @@ export function verifyLayout(L: Layout, softLabelW = 0, hardLabelW = 0, softFrac
       if (span && overlaps(span, { x0: ro.x0, x1: ro.x1 })) issues.push("inline label " + s.key + " under chip");
     }
   }
-  if (softFrac !== null && softLabelW > 0 && hardLabelW > 0 && !L.softCovered && !L.hardCovered) {
-    const softEnd = p.W * softFrac + TH_SOFT_LEAD + softLabelW;
-    if (softEnd + RO_TRAIL > p.W - TH_HARD_RIGHT - hardLabelW) issues.push("threshold labels collide");
+  const th = L.th;
+  const visible: Array<[string, ThLabel]> = [];
+  if (th.soft && !th.soft.covered) visible.push(["soft", th.soft]);
+  if (th.hard && !th.hard.covered) visible.push(["hard", th.hard]);
+  for (const [name, l] of visible) {
+    const b = thBox(l);
+    if (b.x0 < -0.01 || b.x1 > p.W - TH_HARD_RIGHT + 0.01 || b.y0 < 0 || b.y1 > BAR_H) issues.push(name + " threshold label clipped");
+    if (b.x0 < p.fillEnd - 0.01) issues.push(name + " threshold label under the fill");
+    // The soft label sits beside its own marker; a hard label over it masks the line (CSS backdrop).
+    if (name === "soft" && th.softX !== null && b.x0 < th.softX && b.x1 > th.softX) issues.push("soft threshold label crosses its marker");
+    const ro = L.readout;
+    if (ro.x1 > ro.x0 && overlaps({ x0: ro.x0, x1: ro.x1 }, b)) issues.push("readout meets " + name + " threshold label");
+  }
+  if (visible.length === 2) {
+    const a = thBox(visible[0]![1]), b = thBox(visible[1]![1]);
+    const xGap = Math.max(b.x0 - a.x1, a.x0 - b.x1);
+    const yGap = Math.max(b.y0 - a.y1, a.y0 - b.y1);
+    if (th.stacked ? yGap < 0 || visible[0]![1].row !== "hi" || visible[1]![1].row !== "lo" : xGap < RO_TRAIL - 0.01) issues.push("threshold labels collide");
   }
   return { ok: issues.length === 0, issues, minGap: minGap === Infinity ? null : minGap };
 }

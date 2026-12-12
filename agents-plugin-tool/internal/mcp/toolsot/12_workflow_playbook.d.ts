@@ -54,7 +54,7 @@ declare namespace ws {
 declare namespace ws {
   namespace playbook {
     /**
-     * Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer also reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.
+     * Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer with a non-blank context.plan_stem reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.
      * @tier 1
      * @brief Render to a worktree file with model/effort and tier guidance; lead renders mint a child key.
      */
@@ -67,7 +67,7 @@ declare namespace ws {
        * Delegate worktree path: the tmp file and child key bind to its Git worktree root.
        */
       root_override?: string;
-      /** Optional template and plan inputs, such as plan_stem. */
+      /** Optional template inputs. Optional plan_stem reserves a plan only for a top-level lead rendering delegate-implementer with a non-blank value. */
       context?: Record<string, string>;
       /**
        * Your ws session key.

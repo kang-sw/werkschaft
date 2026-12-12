@@ -111,6 +111,7 @@ func (d *Daemon) agentChanged(replyID, _ string) {
 		// Index.Refresh; skip per-conversation RereadLive storms here.
 		return
 	}
+	d.auditAgentChanged(replyID)
 	d.invalidateSnapshot(replyID)
 	// Mail a hosted Brain claims (LeadMailbox.Drain) is appended to the ring
 	// without a slot hand-off; this write hook is where the director sees it.
@@ -210,7 +211,7 @@ func (d *Daemon) refreshAccountView() {
 func (d *Daemon) ExecJobsChanged() {
 	d.execRev.Add(1)
 	if b := d.remoteBridge.Load(); b != nil {
-		b.NotifyDirectoryChanged()
+		b.NotifyTaskCountsChanged()
 	}
 	if d.broker == nil {
 		return
@@ -372,6 +373,7 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		close(d.stop)
+		d.closeClaudeImport()
 		d.tierBadges.close()
 		d.hudTiers.close()
 		d.closeMeetings()
@@ -586,4 +588,13 @@ func (d *Daemon) sweepSnapshotCache(now time.Time) {
 	if d.snapshots != nil {
 		d.snapshots.sweepAt(now)
 	}
+}
+
+// execLockJobsChanged orders the optional in-memory Hosted reconciliation
+// before the existing opaque exec wake. Projectors never call back into Hosted.
+func (d *Daemon) execLockJobsChanged(svc LockService) {
+	if syncer, ok := svc.(interface{ SyncHUDLocks() }); ok {
+		syncer.SyncHUDLocks()
+	}
+	d.ExecJobsChanged()
 }

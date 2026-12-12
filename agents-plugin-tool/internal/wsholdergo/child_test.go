@@ -298,6 +298,36 @@ func TestSpawnValidationDedupAndHighWater(t *testing.T) {
 	}
 }
 
+// TestLaunchFailureRecordsStarterDetail: a child whose Starter refused ends
+// with the refusal as the launch failure's Detail, in the spawn's status and
+// in the terminal event on the wire.
+func TestLaunchFailureRecordsStarterDetail(t *testing.T) {
+	s := testService(t, Options{Starter: StartFunc(func(context.Context, SpawnSpec) (Process, error) { return nil, errors.New("starter refused") })})
+	c := testClient(t, s)
+	log := collect(t, c)
+	spec := reserveSpec(t, s)
+	v, err := c.Spawn(testContext(t), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.State != "exited" || v.Exit == nil || v.Exit.Code != -1 || v.Exit.Reason != "launch_failed" {
+		t.Fatalf("spawn status = %+v", v)
+	}
+	if v.Exit.Detail != "starter refused" {
+		t.Fatalf("spawn exit detail = %q", v.Exit.Detail)
+	}
+	events := log.waitExit(t, spec.ChildID)
+	var exit *ExitStatus
+	for _, e := range events {
+		if e.Op == "exit" {
+			exit = e.Exit
+		}
+	}
+	if exit == nil || exit.Reason != "launch_failed" || exit.Detail != "starter refused" {
+		t.Fatalf("terminal event exit = %+v", exit)
+	}
+}
+
 func TestIdleExitSpawnRace(t *testing.T) {
 	t.Run("spawn wins idle fence", func(t *testing.T) {
 		clock := newClock()

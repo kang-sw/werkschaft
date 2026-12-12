@@ -13,7 +13,7 @@ import (
 func rowsOf(agents []Agent) []AgentRow {
 	out := make([]AgentRow, 0, len(agents))
 	for _, a := range agents {
-		out = append(out, AgentRow{ID: a.ID, ReplyID: a.ReplyID, AgentKind: a.AgentKind, Status: a.Status, Compactions: a.Compactions, CompactOrigin: a.CompactOrigin})
+		out = append(out, AgentRow{ID: a.ID, ReplyID: a.ReplyID, AgentKind: a.AgentKind, Status: a.Status, Compactions: a.Compactions, CompactionWarnings: a.CompactionWarnings, CompactOrigin: a.CompactOrigin})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

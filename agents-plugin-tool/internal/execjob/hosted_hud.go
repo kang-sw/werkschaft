@@ -84,15 +84,23 @@ type HostedSummary struct {
 // Terminal reports whether the job ended.
 func (s HostedSummary) Terminal() bool { return s.State != HostedRunning }
 
-// summaryLocked is j's summary. h.mu is held.
+// summaryLocked is j's wire summary. h.mu is held.
 func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
+	s := h.hudSummaryLocked(j)
+	s.Command = displayCommand(j.row)
+	return s
+}
+
+// hudSummaryLocked copies comparison fields without joining immutable argv.
+// Wire reads add the display command only when they need it. h.mu is held.
+func (h *Hosted) hudSummaryLocked(j *hostedJob) HostedSummary {
 	row := &j.row
 	origin := OriginAgent
 	if j.origin == OriginUser {
 		origin = OriginUser
 	}
 	return HostedSummary{
-		ID: row.ID, Owner: row.Owner, Tool: row.Tool, Command: displayCommand(*row), Cwd: row.Cwd, State: row.State, Error: row.Error,
+		ID: row.ID, Owner: row.Owner, Tool: row.Tool, Command: row.Command, Cwd: row.Cwd, State: row.State, Error: row.Error,
 		Origin: origin, Async: row.Notify, ExitCode: row.ExitCode, Signal: row.Signal, StartedAt: row.StartedAt, EndedAt: row.EndedAt,
 		LastOutputAt:  max(j.lastOutputAt, row.StartedAt),
 		Written:       j.out.Written(StreamCombined),
@@ -123,7 +131,7 @@ func sortHostedSummaries(out []HostedSummary) {
 
 // Jobs returns every job owner owns, for the HUD: the running ones first,
 // newest first, then the finished ones, last ended first. Unlike List it is
-// not cut at HostedListMax (the retained jobs are bounded by HostedMaxJobs)
+// not cut at HostedListMax (resident history has a separate byte budget and count ceiling)
 // and copies no output tail. A nil h returns none.
 func (h *Hosted) Jobs(owner string) []HostedSummary {
 	if h == nil || owner == "" {
@@ -374,14 +382,16 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 	}
 	h.mu.Lock()
 	j.stopNotice = outcome
+	h.hudTouchLocked(j)
 	if outcome == StopNoticePending {
 		h.scheduleRetryLocked()
 	}
 	h.mu.Unlock()
 	// What the list shows changed; the revision moves once it is recorded.
 	if outcome != from {
-		h.runningChanged()
+		h.hudChanged()
 	}
+	h.pruneBeforeAdmit()
 }
 
 // stopNoticeText is the notice of a job the user stopped: the completion

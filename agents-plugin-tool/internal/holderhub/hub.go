@@ -43,6 +43,7 @@ type Hub struct {
 	cancel           context.CancelFunc
 	done             chan struct{}
 	wg               sync.WaitGroup
+	retireWake       chan struct{}
 	// attachForResync is a test seam for failing resync attach without closing
 	// the shared client connection. Nil uses h.attach(..., true).
 	attachForResync func(context.Context, *entry, *core.Client, uint64) error
@@ -66,8 +67,10 @@ type replayBarrier struct {
 }
 
 type entry struct {
-	replayMu         sync.Mutex
-	replay           *replayBarrier
+	replayMu sync.Mutex
+	replay   *replayBarrier
+	// recovery is a startup-only fresh attachment; completion follows sinks and Ack.
+	recovery         *replayBarrier
 	id               string
 	done, workerDone chan struct{}
 	// overflowClient/overflowEpoch name the attachment whose event did not fit
@@ -100,7 +103,10 @@ type entry struct {
 
 func New(o Options) *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	h := &Hub{opts: o, retireWake: make(chan struct{}, 1), generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	h.wg.Add(1)
+	go h.retirementWorker()
+	return h
 }
 func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
 func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
@@ -220,7 +226,8 @@ func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind str
 	if err != nil {
 		return nil, err
 	}
-	r := core.Record{ID: c.Endpoint().ID, Kind: kind}
+	endpoint := c.Endpoint()
+	r := core.Record{ID: endpoint.ID, Kind: endpoint.Kind, BinaryHash: endpoint.BinaryHash, ProtocolVersion: endpoint.ProtocolVersion}
 	for _, d := range manager.Index() {
 		if d.Record.ID == r.ID {
 			r = d.Record
@@ -529,6 +536,8 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 		v.PID = 0
 		v.ExitCode = &st.Exit.Code
 		v.Signal = signalNumber(st.Exit.Signal)
+		v.Reason = st.Exit.Reason
+		v.Detail = st.Exit.Detail
 	}
 	return v
 }

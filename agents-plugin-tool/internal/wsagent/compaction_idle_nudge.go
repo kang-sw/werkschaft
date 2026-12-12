@@ -247,7 +247,7 @@ func (c *conv) idleCompactionNudgeTimedOut() {
 	// canArmIdleCompactionNudge 100% memory-only) on HasPostCutDelta when below
 	// hard cap so zero-delta sessions latch without waking the process.
 	if !c.aboveCompactHard() {
-		if _, _, hasDelta := c.ringPostCutState(false); !hasDelta {
+		if _, _, hasDelta := c.ringPostCutState(); !hasDelta {
 			c.idleNudge.latched, c.idleNudge.eligibleForIdle = true, false
 			return
 		}

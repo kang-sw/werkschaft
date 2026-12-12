@@ -127,9 +127,10 @@ type Event struct {
 	// Compacting, Compactions and CompactOrigin carry a Pi agent's compaction
 	// state (Agent.Compacting, Agent.Compactions, Agent.CompactOrigin). Like
 	// Holding they are authoritative on a Pi event, zero values included.
-	Compacting    bool   `json:"compacting,omitempty"`
-	Compactions   int    `json:"compactions,omitempty"`
-	CompactOrigin string `json:"compactOrigin,omitempty"`
+	Compacting         bool   `json:"compacting,omitempty"`
+	Compactions        int    `json:"compactions,omitempty"`
+	CompactionWarnings int    `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string `json:"compactOrigin,omitempty"`
 	// Caption replaces the caption when present; "" clears it.
 	Caption *string `json:"caption,omitempty"`
 	// Batches replaces the agent's batch list when present.
@@ -246,9 +247,10 @@ type agentState struct {
 	holding, holdingShell, alive         bool
 	// compacting is whether a compaction is queued or running; compactions
 	// counts the completed ones and compactOrigin names the latest's origin.
-	compacting    bool
-	compactions   int
-	compactOrigin string
+	compacting         bool
+	compactionWarnings int
+	compactions        int
+	compactOrigin      string
 	// endUnknown marks a row whose observation ended with the outcome
 	// unknown (Event.EndUnknown); endedAt is then the observation's end.
 	endUnknown bool
@@ -305,8 +307,9 @@ type State struct {
 	batchesEnded uint64
 	// evicted names the finished subagents retain dropped, oldest first (at
 	// most evictedCap), so a late event for one does not bring it back as a
-	// running agent (staleEvent).
-	evicted []string
+	// running agent (staleEvent). evictedSet mirrors evicted for O(1) lookup.
+	evicted    []string
+	evictedSet map[string]struct{}
 	// retentionHeld defers retain (HoldRetention) while a caller folds a
 	// batch of agent lifecycles.
 	retentionHeld bool
@@ -337,6 +340,39 @@ func (st *State) HoldRetention() (release func()) {
 // late event, as before it was remembered.
 const evictedCap = 256
 
+func (st *State) isEvicted(id string) bool {
+	_, ok := st.evictedSet[id]
+	return ok
+}
+
+func (st *State) pushEvicted(id string) {
+	st.evicted = append(st.evicted, id)
+	if st.evictedSet == nil {
+		st.evictedSet = make(map[string]struct{}, 16)
+	}
+	st.evictedSet[id] = struct{}{}
+}
+
+func (st *State) trimEvicted() {
+	if over := len(st.evicted) - evictedCap; over > 0 {
+		for _, id := range st.evicted[:over] {
+			delete(st.evictedSet, id)
+		}
+		st.evicted = slices.Delete(st.evicted, 0, over)
+		for _, id := range st.evicted {
+			st.evictedSet[id] = struct{}{}
+		}
+	}
+}
+
+func (st *State) unmarkEvicted(id string) {
+	if _, ok := st.evictedSet[id]; !ok {
+		return
+	}
+	delete(st.evictedSet, id)
+	st.evicted = slices.DeleteFunc(st.evicted, func(e string) bool { return e == id })
+}
+
 // NewState is an empty state for the session holding sessionKey. The key
 // names the session's reply-id and is scrubbed from every stored text.
 func NewState(sessionKey string) *State {
@@ -353,7 +389,7 @@ func (st *State) BatchesEnded() uint64 { return st.batchesEnded }
 
 // RecordDoSubCall records a finished orchestration call in memory. It deliberately
 // leaves the adapter's current batches and their deduplication map untouched.
-func (st *State) RecordDoSubCall(callID, tool, argsPreview string, startedAt, endedAt int64, failed bool) {
+func (st *State) RecordDoSubCall(callID, parentID, tool, argsPreview string, startedAt, endedAt int64, failed bool) {
 	st.batchesEnded++
 	st.turnBatches++
 	failures := 0
@@ -367,6 +403,7 @@ func (st *State) RecordDoSubCall(callID, tool, argsPreview string, startedAt, en
 		Epoch: "ws-do", Seq: int64(st.batchesEnded), ToolNames: []string{tool},
 		CallCount: 1, Failed: failures, StartedAt: startedAt, EndedAt: endedAt,
 		Calls: []BatchCall{{Name: tool, ID: cleanLine(callID, CallIDMaxBytes),
+			ParentID:    cleanLine(parentID, CallIDMaxBytes),
 			ArgsPreview: cleanLine(st.scrub.scrub(argsPreview), ArgsPreviewCap),
 			StartedAt:   startedAt, EndedAt: endedAt, Failed: failed}},
 	})
@@ -720,10 +757,10 @@ func (st *State) staleEvent(ev Event) bool {
 		if target == "" && strings.TrimSpace(ev.SessionKey) != "" {
 			target = st.spawnReplies[wsmailbox.ReplyID(strings.TrimSpace(ev.SessionKey))]
 		}
-		if target == "" && slices.Contains(st.evicted, "pi:"+ev.AgentID) {
+		if target == "" && st.isEvicted("pi:"+ev.AgentID) {
 			target = "pi:" + ev.AgentID
 		}
-		if target != "" && slices.Contains(st.evicted, target) {
+		if target != "" && st.isEvicted(target) {
 			if st.spawnAliases == nil {
 				st.spawnAliases = map[string]string{}
 			}
@@ -737,7 +774,7 @@ func (st *State) staleEvent(ev Event) bool {
 	if ev.Kind == KindPermission {
 		return ev.Clear
 	}
-	return ev.Status != StatusRunning && slices.Contains(st.evicted, ev.AgentID)
+	return ev.Status != StatusRunning && st.isEvicted(ev.AgentID)
 }
 
 // nativeSettled reports whether ev, an agent event, names a prefixed native
@@ -775,12 +812,13 @@ func (st *State) RunningAgents(prefix string) []string {
 // AgentRow is one subagent row's identity and lifecycle as Snapshot lists
 // it, without its activity, batches or observed model.
 type AgentRow struct {
-	ID            string
-	ReplyID       string
-	AgentKind     string
-	Status        string
-	Compactions   int
-	CompactOrigin string
+	ID                 string
+	ReplyID            string
+	AgentKind          string
+	Status             string
+	CompactionWarnings int `json:"compactionWarnings,omitempty"`
+	Compactions        int
+	CompactOrigin      string
 }
 
 // AgentRows lists, in no particular order, the rows Snapshot(now).Agents
@@ -792,7 +830,7 @@ func (st *State) AgentRows() []AgentRow {
 	out := make([]AgentRow, 0, len(st.agents))
 	hasPi := false
 	for _, a := range st.agents {
-		out = append(out, AgentRow{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind, Status: a.status, Compactions: a.compactions, CompactOrigin: a.compactOrigin})
+		out = append(out, AgentRow{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind, Status: a.status, Compactions: a.compactions, CompactionWarnings: a.compactionWarnings, CompactOrigin: a.compactOrigin})
 		hasPi = hasPi || a.kind == AgentKindPi
 	}
 	if !hasPi {
@@ -843,7 +881,7 @@ func (st *State) agent(id string, at int64) *agentState {
 	if !ok {
 		a = &agentState{id: id, status: StatusRunning, startedAt: at, turnStartedAt: at}
 		st.agents[id] = a
-		st.evicted = slices.DeleteFunc(st.evicted, func(e string) bool { return e == id })
+		st.unmarkEvicted(id)
 	}
 	a.touched = at
 	return a

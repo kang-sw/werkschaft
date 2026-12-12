@@ -1053,3 +1053,46 @@ func TestFormatTicketChangeStatusDeletion(t *testing.T) {
 		t.Fatalf("deletion = %q", got)
 	}
 }
+
+func TestGitLogPathFilters(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	for _, name := range []string{"chosen.txt", "other.txt"} {
+		mustWrite(t, root, name, name)
+		runGit(t, root, "add", "--", name)
+		runGit(t, root, "commit", "-m", name)
+	}
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	server := NewServer(root, "test")
+	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	filtered := callToolWithKey(t, server, 2, key, "git.log", map[string]any{"paths": []string{"chosen.txt"}, "format": "json"})
+	var result struct {
+		Paths   []string `json:"paths"`
+		Commits []struct {
+			Subject string `json:"subject"`
+		} `json:"commits"`
+	}
+	if err := json.Unmarshal([]byte(filtered), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Paths) != 1 || result.Paths[0] != "chosen.txt" || len(result.Commits) != 1 || result.Commits[0].Subject != "chosen.txt" {
+		t.Fatalf("filtered = %s", filtered)
+	}
+	text := callToolWithKey(t, server, 3, key, "git.log", map[string]any{"paths": []string{"chosen.txt"}})
+	if !strings.HasPrefix(text, "paths: chosen.txt\n") || strings.Contains(text, "subject: other.txt") {
+		t.Fatalf("text = %q", text)
+	}
+	legacy := callToolWithKey(t, server, 4, key, "git.log", map[string]any{"format": "json"})
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(legacy), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["paths"]; ok {
+		t.Fatalf("legacy JSON includes paths: %s", legacy)
+	}
+	legacyText := callToolWithKey(t, server, 5, key, "git.log", nil)
+	if strings.Contains(legacyText, "paths:") || !strings.Contains(legacyText, "subject: other.txt") || !strings.Contains(legacyText, "subject: chosen.txt") {
+		t.Fatalf("legacy text = %q", legacyText)
+	}
+}

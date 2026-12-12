@@ -16,7 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
-const miniCatalogRefreshInterval = 30 * time.Second
+const miniCatalogRefreshInterval = 5 * time.Minute
 
 type miniLeadCatalogReader interface {
 	OpenTopLevelLeads() []wsagent.OpenLeadCatalogTarget

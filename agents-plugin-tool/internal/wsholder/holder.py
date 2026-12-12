@@ -158,6 +158,7 @@ Self-exit: once the child has exited (or none was ever spawned) and nobody
 has been attached for the idle period (24 hours), the holder exits. A live
 child never triggers it.
 """
+from __future__ import annotations
 
 import time
 
