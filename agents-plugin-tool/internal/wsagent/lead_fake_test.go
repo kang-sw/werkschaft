@@ -162,6 +162,8 @@ type fakeHolders struct {
 	// of a subtype carries (raw JSON); setControl changes both while a
 	// runner runs.
 	bodies map[string]string
+	// controlReplyHook runs on the stream before an answer, without the holders lock.
+	controlReplyHook func(string)
 	// scanHook, when set, runs at the start of each Scan, before it takes
 	// the lock (gateScan).
 	scanHook func()
@@ -497,6 +499,10 @@ func (f *fakeHolders) Input(id string, data []byte, eof bool) error {
 			}
 			if msg, ok := f.refuse[d.Request.Subtype]; ok {
 				response = map[string]any{"subtype": "error", "request_id": d.RequestID, "error": msg}
+			}
+			if hook := f.controlReplyHook; hook != nil {
+				subtype := d.Request.Subtype
+				h.stream.push(func() { hook(subtype) })
 			}
 			answer, _ := json.Marshal(map[string]any{"type": "control_response", "response": response})
 			f.appendLocked(h, wsholder.Event{Event: "output", Stream: "stdout", Data: append(answer, '\n')})

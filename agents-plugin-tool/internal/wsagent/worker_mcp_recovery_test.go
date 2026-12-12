@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -124,9 +125,7 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 			c := h.runner.conv(id)
 			failure("first")
 			eventually(t, "tool failure check completed", func() bool {
-				done := false
-				c.do(func() { done = !c.mcpChecking })
-				return done && len(h.controlSubtypes(holder)) > 0
+				return workerMCPCheckCompleted(c, h, holder)
 			})
 			countReconnect := func() int {
 				n := 0
@@ -215,5 +214,59 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Read entry evidence and completion in one loop callback. A pre-entry idle
+// snapshot combined with later control history can mistake an active probe for
+// completion, before it has even requested reconnect.
+func workerMCPCheckCompleted(c *conv, h *leadHarness, holder string) bool {
+	done := false
+	c.do(func() { done = len(h.controlSubtypes(holder)) > 0 && !c.mcpChecking })
+	return done
+}
+
+func TestWorkerMCPCheckCompletionBarrier(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendClaude)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+	c := h.runner.conv(id)
+	h.holders.out(holder, workerMCPInit(MCPConnected))
+	h.holders.drain()
+	c.do(func() {})
+	h.holders.setControl("mcp_status", "", `{"mcpServers":[]}`)
+	h.holders.setControl("mcp_reconnect", "refused", "")
+	entered, gate := make(chan struct{}), make(chan struct{})
+	var once, released sync.Once
+	release := func() { released.Do(func() { close(gate) }) }
+	defer release() // Release before harness cleanup drains the stream.
+	h.holders.set(func() {
+		h.holders.controlReplyHook = func(subtype string) {
+			if subtype == "mcp_status" {
+				once.Do(func() { close(entered); <-gate })
+			}
+		}
+	})
+	// Force the split observation's first half before the failure enters.
+	idleBefore := false
+	c.do(func() { idleBefore = !c.mcpChecking })
+	workerMCPFailure(h, holder)
+	wait(t, "status response held", entered)
+	// The old predicate's second half now sees entry. The response gate
+	// proves recovery cannot yet reach reconnect or completion.
+	if !idleBefore || len(h.controlSubtypes(holder)) == 0 {
+		t.Fatal("split-observation interleaving was not established")
+	}
+	if workerMCPCheckCompleted(c, h, holder) {
+		t.Fatal("completion barrier passed while status response was held")
+	}
+	if got := h.controlSubtypes(holder); len(got) != 1 || got[0] != "mcp_status" {
+		t.Fatalf("held recovery controls=%v", got)
+	}
+	release()
+	eventually(t, "held recovery completed", func() bool { return workerMCPCheckCompleted(c, h, holder) })
+	broken := false
+	c.do(func() { broken = len(c.mcpBroken) > 0 })
+	if !broken || !strings.Contains(strings.Join(h.controlSubtypes(holder), ","), "mcp_reconnect") {
+		t.Fatalf("recovery did not settle: broken=%v controls=%v", broken, h.controls(holder))
 	}
 }
