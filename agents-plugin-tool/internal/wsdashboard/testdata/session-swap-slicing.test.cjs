@@ -26,6 +26,7 @@ function swapWorld(channel = true) {
     connect() { events.push('connect'); },
     wbHistory: { sweep() { events.push('sweep'); } },
     setTimeout(f) { tasks.push(f); return tasks.length; },
+    clearTimeout() {},
     WsJank: { crumb() {}, begin(kind, op) { return { op }; }, end(tok, meta) { spans.push({ op: tok.op, ...meta }); } },
   };
   c.window = c;
@@ -178,4 +179,53 @@ test('an async boot failure posts failure once and uses the existing cold fallba
   assert.deepEqual(messages, [{ type: 'swapped', ok: false, rid: 'next' }]);
   assert.deepEqual(navigations, ['/s/next']);
   assert.equal(c.swapping, false);
+});
+
+test('applySwapContent yields deferred bootSession steps in 6 ms slices and cancels on superseding swap', async () => {
+  const w = swapWorld(true), { c, events } = w;
+  c.bootSession = function (opt) {
+    assert.equal(c.swapBoot, true);
+    events.push('boot:critical');
+    if (opt && Array.isArray(opt.deferred)) {
+      opt.deferred.push(
+        { op: 'bootBoard', fn: w.hook('boot:board') },
+        { op: 'bootComposer', fn: w.hook('boot:composer') },
+        { op: 'bootFormat', fn: w.hook('boot:format') },
+        { op: 'bootScroll', fn: w.hook('boot:scroll') }
+      );
+    }
+  };
+  c.sessionBootHooks = [w.hook('hook:one')];
+  const pending = c.applySwap({ boot: {} }, () => events.push('resync'));
+  assert.deepEqual(events, ['fragment', 'boot:critical'], 'only fragment writes and critical boot run in the first task');
+  assert.equal(c.swapBoot, false);
+  await w.turn();
+  assert.deepEqual(events, ['fragment', 'boot:critical', 'boot:board', 'boot:composer'], 'two 4 ms deferred boot steps exhaust one 6 ms slice');
+  assert.equal(c.swapBoot, false);
+  await w.drain();
+  assert.equal(await pending, true);
+  assert.deepEqual(events, ['fragment', 'boot:critical', 'boot:board', 'boot:composer', 'boot:format', 'boot:scroll', 'hook:one', 'sweep', 'resync', 'layout', 'connect']);
+  assert.deepEqual(w.spans.filter(s => s.op === 'boot-steps').map(s => [s.count, s.slice, s.remaining, s.cancelled]), [[2, 0, 2, false], [2, 1, 0, false]]);
+
+  // Superseding swap cancels remaining deferred boot steps and marks boot-hooks cancelled.
+  const w2 = swapWorld(true), c2 = w2.c;
+  c2.bootSession = function (opt) {
+    w2.events.push('boot:critical');
+    if (opt && Array.isArray(opt.deferred)) {
+      opt.deferred.push(
+        { op: 'bootBoard', fn: w2.hook('boot:board') },
+        { op: 'bootComposer', fn: w2.hook('boot:composer') },
+        { op: 'bootFormat', fn: w2.hook('boot:format') }
+      );
+    }
+  };
+  c2.sessionBootHooks = [w2.hook('hook:one')];
+  const pending2 = c2.applySwap({ boot: {} });
+  await w2.turn();
+  c2.swapGen++;
+  await w2.drain();
+  assert.equal(await pending2, false);
+  assert.deepEqual(w2.events, ['fragment', 'boot:critical', 'boot:board', 'boot:composer']);
+  assert.ok(w2.spans.some(s => s.op === 'boot-steps' && s.cancelled));
+  assert.ok(w2.spans.some(s => s.op === 'boot-hooks' && s.cancelled));
 });

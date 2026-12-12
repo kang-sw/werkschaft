@@ -50,15 +50,48 @@
     sheet.style.setProperty("--files-dock-height", bounds.height + "px");
   }
   function filesLabel() { return fpane ? fpane.getAttribute("aria-label") : wsT("js.board.toolbar.files"); }
-  function sizeFileSurfaces() { sizeFilesSheet(); sizeFilePreview(); }
+  // Batch both file surfaces into one read phase before any style writes so
+  // resizing sheet + preview never forces a second layout between them.
+  function sizeFileSurfaces() {
+    if (typeof swapBoot !== "undefined" && swapBoot) { syncFilePreviewPhased(); return; }
+    var split = splitFiles(), sheet = filesSheet && filesSheet.el;
+    var hasSheet = !!(sheet && !sheet.hidden);
+    var hasPreview = !!(filePreview && filePreview.current());
+    if (!hasSheet || !split) {
+      if (hasSheet && !split) sheet.removeAttribute("data-docked");
+      doc.body.removeAttribute("data-files-docked");
+    } else {
+      if (!sheet.hasAttribute("data-docked")) sheet.setAttribute("data-docked", "");
+      if (sheet.hasAttribute("data-max")) {
+        if (!doc.body.hasAttribute("data-files-docked")) doc.body.setAttribute("data-files-docked", "");
+      } else doc.body.removeAttribute("data-files-docked");
+    }
+    var column = hasSheet && split ? ($("conv-gal") || chead).getBoundingClientRect() : null;
+    var bounds = column ? grid.getBoundingClientRect() : null;
+    var previewWidth = null;
+    if (hasPreview) {
+      var board = $("bcol").getBoundingClientRect();
+      var right = doc.documentElement.clientWidth - parseFloat(window.getComputedStyle(grid.closest(".dwrap")).paddingRight);
+      previewWidth = Math.max(0, right - board.left) + "px";
+    }
+    if (column) {
+      sheet.style.setProperty("--files-dock-left", column.left + "px");
+      sheet.style.setProperty("--files-dock-top", bounds.top + "px");
+      sheet.style.setProperty("--files-dock-width", column.width + "px");
+      sheet.style.setProperty("--files-dock-height", bounds.height + "px");
+    }
+    if (previewWidth !== null) filePreview.el.style.width = previewWidth;
+  }
   function syncFilePreview() {
     if (typeof swapBoot !== "undefined" && swapBoot) { syncFilePreviewPhased(); return; }
-    sizeFilesSheet();
     if (splitFiles()) {
-      sizeFilePreview();
-    } else if (filePreview && filePreview.current()) {
-      var previous = filePreview.close();
-      window.WsPreview.open(previous.path, Object.assign({}, previous.options, { keep: false }));
+      sizeFileSurfaces();
+    } else {
+      sizeFilesSheet();
+      if (filePreview && filePreview.current()) {
+        var previous = filePreview.close();
+        window.WsPreview.open(previous.path, Object.assign({}, previous.options, { keep: false }));
+      }
     }
   }
   function syncFilePreviewPhased() {

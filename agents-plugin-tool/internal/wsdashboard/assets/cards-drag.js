@@ -541,13 +541,40 @@
     convoFreeze = 0;
     applyConvo();
   }
+  function writeConvo(r, value) {
+    convow = value;
+    if (convow) {
+      var px = convow + "px";
+      if (r.style.getPropertyValue("--convow") !== px) r.style.setProperty("--convow", px);
+      if (!r.hasAttribute("data-convow")) r.setAttribute("data-convow", "");
+    } else {
+      if (r.style.getPropertyValue("--convow")) r.style.removeProperty("--convow");
+      if (r.hasAttribute("data-convow")) r.removeAttribute("data-convow");
+    }
+  }
   function applyConvo() {
     var w = convoWanted || convoFreeze;
     var r = doc.documentElement;
+    if (!w) { writeConvo(r, 0); return; }
+    if ((cardsPhasedLayout || window.swapBoot) && typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function") {
+      // Restore the saved width immediately before exposing the session, then
+      // clamp against resolved split tracks in the shared read->write pass.
+      writeConvo(r, Math.max(CONVW_MIN, Math.round(w)));
+      var epoch = mountEpoch;
+      window.wsReadPhase(function () {
+        if (epoch !== mountEpoch || !opt) return;
+        var cur = convoWanted || convoFreeze;
+        if (!cur) return;
+        var t = tracks(), max = t ? Math.max(CONVW_MIN, t[0] + t[1] - SPLITB_MIN) : Infinity;
+        var clamped = Math.max(CONVW_MIN, Math.min(max, Math.round(cur)));
+        if (clamped !== convow) window.wsWritePhase(function () {
+          if (epoch === mountEpoch && opt) writeConvo(doc.documentElement, clamped);
+        });
+      });
+      return;
+    }
     var t = tracks(), max = t ? Math.max(CONVW_MIN, t[0] + t[1] - SPLITB_MIN) : Infinity;
-    convow = w ? Math.max(CONVW_MIN, Math.min(max, Math.round(w))) : 0;
-    if (convow) { r.style.setProperty("--convow", convow + "px"); r.setAttribute("data-convow", ""); }
-    else { r.style.removeProperty("--convow"); r.removeAttribute("data-convow"); }
+    writeConvo(r, Math.max(CONVW_MIN, Math.min(max, Math.round(w))));
   }
   // tracks is the split grid's two resolved columns in px (conversation,
   // board), or null where it shows one.
