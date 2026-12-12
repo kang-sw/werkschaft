@@ -90,8 +90,7 @@ function checkState(state,expected,images) {
  const context=await browser.newContext({locale:'en-US',viewport:{width:1440,height:900}});
  const legacyPages=new Set(),errors=[],posts=[],imageReads=[];
  const entryImages=new Map();
- let phase='seed',expectedText,expectedImage,expectedRollback,sendFrame,previewResolve;
- const preview=new Promise(resolve=>previewResolve=resolve);
+ let phase='seed',expectedText,expectedImage,expectedRollback,sendFrame;
  try {
   await context.addCookies([{name:'ws_dashboard_lang',value:'en',url:cfg.base}]);
   context.on('page',page=>page.on('pageerror',e=>errors.push(e.message)));
@@ -135,7 +134,7 @@ function checkState(state,expected,images) {
     const identity=entryImages.get(url.pathname);assert.ok(identity,'preview filename belongs to exact acknowledged entry');
     const response=await route.fetch(),bytes=await response.body();assert.equal(response.status(),200);
     assert.equal(digest(bytes),expectedImage.sha256);assert.equal(bytes.length,expectedImage.bytes);
-    imageReads.push(identity);previewResolve(identity);
+    imageReads.push(identity);
     return route.fulfill({response});
    }
    return route.continue();
@@ -144,7 +143,8 @@ function checkState(state,expected,images) {
    const page=await context.newPage();
    await page.goto(cfg.base+'/s/livesession',{waitUntil:'domcontentloaded'});
    const frame=await (await page.locator('iframe.sframe.on[src^="/s/livesession?"]').elementHandle()).contentFrame();
-   await frame.waitForFunction(()=>document.getElementById('ctext')?.wsc&&!document.getElementById('grid').inert&&typeof window.wsPersistDraftForWindowClose==='function');
+   try{await frame.waitForFunction(()=>document.getElementById('ctext')?.wsc&&!document.getElementById('grid').inert&&typeof window.wsPersistDraftForWindowClose==='function');}
+   catch(error){trace({event:'new-renderer-not-ready',pageErrors:errors});throw error;}
    assert.equal(await frame.evaluate(()=>!!window.WsCaptureSerialization?.boundedCaptureContext),true,'normal classic asset assembly supplies codec before ordinary Apply');
    assert.equal(await frame.evaluate(()=>window.wsPersistDraftForWindowClose()),true,'actual new renderer recovery and save completed');
    return {page,frame,close:()=>page.close()};
@@ -231,15 +231,28 @@ function checkState(state,expected,images) {
   const click=sender.frame.locator('#csend').click().then(()=>({clicked:true}),error=>({error}));
   const [clicked,responded]=await Promise.all([click,response]);if(clicked.error)throw clicked.error;if(responded.error)throw responded.error;
   assert.equal(responded.value.status(),200);const ack=await responded.value.json();assert.equal(ack.id,posts[0].id);
-  await sender.frame.waitForFunction(id=>!!document.querySelector('[data-cancel="'+id+'"],[data-entry="'+id+'"]'),ack.id);
-  assert.equal((await preview).id,ack.id,'actual linked PNG preview belongs to this ACK');
+  await sender.frame.waitForFunction(id=>!!document.querySelector('[data-entry="'+id+'"] .thumbs img'),ack.id);
+  // The historical renderer echoes its own acknowledged message from the local
+  // Blob it just sent, so no HTTP attachment read happens here. Check the
+  // linked thumbnail bytes of the bubble that carries this ACK id instead; the
+  // stored inbox PNG was already matched byte for byte when the ACK arrived.
+  const echoed=await sender.frame.evaluate(async id=>{
+   const bubble=document.querySelector('[data-entry="'+id+'"]'),thumbs=Array.from(bubble.querySelectorAll('.thumbs .thumb'));
+   return Promise.all(thumbs.map(async thumb=>{
+    const blob=await (await fetch(thumb.querySelector('img').src)).blob();
+    return {n:thumb.querySelector('.tnum')?.textContent||'',type:blob.type,bytes:blob.size,
+     sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('')};
+   }));
+  },ack.id);
+  assert.deepEqual(echoed,[{n:'#2',type:'image/png',bytes:expectedImage.bytes,sha256:expectedImage.sha256}],'acknowledged bubble links exactly the retained PNG as #2');
+  trace({event:'legacy-ACK-bubble',id:ack.id,thumbs:echoed});
   assert.equal(await sender.frame.evaluate(()=>window.wsPersistDraftForWindowClose()),true,'acknowledged cleanup settled');
   await sender.close();assert.equal(context.pages().length,0);
   phase='cleanup';const clean=await openNew();const final=await snapshot(clean.frame);
   assert.equal(final.text,'');assert.deepEqual(final.rows,[]);assert.deepEqual(final.uiImages,[]);assert.deepEqual(final.storedImages,[]);
   assert.equal(final.local,null);assert.equal(final.draft,null);assert.equal(final.regularBlobs,0);assert.equal(final.regularCaptures,0);
   assert.equal(final.protectedCount,0);assert.deepEqual(final.deliveries,[]);assert.deepEqual(final.rollback,[]);
-  assert.equal(posts.length,1);assert.ok(imageReads.length>=1);assert.deepEqual(errors,[]);
+  assert.equal(posts.length,1);assert.ok(imageReads.every(r=>r.id===ack.id));assert.deepEqual(errors,[]);
   await clean.close();
   trace({event:'completed',passed:true,messagePosts:posts.length,ackID:ack.id,orderedBefore:[1,2],orderedAfter:[null,2],pngBytes:expectedImage.bytes,pngSHA256:expectedImage.sha256,contextRoundTrip:true,onlyDeliveryLoss:'derived multi-element context',regularRecords:final.regularCount,protectedRecords:final.protectedCount});
  }finally{await context.close();await browser.close();}
