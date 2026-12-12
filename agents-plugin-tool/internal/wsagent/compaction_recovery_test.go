@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -54,6 +55,11 @@ func TestClaudeRecoveryUsageRequiresRealTokens(t *testing.T) {
 func TestGracefulDrainCompletesDispatchedCompaction(t *testing.T) {
 	t.Parallel()
 	h := compactionHarness(t)
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
 	probe := &restoreProbe{state: "fresh"}
 	h.runner.opts.RestoreBundle = probe.render
 	id, holder := h.runLead("one")

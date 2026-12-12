@@ -94,15 +94,22 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 
 			c := runner.conv(worker.ID)
 			// Queue a self-initiated reportable compaction (resume=true, internal=false),
-			// then end the initial worker turn so the compaction command runs.
+			// then end the initial worker turn so ws-managed rotation runs directly.
 			if res := runner.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
 				t.Fatalf("Compact = %+v, want queued", res)
 			}
 			p1.events <- Event{TurnEnd: true}
-			waitSlotFailover(t, "native compact command sent", func() bool {
-				_, cmds := p1.sent()
-				return len(cmds) == 1 && cmds[0].Name == "compact"
+			waitSlotFailover(t, "rotated reportable compaction continuation sent", func() bool {
+				starts, _, _ := base.snapshot()
+				if len(starts) < 2 {
+					return false
+				}
+				sends, _ := base.latest().sent()
+				return len(sends) == 1 && strings.Contains(sends[0], "Continue the work that was pending.")
 			})
+			if _, cmds := p1.sent(); len(cmds) != 0 {
+				t.Fatalf("unexpected native /compact command on ws-managed worker: %+v", cmds)
+			}
 
 			mu.Lock()
 			premature := len(reports)
@@ -110,17 +117,6 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			if premature != 0 {
 				t.Fatalf("premature reports while compacting=%d", premature)
 			}
-
-			if backendName == BackendClaude {
-				p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}}
-				p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}}
-			}
-			p1.events <- Event{TurnEnd: true}
-
-			waitSlotFailover(t, "reportable compaction continuation sent", func() bool {
-				sends, _ := p1.sent()
-				return len(sends) == 2 && strings.Contains(sends[1], "Continue the work that was pending.")
-			})
 
 			var preCompactInternal, preCont, preLastNonReportable, preLastInternal, preTurnOpen bool
 			c.do(func() {
@@ -130,23 +126,24 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 				preLastInternal = c.idleNudge.lastTurnInternal
 				preTurnOpen = c.rec.TurnOpen
 			})
-			if preCompactInternal || !preCont || preLastNonReportable || !preLastInternal || !preTurnOpen {
+			if preCompactInternal || !preCont || preLastNonReportable || preLastInternal || !preTurnOpen {
 				t.Fatalf("unexpected continuation state before 429: compactInternal=%v cont=%v lastNonReportable=%v lastInternal=%v turnOpen=%v",
 					preCompactInternal, preCont, preLastNonReportable, preLastInternal, preTurnOpen)
 			}
 
 			// Hit 429 during the reportable compaction continuation turn -> failover to slot-b.
-			p1.events <- Event{TurnStart: true}
-			p1.events <- Event{Alert: &wslive.Notice{
+			pRot := base.latest()
+			pRot.events <- Event{TurnStart: true}
+			pRot.events <- Event{Alert: &wslive.Notice{
 				Kind:     wslive.NoticeUsageLimit,
 				Text:     "HTTP 429 rate limit exceeded",
 				ResetsAt: now.Add(2 * time.Hour).UnixMilli(),
 			}}
-			p1.events <- Event{TurnEnd: true, TurnError: "HTTP 429 rate limit exceeded"}
+			pRot.events <- Event{TurnEnd: true, TurnError: "HTTP 429 rate limit exceeded"}
 
 			waitSlotFailover(t, "failover successor started on slot-b", func() bool {
 				starts, _, _ := base.snapshot()
-				if len(starts) < 2 {
+				if len(starts) < 3 {
 					return false
 				}
 				sends, _ := base.latest().sent()
@@ -154,8 +151,8 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			})
 
 			starts, _, _ := base.snapshot()
-			if starts[1].AccountSlotID != "slot-b" {
-				t.Fatalf("failover slot = %q, want slot-b", starts[1].AccountSlotID)
+			if starts[2].AccountSlotID != "slot-b" {
+				t.Fatalf("failover slot = %q, want slot-b", starts[2].AccountSlotID)
 			}
 			mu.Lock()
 			premature = len(reports)

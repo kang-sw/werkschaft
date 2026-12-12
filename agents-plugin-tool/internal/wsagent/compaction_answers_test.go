@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
@@ -16,6 +17,11 @@ func TestCompactionAnswersNextTurn(t *testing.T) {
 			for _, structured := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%t/%s/%t", resume, when, structured), func(t *testing.T) {
 					h := compactionHarness(t)
+					resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+					if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+						t.Fatal(err)
+					}
+					NotifyCompactionConfigChanged()
 					id, holder := h.runLead("one")
 					c := h.runner.conv(id)
 					answer := "<wb:answers>literal answer</wb:answers>"
