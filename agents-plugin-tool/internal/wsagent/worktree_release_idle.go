@@ -38,20 +38,44 @@ func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
 	for _, id := range ids {
 		c := r.conv(id)
 		if c == nil {
+			if r.worktreeReleaseChildClosed(id) {
+				continue
+			}
 			return fmt.Errorf("worktree.release: occupant %s unavailable", id)
 		}
 		c.mu.Lock()
 		ok := quiet(c)
 		c.mu.Unlock()
 		if !ok {
+			if r.worktreeReleaseChildClosed(id) {
+				continue
+			}
 			return fmt.Errorf("worktree.release: occupant %s is active", id)
 		}
 	}
 	for _, id := range ids {
+		if r.opts.beforeWorktreeIdleClose != nil {
+			r.opts.beforeWorktreeIdleClose(id)
+		}
+		if r.worktreeReleaseChildClosed(id) {
+			continue
+		}
 		if _, err := r.closeOneWhen(id, quiet); err != nil {
-			return fmt.Errorf("worktree.release: close %s: %w", id, err)
+			if r.worktreeReleaseChildClosed(id) {
+				continue
+			}
+			return fmt.Errorf("worktree.release: occupant %s became active or could not close: %w", id, err)
 		}
 		r.releaseParent(id)
 	}
 	return nil
+}
+
+// worktreeReleaseChildClosed observes completed close bookkeeping, after the
+// process/holder stop. A raced self-close therefore satisfies release safely.
+func (r *Runner) worktreeReleaseChildClosed(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	summary, ok := r.closedIndex[id]
+	return ok && !r.parked[id] && summary.state.Status == StatusClosed && r.convs[id] == nil
 }

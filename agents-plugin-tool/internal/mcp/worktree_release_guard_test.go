@@ -620,6 +620,9 @@ func TestWorktreeReleaseRefusesRunningHostedExecJobInTree(t *testing.T) {
 
 	acq := acquireForTest(t, s, 1, leadA, base, "impl/test/exec-job")
 	draft := writeDraft(t, acq.Path)
+	children := &idleReleaseReader{owner: leadA}
+	children.set(acq.Path, wsagent.BoundWorktreeChild{Address: "id:execquietchild", State: wsagent.AgentIdle, Cwd: acq.Path})
+	s.worktreeChildren = children
 	nested := filepath.Join(acq.Path, "nested", "dir")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
@@ -666,6 +669,9 @@ func TestWorktreeReleaseRefusesRunningHostedExecJobInTree(t *testing.T) {
 		t.Fatalf("refusal names the job outside the tree %s: %s", elsewhere, text)
 	}
 	assertUntouched("running job")
+	if children.calls != 0 || children.ActiveChildrenInWorktree(acq.Path)[0].State != wsagent.AgentIdle {
+		t.Fatal("active exec job closed an owned idle occupant")
+	}
 
 	// Once the job is finished, release goes through.
 	if _, err := fx.hosted.Stop("lead", inTree); err != nil {

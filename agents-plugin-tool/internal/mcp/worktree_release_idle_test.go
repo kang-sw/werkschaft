@@ -2,8 +2,13 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -93,6 +98,92 @@ func TestWorktreeReleaseSubleadIdleCapability(t *testing.T) {
 				if _, err := os.Stat(draft); err != nil {
 					t.Fatal(err)
 				}
+			}
+		})
+	}
+}
+
+func TestWorktreeReleaseOldDaemonIgnoresIdleClose(t *testing.T) {
+	for _, ack := range []string{"omitted", "false"} {
+		t.Run(ack, func(t *testing.T) {
+			target := t.TempDir()
+			child := wsagent.BoundWorktreeChild{Address: "id:oldwaiting", State: wsagent.AgentWaiting, Cwd: target}
+			var requested atomic.Bool
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Close bool `json:"close_owned_idle"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				if body.Close {
+					requested.Store(true)
+				}
+				answer := map[string]any{"children": []wsagent.BoundWorktreeChild{child}}
+				if ack == "false" {
+					answer["closed_idle"] = false
+				}
+				_ = json.NewEncoder(w).Encode(answer)
+			}))
+			defer daemon.Close()
+			s := NewServerWithOptions(ServerOptions{Root: target, Version: "test", Env: []string{wsagent.EnvPiToken + "=fixture", wsagent.EnvPiEndpoint + "=" + daemon.URL}})
+			defer s.Close()
+			err := s.closeOwnedIdleWorktreeChildren(context.Background(), target, "caller")
+			if err == nil || !strings.Contains(err.Error(), child.Address) || !requested.Load() {
+				t.Fatalf("missing safe refusal: %v", err)
+			}
+			occ, err := s.worktreeOccupancy(context.Background(), target)
+			if err != nil || len(occ.Children) != 1 || occ.Children[0].State != wsagent.AgentWaiting {
+				t.Fatalf("old daemon occupant changed: %+v %v", occ, err)
+			}
+		})
+	}
+}
+
+func TestWorktreeReleaseExecFenceBeforeIdleClose(t *testing.T) {
+	for _, mode := range []string{"busy", "cleanup"} {
+		t.Run(mode, func(t *testing.T) {
+			s, base, key, _ := releaseGuardServer(t)
+			acq := acquireForTest(t, s, 1, key, base, "impl/test/fence-before-close")
+			draft := writeDraft(t, acq.Path)
+			f := &idleReleaseReader{owner: key, fail: true}
+			f.set(acq.Path, wsagent.BoundWorktreeChild{Address: "id:idle", State: wsagent.AgentIdle})
+			fenced, unfenced := false, false
+			caller := &worktreeReleaseCaller{LeadKey: key,
+				CheckExecJobs: func(string) error { return nil },
+				FenceExec: func(string) (func(), error) {
+					if mode == "busy" {
+						return nil, fmt.Errorf("active exec job")
+					}
+					fenced = true
+					return func() { unfenced = true }, nil
+				},
+				CheckChildren: func(ctx context.Context, target string) error {
+					if !fenced {
+						t.Error("close preceded exec fence")
+					}
+					return f.CloseIdleWorktreeChildren(target, key)
+				},
+			}
+			_, _, unlock, err := reserveWorktreeRelease(context.Background(), s.gitRunner(), acq.Path, acq.Pool, caller)
+			if unlock != nil {
+				unlock()
+			}
+			if err == nil {
+				t.Fatal("expected admission/close failure")
+			}
+			if mode == "busy" && f.calls != 0 {
+				t.Fatal("busy exec mutated children")
+			}
+			if mode == "cleanup" && (!unfenced || f.calls != 1) {
+				t.Fatalf("fence not released after close error: %v calls=%d", unfenced, f.calls)
+			}
+			if f.ActiveChildrenInWorktree(acq.Path)[0].State != wsagent.AgentIdle {
+				t.Fatal("child closed")
+			}
+			if _, err := os.Stat(draft); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
