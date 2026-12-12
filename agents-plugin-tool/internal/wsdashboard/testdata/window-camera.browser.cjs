@@ -301,7 +301,7 @@ const scenarios = {
       { kind: 'five_hour', percent: 20, asOf: at, resetsAt: at + 3 * 3600000 },
       { kind: 'seven_day', percent: 53, asOf: at, resetsAt: at + 4 * 86400000 }] },
     { harness: 'codex', asOf: at, windows: [{ kind: 'seven_day', percent: 38, asOf: at, resetsAt: at + 4 * 86400000 }] }];
-    const runs = [['en', 'Win32'], ['ko', 'Win32'], ['de', 'Win32'], ['fr', 'Win32'], ['en', 'MacIntel']];
+    const runs = [['en', 'Win32'], ['ko', 'Win32'], ['de', 'Win32'], ['fr', 'Win32'], ['es', 'Win32'], ['ja', 'Win32'], ['en', 'MacIntel']];
     for (const [lang, platform] of runs) {
       const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true, platform });
       await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
@@ -314,6 +314,7 @@ const scenarios = {
       await tab.goto(base + '/s/livesession');
       await sessionFrame(tab);
       await ready(tab);
+      assert.equal(await tab.locator('html').getAttribute('data-lang'), lang, 'live dashboard language matches ' + lang);
       await tab.locator('.usage-number').first().waitFor({ state: 'attached' });
       const keys = platform === 'MacIntel' ? '⌘⇧A' : 'Ctrl+Shift+A';
       for (const width of [360, 601, 640, 760, 900, 901, 1280]) {
@@ -327,12 +328,26 @@ const scenarios = {
           const pop = await tab.evaluate(() => {
             const r = document.getElementById('wcam-pop').getBoundingClientRect();
             return { l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight,
-              to: document.querySelector('#wcam-pop .wcam-to').textContent.trim(), toClip: document.querySelector('#wcam-pop .wcam-to').scrollWidth - document.querySelector('#wcam-pop .wcam-to').clientWidth };
+              to: document.querySelector('#wcam-pop .wcam-to').textContent.trim(), toClip: document.querySelector('#wcam-pop .wcam-to').scrollWidth - document.querySelector('#wcam-pop .wcam-to').clientWidth,
+              toR: document.querySelector('#wcam-pop .wcam-to').getBoundingClientRect().right,
+              toH: document.querySelector('#wcam-pop .wcam-to').getBoundingClientRect().height,
+              toLines: document.querySelector('#wcam-pop .wcam-to').getClientRects().length,
+              toOv: getComputedStyle(document.querySelector('#wcam-pop .wcam-to')).textOverflow,
+              hdOver: document.querySelector('#wcam-pop .wcam-hd').scrollWidth - document.querySelector('#wcam-pop .wcam-hd').clientWidth,
+              toBelowTitle: document.querySelector('#wcam-pop .wcam-to').getBoundingClientRect().top >= document.querySelector('#wcam-pop .wcam-title').getBoundingClientRect().bottom - 0.5,
+              title: document.querySelector('#wcam-pop .wcam-title').textContent.trim(), aria: document.getElementById('wcam-pop').getAttribute('aria-label'),
+              full: document.querySelector('#wcam-pop .wcam-to').title };
           });
           assert(pop.l >= 0 && pop.r <= pop.vw && pop.t >= 0 && pop.b <= pop.vh, tag + ': picker inside viewport ' + JSON.stringify(pop));
           assert(pop.to.length > 3, tag + ': picker names the pinned recipient ' + pop.to);
           assert(pop.toClip <= 0, tag + ': pinned recipient label is not clipped ' + JSON.stringify(pop));
+          assert(pop.hdOver <= 0 && pop.toR <= pop.r + 0.5, tag + ': picker header does not overflow ' + JSON.stringify(pop));
+          assert.equal(pop.toOv, 'clip', tag + ': recipient is never ellipsized');
+          assert(pop.to.includes('livesession') && pop.full === 'livesession', tag + ': full recipient id is visible ' + JSON.stringify(pop));
+          assert(pop.title.length > 0 && pop.aria === pop.title, tag + ': picker title and accessible label intact ' + JSON.stringify(pop));
+          if (lang === 'es' || lang === 'ja') assert.equal(pop.toBelowTitle, true, tag + ': long localized recipient moves to its own row ' + JSON.stringify(pop));
           if (lang === 'en') assert.match(pop.to, /^To \S/);
+          if (width === 360) await shot(tab.locator('#wcam-pop'), 'picker-' + lang + '-' + platform + '-' + mode);
           if (mode === 'armed') {
             await tab.locator('#wcam-pop .wcam-opt').first().click();
             await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
@@ -380,6 +395,22 @@ const scenarios = {
           assert.equal(await camState(tab), 'idle', tag);
         }
       }
+      // A pinned label that grows after the popup opened still wraps inside it.
+      await tab.setViewportSize({ width: 360, height: 840 });
+      await ready(tab);
+      await cam(tab).click();
+      await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+      const longLabel = lang + ' ' + 'VeryLongSessionLabelWithoutSpaces'.repeat(4) + ' second words that wrap';
+      const grown = await tab.evaluate(label => {
+        const to = document.querySelector('#wcam-pop .wcam-to'), hd = document.querySelector('#wcam-pop .wcam-hd'), p = document.getElementById('wcam-pop').getBoundingClientRect();
+        to.textContent = label;
+        const r = to.getBoundingClientRect();
+        return { lines: Math.round(r.height / parseFloat(getComputedStyle(to).lineHeight)), r: r.right, l: r.left, pr: p.right, pl: p.left,
+          hdOver: hd.scrollWidth - hd.clientWidth, toOver: to.scrollWidth - to.clientWidth, full: to.textContent === label };
+      }, longLabel);
+      assert(grown.lines > 1 && grown.full && grown.hdOver <= 0 && grown.toOver <= 0 && grown.r <= grown.pr + 0.5 && grown.l >= grown.pl - 0.5, lang + ': grown label wraps in the picker ' + JSON.stringify(grown));
+      if (lang === 'ja' || lang === 'es') await shot(tab.locator('#wcam-pop'), 'picker-' + lang + '-long-label');
+      await tab.keyboard.press('Escape');
       assert.deepEqual(errors, []);
       await ctx.close();
     }
