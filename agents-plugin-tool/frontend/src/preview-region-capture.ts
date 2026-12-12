@@ -2,6 +2,18 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export type Size = { width: number; height: number };
 export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw" | "move";
 export type Lineage = { chain: string[]; target: string; text: string };
+// Status-bar window camera: this entry also carries the
+// shell controller, frozen overlay, seams and held recovery UI.
+export {
+  CAPTURE_CONTEXT_CAP, CAPTURE_WINDOW_CAP, CHROME_SELECTOR, COLLECT_DEADLINE_MS, CONTEXT_MAX_HITS, CONTEXT_MAX_NODES,
+  cameraAvailability, collectFrozenDOM, decodePng, freezeShortcut, isCaptureResponder, isWindowCamera, mountShellCamera, newCaptureId,
+  openFrozenOverlay, regionContext, validFrozen, validSize, validSnapshot,
+} from "./lib/window-camera.ts";
+export type {
+  CameraAvailability, CameraPin, CameraState, CaptureSpec, CollectGuards, FrozenDelivery, FrozenOverlay, ShellCamera, ShellCameraHost,
+} from "./lib/window-camera.ts";
+export { RECOVERY_HOLD_MS, renderHeldRecovery, splitShared } from "./lib/capture-recovery-ui.ts";
+export type { HeldRecoveryOptions, HeldRecoveryView } from "./lib/capture-recovery-ui.ts";
 export const CAPTURE_DEADLINE_MS = 2000;
 export const MIN_SELECTION = 4;
 export const LINEAGE_MAX_SEGMENTS = 12;

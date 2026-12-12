@@ -58,6 +58,9 @@
   //                                   take another session in place (swap)
   //     swapped {ok, rid}             the frame's answer to swap: ok, it now
   //                                   shows rid; else the shell reloads it
+  //     camera-state {id, gen, state} the frozen window overlay for capture
+  //                                   id is "open" or "closed" (gen echoes
+  //                                   camera-frozen's)
   //   shell to frame
   //     shown   {shown}               the frame was shown or hidden: a
   //                                   hidden one holds its region updates,
@@ -94,6 +97,15 @@
   //                                   finished, ended, or is unavailable
   //     settings-closed {}            the Settings modal closed: read again
   //                                   what it may have changed (Home's card)
+  //     camera-frozen {id, gen, rid, source, label, recipient, viewport, png,
+  //                   snapshot}       one frozen window generation for the
+  //                                   session frame pinned when the status-bar
+  //                                   camera was armed (rid; gen is the
+  //                                   shell's frame generation): a PNG Blob,
+  //                                   its CSS viewport and the DOM snapshot
+  //                                   (or null); the frame draws the overlay
+  //     camera-cancel {id, gen}       drop the overlay for that capture (the
+  //                                   pinned frame lost its session or reloaded)
   // Frontend-only bound, not a persisted setting or manifest key. Zero keeps
   // the fresh-load path for diagnostics; one destination may be loading.
   // One: only the shown session page stays alive. A session page that
@@ -155,7 +167,13 @@
     "onboarding-state": { state: "string", id: "string" },
     "settings-closed": {},
     swap: { rid: "string", path: "string", hash: "string", anchor: "string" },
-    swapped: { ok: "boolean", rid: "string" }
+    swapped: { ok: "boolean", rid: "string" },
+    "camera-frozen": {
+      id: "string", gen: "number", rid: "string", source: "string", label: "string", recipient: "string",
+      viewport: "record", png: "record", snapshot: "?record"
+    },
+    "camera-cancel": { id: "string", gen: "number" },
+    "camera-state": { id: "string", gen: "number", state: "string" }
   };
 
   // message returns m when it is a shell message of a known kind whose
@@ -170,6 +188,7 @@
       else if (t === "record") { if (!v || typeof v !== "object" || Array.isArray(v)) return null; }
       else if (typeof v !== t) return null;
     }
+    if (/^camera-/.test(m.wsShell) && !camera(m)) return null;
     if (m.wsShell === "layout" && ("toastOverlap" in m && typeof m.toastOverlap !== "boolean" || "popover" in m && typeof m.popover !== "boolean")) return null;
     if (m.wsShell === "scenery" || m.wsShell === "scenery-state" || m.wsShell === "scenery-action") {
       if (m.rid.length > 64 || !/^[a-zA-Z0-9_-]{1,96}$/.test(m.slotId)) return null;
@@ -195,6 +214,19 @@
         typeof p.ready !== "boolean" || typeof p.contextLost !== "boolean" || typeof p.yielded !== "boolean") return null;
     }
     return m;
+  }
+  // camera bounds the status-bar camera messages beyond their field types:
+  // a short id, a finite generation, and for a frozen window a known
+  // source, a bounded viewport, a PNG Blob and a bounded snapshot table.
+  function camera(m) {
+    if (m.id.length < 1 || m.id.length > 128 || !Number.isSafeInteger(m.gen) || m.gen < 0) return false;
+    if (m.wsShell === "camera-state") return m.state === "open" || m.state === "closed";
+    if (m.wsShell !== "camera-frozen") return true;
+    var edge = function (v) { return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 16384; };
+    if (!/^[a-z0-9]{1,64}$/.test(m.rid) || (m.source !== "main" && m.source !== "secondary") || m.label.length > 256 || m.recipient.length > 256) return false;
+    if (!edge(m.viewport.width) || !edge(m.viewport.height)) return false;
+    if (typeof Blob === "undefined" || !(m.png instanceof Blob) || m.png.type !== "image/png" || !m.png.size) return false;
+    return m.snapshot === null || Array.isArray(m.snapshot.nodes) && m.snapshot.nodes.length <= 1500;
   }
   function sceneryRect(r) {
     return !!r && ["left","top","width","height"].every(function (k) {return typeof r[k] === "number" && Number.isFinite(r[k]);}) &&

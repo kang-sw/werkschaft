@@ -761,3 +761,222 @@
     top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + var(--dash-banner-space, 0px) + 8px);
   }
 }
+
+/* Status-bar window camera: an icon-only control right of
+   #gear. Desktop-only (hidden in a plain browser); dimmed with an honest
+   title when no session can receive or the app is older. Armed shows a quiet
+   dot and, with room, the freeze shortcut; [data-camera-chrome="hidden"]
+   (set while the host collects and freezes the window) removes every
+   camera mark so the frozen PNG never shows them. */
+.shell-bottom .bot-btn.camera-toggle {
+  position: relative;
+  width: 24px;
+  padding: 0;
+  gap: 5px;
+}
+.shell-bottom .bot-btn.camera-toggle[hidden] { display: none; }
+.shell-bottom .bot-btn.camera-toggle[aria-disabled="true"] { opacity: .5; cursor: default; }
+.shell-bottom .bot-btn.camera-toggle[aria-disabled="true"]:hover { background: transparent; color: var(--wb-muted-fg); }
+.shell-bottom .camera-toggle:is([data-camera-state="armed"], [data-camera-state="arming"], [data-camera-state="collecting"]) {
+  width: auto;
+  min-width: 24px;
+  padding: 0 6px;
+  color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 12%, transparent);
+}
+.shell-bottom .camera-toggle[data-camera-state="review"] { color: var(--wb-primary); }
+.shell-bottom .camera-toggle .wcam-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--wb-primary);
+  display: none;
+}
+.shell-bottom .camera-toggle:is([data-camera-state="armed"], [data-camera-state="collecting"]) .wcam-dot { display: block; }
+.shell-bottom .camera-toggle .wcam-kbd { font: 600 10px/1 var(--wb-mono); letter-spacing: .02em; }
+.shell-bottom .camera-toggle .wcam-kbd:empty { display: none; }
+/* The whole control (icon, focus ring, dot, shortcut) keeps its box but is
+   not painted, so the bar does not reflow between arming and the capture. */
+:root[data-camera-chrome="hidden"] .shell-bottom .camera-toggle,
+:root[data-camera-chrome="hidden"] .shell-bottom .camera-toggle *,
+:root[data-camera-chrome="hidden"] .wcam-pop { visibility: hidden; }
+@media (max-width: 600px) {
+  .shell-bottom .bot-btn.camera-toggle { width: 22px; }
+  .shell-bottom .camera-toggle:is([data-camera-state="armed"], [data-camera-state="arming"], [data-camera-state="collecting"]) { width: 22px; padding: 0; }
+  .shell-bottom .camera-toggle .wcam-kbd { display: none; }
+}
+
+/* The picker: a compact rail popover anchored above #camera. */
+.rpop.wcam-pop {
+  width: 272px;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wcam-pop .wcam-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 12px 7px;
+}
+.wcam-pop .wcam-title { flex: none; font-size: 12.5px; font-weight: 800; }
+.wcam-pop .wcam-to {
+  min-width: 0;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wcam-pop .wcam-list { display: flex; flex-direction: column; gap: 2px; padding: 0 6px 6px; max-height: 240px; overflow-y: auto; }
+.wcam-pop .wcam-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-fg);
+  font: 600 12px/1.2 var(--wb-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.wcam-pop .wcam-opt:hover, .wcam-pop .wcam-opt:focus-visible { background: var(--wb-wash); outline: none; }
+.wcam-pop .wcam-opt:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.wcam-pop .wcam-opt-lbl { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wcam-pop .wcam-opt-src { flex: none; color: var(--wb-muted-fg); font-size: 10.5px; font-weight: 600; }
+.wcam-pop .wcam-empty { padding: 8px; color: var(--wb-muted-fg); font-size: 11.5px; }
+.wcam-pop .wcam-empty.is-warn { color: var(--wb-warn); }
+.wcam-pop .wcam-hint {
+  padding: 7px 12px 9px;
+  background: color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card));
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+/* The pinned session frame's frozen overlay: the frozen window fitted
+   (contain) over the frame viewport; selection chrome reuses .pv-rc-*. It
+   stays under the shared capture note (.bpc-pop, --z-selection). */
+.pv-rc-layer.wcam-layer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal, 70) + 2);
+  background: rgb(10 11 14 / .94);
+  outline: none;
+}
+.wcam-layer .wcam-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+.wcam-layer .wcam-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+.wcam-layer .wcam-src {
+  max-width: 40vw;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 92%, transparent);
+  color: var(--wb-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wcam-layer .wcam-x {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 92%, transparent);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  cursor: pointer;
+}
+.wcam-layer .wcam-x svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.6; fill: none; }
+.wcam-layer .wcam-x:hover { background: var(--wb-card); }
+.wcam-layer .wcam-x:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.wcam-note .wcam-recipient {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
+  color: var(--wb-primary);
+  font-size: 11px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Held recovery (renderHeldRecovery): one card per held version, explicit
+   Keep / Edit / hold-to-Discard, never an automatic action. */
+.wcr { display: flex; flex-direction: column; gap: 8px; min-width: 0; color: var(--wb-fg); font-size: 12px; }
+.wcr .wcr-hd { display: flex; align-items: baseline; gap: 8px; }
+.wcr .wcr-title { font-size: 13px; font-weight: 800; }
+.wcr .wcr-count { color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; }
+.wcr .wcr-lede { margin: 0; color: var(--wb-muted-fg); font-size: 11.5px; line-height: 1.4; }
+.wcr .wcr-item { display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 10px; background: var(--wb-muted); }
+.wcr .wcr-item[data-source="protected"] { box-shadow: inset 3px 0 0 var(--wb-primary); }
+.wcr .wcr-item-hd { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wcr .wcr-src { font-size: 11px; font-weight: 800; color: var(--wb-muted-fg); text-transform: uppercase; letter-spacing: .04em; }
+.wcr .wcr-warn { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-warn) 16%, transparent); color: var(--wb-warn); font-size: 11px; font-weight: 700; }
+.wcr .wcr-text { max-height: 140px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.wcr .wcr-shared { border-radius: 3px; background: color-mix(in srgb, var(--wb-warn) 20%, transparent); color: inherit; box-shadow: 0 1px 0 color-mix(in srgb, var(--wb-warn) 60%, transparent); }
+.wcr .wcr-block { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: 7px; background: var(--wb-card); }
+.wcr .wcr-block-lbl { color: var(--wb-muted-fg); font-size: 10.5px; font-weight: 700; }
+.wcr .wcr-block-txt { max-height: 90px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--wb-muted-fg); }
+.wcr .wcr-acts { display: flex; gap: 6px; justify-content: flex-end; }
+.wcr .wcr-act { position: relative; z-index: 0; overflow: hidden; height: 26px; padding: 0 11px; border: 0; border-radius: 7px; background: var(--wb-card); color: var(--wb-fg); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; }
+.wcr .wcr-act:hover:not(:disabled) { background: var(--wb-wash); }
+.wcr .wcr-act:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.wcr .wcr-act:disabled { opacity: .5; cursor: default; }
+.wcr .wcr-discard { color: var(--wb-fail); }
+.wcr .wcr-discard.d-hold-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--wb-fail);
+  opacity: .55;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+.wcr .wcr-discard.d-hold-btn.d-hold-active::before { animation: d-hold-bar var(--d-hold-dur, 1500ms) linear forwards; }
+.wcr .wcr-discard.d-hold-btn.d-hold-ready::before { animation: none; transform: scaleX(1); opacity: 1; }
+.wcr .wcr-discard.d-hold-btn.d-hold-ready { color: var(--wb-card); }
+@media (prefers-reduced-motion: reduce) {
+  .wcr .wcr-discard.d-hold-btn.d-hold-active::before { animation-duration: 1ms; animation-delay: calc(var(--d-hold-dur, 1500ms) - 1ms); }
+}

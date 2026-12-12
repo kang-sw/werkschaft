@@ -269,7 +269,9 @@
           if (on) window.WsRailFolderDrop?.onFrameDrag?.(m.active, m.native);
           break;
         case "ready":
+          // A ready is a new document in the frame: a new camera generation.
           ent.ready = true;
+          shCamBump(ent);
           if (on) shCommandFallback();
           ent.settingsSent = false;
           ent.shownSent = false;
@@ -287,6 +289,7 @@
           } else if (ent === shWant) shShow(ent);
           break;
         case "swapped": shSwapped(ent, m); break;
+        case "camera-state": shCamFrameState(ent, m); break;
         case "hidden-ack":
           if (shHandoff && shHandoff.from === ent && m.token === shHandoff.token) shFinishHandoff(m.token);
           break;
@@ -507,14 +510,14 @@
           top: top.offsetHeight
         } : null;
       }
-      // A link menu or open tracker drawer's local z-index cannot outrank the
+      // A link menu, open tracker drawer or frozen window overlay's local z-index cannot outrank the
       // shell header or rail either; lift its frame through the same layer as
       // the other popovers. The read-only hover card (rail.js, .shp) is a
       // tooltip and never lifts.
       // While lifted for a popover the page drops its own background
       // (data-lifted, dashboard-shell.css), so the shell's header and rail
       // stay visible under the raised frame instead of going blank.
-      var popover = q(".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
+      var popover = q(".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
       var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover, toastOverlap: toastOverlap() };
       // The reads above run in the read phase, this write in the write phase.
       (typeof wsWritePhase === "function" ? wsWritePhase : function (f) { f(); })(function () {
@@ -602,12 +605,58 @@
       return true;
     }
     window.wsHideFrame = hideFrameNow;
+    // Status-bar window camera, frame side: the shell sends
+    // the frozen generation only to the session frame it pinned at entry;
+    // this frame draws it (openFrozenOverlay) while it still shows that
+    // session, and reports the overlay open/closed (camera-state).
+    var fcam = null;
+    function frameCameraState(id, gen, state) { shPost("camera-state", { id: id, gen: gen, state: state }); }
+    function frameCameraClose(reason) {
+      var c = fcam;
+      if (!c) return;
+      fcam = null;
+      c.closed = true;
+      if (c.overlay) c.overlay.close(reason);
+      else frameCameraState(c.id, c.gen, "closed");
+    }
+    function frameCameraToast(text) {
+      if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: "warn" });
+    }
+    function frameCameraFrozen(m) {
+      var url = root.getAttribute("data-preview-region-module"), composer = window.WsComposer;
+      if (shHidden || !rid || m.rid !== rid || (typeof swapping !== "undefined" && swapping) || !url || !composer ||
+          typeof composer.openCaptureNote !== "function" || typeof composer.addPreviewRegionCapture !== "function") {
+        frameCameraState(m.id, m.gen, "closed");
+        return;
+      }
+      frameCameraClose("replaced");
+      var c = fcam = { id: m.id, gen: m.gen, overlay: null, closed: false };
+      import(url).then(function (mod) {
+        if (c.closed || fcam !== c) return;
+        c.overlay = mod.openFrozenOverlay({
+          doc: doc, recipient: m.recipient, composer: composer, t: wsT, toast: frameCameraToast,
+          frozen: { id: m.id, source: m.source, label: m.label, viewport: m.viewport, png: m.png, snapshot: m.snapshot ? mod.validSnapshot(m.snapshot) : null },
+          onClose: function () {
+            c.closed = true;
+            if (fcam === c) fcam = null;
+            frameCameraState(c.id, c.gen, "closed");
+          }
+        });
+        if (!c.closed) frameCameraState(c.id, c.gen, "open");
+      }, function () {
+        if (fcam === c) fcam = null;
+        c.closed = true;
+        frameCameraToast(wsT("js.camera.failed"));
+        frameCameraState(c.id, c.gen, "closed");
+      });
+    }
     window.addEventListener("message", function (e) {
       if (e.source !== window.parent || e.origin !== location.origin) return;
       var m = window.WsShell.message(e.data);
       if (!m) return;
       if (m.wsShell === "shown") {
         if (!m.shown || shCompactHostClosed()) {
+          frameCameraClose("hidden");
           hideFrameNow();
           if (typeof m.token === "number") shPost("hidden-ack", { token: m.token });
           return;
@@ -664,7 +713,9 @@
         if (typeof compact === "undefined" || !compact) postReady();
         sent = {}; queueHead(); shPost("title", { title: doc.title });
       }
-      else if (m.wsShell === "swap") { if (typeof swapSession === "function") swapSession(m, function () { sent = {}; queueHead(); shPost("title", { title: doc.title }); }); }
+      else if (m.wsShell === "camera-frozen") frameCameraFrozen(m);
+      else if (m.wsShell === "camera-cancel") { if (fcam && fcam.id === m.id && fcam.gen === m.gen) frameCameraClose("cancelled"); }
+      else if (m.wsShell === "swap") { frameCameraClose("swap"); if (typeof swapSession === "function") swapSession(m, function () { sent = {}; queueHead(); shPost("title", { title: doc.title }); }); }
       else if (m.wsShell === "daemon-bridge-req") { if (typeof handleDaemonFrameBridgeReq === "function") handleDaemonFrameBridgeReq(m); }
       else if (m.wsShell === "term-list-req" || m.wsShell === "term-attach") hdFrameTermReq(m);
     });
@@ -727,3 +778,19 @@
       event.preventDefault(); shPost("key", { key: "remote-chat" });
     }
   });
+  // A secondary app-owned window (any top-level dashboard page, shell or
+  // not) gets only the Desktop CaptureResponder half of wsWindowCamera:
+  // it answers a collection request with its DOM snapshot (the collector
+  // seam, collectFrozenDOM) within the host's deadline, or null.
+  (function () {
+    var cam = window.wsWindowCamera, url = root.getAttribute("data-preview-region-module");
+    if (framed || !cam || typeof cam.onCollect !== "function" || typeof cam.list === "function") return;
+    cam.onCollect(function () {
+      if (!url) return Promise.resolve(null);
+      var deadline = performance.now() + 750;
+      return import(url).then(function (mod) {
+        return mod.collectFrozenDOM(doc, { deadline: deadline, maxNodes: mod.CONTEXT_MAX_NODES,
+          exclude: function (el) { return el.closest(mod.CHROME_SELECTOR) !== null; } });
+      }).catch(function () { return null; });
+    });
+  })();

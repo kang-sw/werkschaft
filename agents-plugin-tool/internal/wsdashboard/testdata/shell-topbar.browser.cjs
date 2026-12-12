@@ -647,7 +647,7 @@ async function fallbackTitlebars(page, route, theme, report) {
         });
         assert.equal(foot.retiredRfoot, 0, '.rfoot is retired from shell rail');
         assert.ok(foot.fits, 'bottom-left bar fits at 360px');
-        assert.deepEqual(foot.kids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle'], 'bottom-left bar is Home, memo, global settings, then #gear');
+        assert.deepEqual(foot.kids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle', 'bot-btn camera-toggle'], 'bottom-left bar is Home, memo, global settings, #gear, then the (Desktop-only) window camera');
         await page.keyboard.press('Escape');
         await page.waitForTimeout(300);
 

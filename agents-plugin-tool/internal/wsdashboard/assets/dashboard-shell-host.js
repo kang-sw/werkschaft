@@ -323,6 +323,7 @@
     clearTimeout(ent.swapTimer);
     ent.f = f;
     ent.swapping = f.rid;
+    shCamBump(ent);
     delete ent.lateHash;
     shSend(ent, "swap", { rid: f.rid, path: f.path, hash: f.hash || "", anchor: anchor });
     ent.swapTimer = setTimeout(function () {
@@ -339,6 +340,7 @@
     if (anchor === undefined) anchor = window.WsShell.srcAnchor && window.WsShell.srcAnchor(f);
     var token = ent.swapToken = (ent.swapToken || 0) + 1;
     shSwapLoad(ent);
+    shCamBump(ent);
     ent.f = f;
     delete ent.lateHash;
     function navigate() {
@@ -362,12 +364,14 @@
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
+    shCamBump(ent);
   }
   function shSwapped(ent, m) {
     if (!ent.swapping || m.rid !== ent.swapping) return;
     if (!m.ok) { shSwapLoad(ent); return; }
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
+    shCamSync();
     if (ent !== shOn) return;
     shCompanionTarget(ent, true, true);
     shSend(ent,"sync");
@@ -423,6 +427,7 @@
       } catch (e) { /* only safe or never-shown documents are discarded */ }
       shFrames.splice(shFrames.indexOf(ent), 1);
       if (shWant === ent) shWant = null;
+      shCamBump(ent);
       // A web card's native browser children are windows of their own: they
       // close with the frame, not with the document they were laid over.
       try { if (window.WsNativeBrowser) window.WsNativeBrowser.release(ent.el.contentWindow); } catch (e) { /* unloading */ }
@@ -452,8 +457,10 @@
     var ent = { el: el, f: f, head: null, title: "", pincol: false, dim: 0, y: 0, loaded: false, ready: false, settingsSent: false, shownSent: false };
     el.addEventListener("load", function () {
       if (shFrames.indexOf(ent) < 0) return;
+      var camFresh = !ent.ready;
       ent.loaded = true;
       ent.ready = true;
+      if (camFresh) shCamBump(ent);
       if (ent.lateHash !== undefined) {
         try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
         delete ent.lateHash;
@@ -716,6 +723,7 @@
   function shReload() {
     window.WsSceneryManager?.beginSwap();
     if (!shOn) return;
+    shCamBump(shOn);
     shOn.loaded = false;
     shOn.ready = false;
     shOn.settingsSent = false;
@@ -825,6 +833,108 @@
         else location.assign("/");
       }
     };
+  }
+
+  // --- status-bar window camera --------------------------------
+  // #camera (right of #gear) arms an app-owned window through the Desktop
+  // bridge window.wsWindowCamera (WindowCamera: list, arm, cancel, onEvent,
+  // onCollect) when the host declares capture.window.v1; an older Desktop
+  // shows it disabled, a plain browser hides it. Entry pins the shown session
+  // frame and its generation (camGen, bumped on every swap, load, reload or
+  // drop); the frozen generation goes only to that frame (camera-frozen), and
+  // any change cancels. The controller lives in the lazily imported
+  // preview-region-capture module (mountShellCamera).
+  var shCamBtn = shell ? $("camera") : null, shCamCtl = null, shCamLoading = null;
+  function shCamAvail() {
+    var caps = window.WsDesktopCaps, cam = window.wsWindowCamera, present = !!(caps && caps.present());
+    // A secondary window gets only the responder half (onCollect, no list).
+    if (cam && typeof cam.onCollect === "function" && typeof cam.list !== "function") return "absent";
+    if (present && caps.has("capture.window.v1") && cam && ["list", "arm", "cancel", "onEvent", "onCollect"].every(function (k) { return typeof cam[k] === "function"; })) return "ready";
+    return present || window.werkschaftDesktop ? "unavailable" : "absent";
+  }
+  function shCamPin() {
+    var ent = shOn;
+    if (!ent || !ent.f || !ent.f.rid || !(ent.loaded || ent.ready) || ent.swapping || shWant) return null;
+    var lead = window.WsShellHost ? window.WsShellHost.activeLead() : null;
+    return { rid: ent.f.rid, label: (lead && lead.rid === ent.f.rid && lead.label) || ent.f.rid, ent: ent, gen: ent.camGen || 0 };
+  }
+  function shCamAlive(pin) {
+    return !!pin && pin.ent === shOn && shFrames.indexOf(pin.ent) >= 0 && pin.ent.f.rid === pin.rid && (pin.ent.camGen || 0) === pin.gen && !pin.ent.swapping;
+  }
+  function shCamBump(ent) {
+    if (ent) ent.camGen = (ent.camGen || 0) + 1;
+    shCamSync();
+  }
+  // shCamSync re-derives the button's availability and lets an armed or
+  // reviewing capture notice that its pinned frame changed.
+  function shCamSync() {
+    if (!shCamBtn) return;
+    if (shCamCtl) shCamCtl.check();
+    var avail = shCamAvail(), state = avail !== "ready" ? avail : shCamPin() ? "ready" : "nosession";
+    shCamBtn.hidden = avail === "absent";
+    shCamBtn.setAttribute("data-camera", state);
+    if (shCamCtl && shCamCtl.state() !== "idle") { shCamBtn.setAttribute("aria-disabled", "false"); return; }
+    shCamBtn.setAttribute("aria-disabled", state === "ready" ? "false" : "true");
+    var label = wsT(state === "unavailable" ? "js.camera.unavailable" : state === "nosession" ? "js.camera.nosession" : "js.camera.title");
+    shCamBtn.title = label;
+    shCamBtn.setAttribute("aria-label", label);
+  }
+  function shCamToast(text) {
+    if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: "warn" });
+  }
+  function shCamToggle() {
+    var st = shCamBtn.getAttribute("data-camera");
+    if ((!shCamCtl || shCamCtl.state() === "idle") && st !== "ready") {
+      if (st === "unavailable") shCamToast(wsT("js.camera.unavailable"));
+      else if (st === "nosession") shCamToast(wsT("js.camera.nosession"));
+      return;
+    }
+    // The receiver is pinned at the click, before any lazy import, so a
+    // session change while the module loads cancels rather than retargets.
+    var entry = shCamCtl && shCamCtl.state() !== "idle" ? null : shCamPin();
+    if (shCamCtl) { shCamCtl.toggle(entry); return; }
+    if (!entry) { shCamToast(wsT("js.camera.nosession")); return; }
+    var url = root.getAttribute("data-preview-region-module");
+    if (!url) { shCamToast(wsT("js.camera.failed")); return; }
+    if (shCamLoading) return; // the first click's load opens the picker
+    shCamLoading = import(url).then(function (mod) {
+      shCamCtl = mod.mountShellCamera({
+        doc: doc, button: shCamBtn, camera: window.wsWindowCamera, t: wsT,
+        mac: typeof isMacPlatform !== "undefined" && !!isMacPlatform,
+        onState: function (state) { if (state === "idle") shCamSync(); },
+        host: {
+          pin: shCamPin,
+          alive: shCamAlive,
+          deliver: function (pin, fz) {
+            if (!shCamAlive(pin)) return false;
+            shSend(pin.ent, "camera-frozen", {
+              id: fz.id, gen: pin.gen, rid: pin.rid, source: fz.source, label: fz.label, recipient: pin.label,
+              viewport: { width: fz.viewport.width, height: fz.viewport.height }, png: fz.png, snapshot: fz.snapshot
+            });
+            return true;
+          },
+          cancelFrame: function (pin, id) {
+            if (pin.ent && shFrames.indexOf(pin.ent) >= 0) shSend(pin.ent, "camera-cancel", { id: id, gen: pin.gen });
+          },
+          toast: shCamToast
+        }
+      });
+      return shCamCtl;
+    }, function () {
+      shCamLoading = null;
+      shCamToast(wsT("js.camera.failed"));
+      return null;
+    });
+    shCamLoading.then(function (ctl) { if (ctl) ctl.toggle(entry); });
+  }
+  // shCamFrameState takes the pinned frame's overlay report (camera-state).
+  function shCamFrameState(ent, m) {
+    if (shCamCtl && ent === shOn && (ent.camGen || 0) === m.gen) shCamCtl.frameState(m.id, m.state);
+  }
+  if (shCamBtn) {
+    shCamBtn.addEventListener("click", function (e) { e.preventDefault(); shCamToggle(); });
+    doc.addEventListener("ws-shell-route", shCamSync);
+    shCamSync();
   }
 
   var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({

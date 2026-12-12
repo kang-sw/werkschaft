@@ -55,7 +55,7 @@ const [base, emptyBase] = process.argv.slice(2);
     // clipping or horizontal overflow.
     async function assertFooterLabels(labels) {
       assert.equal(await page.locator('html').evaluate(e => e.hasAttribute('data-can-control')), true, 'fixture grants data-can-control');
-      const buttons = page.locator('#slot-bot-left > .bot-btn');
+      const buttons = page.locator('#slot-bot-left > .bot-btn:not([hidden])');
       assert.equal(await buttons.count(), 4);
       assert.deepEqual(await buttons.locator('.bot-lbl').allTextContents(), labels);
       assert.deepEqual(await buttons.evaluateAll(els => els.map(e => e.getAttribute('aria-label'))), labels);
@@ -63,7 +63,7 @@ const [base, emptyBase] = process.argv.slice(2);
       const m = await page.locator('#slot-bot-left').evaluate(left => ({
         overflow: left.scrollWidth > left.clientWidth,
         pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-        parts: [...left.querySelectorAll('.bot-btn')].map(b => {
+        parts: [...left.querySelectorAll('.bot-btn:not([hidden])')].map(b => {
           const l = b.querySelector('.bot-lbl'), br = b.getBoundingClientRect(), lr = l.getBoundingClientRect(), pr = left.getBoundingClientRect();
           const lh = parseFloat(getComputedStyle(l).lineHeight) || lr.height;
           return { clipped: b.scrollWidth > b.clientWidth, wrapped: lr.height > lh * 1.5, inside: br.left >= pr.left - .5 && br.right <= pr.right + .5, w: br.width };
@@ -196,7 +196,7 @@ const [base, emptyBase] = process.argv.slice(2);
       // The real (wide) usage pill, not the empty placeholder, must be loaded.
       await mp.locator('.usage-number').first().waitFor({ state: 'attached' });
       assert.equal(await mp.locator('html').getAttribute('data-lang'), lang);
-      const labels = await mp.locator('#slot-bot-left .bot-btn').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
+      const labels = await mp.locator('#slot-bot-left .bot-btn:not([hidden])').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
       assert.equal(labels.length, 4);
       assert.deepEqual(labels, L[lang]);
       for (const [talert, w] of [false, true].flatMap(t => [360, 560, 601, 640, 700, 900, 1100, 1700].filter(w => !(t && w === 360)).map(w => [t, w]))) {
@@ -209,7 +209,7 @@ const [base, emptyBase] = process.argv.slice(2);
         await mp.waitForTimeout(250);
         const m = await mp.evaluate(() => {
           const bar = document.getElementById('shell-bottom'), left = document.getElementById('slot-bot-left'), bb = bar.getBoundingClientRect(), lb = left.getBoundingClientRect();
-          const btns = [...left.querySelectorAll('.bot-btn')].map(b => {
+          const btns = [...left.querySelectorAll('.bot-btn:not([hidden])')].map(b => {
             const r = b.getBoundingClientRect(), l = b.querySelector('.bot-lbl'), lv = getComputedStyle(l).display !== 'none';
             return { visible: lv, clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
           });

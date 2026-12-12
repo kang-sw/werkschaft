@@ -1,0 +1,870 @@
+import {
+  MIN_SELECTION, adjustRect, captureScale, imageContentRect, intersectRect, intrinsicCrop, outwardInt, rectFromPoints,
+} from "../preview-region-capture.ts";
+import type { Handle, Rect, Size } from "../preview-region-capture.ts";
+import type {
+  CaptureContext, CaptureEvent, CaptureTarget, FrozenDOM, FrozenWindow, WindowCamera, WindowSource,
+} from "./window-capture-contract.ts";
+
+// Status-bar window camera: the shell's picker/arm controller, the pinned
+// session frame's frozen overlay, and the DOM-collection and region-context
+// seams. Nothing here talks HTTP or persists state.
+
+export type Translate = (key: string, ...args: (string | number)[]) => string;
+
+// Collection bounds. The host freezes only after collection settles, at most
+// COLLECT_DEADLINE_MS after it asked.
+export const COLLECT_DEADLINE_MS = 750;
+export const CONTEXT_MAX_HITS = 40;
+export const CONTEXT_MAX_NODES = 1500;
+export const FROZEN_MAX_EDGE = 16384;
+// A frozen PNG is a viewport capture; anything larger is not one of ours.
+export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
+export const CAPTURE_WINDOW_CAP = "capture.window.v1";
+export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
+export const CHROME_RESTORE_MS = 4000;
+// Camera-owned chrome (the picker) carries data-camera-chrome=""; the root's
+// data-camera-chrome="hidden" during collection is a state, not chrome, so
+// it must not exclude the whole document.
+export const CHROME_SELECTOR = '[data-camera-chrome=""]';
+
+// --- capability -------------------------------------------------------------
+
+export type CameraAvailability = "ready" | "unavailable" | "absent";
+type CapsLike = { present(): boolean; has(feature: string): boolean };
+
+export function isWindowCamera(raw: unknown): raw is WindowCamera {
+  if (typeof raw !== "object" || raw === null) return false;
+  const o = raw as Record<string, unknown>;
+  return ["list", "arm", "cancel", "onEvent", "onCollect"].every((k) => typeof o[k] === "function");
+}
+
+// isCaptureResponder: a secondary window's half of the bridge (onCollect
+// without list): it answers collection requests and never shows a camera.
+export function isCaptureResponder(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null) return false;
+  const o = raw as Record<string, unknown>;
+  return typeof o.onCollect === "function" && typeof o.list !== "function";
+}
+
+// cameraAvailability: "ready" when the host declares capture.window.v1 and
+// exposes the full main-window bridge; "unavailable" in a Desktop host that
+// lacks either (an older app: an honest disabled control); "absent" in a
+// plain browser or a secondary window (no control at all).
+export function cameraAvailability(caps: CapsLike | null | undefined, camera: unknown, desktop: boolean): CameraAvailability {
+  const present = !!caps && caps.present();
+  if (isCaptureResponder(camera)) return "absent";
+  if (present && caps.has(CAPTURE_WINDOW_CAP) && isWindowCamera(camera)) return "ready";
+  return present || desktop ? "unavailable" : "absent";
+}
+
+export function freezeShortcut(mac: boolean): string {
+  return mac ? "⌘⇧A" : "Ctrl+Shift+A";
+}
+
+export function newCaptureId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return "wcam-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+// --- validation -------------------------------------------------------------
+
+function record(raw: unknown): raw is Record<string, unknown> {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw);
+}
+function edge(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= FROZEN_MAX_EDGE;
+}
+export function validSize(raw: unknown): raw is Size {
+  return record(raw) && edge(raw.width) && edge(raw.height);
+}
+function validRect(raw: unknown): raw is Rect {
+  return record(raw) && ["x", "y", "width", "height"].every((k) => typeof raw[k] === "number" && Number.isFinite(raw[k] as number)) &&
+    (raw.width as number) >= 0 && (raw.height as number) >= 0;
+}
+// validSnapshot accepts a well-formed, bounded FrozenDOM; anything else is
+// treated as no snapshot (context partial), never as an error.
+export function validSnapshot(raw: unknown): FrozenDOM | null {
+  if (!record(raw) || !validSize(raw.viewport) || !Array.isArray(raw.nodes) || raw.nodes.length > CONTEXT_MAX_NODES ||
+      typeof raw.partial !== "boolean" || typeof raw.truncated !== "boolean") return null;
+  for (const n of raw.nodes as unknown[]) {
+    if (!record(n) || !Number.isSafeInteger(n.id) || !(n.parent === null || Number.isSafeInteger(n.parent)) ||
+        typeof n.segment !== "string" || !validRect(n.rect) || typeof n.rank !== "number" ||
+        (n.text !== undefined && typeof n.text !== "string") || (n.textRect !== undefined && !validRect(n.textRect))) return null;
+  }
+  return raw as FrozenDOM;
+}
+// validFrozen checks a host frozen event against the armed request: same id
+// and target, a known source, a bounded viewport and a non-empty PNG.
+export function validFrozen(raw: unknown, armed: { id: string; target: number }): FrozenWindow | null {
+  if (!record(raw) || raw.id !== armed.id || raw.target !== armed.target) return null;
+  if (raw.source !== "main" && raw.source !== "secondary") return null;
+  if (!validSize(raw.viewport) || typeof raw.png_base64 !== "string" || !raw.png_base64 ||
+      raw.png_base64.length > Math.ceil(FROZEN_MAX_PNG_BYTES / 3) * 4) return null;
+  return { id: raw.id, target: raw.target, source: raw.source, viewport: { width: raw.viewport.width, height: raw.viewport.height },
+    png_base64: raw.png_base64, snapshot: raw.snapshot == null ? null : validSnapshot(raw.snapshot) };
+}
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+export function decodePng(b64: string): Blob | null {
+  let bin: string;
+  try { bin = atob(b64); } catch { return null; }
+  if (bin.length < PNG_MAGIC.length || bin.length > FROZEN_MAX_PNG_BYTES) return null;
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (!PNG_MAGIC.every((b, i) => bytes[i] === b)) return null;
+  return new Blob([bytes], { type: "image/png" });
+}
+function validTargets(raw: unknown): CaptureTarget[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((t): t is CaptureTarget => record(t) && Number.isSafeInteger(t.id) &&
+    (t.source === "main" || t.source === "secondary") && typeof t.label === "string").slice(0, 32);
+}
+
+// --- collection and region context ------------------------------------------
+
+export type CollectGuards = {
+  // Absolute performance.now() deadline; the collector returns what it has.
+  deadline: number;
+  maxNodes: number;
+  // Elements (and their subtrees) the collector must not report: the camera's
+  // own chrome, private overlays.
+  exclude?: (el: Element) => boolean;
+};
+
+// collectFrozenDOM collects the window's DOM for a frozen generation. It
+// currently reports an honest partial, empty snapshot of the viewport.
+export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Promise<FrozenDOM | null> {
+  const view = doc.defaultView;
+  if (!view) return null;
+  const viewport = { width: Math.max(1, Math.round(view.innerWidth)), height: Math.max(1, Math.round(view.innerHeight)) };
+  void guards;
+  return { viewport, nodes: [], partial: true, truncated: false };
+}
+
+// regionContext derives the v:1 region context (capture.region-context.v1)
+// for a selection rect in the frozen window's CSS px. It currently returns a
+// valid but partial, empty context.
+export function regionContext(snapshot: FrozenDOM | null, rect: Rect, source: WindowSource): CaptureContext {
+  void rect;
+  return { v: 1, source, hits: [], nodes: [], partial: true, truncated: !!snapshot && snapshot.truncated };
+}
+
+// --- shell controller -------------------------------------------------------
+
+export type CameraPin = { rid: string; label: string };
+export type FrozenDelivery = {
+  id: string; source: WindowSource; label: string; viewport: Size; png: Blob; snapshot: FrozenDOM | null;
+};
+export type ShellCameraHost = {
+  // The pinned receiver at entry: the shown session, or null without one.
+  pin(): CameraPin | null;
+  // The pinned receiver still shows the same frame generation.
+  alive(pin: CameraPin): boolean;
+  // Post the frozen generation to the pinned frame; false when it is gone.
+  deliver(pin: CameraPin, frozen: FrozenDelivery): boolean;
+  // Tell the pinned frame to drop the overlay for id, if it still lives.
+  cancelFrame(pin: CameraPin, id: string): void;
+  toast(text: string): void;
+};
+export type ShellCameraOptions = {
+  doc: Document;
+  button: HTMLElement;
+  camera: WindowCamera;
+  host: ShellCameraHost;
+  t: Translate;
+  mac: boolean;
+  collect?: (doc: Document, guards: CollectGuards) => Promise<FrozenDOM | null>;
+  // Told after every state change (the shell re-derives availability).
+  onState?: (state: CameraState) => void;
+};
+export type CameraState = "idle" | "picking" | "arming" | "armed" | "collecting" | "review";
+export type ShellCamera = {
+  // toggle opens the picker for the receiver pinned at the click (entry); a
+  // pin that is no longer alive cancels instead of following a new receiver.
+  toggle(entry?: CameraPin | null): void;
+  check(): void;
+  frameState(id: string, state: string): void;
+  state(): CameraState;
+  dispose(): void;
+};
+
+export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
+  const { doc, button, camera, host, t } = o;
+  const root = doc.documentElement;
+  const keys = freezeShortcut(o.mac);
+  const collect = o.collect || collectFrozenDOM;
+  let state: CameraState = "idle";
+  let pin: CameraPin | null = null;
+  let armed: { id: string; target: number; label: string; source: WindowSource } | null = null;
+  let review: string | null = null;
+  let pop: HTMLElement | null = null;
+  let popCleanup: (() => void) | null = null;
+  let chromeTimer = 0;
+  let armSeq = 0;
+
+  function set(next: CameraState): void {
+    state = next;
+    button.setAttribute("data-camera-state", next);
+    const on = next === "armed" || next === "collecting" || next === "arming";
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.setAttribute("aria-expanded", next === "picking" ? "true" : "false");
+    const label = next === "armed" || next === "collecting" ? t("js.camera.armed", keys) :
+      next === "review" ? t("js.camera.busy") : t("js.camera.title");
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    const kbd = button.querySelector(".wcam-kbd");
+    if (kbd) kbd.textContent = next === "armed" || next === "collecting" ? keys : "";
+    if (o.onState) o.onState(next);
+  }
+  function chromeHide(): Promise<void> {
+    root.setAttribute("data-camera-chrome", "hidden");
+    clearTimeout(chromeTimer);
+    chromeTimer = window.setTimeout(chromeShow, CHROME_RESTORE_MS);
+    const view = doc.defaultView || window;
+    return new Promise((resolve) => view.requestAnimationFrame(() => view.requestAnimationFrame(() => resolve())));
+  }
+  function chromeShow(): void {
+    clearTimeout(chromeTimer);
+    chromeTimer = 0;
+    root.removeAttribute("data-camera-chrome");
+  }
+  function reset(): void {
+    armed = null;
+    review = null;
+    pin = null;
+    chromeShow();
+    set("idle");
+  }
+  // The host keeps its frozen state (card views suppressed) until cancel(id),
+  // so every end of a capture, Apply included, releases it exactly once.
+  function release(id: string): void {
+    try { camera.cancel(id); } catch { /* host gone */ }
+  }
+  function abort(toastKey: string | null): void {
+    const id = armed ? armed.id : review;
+    const p = pin, r = review;
+    closePicker(false);
+    if (id) release(id);
+    if (p && r) host.cancelFrame(p, r);
+    reset();
+    if (toastKey) host.toast(t(toastKey));
+  }
+
+  // Picker ----------------------------------------------------------------
+  function closePicker(focus: boolean): void {
+    if (popCleanup) { popCleanup(); popCleanup = null; }
+    if (pop) { pop.remove(); pop = null; }
+    if (state === "picking") set("idle");
+    if (focus) button.focus({ preventScroll: true });
+  }
+  function mk<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
+    const el = doc.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+  function place(): void {
+    if (!pop) return;
+    const b = button.getBoundingClientRect(), view = doc.defaultView || window;
+    const w = pop.offsetWidth;
+    pop.style.left = Math.max(8, Math.min(b.left, view.innerWidth - w - 8)) + "px";
+    pop.style.bottom = Math.max(8, view.innerHeight - b.top + 6) + "px";
+  }
+  function options(): HTMLButtonElement[] {
+    return pop ? Array.from(pop.querySelectorAll<HTMLButtonElement>(".wcam-opt")) : [];
+  }
+  function openPicker(entry?: CameraPin | null): void {
+    if (entry && !host.alive(entry)) { host.toast(t("js.camera.cancelled")); return; }
+    const p = entry || host.pin();
+    if (!p) { host.toast(t("js.camera.nosession")); return; }
+    pin = p;
+    set("picking");
+    const box = pop = mk("div", "rpop wcam-pop");
+    box.id = "wcam-pop";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", t("js.camera.picker.title"));
+    box.setAttribute("data-camera-chrome", "");
+    const head = mk("div", "wcam-hd");
+    head.appendChild(mk("span", "wcam-title", t("js.camera.picker.title")));
+    const to = mk("span", "wcam-to", t("js.camera.picker.to", p.label || p.rid));
+    to.title = p.label || p.rid;
+    head.appendChild(to);
+    box.appendChild(head);
+    const list = mk("div", "wcam-list");
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", t("js.camera.picker.title"));
+    list.appendChild(mk("div", "wcam-empty", t("js.camera.picker.loading")));
+    box.appendChild(list);
+    const hint = mk("div", "wcam-hint");
+    hint.appendChild(doc.createTextNode(t("js.camera.shortcut", keys)));
+    box.appendChild(hint);
+    doc.body.appendChild(box);
+    place();
+    const onDown = (e: Event): void => {
+      const tgt = e.target as Node | null;
+      if (pop && tgt && !pop.contains(tgt) && !button.contains(tgt)) closePicker(false);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (!pop) return;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePicker(true); return; }
+      const opts = options();
+      if (!opts.length) return;
+      const i = opts.indexOf(doc.activeElement as HTMLButtonElement);
+      let next = -1;
+      if (e.key === "ArrowDown") next = i < 0 ? 0 : (i + 1) % opts.length;
+      else if (e.key === "ArrowUp") next = i < 0 ? opts.length - 1 : (i - 1 + opts.length) % opts.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = opts.length - 1;
+      if (next >= 0) { e.preventDefault(); opts[next]?.focus(); }
+    };
+    const onResize = (): void => place();
+    // A press inside a session frame never reaches this document; focus
+    // moving into a frame closes the picker. The app losing focus does not
+    // (the user may be switching to the window they want to capture).
+    const onBlur = (): void => {
+      if (pop && doc.activeElement && doc.activeElement.tagName === "IFRAME") closePicker(false);
+    };
+    const win = doc.defaultView || window;
+    doc.addEventListener("pointerdown", onDown, true);
+    doc.addEventListener("keydown", onKey, true);
+    win.addEventListener("resize", onResize);
+    win.addEventListener("blur", onBlur);
+    popCleanup = () => {
+      doc.removeEventListener("pointerdown", onDown, true);
+      doc.removeEventListener("keydown", onKey, true);
+      win.removeEventListener("resize", onResize);
+      win.removeEventListener("blur", onBlur);
+    };
+    const mine = box;
+    Promise.resolve().then(() => camera.list()).then((raw) => {
+      if (pop !== mine) return;
+      const targets = validTargets(raw);
+      list.textContent = "";
+      if (!targets.length) { list.appendChild(mk("div", "wcam-empty", t("js.camera.picker.empty"))); return; }
+      targets.forEach((target) => {
+        const b = mk("button", "wcam-opt");
+        b.type = "button";
+        b.setAttribute("role", "option");
+        b.setAttribute("data-target", String(target.id));
+        b.setAttribute("data-source", target.source);
+        b.appendChild(mk("span", "wcam-opt-lbl", target.label || t(target.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
+        b.appendChild(mk("span", "wcam-opt-src", t(target.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
+        b.addEventListener("click", (e) => { e.preventDefault(); arm(target); });
+        list.appendChild(b);
+      });
+      place();
+      options()[0]?.focus({ preventScroll: true });
+    }, () => {
+      if (pop !== mine) return;
+      list.textContent = "";
+      list.appendChild(mk("div", "wcam-empty is-warn", t("js.camera.picker.failed")));
+    });
+  }
+
+  // Arm --------------------------------------------------------------------
+  function arm(target: CaptureTarget): void {
+    if (!pin || !host.alive(pin)) { abort("js.camera.cancelled"); return; }
+    closePicker(false);
+    const id = newCaptureId(), seq = ++armSeq;
+    armed = { id, target: target.id, label: target.label, source: target.source };
+    set("arming");
+    button.focus({ preventScroll: true });
+    Promise.resolve().then(() => camera.arm(id, target.id)).then((ok) => {
+      if (seq !== armSeq || !armed || armed.id !== id) { if (ok) release(id); return; }
+      if (!ok) { reset(); host.toast(t("js.camera.arm.failed")); return; }
+      if (state === "arming") set("armed");
+    }, () => {
+      if (seq !== armSeq || !armed || armed.id !== id) return;
+      reset();
+      host.toast(t("js.camera.arm.failed"));
+    });
+  }
+
+  // Host events --------------------------------------------------------------
+  const offEvent = camera.onEvent((ev: CaptureEvent) => {
+    if (!record(ev)) return;
+    if (ev.type === "frozen") {
+      if (!armed || !record(ev.frame) || ev.frame.id !== armed.id) return; // stale or foreign
+      const a = armed, p = pin;
+      const frame = validFrozen(ev.frame, a);
+      chromeShow();
+      if (!frame || !p) { abort("js.camera.failed"); return; }
+      if (!host.alive(p)) { abort("js.camera.cancelled"); return; }
+      const png = decodePng(frame.png_base64);
+      if (!png) { abort("js.camera.failed"); return; }
+      const ok = host.deliver(p, { id: frame.id, source: frame.source, label: a.label, viewport: frame.viewport, png, snapshot: frame.snapshot });
+      if (!ok) { abort("js.camera.cancelled"); return; }
+      armed = null;
+      review = frame.id;
+      set("review");
+      return;
+    }
+    if ((ev.type === "cancelled" || ev.type === "failed") && armed && ev.id === armed.id) {
+      armSeq++;
+      reset();
+      if (ev.type === "failed") host.toast(t("js.camera.failed"));
+      return;
+    }
+    // The host ended a frozen capture on its own: drop the frame's overlay.
+    if ((ev.type === "cancelled" || ev.type === "failed") && review && ev.id === review) {
+      const p = pin, r = review;
+      if (p) host.cancelFrame(p, r);
+      reset();
+      if (ev.type === "failed") host.toast(t("js.camera.failed"));
+    }
+  });
+  // The main window answers its own collection request: hide the camera's
+  // chrome first so the frozen PNG never shows the armed state or picker.
+  const offCollect = camera.onCollect(async (id: string) => {
+    if (!armed || armed.id !== id) return null;
+    set("collecting");
+    const deadline = performance.now() + COLLECT_DEADLINE_MS;
+    await chromeHide();
+    try {
+      return await collect(doc, { deadline, maxNodes: CONTEXT_MAX_NODES, exclude: (el) => el.closest(CHROME_SELECTOR) !== null });
+    } catch {
+      return null;
+    }
+  });
+
+  set("idle");
+  return {
+    toggle(entry?: CameraPin | null) {
+      if (state === "picking") { closePicker(true); return; }
+      if (state === "armed" || state === "arming" || state === "collecting") { abort(null); return; }
+      if (state === "review") { host.toast(t("js.camera.busy")); return; }
+      openPicker(entry);
+    },
+    check() {
+      if (state === "idle") return;
+      if (!pin || !host.alive(pin)) abort(state === "picking" ? null : "js.camera.cancelled");
+    },
+    frameState(id: string, s: string) {
+      if (state === "review" && review === id && s === "closed") { release(id); reset(); }
+    },
+    state() { return state; },
+    dispose() {
+      abort(null);
+      offEvent();
+      offCollect();
+    },
+  };
+}
+
+// --- frame overlay ----------------------------------------------------------
+
+export type CaptureSpec = {
+  card: "window"; rect: Rect; image: Blob; raster: "ok"; lineage: null; lineageState: "none"; note: string;
+  context: CaptureContext;
+};
+export type ComposerLike = {
+  openCaptureNote(target: {
+    key: string; title: string; content: HTMLElement; value: string; anchorRect: DOMRectReadOnly | Record<string, number>;
+    applyLabel: string; onApply(text: string): void; onCancel(reason?: string): void;
+  }): { close(reason?: string): void };
+  addPreviewRegionCapture(spec: CaptureSpec): { ok: boolean; reason?: string } | null | undefined;
+};
+export type FrozenOverlayOptions = {
+  doc: Document;
+  frozen: FrozenDelivery;
+  recipient: string;
+  composer: ComposerLike;
+  t: Translate;
+  toast(text: string): void;
+  onClose(reason: string): void;
+};
+export type FrozenOverlay = { close(reason: string): void; layer: HTMLElement };
+type Result = { rect: Rect; crop: Rect; image: Blob; context: CaptureContext; density: { sx: number; sy: number } };
+
+const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+
+// openFrozenOverlay draws the frozen generation fitted (contain) over the
+// whole frame viewport and runs the card camera's interaction model on it:
+// draw, move, resize, reselect, a shared capture note, latest-result apply.
+export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
+  const { doc, frozen, t, composer } = o;
+  const view = doc.defaultView || window;
+  const mk = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] => {
+    const el = doc.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+  const layer = mk("div", "pv-rc-layer wcam-layer");
+  layer.setAttribute("data-wcam-layer", "");
+  layer.setAttribute("data-bpc-exempt", "");
+  layer.setAttribute("role", "dialog");
+  layer.setAttribute("aria-label", t("js.camera.overlay.label"));
+  const img = mk("img", "wcam-img");
+  img.alt = "";
+  img.draggable = false;
+  const box = mk("div", "pv-rc-box"), dims = mk("div", "pv-rc-dims");
+  box.hidden = true;
+  box.appendChild(dims);
+  HANDLES.forEach((h) => {
+    const el = mk("span", "pv-rc-handle h-" + h);
+    el.setAttribute("data-handle", h);
+    el.setAttribute("aria-hidden", "true");
+    box.appendChild(el);
+  });
+  const grip = mk("span", "pv-rc-grip");
+  grip.setAttribute("data-handle", "move");
+  grip.title = t("js.camera.overlay.move");
+  grip.appendChild(mk("span", "pv-rc-grip-dots"));
+  box.appendChild(grip);
+  const hint = mk("div", "pv-rc-hint");
+  const dot = mk("span", "pv-rc-hint-dot");
+  dot.setAttribute("aria-hidden", "true");
+  hint.appendChild(dot);
+  hint.appendChild(mk("span", "pv-rc-hint-txt", t("js.camera.overlay.hint")));
+  hint.setAttribute("role", "status");
+  const bar = mk("div", "wcam-bar");
+  bar.appendChild(mk("span", "wcam-src", frozen.label || t(frozen.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary")));
+  const x = mk("button", "wcam-x");
+  x.type = "button";
+  x.title = t("js.camera.overlay.close");
+  x.setAttribute("aria-label", t("js.camera.overlay.close"));
+  x.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>';
+  bar.appendChild(x);
+  layer.append(img, box, hint, bar);
+
+  let closed = false, ready = false, frame = 0;
+  let natural: Size = { width: 0, height: 0 };
+  let content: Rect = { x: 0, y: 0, width: 0, height: 0 };
+  // The selection lives in PNG pixels, so a frame resize only re-fits it.
+  let sel: Rect | null = null;
+  let drag: { id: number; handle: Handle | null; x0: number; y0: number; orig: Rect | null; moved: boolean } | null = null;
+  let pointer: { id: number; x: number; y: number } | null = null;
+  // result is current only while resultAt === resultSeq: any move, resize,
+  // redraw or reselect bumps resultSeq, so Apply never sends a stale crop.
+  let result: Result | null = null, resultAt = -1, resultSeq = 0, pending: Promise<void> | null = null, invalid = false;
+  // An Apply that arrives mid-drag waits for the drag's own crop.
+  let applyAfterDrag: (() => void) | null = null;
+  let note: { close(reason?: string): void } | null = null, noteGen = 0, noteText = "";
+  let noteContent: HTMLElement | null = null, thumbURL = "";
+  const pngURL = URL.createObjectURL(frozen.png);
+  const cleanups: (() => void)[] = [];
+  const listen = (target: EventTarget, type: string, fn: (e: Event) => void, opts?: AddEventListenerOptions | boolean): void => {
+    target.addEventListener(type, fn as EventListener, opts);
+    cleanups.push(() => target.removeEventListener(type, fn as EventListener, opts));
+  };
+  const anchorRect = {
+    get left() { return selClient()?.x ?? 0; },
+    get top() { return selClient()?.y ?? 0; },
+    get right() { const r = selClient(); return r ? r.x + r.width : 0; },
+    get bottom() { const r = selClient(); return r ? r.y + r.height : 0; },
+    get width() { return selClient()?.width ?? 0; },
+    get height() { return selClient()?.height ?? 0; },
+    get x() { return selClient()?.x ?? 0; },
+    get y() { return selClient()?.y ?? 0; },
+  };
+
+  function fit(): void {
+    content = imageContentRect({ x: 0, y: 0, width: view.innerWidth, height: view.innerHeight }, natural, "contain");
+  }
+  function toClient(r: Rect): Rect {
+    const kx = content.width / natural.width, ky = content.height / natural.height;
+    return { x: content.x + r.x * kx, y: content.y + r.y * ky, width: r.width * kx, height: r.height * ky };
+  }
+  function toNatural(r: Rect): Rect {
+    const kx = natural.width / content.width, ky = natural.height / content.height;
+    return { x: (r.x - content.x) * kx, y: (r.y - content.y) * ky, width: r.width * kx, height: r.height * ky };
+  }
+  function selClient(): Rect | null { return sel && ready ? toClient(sel) : null; }
+  // cssRect maps a PNG-pixel crop to the frozen window's CSS px (the
+  // viewport the host reported), the rect a capture records.
+  function cssRect(crop: Rect): Rect {
+    const k = captureScale(frozen.viewport, natural);
+    return outwardInt({ x: crop.x / k.sx, y: crop.y / k.sy, width: crop.width / k.sx, height: crop.height / k.sy });
+  }
+  function schedule(): void {
+    if (frame || closed) return;
+    frame = view.requestAnimationFrame(() => { frame = 0; if (!closed) render(); });
+  }
+  function render(): void {
+    if (pointer && drag) { const p = pointer; pointer = null; moveSelection(p); }
+    const r = selClient();
+    layer.classList.toggle("has-selection", !!r);
+    if (!r) box.hidden = true;
+    else {
+      box.hidden = false;
+      box.style.left = r.x + "px";
+      box.style.top = r.y + "px";
+      box.style.width = r.width + "px";
+      box.style.height = r.height + "px";
+      box.classList.toggle("is-near-top", r.y < 24);
+      const c = sel ? cssRect(outwardInt(sel)) : null;
+      dims.textContent = c ? c.width + " × " + c.height + " css px" : "—";
+    }
+    const warn = invalid && !drag;
+    hint.hidden = !!r && !warn;
+    hint.classList.toggle("is-warn", warn);
+    (hint.lastChild as HTMLElement).textContent = warn ? t("js.camera.overlay.invalid") : t("js.camera.overlay.hint");
+    if (note) {
+      const shared = (view as unknown as { BoardPopupComposer?: { shared?: () => { reposition(): void } } }).BoardPopupComposer;
+      shared?.shared?.().reposition();
+    }
+  }
+  function clampPoint(x: number, y: number): { x: number; y: number } {
+    return { x: Math.max(content.x, Math.min(content.x + content.width, x)), y: Math.max(content.y, Math.min(content.y + content.height, y)) };
+  }
+  function onDown(e: PointerEvent): void {
+    if (!ready || drag || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const tgt = e.target as Element | null;
+    if (tgt && tgt.closest(".wcam-bar")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const hit = tgt && tgt.closest ? tgt.closest("[data-handle]") : null;
+    let handle = hit && box.contains(hit) ? hit.getAttribute("data-handle") as Handle : null;
+    const cur = selClient();
+    if (!handle && cur && e.clientX >= cur.x && e.clientX <= cur.x + cur.width && e.clientY >= cur.y && e.clientY <= cur.y + cur.height) handle = "move";
+    const orig = cur && intersectRect(cur, content);
+    if (handle && orig) drag = { id: e.pointerId, handle, x0: e.clientX, y0: e.clientY, orig, moved: false };
+    else { const p = clampPoint(e.clientX, e.clientY); drag = { id: e.pointerId, handle: null, x0: p.x, y0: p.y, orig: null, moved: false }; }
+    try { layer.setPointerCapture(e.pointerId); } catch { /* detached */ }
+    layer.setAttribute("data-drag", drag.handle || "draw");
+    box.classList.toggle("is-moving", drag.handle === "move");
+  }
+  function onMove(e: PointerEvent): void {
+    if (!drag || e.pointerId !== drag.id) return;
+    e.preventDefault();
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    schedule();
+  }
+  function moveSelection(p: { id: number; x: number; y: number }): void {
+    const d = drag;
+    if (!d || p.id !== d.id) return;
+    let r: Rect;
+    if (d.handle && d.orig) r = adjustRect(d.orig, d.handle, p.x - d.x0, p.y - d.y0, content);
+    else {
+      const q = clampPoint(p.x, p.y);
+      r = rectFromPoints(d.x0, d.y0, q.x, q.y);
+      // A press without a real drag leaves the current selection alone.
+      if (!d.moved && (r.width < MIN_SELECTION || r.height < MIN_SELECTION)) return;
+      if (!d.moved) noteClose();
+    }
+    if (!d.moved) invalidate();
+    d.moved = true;
+    sel = toNatural(r);
+  }
+  function onUp(e: PointerEvent): void {
+    const d = drag;
+    if (!d || e.pointerId !== d.id) return;
+    if (e.type === "pointerup" && (pointer || d.moved)) pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if (frame) { view.cancelAnimationFrame(frame); frame = 0; }
+    if (pointer) { const p = pointer; pointer = null; moveSelection(p); }
+    drag = null;
+    layer.removeAttribute("data-drag");
+    box.classList.remove("is-moving");
+    try { if (layer.hasPointerCapture(d.id)) layer.releasePointerCapture(d.id); } catch { /* detached */ }
+    settle(d);
+    const waiting = applyAfterDrag;
+    applyAfterDrag = null;
+    if (waiting) waiting();
+  }
+  function settle(d: { handle: Handle | null; moved: boolean }): void {
+    if (!d.moved) { render(); return; }
+    const r = selClient();
+    if (!d.handle && (!r || r.width < MIN_SELECTION || r.height < MIN_SELECTION)) { sel = null; render(); return; }
+    render();
+    produce();
+  }
+  function invalidate(): void { resultSeq++; pending = null; }
+  // produce crops the frozen PNG for the settled selection; only the latest
+  // request may publish (resultSeq), as the card camera does.
+  function produce(): Promise<void> {
+    invalidate();
+    const seq = resultSeq;
+    const p = Promise.resolve().then(() => crop()).then((res) => {
+      if (closed || seq !== resultSeq) return;
+      pending = null;
+      setResult(res);
+    }, () => {
+      if (closed || seq !== resultSeq) return;
+      pending = null;
+      setResult(null);
+    });
+    pending = p;
+    return p;
+  }
+  async function crop(): Promise<Result | null> {
+    const client = selClient();
+    if (!client) return null;
+    const c = intrinsicCrop(client, content, natural);
+    if (!c || c.width < 1 || c.height < 1) return null;
+    const cv = doc.createElement("canvas");
+    cv.width = c.width;
+    cv.height = c.height;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, c.x, c.y, c.width, c.height, 0, 0, c.width, c.height);
+    const image = await new Promise<Blob | null>((resolve) => cv.toBlob(resolve, "image/png"));
+    if (!image || image.type !== "image/png" || !image.size) return null;
+    const rect = cssRect(c);
+    return { rect, crop: c, image, context: regionContext(frozen.snapshot, rect, frozen.source), density: captureScale(frozen.viewport, natural) };
+  }
+  function setResult(res: Result | null): void {
+    if (thumbURL) URL.revokeObjectURL(thumbURL);
+    thumbURL = res ? URL.createObjectURL(res.image) : "";
+    result = res;
+    resultAt = resultSeq;
+    invalid = !res;
+    render();
+    if (!res) { noteClose(); return; }
+    buildContent(res);
+    noteOpen();
+  }
+  function buildContent(res: Result): HTMLElement {
+    let c = noteContent;
+    if (!c) { c = noteContent = mk("div", "pv-rc-note wcam-note"); c.setAttribute("data-wcam-note", ""); }
+    c.textContent = "";
+    const chips = mk("div", "pv-rc-chips");
+    const src = mk("span", "pv-rc-path wcam-chip-src", frozen.label || t(frozen.source === "main" ? "js.camera.source.main" : "js.camera.source.secondary"));
+    src.title = src.textContent || "";
+    chips.appendChild(src);
+    const r = res.rect, rc = mk("span", "pv-rc-rect", r.x + ", " + r.y + " · " + r.width + "×" + r.height + " css px");
+    rc.title = rc.textContent || "";
+    chips.appendChild(rc);
+    const again = mk("button", "pv-rc-reselect", t("js.camera.note.reselect"));
+    again.type = "button";
+    again.addEventListener("click", (e) => { e.preventDefault(); reselect(); });
+    chips.appendChild(again);
+    c.appendChild(chips);
+    const to = mk("div", "wcam-recipient");
+    to.setAttribute("data-wcam-recipient", "");
+    to.textContent = t("js.camera.note.to", o.recipient);
+    to.title = o.recipient;
+    c.appendChild(to);
+    const row = mk("div", "pv-rc-row");
+    const wrap = mk("div", "pv-rc-thumb"), th = mk("img", "pv-rc-thumb-img");
+    th.onload = () => {
+      th.style.width = th.naturalWidth / res.density.sx + "px";
+      th.style.height = th.naturalHeight / res.density.sy + "px";
+    };
+    th.src = thumbURL;
+    th.alt = t("js.camera.note.thumb");
+    wrap.appendChild(th);
+    wrap.appendChild(mk("span", "pv-rc-thumb-badge", "PNG"));
+    row.appendChild(wrap);
+    c.appendChild(row);
+    return c;
+  }
+  function noteValue(): string | null {
+    const ta = doc.querySelector<HTMLTextAreaElement>('.bpc-pop[data-kind="capture-note"] .bpc-input');
+    return ta ? ta.value : null;
+  }
+  function noteOpen(): void {
+    if (closed || !result || !noteContent) return;
+    if (note) { render(); return; }
+    const gen = ++noteGen;
+    note = composer.openCaptureNote({
+      key: "window-capture:" + frozen.id, title: t("js.camera.note.title"), content: noteContent, value: noteText,
+      anchorRect, applyLabel: t("js.camera.note.attach"),
+      onApply: (text: string) => {
+        if (gen !== noteGen) return;
+        note = null;
+        noteText = typeof text === "string" ? text : "";
+        apply(noteText);
+      },
+      onCancel: (reason?: string) => {
+        if (gen !== noteGen) return;
+        note = null;
+        close(reason || "cancel");
+      },
+    });
+  }
+  // noteClose closes the note on the overlay's own behalf (a new draw,
+  // reselect, an empty crop), keeping the typed text, a deliberate clear
+  // included, for the next open.
+  function noteClose(): void {
+    if (!note) return;
+    const value = noteValue();
+    if (value !== null) noteText = value;
+    noteGen++;
+    const n = note;
+    note = null;
+    n.close("reselect");
+  }
+  function reselect(): void {
+    noteClose();
+    invalidate();
+    invalid = false;
+    sel = null;
+    result = null;
+    render();
+  }
+  function apply(text: string): void {
+    const go = (): void => {
+      if (closed) return;
+      const res = result && resultAt === resultSeq ? result : null;
+      if (!res) { invalid = true; render(); return; }
+      const out = composer.addPreviewRegionCapture({
+        card: "window", rect: res.rect, image: res.image, raster: "ok", lineage: null, lineageState: "none", note: text, context: res.context,
+      });
+      if (out && out.ok) { close("applied"); return; }
+      if (out && out.reason === "no-session") { o.toast(t("js.camera.apply.nosession")); close("no-session"); return; }
+      // Fails closed while the composer does not accept window cards.
+      o.toast(t("js.camera.apply.unsupported"));
+      noteOpen();
+    };
+    // Wait for an active drag and then the latest produce; re-check after a
+    // replacement while waiting.
+    const latest = (): Promise<void> => {
+      if (drag) { applyAfterDrag = () => { void latest(); }; return Promise.resolve(); }
+      const p = pending;
+      return Promise.resolve(p).then(() => {
+        if (!closed && pending && pending !== p) return latest();
+        go();
+      });
+    };
+    void latest();
+  }
+  function close(reason: string): void {
+    if (closed) return;
+    closed = true;
+    applyAfterDrag = null;
+    invalidate();
+    if (note) { noteGen++; const n = note; note = null; n.close("close"); }
+    if (drag) { try { if (layer.hasPointerCapture(drag.id)) layer.releasePointerCapture(drag.id); } catch { /* detached */ } drag = null; }
+    if (frame) { view.cancelAnimationFrame(frame); frame = 0; }
+    cleanups.splice(0).forEach((fn) => { try { fn(); } catch { /* ignore */ } });
+    layer.remove();
+    URL.revokeObjectURL(pngURL);
+    if (thumbURL) { URL.revokeObjectURL(thumbURL); thumbURL = ""; }
+    o.onClose(reason);
+  }
+
+  listen(layer, "pointerdown", (e) => onDown(e as PointerEvent));
+  listen(layer, "pointermove", (e) => onMove(e as PointerEvent));
+  listen(layer, "pointerup", (e) => onUp(e as PointerEvent));
+  listen(layer, "pointercancel", (e) => onUp(e as PointerEvent));
+  listen(layer, "lostpointercapture", (e) => onUp(e as PointerEvent));
+  listen(layer, "selectstart", (e) => e.preventDefault());
+  listen(layer, "dragstart", (e) => e.preventDefault());
+  listen(x, "click", (e) => { e.preventDefault(); close("cancel"); });
+  listen(view, "resize", () => { if (!ready) return; fit(); schedule(); });
+  listen(doc, "keydown", (e) => {
+    const k = e as KeyboardEvent;
+    if (k.key !== "Escape" || note || k.defaultPrevented) return;
+    k.preventDefault();
+    k.stopPropagation();
+    if (drag) return;
+    close("cancel");
+  }, true);
+  img.addEventListener("load", () => {
+    if (closed) return;
+    natural = { width: img.naturalWidth, height: img.naturalHeight };
+    if (!natural.width || !natural.height) { o.toast(t("js.camera.failed")); close("decode"); return; }
+    ready = true;
+    fit();
+    layer.setAttribute("data-ready", "");
+    render();
+  }, { once: true });
+  img.addEventListener("error", () => { if (!closed) { o.toast(t("js.camera.failed")); close("decode"); } }, { once: true });
+  img.src = pngURL;
+  doc.body.appendChild(layer);
+  render();
+  try { layer.tabIndex = -1; layer.focus({ preventScroll: true }); } catch { /* detached */ }
+  return { close, layer };
+}

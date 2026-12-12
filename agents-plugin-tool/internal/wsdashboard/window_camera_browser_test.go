@@ -1,0 +1,46 @@
+//go:build browser
+
+package wsdashboard
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+// TestWindowCameraBrowser drives the status-bar window camera (ticket
+// 261212) in Chromium against the real dashboard bundle with a test-only
+// Desktop host mock: wide and compact placement right of #gear, the
+// no-session and older-host states, picker keyboard and cancellation, the
+// frozen overlay in the pinned session frame (draw, move, resize, reselect,
+// note retention, fail-closed and intercepted Apply), Esc and close-button
+// release, reload cancellation, and the held recovery UI. Set
+// WS_CAMERA_SHOT_DIR to keep screenshots (never committed).
+func TestWindowCameraBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium window camera acceptance")
+	}
+	ensurePlaywrightBrowsersPath(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"layout", "nosession", "older", "picker", "flow", "escape", "reload", "recovery"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := startPageFixture(t)
+			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
+			f.d.snapshots.Invalidate(f.dir, "livesession")
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, node, "testdata/window-camera.browser.cjs", f.base, scenario).CombinedOutput()
+			t.Log(string(out))
+			if err != nil {
+				t.Fatalf("Chromium window camera %s: %v", scenario, err)
+			}
+		})
+	}
+}
