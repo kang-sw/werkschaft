@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 816c4579e715a33e
 sage-review-completeness-reviewed: e200553a5fc3854c
+completed: 2026-12-12
 ---
 
 # Make the Companion Messenger picker authoritative for Brain model selection
