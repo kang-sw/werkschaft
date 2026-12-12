@@ -396,6 +396,7 @@ func (s *hostedChangesService) AgentJobsForOwners(owners map[string]bool) []exec
 
 func TestExecHUDChangesHosted4096And8AuthorizedRoutes(t *testing.T) {
 	f, s := changesFixture(t)
+	useSecretClock(f.d) // Keep warm guard measurements inside one revalidation window.
 	rows := make([]execjob.HostedJobRow, 0, 4104)
 	for i := 0; i < 4104; i++ {
 		owner := "livesession"
@@ -543,6 +544,7 @@ func (s *changesScaleService) AgentJobsForOwners(owners map[string]bool) []execj
 
 func TestExecHUDChangesServiceFake4096And8RouteEncodingCost(t *testing.T) {
 	f, s := changesFixture(t)
+	useSecretClock(f.d) // Keep warm guard measurements inside one revalidation window.
 	// This fixture measures guard + route encoding only. Hosted indexing and
 	// journal costs are included in TestExecHUDChangesHosted4096And8AuthorizedRoutes.
 	rows := make([]execjob.HostedSummary, 0, 4104)
@@ -632,5 +634,43 @@ func TestExecHUDChangesServiceFake4096And8RouteEncodingCost(t *testing.T) {
 				t.Fatalf("service fake %s%s added %d file operations above guard", suffix, kind, ops)
 			}
 		}
+	}
+}
+
+func TestExecHUDChangesReplacementLifetimeSurvivesHTTP(t *testing.T) {
+	for _, suffix := range []string{"", "bg/"} {
+		t.Run("owner/"+suffix, func(t *testing.T) {
+			f, s := changesFixture(t)
+			replacement := execjob.HostedSummary{ID: "exec_reused", Owner: "livesession", Origin: execjob.OriginAgent, State: execjob.HostedRunning, Command: "replacement", StartedAt: 20}
+			s.read = func(scope execjob.HUDScope, cursor string) (execjob.HUDDelta, error) {
+				if scope.Root != "livesession" || scope.AgentTree != (suffix != "") {
+					t.Fatalf("wrong replacement scope: %+v", scope)
+				}
+				switch cursor {
+				case "before":
+					return execjob.HUDDelta{Cursor: "replacement", Removed: []string{replacement.ID}, Upserts: []execjob.HostedSummary{replacement}, SelfRunning: 1}, nil
+				case "replacement":
+					return execjob.HUDDelta{Cursor: cursor, SelfRunning: 1}, nil
+				default:
+					t.Fatalf("unexpected cursor %q", cursor)
+					return execjob.HUDDelta{}, nil
+				}
+			}
+			path := "/s/livesession/exec/" + suffix + "changes?cursor="
+			out := changesDecode(t, hudGet(f, path+"before"))
+			if out.Reset || out.Cursor != "replacement" || !reflect.DeepEqual(out.Removed, []string{replacement.ID}) || len(out.Upserts) != 1 {
+				t.Fatalf("replacement lifetime lost in HTTP conversion: %+v", out)
+			}
+			row := out.Upserts[0]
+			if row.ID != replacement.ID || row.State != execjob.HostedRunning || row.Command != replacement.Command || row.StartedAt != replacement.StartedAt {
+				t.Fatalf("replacement state=%+v", row)
+			}
+			if out.SelfRunning != 1 || out.DescendantRunning != 0 || out.TotalRunning != 1 || out.TotalFinished != 0 {
+				t.Fatalf("replacement counts=%+v", out)
+			}
+			if r := hudGet(f, path+url.QueryEscape(out.Cursor)); r.Code != 304 || r.Body.Len() != 0 {
+				t.Fatalf("unchanged replacement=%d %s", r.Code, r.Body)
+			}
+		})
 	}
 }
