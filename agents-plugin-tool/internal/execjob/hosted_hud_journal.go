@@ -18,13 +18,31 @@ const (
 	hostedHUDReadAttempts   = 4
 )
 
+type hostedHUDOrigin uint8
+
+const (
+	hostedHUDAgentOrigin hostedHUDOrigin = iota
+	hostedHUDUserOrigin
+)
+
+func (o hostedHUDOrigin) name() string {
+	if o == hostedHUDUserOrigin {
+		return OriginUser
+	}
+	return OriginAgent
+}
+
 type hostedHUDChange struct {
-	seq               uint64
-	id, owner, origin string
+	seq       uint64
+	id, owner string
+	origin    hostedHUDOrigin
+	removed   bool
 }
 
 func (c hostedHUDChange) bytes() int {
-	return 96 + len(c.id) + len(c.owner) + len(c.origin)
+	// Keep the conservative identity charge, including the normalized origin,
+	// even though the fixed backing array now stores that origin as a flag.
+	return 96 + len(c.id) + len(c.owner) + len(c.origin.name())
 }
 
 type hostedHUDOwner struct {
@@ -130,8 +148,16 @@ func (h *Hosted) hudIdentityLocked(j *hostedJob) HostedSummary {
 }
 
 func (h *Hosted) hudAppendLocked(s HostedSummary) {
+	h.hudRecordLocked(s, false)
+}
+
+func (h *Hosted) hudRecordLocked(s HostedSummary, removed bool) {
 	h.hud.seq++
-	c := hostedHUDChange{h.hud.seq, s.ID, s.Owner, s.Origin}
+	origin := hostedHUDAgentOrigin
+	if s.Origin == OriginUser {
+		origin = hostedHUDUserOrigin
+	}
+	c := hostedHUDChange{seq: h.hud.seq, id: s.ID, owner: s.Owner, origin: origin, removed: removed}
 	for h.hud.n > 0 && (h.hud.n == hostedHUDJournalEntries || h.hud.bytes+c.bytes() > hostedHUDJournalBytes) {
 		old := &h.hud.journal[h.hud.head]
 		h.hud.floor = max(h.hud.floor, old.seq)
@@ -188,7 +214,7 @@ func (h *Hosted) hudRemoveLocked(j *hostedJob) {
 		delete(h.hud.remote, s.lockDomain)
 		h.hudProofDirtyLocked(s.lockDomain)
 	}
-	h.hudAppendLocked(s)
+	h.hudRecordLocked(s, true)
 }
 
 func (h *Hosted) hudFlushOutputLocked() {
@@ -266,6 +292,7 @@ func (h *Hosted) HUDChanges(scope HUDScope, cursor string) (HUDDelta, error) {
 		h.hudFlushOutputLocked()
 		seq := h.hud.seq
 		delta := HUDDelta{Reset: !valid || after < h.hud.floor || after > seq}
+		// Values retain any in-scope removal across later lifetimes of an ID.
 		ids := map[string]bool{}
 		addOwner := func(owner string) {
 			b := h.hud.owners[owner]
@@ -286,7 +313,7 @@ func (h *Hosted) HUDChanges(scope HUDScope, cursor string) (HUDDelta, error) {
 			if delta.Reset {
 				for id, j := range b.jobs {
 					if hudScopeIncludes(scope, owner, j.origin) {
-						ids[id] = true
+						ids[id] = false
 					}
 				}
 			}
@@ -302,16 +329,19 @@ func (h *Hosted) HUDChanges(scope HUDScope, cursor string) (HUDDelta, error) {
 		if !delta.Reset && after != seq {
 			for i := max(0, h.hud.n-int(seq-after)); i < h.hud.n; i++ {
 				c := h.hud.journal[(h.hud.head+i)%hostedHUDJournalEntries]
-				if c.seq > after && hudScopeIncludes(scope, c.owner, c.origin) {
-					ids[c.id] = true
+				if c.seq > after && hudScopeIncludes(scope, c.owner, c.origin.name()) {
+					ids[c.id] = ids[c.id] || c.removed
 				}
 			}
 		}
-		for id := range ids {
+		for id, removed := range ids {
+			if removed {
+				delta.Removed = append(delta.Removed, id)
+			}
 			j := h.jobs[id]
 			if j != nil && hudScopeIncludes(scope, j.row.Owner, j.origin) {
 				delta.Upserts = append(delta.Upserts, h.summaryLocked(j))
-			} else if !delta.Reset {
+			} else if !delta.Reset && !removed {
 				delta.Removed = append(delta.Removed, id)
 			}
 		}

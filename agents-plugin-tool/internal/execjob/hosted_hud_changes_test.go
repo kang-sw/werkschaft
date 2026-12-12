@@ -69,6 +69,7 @@ func hudChangesApply(t *testing.T, h *Hosted, s HUDScope, model map[string]Hoste
 	if d.Reset {
 		clear(model)
 	}
+	// Remove the previous identity before applying a same-ID replacement.
 	for _, id := range d.Removed {
 		delete(model, id)
 	}
@@ -298,6 +299,142 @@ func TestHostedHUDChangesScopeEvictionsRetryAndReuse(t *testing.T) {
 	h.mu.Unlock()
 }
 
+// A successful production prune releases an ID before either independent
+// scope reader needs to consume its tombstone. Removed must survive later
+// changes to that ID, even when the replacement is already terminal.
+func TestHostedHUDChangesReusedIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, oldOwner, oldOrigin, newOwner, newOrigin string
+	}{
+		{"same-agent", "lead", OriginAgent, "lead", OriginAgent},
+		{"same-user", "lead", OriginUser, "lead", OriginUser},
+		{"descendant", "child", OriginAgent, "child", OriginAgent},
+		{"outside-tree", "lead", OriginAgent, "peer", OriginAgent},
+		{"inside-tree", "peer", OriginAgent, "lead", OriginAgent},
+		{"within-tree", "lead", OriginAgent, "child", OriginAgent},
+		{"agent-to-user", "lead", OriginAgent, "lead", OriginUser},
+		{"user-to-agent", "lead", OriginUser, "lead", OriginAgent},
+	} {
+		for _, terminal := range []bool{false, true} {
+			for _, treeFirst := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/terminal=%v/treeFirst=%v", tc.name, terminal, treeFirst), func(t *testing.T) {
+					h := hudChangesFixture(t, nil, nil)
+					lenIf := func(b bool) int {
+						if b {
+							return 1
+						}
+						return 0
+					}
+					const id = "exec_aaa"
+					old := hudChangesJob(t, h, tc.oldOwner, id, tc.oldOrigin, "", true)
+					// Equal end/start times use the existing ID tie-break, keeping
+					// exec_zzz and pruning exec_aaa on every lifetime below.
+					hudChangesJob(t, h, tc.oldOwner, "exec_zzz", OriginAgent, "", true)
+					scopes := []HUDScope{
+						{Root: "lead", OpenGen: 1},
+						{Root: "lead", OpenGen: 1, AgentTree: true, Owners: map[string]bool{"child": true, "peer": false}},
+						{Root: "child", OpenGen: 1},
+						{Root: "peer", OpenGen: 1},
+					}
+					if treeFirst {
+						scopes[0], scopes[1] = scopes[1], scopes[0]
+					}
+					type reader struct {
+						scope          HUDScope
+						cursor         string
+						model          map[string]HostedSummary
+						afterRemoval   bool
+						finalOnly      bool
+						pendingRemoval bool
+					}
+					var readers []reader
+					for _, scope := range scopes {
+						for readAt := 0; readAt < 3; readAt++ {
+							d := hudChangesRead(t, h, scope, "")
+							model := map[string]HostedSummary{}
+							hudChangesApply(t, h, scope, model, d)
+							readers = append(readers, reader{scope: scope, cursor: d.Cursor, model: model, afterRemoval: readAt == 1, finalOnly: readAt == 2})
+						}
+					}
+					h.mu.Lock()
+					h.opts.MaxHistoryJobs = 1
+					h.mu.Unlock()
+					for lifetime := 1; lifetime <= 3; lifetime++ {
+						h.pruneBeforeAdmit()
+						h.mu.Lock()
+						gone := h.jobs[id] == nil && h.deleting[id] == nil
+						h.mu.Unlock()
+						if !gone {
+							t.Fatal("production prune did not release the previous identity")
+						}
+						for i := range readers {
+							r := &readers[i]
+							r.pendingRemoval = r.pendingRemoval || hudScopeIncludes(r.scope, old.row.Owner, old.origin)
+							if !r.afterRemoval {
+								continue
+							}
+							d := hudChangesRead(t, h, r.scope, r.cursor)
+							wantRemoved := hudScopeIncludes(r.scope, old.row.Owner, old.origin)
+							if d.Reset || len(d.Upserts) != 0 || len(d.Removed) != lenIf(wantRemoved) || (wantRemoved && d.Removed[0] != id) {
+								t.Fatalf("scope=%+v removal before admit: %+v", r.scope, d)
+							}
+							hudChangesApply(t, h, r.scope, r.model, d)
+							r.cursor = d.Cursor
+							r.pendingRemoval = false
+						}
+						owner, origin := tc.newOwner, tc.newOrigin
+						if lifetime%2 == 0 {
+							owner, origin = tc.oldOwner, tc.oldOrigin
+						}
+						j := hudChangesJob(t, h, owner, id, origin, "", terminal)
+						// Repeated upserts must not overwrite an earlier tombstone.
+						h.mu.Lock()
+						for change := 0; change < 3; change++ {
+							j.row.Error = fmt.Sprintf("lifetime=%d/change=%d", lifetime, change)
+							h.hudTouchLocked(j)
+						}
+						h.mu.Unlock()
+						for i := range readers {
+							r := &readers[i]
+							// A lagging reader must coalesce three lifetimes into one
+							// removal plus the current in-scope replacement.
+							if r.finalOnly && lifetime < 3 {
+								continue
+							}
+							d := hudChangesRead(t, h, r.scope, r.cursor)
+							wantRemoved := r.pendingRemoval
+							wantUpsert := hudScopeIncludes(r.scope, owner, origin)
+							if d.Reset || len(d.Removed) != lenIf(wantRemoved) || (wantRemoved && d.Removed[0] != id) || len(d.Upserts) != lenIf(wantUpsert) {
+								t.Fatalf("lifetime=%d scope=%+v afterRemoval=%v removed=%v upsert=%v: %+v", lifetime, r.scope, r.afterRemoval, wantRemoved, wantUpsert, d)
+							}
+							if wantUpsert && (d.Upserts[0].ID != id || d.Upserts[0].Terminal() != terminal || d.Upserts[0].Error != j.row.Error) {
+								t.Fatalf("replacement differs: %+v", d.Upserts)
+							}
+							// The helper applies Removed BEFORE Upserts, preserving the
+							// replacement while retiring the previous identity.
+							hudChangesApply(t, h, r.scope, r.model, d)
+							r.cursor = d.Cursor
+							r.pendingRemoval = false
+							stable := hudChangesRead(t, h, r.scope, r.cursor)
+							if stable.Reset || stable.Cursor != r.cursor || len(stable.Upserts)+len(stable.Removed) != 0 {
+								t.Fatalf("replacement did not settle: %+v", stable)
+							}
+						}
+						if !terminal {
+							h.mu.Lock()
+							j.row.State = HostedExited
+							h.endLocked(j)
+							j.endStored = true
+							h.mu.Unlock()
+						}
+						old = j
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestHostedHUDChangesRejectedAdmissionPrunesAndUnwinds(t *testing.T) {
 	var wakes atomic.Int64
 	h := hudChangesFixture(t, nil, func() { wakes.Add(1) })
@@ -347,6 +484,40 @@ func TestHostedHUDChangesRejectedAdmissionPrunesAndUnwinds(t *testing.T) {
 	}
 }
 
+func TestHostedHUDJournalOriginAccounting(t *testing.T) {
+	for _, tc := range []struct {
+		origin string
+		want   hostedHUDOrigin
+		name   string
+	}{
+		{OriginAgent, hostedHUDAgentOrigin, OriginAgent},
+		{OriginUser, hostedHUDUserOrigin, OriginUser},
+		{"", hostedHUDAgentOrigin, OriginAgent},
+		{"unknown", hostedHUDAgentOrigin, OriginAgent},
+	} {
+		t.Run(tc.origin, func(t *testing.T) {
+			h := hudChangesFixture(t, nil, nil)
+			row := HostedSummary{ID: "job", Owner: "lead", Origin: tc.origin}
+			h.mu.Lock()
+			h.hudAppendLocked(row)
+			h.hudRecordLocked(row, true)
+			entries := [2]hostedHUDChange{h.hud.journal[0], h.hud.journal[1]}
+			bytes := h.hud.bytes
+			h.mu.Unlock()
+			wantBytes := 96 + len(row.ID) + len(row.Owner) + len(tc.name)
+			for i, c := range entries {
+				if c.origin != tc.want || c.origin.name() != tc.name || c.removed != (i == 1) || c.bytes() != wantBytes {
+					t.Fatalf("entry %d: %+v bytes=%d want=%d", i, c, c.bytes(), wantBytes)
+				}
+			}
+			if bytes != 2*wantBytes {
+				t.Fatalf("accounted bytes=%d want=%d", bytes, 2*wantBytes)
+			}
+			t.Logf("normalized origin=%s bytes/entry=%d fixed journal array=%d", tc.name, wantBytes, unsafe.Sizeof(h.hud.journal))
+		})
+	}
+}
+
 func TestHostedHUDChangesCursorBoundaries(t *testing.T) {
 	h := hudChangesFixture(t, nil, nil)
 	hudChangesJob(t, h, "lead", "a", OriginAgent, "", false)
@@ -377,7 +548,7 @@ func TestHostedHUDChangesCursorBoundaries(t *testing.T) {
 			base := hudChangesRead(t, h, s, "")
 			// Test the production ring independently of mutation coalescing.
 			row := HostedSummary{ID: strings.Repeat("x", tc.width), Owner: "lead", Origin: OriginAgent}
-			capN := min(hostedHUDJournalEntries, hostedHUDJournalBytes/hostedHUDChange{id: row.ID, owner: row.Owner, origin: row.Origin}.bytes())
+			capN := min(hostedHUDJournalEntries, hostedHUDJournalBytes/hostedHUDChange{id: row.ID, owner: row.Owner, origin: hostedHUDAgentOrigin}.bytes())
 			h.mu.Lock()
 			for i := 0; i < capN; i++ {
 				h.hudAppendLocked(row)

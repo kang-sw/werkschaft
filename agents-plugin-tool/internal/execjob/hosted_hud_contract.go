@@ -13,7 +13,9 @@ type HUDScope struct {
 
 // HUDDelta pairs the journal position with rows and counts from the same
 // read. Reset replaces the entire scope. Otherwise only Removed deletes a
-// row, and a repeated cursor with no changes permits a conditional 304.
+// row. Apply Removed before Upserts: an in-window ID reuse can put the same
+// ID in both to retire the previous identity before installing its replacement.
+// A repeated cursor with no changes permits a conditional 304.
 type HUDDelta struct {
 	Cursor            string
 	Reset             bool
