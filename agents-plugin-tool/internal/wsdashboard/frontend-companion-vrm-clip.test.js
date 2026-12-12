@@ -21,7 +21,7 @@ function loadVrmStack(globals = {}) {
   for (const name of [
     "builtins", "packs", "focus", "compositor", "scenarios", "menu",
     "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip",
-    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
+    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
   ]) {
     vm.runInContext(
       fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
@@ -526,9 +526,9 @@ test("vrm runtime fixes VRMA cached action loop leakage, async fetch race, and f
             vrm: {
               meta: { metaVersion: "1" },
               scene: new Object3D(),
-              humanoid: { getNormalizedBoneNode: n => bones[n] || null },
-              expressionManager: { expressions: [], setValue() {} },
-              lookAt: {},
+              humanoid: { update() {}, getNormalizedBoneNode: n => bones[n] || null },
+              expressionManager: { expressions: [], setValue() {}, update() {} },
+              lookAt: { update() {} },
               update() {}
             }
           }
@@ -1135,13 +1135,15 @@ test("renderClip cleans up on throw even when onClipError throws, latches mixer 
           scene: new Object3D(),
           humanoid: {
             humanBones: Object.fromEntries(Array.from(bones.keys(), k => [k, {}])),
+            update() {},
             getNormalizedBoneNode: n => bones.get(n) || null
           },
           expressionManager: {
             presetExpressionMap: { neutral: {}, blink: {}, relaxed: {}, angry: {}, sad: {}, happy: {}, surprised: {} },
             customExpressionMap: {},
             expressions: [{ expressionName: "neutral" }, { expressionName: "blink" }, { expressionName: "happy" }],
-            setValue() {}
+            setValue() {},
+            update() {}
           },
           lookAt: { target: null, autoUpdate: true, update() {} },
           update() {}
