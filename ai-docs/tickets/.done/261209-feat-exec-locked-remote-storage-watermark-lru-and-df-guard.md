@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 02e6bb1069fc18f4
 sage-review-completeness-reviewed: 02e6bb1069fc18f4
+completed: 2026-12-13
 ---
 
 # ws/exec.locked Remote Profile Storage Watermark LRU Eviction and Entry df Warning Guard
