@@ -51,7 +51,7 @@ test("recorded-size swap parses board once and seeds an immutable incoming snaps
   const tasks = [];
   const c = {swapGen: 1, sessionCurrent: () => () => true, setTimeout: f => tasks.push(f), wsLayoutFlush() {}, swapStepBegin: () => null, region:()=>board, root:{setAttribute(){},removeAttribute(){}}, SWAP_ROOT:[], doc:{title:""},
     swapStep:(_op,f)=>f(), frag(html) {parses++; return {childNodes:[topic("one")], cloneNode(){return {childNodes:this.childNodes.map(n=>n.cloneNode())};}};},
-    q:()=>[], $:()=>null, bindSession(_boot,input) {c.boardSeed(input); canonical=c.boardRendered;},
+    q:()=>[], $:()=>null, streamInputSeedFragment(){}, bindSession(_boot,input) {c.boardSeed(input); canonical=c.boardRendered;},
     bootSession(){board.children[0].changed=true;}, sessionRun(){}, sessionBootHooks:[],
     wsWritePhase(){}, connect(){}, swapBoot:false, window:{}, syncSpinnerPhases(){},
     boardSeen:{}, boardLatest:null, boardRendered:null};
@@ -88,13 +88,15 @@ function queueWorld() {
   return {...s, applied, reads, hashes, setHidden(v){hidden=v;ctx.pendingVisibility();},
     get forced(){return forced;}};
 }
-test("burst keeps latest per region, prepares all reads before writes, and preserves last-arrival order",()=>{
+test("burst keeps latest per region and preserves last-arrival order across tasks",()=>{
   const w=queueWorld(),c=w.c;
   for(let i=0;i<40;i++){c.queueRegionApply({name:"sessions",hash:"s"+i,html:"s"+i});c.queueRegionApply({name:"git",hash:"g"+i,html:"g"+i});}
   assert.equal(w.applied.length,0); assert.equal(w.frames.size,1);
   w.frame();
+  assert.deepEqual(w.applied,[["sessions","s39"]]);
+  w.frame();
   assert.deepEqual(w.applied,[["sessions","s39"],["git","g39"]]);
-  assert.equal(w.forced,1);
+  assert.equal(w.forced,2);
 });
 test("board math hydrates inserted roots during apply, after all region preparations",()=>{
   const w=queueWorld(),c=w.c,log=[],inserted=[{}];
@@ -357,7 +359,7 @@ test("swap view restore skips unchanged numeric scroll assignments using the rea
 test("shell resync joins the final boot read pass with the incoming title before writes",async ()=>{
   const log=[],frames=[],tasks=[];
   const c={swapGen:1,sessionCurrent:()=>()=>true,swapStepBegin:()=>null,window:{},doc:{title:'old'},root:{},SWAP_ROOT:[],region:()=>null,
-    swapSlot(){},$:()=>null,bindSession(){},sessionBootHooks:[],
+    swapSlot(){},$:()=>null,streamInputSeedFragment(){}, bindSession(){},sessionBootHooks:[],
     requestAnimationFrame:f=>(frames.push(f),frames.length),cancelAnimationFrame(){},
     swapStep:(_name,f)=>f(),setTimeout:f=>tasks.push(f),
     bootSession(){log.push('boot');c.wsWritePhase(()=>log.push('write'));},

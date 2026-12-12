@@ -4,6 +4,18 @@ const path = require('node:path');
 // Read the same ordered fragments as Go, without introducing separators.
 function readAssetSource(pkg, name) {
   const root = path.resolve(__dirname, '../..', pkg);
+  const read = name => {
+    // Match embeddedDashboardAsset's generated fragment and no-build fallback.
+    if (pkg === 'wsdashboard' && name === 'lock-pool-classic.mjs') {
+      try {
+        return fs.readFileSync(path.join(root, 'assets/generated', name), 'utf8').replace(/\r\n/g, '\n');
+      } catch (err) {
+        if (err.code === 'ENOENT') return '';
+        throw err;
+      }
+    }
+    return fs.readFileSync(path.join(root, 'assets', name), 'utf8').replace(/\r\n/g, '\n');
+  };
   const declarations = {
     'wsdashboard/rail.js': ['pages.go', 'railScriptFiles'],
     'wsdashboard/dashboard.js': ['pages.go', 'dashboardScriptFiles'],
@@ -21,7 +33,7 @@ function readAssetSource(pkg, name) {
   const fragments = {"tracker-render.js": ["tracker-render.js", "tracker-search.js"], "tracker-forms.js": ["tracker-forms.js", "tracker-dialogs.js", "tracker-org-dialog.js"], "dashboard-rail-popovers.js": ["dashboard-rail-popovers.js", "dashboard-rail-popover-actions.js", "dashboard-rail-row-menu.js", "dashboard-rail-worktree-actions.js"]};
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const declaration = declarations[pkg + '/' + name];
-  if (!declaration) return fs.readFileSync(path.join(root, 'assets', name), 'utf8').replace(/\r\n/g, '\n');
+  if (!declaration) return read(name);
   const [file, variable] = declaration;
   const go = fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
   const match = go.match(new RegExp('var ' + variable + ' = \\[\\]string\\{([^}]*)\\}'));
@@ -30,7 +42,7 @@ function readAssetSource(pkg, name) {
   if (!entries.length || match[1].replace(/"([^"\\]+)"\s*,/g, '').trim()) {
     throw new Error(file + ' has an unsupported ' + variable + ' string list');
   }
-  return entries.map(entry => fs.readFileSync(path.join(root, 'assets', entry[1]), 'utf8').replace(/\r\n/g, '\n')).join('');
+  return entries.map(entry => read(entry[1])).join('');
 }
 
 module.exports = { readAssetSource };

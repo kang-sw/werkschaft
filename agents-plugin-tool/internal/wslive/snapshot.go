@@ -506,6 +506,7 @@ type BatchView struct {
 // (empty when the adapter sent none or an unusable one). No result content
 // is ever part of it.
 type BatchCall struct {
+	ParentID    string
 	Name        string
 	StartedAt   int64
 	EndedAt     int64

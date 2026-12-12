@@ -15,7 +15,7 @@ const [base] = process.argv.slice(2);
       await page.waitForSelector('iframe.sframe.on');
       const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
       await frame.waitForSelector('#r-convlive .clive .activity');
-      await frame.waitForSelector('#r-entries details.d-turn');
+      await frame.waitForSelector('#r-entries details.turnline');
       await page.waitForTimeout(260);
 
       // 1. Check gear title (minor polish: no stale 'layout' wording)
@@ -89,84 +89,33 @@ const [base] = process.argv.slice(2);
       await page.mouse.up();
       await frame.waitForSelector('#wbonly[aria-pressed="false"]');
 
-      // 4. Check Fix 2, 5, 6 & minor polish (mail folding, per-tool .au-tok, flat unified drawer + continuous rail, aria-expanded toggle, .d-turn-tok flex-shrink)
-      const turnsBefore = await frame.evaluate(() => {
+      // Tools, mails, replies and every-turn audit footer retain ring chronology.
+      const flat = await frame.evaluate(() => {
         const entries = document.querySelector('#r-entries .centries');
-        const topLevelMails = [...entries.children].filter(el => el.matches('.mail-block, details.mailline, div.mailline'));
-        const turns = [...entries.querySelectorAll('details.d-turn')];
+        const rows = [...entries.children].filter(n => n.hasAttribute('data-entry'));
         return {
-          topLevelMailCount: topLevelMails.length,
-          turnCount: turns.length,
-          turnSummaries: turns.map(t => ({
-            text: t.querySelector('summary.d-turn-sum').textContent.trim(),
-            ariaExpanded: t.querySelector('summary.d-turn-sum').getAttribute('aria-expanded'),
-            mailsBadge: t.querySelector('.d-turn-mails')?.textContent.trim() || '',
-            tokShrink: t.querySelector('.d-turn-tok') ? getComputedStyle(t.querySelector('.d-turn-tok')).flexShrink : '',
-          })),
-          liveMailsBadge: document.querySelector('#r-convlive details.d-turn .d-turn-mails')?.textContent.trim() || '',
+          keys: rows.map(n => n.getAttribute('data-entry')),
+          kinds: rows.map(n => n.matches('.msg.user') ? 'user' : n.matches('.au-tools') ? 'tools' : n.matches('.mailline, .mail-block') ? 'mail' : n.matches('[data-conv-turn]') ? 'turn' : n.matches('.msg, .reply-batch') ? 'reply' : n.className),
+          footers: [...entries.querySelectorAll('details.turnline')].map(n => ({ tok: n.getAttribute('data-turn-tok'), text: n.querySelector('.turn-tok')?.textContent, tools: n.querySelectorAll('.au-tools, .mailline').length })),
+          toolToks: [...entries.querySelectorAll('.au-calls .au-tok')].map(n => n.textContent.trim()),
+          liveTools: !!document.querySelector('#r-convlive .au-tools[data-key="tools-live"]'),
+          retired: entries.querySelectorAll('.d-turn-drawer, [data-replies], [data-wb-folded]').length,
         };
       });
-      assert.equal(turnsBefore.topLevelMailCount, 0, 'in-turn mails must fold into .d-turn, not stay top-level');
-      assert.equal(turnsBefore.turnCount, 2, 'completed tool+mail turn and mail-only turn');
-      assert.equal(turnsBefore.turnSummaries[0].ariaExpanded, 'false');
-      assert.equal(turnsBefore.turnSummaries[0].mailsBadge, '2 mails');
-      assert.equal(turnsBefore.turnSummaries[0].tokShrink, '0', '.d-turn-tok must not shrink');
-      assert(turnsBefore.turnSummaries[1].text.includes('2 mails'), `mail-only turn must show 2 mails: ${turnsBefore.turnSummaries[1].text}`);
-      assert.equal(turnsBefore.liveMailsBadge, '1 mail', 'live turn summary must count folded mail');
-
-      // Expand Turn 1 and verify aria-expanded toggle, per-tool .au-tok, folded mail rows, and flat unified rail geometry
-      const firstSummary = frame.locator('#r-entries details.d-turn > summary.d-turn-sum').first();
+      assert.deepEqual(flat.keys, [...new Set(flat.keys)].sort(), 'unique ring order');
+      assert.deepEqual(flat.kinds, ['user', 'tools', 'mail', 'mail', 'reply', 'turn', 'user', 'mail', 'mail', 'reply', 'turn', 'user', 'mail']);
+      assert.deepEqual(flat.footers.map(n => n.tok), ['1850', '420'], 'including zero-tool footer');
+      assert(flat.footers.every(n => n.text && n.tools === 0), 'token readout and separate audit footer');
+      assert.equal(flat.toolToks.length, 2);
+      assert(flat.toolToks.every(t => t.startsWith('+')), JSON.stringify(flat.toolToks));
+      assert.equal(flat.liveTools, true);
+      assert.equal(flat.retired, 0);
+      const firstSummary = frame.locator('#r-entries details.turnline > summary').first();
       await firstSummary.click();
-      await page.waitForTimeout(80);
-      const expanded = await frame.evaluate(() => {
-        const turn = document.querySelector('#r-entries details.d-turn');
-        const sum = turn.querySelector(':scope > summary.d-turn-sum');
-        const drawer = turn.querySelector(':scope > .d-turn-drawer');
-        const audit = turn.querySelector(':scope > .conv-audit-items');
-        // Inject a synthetic audit row into .conv-audit-items to verify seamless rail alignment when populated
-        if (audit && !audit.children.length) {
-          const item = document.createElement('div');
-          item.className = 'conv-audit-row';
-          item.textContent = 'Synthetic audit row';
-          audit.appendChild(item);
-        }
-        const dCS = getComputedStyle(drawer);
-        const aCS = audit ? getComputedStyle(audit) : null;
-        const dRect = drawer.getBoundingClientRect();
-        const aRect = audit ? audit.getBoundingClientRect() : null;
-        const toolToks = [...drawer.querySelectorAll('.au-calls .au-tok')].map(el => el.textContent.trim());
-        const mailRows = drawer.querySelectorAll('.d-turn-mail-gap .mailline').length;
-        return {
-          open: turn.open,
-          ariaExpanded: sum.getAttribute('aria-expanded'),
-          drawerBg: dCS.backgroundColor,
-          drawerShadow: dCS.boxShadow,
-          drawerRadius: dCS.borderRadius,
-          drawerBorderLeftWidth: parseFloat(dCS.borderLeftWidth),
-          auditBorderLeftWidth: aCS ? parseFloat(aCS.borderLeftWidth) : 0,
-          leftDelta: aRect ? Math.abs(dRect.left - aRect.left) : 0,
-          verticalGap: aRect ? Math.abs(aRect.top - dRect.bottom) : 0,
-          toolToks,
-          mailRows,
-        };
-      });
-      assert.equal(expanded.open, true);
-      assert.equal(expanded.ariaExpanded, 'true', 'summary aria-expanded syncs to true on expand');
-      assert.equal(expanded.drawerBg, 'rgba(0, 0, 0, 0)', 'drawer must be flat/transparent, not card');
-      assert.equal(expanded.drawerShadow, 'none', 'drawer must have no card shadow');
-      assert.equal(expanded.drawerRadius, '0px', 'drawer must have no card border-radius');
-      assert(expanded.drawerBorderLeftWidth >= 2, 'drawer must draw left vertical group rail');
-      assert(expanded.auditBorderLeftWidth >= 2, 'conv-audit-items must continue left vertical group rail');
-      assert(expanded.leftDelta <= 0.5, `drawer & audit rail must share exact left edge (delta=${expanded.leftDelta})`);
-      assert(expanded.verticalGap <= 0.5, `drawer & audit rail must connect with 0px seam (gap=${expanded.verticalGap})`);
-      assert.equal(expanded.toolToks.length, 2, 'each tool call shows its per-tool .au-tok');
-      assert(expanded.toolToks.every(t => t.startsWith('+')), `tool token deltas expected: ${JSON.stringify(expanded.toolToks)}`);
-      assert.equal(expanded.mailRows, 2, 'both folded mails render inside drawer');
-
-      // Collapse Turn 1 again and check aria-expanded returns to false
+      const expanded = await firstSummary.evaluate(n => n.parentElement.open);
+      assert.equal(expanded, true, 'footer keeps audit inspection available');
       await firstSummary.click();
-      await page.waitForTimeout(60);
-      assert.equal(await firstSummary.getAttribute('aria-expanded'), 'false', 'aria-expanded returns to false on collapse');
+      assert.equal(await firstSummary.evaluate(n => n.parentElement.open), false);
 
       // 5. Check Fix 4: scroll containment with 14+ image thumbnails in #cimgs AND horizontal overflow check
       const containment = await frame.evaluate(() => {

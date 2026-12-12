@@ -76,8 +76,8 @@ func TestConvUXRestyleLivePolishBrowser(t *testing.T) {
 		},
 	})
 	ringEntries := []wslive.RingEntry{
-		// Turn 1: tools + sent mail + recv mail + mail wake -> folds into one .d-turn with per-tool tokens & mail count
-		{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: "Inspect tool+mail folding and flat unified drawer"},
+		// Turn 1: flat tools, sent mail, received mail, reply, then audit footer.
+		{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: "Inspect chronological tools, mail and audit footer"},
 		{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
 			Calls: 2, DurationMs: 240, InBytes: 400, OutBytes: 800,
 			Batches: []wslive.ToolBatch{{

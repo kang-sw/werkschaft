@@ -2,6 +2,7 @@ package wsconfigservice
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -37,6 +38,9 @@ type Mutation struct {
 }
 
 func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error) {
+	if strings.HasPrefix(op.Key, wsconfig.HarnessInstructionsPrefix) {
+		return Mutation{}, InvalidValue{Reason: errors.New("use Settings to edit harness instructions one level at a time")}
+	}
 	rule, ok := c.rule(op.Key)
 	if !ok || strings.HasSuffix(op.Key, ".*") || (op.Action != "set" && op.Action != "reset") ||
 		(op.Action == "set" && op.Value == nil) || (op.Action == "reset" && op.Value != nil) {
@@ -153,6 +157,9 @@ func validTierObject(value any, tier, harness string) bool {
 }
 
 func (m Mutation) Apply(scope wsconfig.Scope, opts wsconfig.Options, sessionKey string, writer wsconfig.SessionWriter) error {
+	if strings.HasPrefix(m.Key, wsconfig.HarnessInstructionsPrefix) || strings.HasPrefix(m.StoredKey, wsconfig.HarnessInstructionsPrefix) {
+		return ErrInvalid
+	}
 	if scope == wsconfig.ScopeRepo || scope == wsconfig.ScopeBuiltin {
 		return ErrScope
 	}

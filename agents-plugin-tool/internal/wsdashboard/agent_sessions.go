@@ -169,23 +169,53 @@ type AgentHistoryPurger interface {
 	CompleteWorktreeHistoryPurge(worktree string)
 }
 
+// AgentHarnessInstructionsStatus mirrors wsagent.HarnessInstructionsStatus
+// without importing wsagent.
+type AgentHarnessInstructionsStatus struct {
+	State        string
+	Stale        []string
+	AppliedModel string
+}
+
+// HasStale reports whether level ("harness" or "model") is listed in Stale.
+func (s *AgentHarnessInstructionsStatus) HasStale(level string) bool {
+	if s == nil {
+		return false
+	}
+	for _, item := range s.Stale {
+		if item == level {
+			return true
+		}
+	}
+	return false
+}
+
+// StaleKey returns a stable comma-joined list of stale levels for attributes.
+func (s *AgentHarnessInstructionsStatus) StaleKey() string {
+	if s == nil || len(s.Stale) == 0 {
+		return ""
+	}
+	return strings.Join(s.Stale, ",")
+}
+
 // AgentSessionMeta holds a runner conversation's in-memory metadata for
 // dashboard rendering without touching disk.
 type AgentSessionMeta struct {
-	Hosted            bool
-	IsChild           bool
-	IsCompanion       bool
-	Closed            bool
-	Active            bool
-	HasProcess        bool
-	SafeStop          bool
-	WhiteboardOnly    bool
-	WhiteboardOnlyRev int64
-	Backend           string
-	Model             string
-	Effort            string
-	LastActiveAt      string
-	TierBundle        string
+	Hosted              bool
+	IsChild             bool
+	IsCompanion         bool
+	Closed              bool
+	Active              bool
+	HasProcess          bool
+	SafeStop            bool
+	WhiteboardOnly      bool
+	WhiteboardOnlyRev   int64
+	Backend             string
+	Model               string
+	Effort              string
+	LastActiveAt        string
+	TierBundle          string
+	HarnessInstructions *AgentHarnessInstructionsStatus
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory

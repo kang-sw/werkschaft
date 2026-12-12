@@ -569,21 +569,32 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	if !wbCapable {
 		wbOnlyRev = 0
 	}
+	var hiStatus *wsdashboard.AgentHarnessInstructionsStatus
+	if hasProcess {
+		if st := r.harnessInstructionsStatus(rec); st != nil {
+			hiStatus = &wsdashboard.AgentHarnessInstructionsStatus{
+				State:        st.State,
+				Stale:        append([]string(nil), st.Stale...),
+				AppliedModel: st.AppliedModel,
+			}
+		}
+	}
 	return wsdashboard.AgentSessionMeta{
-		Hosted:            rec.Lead,
-		IsChild:           r.isChildRecord(rec),
-		IsCompanion:       isCompanion,
-		Closed:            closed,
-		Active:            active,
-		HasProcess:        hasProcess,
-		SafeStop:          selfSafe,
-		WhiteboardOnly:    wbCapable && rec.WhiteboardOnly,
-		WhiteboardOnlyRev: wbOnlyRev,
-		Backend:           rec.Backend,
-		Model:             rec.Model,
-		Effort:            rec.Effort,
-		LastActiveAt:      rec.LastActiveAt,
-		TierBundle:        rec.TierBundle,
+		Hosted:              rec.Lead,
+		IsChild:             r.isChildRecord(rec),
+		IsCompanion:         isCompanion,
+		Closed:              closed,
+		Active:              active,
+		HasProcess:          hasProcess,
+		SafeStop:            selfSafe,
+		WhiteboardOnly:      wbCapable && rec.WhiteboardOnly,
+		WhiteboardOnlyRev:   wbOnlyRev,
+		Backend:             rec.Backend,
+		Model:               rec.Model,
+		Effort:              rec.Effort,
+		LastActiveAt:        rec.LastActiveAt,
+		TierBundle:          rec.TierBundle,
+		HarnessInstructions: hiStatus,
 	}, true
 }
 

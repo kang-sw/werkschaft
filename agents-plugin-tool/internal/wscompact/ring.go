@@ -3,6 +3,7 @@ package wscompact
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -35,7 +36,7 @@ func newestCompactCut(records []wslive.RingRecord) int {
 // RingWhiteboardEffects, notices, empty turns) do not count as meaningful delta.
 func HasPostCutDelta(records []wslive.RingRecord) bool {
 	start := newestCompactCut(records) + 1
-	noop := func(string, bool) {}
+	noop := func(string, bool, bool) {}
 	for _, rec := range records[start:] {
 		e := rec.RingEntry
 		switch e.Kind {
@@ -81,7 +82,7 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 	}
 	var preTicket, prePlaybook, postTicket, postPlaybook string
 	inPostCut := false
-	observeText := func(text string, checkSkill bool) {
+	observeText := func(text string, checkSkill, clipped bool) {
 		if checkSkill {
 			if skill := SkillRE.FindStringSubmatch(text); len(skill) > 0 {
 				if pb := NormalizePlaybook(skill[1]); pb != "" {
@@ -93,7 +94,7 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 				}
 			}
 		}
-		if ticket := TicketRefRE.FindString(text); ticket != "" {
+		if ticket := completeTicketRef(text, clipped); ticket != "" {
 			if inPostCut {
 				postTicket = ticket
 			} else {
@@ -112,7 +113,7 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 		case wslive.RingCompact:
 			lastReply = -1
 		case wslive.RingUser:
-			observeText(e.Text, true)
+			observeText(e.Text, true, e.Truncated)
 			if strings.TrimSpace(e.Text) != "" {
 				items = append(items, DialogItem{
 					Kind:      DialogUser,
@@ -122,7 +123,7 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 				})
 			}
 		case wslive.RingReply:
-			observeText(e.Text, false)
+			observeText(e.Text, false, e.Truncated)
 			if strings.TrimSpace(e.Text) != "" {
 				items = append(items, DialogItem{
 					Kind:      DialogAssistant,
@@ -144,9 +145,9 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 			}
 			items = append(items, toolItems...)
 		case wslive.RingMail:
-			observeText(e.Peer, false)
-			observeText(e.Title, false)
-			observeText(e.Text, false)
+			observeText(e.Peer, false, e.Truncated)
+			observeText(e.Title, false, e.Truncated)
+			observeText(e.Text, false, e.Truncated)
 			items = append(items, DialogItem{
 				Kind:       DialogMail,
 				Truncated:  e.Truncated,
@@ -159,10 +160,10 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 				Text:       e.Text,
 			})
 		case wslive.RingWake:
-			observeText(e.Cause, false)
-			observeText(e.Source, false)
-			observeText(e.Caption, false)
-			observeText(e.Text, false)
+			observeText(e.Cause, false, e.Truncated)
+			observeText(e.Source, false, e.Truncated)
+			observeText(e.Caption, false, e.Truncated)
+			observeText(e.Text, false, e.Truncated)
 			items = append(items, DialogItem{
 				Kind:      DialogWake,
 				Truncated: e.Truncated,
@@ -174,8 +175,8 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 				Text:      e.Text,
 			})
 		case wslive.RingCommand:
-			observeText(e.Command, false)
-			observeText(e.Text, false)
+			observeText(e.Command, false, e.Truncated)
+			observeText(e.Text, false, e.Truncated)
 			items = append(items, DialogItem{
 				Kind:      DialogCommand,
 				Timestamp: rec.At,
@@ -204,7 +205,7 @@ func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef str
 	return out
 }
 
-func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogItem {
+func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool, bool)) []DialogItem {
 	if ts == nil {
 		return nil
 	}
@@ -217,7 +218,7 @@ func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogI
 			if name == "" || toolSearch(name) {
 				continue
 			}
-			observe(name+" "+call.ArgsPreview, false)
+			observe(call.ArgsPreview, false, utf8.RuneCountInString(call.ArgsPreview) >= wslive.ArgsPreviewCap)
 			items = append(items, DialogItem{
 				Kind:       DialogTool,
 				ToolCallID: call.ID,
@@ -235,7 +236,7 @@ func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogI
 		if name == "" || toolSearch(name) {
 			continue
 		}
-		observe(name, false)
+		observe(name, false, false)
 		items = append(items, DialogItem{
 			Kind:      DialogTool,
 			ToolName:  name,
@@ -243,4 +244,30 @@ func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogI
 		})
 	}
 	return items
+}
+
+// completeTicketRef rejects stems cut by a preview ceiling. A complete ticket
+// path wins over prose mentions; a bare stem at a known clipped boundary has
+// no evidence of completion and must not replace an earlier complete ticket.
+func completeTicketRef(text string, clipped bool) string {
+	var fallback string
+	for _, loc := range TicketRefRE.FindAllStringIndex(text, -1) {
+		ref := text[loc[0]:loc[1]]
+		suffix := text[loc[1]:]
+		structured := strings.HasPrefix(ref, "ai-docs/tickets/") && strings.HasSuffix(ref, ".md")
+		if !structured && (strings.HasPrefix(suffix, "...") || strings.HasPrefix(suffix, "…") || strings.HasPrefix(suffix, "-")) {
+			continue
+		}
+		partialExtension := strings.HasPrefix(suffix, ".m") && !strings.HasPrefix(suffix, ".md")
+		if !structured && (clipped && strings.TrimSpace(suffix) == "" || partialExtension) {
+			continue
+		}
+		if structured {
+			return ref
+		}
+		if fallback == "" {
+			fallback = ref
+		}
+	}
+	return fallback
 }

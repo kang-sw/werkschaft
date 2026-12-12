@@ -12,10 +12,10 @@ var (
 		Key:          wsconfig.ItemReviewWatermarkMode,
 		Type:         declaredTypeEnum,
 		Enum:         []string{"off", "nudge", "require"},
-		Description:  "Review watermark policy: off disables notices and the gate; nudge advises a sweep; require blocks merges into the review track when either threshold is reached.",
+		Description:  "Review watermark policy: off disables notices and sweep handoffs; nudge (default) never refuses a merge and, once either threshold is reached after a merge lands on the review track, hands off an immediate official range sweep; require refuses merges into the review track when either threshold is reached.",
 		DefaultScope: wsconfig.ScopeProject,
-		Default:      "require",
-		DefaultValue: "require",
+		Default:      "nudge",
+		DefaultValue: "nudge",
 	}
 	reviewWatermarkMergesKey = declaredConfigKey{
 		Key:          wsconfig.ItemReviewWatermarkMerges,

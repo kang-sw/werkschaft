@@ -41,6 +41,7 @@ func init() {
 	case "lock-remote-telemetry":
 		os.Exit(telemetryCommandFixtureMain(os.Args[2:]))
 	case "lock-remote-worker":
+		installRemoteWorkerProofFault()
 		os.Exit(lockRemoteWorkerMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "lock-remote-worker-timeout":
 		os.Exit(lockRemoteWorkerWithClock(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, nil, 2*time.Second))

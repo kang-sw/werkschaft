@@ -175,7 +175,20 @@ func (s *Store) retentionPass() {
 			continue
 		}
 		state, ok := getState(seg.id.dir)
-		if !ok || state.info.evictFailed || state.keeps(seg) ||
+		// Lazy validation may seal this tail and replace its zero/old mtime
+		// identity. Age decisions must use that committed seal, not the
+		// pre-validation snapshot (zero would expire even brand-new data).
+		if ok && seg.raw {
+			s.segments.mu.RLock()
+			id, exists := s.segments.raw[seg.id.dir][seg.id.seq]
+			current := s.segments.entries[id]
+			s.segments.mu.RUnlock()
+			if !exists {
+				continue
+			}
+			seg = current
+		}
+		if !ok || state.info.evictFailed || !seg.sealTime().Before(cutoff) || state.keeps(seg) ||
 			protectedSegment(seg, state.info, state.alive) {
 			continue
 		}

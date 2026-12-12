@@ -38,7 +38,7 @@ type Hosted struct {
 	mu          sync.Mutex
 	endSeq      uint64
 	jobs        map[string]*hostedJob
-	evicted     map[string]string // Evicted ID to owner; protected by mu.
+	evicted     map[string]hostedEviction // Evicted ID to owner and cause; protected by mu.
 	evictedIDs  [hostedEvictedCap]string
 	evictedNext int
 	byHolder    map[string]*hostedJob
@@ -133,6 +133,8 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
+	callReason string // Live-only call description; never part of the durable row.
+
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
 
 	remoteCancelAddress, remoteCancelToken string
