@@ -188,8 +188,13 @@ async function runElectron() {
   async function installObserver() { await js(wc, 'window.nativeEvents=[];wsWindowCamera.onEvent(e=>nativeEvents.push(e));true;'); }
   const state = () => js(wc, `document.querySelector('#camera')?.getAttribute('data-camera-state')`);
   async function clickMain(selector) {
-    main.focus(); wc.focus();
-    await until('main native window focused for picker input', () => main.isFocused() && wc.isFocused());
+    app.focus({ steal: true }); main.focus(); wc.focus();
+    await until('main native window focused for picker input', async () => {
+      if (!main.isFocused()) { app.focus({ steal: true }); main.focus(); }
+      const focused = await js(wc, 'document.hasFocus()');
+      if (!focused) wc.focus();
+      return main.isFocused() && focused;
+    });
     await paint(wc);
     const point = await js(wc, `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect();
       return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
