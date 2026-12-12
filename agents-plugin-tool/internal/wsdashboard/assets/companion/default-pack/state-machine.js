@@ -654,8 +654,11 @@ function handlePointer(payload) {
   resetIdle();
   if (payload?.action === "poke" && payload.knock) {
     const kind = payload.knock.kind;
+    // Optional coordinates are also the feature probe for directional-gaze hosts.
+    const gaze = Number.isFinite(payload.knock.dirX) && Number.isFinite(payload.knock.dirY)
+      ? { target: "dir", x: payload.knock.dirX, y: payload.knock.dirY } : "camera";
     return { id: "classified_poke", priority: 100, steps: [
-      oneShotStep(kind, DUR[kind], { gaze: "camera" }),
+      oneShotStep(kind, DUR[kind], { gaze }),
       state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep()
     ], delta: { asleep: false, deepAsleep: false, idleStage: 0 } };
   }
@@ -811,10 +814,13 @@ function buildMixerState() {
   }
   state.wasAsleep = state.asleep;
   const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}|${state.breakoutSeq}|${state.pendingCues.map(c => c.seq).join(",")}`;
+  const gazeKey = cur.gaze?.target === "dir"
+    ? `dir:${cur.gaze.x},${cur.gaze.y}${cur.gaze.weight === undefined ? "" : "," + cur.gaze.weight}`
+    : cur.gaze ?? "";
 
   if (ADDITIVE_CLIPS.has(cur.clip)) {
     const steady = state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep();
-    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}|${faceKey}`;
+    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${gazeKey}|${faceKey}`;
     if (key === state.emittedKey) return null;
     state.emittedKey = key;
 
@@ -846,7 +852,7 @@ function buildMixerState() {
     return out;
   }
 
-  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${cur.gaze ?? ""}|${faceKey}`;
+  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${gazeKey}|${faceKey}`;
   if (key === state.emittedKey) return null;
   state.emittedKey = key;
 

@@ -51,6 +51,47 @@ function phaseOptions(f, options) {
     };`);
 }
 
+test("classified knocks use finite directions, retain the working base, then restore base gaze", () => {
+  for (const phase of ["idle", "working"]) {
+    const f = fixture(phase);
+    if (phase === "idle") {
+      f.ctx.lead.phase = "tool";
+      f.send("lead:state_change", { next: "tool" });
+    }
+    const out = f.send("ui:pointer", { action: "poke", knock: {
+      kind: "knock_startle", count: 1, dirX: -0.75, dirY: 0.25,
+    }});
+    assert.deepEqual(out.gaze, { target: "dir", x: -0.75, y: 0.25 });
+    assert.equal(out.base.clip, phase === "working" ? "phone_browse" : "laptop_work");
+    assert.equal(out.overlays[0].clip, "knock_startle");
+    assert.notEqual(f.tick(5000).gaze?.target, "dir");
+  }
+  for (const coords of [{}, { dirX: 0.1 }, { dirX: NaN, dirY: 0 }, { dirX: 0, dirY: Infinity }]) {
+    const f = fixture();
+    assert.equal(f.send("ui:pointer", { action: "poke", knock: {
+      kind: "wakeup_jolt", count: 1, ...coords,
+    }}).gaze, "camera");
+  }
+});
+
+test("both dedupe keys serialize directional coordinates and optional weight by value", () => {
+  for (const clip of ["knock_startle", "idle"]) {
+    const f = fixture();
+    f.run(`state.queue = [loopStep("${clip}", { gaze: {target:"dir",x:0.2,y:-0.4} })]; state.emittedKey = "";`);
+    assert.ok(f.run("buildMixerState()"));
+    assert.match(f.inspect("state.emittedKey"), /\|dir:0.2,-0.4\|/);
+    assert.equal(f.run("buildMixerState()"), null);
+    f.run("state.queue[0].gaze.x = -0.6;");
+    assert.equal(f.run("buildMixerState()").gaze.x, -0.6);
+    f.run("state.queue[0].gaze.y = 0.7;");
+    assert.equal(f.run("buildMixerState()").gaze.y, 0.7);
+    f.run("state.queue[0].gaze.weight = 0.5;");
+    assert.equal(f.run("buildMixerState()").gaze.weight, 0.5);
+    assert.match(f.inspect("state.emittedKey"), /\|dir:-0.6,0.7,0.5\|/);
+    assert.equal(f.run("buildMixerState()"), null);
+  }
+});
+
 test("informational subagent Brain state cannot put down a working phone over three batches", () => {
   const f = fixture("working");
   assert.equal(f.current().base.clip, "phone_browse");

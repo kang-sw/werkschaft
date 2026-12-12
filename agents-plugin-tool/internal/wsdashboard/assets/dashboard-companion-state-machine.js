@@ -218,7 +218,9 @@
       S.mixerBeatBase = passive; S.mixerBeatState = state; S.mixerBeatPatch = patch;
       S.mixerBeat = { ...passive };
       S.mixerBeat.expression = expression;
-      if (gaze !== undefined && patch?.gaze === undefined) S.mixerBeat.gaze = gaze;
+      if (patch?.gaze === undefined && (typeof gaze === "string" || gaze?.target === "dir")) {
+        S.mixerBeat.gaze = gaze;
+      }
     }
     return S.mixerBeat;
   }

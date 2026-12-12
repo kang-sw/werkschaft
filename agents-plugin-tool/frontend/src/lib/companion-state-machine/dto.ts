@@ -315,9 +315,16 @@ const FIELD_CHECKS: { [field: string]: FieldSpec } = {
   action: { check: enumField(POINTER_ACTIONS), optional: true },
   knock: { optional: true, check: value => {
     const kind = own(value, "kind"), n = own(value, "count");
-    return typeof kind === "string" && ["knock_startle", "wakeup_jolt", "annoyed_tap"].includes(kind) &&
-      typeof n === "number" && Number.isFinite(n) && Number.isInteger(n) && n > 0
-      ? okv({ kind, count: n }) : fail;
+    if (!(typeof kind === "string" && ["knock_startle", "wakeup_jolt", "annoyed_tap"].includes(kind) &&
+      typeof n === "number" && Number.isFinite(n) && Number.isInteger(n) && n > 0)) return fail;
+    const knock: { kind: string; count: number; dirX?: number; dirY?: number } = { kind, count: n };
+    for (const axis of ["dirX", "dirY"] as const) {
+      const coordinate = own(value, axis);
+      if (typeof coordinate === "number" && Number.isFinite(coordinate)) {
+        knock[axis] = Math.max(-1, Math.min(1, coordinate));
+      }
+    }
+    return okv(knock);
   } },
   idleMs: { check: msField, fallback: 0 },
   active: { check: boolField, fallback: false },

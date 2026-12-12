@@ -27,7 +27,7 @@ test("breakout and reflex normalize without strikes", () => {
 test("live pointer preserves validated knock", () => {
   const events: StateMachineEvent[] = [];
   const live = createLiveSignals(ev => events.push(ev), () => 1);
-  const knock = { kind: "annoyed_tap", count: 3 };
+  const knock = { kind: "annoyed_tap", count: 3, dirX: -0.5, dirY: 1 };
   live.report("pointer", { action: "poke", knock });
   assert.deepEqual(events[0], { kind: "ui:pointer", atMs: 1, payload: { hover: "stage", action: "poke", knock } });
 });
