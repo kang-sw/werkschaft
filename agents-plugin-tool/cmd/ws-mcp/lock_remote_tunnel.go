@@ -355,6 +355,18 @@ func readTunnelAnnouncement(r io.Reader) (tunnelAnnouncement, error) {
 	}
 }
 func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *remoteWorkerSession, miss bool, err error) {
+	rt := lockRuntime{Env: req.Env, Dir: req.Dir}
+	if rt.Env == nil || rt.Dir == "" {
+		// Legacy direct dial callers inherit process context; embedded callers
+		// always pass a complete (possibly empty) env and absolute directory.
+		process := processLockRuntime()
+		if rt.Env == nil {
+			rt.Env = process.Env
+		}
+		if rt.Dir == "" {
+			rt.Dir = process.Dir
+		}
+	}
 	ssh := req.SSHProgram
 	if ssh == "" {
 		ssh = "ssh"
@@ -371,8 +383,9 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 	if tunnel {
 		args = append(args, "--listen-loopback", "--accept-ttl", formatTunnelAcceptTTL(ttl))
 	}
-	cmd := (&lockRuntime{Env: req.Env, Dir: req.Dir}).command(ctx, ssh, buildLockRemoteWorkerSSHArgs(req.Profile, req.DetectedOS, tunnel, req.Binary, args...)...)
-	cmd.Env = append([]string{}, req.Env...)
+	// The session owns SSH lifetime: cancellation must send protocol stop and
+	// finish fetch/release before closing SSH, as with the former exec.Command.
+	cmd := rt.command(context.WithoutCancel(ctx), ssh, buildLockRemoteWorkerSSHArgs(req.Profile, req.DetectedOS, tunnel, req.Binary, args...)...)
 	worker, err := startTunnelProcess(cmd, !tunnel, req.Stderr)
 	if err != nil {
 		return nil, false, fmt.Errorf("remote worker connection lost: %w", err)
@@ -452,8 +465,7 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 		if err != nil {
 			return nil, false, fmt.Errorf("reserve tunnel port: %w", err)
 		}
-		fcmd := (&lockRuntime{Env: req.Env, Dir: req.Dir}).command(ctx, ssh, buildTunnelForwardArgs(req.Profile, port, ann.ListenPort)...)
-		fcmd.Env = append([]string{}, req.Env...)
+		fcmd := rt.command(context.WithoutCancel(ctx), ssh, buildTunnelForwardArgs(req.Profile, port, ann.ListenPort)...)
 		forward, err := startTunnelProcess(fcmd, false, nil)
 		if err != nil {
 			return nil, false, fmt.Errorf("start tunnel forwarder: %w", err)
