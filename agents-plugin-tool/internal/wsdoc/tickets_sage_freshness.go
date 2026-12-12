@@ -344,7 +344,7 @@ func stripTicketResultSections(body string) string {
 					skip = ""
 				}
 			case "edition":
-					if level <= 4 {
+				if level <= 4 {
 					skip = ""
 				}
 			case "result":
