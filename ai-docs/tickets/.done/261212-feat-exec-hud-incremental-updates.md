@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b4483ff99b4d240b
 sage-review-completeness-reviewed: b4483ff99b4d240b
+completed: 2026-12-13
 ---
 
 # Exec HUD and Background Exec Monitor Incremental Updates
@@ -526,7 +527,146 @@ Verification boundary:
   `./internal/wsagent` where touched), `go test -tags browser ./internal/wsdashboard` for HUD/monitor
   browser & Node suites, and `GOOS=windows go vet ./...`.
 
-## Blocked (2026-12-12)
+### Result (0bb437d1c6) - 2026-12-13
+
+Commits `5c342d4373..0bb437d1c6` on `impl/develop/attic-poser-ninth`. The
+resume segment is `33c4aef3a3..0bb437d1c6`. This Result supersedes
+`## Blocked (2026-12-12)` below, which is kept only as history. Hashes in
+parentheses are SHA-256 prefixes of logs in the session scratch directory.
+
+**Landed in the resume segment:**
+- **Develop merge (`e2c144d0f5`):** `develop` `c2e266ef0d` was merged into
+  the branch. The only conflict was in `internal/execjob/hosted_fence_test.go`
+  (`TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes`). It was
+  resolved by taking develop's version verbatim. These develop changes
+  auto-merged unchanged:
+  - holder cleanup, command spill and replay recovery gating
+  - `launch_failed` Spawn replies and `removeScriptLocked`
+  - the `MaxHistoryJobs` hard-limit override and the `reconcileUnlisted`
+    retry loop
+  - `lead_fake_test.go`, `daemon_runtime.go` and the testwait baseline
+
+  Each new develop job-mutation path reaches `endLocked`, `snapLocked` or
+  `hudRemoveLocked`, so the HUD journal publishes those mutations without new
+  hooks.
+- **Browser fixture fix (`0bb437d1c6`):** Base code in
+  `testdata/exec-hud.browser.cjs` slept for a fixed time after the
+  ended-state `setJobs`. Under load the old sleep read the previous job set
+  and failed 2 of 3 isolated runs. The fixture now waits for a chip that only
+  the new set has. The 12 s fade sleep became an awaited fade with a
+  lower-bound timing assertion. After the fix the test passed 3 of 3
+  (`4df1b234`). Go inputs match `e2c144d0f5`.
+
+**Verification:**
+- **Build and vet:** `go build ./...`, `go vet` on the five packages and
+  `GOOS=windows go vet ./...` passed at `e2c144d0f5`.
+- **Race runs:** each package ran in its own `ws/exec.locked` job with
+  `GOMAXPROCS=2 go test -race`. Develop baselines ran at `c2e266ef0d`, which
+  has no HUD code, in a separate pooled checkout.
+  - `internal/execjob`, `-count=5` at `e2c144d0f5`: ok (415.9 s).
+  - `internal/wslockview`, `-count=5` at `e2c144d0f5`: ok (29.7 s).
+  - `internal/wsagent`, full package:
+    - The full `-count=5` run was lost (details below). Following lead
+      guidance, two runs replaced it.
+    - The 40 HUD-related tests ran at `-count=5` and passed with zero race
+      warnings and zero skips (`04f92884`). They come from
+      `exec_hud_changes_test.go`, `exec_lifecycle_test.go`,
+      `descendant_ids_test.go`, `closed_retention_test.go` and
+      `native_discard_lifecycle_test.go`.
+    - The full package ran at `-count=1` with zero race warnings and zero
+      skips, at both `0bb437d1c6` (`0c86e492`) and develop (`ebae4d77`).
+    - Both revisions failed only `TestCommonCodeHasNoHarnessNameBranch`
+      (`harness_name_scan_test.go:633`). `spawn_live.go` contains `"pi:"`
+      five times but the allowlist says four. The change came from develop
+      commit `b9469c415c`, and both files are identical on develop.
+  - `cmd/ws-mcp`, `-count=5` at `e2c144d0f5`: failed after 5,909 s with zero
+    race warnings and zero skips (`a18c7ffe`).
+    `TestToolCatalogTiersAndBudget` did not fail. Each of the four failing
+    tests also fails on develop in isolated race reruns:
+    - `TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement`, `:446`
+      ("the report stayed held"): fails 5/5 on HEAD and 4/5 on develop. It
+      also fails at pre-merge `33c4aef3a3` and passes without `-race`.
+    - `TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild` fails
+      5/5 on both revisions. This is an environment precondition: the
+      embedded packages lack `generated/inventory.json`.
+    - `TestHostedRemoteLockedWakeLifecycle` fails 0/5 on HEAD and 2/5 on
+      develop.
+    - `TestCompanionBrainPersonaChangeHookRotatesLiveBrainMechanically` fails
+      4/20 on HEAD and 12/20 on develop.
+  - `internal/wsdashboard`: the `-count=5` run at `e2c144d0f5` failed after
+    7,751 s with zero skips (`294689bb`).
+    - **Races:** all seven race warnings are one pair. Test bodies assign
+      `f.d.config` after daemon start, for example at
+      `companion_brain_activity_test.go:254`. The first-accept goroutine
+      (`daemon_start.go:556`) reads it through `reloadAgentGlobalConfig`
+      and `loadLockProfiles` (`lock_history.go:146`). This code is from
+      develop and the HUD changes touch none of it.
+    - **Full `-count=1` runs** show the same failure families and the same
+      race pair, one warning each:
+      - HEAD (`8a6dc018`) failed `Audit` ×2, `CommandModalFileOpBudget`,
+        `InsightsPageTouchesNoFiles` and one race-flagged Companion test.
+      - Develop (`caab33eb`) failed the same tests plus a third `Audit` case.
+      - `git diff c2e266ef0d 0bb437d1c6` is empty for every involved file.
+    - **Isolated 13-test set** at `-count=5`: identical failures and race
+      pair on both revisions (develop `d96bfa41`, HEAD `c3e76396`).
+    - **Credential and ProviderToken tests** fail in iterations 2–5. Develop's
+      `self_metrics_test.go:94` registers the counter name
+      `self_metrics_fixture`, and later startup logs then trip the
+      `"fixture"` check at `credential_routes_test.go:194`.
+    - **`TestBoardJSONGolden*` and `TestDevLiveRigStudioErrors`** failed 5/5
+      only in the HEAD `-count=5` run. They pass at HEAD in the isolated
+      `-count=5` runs and in the full `-count=1` run. A probable but
+      unproven cause is the frontend reinstall and rebuild that ran in the
+      same checkout during that run.
+- **Lost wsagent run:** the full `-count=5` run hit the 11,000 s lock
+  timeout with an empty log. An orphaned copy of the same `wsagent.test`
+  binary kept the `go test` stdout pipe open after the main binary
+  exited. The orphan had parent PID 1, identical arguments, the pre-scrub
+  `WS_*` environment and 99% CPU while it reran the suite. Its spawner was
+  not identified. Later runs build the binary with `go test -c` and write
+  its output straight to a file.
+- **Frontend:** `npm run verify` passed 3,589 of 3,592 tests with three
+  optional skips. `node build.mjs` emitted 61 bundles and left the tree
+  clean.
+- **Browser tests:** at `0bb437d1c6` with Playwright 1.65.2, this command
+  passed 39/39 top-level tests and 69/69 including subtests, with zero skips
+  and zero race warnings (`246fc153`):
+
+  ```
+  go test -tags browser ./internal/wsdashboard -run '^(TestBgExecMonitorBrowser|TestBgExecTimesClient|TestComposerExec.*|TestExecCompletionRowBrowser|TestExecHUD.*|TestHUDExecBadgesBrowser|TestHUDCardBrowser)$'
+  ```
+
+  In the scale case, 4,104 rows and every tab survived three owner exit-code
+  changes. Each change sent 430 bytes and removed no tabs.
+- **Environment finding:** under Playwright 1.60.0 the three
+  `TestExecHUDChanges*Browser` scripts hang in `Response.finished()` until
+  the 180 s kill. The hang also occurs at `33c4aef3a3` and with `f2be0ad599`
+  reverted. Point `WS_PLAYWRIGHT_MODULE` at Playwright 1.65 or newer.
+
+**Review:** fresh read-only `code-review-lite` and
+`code-review-performance:medium` passes over `b427a5966d..e2c144d0f5` found
+no Critical or Important issues. Five Minor observations remain open:
+- The PID is stored after the `launch_failed` wake. This matches develop, and
+  PID is not a HUD field.
+- The output ring is copied while `h.mu` is held.
+- On every prune, a stuck terminal script retries `os.Remove` while `h.mu` is
+  held.
+- Two walks over `h.jobs` could be combined.
+- Startup reconcile holds no lock between Scan and List.
+
+The performance pass did not measure lock hold time on develop's recovery and
+`launch_failed` paths; develop's own review covers them.
+
+**Decisions:** Took develop's fence test verbatim. Replaced the fixed browser
+sleeps with event waits. Per lead guidance, replaced wsagent's full
+`-count=5` run with a full `-count=1` run plus `-count=5` on the HUD tests.
+Recorded each develop-baseline failure as pre-existing instead of waiving it.
+No HUD-specific failure or race warning remains.
+
+## Blocked (2026-12-12, superseded 2026-12-13)
+
+Superseded by the Phase 1 `### Result (0bb437d1c6) - 2026-12-13` above.
+Retained as history.
 
 Phase 1 remains open at `b427a5966d` on `impl/develop/attic-poser-ninth`.
 The required `GOMAXPROCS=2 go test -race -count=5` package runs passed for
