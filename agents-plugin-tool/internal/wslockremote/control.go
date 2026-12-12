@@ -153,7 +153,8 @@ type TransferStats struct {
 // unknown fields and preserves unknown Type values for the caller to handle.
 // Code holds a string for error messages and an integer for exit messages.
 type Control struct {
-	QueueID       string            `json:"queue_id,omitempty"`
+	QueueID string `json:"queue_id,omitempty"`
+	// CapacityKnown summarizes DeclaredLanes; optional per-lane evidence is authoritative.
 	CapacityKnown bool              `json:"capacity_known,omitempty"`
 	Type          string            `json:"type"`
 	Version       int               `json:"version,omitempty"`

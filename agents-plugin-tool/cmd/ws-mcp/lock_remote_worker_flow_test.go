@@ -112,7 +112,7 @@ func remoteWorkerLayoutFlow(t *testing.T, ephemeral bool) {
 				t.Fatal("no remote profile notice")
 			}
 			state := p.state(t, "syncing")
-			if state.QueueID != wslock.QueueID(locks) || !state.CapacityKnown {
+			if state.QueueID != wslock.QueueID(locks) || state.CapacityKnown != wslock.DeclaredCapacityKnown(state.DeclaredLanes) {
 				t.Fatalf("worker queue evidence: %+v", state)
 			}
 

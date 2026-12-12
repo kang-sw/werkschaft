@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"runtime"
 	"sync"
 
@@ -159,7 +158,7 @@ func (r *remoteRun) lanesLocked() (lane, requested string, fallback bool) {
 
 func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockremote.Control {
 	r.mu.Lock()
-	declared := maps.Clone(r.declaredLanes)
+	declared := wslock.CloneDeclaredLanes(r.declaredLanes)
 	queueID := r.queueID
 	work := r.work
 	effectiveSyncMode := ""
@@ -183,7 +182,7 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 	}
 	return wslockremote.Control{
 		Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback,
-		QueueID: queueID, CapacityKnown: len(declared) > 0,
+		QueueID: queueID, CapacityKnown: wslock.DeclaredCapacityKnown(declared),
 		DeclaredLanes:     declared,
 		Type:              wslockremote.ControlState,
 		State:             phase,
@@ -223,7 +222,7 @@ func (r *remoteRun) exitControl(code int) wslockremote.Control {
 	}
 	return wslockremote.Control{
 		Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback,
-		QueueID: queueID, CapacityKnown: len(declared) > 0,
+		QueueID: queueID, CapacityKnown: wslock.DeclaredCapacityKnown(declared),
 		Type:     wslockremote.ControlExit,
 		Code:     code,
 		Outcome:  r.outcome,
@@ -301,7 +300,7 @@ func (r *remoteRun) hooks() lockControllerHooks {
 				r.capacity = capacity
 				r.baseCapacity = baseCapacity
 			}
-			r.declaredLanes = maps.Clone(declared)
+			r.declaredLanes = wslock.CloneDeclaredLanes(declared)
 			r.jobBreakaway = jobBreakaway
 			r.mu.Unlock()
 		},
@@ -401,11 +400,11 @@ func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
 			last = raw
 			r.mu.Lock()
 			capacity, baseCapacity := max(r.capacity, snap.Capacity), r.baseCapacity
-			declared := maps.Clone(r.declaredLanes)
+			declared := wslock.CloneDeclaredLanes(r.declaredLanes)
 			queueID := r.queueID
 			jobBreakaway := r.jobBreakaway || r.start.JobBreakaway
 			r.mu.Unlock()
-			if err := r.c.SendControl(wslockremote.Control{QueueID: queueID, CapacityKnown: len(declared) > 0, Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback, DeclaredLanes: declared, Type: wslockremote.ControlState, State: "queued", Position: position, Capacity: capacity, BaseCapacity: baseCapacity, Exclusive: r.start.Exclusive, Priority: r.start.Priority, JobBreakaway: jobBreakaway, Lanes: raw}); err != nil {
+			if err := r.c.SendControl(wslockremote.Control{QueueID: queueID, CapacityKnown: wslock.DeclaredCapacityKnown(declared), Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback, DeclaredLanes: declared, Type: wslockremote.ControlState, State: "queued", Position: position, Capacity: capacity, BaseCapacity: baseCapacity, Exclusive: r.start.Exclusive, Priority: r.start.Priority, JobBreakaway: jobBreakaway, Lanes: raw}); err != nil {
 				return
 			}
 		}

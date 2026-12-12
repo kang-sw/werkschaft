@@ -593,7 +593,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 			if id == lockMetricsLocalHost {
 				row.CapacityKnown = localKnown[row.Lane]
 			} else if declared, ok := layout.declaredLane(id, row.Lane); ok {
-				row.CapacityKnown = declared.Capacity > 0 && declared.Capacity <= wslock.MaxLaneSlots && declared.BaseCapacity >= 0 && declared.BaseCapacity <= declared.Capacity
+				row.CapacityKnown = declared.KnownCapacity()
 			}
 			if !row.Retired && !row.CapacityKnown {
 				h.CapacityKnown = false

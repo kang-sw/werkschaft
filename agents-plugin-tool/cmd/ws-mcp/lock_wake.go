@@ -360,7 +360,7 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 		last.LaneFallback = true
 	}
 	if len(m.DeclaredLanes) > 0 {
-		last.DeclaredLanes = m.DeclaredLanes
+		last.DeclaredLanes = wslock.CloneDeclaredLanes(m.DeclaredLanes)
 	}
 	if m.Tier != "" {
 		last.Tier = m.Tier

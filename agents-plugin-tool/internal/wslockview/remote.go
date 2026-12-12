@@ -2,7 +2,6 @@ package wslockview
 
 import (
 	"encoding/json"
-	"maps"
 	"sort"
 
 	"github.com/google/uuid"
@@ -53,7 +52,7 @@ type RemoteProfile struct {
 func (p *Projector) remoteState() []RemoteProfile {
 	groups := map[string]*RemoteProfile{}
 	for profile, table := range p.declaredLanes {
-		groups[profile] = &RemoteProfile{Profile: profile, QueueID: p.remoteQueueIDs[profile], CapacityKnown: p.remoteCapacityKnown[profile], DeclaredLanes: maps.Clone(table), Attempts: []RemoteAttempt{}}
+		groups[profile] = &RemoteProfile{Profile: profile, QueueID: p.remoteQueueIDs[profile], CapacityKnown: p.remoteCapacityKnown[profile], DeclaredLanes: wslock.CloneDeclaredLanes(table), Attempts: []RemoteAttempt{}}
 	}
 
 	for profile, queueID := range p.remoteQueueIDs {

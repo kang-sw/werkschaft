@@ -423,7 +423,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	wakes.configure(effective.Capacity(), effectiveBreakaway, notice, baseCapacity)
 	if hooks.Configured != nil {
-		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway, profile.DeclaredLanes())
+		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway, profile.ValidatedDeclaredLanes(loadNotice))
 	}
 	if notice != "" {
 		if hooks.Notice != nil {

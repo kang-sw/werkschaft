@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -250,26 +249,52 @@ func (p *Projector) Wake(meta WakeMeta) error {
 			}
 		}
 	}
+
 	if meta.Profile != "" && (p.configuredProfiles == nil || p.configuredProfiles[meta.Profile]) {
 		var details struct {
 			DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes"`
+			CapacityKnown *bool                          `json:"capacity_known"`
 		}
-		if json.Unmarshal(meta.Remote, &details) == nil && len(details.DeclaredLanes) > 0 {
-			table := map[string]wslock.DeclaredLane{}
-			for name, d := range details.DeclaredLanes {
-				if norm, err := wslock.NormalizeLane(name); err == nil && d.Capacity > 0 {
-					d.Capacity = min(d.Capacity, wslock.MaxLaneSlots)
-					table[norm] = d
+		if json.Unmarshal(meta.Remote, &details) == nil {
+			var table map[string]wslock.DeclaredLane
+			if len(details.DeclaredLanes) > 0 {
+				table = map[string]wslock.DeclaredLane{}
+				for name, d := range details.DeclaredLanes {
+					if norm, err := wslock.NormalizeLane(name); err == nil && d.Capacity > 0 {
+						// Preserve legacy numeric clamping, without treating a clamp as proof.
+						if !d.KnownCapacity() {
+							known := false
+							d.CapacityKnown = &known
+						} else if d.CapacityKnown == nil && details.CapacityKnown != nil && !*details.CapacityKnown {
+							known := false
+							d.CapacityKnown = &known
+						}
+						d.Capacity = min(d.Capacity, wslock.MaxLaneSlots)
+						table[norm] = d
+					}
+				}
+			} else if details.CapacityKnown != nil && !*details.CapacityKnown {
+				// An explicit false partial wake may downgrade retained legacy evidence,
+				// but never overrides a lane-specific true/false declaration.
+				table = wslock.CloneDeclaredLanes(p.declaredLanes[meta.Profile])
+				for name, d := range table {
+					if d.CapacityKnown == nil {
+						known := false
+						d.CapacityKnown = &known
+						table[name] = d
+					}
 				}
 			}
-			if p.declaredLanes == nil {
-				p.declaredLanes = map[string]map[string]wslock.DeclaredLane{}
+			if table != nil {
+				if p.declaredLanes == nil {
+					p.declaredLanes = map[string]map[string]wslock.DeclaredLane{}
+				}
+				p.declaredLanes[meta.Profile] = table
+				if p.remoteCapacityKnown == nil {
+					p.remoteCapacityKnown = map[string]bool{}
+				}
+				p.remoteCapacityKnown[meta.Profile] = wslock.DeclaredCapacityKnown(table)
 			}
-			p.declaredLanes[meta.Profile] = table
-			if p.remoteCapacityKnown == nil {
-				p.remoteCapacityKnown = map[string]bool{}
-			}
-			p.remoteCapacityKnown[meta.Profile] = len(table) > 0
 		}
 	}
 	if meta.Profile != "" && TerminalWake(meta.Event) {
@@ -336,7 +361,7 @@ func clone(s State) State {
 		result.Remote = make([]RemoteProfile, len(s.Remote))
 		for i, g := range s.Remote {
 			result.Remote[i] = g
-			result.Remote[i].DeclaredLanes = maps.Clone(g.DeclaredLanes)
+			result.Remote[i].DeclaredLanes = wslock.CloneDeclaredLanes(g.DeclaredLanes)
 			result.Remote[i].Lanes = append(json.RawMessage(nil), g.Lanes...)
 			result.Remote[i].Attempts = append([]RemoteAttempt{}, g.Attempts...)
 			for j := range result.Remote[i].Attempts {
