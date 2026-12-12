@@ -93,7 +93,12 @@ func (d sftpSyncDriver) resolver() sftpClientResolver {
 	return defaultSftpClients
 }
 
-func (r sftpClientResolver) resolve(env []string, sftpProgram, sshProgram string) (string, string, error) {
+func (r sftpClientResolver) resolve(env []string, sftpProgram, sshProgram string, dirs ...string) (string, string, error) {
+	if len(dirs) > 0 {
+		env = syncClientEnv(env, dirs[0])
+		sftpProgram = syncClientProgram(sftpProgram, dirs[0])
+		sshProgram = syncClientProgram(sshProgram, dirs[0])
+	}
 	goos := r.goos
 	if goos == "" {
 		goos = runtime.GOOS
@@ -230,7 +235,7 @@ func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 		}
 		planned = append(planned, scannedSyncDir{dir: dir, source: source, info: info, entries: entries, excludes: effExcludes, scanStart: scanStart})
 	}
-	program, sshProgram, err := d.resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
+	program, sshProgram, err := d.resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram, p.LocalRoot)
 	if err != nil {
 		return &sftpFallbackError{err}
 	}
@@ -286,7 +291,7 @@ func SFTPUploadFile(ctx context.Context, p SyncPlan, localPath, remotePath strin
 	if remotePath == "" {
 		return fmt.Errorf("sftp upload remote path must not be empty")
 	}
-	program, sshProgram, err := (sftpSyncDriver{}).resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram)
+	program, sshProgram, err := (sftpSyncDriver{}).resolver().resolve(p.Env, p.SftpProgram, p.SSHProgram, p.LocalRoot)
 	if err != nil {
 		return err
 	}

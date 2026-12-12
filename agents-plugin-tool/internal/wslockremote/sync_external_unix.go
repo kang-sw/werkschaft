@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-func externalSyncCommand(ctx context.Context, rawCmd string, env ...[]string) *exec.Cmd {
+func externalSyncCommand(ctx context.Context, rawCmd, dir string, env ...[]string) *exec.Cmd {
 	return exec.CommandContext(ctx, "/bin/sh", "-c", rawCmd)
 }
 

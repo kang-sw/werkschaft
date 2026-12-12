@@ -23,7 +23,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wspackage"
-	"golang.org/x/net/http/httpproxy"
 )
 
 var lockReleaseRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-canary\.[0-9]+)?$`)
@@ -131,7 +130,7 @@ func lockFetch(ctx context.Context, location string, limit int64, rts ...*lockRu
 		return nil, err
 	}
 	rt := selectLockRuntime(rts...)
-	proxy := (&httpproxy.Config{HTTPProxy: rt.getenv("HTTP_PROXY"), HTTPSProxy: rt.getenv("HTTPS_PROXY"), NoProxy: rt.getenv("NO_PROXY"), CGI: rt.getenv("REQUEST_METHOD") != ""}).ProxyFunc()
+	proxy := rt.proxyConfig().ProxyFunc()
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = func(req *http.Request) (*url.URL, error) { return proxy(req.URL) }
 	defer transport.CloseIdleConnections()

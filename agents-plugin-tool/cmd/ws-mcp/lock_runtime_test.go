@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +142,48 @@ func TestLockRuntimeConcurrentLocalStops(t *testing.T) {
 	wstestutil.WaitSignal(t, "second caller completed", attempts[1].done)
 	if attempts[0].code == 0 || attempts[1].code != 0 {
 		t.Fatalf("exit codes: %d %d", attempts[0].code, attempts[1].code)
+	}
+}
+
+func TestLockRuntimeProxyAliases(t *testing.T) {
+	rt := lockRuntime{Env: []string{"http_proxy=http://lower", "https_proxy=http://secure", "no_proxy=example.test"}}
+	cfg := rt.proxyConfig()
+	if cfg.HTTPProxy != "http://lower" || cfg.HTTPSProxy != "http://secure" || cfg.NoProxy != "example.test" {
+		t.Fatalf("config=%+v", cfg)
+	}
+	// Uppercase takes precedence on case-sensitive platforms, matching httpproxy.FromEnvironment.
+	if runtime.GOOS != "windows" {
+		rt.Env = append(rt.Env, "HTTP_PROXY=http://upper", "HTTPS_PROXY=http://upper-secure", "NO_PROXY=upper.test")
+		cfg = rt.proxyConfig()
+		if cfg.HTTPProxy != "http://upper" || cfg.HTTPSProxy != "http://upper-secure" || cfg.NoProxy != "upper.test" {
+			t.Fatalf("config=%+v", cfg)
+		}
+	}
+}
+
+type lockRuntimePanicContext struct{ context.Context }
+
+func (lockRuntimePanicContext) Done() <-chan struct{} { panic("injected\ncontroller panic") }
+
+func TestLockRuntimeEntryRecoversPanic(t *testing.T) {
+	dir := wstestutil.CanonicalTempDir(t)
+	var diagnostic bytes.Buffer
+	// Context cancellation is wired before StartDomain; this panic cannot launch
+	// the deliberately missing payload executable.
+	rt := lockRuntime{Dir: dir, Env: []string{}, Stderr: &diagnostic}
+	args := []string{"--lock-root", "locks", "--profile-file", "missing-profile", "--", filepath.Join(dir, "never-launched")}
+	code := runLockCommand(lockRuntimePanicContext{context.Background()}, args, rt)
+	if code != 3 {
+		t.Fatalf("code=%d diagnostic=%s", code, diagnostic.String())
+	}
+	want := "ws-mcp lock: controller panic: injected controller panic"
+	count := 0
+	for _, line := range strings.Split(strings.TrimSpace(diagnostic.String()), "\n") {
+		if line == want {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("missing sanitized panic diagnostic: %q", diagnostic.String())
 	}
 }

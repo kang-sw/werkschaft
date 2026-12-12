@@ -254,7 +254,7 @@ func (externalSyncDriver) Push(ctx context.Context, p SyncPlan) error {
 			return fmt.Errorf("external sync driver accepts directories only; sync path %q is not a directory", dir)
 		}
 	}
-	cmd := externalSyncCommand(ctx, p.Profile.SyncExternalCmd, p.Env)
+	cmd := externalSyncCommand(ctx, p.Profile.SyncExternalCmd, root, p.Env)
 	cmd.Dir = root
 	array := func(v []string) string { b, _ := json.Marshal(append([]string{}, v...)); return string(b) }
 	policy := p.SymlinkPolicy

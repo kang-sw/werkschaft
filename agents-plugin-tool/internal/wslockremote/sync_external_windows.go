@@ -13,12 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 )
 
-func externalSyncCommand(ctx context.Context, rawCmd string, env ...[]string) *exec.Cmd {
+func externalSyncCommand(ctx context.Context, rawCmd, dir string, env ...[]string) *exec.Cmd {
 	environ := []string(nil)
 	if len(env) > 0 {
 		environ = env[0]
 	}
-	cmd := wsexec.CommandContext(ctx, environ, "cmd.exe")
+	cmd := wsexec.CommandContext(ctx, syncClientEnv(environ, dir), "cmd.exe")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: externalSyncWindowsCmdLine(rawCmd)}
 	return cmd
 }

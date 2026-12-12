@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"golang.org/x/net/http/httpproxy"
 	"io"
 	"os"
 	"os/exec"
@@ -160,4 +161,16 @@ func (r *lockRuntime) command(ctx context.Context, name string, args ...string) 
 	cmd := wsexec.CommandContext(ctx, env, name, args...)
 	cmd.Dir = r.Dir
 	return cmd
+}
+
+func (r *lockRuntime) proxyConfig() *httpproxy.Config {
+	first := func(keys ...string) string {
+		for _, k := range keys {
+			if v := r.getenv(k); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	return &httpproxy.Config{HTTPProxy: first("HTTP_PROXY", "http_proxy"), HTTPSProxy: first("HTTPS_PROXY", "https_proxy"), NoProxy: first("NO_PROXY", "no_proxy"), CGI: r.getenv("REQUEST_METHOD") != ""}
 }
