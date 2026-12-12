@@ -35,7 +35,14 @@
       }
     },
     "260728-bug-chmod-based-tests-skip-silently": {
-      "registered_at": "2026-09-24T10:38:33Z"
+      "registered_at": "2026-09-24T10:38:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:47:49Z"
+      }
     },
     "260901-bug-ticket-scanner-silently-skips-noncanonical-status-dir": {
       "registered_at": "2026-09-24T10:38:33Z"
