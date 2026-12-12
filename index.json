@@ -1030,17 +1030,7 @@
       }
     },
     "261212-feat-harness-model-default-instructions": {
-      "registered_at": "2026-12-11T23:53:06Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T11:57:43Z",
-        "impl": {
-          "branch": "impl/develop/onyx-shell-zoom"
-        }
-      }
+      "registered_at": "2026-12-11T23:53:06Z"
     },
     "261212-feat-lead-hotfix-mode-and-reconciliation": {
       "registered_at": "2026-12-12T12:24:04Z"
