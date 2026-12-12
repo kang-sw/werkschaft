@@ -118,6 +118,10 @@ async function runElectron() {
   const { installNativeBridges } = require(path.join(desktop, 'electron/native-bridges.cjs'));
   const { BrowserCards } = require(path.join(desktop, 'electron/browser-cards.cjs'));
   const caps = policy.buildCaps({ shellVersion: 'acceptance', apiVersion: 1, update: false });
+  // This camera fixture uses ordinary native window frames. Decline the
+  // optional Linux/Windows custom-titlebar handshake explicitly, as a host
+  // without that subsystem, instead of producing missing-handler errors.
+  ipcMain.handle(DASHBOARD.TITLEBAR_REPORT, () => null);
   session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'window-camera-probe.cjs') });
   const windows = [];
   function make() {
@@ -534,6 +538,7 @@ async function runElectron() {
       } finally { bridge.dispose(); ipcMain.removeListener(channels.INIT, answer); win.destroy(); }
     }
   } finally { server.close(); }
+  ipcMain.removeHandler(DASHBOARD.TITLEBAR_REPORT);
   fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ electron: process.versions.electron, chromium: process.versions.chrome, node: process.versions.node,
     platform: process.platform, arch: process.arch, results }, null, 2));
   console.log(`ACCEPTANCE PASS ${results.length} named checks; real Electron ${process.versions.electron}; Chromium ${process.versions.chrome}; platform=${process.platform}/${process.arch}`);
