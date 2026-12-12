@@ -142,6 +142,7 @@ function createMainWindow() {
       host.cards = new cardsModule.BrowserCards({
         window, WebContentsView, session, log,
         dashboard: host.contents,
+        onCameraInput: bridges?.camera.cardInput,
         emitState: (payload) => { if (state.main === host) sendDashboard(DASHBOARD.BROWSER_STATE, payload); },
         openExternal: (url) => openExternal(url),
       });
@@ -498,6 +499,7 @@ function menuAction(id, focused) {
       const step = zoomStore.stepFromMenuId(id);
       if (step === null || step === undefined) break;
       zoom.change(step, (level) => {
+        bridges?.camera.invalidate();
         for (const contents of shellContents()) { try { contents.setZoomFactor(level); } catch {} }
         state.main?.strip?.syncTitlebar();
         if (state.main && state.main.cards) { try { state.main.cards.setZoom(level); } catch {} }
@@ -645,6 +647,7 @@ async function start() {
       ipcMain, isDashboardSender, isAudioDuckSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
       Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
+      getWindows: allHandles, getCards: () => state.main?.cards, screen: electron.screen,
       setMeetingRecording: (active, image) => menus?.setRecording(active, image),
       onTheme: (theme) => { if (state.main && state.main.strip) state.main.strip.setTheme(theme); },
       replaceDaemon: () => connect('replace'),

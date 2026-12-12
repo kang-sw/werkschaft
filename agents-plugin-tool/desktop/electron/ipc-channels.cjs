@@ -18,6 +18,14 @@ const DASHBOARD = Object.freeze({
   NOTIFY_CLICK: 'ws:notify-click',
   NOTIFY_CLEAR_ATTENTION: 'ws:notify-clear-attention',
   NOTIFY: 'ws:notify', // invoke { title, body, tag } -> boolean
+  CAMERA_READY: 'ws:window-camera:ready',
+  CAMERA_LIST: 'ws:window-camera:list',
+  CAMERA_ARM: 'ws:window-camera:arm',
+  CAMERA_CANCEL: 'ws:window-camera:cancel',
+  CAMERA_COLLECT: 'ws:window-camera:collect',
+  CAMERA_PREPARED: 'ws:window-camera:prepared',
+  CAMERA_RESULT: 'ws:window-camera:result',
+  CAMERA_EVENT: 'ws:window-camera:event',
   CAPTURE: 'ws:capture', // invoke request -> result
   DRAG: 'ws:drag', // invoke request -> result
   THEME: 'ws:theme', // send theme payload

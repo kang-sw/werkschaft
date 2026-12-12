@@ -42,6 +42,14 @@ const CHANNELS = Object.freeze({
   NOTIFY_CLICK: 'ws:notify-click',
   NOTIFY_CLEAR_ATTENTION: 'ws:notify-clear-attention',
   NOTIFY: 'ws:notify',
+  CAMERA_READY: 'ws:window-camera:ready',
+  CAMERA_LIST: 'ws:window-camera:list',
+  CAMERA_ARM: 'ws:window-camera:arm',
+  CAMERA_CANCEL: 'ws:window-camera:cancel',
+  CAMERA_COLLECT: 'ws:window-camera:collect',
+  CAMERA_PREPARED: 'ws:window-camera:prepared',
+  CAMERA_RESULT: 'ws:window-camera:result',
+  CAMERA_EVENT: 'ws:window-camera:event',
   CAPTURE: 'ws:capture',
   DRAG: 'ws:drag',
   THEME: 'ws:theme',
@@ -218,6 +226,79 @@ function installCapture() {
   };
   expose('wsDaemonNativeCapture', Object.freeze({ capture }));
   try { document.dispatchEvent(new CustomEvent('ws-daemon-native-capture-ready')); } catch (e) {}
+}
+
+// Only the isolated preload vouches for the document after the login gate.
+// A same-origin file preview or other daemon response is not a dashboard.
+function installWindowCamera(init) {
+  const secondary = init.secondary === true;
+  if (!secondary && !init.caps?.features?.includes('capture.window.v1')) return;
+  const root = document.documentElement;
+  const mode = root.getAttribute('data-mode');
+  const studio = secondary && location.pathname === '/companion/studio' && mode === 'rig-studio';
+  const eligible = () => {
+    if (!isTop() || location.origin !== init.origin || loginGate() || new URL(location.href).searchParams.has('login')) return false;
+    if (studio) return location.pathname === '/companion/studio';
+    return !!mode && root.hasAttribute('data-assets') &&
+      /^(?:\/|\/s\/[a-z0-9]{1,64}|\/w\/.+|\/insights|\/settings)$/.test(location.pathname);
+  };
+  if (!eligible()) return;
+  const maxBytes = 2 * 1024 * 1024;
+  let collector;
+  const api = {
+    onCollect(fn) {
+      if (typeof fn !== 'function') return () => {};
+      collector = fn;
+      return () => { if (collector === fn) collector = null; };
+    },
+  };
+  ipcRenderer.on(CHANNELS.CAMERA_COLLECT, async (_event, { id, token }) => {
+    if (!eligible()) return;
+    // Confirm the shell hid its controls even when DOM collection stalls.
+    // Schedule before invoking it so the second frame precedes the DOM walk.
+    const prepared = () => {
+      if (!eligible() || (!secondary && root.getAttribute('data-camera-chrome') !== 'hidden')) return;
+      ipcRenderer.send(CHANNELS.CAMERA_PREPARED, {
+        id, token, width: window.innerWidth, height: window.innerHeight, density: window.devicePixelRatio,
+      });
+    };
+    if (secondary) prepared();
+    else window.requestAnimationFrame(() => window.requestAnimationFrame(prepared));
+    let snapshot = null;
+    try {
+      const raw = await collector?.(id);
+      if (raw && Array.isArray(raw.nodes) && raw.nodes.length <= 1500) {
+        const json = JSON.stringify(raw);
+        if (json.length <= maxBytes && new TextEncoder().encode(json).length <= maxBytes) snapshot = json;
+      }
+    } catch {}
+    if (eligible()) ipcRenderer.send(CHANNELS.CAMERA_RESULT, { id, token, snapshot });
+  });
+  if (!secondary) {
+    const listeners = new Set();
+    ipcRenderer.on(CHANNELS.CAMERA_EVENT, (_event, payload) => {
+      if (eligible()) for (const fn of [...listeners]) {
+        try { fn(payload); } catch {}
+      }
+    });
+    api.onEvent = (fn) => {
+      if (typeof fn !== 'function') return () => {};
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    };
+    api.list = () => eligible() ? ipcRenderer.invoke(CHANNELS.CAMERA_LIST) : Promise.resolve([]);
+    api.arm = (id, target) => activated() && eligible() && typeof id === 'string' && id.length <= 128 && Number.isSafeInteger(target)
+      ? ipcRenderer.invoke(CHANNELS.CAMERA_ARM, { id, target }) : Promise.resolve(false);
+    api.cancel = (id) => {
+      if (eligible() && typeof id === 'string' && id.length <= 128) ipcRenderer.send(CHANNELS.CAMERA_CANCEL, id);
+    };
+  }
+  expose('wsWindowCamera', Object.freeze(api));
+  const ready = () => {
+    if (eligible() && (!studio || document.querySelector('#studioApp'))) ipcRenderer.send(CHANNELS.CAMERA_READY);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true });
+  else ready();
 }
 
 // drag-bridge.js: the page names a daemon ticket, never a path.
@@ -437,6 +518,7 @@ function start() {
     decided = true;
     if (observer) observer.disconnect();
     if (location.origin !== init.origin || loginGate()) return;
+    installWindowCamera(init);
     if (init.secondary) {
       if (init.audioDuck === true) installAudioDuck();
       if (init.meetingRecording === true) installMeetingRecording();

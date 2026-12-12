@@ -1,0 +1,337 @@
+'use strict';
+// Drive the actual IPC registration, two tracked windows and a manual clock.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { installNativeBridges } = require('../electron/native-bridges.cjs');
+const { DASHBOARD: C } = require('../electron/ipc-channels.cjs');
+const { PNG_MAGIC } = require('../electron/capture.cjs');
+const { FakeIpcMain, FakeWebContents, FakeWindow, FakeClock, senderEvent } = require('./e1-fakes.cjs');
+
+const ORIGIN = 'http://127.0.0.1:39417';
+const control = { type: 'keyDown', key: 'A', code: 'KeyA', control: true, shift: true };
+const command = { ...control, control: false, meta: true };
+const escape = { type: 'keyDown', key: 'Escape' };
+const viewport = { width: 512, height: 320 };
+const node = { id: 1, parent: null, segment: 'div.title', text: 'ok', rank: 0,
+  rect: { x: 2, y: 3, width: 10, height: 11 } };
+const snapshot = { viewport, nodes: [node], truncated: false, partial: false };
+const tick = () => new Promise(setImmediate);
+
+function png(width = 1280, height = 800) {
+  const bytes = Buffer.alloc(33);
+  PNG_MAGIC.copy(bytes);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
+
+function setup(t, platform = 'linux') {
+  const ipc = new FakeIpcMain(), timers = new FakeClock(), calls = [];
+  const runtime = Object.assign(new EventEmitter(), { pinned: () => ({ origin: ORIGIN }) });
+  const screen = Object.assign(new EventEmitter(), { scale: 2, getDisplayMatching: () => ({ scaleFactor: screen.scale }) });
+  function window(id, path) {
+    const wc = new FakeWebContents(ORIGIN + path);
+    const win = new FakeWindow(wc);
+    Object.assign(win, { id, isVisible: () => true, focus: () => calls.push('focus' + id),
+      getContentBounds: () => ({ x: 0, y: 0, width: 640, height: 400 }) });
+    Object.assign(wc, { getZoomFactor: () => 1.25, isDevToolsFocused: () => false,
+      isLoadingMainFrame: () => false, capturePage: async (...args) => {
+        calls.push(['capture', id, ...args]);
+        return { toPNG: () => png() };
+      } });
+    Object.assign(wc.mainFrame, { origin: ORIGIN, send: wc.send.bind(wc) });
+    return win;
+  }
+  const main = window(1, '/s/abc'), aux = window(2, '/companion/studio?pack=user');
+  const windows = [main, aux];
+  const event = win => senderEvent(win.webContents);
+  const cards = { suppressForCamera(value) { calls.push(value ? 'hide' : 'restore'); return true; } };
+  const bridges = installNativeBridges({
+    ipcMain: ipc, getMainWindow: () => main, getWindows: () => windows, getCards: () => cards,
+    isDashboardSender: e => e.sender === main.webContents,
+    isAudioDuckSender: e => windows.some(w => w.webContents === e.sender),
+    runtime, screen, timers, platform,
+  });
+  t.after(() => bridges.dispose());
+  const ready = win => ipc.deliver(C.CAMERA_READY, event(win));
+  windows.forEach(ready);
+  const arm = (win = main, id = 'a') => ipc.invoke(C.CAMERA_ARM, event(main), { id, target: win.id });
+  const cancel = (id = 'a', sender = main) => ipc.deliver(C.CAMERA_CANCEL, event(sender), id);
+  const key = (win, input = control, card = false) => {
+    let count = 0;
+    const e = { preventDefault() { count++; } };
+    if (card) bridges.camera.cardInput(win.webContents, e, input);
+    else win.webContents.emit('before-input-event', e, input);
+    return count;
+  };
+  const collect = win => win.webContents.sentOn(C.CAMERA_COLLECT).at(-1);
+  const prepare = (win, fields = {}) => ipc.deliver(C.CAMERA_PREPARED, event(win), { ...collect(win), ...viewport, density: 2.5, ...fields });
+  const reply = (win, data = snapshot, request = collect(win)) =>
+    ipc.deliver(C.CAMERA_RESULT, event(win), { ...request, snapshot: JSON.stringify(data) });
+  const events = () => main.webContents.sentOn(C.CAMERA_EVENT);
+  return { ipc, timers, runtime, screen, main, aux, windows, ready, arm, cancel, key, prepare,
+    collect, reply, calls, event, events, cards, bridges };
+}
+
+test('only eligible tracked documents can be listed and armed, and controls stay main-only', async t => {
+  const { ipc, main, aux, windows, event, ready, arm, key, cancel, runtime } = setup(t);
+  const list = (e = event(main)) => ipc.invoke(C.CAMERA_LIST, e);
+  assert.deepEqual(await list(), [
+    { id: 1, source: 'main', label: 'Werkschaft' }, { id: 2, source: 'secondary', label: 'Rig Studio #2' },
+  ]);
+  assert.deepEqual(await list(event(aux)), []);
+  assert.deepEqual(await list(senderEvent(main.webContents, { ...main.webContents.mainFrame })), []);
+  assert.equal(await ipc.invoke(C.CAMERA_ARM, event(aux), { id: 'a', target: 1 }), false);
+  for (const req of [{ id: 'a', target: 7 }, { id: '', target: 1 }, { id: 'a', target: 1, rect: {} }]) {
+    assert.equal(await ipc.invoke(C.CAMERA_ARM, event(main), req), false);
+  }
+  for (const [channel, payload, refusal] of [
+    [C.CAPTURE, {}, { ok: false, error: 'screenshot_unavailable' }],
+    [C.DRAG, {}, { ok: false, error: 'drag_unavailable' }], [C.NOTIFY, {}, false], [C.DAEMON_INFO, undefined, null],
+  ]) assert.deepEqual(await ipc.invoke(channel, event(aux), payload), refusal);
+  assert.equal(await arm(aux), true);
+  cancel('a', aux);
+  assert.equal(key(aux, escape), 1);
+  const wc = aux.webContents;
+  wc.emit('did-navigate');
+  assert.equal(await arm(aux), false);
+  ready(aux);
+  aux.isVisible = () => false;
+  assert.equal(await arm(aux), false);
+  aux.isVisible = () => true;
+  aux.minimized = true;
+  assert.equal((await list()).length, 1);
+  aux.minimized = false;
+  for (const url of ['file:///recovery', 'devtools://devtools/', ORIGIN + '/?login=abc', ORIGIN + '/login',
+    ORIGIN + '/s/abc/fs/view', 'http://localhost:8900/s/abc']) {
+    wc.navigate(url);
+    assert.equal(await arm(aux), false, url);
+  }
+  wc.navigate(ORIGIN + '/');
+  wc.mainFrame.origin = 'null';
+  assert.equal(await arm(aux), false);
+  wc.mainFrame.origin = ORIGIN;
+  windows.pop();
+  assert.equal(await arm(aux), false);
+  runtime.pinned = () => null;
+  assert.deepEqual(await list(), []);
+  assert.equal(await arm(), false);
+});
+
+test('exclusive target keyDown captures once before suppression and returns only to main', async t => {
+  for (const platform of ['linux', 'win32', 'darwin']) {
+    const { main, aux, arm, cancel, key, collect, prepare, reply, calls, events, timers } = setup(t, platform);
+    assert.equal(key(aux), 0);
+    assert.equal(await arm(aux), true);
+    assert.deepEqual(calls, ['focus2']);
+    assert.equal(key(main), 0);
+    assert.equal(key(main, escape), 0);
+    assert.equal(key(main, control, true), 0);
+    aux.webContents.isDevToolsFocused = () => true;
+    assert.equal(key(aux), 0);
+    aux.webContents.isDevToolsFocused = () => false;
+    for (const k of [{ ...control, alt: true }, { ...control, isAutoRepeat: true }, { ...control, type: 'keyUp' },
+      { ...control, meta: true }, { ...control, key: 'R', code: 'KeyR' }, { ...escape, shift: true },
+      ...(platform === 'darwin' ? [] : [command])]) assert.equal(key(aux, k), 0);
+    aux.emit('blur');
+    assert.equal(key(aux, platform === 'darwin' ? command : control), 1);
+    assert.equal(key(aux), 0);
+    assert.equal(collect(main), undefined);
+    assert.equal(collect(aux).id, 'a');
+    prepare(aux);
+    assert.deepEqual(calls, ['focus2']);
+    reply(aux);
+    reply(aux);
+    await tick();
+    assert.deepEqual(calls, ['focus2', ['capture', 2], 'hide', 'focus1']);
+    assert.deepEqual(events(), [{ type: 'frozen', frame: {
+      id: 'a', target: 2, source: 'secondary', viewport, snapshot, png_base64: png().toString('base64'),
+    } }]);
+    assert.equal(aux.webContents.sentOn(C.CAMERA_EVENT).length, 0);
+    timers.advance(200000);
+    cancel('wrong');
+    assert.equal(key(aux, escape), 0);
+    assert.equal(calls.at(-1), 'focus1');
+    cancel();
+    cancel();
+    assert.deepEqual(calls.slice(4), ['restore']);
+    assert.equal(timers.pending, 0);
+    assert.equal(aux.webContents.listenerCount('before-input-event'), 0);
+  }
+});
+
+test('card input freezes only main and a stalled collector cannot leave camera chrome in the image', async t => {
+  const { main, arm, cancel, key, prepare, reply, calls, events, timers } = setup(t, 'darwin');
+  await arm();
+  assert.equal(key(main, control, true), 1);
+  prepare(main);
+  timers.advance(749);
+  assert.deepEqual(calls, ['focus1']);
+  timers.advance(1);
+  reply(main);
+  await tick();
+  assert.equal(events()[0].frame.snapshot, null);
+  assert.equal(events()[0].frame.source, 'main');
+  assert.deepEqual(calls[1], ['capture', 1]);
+  cancel();
+  await arm();
+  key(main);
+  reply(main);
+  timers.advance(750);
+  assert.equal(events().at(-1).reason, 'chrome');
+  assert.equal(calls.filter(Array.isArray).length, 1);
+});
+
+test('old tokens, another top frame, subframes and another window never settle a request', async t => {
+  const { main, aux, arm, key, collect, prepare, reply, ipc, events, timers } = setup(t);
+  await arm(aux);
+  key(aux);
+  const stale = collect(aux);
+  await arm(aux);
+  key(aux);
+  const request = collect(aux);
+  assert.notEqual(request.token, stale.token);
+  prepare(aux);
+  reply(aux, snapshot, stale);
+  reply(main, snapshot, request);
+  const wc = aux.webContents;
+  for (const frame of [{ ...wc.mainFrame }, { ...wc.mainFrame, parent: wc.mainFrame }]) {
+    ipc.deliver(C.CAMERA_RESULT, senderEvent(wc, frame), { ...request, snapshot: JSON.stringify(snapshot) });
+  }
+  await tick();
+  assert.deepEqual(events(), []);
+  timers.advance(750);
+  await tick();
+  assert.equal(events()[0].frame.snapshot, null);
+});
+
+test('late response is discarded even while the deadline timer is waiting to run', async t => {
+  const { main, arm, key, prepare, reply, timers, events } = setup(t);
+  await arm();
+  key(main);
+  prepare(main);
+  timers.time += 751;
+  reply(main);
+  timers.fireNext();
+  await tick();
+  assert.equal(events()[0].frame.snapshot, null);
+});
+
+test('no response from a secondary yields partial context using native geometry', async t => {
+  const { aux, arm, key, timers, events } = setup(t);
+  await arm(aux);
+  key(aux);
+  timers.advance(750);
+  await tick();
+  assert.deepEqual(events()[0].frame.viewport, viewport);
+  assert.equal(events()[0].frame.snapshot, null);
+});
+
+test('discard invalid or mismatched context without forwarding extra fields', async t => {
+  const { main, arm, key, prepare, reply, events, cancel } = setup(t);
+  for (const data of [{ ...snapshot, viewport: { width: 900, height: 320 } }, { ...snapshot, nodes: Array(1501).fill(node) },
+    ...[{ value: 'hidden' }, { segment: 'x'.repeat(121) }, { text: 'x'.repeat(201) }, { parent: 1 },
+      { segment: 'https://user.test/' }, { rect: { ...node.rect, height: -1 } }].map(fields =>
+      ({ ...snapshot, nodes: [{ ...node, ...fields }] }))]) {
+    await arm();
+    key(main);
+    prepare(main);
+    reply(main, data);
+    await tick();
+    assert.equal(events().at(-1).frame.snapshot, null);
+    cancel();
+  }
+});
+
+test('a URL in visible text is omitted without losing the rest of the snapshot', async t => {
+  const { main, arm, key, prepare, reply, events } = setup(t);
+  await arm();
+  key(main);
+  prepare(main);
+  reply(main, { ...snapshot, nodes: [node, { ...node, id: 2, text: 'See https://user.test/' }] });
+  await tick();
+  const snap = events()[0].frame.snapshot;
+  assert.equal(snap.partial, true);
+  assert.equal(snap.nodes[1].text, undefined);
+  assert.deepEqual(snap.nodes[0], node);
+});
+
+test('invalid geometry, oversized pixels, malformed PNG or capture failure cannot publish', async t => {
+  const { main, arm, key, prepare, reply, events, calls } = setup(t);
+  const wc = main.webContents;
+  for (const change of [{ width: 500 }, { density: 1 }, { height: Infinity }]) {
+    await arm();
+    key(main);
+    prepare(main, change);
+    assert.equal(events().at(-1).reason, 'geometry');
+  }
+  assert.ok(!calls.some(Array.isArray));
+  for (const bytes of [Buffer.alloc(33), PNG_MAGIC, png(600), png(1280, 999), null]) {
+    wc.capturePage = async () => {
+      if (!bytes) throw new Error('failed');
+      return { toPNG: () => bytes };
+    };
+    await arm();
+    key(main);
+    prepare(main);
+    reply(main);
+    await tick();
+    assert.equal(events().at(-1).type, 'failed');
+  }
+  main.getContentBounds = () => ({ width: 4096, height: 4096 });
+  assert.equal(await arm(), false);
+  assert.ok(!calls.includes('hide'));
+});
+
+test('navigation, target loss, timeout and geometry changes retire in-flight capture even with reused id', async t => {
+  const { main, aux, arm, key, prepare, reply, events, timers, calls, screen, cancel } = setup(t);
+  const wc = aux.webContents;
+  let complete;
+  wc.capturePage = () => new Promise(resolve => { complete = () => resolve({ toPNG: () => png() }); });
+  for (const stop of [() => aux.emit('closed'), () => aux.emit('hide'), () => main.emit('close'),
+    () => main.emit('minimize'), () => wc.emit('render-process-gone'), () => wc.emit('destroyed'),
+    () => wc.emit('did-start-navigation', { isMainFrame: true }), () => main.webContents.emit('did-start-navigation', {}, '/', false, true),
+    () => aux.emit('resize'), () => wc.emit('zoom-changed'), () => { screen.scale = 1; },
+    () => { wc.getZoomFactor = () => 1; }, () => timers.advance(2500), () => key(aux, escape), () => arm(main)]) {
+    await arm(aux);
+    key(aux);
+    prepare(aux);
+    reply(aux);
+    await stop();
+    complete();
+    await tick();
+    assert.ok(!events().some(e => e.type === 'frozen'));
+    assert.ok(!calls.includes('hide'));
+    screen.scale = 2;
+    wc.getZoomFactor = () => 1.25;
+    cancel();
+    assert.equal(timers.pending, 0);
+  }
+  await arm();
+  timers.advance(120000);
+  assert.equal(key(main), 0);
+});
+
+test('review releases native views on hide, close, runtime loss and bridge disposal', async t => {
+  const { main, aux, arm, key, prepare, reply, calls, runtime, bridges, timers } = setup(t);
+  const pin = runtime.pinned;
+  for (const release of [() => main.emit('hide'), () => aux.emit('close'), () => {
+    runtime.pinned = () => null;
+    runtime.emit('lost');
+    assert.equal(main.webContents.sentOn(C.CAMERA_EVENT).at(-1).type, 'cancelled');
+    runtime.pinned = pin;
+  }, () => bridges.dispose()]) {
+    await arm(aux);
+    key(aux);
+    prepare(aux);
+    reply(aux);
+    await tick();
+    assert.equal(calls.at(-2), 'hide');
+    release();
+    assert.equal(calls.at(-1), 'restore');
+    assert.equal(timers.pending, 0);
+  }
+});
