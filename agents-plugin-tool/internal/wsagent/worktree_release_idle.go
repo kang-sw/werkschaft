@@ -23,7 +23,8 @@ func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
 		}
 		id := strings.TrimPrefix(child.Address, "id:")
 		rec, ok := r.memoryRecordOf(id)
-		if callerKey == "" || !owned[id] || !ok || rec.WSKey == callerKey || (child.State != AgentIdle && child.State != AgentWaiting) {
+		if callerKey == "" || !owned[id] || !ok || rec.WSKey == callerKey ||
+			(child.State != AgentIdle && child.State != AgentWaiting && child.State != AgentBackground) {
 			return fmt.Errorf("worktree.release refuses %s: %s (%s) is active or not an owned descendant", worktree, child.Address, child.State)
 		}
 		ids = append(ids, id)
@@ -32,7 +33,7 @@ func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
 	// actual turn/queue/start state atomically with marking each node closed.
 	quiet := func(c *conv) bool {
 		return !c.closed && !c.parkedOut && len(c.inboxC) == 0 && len(c.mailC) == 0 &&
-			c.held == 0 && !c.hasFreshDiskHeldLocked() && r.execLive(c.id) == 0 && !c.turn && !c.starting && !c.spawnPending && c.bgTasks == 0 &&
+			c.held == 0 && !c.hasFreshDiskHeldLocked() && r.execLive(c.id) == 0 && !c.turn && !c.starting && !c.spawnPending && c.bgTasks <= 0 &&
 			c.sends <= max(c.settled.mark, c.voided) && len(c.rec.Mail) == 0
 	}
 	for _, id := range ids {
@@ -45,12 +46,54 @@ func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
 		}
 		c.mu.Lock()
 		ok := quiet(c)
+		reasons := []string{}
+		if !ok {
+			if c.closed {
+				reasons = append(reasons, "closed")
+			}
+			if c.parkedOut {
+				reasons = append(reasons, "parked_out")
+			}
+			if len(c.inboxC) != 0 {
+				reasons = append(reasons, fmt.Sprintf("inbox=%d", len(c.inboxC)))
+			}
+			if len(c.mailC) != 0 {
+				reasons = append(reasons, fmt.Sprintf("mail_queue=%d", len(c.mailC)))
+			}
+			if c.held != 0 {
+				reasons = append(reasons, fmt.Sprintf("held=%d", c.held))
+			}
+			if c.hasFreshDiskHeldLocked() {
+				reasons = append(reasons, "disk_held")
+			}
+			if n := r.execLive(c.id); n != 0 {
+				reasons = append(reasons, fmt.Sprintf("exec_live=%d", n))
+			}
+			if c.turn {
+				reasons = append(reasons, "turn_active")
+			}
+			if c.starting {
+				reasons = append(reasons, "starting")
+			}
+			if c.spawnPending {
+				reasons = append(reasons, "spawn_pending")
+			}
+			if c.bgTasks > 0 {
+				reasons = append(reasons, fmt.Sprintf("bg_tasks=%d", c.bgTasks))
+			}
+			if c.sends > max(c.settled.mark, c.voided) {
+				reasons = append(reasons, fmt.Sprintf("sends=%d", c.sends))
+			}
+			if len(c.rec.Mail) != 0 {
+				reasons = append(reasons, fmt.Sprintf("record_mail=%d", len(c.rec.Mail)))
+			}
+		}
 		c.mu.Unlock()
 		if !ok {
 			if r.worktreeReleaseChildClosed(id) {
 				continue
 			}
-			return fmt.Errorf("worktree.release: occupant %s is active", id)
+			return fmt.Errorf("worktree.release: occupant %s is active (%s)", id, strings.Join(reasons, ", "))
 		}
 	}
 	for _, id := range ids {
