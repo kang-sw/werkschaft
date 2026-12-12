@@ -214,9 +214,13 @@
     xhPeekJobs().forEach(function (x) { var tb = xhTabBuild(x); xhTabEls[x.id] = tb; el.appendChild(tb); xhTabN++; });
     if (held && xhTabEls[held]) xhTabEls[held].focus();
   }
-  // A job keeps a tab while it is eligible for the panel, or is the open one.
-  function xhTabWanted(id) {
-    return !!xoModel.get(id) && (id === xhPk.id || xoModel.neighbor(id, 1, "peek") !== undefined);
+  // tabDraw redraws a tab whose state or command changed in place: the same
+  // element keeps its selection, its keyboard and its place.
+  function xhTabDraw(tb, x) {
+    var d = tb.firstChild, t = d && d.nextSibling, st = xhSt(x), head = xhCmdHead(x.command);
+    if (d && d.getAttribute("data-st") !== st) d.setAttribute("data-st", st);
+    if (t && t.textContent !== head) t.textContent = head;
+    tb._xs = xhTabSig(x);
   }
   function xhTabDrop(id) {
     var tb = xhTabEls[id];
@@ -227,50 +231,51 @@
     xhTabN--;
     if (held && xhTabEls[xhPk.id]) xhTabEls[xhPk.id].focus();
   }
-  // tabPlace puts a tab before its successor in start order (the model's
-  // neighbour, placed first if it is new too), or last when it wraps.
-  function xhTabPlace(id, seen) {
-    if (seen[id]) return;
-    seen[id] = true;
-    var x = xoModel.get(id), tb = xhTabEls[id];
-    if (!x || !xhTabWanted(id)) { xhTabDrop(id); return; }
-    if (!tb || tb._xs !== xhTabSig(x)) {
-      var nt = xhTabBuild(x);
-      if (tb) {
-        var held = doc.activeElement === tb;
-        tb.parentNode.replaceChild(nt, tb);
-        if (held) nt.focus();
-      } else xhTabN++;
-      xhTabEls[id] = tb = nt;
-    }
-    var nx = xoModel.neighbor(id, 1, "peek");
-    // Not a member (the open job outside the eligible set): it stays put once drawn.
-    if (nx === undefined) { if (!tb.parentNode) xhTabsEl.appendChild(tb); return; }
-    var wraps = nx === id || nx === xoModel.keys("peek", 0, 1)[0];
-    if (!wraps && !xhTabEls[nx]) xhTabPlace(nx, seen);
-    var ref = wraps ? null : xhTabEls[nx] || null;
-    if (tb.nextSibling !== ref || tb.parentNode !== xhTabsEl) xhTabsEl.insertBefore(tb, ref);
+  // tabPut takes one step of the model's plan: the tab drawn (or redrawn in
+  // place) and put before its planned successor tab, or last. A successor with
+  // no tab yet answers false: the caller draws the list in full.
+  function xhTabPut(p) {
+    var ref = p.before === null ? null : xhTabEls[p.before];
+    if (ref === undefined) return false;
+    var x = xoModel.get(p.id), tb = xhTabEls[p.id];
+    if (!tb) { tb = xhTabEls[p.id] = xhTabBuild(x); xhTabN++; }
+    else if (tb._xs !== xhTabSig(x)) xhTabDraw(tb, x);
+    if (tb.parentNode === xhTabsEl && tb.nextSibling === ref) return true;
+    // A tab that moves keeps the keyboard.
+    var held = doc.activeElement === tb;
+    xhTabsEl.insertBefore(tb, ref);
+    if (held && doc.activeElement !== tb) tb.focus();
+    return true;
   }
+  // tabsPatch drops the removed tabs, then places the changed ones by the
+  // model's plan in peek order, the open job included where it stands (a
+  // tab no longer eligible nor open is dropped by the plan).
   function xhTabsPatch(changed, removed) {
-    if (!xhTabsEl) { xhTabsFull(); return; }
-    // A tab removed and drawn anew (its ID reused) keeps the keyboard.
+    if (!xhTabsEl || !xoModel) { xhTabsFull(); return; }
+    // A tab removed and drawn anew (its ID reused) or moved keeps the keyboard.
     var a = doc.activeElement, held = a && xhTabsEl.contains(a) ? a.getAttribute("data-xtab") : "";
     (removed || []).forEach(xhTabDrop);
-    var seen = Object.create(null);
-    (changed || []).forEach(function (id) { xhTabPlace(id, seen); });
-    if (held && removed && removed.indexOf(held) >= 0 && xhTabEls[held] && doc.activeElement !== xhTabEls[held]) xhTabEls[held].focus();
+    if (changed && changed.length) {
+      var plan = xoModel.placements(changed, "peek", xhPk.open ? xhPk.id : "");
+      plan.drop.forEach(xhTabDrop);
+      for (var i = 0; i < plan.place.length; i++) {
+        if (!xhTabPut(plan.place[i])) { xhTabsFull(); return; }
+      }
+    }
+    if (held && xhTabEls[held] && doc.activeElement !== xhTabEls[held]) xhTabEls[held].focus();
   }
   // tabSelect moves the selection between two tabs: no other tab is touched.
   // The previous open job loses its tab if only being open kept it.
   function xhTabSelect(id) {
     var prev = xhTabsEl && xhTabsEl.querySelector('[aria-selected="true"]');
+    var pid = prev ? prev.getAttribute("data-xtab") : "";
     if (prev) {
       prev.setAttribute("aria-selected", "false");
       prev.tabIndex = -1;
-      var pid = prev.getAttribute("data-xtab");
-      if (pid !== id && !xhTabWanted(pid)) xhTabDrop(pid);
     }
-    if (!xhTabEls[id]) xhTabsPatch([id], []);
+    // Both the previous and the new open job are placed: the plan keeps (or
+    // drops) the previous one's tab and puts the new one where it stands.
+    xhTabsPatch(pid && pid !== id ? [pid, id] : [id], []);
     var tb = xhTabEls[id];
     if (tb) { tb.setAttribute("aria-selected", "true"); tb.tabIndex = 0; }
   }

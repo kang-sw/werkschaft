@@ -5,9 +5,9 @@
 // exec job revision wake, for the Agent Tree HUD's exec badges (hudXk), while
 // the HUD shows agents and the page is visible. It never polls. The jobs live
 // in a subtree WsExecHudModel read from /exec/bg/changes (or /exec/bg/jobs on
-// an older daemon): an update patches the changed rows, the clocks tick only
-// running rows and the ages that are due, and only an opening or a reset
-// list walks every row.
+// an older daemon): an update places the changed rows by the model's plan, the
+// clocks tick only running rows and the ages that are due, and only an
+// opening or a reset list walks every row.
   var BG_TAIL_BYTES = 16384, BG_MAX_LINES = 800, BG_POLL_MIN = 500, BG_POLL_MAX = 2500;
   var bgUTF8 = new TextEncoder();
   var bgSt = {
@@ -33,7 +33,8 @@
   var bgTickTimer = 0, bgCopyTimer = 0, bgRootObserver = null;
   var bgPendingSel = "", bgJumpAnchor = null;
   var bgXHM = window.WsExecHudModel && typeof window.WsExecHudModel.createModel === "function" ? window.WsExecHudModel : null;
-  var bgM = null, bgXkFed = false, bgClock = new Map(), bgAges = [];
+  var bgM = null, bgXkFed = false, bgClock = new Map(), bgAgeNodes = new Map(), bgAgeSched = null, bgTickAt = 0;
+  var bgTailTok = null, bgNoticeSweep = true;
   // bgGroup: ids whose rows show the HUD badge group highlight; a badge jump
   // parks its ids in bgPendingGroup until the selection it rides lands.
   var bgGroup = [], bgGroupSet = Object.create(null), bgPendingGroup = null, bgGroupScroll = false;
@@ -207,7 +208,7 @@
         bgTailPause();
       } else {
         if (bgListDirty) bgExecFetchList();
-        bgSyncTick();
+        bgSyncTick(true);
         bgTailSchedule(0);
       }
     }
@@ -262,15 +263,36 @@
     bgPop.style.maxHeight = Math.round(maxH) + "px";
   }
 
+  function bgNoticeMark(row, expired) {
+    var btn = row.querySelector("[data-bg-exec-jump]");
+    var note = row.querySelector(".exec-row-expired");
+    if (btn && btn.hidden !== !!expired) btn.hidden = !!expired;
+    if (note && note.hidden !== !expired) note.hidden = !expired;
+  }
   function bgSetExecRowExpired(id, expired) {
     if (!id) return;
     var rows = doc.querySelectorAll("details.exec-notice[data-exec-id]");
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i].getAttribute("data-exec-id") !== id) continue;
-      var btn = rows[i].querySelector("[data-bg-exec-jump]");
-      var note = rows[i].querySelector(".exec-row-expired");
-      if (btn) btn.hidden = !!expired;
-      if (note) note.hidden = !expired;
+      if (rows[i].getAttribute("data-exec-id") === id) bgNoticeMark(rows[i], expired);
+    }
+  }
+  // noticesRefresh marks the transcript's open exec notices whose job left (or
+  // came back to) the list: every open one for an opening, a reset, a jump or
+  // a notice opened while the list loaded (all); else only those whose job the
+  // update changed or removed. An update that changed nothing reads none.
+  function bgNoticesRefresh(u, all) {
+    if (!all && !u.changed.length && !u.removed.length) return;
+    var rows = doc.querySelectorAll("details.exec-notice[open][data-exec-id]");
+    if (!rows.length) return;
+    var hit = null;
+    if (!all) {
+      hit = Object.create(null);
+      u.changed.forEach(function (id) { hit[id] = true; });
+      u.removed.forEach(function (id) { hit[id] = true; });
+    }
+    for (var i = 0; i < rows.length; i++) {
+      var id = rows[i].getAttribute("data-exec-id");
+      if (id && (!hit || hit[id])) bgNoticeMark(rows[i], !bgGet(id));
     }
   }
 
@@ -284,6 +306,7 @@
     bgEnsurePop();
     bgSt.open = true;
     bgListFailed = false;
+    bgNoticeSweep = true;
     bgSt.error = false;
     bgSt.loading = bgCount() === 0;
     bgPop.hidden = false;
@@ -297,7 +320,7 @@
     bgRenderDock();
     bgPosition();
     bgExecFetchList();
-    bgSyncTick();
+    bgSyncTick(true);
   }
 
   function bgExecClose(restoreFocus) {
@@ -311,7 +334,8 @@
     bgListDirty = aborted;
     bgPendingSel = "";
     bgJumpAnchor = null;
-    bgGroup = []; bgPendingGroup = null; bgGroupScroll = false;
+    // The highlight is the jump's: its rows lose it with the popup.
+    bgSetGroup([]); bgPendingGroup = null; bgGroupScroll = false;
     bgClearStop();
     bgDockJob = "";
     clearTimeout(bgCopyTimer);
@@ -327,88 +351,79 @@
   }
 
   // --- clocks -----------------------------------------------------------------
-  // A running row's elapsed clock ticks each second (bgClock); a relative age
-  // ("now", "3m", "2h") changes only at its band boundary, so each sits in a
-  // min-heap by the time it next changes (bgAges) and is touched only then.
-  // One timer: a second while a clock runs, else the next due age; none while
-  // the popup is closed or the page hidden (a visible page catches up at once).
+  // A running row's elapsed clock ticks each second (bgClock, by job); a
+  // relative age ("now", "3m", "2h") changes only at its band boundary, so the
+  // model's keyed schedule holds one deadline per job (bgAgeSched) and its node
+  // (bgAgeNodes) is touched only when due. A row's nodes are tracked when its
+  // content is (re)built and forgotten with the row, so nothing of a removed
+  // row stays. One timer: a second while a clock runs, else the next due age;
+  // an earlier tick already armed stands, so a burst of updates never
+  // postpones it. None while the popup is closed or the page hidden; opening
+  // or showing the page catches up at once.
   function bgStopTick() {
     if (bgTickTimer) { clearTimeout(bgTickTimer); bgTickTimer = 0; }
+    bgTickAt = 0;
   }
-  function bgAgeDue(since, now) {
-    var s = Math.max(0, Math.floor((now - since) / 1000)), b;
-    if (s < 60) b = 60;
-    else if (s < 3600) b = (Math.floor(s / 60) + 1) * 60;
-    else if (s < 86400) b = (Math.floor(s / 3600) + 1) * 3600;
-    else b = (Math.floor(s / 86400) + 1) * 86400;
-    return since + b * 1000;
+  function bgAgeSchedule() {
+    if (!bgAgeSched && bgXHM && typeof bgXHM.RelativeAgeSchedule === "function") bgAgeSched = new bgXHM.RelativeAgeSchedule();
+    return bgAgeSched;
   }
-  function bgAgePush(e) {
-    var h = bgAges, i = h.length;
-    h.push(e);
-    while (i > 0) { var p = (i - 1) >> 1; if (h[p].at <= e.at) break; h[i] = h[p]; i = p; }
-    h[i] = e;
+  function bgAgeForget(id) {
+    bgAgeNodes.delete(id);
+    if (bgAgeSched) bgAgeSched.delete(id);
   }
-  function bgAgePop() {
-    var h = bgAges, top = h[0], last = h.pop();
-    if (h.length) {
-      var i = 0, n = h.length;
-      for (;;) {
-        var l = 2 * i + 1, r = l + 1, m = i;
-        if (l < n && h[l].at < (m === i ? last.at : h[m].at)) m = l;
-        if (r < n && h[r].at < (m === i ? last.at : h[m].at)) m = r;
-        if (m === i) break;
-        h[i] = h[m]; i = m;
-      }
-      h[i] = last;
-    }
-    return top;
-  }
-  // tickTrack registers a row's clock nodes after its content was (re)built;
-  // the nodes it replaced are dropped from the clock and fall out of the heap.
-  function bgTickTrack(row, now) {
+  // tickTrack registers a row's clock nodes when its content was (re)built:
+  // the ones they replace are dropped by job, and an unchanged row keeps its.
+  function bgTickTrack(row, id, now) {
     if (row.bgTickKey === row.bgKey) return;
     row.bgTickKey = row.bgKey;
-    bgTickUntrack(row);
-    var nodes = row.querySelectorAll("[data-bg-since]");
-    row.bgTicks = [];
+    var nodes = row.querySelectorAll("[data-bg-since]"), age = null, clock = null;
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i], since = Number(n.getAttribute("data-bg-since")) || 0;
       if (!since) continue;
-      row.bgTicks.push(n);
-      if (n.hasAttribute("data-bg-relative")) bgAgePush({ at: bgAgeDue(since, now), node: n, since: since });
-      else bgClock.set(n, since);
+      if (n.hasAttribute("data-bg-relative")) age = { n: n, since: since };
+      else clock = { n: n, since: since };
     }
+    var sched = age ? bgAgeSchedule() : null;
+    if (sched) { bgAgeNodes.set(id, age); sched.set(id, age.since, now); }
+    else bgAgeForget(id);
+    if (clock) bgClock.set(id, clock);
+    else bgClock.delete(id);
   }
-  function bgTickUntrack(row) {
-    (row.bgTicks || []).forEach(function (n) { n.bgDead = true; bgClock.delete(n); });
-    row.bgTicks = null;
+  function bgTickUntrack(row, id) {
     row.bgTickKey = "";
+    bgAgeForget(id);
+    bgClock.delete(id);
   }
   function bgTickRun() {
     bgTickTimer = 0;
+    bgTickAt = 0;
     if (!bgSt.open || bgPageHidden()) return;
     var now = Date.now();
-    bgClock.forEach(function (since, n) {
-      var text = bgFmtElapsed(now - since);
-      if (n.textContent !== text) n.textContent = text;
+    bgClock.forEach(function (c) {
+      var text = bgFmtElapsed(now - c.since);
+      if (c.n.textContent !== text) c.n.textContent = text;
     });
-    while (bgAges.length && bgAges[0].at <= now) {
-      var e = bgAgePop();
-      if (e.node.bgDead || !e.node.isConnected) continue;
-      var t = relAgo(now - e.since);
-      if (e.node.textContent !== t) e.node.textContent = t;
-      e.at = bgAgeDue(e.since, now);
-      bgAgePush(e);
-    }
-    bgSyncTick();
+    if (bgAgeSched) bgAgeSched.advance(now).forEach(function (id) {
+      var a = bgAgeNodes.get(id);
+      if (!a) { bgAgeSched.delete(id); return; }
+      var t = relAgo(now - a.since);
+      if (a.n.textContent !== t) a.n.textContent = t;
+    });
+    bgSyncTick(false);
   }
-  function bgSyncTick() {
+  // syncTick arms the timer for the next due work, keeping an earlier one;
+  // catchUp (an opening, a page shown again) runs the clocks at once.
+  function bgSyncTick(catchUp) {
+    if (!bgSt.open || bgPageHidden()) { bgStopTick(); return; }
+    var now = Date.now(), due = 0, at = bgAgeSched ? bgAgeSched.nextDeadline() : 0;
+    if (bgClock.size) due = catchUp ? now : now + 1000;
+    if (at && (!due || at < due)) due = at;
+    if (!due) { bgStopTick(); return; }
+    if (bgTickTimer && bgTickAt <= due) return;
     bgStopTick();
-    if (!bgSt.open || bgPageHidden()) return;
-    while (bgAges.length && bgAges[0].node.bgDead) bgAgePop();
-    var wait = bgClock.size ? 1000 : bgAges.length ? Math.max(0, bgAges[0].at - Date.now()) : -1;
-    if (wait >= 0) bgTickTimer = setTimeout(bgTickRun, Math.min(wait, 2147483647));
+    bgTickAt = due;
+    bgTickTimer = setTimeout(bgTickRun, Math.min(Math.max(0, due - now), 2147483647));
   }
 
   function bgExecWake(rev) {
@@ -462,8 +477,11 @@
     });
   }
   function bgExecFetchList() {
+    if (!rid || !(bgSt.open || (hudXk && hudXkRoots > 0))) return;
     var m = bgModel();
-    if (!rid || !m || !(bgSt.open || (hudXk && hudXkRoots > 0))) return;
+    // Without the model bundle (an unbuilt checkout) there is no list to read:
+    // an open popup says so instead of loading forever.
+    if (!m) { if (bgSt.open) { bgListDirty = false; bgListError(); } return; }
     if (bgPageHidden() || bgListRequest) { bgListDirty = true; return; }
     bgListDirty = false;
     var request = { controller: window.AbortController ? new AbortController() : null, tok: m.issueList() };
@@ -478,7 +496,7 @@
       var u = m.applyList(request.tok, x.status, x.body);
       // The delta route is unknown to this daemon: the full list, now.
       if (u.fallback) { bgExecFetchList(); return; }
-      if (u.absent) { bgApplyRows(u); bgFeedXk(u); }
+      if (u.absent) { bgListAbsent(m, u); return; }
       if (!u.accepted) { bgListError(); return; }
       bgListAccepted(m, u);
     }, function (err) {
@@ -513,17 +531,21 @@
     bgSt.error = false;
     bgSt.rev = m.rev;
     bgSt.canControl = m.canControl;
-    var a = m.aggregates;
-    bgSt.selfRunning = Number(a.self_running) || 0;
-    bgSt.descRunning = Number(a.descendant_running) || 0;
-    bgSt.totalRunning = Number(a.total_running) || 0;
-    bgSt.totalFinished = Number(a.total_finished) || 0;
-    u.changed.forEach(function (id) { if (!bgGet(id) || bgGet(id).state !== "running") delete bgSt.stopping[id]; });
-    // A removed job's stop in flight is retired with it (bgStopJob).
-    u.removed.forEach(function (id) { var s = bgSt.stopping[id]; if (s) s.gone = true; delete bgSt.stopping[id]; });
+    bgTakeCounts(m.aggregates);
+    // A stop in flight is retired with its job's lifetime (removed) or its
+    // terminal state; an unchanged or still-running row keeps it.
+    var selGone = false;
+    u.removed.forEach(function (id) {
+      bgStopRetire(id);
+      if (id === bgSt.selId) selGone = true;
+    });
+    u.changed.forEach(function (id) { var j = bgGet(id); if (!j || j.state !== "running") bgStopRetire(id); });
+    bgGroupDrop(u.removed);
+    // A retired selection's held stop goes before a same-ID job can take it.
+    var stopHeld = (selGone || u.reset) && bgDockRetire(selGone);
     bgListFailed = false;
     bgFeedXk(u);
-    if (!bgSt.open) { bgXkPull(); return; }
+    if (!bgSt.open) { bgApplyRows(u); bgXkPull(); return; }
     var prevSel = bgSt.selId;
     var pending = bgPendingSel;
     bgPendingSel = "";
@@ -537,26 +559,32 @@
         bgSetExecRowExpired(pending, true);
       }
     }
-    var openRows = doc.querySelectorAll("details.exec-notice[open][data-exec-id]");
-    for (var oi = 0; oi < openRows.length; oi++) {
-      var oid = openRows[oi].getAttribute("data-exec-id");
-      if (oid) bgSetExecRowExpired(oid, !bgGet(oid));
-    }
+    bgNoticesRefresh(u, bgNoticeSweep || !!pending || u.reset);
+    bgNoticeSweep = false;
     if (!bgGet(bgSt.selId)) bgSt.selId = m.keys("live", 0, 1)[0] || m.keys("list", 0, 1)[0] || "";
     bgRenderHeader();
     bgApplyRows(u);
     if (prevSel !== bgSt.selId) { bgRowFlags(prevSel); bgRowFlags(bgSt.selId); }
     bgRenderDock();
+    if (stopHeld) {
+      var keep = bgStopBtn || bgRows.get(bgSt.selId);
+      if (keep) keep.focus({ preventScroll: true });
+    }
     bgScrollGroup();
     bgPosition();
     bgSyncTick();
     var sel = bgGet(bgSt.selId);
     if (!sel) {
       bgTailStop();
-    } else if (sel.id !== prevSel || !bgTailState || bgTailState.id !== sel.id || u.removed.indexOf(sel.id) >= 0) {
+    } else if (sel.id !== prevSel || !bgTailState || bgTailState.id !== sel.id || selGone) {
       // A selected ID listed as removed and present again names a newer job:
       // its tail starts over, none of the old lifetime's offsets or text kept.
       bgTailStart(sel);
+    } else if (bgTailAC && !m.isCurrent(bgTailTok)) {
+      // A reset outdated the open stream: one that went silent must not hold
+      // the tail, so it closes and the next one resumes from its offset.
+      bgTailPause();
+      bgTailSchedule(0);
     } else if (sel.state !== "running" && bgTailState && !bgTailState.drained) {
       bgTailSchedule(0);
     } else if (sel.state === "running" && bgTailState) {
@@ -564,6 +592,58 @@
       bgTailSchedule(0);
     }
     if (bgListDirty && bgSt.open) bgExecFetchList();
+  }
+
+  function bgTakeCounts(a) {
+    bgSt.selfRunning = Number(a.self_running) || 0;
+    bgSt.descRunning = Number(a.descendant_running) || 0;
+    bgSt.totalRunning = Number(a.total_running) || 0;
+    bgSt.totalFinished = Number(a.total_finished) || 0;
+  }
+  // listAbsent takes a refusal that names the list gone (no session, no
+  // access): the model is empty, and every stop, group, selection and tail
+  // of it goes with it; the error line stands until a wake reads again.
+  function bgListAbsent(m, u) {
+    bgStopRetireAll();
+    bgSetGroup([]); bgPendingGroup = null; bgGroupScroll = false;
+    bgPendingSel = "";
+    bgTailStop();
+    bgDockRetire(true);
+    bgSt.selId = "";
+    bgSt.canControl = m.canControl;
+    bgTakeCounts(m.aggregates);
+    bgApplyRows(u);
+    bgFeedXk(u);
+    if (bgSt.open) { bgNoticesRefresh(u, false); bgRenderHeader(); }
+    bgListError();
+  }
+  // stopRetire drops a stop in flight; its late answer then touches nothing.
+  function bgStopRetire(id) {
+    var s = bgSt.stopping[id];
+    if (!s) return;
+    s.gone = true;
+    delete bgSt.stopping[id];
+  }
+  function bgStopRetireAll() {
+    Object.keys(bgSt.stopping).forEach(bgStopRetire);
+  }
+  // groupDrop takes removed (or replaced) jobs out of the highlight group; a
+  // pending jump's group names the jobs it saw and lands as it is.
+  function bgGroupDrop(ids) {
+    if (!ids.length || !bgGroup.length) return;
+    var gone = Object.create(null), hit = false;
+    ids.forEach(function (id) { gone[id] = true; });
+    for (var i = 0; i < bgGroup.length && !hit; i++) hit = !!gone[bgGroup[i]];
+    if (hit) bgSetGroup(bgGroup.filter(function (id) { return !gone[id]; }));
+  }
+  // dockRetire ends the dock's stop action (a hold in progress included); all
+  // also rebuilds the dock for whichever job it shows next. It answers whether
+  // the stop button held the keyboard.
+  function bgDockRetire(all) {
+    var held = !!bgStopBtn && doc.activeElement === bgStopBtn;
+    bgClearStop();
+    if (all) bgDockJob = "";
+    return held;
   }
 
   function bgSelectJob(id, focusRow) {
@@ -615,8 +695,8 @@
 
   // --- rows ---------------------------------------------------------------------
   // Rows are keyed by job (bgRows). The full pass (an opening, a reset list)
-  // reconciles every row in list order; any other update patches its changed
-  // rows (each placed before its successor in list order) and removed rows.
+  // reconciles every row in list order; any other update drops its removed
+  // rows and places its changed ones by the model's plan (bgRowsPatch).
   // The divider stands before the first ended row when a running row precedes it.
   function bgRowEnsure(j) {
     var row = bgRows.get(j.id);
@@ -644,7 +724,7 @@
   function bgRowDrop(id) {
     var row = bgRows.get(id);
     if (!row) return;
-    bgTickUntrack(row);
+    bgTickUntrack(row, id);
     row.remove();
     bgRows.delete(id);
   }
@@ -675,40 +755,47 @@
       var j = bgGet(id), row = bgRowEnsure(j);
       bgRowFlags(id);
       bgRenderRow(row, j, now);
-      bgTickTrack(row, now);
-      if (next === bgListDivider) next = next.nextSibling;
+      bgTickTrack(row, id, now);
+      if (next && next === bgListDivider) next = next.nextSibling;
       if (row !== next) bgListEl.insertBefore(row, next);
       next = row.nextSibling;
     });
     bgPlaceDivider();
     if (bgListEl.contains(focused) && focused !== doc.activeElement) focused.focus({ preventScroll: true });
   }
+  // rowsPatch drops the removed rows, then places the changed ones by the
+  // model's plan (a changed successor before its predecessor); a row whose
+  // anchor has no node yet (a list never drawn in full) takes the full pass.
   function bgRowsPatch(changed, removed) {
-    if (!bgListEl || !bgSt.open) return;
     removed.forEach(bgRowDrop);
+    if (!bgListEl || !bgSt.open || !bgM) return;
     if (bgRowsEmpty()) return;
-    var now = Date.now(), seen = Object.create(null), focused = doc.activeElement;
-    changed.forEach(function (id) { bgRowPlace(id, now, seen); });
-    bgPlaceDivider();
-    if (bgListEl.contains(focused) && focused !== doc.activeElement) focused.focus({ preventScroll: true });
-  }
-  function bgRowPlace(id, now, seen) {
-    if (seen[id]) return;
-    seen[id] = true;
-    var j = bgGet(id);
-    if (!j) { bgRowDrop(id); return; }
-    var row = bgRowEnsure(j);
-    bgRenderRow(row, j, now);
-    bgTickTrack(row, now);
-    var nx = bgM.neighbor(id, 1, "list"), wraps = nx === id || nx === bgM.keys("list", 0, 1)[0];
-    if (!wraps && !bgRows.has(nx)) bgRowPlace(nx, now, seen);
-    var ref = wraps ? null : bgRows.get(nx) || null;
-    if (row.nextSibling !== ref || row.parentNode !== bgListEl) {
-      // A row that moves keeps the keyboard.
-      var held = doc.activeElement === row;
-      bgListEl.insertBefore(row, ref);
-      if (held && doc.activeElement !== row) row.focus({ preventScroll: true });
+    if (!changed.length) { bgPlaceDivider(); return; }
+    var now = Date.now(), focused = doc.activeElement, plan = bgM.placements(changed, "list");
+    plan.drop.forEach(bgRowDrop);
+    for (var i = 0; i < plan.place.length; i++) {
+      if (!bgRowPlace(plan.place[i], now)) { bgRenderListFull(); return; }
     }
+    bgPlaceDivider();
+    if (focused && focused !== doc.activeElement && bgListEl.contains(focused)) focused.focus({ preventScroll: true });
+  }
+  function bgRowPlace(p, now) {
+    var ref = p.before === null ? null : bgRows.get(p.before);
+    if (ref === undefined) return false;
+    var j = bgGet(p.id), row = bgRowEnsure(j);
+    bgRenderRow(row, j, now);
+    bgTickTrack(row, p.id, now);
+    // The divider is no row: a row before it, or after it, is in place.
+    var nx = row.nextSibling;
+    if (nx && nx === bgListDivider) nx = nx.nextSibling;
+    if (row.parentNode === bgListEl && nx === ref) return true;
+    // A running row that lands before the first ended one goes above the divider.
+    var at = ref && j.state === "running" && bgListDivider && ref.previousSibling === bgListDivider ? bgListDivider : ref;
+    // A row that moves keeps the keyboard.
+    var held = doc.activeElement === row;
+    bgListEl.insertBefore(row, at);
+    if (held && doc.activeElement !== row) row.focus({ preventScroll: true });
+    return true;
   }
   // The first ended row follows the last running one in list order.
   function bgPlaceDivider() {
@@ -725,7 +812,8 @@
   }
   // applyRows draws a list update: the full pass for a reset, else a patch.
   function bgApplyRows(u) {
-    if (!bgSt.open) return;
+    // Closed, the rows wait for the opening's full pass; a removed one goes now.
+    if (!bgSt.open) { u.removed.forEach(bgRowDrop); return; }
     if (u.reset) bgRenderListFull();
     else if (u.changed.length || u.removed.length) bgRowsPatch(u.changed, u.removed);
     else bgRowsEmpty();
@@ -934,6 +1022,7 @@
     bgTailTimer = 0;
     var ac = bgTailAC;
     bgTailAC = null;
+    bgTailTok = null;
     if (ac) ac.abort();
   }
 
@@ -981,6 +1070,7 @@
     if (!tok) return;
     var ac = new AbortController();
     bgTailAC = ac;
+    bgTailTok = tok;
     var url = "/s/" + rid + "/exec/bg/" + encodeURIComponent(ts.id) + "/output?from=" + ts.next + "&limit=" + BG_TAIL_BYTES;
     try {
       var response = await fetch(url, {
@@ -1037,7 +1127,7 @@
     var running = res.job ? res.job.state === "running" : (j && j.state === "running");
     ts.drained = !running && ts.next >= ts.written;
     if (wasRunning && j && j.state !== "running") {
-      delete bgSt.stopping[ts.id];
+      bgStopRetire(ts.id);
       bgRowsPatch([ts.id], []);
       bgRenderDock();
       bgSyncTick();
@@ -1130,9 +1220,11 @@
   }
 
   function bgStopJob(id) {
-    if (!bgSt.canControl || !rid || bgSt.stopping[id]) return;
+    var m = bgM;
+    if (!m || !bgSt.canControl || !rid || bgSt.stopping[id]) return;
     // The marker is this request's: a list that removed the job (its ID may be
-    // reused by a newer one) retires it, and the late answer then touches nothing.
+    // reused by a newer one), its terminal state or a session swap retires it,
+    // and the late answer then touches nothing.
     var mark = bgSt.stopping[id] = {};
     bgRowsPatch([id], []);
     bgRenderDock();
@@ -1144,14 +1236,21 @@
       if (!r.ok) return r.text().then(function (s) { throw new Error(s.trim() || ("HTTP " + r.status)); });
       return r.json();
     }).then(function () {
-      if (bgSt.stopping[id] === mark) delete bgSt.stopping[id];
+      if (mark.gone || m !== bgM) return;
+      // The list read it asks for may answer 304: the row and the dock drop
+      // "stopping" now, not on a later change.
+      bgStopSettled(id, mark);
       if (bgSt.open) bgExecFetchList();
     }, function (err) {
-      if (mark.gone) return;
-      if (bgSt.stopping[id] === mark) delete bgSt.stopping[id];
+      if (mark.gone || m !== bgM) return;
+      bgStopSettled(id, mark);
       if (typeof noteWarn === "function") noteWarn(wsT("js.bgexec.stop.fail", (err && err.message) || "error"));
-      if (bgSt.open) { bgRowsPatch([id], []); bgRenderDock(); }
     });
+  }
+  function bgStopSettled(id, mark) {
+    if (bgSt.stopping[id] !== mark) return;
+    delete bgSt.stopping[id];
+    if (bgSt.open && bgGet(id)) { bgRowsPatch([id], []); bgRenderDock(); }
   }
 
   // groupIds (optional) are the HUD badge group's exec ids; their rows stay
@@ -1190,9 +1289,11 @@
     doc.addEventListener("toggle", function (e) {
       var el = e.target;
       if (!el || !el.matches || !el.matches("details.exec-notice[data-exec-id]") || !el.open) return;
-      if (!bgSt.open || bgSt.loading || bgListRequest) return;
+      if (!bgSt.open) return;
+      // Opened while the list loads: the accepted list marks every open notice.
+      if (bgSt.loading || bgListRequest) { bgNoticeSweep = true; return; }
       var id = el.getAttribute("data-exec-id");
-      if (id) bgSetExecRowExpired(id, !bgGet(id));
+      if (id) bgNoticeMark(el, !bgGet(id));
     }, true);
   }
   // A visible page re-arms the HUD badges' 1m timer and reads a list a hidden
@@ -1215,10 +1316,18 @@
     if (bgM) bgM.resetSession();
     bgM = null;
     bgXkFed = false;
-    bgRows.forEach(function (row) { bgTickUntrack(row); if (row && row.remove) row.remove(); });
+    bgRows.forEach(function (row, id) { bgTickUntrack(row, id); if (row && row.remove) row.remove(); });
     bgRows = new Map();
-    bgClock = new Map(); bgAges = [];
+    bgClock = new Map(); bgAgeNodes = new Map();
+    if (bgAgeSched) bgAgeSched.clear();
+    // The old session's stops, group, jump and dock action end with it.
+    bgStopRetireAll();
     bgSt.stopping = Object.create(null);
+    bgSetGroup([]); bgPendingGroup = null; bgGroupScroll = false; bgPendingSel = "";
+    bgDockRetire(true);
+    bgNoticeSweep = true;
+    if (bgListDivider) bgListDivider.remove();
+    bgSt.canControl = false;
     bgSt.selId = ""; bgSt.rev = -1; bgSt.loading = bgSt.error = false; bgSt.follow = true;
     bgSt.selfRunning = bgSt.descRunning = bgSt.totalRunning = bgSt.totalFinished = 0;
   });
