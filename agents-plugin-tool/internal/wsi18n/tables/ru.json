@@ -193,6 +193,7 @@
   "entry.whiteboard.reply.about": "Вопрос, на который отвечает этот ответ",
   "entry.whiteboard.reply.cut": "Ответ здесь сокращён — полный текст в записи на доске",
   "entry.whiteboard.topic": "Тема",
+  "entry.whiteboard.topic.mention": "Упомянуть эту тему в сообщении",
   "entry.whiteboard.truncated": "Некоторые изменения или значения опущены в этой сохранённой проекции.",
   "entry.whiteboard.unavailable": "Подробности недоступны или не поддерживаются. Сохранённый текст:",
   "file.copied": "Скопировано.",
@@ -7977,5 +7978,13 @@
   "js.camera.recovery.keep": "Оставить",
   "js.camera.recovery.edit": "Изменить",
   "js.camera.recovery.discard": "Удалить",
-  "js.camera.recovery.discard.title": "Удерживайте, чтобы удалить эту версию"
+  "js.camera.recovery.discard.title": "Удерживайте, чтобы удалить эту версию",
+  "wb.topic.reply.placeholder": "Ответить в этой теме…",
+  "wb.topic.reply.title": "Написать ответ или заметку по этой теме",
+  "js.wb.treply.apply": "Применить",
+  "js.wb.treply.apply.title": "Сохранить заметку и свернуть (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Отправить",
+  "js.wb.treply.send.title": "Отправить сейчас (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Очистить черновик",
+  "js.wb.treply.draft.badge": "Черновик"
 }

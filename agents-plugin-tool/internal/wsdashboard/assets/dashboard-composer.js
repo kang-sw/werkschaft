@@ -50,8 +50,10 @@
   function hasDerivedVoiceInput() {
     var store = window.WsBoardNotes;
     var popup = window.BoardPopupComposer && typeof window.BoardPopupComposer.shared === "function" && window.BoardPopupComposer.shared();
+    var tr = window.WsTopicReply;
     return !!((store && typeof store.hasAnyVoiceInput === "function" && store.hasAnyVoiceInput()) ||
       (popup && typeof popup.isOpen === "function" && popup.isOpen() && typeof popup.getVoiceInput === "function" && popup.getVoiceInput()) ||
+      (tr && typeof tr.isOpen === "function" && tr.isOpen() && typeof tr.getVoiceInput === "function" && tr.getVoiceInput()) ||
       bselections.some(function (s) { return !!s.voiceInput; }) ||
       closeRequests.some(function (r) { return !!r.voiceInput; }));
   }

@@ -14,7 +14,8 @@
     ".bpc-pending-pill",
     "[data-bpc-trigger]",
     "[data-selection-edit]",
-    ".wbsel-chip"
+    ".wbsel-chip",
+    ".wb-treply"
   ].join(", ");
 
   var EN_DEFAULTS = {
@@ -1375,6 +1376,12 @@
     var key = target.key != null ? String(target.key) : (target.targetKey != null ? String(target.targetKey) : "");
     if (!key) return this;
 
+    // Mutual exclusion with inline bottom topic reply composer: collapse it
+    // cleanly first (preserving draft in WsBoardNotes) before reading the draft.
+    if (global.WsTopicReply && typeof global.WsTopicReply.isOpen === "function" && global.WsTopicReply.isOpen()) {
+      global.WsTopicReply.collapseActive("popup-open");
+    }
+
     var normalized = {};
     var tKeys = Object.keys(target);
     for (var i = 0; i < tKeys.length; i++) {
@@ -1744,6 +1751,13 @@
   };
 
   var sharedByDoc = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  BoardPopupComposer.peek = function (doc) {
+    var d = doc || global.document;
+    if (!d) return null;
+    var inst = sharedByDoc ? sharedByDoc.get(d) : d.__wsBoardPopupComposer;
+    return inst && !inst._destroyed ? inst : null;
+  };
 
   BoardPopupComposer.shared = function (opts) {
     var doc = (opts && opts.document) || global.document;

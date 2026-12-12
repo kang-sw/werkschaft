@@ -76,6 +76,11 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	argv := append([]string(nil), req.Argv...)
 	remote := req.Probe != nil || req.Lock != nil && req.Lock.Profile != ""
 	remotePayload := req.Probe != nil || remote && req.Lock.Mode != wslockremote.ModeHold
+	if remotePayload {
+		if err := preflightRemotePayload(req); err != nil {
+			return HostedView{}, err
+		}
+	}
 	bin := argv[0]
 	var lookErr error
 	if !remotePayload {
@@ -374,6 +379,23 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	} else if remote {
 		argv = append(argv[:2:2], append([]string{"--cancel-address", j.remoteCancelAddress, "--cancel-token", j.remoteCancelToken}, argv[2:]...)...)
 	}
+	if remotePayload && remoteControllerOversized(argv, goruntime.GOOS == "windows") {
+		h.mu.Lock()
+		if j.row.Terminal() {
+			h.mu.Unlock()
+			unlockAuthority()
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+		argv, err = spillRemoteCommand(argv, true, h.scriptPath(id))
+		if err == nil {
+			j.scriptPath = h.scriptPath(id)
+		}
+		h.mu.Unlock()
+		if err != nil {
+			unlockAuthority()
+			return h.failStart(j, holder, err)
+		}
+	}
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
@@ -383,6 +405,9 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			j.row.PID = st.PID
 			h.mu.Unlock()
 		}
+		// A missing reply PID does not prove non-admission: a disconnected
+		// request can leave a controller still starting and waiting to read its
+		// spill file. failStart retains that file until Stop confirms termination.
 		// A stop waiting for the hand-over stays waiting until failStart has
 		// settled the row (and its holder): it then finds the job ended and
 		// returns, so one outcome stands instead of a second holder stop and
@@ -390,6 +415,12 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		return h.failStart(j, holder, fmt.Errorf("start %s: %w", argv[0], err))
 	}
 	release()
+	if st.Reason == "launch_failed" {
+		// The terminal Spawn reply is authoritative even if its live event
+		// has not arrived (or the daemon reconnects before it does).
+		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail})
+		h.goBackground(func() { h.stopJobHolder(j, holder) })
+	}
 	h.mu.Lock()
 	j.row.PID = st.PID
 	if !j.row.Terminal() {
@@ -475,8 +506,9 @@ func (h *Hosted) convert(j *hostedJob, onConvert func(HostedView) error) HostedV
 }
 
 // admit registers j, refusing a new job once the running ones and the
-// dropped ones whose row delete keeps failing fill the job cap, and drops
-// the oldest finished jobs over it. It retries the failed deletes first.
+// dropped ones whose row delete keeps failing fill the active safety cap.
+// Finished history has its own byte budget and count ceiling. It retries
+// failed deletes first, retaining their ID reservations until success.
 func (h *Hosted) admit(j *hostedJob) error {
 	h.mu.Lock()
 	var retry []string
@@ -508,25 +540,11 @@ func (h *Hosted) admit(j *hostedJob) error {
 		return errIDTaken
 	}
 	running, held := 0, 0
-	var finished []*hostedJob
-	finishedByOwner := make(map[string]int)
 	for _, have := range h.jobs {
-		if have.row.Terminal() {
-			finishedByOwner[have.row.Owner]++
-		}
-		switch {
-		case !have.row.Terminal():
+		if !have.row.Terminal() {
 			running++
-		case have.holderPinned || h.retiring[have.row.ID] > 0:
-			// A holder of it may still write its exit copy: it stays, and
-			// counts toward the cap, until that holder is gone.
+		} else if have.holderPinned || h.retiring[have.row.ID] > 0 {
 			held++
-		case have.row.Notice == NoticePending || have.delivering || stopNoticeOwedLocked(have):
-			// Its notice (the completion notice, or a user-stop notice not
-			// recorded yet or deferred by a handed-off session) is still
-			// owed; it stays until delivered.
-		default:
-			finished = append(finished, have)
 		}
 	}
 	if running >= HostedMaxJobs {
@@ -557,56 +575,24 @@ func (h *Hosted) admit(j *hostedJob) error {
 	}
 	delete(h.evicted, j.row.ID)
 	h.jobs[j.row.ID] = j
-	var dropped []*hostedJob
-	var ids []string
-	// The dropped jobs' tombstones are this prune's from the start: no
-	// retry deletes their rows before forget has fenced their writes.
-	drop := h.claimLocked()
-	// The bare reserved ids take room under the cap as job rows do.
-	if over := len(h.jobs) + orphans - HostedMaxJobs; over > 0 {
-		sort.Slice(finished, func(a, b int) bool {
-			if x, y := finished[a], finished[b]; x.row.EndedAt != y.row.EndedAt {
-				return x.row.EndedAt < y.row.EndedAt
-			}
-			if x, y := finished[a].row.StartedAt, finished[b].row.StartedAt; x != y {
-				return x < y
-			}
-			return finished[a].row.ID < finished[b].row.ID
-		})
-		// The batch fits the tombstones' room under the job cap, so even a
-		// failed bulk delete parks no more than the cap; jobs left over
-		// go at a later launch.
-		room := max(HostedMaxJobs-len(h.deleting), 0)
-		// Recompute the largest owner's share after every removal. The
-		// age-sorted candidates break equal-share ties deterministically.
-		// Counts include protected terminal jobs, but only eligible jobs go.
-		for n := min(over, len(finished), room); n > 0; n-- {
-			victim := 0
-			for i := 1; i < len(finished); i++ {
-				if finishedByOwner[finished[i].row.Owner] > finishedByOwner[finished[victim].row.Owner] {
-					victim = i
-				}
-			}
-			old := finished[victim]
-			finishedByOwner[old.row.Owner]--
-			finished = append(finished[:victim], finished[victim+1:]...)
-			delete(h.jobs, old.row.ID)
-			h.recordEvictedLocked(old.row.ID, old.row.Owner)
-			if h.byHolder[old.row.HolderID] == old {
-				delete(h.byHolder, old.row.HolderID)
-			}
-			h.deleting[old.row.ID] = &tombstone{holder: old.row.HolderID, claim: drop}
-			h.rings.Release(old.out)
-			dropped = append(dropped, old)
-			ids = append(ids, old.row.ID)
+	dropped, ids, drop := h.pruneHistoryLocked()
+	// If eligibility guards alone exceed the history safety ceiling, keep
+	// their records and apply admission backpressure until guards clear.
+	history := 0
+	for _, have := range h.jobs {
+		if have.row.Terminal() {
+			history++
 		}
 	}
+	var admissionErr error
+	if history > h.opts.MaxHistoryJobs {
+		delete(h.jobs, j.row.ID)
+		admissionErr = fmt.Errorf("exec: retained history is full; waiting for protected finished jobs to become eligible")
+	}
 	h.mu.Unlock()
-	// Deferred, so a panicking OnRunning still fences the dropped jobs
-	// and settles their claim.
 	defer h.forget(dropped, ids, drop)
 	h.runningChanged()
-	return nil
+	return admissionErr
 }
 
 // errClosedBeforeStart answers a launch whose owner closed (or whose job
@@ -627,7 +613,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 		}
 		h.mu.Unlock()
 		if holder != "" {
-			h.goBackground(func() { h.stopHolder(holder) })
+			h.goBackground(func() { h.stopJobHolder(j, holder) })
 		}
 		return h.view(j, OutcomeDone), cause
 	}
@@ -635,7 +621,8 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 	j.stopping = true
 	h.mu.Unlock()
 	if holder != "" {
-		if err := h.opts.Holders.Stop(holder); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+		if err := h.opts.Holders.Stop(holder); err != nil &&
+			(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 			h.mu.Lock()
 			if !j.row.Terminal() {
 				j.stopping = false

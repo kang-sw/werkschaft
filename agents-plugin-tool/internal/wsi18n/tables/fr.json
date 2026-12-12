@@ -193,6 +193,7 @@
   "entry.whiteboard.reply.about": "Question à laquelle répond cette réponse",
   "entry.whiteboard.reply.cut": "Réponse tronquée ici — ouvrez l'entrée du tableau blanc pour le texte complet",
   "entry.whiteboard.topic": "Sujet",
+  "entry.whiteboard.topic.mention": "Mentionner ce sujet dans le message",
   "entry.whiteboard.truncated": "Certains changements ou valeurs ont été omis de cette projection enregistrée.",
   "entry.whiteboard.unavailable": "Détails indisponibles ou non pris en charge. Texte enregistré :",
   "file.copied": "Copié.",
@@ -7977,5 +7978,13 @@
   "js.camera.recovery.keep": "Garder",
   "js.camera.recovery.edit": "Modifier",
   "js.camera.recovery.discard": "Supprimer",
-  "js.camera.recovery.discard.title": "Maintenez pour supprimer cette version"
+  "js.camera.recovery.discard.title": "Maintenez pour supprimer cette version",
+  "wb.topic.reply.placeholder": "Répondre à ce sujet…",
+  "wb.topic.reply.title": "Écrire une réponse ou une note pour ce sujet",
+  "js.wb.treply.apply": "Appliquer",
+  "js.wb.treply.apply.title": "Préparer la note et replier (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Envoyer",
+  "js.wb.treply.send.title": "Envoyer maintenant (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Effacer le brouillon",
+  "js.wb.treply.draft.badge": "Brouillon"
 }

@@ -193,6 +193,7 @@
   "entry.whiteboard.reply.about": "이 답변이 응답하는 질문",
   "entry.whiteboard.reply.cut": "답변이 여기서 잘렸습니다 — 전체 내용은 보드 항목에서 확인하세요",
   "entry.whiteboard.topic": "토픽",
+  "entry.whiteboard.topic.mention": "이 토픽을 메시지에 멘션",
   "entry.whiteboard.truncated": "이 저장된 기록에서 일부 변경 사항이나 값이 생략되었습니다.",
   "entry.whiteboard.unavailable": "세부 정보를 사용할 수 없거나 지원되지 않습니다. 저장된 텍스트:",
   "file.copied": "복사했습니다.",
@@ -7977,5 +7978,13 @@
   "js.camera.recovery.keep": "유지",
   "js.camera.recovery.edit": "편집",
   "js.camera.recovery.discard": "버리기",
-  "js.camera.recovery.discard.title": "길게 눌러 이 버전 버리기"
+  "js.camera.recovery.discard.title": "길게 눌러 이 버전 버리기",
+  "wb.topic.reply.placeholder": "이 주제에 답글 또는 메모 작성…",
+  "wb.topic.reply.title": "이 주제에 답글 또는 메모 작성",
+  "js.wb.treply.apply": "적용",
+  "js.wb.treply.apply.title": "메모 저장 및 접기 (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "전송",
+  "js.wb.treply.send.title": "즉시 전송 (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "초안 지우기",
+  "js.wb.treply.draft.badge": "초안"
 }

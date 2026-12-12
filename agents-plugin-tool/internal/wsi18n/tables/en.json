@@ -193,6 +193,7 @@
   "entry.whiteboard.reply.about": "Owner question this reply answers",
   "entry.whiteboard.reply.cut": "Reply shortened here — open the board entry for the full text",
   "entry.whiteboard.topic": "Topic",
+  "entry.whiteboard.topic.mention": "Mention this topic in the message",
   "entry.whiteboard.truncated": "Some changes or values were omitted from this saved projection.",
   "entry.whiteboard.unavailable": "Details unavailable or unsupported. Saved text:",
   "file.copied": "Copied.",
@@ -7977,5 +7978,13 @@
   "js.camera.recovery.keep": "Keep",
   "js.camera.recovery.edit": "Edit",
   "js.camera.recovery.discard": "Discard",
-  "js.camera.recovery.discard.title": "Hold to discard this version"
+  "js.camera.recovery.discard.title": "Hold to discard this version",
+  "wb.topic.reply.placeholder": "Reply to this topic…",
+  "wb.topic.reply.title": "Write a reply or note for this topic",
+  "js.wb.treply.apply": "Apply",
+  "js.wb.treply.apply.title": "Stage note & collapse (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Send",
+  "js.wb.treply.send.title": "Send now (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Clear draft",
+  "js.wb.treply.draft.badge": "Draft"
 }

@@ -239,6 +239,10 @@ type ExitStatus struct {
 	Code      int    `json:"code"`
 	Signal    string `json:"signal,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// Detail is the optional explanation of Reason (a failed launch records
+	// its Starter error here). Optional and additive: an absent Detail means
+	// unknown, never empty-by-decision.
+	Detail string `json:"detail,omitempty"`
 }
 type Totals struct {
 	Stdout   uint64 `json:"stdout"`

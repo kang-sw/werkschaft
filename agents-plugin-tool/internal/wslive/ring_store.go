@@ -1106,17 +1106,17 @@ func sliceRingPage(recs []RingRecord, before string, n int) RingPage {
 func RingFingerprint(dir string) ([]string, error) {
 	if rm := pinnedRing(dir); rm != nil {
 		rm.mu.Lock()
-		defer rm.mu.Unlock()
-		if !rm.closed {
-			if err := rm.ensureLoadedLocked(false); err != nil {
-				return nil, err
-			}
+		if !rm.closed && rm.loaded {
 			if len(rm.records) == 0 {
+				rm.mu.Unlock()
 				return nil, nil
 			}
 			last := rm.records[len(rm.records)-1].Name
-			return []string{fmt.Sprintf("mem:%d:%d:%s", rm.gen, len(rm.records), last)}, nil
+			gen, n := rm.gen, len(rm.records)
+			rm.mu.Unlock()
+			return []string{fmt.Sprintf("mem:%d:%d:%s", gen, n, last)}, nil
 		}
+		rm.mu.Unlock()
 	}
 	dirEntries, err := wsstate.ReadDir(filepath.Clean(dir))
 	if errors.Is(err, fs.ErrNotExist) && ringDirectoryMissing(filepath.Clean(dir)) {

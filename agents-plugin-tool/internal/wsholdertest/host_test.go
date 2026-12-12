@@ -8,12 +8,13 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -66,7 +67,7 @@ func (s *capture) HolderEvent(_ string, e wsholder.Event) {
 func (s *capture) output() string { s.mu.Lock(); defer s.mu.Unlock(); return string(s.data) }
 
 func TestHistoricalHostLaunchAndDrain(t *testing.T) {
-	python, err := exec.LookPath("python3")
+	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Skip("historical fixture requires python3")
 	}

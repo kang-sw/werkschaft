@@ -169,6 +169,7 @@ func TestLockTimelineRemoteActiveAndSessionAddress(t *testing.T) {
 	d, p, _, _ := lockHistoryFixture(t)
 	d.index = NewIndex(IndexOptions{})
 	d.index.sessions["child"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "child", Project: "/repo/workspace", Branch: "topic", ParentReplyID: "parent"}, Label: "build"}}
+	d.index.publishRowsForTest()
 	d.index.opts.ClosedAt = func(string) string { t.Fatal("timeline evaluated lifecycle"); return "" }
 	id := uuid.NewString()
 	p.Track(id, execjob.LockMeta{ExecID: "exec_one", Owner: "child", Lane: "heavy", Profile: "builder", ETA: "2m"})

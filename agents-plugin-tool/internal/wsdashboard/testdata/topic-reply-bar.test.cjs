@@ -1,0 +1,744 @@
+// Run locally: node --test agents-plugin-tool/internal/wsdashboard/testdata/topic-reply-bar.test.cjs
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const BPC_SRC = fs.readFileSync(
+  path.join(__dirname, "..", "..", "wswhiteboard", "assets", "board-popup-composer.js"),
+  "utf8"
+);
+const TREPLY_SRC = fs.readFileSync(
+  path.join(__dirname, "..", "..", "wswhiteboard", "assets", "topic-reply-bar.js"),
+  "utf8"
+);
+const REFS_SRC = fs.readFileSync(
+  path.join(__dirname, "..", "assets", "dashboard-composer-references.js"),
+  "utf8"
+);
+
+function matchesSimple(el, selector) {
+  if (!el || el.nodeType !== 1) return false;
+  const parts = selector.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1) return parts.some((p) => matchesSimple(el, p));
+  let sel = parts[0];
+  let notHidden = false;
+  if (sel.includes(":not([hidden])")) {
+    notHidden = true;
+    sel = sel.replace(/:not\(\[hidden\]\)/g, "");
+  }
+  if (notHidden && el.hidden) return false;
+  const attrRe = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+  const attrs = [];
+  sel = sel.replace(attrRe, (_, k, v) => {
+    attrs.push([k, v]);
+    return "";
+  });
+  const classParts = sel.split(".");
+  const tag = classParts[0] ? classParts[0].toUpperCase() : "";
+  const classes = classParts.slice(1).filter(Boolean);
+  if (tag && el.tagName !== tag) return false;
+  for (const cls of classes) {
+    if (!el.classList.contains(cls)) return false;
+  }
+  for (const [k, v] of attrs) {
+    if (!el.hasAttribute(k)) return false;
+    if (v !== undefined && el.getAttribute(k) !== v) return false;
+  }
+  return true;
+}
+
+function createFakeDom() {
+  class EventTargetNode {
+    constructor() {
+      this._listeners = new Map();
+    }
+    addEventListener(type, fn, opts) {
+      const cap = typeof opts === "boolean" ? opts : !!(opts && opts.capture);
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push({ fn, cap });
+    }
+    removeEventListener(type, fn, opts) {
+      const cap = typeof opts === "boolean" ? opts : !!(opts && opts.capture);
+      const list = this._listeners.get(type);
+      if (!list) return;
+      this._listeners.set(type, list.filter((it) => it.fn !== fn || it.cap !== cap));
+    }
+    dispatchEvent(ev) {
+      const event = ev || {};
+      if (!event.target) event.target = this;
+      event.defaultPrevented = !!event.defaultPrevented;
+      event.preventDefault = () => { event.defaultPrevented = true; };
+      let stopped = false;
+      event.stopPropagation = () => { stopped = true; };
+      const chain = [];
+      let cur = this;
+      while (cur) {
+        chain.push(cur);
+        cur = cur.parentNode || (cur !== doc && cur !== win ? doc : null);
+      }
+      // capture phase
+      for (let i = chain.length - 1; i >= 0 && !stopped; i--) {
+        const node = chain[i];
+        event.currentTarget = node;
+        const list = (node._listeners.get(event.type) || []).slice();
+        for (const it of list) {
+          if (it.cap) it.fn.call(node, event);
+          if (stopped) break;
+        }
+      }
+      // bubble phase
+      for (let i = 0; i < chain.length && !stopped; i++) {
+        const node = chain[i];
+        if (i > 0 && !event.bubbles) break;
+        event.currentTarget = node;
+        const list = (node._listeners.get(event.type) || []).slice();
+        for (const it of list) {
+          if (!it.cap) it.fn.call(node, event);
+          if (stopped) break;
+        }
+      }
+      return !event.defaultPrevented;
+    }
+  }
+
+  class FakeElement extends EventTargetNode {
+    constructor(tag) {
+      super();
+      this.nodeType = 1;
+      this.tagName = String(tag).toUpperCase();
+      this.parentNode = null;
+      this.children = [];
+      this.attrs = new Map();
+      this.style = {};
+      this.hidden = false;
+      this.disabled = false;
+      this.value = "";
+      this._textContent = "";
+      this.scrolledIntoView = 0;
+      this.classList = {
+        add: (...cs) => {
+          const set = new Set((this.className || "").split(/\s+/).filter(Boolean));
+          cs.forEach((c) => set.add(c));
+          this.className = Array.from(set).join(" ");
+        },
+        remove: (...cs) => {
+          const set = new Set((this.className || "").split(/\s+/).filter(Boolean));
+          cs.forEach((c) => set.delete(c));
+          this.className = Array.from(set).join(" ");
+        },
+        contains: (c) => (this.className || "").split(/\s+/).includes(c),
+      };
+    }
+    get className() { return this.attrs.get("class") || ""; }
+    set className(v) { this.attrs.set("class", String(v || "")); }
+    get textContent() { return this._textContent; }
+    set textContent(v) {
+      this._textContent = String(v == null ? "" : v);
+      if (this._textContent === "") {
+        this.children.forEach((c) => { c.parentNode = null; });
+        this.children = [];
+      }
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === doc.documentElement || cur === doc.body) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    setAttribute(k, v) {
+      if (k === "hidden") this.hidden = true;
+      this.attrs.set(k, String(v));
+    }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    hasAttribute(k) { return k === "hidden" ? this.hidden || this.attrs.has(k) : this.attrs.has(k); }
+    removeAttribute(k) {
+      if (k === "hidden") this.hidden = false;
+      this.attrs.delete(k);
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) {
+        this.children.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      const idx = this.children.indexOf(ref);
+      if (idx < 0) return this.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.splice(idx, 0, child);
+      return child;
+    }
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    matches(selector) { return matchesSimple(this, selector); }
+    closest(selector) {
+      let cur = this;
+      while (cur && cur.nodeType === 1) {
+        if (cur.matches(selector)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const walk = (parent) => {
+        for (const ch of parent.children) {
+          if (ch.nodeType === 1) {
+            if (ch.matches(selector)) out.push(ch);
+            walk(ch);
+          }
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+    focus() { doc.activeElement = this; }
+    blur() { if (doc.activeElement === this) doc.activeElement = doc.body; }
+    click() {
+      this.dispatchEvent({ type: "click", bubbles: true, button: 0 });
+    }
+    setSelectionRange() {}
+    getBoundingClientRect() { return { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 }; }
+    getClientRects() { return [this.getBoundingClientRect()]; }
+    scrollIntoView() { this.scrolledIntoView++; }
+  }
+
+  class FakeTextNode {
+    constructor(text) {
+      this.nodeType = 3;
+      this.textContent = String(text);
+      this.parentNode = null;
+      this.children = [];
+    }
+  }
+
+  const doc = new EventTargetNode();
+  doc.documentElement = new FakeElement("html");
+  doc.body = new FakeElement("body");
+  doc.documentElement.appendChild(doc.body);
+  doc.activeElement = doc.body;
+  doc.createElement = (tag) => new FakeElement(tag);
+  doc.createElementNS = (_ns, tag) => new FakeElement(tag);
+  doc.createTextNode = (text) => new FakeTextNode(text);
+  doc.querySelector = (s) => doc.documentElement.querySelector(s);
+  doc.querySelectorAll = (s) => doc.documentElement.querySelectorAll(s);
+
+  const timers = [];
+  const win = new EventTargetNode();
+  win.document = doc;
+  win.innerWidth = 1200;
+  win.innerHeight = 800;
+  win.setTimeout = (fn) => {
+    const id = timers.length + 1;
+    timers.push({ id, fn, cleared: false });
+    return id;
+  };
+  win.clearTimeout = (id) => {
+    const t = timers.find((it) => it.id === id);
+    if (t) t.cleared = true;
+  };
+  win.flushTimers = () => {
+    while (timers.length) {
+      const next = timers.shift();
+      if (!next.cleared) next.fn();
+    }
+  };
+  win.CustomEvent = class CustomEvent {
+    constructor(type, init) {
+      this.type = type;
+      this.bubbles = !!(init && init.bubbles);
+      this.detail = init && init.detail;
+    }
+  };
+  win.Event = class Event {
+    constructor(type, init) {
+      this.type = type;
+      this.bubbles = !!(init && init.bubbles);
+    }
+  };
+  doc.defaultView = win;
+
+  return { doc, win, FakeElement };
+}
+
+function makeTopicBar(doc, topic, label) {
+  const sec = doc.createElement("section");
+  sec.className = "topic";
+  sec.setAttribute("data-topic", topic);
+
+  const pen = doc.createElement("button");
+  pen.className = "btn mini tnote-toggle";
+  pen.setAttribute("data-bpc-trigger", "topic-note");
+  pen.setAttribute("data-bpc-key", "topic:" + topic);
+  pen.setAttribute("data-bpc-kind", "topic");
+  sec.appendChild(pen);
+
+  const slot = doc.createElement("div");
+  slot.className = "bpc-pill-slot";
+  slot.setAttribute("data-bpc-key", "topic:" + topic);
+  slot.setAttribute("data-bpc-kind", "topic");
+  sec.appendChild(slot);
+
+  const bar = doc.createElement("div");
+  bar.className = "wb-treply";
+  bar.setAttribute("data-treply-topic", topic);
+  bar.setAttribute("data-treply-label", label);
+  bar.setAttribute("data-treply-open", "0");
+  bar.setAttribute("data-treply-has-draft", "0");
+
+  const row = doc.createElement("div");
+  row.className = "wb-treply-bar";
+
+  const trigger = doc.createElement("button");
+  trigger.className = "wb-treply-trigger";
+  trigger.setAttribute("aria-expanded", "false");
+  const preview = doc.createElement("span");
+  preview.className = "wb-treply-preview";
+  preview.setAttribute("data-placeholder", "Reply to this topic…");
+  preview.textContent = "Reply to this topic…";
+  trigger.appendChild(preview);
+  row.appendChild(trigger);
+
+  const mention = doc.createElement("button");
+  mention.className = "wb-treply-mention";
+  mention.setAttribute("data-wb-mention-topic", topic);
+  mention.setAttribute("data-wb-mention-label", label);
+  mention.textContent = "@";
+  row.appendChild(mention);
+
+  bar.appendChild(row);
+  sec.appendChild(bar);
+  doc.body.appendChild(sec);
+  return { sec, pen, slot, bar, trigger, preview, mention };
+}
+
+function bootEnv() {
+  const { doc, win } = createFakeDom();
+  const frames = [];
+  win.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+  win.flushFrames = () => { const pending = frames.splice(0); pending.forEach(fn => fn()); };
+  const ctx = vm.createContext({
+    window: win,
+    globalThis: win,
+    document: doc,
+    CustomEvent: win.CustomEvent,
+    Event: win.Event,
+    setTimeout: win.setTimeout,
+    clearTimeout: win.clearTimeout,
+  });
+  win.window = win;
+  vm.runInContext(BPC_SRC, ctx);
+  vm.runInContext(TREPLY_SRC, ctx);
+  return { doc, win, ctx };
+}
+
+test("lazy editor attachment & teardown, scrollIntoView, and bidirectional WsBoardNotes sync", () => {
+  const { doc, win } = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");
+  const beta = makeTopicBar(doc, "beta", "Beta Topic");
+
+  let attachedCount = 0;
+  let destroyedCount = 0;
+  let setValueCalls = 0;
+  const noteChanges = [];
+  doc.addEventListener("wb:note-change", (e) => noteChanges.push(e.detail));
+
+  win.WsTopicReply.setHooks({
+    attachEditor(ta) {
+      attachedCount++;
+      return {
+        el: ta,
+        getValue: () => ta.value,
+        setValue: (v) => { setValueCalls++; ta.value = v; },
+        focus: () => ta.focus(),
+        destroy: () => { destroyedCount++; },
+      };
+    },
+  });
+  win.WsTopicReply.bind(doc);
+
+  // Idle bars hold zero editors/textareas.
+  assert.equal(attachedCount, 0);
+  assert.equal(doc.querySelectorAll("textarea").length, 0);
+
+  // Clicking trigger expands lazily and calls scrollIntoView.
+  alpha.trigger.click();
+  assert.equal(attachedCount, 1);
+  assert.equal(alpha.bar.getAttribute("data-treply-open"), "1");
+  assert.equal(alpha.bar.scrolledIntoView, 1);
+  assert.equal(win.WsTopicReply.isOpen(), true);
+  assert.equal(win.WsTopicReply.activeTopic(), "alpha");
+
+  // Typing syncs live to WsBoardNotes without caret-resetting setValue loop.
+  const ta = win.WsTopicReply.getTextarea();
+  const initialSetCalls = setValueCalls;
+  ta.value = "First draft line";
+  ta.dispatchEvent({ type: "input", bubbles: true });
+  assert.equal(win.WsBoardNotes.getText("topic:alpha"), "First draft line");
+  assert.equal(setValueCalls, initialSetCalls, "own input must not call setValue back");
+  assert.ok(noteChanges.length >= 1 && noteChanges[noteChanges.length - 1].key === "topic:alpha");
+
+  // External update (e.g. from ctext/bpc/store) updates active editor & beta preview.
+  win.WsBoardNotes.set("topic:alpha", { kind: "topic", topic: "alpha", text: "Updated externally" });
+  assert.equal(ta.value, "Updated externally");
+  assert.equal(setValueCalls, initialSetCalls + 1);
+
+  win.WsBoardNotes.set("topic:beta", { kind: "topic", topic: "beta", text: "Line one\nLine two" });
+  assert.equal(beta.bar.getAttribute("data-treply-has-draft"), "1");
+  assert.equal(beta.preview.textContent, "Line one Line two");
+
+  // Discard clears WsBoardNotes and collapses + destroys editor cleanly.
+  win.WsTopicReply.discard();
+  assert.equal(win.WsTopicReply.isOpen(), false);
+  assert.equal(destroyedCount, 1);
+  assert.equal(win.WsBoardNotes.has("topic:alpha"), false);
+  assert.equal(alpha.bar.getAttribute("data-treply-open"), "0");
+  assert.equal(alpha.bar.getAttribute("data-treply-has-draft"), "0");
+  assert.equal(alpha.preview.textContent, "Reply to this topic…");
+  assert.equal(alpha.bar.querySelector("textarea"), null);
+});
+
+test("mutual exclusion between BoardPopupComposer and WsTopicReply preserves drafts in both directions", () => {
+  const { doc, win } = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");
+  win.WsTopicReply.bind(doc);
+
+  // 1) Open bpc-pop on topic:alpha, write a draft, then click bottom bar trigger.
+  const popup = win.BoardPopupComposer.shared({ document: doc, window: win });
+  popup.open({
+    key: "topic:alpha",
+    kind: "topic",
+    topic: "alpha",
+    title: "Alpha Topic",
+    value: "",
+    onClose(state) {
+      win.WsBoardNotes.set("topic:alpha", { kind: "topic", topic: "alpha", text: state.text });
+    },
+  });
+  popup.getTextarea().value = "From top popup";
+  assert.equal(popup.isOpen(), true);
+
+  alpha.trigger.click();
+  assert.equal(popup.isOpen(), false, "bpc-pop closed cleanly when bottom bar expanded");
+  assert.equal(win.WsTopicReply.isOpen(), true);
+  assert.equal(win.WsTopicReply.getValue(), "From top popup");
+
+  // 2) Edit in bottom bar, then open bpc-pop -> bottom bar collapses first, preserving draft.
+  const ta = win.WsTopicReply.getTextarea();
+  ta.value = "Edited in bottom bar";
+  ta.dispatchEvent({ type: "input", bubbles: true });
+
+  popup.open({
+    key: "topic:alpha",
+    kind: "topic",
+    topic: "alpha",
+    title: "Alpha Topic",
+    value: win.WsBoardNotes.getText("topic:alpha"),
+  });
+  assert.equal(win.WsTopicReply.isOpen(), false, "bottom bar collapsed when bpc-pop opened");
+  assert.equal(alpha.bar.getAttribute("data-treply-has-draft"), "1");
+  assert.equal(alpha.preview.textContent, "Edited in bottom bar");
+  assert.equal(popup.isOpen(), true);
+  assert.equal(popup.getValue(), "Edited in bottom bar");
+});
+
+test("blur-collapse guards (.wsm-pop, active voice, toolbar mousedown) and empty vs draft collapse", () => {
+  const { doc, win } = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");
+  let voiceState = "idle";
+  let voiceCancelled = 0;
+  let voiceCb = null;
+
+  win.WsTopicReply.setHooks({
+    attachVoice(_ta, _btn, cb) {
+      voiceCb = cb;
+      return {
+        isEligible: () => true,
+        getState: () => voiceState,
+        cancel: () => { voiceCancelled++; voiceState = "idle"; },
+        destroy: () => {},
+      };
+    },
+  });
+  win.WsTopicReply.bind(doc);
+
+  // Expand empty bar -> focusout collapses to idle 1-row bar.
+  alpha.trigger.click();
+  const outside = doc.createElement("button");
+  doc.body.appendChild(outside);
+  outside.focus();
+  alpha.bar.dispatchEvent({ type: "focusout", bubbles: true, relatedTarget: outside });
+  win.flushTimers();
+  assert.equal(win.WsTopicReply.isOpen(), false);
+  assert.equal(alpha.bar.getAttribute("data-treply-has-draft"), "0");
+
+  // Re-expand and open .wsm-pop -> focusout must NOT collapse, Escape yields to .wsm-pop.
+  alpha.trigger.click();
+  const wsmPop = doc.createElement("div");
+  wsmPop.className = "wsm-pop";
+  wsmPop.hidden = false;
+  doc.body.appendChild(wsmPop);
+
+  outside.focus();
+  alpha.bar.dispatchEvent({ type: "focusout", bubbles: true, relatedTarget: outside });
+  win.flushTimers();
+  assert.equal(win.WsTopicReply.isOpen(), true, "stays expanded while .wsm-pop is open");
+
+  const panel = alpha.bar.querySelector(".wb-treply-editor");
+  panel.dispatchEvent({ type: "keydown", key: "Escape", bubbles: true });
+  assert.equal(win.WsTopicReply.isOpen(), true, "Escape yields to open .wsm-pop");
+  wsmPop.hidden = true;
+
+  // Active voice recording guards focusout and intercepts Escape.
+  voiceState = "recording";
+  voiceCb.onStateChange("recording");
+  outside.focus();
+  alpha.bar.dispatchEvent({ type: "focusout", bubbles: true, relatedTarget: outside });
+  win.flushTimers();
+  assert.equal(win.WsTopicReply.isOpen(), true, "stays expanded during voice recording");
+
+  panel.dispatchEvent({ type: "keydown", key: "Escape", bubbles: true });
+  assert.equal(voiceCancelled, 1);
+  assert.equal(win.WsTopicReply.isOpen(), true, "Escape cancels voice without collapsing");
+
+  // Toolbar mousedown calls preventDefault so clicking toolbar does not steal focus.
+  const foot = alpha.bar.querySelector(".wb-treply-foot");
+  const mdEv = { type: "mousedown", bubbles: true };
+  foot.dispatchEvent(mdEv);
+  assert.equal(mdEv.defaultPrevented, true);
+
+  // Non-empty draft: true focusout preserves draft and collapses to 1-row draft preview.
+  const ta = win.WsTopicReply.getTextarea();
+  ta.value = "Keep this draft\nacross blur";
+  ta.dispatchEvent({ type: "input", bubbles: true });
+  outside.focus();
+  alpha.bar.dispatchEvent({ type: "focusout", bubbles: true, relatedTarget: outside });
+  win.flushTimers();
+
+  assert.equal(win.WsTopicReply.isOpen(), false);
+  assert.equal(win.WsBoardNotes.getText("topic:alpha"), "Keep this draft\nacross blur");
+  assert.equal(alpha.bar.getAttribute("data-treply-has-draft"), "1");
+  assert.equal(alpha.preview.textContent, "Keep this draft across blur");
+});
+
+test("persistent idle [data-bpc-exempt] preview camera button does not block blur-collapse", () => {
+  const { doc, win } = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");
+
+  // Mirror preview-region.js:44-68 persistent camera button present whenever an image/frame preview is mounted.
+  const camBtn = doc.createElement("button");
+  camBtn.className = "ibtn pv-cam-btn";
+  camBtn.setAttribute("data-pv-camera", "");
+  camBtn.setAttribute("data-bpc-exempt", "");
+  camBtn.setAttribute("aria-pressed", "false");
+  doc.body.appendChild(camBtn);
+
+  const unrelated = doc.createElement("button");
+  doc.body.appendChild(unrelated);
+
+  let closeReasons = [];
+  win.WsTopicReply.setHooks({
+    onClose(reason) { closeReasons.push(reason); },
+  });
+  win.WsTopicReply.bind(doc);
+
+  alpha.trigger.click();
+  assert.equal(win.WsTopicReply.isOpen(), true);
+  assert.equal(alpha.bar.getAttribute("data-treply-open"), "1");
+
+  unrelated.focus();
+  alpha.bar.dispatchEvent({ type: "focusout", bubbles: true, relatedTarget: unrelated });
+  win.flushTimers();
+
+  assert.equal(win.WsTopicReply.isOpen(), false, "must collapse despite persistent [data-bpc-exempt] camera button in document");
+  assert.equal(alpha.bar.getAttribute("data-treply-open"), "0");
+  assert.equal(alpha.bar.getAttribute("data-treply-has-draft"), "0");
+  assert.equal(alpha.bar.querySelector("textarea"), null);
+  assert.deepEqual(closeReasons, ["blur"]);
+});
+
+test("keyboard shortcuts: Cmd/Ctrl+Enter stages & collapses, Cmd/Ctrl+Shift+Enter sends immediately, Escape preserves draft", () => {
+  const { doc, win } = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");
+  let sentCalls = 0;
+
+  win.WsTopicReply.setHooks({
+    onSendAndSteer() { sentCalls++; },
+  });
+  win.WsTopicReply.bind(doc);
+
+  // Cmd+Enter applies and collapses to draft preview without calling onSendAndSteer.
+  alpha.trigger.click();
+  let ta = win.WsTopicReply.getTextarea();
+  ta.value = "Staged note";
+  ta.dispatchEvent({ type: "input", bubbles: true });
+  alpha.bar.querySelector(".wb-treply-editor").dispatchEvent({
+    type: "keydown", key: "Enter", metaKey: true, shiftKey: false, bubbles: true,
+  });
+  assert.equal(win.WsTopicReply.isOpen(), false);
+  assert.equal(sentCalls, 0);
+  assert.equal(win.WsBoardNotes.getText("topic:alpha"), "Staged note");
+  assert.equal(alpha.preview.textContent, "Staged note");
+
+  // Ctrl+Shift+Enter applies and triggers immediate send pipeline.
+  alpha.trigger.click();
+  ta = win.WsTopicReply.getTextarea();
+  ta.value = "Send immediately";
+  ta.dispatchEvent({ type: "input", bubbles: true });
+  alpha.bar.querySelector(".wb-treply-editor").dispatchEvent({
+    type: "keydown", key: "Enter", ctrlKey: true, shiftKey: true, bubbles: true,
+  });
+  assert.equal(win.WsTopicReply.isOpen(), false);
+  assert.equal(sentCalls, 1);
+  assert.equal(win.WsBoardNotes.getText("topic:alpha"), "Send immediately");
+
+  // Plain Escape collapses while preserving draft.
+  alpha.trigger.click();
+  ta = win.WsTopicReply.getTextarea();
+  ta.value = "Keep on escape";
+  ta.dispatchEvent({ type: "input", bubbles: true });
+  alpha.bar.querySelector(".wb-treply-editor").dispatchEvent({
+    type: "keydown", key: "Escape", bubbles: true,
+  });
+  assert.equal(win.WsTopicReply.isOpen(), false);
+  assert.equal(win.WsBoardNotes.getText("topic:alpha"), "Keep on escape");
+});
+
+test("@ mention button invokes addTopicMention and switches narrow/tabs layout to convo pane before focusing ctext", () => {
+  const { doc, win } = createFakeDom();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha Topic");
+
+  let activeTab = "board";
+  let activeCtab = "board";
+  const inserted = [];
+  const ctext = doc.createElement("textarea");
+  let ctextFocused = 0;
+  ctext.focus = () => { ctextFocused++; doc.activeElement = ctext; };
+  doc.body.appendChild(ctext);
+
+  const grid = doc.createElement("main");
+  doc.body.appendChild(grid);
+
+  const sandbox = {
+    window: win,
+    globalThis: win,
+    document: doc,
+    location: { hash: "", pathname: "/", search: "" },
+    ctext,
+    grid,
+    live: true,
+    cchips: null,
+    bmentions: [],
+    inlineEditor: () => ({
+      insertCapsule(kind, payload) {
+        inserted.push({ kind, payload });
+        return { kind, payload };
+      },
+    }),
+    inlineRows: () => [],
+    wbTopicTarget: (t) => "t:" + t,
+    tabShown: (name) => activeTab === name,
+    setTab: (name) => { activeTab = name; },
+    setCtab: (name) => { activeCtab = name; },
+    renderChips: () => {},
+    queueDraft: () => {},
+    region: () => doc.body,
+    boardQ: () => [],
+    CustomEvent: win.CustomEvent,
+  };
+  win.window = win;
+  vm.runInContext(REFS_SRC, vm.createContext(sandbox));
+
+  alpha.mention.click();
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].kind, "mention");
+  assert.equal(inserted[0].payload.mention.topic, "alpha");
+  assert.equal(inserted[0].payload.mention.text, "Alpha Topic");
+  assert.equal(activeTab, "convo", "switched narrow layout tab to convo");
+  assert.equal(activeCtab, "convo", "switched convo sub-tab to convo");
+  assert.equal(ctextFocused, 1, "focused main chat composer ctext");
+});
+
+test("typing persists immediately without board rebuilds, scans or synchronous layout", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  const beta = makeTopicBar(doc, "beta", "Beta");
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  win.flushFrames();
+  let builds = 0, layouts = 0, events = 0;
+  win.wbBuildReply = () => builds++;
+  doc.addEventListener("wb:note-change", () => events++);
+  const ta = win.WsTopicReply.getTextarea();
+  Object.defineProperty(ta, "scrollHeight", {get() { layouts++; return 100; }});
+  const query = doc.querySelectorAll;
+  doc.querySelectorAll = () => { throw Error("whole-document input scan"); };
+  beta.sec.querySelectorAll = () => { throw Error("unrelated topic scan"); };
+  for (const text of ["타", "타이", "타이핑"]) {
+    ta.value = text;
+    ta.dispatchEvent({type: "input", bubbles: true});
+    assert.equal(win.WsBoardNotes.getText("topic:alpha"), text);
+  }
+  assert.equal(events, 3);
+  assert.equal(builds, 0);
+  assert.equal(layouts, 0);
+  win.flushFrames();
+  assert.equal(layouts, 1);
+  assert.equal(ta.style.height, "100px");
+  assert.equal(alpha.preview.textContent, "타이핑");
+  ta.value = "";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  doc.querySelectorAll = query;
+  win.WsTopicReply.collapse();
+  const before = layouts;
+  win.flushFrames();
+  assert.equal(layouts, before, "closed editor must not measure");
+});
+
+test("typing updates matching sibling bars without unrelated scans and releases detached siblings", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  const sibling = makeTopicBar(doc, "alpha", "Alpha mirror");
+  const beta = makeTopicBar(doc, "beta", "Beta");
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  win.flushFrames();
+  doc.querySelectorAll = () => { throw Error("document scan during input"); };
+  beta.sec.querySelectorAll = () => { throw Error("unrelated topic scan"); };
+  const ta = win.WsTopicReply.getTextarea();
+  for (const text of ["same topic draft", "edited draft", ""]) {
+    ta.value = text;
+    ta.dispatchEvent({type: "input", bubbles: true});
+    assert.equal(sibling.preview.textContent, text || "Reply to this topic…");
+    assert.equal(sibling.bar.getAttribute("data-treply-has-draft"), text ? "1" : "0");
+    assert.equal(sibling.pen.getAttribute("data-bpc-has-note"), text ? "1" : null);
+  }
+  doc.body.removeChild(sibling.sec);
+  sibling.sec.querySelectorAll = () => { throw Error("detached sibling scan"); };
+  ta.value = "surviving draft";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(alpha.preview.textContent, "surviving draft");
+});

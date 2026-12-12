@@ -373,9 +373,12 @@ var replyEl = byId("reply-text"), reads = 0;
 Object.defineProperty(replyEl, "scrollHeight", { get: function () { reads++; return 44; } });
 var trigger = byId("item-1").querySelector("button.note-toggle");
 type(trigger, "hello");
+check("reply growth waits for a frame", reads, 0);
+frame();
 check("reply auto-grows for the answer block", [replyEl.style.height, reads > 0], ["44px", true]);
 replyEl.classList.add("wsc-backing"); reads = 0;
 type(trigger, "more");
+frame();
 check("hidden backing reply skips layout reads", reads, 0);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()
@@ -387,7 +390,7 @@ process.stdout.write(bad.join("\n"));`
 	}
 }
 
-// TestPillRedrawsTypingOnceAFrame pins the input wiring, deduplication, shared
+// TestPillRedrawsTypingOnceAFrame pins filtered input wiring, deduplication, shared
 // read phase and standalone frame fallback. Retained shared callbacks must
 // stop after teardown, while standalone frame IDs are cancelled. Behavioral
 // coverage lives in pill-layout.test.cjs and frontend-loaf-phase1.test.js.
@@ -398,8 +401,8 @@ func TestPillRedrawsTypingOnceAFrame(t *testing.T) {
 	}
 	js := string(data)
 	for _, want := range []string{
-		`host.addEventListener("input", redrawSoon);`,
-		`host.removeEventListener("input", redrawSoon);`,
+		`host.addEventListener("input", onAskInput);`,
+		`host.removeEventListener("input", onAskInput);`,
 		`if (stopped || typed) return;`,
 		`var read = function () { typed = 0; if (!stopped) update(); };`,
 		`if (window.wsReadPhase) { typed = -1; window.wsReadPhase(read); }`,

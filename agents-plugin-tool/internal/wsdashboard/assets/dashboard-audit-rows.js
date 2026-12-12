@@ -425,7 +425,7 @@
       function step() {
         if (epoch !== auEpoch) return Promise.resolve({ ok: false });
         var cursor = auLatestAfter;
-        var url = auBuildEventsURL({ after: cursor });
+        var url = auBuildEventsURL({ after: cursor }) + "&include_archived=0";
         return fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
           if (epoch !== auEpoch) return { ok: false };
           if (r.status === 410) {

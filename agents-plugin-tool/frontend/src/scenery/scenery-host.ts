@@ -1,6 +1,7 @@
 import { supportsHiResTier, selectInitialTier, evaluateTierCandidate, TIER_HOLD_MS } from './sky-tier.ts';
 import { InitCancelled, runInitAsync } from './init-tasks.ts';
 import type { InitTasks, ParallelCompile } from './init-tasks.ts';
+import { GALLERY_DISPLAY } from './gallery-atmosphere.ts';
 import { createSkyBase, createSkyBaseAsync } from './sky-base.ts';
 import { buildCamera, clamp, DEG, dampAngle } from './math-utils.ts';
 import { defaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
@@ -62,8 +63,8 @@ export function mount(options: HostOptions): SceneryHostHandle {
     input.pointerX = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * .5 + .5;
     input.pointerY = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * .5 + .5;
     input.pointerActive = true;
-    // Mark recent pointer interaction for active 30/6fps pacing without waking a suspended loop.
-    lastActivityMs = clock; idle = false; lastSlot = -1;
+    // Mark recent pointer interaction for active/idle pacing without waking a suspended loop.
+    lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1;
   }
   function detachPointer() {
     if (!pointerAttached) return;
@@ -82,9 +83,9 @@ export function mount(options: HostOptions): SceneryHostHandle {
     }
   }
   let started = false;
-  let clock = 0, lastActivityMs = 0, idle = false, lastSlot = -1, lastMode = 0;
+  let clock = 0, lastActivityMs = 0, idle = false, precipOnly = false, lastSlot = -1, lastMode = 0;
   let drewLastTick = false, lastDrawWallMs = 0;
-  const activity = () => { lastActivityMs = clock; idle = false; lastSlot = -1; drewLastTick = false; wake(); };
+  const activity = () => { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; wake(); };
   let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending: number | null = null;
   let override = retained === null ? null : { ...retained }, userSeed: number | undefined;
   let weatherDirty = true, appliedSeed: number | undefined;
@@ -170,8 +171,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     }
   }
   function state() { return evaluateRuntimeBlend(now(), elapsed, override, userSeed); }
-  function attributes() {
-    const s = state();
+  function attributes(s = state()) {
     const values = {
       'data-scenery-seed': String(s.seed),
       'data-scenery-archetype': resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'),
@@ -188,7 +188,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       frames, fpsMode: visible() && (!reduced || packs.pending() || !!sky?.isTransitioning()) ? fpsMode() : 0, idle, seed: s.seed,
       archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'), width, height, pack: packs.pack() };
   }
-  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : 30, cadence?.active ? cadence.fps : 0); }
+  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() && !precipOnly ? 60 : 30, cadence?.active ? cadence.fps : 0); }
   Object.defineProperty(canvas, '__wsSceneryStats', { configurable: true, get: getStats });
   let stats: SceneryInitStats = emptyStats();
   function emptyStats(): SceneryInitStats {
@@ -228,18 +228,25 @@ export function mount(options: HostOptions): SceneryHostHandle {
     };
     function finish(nextSky: ReturnType<typeof createSkyBase>, nextGround: ReturnType<GroundRegistry['create']>) {
       if (cancelled()) { nextGround.dispose(); nextSky.dispose(); return; }
-      sky = nextSky; sky.setReducedMotion(reduced); ground = nextGround; ground.setQuality('balanced');
+      sky = nextSky; sky.setReducedMotion(reduced); ground = nextGround;
+      // Foliage density is independent of the backing scale and sky atlas.
+      ground.setQuality('balanced');
       const s = state();
       sky.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
       sky.setRuntimeBlend(s); appliedSeed = s.seed; weatherDirty = false;
       ready = true; current.ready = true; current.totalInitMs = performance.now() - startedAt;
       packs.ensure(context, sky);
       scheduleTierCheck();
-      attributes();
+      attributes(s);
       if (restoring) options.onContextRestored?.(getInitStats());
       options.onReady?.(getInitStats());
       wake();
     }
+    // The first valid size can arrive during async init. Resolve it at creation,
+    // and leave profile tiers in charge of subsequent hysteresis and allocation.
+    const skyOptions = () => ({
+      tier: initialTier(), display: GALLERY_DISPLAY,
+    });
     const registry = options.registry ?? defaultGroundRegistry, groundId = options.groundId ?? DEFAULT_GROUND_ID;
     if (options.asyncInit) {
       // The first stage also yields: mount returns before any shader or mesh work.
@@ -252,8 +259,17 @@ export function mount(options: HostOptions): SceneryHostHandle {
             current.parallelCompile = !!tasks.parallelCompile;
             yield 'parallel shader compile';
           })(), tasks);
-          nextSky = await createSkyBaseAsync(context, { tier: initialTier() }, tasks);
+          nextSky = await createSkyBaseAsync(context, skyOptions(), tasks);
           if (cancelled()) throw new InitCancelled();
+          // Submit the offscreen preview before building terrain so Metal can
+          // specialize the volume pipelines while the CPU generates the mesh.
+          // finish() reapplies the latest weather if input changed during init.
+          const initial = state();
+          nextSky.applyWeatherState({...initial.weatherState, seed: initial.seed, archetype: initial.archetype});
+          nextSky.setRuntimeBlend(initial);
+          const previewStart = performance.now();
+          nextSky.stepBake(0, 0);
+          tasks.onStage?.({name: 'sky preview', ms: performance.now() - previewStart});
           nextGround = registry.createAsync ? await registry.createAsync(groundId, context, tasks) :
             await runInitAsync((function* () { return registry.create(groundId, context); })(), tasks);
           if (cancelled()) throw new InitCancelled();
@@ -267,7 +283,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       })();
     } else {
       try {
-        sky = createSkyBase(context, { tier: initialTier() }, tasks);
+        sky = createSkyBase(context, skyOptions(), tasks);
         const start = performance.now();
         ground = registry.create(groundId, context);
         tasks.onStage?.({ name: 'ground adapter', ms: performance.now() - start });
@@ -283,8 +299,12 @@ export function mount(options: HostOptions): SceneryHostHandle {
     packDirty = false;
     scheduleTierCheck();
     const profile = sky.getProfile();
-    let dpr = Math.min(win?.devicePixelRatio || 1, profile.maxDpr);
-    dpr *= Math.min(1, Math.sqrt(profile.maxBackingPixels / (width * height * dpr * dpr)));
+    // Spend the existing pixel budget on native detail, including narrow docks.
+    // Preserve external pack budgets and the low-capability fallback.
+    const pack = packs.pack();
+    const native = hiResSupported && !pack && ground.id === DEFAULT_GROUND_ID;
+    const dpr = Math.min(win?.devicePixelRatio || 1, native ? 2 : profile.maxDpr,
+      Math.sqrt(profile.maxBackingPixels / (width * height)));
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
@@ -302,7 +322,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
     if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
     const renderer = packs.ground() ?? ground;
-    const base = (packs.pack() ? renderer : ground).getCameraDefaults();
+    const base = (pack ? renderer : ground).getCameraDefaults();
     const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw, pitch: (base.pitch ?? 0) + pitch, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * .42) * .025), base.eye[2]], width: canvas.width, height: canvas.height, near: .35, far: 20000 });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(.05, .07, .11, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -318,7 +338,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     } else {
       ground.render(camera, sky); sky.drawSkyBackdrop(camera); sky.drawPrecipitation(camera, true);
     }
-    frames++; attributes();
+    frames++; attributes(s);
   }
   function tick(time: number) {
     pending = null;
@@ -326,9 +346,12 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (!started) { started = true; lastActivityMs = time; }
     clock = time;
     const env = sky?.getEnvironmentFrame();
-    const held = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning() ||
-      !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > .01);
-    idle = !held && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5000));
+    const motion = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning();
+    const precip = !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > .01);
+    const unattended = !motion && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5000));
+    // Preserve idle's dry-loop meaning; weather alone retains animation at 30 fps.
+    precipOnly = unattended && precip;
+    idle = unattended && !precip;
     const mode = fpsMode(), slot = Math.floor(time * mode / 1000 + 1e-7);
     const wall = performance.now();
     // After a frame that stalled past 50ms wall time (e.g. software WebGL /
@@ -370,7 +393,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       if (value.height !== undefined) { rawH = value.height; height = Math.max(1, rawH); }
       scheduleTierCheck();
       if (dragging()) center();
-      if (resized || themed) { lastActivityMs = clock; idle = false; lastSlot = -1; drewLastTick = false; }
+      if (resized || themed) { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; }
       wake(resized || themed);
     },
     setPointer,

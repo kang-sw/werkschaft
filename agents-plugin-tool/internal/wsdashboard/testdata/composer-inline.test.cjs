@@ -16,7 +16,8 @@ const edit = {
 };
 field.wsc = edit;
 const topic = { value: 'review topic', dispatchEvent() {} };
-const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { context.voiceInput = !context.voiceInputDismissed && !!context.composerVoiceInput; },
+let focuses = 0; field.focus = () => { focuses++; };
+const context = vm.createContext({ wbTopicTarget: n => 'topic-' + Buffer.from(n).toString('hex'), commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { context.voiceInput = !context.voiceInputDismissed && !!context.composerVoiceInput; },
   composerComputerUseIntercept: () => false,
   cexecSend: () => false,
   window: { WsCapsules: { command: () => null } }, ctext: field, cchips: {},
@@ -36,7 +37,7 @@ const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, com
   Date, Math, Event
 });
 vm.runInContext(require('./composer-note-source.cjs'), context);
-vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + ['composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'sendMessageNow'].map(fn).join('\n') + fn('sendMessage'), context);
+vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + fn('isTopicMention') + fn('addTopicMention') + ['composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'sendMessageNow'].map(fn).join('\n') + fn('sendMessage'), context);
 
 function put(kind, key, anchor, payload) {
   const start = field.value.indexOf(anchor);
@@ -75,4 +76,24 @@ const ticket = context.addTicketMention({ stem: '261120-feat-example', title: 'E
 assert.equal(ticket.payload.anchor, '[ticket:261120-feat-example]');
 assert.equal(ticket.payload.path, 'ready/261120-feat-example.md');
 assert.equal(inserted.length, 2);
+// Topic @ button: one whole-topic capsule per topic, composer focused each click.
+rows.length = 0; inserted.length = 0; focuses = 0;
+const tm = context.addTopicMention({ topic: 'plan', label: 'Plan label' });
+assert.equal(tm.payload.anchor, '[mention:plan]');
+assert.deepEqual(JSON.parse(JSON.stringify(tm.payload.mention)), { topic: 'plan', text: 'Plan label' });
+assert.equal(tm.payload.wbTopic, 'topic-706c616e');
+rows.push(tm);
+const again = context.addTopicMention({ topic: 'plan', label: 'Plan label' });
+assert.equal(again, tm, 'repeat click reuses the capsule');
+assert.equal(inserted.length, 1, 'no duplicate capsule');
+assert.equal(focuses, 2, 'composer focused on every click');
+context.addTopicMention({ topic: 'other', label: 'Other' });
+assert.equal(inserted.length, 2, 'a different topic still inserts');
+assert.equal(context.addTopicMention({ topic: '' }), null);
+// Legacy chip fallback dedupes by topic too.
+context.inlineEditor = () => null;
+context.bmentions.length = 0;
+context.addTopicMention({ topic: 'plan', label: 'Plan label' });
+context.addTopicMention({ topic: 'plan', label: 'Plan label' });
+assert.deepEqual(JSON.parse(JSON.stringify(context.bmentions)), [{ topic: 'plan', text: 'Plan label' }]);
 console.log('composer inline: ordered T0 send fields, answer-only empty text, panel/ticket helper metadata passed');

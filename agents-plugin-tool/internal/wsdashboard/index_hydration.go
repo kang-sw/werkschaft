@@ -68,7 +68,7 @@ func (x *Index) deferListed(reg Registration, stamp wsstate.DirStamp, sweep *Ref
 	if old != nil {
 		next.Rev = old.session.Rev + 1
 	}
-	x.sessions[id] = &indexEntry{raw: reg.clone(), session: next, retry: true, pendingHydration: true, observedStamp: stamp, persistPending: true}
+	x.putEntryLocked(id, &indexEntry{raw: reg.clone(), session: next, retry: true, pendingHydration: true, observedStamp: stamp, persistPending: true})
 	delete(x.readErrors, id)
 	if state, ok := x.registrations[id]; ok {
 		state.removed, state.changed = nil, false

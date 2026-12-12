@@ -193,6 +193,7 @@
   "entry.whiteboard.reply.about": "Domanda a cui risponde questa risposta",
   "entry.whiteboard.reply.cut": "Risposta troncata qui — apri la voce della lavagna per il testo completo",
   "entry.whiteboard.topic": "Argomento",
+  "entry.whiteboard.topic.mention": "Menziona questo argomento nel messaggio",
   "entry.whiteboard.truncated": "Alcune modifiche o valori sono stati omessi da questa proiezione salvata.",
   "entry.whiteboard.unavailable": "Dettagli non disponibili o non supportati. Testo salvato:",
   "file.copied": "Copiato.",
@@ -7977,5 +7978,13 @@
   "js.camera.recovery.keep": "Mantieni",
   "js.camera.recovery.edit": "Modifica",
   "js.camera.recovery.discard": "Scarta",
-  "js.camera.recovery.discard.title": "Tieni premuto per scartare questa versione"
+  "js.camera.recovery.discard.title": "Tieni premuto per scartare questa versione",
+  "wb.topic.reply.placeholder": "Rispondi a questo argomento…",
+  "wb.topic.reply.title": "Scrivi una risposta o una nota per questo argomento",
+  "js.wb.treply.apply": "Applica",
+  "js.wb.treply.apply.title": "Prepara nota e comprimi (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Invia",
+  "js.wb.treply.send.title": "Invia ora (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Cancella bozza",
+  "js.wb.treply.draft.badge": "Bozza"
 }

@@ -14,6 +14,7 @@
     // End the field's voice take and popup providers with their session.
     // The next selection creates a fresh editor on demand.
     if (boardPopup) boardPopup.reset();
+    if (window.WsTopicReply) window.WsTopicReply.reset();
     if (mbtn) mbtn.remove();
     mbtn = mnote = mimgs = mpend = null;
     mcomposing = false;
@@ -259,6 +260,85 @@
   }
   // Board triggers share the same rich editor hooks as selection comments.
   if (window.BoardPopupComposer) ensureBoardPopup();
+  function ensureTopicReply() {
+    if (!window.WsTopicReply || typeof window.WsTopicReply.setHooks !== "function") return;
+    window.WsTopicReply.setHooks({
+      t: wsT,
+      attachEditor: function (ta, target, api) {
+        var input = window.WsInput && window.WsInput.attach(ta, {
+          keymap: "newline-only", voice: false,
+          features: { markdown: true, capsules: true, mentions: true, topics: true, slash: true,
+            imagePaste: true, longPaste: false, listContinuation: true, bangMode: false, autoGrow: true },
+          providers: { files: rid ? fileCandidates : null, topics: capsuleTopics,
+            commands: rid ? function (q, done) { done(commandRows(hostCommandList(), q)); } : null },
+          preformattedCommands: true, renderCommand: commandRow, slashMax: 500,
+          mentionLabel: wsT("js.mention.label"), slashLabel: wsT("js.cmd.label")
+        });
+        if (!input && window.WsCapsules) window.WsCapsules.topicPicker(ta, capsuleTopics);
+        function paste(e) { pasteImages(e, ta); }
+        function change() { api.onChange(); }
+        ta.addEventListener("paste", paste);
+        ta.addEventListener("input", change);
+        return {
+          el: ta,
+          getMentions: function () { return input ? input.getMentions() : []; },
+          setMentions: function (v) { if (input) input.setMentions(v); },
+          getValue: function () { return ta.value; },
+          setValue: function (v) { if (input) input.setValue(v); else ta.value = v; },
+          focus: function () { if (input && input.focus) input.focus(); else ta.focus(); },
+          snapshotCapsules: function () { return ta.wsc ? ta.wsc.snapshot() : []; },
+          restoreCapsules: function (v) { if (ta.wsc) ta.wsc.restore(v); },
+          destroy: function () {
+            ta.removeEventListener("paste", paste);
+            ta.removeEventListener("input", change);
+            if (input) input.destroy();
+          }
+        };
+      },
+      attachVoice: function (ta, button, cb) {
+        if (!window.WsVoiceInput || !window.WsVoiceInput.attachField) return null;
+        return window.WsVoiceInput.attachField(ta, {
+          button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
+          onVoiceCommitted: function (text) {
+            cb.onTranscript({ text: text });
+            if (cb.target && cb.target.key && window.WsBoardNotes) {
+              window.WsBoardNotes.setVoiceInput(cb.target.key, true);
+            }
+            noteVoiceInputCommitted();
+          }
+        });
+      },
+      renderImages: function (container) {
+        mimgs = container;
+        imgRenderSignature = "";
+        renderImgs();
+      },
+      onDropFiles: function (e, ta, checkOnly) {
+        var files = imageFiles(e.dataTransfer);
+        if (!files.length) return false;
+        if (!checkOnly) addFiles(files, ta);
+        return true;
+      },
+      onSendAndSteer: function () { sendAndSteerAll(); },
+      onVoiceInputChange: function () { recomputeVoiceInput(); },
+      onOpen: function () {
+        imgRenderSignature = "";
+        renderImgs();
+        if (window.WsBoardNotes) window.WsBoardNotes.syncPills(doc);
+      },
+      onClose: function () {
+        if (!boardPopup || !boardPopup.isOpen()) mimgs = null;
+        recomputeVoiceInput();
+        renderImgs();
+        if (deferred && !editing()) {
+          var next = deferred;
+          deferred = null;
+          swap("board", next.hash, next.html, true);
+        }
+      }
+    });
+  }
+  if (window.WsTopicReply) ensureTopicReply();
   doc.addEventListener("wb:note-change", function (e) {
     syncChips(e.target);
     syncMarkers();
@@ -439,6 +519,10 @@
     if (boardPopup && boardPopup.isOpen()) {
       boardPopup.cancelVoice({ discardLast: true });
       boardPopup.apply();
+    }
+    if (window.WsTopicReply && window.WsTopicReply.isOpen()) {
+      window.WsTopicReply.cancelVoice({ discardLast: true });
+      window.WsTopicReply.apply();
     }
   }
   function hideSelectionActionOnOutside(e) {

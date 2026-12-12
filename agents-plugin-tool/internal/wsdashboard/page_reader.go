@@ -587,7 +587,7 @@ func (r pageReader) indexStamp() (string, bool) {
 		r.badgeSnapshot()
 		fmt.Fprintf(h, "badges:%d/", r.badges.revision())
 	}
-	for _, s := range r.index.Sessions() {
+	for s := range r.index.sessionRows() {
 		if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 			continue
 		}
@@ -628,7 +628,7 @@ func (r pageReader) history(replyID, before string, n int) (ConversationView, ws
 func (r pageReader) indexView() IndexView {
 	var inputs []indexInput
 	if r.index != nil {
-		for _, s := range r.index.Sessions() {
+		for s := range r.index.sessionRows() {
 			if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 				continue
 			}

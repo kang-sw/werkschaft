@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -359,7 +358,7 @@ func (act *activityState) setPhase(phase string, at int64) {
 // retain keeps every running agent (up to RunningAgentCap, least recently
 // updated dropped first) and the FinishedAgentCap most recently finished.
 func (st *State) retain() {
-	var identities []Agent
+	identities := make([]Agent, 0, len(st.agents))
 	for _, a := range st.agents {
 		identities = append(identities, Agent{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind})
 		if a.kind == AgentKindPi && a.replyID != "" {
@@ -375,7 +374,7 @@ func (st *State) retain() {
 		}
 		st.spawnAliases[identities[i].ID] = identities[j].ID
 	}
-	groups := map[string][]*agentState{}
+	groups := make(map[string][]*agentState, len(st.agents))
 	for _, a := range st.agents {
 		id := a.id
 		if target := st.spawnAliases[id]; st.agents[target] != nil {
@@ -389,7 +388,7 @@ func (st *State) retain() {
 		}
 		return id
 	}
-	protected := map[string]bool{}
+	protected := make(map[string]bool, len(groups))
 	for id := range groups {
 		a := st.agents[id]
 		if a.status == StatusRunning || a.bgTasks > 0 || a.holding || a.alive {
@@ -400,8 +399,10 @@ func (st *State) retain() {
 	for id := range protected {
 		seeds = append(seeds, id)
 	}
+	visited := make(map[string]bool, len(groups))
 	for _, start := range seeds {
-		visited := map[string]bool{start: true}
+		clear(visited)
+		visited[start] = true
 		cur := start
 		for {
 			a := st.agents[cur]
@@ -436,7 +437,7 @@ func (st *State) retain() {
 				delete(st.agents, producer.id)
 			}
 			if a.status != StatusRunning {
-				st.evicted = append(st.evicted, a.id)
+				st.pushEvicted(a.id)
 			}
 		}
 	}
@@ -452,13 +453,11 @@ func (st *State) retain() {
 		}
 		return a.id < b.id
 	})
-	if over := len(st.evicted) - evictedCap; over > 0 {
-		st.evicted = slices.Delete(st.evicted, 0, over)
-	}
+	st.trimEvicted()
 	// Alias tombstones have the same bounded lifetime as ordinary evictions.
 	for _, identities := range []map[string]string{st.spawnAliases, st.spawnReplies} {
 		for alias, target := range identities {
-			if st.agents[target] == nil && !slices.Contains(st.evicted, target) {
+			if st.agents[target] == nil && !st.isEvicted(target) {
 				delete(identities, alias)
 			}
 		}
@@ -519,7 +518,7 @@ func (st *State) SeedFinished(prev Snapshot) {
 			a.counted[batchKey(b)] = true
 		}
 		st.agents[a.id] = a
-		st.evicted = slices.DeleteFunc(st.evicted, func(e string) bool { return e == a.id })
+		st.unmarkEvicted(a.id)
 	}
 	st.retain()
 }

@@ -193,6 +193,7 @@
   "entry.whiteboard.reply.about": "この返信が答えている質問",
   "entry.whiteboard.reply.cut": "返信はここで省略されています — 全文はボードの項目で確認してください",
   "entry.whiteboard.topic": "トピック",
+  "entry.whiteboard.topic.mention": "このトピックをメッセージでメンション",
   "entry.whiteboard.truncated": "この保存済みの表示では一部の変更または値が省略されています。",
   "entry.whiteboard.unavailable": "詳細は利用できないか未対応です。保存されたテキスト:",
   "file.copied": "コピーしました。",
@@ -7977,5 +7978,13 @@
   "js.camera.recovery.keep": "保持",
   "js.camera.recovery.edit": "編集",
   "js.camera.recovery.discard": "破棄",
-  "js.camera.recovery.discard.title": "長押しでこのバージョンを破棄"
+  "js.camera.recovery.discard.title": "長押しでこのバージョンを破棄",
+  "wb.topic.reply.placeholder": "このトピックに返信またはメモを入力…",
+  "wb.topic.reply.title": "このトピックに返信またはメモを書く",
+  "js.wb.treply.apply": "適用",
+  "js.wb.treply.apply.title": "メモを保存して閉じる (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "送信",
+  "js.wb.treply.send.title": "すぐに送信 (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "下書きをクリア",
+  "js.wb.treply.draft.badge": "下書き"
 }

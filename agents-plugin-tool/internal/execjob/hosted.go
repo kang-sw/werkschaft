@@ -60,7 +60,9 @@ type Hosted struct {
 	retry    *time.Timer
 	// quit closes with Close: it ends the retried holder stops
 	// (retryRetire).
-	quit chan struct{}
+	quit         chan struct{}
+	replayCtx    context.Context
+	cancelReplay context.CancelFunc
 	// ownerFences are the conversations whose new jobs are refused (a close
 	// in progress); rootFences the worktrees being released, removed or
 	// acquired, each with its live fences. Both under mu.
@@ -81,6 +83,9 @@ type tombstone struct {
 // HostedOptions configures Hosted. Holders, Store and Sessions are
 // required.
 type HostedOptions struct {
+	// Resident history policy overrides; zero selects the defaults.
+	MaxResidentBytes                 int64
+	MaxHistoryJobs, MinOwnerRetained int
 	// LockBinary is the native controller executable. LockRoot and
 	// LockProfileFile optionally isolate the shared lock root and lane profile.
 	// Locks is a display-only projection; the holder owns the controller.
@@ -146,6 +151,10 @@ type hostedJob struct {
 	// lastSeq is the last holder record taken: a replay after a daemon
 	// restart starts from the ring's first record again.
 	lastSeq uint64
+	// Restored Core jobs accept records only from their recovery attachment.
+	recovering      bool
+	recoveryStarted bool
+	recoveryExit    *wsholder.Event
 	// stdinOpen: the job's stdin takes exec.write. writeMu orders the
 	// writes, so an eof closes it only once its holder took the eof.
 	stdinOpen bool
@@ -220,6 +229,15 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.Holders == nil || opts.Store == nil || opts.Sessions == nil {
 		return nil, errors.New("hosted exec needs holders, a store, and sessions")
 	}
+	if opts.MaxResidentBytes <= 0 {
+		opts.MaxResidentBytes = HostedMaxResidentBytes
+	}
+	if opts.MaxHistoryJobs <= 0 {
+		opts.MaxHistoryJobs = HostedMaxHistoryJobs
+	}
+	if opts.MinOwnerRetained <= 0 {
+		opts.MinOwnerRetained = HostedMinOwnerRetained
+	}
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
@@ -255,6 +273,10 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 			// stdin waits for the live holder's report (Start, or a later
 			// write): the row does not record an eof exec.write sent.
 			h.byHolder[row.HolderID] = j
+			_, recovery := opts.Holders.(interface {
+				ReplayRestored(context.Context, string) error
+			})
+			j.recovering = recovery && strings.HasPrefix(row.HolderID, "gc-")
 			j.stdinUnknown = !row.Legacy
 		}
 		if !row.Terminal() && row.RealRoot == "" && row.RealCwd == "" {
@@ -270,6 +292,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	}); ok {
 		registrar.SetDomainSurvivors(h.LockSurvivors)
 	}
+	h.replayCtx, h.cancelReplay = context.WithCancel(context.Background())
 	h.syncRemoteCleanupProofs()
 	return h, nil
 }
@@ -396,12 +419,12 @@ func (h *Hosted) Start() {
 	}
 	h.mu.Lock()
 	var gone []*hostedJob
-	var replay []string
+	var replay []*hostedJob
 	for _, j := range h.jobs {
 		switch {
 		case j.row.Terminal():
 		case live[j.row.HolderID]:
-			replay = append(replay, j.row.HolderID)
+			replay = append(replay, j)
 		default:
 			gone = append(gone, j)
 		}
@@ -409,13 +432,15 @@ func (h *Hosted) Start() {
 	h.started = true
 	h.mu.Unlock()
 	// A holder the manager attached before this sink took events replays
-	// its ring now; records already taken are skipped by sequence.
-	for _, id := range replay {
-		if err := h.opts.Holders.Replay(id); err != nil {
-			h.logf("replay holder %s: %v", id, err)
+	// its ring now. Core recovery uses a fresh attachment and waits until
+	// the ordered sink has drained its replay fence before settling exits.
+	var unsettled []*hostedJob
+	for _, j := range replay {
+		if err := h.replayHolder(j.row.HolderID); err != nil {
+			h.logf("replay holder %s: %v", j.row.HolderID, err)
+			unsettled = append(unsettled, j)
 		}
 	}
-	var unsettled []*hostedJob
 	for _, j := range gone {
 		if !h.endFromExitCopy(j, settleLost) {
 			h.logf("job %s: its holder is not listed and the holder census is incomplete; it stays running until a complete scan", j.row.ID)
@@ -427,10 +452,10 @@ func (h *Hosted) Start() {
 	}
 	h.sweepExitCopies()
 	h.deliverPending()
+	h.pruneBeforeAdmit()
 }
 
-// reconcileUnlisted settles the running jobs Start found no holder for
-// under an incomplete scan, once a scan reads every holder: a job whose
+// reconcileUnlisted retries missing holders and failed output recovery. A job whose
 // holder is listed then replays it, and one whose holder is gone ends with
 // its exit copy's status (lost without one). The jobs stay running, and
 // fenced, until then. Close ends the retries.
@@ -460,6 +485,7 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 		for _, info := range listing.Holders {
 			live[info.ID] = info
 		}
+		var unsettled []*hostedJob
 		for _, j := range jobs {
 			if h.quitting() {
 				return
@@ -476,14 +502,19 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			switch {
 			case ended:
 			case live[holder].ID != "":
-				if err := h.opts.Holders.Replay(holder); err != nil {
+				if err := h.replayHolder(holder); err != nil {
 					h.logf("replay holder %s: %v", holder, err)
+					unsettled = append(unsettled, j)
 				}
 			default:
 				h.endFromExitCopy(j, true)
 			}
 		}
-		return
+		if len(unsettled) == 0 {
+			return
+		}
+		jobs = unsettled
+		delay = min(delay*2, h.opts.RetireRetryMax)
 	}
 }
 
@@ -544,13 +575,20 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 			j.row.State = HostedStopped
 		}
 		j.row.ExitCode, j.row.Signal = exit.ExitCode, exit.Signal
-		if exit.ExitCode == nil && exit.Signal == nil {
+		if exit.Reason == "launch_failed" {
+			// No process ever ran: the launch failure is the job's story, and
+			// its error stands even when the exit carries no code.
+			j.row.Error = launchFailedError(exit.Detail)
+		} else if exit.ExitCode == nil && exit.Signal == nil {
 			j.row.Error = "the job's holder ended (" + exit.Reason + ") with no exit status"
 		}
 	} else {
 		j.row.State = HostedLost
 		j.row.Error = "exec job worker is no longer active: its holder is gone and left no exit status"
 	}
+	// A complete census can settle a vanished Core generation even when
+	// recovery never attached. No subsequent exit callback must remain gated.
+	j.recovering, j.recoveryStarted, j.recoveryExit = false, false, nil
 	h.endLocked(j)
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
@@ -580,6 +618,9 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 		h.logf("holder %s ended: job %s runs under holder %q, so it stays", desc.ID, execID, current)
 		return
 	}
+	if j != nil {
+		h.removeScriptLocked(j)
+	}
 	if b := h.byHolder[desc.ID]; b != nil && b.row.ID == execID {
 		delete(h.byHolder, desc.ID)
 	}
@@ -600,6 +641,16 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 	// the delete removes it once it succeeds (forget).
 }
 
+// launchFailedError explains a child whose launch failed: the holder never
+// started the process, so the exit's -1 code is not a process exit. The
+// holder records the starter's error as the exit's optional Detail.
+func launchFailedError(detail string) string {
+	if detail != "" {
+		return "launch failed: " + detail
+	}
+	return "launch failed"
+}
+
 // endFromExit ends running job j with the status its holder's exit.json
 // kept.
 func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
@@ -613,7 +664,12 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 		j.row.State = HostedStopped
 	}
 	j.row.ExitCode, j.row.Signal = exit.ExitCode, exit.Signal
-	if exit.ExitCode == nil && exit.Signal == nil && !j.stopping {
+	if exit.Reason == "launch_failed" {
+		// No process ever ran: the launch failure is the job's story, and its
+		// error stands even when the exit carries no code; the generic lost
+		// status below must not replace it.
+		j.row.Error = launchFailedError(exit.Detail)
+	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping {
 		j.row.State, j.row.Error = HostedLost, "exec job worker is no longer active: its holder ended ("+exit.Reason+") with no exit status"
 	}
 	h.endLocked(j)
@@ -634,6 +690,34 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	if j == nil {
 		h.mu.Unlock()
 		return
+	}
+	if j.recovering {
+		switch ev.Event {
+		case "exec_replay_begin":
+			// A retry may replay records already accepted by an earlier
+			// recovery attempt. Keep lastSeq so those bytes are not appended twice.
+			j.recoveryStarted = true
+		case "exec_replay_done":
+			j.recovering = false
+			exit := j.recoveryExit
+			j.recoveryExit = nil
+			h.mu.Unlock()
+			if exit != nil {
+				h.HolderEvent(id, *exit)
+			}
+			return
+		case "exit":
+			if j.recoveryStarted {
+				copy := ev
+				j.recoveryExit = &copy
+			}
+			h.mu.Unlock()
+			return
+		}
+		if !j.recoveryStarted {
+			h.mu.Unlock()
+			return
+		}
 	}
 	if ev.Event != "output" && ev.Event != "exit" {
 		h.mu.Unlock()
@@ -679,6 +763,11 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		j.row.State = HostedStopped
 	}
 	j.row.ExitCode, j.row.Signal = ev.ExitCode, ev.Signal
+	if ev.Reason == "launch_failed" {
+		// No process ever ran: keep the launch failure's story in the row's
+		// error even though the exit carries an (invalid) -1 code.
+		j.row.Error = launchFailedError(ev.Detail)
+	}
 	h.endLocked(j)
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
@@ -688,13 +777,29 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	h.noticeStopped(j)
 	// The process ended; its holder stays until stopped, and its stop takes
 	// the rest of the job's process group with it.
-	h.goBackground(func() { h.stopHolder(id) })
+	h.goBackground(func() { h.stopJobHolder(j, id) })
 }
 
 func (h *Hosted) stopHolder(id string) {
-	if err := h.opts.Holders.Stop(id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	h.mu.Lock()
+	j := h.byHolder[id]
+	h.mu.Unlock()
+	h.stopJobHolder(j, id)
+}
+
+// Keep the job reference across Stop: its OnExit callback may remove byHolder
+// before Stop returns. A retained script still belongs to this job afterwards.
+func (h *Hosted) stopJobHolder(j *hostedJob, id string) {
+	if err := h.opts.Holders.Stop(id); err != nil &&
+		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 		h.logf("stop holder %s: %v", id, err)
+		return
 	}
+	h.mu.Lock()
+	if j != nil {
+		h.removeScriptLocked(j)
+	}
+	h.mu.Unlock()
 }
 
 // retireHolder stops holder, launched for job j after j ended, and once
@@ -710,7 +815,9 @@ func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 		}
 		h.mu.Lock()
 		j.holderPinned = false
+		h.removeScriptLocked(j)
 		h.mu.Unlock()
+		h.pruneBeforeAdmit()
 	}
 	if err := h.stopGone(holder); err != nil {
 		h.logf("stop holder %s of ended job %s: %v; the job's id stays reserved while the stop is retried", holder, j.row.ID, err)
@@ -732,6 +839,7 @@ func (h *Hosted) retireOld(execID, holder string) {
 			delete(h.retiring, execID)
 		}
 		h.mu.Unlock()
+		h.pruneBeforeAdmit()
 	}
 	if err := h.stopGone(holder); err != nil {
 		h.logf("stop exec holder %s: %v; exec id %s stays reserved while the stop is retried", holder, err, execID)
@@ -800,10 +908,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	}
 	h.settleProbeLocked(j)
 	h.settleLockOutcomeLocked(j)
-	if j.scriptPath != "" {
-		_ = os.Remove(j.scriptPath)
-		j.scriptPath = ""
-	}
+	h.removeScriptLocked(j)
 	j.row.EndedAt = h.opts.Now().UnixMilli()
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).
@@ -858,8 +963,12 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveMu.Lock()
 	var finish *LockFinish
 	publishCleanup := false
+	prune := false
 	defer func() {
 		j.saveMu.Unlock()
+		if prune {
+			h.pruneBeforeAdmit()
+		}
 		if publishCleanup {
 			h.runningChanged()
 		}
@@ -898,6 +1007,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 			h.removeExitCopy(row.ID)
 		}
 	}
+	prune = row.Terminal()
 	return nil
 }
 
@@ -1149,6 +1259,9 @@ func (h *Hosted) Close() error {
 	h.closeOnce.Do(func() {
 		h.mu.Lock()
 		close(h.quit)
+		if h.cancelReplay != nil {
+			h.cancelReplay()
+		}
 		h.closed = true
 		if h.retry != nil {
 			h.retry.Stop()

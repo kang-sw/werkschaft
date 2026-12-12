@@ -7,8 +7,8 @@
 const path = require('node:path');
 const { STDERR_TAIL } = require('./diagnostics.cjs');
 
-// Go may wait DefaultStartWait + 2*(SuccessorLockWait + startWait) (420s); allow diagnostics to exit.
-const STARTER_TIMEOUT_MS = 425 * 1000;
+// Go may wait DefaultStartWait + 2*(SuccessorLockWait + startWait) (735s with the explicit 90s startWait below); allow diagnostics to exit.
+const STARTER_TIMEOUT_MS = 740 * 1000;
 const DRAIN_MS = 500;
 const BREAKAWAY_SIGNAL = 'WS_DAEMON_BREAKAWAY_DENIED=5';
 

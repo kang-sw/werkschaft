@@ -47,6 +47,7 @@ func overviewFixture(t *testing.T) (*Daemon, *overviewSource, *overviewHost) {
 	host := &overviewHost{records: map[string]AgentRecordSnapshot{}}
 	x := NewIndex(IndexOptions{Now: func() time.Time { return testNow }})
 	x.sessions["owner"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "owner", Project: "/project"}}}
+	x.publishRowsForTest()
 	d := &Daemon{dir: t.TempDir(), source: agentSessions{inner: src}, agents: host, index: x, snapshots: &SnapshotCache{}}
 	return d, src, host
 }
@@ -141,6 +142,7 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 		"nested":      {Label: "Nested", Status: "running", Parent: &AgentRecordParent{ReplyID: "run"}},
 	}
 	d.index.sessions["nested"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "nested"}}}
+	d.index.publishRowsForTest()
 	owner := wslive.Snapshot{Agents: []wslive.Agent{
 		{ReplyID: "run", Status: "running", StartedAt: 100, TurnStartedAt: 200, Activity: wslive.Activity{Phase: "tool", Caption: "Editing", Batches: []wslive.BatchView{{Running: &wslive.RunningView{ToolName: "apply_patch"}}}}, ContextTokens: 250, ContextWindow: 1000, Compactions: 3, CompactOrigin: "auto", BackgroundTasks: 2},
 		{ID: "pi:holding", ReplyID: "retained-alias", Status: "done", Holding: true, Alive: true},

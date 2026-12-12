@@ -193,6 +193,7 @@
   "entry.whiteboard.reply.about": "此回复所回答的问题",
   "entry.whiteboard.reply.cut": "回复在此处被截断 — 完整内容请查看白板条目",
   "entry.whiteboard.topic": "主题",
+  "entry.whiteboard.topic.mention": "在消息中提及此主题",
   "entry.whiteboard.truncated": "此已保存的投影中省略了部分更改或值。",
   "entry.whiteboard.unavailable": "详情不可用或不受支持。已保存的文本：",
   "file.copied": "已复制。",
@@ -7977,5 +7978,13 @@
   "js.camera.recovery.keep": "保留",
   "js.camera.recovery.edit": "编辑",
   "js.camera.recovery.discard": "丢弃",
-  "js.camera.recovery.discard.title": "按住以丢弃此版本"
+  "js.camera.recovery.discard.title": "按住以丢弃此版本",
+  "wb.topic.reply.placeholder": "回复此话题或添加备注…",
+  "wb.topic.reply.title": "为此话题编写回复或备注",
+  "js.wb.treply.apply": "应用",
+  "js.wb.treply.apply.title": "暂存备注并收起 (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "发送",
+  "js.wb.treply.send.title": "立即发送 (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "清空草稿",
+  "js.wb.treply.draft.badge": "草稿"
 }
