@@ -472,7 +472,14 @@
       "registered_at": "2026-12-03T05:41:54Z"
     },
     "261203-research-gotto-hando-computer-use": {
-      "registered_at": "2026-12-03T07:42:48Z"
+      "registered_at": "2026-12-03T07:42:48Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:43:28Z"
+      }
     },
     "261203-research-local-file-indexer-werk-sandbox": {
       "registered_at": "2026-12-03T04:36:03Z"
