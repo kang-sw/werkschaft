@@ -406,6 +406,12 @@ func TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes(t *testing
 	for _, holderGoes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("holder goes %v", holderGoes), func(t *testing.T) {
 			fx := newHostedFixture(t, time.Second)
+			// Retention orders millisecond timestamps, then IDs. Advance a
+			// logical clock so later quick jobs cannot tie the stopped job's
+			// age and make this test depend on random ID ordering.
+			var ticks atomic.Int64
+			ticks.Store(time.Now().UnixMilli())
+			fx.h.opts.Now = func() time.Time { return time.UnixMilli(ticks.Add(1)) }
 			fx.h.opts.MaxHistoryJobs = HostedMaxJobs - 1
 			entered, release := make(chan struct{}, 1), make(chan struct{})
 			fx.holders.mu.Lock()

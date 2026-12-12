@@ -419,7 +419,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		// The terminal Spawn reply is authoritative even if its live event
 		// has not arrived (or the daemon reconnects before it does).
 		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail})
-		h.goBackground(func() { h.stopHolder(holder) })
+		h.goBackground(func() { h.stopJobHolder(j, holder) })
 	}
 	h.mu.Lock()
 	j.row.PID = st.PID
@@ -613,7 +613,7 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 		}
 		h.mu.Unlock()
 		if holder != "" {
-			h.goBackground(func() { h.stopHolder(holder) })
+			h.goBackground(func() { h.stopJobHolder(j, holder) })
 		}
 		return h.view(j, OutcomeDone), cause
 	}

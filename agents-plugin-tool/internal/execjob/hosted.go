@@ -597,6 +597,9 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 		h.logf("holder %s ended: job %s runs under holder %q, so it stays", desc.ID, execID, current)
 		return
 	}
+	if j != nil {
+		h.removeScriptLocked(j)
+	}
 	if b := h.byHolder[desc.ID]; b != nil && b.row.ID == execID {
 		delete(h.byHolder, desc.ID)
 	}
@@ -725,17 +728,26 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	h.noticeStopped(j)
 	// The process ended; its holder stays until stopped, and its stop takes
 	// the rest of the job's process group with it.
-	h.goBackground(func() { h.stopHolder(id) })
+	h.goBackground(func() { h.stopJobHolder(j, id) })
 }
 
 func (h *Hosted) stopHolder(id string) {
+	h.mu.Lock()
+	j := h.byHolder[id]
+	h.mu.Unlock()
+	h.stopJobHolder(j, id)
+}
+
+// Keep the job reference across Stop: its OnExit callback may remove byHolder
+// before Stop returns. A retained script still belongs to this job afterwards.
+func (h *Hosted) stopJobHolder(j *hostedJob, id string) {
 	if err := h.opts.Holders.Stop(id); err != nil &&
 		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 		h.logf("stop holder %s: %v", id, err)
 		return
 	}
 	h.mu.Lock()
-	if j := h.byHolder[id]; j != nil {
+	if j != nil {
 		h.removeScriptLocked(j)
 	}
 	h.mu.Unlock()

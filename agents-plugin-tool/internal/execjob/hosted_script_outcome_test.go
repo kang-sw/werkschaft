@@ -2,9 +2,12 @@ package execjob
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -123,49 +126,120 @@ func TestHostedScriptSpawnOutcomes(t *testing.T) {
 }
 
 func TestHostedScriptRemovalFailureRetainsOwnership(t *testing.T) {
-	fx := newHostedFixture(t, time.Hour)
-	t.Cleanup(func() { fx.h.Close() })
-	// A nonempty directory makes Remove fail on every OS without permissions
-	// assumptions (tests may run as root); remove its blocker before the retry.
-	path := filepath.Join(t.TempDir(), "blocked.sh")
-	if err := os.Mkdir(path, 0700); err != nil {
-		t.Fatal(err)
-	}
-	blocker := filepath.Join(path, "open")
-	if err := os.WriteFile(blocker, []byte("block"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	fx.h.mu.Lock()
-	j := &hostedJob{row: HostedJobRow{ID: "script-owner", Owner: "lead", State: HostedExited}, scriptPath: path, out: fx.h.rings.NewJob(), done: make(chan struct{})}
-	fx.h.jobs[j.row.ID] = j
-	fx.h.endLocked(j)
-	tracked := j.scriptPath
-	fx.h.opts.MaxHistoryJobs = 0
-	dropped, _, _ := fx.h.pruneHistoryLocked()
-	fx.h.mu.Unlock()
-	if tracked != path || len(dropped) != 0 {
-		t.Fatalf("failed removal lost cleanup ownership: path=%q dropped=%d", tracked, len(dropped))
-	}
-	if err := os.Remove(blocker); err != nil {
-		t.Fatal(err)
-	}
-	fx.h.mu.Lock()
-	fx.h.removeScriptLocked(j)
-	tracked = j.scriptPath
-	fx.h.mu.Unlock()
-	if tracked != "" {
-		t.Fatalf("successful retry retained path: %q", tracked)
-	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("retry left spill: %v", err)
-	}
-	// Missing already-removed files also release cleanup ownership.
-	fx.h.mu.Lock()
-	j.scriptPath = path
-	fx.h.removeScriptLocked(j)
-	tracked = j.scriptPath
-	fx.h.mu.Unlock()
-	if tracked != "" {
-		t.Fatal("ErrNotExist retained cleanup ownership")
+	for _, durable := range []bool{false, true} {
+		for _, retry := range []string{"retirement", "stop", "prune"} {
+			t.Run(fmt.Sprintf("durable=%v/%s", durable, retry), func(t *testing.T) {
+				fx := newHostedFixture(t, time.Hour)
+				stopEntered, stopRelease := make(chan struct{}), make(chan struct{})
+				releaseStop := sync.OnceFunc(func() { close(stopRelease) })
+				t.Cleanup(func() { releaseStop(); fx.h.Close() })
+				v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := fx.h.scriptPath(v.ID)
+				// A nonempty directory models a transient Windows unlink failure on
+				// every OS, including root-run tests. The blocker stays through OnExit.
+				if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+				blocker := filepath.Join(path, "locked")
+				if err := os.WriteFile(blocker, []byte("block"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				fx.h.mu.Lock()
+				job := fx.h.jobs[v.ID]
+				job.scriptPath = path
+				job.row.Notify = false
+				fx.h.mu.Unlock()
+				var once sync.Once
+				fx.holders.mu.Lock()
+				fx.holders.beforeStop = func(id string) {
+					if id == v.HolderID {
+						once.Do(func() { close(stopEntered); <-stopRelease })
+					}
+				}
+				session := append(json.RawMessage(nil), fx.holders.launched[v.HolderID].Session...)
+				fx.holders.mu.Unlock()
+				fx.holders.exit(v.HolderID, 0)
+				waitExecSignal(t, "retiring holder entered Stop", stopEntered)
+				code := 0
+				desc := wsholder.Descriptor{ID: v.HolderID, Session: session}
+				exit := wsholder.Exit{ExitCode: &code, Reason: "child_exited"}
+				// Mirror the production OnExit wiring, which clears byHolder while the
+				// asynchronous Stop is still in flight, for both legacy and Core exits.
+				if durable {
+					if err := fx.h.HolderGoneDurable(desc, exit); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					fx.h.HolderGone(desc, exit)
+				}
+				fx.h.mu.Lock()
+				mapped := fx.h.byHolder[v.HolderID] != nil
+				tracked := job.scriptPath
+				fx.h.opts.MaxHistoryJobs = 0
+				fx.h.mu.Unlock()
+				if mapped || tracked != path {
+					t.Fatalf("OnExit mapping=%v cleanup=%q", mapped, tracked)
+				}
+				fx.h.pruneBeforeAdmit()
+				fx.h.mu.Lock()
+				retained := fx.h.jobs[v.ID] == job
+				fx.h.mu.Unlock()
+				if !retained {
+					t.Fatal("row pruned while it still owns failed unlink")
+				}
+				if retry == "retirement" {
+					if err := os.Remove(blocker); err != nil {
+						t.Fatal(err)
+					}
+				}
+				releaseStop()
+				// The event has scheduled all background work; no new callbacks can be
+				// admitted by this fixture. Join the full stop callback, not just Stop's
+				// entry, before exercising a later terminal Stop or pruning retry.
+				joined := make(chan struct{})
+				go func() { fx.h.background.Wait(); close(joined) }()
+				waitExecSignal(t, "retiring holder callback joined", joined)
+				if retry != "retirement" {
+					fx.h.mu.Lock()
+					tracked = job.scriptPath
+					fx.h.mu.Unlock()
+					if tracked != path {
+						t.Fatal("failed retirement unlink lost ownership")
+					}
+					if err := os.Remove(blocker); err != nil {
+						t.Fatal(err)
+					}
+					if retry == "stop" {
+						if _, err := fx.h.Stop("lead", v.ID); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						fx.h.pruneBeforeAdmit()
+					}
+				}
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s retry left script: %v", retry, err)
+				}
+				fx.h.mu.Lock()
+				tracked = job.scriptPath
+				fx.h.mu.Unlock()
+				if tracked != "" {
+					t.Fatalf("successful cleanup retained path: %q", tracked)
+				}
+				fx.h.pruneBeforeAdmit()
+				if _, err := fx.h.Get("lead", v.ID); !errors.Is(err, ErrExecEvicted) {
+					t.Fatalf("cleaned row not eligible for pruning: %v", err)
+				}
+				fx.store.mu.Lock()
+				deleted := slices.Contains(fx.store.deleted, v.ID)
+				fx.store.mu.Unlock()
+				if !deleted {
+					t.Fatal("eligible row not durably deleted")
+				}
+			})
+		}
 	}
 }
