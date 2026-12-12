@@ -215,6 +215,10 @@ export function mount(
   let listSeq = 0;
   let previewSeq = 0;
   let pollSeq = 0;
+  let submissionSeq = 0;
+  let pollStopped = false;
+  let pollDelayMs = pollIntervalMs;
+  let renderedSteps = "";
 
   const searchDebouncer = createDebouncer(debounceMs, timers);
 
@@ -498,6 +502,8 @@ export function mount(
   }
 
   function abortInFlight(): void {
+    submissionSeq++;
+    pollSeq++;
     searchDebouncer.cancel();
     clearPollTimer();
     if (listAbort) {
@@ -731,19 +737,25 @@ export function mount(
   }
 
   function renderProgress(): void {
-    const { steps, progressPct } = buildJobSteps(state.job);
+    const { steps, progressPct } = buildJobSteps(
+      pollStopped && state.job ? { ...state.job, status: "failed" } : state.job,
+    );
     progressBarTrack.setAttribute("aria-valuenow", String(progressPct));
     progressBarFill.style.width = `${progressPct}%`;
 
-    clearNode(stepListEl);
-    for (const step of steps) {
-      const li = el(doc, "li", `ci-step ci-step-${step.state}`);
-      li.setAttribute("data-testid", "claude-import-step");
-      li.setAttribute("data-step", step.key);
-      li.setAttribute("data-state", step.state);
-      li.appendChild(el(doc, "span", "ci-step-dot"));
-      li.appendChild(el(doc, "span", "ci-step-label", t(STEP_I18N_KEY[step.key])));
-      stepListEl.appendChild(li);
+    const stepKey = steps.map((step) => step.state).join(",");
+    if (stepKey !== renderedSteps) {
+      renderedSteps = stepKey;
+      clearNode(stepListEl);
+      for (const step of steps) {
+        const li = el(doc, "li", `ci-step ci-step-${step.state}`);
+        li.setAttribute("data-testid", "claude-import-step");
+        li.setAttribute("data-step", step.key);
+        li.setAttribute("data-state", step.state);
+        li.appendChild(el(doc, "span", "ci-step-dot"));
+        li.appendChild(el(doc, "span", "ci-step-label", t(STEP_I18N_KEY[step.key])));
+        stepListEl.appendChild(li);
+      }
     }
 
     cancelNoticeEl.textContent = state.cancelConflict ? t("js.claude_import.cancel_conflict") : "";
@@ -763,9 +775,9 @@ export function mount(
     const nonCancellableStep =
       state.job?.step === "create_session" || state.job?.step === "done";
 
-    progressBackBtn.hidden = !failedOrCancelled;
+    progressBackBtn.hidden = !failedOrCancelled && !pollStopped;
     jobRetryBtn.hidden = !failedOrCancelled;
-    jobCancelBtn.hidden = failedOrCancelled;
+    jobCancelBtn.hidden = failedOrCancelled || pollStopped;
     jobCancelBtn.disabled = state.cancelPending || state.cancelConflict || nonCancellableStep;
     jobCancelBtn.textContent = state.cancelPending
       ? t("js.claude_import.cancelling")
@@ -1012,7 +1024,7 @@ export function mount(
 
   function scheduleNextPoll(): void {
     clearPollTimer();
-    if (!state.open || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
+    if (!state.open || pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
       return;
     }
     if (doc.hidden) {
@@ -1023,11 +1035,11 @@ export function mount(
       pollScheduled = false;
       pollTimer = null;
       void pollJob();
-    }, pollIntervalMs);
+    }, pollDelayMs);
   }
 
   async function pollJob(): Promise<void> {
-    if (!state.open || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
+    if (!state.open || pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
       return;
     }
     if (doc.hidden) {
@@ -1052,12 +1064,19 @@ export function mount(
       }
       if (!resp.ok) {
         state.jobPollError = parseApiError(resp.status, text, t("js.claude_import.job_failed"));
+        if (resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429) {
+          pollStopped = true;
+          clearPollTimer();
+        } else {
+          pollDelayMs = Math.min(15000, pollDelayMs * 2);
+        }
         renderProgress();
         scheduleNextPoll();
         return;
       }
       const nextJob = JSON.parse(text) as ClaudeImportJobResponse;
       state.jobPollError = "";
+      pollDelayMs = pollIntervalMs;
       state.job = nextJob;
       if (nextJob.status === "done") {
         clearPollTimer();
@@ -1077,6 +1096,7 @@ export function mount(
         return;
       }
       state.jobPollError = err instanceof Error ? err.message : String(err);
+      pollDelayMs = Math.min(15000, pollDelayMs * 2);
       renderProgress();
       scheduleNextPoll();
     }
@@ -1086,6 +1106,9 @@ export function mount(
     if (!state.open || !state.detail || !state.selection || state.postPending) {
       return;
     }
+    const submission = ++submissionSeq;
+    pollStopped = false;
+    pollDelayMs = pollIntervalMs;
     state.postPending = true;
     state.postError = "";
     state.cancelPending = false;
@@ -1102,7 +1125,7 @@ export function mount(
         body: JSON.stringify(payload),
       });
       const text = await resp.text();
-      if (!state.open) {
+      if (!state.open || submission !== submissionSeq) {
         return;
       }
       state.postPending = false;
@@ -1123,7 +1146,7 @@ export function mount(
       renderAll();
       scheduleNextPoll();
     } catch (err) {
-      if (!state.open) {
+      if (!state.open || submission !== submissionSeq) {
         return;
       }
       state.postPending = false;
@@ -1152,22 +1175,10 @@ export function mount(
       state.cancelPending = false;
       if (resp.status === 409) {
         state.cancelConflict = true;
-        try {
-          const parsed = JSON.parse(text) as Partial<ClaudeImportJobResponse>;
-          if (parsed.step) {
-            state.job = {
-              ...state.job,
-              status: parsed.status ?? state.job.status,
-              step: parsed.step,
-            };
-          }
-        } catch {
-          // Ignore non-JSON 409 body; keep polling current job.
-        }
+        // Conflict bodies contain only partial status; fetch the full result.
+        clearPollTimer();
         renderProgress();
-        if (!isJobTerminal(state.job.status) && !pollScheduled) {
-          scheduleNextPoll();
-        }
+        await pollJob();
         return;
       }
       if (resp.ok) {
@@ -1196,6 +1207,8 @@ export function mount(
     abortInFlight();
     const active = doc.activeElement as HTMLElement | null;
     previousFocus = active && typeof active.focus === "function" ? active : null;
+    pollStopped = false;
+    pollDelayMs = pollIntervalMs;
     state.open = true;
     state.view = "picker";
     state.detail = detail;
@@ -1253,7 +1266,7 @@ export function mount(
   }
 
   function onVisibilityChange(): void {
-    if (!state.open || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
+    if (!state.open || pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
       return;
     }
     if (doc.hidden) {

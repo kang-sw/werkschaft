@@ -198,13 +198,17 @@ class FakeDocument {
 interface FakeTimers extends TimerLike {
   flushAll(): void;
   count(): number;
+  delays: number[];
 }
 
 function makeFakeTimers(): FakeTimers {
   let nextId = 1;
   const tasks = new Map<number, () => void>();
+  const delays: number[] = [];
   return {
-    setTimeout(fn: () => void) {
+    delays,
+    setTimeout(fn: () => void, ms: number) {
+      delays.push(ms);
       const id = nextId++;
       tasks.set(id, fn);
       return id;
@@ -235,7 +239,7 @@ function jsonResp(status: number, body: unknown): Response {
 }
 
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 12; i++) {
     await Promise.resolve();
   }
 }
@@ -611,8 +615,8 @@ test("DELETE cancel handles 409 conflict by showing notice and continuing to pol
       pollCount += 1;
       return jsonResp(200, {
         job_id: "job-cancel",
-        status: "done",
-        step: "done",
+        status: pollCount === 1 ? "running" : "done",
+        step: pollCount === 1 ? "create_session" : "done",
         progress_pct: 100,
         session_id: "sess-after-409",
         session_url: "/s/sess-after-409",
@@ -643,7 +647,7 @@ test("DELETE cancel handles 409 conflict by showing notice and continuing to pol
 
   timers.flushAll();
   await flushMicrotasks();
-  assert.equal(pollCount, 1);
+  assert.equal(pollCount, 2);
   assert.equal(doc.body.querySelector('[data-testid="claude-import-done-view"]')!.hidden, false);
 
   // Case 2: 200 cancel stops polling and reveals Retry & Back.
@@ -659,4 +663,140 @@ test("DELETE cancel handles 409 conflict by showing notice and continuing to pol
   assert.equal(doc.body.querySelector('[data-testid="claude-import-back"]')!.hidden, false);
 
   handle.destroy();
+});
+
+// Each lifecycle case owns its document, timers and fetch state.
+async function lifecycleHarness(t: { after(fn: () => void): void }, jobFetch: typeof fetch) {
+  const doc = new FakeDocument();
+  const timers = makeFakeTimers();
+  const handle = mount(doc as unknown as Document, {
+    timers,
+    fetch: (async (input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/claude-import/sessions")) {
+        return jsonResp(200, { items: [], total: 0 });
+      }
+      if (url.startsWith("/api/claude-import/preview")) {
+        return jsonResp(200, { turns: [] });
+      }
+      return jobFetch(input, init);
+    }) as typeof fetch,
+  });
+  t.after(() => { handle.destroy(); assert.equal(timers.count(), 0); });
+  const get = (id: string) => doc.body.querySelector('[data-testid="claude-import-' + id + '"]')!;
+  async function select(path = "/tmp/a.jsonl") {
+    await flushMicrotasks();
+    get("manual-input").value = path;
+    get("manual-apply").click();
+    await flushMicrotasks();
+  }
+  handle.open(makeDetail());
+  await select();
+  return { doc, timers, handle, get, select };
+}
+
+const runningJob = { job_id: "job-a", status: "running", step: "summarize", progress_pct: 40 };
+
+for (const outcome of ["success", "http-error", "network-error"]) {
+  test("stale POST after close/reopen ignores " + outcome, async (t) => {
+    let resolve!: (r: Response) => void;
+    let reject!: (e: Error) => void;
+    let posts = 0;
+    let polls = 0;
+    let navigations = 0;
+    const h = await lifecycleHarness(t, (async (_input, init) => {
+      if (init?.method === "POST") {
+        posts++;
+        return await new Promise<Response>((yes, no) => {
+          if (posts === 1) { resolve = yes; reject = no; }
+        });
+      }
+      polls++;
+      return jsonResp(200, runningJob);
+    }) as typeof fetch);
+    h.get("submit").click();
+    h.handle.close();
+    h.handle.open(makeDetail({ root: "/work/other", launch: { ...baseLaunch, model: "other" },
+      onOpenSession() { navigations++; } }));
+    await h.select("/tmp/b.jsonl");
+    h.get("submit").click(); // B stays pending while A finishes.
+    if (outcome === "network-error") reject(new Error("old failure"));
+    else resolve(jsonResp(outcome === "success" ? 202 : 500, runningJob));
+    await flushMicrotasks();
+    assert.equal(h.get("progress-view").hidden, true);
+    assert.equal(h.get("post-error").hidden, true);
+    assert.equal(h.get("submit").disabled, true);
+    assert.equal(h.timers.count(), 0);
+    assert.equal(polls, 0);
+    assert.equal(navigations, 0);
+  });
+}
+
+test("409 done refreshes complete job and opens its session", async (t) => {
+  let gets = 0;
+  let opened = "";
+  const h = await lifecycleHarness(t, (async (_input, init) => {
+    if (init?.method === "POST") return jsonResp(202, runningJob);
+    if (init?.method === "DELETE") return jsonResp(409, { status: "done", step: "done" });
+    gets++;
+    return jsonResp(200, { ...runningJob, status: "done", step: "done",
+      summary_preview: { goal_and_context: "Recovered summary" },
+      snapshot_paths: ["/snap/001.jsonl"], session_url: "/s/recovered" });
+  }) as typeof fetch);
+  h.handle.open(makeDetail({ onOpenSession(url) { opened = url; } }));
+  await h.select();
+  h.get("submit").click();
+  await flushMicrotasks();
+  h.get("job-cancel").click();
+  await flushMicrotasks();
+  assert.equal(gets, 1);
+  assert.equal(h.get("done-view").hidden, false);
+  assert.match(h.get("summary").textContent, /Recovered summary/);
+  assert.match(h.get("snapshots").textContent, /001.jsonl/);
+  assert.equal(h.timers.count(), 0);
+  h.get("open-session-btn").click();
+  assert.equal(opened, "/s/recovered");
+});
+
+for (const status of [404, 403, 410]) {
+  test("permanent poll error stops timers and spinner: " + status, async (t) => {
+    let gets = 0;
+    const h = await lifecycleHarness(t, (async (_input, init) => {
+      if (init?.method === "POST") return jsonResp(202, runningJob);
+      gets++;
+      return jsonResp(status, "job unavailable");
+    }) as typeof fetch);
+    h.get("submit").click();
+    await flushMicrotasks();
+    h.timers.flushAll();
+    await flushMicrotasks();
+    assert.equal(h.timers.count(), 0);
+    assert.match(h.get("progress-view").textContent, /job unavailable/);
+    assert.equal(h.doc.body.querySelectorAll('[data-state="active"]').length, 0);
+    assert.equal(h.get("back").hidden, false);
+    h.doc.dispatchEvent({ type: "visibilitychange" });
+    h.timers.flushAll();
+    await flushMicrotasks();
+    assert.equal(gets, 1);
+    h.get("back").click();
+    assert.equal(h.get("progress-view").hidden, true);
+  });
+}
+
+test("retryable polling backs off to a cap and success resets delay", async (t) => {
+  let gets = 0;
+  const h = await lifecycleHarness(t, (async (_input, init) => {
+    if (init?.method === "POST") return jsonResp(202, runningJob);
+    gets++;
+    if (gets === 2) throw new Error("offline");
+    if (gets === 8) return jsonResp(200, runningJob);
+    return jsonResp(gets === 3 ? 408 : gets === 4 ? 429 : 503, "retry later");
+  }) as typeof fetch);
+  h.get("submit").click();
+  await flushMicrotasks();
+  for (let i = 0; i < 9; i++) {
+    h.timers.flushAll();
+    await flushMicrotasks();
+  }
+  assert.deepEqual(h.timers.delays, [900, 1800, 3600, 7200, 14400, 15000, 15000, 15000, 900, 1800]);
 });
