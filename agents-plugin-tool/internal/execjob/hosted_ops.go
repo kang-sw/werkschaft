@@ -657,7 +657,7 @@ func (h *Hosted) FenceRootAs(root, reason string) (unfence func(), err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if n := h.liveInLocked(forms); n > 0 {
-		return nil, fmt.Errorf("%d exec job(s) still run in it; stop them with exec.stop (exec.list shows them), or let them finish, first", n)
+		return nil, fmt.Errorf("%d exec job(s) still run in it; exec.list and exec.stop must be used in each owning conversation; have each owning conversation stop its jobs (for a child-owned job, ask the child), or let them finish, first", n)
 	}
 	if h.rootFences == nil {
 		h.rootFences = map[string]*rootFence{}
