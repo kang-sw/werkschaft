@@ -88,7 +88,14 @@
       }
     },
     "260915-bug-ticket-worker-serial-route-acquires-extra-worktree": {
-      "registered_at": "2026-09-24T10:38:33Z"
+      "registered_at": "2026-09-24T10:38:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:48:14Z"
+      }
     },
     "260925-bug-windows-remote-timeout-leaves-child-processes": {
       "registered_at": "2026-09-25T02:03:47Z",
