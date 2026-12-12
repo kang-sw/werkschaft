@@ -62,7 +62,7 @@ func (x *Index) registrationChanged(id string, reg *Registration) {
 		if entry != nil {
 			state.removed = entry
 			state.changed = true
-			x.sortedEntries = nil
+			x.sortedRows = nil
 			delete(x.sessions, id)
 		}
 		delete(x.readErrors, id)

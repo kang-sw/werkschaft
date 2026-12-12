@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 	"sort"
@@ -247,8 +248,8 @@ type Index struct {
 
 	mu       sync.Mutex
 	sessions map[string]*indexEntry
-	// sortedEntries retains immutable order, independent of published row values.
-	sortedEntries                      []*indexRow
+	// sortedRows retains immutable order, independent of published row values.
+	sortedRows                         []*indexRow
 	orderBuilds                        uint64          // guarded by mu; counts order reconstruction
 	readErrors                         map[string]bool // transient reads, including not-yet-indexed sessions
 	registrations                      map[string]indexRegistration
@@ -984,7 +985,7 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 		if !known {
 			return false, true
 		}
-		x.sortedEntries = nil
+		x.sortedRows = nil
 		delete(x.sessions, replyID)
 		fmt.Fprintf(x.opts.Log, "dashboard: session %s removed (project %s)\n", replyID, entry.session.Project)
 		if x.opts.OnRemove != nil {
@@ -1079,7 +1080,8 @@ func (x *Index) Sessions() []Session {
 // order; only the stable sort key does. Caller holds x.mu.
 func (x *Index) setSessionLocked(entry *indexEntry, next Session) {
 	if entry.session.Project != next.Project || entry.session.ReplyID != next.ReplyID {
-		x.sortedEntries = nil
+		x.sortedRows = nil
+		entry.view = nil // Old order snapshots retain the old sort key.
 	}
 	if entry.view == nil {
 		entry.view = &indexRow{}
@@ -1094,10 +1096,11 @@ func (x *Index) putEntryLocked(id string, next *indexEntry) {
 	if old := x.sessions[id]; old != nil {
 		next.view = old.view
 		if old.session.Project != next.session.Project || old.session.ReplyID != next.session.ReplyID {
-			x.sortedEntries = nil
+			x.sortedRows = nil
+			next.view = nil // Never publish a new sort key into an old handle.
 		}
 	} else {
-		x.sortedEntries = nil
+		x.sortedRows = nil
 	}
 	x.setSessionLocked(next, next.session)
 	x.sessions[id] = next
@@ -1108,7 +1111,7 @@ func (x *Index) putEntryLocked(id string, next *indexEntry) {
 func (x *Index) orderedRows() []*indexRow {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.sortedEntries == nil {
+	if x.sortedRows == nil {
 		entries := make([]*indexEntry, 0, len(x.sessions))
 		for _, entry := range x.sessions {
 			entries = append(entries, entry)
@@ -1123,17 +1126,18 @@ func (x *Index) orderedRows() []*indexRow {
 		for i, entry := range entries {
 			rows[i] = entry.view
 		}
-		x.sortedEntries = rows
+		x.sortedRows = rows
 		x.orderBuilds++
 	}
-	return x.sortedEntries
+	return x.sortedRows
 }
 
 // sessionRows captures order once, then loads each current row without x.mu.
-// A concurrent mutation can leave this call with a removed row, omit an inserted
-// row, or expose a changed project in the old order. The next call gets the new
-// order. Closure and clock-derived state are never cached.
-func (x *Index) sessionRows() func(func(Session) bool) {
+// A concurrent mutation can leave this call with a stale row or omit an inserted
+// row. Sort-key changes publish a new handle, so captured rows remain ordered;
+// the next call gets the new membership/order. Closure and clock-derived state
+// are never cached.
+func (x *Index) sessionRows() iter.Seq[Session] {
 	now := x.opts.Now()
 	rows := x.orderedRows()
 	return func(yield func(Session) bool) { x.projectRows(rows, now, yield) }

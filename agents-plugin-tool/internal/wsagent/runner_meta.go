@@ -203,7 +203,8 @@ func (r *Runner) RecordByReplyID(replyID string) (Record, bool) {
 
 var _ wsdashboard.AgentClosedAtHost = (*Runner)(nil)
 
-// AgentClosedAt follows memoryRecordOf's lookup precedence without copying records.
+// AgentClosedAt follows memoryRecordOf: live conversation, closed cache, then
+// closedIndex summary. It reads only closure without constructing metadata.
 // Release r.mu before taking c.mu, as record() does.
 func (r *Runner) AgentClosedAt(replyID string) (string, bool) {
 	r.mu.Lock()
@@ -214,8 +215,8 @@ func (r *Runner) AgentClosedAt(replyID string) (string, bool) {
 		defer c.mu.Unlock()
 		return c.rec.ClosedAt, true
 	}
-	if _, ok := r.closed[replyID]; ok {
-		closedAt := r.closed[replyID].ClosedAt
+	if rec, ok := r.closed[replyID]; ok {
+		closedAt := rec.ClosedAt
 		r.mu.Unlock()
 		return closedAt, true
 	}

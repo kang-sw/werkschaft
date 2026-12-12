@@ -2,13 +2,15 @@ package wsdashboard
 
 import (
 	"encoding/json"
-	"github.com/kang-sw/devenv/internal/wsmeta"
-	"github.com/kang-sw/devenv/internal/wsstate"
+	"fmt"
 	"reflect"
 	"sort"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 type closureCountingHost struct {
@@ -74,7 +76,7 @@ func TestIndexRowsCacheLivenessAndMutation(t *testing.T) {
 		// is reused by the expected stamp or rail.
 		ref := NewIndex(x.opts)
 		for _, s := range want {
-			ref.putEntryLocked(s.ReplyID, &indexEntry{session: s})
+			ref.seedSessionForTest(s)
 		}
 		rr := reader
 		rr.index = ref
@@ -207,7 +209,7 @@ func TestIndexRowsCacheOtherWriters(t *testing.T) {
 // their existing synchronization; production writes use setSessionLocked or
 // putEntryLocked instead. Publish after the mutation, never before it.
 func (x *Index) publishRowsForTest() {
-	x.sortedEntries = nil
+	x.sortedRows = nil
 	for _, entry := range x.sessions {
 		x.setSessionLocked(entry, entry.session)
 	}
@@ -318,5 +320,136 @@ func TestIndexOrderSurvivesDeferredEntryReplacement(t *testing.T) {
 	}
 	if old.HostStopped {
 		t.Fatal("old view mutated")
+	}
+}
+
+// seedSessionForTest inserts and publishes a fixture row in one step.
+func (x *Index) seedSessionForTest(s Session) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.putEntryLocked(s.ReplyID, &indexEntry{session: s})
+}
+
+func TestIndexSessionsKeepsCapturedSortKeys(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		for _, key := range []string{"Project", "ReplyID"} {
+			t.Run(fmt.Sprintf("replace=%v/%s", replace, key), func(t *testing.T) {
+				var onNow func()
+				x := NewIndex(IndexOptions{Now: func() time.Time {
+					if onNow != nil {
+						fn := onNow
+						onNow = nil
+						fn()
+					}
+					return testNow
+				}})
+				t.Cleanup(x.Close)
+				first := Session{Registration: Registration{ReplyID: "rowb", Project: "/b"}}
+				second := Session{Registration: Registration{ReplyID: "rowc", Project: "/c"}}
+				if key == "ReplyID" {
+					first.Project = "/same"
+					second.Project = "/same"
+				}
+				x.seedSessionForTest(first)
+				x.seedSessionForTest(second)
+				before := x.Sessions()
+				handles := x.orderedRows()
+				old := handles[1].current.Load()
+				next := second
+				if key == "Project" {
+					next.Project = "/a"
+				} else {
+					next.ReplyID = "rowa"
+				}
+				// Sessions captures order before calling Now, so this performs the
+				// publication exactly between capture and the first atomic row load.
+				onNow = func() {
+					x.mu.Lock()
+					defer x.mu.Unlock()
+					if replace {
+						x.putEntryLocked(second.ReplyID, &indexEntry{session: next})
+					} else {
+						x.setSessionLocked(x.sessions[second.ReplyID], next)
+					}
+				}
+				got := x.Sessions()
+				if !reflect.DeepEqual(got, before) {
+					t.Fatalf("captured order changed: got %+v want %+v", got, before)
+				}
+				if handles[1].current.Load() != old {
+					t.Fatal("old handle received a different sort key")
+				}
+				got = x.Sessions()
+				if len(got) != 2 || got[0].Project != next.Project || got[0].ReplyID != next.ReplyID {
+					t.Fatalf("new key not in new order: %+v", got)
+				}
+				if !sessionsSortedForTest(got) {
+					t.Fatalf("new order not sorted: %+v", got)
+				}
+			})
+		}
+	}
+}
+
+func sessionsSortedForTest(rows []Session) bool {
+	return sort.SliceIsSorted(rows, func(i, j int) bool {
+		if rows[i].Project != rows[j].Project {
+			return rows[i].Project < rows[j].Project
+		}
+		return rows[i].ReplyID < rows[j].ReplyID
+	})
+}
+
+func TestIndexSessionsSortedDuringConcurrentProjectChanges(t *testing.T) {
+	x := NewIndex(IndexOptions{Now: func() time.Time { return testNow }})
+	t.Cleanup(x.Close)
+	for _, s := range []Session{
+		{Registration: Registration{ReplyID: "rowb", Project: "/b"}},
+		{Registration: Registration{ReplyID: "rowc", Project: "/c"}},
+		{Registration: Registration{ReplyID: "moving", Project: "/a"}},
+	} {
+		x.seedSessionForTest(s)
+	}
+	start := make(chan struct{})
+	failures := make(chan []Session, 1)
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			<-start
+			for range 1000 {
+				rows := x.Sessions()
+				if !sessionsSortedForTest(rows) {
+					select {
+					case failures <- rows:
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	for i := range 2000 {
+		x.mu.Lock()
+		next := x.sessions["moving"].session
+		if i%2 == 0 {
+			next.Project = "/z"
+		} else {
+			next.Project = "/a"
+		}
+		if i%4 < 2 {
+			x.setSessionLocked(x.sessions["moving"], next)
+		} else {
+			x.putEntryLocked("moving", &indexEntry{session: next})
+		}
+		x.mu.Unlock()
+	}
+	readers.Wait()
+	select {
+	case rows := <-failures:
+		t.Fatalf("unsorted concurrent rows: %+v", rows)
+	default:
 	}
 }
