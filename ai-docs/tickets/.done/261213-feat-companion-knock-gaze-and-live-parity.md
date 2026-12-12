@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b03dc94f6b5c0b00
 sage-review-completeness-reviewed: b03dc94f6b5c0b00
+completed: 2026-12-13
 ---
 
 # Companion Directional Knock Gaze (Single Authority) and Live Gaze Parity
@@ -157,3 +158,76 @@ Implement the full T1 host contract, built-in `default-pack` adoption, generated
      - For `"camera"` / `"prop:<id>"`, the eye world target equals the resolved point. The head yaw/pitch target is within tolerance of the head-to-target angles mapped through the passive gains, and finite (no NaN) for `"camera"`. Place targets above and below head height and left and right of the head so a pitch- or yaw-sign error fails.
      - Hidden/missing props produce the passive/cursor target with no throw.
    - Run frontend build + frontend test suite + Go dashboard asset/package tests to verify embedded bundle parity.
+
+### Result (94fe8efd99) - 2026-12-13
+
+Implemented in `7f776ce132`, `94fe8efd99`, and verification correction
+`0e85d5b179` on `impl/develop/imply-ivy-chafe`.
+
+- Knock metadata carries finite hit-rectangle `dirX`/`dirY`; the HTTP knock
+  classification body stays unchanged. DTO sanitation preserves legacy knocks
+  and drops malformed optional coordinates independently. Existing
+  `live-signals.ts` already forwards through that sanitation, so no edit was
+  needed there.
+- `MixerState.gaze` accepts the normalized directional union, defaults weight
+  to 1, clamps finite coordinates/weight, and warns/drops invalid gaze without
+  striking the pack. Default-pack selects directional gaze only with both
+  finite knock coordinates and serializes directional dedupe values.
+- Host composition adds the directional delta after clip pose/IK/gestures and
+  blends eyes after clip look, attenuating phone convergence by `1 - gEff`.
+  Scalar cubic transitions use 0.15 s attack and 0.25 s release, including
+  active direction retargets. Reused scratch math objects and cached prop IDs
+  keep added steady-frame work allocation-free and free of I/O.
+- Live camera/prop gaze uses actual world points and angle-space passive head
+  gains, with prop visibility checks and screen/grip/rest fallback. A direct
+  prop-object lookup avoids allocating the prop inventory on this hot path.
+  Rig Studio and Clip V2 formats remain unchanged. Both manuals document the
+  T0 knock addition, T1 cosmetic directional contract, real older-host
+  strike/fallback behavior, and recommended finite-coordinate feature gate.
+
+Verification (all commands exited 0; **0 emitted warnings**):
+
+- `node frontend/build.mjs --install`: 72 generated bundles rebuilt; generated
+  bundles remain ignored and were never hand-edited.
+- `npm run --prefix frontend verify`: 3,711 passed, 0 failed, 3 pre-existing
+  skips (optional Chromium acceptance and delayed-SSE coverage).
+- Five focused state-machine test files: 31 passed, 0 skipped. Invalid gaze
+  fixtures each assert exactly one captured warning; valid gaze asserts none.
+- Six focused classic companion suites (authority/live mixer/breakout/props):
+  75 passed, 0 skipped, including 36 default-pack authority tests.
+- `node --test testdata/companion-directional-gaze.test.cjs`: 5 passed,
+  0 skipped. Real THREE/live host and shipped catalog prove local
+  `phone_browse`/`laptop_work` identity, total neck/head deltas, eye targets,
+  full/partial/zero/default strength, attack/release/opposite retarget,
+  convergence, camera signs/gains, prop priority, transform refresh and
+  hidden/missing fallback.
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -tags browser -short -count=1 -v
+  ./internal/wsdashboard -run '^TestCompanionDirectionalGazeContracts$'`:
+  passed, all 5 Node tests executed, 0 skipped. The new wrapper invokes Node
+  directly because shared `runNodeTestSuite` intentionally skips under
+  `-short`; that shared policy was preserved.
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -tags browser -count=1 -v
+  ./internal/wsdashboard -run
+  '^(TestFrontendCompanionAuthorityContracts|TestFrontendCompanionFrameCostContracts)$'`:
+  passed, 0 skipped.
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -short -count=1 ./internal/wsdashboard
+  -run '^(TestCompanionVrmAssetBundleAndRoute|TestGeneratedAsset.*|TestBrowserTagGuard|TestCompanionStateMachine.*|TestCompanionPack.*)$'`:
+  passed. Go runs unset `WS_MCP_NAMESPACE` and `WS_RSRC_DEV_CHECKOUT`.
+- `python3 scripts/generate-package-assets.py --check`: passed after preparing
+  the clean worktree's ignored package assets with the generator.
+- `git diff --check`: passed. No dedicated suite covers these manual edits.
+
+Fresh read-only lite and performance reviews of `a714f1155b..94fe8efd99` found
+no Critical or Important issues. The minor mandatory-gate wording finding was
+fixed in `0e85d5b179`. Remaining minor notes: camera/prop eye targets switch
+directly as required by world-target parity; partial-strength eye interpolation,
+VRM0 directional signs, and the phone alias lack separate assertions.
+
+Pre-existing optional regression debt: `frontend-companion-vrm-clip.test.js`
+has two fixtures missing `vrm-spring`; `frontend-companion-vrm-colead-props.test.js`
+reads the captured scene before rendering. All three failures reproduce with
+every changed host JS file overlaid from `a714f1155b` (13 tests: 10 passed,
+3 failed). No legacy-fixture repair is retained; the lead was notified. Full
+backend race suites and Chromium visual acceptance were outside this bounded
+frontend/asset phase. The implementation branch is retained for Home Main
+integration; the worker did not merge.
