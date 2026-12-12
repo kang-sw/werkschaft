@@ -47,6 +47,12 @@ func (c *conv) refreshHeld() {
 	c.heldKinds, c.held = kinds, held
 }
 
+// companionChoiceReadback holds only immutable selection values, never pointers
+// into the provisional record or its process state.
+type companionChoiceReadback struct {
+	profile, backend, model, provider, effort, tier, tierBundle string
+}
+
 func (c *conv) state() State { return c.stateWithKeyCheck(true) }
 
 func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
@@ -160,6 +166,11 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	st.IsChild = c.r.isChildRecord(c.rec)
 	if c.rec.Lead {
 		st = c.r.permissionState(st, c.rec, c.dir)
+	}
+	if accepted := c.pendingCompanionChoice; accepted != nil {
+		st.Profile, st.Backend = accepted.profile, accepted.backend
+		st.Model, st.Provider, st.Effort = accepted.model, accepted.provider, accepted.effort
+		st.Tier, st.TierBundle = accepted.tier, accepted.tierBundle
 	}
 	c.mu.Unlock()
 	if c.r.escalations != nil && st.Parent == nil && st.Lead {

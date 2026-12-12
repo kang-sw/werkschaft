@@ -60,6 +60,9 @@ type conv struct {
 	// under it before it drops the held messages.
 	mu  sync.Mutex
 	rec Record
+	// Accepted selection while a Brain choice switch stages a provisional rec.
+	// Guarded by mu; internal launch/admission continues to use rec.
+	pendingCompanionChoice *companionChoiceReadback
 	// Process-local unsent inbox identity and drain transitions, guarded by mu.
 	queuedInboxIDs map[string]bool
 	drainingInbox  int

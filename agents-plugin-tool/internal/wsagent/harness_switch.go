@@ -456,6 +456,13 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.wmu.Lock()
 	c.deferRecordPersist = true
 	c.mu.Lock()
+	if target.commitChoice != nil && c.rec.CompanionRole == companionRoleWork {
+		c.pendingCompanionChoice = &companionChoiceReadback{
+			profile: c.rec.Profile, backend: c.rec.Backend,
+			model: c.rec.Model, provider: c.rec.Provider, effort: c.rec.Effort,
+			tier: c.rec.Tier, tierBundle: c.rec.TierBundle,
+		}
+	}
 	c.rec.Profile = target.profile
 	c.rec.Backend = target.backend
 	c.rec.Model = target.model
@@ -547,6 +554,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.wmu.Lock()
 	c.mu.Lock()
 	c.restoreSwitchRecordLocked(s.prevRec)
+	c.pendingCompanionChoice = nil
 	c.harnessSlotCursor = s.prevSlotCursor
 	c.rec.HolderID = ""
 	c.rec.HostPID = 0
@@ -686,12 +694,16 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 		c.deferRecordPersist = true
 		c.mu.Lock()
 		c.restoreSwitchRecordLocked(s.prevRec)
+		c.pendingCompanionChoice = nil
 		c.harnessSlotCursor = s.prevSlotCursor
 		c.syncStateLocked()
 		c.mu.Unlock()
 		c.wmu.Unlock()
 		return err
 	}
+	c.mu.Lock()
+	c.pendingCompanionChoice = nil
+	c.mu.Unlock()
 	c.wmu.Unlock()
 
 	c.setStatus(func() {

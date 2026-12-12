@@ -45,7 +45,12 @@ func (s *choiceTestSource) WithCompanionWorkChoice(id string, apply func(func(st
 
 func newChoiceTest(t *testing.T) (*switchTestEnv, State, *choiceTestSource) {
 	t.Helper()
-	env := newSwitchTestEnv(t, nil)
+	return newChoiceTestWith(t, nil)
+}
+
+func newChoiceTestWith(t *testing.T, customize func(map[string]BackendRegistration)) (*switchTestEnv, State, *choiceTestSource) {
+	t.Helper()
+	env := newSwitchTestEnv(t, customize)
 	st := env.createLead(BackendClaude, LeadOptions{CompanionRole: companionRoleWork, Model: "sonnet", Effort: "low"})
 	src := &choiceTestSource{id: st.ID, opts: env.runner.opts.Config}
 	env.runner.SetCompanionPromptSource(src)
@@ -572,5 +577,179 @@ func TestCompanionChoiceEffortOnlyDefaultBoundary(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Block the actual target Start call without holding a conversation lock.
+type choiceBlockingStartBackend struct {
+	*switchTestBackend
+	entered, release chan struct{}
+	fail             bool
+}
+
+func (b *choiceBlockingStartBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	close(b.entered)
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if b.fail {
+		return nil, errors.New("target start refused")
+	}
+	return b.switchTestBackend.Start(ctx, spec)
+}
+
+func TestCompanionChoicePendingSwitchReadback(t *testing.T) {
+	for _, phase := range []string{"start", "save"} {
+		for _, success := range []bool{false, true} {
+			outcome := "failure"
+			if success {
+				outcome = "success"
+			}
+			t.Run(phase+"/"+outcome, func(t *testing.T) {
+				entered, unblock, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var release sync.Once
+				customize := func(regs map[string]BackendRegistration) {
+					if phase == "start" {
+						reg := regs[BackendCodex]
+						reg.Backend = &choiceBlockingStartBackend{
+							switchTestBackend: reg.Backend.(*switchTestBackend),
+							entered:           entered, release: unblock, fail: !success,
+						}
+						regs[BackendCodex] = reg
+					}
+				}
+				env, st, src := newChoiceTestWith(t, customize)
+				if _, err := env.runner.SetSettings(st.ID, ptr("prior"), nil); err != nil {
+					t.Fatal(err)
+				}
+				env.sendAndSettle(st.ID, "retain our conversation", env.claude, "source-pending")
+				before := env.diskRecord(st.ID)
+				selector, prior, active, err := wsconfig.CompanionWorkSelection(src.opts)
+				if err != nil || !active {
+					t.Fatalf("initial choice: %+v %v", prior, err)
+				}
+				if phase == "save" {
+					src.entered, src.release, src.fail = entered, unblock, !success
+				}
+				var writeErr error
+				t.Cleanup(func() {
+					release.Do(func() { close(unblock) })
+					wstestutil.WaitSignal(t, "switch writer stopped", done)
+				})
+				go func() {
+					writeErr = env.runner.SwitchHarness(context.Background(), st.ID, HarnessSwitchSpec{Backend: BackendCodex, Model: "next", Effort: "high"})
+					close(done)
+				}()
+				wstestutil.WaitSignal(t, "switch reached "+phase, entered)
+				// The internal target remains available to launch/admission while
+				// GET and memory/list projections report the accepted selection.
+				if rec := env.runner.resident(st.ID).record(); rec.Backend != BackendCodex || rec.Model != "next" {
+					t.Fatalf("provisional target missing: %+v", rec)
+				}
+				assertSelection := func(got State, backend, model, effort string) {
+					t.Helper()
+					if got.Backend != backend || got.Model != model || got.Effort != effort {
+						t.Fatalf("selection = %s/%s/%s, want %s/%s/%s", got.Backend, got.Model, got.Effort, backend, model, effort)
+					}
+				}
+				read := httptest.NewRecorder()
+				env.runner.Handler().ServeHTTP(read, httptest.NewRequest(http.MethodGet, RoutePrefix+"/"+st.ID, nil))
+				if read.Code != http.StatusOK {
+					t.Fatalf("pending GET: %d %s", read.Code, read.Body.String())
+				}
+				var pending State
+				if err := json.Unmarshal(read.Body.Bytes(), &pending); err != nil {
+					t.Fatal(err)
+				}
+				assertSelection(pending, before.Backend, before.Model, before.Effort)
+				if pending.Profile != before.Profile || pending.Provider != before.Provider || pending.Tier != before.Tier || pending.TierBundle != before.TierBundle {
+					t.Fatalf("pending selection metadata changed: %+v", pending)
+				}
+				assertSelection(env.runner.resident(st.ID).memoryState(), before.Backend, before.Model, before.Effort)
+				current, picked, enabled, err := wsconfig.CompanionWorkSelection(src.opts)
+				if err != nil || current != selector || picked != prior || !enabled {
+					t.Fatalf("pending switch changed active config: %+v %v", picked, err)
+				}
+				release.Do(func() { close(unblock) })
+				wstestutil.WaitSignal(t, "switch finished", done)
+				after, err := env.runner.Get(st.ID)
+				if err != nil || (writeErr == nil) != success {
+					t.Fatalf("switch outcome: state=%+v err=%v switchErr=%v", after, err, writeErr)
+				}
+				if success {
+					assertSelection(after, BackendCodex, "next", "high")
+					assertChoice(t, env, "next", "high")
+				} else {
+					assertSelection(after, before.Backend, before.Model, before.Effort)
+					current, picked, enabled, err := wsconfig.CompanionWorkSelection(src.opts)
+					if err != nil || current != selector || picked != prior || !enabled {
+						t.Fatalf("failed switch changed active config: %+v %v", picked, err)
+					}
+				}
+				c := env.runner.resident(st.ID)
+				c.mu.Lock()
+				stillPending := c.pendingCompanionChoice != nil
+				c.mu.Unlock()
+				if stillPending {
+					t.Fatal("finished switch retained a selection projection")
+				}
+				// A later independent edit must never read through the old copy.
+				src.entered, src.release, src.fail = nil, nil, false
+				if _, err := env.runner.SetSettings(st.ID, ptr("later"), nil); err != nil {
+					t.Fatal(err)
+				}
+				later, err := env.runner.Get(st.ID)
+				if err != nil || later.Model != "later" {
+					t.Fatalf("stale pending projection: %+v %v", later, err)
+				}
+			})
+		}
+	}
+}
+
+func TestCompanionChoicePendingOrdinarySwitchUnchanged(t *testing.T) {
+	entered, unblock, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
+		reg := regs[BackendCodex]
+		reg.Backend = &choiceBlockingStartBackend{
+			switchTestBackend: reg.Backend.(*switchTestBackend), entered: entered, release: unblock,
+		}
+		regs[BackendCodex] = reg
+	})
+	st := env.createLead(BackendClaude, LeadOptions{Model: "prior", Effort: "low"})
+	env.sendAndSettle(st.ID, "ordinary history", env.claude, "ordinary-source")
+	var release sync.Once
+	var writeErr error
+	t.Cleanup(func() {
+		release.Do(func() { close(unblock) })
+		wstestutil.WaitSignal(t, "ordinary switch stopped", done)
+	})
+	go func() {
+		writeErr = env.runner.SwitchHarness(context.Background(), st.ID, HarnessSwitchSpec{Backend: BackendCodex, Model: "next", Effort: "high"})
+		close(done)
+	}()
+	wstestutil.WaitSignal(t, "ordinary target starting", entered)
+	got, err := env.runner.Get(st.ID)
+	if err != nil || got.Backend != BackendCodex || got.Model != "next" || got.Effort != "high" {
+		t.Fatalf("ordinary provisional read changed: %+v %v", got, err)
+	}
+	listed := false
+	for _, got := range env.runner.List() {
+		if got.ID == st.ID {
+			listed = true
+			if got.Backend != BackendCodex || got.Model != "next" || got.Effort != "high" {
+				t.Fatalf("ordinary list read changed: %+v", got)
+			}
+		}
+	}
+	if !listed {
+		t.Fatal("ordinary session missing from list")
+	}
+	release.Do(func() { close(unblock) })
+	wstestutil.WaitSignal(t, "ordinary switch completed", done)
+	if writeErr != nil {
+		t.Fatal(writeErr)
 	}
 }
