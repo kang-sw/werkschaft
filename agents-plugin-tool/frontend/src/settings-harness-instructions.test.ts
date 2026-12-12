@@ -369,3 +369,72 @@ test("prototype-named model IDs survive normalization and editor controls", asyn
   }
   handle.destroy();
 });
+
+for (const first of ["harness", "model"] as const) {
+  test(`overlapping sibling saves preserve pending state and newer drafts (${first} response first)`, async () => {
+    const doc = new FakeDoc();
+    const initial = normalizeHarnessItem({
+      harness: "codex",
+      level: normalizeLevel({ text: "base", has_text: true }),
+      models: { m: normalizeLevel({ text: "model", has_text: true }) },
+    });
+    const responses = new Map<string, (value: unknown) => void>();
+    const handle = mountHarnessInstructionsSettings({
+      host: doc.root as unknown as HTMLElement,
+      scope: "global", tr: (k) => k, statusText: (c) => c,
+      request: (_path, body) => {
+        if (!body) return Promise.resolve({ harnesses: [initial] });
+        return new Promise((resolve) => responses.set(body.model ? "model" : "harness", resolve));
+      },
+    });
+    // These requests return native promises: one microtask completes each response handler.
+    await Promise.resolve();
+    const row = (kind: string): FakeEl => {
+      const found = doc.root.findAll((el) => el.dataset.hiLevel === kind)[0];
+      assert.ok(found);
+      return found;
+    };
+    const field = (kind: string): FakeEl => {
+      const found = row(kind).findAll((el) => el.dataset.hiTextarea === "1")[0];
+      assert.ok(found);
+      return found;
+    };
+    const button = (kind: string): FakeEl => {
+      const found = row(kind).findAll((el) => el.dataset.hiAction === "set")[0];
+      assert.ok(found);
+      return found;
+    };
+    for (const kind of ["model", "harness"]) {
+      field(kind).value = `saved ${kind}`;
+      field(kind).dispatch("input");
+      button(kind).click();
+    }
+    assert.equal(responses.size, 2);
+    const snapshots = {
+      model: { ...initial, models: { m: normalizeLevel({ text: "saved model", has_text: true }) } },
+      harness: { ...initial, level: normalizeLevel({ text: "saved harness", has_text: true, disabled: true }) },
+    };
+    responses.get(first)!(snapshots[first]);
+    await Promise.resolve();
+    const last = first === "harness" ? "model" : "harness";
+    assert.equal(field(first).value, `saved ${first}`);
+    assert.equal(row(last).getAttribute("aria-busy"), "true");
+    assert.equal(field(last).readOnly, true);
+    assert.equal(button(last).disabled, true);
+    // Simulate a late input event/programmatic edit despite the read-only UI.
+    field(last).value = "newer draft";
+    field(last).dispatch("input");
+    responses.get(last)!(snapshots[last]);
+    await Promise.resolve();
+    assert.equal(field(last).value, "newer draft");
+    assert.equal(handle.hasDrafts(), true);
+    assert.equal(button(last).disabled, false);
+    assert.equal(row(last).getAttribute("aria-busy"), null);
+    assert.equal(row(last).findAll((el) => el.dataset.hiStatus === "1")[0]?.textContent,
+      "js.settings.harness_instructions.unsaved");
+    assert.equal(field(first).value, `saved ${first}`);
+    assert.equal(row("harness").findAll((el) => el.dataset.hiLevelState === "disabled").length, 1);
+    assert.equal(row("model").findAll((el) => el.className === "hi-code-preview" && el.textContent === "saved model").length, 1);
+    handle.destroy();
+  });
+}

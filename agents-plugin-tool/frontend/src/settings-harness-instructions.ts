@@ -201,6 +201,7 @@ export function mountHarnessInstructionsSettings(
   let loadSeq = 0;
   let items: HarnessInstructionsItem[] = [];
   const drafts = new Map<string, string>();
+  const saves = new Map<string, { busy: boolean; revision: number; onFailure?: (message: string) => void }>();
   const addDrafts = new Map<string, AddModelDraft>();
   const harnessNodes = new Map<string, HTMLElement>();
 
@@ -260,6 +261,27 @@ export function mountHarnessInstructionsSettings(
       if (draft.id !== "" || draft.text !== "") return true;
     }
     return false;
+  }
+
+  // POST snapshots include siblings captured before other responses may arrive.
+  // Only the requested level is authoritative for this response.
+  function applySavedLevel(updated: HarnessInstructionsItem, model?: string): HarnessInstructionsItem {
+    const current = items.find((item) => item.harness === updated.harness);
+    if (!current) {
+      items = mergeUpdatedHarness(items, updated);
+      return updated;
+    }
+    const models = Object.assign(Object.create(null), current.models) as Record<string, HarnessInstructionLevel>;
+    if (model) {
+      if (Object.prototype.hasOwnProperty.call(updated.models, model)) {
+        models[model] = updated.models![model]!;
+      } else {
+        delete models[model];
+      }
+    }
+    const merged = { ...current, level: model ? current.level : updated.level, models };
+    items = mergeUpdatedHarness(items, merged);
+    return merged;
   }
 
   function stateLabel(kind: LevelStateKind): string {
@@ -356,7 +378,12 @@ export function mountHarnessInstructionsSettings(
     status.setAttribute("role", "status");
     footer.append(status);
 
-    let busy = false;
+    let saveState = saves.get(dKey);
+    if (!saveState) {
+      saveState = { busy: false, revision: 0 };
+      saves.set(dKey, saveState);
+    }
+    const pending = saveState;
     let saveBtn: HTMLButtonElement | null = null;
     let toggleBtn: HTMLButtonElement | null = null;
     let resetBtn: HTMLButtonElement | null = null;
@@ -364,18 +391,20 @@ export function mountHarnessInstructionsSettings(
     function syncDirty(): void {
       if (!saveBtn) return;
       const dirty = textarea.value !== savedText;
-      saveBtn.disabled = busy || !dirty;
-      if (!busy && dirty) {
+      saveBtn.disabled = pending.busy || !dirty;
+      if (!pending.busy && dirty) {
         status.className = "hint hi-row-status";
         status.textContent = tr("js.settings.harness_instructions.unsaved");
-      } else if (!busy && status.textContent === tr("js.settings.harness_instructions.unsaved")) {
+      } else if (!pending.busy && status.textContent === tr("js.settings.harness_instructions.unsaved")) {
         status.textContent = "";
       }
     }
 
     async function sendAction(action: HarnessInstructionAction): Promise<void> {
-      if (busy || !editable) return;
-      busy = true;
+      if (pending.busy || !editable) return;
+      const submittedRevision = pending.revision;
+      const submittedDraft = drafts.get(dKey);
+      pending.busy = true;
       block.setAttribute("aria-busy", "true");
       textarea.readOnly = true;
       if (saveBtn) saveBtn.disabled = true;
@@ -393,27 +422,24 @@ export function mountHarnessInstructionsSettings(
         const res = await request("/api/config/harness-instructions", payload as unknown as Record<string, unknown>);
         if (destroyed) return;
         const updated = normalizeHarnessItem(res as Partial<HarnessInstructionsItem>);
-        items = mergeUpdatedHarness(items, updated);
-        if (action === "set" || action === "reset") {
+        const merged = applySavedLevel(updated, model);
+        pending.busy = false;
+        if ((action === "set" || action === "reset")
+          && pending.revision === submittedRevision && drafts.get(dKey) === submittedDraft) {
           drafts.delete(dKey);
         }
-        replaceHarnessCard(updated, action === "reset" && isModel ? undefined : { key: dKey, message: tr("js.settings.harness_instructions.saved") });
+        replaceHarnessCard(merged, action === "reset" && isModel ? undefined : { key: dKey, message: tr("js.settings.harness_instructions.saved") });
         onChanged?.();
       } catch (err) {
         if (destroyed) return;
-        busy = false;
-        block.removeAttribute("aria-busy");
-        textarea.readOnly = false;
-        if (toggleBtn) toggleBtn.disabled = false;
-        if (resetBtn) resetBtn.disabled = !isModel && !levelHasOverride(level);
-        syncDirty();
-        status.className = "hint err hi-row-status";
-        status.textContent = formatHarnessInstructionError(err, statusText, statusText("config_error"));
+        pending.busy = false;
+        pending.onFailure?.(formatHarnessInstructionError(err, statusText, statusText("config_error")));
       }
     }
 
     if (editable) {
       textarea.addEventListener("input", () => {
+        pending.revision++;
         if (textarea.value === savedText) {
           drafts.delete(dKey);
         } else {
@@ -451,6 +477,24 @@ export function mountHarnessInstructionsSettings(
       footer.append(saveBtn, toggleBtn, resetBtn);
     }
 
+    pending.onFailure = (message) => {
+      block.removeAttribute("aria-busy");
+      textarea.readOnly = false;
+      if (toggleBtn) toggleBtn.disabled = false;
+      if (resetBtn) resetBtn.disabled = !isModel && !levelHasOverride(level);
+      syncDirty();
+      status.className = "hint err hi-row-status";
+      status.textContent = message;
+    };
+    if (pending.busy) {
+      block.setAttribute("aria-busy", "true");
+      textarea.readOnly = true;
+      if (saveBtn) saveBtn.disabled = true;
+      if (toggleBtn) toggleBtn.disabled = true;
+      if (resetBtn) resetBtn.disabled = true;
+      status.textContent = tr("js.settings.saving");
+    }
+    syncDirty();
     block.append(footer);
     return block;
   }
@@ -541,9 +585,9 @@ export function mountHarnessInstructionsSettings(
         .then((res) => {
           if (destroyed) return;
           const updated = normalizeHarnessItem(res as Partial<HarnessInstructionsItem>);
-          items = mergeUpdatedHarness(items, updated);
+          const merged = applySavedLevel(updated, modelID);
           addDrafts.delete(harness);
-          replaceHarnessCard(updated, { key: draftKey(harness, modelID), message: tr("js.settings.harness_instructions.saved") });
+          replaceHarnessCard(merged, { key: draftKey(harness, modelID), message: tr("js.settings.harness_instructions.saved") });
           onChanged?.();
         })
         .catch((err: unknown) => {
