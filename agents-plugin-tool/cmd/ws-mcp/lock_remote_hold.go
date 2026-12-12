@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -134,7 +132,7 @@ type localHoldProcess struct {
 func startLocalHold(parent context.Context, opts lockControllerOptions, profile wslockremote.Profile, held wslockremote.Control) (*localHoldProcess, error) {
 	env := opts.Env
 	if env == nil {
-		env = os.Environ()
+		env = opts.lockRuntime().Env
 	}
 	overlay, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)
 	if err != nil {
@@ -170,33 +168,36 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 			return nil, err
 		}
 	}
-	cmd := exec.Command(opts.Executable, append([]string{"lock-supervisor", "--"}, payload...)...)
-	cmd.Dir = opts.Remote.Worktree
+	dir := opts.Remote.Worktree
 	if opts.Cwd != "" {
-		cmd.Dir = filepath.Join(cmd.Dir, filepath.FromSlash(opts.Cwd))
+		dir = filepath.Join(dir, filepath.FromSlash(opts.Cwd))
 	}
-	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, opts.Stdin, opts.Stdout, opts.Stderr
-	gate, err := wslock.NewStartGate(cmd)
+	streams := &lockAnchorIO{}
+	spec, err := streams.spec(payload, dir, env, opts.Stdin, opts.Stdout, opts.Stderr)
 	if err != nil {
+		streams.close()
 		return nil, err
 	}
-	defer gate.Abort()
 	// The local domain has its own identity; it is never published as a lock.
-	d, err := wslock.StartDomain(cmd, uuid.NewString())
+	d, _, err := wslock.StartAnchor(uuid.NewString(), spec, wslock.StartDomainOptions{})
 	if err != nil {
+		streams.close()
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
 	p := &localHoldProcess{identity: d.Identity(), cancel: cancel, done: make(chan struct{})}
 	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
-	if err = gate.Started(); err == nil {
-		err = gate.Open()
+	go func() { waited <- d.Wait() }()
+	err = d.Admit(wslock.StartGatePayload{})
+	if lockAnchorLookupError(err) {
+		err = nil // Admit already diagnosed the payload's exit 127.
 	}
 	go func(startErr error) {
 		defer close(p.done)
 		defer cancel()
+		defer streams.close()
 		defer d.Close()
+		defer d.Abort()
 		var payloadErr error
 		joined := false
 		if startErr == nil {
@@ -209,6 +210,9 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
 		fenceErr := d.Fence(bounded)
 		done()
+		if fenceErr == nil {
+			streams.close()
+		}
 		if !joined {
 			bounded, done = context.WithTimeout(context.Background(), lockDrainTimeout)
 			select {
