@@ -470,3 +470,98 @@ func TestCompanionChoiceReportedEffortsAvailableOutsideCache(t *testing.T) {
 	}
 	assertChoice(t, env, "reported", "high")
 }
+
+// Provider routing must precede session reports as well as the generic cache.
+type choiceReportedProvider struct {
+	choiceColdProvider
+	reported []ModelChoice
+}
+
+func (b *choiceReportedProvider) sessionChoices() ([]ModelChoice, []string) {
+	if b.reported == nil {
+		return nil, nil
+	}
+	return b.reported, []string{"low", "high"}
+}
+
+func TestCompanionChoiceProviderCacheAuthority(t *testing.T) {
+	for _, genericEffort := range []string{"low", "high"} {
+		for _, provider := range []string{"", "openrouter"} {
+			for _, current := range []string{"absent", "old_revision", "old_generation", "low", "high"} {
+				t.Run(fmt.Sprintf("generic_%s/provider_%q/current_%s", genericEffort, provider, current), func(t *testing.T) {
+					listing := &choiceListing{models: []ModelChoice{{ID: "shared", Efforts: []string{genericEffort}}}, efforts: []string{"low", "high"}}
+					backend := &choiceReportedProvider{choiceColdProvider: choiceColdProvider{listing: listing}}
+					env, _, _ := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+						backend.switchTestBackend = regs[BackendClaude].Backend.(*switchTestBackend)
+						reg := regs[BackendWerk]
+						reg.Backend, reg.ProcessKind = backend, ProcessExternal
+						regs[BackendWerk] = reg
+					})
+					support := env.runner.companionChoices.Load()
+					// Use the real refresh path to create a generic listing with
+					// its account revision, distinct from provider authority.
+					support.RefreshChoices(BackendWerk)
+					if listing.calls.Load() != 1 {
+						t.Fatalf("generic warm calls=%d", listing.calls.Load())
+					}
+					generic := support.cache[BackendWerk]
+					if len(generic.models) != 1 || generic.models[0].Efforts[0] != genericEffort {
+						t.Fatal("generic fixture not warm")
+					}
+					listing.models = []ModelChoice{{ID: "shared", Efforts: []string{"high"}}}
+					support.waitPickerListing(context.Background(), BackendWerk, backend)
+					choice := wsconfig.CompanionModelChoice{Harness: BackendWerk, Provider: provider, Model: "shared", Effort: "high"}
+					if err := env.runner.ValidateCompanionModelChoice(choice); err != nil {
+						t.Fatalf("current preview refused: %v", err)
+					}
+					if err := wsconfig.SaveCompanionWorkChoice(env.runner.opts.Config, "", &choice); err != nil {
+						t.Fatal(err)
+					}
+
+					backend.revision++
+					backend.reported = []ModelChoice{{ID: "shared", Efforts: []string{"high"}}}
+					switch current {
+					case "absent":
+						delete(support.pickerCache, BackendWerk)
+					case "old_generation":
+						entry := support.pickerCache[BackendWerk]
+						entry.revision, entry.binaryGeneration = backend.revision, binaryGeneration.Load()+1
+						support.pickerCache[BackendWerk] = entry
+					case "low", "high":
+						listing.models = []ModelChoice{{ID: "shared", Efforts: []string{current}}}
+						support.waitPickerListing(context.Background(), BackendWerk, backend)
+					}
+					calls := listing.calls.Load()
+					err := env.runner.ValidateCompanionModelChoice(choice)
+					var miss *companionEffortMiss
+					if current == "high" {
+						if err != nil {
+							t.Fatal(err)
+						}
+					} else if current == "low" {
+						if err == nil || errors.As(err, &miss) {
+							t.Fatalf("known restriction lost: %v", err)
+						}
+					} else if !errors.As(err, &miss) {
+						t.Fatalf("stale generic/report supplied import authority: %v", err)
+					}
+					res := env.runner.ResolveCompanionWork(env.runner.opts.Config, "medium")
+					if current == "low" {
+						if res.Direct || res.FallbackReason == "" {
+							t.Fatalf("known unsupported selection applied: %+v", res)
+						}
+					} else if !res.Direct || res.Provider != provider || res.Model != "shared" || res.Effort != "high" || res.FallbackReason != "" {
+						t.Fatalf("unknown/current read changed admitted choice: %+v", res)
+					}
+					_, saved, active, err := wsconfig.CompanionWorkSelection(env.runner.opts.Config)
+					if err != nil || !active || saved != choice {
+						t.Fatalf("read/import changed pair: %+v %v", saved, err)
+					}
+					if listing.calls.Load() != calls {
+						t.Fatal("read/import discovered provider models")
+					}
+				})
+			}
+		}
+	}
+}

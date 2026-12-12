@@ -142,27 +142,38 @@ func (r *Runner) companionEffortSupported(choice wsconfig.CompanionModelChoice) 
 
 func (r *Runner) companionCachedChoices(harness string) ([]ModelChoice, []string, bool) {
 	backend := r.opts.Backends[harness].Backend
+	support := r.companionChoices.Load()
+	if _, provider := backend.(leadProviderAdmitter); provider {
+		// Match Support.listChoices: provider listings have their own revision
+		// and generation. Generic listings and session reports cannot substitute
+		// for this authority, even while its current listing is unavailable.
+		if support == nil {
+			return nil, nil, false
+		}
+		var revision uint64
+		if source, ok := backend.(interface{ choiceRevision() uint64 }); ok {
+			revision = source.choiceRevision()
+		}
+		support.pickerMu.Lock()
+		entry, ok := support.pickerCache[harness]
+		valid := ok && entry.revision == revision && entry.binaryGeneration == binaryGeneration.Load()
+		support.pickerMu.Unlock()
+		if valid {
+			return entry.models, entry.efforts, entry.efforts != nil
+		}
+		return nil, nil, false
+	}
 	if src, ok := backend.(sessionChoiceLister); ok {
 		if models, efforts := src.sessionChoices(); len(models) != 0 || efforts != nil {
 			return models, efforts, efforts != nil
 		}
 	}
-	if support := r.companionChoices.Load(); support != nil {
+	if support != nil {
 		support.choicesMu.Lock()
 		entry, ok := support.cache[harness]
 		valid := ok && entry.slotContext == support.choiceContext(harness, backend) &&
 			entry.revision == support.choiceRev[harness] && entry.binaryGeneration == binaryGeneration.Load()
 		support.choicesMu.Unlock()
-		if !valid {
-			var revision uint64
-			if source, ok := backend.(interface{ choiceRevision() uint64 }); ok {
-				revision = source.choiceRevision()
-			}
-			support.pickerMu.Lock()
-			entry, ok = support.pickerCache[harness]
-			valid = ok && entry.revision == revision && entry.binaryGeneration == binaryGeneration.Load()
-			support.pickerMu.Unlock()
-		}
 		if valid {
 			return entry.models, entry.efforts, entry.efforts != nil
 		}

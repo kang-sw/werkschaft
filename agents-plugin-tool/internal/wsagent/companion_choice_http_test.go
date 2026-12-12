@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1241,5 +1242,91 @@ func TestCompanionChoiceColdRetryRechecksPermission(t *testing.T) {
 	}
 	if rec := env.diskRecord(st.ID); rec.Backend != BackendClaude || rec.Model != "sonnet" || rec.Effort != "low" {
 		t.Fatalf("choice changed %+v", rec)
+	}
+}
+
+func TestCompanionChoiceProviderWarmGenericHTTP(t *testing.T) {
+	for _, provider := range []string{"", "openrouter"} {
+		for _, current := range []string{"ready_supported", "ready_unsupported", "cold_supported", "cold_unavailable"} {
+			t.Run(fmt.Sprintf("provider_%q/%s", provider, current), func(t *testing.T) {
+				priorEffort := "low"
+				if current == "ready_unsupported" || current == "cold_unavailable" {
+					priorEffort = "high"
+				}
+				listing := &choiceListing{models: []ModelChoice{{ID: "shared", Efforts: []string{priorEffort}}}, efforts: []string{"low", "high"}}
+				backend := &choiceColdProvider{listing: listing}
+				env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+					backend.switchTestBackend = regs[BackendClaude].Backend.(*switchTestBackend)
+					reg := regs[BackendWerk]
+					reg.Backend, reg.ProcessKind = backend, ProcessExternal
+					regs[BackendWerk] = reg
+				})
+				if _, err := env.runner.SetSettings(st.ID, ptr("prior"), ptr("low")); err != nil {
+					t.Fatal(err)
+				}
+				before := env.diskRecord(st.ID)
+				selector, priorChoice, priorActive, err := wsconfig.CompanionWorkSelection(src.opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				support := env.runner.companionChoices.Load()
+				support.RefreshChoices(BackendWerk)
+				if listing.calls.Load() != 1 {
+					t.Fatalf("generic warm calls=%d", listing.calls.Load())
+				}
+				backend.revision++
+				switch current {
+				case "cold_unavailable":
+					listing.models, listing.efforts, listing.err = nil, nil, errors.New("provider listing unavailable")
+				case "ready_unsupported":
+					listing.models = []ModelChoice{{ID: "shared", Efforts: []string{"low"}}}
+				default:
+					listing.models = []ModelChoice{{ID: "shared", Efforts: []string{"high"}}}
+				}
+				if strings.HasPrefix(current, "ready") {
+					support.waitPickerListing(context.Background(), BackendWerk, backend)
+				}
+				w := choicePost(t, env, st.ID, "companion-choice", fmt.Sprintf("{\"harness\":\"werk\",\"provider\":%q,\"model\":\"shared\",\"effort\":\"high\"}", provider))
+				if listing.calls.Load() != 2 {
+					t.Fatalf("expected one targeted provider attempt after generic warm, got %d", listing.calls.Load())
+				}
+				want := http.StatusOK
+				if current == "ready_unsupported" || current == "cold_unavailable" {
+					want = http.StatusBadRequest
+				}
+				if w.Code != want {
+					t.Fatalf("%d %s, want %d", w.Code, w.Body.String(), want)
+				}
+				if want == http.StatusOK {
+					var got State
+					if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+						t.Fatal(err)
+					}
+					if got.Provider != provider || got.Model != "shared" || got.Effort != "high" {
+						t.Fatalf("state %+v", got)
+					}
+					_, choice, active, err := wsconfig.CompanionWorkSelection(src.opts)
+					if err != nil || !active || choice.Harness != BackendWerk || choice.Provider != provider || choice.Model != "shared" || choice.Effort != "high" {
+						t.Fatalf("pair %+v %v", choice, err)
+					}
+					rec := env.diskRecord(st.ID)
+					if rec.Backend != BackendWerk || rec.Provider != provider || rec.Model != "shared" || rec.Effort != "high" {
+						t.Fatalf("disk %+v", rec)
+					}
+				} else {
+					after, choice, active, err := wsconfig.CompanionWorkSelection(src.opts)
+					if err != nil || after != selector || choice != priorChoice || active != priorActive {
+						t.Fatalf("rejected choice changed pair: %+v %v", choice, err)
+					}
+					rec := env.diskRecord(st.ID)
+					if rec.Backend != before.Backend || rec.Model != before.Model || rec.Effort != before.Effort || rec.Provider != before.Provider {
+						t.Fatalf("rejected choice changed disk: %+v", rec)
+					}
+					if current == "cold_unavailable" && !strings.Contains(w.Body.String(), "supported efforts unavailable; refresh this harness's model choices") {
+						t.Fatal(w.Body.String())
+					}
+				}
+			})
+		}
 	}
 }
