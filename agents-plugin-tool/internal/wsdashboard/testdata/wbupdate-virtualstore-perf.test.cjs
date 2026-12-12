@@ -959,3 +959,98 @@ test('P1-6: hidden ?frame=1 and doc.hidden gate BoardViewport measurements, anch
   readDocEl.setAttribute('data-animation-paused', '');
   assert.equal(readCtx.reading(scroller), null, 'reading returns null when data-animation-paused is set');
 });
+
+test('JSON retries require outstanding work and zero-mutation applies skip global reconciliation', () => {
+  const listeners = {}, calls = {};
+  const count = name => () => { calls[name] = (calls[name] || 0) + 1; };
+  const section = { getAttribute: () => 'th', hasAttribute: () => false };
+  const el = { getAttribute: () => 'rev', setAttribute: count('attribute') };
+  const ctx = vm.createContext({
+    window: { wbForm: count('form') }, doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
+    onSessionReset: fn => { listeners.reset = fn; },
+    pageHidden: () => false, queueRegionApply: count('queue'),
+    boardPending: {}, boardRendered: null, boardLatest: null,
+    boardAdmitUserCloses() {}, boardReadGuards: () => ({}), boardSeen: {},
+    anchorNode: () => section, region: () => el,
+    indexFrames: count('frames'), bindCapsuleNotes: count('notes'),
+    applySent: count('sent'), syncChips: count('chips'), syncWbUpdateItems: count('updates'),
+    boardRecordPending: count('record'), boardPendingBadge: count('badge'),
+    boardHoldIndicators: count('hold'), boardApplied: count('applied'),
+  });
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), ctx);
+  const input = { boardJson: true, order: ['alpha'], hashes: { alpha: 'th' }, topics: { alpha: section }, rev: 'rev', shellHTML: '' };
+  ctx.boardJsonActive = true;
+  ctx.boardJsonInput = input;
+  ctx.boardJsonSlow = false;
+  ctx.boardJsonModule = { patchBoardShell: () => true };
+  ctx.boardJsonCtrl = {
+    applied: () => ({ th: 'th' }), topic: () => ({ th: 'th' }), adopt: () => false,
+    patchTopic: () => ({ status: 'patched', mutations: 0, inserted: [] }),
+  };
+  for (const name of ['compositionend', 'focusout', 'wb:note-change']) listeners[name]();
+  assert.equal(calls.queue || 0, 0);
+  assert.equal(ctx.boardJsonRetryPending, false);
+  ctx.boardPending.alpha = [section];
+  listeners.compositionend(); listeners.focusout();
+  assert.equal(calls.queue, 1, 'outstanding work queues one coalesced retry');
+  ctx.boardJsonPrepare('rev', input)();
+  assert.equal(ctx.boardJsonRetryPending, false);
+  assert.equal(Object.keys(ctx.boardPending).length, 0);
+  for (const name of ['frames', 'form', 'notes', 'sent', 'chips', 'updates']) assert.equal(calls[name] || 0, 0, name);
+  for (const name of ['record', 'badge', 'hold', 'applied']) assert.equal(calls[name], 1, name);
+  listeners['wb:note-change']();
+  assert.equal(calls.queue, 1, 'successful apply clears outstanding work');
+  ctx.boardJsonCtrl.patchTopic = () => ({ status: 'deferred', mutations: 0, inserted: [] });
+  ctx.boardJsonPrepare('rev', input)();
+  listeners['wb:note-change']();
+  assert.equal(calls.queue, 2, 'zero-mutation deferred patch still retries');
+  ctx.boardReadGuards = () => ({ alpha: [section] });
+  ctx.boardJsonPrepare('rev', input)();
+  assert.equal(Object.keys(ctx.boardPending).length, 1, 'read staging remains outstanding');
+  ctx.boardReadGuards = () => ({});
+  ctx.boardJsonCtrl.patchTopic = () => ({ status: 'patched', mutations: 1, inserted: [] });
+  ctx.boardJsonPrepare('rev', input)();
+  assert.equal(calls.form, 1, 'real mutations still reconcile forms');
+  assert.equal(Object.keys(ctx.boardPending).length, 0);
+  ctx.boardJsonModule = null;
+  listeners.reset();
+  listeners.compositionend();
+  assert.equal(calls.queue, 2, 'session reset cancels retries');
+});
+
+test('writeAnswers restores only changed controls and scopes note reconciliation', () => {
+  const { makeEl } = makeDom();
+  const root = makeEl('div'), item = makeEl('div', { className: 'card', attrs: { 'data-id': '1' } });
+  const opt = makeEl('button', { className: 'opt', attrs: { 'data-opt': 'a', 'aria-pressed': 'false' } });
+  root.appendChild(item); item.appendChild(opt);
+  const head = makeEl('div', { className: 'tophead' }), actions = makeEl('span');
+  const trigger = makeEl('button', { className: 'tnote-toggle', attrs: { 'data-topic': 'alpha' } });
+  root.appendChild(head); head.appendChild(actions); actions.appendChild(trigger);
+  const writes = [], scopes = [], updates = [], store = {};
+  let attrs = 0;
+  const setAttr = opt.setAttribute.bind(opt);
+  opt.setAttribute = (...args) => { attrs++; setAttr(...args); };
+  const ctx = vm.createContext({
+    window: { WsBoardNotes: {
+      get: k => store[k],
+      set: (k, value) => { writes.push(k); store[k] = value; },
+      syncPills: scope => scopes.push(scope),
+    } },
+    q: (s, el) => el.querySelectorAll(s),
+    syncWbUpdateItems: ids => updates.push(Array.from(ids)),
+  });
+  vm.runInContext(['pickKey', 'triggerTopic', 'setCheckNo', 'writeAnswers'].map(n => extractFn(dashSrc, n)).join('\n'), ctx);
+  const saved = { '1': { pick: 'a|', note: 'draft' } };
+  ctx.writeAnswers(root, saved);
+  assert.equal(attrs, 1); assert.equal(writes.length, 1); assert.equal(updates.length, 1);
+  ctx.writeAnswers(root, saved);
+  assert.equal(attrs, 1, 'identical selection writes no attributes');
+  assert.equal(writes.length, 1, 'identical note does not emit another store update');
+  assert.equal(updates.length, 1, 'identical answers do not reconcile update cards');
+  assert(scopes.every(scope => scope === item), 'note scans stay within affected items');
+  scopes.length = 0;
+  ctx.writeAnswers(root, {});
+  assert.equal(scopes.length, 0, 'no saved notes means no pill scans');
+  ctx.writeAnswers(root, { 't:alpha': { note: 'topic draft' } });
+  assert.equal(scopes.at(-1), head, 'topic reconciliation includes the sibling pill slot in the header');
+});

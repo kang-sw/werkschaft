@@ -103,6 +103,17 @@ function transportProbe(kind) {
     }
     const page=await open(tab);
     await page.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
+    // Establish the initial adopted apply, then deliver idle edit events in one
+    // task. Two frame boundaries drain the region scheduler deterministically.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const idle = await page.evaluate(async ()=>{
+      const stats=window.__wsBoardJsonStats;
+      const before=[stats.retries,stats.patched,stats.mutations];
+      for (const name of ['compositionend','focusout','wb:note-change']) document.dispatchEvent(new Event(name,{bubbles:true}));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return [before,[stats.retries,stats.patched,stats.mutations]];
+    });
+    assert.deepEqual(idle[0],idle[1],'idle IME/blur/note events perform no board pass');
     await draft(page);
     const update=async op=>{ const res=await fetch(controls+'?op='+op); assert.equal(res.status,204); };
     for(let i=1;i<=3;i++) {
@@ -132,6 +143,9 @@ function transportProbe(kind) {
     });
     await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,retries);
     assert.equal(await page.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
+    const noteRetries=await page.evaluate(()=>window.__wsBoardJsonStats.retries);
+    await page.evaluate(()=>document.dispatchEvent(new Event('wb:note-change',{bubbles:true})));
+    await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,noteRetries);
     await page.locator('.wb-csr-conflict-dismiss').click();
     await page.waitForFunction(()=>!document.querySelector('.wb-csr-conflict'));
 
