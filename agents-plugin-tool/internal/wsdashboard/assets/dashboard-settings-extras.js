@@ -92,7 +92,7 @@
   window.wsPersistDraftForWindowClose = async () => ![...drafts.values()].some(draft => draft.size > 0);
   let refresh = null;
   let doRerender = null;
-  let activePrompt = new URLSearchParams(window.location.search).get("prompt") || "preference.*";
+  let activePrompt = modalQuery.get("prompt") || "preference.*";
 
   function pending(entry, selection) {
     return selection.scope === "repo" && drafts.get(selection.target)?.get(identity(entry));

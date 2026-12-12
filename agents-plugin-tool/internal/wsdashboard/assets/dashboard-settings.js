@@ -778,6 +778,9 @@ var wsSettingsChoiceLabels = {
       harnessInstructionsHandle = null;
     }
   }
+  function refreshHarnessInstructionsAfterTransfer() {
+    return harnessInstructionsHandle ? harnessInstructionsHandle.refresh(true) : false;
+  }
   async function reloadSnapshot() {
     var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
     if (!Array.isArray(loaded.entries)) throw new Error();
@@ -1083,7 +1086,7 @@ var wsSettingsChoiceLabels = {
       if (selection.context.session && wt === selection.context.worktree) params.set("session", selection.context.session);
       return request("/api/config/snapshot?" + params);
     }));
-    var hiDraftConflict = harnessInstructionsHandle ? await harnessInstructionsHandle.refresh(true) : false;
+    var hiDraftConflict = typeof refreshHarnessInstructionsAfterTransfer === "function" ? await refreshHarnessInstructionsAfterTransfer() : false;
     var drafts = hiDraftConflict || graphConflicts.some(Boolean) ||
       Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
       !!(extension.operations && extension.operations(selection).length);
