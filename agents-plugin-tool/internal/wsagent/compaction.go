@@ -1689,7 +1689,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		// cross-harness switch moves to a different harness/window, so it never
 		// carries the source harness's hard-cap/no-shrink state forward.
 		c.resetHardOverflow()
-		if c.wsManagedCompaction() {
+		// A harness switch clears the compaction-mode cache and starts on a new
+		// window; it neither arms the floor check nor re-reads the mode here.
+		if req.target == nil && c.wsManagedCompaction() {
 			c.compactFloorCheck = compactionFloorAwaitDelivery
 		}
 		if wasHard && req.target == nil {
