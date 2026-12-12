@@ -482,7 +482,7 @@ func TestWSManagedRotationFailurePreservesSessionIdentity(t *testing.T) {
 	}
 }
 
-func TestDirectNoArgCompactBypassesStage1Steer(t *testing.T) {
+func TestWSManualLeadSummarylessCompactRotates(t *testing.T) {
 	root := t.TempDir()
 	runner, b, id := newWSCompactTestRunner(t, root, BackendClaude, wsconfig.CompactionModeWS, nil)
 	if _, err := runner.Send(id, "work"); err != nil {
@@ -497,10 +497,13 @@ func TestDirectNoArgCompactBypassesStage1Steer(t *testing.T) {
 		return len(sends) == 1
 	})
 	p1 := b.latest()
+	p1.events <- Event{SessionID: "native-sid-1"}
+	p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "initial reply"}}
 	p1.events <- Event{TurnEnd: true}
 	waitWSCompact(t, "idle", func() bool {
+		rec, ok := runner.recordOf(id)
 		st, err := runner.Get(id)
-		return err == nil && st.Status == StatusIdle
+		return ok && rec.SessionID == "native-sid-1" && err == nil && st.Status == StatusIdle
 	})
 
 	rec, _ := runner.recordOf(id)
@@ -508,10 +511,34 @@ func TestDirectNoArgCompactBypassesStage1Steer(t *testing.T) {
 	if res.Status != "queued" {
 		t.Fatalf("Compact() = %+v, want queued", res)
 	}
-	waitWSCompact(t, "native /compact dispatched directly", func() bool {
-		sends, cmds := p1.sent()
-		return len(cmds) == 1 && cmds[0].Name == "compact" && len(sends) == 1
+	waitWSCompact(t, "rotated replacement session continued", func() bool {
+		starts, _, procs := b.snapshot()
+		if len(starts) != 2 || len(procs) != 2 {
+			return false
+		}
+		sends, _ := procs[1].sent()
+		return len(sends) >= 1
 	})
+	starts, _, procs := b.snapshot()
+	if starts[1].SessionID != "" {
+		t.Fatalf("rotated StartSpec.SessionID = %q, want empty (fresh native session)", starts[1].SessionID)
+	}
+	sends1, cmds1 := p1.sent()
+	if len(sends1) != 1 || len(cmds1) != 0 {
+		t.Fatalf("unexpected Stage 1 steer or native /compact on old process: sends=%d cmds=%+v", len(sends1), cmds1)
+	}
+	_, evs := procs[1].audits()
+	if len(evs) != 1 || evs[0].Kind != wsaudit.KindCompaction {
+		t.Fatalf("audit events on replacement = %+v, want 1 KindCompaction", evs)
+	}
+	sends2, _ := procs[1].sent()
+	if !strings.Contains(sends2[0], `<compaction-checkpoint role="lead">`) || !strings.Contains(sends2[0], "work") {
+		t.Fatalf("continuation prompt missing fallback checkpoint:\n%s", sends2[0])
+	}
+	st, err := runner.Get(id)
+	if err != nil || st.Compactions != 1 || st.CompactOrigin != wslive.TriggerManual {
+		t.Fatalf("unexpected compaction state: st=%+v err=%v", st, err)
+	}
 }
 
 func TestTwoStageFallbackHardThresholdAndUsageLimitSuppression(t *testing.T) {
@@ -612,7 +639,7 @@ func TestTwoStageFallbackHardThresholdAndUsageLimitSuppression(t *testing.T) {
 		}
 	})
 
-	t.Run("lead_misses_falls_back_to_native", func(t *testing.T) {
+	t.Run("lead_misses_rotates_directly", func(t *testing.T) {
 		root := t.TempDir()
 		runner, b, id := newWSCompactTestRunner(t, root, BackendClaude, wsconfig.CompactionModeWS, nil)
 		if _, err := runner.Send(id, "work"); err != nil {
@@ -634,15 +661,23 @@ func TestTwoStageFallbackHardThresholdAndUsageLimitSuppression(t *testing.T) {
 			sends, _ := p1.sent()
 			return len(sends) == 2
 		})
-		// A fresh Stage 1 sample reaches 120% of hard (80k), allowing
-		// automatic Stage 2 native /compact when no summary was supplied.
+		// A fresh Stage 1 sample reaches 120% of hard (80k), triggering
+		// direct Stage 2 rotation when no summary was supplied.
 		tokens = 96000
 		p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 100000}}}
 		p1.events <- Event{TurnEnd: true}
-		waitWSCompact(t, "stage 2 native /compact sent", func() bool {
-			_, cmds := p1.sent()
-			return len(cmds) == 1 && cmds[0].Name == "compact"
+		waitWSCompact(t, "stage 2 direct rotation", func() bool {
+			starts, _, _ := b.snapshot()
+			st, err := runner.Get(id)
+			return len(starts) == 2 && err == nil && st.Compactions == 1
 		})
+		if _, cmds := p1.sent(); len(cmds) != 0 {
+			t.Fatalf("unexpected native /compact on Stage 2 rotation: %+v", cmds)
+		}
+		st, _ := runner.Get(id)
+		if st.CompactOrigin != wslive.TriggerAuto {
+			t.Fatalf("expected auto compaction origin, got %q", st.CompactOrigin)
+		}
 	})
 
 	t.Run("usage_limit_suppresses_stage2", func(t *testing.T) {
@@ -809,8 +844,11 @@ func TestDashboardCompactFailureDeliversQueuedPrompt(t *testing.T) {
 	})
 	p := b.latest()
 	p.mu.Lock()
-	p.failSend, p.failCommand = true, true
+	p.failSend = true
 	p.mu.Unlock()
+	b.mu.Lock()
+	b.failAuditErr = errors.New("simulated audit failure")
+	b.mu.Unlock()
 
 	// Queue both inputs during the first turn so one idle drain sees both.
 	c := runner.conv(id)
@@ -823,9 +861,12 @@ func TestDashboardCompactFailureDeliversQueuedPrompt(t *testing.T) {
 	p.events <- Event{TurnEnd: true}
 
 	waitWSCompact(t, "queued prompt after synchronous failures", func() bool {
-		sends, commands := p.sent()
-		return len(commands) == 1 && commands[0].Name == "compact" &&
-			len(sends) == 2 && strings.Contains(sends[1], "continue after failed compact")
+		starts, _, procs := b.snapshot()
+		if len(starts) != 3 || len(procs) != 3 {
+			return false
+		}
+		sends, _ := procs[2].sent()
+		return len(sends) == 1 && strings.Contains(sends[0], "continue after failed compact")
 	})
 }
 
@@ -988,16 +1029,14 @@ func TestMCPRecoveryWaitsForAcceptedCompaction(t *testing.T) {
 				}
 			}
 			p.events <- Event{TurnEnd: true}
-			if withSummary {
-				waitWSCompact(t, "summary rotation", func() bool {
-					state, err := runner.Get(id)
-					return err == nil && state.Compactions == 1 && b.latest() != p
-				})
-			} else {
-				waitWSCompact(t, "Stage 2 dispatch on the original process", func() bool {
-					_, commands := p.sent()
-					return len(commands) == 1 && commands[0].Name == "compact"
-				})
+			waitWSCompact(t, "compaction rotation", func() bool {
+				state, err := runner.Get(id)
+				return err == nil && state.Compactions == 1 && b.latest() != p
+			})
+			if !withSummary {
+				if _, commands := p.sent(); len(commands) != 0 {
+					t.Fatalf("unexpected native /compact on Stage 2 rotation: %+v", commands)
+				}
 			}
 		})
 	}
@@ -1081,12 +1120,16 @@ func TestTwoStageFallbackDashboardSlashCompact(t *testing.T) {
 	if len(cmds) != 0 {
 		t.Fatalf("dashboard /compact bypassed Stage 1 intercept: %+v", cmds)
 	}
-	// Lead misses Stage 1 -> Stage 2 native /compact fallback runs.
+	// Lead misses Stage 1 -> Stage 2 direct rotation runs.
 	p1.events <- Event{TurnEnd: true}
-	waitWSCompact(t, "stage 2 fallback after dashboard /compact miss", func() bool {
-		_, cmds := p1.sent()
-		return len(cmds) == 1 && cmds[0].Name == "compact"
+	waitWSCompact(t, "stage 2 rotation after dashboard /compact miss", func() bool {
+		starts, _, _ := b.snapshot()
+		st, err := runner.Get(id)
+		return len(starts) == 2 && err == nil && st.Compactions == 1
 	})
+	if _, cmds := p1.sent(); len(cmds) != 0 {
+		t.Fatalf("unexpected native /compact after dashboard /compact miss: %+v", cmds)
+	}
 }
 
 func TestPendingCompactionT0RecordUnknownFieldRoundTrip(t *testing.T) {
@@ -2020,26 +2063,13 @@ func TestPooledSummaryStageOneSkipAndNativeFirst(t *testing.T) {
 			_, b, _, c := pooledTestRunner(t, pool)
 			old := b.latest()
 			c.do(func() { c.compactPending = &compactRequest{stage1: true, auto: auto, resume: true}; c.kick() })
-			if auto {
-				waitWSCompact(t, "native first", func() bool { _, commands := old.sent(); return len(commands) == 1 })
-				select {
-				case <-pool.called:
-					t.Fatal("pool ran before a native fallback rotation")
-				default:
-				}
-				sends, _ := old.sent()
-				if len(sends) != 1 {
-					t.Fatalf("stage1 was not skipped: %q", sends)
-				}
-			} else {
-				awaitSummaryRequest(t, pool)
-				sends, commands := old.sent()
-				if len(sends) != 1 || len(commands) != 0 {
-					t.Fatalf("stage1/native steer before pool: %q %+v", sends, commands)
-				}
-				close(pool.release)
-				waitWSCompact(t, "pooled cut", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
+			awaitSummaryRequest(t, pool)
+			sends, commands := old.sent()
+			if len(sends) != 1 || len(commands) != 0 {
+				t.Fatalf("stage1/native steer before pool: %q %+v", sends, commands)
 			}
+			close(pool.release)
+			waitWSCompact(t, "pooled cut", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
 		})
 	}
 }
