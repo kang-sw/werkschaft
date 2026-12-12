@@ -139,6 +139,10 @@ function same(a: Job, b: Job): boolean {
 function copy(j: Job): Job { return { ...j, ...(j.owner_path ? { owner_path: [...j.owner_path] } : {}) }; }
 const terminalKeys = ["state", "exit_code", "signal", "ended_at", "stopped_by_user", "stop_notice", "error"] as const;
 const counterKeys = ["written", "last_output_at", "evicted"] as const;
+function settledNotice(notice: string | undefined): boolean { return notice === "sent" || notice === "closed"; }
+function noticeProgress(before: string | undefined, after: string | undefined): boolean {
+  return !settledNotice(before) && settledNotice(after);
+}
 
 // Complete snapshots can prove ID reuse without a tombstone. Compare only
 // immutable fields known on both rows; absent legacy metadata is not evidence.
@@ -161,6 +165,9 @@ interface Entry {
   base: Job;
   view: Job;
   overlay?: Overlay;
+  // Only notice evidence uses request order across row snapshots. The rest of
+  // a partial read still retires when an authoritative row lands.
+  noticeSerial: number;
   stopping: boolean;
   seenEnded: number;
   deadline: number;
@@ -302,7 +309,7 @@ export class ExecHudModel {
         this.entries.set(row.id, prior);
         this.byId[row.id] = prior.view;
       }
-      if (this.upsert(row, now)) changed.add(row.id);
+      if (this.upsert(row, now, token.serial)) changed.add(row.id);
     }
     if (out.reset) {
       out.removed = out.removed.filter(id => !this.entries.has(id) || replaced.has(id));
@@ -343,11 +350,11 @@ export class ExecHudModel {
     this.deadlines.delete(id);
     out.removed.push(id);
   }
-  private upsert(row: Job, now: number): boolean {
+  private upsert(row: Job, now: number, serial: number): boolean {
     let e = this.entries.get(row.id);
     if (!e) {
       const base = copy(row);
-      e = { base, view: base, stopping: false, seenEnded: 0, deadline: 0 };
+      e = { base, view: base, noticeSerial: serial, stopping: false, seenEnded: 0, deadline: 0 };
       this.entries.set(row.id, e);
     } else {
       const base = copy(row);
@@ -359,8 +366,17 @@ export class ExecHudModel {
           else Object.assign(base, { [key]: e.view[key] });
         }
       }
+      // An older GET must not take back a retry already shown in this tab.
+      // Still consume all other fields and its cursor. A definitive outcome
+      // can settle a newer pending retry even from an earlier-issued GET;
+      // dropping it here could lose it permanently behind the consumed cursor.
+      if (serial < e.noticeSerial && !noticeProgress(e.view.stop_notice, base.stop_notice)) {
+        if (e.view.stop_notice === undefined) delete base.stop_notice;
+        else base.stop_notice = e.view.stop_notice;
+      }
+      e.noticeSerial = Math.max(serial, e.noticeSerial);
       e.base = base;
-      // Accepted rows own every list field, including omitted lock fields.
+      // Accepted rows own mutable metadata, including omitted lock fields.
       // Request issue order cannot tell which endpoint took its snapshot first.
       e.overlay = undefined;
     }
@@ -394,15 +410,22 @@ export class ExecHudModel {
     const terminalWins = old.state === "running" && incomingState !== "running";
     const fresh = binding.base === e.base && token.serial >= (e.overlay?.serial ?? 0) &&
       !(old.state !== "running" && incomingState === "running");
+    const { stop_notice: notice, ...fields } = patch;
+    // Failed/pending are retryable, so overlapping answers use issue order
+    // only for this field. Reads cannot undo definitive delivery; a later
+    // authoritative list remains free to replace any notice (including sent).
+    const noticeWins = Object.hasOwn(patch, "stop_notice") &&
+      !(settledNotice(old.stop_notice) && !settledNotice(notice)) &&
+      (terminalWins || token.serial >= e.noticeSerial || noticeProgress(old.stop_notice, notice));
     const job: Partial<Job> = { ...e.overlay?.job };
-    if (fresh) Object.assign(job, patch);
+    if (fresh) Object.assign(job, fields);
     else {
       // A list upsert overtook this read, or a newer read already landed.
-      // Only irreversible progress can cross that boundary. Keep streams bound
-      // to the lifetime so future terminal frames and output still land.
-      let progress = terminalWins;
+      // Only terminal/counter progress and independently ordered notice evidence
+      // can cross that boundary. Keep streams bound to the retained lifetime.
+      let progress = terminalWins || noticeWins;
       if (terminalWins) for (const key of terminalKeys) {
-        if (Object.hasOwn(patch, key)) Object.assign(job, { [key]: patch[key] });
+        if (key !== "stop_notice" && Object.hasOwn(patch, key)) Object.assign(job, { [key]: patch[key] });
       }
       for (const key of counterKeys) {
         if ((patch[key] ?? 0) > (old[key] ?? 0)) {
@@ -412,6 +435,10 @@ export class ExecHudModel {
       }
       if (patch.async && !old.async) { job.async = true; progress = true; }
       if (!progress) return out;
+    }
+    if (noticeWins) {
+      job.stop_notice = notice;
+      e.noticeSerial = Math.max(token.serial, e.noticeSerial);
     }
     // Tree presentation comes only from the complete list snapshot. Output
     // reads may carry no tree fields, or fields from an older tree projection.
