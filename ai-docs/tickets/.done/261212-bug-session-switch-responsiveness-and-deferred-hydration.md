@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7e22d6d959aec52d
 sage-review-completeness-reviewed: 7e22d6d959aec52d
+completed: 2026-12-13
 ---
 
 # Session-Switch Responsiveness: Chunked Card Mount & Hydration, Async File Git Marks, Deferred Panel Loading, and Validated Fragment Reuse
@@ -199,6 +200,40 @@ GET /s/<id>/fs/git-marks?dir=<dir>[&root=<root>]
 - Record the switch baseline (Long Task count/max/total, forced-layout cost, and the metrics listed in Phase 4's report) that Phase 4's report-only before/after comparison uses (3697).
 - Lock test fixtures and unit contracts for `?marks=0`, `/fs/git-marks`, validated switch-read, and direct fragment-envelope parity.
 
+### Result (2df2264598) - 2026-12-13
+
+Commit `2df2264598`. The contract fixtures were locked together with their implementations: `86e19f338d` covers `?marks=0` and `/fs/git-marks`, and `955f409eb6` covers switch-read and envelope parity.
+
+**Landed:**
+- `Server-Timing` stages for switch response composition and file-listing stages: `fragment_composition.go`, `server_timing.go`, `fragment_route.go`, `fs_routes.go` and `page_history_routes.go`.
+  - Composition reports per-region bytes and counts of full topics, stubs, open asks and fallback windows.
+  - `switch_timing_test.go` pins the stages: `TestSwitchCompositionTiming`, `TestSwitchAuxTiming` and `TestSwitchCompositionCountsAsks`.
+
+**Baseline** (live daemon plus the owner trace; report-only per (3697)):
+
+| Measure | Baseline |
+|---|---|
+| `/fragment` | cold 378 ms (board 336 ms), warm 37 ms, envelope 7–10 ms, about 141 KB gzipped |
+| `/closed?from=30&n=30` | 274–358 ms, 373 KB |
+| `/fs/list` | root 0.8–1.5 s; `internal/wsdashboard` directory 3.6–5.7 s (133 KB) |
+| `exec/bg/jobs` | 13–16 ms server, but 346 KB |
+| Other auxiliary endpoints | at most 15 ms server |
+| Owner trace, switch 1 | 9 Long Tasks, 1660 ms total, max 757.5 ms |
+| Owner trace, switch 2 | 18 Long Tasks, 2078.6 ms total, max 527.6 ms |
+| First WS `applyRegions` | 137.7 ms |
+| `TestSwapForcedLayoutsBrowser` | 3/6/6 forced layouts (limit 5, failing) |
+
+**Phase 2 auxiliary scope (server-dominated):** `/fs/list` (Git marks) and `/closed`.
+
+The remaining switch-time endpoints were dominated by browser queueing, so they go to Phase 3 deferral: `gallery/global-panels`, `terminals`, `bootstrap-prompt`, the tracker summary, `composer-exec`, `exec/bg/jobs`, `user-commands`, `companion/packs` and `fs/preview`.
+
+**First-WS attribution:**
+- After CSR, the frame-assets resume is 113 B. The other regions are mode 81 B, tree 2323 B, entries 291 B and panels 79 B.
+- Once complete fragment inputs are seeded, entries and panels resume through a 59 B ack (landed in Phase 3, `d43948afc7`).
+- The lazy tree region still arrives full. That is a follow-up: it needs the `frame_window` contract, which sits inside the `chat-panel-rework` boundary.
+
+**Not isolated live:** the handler cost of `listingGitAllowed(full)`. `/fs/git-marks` authorizes before its cache lookup, as Contract 1 requires; tests assert this.
+
 ### Phase 2: Go Backend (Async File Git Marks, Validated Fragment Reuse, Bounded Topic & Closed Rendering)
 
 - **Owned Go files:** `internal/wsdashboard/fs_routes.go`, new `fs_git_marks*.go` route/cache & tests, new `fragment_switch_read*.go` switch-read `pageSource` & tests (3698), `internal/wsdashboard/fragment_route.go`, `internal/wsdashboard/stream_render.go`, `internal/wsdashboard/board_topics_route.go`, `internal/mcp/dashboard_page.go`, plus (if justified by Phase 1 measurements and keeping Perf 1–3 / `chat-panel-rework` boundaries intact) `internal/wsdashboard/page_history_routes.go`, `internal/wswhiteboard/projection.go` / `history_view.go`, and corresponding unit/race tests.
@@ -206,6 +241,38 @@ GET /s/<id>/fs/git-marks?dir=<dir>[&root=<root>]
 - Implement validated switch-read reuse and direct fragment-envelope construction per Contract 2 without touching Perf 2's `page_reader.go`/`snapshot_cache.go`/`file_cache.go` internals; address any measured `/fragment` byte inflation or first-WS `?h=` mismatch revealed in Phase 1.
 - Bound `/closed` rendering (`ReadClosedTopics` / `BuildProjectedView`) to the requested closed window (avoiding full-board view construction and avoiding eager caching of all closed bodies) and add bounded response/ETag caching on `/board/topics` keyed by publication identity + normalized topic names so `304 Not Modified` short-circuits before copying HTML and marshaling JSON.
 - Fix exactly the auxiliary endpoint set named in Phase 1's Result, within the disjoint boundaries. Record any finding left unfixed (for example because a fix would cross a Perf 1–3 or `chat-panel-rework` boundary) as a follow-up in Phase 2's Result.
+
+### Result (f3c86df328) - 2026-12-13
+
+Commits `86e19f338d`, `955f409eb6`, `ae3961369a` and `f3c86df328`.
+
+**Landed:**
+- **Async file Git marks (`86e19f338d`):**
+  - `/fs/list?marks=0` launches no Git.
+  - The new `/fs/git-marks` route (`fs_git_marks.go`) is backed by `fs_git_marks_cache.go`. The cache bounds entries and bytes, has a TTL and singleflight, and authorizes before any cache hit.
+  - The fs write, mkdir, upload and preview-edit routes invalidate the cache.
+  - Tests in `fs_git_marks_test.go` and `fs_git_marks_invalidation_test.go` cover:
+    - zero Git launches on `marks=0`;
+    - parity with an omitted-`marks` listing, including the `deleted` merge at the cap (3694);
+    - authorization before the cache;
+    - cap, expiry and singleflight;
+    - invalidation during an in-flight read.
+- **Validated switch-read and direct fragment envelope (`955f409eb6`):**
+  - `fragment_switch_read.go` reuses published regions only when the inputs validate. It falls back to rendering on an input mismatch (3691) and on a snapshot change that raised no wake (3698).
+  - `fragment_route.go` and `stream_render.go` build the envelope directly.
+  - `fragment_switch_read_test.go` covers fresh validation, eligibility, a wake during the read, serialization with stream refresh, and envelope parity.
+- **Bounded `/closed` and early `/board/topics` 304 (`ae3961369a`, `f3c86df328`):**
+  - `/closed` projects only the requested window. The change spans `wswhiteboard/history_view.go`, `wswhiteboard/history_topics.go`, `page_history_routes.go`, `topic_history_route.go` and `mcp/dashboard_page.go`.
+  - `/board/topics` has a bounded response cache keyed by publication identity plus the normalized topic names. It answers `304` before copying HTML or marshaling JSON.
+  - Cache misses assemble outside the shared lock (a review fix).
+  - Tests: `closed_window_projection_test.go` and `board_topics_response_cache_test.go`.
+
+**Reviews:** the Go lite review was clean. The Go performance review raised 2 Important findings, fixed in `f3c86df328` and `696d03a824`.
+
+**Follow-ups (left unfixed at a boundary):**
+- Switch-read reuse covers board-less sessions only. Board-backed reuse needs `page_reader` identity, which is in the Perf 2 boundary, so that file was not edited.
+- A partial `git status` failure is cached with the normal positive TTL.
+- `/fs/list?marks=0` warm latency was not re-measured on a live daemon. Its zero-Git behavior is asserted by tests and gates pass/fail.
 
 ### Phase 3: Frontend Scheduling, Deferred Hydration, and Safe CSR Gate
 
@@ -222,6 +289,46 @@ GET /s/<id>/fs/git-marks?dir=<dir>[&root=<root>]
   - Defer closed/hidden auxiliary fetches (`closed?from=30` only for actually visible docked pins or explicit expand/search, unopened Tracker summary, hidden Terminals/Commands/HUD/Companion Packs deduplication) until opened or post-settle idle, while leaving `dashboard-audit*.js` untouched.
   - Apply any first-WS `?h=` / `applyRegions` fix identified in Phase 1 and chunk region patch application if multiple regions arrive together.
 
+### Result (cd1192579e) - 2026-12-13
+
+The frontend lane `2ef65fbf98..bd49cb9a6f` was merged in `cd1192579e`. File-pane commits `e305cf7772` and `696d03a824` landed directly on the branch.
+
+**Landed:**
+- **Safe CSR gate (`2ef65fbf98`, `9a3f061370`):**
+  - `wsPrepareSessionLeave` re-captures the draft around each durable save.
+  - `shSwappable` awaits `wsPrepareSessionSwap() === true`. The legacy `wsCanSwapSession` predicate is used only for older pages.
+  - Each of these still falls back to `shLeave()` (3692, 3699): an unsaved editor, an unrepresented `WsBoardNotes` entry, an open `BoardPopupComposer`, a write failure, a timeout.
+  - `holdsDraft()` is unchanged.
+- **Scroller short-circuit (`8cef472d08`, `4adfe1e2f6`):** `stream-view.js` `snapshot().scroller()` tests `ownsBody(p)` first and reuses cached fast owners (3695). Snapshot-local ancestry stays out of the persistent cache.
+- **Chunked CSR boot and layout batching (`1dda32a645`, `4e81918054`):**
+  - The CSR boot is sliced.
+  - Offscreen card construction is deferred behind IntersectionObserver, with an observer-triggered budget.
+  - Layout reads are batched ahead of writes.
+- **Bounded hydration (`a6fe46af6d`, `2faf6aeafd`, `bd49cb9a6f`):**
+  - Stubs hydrate in bounded, viewport-first batches.
+  - Search and jump flushes are incremental and cancellable.
+  - Reconciliation resumes within the slice budget and only for deferred settlement; `bd49cb9a6f` fixed a forced-layout regression here.
+- **Deferred auxiliaries (`76a114739f`, `e1c323bec4`, `ba58b1e3e9`, `d2fa4a7ee8`):**
+  - `sessionAuxiliaryReady` admits switch-time auxiliary reads after settled idle or on an explicit open. This covers the tracker, bootstrap prompt, composer exec, background exec, user commands, companion packs and terminals.
+  - Duplicate opens are deduplicated.
+  - Terminal cards restore from a completed deferred list.
+  - The gallery global-panels catalog reads after paint. Phase 4 refined its cold-load revalidation (`1cd6df4f92`, `f09e9af976`, `7c590454c2`).
+- **Region pacing (`d43948afc7`):**
+  - Stream bursts install one region per task, and explicit flushes stay synchronous barriers.
+  - Complete swap inputs resume through `rowresume`.
+  - `window.wsStreamAttribution` adds opt-in opening attribution.
+- **Async file marks (`e305cf7772`, `696d03a824`):**
+  - The Files pane lists with `marks=0`, then overlays `/fs/git-marks`.
+  - The overlay is guarded by generation, root and directory. It separates pending marks from clean ones, merges `deleted` exactly at the cap (3694), and falls back for older daemons.
+  - Overlays patch marks and batch structural reconciliation.
+
+**Reviews:** the frontend review raised 3 Important findings, fixed in `4e81918054`, `2faf6aeafd` and `4adfe1e2f6`. The frontend lite review raised 1 Important finding, fixed in `d2fa4a7ee8`. `bd49cb9a6f` fixed the forced-layout regression.
+
+**Report-only metrics (3697):**
+- LoAF (count / max / total ms): fixture F2 11/407/1355; final frontend run 16/486/2111 on a noisy host.
+- `TestSwapForcedLayoutsBrowser`: baseline 3/6/6 → 3/4/5 → 5/5/5 and 2/5/4 (limit 5, so it sits at the limit). Develop `c2e266ef0d` measures 4/7 on the same host.
+- Stream warm burst: 7 document offsets across 7 tasks, with 0 pane offset reads.
+
 ### Phase 4: Integrated Verification & Regression Proof
 
 - Rebuild frontend and embedded package assets (`ulimit -n 65536 2>/dev/null || true; cd agents-plugin-tool && node frontend/build.mjs --install && python3 scripts/generate-package-assets.py`).
@@ -236,3 +343,91 @@ GET /s/<id>/fs/git-marks?dir=<dir>[&root=<root>]
   - Whiteboard scroll/rail/overflow-generation regression suites from Track 2
   - New regression proofs: stale-navigation `/fs/git-marks` rejection, legacy daemon fallback (`marks=0` ignored / `/fs/git-marks` 404), the `deleted` merge at the 2,000-entry cap matching an omitted-`marks` listing (3694), switch-read fallback to rendering on input mismatch (3691), a snapshot change that raises no broker wake between publication and switch producing a fresh render rather than the published regions (3698), typing during the gate/save window never lost, with a failed or slow in-frame save falling back to leave (3699), and a bounded overlay `deleted` list with the correct `more` under mass deletion (3700). Session-switch Long Task / forced-layout measurements are captured for the report but are not pass/fail assertions (3697).
 - Report concrete before/after metrics against the Phase 1 baseline (fragment bytes, first-WS patch resolution, `/fs/list?marks=0` warm latency, switch Long Task count/max/total duration). Per (3697), these timing metrics are report-only, with no numeric pass/fail threshold. The Git launch count of 0 on `marks=0` remains a gating functional assertion.
+
+### Result (7c590454c2) - 2026-12-13
+
+Commit `7b0d52c0dc` merged develop `c2e266ef0d` before integrated verification. Repairs followed in `9982bacf7e`, `2249130b70`, `760f28cbda`, `fcb74777e2`, `1cd6df4f92`, `2f825a3a2d`, `f09e9af976` and `7c590454c2`.
+
+**Landed after the develop merge:**
+- **Shell host size cap (`760f28cbda`):** the companion-stage shell unit moved, byte-identical, into the new same-page fragment `dashboard-shell-companion.js`, so `dashboard-shell-host.js` stays under the 40,960-byte asset cap. The `shSwappable` C3 semantics are unchanged.
+- **Card fallback (`fcb74777e2`):** card construction is deferred only when `IntersectionObserver` exists. Pages without it build cards immediately, where before they could leave them unopened.
+- **Global catalog after a cold paint (`1cd6df4f92`, `f09e9af976`, `7c590454c2`):**
+  - A cold mount seeded from the shell memo now still revalidates `/api/gallery/global-panels` after paint, as develop did.
+  - The page-lifetime `globalRevalidate` mark survives session resets. Only an applied server snapshot clears it, so a cold load followed by a fast swap still revalidates once.
+  - An explicit read that applies before idle drops the queued read.
+- **Harness alignment, no production change:**
+  - `9982bacf7e`: terminal ownership-guard regexes.
+  - `2249130b70`: `frontend-bootstrap-prompt.test.js` gets the `sessionAuxiliaryReady` stub.
+  - `fcb74777e2`: deferred hydration source contracts.
+  - `1cd6df4f92`: the gallery-cursor (f) cold-load seam now vetoes through `wsPrepareSessionSwap`.
+  - `2f825a3a2d`:
+    - `selection_composer_test.go` reads `dashboard-drafts.js` directly.
+    - The `asset_source_test.go` order includes the new fragment.
+    - The tracker-registration harness gets the admission stub.
+    - The daemon-reload frame fixture gets the `readDraft`/`outboxUnsent` that the durable prepare API reads.
+  - `7c590454c2`: `frontend-companion-sources.test.js` reads the companion gate fragment directly.
+
+**Reviews (`7b0d52c0dc..2f825a3a2d`):**
+- The lite review raised 2 Important findings, fixed in `7c590454c2`: the reset cancelled the memo revalidation, and the companion-sources slice spanned shell-host initialization.
+- The performance review raised 1 Important finding, fixed in `f09e9af976` and superseded by the `7c590454c2` mark: a duplicate cold GET after an explicit read.
+
+**Verification (w5090, `ws/exec.locked`):**
+
+FINAL run (`2f825a3a2d`):
+- Assets rebuilt; `go build ./...` 0; `go vet` 0 for `wsdashboard` and `wswhiteboard`, plus `-tags browser` 0.
+- `frontend npm run verify`: 3188/3188.
+- 46/46 focused `-race -tags browser` tests pass:
+  - `TestSessionSwapSafeGate*`, `TestWarmSwitchReadsBrowser`, `TestSwitch*` (composition, aux, counts, asks), `TestFSGitMarks*` ×9 and `TestStreamOpeningAttribution`.
+  - `TestDaemonReloadToastBrowser`, `TestTrackerRegistrationBrowser`, `TestSelectionComposer*` and `TestBootstrapPrompt*` ×7.
+  - `TestGalleryCursorBrowser`, `TestAuxiliaryDeferralContracts`, `TestPhase1ProgressiveLook` and `TestSwapForcedLayoutsBrowser`, among others.
+- The full non-browser `-race` run covered `internal/wsdashboard` (2057 s) and `internal/wswhiteboard` (1111 s). The only failures were develop-identical, plus one test-closure data race (see below).
+
+Follow-up run (`7c590454c2`):
+- `go build` 0 and `go vet` 0.
+- `node --test` for auxiliary-deferral, companion-sources, companion-messenger-host and gallery-unheld passes. The 2 scenery-lifecycle failures are identical on develop.
+- 16/20 gallery, global-panels, companion and swap browser tests pass, including `TestCompanionSourcesBrowser`, `TestGalleryCursorBrowser`, `TestGalleryViewStateBrowser`, `TestGalleryInlinePreviewBrowser`, `TestSessionSwapSafeGateBrowser`, `TestWarmSwitchReadsBrowser` and `TestGlobalPanels*` ×5.
+- The 4 failures are attributed below.
+- `internal/mcp -race` ran; only `TestToolCatalogTiersAndBudget` (develop catalog 30011 > 30000) and one `TestDashboardHistoryWaterfallBrowser` flake failed.
+
+Attribution run (`7c590454c2` vs develop `c2e266ef0d`, count=3):
+
+| Test | HEAD | develop |
+|---|---|---|
+| `TestDashboardHistoryWaterfallBrowser` | 3/3 | 3/3 |
+| `TestGalleryBrowser` | 0/3 | 0/3, same message |
+| `TestSwapForcedLayoutsBrowser` | 2/3 | 0/3 |
+
+Leftover shard check (`7c590454c2` vs develop, count=2): `TestUnifiedTitlebarBrowser`, `TestWakeReadsBrowser`, `TestWrefHoverBrowser`, `TestTopicHeaderHoverBrowser` and `TestWSViewBrowser` pass 2/2 on both.
+
+**Attributed to develop or the environment (failing identically on develop `c2e266ef0d` on the same host):**
+- `TestAuditCaptureKeepsUpDuringALongSearch` and `TestAuditSessionSeenDoesNotPreloadRings`.
+- `TestTopicStateCompactBrowser`.
+- `TestGalleryBrowser` ("deep's pane scrolled to its end").
+- Browser runs that hit 503 on `/api/locks?history=0` or `/api/alerts/history`: `TestGalleryLaunchBrowser`, `TestGalleryGlobalPanelsBrowser`, `TestWhiteboardEffectsViewPreview`, `TestHarnessBinaryPicker`, `TestOnboardingReleaseNotes` and `TestSettingsLegacyCleanup`.
+- `TestSettingsInteraction`.
+- `TestSessionSwapBrowser`: the chat-panel frame-cap observer reads 83 → 84.
+- `TestToolCatalogTiersAndBudget`.
+- `frontend-companion-scenery-lifecycle` "scenery at off/messenger settles".
+
+`TestCompanionBrainActivityRailSSEInitialHydrationLiveAndHandoffClear` raced once in the full run. The test writes `f.d.config` after daemon start (`companion_brain_activity_test.go:254`; the file is unchanged on this branch). It passes 3/3 in isolation on both HEAD and develop. A shard run showed the same kind of test-closure race in `TestBoardJSONMetricsBrowser`, whose test file is also unchanged on this branch.
+
+**Report-only metrics (3697), against the Phase 1 baseline:**
+
+| Measure | Phase 1 baseline | After |
+|---|---|---|
+| `TestSwapForcedLayoutsBrowser` forced layouts (limit 5) | 3/6/6 | 2/3 runs pass; the failing run reads 3/4/7 (livepeer). Develop on the same host: 4/7/7 to 4/8/7. |
+| LoAF (count / max / total ms) | owner trace: switch 1 9/757.5/1660; switch 2 18/527.6/2078.6 | fixture F2 11/407/1355; final frontend run 16/486/2111 on a noisy host |
+
+- **`/fs/list?marks=0`:** zero Git launches, asserted by `TestFSGitMarks*` (gating). Warm latency was not re-measured on a live daemon.
+- **First WS:** once complete inputs are seeded, entries and panels resume through a 59 B ack. The lazy tree region still arrives full (follow-up; it needs the `frame_window` contract).
+
+**Follow-ups:**
+- The `livepeer` swap still forces up to 7 layouts on a loaded host. The extra stacks come from `hostMention` via `syncHostMention` and from `measure` via `wsLayoutFlush`.
+- Board-backed switch-read reuse (needs `page_reader` identity, which is in the Perf 2 boundary).
+- The lazy tree region needs the `frame_window` contract (`chat-panel-rework`).
+- A Windows LoAF re-trace by the owner was not captured.
+
+
+## Resolution (2026-12-13)
+
+All four phases landed on impl/develop/image-boil-ivy (74486220f0..7c590454c2): switch telemetry, async file Git marks, validated switch-read and bounded /closed + /board/topics 304, deferred frontend hydration with the safe CSR gate; Phase 4 verified on w5090 with every remaining failure attributed to develop c2e266ef0d or the environment.
