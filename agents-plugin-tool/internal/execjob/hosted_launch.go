@@ -76,6 +76,11 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	argv := append([]string(nil), req.Argv...)
 	remote := req.Probe != nil || req.Lock != nil && req.Lock.Profile != ""
 	remotePayload := req.Probe != nil || remote && req.Lock.Mode != wslockremote.ModeHold
+	if remotePayload {
+		if err := preflightRemotePayload(req); err != nil {
+			return HostedView{}, err
+		}
+	}
 	bin := argv[0]
 	var lookErr error
 	if !remotePayload {
@@ -374,9 +379,34 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	} else if remote {
 		argv = append(argv[:2:2], append([]string{"--cancel-address", j.remoteCancelAddress, "--cancel-token", j.remoteCancelToken}, argv[2:]...)...)
 	}
+	if remotePayload && remoteControllerOversized(argv, goruntime.GOOS == "windows") {
+		h.mu.Lock()
+		if j.row.Terminal() {
+			h.mu.Unlock()
+			unlockAuthority()
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+		argv, err = spillRemoteCommand(argv, true, h.scriptPath(id))
+		if err == nil {
+			j.scriptPath = h.scriptPath(id)
+		}
+		h.mu.Unlock()
+		if err != nil {
+			unlockAuthority()
+			return h.failStart(j, holder, err)
+		}
+	}
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
+		if st.PID == 0 {
+			h.mu.Lock()
+			if j.scriptPath != "" {
+				_ = os.Remove(j.scriptPath)
+				j.scriptPath = ""
+			}
+			h.mu.Unlock()
+		}
 		if st.PID != 0 {
 			// The child started and only its remaining input failed.
 			h.mu.Lock()
@@ -390,6 +420,12 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		return h.failStart(j, holder, fmt.Errorf("start %s: %w", argv[0], err))
 	}
 	release()
+	if st.Reason == "launch_failed" {
+		// The terminal Spawn reply is authoritative even if its live event
+		// has not arrived (or the daemon reconnects before it does).
+		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail})
+		h.goBackground(func() { h.stopHolder(holder) })
+	}
 	h.mu.Lock()
 	j.row.PID = st.PID
 	if !j.row.Terminal() {

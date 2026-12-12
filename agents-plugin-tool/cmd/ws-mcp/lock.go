@@ -62,6 +62,8 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.Remote.Hold, "hold", false, "hold a remote slot while running the command locally")
 	fs.StringVar(&opts.Remote.SyncMode, "sync-mode", "", "remote sync mode")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
+	var cmdFile string
+	fs.StringVar(&cmdFile, "cmd-file", "", "")
 	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory or regular file to sync, or . for the worktree (repeatable)")
 	fs.Var((*lockPathFlags)(&opts.Remote.SyncExcludes), "sync-exclude", "Profile only: extra sync exclude glob (repeatable; merged with exec.lock_sync_excludes)")
 	fs.StringVar(&opts.Remote.FetchDest, "fetch-dest", "", "local root-relative fetch destination prefix")
@@ -110,6 +112,9 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
 	}
 	opts.Payload = argv[split+1:]
+	if err := loadLockCommandFile(&opts, cmdFile); err != nil {
+		return lockError(stderr, 2, err)
+	}
 	if probe {
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {
@@ -781,4 +786,29 @@ func lockStartPayload(lease *wslock.Lease, nice int) wslock.StartGatePayload {
 		},
 		Nice: &niceVal,
 	}
+}
+
+// The same-binary controller reads a daemon-owned blob; stdin remains exclusively
+// the payload input channel. No file is opened for ordinary argv launches.
+func loadLockCommandFile(opts *lockControllerOptions, path string) error {
+	if path == "" {
+		return nil
+	}
+	if opts.Remote.Profile == "" || opts.Remote.Hold || !opts.Remote.Shell || len(opts.Payload) != 0 {
+		return errors.New("--cmd-file requires a remote --shell command with no payload after --")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("read --cmd-file: %w", err)
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, wslockremote.MaxFramePayload+1))
+	if err != nil {
+		return fmt.Errorf("read --cmd-file: %w", err)
+	}
+	if err := wslockremote.ValidateStartFrame(wslockremote.Control{Type: wslockremote.ControlStart, Shell: string(raw)}); err != nil {
+		return err
+	}
+	opts.Payload = []string{string(raw)}
+	return nil
 }
