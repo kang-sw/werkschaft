@@ -254,7 +254,7 @@ func renderRecentMailRestoreSection(recent []mailboxHistoryRecord, totalRecv int
 		entryCap := min(restoreRecentMailEntryMaxBytes-restoreRecentMailProjectionReserve, remaining/(len(recent)-i))
 		maxIndented := max(0, entryCap-len(header))
 		hint := wscompact.EscapeFramingCloseTags(fmt.Sprintf("[truncated; call mailbox.read(id: %q) for full body]", id))
-		escapedBody := wscompact.EscapeFramingCloseTags(strings.TrimRight(r.Body, "\r\n"))
+		escapedBody := wscompact.EscapeFramingCloseTags(wscompact.MailDisplayBody(strings.TrimRight(r.Body, "\r\n")))
 		renderedBody := escapedBody
 		if recentMailIndentedBytes(escapedBody) > maxIndented {
 			anyTruncated = true
