@@ -1,0 +1,222 @@
+package wsdashboard
+
+import (
+	"bytes"
+	"github.com/kang-sw/devenv/internal/wslive"
+	stdhtml "html"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func flatSummary(calls ...wslive.ToolCallArgs) *wslive.ToolSummary {
+	s := &wslive.ToolSummary{Calls: len(calls)}
+	for _, c := range calls {
+		s.Batches = append(s.Batches, wslive.ToolBatch{Calls: 1, DurationMs: 100, InBytes: c.InBytes, OutBytes: c.OutBytes, CallArgs: []wslive.ToolCallArgs{c}})
+		s.InBytes += c.InBytes
+		s.OutBytes += c.OutBytes
+	}
+	return s
+}
+func TestFlatChronologicalStream(t *testing.T) {
+	ring := []wslive.RingRecord{
+		ringRecord(1, wslive.RingEntry{Kind: wslive.RingUser, Text: "go", Origin: "whiteboard"}),
+		ringRecord(2, wslive.RingEntry{Kind: wslive.RingReply, Text: "before"}),
+		ringRecord(3, wslive.RingEntry{Kind: wslive.RingTools, Tools: flatSummary(wslive.ToolCallArgs{ID: "a", Name: "Read"})}),
+		ringRecord(4, wslive.RingEntry{Kind: wslive.RingMail, Peer: "peer", Title: "mail"}),
+		ringRecord(5, wslive.RingEntry{Kind: wslive.RingWake, Cause: "subagent_done", Text: "wake"}),
+		ringRecord(6, wslive.RingEntry{Kind: wslive.RingReply, Text: "after"}),
+		ringRecord(7, wslive.RingEntry{Kind: wslive.RingTurn, Done: 1, Reason: "completed"}),
+	}
+	raw := string(renderIdleHistory(t, ring, "en")[regionEntries].HTML)
+	rows := splitEntryRows(raw)
+	if rows == nil {
+		t.Fatal("entries do not split")
+	}
+	var want []string
+	for _, r := range ring {
+		want = append(want, r.Name)
+	}
+	if !reflect.DeepEqual(rows.order, want) {
+		t.Fatalf("order=%v want=%v", rows.order, want)
+	}
+	for _, gone := range []string{"toolsline", "data-turn-absorbed", "data-turn-live-absorbed", "data-replies", "src wb", "data-conv-turn-summary"} {
+		if strings.Contains(raw, gone) {
+			t.Errorf("retained %s", gone)
+		}
+	}
+}
+func TestFlatFooterTokensAnchorsAndCache(t *testing.T) {
+	for _, wrapped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "reasoning"}[wrapped], func(t *testing.T) {
+			turn := wslive.RingEntry{Kind: wslive.RingTurn, Failed: 1, Reason: "failed", DurationMs: 300}
+			if wrapped {
+				turn.SummaryHistory = &wslive.SummaryHistory{V: 1, Commit: strings.Repeat("b", 64), Requests: []wslive.SummaryAttempt{{Request: 1, Attempt: 1, Provider: "openai", API: "openai-responses", Model: "gpt-5", Status: wslive.SummaryComplete, Parts: []wslive.SummaryPart{{Text: "Reasoned.", Status: wslive.SummaryComplete, ObservedBytes: 9, RetainedBytes: 9}}}}}
+			}
+			ring := []wslive.RingRecord{
+				ringRecord(1, wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{InBytes: 400}}),
+				ringRecord(2, wslive.RingEntry{Kind: wslive.RingReply, Text: "12345678"}),
+				ringRecord(3, turn),
+			}
+			v := historyView(ring, "", PageContent{}, sessionLookup{})
+			e := v.Conversation.Entries[2]
+			if e.TurnTok != 102 || !e.TurnTokEst {
+				t.Fatalf("estimate %d %v", e.TurnTok, e.TurnTokEst)
+			}
+			a, err := loadDashboardAssets()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			if err := a.templateFor("en").ExecuteTemplate(&buf, "entry", e); err != nil {
+				t.Fatal(err)
+			}
+			raw := stdhtml.UnescapeString(buf.String())
+			rows := splitEntryRows("<div class=\"centries\">" + raw + "</div>")
+			if rows == nil || len(rows.order) != 1 {
+				t.Fatalf("footer not atomic: %s", raw)
+			}
+			row := rows.rows[e.Key].HTML
+			tag, _, _ := strings.Cut(row, ">")
+			for _, want := range []string{`data-entry="` + e.Key + `"`, `data-conv-turn="1"`, `data-turn-at="` + e.AtRFC + `"`, `data-turn-failed="1"`, `data-turn-tok="102"`, `data-turn-tok-est="1"`} {
+				if !strings.Contains(tag, want) {
+					t.Errorf("outer anchor missing %s: %s", want, tag)
+				}
+			}
+			for _, want := range []string{`class="conv-audit-items"`, `class="d-turn-reason">failed`, "~+102 tok"} {
+				if !strings.Contains(raw, want) {
+					t.Errorf("missing %s", want)
+				}
+			}
+			if wrapped && !strings.HasPrefix(raw, `<div class="turn-with-summary"`) {
+				t.Fatal("missing wrapper")
+			}
+			trimmed := historyView(ring[1:], "", PageContent{}, sessionLookup{}).Conversation.Entries[1]
+			if trimmed.TurnTok != 2 || entryCacheKey(trimmed) == entryCacheKey(e) {
+				t.Fatal("ring eviction retained stale footer estimate")
+			}
+			key := entryCacheKey(e)
+			e.TurnTok++
+			if entryCacheKey(e) == key {
+				t.Fatal("token cache stale")
+			}
+			e.TurnTok--
+			e.TurnTokEst = false
+			if entryCacheKey(e) == key {
+				t.Fatal("estimate flag cache stale")
+			}
+			ring[2].AddedTokens = 12345
+			exact := historyView(ring, "", PageContent{}, sessionLookup{}).Conversation.Entries[2]
+			if exact.TurnTok != 12345 || exact.TurnTokEst || exact.TurnTokenText() != "+12.3k tok" {
+				t.Fatalf("exact %+v", exact)
+			}
+		})
+	}
+	zero := string(renderIdleHistory(t, []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: wslive.RingTurn})}, "en")[regionEntries].HTML)
+	if !strings.Contains(zero, `data-conv-turn="1"`) {
+		t.Fatal("zero-tool footer omitted")
+	}
+}
+func TestFlatLiveGapGateAndDoContinuation(t *testing.T) {
+	s := flatSummary(wslive.ToolCallArgs{ID: "do-1-1", Name: "ws/fs.read"})
+	ring := []wslive.RingRecord{
+		ringRecord(1, wslive.RingEntry{Kind: wslive.RingTools, Tools: s}),
+		ringRecord(2, wslive.RingEntry{Kind: wslive.RingMail, Peer: "peer"}),
+		ringRecord(3, wslive.RingEntry{Kind: wslive.RingTools, Tools: s}),
+	}
+	for _, phase := range []string{"idle", wslive.PhaseTool} {
+		t.Run(phase, func(t *testing.T) {
+			lead := wslive.Lead{Activity: wslive.Activity{Phase: phase}, TurnStartedAt: 1, ToolGap: s}
+			v := buildSessionView(pageInputs{Session: liveSession("self", "/proj", testNow), Snapshot: liveSnap(testNow, lead), Ring: ring, Now: testNow})
+			if v.Conversation.Entries[2].DoAnchors["do-1"] != ring[0].Name+":do-1" {
+				t.Fatal("mail-split continuation lost")
+			}
+			raw := string(mustRegions(t, v)[regionConvLive].HTML)
+			if strings.Contains(raw, `data-key="tools-live"`) != (phase != "idle") {
+				t.Fatalf("gate: %s", raw)
+			}
+			if phase != "idle" && !strings.Contains(raw, `data-do-id="`+ring[0].Name+`:do-1"`) {
+				t.Fatal("live continuation lost")
+			}
+		})
+	}
+	ring = append(ring, ringRecord(4, wslive.RingEntry{Kind: wslive.RingTurn}), ringRecord(5, wslive.RingEntry{Kind: wslive.RingTools, Tools: s}))
+	cv := historyView(ring, "", PageContent{}, sessionLookup{}).Conversation
+	if cv.Entries[4].DoAnchors["do-1"] != ring[4].Name+":do-1" {
+		t.Fatal("turn failed to reset identity")
+	}
+	e := cv.Entries[4]
+	key := entryCacheKey(e)
+	e.DoAnchors = map[string]string{"do-1": "different:do-1"}
+	if entryCacheKey(e) == key {
+		t.Fatal("anchor cache stale")
+	}
+	// The immediately preceding tools entry alone is eligible.
+	ring = append(ring, ringRecord(6, wslive.RingEntry{Kind: wslive.RingTools, Tools: flatSummary(wslive.ToolCallArgs{ID: "other", Name: "Read"})}), ringRecord(7, wslive.RingEntry{Kind: wslive.RingTools, Tools: s}))
+	cv = historyView(ring, "", PageContent{}, sessionLookup{}).Conversation
+	if cv.Entries[6].DoAnchors["do-1"] != ring[6].Name+":do-1" {
+		t.Fatal("nonadjacent tools merged")
+	}
+}
+func TestFlatDoRowsAndSumi(t *testing.T) {
+	for _, parent := range []string{"", "outer", "absent"} {
+		t.Run("parent-"+parent, func(t *testing.T) {
+			calls := []wslive.ToolCallArgs{{ID: "do-7-1", ParentID: parent, Name: "ws/fs.read", InBytes: 100}, {ID: "other", Name: "Read"}, {ID: "do-7-2", ParentID: parent, Name: "ws/mailbox.send", OutBytes: 100}}
+			if parent == "outer" {
+				calls = append(calls, wslive.ToolCallArgs{ID: "outer", Name: "ws/do"})
+			}
+			rows := buildAuditCallRows("en", flatSummary(calls...), map[string]string{"do-7": "first:do-7"})
+			var ids []string
+			heads, children := 0, 0
+			for _, r := range rows {
+				ids = append(ids, r.ID)
+				if r.DoHead {
+					heads++
+					if r.ArgsPreview != "2 calls" || r.TokText != "+50" || r.Duration != "0.2s" {
+						t.Errorf("head %+v", r)
+					}
+				}
+				if r.DoInner {
+					children++
+					if r.DoID != "first:do-7" {
+						t.Fatal("identity")
+					}
+				}
+			}
+			want := []string{"", "do-7-1", "do-7-2", "other"}
+			if parent == "outer" {
+				want = []string{"other", "outer", "do-7-1", "do-7-2"}
+			}
+			if !reflect.DeepEqual(ids, want) || children != 2 || heads != map[bool]int{true: 0, false: 1}[parent == "outer"] {
+				t.Fatalf("rows=%v heads=%d children=%d", ids, heads, children)
+			}
+			a, err := loadDashboardAssets()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			ctx := makeAuditToolsCtx("first", 0, "", flatSummary(calls...), map[string]string{"do-7": "first:do-7"})
+			if err := a.templateFor("en").ExecuteTemplate(&buf, "audittools", ctx); err != nil {
+				t.Fatal(err)
+			}
+			raw := buf.String()
+			for _, want := range []string{`class="au-do-child" data-do-id="first:do-7"`, `data-do-inner="1"`, `data-key="call-do-7-1"`, `data-call="do-7-1"`, `data-sumi="send"`} {
+				if !strings.Contains(raw, want) {
+					t.Errorf("missing %s: %s", want, raw)
+				}
+			}
+			if parent != "" && !strings.Contains(raw, `data-do-parent="`+parent+`"`) {
+				t.Fatal("parent join missing")
+			}
+		})
+	}
+	rows := buildAuditCallRows("en", flatSummary(wslive.ToolCallArgs{ID: "outer", Name: "ws/do"}))
+	if len(rows) != 1 || rows[0].DoHead || rows[0].DoID != "" {
+		t.Fatal("outer fallback")
+	}
+	for name, want := range map[string]string{"mcp__ws__whiteboard.update": "wb", " wb:topic ": "wb", "wsflow/mailbox.recv": "recv", "ws/mail.read": "recv", "ws/mailbox.send": "send", "spawn_agent": "spawn", "ws/agent.spawn_playbook": "spawn", "ws/do": "wsdo", "Read": "tool"} {
+		if got := callSumi(name); got != want {
+			t.Errorf("%s=%s want %s", name, got, want)
+		}
+	}
+}

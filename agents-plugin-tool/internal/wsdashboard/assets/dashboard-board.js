@@ -177,7 +177,6 @@
               var entryNext = typeof html === "string" ? null : html;
               mergeEntriesRegion(el, entryNext || html, pin, entryRendered);
               entryRendered = entryNext;
-              if (typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
             }
             else if (name === "tree") {
               var treeNext = typeof html === "string" ? null : html;
@@ -253,8 +252,7 @@
               if (window.wbHistory && window.wbHistory.refreshImages) window.wbHistory.refreshImages(doc);
             } else if (name === "convlive") {
               swapConvLive(el, html);
-              var wbModeApplied = typeof wbSyncFromServer === "function" && wbSyncFromServer();
-              if (!wbModeApplied && typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
+              if (typeof wbSyncFromServer === "function") wbSyncFromServer();
             } else {
               if (name === "rail" && typeof html !== "string") el.replaceChildren.apply(el, Array.from(html.childNodes));
               else el.innerHTML = html;

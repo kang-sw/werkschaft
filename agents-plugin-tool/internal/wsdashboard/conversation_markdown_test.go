@@ -4,6 +4,7 @@ import (
 	"html/template"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -417,5 +418,31 @@ func TestConversationMarkdownViewSegmentsAndRawReply(t *testing.T) {
 	mail := string(regions[regionEntries].HTML)
 	if len(conversationViewDocs(mail)) != 0 || !strings.Contains(mail, "&lt;ws:view&gt;") {
 		t.Fatal(mail)
+	}
+}
+
+// Streaming and ring replies must share the content identity used to suppress
+// a second reveal when a painted live segment settles into its final entry.
+func TestReplySegmentPaintIdentity(t *testing.T) {
+	const source = `First
+<ws:split/>
+Second`
+	live := leadMarkdownView(t, nil, source)
+	settled := leadMarkdownView(t, []wslive.RingEntry{{Kind: wslive.RingReply, Text: source}}, "")
+	for i := 0; i < 2; i++ {
+		seg := strconv.Itoa(i)
+		if !strings.Contains(live, `data-live-seg="`+seg+`"`) || !strings.Contains(settled, `data-reply-seg="`+seg+`"`) {
+			t.Fatalf("missing segment %s", seg)
+		}
+	}
+	liveHashes := regexp.MustCompile(`data-live-h="([^"]+)"`).FindAllStringSubmatch(live, -1)
+	finalHashes := regexp.MustCompile(`data-reply-h="([^"]+)"`).FindAllStringSubmatch(settled, -1)
+	if len(liveHashes) != 2 || len(finalHashes) != 2 {
+		t.Fatalf("segment hashes: live=%v final=%v", liveHashes, finalHashes)
+	}
+	for i := range liveHashes {
+		if liveHashes[i][1] != finalHashes[i][1] {
+			t.Fatalf("segment %d replay identity changed", i)
+		}
 	}
 }

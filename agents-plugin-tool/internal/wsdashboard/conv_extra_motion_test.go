@@ -93,8 +93,7 @@ func TestConvLiveAdditiveMotionAttributesAndExactTokens(t *testing.T) {
 		`data-done="3"`,
 		`data-failed="1"`,
 		`data-turn-tokens="1440"`,
-		`data-tokens="1440"`,
-		`data-conv-turn-tokens`,
+		`data-key="tools-live"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("r-convlive missing %q in:\n%s", want, html)
@@ -114,8 +113,8 @@ func TestConvLiveAdditiveMotionAttributesAndExactTokens(t *testing.T) {
 		t.Fatalf("render estimated r-convlive: %v", err)
 	}
 	htmlEst := string(setEst[regionConvLive].HTML)
-	if !strings.Contains(htmlEst, `data-estimated="1"`) {
-		t.Errorf("estimated turn summary missing data-estimated=\"1\":\n%s", htmlEst)
+	if !strings.Contains(htmlEst, `data-key="tools-live"`) {
+		t.Errorf("live tools missing key=\"1\":\n%s", htmlEst)
 	}
 	if strings.Contains(htmlEst, `data-tokens=`) {
 		t.Errorf("estimated turn summary must not emit exact data-tokens:\n%s", htmlEst)
