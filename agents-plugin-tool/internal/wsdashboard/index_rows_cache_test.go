@@ -73,7 +73,9 @@ func TestIndexRowsCacheLivenessAndMutation(t *testing.T) {
 		// Freeze reference rows freshly computed the old way. No production cache
 		// is reused by the expected stamp or rail.
 		ref := NewIndex(x.opts)
-		ref.sortedRows = want
+		for _, s := range want {
+			ref.putEntryLocked(s.ReplyID, &indexEntry{session: s})
+		}
 		rr := reader
 		rr.index = ref
 		actual, _ := reader.indexStamp()
@@ -89,8 +91,9 @@ func TestIndexRowsCacheLivenessAndMutation(t *testing.T) {
 	}
 	check()
 	initial, _ := reader.indexStamp()
-	cached := x.storedRows()
-	if &cached[0] != &x.storedRows()[0] {
+	cached := x.orderedRows()
+	oldView := cached[0].current.Load()
+	if &cached[0] != &x.orderedRows()[0] {
 		t.Fatal("unchanged rows rebuilt")
 	}
 	// Returned slices and older generations must survive caller edits and writes.
@@ -122,7 +125,7 @@ func TestIndexRowsCacheLivenessAndMutation(t *testing.T) {
 	if len(x.Sessions()) != 2 {
 		t.Fatal("remove did not land")
 	}
-	if cached[0].Label != "" || len(cached) != 2 {
+	if oldView.Label != "" || len(cached) != 2 {
 		t.Fatal("cached generation changed")
 	}
 	if host.records != 0 {
@@ -198,4 +201,122 @@ func TestIndexRowsCacheOtherWriters(t *testing.T) {
 		x.SetSnapshotUpdatedAt(cold.ReplyID, now.Add(time.Duration(i)*time.Second), time.Time{})
 	}
 	wg.Wait()
+}
+
+// publishRowsForTest follows direct fixture map/row mutations. Fixtures retain
+// their existing synchronization; production writes use setSessionLocked or
+// putEntryLocked instead. Publish after the mutation, never before it.
+func (x *Index) publishRowsForTest() {
+	x.sortedEntries = nil
+	for _, entry := range x.sessions {
+		x.setSessionLocked(entry, entry.session)
+	}
+}
+
+func TestIndexOrderSurvivesValueUpdates(t *testing.T) {
+	now := testNow
+	src := newFakeSource()
+	dir, project := t.TempDir(), t.TempDir()
+	x := NewIndex(IndexOptions{Dir: dir, Source: src, Now: func() time.Time { return now }})
+	t.Cleanup(x.Close)
+	x.registrationReread = func(string) {}
+	a := register(t, dir, "ordera", project, now)
+	b := register(t, dir, "orderb", project, now)
+	x.apply(a.ReplyID, &a)
+	x.apply(b.ReplyID, &b)
+	reader := pageReader{index: x, dir: dir, now: func() time.Time { return now }}
+	initial, _ := reader.indexStamp()
+	handles := x.orderedRows()
+	oldView := handles[0].current.Load()
+	builds := x.orderBuilds
+	rev := x.Sessions()[0].Rev
+	for i := 1; i <= 100; i++ {
+		at := now.Add(time.Duration(i) * time.Second)
+		x.SetSnapshotUpdatedAt(a.ReplyID, at, time.Time{})
+		src.set(a.ReplyID, SessionData{SnapshotUpdatedAt: at})
+		a.HeartbeatAt = stampFor(at)
+		if x.apply(a.ReplyID, &a) {
+			t.Fatal("heartbeat-only replacement raised change")
+		}
+		rows := x.Sessions()
+		if rows[0].SnapshotUpdatedAt != at || rows[0].HeartbeatAt != a.HeartbeatAt || rows[0].Rev != rev {
+			t.Fatalf("row values did not refresh: %+v", rows[0])
+		}
+		if stamp, _ := reader.indexStamp(); stamp != initial {
+			t.Fatal("heartbeat changed stamp")
+		}
+	}
+	if x.orderBuilds != builds || &handles[0] != &x.orderedRows()[0] {
+		t.Fatalf("value-only updates rebuilt order: %d -> %d", builds, x.orderBuilds)
+	}
+	if !oldView.SnapshotUpdatedAt.IsZero() {
+		t.Fatal("previous published view mutated")
+	}
+	if allocs := testing.AllocsPerRun(100, func() { x.SetSnapshotUpdatedAt(a.ReplyID, now, time.Time{}) }); allocs != 1 {
+		t.Fatalf("clock publish allocs=%g want one row", allocs)
+	}
+	src.set(a.ReplyID, SessionData{HasBoard: true, Fingerprint: "changed"})
+	if !x.apply(a.ReplyID, &a) {
+		t.Fatal("changed replacement not applied")
+	}
+	if rows := x.Sessions(); !rows[0].HasBoard {
+		t.Fatal("new board value not visible")
+	}
+	if stamp, _ := reader.indexStamp(); stamp == initial {
+		t.Fatal("changed row revision not visible")
+	}
+	if x.orderBuilds != builds {
+		t.Fatal("changed values rebuilt order")
+	}
+	// Listener value-only replacement also publishes without changing order.
+	a.HostStopped = true
+	x.registrationChanged(a.ReplyID, &a)
+	if !x.Sessions()[0].HostStopped || x.orderBuilds != builds {
+		t.Fatal("listener value update rebuilt order or lost value")
+	}
+	// Project is the only mutable sort key. Membership changes rebuild once.
+	a.Project = t.TempDir()
+	x.apply(a.ReplyID, &a)
+	rows := x.Sessions()
+	builds++
+	if x.orderBuilds != builds || rows[0].ReplyID != b.ReplyID {
+		t.Fatal("project change did not reorder")
+	}
+	c := register(t, dir, "orderc", project, now)
+	x.apply(c.ReplyID, &c)
+	rows = x.Sessions()
+	builds++
+	if x.orderBuilds != builds || len(rows) != 3 || rows[1].ReplyID != c.ReplyID {
+		t.Fatal("insert did not reorder")
+	}
+	x.apply(b.ReplyID, nil)
+	rows = x.Sessions()
+	builds++
+	if x.orderBuilds != builds || len(rows) != 2 || rows[0].ReplyID != c.ReplyID {
+		t.Fatal("remove did not reorder")
+	}
+}
+
+func TestIndexOrderSurvivesDeferredEntryReplacement(t *testing.T) {
+	now := testNow
+	x := NewIndex(IndexOptions{Dir: t.TempDir(), Source: newFakeSource(), Now: func() time.Time { return now }})
+	t.Cleanup(x.Close)
+	reg := Registration{ReplyID: "coldorder", Project: t.TempDir(), EndedAt: stampFor(now)}
+	sweep := &RefreshSweep{sequences: x.snapshotRegistrations()}
+	if !x.deferListed(reg, wsstate.DirStamp{}, sweep, wsstate.StartupPhase{}) {
+		t.Fatal("not deferred")
+	}
+	rows := x.orderedRows()
+	old := rows[0].current.Load()
+	builds := x.orderBuilds
+	reg.HostStopped = true
+	if !x.deferListed(reg, wsstate.DirStamp{}, sweep, wsstate.StartupPhase{}) {
+		t.Fatal("not replaced")
+	}
+	if !x.Sessions()[0].HostStopped || x.orderBuilds != builds || rows[0] != x.orderedRows()[0] {
+		t.Fatal("metadata replacement lost stable row handle")
+	}
+	if old.HostStopped {
+		t.Fatal("old view mutated")
+	}
 }

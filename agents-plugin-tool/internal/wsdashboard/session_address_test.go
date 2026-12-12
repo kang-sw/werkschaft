@@ -9,8 +9,8 @@ import (
 
 func TestSessionAddressContextLiveMetadata(t *testing.T) {
 	d := sessionPeersFixture(t)
-	d.index.sortedRows = nil
 	d.index.sessions["caller"].raw = d.index.sessions["caller"].session.Registration
+	d.index.publishRowsForTest()
 	d.labels = map[string]string{"caller": "first"}
 	check := func(branch, label string) {
 		t.Helper()

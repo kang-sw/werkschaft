@@ -260,8 +260,8 @@ func TestBoardExportMailboxRefParityWithSessionView(t *testing.T) {
 				HeartbeatAt:   now.UTC().Format(time.RFC3339),
 			}
 			f.d.index.mu.Lock()
-			f.d.index.sortedRows = nil
 			f.d.index.sessions[rid] = &indexEntry{session: Session{Registration: reg, Label: tc.label, HasBoard: true}}
+			f.d.index.publishRowsForTest()
 			f.d.index.mu.Unlock()
 			if f.d.git == nil {
 				f.d.git = newGitWatcher(nil, nil, nil)

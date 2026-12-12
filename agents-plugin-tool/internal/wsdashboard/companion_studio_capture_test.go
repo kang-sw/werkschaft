@@ -135,8 +135,8 @@ func TestCompanionStudioCaptureManualAndAuthoritativeContext(t *testing.T) {
 	// Serve captures through the same standard attachment route as pasted images.
 	f.d.index = NewIndex(IndexOptions{Dir: f.d.dir})
 	t.Cleanup(f.d.index.Close)
-	f.d.index.sortedRows = nil
 	f.d.index.sessions[session.ReplyID] = &indexEntry{session: Session{Registration: Registration{ReplyID: session.ReplyID}}}
+	f.d.index.publishRowsForTest()
 	request := authRequest("GET", result.AttachmentURL, "")
 	request.AddCookie(f.cookie)
 	served := authServe(f.d, request)

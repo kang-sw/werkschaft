@@ -89,8 +89,8 @@ func TestHoldingStampRefreshesCachedRailWithoutWake(t *testing.T) {
 	d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
 	reg := Registration{ReplyID: "lead0", Project: "/rail-test", Harness: "pi", Hosted: true, HeartbeatAt: stampFor(now)}
 	session := Session{Registration: reg, Rev: 1, SnapshotUpdatedAt: now}
-	d.index.sortedRows = nil
 	d.index.sessions[reg.ReplyID] = &indexEntry{session: session}
+	d.index.publishRowsForTest()
 	pages := pageReader{dir: d.dir, index: d.index, snapshots: d.snapshots, now: func() time.Time { return now }}
 	src := d.railSource(pages, "en", "")
 	cache := newPageCache(d.broker, stats)

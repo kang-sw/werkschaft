@@ -36,8 +36,8 @@ func sessionPeersFixture(t *testing.T) *Daemon {
 		if edit != nil {
 			edit(&s)
 		}
-		d.index.sortedRows = nil
 		d.index.sessions[id] = &indexEntry{session: s}
+		d.index.publishRowsForTest()
 	}
 	add("caller", "/repo", "", nil)
 	add("same", "/repo", "", nil)
@@ -112,8 +112,8 @@ func TestWorkspacePeersRootAndChildVisibility(t *testing.T) {
 		"sibling": {ReplyID: "sibling", Parent: &AgentRecordParent{ReplyID: "caller"}},
 		"same":    {ReplyID: "same", Lead: true, ClosedAt: time.Now().Format(time.RFC3339)},
 	}}
-	d.index.sortedRows = nil
 	d.index.sessions["child"].session.ParentReplyID = ""
+	d.index.publishRowsForTest()
 	rows, err := d.WorkspacePeers("child")
 	if err != nil || len(rows) != 2 || rows[0].Role != "parent" || rows[1].Role != "sibling" {
 		t.Fatalf("runner family = %+v, %v", rows, err)
@@ -192,9 +192,9 @@ func TestWorkspacePeersPlainFoldersAndUnknownBranch(t *testing.T) {
 	d.rail = nil
 	d.workspaces = &workspaceStore{list: []storedWorkspace{{Path: filepath.Clean("/plain")}, {Path: filepath.Clean("/plain/nested")}}}
 	for id, root := range map[string]string{"caller": "/plain/nested/a", "same": "/plain/nested/b", "cross": "/plain/other"} {
-		d.index.sortedRows = nil
 		s := &d.index.sessions[id].session
 		s.Project, s.GitCommonDir = filepath.Clean(root), ""
+		d.index.publishRowsForTest()
 	}
 	rows, err := d.WorkspacePeers("caller")
 	if err != nil || len(rows) != 1 || rows[0].Mailbox != "id:same" || rows[0].Branch != "" {
@@ -215,8 +215,8 @@ func TestWorkspacePeersDetachedBranch(t *testing.T) {
 
 func TestWorkspacePeersRigStudioBidirectional(t *testing.T) {
 	d := sessionPeersFixture(t)
-	d.index.sortedRows = nil
 	d.index.sessions["studio"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "studio", Project: "/packs/studio", Hosted: true, Unlisted: true, Harness: "codex"}}}
+	d.index.publishRowsForTest()
 	d.agents = &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{"studio": {ReplyID: "studio", Lead: true, CompanionRole: "rig-studio"}}}
 	for _, tc := range []struct {
 		caller string
@@ -249,16 +249,16 @@ func TestWorkspacePeersRigStudioBidirectional(t *testing.T) {
 		func(s *Session) { s.EndedAt = time.Now().Format(time.RFC3339) },
 	} {
 		s := d.index.sessions["studio"].session
-		d.index.sortedRows = nil
 		edit(&d.index.sessions["studio"].session)
+		d.index.publishRowsForTest()
 		rows, _ := d.WorkspacePeers("caller")
 		for _, row := range rows {
 			if row.Mailbox == "id:studio" {
 				t.Fatalf("inactive studio visible: %+v", row)
 			}
 		}
-		d.index.sortedRows = nil
 		d.index.sessions["studio"].session = s
+		d.index.publishRowsForTest()
 	}
 	// The rail's input projection still excludes unlisted Studio sessions.
 	d.snapshots.load = func(string) (parsedSnapshot, error) { return parsedSnapshot{}, nil }

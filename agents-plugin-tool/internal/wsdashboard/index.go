@@ -247,8 +247,9 @@ type Index struct {
 
 	mu       sync.Mutex
 	sessions map[string]*indexEntry
-	// sortedRows is immutable after publication; nil means invalidated under mu.
-	sortedRows                         []Session
+	// sortedEntries retains immutable order, independent of published row values.
+	sortedEntries                      []*indexRow
+	orderBuilds                        uint64          // guarded by mu; counts order reconstruction
 	readErrors                         map[string]bool // transient reads, including not-yet-indexed sessions
 	registrations                      map[string]indexRegistration
 	registrationGen, registrationFloor uint64
@@ -312,7 +313,13 @@ type lane struct {
 	stores  LiveStores
 }
 
+// indexRow survives metadata-entry replacement; its published Session is immutable.
+type indexRow struct {
+	current atomic.Pointer[Session]
+}
+
 type indexEntry struct {
+	view              *indexRow
 	raw               Registration
 	observedStamp     wsstate.DirStamp
 	dirStamp          wsstate.DirStamp
@@ -604,8 +611,9 @@ func (x *Index) SetSnapshotUpdatedAt(replyID string, at, staleAt time.Time) {
 	x.nextLiveClock++
 	x.liveClocks[replyID] = indexLiveClock{generation: x.nextLiveClock, at: at, staleAt: staleAt}
 	if entry, ok := x.sessions[replyID]; ok {
-		x.sortedRows = nil
-		entry.session.SnapshotUpdatedAt = at
+		next := entry.session
+		next.SnapshotUpdatedAt = at
+		x.setSessionLocked(entry, next)
 		entry.snapshotStaleAt = staleAt
 	}
 }
@@ -976,7 +984,7 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 		if !known {
 			return false, true
 		}
-		x.sortedRows = nil
+		x.sortedEntries = nil
 		delete(x.sessions, replyID)
 		fmt.Fprintf(x.opts.Log, "dashboard: session %s removed (project %s)\n", replyID, entry.session.Project)
 		if x.opts.OnRemove != nil {
@@ -992,8 +1000,7 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 	next := Session{Registration: *reg, Live: reg.Live(now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Hidden: hidden, Lifecycle: DeriveSessionLifecycle(*reg, hidden, now)}
 	if x.sessions[replyID] == nil {
 		next.Rev = 1
-		x.sortedRows = nil
-		x.sessions[replyID] = &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale, validatedAt: now}
+		x.putEntryLocked(replyID, &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale, validatedAt: now})
 		fmt.Fprintf(x.opts.Log, "dashboard: session %s added (project %s)\n", replyID, reg.Project)
 		return true, true
 	}
@@ -1016,13 +1023,11 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 		if pendingChange {
 			next.Rev++
 		}
-		x.sortedRows = nil
-		entry.session = next
+		x.setSessionLocked(entry, next)
 		return pendingChange, true
 	}
 	next.Rev++
-	x.sortedRows = nil
-	entry.session = next
+	x.setSessionLocked(entry, next)
 	entry.fingerprint = data.Fingerprint
 	return true, true
 }
@@ -1061,48 +1066,87 @@ func (x *Index) readError(replyID string) error {
 // Sessions returns every indexed session ordered by project, then reply-id,
 // with Live evaluated now.
 func (x *Index) Sessions() []Session {
-	out := make([]Session, 0, len(x.storedRows()))
-	for s := range x.sessionRows() {
+	rows := x.orderedRows()
+	out := make([]Session, 0, len(rows))
+	x.projectRows(rows, x.opts.Now(), func(s Session) bool {
 		out = append(out, s)
-	}
+		return true
+	})
 	return out
 }
 
-// storedRows returns an immutable snapshot. Only Project and ReplyID determine
-// order; effective changes neither. Writers invalidate under mu, so readers
-// can retain an old generation without holding the lock across runner callbacks.
-func (x *Index) storedRows() []Session {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if x.sortedRows == nil {
-		rows := make([]Session, 0, len(x.sessions))
-		for _, entry := range x.sessions {
-			rows = append(rows, entry.session)
-		}
-		sort.Slice(rows, func(i, j int) bool {
-			if rows[i].Project != rows[j].Project {
-				return rows[i].Project < rows[j].Project
-			}
-			return rows[i].ReplyID < rows[j].ReplyID
-		})
-		x.sortedRows = rows
+// setSessionLocked is the sole row publisher. Value changes never invalidate
+// order; only the stable sort key does. Caller holds x.mu.
+func (x *Index) setSessionLocked(entry *indexEntry, next Session) {
+	if entry.session.Project != next.Project || entry.session.ReplyID != next.ReplyID {
+		x.sortedEntries = nil
 	}
-	return x.sortedRows
+	if entry.view == nil {
+		entry.view = &indexRow{}
+	}
+	entry.session = next
+	entry.view.current.Store(&next)
 }
 
-// sessionRows projects each stored row at call time without allocating a full
-// copy of the population. Each yielded value belongs to the caller.
+// putEntryLocked preserves a row's publication handle across metadata-entry
+// replacement (notably deferred hydration), avoiding a rebuild for value changes.
+func (x *Index) putEntryLocked(id string, next *indexEntry) {
+	if old := x.sessions[id]; old != nil {
+		next.view = old.view
+		if old.session.Project != next.session.Project || old.session.ReplyID != next.session.ReplyID {
+			x.sortedEntries = nil
+		}
+	} else {
+		x.sortedEntries = nil
+	}
+	x.setSessionLocked(next, next.session)
+	x.sessions[id] = next
+}
+
+// orderedRows returns immutable order, rebuilt only for membership or sort-key
+// changes. The stable handles expose each row's latest immutable value.
+func (x *Index) orderedRows() []*indexRow {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.sortedEntries == nil {
+		entries := make([]*indexEntry, 0, len(x.sessions))
+		for _, entry := range x.sessions {
+			entries = append(entries, entry)
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].session.Project != entries[j].session.Project {
+				return entries[i].session.Project < entries[j].session.Project
+			}
+			return entries[i].session.ReplyID < entries[j].session.ReplyID
+		})
+		rows := make([]*indexRow, len(entries))
+		for i, entry := range entries {
+			rows[i] = entry.view
+		}
+		x.sortedEntries = rows
+		x.orderBuilds++
+	}
+	return x.sortedEntries
+}
+
+// sessionRows captures order once, then loads each current row without x.mu.
+// A concurrent mutation can leave this call with a removed row, omit an inserted
+// row, or expose a changed project in the old order. The next call gets the new
+// order. Closure and clock-derived state are never cached.
 func (x *Index) sessionRows() func(func(Session) bool) {
 	now := x.opts.Now()
-	rows := x.storedRows()
-	return func(yield func(Session) bool) {
-		for _, s := range rows {
-			s.Registration = x.effective(s.Registration, now)
-			s.Live = s.Registration.Live(now)
-			s.Lifecycle = DeriveSessionLifecycle(s.Registration, s.Hidden, now)
-			if !yield(s) {
-				return
-			}
+	rows := x.orderedRows()
+	return func(yield func(Session) bool) { x.projectRows(rows, now, yield) }
+}
+
+func (x *Index) projectRows(rows []*indexRow, now time.Time, yield func(Session) bool) {
+	for _, row := range rows {
+		s := *row.current.Load()
+		s.Registration = x.effective(s.Registration, now)
+		s.Live = s.Registration.Live(now)
+		s.Lifecycle = DeriveSessionLifecycle(s.Registration, s.Hidden, now)
+		if !yield(s) {
+			return
 		}
 	}
 }

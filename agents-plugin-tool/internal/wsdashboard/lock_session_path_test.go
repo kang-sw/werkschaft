@@ -42,8 +42,8 @@ func lockPathFixture(t *testing.T) (*Daemon, *wslockview.Projector, *stubAgentMe
 
 func (d *Daemon) addLockPathSession(id, project, parent, label string) {
 	reg := Registration{ReplyID: id, Project: filepath.Clean(project), GitCommonDir: "/work/devenv/.git", Branch: "impl/feature-x", ParentReplyID: parent}
-	d.index.sortedRows = nil
 	d.index.sessions[id] = &indexEntry{session: Session{Registration: reg, Label: label}}
+	d.index.publishRowsForTest()
 }
 
 func TestLockSessionPathDirectLeadAcrossLists(t *testing.T) {
@@ -154,8 +154,8 @@ func TestLockSessionPathOmittedForExternalHolders(t *testing.T) {
 func TestLockSessionPathRootEvidence(t *testing.T) {
 	for _, common := range []string{`D:\Repos\MyApp\.git`, "D:/Repos/MyApp/.git/", `D:\Repos\MyApp\.git\worktrees\wt1`} {
 		d, _, _ := lockPathFixture(t)
-		d.index.sortedRows = nil
 		d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{Project: "/work/worktree-261019-1353", GitCommonDir: common, Branch: "strata"}, Label: "Lead"}}
+		d.index.publishRowsForTest()
 		got := d.lockSessionHierarchy("lead")
 		if got.RootDir != "MyApp" || got.Branch != "strata" || got.Detached {
 			t.Fatalf("%q: %+v", common, got)
@@ -163,15 +163,15 @@ func TestLockSessionPathRootEvidence(t *testing.T) {
 	}
 	d, _, _ := lockPathFixture(t)
 	for _, project := range []string{"/work/wt-a", "D:/Repos/.ws-worktrees/devenv/wt-name"} {
-		d.index.sortedRows = nil
 		d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{Project: project, Detached: true}}}
+		d.index.publishRowsForTest()
 		got := d.lockSessionHierarchy("lead")
 		if got.RootDir != "devenv" {
 			t.Fatalf("%s: %+v", project, got)
 		}
 	}
-	d.index.sortedRows = nil
 	d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{Project: "/unloaded/wt", Detached: true, Branch: "stale"}}}
+	d.index.publishRowsForTest()
 	got := d.lockSessionHierarchy("lead")
 	if !got.Detached || got.Branch != "" || got.Worktree != "wt" {
 		t.Fatalf("%+v", got)

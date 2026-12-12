@@ -223,10 +223,10 @@ func TestWorkspaceAdmissionSweepAndZeroIOReads(t *testing.T) {
 		wsAdmission: s,
 	}
 	d.rail = newRailLister(nil, nil, make(chan struct{}))
-	d.index.sortedRows = nil
 	d.index.sessions["s1"] = &indexEntry{session: Session{Registration: Registration{
 		ReplyID: "s1", Project: keepDir, Harness: "claude", RegisteredAt: stampFor(now), HeartbeatAt: stampFor(now),
 	}}}
+	d.index.publishRowsForTest()
 	pages := pageReader{dir: base, index: d.index, snapshots: d.snapshots, now: func() time.Time { return now }}
 	view := d.railView(pages)
 	if len(view.Workspaces) != 0 || len(view.RejectedWorkspaces) != 3 || view.RejectedWorkspaces[0].Path == "" {

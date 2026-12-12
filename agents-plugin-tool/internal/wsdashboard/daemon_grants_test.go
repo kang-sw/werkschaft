@@ -371,6 +371,7 @@ func TestDaemonGrantStoreClockExpiryExtendIsolationAndZeroIO(t *testing.T) {
 		},
 		opts: IndexOptions{Now: clk.Now},
 	}
+	d.index.publishRowsForTest()
 	if got := d.resolveCallerLabel(sessID); got != "Index Label" {
 		t.Fatalf("resolveCallerLabel from index = %q, want Index Label", got)
 	}

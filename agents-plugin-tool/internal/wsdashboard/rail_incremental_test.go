@@ -26,8 +26,8 @@ func TestRailBurstReadsOnlyNamedSessionAndKeepsTrailingPass(t *testing.T) {
 	for i := range 60 {
 		id := fmt.Sprintf("session%d", i)
 		reg := Registration{ReplyID: id, Project: "/rail-test", Harness: "pi", HeartbeatAt: stampFor(now)}
-		d.index.sortedRows = nil
 		d.index.sessions[id] = &indexEntry{session: Session{Registration: reg, Rev: 1, SnapshotUpdatedAt: now}}
+		d.index.publishRowsForTest()
 		d.snapshots.SetLive(d.dir, id, wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}}})
 	}
 	pages := pageReader{dir: d.dir, index: d.index, snapshots: d.snapshots, now: func() time.Time { return now }}
@@ -45,8 +45,8 @@ func TestRailBurstReadsOnlyNamedSessionAndKeepsTrailingPass(t *testing.T) {
 
 	// A hundred wakes naming one session: 99 before a pass and the last
 	// while it renders. The latter must remain stale and get a trailing pass.
-	d.index.sortedRows = nil
 	d.index.sessions["session0"].session.Label = "burst"
+	d.index.publishRowsForTest()
 	for range 99 {
 		d.broker.wake("session0")
 	}
@@ -56,8 +56,8 @@ func TestRailBurstReadsOnlyNamedSessionAndKeepsTrailingPass(t *testing.T) {
 		passes++
 		r := render(prev)
 		if passes == 1 {
-			d.index.sortedRows = nil
 			d.index.sessions["session0"].session.Label = "trailing-final"
+			d.index.publishRowsForTest()
 			d.broker.wake("session0")
 		}
 		return r
@@ -133,8 +133,8 @@ func TestAdapterStampLeadPhaseAndApprovalTransitions(t *testing.T) {
 	cache := &SnapshotCache{load: func(path string) (parsedSnapshot, error) { opens++; return loadSnapshot(path) }}
 	index := NewIndex(IndexOptions{})
 	reg := Registration{ReplyID: "alpha", Project: dir, Harness: "pi", Hosted: true, HeartbeatAt: stampFor(now)}
-	index.sortedRows = nil
 	index.sessions["alpha"] = &indexEntry{session: Session{Registration: reg, Rev: 1, SnapshotUpdatedAt: now}}
+	index.publishRowsForTest()
 	r := pageReader{dir: dir, index: index, snapshots: cache, now: func() time.Time { return now }}
 	in := refreshInputs{ids: []string{"alpha"}}
 
@@ -174,8 +174,8 @@ func TestAdapterStampLeadPhaseAndApprovalTransitions(t *testing.T) {
 
 	// Healthy heartbeat on unchanged idle state must keep the exact same stamp.
 	now = now.Add(5 * time.Second)
-	index.sortedRows = nil
 	index.sessions["alpha"].session.Registration.HeartbeatAt = stampFor(now)
+	index.publishRowsForTest()
 	evIdleBeat, idxIdleBeat, sessIdleBeat := setSnap(wslive.Snapshot{
 		UpdatedAt: now.UnixMilli(),
 		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
@@ -247,8 +247,8 @@ func TestRailRefreshAdvancesOnMissedLiveDepWakeAndSkipsUnchanged(t *testing.T) {
 	d.broker.after = func(time.Duration, func()) {}
 	d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
 	reg := Registration{ReplyID: "lead0", Project: "/rail-test", Harness: "pi", Hosted: true, HeartbeatAt: stampFor(now)}
-	d.index.sortedRows = nil
 	d.index.sessions["lead0"] = &indexEntry{session: Session{Registration: reg, Rev: 1, SnapshotUpdatedAt: now}}
+	d.index.publishRowsForTest()
 
 	setLiveNoWake := func(snap wslive.Snapshot) {
 		snap.SchemaVersion = 1
@@ -306,8 +306,8 @@ func TestRailRefreshAdvancesOnMissedLiveDepWakeAndSkipsUnchanged(t *testing.T) {
 
 	// Healthy heartbeat on idle state keeps the stamp identical and hits RefreshSkips.
 	now = now.Add(pageStampInterval + time.Millisecond)
-	d.index.sortedRows = nil
 	d.index.sessions["lead0"].session.Registration.HeartbeatAt = stampFor(now)
+	d.index.publishRowsForTest()
 	setLiveNoWake(wslive.Snapshot{
 		UpdatedAt: now.UnixMilli(),
 		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
