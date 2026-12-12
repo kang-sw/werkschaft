@@ -570,3 +570,35 @@ test('forged ws:act loses action attributes, all action classes and SVG cues', (
     walk(clone);
   }
 });
+
+test('ws-view.css defines Option A attached folder tabs, compact overflow rules and surface tokens', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const rules = cssRules(css);
+
+  assert.match(css, /--wsv-tab-surface:\s*var\(--wb-card/);
+  assert.match(css, /--wsv-tab-card:/);
+  assert.doesNotMatch(css, /#(?:ff9da2|9dc5ff|8ee09a|f3c87b|cfb7ff|111317|1a1c22|262930)\b/i);
+
+  const attachedWrap = rules.find(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached');
+  assert.ok(attachedWrap, 'attached wrap rule exists');
+  assert.match(attachedWrap.body, /gap:\s*0/);
+  assert.match(attachedWrap.body, /box-shadow:\s*var\(--wb-shadow\)/);
+
+  const rail = rules.find(r => r.selector === '.wsv-tabs');
+  assert.ok(rail, 'tab rail rule exists');
+  assert.match(rail.body, /flex-wrap:\s*nowrap/);
+  assert.match(rail.body, /overflow-x:\s*auto/);
+  assert.match(rail.body, /scrollbar-width:\s*none/);
+
+  const attachedActiveBefore = rules.find(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab[data-ws-active="true"]::before');
+  assert.ok(attachedActiveBefore, 'active tab accent bar pseudo-element exists');
+  assert.match(attachedActiveBefore.body, /background:\s*var\(--wb-primary\)/);
+
+  const panel = rules.find(r => r.selector === '.wsv-tab-panel');
+  assert.ok(panel, 'attached tab panel rule exists');
+  assert.match(panel.body, /background:\s*var\(--wsv-tab-surface\)/);
+  assert.match(panel.body, /border-radius:\s*0 0 12px 12px/);
+
+  assert.match(css, /@container wsv \(max-width:\s*440px\)[\s\S]*?\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tabs/);
+  assert.ok(rules.some(r => r.selector.includes('.wsv-tab-panel :is(.wsv-card') && r.body.includes('--wsv-tab-card')));
+});

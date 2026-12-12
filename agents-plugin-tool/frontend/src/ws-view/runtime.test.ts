@@ -745,3 +745,113 @@ test("deep summary preserves author text and uses a neutral fallback", t => {
     assert.equal(requireNode(root, ".wsv-deep-label").textContent, summary.trim() ? summary : "Details");
   }
 });
+
+test("attached folder tabs manage inline panels, ARIA attributes and arrow/Home/End keyboard navigation", t => {
+  const f = fixture(t);
+  const { root, view } = f.mount(
+    '<ws:view state="section=one">' +
+    '<v:tabs state="section">' +
+    '<v:tab value="one" label="One"><p>First</p></v:tab>' +
+    '<v:tab value="two" label="Two"><p>Second</p></v:tab>' +
+    '<v:tab value="three" label="Three"><p>Third</p></v:tab>' +
+    '</v:tabs>' +
+    '</ws:view>'
+  );
+  const wrap = requireNode(root, ".wsv-tabs-wrap");
+  assert.equal(wrap.classList.contains("wsv-tabs-attached"), true);
+  const tabs = wrap.querySelectorAll(".wsv-tab");
+  const panels = wrap.querySelectorAll(".wsv-tab-panel");
+  assert.equal(tabs.length, 3);
+  assert.equal(panels.length, 3);
+  assert.equal(tabs[0]!.getAttribute("aria-selected"), "true");
+  assert.equal(tabs[0]!.getAttribute("tabindex"), "0");
+  assert.equal(tabs[1]!.getAttribute("tabindex"), "-1");
+  assert.equal(tabs[0]!.getAttribute("aria-controls"), panels[0]!.getAttribute("id"));
+  assert.equal(panels[0]!.getAttribute("role"), "tabpanel");
+  assert.equal(panels[0]!.getAttribute("aria-labelledby"), tabs[0]!.getAttribute("id"));
+  assert.equal(panels[0]!.hidden, false);
+  assert.equal(panels[1]!.hidden, true);
+
+  tabs[0]!.emit("keydown", { key: "ArrowRight" });
+  assert.equal(view.state.section, "two");
+  assert.equal(tabs[1]!.focusCount, 1);
+  assert.equal(tabs[1]!.getAttribute("tabindex"), "0");
+  assert.equal(tabs[0]!.getAttribute("tabindex"), "-1");
+  assert.equal(panels[1]!.hidden, false);
+
+  tabs[1]!.emit("keydown", { key: "End" });
+  assert.equal(view.state.section, "three");
+  assert.equal(tabs[2]!.focusCount, 1);
+  assert.equal(panels[2]!.hidden, false);
+
+  tabs[2]!.emit("keydown", { key: "Home" });
+  assert.equal(view.state.section, "one");
+  assert.equal(tabs[0]!.focusCount, 1);
+
+  tabs[0]!.emit("keydown", { key: "ArrowLeft" });
+  assert.equal(view.state.section, "three");
+  assert.equal(tabs[2]!.focusCount, 2);
+});
+
+test("v:tabs attaches matching sibling v:when panels in view and editorial layouts without swallowing unrelated nodes", t => {
+  const f = fixture(t);
+  const { root, view } = f.mount(
+    '<ws:view state="tab=overview;other=1">' +
+    '<v:tabs state="tab">' +
+    '<v:tab value="overview" label="Overview" />' +
+    '<v:tab value="details" label="Details" />' +
+    '<v:tab value="empty" label="Empty" />' +
+    '</v:tabs>' +
+    '<v:when expr="tab == overview"><v:card title="Summary card"><p>Overview body</p></v:card></v:when>' +
+    '<v:when expr="tab == details"><p>Details body</p></v:when>' +
+    '<v:when expr="other == 1"><p>Independent conditional</p></v:when>' +
+    '<v:steps><v:step title="Step"><v:tabs state="sub"><v:tab value="a" label="A" /><v:tab value="b" label="B" /></v:tabs>' +
+    '<v:when expr="sub == a"><p>Step A</p></v:when><v:when expr="sub == b"><p>Step B</p></v:when><v:card title="Sibling Card" /></v:step></v:steps>' +
+    '</ws:view>'
+  );
+
+  const wraps = root.querySelectorAll(".wsv-tabs-wrap");
+  assert.equal(wraps.length, 2);
+  const mainWrap = wraps[0]!;
+  assert.equal(mainWrap.classList.contains("wsv-tabs-attached"), true);
+  const mainWhenPanel = requireNode(mainWrap, ".wsv-tabs-when-panel");
+  assert.equal(mainWhenPanel.getAttribute("role"), "tabpanel");
+  assert.equal(mainWhenPanel.hidden, false);
+  const mainWhens = mainWhenPanel.querySelectorAll(".wsv-when");
+  assert.equal(mainWhens.length, 2, "only matching state-key v:when siblings attach");
+  assert.equal(mainWhens[0]!.hidden, false);
+  assert.equal(mainWhens[1]!.hidden, true);
+  // Independent conditional stays as a top-level child of .wsv-view, outside .wsv-tabs-wrap.
+  const rootChildren = root.children;
+  assert.ok(rootChildren.some(n => n.classList.contains("wsv-when") && n.textContent.includes("Independent conditional")));
+
+  const mainTabs = mainWrap.querySelectorAll(".wsv-tab");
+  assert.equal(mainTabs[0]!.getAttribute("aria-controls"), mainWhenPanel.getAttribute("id"));
+  assert.equal(mainWhenPanel.getAttribute("aria-labelledby"), mainTabs[0]!.getAttribute("id"));
+
+  // Switch to Details.
+  mainTabs[1]!.emit("click");
+  assert.equal(view.state.tab, "details");
+  assert.equal(mainWhens[0]!.hidden, true);
+  assert.equal(mainWhens[1]!.hidden, false);
+  assert.equal(mainWhenPanel.hidden, false);
+  assert.equal(mainWrap.classList.contains("wsv-tabs-attached"), true);
+  assert.equal(mainWhenPanel.getAttribute("aria-labelledby"), mainTabs[1]!.getAttribute("id"));
+
+  // Switch to a tab without any matching panel: clears attached card chrome cleanly.
+  mainTabs[2]!.emit("click");
+  assert.equal(mainWhenPanel.hidden, true);
+  assert.equal(mainWrap.classList.contains("wsv-tabs-attached"), false);
+
+  // Editorial <v:step> layout (useProseBox=true): sub-tabs attach matching v:whens while leaving trailing v:card outside wrap.
+  const stepWrap = wraps[1]!;
+  assert.equal(stepWrap.classList.contains("wsv-tabs-attached"), true);
+  const stepWhenPanel = requireNode(stepWrap, ".wsv-tabs-when-panel");
+  assert.equal(stepWhenPanel.querySelectorAll(".wsv-when").length, 2);
+  assert.equal(stepWrap.querySelectorAll(".wsv-card").length, 0);
+  const step = requireNode(root, ".wsv-step");
+  assert.equal(step.querySelectorAll(".wsv-card").length, 1);
+  stepWrap.querySelectorAll(".wsv-tab")[1]!.emit("click");
+  assert.equal(view.state.sub, "b");
+  assert.equal(stepWhenPanel.querySelectorAll(".wsv-when")[1]!.hidden, false);
+});
