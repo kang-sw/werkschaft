@@ -291,3 +291,21 @@ func hostedPlaybookCommands() ([]wslive.SlashCommand, error) {
 	}
 	return mcp.HostedPlaybookCommands(mcp.EnvFromMap(pkg))
 }
+
+func renderWorkerDirectTools(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) ([]string, error) {
+	env, err := hostedRenderEnv(dir)
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, wsagent.EnvAllowedTools) || strings.EqualFold(name, wsagent.EnvPermissionLevel) {
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	kept = append(kept, wsagent.EnvAllowedTools+"="+strings.Join(allowedTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
+	render.WorkerForwards = workerForwards
+	return mcp.RenderWorkerDirectTools(kept, dir, render, key, allowedTools)
+}

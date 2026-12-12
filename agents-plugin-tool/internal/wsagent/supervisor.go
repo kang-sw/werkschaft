@@ -794,7 +794,7 @@ func supervisorAlertText(rec Record, elapsed time.Duration, evidence string) str
 	if evidence = strings.TrimSpace(evidence); evidence != "" {
 		fmt.Fprintf(&b, "Evidence: %s\n", clipRunes(evidence, supervisorBriefCap))
 	}
-	b.WriteString("Nothing was sent to the worker. Decide whether to ignore this, steer it with mailbox.send, or interrupt it with agent.interrupt.\n")
+	b.WriteString("Nothing was sent to the worker. Decide whether to ignore this, steer it with mailbox.send, or interrupt it with agent.interrupt.\n In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool.")
 	b.WriteString(supervisorFooter)
 	return b.String()
 }

@@ -455,11 +455,18 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 	}
+	if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
+		var err error
+		spec.workerDirectTools, err = c.r.opts.WorkerDirectTools(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
+		if err != nil {
+			return err
+		}
+	}
 	if !attach && strategy == ApprovalStrategyNativeAuto && spec.WSMCP != nil {
 		// Workers already use exact, profile-authorized canonical ws tool names.
 		// Unlike lead server-wide grants, these need no catalog expansion.
 		for _, name := range def.WSTools {
-			if IsNativeAutoIndirectBlockedExec(name) {
+			if !workerDirectToolAllowed(spec, name) || IsNativeAutoIndirectBlockedExec(name) {
 				continue
 			}
 			rule := claudeMCPToolName(ReservedMCPServer, name)

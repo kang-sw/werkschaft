@@ -192,7 +192,7 @@ func (r *Runner) exhaustionText(child Record, res TurnResult, note wslive.Notice
 	}
 	fmt.Fprintf(&b, "skipped_ancestors: %s\n", skipped)
 	b.WriteString("action:\n")
-	fmt.Fprintf(&b, "- the worker keeps its conversation: resume it with mailbox.send(to: %q) once its quota is back\n", address)
+	fmt.Fprintf(&b, "- the worker keeps its conversation: resume it with mailbox.send(to: %q) once its quota is back\n In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool.", address)
 	if route.conv != nil && route.view.lead && note.ResetsAt > 0 {
 		at := time.UnixMilli(note.ResetsAt).UTC().Add(time.Minute).Truncate(time.Second).Format(time.RFC3339)
 		fmt.Fprintf(&b, "- wake yourself after the reset with a one-shot schedule: ws/cron add {name, at: %q, prompt}\n", at)
