@@ -1,0 +1,82 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { NativeLifecycle } = require('../electron/daemon-lifecycle.cjs');
+const { connectWith, fallBack } = require('../electron/daemon-connect.cjs');
+const { Floor } = require('../electron/lkg.cjs');
+const { EXLOCK, hashFile } = require('../electron/daemon-publish.cjs');
+const { World, manualClock } = require('./runtime-harness.cjs');
+
+function gate() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+for (const mode of ['normal', 'LKG']) {
+  test(`${mode}: a starter winning after absence discovery keeps its canonical bytes`, async t => {
+    const world = new World(t), clock = manualClock();
+    const root = path.join(world.base, 'package');
+    fs.mkdirSync(root);
+    const binary = path.join(root, 'ws-mcp.exe');
+    fs.writeFileSync(binary, 'older candidate A');
+    const candidate = { root, binary, binarySha256: hashFile(binary), version: [0, 55, 6],
+      versionText: '0.55.6', configManifests: [] };
+    const bin = path.join(world.dashboard, 'bin');
+    fs.mkdirSync(bin);
+    const canonical = path.join(bin, 'ws-mcp-dashboard.exe');
+    const paused = gate(), resume = gate(), starterEntered = gate(), arbitrate = gate();
+    t.after(() => { resume.resolve(); arbitrate.resolve(); });
+    const lc = new NativeLifecycle({ cache: world.cache, platform: 'win32', env: {},
+      spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
+      python: async () => true, selectFn: () => candidate, stages: { collect() {} }, log() {} });
+    const staged = { candidate, kept: false, keep() { this.kept = true; }, discard() { assert.fail('spawned stage discarded'); } };
+    lc.stage = () => staged;
+    lc.floor = () => Floor.ABSENT;
+    lc.recorded = () => [{ stage: 'kept', version: '0.55.6', binary_sha256: candidate.binarySha256 }];
+    lc.reopen = () => candidate;
+    const method = mode === 'normal' ? 'launch' : 'launchKept';
+    const launch = lc[method].bind(lc);
+    lc[method] = async (...args) => {
+      // connectWith has completed its last absence discovery; LKG has already
+      // selected its kept candidate. Neither observation owns the starter lock.
+      paused.resolve();
+      await resume.promise;
+      return launch(...args);
+    };
+    world.onStart = async ctx => {
+      assert.equal(ctx.input, 'null');
+      assert.equal(ctx.binary, binary, 'loser must enter Go arbitration from its immutable package');
+      assert.equal(fs.readFileSync(canonical, 'utf8'), 'newer winner B', 'no publication before starter ownership');
+      if (process.platform === 'win32') {
+        const lock = path.join(bin, 'ws-mcp-dashboard.publish.lock');
+        fs.closeSync(fs.openSync(lock, fs.constants.O_RDWR | EXLOCK));
+      }
+      starterEntered.resolve();
+      await arbitrate.promise;
+      // Model Go JoinStarterLock + Ensure returning the incumbent. The desktop
+      // must leave publication to that code, even while the starter is pending.
+      return { code: 0, stdout: JSON.stringify({ outcome: 'running' }) + '\n' };
+    };
+    const result = mode === 'normal' ? connectWith(lc, 'connect') : fallBack(lc, 'failed bundle', {}, null, 'launch-failed');
+    await paused.promise;
+    assert.equal(await lc.discover(), null);
+    // Competing Python/Go starter B publishes and becomes healthy while A is
+    // paused after its absence check, then A resumes with that stale evidence.
+    fs.writeFileSync(canonical, 'newer winner B');
+    world.run({ version: '0.56.0', binarySha256: hashFile(canonical) });
+    resume.resolve();
+    await starterEntered.promise;
+    assert.equal(fs.readFileSync(canonical, 'utf8'), 'newer winner B');
+    arbitrate.resolve();
+    const attached = await result;
+    assert.equal(attached.daemon.version, '0.56.0');
+    assert.equal(fs.readFileSync(canonical, 'utf8'), 'newer winner B', 'losing build never publishes');
+    assert.equal(world.starts.length, 1);
+    assert.equal(lc.lastLaunched, candidate);
+    assert.equal(clock.pending().length, 0);
+    if (mode === 'normal') assert.equal(staged.kept, true);
+  });
+}

@@ -44,6 +44,7 @@ import (
 // SyncOptions is the legacy mux push adapter. New controllers use SyncPlan and
 // SelectSyncDriver; existing channel-only callers retain this narrow API.
 type SyncOptions struct {
+	Env             []string // complete controller environment; nil retains standalone compatibility
 	LocalRoot       string
 	Dirs            []string
 	Excludes        []string

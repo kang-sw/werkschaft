@@ -3,6 +3,7 @@ package wslockremote
 import (
 	"context"
 	"errors"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -12,8 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 )
 
-func externalSyncCommand(ctx context.Context, rawCmd string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "cmd.exe")
+func externalSyncCommand(ctx context.Context, rawCmd, dir string, env ...[]string) *exec.Cmd {
+	environ := []string(nil)
+	if len(env) > 0 {
+		environ = env[0]
+	}
+	cmd := wsexec.CommandContext(ctx, syncClientEnv(environ, dir), "cmd.exe")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: externalSyncWindowsCmdLine(rawCmd)}
 	return cmd
 }

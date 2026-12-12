@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,12 @@ func TestMain(m *testing.M) {
 // never be added: tests set those explicitly after TestMain instead.
 func dashboardTestControlEnv(key string) bool {
 	switch key {
+	case "WS_CANONICAL_IMAGE_HELPER", "WS_PUBLISHER_LOCK_HELPER":
+		return true
+	case "WS_DASHBOARD_EXPECTED_HASH":
+		// Only the native canonical-image fixture opts in; runtime host state
+		// remains scrubbed for every other test process.
+		return os.Getenv("WS_CANONICAL_IMAGE_HELPER") == "1" || slices.Contains(os.Args, "desktop-preflight-child")
 	case "WS_PI_LOGIN_ACTION", "WS_PI_LOGIN_METHOD", "WS_PI_LOGIN_PROVIDER":
 		// The production bridge supplies these request fields to its child. Only
 		// the native test helper consumes them inside this Go test executable.

@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// NativeStarter returns the default OS process backend.
+func NativeStarter() Starter { return nativeStarter{} }
+
 type nativeStarter struct{}
 
 // Resolve using the child's explicit environment, never the holder's PATH.

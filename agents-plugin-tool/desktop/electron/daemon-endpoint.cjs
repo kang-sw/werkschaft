@@ -176,6 +176,29 @@ class Daemon {
     return token;
   }
 
+  // null means the service is unavailable; every other answer is terminal.
+  async runtimeFetch(body) {
+    let token;
+    try { token = await this.verifiedToken(); } catch { return null; }
+    let answer;
+    try {
+      answer = await request(this.io.fetch, new URL('/api/runtime/fetch', this.url).href, {
+        method: 'POST', timeoutMs: require('./runtime-fetch.cjs').FETCH_TIMEOUT_MS,
+        body: JSON.stringify(body),
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+    } catch (error) {
+      if (error?.code === 'ECONNREFUSED' || error?.cause?.code === 'ECONNREFUSED') return null;
+      try { if (!sameEndpoint(readEndpoint(this.root), this.endpoint)) return null; } catch { return null; }
+      throw fail('Runtime update service request failed');
+    }
+    if (answer.status === 404 || answer.status === 405) return null;
+    if (answer.status !== 200) throw fail('Runtime update service refused the request');
+    const result = require('./runtime-fetch.cjs').parseResult(answer.bytes.toString('utf8'));
+    if (!result) throw fail('Invalid runtime update service response');
+    return result;
+  }
+
   async authJson(route, body) {
     const token = await this.verifiedToken();
     let answer;

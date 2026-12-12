@@ -337,6 +337,9 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	runtimeFetchOnce sync.Once
+	runtimeFetchGate chan struct{}
+
 	fsGitMarks    fsGitMarksCache
 	fileWatchOnce sync.Once
 	fileWatches   *fileWatchHub

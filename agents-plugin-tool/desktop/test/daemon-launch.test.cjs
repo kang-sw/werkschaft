@@ -84,11 +84,11 @@ test('launchCandidate: the daemon-start command line and environment', async () 
   assert.deepEqual(call.args, ['daemon-start', '--desktop-start', '--start-wait', '90s', '--replace']);
   assert.equal(call.options.cwd, candidate.root);
   assert.equal(call.options.windowsHide, true);
-  assert.deepEqual(call.options.stdio, ['pipe', 'ignore', 'pipe']);
+  assert.deepEqual(call.options.stdio, ['pipe', 'pipe', 'pipe']);
   assert.deepEqual(call.options.env, {
     PATH: '/bin', WS_CACHE_HOME: '/cache', WS_RSRC_ROOT: path.join(candidate.root, 'rsrc'), WS_SKILLS_ROOT: path.join(candidate.root, 'skills'),
     WS_MCP_CONFIG_MANIFESTS: candidate.configManifests.join(';'), WS_MCP_RUNTIME_BINARY: candidate.binary,
-    WS_MCP_RUNTIME_DIR: candidate.root, CLAUDE_PLUGIN_ROOT: candidate.root, WS_MCP_DAEMON_JOB_LIFETIME: '0',
+    WS_MCP_RUNTIME_DIR: candidate.root, CLAUDE_PLUGIN_ROOT: candidate.root, WS_MCP_DAEMON_JOB_LIFETIME: '0', WS_MCP_DAEMON_START_SERVE: '1',
   });
   assert.equal(call.input, JSON.stringify(identity));
 });
@@ -101,7 +101,12 @@ test('launchCandidate: a plain start sends null and no --replace', async () => {
   assert.equal(calls[0].input, 'null');
 });
 
-test('launchCandidate on Windows: independent lifetime, then the breakaway retry', async () => {
+test('launchCandidate on Windows: independent lifetime, then the breakaway retry', async t => {
+  const fs = require('node:fs');
+  const root = require('./runtime-harness.cjs').tmp(t, 'launch-retry-');
+  const own = path.join(root, 'own.exe');
+  fs.writeFileSync(own, 'test executable');
+  const local = { ...candidate, binary: own, root };
   const clock = autoClock();
   const logs = [];
   const { spawn, calls } = recorder([
@@ -109,8 +114,11 @@ test('launchCandidate on Windows: independent lifetime, then the breakaway retry
     () => ({ code: 0 }),
   ]);
   const env = { Path: 'C:\\bin', ws_hosted_session_key: 'scrubbed case-insensitively' };
-  const result = await launch.launchCandidate({ candidate, cache: 'C:\\c', platform: 'win32', env, spawn, timers: clock.timers, log: m => logs.push(m) });
+  const result = await launch.launchCandidate({ candidate: local, cache: root, platform: 'win32', env, spawn, timers: clock.timers, now: clock.now, log: m => logs.push(m) });
   assert.equal(calls.length, 2);
+  assert.equal(calls[0].binary, own, 'a missing canonical uses the package starter');
+  assert.equal(calls[1].binary, own);
+  assert.equal(fs.existsSync(path.join(root, 'dashboard', 'bin', 'ws-mcp-dashboard.exe')), false);
   assert.deepEqual(calls[0].args.slice(-1), ['--require-independent-lifetime']);
   assert.equal(calls[0].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '0');
   assert.equal(calls[1].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '1');
