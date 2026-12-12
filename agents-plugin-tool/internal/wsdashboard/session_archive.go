@@ -1,0 +1,432 @@
+package wsdashboard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+const sessionsArchiveDirName = "sessions-archive"
+
+// SessionArchiveRuntime releases runner ownership before a directory move.
+// AdoptArchived reloads state without starting a process.
+type SessionArchiveRuntime interface {
+	ArchiveFacts([]string) map[string]ArchiveRuntimeFacts
+	ArchiveDetach(string) error
+	AdoptArchived(string) error
+}
+type ArchiveRuntimeFacts struct {
+	Known, Resident, Parked, Closed, Retired             bool
+	Lead                                                 bool
+	Parent, CompanionRole, MiniOwnerReplyID, MiniReplyID string
+	LastActiveAt, CreatedAt, EndedAt                     time.Time
+	UnreadMail, PendingReports, ExecLive                 int
+	CronHeld, CronScheduled, TurnOpen, Busy              bool
+}
+
+var ErrArchiveBusy = errors.New("wsdashboard: session busy; archive refused")
+var ErrArchiveMissing = errors.New("wsdashboard: archived session missing")
+
+type archiveGroup struct {
+	ID      string
+	Members []archiveMember
+}
+type archiveMember struct {
+	ID, Bucket string
+	Row        wsmeta.CatalogRow
+	Stamp      time.Time        // classification's raw registration LastSeen
+	DirStamp   wsstate.DirStamp // optional classification directory identity
+}
+
+// Lock order is archive.mu, then sorted index lanes. Runner callbacks must
+// enter without runner locks. Hold mu for one group or promotion only, never
+// across an eviction pass; interactive promotion waits at most one group.
+type sessionArchive struct {
+	dir       string
+	meta      *wsmeta.Store
+	idx       *Index
+	layout    *railLayoutStore
+	rt        SessionArchiveRuntime
+	daemon    *Daemon
+	now       func() time.Time
+	rename    func(string, string) error
+	recheck   func(context.Context, archiveGroup, map[string]ArchiveRuntimeFacts) error
+	mu        sync.Mutex // serializes catalog/location changes, including lazy recovery
+	evictions sync.Map
+	cache     map[string]wsmeta.CatalogRow
+	order     []string // least recently used first; at most 256 locations
+	listed    []string
+}
+
+func ArchivedSessionDir(dir, bucket, id string) string {
+	return filepath.Join(dir, sessionsArchiveDirName, bucket, id)
+}
+func newSessionArchive(d *Daemon) *sessionArchive {
+	if d == nil || d.meta == nil {
+		return nil
+	}
+	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, cache: make(map[string]wsmeta.CatalogRow)}
+	a.recheck = a.recheckGroup
+	return a
+}
+func (a *sessionArchive) Enabled() bool { return a != nil && a.meta != nil }
+func (a *sessionArchive) evicting(id string) bool {
+	if a == nil {
+		return false
+	}
+	_, ok := a.evictions.Load(id)
+	return ok
+}
+func (a *sessionArchive) invalidate(id string) {
+	if a == nil {
+		return
+	}
+	delete(a.cache, id)
+	for i, v := range a.order {
+		if v == id {
+			a.order = append(a.order[:i], a.order[i+1:]...)
+			break
+		}
+	}
+}
+func (a *sessionArchive) row(ctx context.Context, id string) (wsmeta.CatalogRow, error) {
+	if r, ok := a.cache[id]; ok {
+		a.invalidate(id)
+		a.remember(r)
+		return r, nil
+	}
+	rows, err := a.meta.CatalogGet(ctx, []string{id})
+	return rows[id], err
+}
+func (a *sessionArchive) remember(r wsmeta.CatalogRow) {
+	if r.Location != wsmeta.ArchiveArchived && r.Location != wsmeta.ArchiveConflict {
+		return
+	}
+	a.invalidate(r.ReplyID)
+	if len(a.order) >= 256 {
+		a.invalidate(a.order[0])
+	}
+	a.cache[r.ReplyID] = r
+	a.order = append(a.order, r.ReplyID)
+}
+func archiveExists(path string) bool { st, err := os.Stat(path); return err == nil && st.IsDir() }
+func (a *sessionArchive) lane(ids []string) func() {
+	if a.idx == nil {
+		return func() {}
+	}
+	ids = append([]string(nil), ids...)
+	sort.Strings(ids)
+	lanes := make([]*lane, len(ids))
+	for i, id := range ids {
+		a.idx.lanesMu.Lock()
+		lanes[i] = a.idx.hold(id)
+		a.idx.lanesMu.Unlock()
+		lanes[i].mu.Lock()
+	}
+	return func() {
+		for i := len(ids) - 1; i >= 0; i-- {
+			lanes[i].mu.Unlock()
+			a.idx.lanesMu.Lock()
+			a.idx.unhold(ids[i], lanes[i])
+			a.idx.lanesMu.Unlock()
+		}
+	}
+}
+func (a *sessionArchive) Resolve(id string) (string, wsmeta.ArchiveLocation, bool) {
+	if a == nil || !ValidReplyID(id) {
+		return "", "", false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	release := a.lane([]string{id})
+	defer release()
+	ctx := context.Background()
+	if err := a.recoverID(ctx, id); err != nil {
+		return "", "", false
+	}
+	hot := SessionDir(a.dir, id)
+	r, err := a.row(ctx, id)
+	if err != nil {
+		return "", "", false
+	}
+	if archiveExists(hot) {
+		if r.Location == wsmeta.ArchiveArchived {
+			r.Location = wsmeta.ArchiveConflict
+			if a.put(ctx, r) != nil {
+				return "", "", false
+			}
+		}
+		loc := wsmeta.ArchiveHot
+		if r.Location == wsmeta.ArchiveConflict {
+			loc = wsmeta.ArchiveConflict
+		}
+		return hot, loc, true
+	}
+	if r.Location == wsmeta.ArchiveArchived || r.Location == wsmeta.ArchiveConflict {
+		if !validArchiveBucket(r.BucketDate) {
+			r.Location = wsmeta.ArchiveMissing
+			_ = a.put(ctx, r)
+			return "", "", false
+		}
+		cold := ArchivedSessionDir(a.dir, r.BucketDate, id)
+		if archiveExists(cold) {
+			a.remember(r)
+			return cold, wsmeta.ArchiveArchived, true
+		}
+		r.Location = wsmeta.ArchiveMissing
+		_ = a.put(ctx, r)
+	}
+	return "", "", false
+}
+func (a *sessionArchive) ResolveCopy(id string) (string, bool) {
+	if a == nil || !ValidReplyID(id) {
+		return "", false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	release := a.lane([]string{id})
+	defer release()
+	if a.recoverID(context.Background(), id) != nil {
+		return "", false
+	}
+	r, err := a.row(context.Background(), id)
+	if err != nil || r.Location != wsmeta.ArchiveConflict || !validArchiveBucket(r.BucketDate) {
+		return "", false
+	}
+	path := ArchivedSessionDir(a.dir, r.BucketDate, id)
+	return path, archiveExists(path)
+}
+func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
+	a.invalidate(r.ReplyID)
+	r.UpdatedAt = a.now().UnixMilli()
+	if r.Location == wsmeta.ArchiveConflict && a.daemon != nil && a.daemon.log != nil {
+		fmt.Fprintf(a.daemon.log, "dashboard: session archive conflict %s; keeping both copies\n", r.ReplyID)
+	}
+	return a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil)
+}
+func renameRetry(ctx context.Context, rename func(string, string) error, src, dst string) error {
+	var err error
+	delay := 50 * time.Millisecond
+	for n := 0; n < 6; n++ {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		err = rename(src, dst)
+		if err == nil || !isRetryableRename(err) {
+			return err
+		}
+		if n == 5 {
+			break
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(2*delay, time.Second)
+	}
+	return fmt.Errorf("retry session rename: %w", err)
+}
+func (a *sessionArchive) recheckGroup(ctx context.Context, g archiveGroup, facts map[string]ArchiveRuntimeFacts) error {
+	for _, m := range g.Members {
+		src := SessionDir(a.dir, m.ID)
+		if !archiveExists(src) {
+			return ErrArchiveMissing
+		}
+		if wslive.RingPinned(wslive.RingDir(src)) || (a.daemon != nil && a.daemon.live.hasOwner(m.ID)) {
+			return ErrArchiveBusy
+		}
+		f := facts[m.ID]
+		if f.Resident && !f.Parked && !f.Closed || f.ExecLive > 0 || f.CronHeld || f.TurnOpen || f.Busy {
+			return ErrArchiveBusy
+		}
+		if m.DirStamp.Identity != "" {
+			st, err := os.Stat(src)
+			if err != nil || !wsstate.MatchDirStamp(m.DirStamp, st) {
+				return ErrArchiveBusy
+			}
+		}
+		unlock, ok, err := TryLockRegistration(a.dir, m.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrArchiveBusy
+		}
+		reg, err := ReadRegistrationFresh(a.dir, m.ID)
+		unlock()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if reg.Hosted && a.rt == nil {
+			return ErrArchiveBusy
+		}
+		if !reg.LastSeen().Equal(m.Stamp) {
+			return ErrArchiveBusy
+		}
+
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (a *sessionArchive) forget(id string) {
+	forgetRegistration(RegistrationPath(a.dir, id))
+	if d := a.daemon; d != nil {
+		if d.snapshots != nil {
+			d.snapshots.Forget(a.dir, id)
+		}
+		if d.entries != nil {
+			d.entries.drop(id)
+		}
+		if d.entryFiles != nil {
+			d.entryFiles.drop(id)
+		}
+		if f, ok := d.source.(SessionForgetter); ok {
+			f.ForgetSession(id)
+		}
+	}
+	src := SessionDir(a.dir, id)
+	wsinbox.InvalidateNames(src, filepath.Join(src, "inbox"))
+}
+func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error {
+	if !a.Enabled() || len(g.Members) == 0 {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var ids []string
+	var intents []wsmeta.ArchiveIntent
+	var rows []wsmeta.CatalogRow
+	seen := map[string]bool{}
+	for _, m := range g.Members {
+		if !ValidReplyID(m.ID) || !validArchiveBucket(m.Bucket) || seen[m.ID] {
+			return fmt.Errorf("invalid archive member")
+		}
+		seen[m.ID] = true
+		ids = append(ids, m.ID)
+		r := m.Row
+		r.ReplyID = m.ID
+		r.BucketDate = m.Bucket
+		r.GroupID = g.ID
+		rows = append(rows, r)
+		intents = append(intents, wsmeta.ArchiveIntent{ReplyID: m.ID, GroupID: g.ID, Op: "archive", Src: filepath.ToSlash(filepath.Join(sessionsDirName, m.ID)), Dst: filepath.ToSlash(filepath.Join(sessionsArchiveDirName, m.Bucket, m.ID)), BucketDate: m.Bucket, CreatedAt: a.now().UnixMilli()})
+	}
+	release := a.lane(ids)
+	defer release()
+	for _, id := range ids {
+		if err := a.recoverID(ctx, id); err != nil {
+			return err
+		}
+	}
+	if err := a.meta.ArchiveBegin(ctx, intents, a.layout.shadowRowsFor(ids)); err != nil {
+		return err
+	}
+	var detached []string
+	var moved []wsmeta.ArchiveIntent
+	rollback := func(cause error) error {
+		// Retain recovery authority until every reversed rename succeeds.
+		repairCtx := context.WithoutCancel(ctx)
+		for i := len(moved) - 1; i >= 0; i-- {
+			in := moved[i]
+			if err := renameRetry(repairCtx, a.rename, filepath.Join(a.dir, in.Dst), filepath.Join(a.dir, in.Src)); err != nil {
+				return errors.Join(cause, err)
+			}
+		}
+		err := a.meta.ArchiveAbort(repairCtx, g.ID)
+		for _, id := range detached {
+			if a.rt != nil {
+				err = errors.Join(err, a.rt.AdoptArchived(id))
+			}
+		}
+		return errors.Join(cause, err)
+	}
+	facts := map[string]ArchiveRuntimeFacts{}
+	if a.rt != nil {
+		facts = a.rt.ArchiveFacts(ids)
+	}
+	if err := a.recheck(ctx, g, facts); err != nil {
+		return rollback(err)
+	}
+	for i, in := range intents {
+		// Recheck immediately before each rename: external writers do not hold an index lane.
+		member := g.Members[i]
+		member.DirStamp = wsstate.DirStamp{}
+		fresh := map[string]ArchiveRuntimeFacts{}
+		if a.rt != nil {
+			fresh = a.rt.ArchiveFacts([]string{member.ID})
+		}
+		if err := a.recheckGroup(ctx, archiveGroup{ID: g.ID, Members: []archiveMember{member}}, fresh); err != nil {
+			return rollback(err)
+		}
+		if a.rt != nil {
+			if err := a.rt.ArchiveDetach(in.ReplyID); err != nil {
+				return rollback(err)
+			}
+			detached = append(detached, in.ReplyID)
+		}
+		a.evictions.Store(in.ReplyID, struct{}{})
+		defer a.evictions.Delete(in.ReplyID)
+		a.forget(in.ReplyID)
+		dst := filepath.Join(a.dir, in.Dst)
+		if archiveExists(dst) {
+			r := rows[i]
+			r.Location = wsmeta.ArchiveConflict
+			if err := a.put(context.WithoutCancel(ctx), r); err != nil {
+				return rollback(err)
+			}
+			return rollback(ErrArchiveBusy)
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return rollback(err)
+		}
+		if err := renameRetry(ctx, a.rename, filepath.Join(a.dir, in.Src), dst); err != nil {
+			return rollback(err)
+		}
+		moved = append(moved, in)
+	}
+	if _, err := a.meta.ArchiveCommit(ctx, g.ID, rows); err != nil {
+		return rollback(err)
+	}
+	for _, r := range rows {
+		a.invalidate(r.ReplyID)
+		if a.idx != nil {
+			a.idx.evictArchived(r.ReplyID)
+		}
+		if archiveExists(SessionDir(a.dir, r.ReplyID)) {
+			r.Location = wsmeta.ArchiveConflict
+			if err := a.put(ctx, r); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func validArchiveBucket(s string) bool {
+	t, err := time.Parse("20060102", s)
+	return err == nil && t.Format("20060102") == s
+}
+
+// InvalidateSessionArchiveLocation drops a deleted location. Call without index
+// lanes or runner locks held.
+func (d *Daemon) InvalidateSessionArchiveLocation(id string) {
+	if d == nil || d.archive == nil {
+		return
+	}
+	d.archive.mu.Lock()
+	defer d.archive.mu.Unlock()
+	d.archive.invalidate(id)
+}

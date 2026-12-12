@@ -63,6 +63,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(MetaHostedDescendantPath, d.handleMetaHostedDescendant)
 	mux.HandleFunc(MetaUnregisterCheckPath, d.handleMetaUnregisterCheck)
 	mux.HandleFunc(MetaPrunePath, d.handleMetaPrune)
+	mux.HandleFunc(MetaSessionPromotePath, d.handleMetaSessionPromote)
 	mux.HandleFunc(accountPrefix, d.handleAccount)
 	mux.HandleFunc(voicePrefix, d.handleVoice)
 	mux.HandleFunc("/nudge", d.handleNudge)

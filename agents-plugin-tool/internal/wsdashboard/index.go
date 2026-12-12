@@ -168,6 +168,9 @@ func (x *Index) withClosedAt(reg Registration) Registration {
 
 // IndexOptions configures NewIndex.
 type IndexOptions struct {
+	// OnListed receives valid directory names from the initial hot listing.
+	OnListed func([]string)
+
 	// SessionIndex caches derived rows; nil preserves file-only startup.
 	SessionIndex SessionIndexStore
 	// Dir is the daemon state directory holding the session registry.
@@ -383,7 +386,13 @@ func (x *Index) RefreshCounted(phase wsstate.StartupPhase) {
 	var rows []listedRow
 	list := x.registrationList
 	if list == nil {
-		list = readRegistrationsDetailed
+		list = func(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error) {
+			return readRegistrationsDetailedNames(dir, failed, listed, func(names []string) {
+				if sweep.initial && x.opts.OnListed != nil {
+					x.opts.OnListed(names)
+				}
+			})
+		}
 	}
 	_, err := list(x.opts.Dir, func(id string, err error) {
 		// Remember unreadable startup rows too. This uses the listing's
@@ -1206,4 +1215,14 @@ func (d *Daemon) regOwned(reg Registration) bool {
 func (d *Daemon) regLive(reg Registration, now time.Time) bool {
 	reg = registrationClosedAt(reg, d.closedAt(reg.ReplyID))
 	return reg.Live(now) || d.regOwned(reg)
+}
+
+// evictArchived removes membership while the caller holds the session lane.
+func (x *Index) evictArchived(replyID string) {
+	if x == nil {
+		return
+	}
+	if x.apply(replyID, nil) && x.opts.OnChange != nil {
+		x.opts.OnChange(replyID)
+	}
 }

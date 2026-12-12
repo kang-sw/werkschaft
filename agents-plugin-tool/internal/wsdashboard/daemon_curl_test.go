@@ -54,6 +54,7 @@ func TestDaemonCurlAccessExemptClassificationComplete(t *testing.T) {
 		"MetaHostedDescendantPath": MetaHostedDescendantPath,
 		"MetaUnregisterCheckPath":  MetaUnregisterCheckPath,
 		"MetaPrunePath":            MetaPrunePath,
+		"MetaSessionPromotePath":   MetaSessionPromotePath,
 		"ConfigChangedPath":        ConfigChangedPath,
 		"pwaPrefix":                pwaPrefix,
 	}

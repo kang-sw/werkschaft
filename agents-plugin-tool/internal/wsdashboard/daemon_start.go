@@ -178,6 +178,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		bootID:             newDaemonBootID(),
 		initialRefreshDone: make(chan struct{}),
 
+		archiveRuntime:             opts.ArchiveRuntime,
 		dir:                        opts.Dir,
 		home:                       opts.Home,
 		lock:                       lock,
@@ -384,6 +385,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	d.wsAdmission = openWorkspaceAdmissionStore(WorkspaceAdmissionFilePath(opts.WorkspacesFile))
 	if d.meta != nil {
 		d.layout = openRailLayoutStoreFromMeta(opts.Dir, d.meta, d.metaSnap)
+		if err := restoreArchiveLayout(context.Background(), d.layout, d.meta); err != nil {
+			_ = listener.Close()
+			return nil, fmt.Errorf("restore archived layout: %w", err)
+		}
 		d.loadMemosFromMeta(d.metaSnap)
 		d.loadGlobalPanelsFromMeta(d.metaSnap)
 		d.loadLabelsFromMeta(d.metaSnap)
@@ -460,6 +465,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.index.hydrationStop = d.stop
 		d.index.hydrationPaced = true
 		d.index.listenRegistrations()
+	}
+	d.archive = newSessionArchive(d)
+	if d.archive != nil && d.index != nil {
+		d.index.opts.OnListed = func(names []string) { d.archive.listed = append([]string(nil), names...) }
 	}
 	d.loadSessionRetention()
 	d.openInsights()

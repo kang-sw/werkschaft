@@ -44,7 +44,9 @@ func (d *Daemon) sessionChanged(replyID string) {
 		} else {
 			d.clearClaudeUsagePushed(replyID)
 			// Retained history rows depend on membership even with no armed alarms.
-			d.AlertHistoryChanged()
+			if !d.archive.evicting(replyID) {
+				d.AlertHistoryChanged()
+			}
 			d.entries.drop(replyID)
 			d.entryFiles.drop(replyID)
 			d.railMsgs.drop(replyID)
@@ -54,7 +56,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 			if f, ok := d.source.(SessionForgetter); ok {
 				f.ForgetSession(replyID)
 			}
-			if d.forgotten != nil {
+			if d.forgotten != nil && !d.archive.evicting(replyID) {
 				d.forgotten(replyID)
 			}
 		}
@@ -291,6 +293,20 @@ func (d *Daemon) poll(interval time.Duration) {
 	}
 	phase := wsstate.BeginStartupPhase()
 	d.index.RefreshCounted(phase)
+	archiveCtx, archiveCancel := context.WithCancel(context.Background())
+	archiveStopped := make(chan struct{})
+	defer close(archiveStopped)
+	defer archiveCancel()
+	go func() {
+		select {
+		case <-d.stop:
+			archiveCancel()
+		case <-archiveStopped:
+		}
+	}()
+	if err := d.archive.start(archiveCtx); err != nil {
+		fmt.Fprintf(d.log, "dashboard: archive recovery: %v\n", err)
+	}
 	d.syncMailboxActiveSessions()
 	d.syncCatalogLiveRoots()
 	if d.initialRefreshDone != nil {
