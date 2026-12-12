@@ -1,5 +1,7 @@
 """Shared helpers for ws-mcp-launcher unit tests."""
 
+from __future__ import annotations
+
 from contextlib import ExitStack, contextmanager
 import importlib.util
 import json
