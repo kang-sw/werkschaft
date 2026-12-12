@@ -551,7 +551,9 @@
                 if (action !== "discard") {
                   oldImages.forEach(release);
                   draftKnownImages = new Map();
-                  imgs.forEach(function (p) { draftKnow(p.id); });
+                  // Blob ownership matches ordinary recovery; references have
+                  // their own removal tracking through draftCaptureRefs.
+                  imgs.concat(textFiles).filter(function (p) { return !p.ref && p.blob; }).forEach(function (p) { draftKnow(p.id); });
                   if (action === "edit") ctext.focus();
                 }
                 captureBroadcast(row);

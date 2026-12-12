@@ -303,7 +303,7 @@ const hook='window.captureHeld={ready:()=>draftLoaded,row:()=>draftTransaction(f
         const done=new Promise((ok,bad)=>{tx.oncomplete=ok;tx.onabort=()=>bad(tx.error)});
         tx.objectStore('drafts').put(row,'livesession');await done;db.close();
         localStorage.setItem('ws.dashboard.draft.livesession',projection);
-        return {id:pic.id,b64:btoa(String.fromCharCode(...new Uint8Array(await png.arrayBuffer())))};
+        return {id:pic.id,textId:tf.id,b64:btoa(String.fromCharCode(...new Uint8Array(await png.arrayBuffer())))};
       },foreign);
       a=await f.reopen(a);await act(a,'regular','edit');
       let state=await f.snapshot(a);f.valid(state);
@@ -325,6 +325,16 @@ const hook='window.captureHeld={ready:()=>draftLoaded,row:()=>draftTransaction(f
       assert.equal(state.held.held[0].active.images[0].id,independent.id);
       await act(a,'protected','keep');state=await f.snapshot(a);
       assert.equal(hash(state.images[0].b64),hash(independent.b64));assert.equal(state.files[0].text,'independent full text bytes');
+      await a.frame.locator('#cimgs .unimg').click();
+      await a.frame.locator('#cimgs .untxt').click();await f.save(a);
+      state=await f.snapshot(a);
+      assert.deepEqual(state.images,[]);assert.deepEqual(state.files,[]);
+      assert(!state.text.includes('[Image #'));assert(!state.text.includes('[Text #'));
+      assert(state.held.removed.includes(independent.id),'explicit PNG removal records Blob ownership');
+      assert(state.held.removed.includes(independent.textId),'explicit text-file removal records Blob ownership');
+      a=await f.reopen(a);state=await f.snapshot(a);
+      assert.deepEqual(state.images,[]);assert.deepEqual(state.files,[]);
+      assert.deepEqual(state.held.active.images,[]);assert.deepEqual(state.held.active.textFiles,[]);
     });
   }
   await fixture('delivery-only regular state is paused without becoming an empty held version',async f=>{
@@ -387,15 +397,41 @@ const hook='window.captureHeld={ready:()=>draftLoaded,row:()=>draftTransaction(f
       const association={original:{id:assigned.id,slot:assigned.n,sha256:hash(assigned.b64)},restored:{id:state.images[0].id,slot:state.images[0].n,sha256:hash(state.images[0].b64)},mirror:assigned.ref};
       await controls(a).filter({hasText:'older mirror remains independently recoverable'}).locator('.wcr-keep').click();
       await a.frame.waitForFunction(()=>!document.getElementById('composer').inert && captureHeld.readDraft().text.startsWith('older mirror'));
-      const liveMirror=await a.frame.evaluate(async()=>({draft:captureHeld.readDraft(),active:(await captureHeld.row()).active,images:captureHeld.images().map(p=>({id:p.id,ref:p.ref,name:p.name,n:p.n}))}));
+      const liveMirror=await a.frame.evaluate(async()=>({draft:captureHeld.readDraft(),removed:(await captureHeld.row()).removed,images:captureHeld.images().map(p=>({id:p.id,ref:p.ref,name:p.name,n:p.n}))}));
       assert.deepEqual(liveMirror.images,[assigned.ref],'explicit adoption restores the mirror reference');
+      assert.deepEqual(liveMirror.draft.refs,[assigned.ref]);
+      assert(!liveMirror.removed.includes(assigned.ref.id),'adoption never tombstones a live reference as a Blob');
       a=await f.reopen(a);
       const restored=await a.frame.evaluate(()=>({draft:captureHeld.readDraft(),images:captureHeld.images().map(p=>({id:p.id,ref:p.ref,name:p.name,n:p.n}))}));
       assert.equal(restored.draft.text,'older mirror remains independently recoverable [Image #1]');
-      assert.deepEqual(restored.images,[assigned.ref],JSON.stringify({restored,row:await a.frame.evaluate(()=>captureHeld.row())}));
+      assert.deepEqual(restored.images,[assigned.ref],'clean pagehide and reopen preserve the exact mirror attachment');
+      assert.deepEqual(restored.draft.refs,[assigned.ref]);
+      assert.deepEqual(restored.draft.lost,[],'the mirror owns a reference, not a local Blob');
       const retained=await a.frame.evaluate(()=>captureHeld.row());
       const newer=retained.held.find(v=>v.active.images.some(p=>p.id===assigned.id));
       assert(newer,'the newer owned PNG stays independently retrievable after mirror adoption');
+      assert.equal(retained.held.length,2,'mirror adoption retains each other version exactly once');
+      assert.deepEqual(retained.active.images,[],'mirror adoption creates no orphan Blob');
+      assert(!retained.removed.includes(assigned.ref.id),'clean save never adds the live reference to Blob tombstones');
+      assert(!retained.removedRefs.includes(assigned.ref.id),'the live mirror remains in the reference domain');
+      assert.equal(newer.active.draft.text,'newer row text must never be replaced by its base [Image #1]');
+      assert.deepEqual(newer.active.draft.lost,[assigned.n]);
+      assert.deepEqual(newer.active.draft.refs,[]);
+      assert.equal(newer.active.images.length,1);
+      assert.equal(newer.active.images[0].id,assigned.id);assert.equal(newer.active.images[0].n,assigned.n);
+      const retainedHash=await a.frame.evaluate(async id=>{
+        const row=await captureHeld.row(),version=row.held.find(v=>v.active.images.some(p=>p.id===id));
+        return btoa(String.fromCharCode(...new Uint8Array(await version.active.images[0].blob.arrayBuffer())));
+      },assigned.id);
+      assert.equal(hash(retainedHash),hash(assigned.b64),'the separately held newer version retains its own exact PNG');
+      await a.frame.locator('#cimgs .unimg').click();await f.save(a);
+      a=await f.reopen(a);
+      const removed=await a.frame.evaluate(async()=>({draft:captureHeld.readDraft(),images:captureHeld.images().length,row:await captureHeld.row()}));
+      assert.equal(removed.images,0);assert.deepEqual(removed.draft.refs,[]);
+      assert(!removed.draft.text.includes('[Image #'),'explicit reference removal removes its marker');
+      assert(removed.row.removedRefs.includes(assigned.ref.id),'explicit reference removal uses reference tombstones');
+      assert(!removed.row.removed.includes(assigned.ref.id),'reference removal does not create a Blob tombstone');
+      assert.deepEqual(removed.row.active.images,[]);
       return {associations:association};
     });
   }
