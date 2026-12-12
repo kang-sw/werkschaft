@@ -347,11 +347,11 @@ func inspectReusableWorktree(ctx context.Context, runner wsgit.Runner, env []str
 var errWorktreeCandidateChanged = errors.New("worktree candidate changed during discovery")
 
 // Another allocator may claim a discovered candidate before mutation admission.
-// Retry discovery rather than failing an otherwise satisfiable acquisition.
+// Retry discovery, then bypass reuse so contention cannot prevent fresh allocation.
 func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, opts worktreeAcquireOptions) (worktreeAcquireResult, func() []string, error) {
 	for attempt := 0; ; attempt++ {
-		res, unclaim, err := provisionWorktreeAttempt(waitCtx, runner, env, root, base, targetBranch, profile, poolConfigValue, opts)
-		if !errors.Is(err, errWorktreeCandidateChanged) || attempt == 2 || waitCtx.Err() != nil {
+		res, unclaim, err := provisionWorktreeAttempt(waitCtx, runner, env, root, base, targetBranch, profile, poolConfigValue, opts, attempt < 3)
+		if !errors.Is(err, errWorktreeCandidateChanged) || waitCtx.Err() != nil {
 			return res, unclaim, err
 		}
 		unclaim()
@@ -361,7 +361,7 @@ func provisionWorktreeWithOptions(waitCtx context.Context, runner wsgit.Runner, 
 // Discovery drops the pool lock before taking the repository transaction.
 // Phase B retains only flock -> fence. The returned unclaim clears durable
 // reservations before dropping those guards.
-func provisionWorktreeAttempt(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, opts worktreeAcquireOptions) (res worktreeAcquireResult, unclaim func() []string, err error) {
+func provisionWorktreeAttempt(waitCtx context.Context, runner wsgit.Runner, env []string, root, base, targetBranch string, profile resolvedWorktreeProfile, poolConfigValue string, opts worktreeAcquireOptions, allowReuse bool) (res worktreeAcquireResult, unclaim func() []string, err error) {
 	runner = worktreePhaseRunner(runner)
 	unclaim = func() []string { return nil }
 	unlockPool, err := lockWorktreePoolWithMeta(waitCtx, runner, root, "worktree.acquire", opts.PoolLockMeta)
@@ -370,10 +370,13 @@ func provisionWorktreeAttempt(waitCtx context.Context, runner wsgit.Runner, env 
 	}
 	var poolOnce sync.Once
 	releasePool := func() { poolOnce.Do(unlockPool) }
-	var releaseRepoTx func()
+	var releaseRepoTx, releaseFreshPool func()
 	var globalOnce sync.Once
 	releaseGlobalLocks := func() {
 		globalOnce.Do(func() {
+			if releaseFreshPool != nil {
+				releaseFreshPool()
+			}
 			if releaseRepoTx != nil {
 				releaseRepoTx()
 			}
@@ -459,6 +462,9 @@ func provisionWorktreeAttempt(waitCtx context.Context, runner wsgit.Runner, env 
 		}
 	}
 	for _, e := range entries {
+		if !allowReuse {
+			break
+		}
 		if pathsEqual(e.Path, mainRoot) {
 			continue
 		}
@@ -650,6 +656,13 @@ func provisionWorktreeAttempt(waitCtx context.Context, runner wsgit.Runner, env 
 		}
 	}
 	if !res.Reused {
+		// Orphan retirement takes only the pool lock. Hold it from Mkdir through
+		// registration (including rollback on failure), in repo -> pool order.
+		// Discovery never waits for the repo transaction while holding the pool.
+		releaseFreshPool, err = lockWorktreePoolWithMeta(ctx, runner, root, "worktree.acquire", opts.PoolLockMeta)
+		if err != nil {
+			return res, unclaim, err
+		}
 		stem, e := wskey.Generate()
 		if e != nil {
 			return res, unclaim, e
@@ -679,6 +692,10 @@ func provisionWorktreeAttempt(waitCtx context.Context, runner wsgit.Runner, env 
 			}
 			return res, unclaim, e
 		}
+		// A successful add is registered and no longer eligible for orphan
+		// retirement; drop the pool lock before hooks or materialization.
+		releaseFreshPool()
+		releaseFreshPool = nil
 		if afterFreshWorktreeAdd != nil {
 			afterFreshWorktreeAdd(wtPath)
 		}
