@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 47c761b458b100d1
 sage-review-completeness-reviewed: 47c761b458b100d1
+completed: 2026-12-13
 ---
 
 # Unify Hosted Compaction Onto Session Rotation and Add Worker Runaway Guards
