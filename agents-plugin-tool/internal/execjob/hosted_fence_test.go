@@ -447,11 +447,45 @@ func TestHostedJobStoppedDuringItsHolderLaunchStaysUntilTheHolderGoes(t *testing
 				})
 			}
 			// Finished jobs fill the cap; a holder that does not go keeps
-			// failing its retried stops meanwhile.
-			fx.quickJobs()
-			for i := 0; i < HostedMaxJobs; i++ {
-				fx.launchFinished()
+			// failing its retried stops meanwhile. For the retired holder,
+			// hold its store deletion at a known boundary: launch completion
+			// closes done before the exit callback saves and prunes the row.
+			deleteEntered, deleteRelease := make(chan struct{}), make(chan struct{})
+			releaseDelete := sync.OnceFunc(func() { close(deleteRelease) })
+			if holderGoes {
+				fx.store.mu.Lock()
+				fx.store.duringDelete = func(ids []string) {
+					if slices.Contains(ids, v.ID) {
+						close(deleteEntered)
+						<-deleteRelease
+					}
+				}
+				fx.store.mu.Unlock()
 			}
+			fx.quickJobs()
+			filled := make(chan struct{})
+			go func() {
+				defer close(filled)
+				for i := 0; i < HostedMaxJobs; i++ {
+					fx.launchFinished()
+				}
+			}()
+			t.Cleanup(func() {
+				releaseDelete()
+				waitExecSignal(t, "retention fixture launches joined", filled)
+			})
+			if holderGoes {
+				waitExecSignal(t, "retired holder's row selected for deletion", deleteEntered)
+				releaseDelete()
+				// Selection removes the resident row before Store.Delete returns.
+				// Wait for the durable result, not merely the launch or pin lift.
+				eventuallyExec(t, "retired holder's row deleted", func() bool {
+					fx.store.mu.Lock()
+					defer fx.store.mu.Unlock()
+					return slices.Contains(fx.store.deleted, v.ID)
+				})
+			}
+			waitExecSignal(t, "retention fixture filled the history cap", filled)
 			fx.store.mu.Lock()
 			dropped := slices.Contains(fx.store.deleted, v.ID)
 			fx.store.mu.Unlock()
