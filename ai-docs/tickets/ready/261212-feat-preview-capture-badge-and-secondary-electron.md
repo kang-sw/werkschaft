@@ -182,3 +182,49 @@ Verification:
   - A restored draft carrying an over-budget stored projection, re-trimmed by the classic `boundedCapture()` in the `(3614)` order.
   - Record executed tests, warnings, skips, and results.
 - After integration, a verified local daemon reload, and a `Werkschaft-Dev` rebuild containing the camera ticket + secondary-window capture, request the owner's visual UI check in Electron: main and secondary window raster capture, multi-item DOM capture, status-bar camera window capture badge, and chat bubble badge + visible note rendering.
+
+### Result (7de039fe32) - 2026-12-13
+
+Landed on `impl/develop/clad-guise-wince` (`7e8725bd12..7de039fe32`, built directly on the camera base `7e8725bd12`).
+
+- **Shared fixtures (`f365016206`):** `internal/wsinbox/testdata/capture-envelope.json` is the single source for canonical envelopes, escaping, `(3612)` pins, the `(3614)` trim order, projections, legacy-lineage and fit cases. The Go parser, the TS projection/serializer, and the classic codec all consume it.
+- **Go (`e2624db565`):** `wsinbox/captures.go` provides a strict canonical `<ws:capture>` parser/serializer that accepts only byte-equal re-serialization. Anything else stays literal, including malformed envelopes and legacy `Preview capture:` text. Server history badges come from `wsdashboard/pageview_capture.go`, which handles message-local `used[n]` image binding and renders the note visibly outside the badge. `companion_lead_nudge.go` reduces a capture to its note `(3613)`. Adds `js.capture.badge.*` (26 keys × 11 locales).
+- **TS (`996a5d7b36`):** `frontend/src/lib/capture-projection.ts` implements `projectCaptureContext`, budget fitting, projection validation, legacy-lineage projection, `captureLineageState`, and `serializeCaptureDOM`. On Apply, `window-camera.ts` stores `projection` (`v: 1`) and `lineageState` in the capsule. `boundedWindowCapture` accepts the new states and an optional context.
+- **Classic codec and delivery (`24608f486c`, `1ff65c06ce`):** `window.WsCaptureCodec` in `dashboard-bundles.js` provides the envelope, parsers, escapers and projection helpers. `boundedCapture()`/`captureBlock()` in `dashboard-composer-delivery.js` emit the canonical envelope. Returned-capture slot reconstruction restores every card kind.
+- **Preview region and composer (`a78b92aa97`):** `regionCaptureClassify` in `preview-region.js` resolves the fallback cause in the order host → `secondary-window` → `older-shell` → `unavailable`. It maps lineage outcomes to `answered`/`timeout`/`unavailable`, stores the Apply-time projection and `lineageState`, and the overlay panel shows the projected context and items. The validator and popover in `dashboard-composer-selections.js` handle all four lineage states. i18n adds `js.preview.capture.fallback.{older-shell,secondary-window,unavailable}` and `js.preview.capture.lineage.{empty,timeout,items}`, and removes the superseded `js.preview.capture.fallback` and `js.composer.capture.{browser-fallback,capture-failed,image-removed,unavailable}`.
+- **Client bubble (`bc1a875374`):** the optimistic capture badge in `dashboard-composer-outbox-bubble.js` plus `dashboard-conv-trace.css`. `capture_bubble_parity_browser_test.go` checks client/server parity.
+- **Electron (`f32d55100d`):** `isCaptureSender()` is the one shared predicate: audio-duck delegates to it, and camera tracking reuses it. `ws:capture` is gated by it while `isDashboardSender()` and `onlyKeys` stay unchanged. The secondary caps declaration adds `capture.v1`/`capture.rect.v1`, plus audio-duck/meeting when those are enabled, and `installCapture` runs in secondaries. The secondary guards in `voice-native`, `voice-ptt` and `companion-relay` are kept under the `(3610)` caller audit.
+- **Repairs:** `946b3e3557` restores the protected window-note JSON-size send refusal and stops trimming whitespace from window notes. `929c1a3e2a` updates stale browser assertions (cancel/parallel/camera flow) to the canonical envelopes. `9e00f6a778` adds `icapsule-pop-img` to the popover thumbnails so they open the shared viewer lightbox. Capture-bound images live only in the badge popover.
+- **Chromium coverage (`7de039fe32`):** `composer-capture.browser.cjs` and `preview_region_browser_test.go` add `frame_deep_dom`, `frame_multi_items`, `frame_center_gap`, `frame_secondary`, `badge_history` (client/server parity, popover, window badge without path, lightbox), `literal_history`, `image_removed_history`, `draft_empty`, `draft_timeout`, `draft_camera_era`, and `draft_budget_{excerpts,context,items}`.
+
+Verification:
+
+- `go build ./...`: pass. `go vet ./internal/wsinbox/ ./internal/wsi18n/ ./internal/wsdashboard/`: pass. `go vet -tags browser ./internal/wsdashboard/`: pass.
+- `go test -race -count=1 ./internal/wsinbox/ ./internal/wsi18n/`: ok.
+- `go test -race -count=1 -timeout 40m -skip '^TestAudit' -json ./internal/wsdashboard/` (no browser tag): 6455 pass, 28 skip (opt-in PTY/terminal/live fixtures), 1 fail. The failure is `TestCommandModalFileOpBudget` (generated `inventory.json` is absent from the worktree), which fails identically on base `7e8725bd12`. 0 real warnings.
+- Chromium focused run (`-tags browser -run '^TestComposerCaptureBrowser$|^TestPreviewRegionBrowser$|^TestOutboxBubbleCaptureParityNode$|^TestCaptureHistory'`): 5 top-level tests + 48 subtests pass, 0 skip/fail/warnings. All 14 new cases also passed individually.
+- Broad Chromium sweep (`-run 'Capture|Composer|Preview|Region|Camera|Bubble|Inbox|Restore|Draft' -skip '^TestAudit'`): 252 top-level + 257 subtest passes, 5 skips (legacy-bundle and Electron-acceptance opt-ins), 1 fail. The failure is the known `TestWhiteboardEffectsViewPreviewBrowser` 503, which also reproduces on base. In an earlier sweep `TestBoardPopupComposerBrowser` failed its optical-indent check once under load; it passed alone on both the branch and base and in the repeat sweep.
+- `frontend: npm run verify`: 3278 pass, 3 skip, 0 fail. `desktop: npm test`: 687 pass, 3 skip, 0 fail.
+- Pre-existing failures that also reproduce on base and were left untouched: `TestAudit*` (date-sensitive), `TestSelectionNoteBrowser` drag off-by-one, and `frontend-voice-input-badge.test.js` (not run by Go/CI).
+- Review (lite): `code-review-lite` and `code-review-performance:medium` found 0 Critical and 0 Important issues.
+
+Decisions:
+
+- Projection identity is the node id. Candidate selection drops strict-ancestor containers before the 5-item cap. This refines `(3605)`: the camera lists wrapping containers first, so the raw first five would all be ancestors. The card-like heuristic class token is `/card|tile|item|row|entry|cell/i`. Legacy single-lineage DOM uses `method="center"`, and the camera context projection uses `intersect`.
+- `lineage-state="ok"` holds iff a `<ws:dom>` is emitted. The stored `lineageState` is read back, not recomputed. A camera-era capsule that has neither a projection nor a legacy lineage (`none`, or a stored `ok` without DOM) serializes as `unavailable` `(3615)`.
+- A camera partial context with zero hits maps to `unavailable`, not `timeout`. The v1 context schema carries no deadline marker, so window captures cannot reach `timeout`; this is a known gap against `(3602)`/`(3608)`. A complete context with zero hits maps to `empty`.
+- `ancestors-truncated` requires a non-empty context: the fit step clears it when the last segment is dropped, and validation rejects it otherwise. An invalid legacy chain keeps its contiguous valid tail.
+- Raster wire mapping: an attached image becomes `attached`, stored `browser-fallback` becomes `unavailable` `(3603)`, and a window capture without an image becomes `image-removed`.
+- `[Image #N]` cannot occur in a valid selector (no whitespace), so only the escaper tests cover selectors. The secondary caps declaration lists exactly the installed features. `isDashboardSender()` is byte-identical.
+
+Residual (T1, minor):
+
+- An older client restoring a returned `<ws:capture image=N>` will not renumber it. A camera-era renderer refuses a context-less window capsule.
+- Review Minor items, not fixed in this lite pass:
+  - A corrupt restored frame/image draft with `raster:"ok"` but no image, or a note with a lone surrogate, makes `captureEnvelope` return `""`, so the send drops the capture silently. It no longer degrades to `capture-failed`.
+  - `companion_lead_nudge.go` now passes a malformed `<wb:selection` segment into the digest raw instead of through `ParseMentions`.
+  - History rendering and `companion_lead_nudge.go` call `ParseCaptures` on every plain user-message part with no `<ws:capture` substring guard (double lex together with `selectionViews`).
+  - `dashboard-composer-delivery.js` `hasWindowCapture` has no fast path.
+  - The classic `captureTags` uses an `indexOf` prefix scan.
+  - `fitCaptureProjection` re-encodes once per trimmed character (about 500 iterations at most).
+- Owner visual check is still pending, after integration, daemon reload, and a `Werkschaft-Dev` rebuild: main and secondary window raster capture, multi-item DOM capture, camera window badge, and chat badge with visible note.
