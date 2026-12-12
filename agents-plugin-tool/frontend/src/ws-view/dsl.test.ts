@@ -173,3 +173,18 @@ test("locators count each tag independently including dropped scripts and unknow
   ] as const) assert.equal(loc.get(node.dom), expected);
   assert.equal(loc.size, 13);
 });
+
+test("exprReferencesStateKey inspects state operands without matching equality or membership literals", () => {
+  for (const expr of [
+    "tab == a", "tab != b", "tab in a,b", "!tab", "tab", "empty tab", "tab empty",
+    "!empty tab", "not-empty tab", "tab not-empty", "mode == x && tab == a", "mode == tab || !empty tab"
+  ]) {
+    assert.equal(f.exprReferencesStateKey(expr, "tab"), true, expr);
+  }
+  for (const expr of [
+    "", "mode == tab", "mode != tab", "mode in tab,other", "other in a,tab,b",
+    "tab2 == a", "mode == tab && other == 1", "empty == tab"
+  ]) {
+    assert.equal(f.exprReferencesStateKey(expr, "tab"), false, expr);
+  }
+});
