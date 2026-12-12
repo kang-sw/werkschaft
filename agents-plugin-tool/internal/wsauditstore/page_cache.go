@@ -5,7 +5,7 @@ import "sync"
 const (
 	pageCacheBytes      = 8 << 20
 	pageCacheEntries    = 32
-	segmentCacheBytes   = 8 << 20
+	segmentCacheBytes   = 64 << 20
 	segmentCacheEntries = 128
 )
 
@@ -160,4 +160,48 @@ func (s *Store) clearPageReads(info *sessionInfo, raw bool) {
 			s.reads.segmentBytes -= v.bytes
 		}
 	}
+}
+
+// pageSegmentReuse belongs to one page attempt, never to the Store. Its charge
+// includes shared-cache hits so eviction during context cannot grow the map.
+type pageSegmentReuse struct {
+	segments     map[pageSegmentKey]*pageSegment
+	bytes, limit int
+}
+
+func (r *pageSegmentReuse) get(key pageSegmentKey) *pageSegment {
+	if r == nil {
+		return nil
+	}
+	return r.segments[key]
+}
+func (r *pageSegmentReuse) add(key pageSegmentKey, c *pageSegment) {
+	if r == nil || r.get(key) != nil || c.bytes > r.limit-r.bytes {
+		return
+	}
+	if r.segments == nil {
+		r.segments = make(map[pageSegmentKey]*pageSegment)
+	}
+	r.segments[key] = c
+	r.bytes += c.bytes
+}
+func (s *Store) segmentBudgets() (total, admission int) {
+	total, admission = segmentCacheBytes, segmentCacheBytes/4
+	if s.opts.pageSegmentBytes > 0 {
+		total = s.opts.pageSegmentBytes
+	}
+	if s.opts.pageSegmentAdmission > 0 {
+		admission = s.opts.pageSegmentAdmission
+	}
+	return total, min(total, admission)
+}
+func (s *Store) pageSegment(key pageSegmentKey, reuse *pageSegmentReuse) *pageSegment {
+	if c := reuse.get(key); c != nil {
+		return c
+	}
+	c := s.cachedSegment(key)
+	if c != nil {
+		reuse.add(key, c)
+	}
+	return c
 }

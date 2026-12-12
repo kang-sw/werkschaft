@@ -95,7 +95,7 @@ func (s *Store) readableColdHeader(seg retainedSegment, name string) error {
 		return err
 	}
 	defer closeFile(f)
-	gz, err := openGzip(archiveReader{f})
+	gz, err := openGzip(retentionReader{f})
 	if err != nil {
 		return err
 	}

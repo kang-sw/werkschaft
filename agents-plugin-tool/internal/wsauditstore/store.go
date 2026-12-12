@@ -86,6 +86,9 @@ type Options struct {
 	ScanPace func(time.Duration) <-chan time.Time
 	// scanBefore is a cancellable directory-scan seam for package tests.
 	scanBefore func(context.Context, string) error
+	// Per-store metadata budget seams; zero selects the production constants.
+	pageSegmentBytes, pageSegmentAdmission int
+	pageReuseObserved                      func(bytes int)
 	// IdleTTL is how long an unpinned loaded ring stays resident without
 	// activity before its handle and in-memory index are released (default
 	// DefaultIdleTTL; negative disables time-based idle unload).
