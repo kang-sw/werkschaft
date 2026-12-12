@@ -484,7 +484,7 @@ changing the inspected selection, playhead or play state.
   gains (`gx = yaw_right / 12 deg`, `gy = -pitch_up / 8 deg`, clamped to
   `[-1, 1]`, or equivalent angle-space target) so the head does not stay on the
   cursor while the eyes fix on the camera or prop.
-- **External pack compatibility gate (`MUST`):** external packs **MUST** gate
+- **External pack compatibility gate:** to support older hosts, external packs should gate
   emitting `{ target: "dir", x: knock.dirX, y: knock.dirY }` on finite
   `knock.dirX` and `knock.dirY` (`Number.isFinite(knock?.dirX) && Number.isFinite(knock?.dirY)`),
   falling back to a string target such as `"camera"` when coordinates are
