@@ -528,7 +528,14 @@
       "registered_at": "2026-11-26T01:35:04Z"
     },
     "261126-research-ws-companion-hybrid-vrm-bust-spike": {
-      "registered_at": "2026-11-26T08:34:43Z"
+      "registered_at": "2026-11-26T08:34:43Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:45:08Z"
+      }
     },
     "261127-bug-ws-cutover-floor-downgrade-startup-guard": {
       "registered_at": "2026-11-27T09:28:14Z"
