@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b05c47c879545f24
 sage-review-completeness-reviewed: b05c47c879545f24
+completed: 2026-12-13
 ---
 
 # Support optional timeout_sec for local exec.shell and exec.run
@@ -98,3 +99,26 @@ Deliverables (the phase is done when all hold):
 
 Write tests per `ai-docs/manuals/testing.md` (event-driven synchronization, bounded waits). Compatibility is T1 patch-allowed as settled above.
 
+### Result (51ce3ad268) - 2026-12-13
+
+Landed on `impl/develop/wad-curvy-cider` (`e7246b2513..51ce3ad268`):
+
+- `b076690924` spine: `HostedTimedOut = "timed_out"`, `HostedJobRow.DeadlineAt` (epoch ms), `HostedJobRow.Timeout()`, `TimeoutSeconds`, `HostedLaunch.Timeout`, `HostedOptions.DeadlineAfter` test seam.
+- `b4bb080554` execjob state machine (`hosted_deadline.go`, `hosted.go`, `hosted_ops.go`, `hosted_launch.go`, `hosted_store.go`, notice/legacy/HUD projections): deadline armed at hand-over for local jobs only, covering async conversion and `stdin_open`; expiry joins the holder-stop path with a timeout intent (3761); first-wins terminal transition at every terminal site (3762); failed timeout stops retried with backoff; timer cancelled on every end and on `Close`; reload re-arms persisted deadlines (expiring immediately when past); additive `deadline_at` column with V1 migration and old-writer survival.
+- `1cd8f11421` MCP: local `timeout_sec` accepted on `exec.shell`/`exec.run` (`lane` still needs `profile`), `time.Duration` overflow rejected (max 9223372036 s); `wslockremote.MaxProbeTimeoutSec` retired and probe validation is duration-bounded; `exec.locked` `0..604800` untouched; `hostedStatus` `timed out after <N>s`, `timeout_sec: <N>` meta line; `02_execution.d.ts`/`tools_generated.go`/`tools_golden.json` regenerated (listed schemas: `exec.shell` 1418 B, `exec.run` 1300 B, under the 1450 B budget).
+- `e3af77c25f` dashboard HUD: dedicated `timed_out` display state, label, short label, tooltip (backend `error` text first), styled and counted like `failed`, in `exec-hud-model.ts`, `dashboard-exec-hud.js`, `dashboard-bg-exec-monitor.js`, `dashboard-exec-hud.css`, and all 11 locale tables (the ticket's "12" was a miscount).
+- `6ce0d0fabe` real-holder tests: `TestLocalExecTimeoutSyncTree` (grandchild gone; Unix shell variant plus portable Python variant), `TestLocalExecTimeoutAsyncConverted`, `TestLocalExecTimeoutStdinOpen` (exactly one notice naming the timeout; `exec.stop` after expiry keeps `timed_out`), `TestHostedExecTimeoutReloadRealHolder` (detached daemon, reopened generation enforces the persisted deadline, payload PID gone).
+- `f7593e94b8` manual: `ai-docs/manuals/ws-mcp.md` section "Local Deadlines for exec.shell and exec.run (timeout_sec)".
+- `51ce3ad268` repinned `TestDocReturnShapePreservesExistingSurfaces` baseline (exactly the four `exec.shell`/`exec.run` hashes) after the intentional schema text change.
+
+Decisions: reload classification of a lost in-memory intent treats holder reason `stop`, or a signal with exit code absent or `-1` (the real Unix Core-holder stop shape), as `timed_out`; a natural non-signal exit never is. Windows limitation: `TerminateJobObject(...,1)` reports code 1 with no signal, indistinguishable from a natural exit 1, so a Windows job whose timeout intent was lost across a reload stays `exited` (live intent still yields `timed_out`). Profiled jobs carry no `DeadlineAt`.
+
+Verification (macOS): `go build ./...`, `go vet` (execjob, mcp, wslockremote, cmd/ws-mcp), `GOOS=windows go build ./...`, `GOOS=windows go test -c` for execjob, wsholder, mcp, cmd/ws-mcp: pass, 0 warnings. `go test -race -count=1` execjob (107.9 s), wslockremote (111.4 s), wsholder (22.0 s): pass. `go test -race -timeout 40m ./internal/mcp/...`: deadline, golden, schema-budget and all exec tests pass, no data race; 38 failures were 37 missing generated package assets (pooled worktree had no `generated/inventory.json`) plus the intentional return-shape hash move, and all 38 pass under `-race` after `scripts/generate-package-assets.py` and the repin. `go test ./cmd/ws-mcp/ ./internal/wsi18n/... ./internal/wsdashboard/ ./internal/wstestutil/`: pass except asset-missing `TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild` and `TestCommandModalFileOpBudget` (both pass with generated assets) and `TestClaudeImportListPreviewAndValidation` ("denied alias: 200", fails in isolation; no branch change touches claude-import, unrelated). Frontend `npm run verify` 3717 pass / 0 fail / 3 skip, `npm run build` clean. Real-holder tests `-race -count=3`: pass. Timer ratchet: pass. Review lite: correctness 0 Critical/Important (3 Minor), performance clean (1 Minor).
+
+Not verified here: native Windows runtime of the Windows process-group paths (cross-compiled only; run on a Windows host at integration). Pre-existing, unrelated: `internal/wsdashboard/exec-hud-adapters.test.js` fails 15 cases with `sessionAuxiliaryReady is not defined`; the uncovered call came from `76a114739f` (already in the base) and this branch does not touch it or its harness.
+
+
+
+## Resolution (2026-12-13)
+
+Local exec.shell/exec.run timeout_sec deadlines landed (persisted deadline_at, holder-stop expiry, timed_out state across MCP/notice/legacy/HUD), probe 3600 cap retired; see Phase 1 Result.
