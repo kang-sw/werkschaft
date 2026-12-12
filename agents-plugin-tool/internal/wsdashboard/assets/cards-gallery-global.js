@@ -834,20 +834,35 @@
   function canOpenCardMenu(target) { return cardMenuItems(target).length > 0; }
 
   // --- mount / unmount hooks for warm session swaps ---------------------------
+  var globalReadQueued = false;
+  function deferGlobalPanels() {
+    if (globalLoaded || globalFetching || globalReadQueued) return;
+    if (!window.wsSessionAfterPaint) { fetchGlobalPanels(); return; }
+    globalReadQueued = true;
+    window.wsSessionAfterPaint(function () { globalReadQueued = false; if (!globalLoaded) fetchGlobalPanels(); });
+  }
+  var globalLaunchReadEl = null;
   function onCardsMountGlobal(first) {
+    if (plusEl && plusEl !== globalLaunchReadEl) {
+      globalLaunchReadEl = plusEl;
+      var readOnOpen = function () { if (!globalLoaded) fetchGlobalPanels(); };
+      plusEl.addEventListener("pointerdown", readOnOpen);
+      plusEl.addEventListener("focusin", readOnOpen);
+    }
     if (!globalSseBound && typeof window !== "undefined" && window.addEventListener) {
       globalSseBound = true; window.addEventListener("ws-global-panels", onGlobalPanelsEvent);
     }
     if (first) {
       seedGlobalSnapshot();
-      fetchGlobalPanels();
+      deferGlobalPanels();
     } else {
       reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
-      if (!globalLoaded && !globalFetching) fetchGlobalPanels();
+      deferGlobalPanels();
     }
   }
 
   function onCardsUnmountGlobal() {
+    globalReadQueued = false;
     closeCardMenu(false);
     if (galEl) galEl.classList.remove("gal-drag-global-ok");
   }

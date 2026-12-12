@@ -353,10 +353,11 @@
         },
         closed: function (from, done) {
           if (!window.fetch) { done(null); return; }
+          var current = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
           fetch("/s/" + rid + "/closed?from=" + from, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
             return r.json();
-          }).then(function (res) { done(frag(res.html || "").firstElementChild); }, function () { done(null); });
+          }).then(function (res) { if (current()) done(frag(res.html || "").firstElementChild); }, function () { if (current()) done(null); });
         },
         adopted: function (n) {
           if (window.wbHistory) window.wbHistory.init(n);

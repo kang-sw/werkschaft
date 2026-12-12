@@ -587,6 +587,7 @@
 
   // --- the daemon's list -------------------------------------------------------
   function cardFor(tid) { return cards.list(KIND).filter(function (c) { return c.data.tid === tid; })[0] || null; }
+  var auxiliaryListRead = false;
   function list(done) {
     // Mount, visibility and a drawer/popover can ask concurrently. Share
     // only an in-flight read; a later explicit refresh still reaches the daemon.
@@ -605,6 +606,7 @@
       return r.json();
     }).then(function (v) {
       if (!current()) return;
+      auxiliaryListRead = true;
       folders = v.folders || null;
       finish(null, v);
     }, function (e) { finish(typeof e === "string" ? e : wsT("js.post.unreachable"), null); });
@@ -843,6 +845,7 @@
     unmount: function () {
       sessionActive = false;
       sessionEpoch++;
+      auxiliaryListRead = false;
       listSeq++;
       missingSeq = 0;
       listWait = null;
@@ -865,7 +868,11 @@
       ui.col = col;
       if (!ui.btn) button();
       if (!ui.btn) return;
-      reconcile();
+      var epoch = sessionEpoch;
+      if (window.wsSessionAfterPaint) window.wsSessionAfterPaint(function () {
+        if (sessionActive && epoch === sessionEpoch && !auxiliaryListRead) reconcile();
+      });
+      else reconcile();
       if (visibilityBound) return;
       visibilityBound = true;
       doc.addEventListener("visibilitychange", function () {

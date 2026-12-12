@@ -1,0 +1,97 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const read = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
+function fixture() {
+ const frames=[], idle=[], timers=[];
+ const c=vm.createContext({window:{},doc:{hidden:false,addEventListener(){}},root:{hasAttribute(){return false}},
+ setTimeout(fn){timers.push(fn);return timers.length},clearTimeout(){},
+ requestAnimationFrame(fn){frames.push(fn);return frames.length},cancelAnimationFrame(){},
+ requestIdleCallback(fn,opts){assert.equal(opts.timeout,200);idle.push(fn);return idle.length},cancelIdleCallback(){}});
+ vm.runInContext(read('dashboard-session-scope'),c);
+ return {c,settle(){while(frames.length)frames.shift()();while(idle.length){idle.shift()();while(frames.length)frames.shift()()}},reset(){vm.runInContext('sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks)',c)}};
+}
+for (const [key,file] of [['tracker','dashboard-tracker-palette'],['bootstrap','dashboard-bootstrap-prompt'],['composer-exec','dashboard-composer-exec'],['user-commands','dashboard-composer-ucmd'],['background-exec','dashboard-bg-exec-monitor']]) {
+ test(key+': boot/idle/open/reset admission',()=>{
+  assert.ok(read(file).includes('sessionAuxiliaryReady("'+key+'"'));
+  const f=fixture();let requests=0;
+  const request=()=>{if(f.c.sessionAuxiliaryReady(key,request,false))requests++};
+  request();request();assert.equal(requests,0);f.settle();assert.equal(requests,1);
+  f.reset();request();assert.equal(requests,1);
+  if(f.c.sessionAuxiliaryReady(key,request,true))requests++;
+  assert.equal(requests,2);f.settle();assert.equal(requests,2);
+  f.reset();request();f.reset();f.settle();assert.equal(requests,2);
+ });
+}
+function functionSource(file,name,next) {const s=read(file);return s.slice(s.indexOf('  function '+name+'('),s.indexOf('  function '+next+'('));}
+test('commands: production fetch is deferred, opening immediate, old response discarded',async()=>{
+ const f=fixture();const pending=[];let applied=0;
+ Object.assign(f.c,{rid:'one',ucmdEnabled:true,ucmdFetching:false,ucmdDirty:false,ucmdOpen:false,ucmdGen:0,
+ fetch(){return new Promise(resolve=>pending.push(resolve))},ucmdApply(){applied++}});
+ vm.runInContext(functionSource('dashboard-composer-ucmd','ucmdFetch','ucmdWake'),f.c);
+ f.c.ucmdFetch();assert.equal(pending.length,0);
+ f.c.ucmdOpen=true;f.c.ucmdFetch();assert.equal(pending.length,1);
+ f.settle();assert.equal(pending.length,1);
+ f.reset();f.c.ucmdGen++;f.c.ucmdFetching=false;f.c.ucmdOpen=false;
+ pending.shift()({ok:true,status:200,json:async()=>({commands:[]})});
+ for(let i=0;i<8;i++)await Promise.resolve();
+ assert.equal(applied,0);
+ f.c.ucmdFetch();f.settle();assert.equal(pending.length,1);
+ pending.shift()({ok:true,status:200,json:async()=>({commands:[]})});
+ for(let i=0;i<8;i++)await Promise.resolve();assert.equal(applied,1);
+});
+test('composer admission: idle prime skipped after explicit admission',()=>{
+ const f=fixture();let requests=0;
+ Object.assign(f.c,{cexecEnabled:true,cexecToken:'',cexecList(){requests++;f.c.cexecToken='token'}});
+ vm.runInContext(functionSource('dashboard-composer-exec','cexecPrime','cexecList'),f.c);
+ f.c.cexecPrime();assert.equal(requests,0);f.c.cexecList();f.settle();assert.equal(requests,1);
+});
+test('companion: actual catalog run waits for idle and stop cancels it',async()=>{
+ const f=fixture();let requests=0;
+ Object.assign(f.c,{AbortController,URLSearchParams,fetch:async()=>{requests++;return {ok:true,json:async()=>({packs:[]})}}});
+ vm.runInContext(read('dashboard-companion-packs'),f.c);
+ const loader=f.c.window.WsCompanion.packLoader(()=>{},()=>{});
+ loader.load('auto',{});assert.equal(requests,0);loader.stop();f.settle();assert.equal(requests,0);
+ loader.load('auto',{});f.settle();assert.equal(requests,1);loader.stop();
+ loader.load('auto',{},true);assert.equal(requests,2);loader.stop();
+});
+test('global catalog mount: queued once and explicit catalog fetch wins idle race',()=>{
+ const f=fixture();let requests=0;
+ Object.assign(f.c,{globalLoaded:false,globalFetching:false,fetchGlobalPanels(){requests++;f.c.globalFetching=true}});
+ vm.runInContext(read('cards-gallery-global').split('  var globalReadQueued = false;')[1].split('  function onCardsMountGlobal')[0].replace(/^/,'var globalReadQueued = false;'),f.c);
+ f.c.deferGlobalPanels();f.c.deferGlobalPanels();assert.equal(requests,0);
+ f.c.globalLoaded=true;f.settle();assert.equal(requests,0);
+ f.c.globalLoaded=false;f.c.deferGlobalPanels();f.settle();assert.equal(requests,1);
+});
+test('terminal restoration and closed dock fetch retain ownership guards',()=>{
+ const term=read('terminal');
+ assert.match(term,/wsSessionAfterPaint\(function/);
+ assert.match(term,/epoch === sessionEpoch && !auxiliaryListRead/);
+ assert.match(term,/if \(!current\(\)\) return;\s+auxiliaryListRead = true/);
+ const closed=read('dashboard-board-mount');
+ assert.match(closed,/sessionCurrent\(\) : function/);
+ assert.match(closed,/if \(current\(\)\) done\(frag/);
+});
+test('background jobs: production fetch boot/open/idle and stale response',async()=>{
+ const f=fixture(),pending=[];
+ Object.assign(f.c,{rid:'one',hudXk:{},hudXkRoots:1,bgSt:{open:false},bgListRequest:null,bgListDirty:true,bgListFailed:false,
+ bgPageHidden:()=>false,bgXkPull:()=>f.c.bgExecFetchList(),fetch:()=>new Promise(resolve=>pending.push(resolve))});
+ vm.runInContext(functionSource('dashboard-bg-exec-monitor','bgExecFetchList','bgSelectJob'),f.c);
+ f.c.bgExecFetchList();assert.equal(pending.length,0);f.settle();assert.equal(pending.length,1);
+ f.c.bgListRequest=null;f.reset();
+ pending.shift()({ok:true,json:async()=>({jobs:[{id:'old'}]})});
+ for(let i=0;i<8;i++)await Promise.resolve();assert.equal(f.c.bgSt.jobs,undefined);
+ f.c.bgExecFetchList();assert.equal(pending.length,0);f.c.bgSt.open=true;f.c.bgExecFetchList();assert.equal(pending.length,1);
+ f.settle();assert.equal(pending.length,1);f.c.bgListRequest=null;
+ pending.shift()({ok:true,json:async()=>({jobs:[{id:'old'}]})});
+ for(let i=0;i<8;i++)await Promise.resolve();assert.equal(f.c.bgSt.jobs,undefined);
+});
+test('bootstrap: actual response discarded after session reset',async()=>{
+ const f=fixture(),pending=[];let applied=0;
+ Object.assign(f.c,{rid:'one',bpCurrent:()=>f.c.sessionCurrent(),fetch:()=>new Promise(resolve=>pending.push(resolve))});
+ vm.runInContext(functionSource('dashboard-bootstrap-prompt','bpFetch','bpCheck'),f.c);
+ f.c.bpFetch(false,()=>applied++);f.reset();pending.shift()({ok:true,json:async()=>({show:true})});
+ for(let i=0;i<8;i++)await Promise.resolve();assert.equal(applied,0);
+});

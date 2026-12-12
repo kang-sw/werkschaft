@@ -361,8 +361,11 @@
     window.wsCapsuleTopics = capsuleTopics;
     if (!window.WsTracker || !window.fetch) return;
     // A frame the shell opens later revalidates this frame's answers (tkLent).
-    window.wsTrackerAnswer = function (id) { return tkAnswers[id] || null; };
-    tkReload();
+    window.wsTrackerAnswer = function (id) {
+      if (!tkApi && (typeof sessionAuxiliaryReady !== "function" || sessionAuxiliaryReady("tracker", tkReload, true)) && !tkBusy) tkReload();
+      return tkAnswers[id] || null;
+    };
+    if (typeof sessionAuxiliaryReady !== "function" || sessionAuxiliaryReady("tracker", tkReload, false)) tkReload();
   }
   // trackerNudge handles the stream's tracker event: a revision other than
   // the last one handled reloads. While a reload runs (the page load's, which
@@ -374,6 +377,7 @@
   // holds, so an unchanged store answers it with 304s.
   function trackerNudge(rev) {
     if ((typeof compact !== "undefined" && compact) || !window.WsTracker || !window.fetch) return;
+    if (typeof sessionAuxiliaryReady === "function" && !sessionAuxiliaryReady("tracker", tkReload, false)) return;
     if (tkBusy) { tkNudgedRev = rev; return; }
     if (rev === tkLastRev) return;
     tkLastRev = rev;
