@@ -62,14 +62,19 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    and spawn via {{.SpawnIdiom}} using the returned path and tier (and returned
    model/effort where supported), with `authority: "workdir-write"` for hosted
    launches. Pass each leaf the ticket path as read-only context, branch,
-   exact files, spine, and verification. Tell leaves to stage only their own
+   exact files, spine, and explicit affected-behavior test selectors. Tell leaves to stage only their own
    paths and never edit the ticket, append `### Result`, close/re-route the
-   ticket, or switch branches. Implementation leaves build, test, and commit;
-   explicitly deferred batched checks go under `omitted:` for you to run.
+   ticket, or switch branches. By default, leaves run fast compile/typecheck
+   and focused or short tests, then commit; defer broad package/integration/race
+   suites to one integrated run at phase/ticket end. Each leaf records deferred
+   commands under `omitted:` for you to run. Escalate leaf verification only
+   for the explicit reasons in the Implementation Playbook.
    Prose leaves run named prose checks and commit only when explicitly
    requested; otherwise you commit their returned files.
    You own review dispositions; assign non-trivial repair edits to a fresh
    bounded leaf.
-4. **Verify:** Run integrated build and test checks per the appended
-   Implementation Playbook whenever builds were batched or you edited code
-   directly.
+4. **Verify:** At phase/ticket end, run the deferred checks once against the
+   integrated result, including your direct edits, per the appended
+   Implementation Playbook. Choose checks for the affected surface; pure
+   frontend/UI/style/locale/doc changes do not call for unfiltered backend race
+   suites.

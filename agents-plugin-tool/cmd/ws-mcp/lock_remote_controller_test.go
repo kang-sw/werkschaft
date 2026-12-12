@@ -157,6 +157,9 @@ func init() {
 		c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
 		_ = c.Start(context.Background())
 		hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: 1}
+		if os.Getenv("LOCK_CONTROLLER_RSYNC_HELLO") == "1" {
+			hello.HasRsync = true
+		}
 		if mode == "fetch-failure" || mode == "old-worker-no-wave2a" || mode == "old-worker-no-syncv2" {
 			hello.Features = []string{wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways}
 			if mode == "old-worker-no-syncv2" {
@@ -166,7 +169,7 @@ func init() {
 		if mode == "mismatch" {
 			hello.Version = 2
 		}
-		if mode == "transfer-tune" || mode == "claim-effective-mode" {
+		if mode == "transfer-tune" || mode == "claim-effective-mode" || strings.HasPrefix(mode, "retained-") {
 			hello.Features = remoteWorkerFeatures(runtime.GOOS)
 		}
 		_ = c.SendControl(hello)
@@ -176,6 +179,11 @@ func init() {
 				if path := os.Getenv("LOCK_CONTROLLER_START"); path != "" {
 					body, _ := json.Marshal(start)
 					_ = os.WriteFile(path, body, 0600)
+				}
+				if strings.HasPrefix(mode, "retained-") {
+					retainedControllerProtocolFixture(c, mode)
+					_ = c.Close()
+					os.Exit(0)
 				}
 				if mode == "claim-effective-mode" {
 					remoteClaimControllerProtocolFixture(c)

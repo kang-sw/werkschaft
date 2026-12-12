@@ -529,12 +529,12 @@ func TestCompanionLeadNudgeDropsWhenStale(t *testing.T) {
 func TestCompanionLeadNudgeThenTurnEndInsideCooldown(t *testing.T) {
 	calls := make(chan CompanionEphemeralRequest, 4)
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 		o.CompanionPool = fakeCompanionPool{exec: func(_ context.Context, req CompanionEphemeralRequest) (string, error) {
 			calls <- req
 			return `{"quip":"on it"}`, nil
 		}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, agentCompanion())
 	c := &f.d.director
 	c.mu.Lock()
@@ -747,12 +747,12 @@ func TestCompanionLeadNudgeStopCancelsWindow(t *testing.T) {
 func TestCompanionLeadNudgeDaemonCloseCancelsWindow(t *testing.T) {
 	calls := make(chan CompanionEphemeralRequest, 4)
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 		o.CompanionPool = fakeCompanionPool{exec: func(_ context.Context, req CompanionEphemeralRequest) (string, error) {
 			calls <- req
 			return `{"quip":"on it"}`, nil
 		}}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, agentCompanion())
 	c := &f.d.director
 	// The ring is pinned by hand, as a hosted slot would, so no slot's own

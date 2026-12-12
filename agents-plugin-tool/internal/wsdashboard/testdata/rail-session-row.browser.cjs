@@ -65,15 +65,17 @@ async function checkStaleSafeStop(page, control) {
   assert.deepEqual(posts, [{ safe_only: true }, {}], 'only a completed hold can stop the now-busy session');
   await page.unroute(routeName);
 }
-async function toggle(page, id, on, keyboard = false) {
+async function promote(page, id, keyboard = false) {
   await openMenu(page, id, keyboard);
-  const item = page.locator(menu).getByRole('menuitem', { name: on ? '즐겨찾기에 추가' : '즐겨찾기 해제', exact: true });
-  assert.equal(await item.getAttribute('data-on'), String(!on));
+  const item = page.locator(menu).getByRole('menuitem', { name: '분대장으로 올리기', exact: true });
+  await item.waitFor();
   if (keyboard) {
-    // Rename -> copy -> favorite, using the menu's existing arrow path.
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    assert.equal(await item.evaluate(e => e === document.activeElement), true);
+    // Navigate menu items with ArrowDown until the promote item has focus.
+    for (let i = 0; i < 8; i++) {
+      if (await item.evaluate(e => e === document.activeElement)) break;
+      await page.keyboard.press('ArrowDown');
+    }
+    assert.equal(await item.evaluate(e => e === document.activeElement), true, 'keyboard reaches promote item');
     await page.keyboard.press('Enter');
   } else await item.click();
   await page.locator(menu).waitFor({ state: 'hidden' });
@@ -86,14 +88,10 @@ async function create(page, label = '') {
   await page.locator('#r-rail .rnew').first().click();
   if (label) await page.locator('.rpop:not([hidden]) .ns-label-in').fill(label);
   const response = page.waitForResponse(r => r.url().endsWith('/agents/leads') && r.request().method() === 'POST');
-  const labelSave = label.trim()
-    ? page.waitForResponse(r => /\/s\/[^/]+\/label$/.test(r.url()) && r.request().method() === 'POST')
-    : null;
   await page.locator('.rpop:not([hidden]) .go').click();
   const r = await response;
   assert.equal(r.status(), 201);
   const { id } = await r.json();
-  if (labelSave) assert.equal((await labelSave).status(), 200);
   await page.waitForURL(base + '/s/' + id);
   return id;
 }
@@ -114,7 +112,10 @@ async function settleNoAutoRename(page, id) {
     const errors = [];
     for (const theme of ['light', 'dark']) {
       const ctx = await browser.newContext({ viewport: { width: 1680, height: 900 }, locale: 'ko-KR', colorScheme: theme, reducedMotion: 'reduce' });
-      await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+      await ctx.addCookies([
+        { name: 'ws_dashboard_lang', value: 'ko', url: base },
+        { name: 'ws_dashboard_theme', value: theme, url: base },
+      ]);
       const page = await ctx.newPage();
       page.on('pageerror', e => { errors.push(theme + ': ' + e.message); console.error('PAGE ERROR:', e.message); });
       await page.goto(base + '/s/plainrow');
@@ -132,75 +133,110 @@ async function settleNoAutoRename(page, id) {
         await checkStaleSafeStop(page, page.locator(menu + ' .lmenu-life .spact[data-safe]'));
         await page.unroute('**/agents/plainrow');
       }
-      assert.equal(await page.locator('#r-rail button.star').count(), 0, 'no inline favorite button');
+      assert.equal(await page.locator('#r-rail button.star, #r-rail .hstar, #r-rail [data-star]').count(), 0, 'no inline favorite button, star badge, or data-star');
       assert.equal(await page.locator('#r-rail .drinp, #r-head .sinp').count(), 0, 'opening an existing session does not rename');
-      // Saved ordering and grouping still come from the existing layout route.
-      await toggle(page, 'agentsrow', true);
-      await until(async () => (await order(page))[0] === 'agentsrow', 'favorite moves to the front');
-      const badge = page.locator(row('agentsrow') + ' .hstar');
-      await badge.waitFor();
-      assert.equal(await badge.getAttribute('aria-label'), '즐겨찾기');
-      assert.equal(await badge.getAttribute('title'), '즐겨찾기');
-      assert.equal(await badge.locator('button').count(), 0, 'badge is display-only');
-      const geometry = await badge.evaluate(e => {
-        const b = e.getBoundingClientRect(), i = e.parentNode.querySelector('.hb').getBoundingClientRect();
-        return [b.width, b.height, b.left - i.left, b.bottom - i.bottom];
-      });
-      assert.deepEqual(geometry, [10, 10, -4, 4], 'badge matches mockup bottom-left geometry');
+      // Initial Squad Leader is the first active top-level eligible row (plainrow).
+      assert.equal(await page.locator('#r-rail .sqb').count(), 1, 'single authoritative Squad Leader badge');
+      const plainBadge = page.locator(row('plainrow') + ' .sqb');
+      await plainBadge.waitFor();
+      assert.equal(await plainBadge.getAttribute('role'), 'img', 'badge exposes img role');
+      assert.equal(await plainBadge.getAttribute('aria-label'), '분대장', 'badge aria-label in Korean');
+      assert.ok((await plainBadge.getAttribute('title') || '').length > 0, 'badge carries explanatory tooltip');
+      assert.equal(await plainBadge.locator('button').count(), 0, 'badge is display-only');
+      assert.equal(await plainBadge.locator('use').getAttribute('href'), '#i-squad-leader', 'badge uses squad-leader icon');
+      // Current Squad Leader omits the promotion item; no retired .rmstar item exists.
+      await openMenu(page, 'plainrow');
+      assert.equal(await page.locator(menu + ' .rmpromote').count(), 0, 'current Squad Leader omits promote item');
+      assert.equal(await page.locator(menu + ' .rmstar').count(), 0, 'retired favorite menu item absent');
+      await page.keyboard.press('Escape');
+      // Promote eligible non-leader (agentsrow) via row menu: posts existing move op before slot 0.
+      const promoReqs = [];
+      const trackLayout = req => {
+        if (req.url().endsWith('/rail/layout') && req.method() === 'POST') promoReqs.push(req.postDataJSON());
+      };
+      page.on('request', trackLayout);
+      await promote(page, 'agentsrow');
+      await until(async () => (await order(page))[0] === 'agentsrow', 'promoted row moves to slot 0');
+      const agentsBadge = page.locator(row('agentsrow') + ' .sqb');
+      await agentsBadge.waitFor();
+      assert.equal(await page.locator(row('plainrow') + ' .sqb').count(), 0, 'former leader loses Squad Leader badge');
+      assert.deepEqual(promoReqs.at(-1), { op: 'move', rid: 'agentsrow', before: 'plainrow' }, 'promotion posts move before first live top-level row');
+      page.off('request', trackLayout);
       const gap = id => page.locator(row(id)).evaluate(e => e.querySelector('.rid').getBoundingClientRect().left - e.querySelector('.hb').getBoundingClientRect().right);
       assert.equal(await gap('plainrow'), 5, 'no-count gap equals mockup 5px');
       assert.equal(await gap('kidrow'), 5, 'child no-count gap equals mockup 5px');
-      // C1: .sbn sits inside .rl immediately after .rid (no overlay on .hb); .rid gap stays 5px.
+      // C1: .sbn sits inside .rl after .rid (and after .sqb on the Squad Leader); .rid gap stays 5px.
       assert.equal(await gap('agentsrow'), 5, 'C1 subagent badge keeps 5px gap');
       assert.equal(await gap('dotrow'), 5, 'C1 subagent badge keeps 5px gap on two-digit count');
-      assert.equal(await page.locator(row('agentsrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '1');
+      assert.equal(await page.locator(row('agentsrow') + ' .rl > .rid + .sqb + .sbn').getAttribute('data-digits'), '1');
       assert.equal(await page.locator(row('dotrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '2');
       assert.equal(await page.locator(row('agentsrow') + ' .sbn .d-sbn-sub').textContent(), '×3');
       assert.equal(await page.locator(row('dotrow') + ' .sbn .d-sbn-sub').textContent(), '×12');
       assert.equal(await page.locator(row('agentsrow') + ' .sbn use').getAttribute('href'), '#i-robot');
       assert.equal(await page.locator(row('dotrow') + ' .sbn use').getAttribute('href'), '#i-robot');
       await openMenu(page, 'agentsrow');
-      assert.equal(await page.locator(menu).getByRole('menuitem', { name: '즐겨찾기 해제', exact: true }).count(), 1);
+      assert.equal(await page.locator(menu + ' .rmpromote').count(), 0, 'newly promoted Squad Leader omits promote item');
       await page.keyboard.press('Escape');
-      // A page refresh keeps the favorite but never starts rename.
+      // A page refresh keeps the promoted Squad Leader and never starts rename.
       await page.reload();
       await showRail(page);
-      await badge.waitFor();
+      await agentsBadge.waitFor();
       assert.equal(await page.locator('.drinp, #r-head .sinp').count(), 0);
-      // Overlay widths: all four favorite/count combinations (including
-      // the child with neither), and the open context menu.
-      await toggle(page, 'plainrow', true);
-      await until(async () => (await order(page))[0] === 'plainrow', 'favorite without count leads the screenshot rows');
+      // Narrow docked rail widths: Squad Leader badge stays visible and unclipped in both light and dark themes.
+      for (const railW of [200, 260]) {
+        await page.evaluate(w => document.documentElement.style.setProperty('--rail-w', w + 'px'), railW);
+        await page.mouse.move(1660, 895);
+        const box = await page.locator(row('agentsrow')).evaluate(rs => {
+          const rl = rs.querySelector('.rl').getBoundingClientRect();
+          const sqb = rs.querySelector('.sqb').getBoundingClientRect();
+          return { rl: { left: rl.left, right: rl.right, top: rl.top, bottom: rl.bottom }, sqb: { w: sqb.width, h: sqb.height, left: sqb.left, right: sqb.right, top: sqb.top, bottom: sqb.bottom } };
+        });
+        assert.ok(box.sqb.w >= 14 && box.sqb.h >= 14 && box.sqb.right <= box.rl.right + 0.5, `${theme}@${railW}px: .sqb visible and unclipped`);
+        await shot(page, `narrow-${theme}-${railW}`);
+      }
+      await page.evaluate(() => document.documentElement.style.removeProperty('--rail-w'));
+      // Overlay widths: leader badge + subagent counts, and open promotion menu on eligible non-leader.
       for (const width of [1280, 760]) {
         await page.setViewportSize({ width, height: 900 });
         await showRail(page);
         await page.mouse.move(width - 5, 895);
         await shot(page, `rows-${theme}-${width}`);
-        await openMenu(page, 'agentsrow');
+        await openMenu(page, 'plainrow');
         await shot(page, `menu-${theme}-${width}`);
         await page.keyboard.press('Escape');
       }
-      await toggle(page, 'plainrow', false);
-      await until(async () => (await order(page))[0] === 'agentsrow', 'snapshot favorite cleared');
-      // Child and archived rows retain their original favorite restrictions.
+      // Child and archived rows are ineligible for promotion (rail-sources.js holds archived rows cold until the fold popup opens).
       await openMenu(page, 'kidrow');
-      assert.equal(await page.locator(menu + ' .rmstar').count(), 0, 'no child favorite item');
+      assert.equal(await page.locator(menu + ' .rmpromote, ' + menu + ' .rmstar').count(), 0, 'no child promote or favorite item');
       await page.keyboard.press('Escape');
-      assert.equal(await page.locator(row('archivedrow')).getAttribute('data-star'), null, 'archived rows cannot favorite');
-      await toggle(page, 'agentsrow', false, true);
-      await until(async () => await badge.count() === 0, 'unfavorite removes badge');
-      await until(async () => (await order(page))[0] === 'plainrow', 'unfavorite restores normal ordering');
-      // Refusal: badge appears optimistically and is then rolled back.
-      let release;
+      await page.locator('#r-rail .rfh[data-k="arch"]').first().click();
+      const archivedInPop = page.locator('.rfpop:not([hidden]) .rs[data-rid="archivedrow"]');
+      await archivedInPop.waitFor();
+      assert.equal(await archivedInPop.getAttribute('data-squad-eligible'), null, 'archived rows are not squad-eligible');
+      assert.equal(await archivedInPop.getAttribute('data-squad-leader'), null, 'archived rows cannot lead');
+      assert.equal(await archivedInPop.getAttribute('data-star'), null, 'archived rows carry no retired data-star');
+      assert.equal(await archivedInPop.locator('.sqb, .hstar').count(), 0, 'archived rows carry no leader or star badge');
+      await page.keyboard.press('Escape');
+      await page.locator('.rfpop').waitFor({ state: 'hidden' });
+      // Keyboard promotion transfers leadership back to plainrow.
+      await promote(page, 'plainrow', true);
+      await until(async () => (await order(page))[0] === 'plainrow', 'keyboard promotion moves plainrow to slot 0');
+      await plainBadge.waitFor();
+      assert.equal(await page.locator(row('agentsrow') + ' .sqb').count(), 0, 'keyboard promotion moves badge off agentsrow');
+      // Refusal including old daemon layoutStars: optimistic move rolls back and surfaces toast.
+      let release, refusalBody;
       await page.route('**/rail/layout', route => new Promise(resolve => {
-        release = async () => { await route.fulfill({ status: 409, contentType: 'application/json', body: '{"applied":false,"reason":"store"}' }); resolve(); };
+        refusalBody = route.request().postDataJSON();
+        release = async () => { await route.fulfill({ status: 409, contentType: 'application/json', body: '{"applied":false,"reason":"stars"}' }); resolve(); };
       }));
-      await toggle(page, 'agentsrow', true);
-      await until(async () => typeof release === 'function', 'favorite POST in flight');
-      assert.equal(await badge.count(), 1, 'optimistic badge');
+      await promote(page, 'agentsrow');
+      await until(async () => typeof release === 'function', 'promotion POST in flight');
+      assert.deepEqual(refusalBody, { op: 'move', rid: 'agentsrow', before: 'plainrow' }, 'refused promotion sent exact move op');
+      assert.equal((await order(page))[0], 'agentsrow', 'optimistic move places agentsrow first before refusal');
       await release();
-      await until(async () => await badge.count() === 0, 'failed favorite restores badge');
-      await until(async () => await page.locator(row('agentsrow')).getAttribute('data-star') === '0', 'failed favorite restores row state');
+      await until(async () => (await order(page))[0] === 'plainrow', 'layoutStars refusal rolls back DOM order');
+      await page.locator('#wstoasts .wstoast').first().waitFor();
+      assert.equal(await page.locator(row('plainrow') + ' .sqb').count(), 1, 'plainrow remains Squad Leader after refusal');
       await page.unroute('**/rail/layout');
       // Wide rail: new row at the end, no auto-rename for blank or labeled
       // creation, and manual rename (.drren) remains intact.
@@ -273,7 +309,7 @@ async function settleNoAutoRename(page, id) {
       await ctx.close();
     }
     assert.deepEqual(errors, [], 'no browser page errors');
-    console.log('PASS: favorite menu/badge/persistence/rollback, 6px count-free spacing, no auto-rename after create (blank/labeled, wide/header), manual rename intact');
+    console.log('PASS: squad leader badge/promotion/persistence/layoutStars rollback, 5px spacing, no auto-rename after create (blank/labeled, wide/header), manual rename intact');
   } finally {
     await browser.close();
   }

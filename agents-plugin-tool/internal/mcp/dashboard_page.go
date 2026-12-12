@@ -495,14 +495,24 @@ var _ wsdashboard.ClosedTopicsSource = (*DashboardSessionSource)(nil)
 // past its cap, from index from, under the served page's link rule; false
 // when the session is gone or has no board.
 func (src *DashboardSessionSource) ReadClosedTopics(reg wsdashboard.Registration, lang string, from, n int) (template.HTML, bool) {
-	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadDisplay, true, false)
-	if !ok || err != nil || record.boardDisplay == nil {
+	sessionKey, record, _, ok := src.historyBoardRecord(reg)
+	if !ok {
+		return "", false
+	}
+	var projection *wswhiteboard.BoardDisplayProjection
+	var err error
+	found := src.store.boards.peekHeld(record.Root, sessionKey, func(b *wswhiteboard.BoardDB) {
+		projection, record.boardRevision, record.boardHeld, err = b.ClosedTopicsProjection(from, n)
+		record.boardMockups = b.MockupIndex()
+	})
+	if !found || err != nil || projection == nil {
 		return "", false
 	}
 	in := servedViewInput(record, reg.ReplyID)
+	in.Observe = src.observeTopicHistory
 	in.Agents = src.boardAgents(reg.ReplyID)
 	in.Closed = &wswhiteboard.ClosedWindow{From: from, N: n}
-	view := wswhiteboard.BuildProjectedView(record.boardDisplay, in)
+	view := wswhiteboard.BuildProjectedView(projection, in)
 	view.Lang = lang
 	html, err := wswhiteboard.RenderClosedTopics(view)
 	if err != nil {

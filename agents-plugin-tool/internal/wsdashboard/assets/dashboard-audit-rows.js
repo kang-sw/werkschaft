@@ -217,6 +217,7 @@
       });
     }
 
+    var auNewAgents = new WeakSet();
     function auReconcileRows() {
       auCancelScheduledReconcile();
       var box = auEntriesContainer();
@@ -228,7 +229,7 @@
       var owners = auRenderedOwners(convo);
       var allEvents = Object.keys(auEventsById).map(function (id) { return auEventsById[id]; });
       var plan = auInterleavePlan(entries, allEvents, callMap, owners);
-      var existing = new Map(), placements = new Map();
+      var existing = new Map(), placements = new Map(), agents = [];
       Array.from(convo.querySelectorAll("[data-au-row-key]")).forEach(function (el) {
         existing.set(el.getAttribute("data-au-row-key"), el);
       });
@@ -249,7 +250,7 @@
         placements.get(parent).push({ el: el, before: before || null });
       }
       function placeEvent(parent, ev, before) {
-        if (parent) place(parent, node("event:" + ev.id, function () { return auBuildRowNode(ev); }), before);
+        if (parent) place(parent, node("event:" + ev.id, function () { var row = auBuildRowNode(ev); if (auNewAgents.delete(ev)) agents.push(row); return row; }), before);
       }
       plan.boundaryItems.forEach(function (events, owner) {
         var body = auDirectItems(owner);
@@ -338,6 +339,7 @@
         else badge.removeAttribute("data-has-audit");
       });
       if (tok && changed) ConvoScroll.restoreAnchor(tok);
+      if (agents.length && typeof convMotionEngine !== "undefined" && convMotionEngine) convMotionEngine.syncEntries(agents, true);
       if (window.WsAudit.syncSelection) window.WsAudit.syncSelection();
       if (deferred) auScheduleReconcile();
     }
@@ -443,7 +445,10 @@
             auReset410Done = false;
             var nextAfter = page && page.after;
             if (nextAfter) auLatestAfter = nextAfter;
-            if (page && Array.isArray(page.events) && auStoreEvents(page.events)) auScheduleReconcile();
+            if (page && Array.isArray(page.events) && auStoreEvents(page.events)) {
+              page.events.forEach(function (ev) { if (ev && ev.kind === "subagent") auNewAgents.add(ev); });
+              auScheduleReconcile();
+            }
             if (page && page.events && page.events.length && nextAfter && nextAfter !== cursor) return auYield().then(step);
             return { ok: true };
           });

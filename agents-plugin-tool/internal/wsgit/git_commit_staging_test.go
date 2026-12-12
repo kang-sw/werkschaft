@@ -2,7 +2,9 @@
 package wsgit
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -752,5 +754,35 @@ func TestCommitLeavesAnUntrackedCopyBesideAStagedTicketMove(t *testing.T) {
 	}
 	if out := strings.TrimSpace(string(sparseTestRunGitOutput(t, root, "status", "--porcelain"))); out != "?? "+copy {
 		t.Fatalf("status = %q, want the copy still untracked", out)
+	}
+}
+
+func TestCommitNonMergeRefusalPreservesIndex(t *testing.T) {
+	for _, mismatch := range []bool{false, true} {
+		t.Run(fmt.Sprint(mismatch), func(t *testing.T) {
+			root := t.TempDir()
+			sparseTestInitGit(t, root)
+			mustWriteGitTestFixture(t, root, "caller.txt", "base")
+			mustWriteGitTestFixture(t, root, "other.txt", "base")
+			sparseTestRunGit(t, root, "add", ".")
+			sparseTestRunGit(t, root, "commit", "-m", "base")
+			mustWriteGitTestFixture(t, root, "caller.txt", "edited")
+			mustWriteGitTestFixture(t, root, "other.txt", "staged")
+			sparseTestRunGit(t, root, "add", "other.txt")
+			before := sparseTestRunGitOutput(t, root, "ls-files", "--stage", "-z")
+			branch := strings.TrimSpace(string(sparseTestRunGitOutput(t, root, "symbolic-ref", "--short", "HEAD")))
+			want := "refusing to commit unrelated staged path"
+			if mismatch {
+				branch = "wrong-branch"
+				want = "believed branch"
+			}
+			_, err := (Client{Runner: ExecRunner{}}).Commit(context.Background(), root, CommitOptions{Paths: []string{"caller.txt"}, Title: "fix: scoped", AIContext: []string{"Preserve index on refusal."}, ExpectedBranch: branch})
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("want %s, got %v", want, err)
+			}
+			if after := sparseTestRunGitOutput(t, root, "ls-files", "--stage", "-z"); !bytes.Equal(before, after) {
+				t.Fatal("refusal mutated index")
+			}
+		})
 	}
 }

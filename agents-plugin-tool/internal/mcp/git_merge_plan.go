@@ -169,6 +169,12 @@ func planGitMerges(ctx context.Context, root string, env []string, req mergePlan
 	if err != nil {
 		return result, err
 	}
+	missingReasons := map[string]string{}
+	for _, name := range req.branches {
+		if refs[name] == "" {
+			missingReasons[name] = git.missingBranchReason(name)
+		}
+	}
 	tips := map[string]struct{}{}
 	for _, oid := range refs {
 		tips[oid] = struct{}{}
@@ -197,14 +203,14 @@ func planGitMerges(ctx context.Context, root string, env []string, req mergePlan
 		PairwiseConflicts: []mergePlanPairConflict{}, PairwiseOverlaps: []mergePlanPairOverlap{},
 		Plan: mergePlanSchedule{CleanWave: []string{}, Clusters: []mergePlanCluster{}, Skipped: []mergePlanSkip{}},
 	}
-	if err := work.build(&result, req, refs); err != nil {
+	if err := work.build(&result, req, refs, missingReasons); err != nil {
 		return result, err
 	}
 	result.Diagnostics = mergePlanDiagnostics{time.Since(start).Milliseconds(), work.calls}
 	return result, nil
 }
 
-func (w *mergePlanWork) build(result *mergePlanResult, req mergePlanRequest, refs map[string]string) error {
+func (w *mergePlanWork) build(result *mergePlanResult, req mergePlanRequest, refs map[string]string, missingReasons map[string]string) error {
 	var eligible []int
 	for _, name := range req.branches {
 		branch := mergePlanBranch{Branch: name, OID: refs[name], TargetConflicts: []string{}, TargetOverlaps: []string{}}
@@ -231,7 +237,13 @@ func (w *mergePlanWork) build(result *mergePlanResult, req mergePlanRequest, ref
 			eligible = append(eligible, len(result.Branches))
 		}
 		if branch.TargetStatus != "" {
-			result.Plan.Skipped = append(result.Plan.Skipped, mergePlanSkip{name, branch.TargetStatus})
+			reason := branch.TargetStatus
+			if branch.TargetStatus == "missing" {
+				if hint := missingReasons[name]; hint != "" {
+					reason = hint
+				}
+			}
+			result.Plan.Skipped = append(result.Plan.Skipped, mergePlanSkip{name, reason})
 		}
 		result.Branches = append(result.Branches, branch)
 	}

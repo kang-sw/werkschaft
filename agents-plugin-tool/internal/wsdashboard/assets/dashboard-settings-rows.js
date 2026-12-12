@@ -601,6 +601,24 @@
       if (!companion && extension.value) value = extension.value(entry, selection, value);
       if (spec.control === "profile") {
         form.append(el("span", "hint", tr("js.settings.profile_inspection")));
+      } else if (spec.control === "harness_instructions") {
+        var hiHost = el("div", "settings-harness-instructions");
+        form.append(hiHost);
+        var hiUrl = document.querySelector("[data-settings-view]")?.dataset.settingsHarnessInstructionsModule;
+        if (hiUrl) {
+          import(hiUrl).then(function (mod) {
+            if (!hiHost.isConnected) return;
+            mod.mountHarnessInstructionsSettings({
+              host: hiHost,
+              scope: scope,
+              tr: tr,
+              request: ctx.request,
+              statusText: statusText
+            });
+          }).catch(function () {
+            if (hiHost.isConnected) hiHost.append(el("p", "hint err", tr("js.settings.harness_instructions.load_failed")));
+          });
+        }
       } else {
         var field = scalarControl(entry, spec, value, !canEdit);
         form.append(field.node);

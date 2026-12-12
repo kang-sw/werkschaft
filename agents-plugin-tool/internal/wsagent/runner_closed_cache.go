@@ -66,6 +66,15 @@ func (r *Runner) closedRecordLocked(id string) (Record, bool) {
 	return s.record(), ok
 }
 
+// closedExecLabelLocked reads only the effective in-memory presentation;
+// cold summaries never need hydration or a synthesized full Record here.
+func (r *Runner) closedExecLabelLocked(id string) string {
+	if rec, ok := r.closed[id]; ok {
+		return rec.Label
+	}
+	return r.closedIndex[id].state.Label
+}
+
 // memoryRecordOf serves routing and enumeration without restoring cold records.
 func (r *Runner) memoryRecordOf(id string) (Record, bool) {
 	r.mu.Lock()
@@ -124,6 +133,12 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 		s.settledInterruptError = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
 	}
 	r.closedIndex[rec.ReplyID] = s
+	// Cold summaries are the effective tree label once the resident record
+	// cools. A replacement may alter every descendant path without an edge
+	// change; wake the exec projection independently of descendantRev.
+	if !hadPrev || prev.state.Label != st.Label {
+		r.execPresentationChangedLocked()
+	}
 }
 
 func (r *Runner) closedPinnedLocked(id string, s closedSummary) bool {

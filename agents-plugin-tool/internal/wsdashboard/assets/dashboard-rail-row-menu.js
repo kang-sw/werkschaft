@@ -2,8 +2,8 @@
   // Every session row has a menu: a right click on the row, a long touch on
   // it (RM_HOLD; a touch on its grip drags at once instead), or Shift+F10
   // or the ContextMenu key on it (the rail's keydown) opens it. It renames
-  // and copies the address as the row's own buttons do, toggles favorites
-  // on eligible rows, moves the row under
+  // and copies the address as the row's own buttons do, promotes eligible
+  // rows to Squad Leader, moves the row under
   // another session (the rows WsRail.underRows allows, a list that opens in
   // place; shown disabled, with the reason, when there is none), detaches a
   // child from its parent (where Alt+Left puts it), and revives an ended
@@ -138,14 +138,13 @@
         var pill = remoteToggle.appendChild(mk("span", "rc-rail-switch", remoteOn ? "ON" : "OFF"));
         pill.setAttribute("data-on", String(remoteOn));
       }
-      if (row.hasAttribute("data-star")) {
-        var on = WsRail.starred(row);
-        var favorite = item(list, "pin", wsT(on ? "js.rail.menu.unstar" : "js.rail.menu.star"), function (r) {
+      if (WsRail.squadEligible(row) && !WsRail.squadLeader(row)) {
+        var promote = item(list, "squad-leader", wsT("js.rail.menu.promote_squad_leader"), function (r) {
+          var z = WsRail.promoteSquadLeader(r);
           railPopClose(true);
-          railStar(r, !WsRail.starred(r));
+          if (z) railMove(r, z);
         });
-        favorite.setAttribute("data-on", String(on));
-        favorite.querySelector(".i").classList.add("rmstar");
+        promote.classList.add("rmpromote");
       }
       if (d.live) {
         var u = WsRail.underRows(row), chev = gIcon("chev");
@@ -197,7 +196,12 @@
           colAct.appendChild(P.sess.life);
         }
         P.sess.open(id);
-      } else if (P.sess) P.sess.close();
+      } else {
+        if (P.sess) P.sess.close();
+        // A CLI lead's "can request sessions" switch (dashboard-session-hire.js).
+        var gen = P.gen;
+        if (typeof hireMenuItem === "function") hireMenuItem(function (icon, text, fn) { return item(list, icon, text, fn); }, id, function () { return P.gen === gen && P.rid === id; });
+      }
       idDraw(id, row);
     };
     P.remoteSync = function () {

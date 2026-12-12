@@ -24,6 +24,8 @@ func TestRetentionMetadataClosedColdCacheAndInvalidation(t *testing.T) {
 		info := s.sessions["closed"]
 		s.unloadRing(info, false, s.opts.Now(), nil)
 		s.retentionStarted = true
+		// Candidate-only passes need not validate fresh small tails. Exercise
+		// the metadata cache directly, including appends that are not candidates.
 		original := readHead
 		defer func() { readHead = original }()
 		probes := 0
@@ -33,14 +35,18 @@ func TestRetentionMetadataClosedColdCacheAndInvalidation(t *testing.T) {
 			}
 			return original(path, n)
 		}
-		s.retentionPass()
+		if _, err := s.retentionState(info); err != nil {
+			return err
+		}
 		if probes == 0 || info.retentionMetadata == nil || info.ring != nil {
 			return fmt.Errorf("cold validation: probes=%d cached=%v loaded=%v", probes, info.retentionMetadata != nil, info.ring != nil)
 		}
 		probes = 0
 		before := wsstate.FileIOCounters()["file_io_total"]
 		for n := 0; n < 5; n++ {
-			s.retentionPass()
+			if _, err := s.retentionState(info); err != nil {
+				return err
+			}
 		}
 		if ops := wsstate.FileIOCounters()["file_io_total"] - before; probes != 0 || ops != 0 {
 			return fmt.Errorf("unchanged closed session: probes=%d file_ops=%d", probes, ops)
@@ -49,7 +55,9 @@ func TestRetentionMetadataClosedColdCacheAndInvalidation(t *testing.T) {
 		if err := s.appendEvent(sourced("other", 1, wsaudit.KindCompaction).Envelope, nil, wsaudit.SourceID{}, false); err != nil {
 			return err
 		}
-		s.retentionPass()
+		if _, err := s.retentionState(info); err != nil {
+			return err
+		}
 		if probes != 0 {
 			return fmt.Errorf("other session invalidated cache: probes=%d", probes)
 		}
@@ -63,7 +71,9 @@ func TestRetentionMetadataClosedColdCacheAndInvalidation(t *testing.T) {
 				return err
 			}
 			probes = 0
-			s.retentionPass()
+			if _, err := s.retentionState(info); err != nil {
+				return err
+			}
 			if probes == 0 {
 				return fmt.Errorf("new bytes/window did not invalidate cached validation at %d", seq)
 			}
@@ -71,7 +81,9 @@ func TestRetentionMetadataClosedColdCacheAndInvalidation(t *testing.T) {
 		// Loaded validation also survives an unchanged idle unload.
 		s.unloadRing(info, false, s.opts.Now(), nil)
 		probes = 0
-		s.retentionPass()
+		if _, err := s.retentionState(info); err != nil {
+			return err
+		}
 		if probes != 0 {
 			return fmt.Errorf("unchanged unload invalidated closed validation: %d", probes)
 		}
@@ -151,11 +163,19 @@ func TestRetentionMetadataRestartRevalidatesRecovery(t *testing.T) {
 		}
 		before := wsstate.FileIOCounters()["file_io_total"]
 		reopened.sweep()
+		// An unexpired recovery stub is not a retention candidate. Request
+		// validation explicitly to test the RAM cache's restart boundary.
+		if _, err := reopened.retentionState(info); err != nil {
+			return err
+		}
 		if info.retentionMetadata == nil || wsstate.FileIOCounters()["file_io_total"] == before {
 			return fmt.Errorf("restart did not revalidate recovery files")
 		}
 		before = wsstate.FileIOCounters()["file_io_total"]
 		reopened.sweep()
+		if _, err := reopened.retentionState(info); err != nil {
+			return err
+		}
 		if n := wsstate.FileIOCounters()["file_io_total"] - before; n != 0 {
 			return fmt.Errorf("validated restarted session reprobed: %d operations", n)
 		}

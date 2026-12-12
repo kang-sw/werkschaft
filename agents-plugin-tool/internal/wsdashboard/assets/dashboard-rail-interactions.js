@@ -345,7 +345,7 @@
   function rdPeers(item) {
     var ws = item.classList.contains("rws"), wt = item.classList.contains("rwt");
     return Array.prototype.filter.call(item.parentNode.children, function (c) {
-      return ws ? c.classList.contains("rws") : wt ? c.classList.contains("rwt") : c.classList.contains("rs") && !c.classList.contains("ended") && WsRail.starred(c) === WsRail.starred(item);
+      return ws ? c.classList.contains("rws") : wt ? c.classList.contains("rwt") : c.classList.contains("rs") && !c.classList.contains("ended");
     });
   }
   function rdLine(box) {
@@ -397,15 +397,14 @@
       var p = box.previousElementSibling;
       return p && p.classList.contains("rs") && !p.classList.contains("ended") ? p : null;
     }
-    return kids && kids.classList.contains("rkids") && !row.classList.contains("kcol") && kids.children.length ? row : null;
+    return kids && kids.classList.contains("rkids") && !row.classList.contains("kcol") && kids.querySelector(":scope > .rs") ? row : null;
   }
   // rdHomePeers are a dragged row's top-level peers for a drop over no
-  // row: the live rows of its own group's list (WsRail.homeRows), those on
-  // its side of the stars for a top-level row.
+  // row: the live rows of its own group's list (WsRail.homeRows).
   function rdHomePeers(item) {
-    var box = WsRail.homeRows(item), kid = item.parentNode.classList.contains("rkids");
+    var box = WsRail.homeRows(item);
     return box ? Array.prototype.filter.call(box.children, function (c) {
-      return c.classList.contains("rs") && !c.classList.contains("ended") && (kid || WsRail.starred(c) === WsRail.starred(item));
+      return c.classList.contains("rs") && !c.classList.contains("ended");
     }) : [];
   }
   // rdRow places a session row's drop (rdOver): d.z the zone and op, or

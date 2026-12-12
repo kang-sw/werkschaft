@@ -70,6 +70,7 @@ func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind strin
 }
 
 func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind string, err error) {
+	defer h.requestRetirement()
 	completeDiscovery := err == nil
 	h.mu.Lock()
 	h.incomplete = h.incomplete || err != nil
@@ -655,6 +656,9 @@ func (h *Hub) persistExit(e *entry) error {
 		h.retireEntryLocked(e)
 	}
 	h.mu.Unlock()
+	if err == nil {
+		h.requestRetirement()
+	}
 	return err
 }
 

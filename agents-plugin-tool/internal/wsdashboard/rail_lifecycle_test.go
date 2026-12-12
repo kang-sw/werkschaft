@@ -216,11 +216,14 @@ func TestRailLifecycleDragMarkup(t *testing.T) {
 	if !strings.Contains(emptyHTML, `data-count="0" data-empty="1"`) {
 		t.Fatalf("expected 0/0 fold to include data-empty=1:\n%s", emptyHTML)
 	}
-	actSlice, _, _ := strings.Cut(strings.SplitN(emptyHTML, `<div class="rs hosted-row" data-rid="act" data-asks="" data-star="1">`, 2)[1], `data-rid="execown"`)
-	for _, want := range []string{`data-drag="1"`, `data-host="1"`, `data-star-was="1"`, `data-proc="1"`, `data-bg="1"`} {
+	actSlice, _, _ := strings.Cut(strings.SplitN(emptyHTML, `<div class="rs hosted-row" data-rid="act" data-asks="">`, 2)[1], `data-rid="execown"`)
+	for _, want := range []string{`data-drag="1"`, `data-host="1"`, `data-proc="1"`, `data-bg="1"`} {
 		if !strings.Contains(actSlice, want) {
 			t.Errorf("act .drgrip missing %s:\n%s", want, actSlice)
 		}
+	}
+	if strings.Contains(actSlice, `data-star-was=`) {
+		t.Errorf("act .drgrip still carries retired data-star-was:\n%s", actSlice)
 	}
 	execSlice := strings.SplitN(emptyHTML, `data-rid="execown"`, 2)[1]
 	if !strings.Contains(execSlice, `data-bg="1"`) || strings.Contains(execSlice, `data-proc="1"`) || strings.Contains(execSlice, `data-star-was="1"`) {
@@ -281,10 +284,10 @@ func TestRailLifecycleDragMarkup(t *testing.T) {
 	if !strings.Contains(fullHTML, `data-count="1" data-empty="0"`) {
 		t.Errorf("non-empty fold must omit data-empty:\n%s", fullHTML)
 	}
-	if !strings.Contains(fullHTML, `<div class="rs ended stopped archived hosted-row" data-rid="archstar" data-asks=""><span class="drgrip" aria-hidden="true" data-drag="1" data-host="1" data-star-was="1">`) {
+	if !strings.Contains(fullHTML, `<div class="rs ended stopped archived hosted-row" data-rid="archstar" data-asks=""><span class="drgrip" aria-hidden="true" data-drag="1" data-host="1">`) {
 		t.Errorf("archstar div.rs + .drgrip markup mismatch:\n%s", fullHTML)
 	}
-	if !strings.Contains(fullHTML, `<div class="rs ended" data-rid="delopen" data-asks="" data-star="0"><span class="drgrip" aria-hidden="true" data-drag="1" data-host="1" data-revive="reopen">`) {
+	if !strings.Contains(fullHTML, `<div class="rs ended" data-rid="delopen" data-asks=""><span class="drgrip" aria-hidden="true" data-drag="1" data-host="1" data-revive="reopen">`) {
 		t.Errorf("delopen div.rs + .drgrip markup mismatch:\n%s", fullHTML)
 	}
 	blockedSlice := strings.SplitN(fullHTML, `data-rid="delblocked"`, 2)[1]

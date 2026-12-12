@@ -1269,7 +1269,7 @@ func TestRailMarkupRevive(t *testing.T) {
 	// Ignore inert hover content when checking visible row boundaries.
 	html := regexp.MustCompile(`(?s)<template class="shp-source"[^>]*>.*?</template>`).ReplaceAllString(string(region.HTML), "")
 	rowOf := func(id string) string {
-		_, rest, ok := strings.Cut(html, `<div class="rs ended" data-rid="`+id+`" data-asks="" data-star="0">`)
+		_, rest, ok := strings.Cut(html, `<div class="rs ended" data-rid="`+id+`" data-asks="">`)
 		if !ok {
 			t.Fatalf("no ended row for %s:\n%s", id, html)
 		}
@@ -1411,7 +1411,7 @@ func TestRailMarkupTree(t *testing.T) {
 	}
 	a1 := rowOf("a1")
 	for _, want := range []string{` data-kids="1"`, `class="kidtog" aria-expanded="true" title="2 sessions under this one: show or hide"`, `<span class="kn">2</span>`,
-		`<span class="chip perm kap" title="1 session under this one awaits approval">?</span>`, `<span class="hbr kidorb">`, `data-star="0"`} {
+		`<span class="chip perm kap" title="1 session under this one awaits approval">?</span>`, `<span class="hbr kidorb">`} {
 		if !strings.Contains(a1, want) {
 			t.Errorf("the parent a1 lacks %s:\n%s", want, a1)
 		}
@@ -1433,11 +1433,11 @@ func TestRailMarkupTree(t *testing.T) {
 	if a3 := rowOf("a3"); !strings.Contains(a3, ` data-kids="1"`) || strings.Contains(a3, "kidtog") || strings.Contains(a3, "kap") {
 		t.Errorf("a3, a parent of an ended child only, is marked wrong:\n%s", a3)
 	}
-	if ae := rowOf("ae"); strings.Contains(ae, `data-star=`) || strings.Contains(ae, "data-g=") {
-		t.Errorf("the ended child ae shows a star or sits as a child:\n%s", ae)
+	if ae := rowOf("ae"); strings.Contains(ae, `data-star=`) || strings.Contains(ae, "data-g=") || !strings.Contains(ae, `data-stored-child="1"`) {
+		t.Errorf("the ended child ae shows a star, sits as a child, or lacks data-stored-child:\n%s", ae)
 	}
-	if a4 := rowOf("a4"); strings.Contains(a4, "data-kids") || !strings.Contains(a4, `data-star="0"`) {
-		t.Errorf("a4 is marked as a parent or lost its star:\n%s", a4)
+	if a4 := rowOf("a4"); strings.Contains(a4, "data-kids") || strings.Contains(a4, `data-star=`) {
+		t.Errorf("a4 is marked as a parent or has retired data-star:\n%s", a4)
 	}
 	css, err := dashboardTestAsset("assets/dashboard.css")
 	if err != nil {

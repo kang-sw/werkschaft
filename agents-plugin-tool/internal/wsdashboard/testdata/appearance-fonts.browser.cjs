@@ -56,9 +56,9 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     // A real tool typography selector probes the same cascade even with no active tool.
     await session.evaluate(() => {
       const row = document.createElement('div');
-      row.className = 'toolsline';
+      row.className = 'au-tools';
       const tool = document.createElement('span');
-      tool.className = 'tool'; tool.textContent = 'Read fixture';
+      tool.className = 'au-tool'; tool.textContent = 'Read fixture';
       row.append(tool); document.querySelector('.convo').append(row);
     });
     await page.locator('a.settings-page-link').first().evaluate(a => a.click());
@@ -76,7 +76,7 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     const sans = await normalized(stack('--wb-sans')), mono = await normalized(stack('--wb-mono'));
     const samples = [
       [page,'body','ui'], [page,'.rail .rs','ui'], [session,'#ctext','ui'],
-      [settings,'.krow','ui'], [session,'.toolsline .tool','code'],
+      [settings,'.krow','ui'], [session,'.au-tools .au-tool','code'],
       [session,'.convo','chat'], [session,'.convo code','code'],
       // Brain mode owns its composer in the iframe; #ctext below covers it.
       [page,'.ws-cm-popup','messenger'],

@@ -122,6 +122,7 @@ func runTestExecAdapter() {
 	var lastApplied ConfigUpdatedParams
 	var syncCount atomic.Int64
 	var pingCount int
+	var cancelledMu sync.Mutex
 	var cancelledChallenges []string
 	var nextID int64 = 100
 	pendingCh := map[int64]chan map[string]any{}
@@ -298,6 +299,9 @@ func runTestExecAdapter() {
 				})
 
 			case "test/inspect":
+				cancelledMu.Lock()
+				cancelled := append([]string(nil), cancelledChallenges...)
+				cancelledMu.Unlock()
 				send(map[string]any{
 					"jsonrpc": "2.0",
 					"id":      id,
@@ -308,7 +312,7 @@ func runTestExecAdapter() {
 						"config_secrets":       lastInit.ConfigSecrets,
 						"runtime_session":      lastInit.RuntimeSession,
 						"network":              lastInit.Network,
-						"cancelled_challenges": cancelledChallenges,
+						"cancelled_challenges": cancelled,
 					},
 				})
 
@@ -358,7 +362,10 @@ func runTestExecAdapter() {
 				var p AuthSubmitParams
 				_ = json.Unmarshal(rawParams, &p)
 				if p.Action == AuthActionCancel {
+					cancelledMu.Lock()
 					cancelledChallenges = append(cancelledChallenges, p.ChallengeID)
+					cancelledMu.Unlock()
+					send(map[string]any{"jsonrpc": "2.0", "method": "test/auth_cancelled", "params": p})
 					send(map[string]any{
 						"jsonrpc": "2.0",
 						"id":      id,
@@ -712,7 +719,16 @@ func TestSupervisorReauthChallengeTimeoutAndCancel(t *testing.T) {
 		ReauthChallengeTimeout: 120 * time.Millisecond,
 	}
 	sup, _, _, pluginDir, _, _ := makeExecHelperSupervisor(t, "", timing)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	cancelReceived := make(chan struct{}, 1)
+	sup.opts.OnNotification = func(pluginID, method string, params json.RawMessage) {
+		if pluginID == "demo-exec" && method == "test/auth_cancelled" {
+			select {
+			case cancelReceived <- struct{}{}:
+			default:
+			}
+		}
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
 	defer cancel()
 
 	if _, err := sup.Register(execSpec("demo-exec", pluginDir, RunModeBackground), true); err != nil {
@@ -724,10 +740,12 @@ func TestSupervisorReauthChallengeTimeoutAndCancel(t *testing.T) {
 	if err := sup.Call(ctx, "demo-exec", "test/start_reauth", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	waitCondition(t, 2*time.Second, "reauth challenge timeout", func() bool {
-		s, _ := sup.Snapshot("demo-exec")
-		return s.ActiveChallenge == nil
-	})
+	// Timeout clears the local challenge before its asynchronous auth/submit
+	// reaches the adapter. Observe receipt there before inspecting either side.
+	wstestutil.WaitSignal(t, "adapter received timed-out challenge cancellation", cancelReceived)
+	if s, _ := sup.Snapshot("demo-exec"); s.ActiveChallenge != nil {
+		t.Fatalf("challenge remained active after cancellation: %#v", s.ActiveChallenge)
+	}
 	var inspected map[string]any
 	if err := sup.Call(ctx, "demo-exec", "test/inspect", nil, &inspected); err != nil {
 		t.Fatal(err)

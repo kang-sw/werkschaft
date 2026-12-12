@@ -305,9 +305,14 @@ test('exec HUD 1-second tick skips layout when elapsed digit length is unchanged
   const group = {
     contains() { return false; },
     appendChild() {},
+    firstChild: null,
+    insertBefore() {},
+    removeChild() {},
     set textContent(_) {}
   };
   const job = { id: 'j1', started_at: 0 };
+  // The owner model's strip view (exec-hud-model.ts) for one running job.
+  const strip = { jobs: [job], total: 1, quiet: 0, attention: 0, worst: '', lead: null, first: job, ticking: true, nextDeadline: 0 };
   const ctx = {
     Date: { now: () => now },
     window: {},
@@ -315,7 +320,11 @@ test('exec HUD 1-second tick skips layout when elapsed digit length is unchanged
     xhEnabled: true, xhAbsent: false, xhSig: '', xhHidden: false,
     xhVis: [], xhSlots: [], xhJobs: [job], xhGroup: group, xhMore: {}, xhAgg: {},
     xhTip: null, xhPeekEl: null, XH_MAX_CHIPS: 3,
-    xhVisible: () => [job],
+    xoModel: { size: 1 }, xhStrip: null, xhSlotById: Object.create(null), xhPeekSince: null,
+    xhVisible() { ctx.xhStrip = strip; return [job]; },
+    xhChipSig: (j) => j.id + ':running:' + j.started_at,
+    xhChipExpanded() {},
+    xhTipFollow() {},
     xhGroupEl: () => group,
     xhSt: () => 'running',
     xhPeekOpen: () => false,

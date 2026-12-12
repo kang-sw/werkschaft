@@ -140,6 +140,8 @@
       });
       P.draw();
     }).catch(function () {});
+    // The root's "can request sessions" card (dashboard-session-hire.js).
+    var hireCard = typeof hireToggleCard === "function" ? hireToggleCard(el) : null;
     var dcsec = tcard.appendChild(mk("div", "dcsec lmenu-tog-blk"));
     dcsec.hidden = true;
     var dchead = dcsec.appendChild(mk("div", "lmenu-tog-row"));
@@ -715,6 +717,7 @@
       var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
       leadChoices(redraw, redraw, function () { return P.live(gen); });
       P.fetch();
+      if (hireCard) hireCard.open(P.rid);
     };
     // permDraw shows st's permission state and, for a lead whose harness
     // the current daemon offers levels for, the change segment. A worker
@@ -786,6 +789,7 @@
       return !!((hero && hero.back()) || pddClose(true) || (typeof lmenuTipHide === "function" && lmenuTipHide()));
     };
     P.close = function () {
+      if (hireCard) hireCard.close();
       stopHold.cancel();
       archiveHold.cancel();
       closeHold.cancel();

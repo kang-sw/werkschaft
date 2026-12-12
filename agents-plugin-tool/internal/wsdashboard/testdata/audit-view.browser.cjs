@@ -46,12 +46,12 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     });
     const frame = await frameEl.contentFrame();
 
-    // Calls and legacy batches share the enclosing turn disclosure.
+    // Calls and batches without IDs are always visible flat tool rows.
     console.log('STEP 1: wait .au-row');
     await frame.waitForSelector('#convo .au-row[data-call="c1"]', { state: 'attached' });
-    await frame.locator('[data-conv-turn]:not([open]) > summary').click();
     await frame.waitForSelector('#convo .au-row[data-call="c1"]');
-    const legacyCount = await frame.locator('#convo [data-conv-turn] ol.brows .brow').count();
+    const legacy = frame.locator('#r-entries .au-tools').filter({ has: frame.locator('.au-tool[title="Glob · 2 calls"]') });
+    const legacyCount = await legacy.locator('.au-row.au-static').count();
     assert.equal(legacyCount, 1, 'legacy RingTools without call IDs preserves its batch row');
 
     // Wait for lazy post-render hydration on c1, c2, c3
@@ -80,7 +80,10 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     // row (ID'd or not) is rendered visible from the start.
     assert.equal(await frame.locator('.au-thead, .au-more, .au-fold').count(), 0, 'tool-call frame shell is gone');
     assert.equal(await frame.locator('.au-row[data-call="c4"]').isVisible(), true);
-    assert.equal(await frame.locator('[data-conv-turn] .au-static').isVisible(), true);
+    assert.equal(await legacy.locator('.au-static').isVisible(), true);
+    const noIDWrite = frame.locator('#r-entries .au-static').filter({ has: frame.locator('.au-tool[title="Write"]') });
+    assert.equal(await noIDWrite.count(), 1, 'no-ID Write keeps its own static row');
+    assert.equal(await noIDWrite.isVisible(), true);
 
     // Click c1 to open floating audit window + verify wide darkroom & shell dim
     console.log('STEP 3: open c1');
@@ -383,7 +386,6 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     await mPage.goto(base + '/s/livesession');
     const mFrame = await (await mPage.locator('iframe.sframe.on').elementHandle()).contentFrame();
     await mFrame.waitForSelector('.au-row[data-call="c1"]', { state: 'attached' });
-    await mFrame.locator('[data-conv-turn]:not([open]) > summary').click();
     await mFrame.waitForSelector('.au-row[data-call="c1"]');
     await mFrame.locator('.au-row[data-call="c1"]').evaluate(el => { el.closest('details').open = true; });
     await mFrame.locator('.au-row[data-call="c1"]').locator('xpath=..').locator('.au-open-call').click();

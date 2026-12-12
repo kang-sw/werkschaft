@@ -538,6 +538,22 @@ const configGetUnsetScope = "unset"
 // stored string fails its declared type resolves to the manifest default at
 // builtin scope with a warning naming the invalid value and its scope.
 func (s *Server) resolveConfigGet(sessionKey, key string) (configGetResult, error) {
+	if strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix) {
+		opts := s.sessionConfigOptions(sessionKey)
+		h, err := wsconfig.GlobalHarnessInstructions(opts, strings.TrimPrefix(key, wsconfig.HarnessInstructionsPrefix))
+		if err != nil {
+			return configGetResult{}, err
+		}
+		values, err := wsconfig.GlobalHarnessInstructionValues(opts)
+		if err != nil {
+			return configGetResult{}, err
+		}
+		scope := wsconfig.ScopeBuiltin
+		if _, ok := values[h.Harness]; ok {
+			scope = wsconfig.ScopeGlobal
+		}
+		return configGetResult{Key: key, Value: h, Scope: string(scope)}, nil
+	}
 	builtins := s.declared.withDefaults(builtinConfigDefaults())
 	resolver := s.sessionResolver(sessionKey, builtins)
 	if strings.HasPrefix(key, worktreeProfilePrefix) {

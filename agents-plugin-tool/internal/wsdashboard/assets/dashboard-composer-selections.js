@@ -157,7 +157,7 @@
         if (target.kind === "capture-note") {
           if (ta.wsc) ta.wsc.detach();
           // Native textarea: no rich input adapters, file listeners, or marker insertion.
-          function changeNote() { api.onChange(); }
+          function changeNote(e) { api.onChange(e); }
           ta.addEventListener("input", changeNote);
           return {
             el: ta,
@@ -182,7 +182,7 @@
           if (input && target.commentMentions) input.setMentions(target.commentMentions);
         }
         function paste(e) { pasteImages(e, ta); }
-        function change() { api.onChange(); }
+        function change(e) { api.onChange(e); }
         ta.addEventListener("paste", paste);
         ta.addEventListener("input", change);
         return {
@@ -276,7 +276,7 @@
         });
         if (!input && window.WsCapsules) window.WsCapsules.topicPicker(ta, capsuleTopics);
         function paste(e) { pasteImages(e, ta); }
-        function change() { api.onChange(); }
+        function change(e) { api.onChange(e); }
         ta.addEventListener("paste", paste);
         ta.addEventListener("input", change);
         return {

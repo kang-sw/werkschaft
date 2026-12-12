@@ -149,6 +149,33 @@ func TestGitMergePlanWaveAndConflictEvidence(t *testing.T) {
 	}
 }
 
+func TestGitMergePlanMissingNonLocalRefHints(t *testing.T) {
+	f := newMergePlanFixture(t, map[string]string{"file": "base\n"})
+	f.git("update-ref", "refs/remotes/origin/source", f.base)
+
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{name: f.base, want: "resolves to a commit"},
+		{name: "origin/source", want: "resolves to a remote-tracking ref"},
+		{name: "origin/missing", want: "looks like a remote-tracking ref"},
+		{name: "deadbeef", want: "looks like a commit SHA"},
+	} {
+		result := f.plan(mergePlanRequest{branches: []string{tc.name}})
+		if len(result.Branches) != 1 || result.Branches[0].TargetStatus != "missing" {
+			t.Fatalf("%q status changed: %+v", tc.name, result.Branches)
+		}
+		if len(result.Plan.Skipped) != 1 {
+			t.Fatalf("%q skips: %+v", tc.name, result.Plan.Skipped)
+		}
+		reason := result.Plan.Skipped[0].Reason
+		if !strings.Contains(reason, "git.merge_plan requires local branch names (refs/heads/*)") || !strings.Contains(reason, tc.want) {
+			t.Fatalf("%q reason: %q", tc.name, reason)
+		}
+	}
+}
+
 func TestGitMergePlanSerialIntegrationAndBatches(t *testing.T) {
 	f := newMergePlanFixture(t, map[string]string{"shared": "start\n", "left": "base\n", "right": "base\n"})
 	f.branch("a-left", map[string]string{"left": "source\n"})

@@ -280,16 +280,16 @@
     var raw = entry && entry.text != null ? String(entry.text) : "";
     var previewText = compactPreview(raw);
     var hasDraft = previewText.length > 0;
-    bar.setAttribute("data-treply-has-draft", hasDraft ? "1" : "0");
+    if (bar.getAttribute("data-treply-has-draft") !== (hasDraft ? "1" : "0")) bar.setAttribute("data-treply-has-draft", hasDraft ? "1" : "0");
     var previewEl = bar.querySelector ? bar.querySelector(".wb-treply-preview") : null;
     if (previewEl) {
       var placeholder = previewEl.getAttribute("data-placeholder") || this._t("wb.topic.reply.placeholder");
       if (hasDraft) {
-        previewEl.textContent = previewText;
-        previewEl.setAttribute("title", previewText);
+        if (previewEl.textContent !== previewText) previewEl.textContent = previewText;
+        if (previewEl.getAttribute("title") !== previewText) previewEl.setAttribute("title", previewText);
       } else {
-        previewEl.textContent = placeholder;
-        previewEl.removeAttribute("title");
+        if (previewEl.textContent !== placeholder) previewEl.textContent = placeholder;
+        if (previewEl.hasAttribute("title")) previewEl.removeAttribute("title");
       }
     }
   };
@@ -503,11 +503,11 @@
 
   TopicReplyController.prototype._syncTextAndGrow = function () {
     var act = this._active;
-    if (!act) return;
+    if (!act || act.composing) return;
     var hasContent = this._hasDraftContent();
-    act.panel.setAttribute("data-has-text", hasContent ? "1" : "0");
-    act.clearBtn.hidden = !hasContent;
-    act.sendBtn.disabled = !hasContent;
+    if (act.panel.getAttribute("data-has-text") !== (hasContent ? "1" : "0")) act.panel.setAttribute("data-has-text", hasContent ? "1" : "0");
+    if (act.clearBtn.hidden !== !hasContent) act.clearBtn.hidden = !hasContent;
+    if (act.sendBtn.disabled !== !hasContent) act.sendBtn.disabled = !hasContent;
     var ta = act.ta;
     if (ta && !ta.wsc && ta.style) {
       if (act.growPending) return;
@@ -515,7 +515,7 @@
       var self = this;
       this._win.requestAnimationFrame(function () {
         act.growPending = false;
-        if (self._active !== act || !isConnectedNode(self._doc, ta)) return;
+        if (self._active !== act || act.composing || !isConnectedNode(self._doc, ta)) return;
         ta.style.height = "auto";
         var sh = ta.scrollHeight || 0;
         ta.style.height = (sh > 38 ? Math.min(sh, 220) : 38) + "px";
@@ -582,7 +582,11 @@
     var hasContent = state.text.trim().length > 0 || state.hasAttachments;
     var prevEntry = store && typeof store.get === "function" ? store.get(act.key) : null;
     var prevText = prevEntry ? String(prevEntry.text || "") : "";
-    var changed = prevText !== state.text || (!!prevEntry !== hasContent);
+    var changed = prevText !== state.text || (!!prevEntry !== hasContent) ||
+      !!(prevEntry && prevEntry.voiceInput) !== state.voiceInput ||
+      JSON.stringify(prevEntry && prevEntry.capsules || []) !== JSON.stringify(state.capsules) ||
+      JSON.stringify(prevEntry && prevEntry.mentions || []) !== JSON.stringify(state.mentions);
+    if (!changed && !forceNotify && !act.pendingPreview) return;
     var bars = this._barsByTopic.get(act.topic);
     if (!bars) { bars = new Set(); this._barsByTopic.set(act.topic, bars); }
     bars.add(act.bar);
@@ -594,7 +598,7 @@
     if (store) {
       act.syncFromStore = true;
       try {
-        if (hasContent) {
+        if (changed && hasContent) {
           store.set(act.key, {
             kind: "topic",
             topic: act.topic,
@@ -603,19 +607,20 @@
             mentions: state.mentions,
             voiceInput: state.voiceInput
           });
-        } else {
+        } else if (changed) {
           store.delete(act.key);
         }
         var scopes = new Set();
         bars.forEach(function (bar) { scopes.add(bar.closest("section.topic") || bar); });
-        if (typeof store.syncPills === "function") {
+        if (!act.composing && typeof store.syncPills === "function") {
           scopes.forEach(function (scope) { store.syncPills(scope); });
         }
       } finally {
         act.syncFromStore = false;
       }
     }
-    bars.forEach(function (bar) { self._syncBarPreview(bar); });
+    act.pendingPreview = act.composing;
+    if (!act.composing) bars.forEach(function (bar) { self._syncBarPreview(bar); });
     if (changed || forceNotify) {
       this._emitNoteChange(act.bar, act.key, act.topic, reason || "input");
     }
@@ -796,7 +801,10 @@
     dom.ta.value = initialVal;
 
     var self = this;
-    function onEditorInput() {
+    var handledInputs = new WeakSet();
+    function onEditorInput(e) {
+      if (e && handledInputs.has(e)) return;
+      if (e) handledInputs.add(e);
       if (self._active !== act || act.syncFromStore) return;
       act.pendingVoiceCommit = false;
       var voiceCleared = false;

@@ -15,7 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
-	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -74,9 +73,9 @@ func queueCompactionSlot(t *testing.T, runner *Runner, reg *wscred.AccountSlotRe
 	return rev
 }
 
-func TestCompactionSlotWSWorkerNativeFirstBoundary(t *testing.T) {
+func TestWSRotationCommitsPendingAccountSlot(t *testing.T) {
 	for _, pending := range []bool{false, true} {
-		name := "ordinary_native_first"
+		name := "ordinary_rotates_without_slot_change"
 		if pending {
 			name = "authenticated_pending_forces_rotation"
 		}
@@ -94,13 +93,19 @@ func TestCompactionSlotWSWorkerNativeFirstBoundary(t *testing.T) {
 			}
 			h.holders.out(holder, resultLine())
 			if !pending {
-				eventually(t, "ordinary native command", func() bool { return slices.Contains(h.userInputs(holder), "/compact") })
-				h.holders.out(holder, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":4193}}`, resultLine())
-				eventually(t, "ordinary continuation on original process", func() bool {
-					return strings.Contains(strings.Join(h.userInputs(holder), "\n"), "Continue the work that was pending.")
+				eventually(t, "ordinary rotation and continuation", func() bool {
+					rec := h.record(id)
+					return rec.HolderID != "" && rec.HolderID != holder && rec.AccountSlotID == "" &&
+						strings.Contains(strings.Join(h.userInputs(rec.HolderID), "\n"), "Continue the work that was pending.")
 				})
-				if h.holder(id) != holder || h.record(id).AccountSlotID != "" {
-					t.Fatal("ordinary native-first compaction replaced the process or changed the slot")
+				if slices.Contains(h.userInputs(holder), "/compact") {
+					t.Fatal("ordinary ws-managed worker used native compaction instead of rotating")
+				}
+				if got := h.holders.spawned(h.holder(id)).Env["CLAUDE_CONFIG_DIR"]; got == filepath.Clean(slotDir) {
+					t.Fatalf("ordinary rotation switched to unqueued slot %q", got)
+				}
+				if h.record(id).WSKey != key {
+					t.Fatal("ordinary rotation changed hosted authority")
 				}
 				return
 			}
@@ -123,11 +128,11 @@ func TestCompactionSlotWSWorkerNativeFirstBoundary(t *testing.T) {
 	}
 }
 
-func TestCompactionSlotNativeFailureConsumesLatePending(t *testing.T) {
+func TestCompactionSlotLatePendingBeforeIdleRotation(t *testing.T) {
 	for _, authenticated := range []bool{true, false} {
 		name := "authenticated"
 		if !authenticated {
-			name = "credentials_revoked_before_fallback"
+			name = "credentials_revoked_before_rotation"
 		}
 		t.Run(name, func(t *testing.T) {
 			reg, slotDir := compactionSlotRegistry(t, BackendClaude)
@@ -141,14 +146,7 @@ func TestCompactionSlotNativeFailureConsumesLatePending(t *testing.T) {
 			if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
 				t.Fatalf("Compact = %+v", res)
 			}
-			h.holders.out(holder, resultLine())
-			eventually(t, "native command before any pending slot", func() bool { return slices.Contains(h.userInputs(holder), "/compact") })
 			c := h.runner.conv(id)
-			c.do(func() {
-				if c.compactNativeFallback == nil || !c.compactCommand || c.rec.PendingAccountSlotID != "" {
-					t.Errorf("expected active native-first command without a pending slot")
-				}
-			})
 			rev := queueCompactionSlot(t, h.runner, reg, BackendClaude)
 			assertRevisionFailoverSlot(t, c, wscred.DefaultAccountSlotID, "slot-next", rev)
 			if !authenticated {
@@ -156,37 +154,38 @@ func TestCompactionSlotNativeFailureConsumesLatePending(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			c.do(func() {
-				c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "native compact failed"}})
-			})
-			eventually(t, "fallback replacement and continuation", func() bool {
+			h.holders.out(holder, resultLine())
+			eventually(t, "rotation replacement and continuation", func() bool {
 				rec := h.record(id)
 				return rec.HolderID != "" && rec.HolderID != holder &&
 					strings.Contains(strings.Join(h.userInputs(rec.HolderID), "\n"), "Continue the work that was pending.")
 			})
+			if slices.Contains(h.userInputs(holder), "/compact") {
+				t.Fatal("ws-managed worker sent native /compact before rotating")
+			}
 			next := h.holder(id)
 			continuation := strings.Join(h.userInputs(next), "\n")
 			if !strings.Contains(continuation, `<compaction-checkpoint role="worker">`) || !strings.Contains(continuation, "initial slot work") {
-				t.Fatalf("fallback lost the worker checkpoint: %s", continuation)
+				t.Fatalf("rotation lost the worker checkpoint: %s", continuation)
 			}
 			if authenticated {
 				assertRevisionFailoverSlot(t, c, "slot-next", "", rev)
 				if got := h.holders.spawned(next).Env["CLAUDE_CONFIG_DIR"]; got != filepath.Clean(slotDir) {
-					t.Fatalf("fallback auth home = %q, want %q", got, slotDir)
+					t.Fatalf("rotation auth home = %q, want %q", got, slotDir)
 				}
 				authAfter, err := os.ReadFile(authPath)
 				if err != nil || string(authAfter) != string(authBefore) {
-					t.Fatalf("target credentials changed during fallback: %v", err)
+					t.Fatalf("target credentials changed during rotation: %v", err)
 				}
 			} else {
 				assertRevisionFailoverSlot(t, c, wscred.DefaultAccountSlotID, "slot-next", rev)
 				if h.holders.spawned(next).Env["CLAUDE_CONFIG_DIR"] == filepath.Clean(slotDir) {
-					t.Fatal("fallback launched with revoked credentials")
+					t.Fatal("rotation launched with revoked credentials")
 				}
 			}
 			c.do(func() {
-				if c.compactNativeFallback != nil || c.compactPending != nil || c.compactCommand || c.rec.WSKey != key {
-					t.Errorf("fallback did not settle with original authority")
+				if c.compactPending != nil || c.compactCommand || c.rec.WSKey != key {
+					t.Errorf("rotation did not settle with original authority")
 				}
 			})
 		})

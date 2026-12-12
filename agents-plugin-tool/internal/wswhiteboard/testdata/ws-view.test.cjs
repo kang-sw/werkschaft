@@ -590,14 +590,42 @@ test('ws-view.css defines Option A attached folder tabs, compact overflow rules 
   assert.match(rail.body, /overflow-x:\s*auto/);
   assert.match(rail.body, /scrollbar-width:\s*none/);
 
+  const attachedRail = rules.find(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs');
+  assert.ok(attachedRail, 'attached tab rail rule exists');
+  assert.doesNotMatch(attachedRail.body, /box-shadow\s*:/);
+
+  const attachedActiveIdx = rules.findIndex(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab[data-ws-active="true"]');
+  assert.notEqual(attachedActiveIdx, -1, 'attached active tab rule exists');
+  assert.match(rules[attachedActiveIdx].body, /box-shadow:\s*none/);
+
+  const standaloneFocus = rules.find(r => r.selector === '.wsv-tab:focus-visible');
+  assert.ok(standaloneFocus, 'standalone tab focus-visible rule exists');
+  assert.match(standaloneFocus.body, /outline:\s*2px solid var\(--wb-primary\)/);
+
+  const attachedFocusIdx = rules.findIndex(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab:focus-visible');
+  assert.notEqual(attachedFocusIdx, -1, 'attached tab focus-visible rule exists');
+  assert.ok(attachedFocusIdx > attachedActiveIdx, 'attached tab :focus-visible follows active tab box-shadow: none in cascade order');
+  assert.match(rules[attachedFocusIdx].body, /outline:\s*none/);
+  assert.match(rules[attachedFocusIdx].body, /box-shadow:\s*inset 0 2px 0 0 var\(--wb-primary\),\s*inset 2px 0 0 0 var\(--wb-primary\),\s*inset -2px 0 0 0 var\(--wb-primary\)/);
+
   const attachedActiveBefore = rules.find(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab[data-ws-active="true"]::before');
   assert.ok(attachedActiveBefore, 'active tab accent bar pseudo-element exists');
   assert.match(attachedActiveBefore.body, /background:\s*var\(--wb-primary\)/);
 
   const panel = rules.find(r => r.selector === '.wsv-tab-panel');
   assert.ok(panel, 'attached tab panel rule exists');
+  assert.match(panel.body, /padding:\s*18px 18px 20px/);
   assert.match(panel.body, /background:\s*var\(--wsv-tab-surface\)/);
   assert.match(panel.body, /border-radius:\s*0 0 12px 12px/);
+
+  const inPanelStep = rules.find(r => r.selector === '.wsv-tab-panel .wsv-step:not(.pdg-b)');
+  assert.ok(inPanelStep, 'in-panel step card geometry rule exists');
+  assert.match(inPanelStep.body, /padding:\s*12px 14px/);
+  assert.match(inPanelStep.body, /border-radius:\s*10px/);
+
+  const baseBeatSection = rules.find(r => r.selector === '.wsv-beat-section');
+  assert.ok(baseBeatSection, 'base beat section rule exists');
+  assert.doesNotMatch(baseBeatSection.body, /padding\s*:|border-radius\s*:|background\s*:/);
 
   // Compact <=440px overrides must appear after all base attached-tab rules so equal-specificity padding/gap win cascade order.
   const compactHeaderRe = /@container wsv \(max-width:\s*440px\)\s*\{/g;

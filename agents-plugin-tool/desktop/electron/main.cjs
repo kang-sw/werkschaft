@@ -613,6 +613,7 @@ async function start() {
     runtime = new runtimeModule.RuntimeManager({
       paths, resourcesDir, apiVersion: identity.SHELL_API_VERSION, shellVersion: app.getVersion(),
       homedir: os.homedir(), log, logPath: log.path,
+      serviceFetch: (daemon, body) => daemon.runtimeFetch(body),
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
     });
   }

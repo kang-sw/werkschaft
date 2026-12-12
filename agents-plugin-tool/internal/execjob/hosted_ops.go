@@ -47,7 +47,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	j.stopAttempt = a
 	if terminal {
 		h.mu.Unlock()
-		return h.finishStopAttempt(j, a, h.fenceStoppedLock(j))
+		return h.finishStopAttempt(j, a, h.fenceStoppedLockHUD(j))
 	}
 	if !j.stopping {
 		j.stopIntent = byUser
@@ -74,14 +74,30 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		h.runningChanged()
 		h.save(j, row, rev)
 		if holder != "" {
-			return h.finishStopAttempt(j, a, errors.Join(h.retireHolder(j, holder), h.fenceStoppedLock(j)))
+			return h.finishStopAttempt(j, a, errors.Join(h.retireHolder(j, holder), h.fenceStoppedLockHUD(j)))
 		}
 		return h.finishStopAttempt(j, a, nil)
 	}
 	h.mu.Unlock()
 	err := h.stopHolderOf(j)
-	err = errors.Join(err, h.fenceStoppedLock(j))
+	err = errors.Join(err, h.fenceStoppedLockHUD(j))
 	return h.finishStopAttempt(j, a, err)
+}
+
+// fenceStoppedLockHUD preserves the cleanup action while publishing a changed
+// diagnostic even when the terminal state itself did not change.
+func (h *Hosted) fenceStoppedLockHUD(j *hostedJob) error {
+	h.mu.Lock()
+	beforeError, beforeNotice := j.row.Error, j.row.LockNotice
+	h.mu.Unlock()
+	err := h.fenceStoppedLock(j)
+	h.mu.Lock()
+	changed := beforeError != j.row.Error || beforeNotice != j.row.LockNotice
+	h.mu.Unlock()
+	if changed {
+		h.hudChanged()
+	}
+	return err
 }
 
 // finishStopAttempt publishes one outcome for holder termination and domain
@@ -445,8 +461,8 @@ func (h *Hosted) owned(owner, id string) (*hostedJob, error) {
 	defer h.mu.Unlock()
 	key := strings.TrimSpace(id)
 	j := h.jobs[key]
-	if j == nil && owner != "" && h.evicted[key] == owner {
-		return nil, fmt.Errorf("%w: %s", ErrExecEvicted, id)
+	if j == nil && owner != "" && h.evicted[key].owner == owner {
+		return nil, fmt.Errorf("%w: %s (%s)", ErrExecEvicted, id, h.evicted[key].reason)
 	}
 	if j == nil || owner == "" || j.row.Owner != owner {
 		return nil, fmt.Errorf("%w: %s", ErrExecNotFound, id)
@@ -657,7 +673,7 @@ func (h *Hosted) FenceRootAs(root, reason string) (unfence func(), err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if n := h.liveInLocked(forms); n > 0 {
-		return nil, fmt.Errorf("%d exec job(s) still run in it; stop them with exec.stop (exec.list shows them), or let them finish, first", n)
+		return nil, fmt.Errorf("%d exec job(s) still run in it; exec.list and exec.stop must be used in each owning conversation; have each owning conversation stop its jobs (for a child-owned job, ask the child), or let them finish, first", n)
 	}
 	if h.rootFences == nil {
 		h.rootFences = map[string]*rootFence{}
