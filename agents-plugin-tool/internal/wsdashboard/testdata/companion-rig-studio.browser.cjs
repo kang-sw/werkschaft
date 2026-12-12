@@ -71,7 +71,7 @@ async function saveShot(page, name) {
   await page.screenshot({ path: path.join(shots, name + '.png') });
 }
 
-(async () => {
+if (process.argv[3] !== '--camera-responder') (async () => {
   const browser = await chromium.launch({
     headless: true,
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
@@ -317,3 +317,128 @@ async function saveShot(page, name) {
     console.log(JSON.stringify({ ok: true, vrm1Pixels: studioPx.lit, vrm0Pixels: vrm0Px.lit }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+if (process.argv[3] === '--camera-responder') {
+// Secondary capture registration against the real standalone Studio page and
+// dashboard bundle, with only the preload's collection half mocked.
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const base = process.argv[2];
+
+function host(mode) {
+  if (window !== window.top) return;
+  window.__captureCalls = 0;
+  window.__collect = null;
+  if (mode === 'browser') return;
+  window.werkschaftSecondary = true;
+  if (mode === 'older') { window.wsWindowCamera = {}; return; }
+  window.wsWindowCamera = {
+    onCollect(fn) {
+      window.__captureCalls++;
+      window.__collect = fn;
+      return () => { if (window.__collect === fn) window.__collect = null; };
+    }
+  };
+  if (mode === 'main') window.wsWindowCamera.list = () => Promise.resolve([]);
+}
+
+function stagedDOM() {
+  const box = document.createElement('section');
+  box.id = 'staged';
+  box.style.cssText = 'position:fixed;left:8px;top:100px;width:250px;height:400px;z-index:99999;background:white;color:black;font:14px/20px sans-serif';
+  box.innerHTML = '<div id="public-label">Before freeze</div>' +
+    '<div hidden>forbidden-hidden</div><div id="transparent-fixture">forbidden-transparent</div>' +
+    '<div data-ws-dom-exclude="1">forbidden-private</div><div data-daemon-confirm>forbidden-confirm</div>' +
+    '<div data-camera-chrome="">forbidden-chrome</div>' +
+    '<div contenteditable>forbidden-edit</div><div role="textbox">forbidden-role</div>' +
+    '<input value="forbidden-value"><input type="password" value="forbidden-password">' +
+    '<textarea>forbidden-textarea</textarea><select><option>forbidden-option</option></select>' +
+    '<div id="access-token">forbidden-sensitive</div><div>Bearer abcdefghijklmnop</div>' +
+    '<a href="/?token=forbidden-url">Safe link</a>';
+  document.body.prepend(box);
+  // Studio disallows inline style attributes under its nonce CSP. Set the
+  // opacity through CSSOM so this fixture is actually invisible there too.
+  box.querySelector('#transparent-fixture').style.opacity = '0';
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    for (const [name, route, mode, missing] of [
+      ['studio', '/companion/studio?pack=missing-camera-fixture', 'secondary', false],
+      ['dashboard', '/s/livesession', 'secondary', false],
+      ['browser', '/companion/studio?pack=missing-camera-fixture', 'browser', false],
+      ['older', '/companion/studio?pack=missing-camera-fixture', 'older', false],
+      ['main', '/companion/studio?pack=missing-camera-fixture', 'main', false],
+      ['missing', '/companion/studio?pack=missing-camera-fixture', 'secondary', true],
+    ]) {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page = await ctx.newPage();
+      const requests = [], errors = [];
+      page.on('request', r => { if (r.frame() === page.mainFrame() && /preview-region-capture-[a-f0-9]+\.mjs/.test(r.url())) requests.push(r.url()); });
+      page.on('pageerror', e => errors.push(e.message));
+      await page.addInitScript(host, mode);
+      if (missing) {
+        await page.route('**/companion/studio?*', async r => {
+          const response = await r.fetch();
+          // Simulate a source-only build without changing baseline files.
+          const body = (await response.text()).replace(/ data-preview-region-module="[^"]*"/, '');
+          await r.fulfill({ response, body });
+        });
+      }
+      // Dashboard pages retain live streams; registration is the readiness barrier.
+      const response = await page.goto(base + route, { waitUntil: 'load' });
+      assert.equal(response.status(), 200, name);
+      if (name === 'studio' || name === 'dashboard') {
+        await page.waitForFunction(() => typeof window.__collect === 'function');
+        assert.equal(requests.length, 1, name + ': one shared module');
+        await page.evaluate(stagedDOM);
+        const snapshot = await page.evaluate(() => window.__collect('secondary-test'));
+        assert(snapshot && snapshot.nodes.length > 0 && snapshot.nodes.length <= 1500, name + ': bounded snapshot');
+        assert.deepEqual(snapshot.viewport, { width: 1280, height: 800 });
+        const json = JSON.stringify(snapshot);
+        assert(json.includes('Before freeze'), name + ': staged transient DOM');
+        for (const word of ['forbidden-', 'abcdefghijklmnop', 'access-token']) {
+          assert(!json.includes(word), name + ': exclusion ' + word + ': ' + JSON.stringify(snapshot.nodes.filter(n => JSON.stringify(n).includes(word))));
+        }
+        await page.locator('#public-label').evaluate(el => { el.textContent = 'After freeze'; });
+        assert(!JSON.stringify(snapshot).includes('After freeze'), name + ': retained generation stays frozen');
+        const later = await page.evaluate(() => window.__collect('secondary-next'));
+        assert(JSON.stringify(later).includes('After freeze'), name + ': next callback collects fresh DOM');
+        assert.deepEqual(await page.evaluate(() => Object.keys(window.wsWindowCamera)), ['onCollect'], name + ': secondary authority');
+        assert.equal(await page.locator('#camera:visible,.wcam-layer').count(), 0, name + ': no main camera UI');
+        assert.equal(await page.evaluate(() => window.__captureCalls), 1, name + ': one registration');
+        // The shared helper also fails closed when collection rejects and
+        // returns the bridge unsubscribe, without adding methods to it.
+        const failure = await page.evaluate(async () => {
+          const mod = await import(document.documentElement.getAttribute('data-preview-region-module'));
+          let callback, bounds, removed = false;
+          const off = mod.registerCaptureResponder(document, {
+            onCollect(fn) { callback = fn; return () => { removed = true; }; }
+          }, async (_doc, guards) => {
+            bounds = { nodes: guards.maxNodes, remaining: guards.deadline - performance.now() };
+            throw new Error('fixture failure');
+          });
+          const value = await callback('failure');
+          off();
+          return { value, removed, bounds };
+        });
+        assert.equal(failure.value, null, name + ': collection failure');
+        assert.equal(failure.removed, true, name + ': disposal');
+        assert.equal(failure.bounds.nodes, 1500, name + ': node limit');
+        assert(failure.bounds.remaining > 0 && failure.bounds.remaining <= 750, name + ': deadline');
+      } else if (missing) {
+        assert.equal(requests.length, 0, 'missing module: no import');
+        assert.equal(await page.evaluate(() => window.__collect('no-module')), null);
+      } else {
+        assert.equal(requests.length, 0, name + ': no camera module startup');
+        assert.equal(await page.evaluate(() => window.__captureCalls), 0, name + ': no registration');
+      }
+      assert.deepEqual(errors, [], name + ': page errors');
+      console.log('PASS secondary responder ' + name);
+      await ctx.close();
+    }
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });
+
+}

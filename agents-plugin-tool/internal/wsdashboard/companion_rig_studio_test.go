@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html/template"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -221,6 +222,10 @@ func TestCompanionRigStudioAuthorBoot(t *testing.T) {
 	for _, name := range companionRigStudioScriptFiles {
 		writeAsset(name, []byte("// test script"))
 	}
+	// The standalone page now advertises the same capture module as the dashboard.
+	if err := writeLiveAsset(t, filepath.Join(src, devAssetDir, generatedAssetDir, previewRegionModule), []byte("export function registerCaptureResponder() {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var expected []string
 	groups := map[string]bool{}
 	for ref := range companionClipV2Std() {
@@ -339,5 +344,86 @@ func TestCompanionRigStudioAudioDuckRelay(t *testing.T) {
 	}
 	if !strings.Contains(html, string(script)) {
 		t.Fatal("studio must inline the native voice host relay")
+	}
+}
+
+// The capture module belongs to the page's asset snapshot and remains optional
+// in source-only builds. Studio keeps its existing nonce and CSP.
+func TestCompanionRigStudioCaptureResponder(t *testing.T) {
+	src := rigStudioAuthorDevRoot(t)
+	for _, name := range append([]string{"companion-rig-studio.tmpl", "dashboard-companion-rig-studio.css", "dashboard-companion-rig-studio-author.css", "dashboard-companion-rig-studio-layout.css", "dashboard-companion-rig-studio-markup.css", "dashboard-titlebar.css"}, companionRigStudioScriptFiles...) {
+		body := []byte("/* fixture */")
+		if name == "companion-rig-studio.tmpl" {
+			var err error
+			body, err = companionRigStudioTmplFS.ReadFile("assets/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(src, devAssetDir, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRigStudioAuthorModule(t, src, "export const fixture = true;")
+	for _, modulePresent := range []bool{false, true} {
+		if modulePresent {
+			if err := writeLiveAsset(t, filepath.Join(src, devAssetDir, generatedAssetDir, previewRegionModule), []byte("export function registerCaptureResponder() {}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		snap := wsdevassets.Current()
+		html, nonce, err := renderCompanionRigStudioPageFor(snap, companionRigStudioBoot{Lang: "en"})
+		if _, embeddedErr := generatedFS.ReadFile("assets/generated/" + previewRegionModule); !modulePresent && embeddedErr == nil {
+			if err == nil || !strings.Contains(err.Error(), previewRegionModule) {
+				t.Fatalf("missing live capture module = %v", err)
+			}
+			// The no-build template path carries no URL and still installs a
+			// null responder. Exercise it without substituting embedded files.
+			raw, readErr := companionRigStudioTmplFS.ReadFile("assets/companion-rig-studio.tmpl")
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			tmpl, parseErr := template.New("studio").Funcs(template.FuncMap{"t": func(key string, _ ...any) string { return key }}).Parse(string(raw))
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			nonce = "fixture"
+			var buf bytes.Buffer
+			if err := tmpl.Execute(&buf, companionRigStudioPageData{Nonce: nonce}); err != nil {
+				t.Fatal(err)
+			}
+			html, err = buf.String(), nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := ""
+		if modulePresent {
+			name, _, err = previewRegionAssetFor(snap)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		attr := regexp.MustCompile(`data-preview-region-module="([^"]+)"`).FindStringSubmatch(html)
+		if modulePresent {
+			if len(attr) != 2 || attr[1] != "/s/"+name {
+				t.Fatalf("capture module attribute = %v, want %q", attr, name)
+			}
+		} else if len(attr) != 0 {
+			t.Fatalf("missing module must omit its URL: %v", attr)
+		}
+		script := regexp.MustCompile(`(?s)<script nonce="` + nonce + `">\s*\(function \(\) \{\s*var cam = window.wsWindowCamera;.*?</script>`).FindString(html)
+		if script == "" || !strings.Contains(script, "mod.registerCaptureResponder(document, cam)") {
+			t.Fatal("missing nonce-bound shared responder registration")
+		}
+		if !strings.Contains(script, "Promise.resolve(null)") {
+			t.Fatal("missing image-only fallback")
+		}
+		if strings.Contains(html, "dcExecute") || strings.Contains(html, `id="camera"`) {
+			t.Fatal("Studio gained dashboard-control or main camera UI")
+		}
+		if got := companionRigStudioCSP(nonce); strings.Contains(got, "unsafe-") || !strings.Contains(got, "script-src 'nonce-"+nonce+"' 'self';") {
+			t.Fatalf("Studio CSP widened: %s", got)
+		}
 	}
 }

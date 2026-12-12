@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{.Lang}}" data-mode="rig-studio" data-ws-overlay-sandbox="/overlay-sandbox" data-lang="{{.Lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}>
+<html lang="{{.Lang}}" data-mode="rig-studio"{{with .PreviewRegionModuleURL}} data-preview-region-module="{{.}}"{{end}} data-ws-overlay-sandbox="/overlay-sandbox" data-lang="{{.Lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}>
 <head>
 <meta name="ws-unified-titlebar" content="1"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -425,6 +425,17 @@
   </div>
 </div>
 
+<script nonce="{{.Nonce}}">
+(function () {
+  var cam = window.wsWindowCamera;
+  if (window !== window.top || !cam || typeof cam.onCollect !== "function" || typeof cam.list === "function") return;
+  var url = document.documentElement.getAttribute("data-preview-region-module");
+  if (!url) { cam.onCollect(function () { return Promise.resolve(null); }); return; }
+  import(url).then(function (mod) {
+    mod.registerCaptureResponder(document, cam);
+  }).catch(function () { /* The host keeps its image-only fallback. */ });
+})();
+</script>
 <script nonce="{{.Nonce}}">window.WsRigStudioBoot = {{.BootJSON}};</script>
 <script nonce="{{.Nonce}}">{{.I18nJS}}</script>
 <script nonce="{{.Nonce}}">{{.StudioJS}}</script>

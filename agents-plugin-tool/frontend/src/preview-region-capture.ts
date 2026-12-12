@@ -7,7 +7,7 @@ export type Lineage = { chain: string[]; target: string; text: string };
 export {
   CAPTURE_CONTEXT_CAP, CAPTURE_WINDOW_CAP, CHROME_SELECTOR, COLLECT_DEADLINE_MS, CONTEXT_MAX_HITS, CONTEXT_MAX_NODES,
   cameraAvailability, collectFrozenDOM, decodePng, freezeShortcut, isCaptureResponder, isWindowCamera, mountShellCamera, newCaptureId,
-  openFrozenOverlay, regionContext, validFrozen, validSize, validSnapshot,
+  openFrozenOverlay, registerCaptureResponder, regionContext, validFrozen, validSize, validSnapshot,
 } from "./lib/window-camera.ts";
 export type {
   CameraAvailability, CameraPin, CameraState, CaptureSpec, CollectGuards, FrozenDelivery, FrozenOverlay, ShellCamera, ShellCameraHost,

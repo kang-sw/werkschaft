@@ -81,16 +81,17 @@ type companionRigStudioBoot struct {
 }
 
 type companionRigStudioPageData struct {
-	Lang         string
-	Theme        string
-	Nonce        string
-	Title        string
-	TitlebarLogo template.HTML
-	CSS          template.CSS
-	BootJSON     template.JS
-	I18nJS       template.JS
-	StudioJS     template.JS
-	ViewerSprite template.HTML
+	Lang                   string
+	Theme                  string
+	Nonce                  string
+	Title                  string
+	TitlebarLogo           template.HTML
+	CSS                    template.CSS
+	BootJSON               template.JS
+	I18nJS                 template.JS
+	StudioJS               template.JS
+	ViewerSprite           template.HTML
+	PreviewRegionModuleURL string
 }
 
 func readCompanionRigStudioAsset(name string) ([]byte, error) {
@@ -195,6 +196,14 @@ func renderCompanionRigStudioPageFor(snap *wsdevassets.Snapshot, boot companionR
 	if authorName != "" {
 		authorURL = "/s/" + authorName
 	}
+	previewRegionName, _, err := previewRegionAssetFor(snap)
+	if err != nil {
+		return "", "", err
+	}
+	previewRegionURL := ""
+	if previewRegionName != "" {
+		previewRegionURL = "/s/" + previewRegionName
+	}
 	boot.AuthorURL = authorURL
 	boot.StdRefs = companionRigStudioStdRefs()
 	boot.RuntimeURL = "/s/" + runtimeName
@@ -216,16 +225,17 @@ func renderCompanionRigStudioPageFor(snap *wsdevassets.Snapshot, boot companionR
 
 	logo, _ := dashboardFS.ReadFile("assets/brand/werkschaft-light.svg")
 	data := companionRigStudioPageData{
-		ViewerSprite: viewerAssets.Sprite,
-		TitlebarLogo: desktopTitlebarLogo(string(logo)),
-		Lang:         lang,
-		Theme:        theme,
-		Nonce:        nonce,
-		Title:        wsi18n.T(lang, "js.companion.rig_studio.page_title"),
-		CSS:          template.CSS(cssBytes),
-		BootJSON:     template.JS(bootBytes),
-		I18nJS:       wsi18n.SubsetScriptKeys(lang, "js.companion.rig_studio.", "js.toast.copied"),
-		StudioJS:     template.JS(jsBuf.String()),
+		ViewerSprite:           viewerAssets.Sprite,
+		PreviewRegionModuleURL: previewRegionURL,
+		TitlebarLogo:           desktopTitlebarLogo(string(logo)),
+		Lang:                   lang,
+		Theme:                  theme,
+		Nonce:                  nonce,
+		Title:                  wsi18n.T(lang, "js.companion.rig_studio.page_title"),
+		CSS:                    template.CSS(cssBytes),
+		BootJSON:               template.JS(bootBytes),
+		I18nJS:                 wsi18n.SubsetScriptKeys(lang, "js.companion.rig_studio.", "js.toast.copied"),
+		StudioJS:               template.JS(jsBuf.String()),
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {

@@ -3,7 +3,7 @@ import {
 } from "../preview-region-capture.ts";
 import type { Handle, Rect, Size } from "../preview-region-capture.ts";
 import type {
-  CaptureContext, CaptureEvent, CaptureTarget, FrozenDOM, FrozenWindow, WindowCamera, WindowSource,
+  CaptureContext, CaptureEvent, CaptureResponder, CaptureTarget, FrozenDOM, FrozenWindow, WindowCamera, WindowSource,
 } from "./window-capture-contract.ts";
 
 import { CHROME_SELECTOR, COLLECT_DEADLINE_MS, CONTEXT_MAX_NODES, collectFrozenDOM, regionContext, validSize, validSnapshot } from "./capture-context.ts";
@@ -40,6 +40,25 @@ export function isCaptureResponder(raw: unknown): boolean {
   if (typeof raw !== "object" || raw === null) return false;
   const o = raw as Record<string, unknown>;
   return typeof o.onCollect === "function" && typeof o.list !== "function";
+}
+
+// Secondary pages share one bounded responder without the shell controller or
+// daemon-control bridge. The default collector already excludes form values,
+// sensitive text, hidden content and camera chrome. No session frame is active
+// in a standalone page; dashboard callers supply their existing guarded collector.
+export function registerCaptureResponder(
+  doc: Document, camera: unknown,
+  collect: (doc: Document, guards: CollectGuards) => Promise<FrozenDOM | null> = (target, guards) =>
+    collectFrozenDOM(target, { ...guards, exclude: (el) => el.matches("iframe.sframe") }),
+): () => void {
+  if (!isCaptureResponder(camera)) return () => {};
+  return (camera as CaptureResponder).onCollect(async () => {
+    try {
+      return await collect(doc, { deadline: performance.now() + COLLECT_DEADLINE_MS, maxNodes: CONTEXT_MAX_NODES });
+    } catch {
+      return null;
+    }
+  });
 }
 
 // cameraAvailability: "ready" when the host declares capture.window.v1 and

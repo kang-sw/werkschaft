@@ -816,11 +816,8 @@
   (function () {
     var cam = window.wsWindowCamera, url = root.getAttribute("data-preview-region-module");
     if (framed || !cam || typeof cam.onCollect !== "function" || typeof cam.list === "function") return;
-    cam.onCollect(function () {
-      if (!url) return Promise.resolve(null);
-      var deadline = performance.now() + 750;
-      return import(url).then(function (mod) {
-        return dcCollectCamera(mod, doc, { deadline: deadline, maxNodes: mod.CONTEXT_MAX_NODES });
-      }).catch(function () { return null; });
-    });
+    if (!url) { cam.onCollect(function () { return Promise.resolve(null); }); return; }
+    import(url).then(function (mod) {
+      mod.registerCaptureResponder(doc, cam, function (target, guards) { return dcCollectCamera(mod, target, guards); });
+    }).catch(function () { /* The host keeps its image-only fallback. */ });
   })();
