@@ -95,8 +95,9 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 		WorkerHTTPMCP:       true,
 		WorkerAutoApprove:   true,
 		Lifecycle: LifecyclePolicy{
-			FileWriteTools:           true,
-			ComposedLeadInstructions: true,
+			FileWriteTools:              true,
+			ResumeReappliesInstructions: false, // ACP session/resume _meta instruction replacement is unproven.
+			ComposedLeadInstructions:    true,
 			// No stdio fallback: an agy lead has no ws-mcp without the route.
 			LeadHTTPMCP:               true,
 			TurnActivity:              true,

@@ -471,6 +471,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	instance         string            // random per-runner launch identity, never a version
 	scratchRoots     map[string]string // immutable reply-id lineage; under mu
 	scratchCacheOnce sync.Once
 	scratchCacheRoot string
