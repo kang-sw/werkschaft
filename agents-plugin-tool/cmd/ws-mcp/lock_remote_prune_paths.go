@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -158,11 +159,49 @@ func remoteWorkspaceLastUse(root, project, name string, fallback time.Time) (tim
 	return info.ModTime(), nil
 }
 
+// Sizing is best effort: undercounting may evict an extra idle LRU workspace.
+// The post-deletion statfs check reports any remaining watermark shortfall.
+type remotePruneNotices struct {
+	details []error
+	count   int
+}
+
+func (n *remotePruneNotices) add(err error) {
+	if err == nil {
+		return
+	}
+	n.count++
+	if len(n.details) < 8 {
+		n.details = append(n.details, err)
+	}
+}
+func (n *remotePruneNotices) err() error {
+	details := append([]error(nil), n.details...)
+	if n.count > len(details) {
+		details = append(details, fmt.Errorf("prune sizing notice: and %d more", n.count-len(details)))
+	}
+	return errors.Join(details...)
+}
+
 func remotePruneSize(path string) (int64, error) {
 	var size int64
+	var first error
+	var skipped int
+	record := func(err error) {
+		if !errors.Is(err, fs.ErrNotExist) {
+			skipped++
+			if first == nil {
+				first = err
+			}
+		}
+	}
 	err := filepath.WalkDir(path, func(entryPath string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			record(err)
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			if d.IsDir() {
@@ -172,7 +211,11 @@ func remotePruneSize(path string) (int64, error) {
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			record(err)
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if wslockremote.IsReparsePoint(entryPath, info) {
 			if d.IsDir() {
@@ -185,7 +228,13 @@ func remotePruneSize(path string) (int64, error) {
 		}
 		return nil
 	})
-	return size, err
+	if err != nil {
+		record(err)
+	}
+	if first != nil {
+		return size, fmt.Errorf("prune sizing notice: %s: skipped %d entries/subtrees: %w", path, skipped, first)
+	}
+	return size, nil
 }
 
 func remotePruneGoCacheDirConfined(root, cacheRoot, resolvedCacheRoot, dir string) (os.FileInfo, error) {

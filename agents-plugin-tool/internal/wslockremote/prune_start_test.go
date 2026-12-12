@@ -75,3 +75,27 @@ func TestPruneStartGocacheJSONCompat(t *testing.T) {
 		t.Fatalf("%+v %v", tolerated, err)
 	}
 }
+
+func TestPruneCacheValidateStart(t *testing.T) {
+	for _, tc := range pruneCacheSubpathCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Control{Type: ControlStart, Domain: uuid.NewString(), Project: "p", WorktreeKey: "key", Lane: "lane", RemoteRoot: t.TempDir(), Argv: []string{"echo"}, PruneCacheSubpaths: tc.paths, PruneCacheMaxBytes: 123}
+			if err := ValidateStart(&s); (err != nil) != tc.bad {
+				t.Fatal(err)
+			}
+			if !tc.bad {
+				for _, p := range s.PruneCacheSubpaths {
+					if strings.HasPrefix(p, "./") || strings.HasSuffix(p, "/") || strings.Contains(p, "//") {
+						t.Fatal("not normalized", s.PruneCacheSubpaths)
+					}
+				}
+			}
+		})
+	}
+	for _, value := range []int64{-1, 0, 1, 9223372036854775807} {
+		s := Control{Type: ControlStart, Domain: uuid.NewString(), Project: "p", WorktreeKey: "key", Lane: "lane", RemoteRoot: t.TempDir(), Argv: []string{"echo"}, PruneCacheMaxBytes: value}
+		if err := ValidateStart(&s); (err != nil) != (value < 0) {
+			t.Fatal(value, err)
+		}
+	}
+}

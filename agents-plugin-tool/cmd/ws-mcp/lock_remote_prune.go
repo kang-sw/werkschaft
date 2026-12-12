@@ -36,6 +36,16 @@ type remotePruneOptions struct {
 	GocacheMaxBytes     int64
 	GocacheProtectHours int
 	RemoveFile          func(string) error
+
+	// Filesystem free-space watermark (prune_min_free_bytes; 0 disables) and
+	// idle-workspace build-cache subpath budget (prune_cache_subpaths with the
+	// profile-wide aggregate prune_cache_max_bytes; 0 or empty disables).
+	MinFreeBytes  int64
+	CacheSubpaths []string
+	CacheMaxBytes int64
+	// FreeBytes reports filesystem bytes available to this user at a path;
+	// nil uses remoteAvailableBytes. Deterministic injection for tests.
+	FreeBytes func(string) (int64, error)
 }
 
 type remotePruneCandidate struct {
@@ -45,6 +55,7 @@ type remotePruneCandidate struct {
 	bytes               int64
 	auxiliary           bool
 	staging             bool
+	cache               []remotePruneCacheEntry
 }
 
 func remotePruneLive(lockRoot string) (map[string]bool, error) {
@@ -79,27 +90,28 @@ func remotePruneLive(lockRoot string) (map[string]bool, error) {
 	return live, nil
 }
 
-func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []string, error) {
+func remotePruneCandidates(o remotePruneOptions, notices *remotePruneNotices) ([]remotePruneCandidate, []string, int64, error) {
 	projects := filepath.Join(o.Root, "Projects")
 	info, err := os.Lstat(projects)
 	if os.IsNotExist(err) {
-		return nil, nil, nil
+		return nil, nil, 0, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(projects, info) {
-		return nil, nil, fmt.Errorf("unsafe Projects directory")
+		return nil, nil, 0, fmt.Errorf("unsafe Projects directory")
 	}
 	entries, err := os.ReadDir(projects)
 	if os.IsNotExist(err) {
-		return nil, nil, nil
+		return nil, nil, 0, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	var candidates []remotePruneCandidate
 	var trash []string
+	var trashBytes int64
 	add := func(path, project, name string, aux bool) error {
 		if err := remotePruneConfined(o.Root, path); err != nil {
 			return err
@@ -115,8 +127,12 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 				return err
 			}
 		}
-		if o.MaxBytes > 0 && (!aux || c.staging) {
+		if o.MinFreeBytes > 0 || o.MaxBytes > 0 && (!aux || c.staging) {
 			c.bytes, err = remotePruneSize(path)
+			notices.add(err)
+		}
+		if !aux && o.CacheMaxBytes > 0 && len(o.CacheSubpaths) > 0 {
+			c.cache, err = remotePruneCacheEntries(o, path, notices)
 			if err != nil {
 				return err
 			}
@@ -151,13 +167,19 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 		}
 		project := filepath.Join(projects, p.Name())
 		if err := remotePruneConfined(o.Root, filepath.Join(project, ".ws-prune-trash")); err == nil {
-			trash = append(trash, filepath.Join(project, ".ws-prune-trash"))
+			dir := filepath.Join(project, ".ws-prune-trash")
+			trash = append(trash, dir)
+			if o.MinFreeBytes > 0 {
+				n, err := remotePruneSize(dir)
+				notices.add(err)
+				trashBytes = remoteSaturatingBytes(trashBytes, n)
+			}
 		} else if !os.IsNotExist(err) {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		children, err := os.ReadDir(project)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		for _, child := range children {
 			if !child.IsDir() || child.Type()&os.ModeSymlink != 0 {
@@ -166,11 +188,11 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 			path := filepath.Join(project, child.Name())
 			if child.Name() == ".ws-ephemeral" {
 				if err := remotePruneConfined(o.Root, path); err != nil {
-					return nil, nil, err
+					return nil, nil, 0, err
 				}
 				dirs, err := os.ReadDir(path)
 				if err != nil {
-					return nil, nil, err
+					return nil, nil, 0, err
 				}
 				for _, d := range dirs {
 					at := strings.LastIndex(d.Name(), "__")
@@ -178,23 +200,23 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 						continue
 					}
 					if err := add(filepath.Join(path, d.Name()), p.Name(), d.Name()[:at], true); err != nil {
-						return nil, nil, err
+						return nil, nil, 0, err
 					}
 					if err := addStaging(filepath.Join(path, d.Name()), p.Name(), d.Name()[:at]); err != nil {
-						return nil, nil, err
+						return nil, nil, 0, err
 					}
 				}
 			} else if remoteWorkspaceName(child.Name()) {
 				if err := add(path, p.Name(), child.Name(), false); err != nil {
-					return nil, nil, err
+					return nil, nil, 0, err
 				}
 				if err := addStaging(path, p.Name(), child.Name()); err != nil {
-					return nil, nil, err
+					return nil, nil, 0, err
 				}
 			}
 		}
 	}
-	return candidates, trash, nil
+	return candidates, trash, trashBytes, nil
 }
 
 // One detached process owns the hourly pass. The admission gate covers only
@@ -238,6 +260,16 @@ func remotePrune(o remotePruneOptions) error {
 	if o.GocacheProtectHours < 0 || o.GocacheProtectHours > 87600 {
 		return fmt.Errorf("invalid prune limits")
 	}
+	if err := wslockremote.ValidatePruneStorageLimits(o.MinFreeBytes, 0, o.CacheMaxBytes); err != nil {
+		return fmt.Errorf("invalid prune limits: %w", err)
+	}
+	var err error
+	if o.CacheSubpaths, err = wslockremote.ValidatePruneCacheSubpaths(o.CacheSubpaths); err != nil {
+		return fmt.Errorf("invalid prune limits: %w", err)
+	}
+	if o.FreeBytes == nil {
+		o.FreeBytes = remoteAvailableBytes
+	}
 	if o.RemoveFile == nil {
 		o.RemoveFile = os.Remove
 	}
@@ -278,13 +310,15 @@ func remotePrune(o remotePruneOptions) error {
 	if err = os.Chtimes(stamp, now, now); err != nil {
 		return err
 	}
-	wsErr := remotePruneWorkspaces(o, now)
 	goCacheErr := remotePruneGoCache(o, now)
-	return errors.Join(wsErr, goCacheErr)
+	wsErr := remotePruneWorkspaces(o, now)
+	return errors.Join(goCacheErr, wsErr)
 }
 
-func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
-	candidates, trash, err := remotePruneCandidates(o)
+func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
+	var notices remotePruneNotices
+	defer func() { result = errors.Join(result, notices.err()) }()
+	candidates, trash, reclaimable, err := remotePruneCandidates(o, &notices)
 	if err != nil {
 		return err
 	}
@@ -338,15 +372,27 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 	}
 	sort.Slice(idle, func(i, j int) bool { return idle[i].used.Before(idle[j].used) })
 	var errs []error
-	sizes := make(map[string]int64)
+	remaining := make(map[string]int64)
+	budgetWorkspace := make(map[string]bool)
 	moved := make(map[string]bool)
 	type movedWorkspace struct {
 		original, trash, id string
 	}
 	var quarantined []movedWorkspace
 	for _, c := range idle {
-		if !c.auxiliary {
-			sizes[remoteWorkspaceID(c.project, c.name)] = c.bytes
+		remaining[c.path] = c.bytes
+		budgetWorkspace[c.path] = !c.auxiliary
+	}
+	// Shared accounting for staging and idle cache-subpath trims.
+	// Paths distinguish persistent workspaces from ephemerals with the same id.
+	charge := func(parentPath string, bytes int64, reclaimed bool) {
+		freed := min(bytes, remaining[parentPath])
+		remaining[parentPath] -= freed
+		if budgetWorkspace[parentPath] {
+			total -= freed
+		}
+		if reclaimed {
+			reclaimable = remoteSaturatingBytes(reclaimable, bytes)
 		}
 	}
 	quarantine := func(c remotePruneCandidate) {
@@ -375,15 +421,10 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 		trash = append(trash, dir)
 		id := remoteWorkspaceID(c.project, c.name)
 		quarantined = append(quarantined, movedWorkspace{c.path, destination, id})
-		if !c.auxiliary {
-			total -= sizes[id]
-			sizes[id] = 0
-		} else if c.staging {
-			// A stale staging rename frees bytes already included in its workspace.
-			// Charge that delta before the budget pass, once even if its parent moves.
-			freed := min(c.bytes, sizes[id])
-			total -= freed
-			sizes[id] -= freed
+		if c.staging {
+			charge(filepath.Dir(filepath.Dir(c.path)), c.bytes, true)
+		} else {
+			charge(c.path, remaining[c.path], true)
 		}
 	}
 	// TTL cleanup precedes budget eviction, including transfer debris that may
@@ -397,6 +438,96 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 			quarantine(c)
 		}
 	}
+	if o.CacheMaxBytes > 0 && len(o.CacheSubpaths) > 0 {
+		type idleCache struct {
+			workspace remotePruneCandidate
+			entry     remotePruneCacheEntry
+		}
+		var entries []idleCache
+		var cacheTotal int64
+		deductCache := func(bytes int64) {
+			cacheTotal -= bytes
+			if cacheTotal < 0 {
+				cacheTotal = 0
+			}
+		}
+		for _, c := range idle {
+			if c.auxiliary || moved[c.path] {
+				continue
+			}
+			for _, e := range c.cache {
+				entries = append(entries, idleCache{c, e})
+				cacheTotal = remoteSaturatingBytes(cacheTotal, e.bytes)
+			}
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			a, b := entries[i], entries[j]
+			if !a.workspace.used.Equal(b.workspace.used) {
+				return a.workspace.used.Before(b.workspace.used)
+			}
+			if a.entry.index != b.entry.index {
+				return a.entry.index < b.entry.index
+			}
+			return a.entry.path < b.entry.path
+		})
+		for _, item := range entries {
+			if cacheTotal <= o.CacheMaxBytes {
+				break
+			}
+			c, e := item.workspace, item.entry
+			if moved[c.path] {
+				continue
+			}
+			if err := remotePruneConfined(o.Root, e.path); err != nil {
+				if os.IsNotExist(err) {
+					deductCache(e.bytes)
+					charge(c.path, e.bytes, false)
+				} else {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			info, err := os.Lstat(e.path)
+			if os.IsNotExist(err) {
+				deductCache(e.bytes)
+				charge(c.path, e.bytes, false)
+				continue
+			}
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !os.SameFile(e.info, info) {
+				deductCache(e.bytes)
+				charge(c.path, e.bytes, false)
+				continue
+			}
+			dir := filepath.Join(o.Root, "Projects", c.project, ".ws-prune-trash")
+			if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+				errs = append(errs, err)
+				continue
+			}
+			if err := remotePruneConfined(o.Root, dir); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			destination := filepath.Join(dir, uuid.NewString())
+			if err := os.Rename(e.path, destination); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			quarantined = append(quarantined, movedWorkspace{e.path, destination, remoteWorkspaceID(c.project, c.name)})
+			trash = append(trash, dir)
+			charge(c.path, e.bytes, true)
+			deductCache(e.bytes)
+			// Top-level renames bump directory mtime, the legacy TTL fallback.
+			// Preserve it without creating or touching the last-use marker.
+			at := c.info.ModTime()
+			if err := os.Chtimes(c.path, at, at); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
 	if o.MaxBytes > 0 {
 		for _, c := range idle {
 			if total <= o.MaxBytes {
@@ -407,6 +538,30 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 			}
 		}
 	}
+	var avail int64
+	watermarkRead := false
+	if o.MinFreeBytes > 0 {
+		var err error
+		avail, err = o.FreeBytes(o.Root)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("prune watermark skipped: free-space query failed: %w", err))
+		} else {
+			watermarkRead = true
+			for _, c := range idle {
+				if remoteSaturatingBytes(avail, reclaimable) >= o.MinFreeBytes {
+					break
+				}
+				if !c.auxiliary {
+					quarantine(c)
+				}
+			}
+		}
+	}
+	watermarkNotice := func(available int64) {
+		if available < o.MinFreeBytes {
+			errs = append(errs, fmt.Errorf("prune watermark notice: %s available on the filesystem holding %s after pruning, below prune_min_free_bytes %s; active workspaces or data outside idle workspaces hold the remaining space", remoteHumanBytes(available), o.Root, remoteHumanBytes(o.MinFreeBytes)))
+		}
+	}
 	// Never keep starting jobs waiting for recursive deletion.
 	if err := admission.Close(); err != nil {
 		return err
@@ -415,6 +570,9 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 		o.AfterRename()
 	}
 	if len(trash) == 0 {
+		if watermarkRead {
+			watermarkNotice(avail)
+		}
 		return errors.Join(errs...)
 	}
 	// Legacy workers do not take the admission gate. Give publications that
@@ -477,6 +635,14 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 			if err := o.Remove(path); err != nil {
 				errs = append(errs, err)
 			}
+		}
+	}
+	if watermarkRead {
+		available, err := o.FreeBytes(o.Root)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("prune watermark notice: post-pruning free-space query failed: %w", err))
+		} else {
+			watermarkNotice(available)
 		}
 	}
 	return errors.Join(errs...)
