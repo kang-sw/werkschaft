@@ -13,24 +13,18 @@ function rule(source, selector) {
 test("motion state changes keep activity height and token box metrics stable", () => {
   assert.match(rule(css("dashboard-conversation.css"), ".activity"), /min-height: 22px/);
   const motion = css("dashboard-conv-motion.css");
-  for (const state of ["flash", "shake"]) {
-    const body = rule(motion, ".d-turn-tok.d-motion-tok-" + state);
-    assert.doesNotMatch(body, /(?:padding|margin|border-width|width|height|font-size)\s*:/);
-    assert.match(body, /background:/);
-  }
+  const body = rule(motion, ".au-do-child .au-tok.d-motion-tok-flash");
+  assert.doesNotMatch(body, /(?:padding|margin|border-width|width|height|font-size)\s*:/);
+  assert.match(body, /background:/);
 });
 
 test("spinner wrappers contain rotated overflow with room for the circle", () => {
   const conversation = css("dashboard-conversation.css");
-  const turn = rule(css("dashboard-conv-turns.css"), ".d-turn > summary.d-turn-sum > .row-icon.d-turn-ico");
   const system = rule(conversation, ".sysline.running .mk");
-  for (const body of [turn, system, rule(conversation, ".activity")]) {
+  for (const body of [system, rule(conversation, ".activity")]) {
     assert.match(body, /contain: layout paint/);
   }
-  // 18px leaves room for the 11px circle plus its 2px content-box borders;
-  // 16px accommodates the system spinner's 10px circle plus its 2px borders.
-  assert.match(turn, /width: 18px/);
-  assert.match(turn, /height: 18px/);
+  // The flat footer has no spinner; the live system spinner retains its box.
   assert.match(system, /min-width: 16px/);
   assert.match(system, /min-height: 16px/);
 });

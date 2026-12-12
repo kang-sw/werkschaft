@@ -668,7 +668,7 @@
         disabled: !projOk,
         label: "js.onboarding.review.watermark_mode.label",
         desc: "js.onboarding.review.watermark_mode.desc",
-        fallback: "require",
+        fallback: "nudge",
         options: [
           { value: "require", label: "js.onboarding.review.watermark.require" },
           { value: "nudge", label: "js.onboarding.review.watermark.nudge" },

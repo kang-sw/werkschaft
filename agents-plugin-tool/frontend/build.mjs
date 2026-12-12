@@ -324,26 +324,29 @@ if (args.has("--watch")) {
     if (!siteTarget) pruneStale(entries);
   }
   await esbuild.build(options);
-  if (!siteTarget) {
-    await esbuild.build(classicOptions);
-    await esbuild.build(wordNavOptions);
-    await esbuild.build(wsViewClassicOptions);
-    await esbuild.build(voiceChunkerOptions);
-    await esbuild.build(overviewAgentsOptions);
-    await esbuild.build(overlayBrokerOptions);
-    await esbuild.build(commandShortcutOptions);
-    await esbuild.build(miniFrameBridgeOptions);
-    await esbuild.build(commandModalOptions);
-    await esbuild.build(harnessBinaryPickerOptions);
-    await esbuild.build(filesSortGroupOptions);
-    await esbuild.build(hudExecBadgesOptions);
-    await esbuild.build(hudCardOptions);
-    await esbuild.build(cardScrollStoreOptions);
-    await esbuild.build(bundleBadgeOptions);
+  const secondaryBuilds = siteTarget ? [] : [
+    classicOptions,
+    wordNavOptions,
+    wsViewClassicOptions,
+    voiceChunkerOptions,
+    overviewAgentsOptions,
+    overlayBrokerOptions,
+    commandShortcutOptions,
+    miniFrameBridgeOptions,
+    commandModalOptions,
+    harnessBinaryPickerOptions,
+    filesSortGroupOptions,
+    hudExecBadgesOptions,
+    hudCardOptions,
+    cardScrollStoreOptions,
+    bundleBadgeOptions,
+  ];
+  for (const buildOptions of secondaryBuilds) {
+    await esbuild.build(buildOptions);
   }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 14)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + secondaryBuilds.length} bundle(s) in ${ms}ms`);
 }

@@ -686,3 +686,10 @@ func mustExecJSON(t *testing.T, v any) []byte {
 	}
 	return b
 }
+func TestReadOnlyLegacyShellRefusalHint(t *testing.T) {
+	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
+	got := w.worker.permissionRefusal("exec.shell", map[string]any{"command": "pwd", "shell": "sh"})
+	if !strings.Contains(got, "cmd (not legacy command)") {
+		t.Fatal(got)
+	}
+}

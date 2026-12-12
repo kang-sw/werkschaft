@@ -20,7 +20,7 @@ var catalogBuildVersion = func() string {
 
 const codeModeStateGuidance = "Persistent JSON state: `ws.local.{get,set,del,keys,clear}` (session-scoped) and `ws.global.{get,getWithRev,set,del,update,keys}` (project-scoped, CAS via `expectedRev` or `update`)."
 
-const codeModeBlobGuidance = "Raw text: pass multiline or backtick/${...} payloads as ws/do blobs and read them with ws.blob(\"KEY\"); use String.raw for short backslash-heavy strings."
+const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split larger work. Raw text: pass multiline or backtick/${...} payloads as ws/do blobs and read them with ws.blob(\"KEY\"); use String.raw for short backslash-heavy strings."
 
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 

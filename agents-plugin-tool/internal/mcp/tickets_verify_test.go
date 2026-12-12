@@ -235,6 +235,37 @@ func TestTicketsVerifyResultAppendKeepsSageReviewFresh(t *testing.T) {
 	}
 }
 
+func TestTicketsVerifyResultAndBlockedAppendKeepsSageReviewFresh(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+
+	path := "ai-docs/tickets/ready/260723-feat-result-blocked-append.md"
+	body := "---\n" +
+		"title: Result and blocked append\n" +
+		"sage-review-design: completed\n" +
+		"sage-review-completeness: completed\n" +
+		"---\n\n## Phases\n\n### Phase 1: One\n\nBody.\n"
+	mustWrite(t, root, path, body)
+	runGit(t, root, "add", "ai-docs")
+	runGit(t, root, "commit", "-m", "stamp review")
+	mustWrite(t, root, path, body+
+		"\n### Result (abc1234) - 2026-12-12\n\nLanded.\n"+
+		"\n## Blocked - pending Windows Edition (2026-12-12)\n\nWaiting.\n\n### Stop detail\n\nStill waiting.\n")
+
+	server := NewServer(root, "test")
+	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tickets.verify","arguments":{"paths":["` + path + `"]}}}` + "\n"
+	var out bytes.Buffer
+	if err := serveStdioWithSession(t, server, root, input, &out); err != nil {
+		t.Fatalf("ServeStdio returned error: %v", err)
+	}
+	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
+	text := toolText(t, byID["1"])
+	if strings.Contains(text, "sage-review-freshness") {
+		t.Fatalf("Result and operational Blocked appends produced a freshness warning: %q", text)
+	}
+}
+
 func TestGitCommitIgnoresStaleSageReviewOnUntouchedTicket(t *testing.T) {
 	useLeadProfile(t)
 	root := t.TempDir()

@@ -220,6 +220,7 @@ func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 // Counters are shared with grep's content reads. Ignore inputs are type-5
 // project files, read at most once per visited scope during an action.
 type fsWalkOptions struct {
+	denied                     func(string) bool
 	protectionErr              error
 	deadline                   time.Time
 	now                        func() time.Time

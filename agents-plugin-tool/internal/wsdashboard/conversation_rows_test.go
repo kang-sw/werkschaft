@@ -36,7 +36,11 @@ func TestConversationRowsShareNativeFrame(t *testing.T) {
 					t.Errorf("missing frame %q: %s", want, html)
 				}
 			}
-			if e.Kind != "reply" {
+			if e.Kind == "tools" {
+				if !strings.HasPrefix(html, `<div class="au-tools"`) || strings.Count(html, "<details") != 3 {
+					t.Fatalf("tools must render flat audit rows: %s", html)
+				}
+			} else if e.Kind != "reply" {
 				if strings.Count(html, "<details") != 1 || strings.Count(html, `<summary class="conv-row">`) != 1 || strings.Count(html, `class="row-chevron"`) != 1 || strings.Contains(html, " open") {
 					t.Fatalf("row is not one collapsed native disclosure: %s", html)
 				}

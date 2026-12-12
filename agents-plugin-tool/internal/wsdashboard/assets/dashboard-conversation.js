@@ -36,75 +36,9 @@
     var o = box && box.hasAttribute && box.hasAttribute("data-trimmed") ? firstEntryEl(box) : null;
     return o ? o.getAttribute("data-entry") || "" : "";
   }
-  // underFloor reports a row (its markup or node) the floor leaves out. A
-  // completed turn's summary stands at the turn's first row, under the floor
-  // when the page opened mid-turn: it comes in while the turn's closing row
-  // (data-turn-key) is at or above the floor, as the server's window keeps it
-  // (frame_window.go entryWindowStart), so the turn never loses its summary.
-  function underFloor(key, row, floor) {
-    if (!floor || key >= floor) return false;
-    var tk = typeof row === "string" ? (/^<[^>]*\sdata-turn-key="([^"]*)"/.exec(row) || [])[1] : row.getAttribute("data-turn-key");
-    return !(tk && tk >= floor);
-  }
-  // One completed turn is one summary. The server anchors a completed turn's
-  // summary (data-turn-key = the closing turn entry) at the first folded entry
-  // it can still see, so a newest window or history page that truncates the
-  // turn's head re-anchors it at a later entry. The box keeps the earliest
-  // anchor (the fullest counts) and turns every other row of the turn,
-  // including the closing .turnline footer, into a hidden absorbed marker.
-  function turnSummaryEl(box, tk, except) {
-    var all = box.querySelectorAll("[data-turn-key]");
-    for (var i = 0; i < all.length; i++) {
-      if (all[i] !== except && all[i].getAttribute("data-turn-key") === tk) return all[i];
-    }
-    return null;
-  }
-  function absorbedMarker(n, k) {
-    var m = doc.createElement("span"), at = n.getAttribute("data-at");
-    m.setAttribute("hidden", ""); m.setAttribute("data-entry", k); m.setAttribute("data-turn-absorbed", "1");
-    if (at) m.setAttribute("data-at", at);
-    return m;
-  }
-  // dedupTurn returns the node to merge for incoming n: n itself, or its
-  // absorbed marker when the box already shows the turn elsewhere. It retires
-  // a later anchor or a visible footer the incoming summary supersedes.
-  function dedupTurn(box, have, n, k) {
-    var tk = n.getAttribute("data-turn-key"), cur = have[k], foot;
-    if (tk) {
-      if (cur && cur.getAttribute("data-turn-key") === tk && cur.getAttribute("data-turn-rev") === n.getAttribute("data-turn-rev")) return n;
-      var rival = turnSummaryEl(box, tk, cur);
-      if (rival) {
-        var rk = rival.getAttribute("data-entry");
-        if (rk < k) return absorbedMarker(n, k);
-        var rm = absorbedMarker(rival, rk);
-        box.replaceChild(rm, rival); have[rk] = rm;
-      }
-      foot = have[tk];
-      if (foot && foot.matches(".turnline")) {
-        var mk = absorbedMarker(foot, tk);
-        box.replaceChild(mk, foot); have[tk] = mk;
-      } else if (foot && foot.matches(".turn-with-summary")) {
-        var fl = foot.querySelector(".turnline");
-        if (fl) fl.parentNode.removeChild(fl);
-      }
-    } else if (cur && !cur.hasAttribute("data-turn-absorbed")) {
-      return n;
-    } else if (n.matches(".turnline") && turnSummaryEl(box, k)) {
-      return absorbedMarker(n, k);
-    } else if (n.matches(".turn-with-summary") && turnSummaryEl(box, k)) {
-      var nl = n.querySelector(".turnline");
-      if (nl) nl.parentNode.removeChild(nl);
-    }
-    return n;
-  }
-  // A turn summary's data-turn-rev moves on nearly every event of a running
-  // turn, so its node is replaced often. The tool-call details inside it carry
-  // reader state the server markup cannot (the open preview with its fetched
-  // input/output, the audit rows reconciled into it, scroll position), and
-  // rebuilding them re-fires toggle, refetches the preview and collapses then
-  // regrows the row. graftLiveCalls moves each live details[data-key] of the
-  // outgoing node into the incoming one, in place of its fresh twin, after
-  // syncing the summary in place; calls new to the turn stay fresh markup.
+  // History owns rows older than the rendered window.
+  function underFloor(key, row, floor) { return !!floor && key < floor; }
+  // Keep fetched previews and reader disclosure state when a live call flushes.
   function callSummary(d) {
     var s = d.firstElementChild;
     return s && s.tagName === "SUMMARY" ? s : null;
@@ -113,7 +47,7 @@
     for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (c.classList && c.classList.contains(cls)) return c;
     return null;
   }
-  function liveCallStore() { var h = typeof doc !== "undefined" && doc ? doc : globalThis; return h._wsLiveCallStore || (h._wsLiveCallStore = { map: Object.create(null), order: [], wbSeen: Object.create(null) }); }
+  function liveCallStore() { var h = typeof doc !== "undefined" && doc ? doc : globalThis; return h._wsLiveCallStore || (h._wsLiveCallStore = { map: Object.create(null), order: [] }); }
   function liveCallStashPut(k, d) {
     if (!k || !d) return;
     var s = liveCallStore(); if (!s.map[k]) s.order.push(k); s.map[k] = d;
@@ -124,43 +58,10 @@
     if (d) { delete s.map[k]; var i = s.order.indexOf(k); if (i >= 0) s.order.splice(i, 1); }
     return d;
   }
-  // preserveTurnOpen carries an open turn onto its replacement. A running
-  // turn's fold is transient and never stored; a completed turn's is the
-  // reader's choice and stays in openState.
-  function preserveTurnOpen(n, wasOpen) {
-    if (!wasOpen || !n || n.tagName !== "DETAILS") return;
-    n.open = true; if (typeof syncTurnAria === "function") syncTurnAria(n);
-    if (n.classList && n.classList.contains("d-turn-live")) return;
-    if (typeof openState !== "undefined" && typeof openKey === "function") { var ok = openKey(n); if (ok) openState[ok] = true; }
-  }
   function flushCallDetailsUpdated(updated) { for (var i = 0; updated && i < updated.length; i++) emitAuditEvent("ws-call-details-updated", updated[i]); }
   function collectCallDetails(root, byKey) {
     var list = root && root.querySelectorAll ? root.querySelectorAll("details.au-call-details[data-key]") : [];
     for (var i = 0; i < list.length; i++) { var k = list[i].getAttribute("data-key"); if (!byKey[k]) byKey[k] = list[i]; }
-  }
-  // applyHandoffOpen runs when a finished turn replaces the live one. The
-  // completed turn starts folded whatever the live turn's fold was and
-  // never writes openState; only the calls inside are carried over. The
-  // next live turn starts with no answered whiteboard_update calls.
-  function applyHandoffOpen(store) {
-    store.wbSeen = Object.create(null);
-  }
-  // A finished whiteboard_update closes the running turn once, while no tool
-  // is executing (the live region's data-phase is not "tool"); while one is,
-  // the call stays unanswered. wbSeen holds the calls already answered, so a
-  // reader's reopen afterwards stays open.
-  function wbUpdateCall(d) {
-    var t = callSummary(d) && callSummary(d).querySelector(".au-tool");
-    return !!t && /whiteboard[_.]update$/.test(t.getAttribute("title") || t.textContent || "");
-  }
-  function wbUpdateCollapse(turn, store, busy) {
-    if (busy) return false;
-    var list = turn.querySelectorAll("details.au-call-details[data-key]"), fresh = 0;
-    for (var i = 0; i < list.length; i++) {
-      var k = list[i].getAttribute("data-key");
-      if (wbUpdateCall(list[i]) && !store.wbSeen[k]) { store.wbSeen[k] = true; fresh++; }
-    }
-    return fresh > 0;
   }
   // syncCallSummary patches the live summary to the fresh one field by
   // field: status class, icon, name, and the duration and token cells. The
@@ -209,12 +110,12 @@
     if (!fresh.length) return res;
     var byKey = Object.create(null);
     collectCallDetails(old, byKey); collectCallDetails(extra, byKey);
-    var turnCompleted = !!(n.tagName === "DETAILS" && n.hasAttribute && n.hasAttribute("data-conv-turn") && !n.classList.contains("d-turn-live"));
+    var turnCompleted = !!(n.classList.contains("au-tools") && n.hasAttribute("data-entry") && n.getAttribute("data-key") !== "tools-live");
     for (var i = 0; i < fresh.length; i++) {
       var f = fresh[i], k = f.getAttribute("data-key"), cur = byKey[k] || liveCallStashTake(k);
       if (!cur || cur === f) continue;
       delete byKey[k];
-      syncCallDetails(cur, f, updated, turnCompleted || !!(f.closest && f.closest(".d-turn:not(.d-turn-live)")));
+      syncCallDetails(cur, f, updated, turnCompleted);
       f.parentNode.replaceChild(cur, f);
       res.grafted++;
     }
@@ -240,8 +141,7 @@
     // A cached tool-call node keeps its identity even after its live turn ends.
     // Positional reconciliation must not turn it into a different keyed call.
     if (cur.hasAttribute("data-key") && fresh.hasAttribute("data-key") &&
-        cur.getAttribute("data-key") !== fresh.getAttribute("data-key") &&
-        !(cur.hasAttribute("data-conv-turn") && fresh.hasAttribute("data-conv-turn"))) {
+        cur.getAttribute("data-key") !== fresh.getAttribute("data-key")) {
       cur.parentNode.replaceChild(fresh, cur); return;
     }
     Array.from(cur.attributes).forEach(function (a) {
@@ -265,7 +165,7 @@
     unused.forEach(function (n) { n.remove(); });
   }
   function liveReplyKey(node) {
-    if (node.hasAttribute("data-conv-turn")) return "turn:" + (node.getAttribute("data-turn-key") || node.getAttribute("data-key"));
+    if (node.classList.contains("au-tools") && node.getAttribute("data-key") === "tools-live") return "tools-live";
     var seg = node.getAttribute("data-live-seg");
     if (seg !== null) return "seg:" + seg;
     if (node.classList.contains("held") && node.hasAttribute("data-entry")) return "held:" + node.getAttribute("data-entry");
@@ -323,17 +223,12 @@
     return true;
   }
   function swapConvLive(el, html) {
-    var store = liveCallStore(), updated = [], oldTurn = el.querySelector ? el.querySelector("details.d-turn-live") : null;
+    var updated = [], oldTurn = el.querySelector ? el.querySelector(".au-tools[data-key=\"tools-live\"]") : null;
     var src = typeof frag === "function" ? frag(html) : null;
     if (!src) { el.innerHTML = html; restoreOpen(el); fmtTimes(el); if (typeof sweepOutImgs === "function") sweepOutImgs(el); return; }
     var clive = src.querySelector ? src.querySelector(".clive") : null;
-    var newTurn = src.querySelector ? src.querySelector("details.d-turn-live") : null;
-    if (newTurn) {
-      if (typeof wbFoldCarryLive === "function") wbFoldCarryLive(oldTurn, newTurn);
-      graftLiveCalls(el, newTurn, updated);
-      var collapse = wbUpdateCollapse(newTurn, store, !!clive && clive.getAttribute("data-phase") === "tool");
-      if (oldTurn && oldTurn.open && !collapse) preserveTurnOpen(newTurn, true);
-    } else store.wbSeen = Object.create(null);
+    var newTurn = src.querySelector ? src.querySelector(".au-tools[data-key=\"tools-live\"]") : null;
+    if (newTurn) graftLiveCalls(el, newTurn, updated);
     if (oldTurn) {
       var leftovers = el.querySelectorAll ? el.querySelectorAll("details.au-call-details[data-key]") : [];
       for (var i = 0; i < leftovers.length; i++) {
@@ -354,29 +249,21 @@
   // marker must replace its row (and restore it when the association expires).
   function mergeEntries(box, src, changed) {
     var added = [], updated = [], liveReg = typeof region === "function" ? region("convlive") : null;
-    var liveTurn = liveReg && liveReg.querySelector ? liveReg.querySelector("details.d-turn-live") : null, store = liveCallStore();
+    var liveTurn = liveReg && liveReg.querySelector ? liveReg.querySelector(".au-tools[data-key=\"tools-live\"]") : null;
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("convo", "mergeEntries") : null;
     try {
       var have = entryKeys(box);
       Array.prototype.slice.call(src.children).forEach(function (n) {
         var k = n.getAttribute("data-entry");
         if (!k) return;
-        n = dedupTurn(box, have, n, k);
-        var old = have[k], isTurn = n.tagName === "DETAILS" && n.hasAttribute("data-conv-turn");
-        var isLiveHandoff = isTurn && !n.classList.contains("d-turn-live") && (!old || old.tagName !== "DETAILS" || !old.hasAttribute("data-conv-turn"));
+        var old = have[k], isLiveHandoff = n.classList.contains("au-tools") && n.hasAttribute("data-entry");
         if (old) {
           // Full refreshes may cross a renderer upgrade without a keyed baseline.
           // Replace a literal reply once; preserve mounted/lazy frames thereafter.
           var missingView = n.querySelector(".doc-frame") && !old.querySelector(".doc-frame");
           if (!missingView && !(changed && changed[k]) &&
-              old.getAttribute("data-mail-wake") === n.getAttribute("data-mail-wake") &&
-              old.getAttribute("data-turn-absorbed") === n.getAttribute("data-turn-absorbed") &&
-              old.getAttribute("data-turn-live-absorbed") === n.getAttribute("data-turn-live-absorbed") &&
-              old.getAttribute("data-conv-turn") === n.getAttribute("data-conv-turn") &&
-              old.getAttribute("data-turn-rev") === n.getAttribute("data-turn-rev")) return;
-          var g = graftLiveCalls(old, n, updated, isLiveHandoff ? liveTurn : null);
-          if (isTurn && old.open) preserveTurnOpen(n, true);
-          else if (isLiveHandoff && (g.grafted > 0 || (old.hasAttribute && old.hasAttribute("data-turn-live-absorbed")))) applyHandoffOpen(store);
+              old.getAttribute("data-mail-wake") === n.getAttribute("data-mail-wake")) return;
+          graftLiveCalls(old, n, updated, isLiveHandoff ? liveTurn : null);
           box.replaceChild(n, old);
         } else {
           // New entries are usually the newest (live) or the oldest (history),
@@ -389,8 +276,7 @@
             c = prev;
           }
           var nextSib = c ? c.nextSibling : box.firstChild;
-          var gNew = isLiveHandoff ? graftLiveCalls(null, n, updated, liveTurn) : { grafted: 0 };
-          if (isLiveHandoff && (gNew.grafted > 0 || (typeof convoSwapping === "number" && convoSwapping > 0 && !nextSib))) applyHandoffOpen(store);
+          if (isLiveHandoff) graftLiveCalls(null, n, updated, liveTurn);
           box.insertBefore(n, nextSib);
         }
         have[k] = n; added.push(n); restoreOpen(n); fmtTimes(n);
@@ -498,8 +384,14 @@
         next.order.forEach(function (key) {
           if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(keyedRowTake(next.rows[key], key, entryRowNode));
         });
+        // entryKeys is mutable: capture only incoming fresh keys before merging.
+        var fresh = Object.create(null);
+        Array.prototype.forEach.call(incoming.children, function (n) {
+          var k = n.getAttribute("data-entry"); if (k && !have[k]) fresh[k] = true;
+        });
         var inserted = mergeEntries(box, incoming, changed);
         inserted.forEach(sweepOutImgs); mermaid(inserted); math(inserted);
+        if (typeof convMotionSync === "function") convMotionSync("entries", inserted.filter(function (n) { return !!fresh[n.getAttribute("data-entry")]; }));
         if (pin && evictEntries(box)) histReset();
         var oldestA = firstEntryEl(box);
         emitAuditEvent("ws-entries-merged", { oldestAt: oldestA ? (oldestA.getAttribute("data-at") || "") : "", empty: !oldestA });
@@ -510,6 +402,7 @@
       if (!box || !nbox) {
         el.replaceChildren.apply(el, Array.from(src.childNodes)); restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
         var freshBox = entriesBox(), freshOld = firstEntryEl(freshBox);
+        if (typeof convMotionEngine !== "undefined" && convMotionEngine) convMotionEngine.syncEntries([freshBox], false);
         emitAuditEvent("ws-entries-merged", { oldestAt: freshOld ? (freshOld.getAttribute("data-at") || "") : "", empty: !freshOld });
         return;
       }
@@ -517,10 +410,15 @@
       if (gapped(box, nbox)) { resetEntries(box); histReset(); }
       var floor = entryFloor(box);
       if (floor) Array.prototype.slice.call(nbox.children).forEach(function (n) { var k = n.getAttribute("data-entry"); if (k && underFloor(k, n, floor)) nbox.removeChild(n); });
+      var had = entryKeys(box), fresh = Object.create(null);
+      Array.prototype.forEach.call(nbox.children, function (n) {
+        var k = n.getAttribute("data-entry"); if (k && !had[k]) fresh[k] = true;
+      });
       var added = mergeEntries(box, nbox, changed);
       added.forEach(sweepOutImgs);
       mermaid(added);
       math(added);
+      if (typeof convMotionSync === "function") convMotionSync("entries", added.filter(function (n) { return !!fresh[n.getAttribute("data-entry")]; }));
       if (pin && evictEntries(box)) histReset();
       var oldestB = firstEntryEl(box);
       emitAuditEvent("ws-entries-merged", { oldestAt: oldestB ? (oldestB.getAttribute("data-at") || "") : "", empty: !oldestB });

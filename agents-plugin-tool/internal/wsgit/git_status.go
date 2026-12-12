@@ -127,7 +127,7 @@ func (c Client) Status(ctx context.Context, root string) (StatusResult, error) {
 }
 
 func StatusArgs() []string {
-	return []string{"status", "--porcelain=v2", "--branch"}
+	return []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch"}
 }
 
 func ParseStatus(out []byte) StatusResult {

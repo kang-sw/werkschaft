@@ -492,7 +492,7 @@ test("createMiniFrameBridge drops shortcut/escape from hidden or inactive frames
   bridge.destroy();
 });
 
-test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFrameBridge", () => {
+for (const wrapped of [false, true]) test(`dashboard-mini-frame-emitter.js interoperates with flat ${wrapped ? "wrapped" : "unwrapped"} footer`, () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const emitterPath = path.resolve(here, "..", "..", "..", "internal", "wsdashboard", "assets", "dashboard-mini-frame-emitter.js");
   const emitterSource = fs.readFileSync(emitterPath, "utf8");
@@ -519,9 +519,10 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
     peer?: string;
     preview?: string;
     reason?: string;
+    hostAttrs?: Record<string, string>;
   };
   const turns: MockEntry[] = [
-    { attrs: { "data-entry": "e-old", "data-turn-key": "t-old" }, classes: new Set(["d-turn"]) },
+    { attrs: { "data-entry": "e-old", "data-conv-turn": "1" }, classes: new Set(["turnline"]) },
   ];
   const sentMails: MockEntry[] = [
     { attrs: { "data-entry": "m-old", "data-at": "2026-12-07T01:00:00Z" }, classes: new Set(["mailline", "sent"]), peer: "lead0", preview: "old digest" },
@@ -529,7 +530,7 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
 
   const wrapEntry = (e: MockEntry) => ({
     getAttribute: (k: string) => e.attrs[k] ?? null,
-    closest: () => null,
+    closest: () => e.hostAttrs ? { getAttribute: (k: string) => e.hostAttrs?.[k] ?? null } : null,
     classList: { contains: (c: string) => e.classes.has(c) },
     querySelector: (sel: string) => {
       if (sel === ".mpeer") return { textContent: e.peer ?? "" };
@@ -566,7 +567,7 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
       if (sel === "#r-entries .centries") {
         return {
           querySelectorAll: (sub: string) => {
-            if (sub.includes(".d-turn")) return turns.map(wrapEntry);
+            if (sub.includes(".turnline") && sub.includes(".turn-with-summary")) return turns.map(wrapEntry);
             if (sub.includes(".mailline.sent")) return sentMails.map(wrapEntry);
             return [];
           },
@@ -642,7 +643,9 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
 
   phase = "idle";
   turnAttr = "";
-  turns.push({ attrs: { "data-entry": "e-new", "data-turn-key": "t-new" }, classes: new Set(["d-turn"]) });
+  const footerAttrs = { "data-entry": "e-new", "data-conv-turn": "1", "data-turn-failed": "1" };
+  turns.push({ attrs: footerAttrs, classes: new Set([wrapped ? "turn-with-summary" : "turnline"]), reason: "failed call" });
+  if (wrapped) turns.push({ attrs: {}, hostAttrs: footerAttrs, classes: new Set(["turnline"]) });
   sentMails.push({ attrs: { "data-entry": "m-new", "data-at": "2026-12-07T02:10:00Z" }, classes: new Set(["mailline", "sent"]), peer: "minileadowner01", preview: "Digest summary" });
   emitter.notifyRegion("entries");
   emitter.notifyRegion("convlive");
@@ -651,8 +654,12 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
     (e): e is Extract<MiniFrameMessage, { wsMiniFrame: "turn-settled" }> => e.wsMiniFrame === "turn-settled",
   );
   assert.equal(settledEvents.length, 1);
-  assert.equal(settledEvents[0]?.turnKey, "t-new");
+  assert.equal(settledEvents[0]?.turnKey, "e-new");
   assert.equal(settledEvents[0]?.entryKey, "e-new");
+  assert.equal(settledEvents[0]?.failed, true);
+  assert.equal(settledEvents[0]?.error, "failed call");
+  emitter.notifyRegion("entries");
+  assert.equal(events.filter(e => e.wsMiniFrame === "turn-settled").length, 1, "wrapper/inner and replay dedupe");
 
   const digestEvents = events.filter(
     (e): e is Extract<MiniFrameMessage, { wsMiniFrame: "digest-sent" }> => e.wsMiniFrame === "digest-sent",
