@@ -1121,6 +1121,9 @@
     },
     "261213-bug-full-quit-successor-probe-timing": {
       "registered_at": "2026-12-12T15:12:56Z"
+    },
+    "261213-feat-exec-shell-local-timeout": {
+      "registered_at": "2026-12-12T15:36:51Z"
     }
   }
 }
