@@ -33,6 +33,7 @@ type retentionSession struct {
 	info    *sessionInfo
 	alive   bool
 	dormant bool
+	rawData bool
 	keepRAW uint64
 	keepZip segmentIdentity
 }
@@ -145,7 +146,7 @@ func (s *Store) retentionPass() {
 		}
 	}
 	// One line per episode: a continuous span above target. Rearms, sweeps
-	// and backoff passes that leave RAW above target do not repeat it.
+	// and deadline passes that leave RAW above target do not repeat it.
 	if raw, target := s.segments.rawSize(), s.limits.EffectiveRawBytes(); raw <= target {
 		s.rawCapReported = false
 	} else if !s.rawCapReported {

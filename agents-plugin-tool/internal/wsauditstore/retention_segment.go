@@ -48,6 +48,7 @@ func (s *Store) retentionRecoveryPoint(info *sessionInfo, alive bool) (retention
 		return state, nil
 	}
 	if r := info.ring; r != nil && !r.forceRotate && r.readOnly == nil {
+		state.rawData = len(r.segs) > 1 || (len(r.segs) == 1 && r.segs[0].content)
 		return state, nil
 	}
 	if s.foreign(info) {
@@ -59,6 +60,7 @@ func (s *Store) retentionRecoveryPoint(info *sessionInfo, alive bool) (retention
 	if tail == nil {
 		return state, errors.New("cannot read the recovery tail; nothing removed")
 	}
+	state.rawData = len(tail.segs) > 1 || (len(tail.segs) == 1 && tail.segs[0].content)
 	tail.retire()
 	var seqs []uint64
 	for _, seg := range entries {

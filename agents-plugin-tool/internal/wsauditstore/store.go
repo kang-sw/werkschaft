@@ -247,7 +247,7 @@ type Store struct {
 	runnersKnown         bool            // writer-owned boot readiness gate
 	retentionStarted     bool            // registry startup gate, writer owned
 	retentionPending     bool            // coalesced byte-pressure work, writer owned
-	retentionStall       *retentionStall // writer-owned no-progress RAW backoff
+	retentionStall       *retentionStall // writer-owned no-progress RAW latch
 	retentionPasses      atomic.Uint64   // completed retentionPass entries, read by Counters
 	retentionFastLatches uint64          // writer-owned diagnostic count
 	rawCapReported       bool            // writer owned; current RAW cap episode logged
@@ -613,7 +613,8 @@ func (s *Store) RecordLoss(_ context.Context, session string, id wsaudit.SourceI
 // registration, end, the registry's last copy before it drops a session, or
 // daemon start from surviving registrations). An unchanged or older time,
 // or a session without a ring, writes nothing. A zero time observes lifecycle
-// and invalidates a deferred seal without recording a timestamp.
+// and invalidates a deferred seal without recording a timestamp. Push every
+// IsAlive flip here; a stalled store does not poll for callback-only closes.
 func (s *Store) Touch(session string, at time.Time) {
 	_ = s.control(job{kind: jobTouch, session: session, at: at})
 }
