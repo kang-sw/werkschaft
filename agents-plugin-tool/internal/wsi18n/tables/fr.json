@@ -2,6 +2,8 @@
   "js.tiers.playbook.whiteboard-explore.description": "Recherche en lecture seule dans le tableau du responsable et les fichiers cités, puis renvoie un résumé concis en anglais avec des commandes whiteboard.query précises.",
   "js.bpc.badge.capture": "Capture",
   "js.composer.capture.apply": "Appliquer la note",
+  "js.composer.capture.cut-blocked": "Impossible de couper les captures de fenêtre, car leurs images ne peuvent pas être transférées. La capture originale a été conservée.",
+  "js.composer.capture.paste-blocked": "Cette capture de fenêtre ne peut pas être collée avec son image. Rien n’a été remplacé.",
   "js.composer.capture.placeholder": "Ajouter une note ou une question pour l’agent…",
   "js.composer.capture.thumbnail": "Aperçu de la zone recadrée",
   "js.composer.capture.browser-fallback": "Navigateur : image omise ; chemin et ascendance DOM joints",

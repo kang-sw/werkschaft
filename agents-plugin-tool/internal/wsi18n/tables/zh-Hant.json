@@ -2,6 +2,8 @@
   "js.tiers.playbook.whiteboard-explore.description": "以唯讀方式搜尋主代理的白板和引用檔案，傳回精簡的英文摘要及精確的 whiteboard.query 命令。",
   "js.bpc.badge.capture": "擷取",
   "js.composer.capture.apply": "套用備註",
+  "js.composer.capture.cut-blocked": "無法剪下視窗擷取內容，因為無法同時傳輸其影像。原始擷取內容已保留。",
+  "js.composer.capture.paste-blocked": "無法將此視窗擷取內容及其影像一起貼上。未取代任何內容。",
   "js.composer.capture.placeholder": "新增給代理程式的備註或問題…",
   "js.composer.capture.thumbnail": "裁切區域預覽",
   "js.composer.capture.browser-fallback": "瀏覽器：已省略影像，附上路徑與 DOM 階層",

@@ -2,6 +2,8 @@
   "js.tiers.playbook.whiteboard-explore.description": "Ищет в режиме только чтения на доске ведущего и в указанных файлах и возвращает краткое резюме на английском с точными командами whiteboard.query.",
   "js.bpc.badge.capture": "Снимок",
   "js.composer.capture.apply": "Применить заметку",
+  "js.composer.capture.cut-blocked": "Нельзя вырезать снимок окна: его изображение не может быть перенесено. Исходный снимок сохранён.",
+  "js.composer.capture.paste-blocked": "Нельзя вставить этот снимок окна вместе с изображением. Ничего не заменено.",
   "js.composer.capture.placeholder": "Добавьте заметку или вопрос для агента…",
   "js.composer.capture.thumbnail": "Предпросмотр выбранной области",
   "js.composer.capture.browser-fallback": "Браузер: изображение пропущено; путь и иерархия DOM приложены",

@@ -279,6 +279,7 @@
       return copy;
     });
   }
+  function windowCapture(r) { return r && r.kind === "capture" && r.payload && r.payload.capture && r.payload.capture.card === "window"; }
   function marker(r) { return r.kind === "skill" ? r.id : r.kind === "topic" ? "[" + r.id + "]" : r.payload && r.payload.anchor; }
   function shifted(was, text, ranges) {
     var a = 0, s = 0;
@@ -722,20 +723,31 @@
     if (typeof doc.addEventListener === "function") {
       doc.addEventListener("selectionchange", function () { if (mounted && !composing && focused(field)) normalizePinSelection(); });
     }
+    function clipboardBlocked(action) {
+      var event = new Event("wsc:clipboard-blocked", { bubbles: true });
+      Object.defineProperty(event, "detail", { value: { action: action } });
+      field.dispatchEvent(event);
+    }
     editor.addEventListener("paste", function (e) {
       e.stopPropagation();
       var bypass = rawPasteArmed;
       rawPasteArmed = false;
       rawPasteActive = bypass;
       try {
+        var rich = null;
+        if (e.clipboardData) {
+          try { rich = JSON.parse(e.clipboardData.getData("application/x-wsc-capsules+json")); } catch (_) { rich = null; }
+        }
+        // Rich transfer has no linked PNG. Reject before forwarded field listeners
+        // can replace a selected capsule or attach an unrelated clipboard image.
+        if (rich && Array.isArray(rich.ranges) && rich.ranges.some(windowCapture)) {
+          e.preventDefault(); clipboardBlocked("paste"); return;
+        }
         var forward = new Event("paste", { bubbles: true, cancelable: true });
         Object.defineProperty(forward, "clipboardData", { value: e.clipboardData }); field.dispatchEvent(forward);
         e.preventDefault();
         if (forward.defaultPrevented || !e.clipboardData) return;
-        var rich = null;
-        if (!bypass) {
-          try { rich = JSON.parse(e.clipboardData.getData("application/x-wsc-capsules+json")); } catch (_) { rich = null; }
-        }
+        if (bypass) rich = null;
         if (rich && typeof rich.text === "string" && Array.isArray(rich.ranges) && valid(rich.text, rich.ranges).length === rich.ranges.length) {
           var sel = expanded.apply(null, offsets()), before = valid(text, ranges), start = sel[0];
           spliceText(rich.text, sel[0], sel[1]);
@@ -781,13 +793,29 @@
       var sel = offsets(); if (!e.clipboardData || sel[0] === sel[1]) return;
       var a = sel[0], b = sel[1], selected = ranges.filter(function (r) { return a < r.end && b > r.start; });
       selected.forEach(function (r) { a = Math.min(a, r.start); b = Math.max(b, r.end); });
-      var raw = text.slice(a, b), local = selected.map(function (r) { return Object.assign({}, r, { start: r.start - a, end: r.end - a }); });
-      var plain = raw;
-      selected.slice().reverse().forEach(function (r) {
-        if (r.payload && typeof r.payload.plain === "string") plain = plain.slice(0, r.start - a) + r.payload.plain + plain.slice(r.end - a);
+      var protectedRows = selected.some(windowCapture);
+      if (protectedRows && e.type === "cut") {
+        e.preventDefault(); clipboardBlocked("cut"); return;
+      }
+      var raw = "", plain = "", local = [], cursor = a;
+      selected.forEach(function (r) {
+        var prefix = text.slice(cursor, r.start);
+        raw += prefix; plain += prefix;
+        if (windowCapture(r)) {
+          // An inert display anchor is the only window data allowed to leave.
+          raw += "[capture:window]"; plain += "[capture:window]";
+        } else {
+          local.push(Object.assign({}, r, { start: raw.length, end: raw.length + r.end - r.start }));
+          var mark = text.slice(r.start, r.end);
+          raw += mark;
+          plain += r.payload && typeof r.payload.plain === "string" ? r.payload.plain : mark;
+        }
+        cursor = r.end;
       });
+      raw += text.slice(cursor, b); plain += text.slice(cursor, b);
       e.preventDefault(); e.clipboardData.setData("text/plain", plain);
-      if (selected.length) e.clipboardData.setData("application/x-wsc-capsules+json", JSON.stringify({ text: raw, ranges: local }));
+      if (local.length) e.clipboardData.setData("application/x-wsc-capsules+json", JSON.stringify({ text: raw, ranges: local }));
+      else if (protectedRows) e.clipboardData.clearData("application/x-wsc-capsules+json");
       if (e.type === "cut") { var before = valid(text, ranges); replace("", a, b); notify(before, "remove"); }
     }
     function insertGeneric(kind, payload, options) {

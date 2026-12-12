@@ -224,6 +224,9 @@
   // The editor owns order and deletion. Board controls remain a view of its
   // answer and note tokens; this guard prevents a board change echoing back.
   var syncingInline = false;
+  if (ctext) ctext.addEventListener("wsc:clipboard-blocked", function (e) {
+    noteWarn(wsT(e.detail.action === "cut" ? "js.composer.capture.cut-blocked" : "js.composer.capture.paste-blocked"));
+  });
   if (ctext) ctext.addEventListener("wsc:change", function (e) {
     if (syncingInline) return;
     syncingInline = true;

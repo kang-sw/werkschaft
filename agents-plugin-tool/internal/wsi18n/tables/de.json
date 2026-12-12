@@ -2,6 +2,8 @@
   "js.tiers.playbook.whiteboard-explore.description": "Durchsucht das Whiteboard des Leads und zitierte Dateien schreibgeschützt und liefert eine kompakte englische Zusammenfassung mit präzisen whiteboard.query-Befehlen.",
   "js.bpc.badge.capture": "Aufnahme",
   "js.composer.capture.apply": "Notiz übernehmen",
+  "js.composer.capture.cut-blocked": "Fensteraufnahmen können nicht ausgeschnitten werden, da ihre Bilder nicht mitübertragen werden können. Die Originalaufnahme bleibt erhalten.",
+  "js.composer.capture.paste-blocked": "Diese Fensteraufnahme kann nicht mit ihrem Bild eingefügt werden. Nichts wurde ersetzt.",
   "js.composer.capture.placeholder": "Notiz oder Frage für den Agenten hinzufügen…",
   "js.composer.capture.thumbnail": "Vorschau des Bildausschnitts",
   "js.composer.capture.browser-fallback": "Browser: Bild ausgelassen; Pfad und DOM-Hierarchie angehängt",

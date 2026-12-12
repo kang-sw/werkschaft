@@ -2,6 +2,8 @@
   "js.tiers.playbook.whiteboard-explore.description": "リードのホワイトボードと引用ファイルを読み取り専用で検索し、的確な whiteboard.query コマンドを含む簡潔な英語の要約を返します。",
   "js.bpc.badge.capture": "キャプチャ",
   "js.composer.capture.apply": "メモを適用",
+  "js.composer.capture.cut-blocked": "画像を一緒に転送できないため、ウィンドウキャプチャは切り取れません。元のキャプチャは保持されています。",
+  "js.composer.capture.paste-blocked": "このウィンドウキャプチャは画像と一緒に貼り付けられません。何も置き換えていません。",
   "js.composer.capture.placeholder": "エージェントへのメモや質問…",
   "js.composer.capture.thumbnail": "切り抜き領域のプレビュー",
   "js.composer.capture.browser-fallback": "ブラウザー：画像省略・パスとDOM系譜を添付",

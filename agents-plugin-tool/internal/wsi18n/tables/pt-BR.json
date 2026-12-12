@@ -2,6 +2,8 @@
   "js.tiers.playbook.whiteboard-explore.description": "Pesquisa em modo somente leitura no quadro do líder e nos arquivos citados e retorna um resumo compacto em inglês com comandos whiteboard.query precisos.",
   "js.bpc.badge.capture": "Captura",
   "js.composer.capture.apply": "Aplicar nota",
+  "js.composer.capture.cut-blocked": "Não é possível recortar capturas de janela porque suas imagens não podem ser transferidas. A captura original foi mantida.",
+  "js.composer.capture.paste-blocked": "Esta captura de janela não pode ser colada com sua imagem. Nada foi substituído.",
   "js.composer.capture.placeholder": "Adicione uma nota ou pergunta para o agente…",
   "js.composer.capture.thumbnail": "Prévia da região recortada",
   "js.composer.capture.browser-fallback": "Navegador: imagem omitida; caminho e hierarquia DOM anexados",

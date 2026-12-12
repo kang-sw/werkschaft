@@ -80,6 +80,68 @@ function make(value = '') { const field = doc.body.appendChild(new El('textarea'
 function key(field, key, opts = {}) { const e = new Evt('keydown', { key, ...opts }); field.wsc.editor.dispatchEvent(e); return e; }
 function fn(name) { const src = readAssetSource('wsdashboard', 'dashboard.js'); const start = src.indexOf('  function ' + name + '('); assert.notEqual(start, -1, name); return src.slice(start, src.indexOf('\n  }', start) + 4); }
 
+// Clipboard identity never transfers a Desktop capture without its PNG.
+{
+  const mime = 'application/x-wsc-capsules+json';
+  const transfer = () => {
+    const data = new Map();
+    return { setData: (k, v) => data.set(k, v), getData: k => data.get(k) || '', clearData: k => data.delete(k) };
+  };
+  const dispatch = (field, type, dt) => {
+    const event = new Evt(type, { clipboardData: dt });
+    field.wsc.editor.dispatchEvent(event);
+    assert(event.defaultPrevented);
+  };
+  const source = make('ordinary ');
+  const privateRow = source.wsc.insertCapsule('capture', {
+    anchor: '[capture:private-window-marker]', plain: 'private flattened note',
+    capture: { card: 'window', image: 1, note: 'private note', context: { v: 1, source: 'main', nodes: ['private DOM'] } }
+  });
+  source.focus(); source.setSelectionRange(privateRow.start, privateRow.end);
+  const only = transfer(); dispatch(source, 'copy', only);
+  assert.equal(only.getData('text/plain'), '[capture:window]');
+  assert.equal(only.getData(mime), '', 'window-only copy has no hidden rich payload');
+  source.setSelectionRange(source.value.length, source.value.length);
+  const frame = source.wsc.insertCapsule('capture', {anchor: '[capture:/view.html]', plain: 'old frame note', capture: {card: 'frame', path: '/view.html', image: 2, note: 'old note'}});
+  source.wsc.insert('topic', 'review', 'review', {start: source.value.length, end: source.value.length});
+  source.focus(); source.setSelectionRange(0, source.value.length);
+  const copied = transfer(); dispatch(source, 'copy', copied);
+  assert(copied.getData('text/plain').includes('ordinary '));
+  assert(copied.getData('text/plain').includes('old frame note'));
+  const rich = JSON.parse(copied.getData(mime));
+  assert.equal(rich.ranges.length, 2, 'frame and topic remain rich');
+  assert.equal(rich.ranges[0].payload.capture.card, 'frame');
+  assert.equal(C.valid(rich.text, rich.ranges).length, 2, 'offsets follow the shorter inert window anchor');
+  assert(!JSON.stringify(rich).includes('private'), 'neither private marker nor metadata escapes');
+  const dest = make(); dest.focus(); dispatch(dest, 'paste', copied);
+  assert.deepEqual(plain(dest.wsc.snapshot().map(r => r.kind)), ['capture', 'topic']);
+  assert.equal(dest.wsc.snapshot()[0].payload.capture.note, 'old note');
+  const notices = []; let forwarded = 0;
+  source.addEventListener('wsc:clipboard-blocked', e => notices.push(e.detail.action));
+  source.addEventListener('paste', () => { forwarded++; source.value = 'destructive forwarded listener'; });
+  const before = source.value, rows = plain(source.wsc.snapshot());
+  source.focus(); source.setSelectionRange(0, source.value.length);
+  dispatch(source, 'cut', transfer());
+  assert.equal(source.value, before); assert.deepEqual(plain(source.wsc.snapshot()), rows);
+  const incoming = transfer();
+  incoming.setData('text/plain', 'private flattened note');
+  incoming.setData(mime, JSON.stringify({text: privateRow.payload.anchor, ranges: [{...privateRow, start: 0, end: privateRow.payload.anchor.length}]}));
+  for (const raw of [false, true]) {
+    if (raw) key(source, 'V', {ctrlKey: true, shiftKey: true, code: 'KeyV'});
+    dispatch(source, 'paste', incoming);
+    assert.equal(source.value, before); assert.deepEqual(plain(source.wsc.snapshot()), rows);
+  }
+  assert.equal(forwarded, 0, 'protected paste never reaches field listeners');
+  assert.deepEqual(notices, ['cut', 'paste', 'paste']);
+  const old = make('text ');
+  old.wsc.insertCapsule('capture', frame.payload);
+  old.focus(); old.setSelectionRange(0, old.value.length);
+  const cut = transfer(); dispatch(old, 'cut', cut);
+  assert.equal(old.value, ''); assert.equal(old.wsc.snapshot().length, 0, 'old frame Cut still removes');
+  const note = make(); note.focus(); dispatch(note, 'paste', cut);
+  assert.equal(note.wsc.snapshot()[0].payload.capture.image, 2, 'old rich paste remains valid');
+}
+
 require('./capsules-cases.cjs').tokens({ C, plain });
 
 const f = make('Please /lrv'); f.focus();

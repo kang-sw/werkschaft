@@ -2,6 +2,8 @@
   "js.tiers.playbook.whiteboard-explore.description": "Search the lead's whiteboard and cited files read-only and return a compact English summary with pinpoint whiteboard.query commands.",
   "js.bpc.badge.capture": "Capture",
   "js.composer.capture.apply": "Apply note",
+  "js.composer.capture.cut-blocked": "Window captures cannot be cut because their images cannot follow. The original capture was kept.",
+  "js.composer.capture.paste-blocked": "This window capture cannot be pasted with its image. Nothing was replaced.",
   "js.composer.capture.placeholder": "Add a note or question for the agent…",
   "js.composer.capture.thumbnail": "Cropped region preview",
   "js.composer.capture.browser-fallback": "Browser: raster omitted; path and DOM lineage attached",
