@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4fbfddb5c738fb49
 sage-review-completeness-reviewed: 4fbfddb5c738fb49
+dropped: 2026-12-12
 ---
 
 # Show public Claude reasoning summaries through interactive and hosted producers
@@ -538,3 +539,8 @@ broad suite merely to discover a test command.
 - Summarize external and hosted acceptance independently. Neither path's result
   certifies the other, arbitrary Claude versions/providers, a universal live
   streaming cadence or a new privacy/authentication guarantee.
+
+
+## Resolution (2026-12-12)
+
+Owner (3583)=c on 2026-12-12: dropped due to unresolved 2026-11-15 PTY probe blocker and mismatch with current requirements.
