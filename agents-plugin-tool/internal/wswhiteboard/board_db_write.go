@@ -82,21 +82,17 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if work.StaleNudgeRevision == "" {
 		work.StaleNudgeRevision = b.state.StaleNudgeRevision
 	}
-	if reflect.DeepEqual(b.state, work) && len(bundles) == 0 {
+	if len(bundles) == 0 && b.state.Seq == work.Seq && b.state.EntrySeq == work.EntrySeq && reflect.DeepEqual(b.state, work) {
 		return nil
 	}
 	// Preserve the existing detached-callback contract before sharing selected
 	// payloads with the immutable projection and generation lookup.
 	work = work.clone()
-	beforeRows, err := boardRows(b.state, b.topicDirs, b.nextTopic, nil)
+	beforeRows, afterRows, changedTopics, err := boardRowsDelta(b.state, work, b.topicDirs, b.nextTopic)
 	if err != nil {
 		return err
 	}
-	afterRows, err := boardRows(work, b.topicDirs, b.nextTopic, b.state)
-	if err != nil {
-		return err
-	}
-	display := b.prepareDisplayLocked(work, beforeRows, afterRows)
+	display := b.prepareDisplayLocked(work, changedTopics)
 	bundleMap := mockupBundleMap(bundles)
 	if err := b.hit("transaction-begin"); err != nil {
 		return err
@@ -140,28 +136,8 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	b.generation++
 	b.nextTopic = afterRows.NextTopic
 	b.topicDirs = afterRows.Dirs
-	if b.entryLookup != nil && b.entryLookup.full == nil {
-		b.entryLookup.full = entryTargets(b.state)
-	}
-	// A rename changes the point target's topic; keep old readers' map intact.
-	rename := false
-	for name, dir := range beforeRows.Dirs {
-		if afterRows.Dirs[name] != dir {
-			rename = true
-		}
-	}
-	if rename {
-		b.entryIndex = nil
-	} else if b.entryIndex != nil {
-		for _, doc := range work.Topics {
-			for i := len(doc.Entries) - 1; i >= 0; i-- {
-				e := doc.Entries[i]
-				if folderNumber(e.ID, "e") <= b.state.EntrySeq {
-					break
-				}
-				b.entryIndex[e.ID] = EntryTarget{doc.Name, e}
-			}
-		}
+	if b.entryLookup != nil && b.entryLookup.state == nil {
+		b.entryLookup.state = b.state
 	}
 	b.state = work
 	b.display, b.displayProjection = display, nil
@@ -179,7 +155,7 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 func boardWriteDelta(tx *sql.Tx, before, after boardDBRows, generation, imported, revisionSlot int, beforeState, afterState *State, bundles map[string]MockupBundle) ([]MockupBundle, error) {
 	for dir, old := range before.Topics {
 		if _, ok := after.Topics[dir]; !ok {
-			if len(old.Entries) != 0 {
+			if old.EntryCount != 0 || len(old.Entries) != 0 {
 				return nil, fmt.Errorf("whiteboard: cannot remove topic entry history")
 			}
 			if _, err := tx.Exec(`DELETE FROM topics WHERE topic_dir=?`, dir); err != nil {
@@ -187,30 +163,14 @@ func boardWriteDelta(tx *sql.Tx, before, after boardDBRows, generation, imported
 			}
 		}
 	}
-	oldEntries := map[string]boardDBEntryRow{}
-	for _, topic := range before.Topics {
-		for _, entry := range topic.Entries {
-			oldEntries[entry.ID] = entry
-		}
-	}
-	afterEntries := map[string]bool{}
 	var insertedBundles []MockupBundle
-	for dir, row := range after.Topics {
-		old, exists := before.Topics[dir]
-		if !exists || old.Key != row.Key || old.Position != row.Position || !bytes.Equal(old.Data, row.Data) {
+	for _, row := range after.Topics {
+		if row.MetaChanged {
 			if _, err := tx.Exec(`INSERT INTO topics(topic_dir,topic_key,position,topic_json) VALUES(?,?,?,?) ON CONFLICT(topic_dir) DO UPDATE SET topic_key=excluded.topic_key,position=excluded.position,topic_json=excluded.topic_json`, row.Dir, row.Key, row.Position, row.Data); err != nil {
 				return nil, err
 			}
 		}
 		for _, entry := range row.Entries {
-			afterEntries[entry.ID] = true
-			prior, exists := oldEntries[entry.ID]
-			if exists {
-				if prior.TopicDir != row.Dir || !bytes.Equal(prior.Data, entry.Data) || (prior.PanelBody == nil) != (entry.PanelBody == nil) || prior.PanelBody != nil && *prior.PanelBody != *entry.PanelBody {
-					return nil, fmt.Errorf("whiteboard topic %q: entries are append-only", row.Key)
-				}
-				continue
-			}
 			if entry.Seq <= beforeState.EntrySeq {
 				return nil, fmt.Errorf("whiteboard: new entry reuses sequence %q", entry.ID)
 			}
@@ -233,11 +193,6 @@ func boardWriteDelta(tx *sql.Tx, before, after boardDBRows, generation, imported
 			}
 		}
 	}
-	for id := range oldEntries {
-		if !afterEntries[id] {
-			return nil, fmt.Errorf("whiteboard: entries are append-only; missing %s", id)
-		}
-	}
 	if afterState.EntrySeq < beforeState.EntrySeq || afterState.PanelCounter < beforeState.PanelCounter {
 		return nil, fmt.Errorf("whiteboard: entry/panel counters cannot decrease")
 	}
@@ -257,11 +212,206 @@ func boardWriteDelta(tx *sql.Tx, before, after boardDBRows, generation, imported
 	return insertedBundles, nil
 }
 
+func entriesEqual(a, b Entry) bool {
+	if a.ID != b.ID || a.Kind != b.Kind || a.PanelID != b.PanelID ||
+		a.PanelName != b.PanelName || a.LegacyContent != b.LegacyContent ||
+		a.ItemID != b.ItemID || a.Recap != b.Recap || a.Text != b.Text ||
+		a.Role != b.Role || a.About != b.About || a.ForPanel != b.ForPanel ||
+		a.ForEntry != b.ForEntry || a.At != b.At || a.Imported != b.Imported ||
+		a.InputsFloor != b.InputsFloor || a.Seq != b.Seq || a.AnswerSentAt != b.AnswerSentAt {
+		return false
+	}
+	if !bytes.Equal(a.TopicState, b.TopicState) ||
+		!bytes.Equal(a.TopicRelation, b.TopicRelation) ||
+		!bytes.Equal(a.AgentEvent, b.AgentEvent) ||
+		!bytes.Equal(a.BoardNotice, b.BoardNotice) ||
+		!bytes.Equal(a.WaitingOn, b.WaitingOn) ||
+		!bytes.Equal(a.UnblockedReceipt, b.UnblockedReceipt) ||
+		!bytes.Equal(a.Inputs, b.Inputs) {
+		return false
+	}
+	if (a.Mockup == nil) != (b.Mockup == nil) {
+		return false
+	}
+	if a.Mockup != nil && *a.Mockup != *b.Mockup {
+		return false
+	}
+	if len(a.unknown) != len(b.unknown) {
+		return false
+	}
+	for k, v := range a.unknown {
+		bv, ok := b.unknown[k]
+		if !ok || !bytes.Equal(v, bv) {
+			return false
+		}
+	}
+	return true
+}
+
+func buildTopicMeta(state *State, key string, itemsByTopic map[string][]Item) (boardDBTopic, []Entry) {
+	topic := boardDBTopic{
+		Closed: slices.Contains(state.ClosedTopics, key),
+		Items:  itemsByTopic[key],
+	}
+	if label, ok := state.Labels[key]; ok {
+		topic.Label = &label
+	}
+	if result, ok := state.CloseResults[key]; ok {
+		topic.CloseResult = &result
+	}
+	var entries []Entry
+	if doc := folderDoc(state, key); doc != nil {
+		cp := *doc
+		entries = cp.Entries
+		cp.Entries = nil
+		topic.Doc = &cp
+	}
+	return topic, entries
+}
+
+// boardRowsDelta computes only the changed topics and newly appended entries
+// between committed state before and candidate state after, avoiding O(N)
+// JSON marshaling of unchanged historical entries and topics on every write.
+func boardRowsDelta(before, after *State, known map[string]string, nextTopic int) (boardDBRows, boardDBRows, map[string]bool, error) {
+	beforeRows := boardDBRows{Topics: map[string]boardDBTopicRow{}, Dirs: map[string]string{}, NextTopic: nextTopic}
+	type oldTopicMeta struct {
+		key      string
+		position int
+		meta     boardDBTopic
+	}
+	type oldEntryRef struct {
+		dir   string
+		entry Entry
+	}
+	oldItems := make(map[string][]Item, len(known))
+	for _, item := range before.Items {
+		oldItems[item.Topic] = append(oldItems[item.Topic], item)
+	}
+	oldTopics := make(map[string]oldTopicMeta, len(known))
+	oldEntries := map[string]oldEntryRef{}
+	beforeKeys := folderKeys(before)
+	beforeUsed := make(map[string]bool, len(beforeKeys))
+	for pos, key := range beforeKeys {
+		dir := known[key]
+		if dir == "" {
+			beforeRows.NextTopic++
+			dir = fmt.Sprintf("t%d", beforeRows.NextTopic)
+		}
+		if !folderDirID(dir) || beforeUsed[dir] {
+			return beforeRows, boardDBRows{}, nil, fmt.Errorf("whiteboard: invalid or duplicate topic mapping")
+		}
+		beforeUsed[dir] = true
+		beforeRows.Dirs[key] = dir
+		meta, entries := buildTopicMeta(before, key, oldItems)
+		oldTopics[dir] = oldTopicMeta{key: key, position: pos, meta: meta}
+		beforeRows.Topics[dir] = boardDBTopicRow{Dir: dir, Key: key, Position: pos, EntryCount: len(entries)}
+		for _, e := range entries {
+			oldEntries[e.ID] = oldEntryRef{dir: dir, entry: e}
+		}
+	}
+
+	afterRows := boardDBRows{Topics: map[string]boardDBTopicRow{}, Dirs: map[string]string{}, NextTopic: nextTopic}
+	global := *after
+	global.Items, global.Topics, global.Labels, global.CloseResults = nil, nil, nil, nil
+	afterRows.State = folderJSON(&global)
+	order := make([]int, 0, len(after.Items))
+	newItems := make(map[string][]Item, len(after.Topics))
+	for _, item := range after.Items {
+		order = append(order, item.ID)
+		newItems[item.Topic] = append(newItems[item.Topic], item)
+	}
+	afterRows.ItemOrder = folderJSON(order)
+
+	keys := folderKeys(after)
+	used := make(map[string]bool, len(keys))
+	entryIDs := make(map[string]bool, len(oldEntries)+4)
+	seenOld := 0
+	panelOwners := map[string]string{}
+	changedTopics := map[string]bool{}
+	for pos, key := range keys {
+		dir := ""
+		for oldKey, oldDir := range known {
+			if !used[oldDir] && !slices.Contains(keys, oldKey) && before.topicKnown(oldKey) && folderSameTopic(before, after, oldKey, key) {
+				dir = oldDir
+				break
+			}
+		}
+		if dir == "" {
+			dir = known[key]
+		}
+		if dir == "" {
+			afterRows.NextTopic++
+			dir = fmt.Sprintf("t%d", afterRows.NextTopic)
+		}
+		if !folderDirID(dir) || used[dir] {
+			return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: invalid or duplicate topic mapping")
+		}
+		used[dir] = true
+		afterRows.Dirs[key] = dir
+
+		meta, entries := buildTopicMeta(after, key, newItems)
+		oldT, existedTopic := oldTopics[dir]
+		metaChanged := !existedTopic || oldT.key != key || oldT.position != pos || !reflect.DeepEqual(oldT.meta, meta)
+		row := boardDBTopicRow{Dir: dir, Key: key, Position: pos, MetaChanged: metaChanged, EntryCount: len(entries)}
+		if metaChanged {
+			row.Data = folderJSON(meta)
+			changedTopics[key] = true
+		}
+
+		last := 0
+		for _, entry := range entries {
+			seq := folderNumber(entry.ID, "e")
+			if seq <= last || seq > after.EntrySeq || entryIDs[entry.ID] {
+				return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: invalid entry sequence %q", entry.ID)
+			}
+			last = seq
+			entryIDs[entry.ID] = true
+			if err := folderValidEntry(entry, after.PanelCounter); err != nil {
+				return beforeRows, afterRows, nil, err
+			}
+			if entry.Kind == EntryPanel {
+				if owner := panelOwners[entry.PanelID]; owner != "" && owner != key {
+					return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: panel %s belongs to multiple topics", entry.PanelID)
+				}
+				panelOwners[entry.PanelID] = key
+			}
+			if prior, existed := oldEntries[entry.ID]; existed {
+				if prior.dir != dir || !entriesEqual(prior.entry, entry) {
+					return beforeRows, afterRows, nil, fmt.Errorf("whiteboard topic %q: entries are append-only", key)
+				}
+				seenOld++
+				continue
+			}
+			if seq <= before.EntrySeq {
+				return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: new entry reuses sequence %q", entry.ID)
+			}
+			er := boardDBEntryRow{Seq: seq, ID: entry.ID, TopicDir: dir}
+			if entry.Kind == EntryPanel {
+				body := entry.Text
+				er.PanelBody = &body
+				entry.Text = ""
+			}
+			er.Data = folderJSON(entry)
+			row.Entries = append(row.Entries, er)
+			changedTopics[key] = true
+		}
+		afterRows.Topics[dir] = row
+	}
+	if seenOld != len(oldEntries) {
+		for id := range oldEntries {
+			if !entryIDs[id] {
+				return beforeRows, afterRows, nil, fmt.Errorf("whiteboard: entries are append-only; missing %s", id)
+			}
+		}
+	}
+	return beforeRows, afterRows, changedTopics, nil
+}
+
 func boardRows(state *State, known map[string]string, nextTopic int, before *State) (boardDBRows, error) {
 	rows := boardDBRows{Topics: map[string]boardDBTopicRow{}, Dirs: map[string]string{}, NextTopic: nextTopic}
-	global := state.clone()
+	global := *state
 	global.Items, global.Topics, global.Labels, global.CloseResults = nil, nil, nil, nil
-	rows.State = folderJSON(global)
+	rows.State = folderJSON(&global)
 	order := make([]int, 0, len(state.Items))
 	for _, item := range state.Items {
 		order = append(order, item.ID)

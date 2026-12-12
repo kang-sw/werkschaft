@@ -14,7 +14,9 @@ const start = lifecycle.indexOf('  // --- per-session drafts ---');
 const end = lifecycle.indexOf('  if (draftStore) {\n    ["input"');
 assert.ok(start >= 0 && end > start, 'the draft block is found');
 const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8');
-const block = journal + '\n' + lifecycle.slice(start, end);
+const delivery = fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer-delivery.js'), 'utf8');
+const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(delivery)[0];
+const block = captureClassifier + '\n' + journal + '\n' + lifecycle.slice(start, end);
 const railWindow = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
 const WsRail = railWindow.WsRail;
@@ -82,7 +84,7 @@ function renderer(db, legacy = new Map()) {
     return out;
   };
   const ctx = {
-    IDBKeyRange: { bound() {} }, Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
+    IDBKeyRange: { bound() {} }, Blob, URL, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
     WsRail, railStore: { load: k => (legacy.has(k) ? legacy.get(k) : null), save: (k, v) => { if (v === null) legacy.delete(k); else legacy.set(k, v); return true; } },
     rid: 'session', shell: false, mode: 'live', live: false, grid: { inert: false }, doc: {},
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [],
@@ -309,6 +311,28 @@ const bytesOf = db => Promise.all(stored(db).map(p => p.blob.text()));
     const e = await open(db, legacy);
     assert.match(e.ctext.value, /^Older page edit/, 'the older page\'s edit is kept: ' + e.ctext.value);
     assert.deepEqual(e.imgs.map(p => p.name), ['a.png']);
+  }
+  // Explicit resend atomically claims the old unknown entry before removing
+  // it, while a competing renderer cannot claim the same entry again.
+  {
+    const db = fakeDB(), a = renderer(db);
+    const entry = { id: 'entry', recoveryID: 'unknown', recoveryState: 'unknown', body: { text: 'resend' }, back: { text: 'resend' }, pics: [] };
+    a.outbox.push(entry);
+    assert.equal(await a.save(), true);
+    const b = renderer(db);
+    b.outbox.push({ ...entry });
+    b.draftDeliveryState.set('unknown', 'unknown');
+    a.draftDeliveryState.set('unknown', 'unknown');
+    entry.recoveryClaim = 'unknown';
+    entry.recoveryID = 'retry';
+    assert.equal(await a.save(), true);
+    assert.deepEqual(Object.keys(db.row.deliveries), ['retry']);
+    assert.equal(entry.recoveryConflict, undefined);
+    b.outbox[0].recoveryClaim = 'unknown';
+    b.outbox[0].recoveryID = 'competing';
+    assert.equal(await b.save(), true);
+    assert.equal(b.outbox[0].recoveryConflict, true);
+    assert.deepEqual(Object.keys(db.row.deliveries), ['retry']);
   }
   console.log('draft-merge: ok');
 })().catch(e => { console.error(e); process.exit(1); });

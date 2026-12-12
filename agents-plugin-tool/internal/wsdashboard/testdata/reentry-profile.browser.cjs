@@ -57,7 +57,7 @@ function entryRow(i) {
     return `<div class="msg assistant" ${attrs}><div class="bub md"><p>Reply ${i} first paragraph with <a href="#x">a link</a>.</p><ul>${items}</ul><pre><code>const a = ${i};\nconst b = a + 1;\n</code></pre><p>Closing paragraph ${i}.</p></div>${t}</div>`;
   }
   if (i % 6 === 5) { // a finished turn: its footer carries the turn's audit rows
-    return `<details class="d-turn turn-with-summary" ${attrs} data-conv-turn="1" data-turn-at="${at}" data-turn-key="${k}" data-turn-rev="1"><summary class="turnline">Worked for ${i}s</summary><span class="turn-audit-counts" hidden></span><div class="conv-audit-items"></div></details>`;
+    return `<details class="turnline" ${attrs} data-conv-turn="1" data-turn-at="${at}" data-key="turn-${k}" data-turn-tok="0"><summary class="conv-row">Worked for ${i}s</summary><span class="turn-audit-counts" hidden></span><div class="conv-audit-items"></div></details>`;
   }
   const rows = [0, 1, 2].map(n => `<li class="au-row au-done" data-call="c-${k}-${n}"><span class="row-icon"><svg class="i"><use href="#i-wrench"></use></svg></span><span class="row-content"><span class="au-tool" title="bash">bash</span><span class="au-args">ls -la ${i}/${n}</span></span><span class="au-dur">0.${n}s</span></li>`).join('');
   return `<div class="au-tools" ${attrs}><ol class="au-calls">${rows}</ol></div>`;

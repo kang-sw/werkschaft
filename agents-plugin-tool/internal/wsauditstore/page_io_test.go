@@ -627,6 +627,16 @@ func TestReadPageCacheKeysAllQueryParameters(t *testing.T) {
 			},
 		},
 		{
+			name:    "After=dup-id prefers RAW",
+			q:       EventReadQuery{IncludeArchived: true, After: "dup-id", MaxRecords: 10},
+			wantIDs: []string{"raw-res", "raw-hook"},
+			check: func(t *testing.T, p EventPage) {
+				if p.End {
+					t.Fatal("skipped archives must keep ascending End false")
+				}
+			},
+		},
+		{
 			name:    "CursorPosition=archived with After=dup-id",
 			q:       EventReadQuery{IncludeArchived: true, After: "dup-id", CursorPosition: archDupPos, MaxRecords: 2},
 			wantIDs: []string{"arch-res", "dup-id"},

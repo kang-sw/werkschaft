@@ -71,7 +71,7 @@ module.exports = async function lifecycle(ctx) {
     assert(serialized.includes('<ws:view>'), 'restart recovers view source');
   }
   frame = await miniFrame();
-  await frame.locator('#r-entries .d-turn:not([hidden])').first().waitFor();
+  await frame.locator('#r-entries .turnline:not([hidden])').first().waitFor();
   await frame.locator('#r-entries iframe.doc-frame').first().waitFor();
 
   // Exercise all three real owners together: the mini document opens a broker
@@ -107,7 +107,7 @@ module.exports = async function lifecycle(ctx) {
     const records = window.__commandModalSockets.filter(r => r.url.includes(path));
     return { total: records.length, active: records.filter(r => r.socket.readyState === WebSocket.OPEN).length };
   }, socketPath);
-  const turnKeys = await frame.locator('#r-entries .d-turn').evaluateAll(nodes => nodes.map(node => node.dataset.key));
+  const turnKeys = await frame.locator('#r-entries .turnline').evaluateAll(nodes => nodes.map(node => node.closest("[data-entry]").dataset.entry));
   assert.equal(before.active, 1);
   await page.evaluate(rid => {
     window.__commandModalStates = [];
@@ -129,11 +129,11 @@ module.exports = async function lifecycle(ctx) {
     return records.length > total && records.filter(r => r.socket.readyState === WebSocket.OPEN).length === 1;
   }, { path: socketPath, total: before.total });
   await page.waitForFunction(() => window.__commandModalStates.some(s => s.connected && !s.reconnecting));
-  await frame.locator('#r-entries .d-turn:not([hidden])').first().waitFor();
+  await frame.locator('#r-entries .turnline:not([hidden])').first().waitFor();
   await frame.locator('#r-entries iframe.doc-frame').first().waitFor();
   await frame.getByText('mini-private-phrase', { exact: false }).first().waitFor();
-  const turns = await frame.locator('#r-entries .d-turn').count();
-  assert.deepEqual(await frame.locator('#r-entries .d-turn').evaluateAll(nodes => nodes.map(node => node.dataset.key)), turnKeys, 'reconnect preserves existing turn identities exactly once');
+  const turns = await frame.locator('#r-entries .turnline').count();
+  assert.deepEqual(await frame.locator('#r-entries .turnline').evaluateAll(nodes => nodes.map(node => node.closest("[data-entry]").dataset.entry)), turnKeys, 'reconnect preserves existing turn identities exactly once');
   const views = await frame.locator('#r-entries iframe.doc-frame').count();
   await input.fill('Reconnect lookup');
   await input.press('Enter');
@@ -142,8 +142,8 @@ module.exports = async function lifecycle(ctx) {
   await frame.locator('#r-convlive').filter({ hasText: 'Reconnect streaming marker' }).waitFor();
   await control('settle', { rid: cfg.miniA, text: 'Reconnect settled marker' });
   await frame.locator('#r-entries').filter({ hasText: 'Reconnect settled marker' }).waitFor();
-  assert.equal(await frame.locator('#r-entries .d-turn').count(), turns + 1, 'one submitted turn appends exactly one turn');
-  const settledKeys = await frame.locator('#r-entries .d-turn').evaluateAll(nodes => nodes.map(node => node.dataset.key));
+  assert.equal(await frame.locator('#r-entries .turnline').count(), turns + 1, 'one submitted turn appends exactly one turn');
+  const settledKeys = await frame.locator('#r-entries .turnline').evaluateAll(nodes => nodes.map(node => node.closest("[data-entry]").dataset.entry));
   for (const key of turnKeys) assert.equal(settledKeys.filter(value => value === key).length, 1, 'existing turn remains unique after continuation');
   assert.equal(await frame.locator('#r-entries iframe.doc-frame').count(), views, 'reconnect preserves view without duplication');
   assert.equal(await frame.locator('#r-entries .bub').filter({ hasText: 'Reconnect settled marker' }).count(), 1, 'settled reply appears once in the conversation body');
@@ -211,7 +211,7 @@ module.exports = async function lifecycle(ctx) {
 
   // Chat send/ensure rejection & transport failures surface errors and preserve
   // the user's draft without false accepted turns or clobbering newer typing.
-  const turnsBeforeReject = await (await miniFrame()).locator('#r-entries .d-turn').count();
+  const turnsBeforeReject = await (await miniFrame()).locator('#r-entries .turnline').count();
   const sendRoute = url => url.pathname === `/s/${cfg.leadA}/mini-chat/send`;
   const readDraft = () => page.evaluate(rid => localStorage.getItem(`ws.command_modal.draft.${rid}`) || '', cfg.leadA);
 
@@ -226,7 +226,7 @@ module.exports = async function lifecycle(ctx) {
   assert.equal(await page.locator('.cq .cc-input').inputValue(), 'Recoverable rejected prompt', 'HTTP 400 restores prompt');
   assert.equal(await readDraft(), 'Recoverable rejected prompt', 'HTTP 400 preserves persisted draft');
   assert.equal(await page.locator('.cq .ccomp[data-running="true"]').count(), 0, 'HTTP 400 never shows false running turn');
-  assert.equal(await (await miniFrame()).locator('#r-entries .d-turn').count(), turnsBeforeReject, 'HTTP 400 adds zero transcript turns');
+  assert.equal(await (await miniFrame()).locator('#r-entries .turnline').count(), turnsBeforeReject, 'HTTP 400 adds zero transcript turns');
 
   expected.set(`FAIL /s/${cfg.leadA}/mini-chat/send`, 1);
   await page.route(sendRoute, route => route.abort('failed'), { times: 1 });
@@ -237,7 +237,7 @@ module.exports = async function lifecycle(ctx) {
   assert.equal(await page.locator('.cq .cc-input').inputValue(), 'Recoverable transport prompt', 'transport error restores prompt');
   assert.equal(await readDraft(), 'Recoverable transport prompt', 'transport error preserves persisted draft');
   assert.equal(await page.locator('.cq .ccomp[data-running="true"]').count(), 0, 'transport error never shows false running turn');
-  assert.equal(await (await miniFrame()).locator('#r-entries .d-turn').count(), turnsBeforeReject, 'transport error adds zero transcript turns');
+  assert.equal(await (await miniFrame()).locator('#r-entries .turnline').count(), turnsBeforeReject, 'transport error adds zero transcript turns');
 
   let releaseLateReject, markLateStarted;
   const lateRejectGate = new Promise(resolve => { releaseLateReject = resolve; });

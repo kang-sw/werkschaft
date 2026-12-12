@@ -131,8 +131,7 @@ func Redact(s string) (string, []Match) {
 	r.apply(RuleURLUserinfo, userinfoSpans)
 	r.apply(RuleURLQuery, querySpans)
 	for _, ru := range rules {
-		re := ru.re
-		r.apply(ru.name, func(cur string) [][2]int { return groupSpans(re, cur) })
+		r.apply(ru.name, ru.spans)
 	}
 	return r.result()
 }
@@ -173,6 +172,57 @@ func querySpans(s string) [][2]int {
 		}
 	}
 	return spans
+}
+
+// spans rejects impossible matches with byte searches before entering the regexp
+// VM. Boundary-led and case-insensitive patterns cannot use Go's literal-prefix
+// search; on large ordinary audit bodies they otherwise run the VM at every
+// rune. These are necessary conditions only: the unchanged regexp still decides
+// every match, on the whole current text so boundaries and offsets stay intact.
+func (ru rule) spans(s string) [][2]int {
+	switch ru.name {
+	case "aws_access_key_id":
+		if !strings.Contains(s, "AKIA") && !strings.Contains(s, "ASIA") {
+			return nil
+		}
+	case "github_token":
+		if !strings.Contains(s, "gh") {
+			return nil
+		}
+	case "github_fine_grained_token":
+		if !strings.Contains(s, "github_pat_") {
+			return nil
+		}
+	case "gitlab_token":
+		if !strings.Contains(s, "glpat-") {
+			return nil
+		}
+	case "slack_token":
+		if !strings.Contains(s, "xox") {
+			return nil
+		}
+	case "anthropic_key", "openai_key":
+		if !strings.Contains(s, "sk-") {
+			return nil
+		}
+	case "google_api_key":
+		if !strings.Contains(s, "AIza") {
+			return nil
+		}
+	case "jwt":
+		if !strings.Contains(s, "eyJ") {
+			return nil
+		}
+	case "authorization_header", "secret_assignment":
+		if !strings.ContainsAny(s, ":=") {
+			return nil
+		}
+	case "secret_flag":
+		if !strings.Contains(s, "--") {
+			return nil
+		}
+	}
+	return groupSpans(ru.re, s)
 }
 
 // groupSpans are the spans of each capture group that matched, or each whole

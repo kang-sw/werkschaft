@@ -192,10 +192,8 @@ func (c *conv) handle(ev Event) {
 		}
 		c.setStatus(func() { c.lastErr = ev.Fatal.Error() })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, ev.Fatal)
-		if !c.recoverNativeCompaction("native_fallback_fatal", func() { c.stopProcess("") }) {
-			c.stopProcess("")
-			c.notifyProcessCrash()
-		}
+		c.stopProcess("")
+		c.notifyProcessCrash()
 	case ev.TurnStart:
 		c.summaryStart(ev)
 		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
@@ -646,6 +644,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
 	cut := c.consumeCompactCut(turnErr, quiet)
+	c.settleNativeReconcile(cut, quiet)
 	c.turnSettled(turnErr, quiet, compactCommand)
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {

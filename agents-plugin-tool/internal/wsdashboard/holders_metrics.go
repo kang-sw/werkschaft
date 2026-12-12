@@ -81,9 +81,39 @@ type holderTrace struct {
 }
 
 // sample answers one ask for the holders of list.
-func (t *holderTrace) sample(list []wsholder.Info) holderMetrics {
+func (t *holderTrace) sample(list []wsholder.Info, sharedPIDs ...int) holderMetrics {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// A holder-hosted controller has no private process root. Charging its
+	// shared holder tree here would charge every sibling session to that row.
+	shared := make(map[int]bool, len(sharedPIDs))
+	for _, pid := range sharedPIDs {
+		shared[pid] = true
+	}
+	var filtered *holderMetrics
+	for _, h := range list {
+		if shared[h.PID] {
+			delete(t.spark, h.ID)
+			if t.last != nil {
+				if _, exists := t.last.Holders[h.ID]; exists {
+					// Previous answers may still be encoding outside mu. Keep their
+					// maps immutable while removing this attribution from the cache.
+					if filtered == nil {
+						copy := *t.last
+						copy.Holders = make(map[string]holderMetric, len(t.last.Holders))
+						for id, metric := range t.last.Holders {
+							copy.Holders[id] = metric
+						}
+						filtered = &copy
+					}
+					delete(filtered.Holders, h.ID)
+				}
+			}
+		}
+	}
+	if filtered != nil {
+		t.last = filtered
+	}
 	now := time.Now
 	if t.now != nil {
 		now = t.now
@@ -99,10 +129,13 @@ func (t *holderTrace) sample(list []wsholder.Info) holderMetrics {
 	ans := holderMetrics{TS: at.UnixMilli(), IntervalMS: holderTraceInterval.Milliseconds(), Supported: wsproctree.Supported(), Holders: map[string]holderMetric{}}
 	var roots []int
 	for _, h := range list {
+		if shared[h.PID] {
+			continue
+		}
 		if h.PID > 0 {
 			roots = append(roots, h.PID)
 		}
-		if h.Child != nil && h.Child.PID > 0 {
+		if h.Child != nil && h.Child.PID > 0 && !shared[h.Child.PID] {
 			roots = append(roots, h.Child.PID)
 		}
 	}
@@ -132,11 +165,11 @@ func (t *holderTrace) sample(list []wsholder.Info) holderMetrics {
 	}
 	spark := map[string]*holderSpark{}
 	for _, h := range list {
-		if h.PID <= 0 {
+		if h.PID <= 0 || shared[h.PID] {
 			continue
 		}
 		tree := wsproctree.Descendants(procs, h.PID)
-		if h.Child != nil && h.Child.PID > 0 && !hasPID(tree, h.Child.PID) {
+		if h.Child != nil && h.Child.PID > 0 && !shared[h.Child.PID] && !hasPID(tree, h.Child.PID) {
 			tree = append(tree, wsproctree.Descendants(procs, h.Child.PID)...)
 		}
 		if len(tree) == 0 {
@@ -219,7 +252,12 @@ func (d *Daemon) serveHolderMetrics(w http.ResponseWriter, r *http.Request) {
 	if d.holders != nil {
 		list = d.holders.List().Holders
 	}
-	ans := d.holderTrace.sample(list)
+	var shared []int
+	// Optional internal capability: legacy holders retain per-process metrics.
+	if host, ok := d.holders.(interface{ SharedProcessPIDs() []int }); ok {
+		shared = host.SharedProcessPIDs()
+	}
+	ans := d.holderTrace.sample(list, shared...)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -75,8 +75,15 @@ python3 <plugin>/bin/ws-mcp-launcher.py serve --stdio --root <repo-root>
 Stdin/stdout remains newline-delimited JSON-RPC (MCP protocol `2025-03-26`).
 The same launcher accepts `version`, `doctor`, `runtime`, `tools`, `call`,
 `config`, `path`, `git`, `tickets`, `mailbox`, and `credential` commands. Only a necessary
-`daemon-start`/replacement executes the staged ws binary; there are no
-executable version/capability probes or direct server/CLI fallbacks.
+`daemon-start`/replacement executes the daemon launch binary—on Windows, verified
+staged bytes published to the canonical `<daemon dir>/bin/ws-mcp-dashboard.exe`
+(falling back to the own runtime image only when a live differing build owns
+that path so Go arbitrates); on macOS, the stable `<daemon dir>/bin/ws-mcp-dashboard`
+path when matching; on Linux, its own launch image—and with
+`WS_MCP_DAEMON_START_SERVE=1`, a winning `daemon-start` already running from
+that target image serves as the daemon in-process instead of spawning a second
+process. There are no executable version/capability probes or direct server/CLI
+fallbacks.
 
 `doctor` is a host-independent smoke check. It verifies the repository root,
 `ai-docs/`, and `AGENTS.md`; downstream projects should rely on MCP tools for
@@ -318,14 +325,22 @@ under `<cache root>/dashboard/`:
 
 - `last-running-executable.json` - owner-only restart evidence written once by
   the lock-owning daemon: schema 1, retained executable path, version, SHA-256
-  and build time. Hosted launchers reread and validate it only when a daemon
+  and build time. Still written and retained alongside its hashed
+  `ws-mcp-dashboard-<sha256[:16]><ext>` twin for older launchers (and on
+  Windows as verified restore bytes if a running daemon detects canonical
+  drift); new Windows launches execute only `bin/ws-mcp-dashboard.exe` and
+  never the twin. Hosted launchers reread and validate it only when a daemon
   start is needed. Older daemons ignore it; settled binaries remain available.
   The retired `hosted-plugin-roots.json` registry is ignored, not migrated.
 - `hosted-packages/<ws|wsflow>/<hash>/` - retained launcher plus that package's
   five embedded manifests.
 - `dashboard.lock` - the single-instance OS file lock; `endpoint.json` - port,
   pid, version, and the shutdown token; `launcher-start.lock` - the persistent
-  advisory lock updated Python launchers hold across a necessary daemon start;
+  advisory lock updated Python launchers and `scripts/dev.py` hold across a
+  necessary daemon start (Electron's Go child joins it via `JoinStarterLock`);
+  `bin/ws-mcp-dashboard.exe` and `bin/ws-mcp-dashboard.publish.lock` - on
+  Windows, the single canonical daemon executable and its exclusive
+  share-mode-zero publication lock;
   `dashboard.log` - the running daemon's
   log, including one line per session added to or removed from its index;
   `lan-token` - the LAN access token (LAN mode only), kept across daemon
@@ -1824,13 +1839,32 @@ access through the other branch, and a LAN token never grants trusted writes.
 The LAN token arrives as `?token=` on the Settings addresses shown only to a
 local viewer and becomes its existing HttpOnly cookie. Machine routes retain
 their own checks without requiring the browser cookie: `/health`, `/mcp`,
-`/shutdown`, `/shutdown/all`, `/nudge`, `/session-hire/roster`, and
-`/agents/by-token/<op>`.
+`/shutdown`, `/shutdown/all`, `/nudge`, `/session-hire/roster`,
+`/agents/by-token/<op>`, and machine-only metadata/runtime routes
+(`/api/runtime/fetch`, `/api/meta/*`, `/internal/user-alert`, and
+`/api/config/changed`, which require a loopback peer and `Host`, no `Origin` or
+cross-site fetch headers, and the endpoint bearer token).
 Nudge and roster clients now send the endpoint bearer, but enforcement is deferred
 to preserve older clients. GET/HEAD public frame assets, path-capability routes
 and `/pwa/*` also remain cookieless. Every other route is gated by default.
 `/health` reports the mode as `lan`, and the daemon re-reads the global value
 when a session connects: a changed mode replaces it through the drain path below.
+
+`POST /api/runtime/fetch` (`internal/wsdashboard/runtime_fetch.go`) stages
+signed runtime updates through the running daemon: it is forbidden to
+`daemon.curl`, validates a bounded (`64 KiB`) JSON body (`channel` `"stable"` or
+`"canary"`, absolute `into`, `shell_api >= 1`, optional `current_version`,
+`mcp_protocol` defaulting to `mcpframe.ProtocolVersion`, and `https`-only
+`manifest_url` without userinfo), serializes through a daemon-wide single-flight
+gate (`runtimeFetchGate`, including aliased destinations) that cancels on client
+disconnect, and returns the CLI `ws-mcp runtime fetch --json` `Result` line with
+HTTP `200` (even when `Result.Status` is an error). Electron's `RuntimeManager`
+(`desktop/electron/runtime-manager.cjs` `_fetchUpdate` via
+`daemon-endpoint.cjs` `runtimeFetch`) uses this route for scheduled and manual
+updates, falling back to spawning `ws-mcp runtime fetch --json` only when the
+daemon is unreachable (`ECONNREFUSED` or endpoint missing/changed) or answers
+`404`/`405` (older daemon); any other error or invalid response is reported
+directly and never retried through the CLI.
 
 At an equal numeric core, ordinary connection keeps the healthy daemon
 regardless of version suffix, build time or content hash. `/health` retains
@@ -2181,7 +2215,9 @@ a refused successor never stops a running daemon, passing its `--start-intent`
 of `absence`, `upgrade`, or `replace` to the child), Go `StartDaemon` (under
 the singleton lock, before side effects, using that same intent), and the
 Python launchers (after candidate selection and before staging, including the
-hosted launcher's `last-running-executable.json` restart). Live newer daemons
+hosted launcher's `last-running-executable.json` restart, which on Windows
+publishes verified bytes to `bin/ws-mcp-dashboard.exe` rather than running the
+twin directly). Live newer daemons
 are still protected by `keepRunning`. The floor also applies when no healthy
 daemon answers.
 
@@ -2201,71 +2237,69 @@ that candidate's `daemon-start --below-floor` after stopping the newer
 daemon. Its launcher admits and forwards the flag, and `StartDaemon` lowers
 the floor under the singleton lock before publishing the endpoint.
 
-Session holders: a holder is a small Python process (standard library only,
-3.10 or newer) that owns one child process, over pipes or a PTY (ConPTY on
-Windows), and outlives the daemon, so the child survives a daemon restart
-or replace while the holder and child remain alive (Windows holders marked
-not restart-safe have no such guarantee). Dashboard terminals also use holders;
-see Daemon replacement and process ownership above for lead and worker ownership.
-The script is embedded in `ws-mcp` (`internal/wsholder/holder.py`, whose
-module docstring is the descriptor and protocol reference) and staged to
-`<dashboard dir>/holders/bin/holder-<content hash>.py` before a holder
-starts; a running holder keeps the file it started from, and at start the
-daemon removes staged scripts that no live holder's descriptor names. Each
-holder has its own directory `<dashboard dir>/holders/<holder id>/` with
-`descriptor.json` (owner-only; PID, loopback port, attach token, protocol
-version, start time (wall clock, plus boot-clock ticks on Linux), script
-hash, restart-safe flag, and the consumer's
-session description) and `holder.log`. The holder rewrites a deleted
-descriptor within a minute, removes its directory when it exits, and exits
-on its own 24 hours after the last detach once its child has exited, never
-while the child lives.
+Session holders: in steady state the dashboard runs **three `ws-mcp-dashboard`
+processes per owner/cache root**: the daemon, one **Core holder** (`kind=core`,
+pipe children, child IDs `gc-`, discovery records under `<dashboard dir>/holders-go/`),
+and one **PTY holder** (`kind=pty`, PTY/ConPTY children for `terminal` and
+`pi-login`, child IDs `gp-`, discovery records under `<dashboard dir>/holders-go/pty/`).
+Both Go holder kinds outlive daemon restarts and replacements (`internal/wsholdergo`,
+`internal/holderhub`) so live sessions survive while their holder and child stay
+alive (Windows holders marked not restart-safe have no such guarantee).
 
-The daemon scans the holders directory at start and every 3 minutes,
-attaches to every holder over loopback TCP with the descriptor's token, and
-replays the holder's sequenced output. A terminal holder keeps a fixed
-4 MiB ring. A newly launched hosted lead or worker holder retains 32 MiB
-and can grow to 1 GiB while output waits to be sent. A spawn may carry `http2_capture`: the holder then routes a pipe child's Go HTTP/2 debug stderr lines to a filter that keeps only framer summaries in a capture file, so the ring and the daemon's stderr tail never hold that trace; the holder is the file's only writer, and a `capture_note` operation adds the daemon's cutoff marker under the same cap (the script's docstring has the rules). A successful socket
-send lets the holder reclaim the sent records above 32 MiB. At the ceiling
-the oldest records are evicted. Running holders keep their launch settings
-across daemon replacement. A reattach within one daemon process
-continues after the last sequence it saw. A new daemon process replays the
-whole ring. The newest authenticated attach takes over,
-so a replaced daemon and its successor never both write to one child. A
-descriptor whose process is gone is removed with its directory, and so is
-one whose PID now belongs to another process (the endpoint does not answer
-and the process under the PID did not start when the descriptor says). A
-live holder stays unattached for one of three causes: its endpoint does not
-answer, its protocol is neither the daemon's version nor the one before it,
-or it refuses the token. `GET /holders` lists every holder with its state
-and cause, the recent holder start failures, and whether the viewer may
-stop one. It also lists open durable sessions as `durable.<reply-id>` with
-`restart_safe` and an `attached` flag that reflects whether the private
-record is available. The drawer's holders card shows the unattached holders, the ones
-marked not restart-safe (a Windows holder that could not leave its
-starter's job object), and the start failures, with a stop button on each
-unattached one. `POST /holders/<id>/stop`
-ends a holder and its child: through the protocol when attached, otherwise
-by killing the holder's process group (POSIX) or process tree (Windows),
-and only while the process under the PID is still the one the descriptor
-records, which guards against a reused PID (409 with the reason otherwise):
-on Linux the process's start in boot-clock ticks must equal the recorded
-`start_ticks`, because the creation time Linux reports is derived from the
-boot clock and moves with every wall-clock step; elsewhere the OS creation
-time must be within 2 seconds of the recorded wall-clock start. The stop route answers only a browser on this
-machine that sends the daemon's own Origin. For a durable ID, it uses the
-conversation's close path. A LAN viewer sees the card
-without the stop button. Closing the daemon detaches and ends no holder,
-except a finished, idle spawned worker's, which it asks to stop (Daemon
-replacement and process ownership).
+- **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
+  holder kind is selected by the daemon's captured executable content hash
+  (`core-v1-<hash>`, `pty-v1-<hash>`). Generations of another hash continue
+  serving their live children and are retired promptly (`retireOtherHashes` ->
+  `finalInventory` + `Shutdown`) once every inventory page contains only
+  `reserved` or `exited` and acknowledged (`acked`) children (PTY exits require
+  explicit acknowledgement). Passive retirement never stops a live child;
+  `List`/`Shutdown` errors, incomplete shutdowns, failed authentication, or an
+  unknown expected hash retain the generation.
+- **In-process lock controllers (`cmd/ws-mcp/holder_lock*.go`, `internal/wslock/anchor*.go`):**
+  Hosted `exec.locked` runs and `lock probe` execute inside the Core holder
+  without spawning a `ws-mcp lock` controller or `ws-mcp lock-supervisor`
+  process. The Core holder (`holderLockStarter`) intercepts pipe-mode `lock`
+  child specs whose `argv[0]` matches the holder's own build (`os.SameFile`/size/mtime
+  or a 16-entry hash cache) and runs `runLockCommand` in-process over `os.Pipe`
+  stdio; mismatched builds, PTY mode, or other `argv` fall back to
+  `wsholdergo.NativeStarter()`. Per-job containment uses per-job anchors
+  (`wslock.StartAnchor`): on POSIX, a fixed `/bin/sh` gate (new session leader;
+  Linux binds `Pdeathsig` on an OS thread kept alive until gate exit) blocks on
+  a private admission pipe and `exec`s the payload in place; on Windows, a
+  never-resumed suspended `%SystemRoot%\System32\cmd.exe` is placed first in
+  the per-job named Job object and then in an unnamed kill-on-close sub-job held
+  only by the controller, and the payload is created suspended, assigned to the
+  sub-job, and resumed at admission. `AnchorExitCode` preserves the retired
+  supervisor's exit mapping (`125` abort, `127` lookup failure, `128+N` POSIX
+  signal termination). For display, a holder-hosted lock row reports the Core
+  holder's PID (stop still routes by `gc-` child ID via `Hub.Stop`), and
+  `GET /holders/metrics` (`SharedProcessPIDs`) omits per-row CPU/RSS for shared
+  Go generation PIDs so sibling rows are not charged the Core holder's subtree.
+- **Legacy Python holders (`internal/wsholder`):** Retained only for draining
+  existing `<dashboard dir>/holders/` Python holder processes (standard library
+  only, Python 3.10+, staged to `<dashboard dir>/holders/bin/holder-<hash>.py`
+  with `<holder id>/descriptor.json` and `holder.log`, `WS_MCP_HOLDER_PYTHON`)
+  started by older pre-Go-holder daemons.
+- **Inspection and stop (`GET /holders`, `POST /holders/<id>/stop`):**
+  `GET /holders` lists every active holder with its state and cause, recent
+  holder start failures, whether the viewer may stop one, and open durable
+  sessions as `durable.<reply-id>` with `restart_safe` and `attached`. The
+  drawer's holders card shows unattached holders, holders marked not
+  restart-safe, and start failures, with a stop button on each unattached one
+  for local Origin-verified browsers (hidden from LAN viewers).
+  `POST /holders/<id>/stop` stops a holder and its child via protocol when
+  attached, or by killing its process group (POSIX) / process tree (Windows)
+  after verifying the recorded process start identity (`start_ticks` on Linux,
+  creation time within 2 s elsewhere; `409` on mismatch), or uses conversation
+  close for `durable.<reply-id>`. Closing the daemon detaches and ends no
+  live holder, except a finished, idle spawned worker's, which it asks to stop
+  (see Daemon replacement and process ownership).
 
-The interpreter is `WS_MCP_HOLDER_PYTHON`, which the launcher sets to its
-own interpreter when it starts the daemon (the detached daemon inherits
-it); without it the daemon uses `python3` on PATH, and a holder that cannot
-start is reported on the card. Holder tests: `go test ./internal/wsholder/`
-runs real holders (skipped without Python 3.10 or newer on PATH), and
+Legacy Python holder tests: `go test ./internal/wsholder/` runs real Python
+holders (skipped without Python 3.10+ on `PATH`), and
 `python3 -m unittest discover -s agents-plugin-tool/internal/wsholder/tests`
-runs the script's own tests.
+runs the script's own tests; Go Core/PTY holder and generation tests live in
+`internal/wsholdergo/` and `internal/holderhub/`.
 
 ## Plugin-Managed Startup
 
@@ -2344,35 +2378,83 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    `needs_start` in Python). Explicit `daemon-start --replace` bypasses the
    launcher's lifecycle keep shortcut and requests one equal-core swap;
    Go consumes that request before checking the successor.
-   The launcher copies the runtime binary to
-   `<daemon dir>/bin/ws-mcp-dashboard-<sha256[:16]><ext>` (the name
-   `StageExecutable` produces) and runs `<staged> daemon-start --build-time
-   <mtime ms>` with its own environment: Go resolves `dashboard.port` and
-   `dashboard.lan_enabled` from config as `serve` did and runs the `Ensure`
-   handoff, printing one JSON line (`outcome`, `port`, `pid`, `version`).
+   On Windows (`ws-mcp-launcher.py`, `desktop/electron/daemon-publish.cjs`,
+   `daemon-launch.cjs`, `internal/wsdashboard/spawn_stable_windows.go`), callers
+   acquire `bin/ws-mcp-dashboard.publish.lock` (exclusive share-mode-zero open;
+   lock order is `launcher-start.lock`, then `ws-mcp-dashboard.publish.lock`)
+   and publish verified staged bytes to the canonical
+   `<daemon dir>/bin/ws-mcp-dashboard.exe` by temp copy, SHA-256 verification,
+   and rename-aside (`ws-mcp-dashboard.exe.ws-mcp-dashboard.<temp>.tmp.old`,
+   with rollback on rename failure and opportunistic aside cleanup). If the
+   canonical image already matches the candidate hash, no publish occurs; if it
+   is missing/unreadable or no live daemon runs, the caller publishes directly
+   and runs `ws-mcp-dashboard.exe`; if a live daemon runs from a differing
+   canonical image, the caller releases the publisher lock and executes its own
+   runtime binary with `WS_MCP_DAEMON_START_SERVE=1` so Go arbitrates (`Ensure`
+   `keepRunning`) and only a winning replacement publishes. The hashed
+   `ws-mcp-dashboard-<sha256[:16]><ext>` twin (`StageExecutable` /
+   `LaunchCandidate`) is still written and retained with schema-1
+   `last-running-executable.json` for older launchers (and used on Windows by
+   `PrepareHolderLaunch` to restore canonical bytes if a running daemon sees
+   canonical drift when no starter holds `launcher-start.lock`), but new Windows
+   code never executes the twin. On macOS, callers execute the stable
+   `<daemon dir>/bin/ws-mcp-dashboard` path when matching; on Linux, callers
+   execute their own launch image.
+
+   Callers pass `WS_MCP_DAEMON_START_SERVE=1` (consumed and scrubbed
+   immediately) and `WS_DASHBOARD_EXPECTED_HASH=<sha256>` alongside
+   `daemon-start --build-time <mtime ms>`. When `WS_DASHBOARD_EXPECTED_HASH` is
+   set, the child prints `WS_EXECUTABLE_IDENTITY <sha256>` on stdout before
+   daemon/holder work (`internal/wsexecidentity`); the parent holds the
+   publisher lock only until that line (or legacy outcome JSON / child exit
+   for older binaries). A `daemon-start` winner already running from the target
+   image serves as the daemon in-process (`cmd/ws-mcp/daemon_start_serve*.go`)
+   after printing the identity and JSON outcome (`outcome`, `port`, `pid`,
+   `version`) lines—unless on Windows it runs inside a Job object without
+   `WS_MCP_DAEMON_JOB_LIFETIME=1`, in which case it falls back to detached
+   spawn (preserving `WS_DAEMON_BREAKAWAY_DENIED=5` retry). Both Python
+   (`ws-mcp-launcher.py`) and Electron (`daemon-starter.cjs`) start the child
+   detached/new-session, read the identity and outcome lines, close caller pipe
+   ends, and do not wait for the serving daemon to exit. Core/PTY holder
+   launches bind identity the same way via `WS_HOLDER_GO_IDENTITY_LINE=1` and
+   `WS_HOLDER_GO_EXPECTED_HASH`.
    A starter the dashboard does not apply to (no dashboard manifest, or
    `WS_MCP_NO_DASHBOARD=1`) does not decide the LAN mode, the same rule as
    for a hosted session below: a running daemon keeps its mode, and with
    none running the global file's `dashboard.lan_enabled` decides.
    Python launchers and `scripts/dev.py` acquire `launcher-start.lock` before
-   invoking the Go starter and hold it through health confirmation or bounded
-   failure. Waiting launchers poll health within the 75-second budget.
-   Plain `daemon-start` leaves this lock to its caller, including same-minor
-   launchers that predate `WS_MCP_LAUNCHER_START_LOCK_HELD=1`. When supplied,
-   the Go starter consumes the marker before spawning a child.
+   invoking the Go starter (and before `ws-mcp-dashboard.publish.lock`) and hold
+   it through health confirmation or bounded failure. Waiting launchers poll
+   health within the 75-second budget.
+   Detached successors wait up to 180 seconds for predecessor lock release;
+   the default post-handoff start wait is 195 seconds. The Go starter's outer
+   default budget is 945 seconds (195 + 2 * (180 + 195)); Python mirrors it,
+   and Electron's explicit 90-second start wait gives a 735-second budget.
+   `scripts/dev.py` gives the starter at least 960 seconds (975-second lifecycle
+   budget before contention), but an exited `unavailable` starter gets only a
+   five-second REST reconciliation window, capped by the remaining deadline.
+   Failure diagnostics report the PID captured before replacement and whether
+   the singleton lock is free or held/unqueryable. These observations never
+   authorize terminating the predecessor or durable children.
+   Plain `daemon-start` leaves `launcher-start.lock` to its caller, including
+   same-minor launchers that predate `WS_MCP_LAUNCHER_START_LOCK_HELD=1`. When
+   supplied, the Go starter consumes the marker before spawning a child.
    Direct `ws-mcp serve` and daemon-initiated LAN changes acquire the lock in
-   Go. Desktop `daemon-start` joins when `--desktop-start` or
-   `--require-independent-lifetime` is set and no ownership marker is present.
-   Electron invokes `daemon-start --desktop-start` through its native starter
-   (`agents-plugin-tool/desktop/electron/daemon-launch.cjs`, `launchCandidate`).
-   On replacements through `Ensure`, the successor
+   Go. Electron cannot take the byte-range `launcher-start.lock`; its Go child
+   joins it (`JoinStarterLock`) when `--desktop-start` or
+   `--require-independent-lifetime` is set and `WS_MCP_LAUNCHER_START_LOCK_HELD=1`
+   is absent. Electron invokes `daemon-start --desktop-start` through its native
+   starter (`agents-plugin-tool/desktop/electron/daemon-launch.cjs`,
+   `launchCandidate`). On replacements through `Ensure`, the successor
    reports readiness before the starter requests an incumbent drain.
    Staging reuses matching hashes and failed copies clean only their own temp
    file. Settled artifacts are collected only by the daemon's background cache
    GC (startup plus every 6 h; `WS_CACHE_GC=off` and `WS_CACHE_GC_*` override
    it), never on a start path: it keeps the running executable, the macOS
    stable `ws-mcp-dashboard`, the build `last-running-executable.json` names,
-   builds under 24 h, every non-`ws-mcp-dashboard-<sha16>` entry, and the
+   builds under 24 h, every non-`ws-mcp-dashboard-<sha16>` entry (including
+   Windows `ws-mcp-dashboard.exe`, `ws-mcp-dashboard.publish.lock`, and any
+   retained `.tmp.old` asides), and the
    newest five builds, and removes older builds past 7 d with their
    `.metadata.json` sidecars. The same pass trims `dashboard/rollback/`
    (7 d / newest 3) and the wsstate-owned `proj/` areas (`review-paths`,
@@ -2395,7 +2477,9 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    daemons are followed without package-contract-driven replacement. After
    absence is proven and starter coordination is acquired, the launcher reads
    `last-running-executable.json`, validates its retained path/content hash,
-   and starts that build. Each later restart rereads the record, so a launcher
+   and starts that build (on Windows, publishing those verified bytes to
+   `bin/ws-mcp-dashboard.exe` under the publisher lock rather than executing
+   the twin). Each later restart rereads the record, so a launcher
    surviving replacement never pins its original build. A missing/corrupt record
    refuses restart. External plugin launchers keep their own runtime and
    repair path.
@@ -2595,6 +2679,12 @@ Current launcher inputs:
 | `WS_MCP_RUNTIME_DIR` | Override the runtime binary directory; defaults to plugin-local `.runtime/<os>-<arch>`. |
 | `WS_MCP_RUNTIME_BINARY` | Exact repaired runtime binary path exported by an external plugin launcher for async worker recovery. Hosted launchers choose the retained executable only at necessary daemon restart. |
 | `WS_MCP_HOSTED_PACKAGE` | Internal hosted-launch marker (`1`): the staged launcher has no plugin runtime and restarts from the daemon's last-running-executable record. Cleared from the daemon starter's environment. |
+| `WS_DASHBOARD_EXPECTED_HASH` | Internal launch-identity binding (`<sha256>`): consumed and unset by `wsexecidentity.VerifyEnvironment`; instructs the started process to hash `os.Executable()` and emit `WS_EXECUTABLE_IDENTITY <sha256>` before `daemon-start` or holder work begins so the parent can release `ws-mcp-dashboard.publish.lock`. |
+| `WS_MCP_DAEMON_START_SERVE` | Internal opt-in (`1`): consumed and unset by `daemon-start`; when running from the target image (Windows canonical, macOS stable, Linux own exe) and allowed by job-lifetime rules, `daemon-start` wins arbitration and serves as the daemon in-process instead of spawning a second process. |
+| `WS_MCP_LAUNCHER_START_LOCK_HELD` | Internal starter-lock marker (`1`): consumed and unset by `daemon-start`; marks a caller (Python launcher or `scripts/dev.py`) that holds `launcher-start.lock` until reading the outcome and confirming health, so Go does not re-acquire it. |
+| `WS_MCP_DAEMON_JOB_LIFETIME` | Internal/test Windows job-containment opt-in (`1`): explicitly permits daemon breakaway fallback / in-process serving inside an existing Windows Job object; unset or `0` preserves breakaway enforcement (`WS_DAEMON_BREAKAWAY_DENIED=5` retry). |
+| `WS_HOLDER_GO_IDENTITY_LINE` | Internal holder bootstrap opt-in (`1`): instructs `ws-mcp holder serve` to emit `WS_EXECUTABLE_IDENTITY <sha256>` before printing its JSON discovery record (scrubbed before child launch). |
+| `WS_HOLDER_GO_EXPECTED_HASH` | Internal holder bootstrap expectation (`<sha256>`): verified by `ws-mcp holder serve` against `os.Executable()` during identity binding and scrubbed before child launch. |
 | `WS_MCP_BOOTSTRAP_BINARY` | Copy a prebuilt local binary into the runtime directory. |
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
@@ -2608,7 +2698,7 @@ Current launcher inputs:
 | `WS_RSRC_DEV_CHECKOUT` | Explicit daemon-process-only repository checkout for package inputs (rsrc, workflow skills/templates, and manifests). Uses the package's canonical directory, logs the override, and permits live playbook edits. Never honored from a connection hello. Production embeds always win over `WS_RSRC_ROOT`. |
 | `WS_MCP_DASHBOARD_DEV_SOURCE` | Read once by `ws-mcp dashboard` at startup: the `agents-plugin-tool` source root the daemon serves dashboard and whiteboard page assets from instead of the embedded copies; it becomes generation 1 of the live-source mechanism. Unset is off. A running daemon switches or reverts the source at runtime through `POST /api/dev/live-source/swap` and `POST /dev/ems/revert`, with no restart or env var (see Dashboard daemon, Dev assets). |
 | `WS_MCP_DASHBOARD_PPROF` | Read by `ws-mcp dashboard`: `1`/`true`/`yes`/`on` serves `net/http/pprof` under `/debug/pprof/` to loopback viewers only, never to a LAN-token request (see Dashboard daemon, Profiling). Unset is off: the routes do not exist. |
-| `WS_MCP_HOLDER_PYTHON` | Read by `ws-mcp dashboard`: the Python interpreter that runs session holders (see Dashboard daemon, Session holders). The launcher sets it to its own interpreter on the daemon-start step unless it is already set; unset, the daemon uses `python3` on PATH. |
+| `WS_MCP_HOLDER_PYTHON` | Read by `ws-mcp dashboard` for legacy Python holders (`internal/wsholder`): the Python interpreter that runs legacy session holders (see Dashboard daemon, Session holders). Go Core/PTY holders do not use Python. The launcher sets it to its own interpreter on the daemon-start step unless it is already set; unset, the daemon uses `python3` on PATH. |
 | `WS_MCP_NO_AGENT` | Product-mode gate for agentless distributions such as wsflow. |
 | `WS_MCP_NO_DASHBOARD` | `1`/`true`/`yes`/`on` turns the dashboard off for this ws-mcp whatever `dashboard.enabled` resolves: no session registration, no prune (the daemon itself is started by the launcher, never by this ws-mcp). The agent runner sets it on the ws-mcp it attaches to a conversation. |
 | `WS_HOSTED_SESSION` | `1`/`true`/`yes`/`on` marks a session the dashboard daemon hosts; the daemon sets it, with `WS_HOSTED_SESSION_KEY` and `WS_HOSTED_SESSION_ROW`, on the harness it spawns. Every process below that harness inherits the three, so each reader (this ws-mcp and the Claude mod) honours them only when the row names its own harness process (see `WS_HOSTED_SESSION_ROW`), resolves that once, and never becomes hosted later. Hosted, this ws-mcp neither registers, heartbeats, nor prunes (the daemon writes the session's registration) but still nudges the daemon and names the daemon's page in `whiteboard.update`; `ferrule` returns the hosted key for a parent-less lead bootstrap and refuses a re-login with any other key; every tool call that omits `session_key` runs with the hosted key, and one that passes a key other than the hosted key or a descendant session's (Key rule above) is refused, `workflow_manual` included; child mints are unchanged. Set without a key, it changes nothing here. Unset is off. |
@@ -2885,7 +2975,14 @@ repositories.
 
 On macOS, `ws-mcp` launches the dashboard daemon from the stable path
 `<cache-root>/dashboard/bin/ws-mcp-dashboard`. This executable is a separate
-copy of the retained `ws-mcp-dashboard-<sum16>` file. Ad-hoc linker-signed dev
+copy of the retained `ws-mcp-dashboard-<sum16>` file. On Windows, new callers
+likewise launch only the canonical path
+`<cache-root>/dashboard/bin/ws-mcp-dashboard.exe` under
+`ws-mcp-dashboard.publish.lock`, replacing running images by rename-aside
+(`ws-mcp-dashboard.exe.ws-mcp-dashboard.<temp>.tmp.old` with rollback on
+failure) while writing and retaining the `ws-mcp-dashboard-<sum16>.exe` twin and
+schema-1 `last-running-executable.json` for older launchers and canonical
+drift recovery. Ad-hoc linker-signed dev
 rebuilds still rotate their `cdhash` on every compile, which causes macOS TCC
 prompts (for example Desktop folder access) to repeat. To keep one TCC identity
 across local rebuilds:
@@ -2906,6 +3003,8 @@ across local rebuilds:
 ## Locked Execution (`ws-mcp lock` / `exec.locked`)
 
 Use `exec.locked` (which schedules jobs on a single adaptive elastic pool and has no `lane` parameter) or `ws-mcp lock` from a terminal (across a configured lane) for heavy builds, tests, or remote-synced jobs.
+
+Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-mcp/holder_lock*.go`, `internal/wslock/anchor*.go`) with no extra `ws-mcp` controller or `lock-supervisor` process. Per-job containment uses a `/bin/sh` admission-pipe gate on POSIX and a never-resumed suspended `%SystemRoot%\System32\cmd.exe` plus nested kill-on-close sub-job on Windows (`AnchorExitCode` preserves `125` abort, `127` lookup failure, and `128+N` POSIX signal exit mapping). Dashboard lock rows display the Core holder PID while stopping by `gc-` child ID and omitting per-row CPU/RSS for shared holder PIDs.
 
 ### `exec.locked` Arguments and Output Contract
 
@@ -3021,7 +3120,7 @@ In `sftp_push` incremental mode, a file whose size and whole-second mtime match 
   - `default` -> `better` below 5 MB/s with wait > 0.70 and ratio < 0.85; back to `default` above 10 MB/s or wait < 0.45.
   - After 15 minutes without a qualifying transfer, a direction resets to `fastest`.
   - State lives only in the Werkschaft daemon's memory (bounded, no disk I/O); if the daemon is unreachable, each exec call starts at `fastest`.
-- **`sync_driver: auto`:** when the worker advertises all three features and `compression` is not `off`, `sync_dirs` uses compressed in-memory `tar_push` instead of direct rsync/sftp (staying on `tar_push` even when adaptive picks `off` so measurements continue). Explicit `rsync`/`sftp`/`tar` choices and older workers keep their previous behavior.
+- **`sync_driver: auto`:** on CLI `ws-mcp lock` runs, when the worker advertises all three features and `compression` is not `off`, `sync_dirs` uses compressed in-memory `tar_push` instead of direct rsync/sftp (staying on `tar_push` even when adaptive picks `off` so measurements continue); explicit `rsync`/`sftp`/`tar` choices and older workers keep their previous behavior. Dashboard-hosted `exec.locked` sync runs always use the tar transport (`tar_push`, compressed when advertised) and skip the local rsync probe, emitting a `ws-mcp lock: notice:` naming any other configured profile `sync_driver` as CLI-only (`hold` and `probe` remain `SyncDriverNone`).
 - **`tar_push` lazy hash:** with `tar_lazy_hash`, `tar_push` uses the same quick-check as `sftp_push` — equal size and whole-second mtime skips without hashing either side; same size with different mtime compares SHA-256 on demand; files modified within ~2 s of scan start are sent with `mtime + 1 s` and flagged so the worker always re-checks them. The `sftp_push` -> tar fallback and `sync_v2` workers without `tar_lazy_hash` keep full content checks.
 
 ### Shared Remote Go Build Cache and Hourly Pruning

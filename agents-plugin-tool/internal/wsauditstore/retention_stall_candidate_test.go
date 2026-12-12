@@ -98,9 +98,9 @@ func TestRetentionStallFastRelatchWithoutCandidates(t *testing.T) {
 		t.Fatalf("fast re-latch probed disk: head=%d dir=%d file=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load())
 	}
 	restore()
-	clock.Advance(before.recheck.Sub(clock.Now()))
-	flush(t, s) // the original deadline, rather than a minute after deletion
-	assertRetentionPassDelta(t, s, start, 1)
+	clock.Advance(48 * time.Hour)
+	flush(t, s) // no deadline was armed; deletion preserves that state
+	assertRetentionPassDelta(t, s, start, 0)
 	retentionAccounting(t, s)
 }
 
@@ -170,8 +170,8 @@ func TestRetentionStallFastRelatchCarriesArchiveAgeDue(t *testing.T) {
 	var before retentionStall
 	var fast uint64
 	windowWriter(t, s, func() error {
-		if s.retentionStall == nil || s.retentionStall.ageDue.IsZero() || !s.retentionStall.ageDue.Before(s.retentionStall.recheck) {
-			return fmt.Errorf("fixture needs archive ageDue before backoff")
+		if s.retentionStall == nil || s.retentionStall.ageDue.IsZero() || !s.retentionStall.ageDue.Equal(s.retentionStall.recheck) {
+			return fmt.Errorf("fixture needs archive ageDue as wake deadline")
 		}
 		before, fast = *s.retentionStall, s.retentionFastLatches
 		return nil
@@ -185,7 +185,7 @@ func TestRetentionStallFastRelatchCarriesArchiveAgeDue(t *testing.T) {
 	assertRetentionPassDelta(t, s, start, 0)
 	windowWriter(t, s, func() error {
 		if s.retentionStall == nil || !s.retentionStall.ageDue.Equal(before.ageDue) || !s.retentionStall.recheck.Equal(before.recheck) || s.retentionFastLatches != fast+1 {
-			return fmt.Errorf("fast re-latch lost the archive deadline or backoff")
+			return fmt.Errorf("fast re-latch lost the archive deadline")
 		}
 		return nil
 	})
@@ -372,17 +372,16 @@ func TestRetentionStallClosedArchiveAgeDeadline(t *testing.T) {
 		return nil
 	})
 	start := retentionPassCount(t, s)
-	// Jump across the backoff explicitly; equality at the age cutoff still
-	// retains the archive and must carry its original deadline into the latch.
+	// Equality at the age cutoff retains the archive without a pass.
 	clock.Advance(due.Sub(clock.Now()) - time.Nanosecond)
 	flush(t, s)
-	assertRetentionPassDelta(t, s, start, 1)
+	assertRetentionPassDelta(t, s, start, 0)
 	if raw, archive := retentionHasSeq(s, "closed", 1); raw || !archive {
-		t.Fatalf("backoff evicted archive at age equality: RAW=%v archive=%v", raw, archive)
+		t.Fatalf("deadline evicted archive at age equality: RAW=%v archive=%v", raw, archive)
 	}
 	windowWriter(t, s, func() error {
 		if s.retentionStall == nil || !s.retentionStall.ageDue.Equal(due) || !clock.Now().Before(s.retentionStall.recheck) {
-			return fmt.Errorf("backoff did not re-latch the same age deadline with a fresh recheck")
+			return fmt.Errorf("latch lost its age deadline")
 		}
 		return nil
 	})
@@ -390,7 +389,7 @@ func TestRetentionStallClosedArchiveAgeDeadline(t *testing.T) {
 	flush(t, s)
 	assertRetentionPassDelta(t, s, start, 0)
 	clock.Advance(time.Nanosecond)
-	flush(t, s) // ageDue, before the fresh backoff and without any sweep
+	flush(t, s) // ageDue, without any sweep
 	assertRetentionPassDelta(t, s, start, 1)
 	if raw, archive := retentionHasSeq(s, "closed", 1); raw || archive {
 		t.Fatalf("deadline retained closed archive: RAW=%v archive=%v", raw, archive)
@@ -398,29 +397,29 @@ func TestRetentionStallClosedArchiveAgeDeadline(t *testing.T) {
 	retentionAccounting(t, s)
 }
 
-func TestRetentionStallBackoffWithoutTrigger(t *testing.T) {
+func TestRetentionStallNoDeadlineWithoutTrigger(t *testing.T) {
 	s, clock, log := stalledRetentionFixture(t)
 	start := retentionPassCount(t, s)
 	var latch *retentionStall
 	windowWriter(t, s, func() error { latch = s.retentionStall; return nil })
-	clock.Advance(time.Minute)
+	clock.Advance(48 * time.Hour)
 	flush(t, s)
-	assertRetentionPassDelta(t, s, start, 1)
+	assertRetentionPassDelta(t, s, start, 0)
 	windowWriter(t, s, func() error {
-		if s.retentionStall == nil || s.retentionStall == latch || !s.retentionStall.recheck.Equal(clock.Now().Add(time.Minute)) {
-			return fmt.Errorf("backoff did not create a fresh one-minute stall")
+		if s.retentionStall == nil || s.retentionStall != latch || !s.retentionStall.recheck.IsZero() {
+			return fmt.Errorf("time alone replaced an indefinite latch")
 		}
 		return nil
 	})
 	flush(t, s)
-	assertRetentionPassDelta(t, s, start, 1)
+	assertRetentionPassDelta(t, s, start, 0)
 	if n := strings.Count(log.String(), "RAW cap:"); n != 1 {
-		t.Fatalf("backoff repeated RAW report: %d lines", n)
+		t.Fatalf("time repeated RAW report: %d lines", n)
 	}
 	retentionAccounting(t, s)
 }
 
-func TestRetentionStallCallbackOnlyCloseAtBackoff(t *testing.T) {
+func TestRetentionStallCallbackOnlyCloseNeedsPush(t *testing.T) {
 	s, clock, _ := stalledRetentionFixture(t)
 	var closed atomic.Bool
 	windowWriter(t, s, func() error {
@@ -433,21 +432,23 @@ func TestRetentionStallCallbackOnlyCloseAtBackoff(t *testing.T) {
 	flush(t, s)
 	assertRetentionPassDelta(t, s, start, 0)
 	if raw, archive := retentionHasSeq(s, "parked", 1); !raw || archive {
-		t.Fatalf("callback-only close froze before backoff: RAW=%v archive=%v", raw, archive)
+		t.Fatalf("callback-only close froze without push: RAW=%v archive=%v", raw, archive)
 	}
-	clock.Advance(time.Minute + time.Nanosecond)
+	clock.Advance(6 * time.Hour)
+	flush(t, s)
+	assertRetentionPassDelta(t, s, start, 0)
+	s.Touch("parked", time.Time{})
 	flush(t, s)
 	assertRetentionPassDelta(t, s, start, 1)
-	// A fast-path re-latch on backoff would skip re-reading IsAlive and fail
-	// here: only a full re-evaluation discovers this callback-only close.
+	// The lifecycle push forces callback re-evaluation.
 	if raw, archive := retentionHasSeq(s, "parked", 1); raw || !archive {
-		t.Fatalf("backoff did not discover close: RAW=%v archive=%v", raw, archive)
+		t.Fatalf("push did not discover close: RAW=%v archive=%v", raw, archive)
 	}
 	retentionAccounting(t, s)
 }
 
 func TestReadPageStalledVisibilityAndReadBarrier(t *testing.T) {
-	s, clock, _ := stalledRetentionFixture(t)
+	s, _, _ := stalledRetentionFixture(t)
 	start := retentionPassCount(t, s)
 	probes, restore := countStallProbes(t, s)
 	for seq := uint64(15); seq <= 19; seq++ {
@@ -470,7 +471,6 @@ func TestReadPageStalledVisibilityAndReadBarrier(t *testing.T) {
 	windowWriter(t, s, func() error {
 		// Invalidate inside the writer fixture: windowWriter's own barrier
 		// would otherwise run the due pass before this observation.
-		clock.Advance(time.Minute)
 		s.retentionStall = nil
 		s.retentionPending = true
 		start = s.retentionPasses.Load()
@@ -538,7 +538,7 @@ func TestRawCapLogWordingAndEpisodes(t *testing.T) {
 		}
 	}
 	checkReport(1)
-	for _, trigger := range []string{"limits", "rearm", "sweep", "backoff"} {
+	for _, trigger := range []string{"limits", "rearm", "sweep", "elapsed"} {
 		start := retentionPassCount(t, s)
 		switch trigger {
 		case "limits":
@@ -549,11 +549,15 @@ func TestRawCapLogWordingAndEpisodes(t *testing.T) {
 			if err := s.Sweep(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-		case "backoff":
-			clock.Advance(time.Minute)
+		case "elapsed":
+			clock.Advance(48 * time.Hour)
 		}
 		flush(t, s)
-		assertRetentionPassDelta(t, s, start, 1)
+		want := uint64(1)
+		if trigger == "elapsed" {
+			want = 0
+		}
+		assertRetentionPassDelta(t, s, start, want)
 		if s.segments.rawSize() <= target {
 			t.Fatalf("%s ended the excess episode", trigger)
 		}

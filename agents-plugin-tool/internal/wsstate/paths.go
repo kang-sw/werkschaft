@@ -1,6 +1,7 @@
 package wsstate
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -428,11 +429,20 @@ func commonRootFromGitDir(gitDir string) (string, error) {
 	return canonicalPath(filepath.Dir(gitDir))
 }
 
+var gitCommandTimeout = 15 * time.Second
+
 func git(env []string, dir string, args ...string) (string, error) {
-	cmd := wsexec.Command(env, "git", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), gitCommandTimeout)
+	defer cancel()
+	cmd := wsexec.CommandContext(ctx, env, "git", args...)
+	// Bound pipe draining if a descendant inherits stdout or stderr.
+	cmd.WaitDelay = gitCommandTimeout
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), ctx.Err())
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(exit.Stderr)))

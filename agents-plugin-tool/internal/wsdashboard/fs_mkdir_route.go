@@ -112,6 +112,7 @@ func (d *Daemon) handleFSMkdir(w http.ResponseWriter, r *http.Request, replyID s
 		fail(400, "invalid_dir", "folder must be inside root")
 		return
 	}
+	defer d.beginFSGitMarksWrite()()
 	if err := rootFS.Mkdir(rel, 0o755); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			fail(409, "exists", "a file or folder with this name already exists")

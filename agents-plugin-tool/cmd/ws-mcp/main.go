@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wslock"
 )
 
@@ -19,6 +20,10 @@ var version = "0.55.7-dev"
 var sourceCommit = "dev"
 
 func main() {
+	if err := wsexecidentity.VerifyEnvironment(os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	// Only process entry points own lifecycle, signals and process exit. All
 	// one-shot product commands share the same core as daemon-hosted CLI.
 	if len(os.Args) > 1 {

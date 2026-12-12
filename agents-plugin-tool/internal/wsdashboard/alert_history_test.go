@@ -39,6 +39,7 @@ func historyTestDaemon(t *testing.T) (*Daemon, *wsalerthistory.Store) {
 	d.index.sessions["live"] = &indexEntry{session: Session{
 		Registration: Registration{ReplyID: "live", Project: "/repo/worktree", GitCommonDir: "/repo/.git", Branch: "feature"},
 	}}
+	d.index.publishRowsForTest()
 	// History rendering must not invoke Session's lifecycle checks.
 	d.index.opts.ClosedAt = func(string) string { t.Fatal("history called Session"); return "" }
 	return d, bindTestAlertHistory(t, d)

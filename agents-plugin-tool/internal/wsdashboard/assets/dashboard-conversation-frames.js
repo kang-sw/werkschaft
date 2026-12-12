@@ -54,7 +54,7 @@
     var list = scope.matches(".doc-frame") ? [scope] : q(".doc-frame", scope);
     list.forEach(function (f) {
       convoBandWatch(f);
-      // Folded originals have no live document; open clones mount through the band.
+      // A disclosure can hide an otherwise mounted document.
       if (f.tagName === "IFRAME" && !frameShown(f)) unmountFrame(f);
     });
   }
@@ -119,7 +119,7 @@
         b.nodes.forEach(function (_, f) { if (!convoFrame(f)) convoBandDrop(f); });
       });
       b.mutations.observe(box, { childList: true, subtree: true, attributes: true,
-        attributeFilter: ["data-wb-folded", "open", "hidden"] });
+        attributeFilter: ["open", "hidden"] });
     }
     if (!swapBoot) convoFrameScan(box);
   }

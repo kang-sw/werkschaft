@@ -62,6 +62,20 @@ func TestHolderPTYDistinctExecutableGenerations(t *testing.T) {
 	}
 	first := open(identities[0])
 	oldID := launch(first, "terminal")
+
+	oldCoreID, err := first.LaunchWith(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPipe := spec
+	oldPipe.Mode = "pipe"
+	oldPipe.Rows = 0
+	oldPipe.Cols = 0
+	oldChild, err := first.Spawn(oldCoreID, oldPipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids[oldCoreID] = oldChild.PID
 	first.Close()
 	current := open(identities[1])
 	current.Scan()
@@ -98,7 +112,7 @@ func TestHolderPTYDistinctExecutableGenerations(t *testing.T) {
 			t.Fatalf("reopen changed %s PID%d: %+v %v", id, pid, st, err)
 		}
 		line := "generation-reopen\n"
-		if runtime.GOOS == "windows" && id != coreID {
+		if runtime.GOOS == "windows" && holderhub.IsPTYID(id) {
 			line = "generation-reopen\r"
 		}
 		if err := reopened.Input(id, []byte(line), false); err != nil {
@@ -115,6 +129,23 @@ func TestHolderPTYDistinctExecutableGenerations(t *testing.T) {
 	records, err := core.Discover(context.Background(), core.DiscoveryOptions{CacheDir: dir, Kind: "pty"})
 	if err != nil || len(records) != 2 {
 		t.Fatalf("PTY generations=%+v %v", records, err)
+	}
+
+	coreGenerations, err := core.Discover(context.Background(), core.DiscoveryOptions{CacheDir: dir})
+	if err != nil || len(coreGenerations) != 2 {
+		t.Fatalf("Core generations=%+v %v", coreGenerations, err)
+	}
+	// Raw IDs embed the authenticated generation ID; fresh work never targets old.
+	for _, pair := range []struct{ id, kind string }{{newID, "pty"}, {coreID, "core"}} {
+		rs := records
+		if pair.kind == "core" {
+			rs = coreGenerations
+		}
+		for _, r := range rs {
+			if r.Record.BinaryHash == identities[1].Hash && !strings.Contains(pair.id, r.Record.ID) {
+				t.Fatalf("new %s launch selected another hash", pair.kind)
+			}
+		}
 	}
 	servicePIDs := map[int]bool{}
 	recordBytes := map[string][]byte{}
@@ -163,6 +194,24 @@ func TestHolderPTYDistinctExecutableGenerations(t *testing.T) {
 	}
 	if err = reopened.Stop(oldID); err != nil {
 		t.Fatal(err)
+	}
+
+	if err := reopened.Stop(oldCoreID); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"core", "pty"} {
+		wstestutil.Wait(t, "old "+kind+" generation removed by holder cleanup", func() (bool, string) {
+			rs, err := core.Discover(context.Background(), core.DiscoveryOptions{CacheDir: dir, Kind: kind})
+			if err != nil {
+				return false, err.Error()
+			}
+			for _, r := range rs {
+				if r.Record.BinaryHash == identities[0].Hash {
+					return false, "old record retained"
+				}
+			}
+			return len(rs) == 1, fmt.Sprintf("records=%d", len(rs))
+		})
 	}
 	for _, id := range []string{newID, coreID} {
 		st, err := reopened.Status(id)

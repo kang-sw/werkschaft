@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +20,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		batches = st.normalizeBatches(ev.Batches)
 	}
 	if ev.AgentID == "" {
-		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.ActiveMs != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
+		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.ActiveMs != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
 			return fmt.Errorf("the lead takes only batches and caption; set agentId for a subagent")
 		}
 		st.setActivity(&st.lead, ev, batches)
@@ -102,6 +101,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		a.alive = ev.Alive
 		a.compacting = ev.Compacting
 		a.compactions = min(max(ev.Compactions, 0), MaxCompactions)
+		a.compactionWarnings = max(ev.CompactionWarnings, 0)
 		a.compactOrigin = knownCompactOrigin(ev.CompactOrigin)
 	} else if ev.BackgroundTasks > 0 || ev.Status == StatusFailed {
 		a.bgTasks = max(ev.BackgroundTasks, 0)
@@ -359,23 +359,8 @@ func (act *activityState) setPhase(phase string, at int64) {
 // retain keeps every running agent (up to RunningAgentCap, least recently
 // updated dropped first) and the FinishedAgentCap most recently finished.
 func (st *State) retain() {
-	var identities []Agent
-	for _, a := range st.agents {
-		identities = append(identities, Agent{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind})
-		if a.kind == AgentKindPi && a.replyID != "" {
-			if st.spawnReplies == nil {
-				st.spawnReplies = map[string]string{}
-			}
-			st.spawnReplies[a.replyID] = a.id
-		}
-	}
-	for i, j := range spawnAgentTargets(identities, st.spawnAliases) {
-		if st.spawnAliases == nil {
-			st.spawnAliases = map[string]string{}
-		}
-		st.spawnAliases[identities[i].ID] = identities[j].ID
-	}
-	groups := map[string][]*agentState{}
+	st.refreshSpawnAliases()
+	groups := make(map[string][]*agentState, len(st.agents))
 	for _, a := range st.agents {
 		id := a.id
 		if target := st.spawnAliases[id]; st.agents[target] != nil {
@@ -389,7 +374,7 @@ func (st *State) retain() {
 		}
 		return id
 	}
-	protected := map[string]bool{}
+	protected := make(map[string]bool, len(groups))
 	for id := range groups {
 		a := st.agents[id]
 		if a.status == StatusRunning || a.bgTasks > 0 || a.holding || a.alive {
@@ -400,8 +385,10 @@ func (st *State) retain() {
 	for id := range protected {
 		seeds = append(seeds, id)
 	}
+	visited := make(map[string]bool, len(groups))
 	for _, start := range seeds {
-		visited := map[string]bool{start: true}
+		clear(visited)
+		visited[start] = true
 		cur := start
 		for {
 			a := st.agents[cur]
@@ -436,7 +423,7 @@ func (st *State) retain() {
 				delete(st.agents, producer.id)
 			}
 			if a.status != StatusRunning {
-				st.evicted = append(st.evicted, a.id)
+				st.pushEvicted(a.id)
 			}
 		}
 	}
@@ -452,13 +439,11 @@ func (st *State) retain() {
 		}
 		return a.id < b.id
 	})
-	if over := len(st.evicted) - evictedCap; over > 0 {
-		st.evicted = slices.Delete(st.evicted, 0, over)
-	}
+	st.trimEvicted()
 	// Alias tombstones have the same bounded lifetime as ordinary evictions.
 	for _, identities := range []map[string]string{st.spawnAliases, st.spawnReplies} {
 		for alias, target := range identities {
-			if st.agents[target] == nil && !slices.Contains(st.evicted, target) {
+			if st.agents[target] == nil && !st.isEvicted(target) {
 				delete(identities, alias)
 			}
 		}
@@ -496,12 +481,13 @@ func (st *State) SeedFinished(prev Snapshot) {
 			touched:    p.EndedAt,
 			// The runner republishes Holding, HoldingShell, Alive, and
 			// Compacting from RAM after it restores the conversation.
-			model:         cleanLine(st.scrub.scrub(p.Model), ModelRunes),
-			effort:        cleanLine(st.scrub.scrub(p.Effort), EffortRunes),
-			contextTokens: p.ContextTokens,
-			contextWindow: max(p.ContextWindow, 0),
-			compactions:   min(max(p.Compactions, 0), MaxCompactions),
-			compactOrigin: knownCompactOrigin(p.CompactOrigin),
+			model:              cleanLine(st.scrub.scrub(p.Model), ModelRunes),
+			effort:             cleanLine(st.scrub.scrub(p.Effort), EffortRunes),
+			contextTokens:      p.ContextTokens,
+			contextWindow:      max(p.ContextWindow, 0),
+			compactions:        min(max(p.Compactions, 0), MaxCompactions),
+			compactionWarnings: max(p.CompactionWarnings, 0),
+			compactOrigin:      knownCompactOrigin(p.CompactOrigin),
 		}
 		a.contextCompaction = normalizeCompaction(p.ContextCompaction)
 		if p.ParentID != p.ID && agentIDPattern.MatchString(p.ParentID) {
@@ -519,7 +505,7 @@ func (st *State) SeedFinished(prev Snapshot) {
 			a.counted[batchKey(b)] = true
 		}
 		st.agents[a.id] = a
-		st.evicted = slices.DeleteFunc(st.evicted, func(e string) bool { return e == a.id })
+		st.unmarkEvicted(a.id)
 	}
 	st.retain()
 }
@@ -576,20 +562,21 @@ func (st *State) Snapshot(now int64) Snapshot {
 			Harness:       a.harness,
 			TierBundle:    a.tierBundle,
 
-			Observed:          st.observed[a.id],
-			Model:             a.model,
-			Effort:            a.effort,
-			ContextTokens:     a.contextTokens,
-			OutputTps:         a.outputTps,
-			ContextWindow:     a.contextWindow,
-			ContextCompaction: normalizeCompaction(a.contextCompaction),
-			BackgroundTasks:   a.bgTasks,
-			Holding:           a.holding,
-			HoldingShell:      a.holdingShell,
-			Alive:             a.alive,
-			Compacting:        a.compacting,
-			Compactions:       a.compactions,
-			CompactOrigin:     a.compactOrigin,
+			Observed:           st.observed[a.id],
+			Model:              a.model,
+			Effort:             a.effort,
+			ContextTokens:      a.contextTokens,
+			OutputTps:          a.outputTps,
+			ContextWindow:      a.contextWindow,
+			ContextCompaction:  normalizeCompaction(a.contextCompaction),
+			BackgroundTasks:    a.bgTasks,
+			Holding:            a.holding,
+			HoldingShell:       a.holdingShell,
+			Alive:              a.alive,
+			Compacting:         a.compacting,
+			Compactions:        a.compactions,
+			CompactionWarnings: a.compactionWarnings,
+			CompactOrigin:      a.compactOrigin,
 		})
 	}
 	sort.Slice(snap.Agents, func(i, j int) bool {
@@ -1038,4 +1025,23 @@ func (st *State) TurnTelemetry() TurnTelemetry {
 		}
 	}
 	return out
+}
+
+func (st *State) refreshSpawnAliases() {
+	identities := make([]Agent, 0, len(st.agents))
+	for _, a := range st.agents {
+		identities = append(identities, Agent{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind})
+		if a.kind == AgentKindPi && a.replyID != "" {
+			if st.spawnReplies == nil {
+				st.spawnReplies = map[string]string{}
+			}
+			st.spawnReplies[a.replyID] = a.id
+		}
+	}
+	for i, j := range spawnAgentTargets(identities, st.spawnAliases) {
+		if st.spawnAliases == nil {
+			st.spawnAliases = map[string]string{}
+		}
+		st.spawnAliases[identities[i].ID] = identities[j].ID
+	}
 }

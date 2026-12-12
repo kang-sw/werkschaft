@@ -62,7 +62,7 @@
   // the tab shown. emptyDraft reports one that holds nothing to restore.
   function emptyDraft(d) {
     if (!d || typeof d !== "object") return true;
-    return !d.text && !d.cmd && !(d.cancelReceipts && d.cancelReceipts.length) && !(d.chips && d.chips.length) && !(d.bmentions && d.bmentions.length) && !(d.closeRequests && d.closeRequests.length) &&
+    return !d.captureTransfer && !d.text && !d.cmd && !(d.cancelReceipts && d.cancelReceipts.length) && !(d.chips && d.chips.length) && !(d.bmentions && d.bmentions.length) && !(d.closeRequests && d.closeRequests.length) &&
       !(d.wpicks && d.wpicks.length) && !(d.wconsoles && d.wconsoles.length) && !keys(d.answers).length && !(d.refs && d.refs.length) &&
       !(d.textRefs && d.textRefs.length) && !(d.textFiles && d.textFiles.length) && !(d.lostTextFiles && d.lostTextFiles.length) && !(d.lost && d.lost.length) && !keys(d.open).length && (!d.tab || d.tab === "convo");
   }
@@ -86,6 +86,10 @@
       },
       save: function (rid, d) {
         if (emptyDraft(d)) return clear(rid);
+        // Interrupted empty capture exits need an exact token+hash proof, but
+        // have no ordinary content to admit or to evict another session for.
+        if (d.captureTransfer && emptyDraft(Object.assign({}, d, { captureTransfer: null })))
+          return store.save(DRAFT + rid, JSON.stringify(d));
         var ids = index().filter(function (x) { return x !== rid; });
         ids.push(rid);
         while (ids.length > cap) store.save(DRAFT + ids.shift(), null);
@@ -282,12 +286,12 @@
   // parent), star (its rendered star), and first, its first child while
   // its children show.
   function rowFacts(row) {
-    var box = row.parentNode, kids = kidsOf(row), ws = up(row, "rws");
+    var box = row.parentNode, kids = kidsOf(row), ws = up(row, "rws"), kid1 = kids && !hasClass(row, "kcol") ? rowsIn(kids)[0] : null;
     return {
       rid: attr(row, "data-rid") || "", ws: attr(ws, "data-ws") || "", group: rowGroup(row),
       live: !hasClass(row, "ended"), parent: box && hasClass(box, "rkids") ? attr(box, "data-parent") || "" : "",
       kids: attr(row, "data-kids") === "1", star: starred(row),
-      first: kids && !hasClass(row, "kcol") && kids.children.length ? attr(kids.children[0], "data-rid") || "" : ""
+      first: kid1 ? attr(kid1, "data-rid") || "" : ""
     };
   }
   // dropZone is where the dragged session row d lands over the row t (both

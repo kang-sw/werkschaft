@@ -138,6 +138,7 @@ type Bridge struct {
 	wake, directoryWake, localWake chan struct{}
 	dirTimerWake                   chan struct{}
 	directoryImmediate             atomic.Bool
+	directoryStructural            atomic.Bool
 	pushJobs                       chan bridgePush
 	pushResults                    chan bridgePushResult
 	workers                        sync.WaitGroup

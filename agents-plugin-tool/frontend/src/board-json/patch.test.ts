@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { TestDocument, TestElement } from "../ws-view/test-dom.ts";
 import { patchTopicDOM } from "./patch.ts";
+import { defaultIsProtected } from "./protect.ts";
 import type { TopicProjection, RenderedFragment } from "./types.ts";
 
 function fixture(count: number, selector = "row") {
@@ -130,4 +131,65 @@ test("duplicate indexed matches and claimed siblings retain zero-mutation fallba
   claimed.prev.nodes.row2!.match = claimed.prev.nodes.row1!.match;
   claimed.next.nodes.row2!.match = claimed.prev.nodes.row1!.match;
   assert.equal(claimed.patch().status, "fallback");
+});
+
+test("expanded and draft-preview wb-treply stay protected across keyed CSR patches without fallback", () => {
+  const f = fixture(2);
+  const section = f.host.parentNode!;
+  const doc = section.ownerDocument;
+  const treply = doc.createElement("div");
+  treply.className = "wb-treply";
+  treply.setAttribute("data-treply-topic", "alpha");
+  treply.setAttribute("data-treply-open", "1");
+  treply.setAttribute("data-treply-has-draft", "0");
+  const ta = doc.createElement("textarea");
+  ta.className = "wb-treply-input";
+  (ta as unknown as { value: string; defaultValue: string }).value = "in-progress draft";
+  (ta as unknown as { value: string; defaultValue: string }).defaultValue = "";
+  treply.appendChild(ta);
+  section.appendChild(treply);
+
+  assert.equal(defaultIsProtected(treply.dom), true);
+  treply.setAttribute("data-treply-open", "0");
+  treply.setAttribute("data-treply-has-draft", "1");
+  assert.equal(defaultIsProtected(treply.dom), true);
+  treply.setAttribute("data-treply-open", "1");
+
+  f.prev.nodes.topic!.children!.push("treply");
+  f.prev.nodes.treply = { kind: "static", ref: "treply-v1", match: ".wb-treply" };
+  f.next.nodes.topic!.children!.push("treply");
+  f.next.nodes.treply = { kind: "static", ref: "treply-v1", match: ".wb-treply" };
+
+  const dict = new Map<string, RenderedFragment>([
+    ["root", { hash: "root", kind: "node", html: '<section class="topic"><wb-children></wb-children></section>' }],
+    ["live", { hash: "live", kind: "node", html: '<div class="history-live"><wb-children></wb-children></div>' }],
+    ["row0", { hash: "row0", kind: "node", html: '<article class="timeline-row" id="row-0" data-row="r0" data-key="k0" data-history-item="0"></article>' }],
+    ["row1", { hash: "row1", kind: "node", html: '<article class="timeline-row" id="row-1" data-row="r1" data-key="k1" data-history-item="1"></article>' }],
+    ["row2", { hash: "row2", kind: "node", html: '<article class="timeline-row" id="row-2" data-row="r2" data-key="k2" data-history-item="2"></article>' }],
+    ["treply-v1", { hash: "treply-v1", kind: "node", html: '<div class="wb-treply" data-treply-topic="alpha" data-treply-open="0" data-treply-has-draft="0"></div>' }],
+    ["treply-v2", { hash: "treply-v2", kind: "node", html: '<div class="wb-treply" data-treply-topic="alpha" data-treply-label="Renamed" data-treply-open="0" data-treply-has-draft="0"></div>' }],
+  ]);
+
+  // 1) Routine sibling stream append (treply ref unchanged) patches cleanly with zero fallback.
+  const res1 = patchTopicDOM(section.dom, f.prev, f.next, dict, {
+    isProtected: (el) => defaultIsProtected(el),
+    wsT: (k) => k,
+  });
+  assert.equal(res1.status, "patched");
+  assert.equal(f.host.children.length, 3, "sibling stream row appended");
+  assert.equal(section.children[section.children.length - 1], treply, "live treply DOM node preserved");
+  assert.equal((ta as unknown as { value: string }).value, "in-progress draft");
+
+  // 2) Label change touching treply ref while expanded defers treply without falling back.
+  const nextRenamed = structuredClone(f.next);
+  nextRenamed.th = "2222222222222222";
+  nextRenamed.nodes.treply = { kind: "static", ref: "treply-v2", match: ".wb-treply" };
+  const res2 = patchTopicDOM(section.dom, f.next, nextRenamed, dict, {
+    isProtected: (el) => defaultIsProtected(el),
+    wsT: (k) => k,
+  });
+  assert.equal(res2.status, "deferred");
+  assert.ok(res2.deferred.includes("treply"));
+  assert.equal(section.children[section.children.length - 1], treply, "live treply DOM node preserved across ref change");
+  assert.equal((ta as unknown as { value: string }).value, "in-progress draft");
 });

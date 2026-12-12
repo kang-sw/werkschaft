@@ -388,7 +388,7 @@
     return null;
   }
   function syncTurnAria(d) {
-    if (!d || d.tagName !== "DETAILS") return;
+    if (!d || d.tagName !== "DETAILS" || d.classList.contains("turnline")) return;
     var sum = d.firstElementChild;
     if (sum && sum.hasAttribute("data-conv-turn-summary")) {
       sum.setAttribute("aria-expanded", d.open ? "true" : "false");
@@ -889,6 +889,7 @@
   var deferred = null;
   function editing() {
     if (window.BoardPopupComposer && window.BoardPopupComposer.shared().isOpen()) return true;
+    if (window.WsTopicReply && window.WsTopicReply.isOpen()) return true;
     var a = doc.activeElement;
     return !!(a && inBoard(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable));
   }

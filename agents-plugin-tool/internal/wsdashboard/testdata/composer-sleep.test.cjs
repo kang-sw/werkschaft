@@ -25,7 +25,7 @@ function setup(){
  }
  const c={rid:'r1',hostedPage:true,root:{hasAttribute:()=>true},lead:{st:{id:'r1',process:true,can_control:true}},
  ctext:new El(),doc:{createElement:()=>new El(),body:new El()},
- wsT:k=>k,window:{},region:()=>null,q:()=>[],cmdSel:null,bangMode:()=>false,
+ wsT:k=>k,window:{},inlineRows:()=>[],region:()=>null,q:()=>[],cmdSel:null,bangMode:()=>false,
  railPost:(url,body,done)=>calls.push({url,body,done}),noteWarn:x=>notices.push(x),leadErr:(s,t)=>t||String(s),
  leadFetch(){},grow(){},clearMentions(){},saveDraft(){},clearCommand(){c.cmdSel=null;},
  restoring:false,draftStore:null,cexecSend:()=>{throw Error('harness dispatch');},sendText:()=>c.ctext.value};
@@ -39,7 +39,7 @@ function setup(){
   });
   vm.createContext(c);
  vm.runInContext('var composerSleepBusy=false, composerSleepDialog=null;'+
- ['hostCommandList','composerCanSleep','commandList','commandRows','slashToken','composerSleepConfirm','composerSleepPost','composerSleepInvoke','sendMessageNow'].map(fn).join(''),c);
+ ['hasWindowCapture','composerWindowSendError','hostCommandList','composerCanSleep','commandList','commandRows','slashToken','composerSleepConfirm','composerSleepPost','composerSleepInvoke','sendMessageNow'].map(fn).join(''),c);
  return {c,calls,notices};
 }
 test('local picker works without host commands and obeys session gates',()=>{

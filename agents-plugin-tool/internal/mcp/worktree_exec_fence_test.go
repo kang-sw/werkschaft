@@ -22,7 +22,7 @@ func TestWorktreeReleaseAndRemoveRefuseWhileAnExecJobRuns(t *testing.T) {
 	profile := hookProfile(t, "build", nil, nil)
 	lookup := lookupOf(profile)
 	live := func(string) (func(), error) {
-		return nil, errors.New("1 exec job(s) still run in it; stop them with exec.stop (exec.list shows them), or let them finish, first")
+		return nil, errors.New("1 exec job(s) still run in it; exec.list and exec.stop must be used in each owning conversation; have each owning conversation stop its jobs (for a child-owned job, ask the child), or let them finish, first")
 	}
 
 	wt, err := provisionWorktree(ctx, runner, nil, root, "develop", "impl/develop/busy", profile, "")
