@@ -58,7 +58,7 @@ const (
 	// them at each launch from the global value only (the keys are
 	// global-only), so they are not part of the shell-facing CompanionConfig.
 	CompanionBodyTierKey = "dashboard.companion_body_tier"
-	CompanionWorkTierKey = "dashboard.companion_work_tier"
+	CompanionWorkTierKey = wsconfig.ItemCompanionWorkTier
 
 	companionChangedPath  = "/config/companion-changed"
 	companionConfigHeader = "X-WS-Global-Config"

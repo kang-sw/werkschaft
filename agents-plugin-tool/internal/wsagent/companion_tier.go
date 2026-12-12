@@ -33,6 +33,7 @@ const (
 // when no harness can host a companion lead at all. FallbackReason says why
 // a configured value was not honored and auto was used instead.
 type CompanionTierResolution struct {
+	Direct         bool   `json:"direct,omitempty"`
 	Configured     string `json:"configured"`
 	Harness        string `json:"harness,omitempty"`
 	Tier           string `json:"tier,omitempty"`
@@ -47,13 +48,14 @@ type CompanionTierResolution struct {
 // CompanionTierOption is one value the companion tier selectors offer, with
 // the binding it launches now. Target is an alias's <harness>.<tier>.
 type CompanionTierOption struct {
-	Value   string `json:"value"`
-	Kind    string `json:"kind"`
-	Harness string `json:"harness,omitempty"`
-	Tier    string `json:"tier,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Target  string `json:"target,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Value    string `json:"value"`
+	Kind     string `json:"kind"`
+	Harness  string `json:"harness,omitempty"`
+	Tier     string `json:"tier,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Target   string `json:"target,omitempty"`
 }
 
 // companionAutoHarnesses excludes explicit-only companion backends so auto
@@ -152,6 +154,25 @@ func (r *Runner) ResolveCompanionTier(cfg wsconfig.Options, configured, autoSize
 	}
 	res.Configured = raw
 	return res
+}
+
+// ResolveCompanionWork reads selector and private binding from one cached
+// global snapshot. No direct choice is exposed unless its exact pair is active.
+// Cold capability caches do not undo a previously validated persisted choice.
+func (r *Runner) ResolveCompanionWork(cfg wsconfig.Options, autoSize string) CompanionTierResolution {
+	selector, choice, active, err := wsconfig.CompanionWorkSelection(cfg)
+	if err == nil && active {
+		if err = r.validateCompanionChoice(choice, false); err == nil {
+			return CompanionTierResolution{Direct: true, Harness: choice.Harness, Model: choice.Model,
+				Effort: choice.Effort, Provider: choice.Provider, Available: true}
+		}
+	}
+	out := r.ResolveCompanionTier(cfg, selector, autoSize)
+	if err != nil {
+		out = r.ResolveCompanionTier(cfg, CompanionTierAuto, autoSize)
+		out.FallbackReason = fmt.Sprintf("companion choice unavailable: %v; using auto", err)
+	}
+	return out
 }
 
 // firstOf is the first harness of an ordered list, "" for none.
@@ -270,7 +291,7 @@ func (r *Runner) CompanionTierOptions(cfg wsconfig.Options) []CompanionTierOptio
 		for _, size := range wsconfig.TierSizes {
 			if slot, ok := tiers[size]; ok && slot.Model != "" {
 				out = append(out, CompanionTierOption{Value: h + "." + size, Kind: CompanionTierKindHarness,
-					Harness: h, Tier: size, Model: slot.Model, Effort: slot.Effort})
+					Harness: h, Tier: size, Model: slot.Model, Effort: slot.Effort, Provider: slot.Provider})
 			}
 		}
 	}
@@ -290,7 +311,7 @@ func (r *Runner) CompanionTierOptions(cfg wsconfig.Options) []CompanionTierOptio
 	for _, name := range names {
 		if res, err := r.companionExplicitTier(cfg, name, first, resolver); err == nil {
 			out = append(out, CompanionTierOption{Value: name, Kind: CompanionTierKindAlias, Harness: res.Harness,
-				Tier: res.Tier, Model: res.Model, Effort: res.Effort, Target: aliases[name]})
+				Tier: res.Tier, Model: res.Model, Effort: res.Effort, Provider: res.Provider, Target: aliases[name]})
 		}
 	}
 	graph, err := r.tierGraph(AgentCaller{Config: cfg})
@@ -303,7 +324,7 @@ func (r *Runner) CompanionTierOptions(cfg wsconfig.Options) []CompanionTierOptio
 		}
 		if res, err := r.companionExplicitTier(cfg, name, first, resolver); err == nil {
 			out = append(out, CompanionTierOption{Value: name, Kind: CompanionTierKindBundle, Harness: res.Harness,
-				Tier: res.Tier, Model: res.Model, Effort: res.Effort})
+				Tier: res.Tier, Model: res.Model, Effort: res.Effort, Provider: res.Provider})
 		}
 	}
 	return out

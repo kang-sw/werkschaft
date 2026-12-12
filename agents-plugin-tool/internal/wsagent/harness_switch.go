@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -33,12 +34,13 @@ var (
 )
 
 type harnessTarget struct {
-	profile  string
-	backend  string
-	model    string
-	effort   string
-	provider string
-	resolved ResolvedProfile
+	commitChoice func() error
+	profile      string
+	backend      string
+	model        string
+	effort       string
+	provider     string
+	resolved     ResolvedProfile
 }
 
 // SwitchHarness switches hosted lead conversation id to spec's target harness
@@ -56,12 +58,45 @@ func (r *Runner) switchHarness(ctx context.Context, id string, spec HarnessSwitc
 			return State{}, err
 		}
 	}
-	return r.act(id, func(c *conv) error {
-		return c.switchHarness(ctx, spec, user)
+	return r.companionChoiceAct(id, true, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
+		if save == nil {
+			return c.switchHarness(ctx, spec, user)
+		}
+		if spec.Backend == c.record().Backend {
+			return ErrHarnessUnchanged
+		}
+		rp, err := r.resolve(LeadProfileFor(spec.Backend, r.opts.Backends), c.record().Root)
+		if err != nil {
+			return err
+		}
+		choice := wsconfig.CompanionModelChoice{Harness: spec.Backend, Model: spec.Model, Effort: spec.Effort, Provider: spec.Provider}
+		if choice.Model == "" {
+			choice.Model = rp.Definition.Model
+		}
+		if choice.Effort == "" {
+			choice.Effort = rp.Definition.Effort
+		}
+		if choice.Provider == "" {
+			choice.Provider = rp.Definition.Provider
+		}
+		if spec.Effort == "" {
+			if _, supported := r.companionEffortSupported(choice); !supported {
+				choice.Effort = ""
+			}
+		}
+		commit, err := c.prepareCompanionChoice(ctx, "", choice, save, user)
+		if err != nil {
+			return err
+		}
+		return commit()
 	})
 }
 
 func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user bool) error {
+	return c.switchHarnessWithCommit(ctx, spec, user, nil)
+}
+
+func (c *conv) switchHarnessWithCommit(ctx context.Context, spec HarnessSwitchSpec, user bool, commitChoice func() error) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -136,6 +171,9 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 	if spec.Provider != "" {
 		effectiveProvider = spec.Provider
 	}
+	if commitChoice != nil {
+		effectiveModel, effectiveEffort, effectiveProvider = spec.Model, spec.Effort, spec.Provider
+	}
 	if admitter, ok := c.r.opts.Backends[targetBackend].Backend.(leadProviderAdmitter); ok {
 		if err := admitter.admitLeadProvider(effectiveProvider, effectiveModel); err != nil {
 			var re *requestError
@@ -182,12 +220,13 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 		triggerPath: "harness_switch",
 		lead:        queuedDraft,
 		target: &harnessTarget{
-			profile:  rp.Name,
-			backend:  targetBackend,
-			model:    effectiveModel,
-			effort:   effectiveEffort,
-			provider: effectiveProvider,
-			resolved: rp,
+			commitChoice: commitChoice,
+			profile:      rp.Name,
+			backend:      targetBackend,
+			model:        effectiveModel,
+			effort:       effectiveEffort,
+			provider:     effectiveProvider,
+			resolved:     rp,
 		},
 	}
 
@@ -628,6 +667,18 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.syncStateLocked()
 	c.mu.Unlock()
 	err := c.persistHarnessSwitch(s.prevRec.Backend)
+	if err == nil && target.commitChoice != nil {
+		if saveErr := target.commitChoice(); saveErr != nil {
+			// The target record is durable but not published yet. Restore the
+			// source table too when the switch crossed durable process kinds.
+			c.mu.Lock()
+			c.restoreSwitchRecordLocked(s.prevRec)
+			c.harnessSlotCursor = s.prevSlotCursor
+			c.syncStateLocked()
+			c.mu.Unlock()
+			err = errors.Join(saveErr, c.persistHarnessSwitch(target.backend))
+		}
+	}
 	if err != nil {
 		// Restore deferred persistence and source harness fields under wmu before
 		// returning so retireCompactionProcess() -> releaseHolder() cannot persist

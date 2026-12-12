@@ -202,6 +202,7 @@ func NewSupport(opts SupportOptions) *Support {
 	if !opts.DeferLoad {
 		s.loadLegacyLocked()
 	}
+	opts.Runner.companionChoices.Store(s)
 	return s
 }
 

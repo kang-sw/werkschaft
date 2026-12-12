@@ -21,6 +21,7 @@ const (
 )
 
 type companionLaunchSpec struct {
+	Direct   bool
 	Backend  string
 	Model    string
 	Effort   string
@@ -295,6 +296,9 @@ func (r *companionRuntime) stopWorkSessionsLocked() {
 // companionSpecMatches reports whether rec runs on spec. An empty spec field
 // (harness default) matches anything.
 func companionSpecMatches(rec wsagent.Record, spec companionLaunchSpec) bool {
+	if spec.Direct {
+		return rec.Backend == spec.Backend && rec.Model == spec.Model && rec.Effort == spec.Effort && rec.Provider == spec.Provider
+	}
 	eq := func(have, want string) bool { return want == "" || have == want }
 	return eq(rec.Backend, spec.Backend) && eq(rec.Model, spec.Model) && eq(rec.Effort, spec.Effort) && eq(rec.Provider, spec.Provider)
 }
@@ -406,10 +410,10 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 		}
 	}
 
-	spec, ok := r.pickLaunchSpec(mcp.CompanionRoleWork)
+	spec, resolution, ok := r.pickLaunchResolution(mcp.CompanionRoleWork)
 	tierLabel := companionTierWork
 	if r.resolveLaunch == nil && r.agents != nil {
-		if res := r.resolveRole(mcp.CompanionRoleWork); strings.TrimSpace(res.Tier) != "" {
+		if res := resolution; strings.TrimSpace(res.Tier) != "" {
 			tierLabel = strings.TrimSpace(res.Tier)
 		} else if strings.TrimSpace(res.Configured) != "" {
 			tierLabel = strings.TrimSpace(res.Configured)

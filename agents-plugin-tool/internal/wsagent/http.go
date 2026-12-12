@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // RoutePrefix is where the daemon mounts the runner's routes:
@@ -220,7 +222,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		return st
 	}
-	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
+	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
 		if !local {
 			http.Error(w, "unknown agent route", http.StatusNotFound)
 			return
@@ -391,18 +393,31 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		var st State
 		if err == nil {
-			st, err = r.act(id, func(c *conv) error {
+			st, err = r.companionChoiceAct(id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
 				}
-				if err := c.checkModelSetting(body.Model); err != nil {
+				commit, err := c.prepareCompanionSettings(body.Model, body.Effort, save)
+				if err != nil {
 					return err
+				}
+				if save != nil && (body.Model != nil || body.Effort != nil) {
+					if err := c.checkCompanionPermission(body, level, strategy, ack, true); err != nil {
+						return err
+					}
+					if err := commit(); err != nil {
+						return err
+					}
 				}
 				if err := c.setPermissionSelection(level, strategy, true, ack); err != nil {
 					return err
 				}
 				if body.Model != nil || body.Effort != nil {
-					c.setSettings(body.Model, body.Effort)
+					if save == nil {
+						if err := commit(); err != nil {
+							return err
+						}
+					}
 				}
 				if body.ComputerUseAccess != nil {
 					if err := c.setComputerUseAccess(*body.ComputerUseAccess); err != nil {
@@ -465,12 +480,21 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		var st State
 		if err == nil {
-			st, err = r.act(id, func(c *conv) error {
+			st, err = r.companionChoiceAct(id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
 				}
-				if err := c.checkModelSetting(body.Model); err != nil {
+				commit, err := c.prepareCompanionSettings(body.Model, body.Effort, save)
+				if err != nil {
 					return err
+				}
+				if save != nil && (body.Model != nil || body.Effort != nil) {
+					if err := c.checkCompanionPermission(body, "", "", false, false); err != nil {
+						return err
+					}
+					if err := commit(); err != nil {
+						return err
+					}
 				}
 				if body.PermissionMode != nil {
 					if err := c.setNativePermissionMode(*body.PermissionMode, local && own); err != nil {
@@ -478,7 +502,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 					}
 				}
 				if body.Model != nil || body.Effort != nil {
-					c.setSettings(body.Model, body.Effort)
+					if save == nil {
+						if err := commit(); err != nil {
+							return err
+						}
+					}
 				}
 				if body.DashboardControlAccess != nil {
 					if err := c.setDashboardControlAccess(*body.DashboardControlAccess); err != nil {
@@ -521,6 +549,13 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "quota-continuation/cancel":
 		st, err := r.CancelQuotaContinuation(id)
+		writeAnswer(w, http.StatusOK, view(st), err)
+	case action == "companion-choice":
+		var body companionChoiceRequest
+		if !decodeCompanionChoice(w, req, &body) {
+			return
+		}
+		st, err := r.setCompanionChoice(req.Context(), id, body, local && own)
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "harness":
 		var body HarnessSwitchSpec
