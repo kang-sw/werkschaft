@@ -46,7 +46,7 @@ func TestSetLiveHeartbeatReusesParse(t *testing.T) {
 	held := func() parsedSnapshot {
 		c.liveMu.Lock()
 		defer c.liveMu.Unlock()
-		return c.live[path]
+		return *c.live[path]
 	}
 	first := beatSnapshot(t, 10_000)
 	if !c.SetLive(dir, reply, first) {
