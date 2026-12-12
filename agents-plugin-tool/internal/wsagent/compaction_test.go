@@ -226,29 +226,45 @@ func TestCompactionIdleRestoreOrderingAndResume(t *testing.T) {
 				t.Fatalf("mid-turn compact: %q", got)
 			}
 			h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
-			eventually(t, "native compact at idle", func() bool { got := h.userInputs(holder); return len(got) == 2 && got[1] == "/compact" })
-			h.send(id, "after")
-			compactBoundary(h, id, holder)
-			eventually(t, "restoration before queued work", func() bool {
-				got := h.userInputs(holder)
-				return len(got) >= 3 && strings.Contains(got[2], "Context was compacted")
+			eventually(t, "direct rotation at idle", func() bool {
+				next := h.holder(id)
+				return next != "" && next != holder
 			})
-			got := h.userInputs(holder)
-			if !strings.Contains(got[2], ParallelWorktreeDirective) {
-				t.Fatalf("compaction continuation lost epoch directive: %q", got[2])
+			if got := h.userInputs(holder); countCompactInputs(got) != 0 {
+				t.Fatalf("idle rotation unexpectedly sent native /compact: %q", got)
+			}
+			next := h.holder(id)
+			if resume {
+				eventually(t, "resumed continuation after rotation", func() bool {
+					return len(h.userInputs(next)) == 1 && strings.Contains(h.userInputs(next)[0], "Context was compacted")
+				})
+			} else {
+				h.idle(id)
+				if got := h.userInputs(next); len(got) != 0 {
+					t.Fatalf("resume=false rotation sent continuation: %q", got)
+				}
+				h.send(id, "after")
+				eventually(t, "restoration before queued work", func() bool {
+					got := h.userInputs(next)
+					return len(got) == 1 && strings.Contains(got[0], "Context was compacted")
+				})
+			}
+			got := h.userInputs(next)
+			if !strings.Contains(got[0], ParallelWorktreeDirective) {
+				t.Fatalf("compaction continuation lost epoch directive: %q", got[0])
 			}
 			c.do(func() {
-				if next := c.appendAmbient("next turn", false); strings.Contains(next, ParallelWorktreeDirective) {
-					t.Errorf("continuation did not settle epoch: %q", next)
+				if nextTurn := c.appendAmbient("next turn", false); strings.Contains(nextTurn, ParallelWorktreeDirective) {
+					t.Errorf("continuation did not settle epoch: %q", nextTurn)
 				}
 			})
-			if !strings.Contains(got[2], key) || !strings.Contains(got[2], "workflow_state") {
+			if !strings.Contains(got[0], key) || !strings.Contains(got[0], "workflow_state") {
 				t.Fatal(got)
 			}
-			if resume && !strings.Contains(got[2], "Continue the work") {
+			if resume && !strings.Contains(got[0], "Continue the work") {
 				t.Fatal(got)
 			}
-			if !resume && !strings.Contains(got[2], "after") {
+			if !resume && !strings.Contains(got[0], "after") {
 				t.Fatal(got)
 			}
 			h.runner.conv(id).do(func() {
@@ -324,15 +340,21 @@ func TestCompactionRestoreBundleLeadAndChildFreshExactlyOnce(t *testing.T) {
 		h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 		h.idle(id)
 		resume := false
+		probe.setState("fresh-at-delivery")
 		if got := h.runner.Compact(key, "", &resume); got.Status != "queued" {
 			t.Fatal(got)
 		}
-		eventually(t, "lead native compact", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+		eventually(t, "lead rotated directly", func() bool {
+			next := h.holder(id)
+			return next != "" && next != holder && !h.state(id).Compacting
+		})
+		if countCompactInputs(h.userInputs(holder)) != 0 {
+			t.Fatalf("lead unexpectedly used native /compact: %q", h.userInputs(holder))
+		}
+		next := h.holder(id)
 		h.send(id, "ordinary after compact")
-		probe.setState("fresh-at-delivery")
-		compactBoundary(h, id, holder)
-		eventually(t, "lead restore before ordinary work", func() bool { return len(h.userInputs(holder)) == 3 })
-		text := h.userInputs(holder)[2]
+		eventually(t, "lead restore before ordinary work", func() bool { return len(h.userInputs(next)) == 1 })
+		text := h.userInputs(next)[0]
 		if restoreAt, workAt := strings.Index(text, "restore[fresh-at-delivery]"), strings.Index(text, "ordinary after compact"); restoreAt < 0 || workAt < 0 || restoreAt > workAt {
 			t.Fatalf("lead restore ordering = %q", text)
 		}
@@ -462,7 +484,7 @@ func TestCompactionThresholdLatchAndStaleUsage(t *testing.T) {
 
 func TestCompactionFailureLatchesUntilExplicitRetry(t *testing.T) {
 	t.Parallel()
-	h := compactionHarness(t)
+	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("one")
 	c := h.runner.conv(id)
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
@@ -754,14 +776,17 @@ func TestCompactionAdvisoryYieldsToQueuedCompaction(t *testing.T) {
 		t.Fatal(out)
 	}
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
-	eventually(t, "queued native compaction", func() bool { return len(h.userInputs(holder)) == 2 })
-	if got := h.userInputs(holder)[1]; got != "/compact" {
-		t.Fatalf("compaction sent %q", got)
+	eventually(t, "queued compaction rotated", func() bool {
+		next := h.holder(id)
+		return next != "" && next != holder && !h.state(id).Compacting
+	})
+	if got := h.userInputs(holder); countCompactInputs(got) != 0 {
+		t.Fatalf("compaction unexpectedly sent on old holder: %q", got)
 	}
+	next := h.holder(id)
 	c.do(func() { c.handle(compactionUsage(72500)) })
-	compactBoundary(h, id, holder)
 	h.idle(id)
-	if got := h.userInputs(holder); len(got) != 2 {
+	if got := h.userInputs(next); len(got) != 0 {
 		t.Fatalf("advisory escaped queued compaction: %q", got)
 	}
 }
@@ -1129,6 +1154,7 @@ func TestCompactionAgyCommandAndPromptResponse(t *testing.T) {
 	t.Parallel()
 	t.Run("prompt-response-ends-badge-and-resumes-without-double-trigger", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		setNativeLeadCompaction(t, h)
 		manual := &leadManualRender{text: "FULL LEAD MANUAL MUST NOT REAPPEAR"}
 		h.opts.LeadManual = manual.render
 		h.startAt("http://127.0.0.1:1")
@@ -1206,6 +1232,7 @@ func TestCompactionAgyCommandAndPromptResponse(t *testing.T) {
 
 	t.Run("usage-drop-during-compact-clears-badge-before-response", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		setNativeLeadCompaction(t, h)
 		h.startAt("http://127.0.0.1:1")
 		id := h.lead(BackendAgy, LeadOptions{}).ID
 		f.replyID = id
@@ -1243,6 +1270,7 @@ func TestCompactionAgyCommandAndPromptResponse(t *testing.T) {
 
 	t.Run("cancelled-compact-settles-as-failed", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		setNativeLeadCompaction(t, h)
 		h.startAt("http://127.0.0.1:1")
 		id := h.lead(BackendAgy, LeadOptions{}).ID
 		f.replyID = id

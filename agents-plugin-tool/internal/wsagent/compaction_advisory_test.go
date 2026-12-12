@@ -63,14 +63,18 @@ func TestCompactionHardSteersAtParallelBoundariesUntilRequest(t *testing.T) {
 		t.Fatalf("queued request did not keep steering the open turn: %q", got)
 	}
 	c.do(func() { c.endTurn("", false) })
-	if got := h.userInputs(holder); len(got) != 5 || got[4] != "/compact" {
-		t.Fatalf("turn boundary did not dispatch the request once: %q", got)
+	eventually(t, "queued request rotated lead", func() bool {
+		next := h.holder(id)
+		return next != "" && next != holder
+	})
+	if got := h.userInputs(holder); countCompactInputs(got) != 0 {
+		t.Fatalf("turn boundary unexpectedly sent native /compact: %q", got)
 	}
-	compactBoundary(h, id, holder)
-	got = h.userInputs(holder)
-	if len(got) != 6 || !strings.Contains(got[5], "Context was compacted") || !strings.Contains(got[5], "Continue the work") {
-		t.Fatalf("request continuation = %q", got)
-	}
+	next := h.holder(id)
+	eventually(t, "request continuation", func() bool {
+		got := h.userInputs(next)
+		return len(got) == 1 && strings.Contains(got[0], "Context was compacted") && strings.Contains(got[0], "Continue the work")
+	})
 }
 
 type compactSteerTestProc struct{ fakeSteerProc }
