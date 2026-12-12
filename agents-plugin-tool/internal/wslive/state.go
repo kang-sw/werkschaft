@@ -127,9 +127,10 @@ type Event struct {
 	// Compacting, Compactions and CompactOrigin carry a Pi agent's compaction
 	// state (Agent.Compacting, Agent.Compactions, Agent.CompactOrigin). Like
 	// Holding they are authoritative on a Pi event, zero values included.
-	Compacting    bool   `json:"compacting,omitempty"`
-	Compactions   int    `json:"compactions,omitempty"`
-	CompactOrigin string `json:"compactOrigin,omitempty"`
+	Compacting         bool   `json:"compacting,omitempty"`
+	Compactions        int    `json:"compactions,omitempty"`
+	CompactionWarnings int    `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string `json:"compactOrigin,omitempty"`
 	// Caption replaces the caption when present; "" clears it.
 	Caption *string `json:"caption,omitempty"`
 	// Batches replaces the agent's batch list when present.
@@ -246,9 +247,10 @@ type agentState struct {
 	holding, holdingShell, alive         bool
 	// compacting is whether a compaction is queued or running; compactions
 	// counts the completed ones and compactOrigin names the latest's origin.
-	compacting    bool
-	compactions   int
-	compactOrigin string
+	compacting         bool
+	compactionWarnings int
+	compactions        int
+	compactOrigin      string
 	// endUnknown marks a row whose observation ended with the outcome
 	// unknown (Event.EndUnknown); endedAt is then the observation's end.
 	endUnknown bool
@@ -809,12 +811,13 @@ func (st *State) RunningAgents(prefix string) []string {
 // AgentRow is one subagent row's identity and lifecycle as Snapshot lists
 // it, without its activity, batches or observed model.
 type AgentRow struct {
-	ID            string
-	ReplyID       string
-	AgentKind     string
-	Status        string
-	Compactions   int
-	CompactOrigin string
+	ID                 string
+	ReplyID            string
+	AgentKind          string
+	Status             string
+	CompactionWarnings int `json:"compactionWarnings,omitempty"`
+	Compactions        int
+	CompactOrigin      string
 }
 
 // AgentRows lists, in no particular order, the rows Snapshot(now).Agents
@@ -826,7 +829,7 @@ func (st *State) AgentRows() []AgentRow {
 	out := make([]AgentRow, 0, len(st.agents))
 	hasPi := false
 	for _, a := range st.agents {
-		out = append(out, AgentRow{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind, Status: a.status, Compactions: a.compactions, CompactOrigin: a.compactOrigin})
+		out = append(out, AgentRow{ID: a.id, ReplyID: a.replyID, AgentKind: a.kind, Status: a.status, Compactions: a.compactions, CompactionWarnings: a.compactionWarnings, CompactOrigin: a.compactOrigin})
 		hasPi = hasPi || a.kind == AgentKindPi
 	}
 	if !hasPi {

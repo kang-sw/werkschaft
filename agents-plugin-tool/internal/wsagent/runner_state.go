@@ -74,9 +74,10 @@ type State struct {
 	// counts those completed since the runner loaded the conversation, and
 	// CompactOrigin names the latest's origin (wslive.CompactOriginAuto,
 	// Manual or Native).
-	Compacting    bool   `json:"compacting,omitempty"`
-	Compactions   int    `json:"compactions,omitempty"`
-	CompactOrigin string `json:"compactOrigin,omitempty"`
+	Compacting         bool   `json:"compacting,omitempty"`
+	Compactions        int    `json:"compactions,omitempty"`
+	CompactionWarnings int    `json:"compactionWarnings,omitempty"`
+	CompactOrigin      string `json:"compactOrigin,omitempty"`
 	// Held counts the messages waiting for the next turn.
 	Held int `json:"held"`
 	// Page is the conversation's dashboard page path.

@@ -32,6 +32,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	c.compactTurnRotations = 0
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+	c.compactFloorCheck = compactionFloorOff
 	c.publishCompaction(false)
 	c.compactResumeInternal = false
 	if !c.quitting {
@@ -277,6 +278,7 @@ func (c *conv) stopProcess(reason string) {
 	c.compactTurnRotations = 0
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+	c.compactFloorCheck = compactionFloorOff
 	c.publishCompaction(false)
 	c.compactResumeInternal = false
 	if !c.quitting {

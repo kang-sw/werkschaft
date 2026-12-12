@@ -738,7 +738,11 @@ func (c *conv) disarmCompactionLatches() {
 		c.compactM1Issued, c.compactM2Issued = false, false
 	}
 	if c.compactTokens < c.compactHard.Point(c.compactWindow) {
+		// A healthy usage sample may precede restore delivery (or report zero
+		// tokens). Clearing overflow latches must not consume that floor check.
+		floor := c.compactFloorCheck
 		c.resetHardOverflow()
+		c.compactFloorCheck = floor
 		c.compactHardSteerID = ""
 	}
 	if !c.rec.Lead {
@@ -791,6 +795,11 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 	}
 	c.compactTokens, c.compactWindow = float64(*ctx.Tokens), float64(max(ctx.Window, 0))
 	c.compactUsageFresh = true
+	window := c.contextWindow
+	if ctx.Window > 0 {
+		window = ctx.Window // applyMode publishes this same report to contextWindow.
+	}
+	c.observeCompactionFloor(*ctx.Tokens, window)
 	c.refreshCompaction()
 	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	if c.compactHardSteered {
@@ -1339,6 +1348,7 @@ func (c *conv) resetHardOverflow() {
 	c.compactHardStepPending = false
 	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
+	c.compactFloorCheck = compactionFloorOff
 }
 
 // escalateHardOverflow is Stage 2 of hard-cap enforcement. At a tool boundary
@@ -1679,6 +1689,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		// cross-harness switch moves to a different harness/window, so it never
 		// carries the source harness's hard-cap/no-shrink state forward.
 		c.resetHardOverflow()
+		if c.wsManagedCompaction() {
+			c.compactFloorCheck = compactionFloorAwaitDelivery
+		}
 		if wasHard && req.target == nil {
 			c.compactPostRotationCheck = true
 			c.compactPostRotationNoShrink = prevPostRotationNoShrink + 1
@@ -2379,6 +2392,12 @@ func (c *conv) seedCompactions(n int, origin string) {
 			c.cmpLast = origin
 		}
 	}
+}
+
+// seedCompactionWarnings restores held live telemetry without re-emitting
+// milestones already reached by the previous runner.
+func (c *conv) seedCompactionWarnings(n int) {
+	c.setStatus(func() { c.cmpWarn = max(c.cmpWarn, n) })
 }
 
 func (c *conv) compactionCount() (int, string) {

@@ -41,7 +41,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 		HoldingShell:      holding && st.HoldingShell,
 		Alive:             showLiveness && st.Process,
 		Compacting:        showLiveness && st.Compacting,
-		Compactions:       st.Compactions, CompactOrigin: st.CompactOrigin}
+		Compactions:       st.Compactions, CompactionWarnings: st.CompactionWarnings, CompactOrigin: st.CompactOrigin}
 	if st.Status == StatusRunning {
 		ev.TurnStartedAt = st.TurnStartedAt
 	}
@@ -259,12 +259,23 @@ func (c *conv) seedSpawnRows() {
 			// child with no conversation in this run (closed before the
 			// restart) has no count of its own to publish, and the zero would
 			// overwrite the row's: it republishes the row's.
-			if row, held := rows["pi:"+st.ID]; held && row.Compactions > st.Compactions {
-				if child := c.r.resident(st.ID); child != nil {
-					child.seedCompactions(row.Compactions, row.CompactOrigin)
-					st.Compactions, st.CompactOrigin = child.compactionCount()
-				} else {
-					st.Compactions, st.CompactOrigin = row.Compactions, row.CompactOrigin
+			if row, held := rows["pi:"+st.ID]; held {
+				child := c.r.resident(st.ID)
+				if row.Compactions > st.Compactions {
+					if child != nil {
+						child.seedCompactions(row.Compactions, row.CompactOrigin)
+						st.Compactions, st.CompactOrigin = child.compactionCount()
+					} else {
+						st.Compactions, st.CompactOrigin = row.Compactions, row.CompactOrigin
+					}
+				}
+				if row.CompactionWarnings > st.CompactionWarnings {
+					if child != nil {
+						child.seedCompactionWarnings(row.CompactionWarnings)
+						st.CompactionWarnings = child.memoryState().CompactionWarnings
+					} else {
+						st.CompactionWarnings = row.CompactionWarnings
+					}
 				}
 			}
 			events = append(events, SpawnAgentEvents(st, rec.WSKey)...)

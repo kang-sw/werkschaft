@@ -246,6 +246,7 @@ type conv struct {
 	// fields above are not readable there.
 	cmpActive bool
 	cmpCount  int
+	cmpWarn   int
 	cmpLast   string
 
 	// A nudge and any requested post-compaction continuation have no parent result.
@@ -291,6 +292,7 @@ type conv struct {
 	compactHardInterrupt, compactHardAbort                                                                        bool
 	compactHardForce                                                                                              bool
 	compactTurnRotations                                                                                          int
+	compactFloorCheck                                                                                             compactionFloorCheck
 	compactPostRotationCheck                                                                                      bool
 	compactPostRotationNoShrink                                                                                   int
 	compactNativeFallbackPercent                                                                                  int
