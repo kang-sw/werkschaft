@@ -490,7 +490,8 @@ They are listed under Limitations. Nothing in the shell or daemon was changed.
   the revealed window and was dismissed to Stay. The app stayed open.
 - Tray Close with drafts saved: the app exited within 1 s with no dialog.
   The daemon and a terminal holder kept running, and a relaunch reattached
-  to them (holders 1).
+  to them (holders 1). A second terminal was opened before the full-quit
+  checks below.
 - Cmd+Q, app menu, and Dock: `app.quit()`, the `before-quit` path all three
   take, reached `onBeforeQuit`. It showed the same Close dialog (answered
   Stay by stub), and the app stayed open. Clicking the role-`quit` menu item
@@ -521,9 +522,14 @@ They are listed under Limitations. Nothing in the shell or daemon was changed.
   (`close.cjs` `SUCCESSOR_DELAY_MS`), so no report was produced. The
   launcher waits at least 3 s after its connection closes before
   reconnecting (`ws-mcp-launcher.py` `recover`,
-  `DAEMON_RETRY_POLL_SECONDS`). The 22.6 s gap is consistent with that wait
-  plus its 20 s swap grace. A re-run was skipped: it would cost another
-  foreground run and would miss the same 1.5 s window.
+  `DAEMON_RETRY_POLL_SECONDS`), and may then wait up to 20 s for a swap
+  successor before starting one (`ensure_healthy`,
+  `DAEMON_SWAP_GRACE_SECONDS`). Either path lands after the 1.5 s probe. The
+  launcher's connection-close time was not recorded, so the 22.6 s is not
+  split between the two waits. This is an observed gap against (2145): the
+  report cannot fire for a launcher-recovered successor. Whether it needs a
+  follow-up is for the owner to decide. A re-run was skipped: it would cost
+  another foreground run and would miss the same 1.5 s window.
 - Drafts across a real exit: localStorage and IndexedDB markers, written
   about 20 ms before tray Close, survived the exit and read back unchanged
   after relaunch. A real session-composer draft was not exercised.
@@ -550,8 +556,9 @@ They are listed under Limitations. Nothing in the shell or daemon was changed.
   notification revealed and focused the window and navigated it to
   `/s/<reply_id>`. With the synthetic reply id, the plain "unknown session"
   page replaced the shell. No physical banner click was made.
-- Focus: each launch shows the window, and `close.cjs` `reveal()` shows and
-  focuses it before every dialog, as do Show and notification clicks. The
+- Focus: each launch shows the window. `close.cjs` `reveal()` shows and
+  focuses it before every dialog. Tray Show (`main.cjs` `restoreMain`) and a
+  notification click (`native-bridges.cjs` `reveal`) also show and focus it. The
   owner reported focus being stolen during these runs. The final run hid
   the app with `app.hide()` 0.3 s after its window appeared.
 - Limitations: these macOS checks remain open and need the owner's hands,
@@ -572,7 +579,7 @@ They are listed under Limitations. Nothing in the shell or daemon was changed.
   - a physical menu-bar tray click, physical Cmd+Q and Dock Quit, and
     physical clicks on each native kind.
 
-  The successor report is recorded as a limitation; see above.
+  The successor report gap is described above.
 
 ## Blocked - pending Windows Edition (2026-12-12)
 
@@ -582,5 +589,7 @@ worker appends a `#### Edition` under Phase 4's Result, removes this
 section, and closes the ticket (3726). This section bars only routine ticket
 selection; it does not bar the explicit Windows-half dispatch. The
 owner-assisted macOS checks under the Result's Limitations are also open.
-Unless the owner accepts them as limitations, they are recorded as a macOS
-`#### Edition` under the same Result before the ticket closes.
+The owner decides whether to accept them as limitations or to run them as a
+macOS `#### Edition` under the same Result. The lead records that decision
+under the Result, and the Windows-half worker closes the ticket only after
+the decision is recorded.
