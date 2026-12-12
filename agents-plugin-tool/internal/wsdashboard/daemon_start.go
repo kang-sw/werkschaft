@@ -382,6 +382,9 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	d.rail.probe = gitStamps.probe
 	d.rail.probeFresh = gitStamps.probeFresh
 	d.workspaces = openWorkspaceStore(opts.WorkspacesFile)
+	if d.workspaces != nil {
+		d.workspaces.changed = d.squadDirty
+	}
 	d.wsAdmission = openWorkspaceAdmissionStore(WorkspaceAdmissionFilePath(opts.WorkspacesFile))
 	if d.meta != nil {
 		d.layout = openRailLayoutStoreFromMeta(opts.Dir, d.meta, d.metaSnap)

@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -421,8 +424,22 @@ func TestSquadSerialRootIgnoresParallelToggle(t *testing.T) {
 }
 
 func TestSquadTriggerHooks(t *testing.T) {
-	f := startPageFixture(t)
-	d := f.d
+	// Keep lock assertions deterministic: a live daemon's background index
+	// reader can legitimately hold the mutex during a callback on another goroutine.
+	d := workspaceDropDaemon(t)
+	d.stats = &streamStats{}
+	d.rail.directoryChanged = d.squadDirty
+	sd, now := squadFixture(t)
+	d.index = sd.index
+	d.snapshots = &SnapshotCache{}
+	d.railMsgs = newRailMessages()
+	root := t.TempDir()
+	for _, id := range []string{"livesession", "boardsession"} {
+		s := squadSession(id, root, "/bare", *now)
+		s.GitCommonDir = filepath.Join(root, "bare-common")
+		squadPut(d, s)
+		d.sessionChanged(id)
+	}
 	// Initial registry and layout are ready before observing committed mutations.
 	var calls atomic.Int32
 	d.SetSquadChanged(func() {
@@ -459,8 +476,11 @@ func TestSquadTriggerHooks(t *testing.T) {
 		t.Fatalf("directory trigger: %d", calls.Load())
 	}
 	post := func(body string) int {
-		code, _, _ := postJSON(t, f.base+railLayoutRoute, f.base, body)
-		return code
+		req := httptest.NewRequest(http.MethodPost, "http://squad.test"+railLayoutRoute, strings.NewReader(body))
+		req.Header.Set("Origin", "http://squad.test")
+		w := httptest.NewRecorder()
+		d.handleRailLayout(w, req)
+		return w.Code
 	}
 	// A legacy star is a committed layout mutation and has the same hook.
 	before := calls.Load()
@@ -477,9 +497,12 @@ func TestSquadTriggerHooks(t *testing.T) {
 	if calls.Load() != before {
 		t.Fatal("no-op layout notified")
 	}
-	// Inject a write failure without changing the already-committed document.
+	// Refuse a store mutation without changing the already-published document.
 	d.layout.mu.Lock()
-	d.layout.importErr = errors.New("injected store error")
+	if err := os.WriteFile(d.layout.file, []byte("{"), 0600); err != nil {
+		d.layout.mu.Unlock()
+		t.Fatal(err)
+	}
 	d.layout.mu.Unlock()
 	before = calls.Load()
 	if code := post("{\"op\":\"unstar\",\"rid\":\"boardsession\"}"); code != 500 {
