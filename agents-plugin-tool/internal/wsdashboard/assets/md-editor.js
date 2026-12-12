@@ -83,6 +83,80 @@
     if (frag) editorEl.appendChild(frag);
   }
 
+  // Build the desired tree off-DOM, then retain matching live nodes. In particular,
+  // moving a capsule into the draft would already invalidate native IME selection.
+  function patchEditorBody(editorEl, frag, pinNode) {
+    var changed = false;
+    function compatible(a, b) {
+      if (b._wsmdCapsuleNode) return a === b._wsmdCapsuleNode;
+      if (b.nodeType === 1 && b.hasAttribute("data-wsc-kind")) return a === b;
+      if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return false;
+      return !(a.nodeType === 1 && a.hasAttribute("data-wsc-kind"));
+    }
+    function materialize(node) {
+      if (node._wsmdCapsuleNode) return node._wsmdCapsuleNode;
+      var kids = Array.prototype.slice.call(node.childNodes || []);
+      for (var i = 0; i < kids.length; i++) {
+        var actual = materialize(kids[i]);
+        if (actual !== kids[i]) {
+          node.insertBefore(actual, kids[i]);
+          node.removeChild(kids[i]);
+        }
+      }
+      return node;
+    }
+    function patch(parent, desired, pin) {
+      var current = pin && parent.firstChild === pin ? pin.nextSibling : parent.firstChild;
+      var kids = Array.prototype.slice.call(desired.childNodes);
+      for (var i = 0; i < kids.length; i++) {
+        var next = kids[i];
+        if (!current || !compatible(current, next)) {
+          var replacement = materialize(next);
+          parent.insertBefore(replacement, current);
+          changed = true;
+          continue;
+        }
+        if (current.nodeType === 3) {
+          // Chromium can leave adjacent text nodes after a composition commit.
+          // Equivalent text runs need no normalization or selection rewrite.
+          var end = current, run = current.nodeValue;
+          while (end.nextSibling && end.nextSibling.nodeType === 3 && run.length < next.nodeValue.length) {
+            end = end.nextSibling;
+            run += end.nodeValue;
+          }
+          if (run === next.nodeValue) {
+            current = end.nextSibling;
+            continue;
+          }
+          if (current.nodeValue !== next.nodeValue) {
+            current.nodeValue = next.nodeValue;
+            changed = true;
+          }
+        } else if (!next._wsmdCapsuleNode) {
+          var attrs = ["class", "data-wsmd-qdepth", "data-wsmd-indent"];
+          for (var j = 0; j < attrs.length; j++) {
+            var name = attrs[j], value = next.getAttribute(name);
+            if (current.getAttribute(name) !== value) {
+              if (value === null) current.removeAttribute(name);
+              else current.setAttribute(name, value);
+              changed = true;
+            }
+          }
+          patch(current, next, null);
+        }
+        current = current.nextSibling;
+      }
+      while (current) {
+        var stale = current;
+        current = current.nextSibling;
+        parent.removeChild(stale);
+        changed = true;
+      }
+    }
+    patch(editorEl, frag || editorEl.ownerDocument.createDocumentFragment(), pinNode);
+    return changed;
+  }
+
   function hasVoiceSpan(root) {
     if (!root) return false;
     if (typeof root.querySelector === "function") return !!root.querySelector("[data-voice-span]");
@@ -442,10 +516,11 @@
           : el.getAttribute("data-wsc-key") === range.key;
         if (keyMatch && el.getAttribute("data-wsc-label") === range.label) {
           pool.splice(i, 1);
-          if (typeof window !== "undefined" && window.WsCapsules && window.WsCapsules.applyNav) {
-            window.WsCapsules.applyNav(el, range.kind, range.id, range.key || range.id, range.payload || null);
-          }
-          return el;
+          // This node already carries the same metadata read into range; navigation
+          // attributes were initialized on creation. Reusing it must write nothing.
+          var placeholder = doc.createElement("span");
+          placeholder._wsmdCapsuleNode = el;
+          return placeholder;
         }
       }
       return createCapsuleNode(doc, range);
@@ -462,7 +537,7 @@
       }
       var tail = text.slice(at);
       if (tail || capsules.length) frag.appendChild(doc.createTextNode(tail));
-      setEditorBody(editorEl, frag, pinNode);
+      return patchEditorBody(editorEl, frag, pinNode);
     }
 
     function appendRangeWithCapsules(parent, text, segStart, segEnd, cls, capsules, existingNodes) {
@@ -502,13 +577,11 @@
 
     function renderMarkdown(text, capsules, mentions, existingNodes, pinNode) {
       if (!text.length) {
-        setEditorBody(editorEl, null, pinNode);
-        return;
+        return patchEditorBody(editorEl, null, pinNode);
       }
       var parser = win.WsMdParser || window.WsMdParser;
       if (!parser || typeof parser.parse !== "function") {
-        renderFlat(text, capsules, existingNodes, pinNode);
-        return;
+        return renderFlat(text, capsules, existingNodes, pinNode);
       }
       var parsed = parser.parse(text, mentions, capsules);
       var lines = parsed.lines;
@@ -543,7 +616,7 @@
         // Keep an empty trailing text node after an ending capsule so the caret can sit after it.
         frag.appendChild(doc.createTextNode(""));
       }
-      setEditorBody(editorEl, frag, pinNode);
+      return patchEditorBody(editorEl, frag, pinNode);
     }
 
     function reconcile(force, initialSelection) {
@@ -584,19 +657,32 @@
         // reattachment and every subsequent edit retain live selection reads.
         var wasFocused = initialSelection ? false : isEditorFocused();
         var savedSel = wasFocused ? readSelectionOffsets() : null;
+        var nativeSel = wasFocused && win.getSelection ? win.getSelection() : null;
+        var endpoints = nativeSel && nativeSel.rangeCount
+          ? [nativeSel.anchorNode, nativeSel.anchorOffset, nativeSel.focusNode, nativeSel.focusOffset] : null;
         var existingNodes = collectCapsuleNodes(editorEl);
 
-        if (bang) {
-          renderFlat(st.text, st.capsules, existingNodes, pinNode);
-        } else {
-          renderMarkdown(st.text, st.capsules, mentions, existingNodes, pinNode);
-        }
+        var changed = bang
+          ? renderFlat(st.text, st.capsules, existingNodes, pinNode)
+          : renderMarkdown(st.text, st.capsules, mentions, existingNodes, pinNode);
 
         lastSig = sig;
         lastWasBang = bang;
         domDirty = false;
 
-        if (wasFocused && savedSel) {
+        var selectionInvalid = false;
+        if (changed && wasFocused && savedSel) {
+          var liveSel = win.getSelection && win.getSelection();
+          selectionInvalid = !endpoints || !liveSel || !liveSel.rangeCount ||
+            !editorEl.contains(endpoints[0]) || !editorEl.contains(endpoints[2]) ||
+            liveSel.anchorNode !== endpoints[0] || liveSel.anchorOffset !== endpoints[1] ||
+            liveSel.focusNode !== endpoints[2] || liveSel.focusOffset !== endpoints[3];
+          if (!selectionInvalid) {
+            var liveOffsets = readSelectionOffsets();
+            selectionInvalid = liveOffsets[0] !== savedSel[0] || liveOffsets[1] !== savedSel[1];
+          }
+        }
+        if (selectionInvalid) {
           restoreSelectionOffsets(savedSel);
           var wsc = getWsc();
           if (wsc && typeof wsc.rememberCaret === "function") wsc.rememberCaret();
