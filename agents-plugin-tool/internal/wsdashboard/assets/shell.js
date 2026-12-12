@@ -225,7 +225,7 @@
     var edge = function (v) { return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 16384; };
     if (!/^[a-z0-9]{1,64}$/.test(m.rid) || (m.source !== "main" && m.source !== "secondary") || m.label.length > 256 || m.recipient.length > 256) return false;
     if (!edge(m.viewport.width) || !edge(m.viewport.height)) return false;
-    if (typeof Blob === "undefined" || !(m.png instanceof Blob) || m.png.type !== "image/png" || !m.png.size) return false;
+    if (typeof Blob === "undefined" || !(m.png instanceof Blob) || m.png.type !== "image/png" || !m.png.size || m.png.size > 64 * 1024 * 1024) return false;
     return m.snapshot === null || Array.isArray(m.snapshot.nodes) && m.snapshot.nodes.length <= 1500;
   }
   function sceneryRect(r) {
