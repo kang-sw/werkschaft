@@ -552,7 +552,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T09:58:46Z"
+        "touched_at": "2026-12-12T10:02:58Z",
+        "impl": {
+          "branch": "impl/develop/mumps-thong-folk"
+        }
       }
     },
     "261212-feat-companion-canonical-model-picker": {
