@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9630d6e5096f961a
 sage-review-completeness-reviewed: 9630d6e5096f961a
+completed: 2026-12-12
 ---
 
 # Structural Fix for Multi-Slot Linux/Darwin wslock Process-Table Churn Exit 3 and Skipped fetch_paths
@@ -181,3 +182,8 @@ Residual limits:
 - On a heavily loaded host, short-lived processes that were never classified can still keep a window unstable. Such runs now keep the payload result as a retained completion instead of failing with exit 3. Their records stay until a later `ReapIfDead` proves the session empty, which needs a stable window of its own.
 - A cancel before the payload starts, or a run without the token, still fails closed under churn. One such follow-up worker in `TestLockRemoteDeadlineFetchAndStop` failed in an earlier loaded broad run but passed in isolation and in the integrated run.
 - Deadline admission is a heuristic. It cannot bound a stalled kernel syscall.
+
+
+## Resolution (2026-12-12)
+
+Phase 1 landed: typed proof-churn classification, Linux/Darwin non-member caching with bounded backoff, fence proof reuse, and token-gated result_retained preservation of payload result and fetch_paths.
