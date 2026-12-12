@@ -160,15 +160,20 @@ func TestNativeFallbackMissedStage1DefersUntilConfiguredPoint(t *testing.T) {
 				}
 				c.handle(hardUsage(tc.at, 1_000_000))
 			})
-			if sends, cmds := p.sent(); len(sends) != 2 || len(cmds) != 1 || cmds[0].Name != "compact" {
-				t.Fatalf("deferred native fallback: sends=%q commands=%+v", sends, cmds)
+			if sends, cmds := p.sent(); len(sends) != 2 || len(cmds) != 0 {
+				t.Fatalf("deferred fallback sends=%q commands=%+v", sends, cmds)
+			}
+			if starts, _, _ := b.snapshot(); len(starts) != 2 {
+				t.Fatalf("deferred fallback did not rotate directly: starts=%d", len(starts))
 			}
 			c.do(func() {
-				if c.compactNativeFallbackDeferred || c.compactNativeFallback == nil ||
-					c.compactNativeFallback.triggerPath != "native_fallback_deferred" {
+				if c.compactNativeFallbackDeferred || c.compactNativeFallback != nil {
 					t.Errorf("deferred dispatch state: deferred=%v native=%+v", c.compactNativeFallbackDeferred, c.compactNativeFallback)
 				}
 			})
+			if st, err := c.r.Get(c.record().ReplyID); err != nil || st.Compactions != 1 {
+				t.Fatalf("deferred fallback compactions=%v err=%v", st.Compactions, err)
+			}
 		})
 	}
 }
@@ -201,13 +206,16 @@ func TestNativeFallbackLiveReloadAtHardStaging(t *testing.T) {
 		}
 		c.kick()
 	})
-	if _, cmds := p.sent(); len(cmds) != 1 || cmds[0].Name != "compact" {
-		t.Fatalf("lowered live threshold did not dispatch native fallback: %+v", cmds)
+	if _, cmds := p.sent(); len(cmds) != 0 {
+		t.Fatalf("lowered live threshold unexpectedly dispatched native /compact: %+v", cmds)
+	}
+	if starts, _, _ := b.snapshot(); len(starts) != 2 {
+		t.Fatalf("lowered live threshold did not rotate directly: starts=%d", len(starts))
 	}
 }
 
 func TestNativeFallbackDeferredLeadInterruptsWithoutAnotherSteer(t *testing.T) {
-	r, _, c, p := newNativeFallbackLead(t)
+	r, b, c, p := newNativeFallbackLead(t)
 	endNativeFallbackTurn(c, 260_000)
 	endNativeFallbackTurn(c, 275_000)
 	if _, err := r.Send(c.record().ReplyID, "continue work"); err != nil {
@@ -234,9 +242,17 @@ func TestNativeFallbackDeferredLeadInterruptsWithoutAnotherSteer(t *testing.T) {
 		c.endTurn("", false)
 		c.summaryReason = ""
 	})
-	if _, cmds := p.sent(); len(cmds) != 1 || cmds[0].Name != "compact" {
-		t.Fatalf("interrupted deferred turn did not dispatch native fallback: %+v", cmds)
+	if _, cmds := p.sent(); len(cmds) != 0 {
+		t.Fatalf("interrupted deferred turn unexpectedly dispatched native /compact: %+v", cmds)
 	}
+	if starts, _, _ := b.snapshot(); len(starts) != 2 {
+		t.Fatalf("interrupted deferred turn did not rotate directly: starts=%d", len(starts))
+	}
+	next := b.latest()
+	wstestutil.Wait(t, "interrupted deferred turn resumed after rotation", func() (bool, string) {
+		sends, _ := next.sent()
+		return len(sends) == 1 && strings.Contains(sends[0], "Continue the work that was pending."), "waiting for continuation"
+	})
 }
 
 func TestNativeFallbackThreeBoundariesReinduceStage1Once(t *testing.T) {
@@ -308,7 +324,7 @@ func TestNativeFallbackThreeBoundariesReinduceStage1Once(t *testing.T) {
 	})
 }
 
-func TestNativeFallbackForcedAtCeilingUsesNativeThenRotation(t *testing.T) {
+func TestNativeFallbackForcedAtCeilingRotatesDirectly(t *testing.T) {
 	t.Parallel()
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
@@ -327,21 +343,18 @@ func TestNativeFallbackForcedAtCeilingUsesNativeThenRotation(t *testing.T) {
 		c.endTurn("", false)
 		c.summaryReason = ""
 	})
-	eventually(t, "native fallback dispatched at ceiling", func() bool {
-		return countCompactInputs(h.userInputs(holder)) == 1
+	eventually(t, "ceiling rotated the lead directly", func() bool {
+		rec, err := h.readRecord(id)
+		return err == nil && rec.HolderID != "" && rec.HolderID != holder
 	})
+	if countCompactInputs(h.userInputs(holder)) != 0 {
+		t.Fatalf("ceiling unexpectedly dispatched native /compact: %q", h.userInputs(holder))
+	}
 	for _, in := range h.userInputs(holder) {
 		if in == stage1CompactionPrompt() {
 			t.Fatal("forced fallback at ceiling took another Stage 1 turn")
 		}
 	}
-	c.do(func() {
-		c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "native failure"}})
-	})
-	eventually(t, "native failure rotated the lead", func() bool {
-		rec, err := h.readRecord(id)
-		return err == nil && rec.HolderID != "" && rec.HolderID != holder
-	})
 	next := h.holder(id)
 	eventually(t, "rotation resumed lead", func() bool {
 		in := h.userInputs(next)
@@ -363,16 +376,16 @@ func TestNativeFallbackExplicitNoArgDuringAutomaticStage1(t *testing.T) {
 		t.Fatalf("explicit no-arg ws/compact = %+v", res)
 	}
 	endNativeFallbackTurn(c, 275_000)
-	if sends, cmds := p.sent(); len(sends) != 2 || len(cmds) != 1 || cmds[0].Name != "compact" {
-		t.Fatalf("explicit no-arg request gated: sends=%q commands=%+v", sends, cmds)
+	if sends, cmds := p.sent(); len(sends) != 2 || len(cmds) != 0 {
+		t.Fatalf("explicit no-arg request sends=%q commands=%+v", sends, cmds)
 	}
-	if starts, _, _ := b.snapshot(); len(starts) != 1 {
-		t.Fatalf("explicit no-arg request unexpectedly rotated: starts=%d", len(starts))
+	if starts, _, _ := b.snapshot(); len(starts) != 2 {
+		t.Fatalf("explicit no-arg request did not rotate directly: starts=%d", len(starts))
 	}
 }
 
-func TestNativeFallbackManualDashboardStage1StillFallsBack(t *testing.T) {
-	_, _, c, p := newNativeFallbackLead(t)
+func TestNativeFallbackManualDashboardStage1RotatesDirectly(t *testing.T) {
+	_, b, c, p := newNativeFallbackLead(t)
 	endNativeFallbackTurn(c, 100_000)
 	if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: "compact"}}, c.r.opts.Now()); err != nil {
 		t.Fatal(err)
@@ -384,8 +397,11 @@ func TestNativeFallbackManualDashboardStage1StillFallsBack(t *testing.T) {
 		return active, "waiting for manual Stage 1"
 	})
 	endNativeFallbackTurn(c, 275_000)
-	if _, cmds := p.sent(); len(cmds) != 1 || cmds[0].Name != "compact" {
-		t.Fatalf("manual Stage 1 fallback was gated below 120%%: %+v", cmds)
+	if _, cmds := p.sent(); len(cmds) != 0 {
+		t.Fatalf("manual Stage 1 fallback unexpectedly dispatched native /compact: %+v", cmds)
+	}
+	if starts, _, _ := b.snapshot(); len(starts) != 2 {
+		t.Fatalf("manual Stage 1 fallback was gated below 120%% instead of rotating: starts=%d", len(starts))
 	}
 }
 
@@ -482,7 +498,7 @@ func TestNativeFallbackDoesNotPreemptInFlightCompact(t *testing.T) {
 	}
 }
 
-func TestNativeFallbackWorkerStillCompactsAtHard(t *testing.T) {
+func TestNativeFallbackWorkerRotatesAtHard(t *testing.T) {
 	h, id, holder := wsWorkerHarness(t)
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -493,11 +509,12 @@ func TestNativeFallbackWorkerStillCompactsAtHard(t *testing.T) {
 		}
 		c.handle(Event{TurnEnd: true})
 	})
-	eventually(t, "worker native-first at 105% of hard", func() bool {
-		return countCompactInputs(h.userInputs(holder)) == 1
+	eventually(t, "worker rotates directly at 105% of hard", func() bool {
+		next := h.holder(id)
+		return next != "" && next != holder
 	})
-	if h.holder(id) != holder {
-		t.Fatal("worker skipped native-first and rotated directly")
+	if countCompactInputs(h.userInputs(holder)) != 0 {
+		t.Fatalf("worker used native /compact instead of direct rotation: %q", h.userInputs(holder))
 	}
 }
 
@@ -529,8 +546,11 @@ func TestNativeFallbackStage1SendErrorDefersAndRecovers(t *testing.T) {
 		t.Fatalf("failed Stage 1 dispatched native /compact: %+v", cmds)
 	}
 	c.do(func() { c.handle(hardUsage(300_000, 1_000_000)) })
-	if _, cmds := p.sent(); len(cmds) != 1 || cmds[0].Name != "compact" {
-		t.Fatalf("send failure stranded later fallback: %+v", cmds)
+	if _, cmds := p.sent(); len(cmds) != 0 {
+		t.Fatalf("send failure recovery unexpectedly dispatched native /compact: %+v", cmds)
+	}
+	if starts, _, _ := b.snapshot(); len(starts) != 2 {
+		t.Fatalf("send failure stranded later fallback: starts=%d", len(starts))
 	}
 }
 
