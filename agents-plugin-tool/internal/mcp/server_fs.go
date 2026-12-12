@@ -887,6 +887,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 	}
 	type directory struct {
 		path  string
+		depth int
 		rules []fsIgnoreRule
 	}
 	var rules []fsIgnoreRule
@@ -900,7 +901,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 			return nil
 		}
 	}
-	queue := []directory{{root, rules}}
+	queue := []directory{{root, 0, rules}}
 	stop := func() error { capped(); return fs.SkipAll }
 	for len(queue) > 0 {
 		if o.checkTime(queue[0].path) {
@@ -967,7 +968,9 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 					continue
 				}
 				if e.IsDir() {
-					queue = append(queue, directory{p, rules})
+					if o.maxDepth == 0 || current.depth+1 < o.maxDepth {
+						queue = append(queue, directory{p, current.depth + 1, rules})
+					}
 					if !o.directories {
 						continue
 					}
@@ -1167,7 +1170,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		return "", fmt.Errorf("%s is not a directory", path)
 	}
 	entries := []fsGlobEntry{}
-	walk := &fsWalkOptions{respectIgnore: respectIgnore, directories: true, protection: protection}
+	walk := &fsWalkOptions{respectIgnore: respectIgnore, directories: true, protection: protection, maxDepth: fsPathPatternMaxDepth(re)}
 	capped := false
 	err = fsWalk(path, protection, func(p string, d fs.DirEntry) error {
 		rel, _ := filepath.Rel(path, p)
