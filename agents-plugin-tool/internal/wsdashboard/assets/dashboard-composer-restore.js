@@ -29,9 +29,9 @@
   // A returned command becomes the composer's selection (see the slash
   // commands section). Only one fits: a second, or one returned while
   // another is selected, comes back as its typed line, with a warning.
-  function restoreHeld(list) {
+  function restoreHeld(list, unsavedMemory) {
     if (list.some(hasWindowCapture)) {
-      list = restoreWindowCaptureHeld(list);
+      list = restoreWindowCaptureHeld(list, unsavedMemory);
       if (!list) return false;
     }
     if (list.some(hasWindowCapture)) {

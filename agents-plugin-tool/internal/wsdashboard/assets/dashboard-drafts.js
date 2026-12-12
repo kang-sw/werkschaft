@@ -1175,6 +1175,10 @@
     }
     function prepareStore() {
       if (draftExitHeld) return Promise.reject(new Error("Capture recovery decision required"));
+      var pending = pendingCancelRestores.get(row);
+      if (pending && Array.from(pending).some(function (pair) {
+        return protectedCancelPayload(pair[1].payload) && !pair[1].saved && !cancelReceipts(d).includes(pair[0]);
+      })) return Promise.reject(new Error("Capture cancellation not yet applied"));
       return captureReadForSave(row, desktop, live).then(function (existing) {
         captureDB = draftCaptureDB;
         if (!existing && !desktop) {

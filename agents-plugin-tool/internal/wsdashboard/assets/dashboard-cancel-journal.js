@@ -70,12 +70,12 @@
         await captureModule();
         for (var item of list) {
           var entry = entries.get(item.id);
-          if (!entry || !entry.saved) continue;
+          if (!entry) continue;
           try {
-            var hydrated = await hydrateCancel(row, item.id, entry.payload);
+            var hydrated = await (entry.saved ? hydrateCancel(row, item.id, entry.payload) : hydrateCancelImages(row, entry.payload));
             if (hydrated) entry.payload = hydrated;
           } catch (error) {
-            if (error.payload) entry.payload = error.payload;
+            if (error.payload) { entry.payload = error.payload; entry.saved = false; }
             if (row === rid) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
           }
         }
@@ -141,6 +141,18 @@
       });
     });
   }
+  async function hydrateCancelImages(row, payload) {
+    if (!hasWindowCapture(payload)) return payload;
+    var slots = cancelSlots(payload), copies = [];
+    if (payload.images.length > IMG_MAX || payload.nums.length !== payload.images.length || !returnedWindowCaptureSlots(payload).length)
+      throw new Error("Invalid capture cancellation");
+    for (var slot of slots) {
+      var copy = cancelImage(payload, slot);
+      if (!copy) copy = { slot: slot, ref: payload.images[slot], n: payload.nums[slot] || slot + 1, blob: await readCancelPNG(row, payload.images[slot]) };
+      copies.push(copy);
+    }
+    return Object.assign({}, payload, { windowCaptureImages: copies });
+  }
   function flushCancelRestores(boot) {
     var row = rid, epoch = composerInputEpoch;
     function current() { return cancelRestoreBooted && row === rid && epoch === composerInputEpoch; }
@@ -159,6 +171,7 @@
         await Promise.all(Array.from(cancelWrites.values()));
         var db = await captureDatabase(), records = await draftTransaction(false, null, row, db, true);
         var entries = records[1];
+        pending.forEach(function (entry, id) { if (!entry.saved && !entries.has(id)) entries.set(id, entry.payload); });
         var receiptsBefore = cancelReceipts(records[0] && records[0].active && records[0].active.draft);
         entries.forEach(function (payload) {
           if ((payload.windowCaptureCancelGroup || []).some(function (id) { return !entries.has(id) && !receiptsBefore.includes(id); })) throw new Error("Incomplete cancellation response");
@@ -166,6 +179,7 @@
         pending.forEach(function (entry, id) { if (protectedCancelPayload(entry.payload) && !entries.has(id) && entry.saved) pending.delete(id); });
         for (var pair of entries) {
           var memory = pending.get(pair[0]);
+          if (memory && !memory.saved) { entries.set(pair[0], memory.payload); continue; }
           var hydrated = await hydrateCancel(row, pair[0], memory ? memory.payload : pair[1]);
           if (hydrated) entries.set(pair[0], hydrated); else entries.delete(pair[0]);
         }
@@ -174,18 +188,30 @@
         // peer already applied the journal. Do not resurrect a removed return.
         records = await draftTransaction(false, null, row, db, true);
         var receipts = cancelReceipts(records[0] && records[0].active && records[0].active.draft);
-        entries.forEach(function (_payload, id) { if (receipts.includes(id) || !records[1].has(id)) { entries.delete(id); pending.delete(id); } });
+        entries.forEach(function (_payload, id) {
+          var memory = pending.get(id);
+          if (receipts.includes(id) || !records[1].has(id) && !(memory && !memory.saved)) { entries.delete(id); pending.delete(id); }
+        });
         if (applyCancelRestores(row, entries) === false) return;
         var saved = await saveDraft();
         if (!saved) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
-      }).catch(function () { if (current()) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); } });
+      }).catch(function () {
+        if (!current()) return;
+        // A failed protected journal must not hide the daemon's cancelled
+        // message. Replay only unsaved memory entries; durable entries still
+        // need the peer-receipt checks above before they can be restored.
+        var memory = new Map();
+        pending.forEach(function (entry, id) { if (!entry.saved) memory.set(id, entry.payload); });
+        if (memory.size && window.WsCaptureSerialization) applyCancelRestores(row, memory);
+        draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed"));
+      });
     }
     return (boot === true ? Promise.resolve() : Promise.resolve(typeof draftReady === "undefined" ? null : draftReady)).then(run, run);
   }
   function applyCancelRestores(row, entries) {
     var pending = pendingCancelRestores.get(row);
     if (pending) pending.forEach(function (entry, id) {
-      if (!protectedCancelPayload(entry.payload) && !entries.has(id)) entries.set(id, entry.payload);
+      if ((!protectedCancelPayload(entry.payload) || !entry.saved) && !entries.has(id)) entries.set(id, entry.payload);
     });
     if (!entries.size) return;
     var receipts = new Set(draftCancelReceipts), replay = [];
@@ -198,11 +224,13 @@
       return a.windowCaptureCancelGroup && b.windowCaptureCancelGroup && JSON.stringify(a.windowCaptureCancelGroup) === JSON.stringify(b.windowCaptureCancelGroup)
         ? a.windowCaptureCancelOrder - b.windowCaptureCancelOrder : 0;
     });
-    if (replay.some(protectedCancelPayload) && (!windowCaptureProtectionReady() || !window.WsCaptureSerialization)) return false;
-    if (replay.length && restoreHeld(replay) === false) return false;
+    var unsaved = pending && Array.from(entries.keys()).some(function (id) { var entry = pending.get(id); return entry && !entry.saved && protectedCancelPayload(entry.payload); });
+    if (replay.some(protectedCancelPayload) && (!(unsaved || windowCaptureProtectionReady()) || !window.WsCaptureSerialization)) return false;
+    if (replay.length && restoreHeld(replay, unsaved) === false) return false;
+    if (unsaved) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
     draftCancelReceipts = Array.from(receipts);
     if (pending) {
-      entries.forEach(function (_payload, id) { pending.delete(id); });
+      entries.forEach(function (_payload, id) { var entry = pending.get(id); if (!entry || entry.saved) pending.delete(id); });
       if (!pending.size) pendingCancelRestores.delete(row);
     }
     return true;
@@ -371,7 +399,13 @@
     var row = rid, live = sessionCurrent();
     retiringCancelReceipts = receipts;
     saved.then(function (ok) {
-      if (ok) return clearCancelJournal(row, receipts);
+      if (ok) {
+        // The complete applied payload now lives in the durable draft. Do
+        // not later journal an unsaved memory entry and replay it a second time.
+        var pending = pendingCancelRestores.get(row);
+        if (pending) { receipts.forEach(function (id) { pending.delete(id); }); if (!pending.size) pendingCancelRestores.delete(row); }
+        return clearCancelJournal(row, receipts);
+      }
     }).then(function (cleared) {
       if (cleared && cleared.length && live() && draftCancelReceipts === receipts) {
         draftCancelReceipts = receipts.filter(function (id) { return !cleared.includes(id); });

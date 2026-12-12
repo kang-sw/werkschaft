@@ -54,6 +54,7 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
      const db=this.transaction.db.name;
      if(db==='ws.dashboard.recovery.capture'){
       window.cancelMutations.push({store:this.name,op:'put'});
+      if(window.cancelAllStorageFault)throw new DOMException('Synthetic protected storage failure','QuotaExceededError');
       if(window.cancelStorageFault && Array.isArray(k) && (v.payload?.windowCaptureImages||[]).some(p=>p.blob))throw new DOMException('Synthetic quota','QuotaExceededError');
      }
      const text=JSON.stringify(v);
@@ -163,6 +164,23 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
    await w.frame.evaluate(id=>cancelProbe.cancel(id,()=>{throw Error('cancel refusal')}),res.id);
    await w.frame.waitForFunction(()=>document.getElementById('ctext').value==='ordinary returned');await f.saved(w);
    assert.deepEqual((await f.snapshot(w)).mutations,[]);assert.equal(f.reads.length,0);
+  });
+  await fixture('failed protected journal restores complete unsaved memory and retries once',async f=>{
+   let w=await f.open(),res=await f.seed(w);
+   await w.frame.evaluate(()=>{window.cancelAllStorageFault=true;});
+   await w.frame.evaluate(id=>cancelProbe.cancel(id,()=>{throw Error('cancel refusal')}),res.id);
+   await w.frame.waitForFunction(()=>cancelProbe.images().length===1&&document.getElementById('ctext').wsc.snapshot().some(r=>r.kind==='capture')&&cancelProbe.settled());
+   const state=await f.snapshot(w);
+   assert.equal(state.unsaved,true);assert.equal(state.journals.length,0);assert.equal(state.record,null);
+   assert.equal(state.images[0].hash,pngHash);assert.equal(state.draft.capsules[0].payload.capture.note,'cancel-private-note');
+   assert.deepEqual(state.draft.capsules[0].payload.capture.context,contextValue);
+   assert.equal(await w.frame.evaluate(()=>cancelProbe.pending()),1,'unsaved payload retained for retry');
+   assert.equal(await w.frame.evaluate(()=>localStorage.getItem('ws.dashboard.draft.livesession')),null,'no regular overwrite');
+   await w.frame.evaluate(async()=>{window.cancelAllStorageFault=false;await cancelProbe.flush();await cancelProbe.flush();});
+   await f.saved(w);assert.equal((await f.snapshot(w)).images.length,1,'retry never duplicates the return');
+   assert.equal(await w.frame.evaluate(()=>cancelProbe.pending()),0);
+   await w.page.close();w=await f.open();await f.restored(w);
+   assert.equal((await f.snapshot(w)).images[0].hash,pngHash);
   });
   for(const active of [false,true])await fixture('cancel-only true boot '+(active?'with draft':'empty draft'),async f=>{
    const w=await f.open();

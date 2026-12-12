@@ -13,8 +13,8 @@
   function windowCaptureProtectionReady() {
     return !!(draftLoaded && draftCaptureDB && !draftCaptureReadFailed && !draftDetached);
   }
-  function restoreWindowCaptureHeld(list) {
-    if (!windowCaptureProtectionReady()) {
+  function restoreWindowCaptureHeld(list, unsavedMemory) {
+    if (!(unsavedMemory ? draftLoaded && !draftDetached : windowCaptureProtectionReady())) {
       noteWarn(wsT("js.send.fail", "window capture recovery unavailable"));
       return null;
     }
