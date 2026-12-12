@@ -299,7 +299,7 @@ declare namespace ws {
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go). */
+      /** Basename or search-root-relative path glob (/, **); {a,b}, commas, !negation (e.g. *.go,!*_test.go,!vendor/**). */
       glob?: string;
       /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
       mode?: "content" | "files" | "count";

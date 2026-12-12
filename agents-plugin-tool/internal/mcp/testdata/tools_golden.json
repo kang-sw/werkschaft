@@ -1081,7 +1081,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Basename glob; supports {a,b}, comma lists, and !negation (e.g. *.go,!*_test.go).",
+          "description": "Basename or search-root-relative path glob (/, **); {a,b}, commas, !negation (e.g. *.go,!*_test.go,!vendor/**).",
           "type": "string"
         },
         "limit": {
