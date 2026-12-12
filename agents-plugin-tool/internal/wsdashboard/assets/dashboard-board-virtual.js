@@ -417,8 +417,8 @@
     }
     return chg;
   }
-  // Full passes share one iterator: ordinary callers drain it synchronously;
-  // stub settlement resumes it only while its frame budget and generation hold.
+  // Stub settlement resumes a full pass only while its frame budget and
+  // generation hold; ordinary callers retain their synchronous path.
   function* virtualFullReconcileSteps(o) {
     if (typeof dialScrubbing !== "undefined" && dialScrubbing && !o.force) return false;
     var bnd = BoardViewport.bounded();
@@ -458,10 +458,7 @@
   }
   // Applies body hydration/collapse strictly from BoardViewport's mounted set.
   function virtualReconcile(o) {
-    if (o && o.full) {
-      var steps = virtualFullReconcileSteps(o);
-      return o.resumable ? steps : virtualDrainSteps(steps);
-    }
+    if (o && o.full && o.resumable) return virtualFullReconcileSteps(o);
     if (typeof dialScrubbing !== "undefined" && dialScrubbing && !(o && o.force)) return false;
     var bnd = BoardViewport.bounded();
     var list = typeof anchorCards === "function" ? anchorCards(!!(o && o.full)) : [];

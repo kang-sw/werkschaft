@@ -54,8 +54,8 @@ function probe() {
       let body = await response.text();
       body = body.replace('  function fetchHistoryPage(opts) {',
         '  window.__phase2 = {history:fetchHistoryPage, stubs:function () {return boardStubs().filter(s => !virtualEvictedMeta.has(topicKey(s)));}, evicted:function () {return Array.from(virtualEvictedMeta.keys());}, canonical:function () {return boardRendered;}};\n  function fetchHistoryPage(opts) {');
-      body = body.replace('  function reconcile() {\n    var seq = ++listSeq',
-        '  window.__terminalReconcile = reconcile;\n  function reconcile() {\n    var seq = ++listSeq');
+      body = body.replace('  function reconcile(saved) {\n    var seq = ++listSeq',
+        '  window.__terminalReconcile = reconcile;\n  function reconcile(saved) {\n    var seq = ++listSeq');
       await route.fulfill({response, body});
     });
     await tab.route('**/__loaf_host', route => route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
