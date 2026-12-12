@@ -470,14 +470,20 @@ const revOf = (w, sec) => {
 test('stub fetches go nearest the saved anchor first, wanted and docked ahead', async () => {
   const store = { 'ws.dashboard.board-card./s/sess/': 't:t12' };
   const w = world(many(20), 0, { store, docked: ['d0'] });
-  // Before the anchor restores, the saved key orders the fetch.
+  // Before the anchor restores, the saved key orders the fetch in bounded batches (<= 12).
   w.ctx.anchorKey = null;
   w.ctx.boardStubLoadAll();
   const got = fetched(w);
+  assert.equal(got.length, 12, 'first batch stays within STUB_BATCH=12');
   assert.equal(got[0], 'd0', 'a docked stub goes ahead of the board');
   assert.deepEqual(got.slice(1, 6), ['t12', 't11', 't13', 't10', 't14']);
-  assert.deepEqual(got.slice(-2), ['t1', 't0'], 'the farthest go last');
   await flush();
+  w.runTimers();
+  await flush();
+  const got2 = fetched(w);
+  assert.equal(got2.length, 9, 'remaining 9 stubs follow in the next bounded batch');
+  assert.equal(new Set(got.concat(got2)).size, 21, 'both bounded batches cover every stub once');
+  assert.deepEqual(got2.slice(-2), ['t2', 't1'], 'the farthest non-visible topics go last');
   // No anchor at all: board order from the first topic, as before.
   const w2 = world(many(12), 0);
   w2.ctx.anchorKey = null;
@@ -504,17 +510,18 @@ test('the paced install fills near stubs at once and the rest in budgeted slices
   const reconciles = () => w.ctx.virtualStats.fullReconciles;
   w.runTimers();
   await flush();
-  assert.equal(w.calls.fetches.length, 1, 'one request for every stub');
+  assert.equal(w.calls.fetches.length, 1, 'first request fetches only a bounded viewport-first batch');
+  assert.equal(fetched(w).length, 12, 'bounded batch avoids monolithic 36-topic fetch');
   assert.deepEqual(fetched(w).slice(0, 3), ['t4', 't5', 't6'], 'wanted stubs lead the request');
   const afterAnswer = stubsLeft(w);
-  assert.equal(afterAnswer, 33, 'far stubs queued, near ones filled');
+  assert.equal(afterAnswer, 33, 'near stubs filled, rest queued or deferred to later batches');
   for (const n of w.nodes.slice(4, 7)) {
     assert.equal(stub(n), false, 'near body commits with the answer');
     assert.equal(collapsed(n), true, 'hydration waits for reconciliation');
   }
   w.runFrame();
   for (const n of w.nodes.slice(4, 7)) assert.equal(collapsed(n), false, 'near bodies hydrate in the yielded settle');
-  assert.equal(stub(w.nodes[39]), true, 'the farthest stub waits for its slice');
+  assert.equal(stub(w.nodes[39]), true, 'the farthest stub waits for a later batch');
   assert.equal(w.calls.frames.length, 1, 'the queue drains on the next frame');
   const r0 = reconciles();
   const perSlice = [];
@@ -524,11 +531,18 @@ test('the paced install fills near stubs at once and the rest in budgeted slices
     perSlice.push(before - stubsLeft(w));
   }
   assert.ok(w.ctx.virtualStore.size <= 20, 'far bodies obey the LRU cap');
-  assert.ok(perSlice.length > 3, `the queue spans frames (${perSlice.join(',')})`);
+  assert.ok(perSlice.length >= 3, `the batch queue spans frames (${perSlice.join(',')})`);
   assert.ok(perSlice.every(n => n >= 0 && n <= 3), `each slice stays within the 6 ms budget at 2 ms a parse (${perSlice.join(',')})`);
   assert.ok(reconciles() - r0 <= 1, `far fills reconcile once at the end, not per slice (${reconciles() - r0})`);
-  assert.equal(w.calls.parsed.length, 36, 'each body parsed once');
-  assert.ok(perSlice.length >= 33 / 3, 'nothing filled twice or skipped');
+  assert.equal(w.calls.parsed.length, 12, 'each body in the batch parsed once');
+  // Drain the remaining 2 batches of 12.
+  while (w.calls.timers.length || w.calls.frames.length) {
+    w.runTimers();
+    await flush();
+    while (w.calls.frames.length) w.runFrame();
+  }
+  assert.equal(w.calls.fetches.length, 3, '36 stubs fetch across three bounded 12-topic batches');
+  assert.equal(w.calls.parsed.length, 36, 'every stub parsed once across all batches');
   for (const n of w.nodes.slice(4)) assert.equal(w.ctx.WsBoardVirtual.hasStashed(n.getAttribute('data-topic')) || stub(n) || !collapsed(n), true);
 });
 
@@ -537,36 +551,48 @@ test('a queued stub scrolled near or asked for installs at once without waiting 
   w.markNear(1);
   w.runTimers();
   await flush();
-  assert.equal(stub(w.nodes[30]), true, 't30 is queued');
-  w.markNear(30); // the virtualization hydrates t29..t31: boardStubWant
+  // t12 is in the first 12-stub batch (t4..t15) and waits in the paced queue.
+  assert.equal(stub(w.nodes[12]), true, 't12 is queued');
+  w.markNear(12); // the virtualization hydrates t10..t14: boardStubWant
   await flush();
   assert.equal(w.calls.fetches.length, 1, 'a queued body is never fetched again');
-  assert.equal(stub(w.nodes[30]) || collapsed(w.nodes[30]), false, 'the wanted stub fills and mounts');
-  assert.equal(body(w.nodes[30]), true);
+  assert.equal(stub(w.nodes[12]) || collapsed(w.nodes[12]), false, 'the wanted stub fills and mounts');
+  assert.equal(body(w.nodes[12]), true);
   assert.ok(stubsLeft(w) > 0, 'the rest still waits for slices');
-  // A jump flushes the whole queue: every body is in place when it resolves.
-  const left = stubsLeft(w);
-  assert.equal(await w.ctx.boardStubWait(), left);
+  // A jump drains the pending batch incrementally without blocking in one synchronous slice.
+  const waiting = w.ctx.boardStubWait();
+  assert.ok(waiting && typeof waiting.then === 'function');
+  await flush();
+  const filled = await waiting;
+  assert.ok(filled > 0);
   assert.ok(w.ctx.virtualStore.size <= 20);
-  // Evicted stubs may need another demand fetch after the original queue drains.
-  w.runFrame(); // the stale frame finds nothing to do
-  assert.equal(w.calls.parsed.length, 36);
+  w.runFrame(); // stale frame finds nothing left to do
 });
 
-test('search flushes queued stubs so their bodies are searchable', async () => {
+test('search flushes queued stubs incrementally so their bodies are searchable', async () => {
   const w = world(many(30), 4, { raf: true, parseMs: 2 });
   w.markNear(1);
   w.runTimers();
   await flush();
   assert.ok(stubsLeft(w) > 0);
-  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a queued stub has no body to search');
+  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a far stub has no body to search');
   w.ctx.WsBoardVirtual.beginSearch();
-  const n = await w.ctx.WsBoardVirtual.hydrateLazySearch();
+  const pending = w.ctx.WsBoardVirtual.hydrateLazySearch();
+  assert.equal(w.board.getAttribute('aria-busy'), 'true', 'loading feedback sets aria-busy while hydrating');
+  assert.ok(w.board.hasAttribute('data-wb-stub-loading'), 'loading feedback sets data-wb-stub-loading');
+  let rounds = 0;
+  let settled = false;
+  pending.then(() => { settled = true; });
+  while (!settled && rounds++ < 50) await flush();
+  const n = await pending;
   assert.ok(n > 0);
+  assert.ok(rounds >= 2, `search flush yields across multiple slices (${rounds})`);
+  assert.equal(w.board.hasAttribute('aria-busy'), false, 'loading feedback clears on completion');
+  assert.equal(w.board.hasAttribute('data-wb-stub-loading'), false, 'data-wb-stub-loading clears on completion');
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 1);
   w.ctx.WsBoardVirtual.endSearch();
   assert.ok(w.ctx.virtualStore.size <= 20);
-  assert.equal(w.calls.fetches.length, 1);
+  assert.ok(w.calls.fetches.length >= 2 && w.calls.fetches.length <= 3, 'search fetches remaining stubs in bounded batches');
 });
 
 test('a stream update to a queued stub wins over its stale queued body', async () => {
@@ -574,21 +600,22 @@ test('a stream update to a queued stub wins over its stale queued body', async (
   w.markNear(1);
   w.runTimers();
   await flush();
-  assert.equal(stub(w.nodes[30]) && stub(w.nodes[31]) && stub(w.nodes[32]), true);
-  // t30: stashed by the stream (far collapsed card), t31: replaced whole,
-  // t32: a newer stub head (data-th moved on).
-  assert.equal(w.ctx.virtualStashUpdate(w.nodes[30], fullTopic('t30', 'v2')), true);
-  const fresh = fullTopic('t31', 'v2');
-  w.board.replaceChild(fresh, w.nodes[31]);
-  w.nodes[32].setAttribute('data-th', 'v2');
+  // t10..t12 are queued inside the first 12-stub batch (t4..t15).
+  assert.equal(stub(w.nodes[10]) && stub(w.nodes[11]) && stub(w.nodes[12]), true);
+  // t10: stashed by the stream (far collapsed card), t11: replaced whole,
+  // t12: a newer stub head (data-th moved on).
+  assert.equal(w.ctx.virtualStashUpdate(w.nodes[10], fullTopic('t10', 'v2')), true);
+  const fresh = fullTopic('t11', 'v2');
+  w.board.replaceChild(fresh, w.nodes[11]);
+  w.nodes[12].setAttribute('data-th', 'v2');
   while (w.calls.frames.length) w.runFrame();
-  assert.equal(w.ctx.WsBoardVirtual.hasStashed('t31'), false, 'no stale body stashed for the replaced topic');
-  assert.equal(w.nodes[30].getAttribute('data-th'), 'v2', 'the stream revision wins even if its body is evicted');
-  assert.equal(w.ctx.virtualEvictedMeta.get('t30')?.hash || revOf(w, w.nodes[30]), 'v2');
+  assert.equal(w.ctx.WsBoardVirtual.hasStashed('t11'), false, 'no stale body stashed for the replaced topic');
+  assert.equal(w.nodes[10].getAttribute('data-th'), 'v2', 'the stream revision wins even if its body is evicted');
+  assert.equal(w.ctx.virtualEvictedMeta.get('t10')?.hash || revOf(w, w.nodes[10]), 'v2');
   assert.equal(revOf(w, fresh), 'v2', 'the replaced topic is left alone');
-  assert.equal(stub(w.nodes[32]), true, 'a newer head waits for the stream');
-  assert.ok(!w.calls.parsed.includes('t31') && !w.calls.parsed.includes('t32'), 'stale bodies are not even parsed');
-  assert.equal(stub(w.nodes[33]), false, 'the others fill');
+  assert.equal(stub(w.nodes[12]), true, 'a newer head waits for the stream');
+  assert.ok(!w.calls.parsed.includes('t11') && !w.calls.parsed.includes('t12'), 'stale bodies are not even parsed');
+  assert.equal(stub(w.nodes[13]), false, 'the others fill');
 });
 
 // --- shell frame src with the saved board anchor -----------------------------
@@ -648,7 +675,7 @@ test('synchronous near install spills to the paced queue at the slice budget', a
   await flush();
   assert.equal(w.calls.parsed.length, 2, 'two 4 ms parses exhaust the 6 ms budget');
   assert.equal(w.calls.parsed[0], 't19', 'wanted target parses first');
-  assert.equal(w.ctx.stubSt().queue.length, 14);
+  assert.equal(w.ctx.stubSt().queue.length, 10);
 });
 
 
@@ -888,7 +915,7 @@ for (const [destination, entryIds] of [[0,false], [64,false], [64,true], [999,fa
   assert.equal(fallback, destination === 999 ? 1 : 0);
   const requested = w.calls.fetches.flatMap(url => new URL(url, 'http://x').searchParams.getAll('name'));
   assert.equal(new Set(requested).size, requested.length, 'no candidate fetched twice');
-  assert.equal(requested.length, destination === 0 ? 64 : 65);
+  assert.equal(requested.length, destination === 0 ? 12 : 65);
   assert.ok(c.virtualStore.size <= 20, 'reclaim after landing or exhaustion');
   assert.equal(c.boardJump.attempt.stubPending, 0);
 });
@@ -911,7 +938,7 @@ for (const historyFetch of [false, true]) test('palette drains over 128 eviction
   const rows = await c.WsBoardPaletteBridge.hydrate();
   const batches = w.calls.fetches.map(url => new URL(url, 'http://x').searchParams.getAll('name'));
   assert.ok(batches.length >= 3, 'search reaches beyond two batches');
-  assert.ok(batches.every(names => names.length <= 64), 'requests stay bounded');
+  assert.ok(batches.every(names => names.length <= 12), 'requests stay bounded');
   assert.equal(new Set(batches.flat()).size, batches.flat().length, 'each body fetched once');
   for (const name of all) {
     assert.ok(rows.some(r => r.kind === 'board-body' && r.title === `body-${name}`), `body row ${name}`);
@@ -963,4 +990,50 @@ for (const historyFetch of [false, true]) test('palette drains over 128 eviction
     c.virtualCollapse(n);
   }
   assert.ok(c.virtualStore.size <= 20, 'reset ends search suspension');
+});
+
+test('stubSettleSlice budgets per-topic virtualHydrate work and coalesces full reconciliation until drained', async () => {
+  const w = world(many(10), 4, { raf: true });
+  const c = w.ctx, spans = recordStubSpans(w), events = [];
+  c.virtualIsNearNode = () => true;
+  c.virtualHydrate = sec => { events.push('hydrate:' + c.topicKey(sec)); w.clock.t += 4; };
+  c.virtualReconcile = opt => { if (opt && opt.full) events.push('reconcile'); };
+  w.runTimers();
+  await flush();
+  assert.equal(events.length, 0, 'hydration waits for yielded settle frames');
+  w.runFrame();
+  assert.deepEqual(events, ['hydrate:t4', 'hydrate:t5'], 'first 6 ms settle slice hydrates 2 topics and defers reconcile');
+  w.runFrame();
+  assert.deepEqual(events, ['hydrate:t4', 'hydrate:t5', 'hydrate:t6', 'hydrate:t7'], 'second slice hydrates next 2 topics and still defers reconcile');
+  w.runFrame();
+  assert.deepEqual(events, ['hydrate:t4', 'hydrate:t5', 'hydrate:t6', 'hydrate:t7', 'hydrate:t8', 'hydrate:t9', 'reconcile'], 'final slice coalesces virtualReconcile({ full: true }) once');
+  const settles = spans.filter(s => s.op === 'boardStubSettle');
+  assert.deepEqual(settles.map(s => [s.count, s.slice, s.remaining]), [[2, 0, 4], [2, 1, 2], [2, 2, 0]]);
+});
+
+test('async incremental stubFlush cancels on attempt.cancelled or generation change and clears loading state', async () => {
+  for (const mode of ['attempt', 'generation']) {
+    const w = world(many(16), 4, { raf: true, parseMs: 4 });
+    const c = w.ctx, spans = recordStubSpans(w);
+    w.markNear(1);
+    w.runTimers();
+    await flush();
+    const attempt = { cancelled: false };
+    const p = c.stubFlushAsync(attempt);
+    assert.equal(w.board.getAttribute('aria-busy'), 'true');
+    assert.ok(w.board.hasAttribute('data-wb-stub-loading'));
+    assert.ok(stubsLeft(w) > 0, 'first 6 ms slice leaves remaining stubs queued');
+    const parsedBeforeCancel = w.calls.parsed.length;
+    if (mode === 'attempt') attempt.cancelled = true;
+    else {
+      const gen = c.BoardViewport.generation();
+      c.BoardViewport.generation = () => gen + 1;
+    }
+    await flush();
+    assert.equal(await p, 0, 'cancelled incremental flush resolves 0');
+    assert.equal(w.calls.parsed.length, parsedBeforeCancel, 'no further stubs parse after cancellation');
+    assert.equal(w.board.hasAttribute('aria-busy'), false, 'aria-busy cleared on cancellation');
+    assert.equal(w.board.hasAttribute('data-wb-stub-loading'), false, 'data-wb-stub-loading cleared on cancellation');
+    assert.ok(spans.some(s => s.op === 'boardStubFlush' && s.cancelled === true), 'cancellation recorded');
+  }
 });
