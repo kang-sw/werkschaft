@@ -318,7 +318,7 @@
   }
   function lkSetText(e, t) { if (e.textContent !== t) e.textContent = t; }
   // T0 optional hosts[id].series: ascending epoch-ms samples retained in RAM for 24h.
-  var LK_SERIES_MS = 86400000, lkSeries = {}, lkSeriesCache = new WeakMap(), lkSeriesSources = {}, lkCollectedMetrics = null;
+  var LK_SERIES_MS = 86400000, lkSeries = Object.create(null), lkSeriesCache = new WeakMap(), lkSeriesSources = Object.create(null), lkCollectedMetrics = null;
   function lkSeriesStep() {
     var step = lkNum(lk.metrics && lk.metrics.step_ms);
     return step > 0 ? step : lk.mWindow === "24h" ? 120000 : lk.mWindow === "6h" ? 30000 : 5000;
@@ -339,7 +339,7 @@
   }
   function lkSeriesCollect() {
     if (!lk.open || document.hidden) return;
-    var now = Date.now(), rawHosts = lk.metrics && lk.metrics.hosts || {}, hosts = {};
+    var now = Date.now(), rawHosts = lk.metrics && lk.metrics.hosts || {}, hosts = Object.create(null);
     if (lk.view && window.WsLockPool) lk.view.hosts.forEach(function (h) { var m = lkHostM(h.id); if (m) hosts[h.id] = m; });
     else hosts = rawHosts;
     Object.keys(hosts).forEach(function (id) {

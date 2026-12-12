@@ -2013,3 +2013,27 @@ test('fallback label helpers, requested_lane search, fold-hidden predicate, UTF-
   assert.equal(ctx.lkAnalyzeValidReply({ id: 'not-an-id', textFiles: 1 }), false);
   assert.equal(ctx.lkAnalyzeValidReply(null), false);
 });
+
+test('telemetry rings keep prototype-named physical hosts isolated and ignore inherited aliases', () => {
+  const { env } = telemetryEnv();
+  if (!env.window.WsLockPool) return;
+  const ids = ['constructor', '__proto__', 'toString'];
+  env.lk.open = true;
+  env.lk.view = env.window.WsLockPool.groupLockView({
+    hosts: ids.map(id => ({ id, name: id, domain: 'remote' })),
+    active: [], queued: [], history: []
+  });
+  env.lk.metrics = { hosts: {} };
+  for (const id of ids) assert.equal(env.lkHostM(id), null, 'inherited object properties are not telemetry');
+  assert.doesNotThrow(() => env.lkSeriesCollect());
+  env.lk.metrics = { hosts: Object.fromEntries(ids.map((id, i) => [id, {
+    status: 'ok', series: [{ ts: NOW - 5000, cpu_pct: 20 + i, mem_pct: 30, disk_read_bps: 0, disk_write_bps: 0 }]
+  }])) };
+  assert.doesNotThrow(() => env.lkSeriesCollect());
+  ids.forEach((id, i) => {
+    assert.ok(Object.hasOwn(env.lkSeries, id));
+    assert.equal(env.lkSeries[id].length, 1);
+    assert.equal(env.lkSeries[id][0].cpu_pct, 20 + i);
+    assert.ok(Object.hasOwn(env.lkSeriesSources, id));
+  });
+});

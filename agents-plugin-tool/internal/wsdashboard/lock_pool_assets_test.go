@@ -88,7 +88,7 @@ func TestLockPoolShipsInDashboardScript(t *testing.T) {
 	}
 	for label, source := range map[string]string{"direct": string(direct), "page": string(built.data.Script), "inline": string(built.data.InlineScript)} {
 		gen, locks := strings.Index(source, "WsLockPool ="), strings.Index(source, "function lkLoad()")
-		if gen < 0 || locks < gen || strings.Count(source, "WsLockPool =") != 1 {
+		if gen < 0 || locks < gen || strings.Count(source, "var WsLockPool =") != 1 || strings.Count(source, "window.WsLockPool =") != 1 {
 			t.Fatalf("%s grouping module order/count: generated=%d locks=%d", label, gen, locks)
 		}
 	}

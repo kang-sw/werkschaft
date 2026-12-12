@@ -667,7 +667,7 @@
     if (h.capacity_known !== true && !gone) {
       var unknown = col.appendChild(lkEl("div", "lk-slot-unknown"));
       unknown.appendChild(lkEl("div", "lk-slot-label lk-capacity-unknown", lkT("js.lk.slot.unverified")));
-      unknown.appendChild(lkEl("div", "lk-slot-track lk-unknown-context", lkT("js.lk.slot.state.unverified")));
+      unknown.appendChild(lkEl("div", "lk-unknown-context", lkT("js.lk.slot.state.unverified")));
     }
     lkSlotRows(col, rows, false, lkLaneCounts(rows), act, hist, h, b, ticks, nowPct);
     if (fold.n) lkRetiredFoldRow(col, h, fold, act, hist, b, ticks, nowPct);

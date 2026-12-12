@@ -71,7 +71,7 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
 }
 // Prefer one complete live observation, never sum copies of the same resource.
 export function poolMetric<T extends { status?: string; sampled_at?: string }>(host: PoolHost, metrics: Record<string, T>): T | null {
-  return host.aliases.map(id => metrics[id]).filter((m): m is T => !!m)
+  return host.aliases.map(id => Object.hasOwn(metrics, id) ? metrics[id] : undefined).filter((m): m is T => !!m)
     .sort((a, b) => Number((b.status || 'ok') === 'ok') - Number((a.status || 'ok') === 'ok') ||
       (Date.parse(b.sampled_at || '') || 0) - (Date.parse(a.sampled_at || '') || 0))[0] || null;
 }

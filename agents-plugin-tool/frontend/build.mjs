@@ -288,7 +288,7 @@ const commandShortcutOptions = { ...options, entryPoints: { "command-shortcut-cl
 const miniFrameBridgeOptions = { ...options, entryPoints: { "mini-frame-bridge-classic": path.join(srcDir, "mini-frame-bridge.ts") }, format: "iife" };
 const commandModalOptions = { ...options, entryPoints: { "command-modal-classic": path.join(srcDir, "command-modal.ts") }, format: "iife" };
 
-const lockPoolOptions = { ...options, entryPoints: { "lock-pool-classic": path.join(srcDir, "lock-pool.ts") }, format: "iife", globalName: "window.WsLockPool" };
+const lockPoolOptions = { ...options, entryPoints: { "lock-pool-classic": path.join(srcDir, "lock-pool.ts") }, format: "iife", globalName: "WsLockPool", footer: { js: "window.WsLockPool = WsLockPool;" } };
 
 const started = performance.now();
 if (args.has("--watch")) {

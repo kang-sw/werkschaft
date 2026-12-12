@@ -73,3 +73,14 @@ test('every locale has translated shared queue, capacity, profile and reason lab
     for (const key of ['pool.shared', 'pool.verified.shared', 'pool.verified', 'pool.unverified', 'slot.unverified', 'slot.state.unverified', 'profile.requested', 'reason.execution', 'reason.context']) assert.ok(table['js.lk.' + key], `${locale}: ${key}`);
   }
 });
+
+test('prototype-named aliases select only owned telemetry observations', () => {
+  for (const id of ['constructor', '__proto__', 'toString']) {
+    const h = groupLockView(view([host(id, 'q')])).hosts[0]!;
+    assert.equal(poolMetric(h, {}), null);
+    const inherited = Object.create({ [id]: { cpu_pct: 99 } }) as Record<string, { status?: string; cpu_pct: number }>;
+    assert.equal(poolMetric(h, inherited), null);
+    const owned = { status: 'ok', cpu_pct: 42 };
+    assert.equal(poolMetric(h, { [id]: owned }), owned);
+  }
+});
