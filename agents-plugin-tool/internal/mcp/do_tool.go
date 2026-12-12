@@ -570,8 +570,16 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		now := time.Now().UnixMilli()
 		ls.mu.Lock()
 		ls.state.RecordDoSubCall(callID, parentID, canonical, preview, started.UnixMilli(), now, failed)
+		entries := ls.state.FlushTools()
 		snap := ls.state.Snapshot(now)
+		if len(entries) > 0 {
+			ls.dirty = true
+			ls.scheduleLocked(currentLiveSeams().debounce)
+		}
+		ls.ringMu.Lock()
 		ls.mu.Unlock()
+		s.appendSessionRing(callerKey, ls, entries)
+		ls.ringMu.Unlock()
 		if ls.slot != nil {
 			if ls.publish != nil {
 				ls.publish(snap)

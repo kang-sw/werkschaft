@@ -206,9 +206,24 @@ func (m *LeadMailbox) Drain(root, key string, relation func(sender string) strin
 	// The daemon serves this session's page whatever its dashboard key
 	// reads, so the lines go to its ring directly; the page reads the ring
 	// by listing it.
-	ringDir := wslive.RingDir(wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key)))
-	if err := wslive.AppendRing(ringDir, mailRingLines(key, history, keys)); err != nil {
-		m.server.debugEvent("dashboard.ring_write_error", map[string]any{"error": err.Error()})
+	if ls := m.server.live.existing(key); ls != nil {
+		ls.mu.Lock()
+		ring := ls.state.FlushTools()
+		if len(ring) > 0 {
+			ls.dirty = true
+			ls.scheduleLocked(currentLiveSeams().debounce)
+		}
+		ls.ringMu.Lock()
+		ls.mu.Unlock()
+		m.server.appendSessionRing(key, ls, append(ring, mailRingLines(key, history, keys)...))
+		ls.ringMu.Unlock()
+	} else {
+		// Hosted wsagent sessions own their live writer and its ordering;
+		// they have no MCP liveSession to join through this barrier.
+		ringDir := wslive.RingDir(wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key)))
+		if err := wslive.AppendRing(ringDir, mailRingLines(key, history, keys)); err != nil {
+			m.server.debugEvent("dashboard.ring_write_error", map[string]any{"error": err.Error()})
+		}
 	}
 	senders := make([]string, len(drained))
 	relations := make([]string, len(drained))

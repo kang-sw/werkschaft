@@ -289,7 +289,7 @@ func TestWhiteboardEffectsAppendFailureDoesNotRollbackOrReplay(t *testing.T) {
 	wb := effectsWhiteboardFixture(f)
 	attempts := 0
 	previous := setLiveSeams(func(seam *liveSeams) {
-		seam.appendRing = func(string, []wslive.RingEntry) error { attempts++; return errors.New("append denied") }
+		seam.appendRing = func(string, []wslive.RingEntry) (int, error) { attempts++; return 0, errors.New("append denied") }
 	})
 	t.Cleanup(func() { setLiveSeams(func(seam *liveSeams) { *seam = previous }) })
 	wb.update(t, `<wb:topic name="gap"><wb:add class="check"><wb:title>Still committed</wb:title></wb:add></wb:topic>`)
