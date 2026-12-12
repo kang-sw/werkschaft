@@ -94,9 +94,36 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 	second := newDashboardHoldersWithCore(dir, io.Discard, &hostedExecLink{}, opts)
 	second.AddSink(events)
 	t.Cleanup(func() {
+		defer second.Close()
 		result, release := second.StopAllFenced()
 		release()
-		second.Close()
+		pending := []string{}
+		for _, survivor := range result.Remaining {
+			if strings.HasPrefix(survivor.Error, "cleanup_pending:") {
+				pending = append(pending, survivor.ID)
+			}
+		}
+		if len(pending) > 0 {
+			// Stop may return while Core is still draining the child. Observe
+			// its exit without issuing another blocking stop inside the predicate.
+			wstestutil.WaitFor(t, 10*time.Second, "cleanup_pending holders exit", func() (bool, string) {
+				for _, id := range pending {
+					exited := false
+					for _, event := range events.snapshot(id) {
+						if event.Event == "exit" {
+							exited = true
+							break
+						}
+					}
+					if !exited {
+						return false, "waiting for exit: " + id
+					}
+				}
+				return true, "all pending holders exited"
+			})
+			result, release = second.StopAllFenced()
+			release()
+		}
 		if len(result.Remaining) > 0 {
 			t.Errorf("remaining children: %+v", result.Remaining)
 		}
