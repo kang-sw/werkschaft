@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 54d8e977f94bff3f
 sage-review-completeness-reviewed: 54d8e977f94bff3f
+completed: 2026-12-12
 ---
 
 # Audit ReadPage Archive Scan Storm and 1 GiB RAW Single-Segment Retention Trap
@@ -132,6 +133,23 @@ Verification:
   - Regression test: an event ID duplicated across an archive and RAW resolves `after=` at the RAW occurrence, and an ascending page that skipped archived sources reports `End = false`.
   - Regression test: `wsstate.FileIOCounters()` distinguishes retention read sites from `ReadPage` read sites.
 
+### Result (c1f351d1f5) - 2026-12-12
+
+Landed `31537ea1b7..c1f351d1f5` (`4a8be8af6e`, `c1f351d1f5`). The `call=` repair from review landed in `a438f79f0f`.
+
+- **RAW-first cursor (item 1):** ascending `after=` selection probes RAW in sequence order unless an `a:` `CursorPosition` explicitly asks for archives. A RAW miss restarts a fresh oldest-first archive+RAW pass; an `r:` miss never falls back to archives. Descending selection is unchanged. Pinned edges: a duplicate ID resolves at its RAW occurrence, and a page that skipped eligible archives reports `End = false`. On the RAW path `pageContext` gets only the RAW sources it visited.
+- **Live tail (item 2):** `/audit/events` reads `include_archived` through the new `auditEventsArchiveFlag` (accepts `0|false|1|true`, default `true`). The existing `auditArchiveFlag` callers keep their `false` default. `auRefreshLatestAfter` sends `include_archived=0`. Review repair: the `call=` branch now parses the flag before its early return.
+- **Cache (item 3):** `segmentCache` is 64 MiB / 128 entries with a separate 16 MiB per-segment admission threshold. A per-call reuse map capped at 64 MiB of charged metadata hands `pageAttempt` segments to `pageContext`; a segment over the cap is re-inspected within bounds. The budgets are per-`Store` `Options` test seams, not mutable globals.
+- **`file_io` split (item 4):** four counted read sites (retention freeze/verify, recovery/compaction, page inspect, page decode) replace the shared `archiveReader` site. The op stays `read`, so `file_io_read` / `FileIOTotal` aggregates are unchanged.
+- **Tests:** `TestReadPageRawCursorNeverOpensColdArchives`, `TestReadPageRawCursorSkippedArchivesKeepEndUnknown`, `TestReadPageMissingRawPositionDoesNotFallBackToArchives`, `TestReadPageEmptySessionStillFindsAscendingCursor`, `TestReadPageContextReusesOversizedSegmentWithinCallBudget`, `TestReadPageContextOverCallBudgetReinspectsBoundedly`, `TestPageSegmentReuseAggregateCap`, `TestCountedReadPurposes`, `TestAuditEventsArchiveFlagLiveTail`, `TestAuditEventsCallArchiveFlag`, plus updated `page_cache_test.go` / `page_io_test.go` budgets and `frontend-audit-rows.test.js`.
+
+Verification: shared with Phase 2. Full sharded `-race` suites for both packages were run at `a438f79f0f`; see the Phase 2 Result.
+
+Decisions:
+
+- Items 1 and 3 share `pageAttempt` / `pageContext` plumbing, so they landed in one commit.
+- Lite review: performance clean; correctness found one Important (the `call=` branch ignored `include_archived`), fixed in `a438f79f0f` with `TestAuditEventsCallArchiveFlag`.
+
 ### Phase 2: Resolve 1 GiB RAW Over-Cap Single-Segment Trap and Zero-Candidate Retention Circuit Breaker (T1 Cold Display)
 
 1. **Dormant session predicate (`internal/wsauditstore` `Options` / `archive_inventory.go` / `retention_stall.go`, `internal/wsdashboard/audit.go` + `Options` wiring in `openAudit`):** Per `(3627)`/`(3628)`, add `Options.IsRunning` and the 24h `dormancyGrace`. An alive (`EndedAt == ""`) session that is not running and has had no activity for >= 24h on `Options.Now` loses RAW freeze protection (its tail is sealed through the closed-session `sealClosedTail` path and `protectedSegment` no longer blocks freezing its sealed RAW), while it keeps alive protection for age and total-cap eviction. `auditRegistryAlive` stays unchanged. Running or recently active (<24h) sessions remain RAW-protected. Dormancy evaluation stays off until the dashboard signals that runner ownership is known after holder reattach (`(3628)` boot readiness), and the signal also fires with no hosted runner or a failed runner start; this provisional protection records no running observation, so it never refreshes last activity, and a header-only stub's write time is never activity evidence.
@@ -151,3 +169,52 @@ Verification:
   - Acceptance fixture: a store produced by the new Phase 2 freeze opened by the previous release's reader shows the T1 display degradation of `261208` and no generation mixing; reopening on the new binary restores full display and recovery.
   - Regression test: retention treats a dormant session exactly as alive for eviction (`(3627)`): its compaction-window segments (seq >= window start) past the 180-day retention age are not age-evicted and stay in the protected (last-resort) total-cap eviction bucket, while they are freeze-eligible.
   - Record exact executed tests, warnings, skips, and live post-reload verification expectations (`FileIOCounters` split + RAW bytes drop below 1 GiB + zero `archive_freeze` storm).
+
+### Result (a438f79f0f) - 2026-12-12
+
+Landed `c1f351d1f5..a438f79f0f` (`ab95d3afc5`, `c976b5a1a6`, `a438f79f0f`).
+
+- **Dormancy (item 1):** adds `Options.IsRunning` and `(*Store).MarkRunnersKnown()`. `Touch(session, time.Time{})` is now a lifecycle-only observation that rearms retention. `dormancyGrace` is 24h.
+  - Readiness is an idempotent writer control job. Before it, or with a nil `IsRunning`, alive sessions are protected but no running observation is recorded, so boot passes never refresh activity.
+  - Dormancy is part of the retention key and session state. It lifts only freeze protection: age eviction, total-cap buckets and `ageDue` still use plain alive. `candidateFloor` treats validated dormant sessions like closed ones.
+- **Dormant seal and freeze (item 2):** uses the existing `sealClosedTail` stub path. The header-only stub is closed, then chtimes-stamped at the same last-activity time used for sealing, so a stub write is never activity evidence. Data segments freeze through the unchanged `freezeSegment` / `finishFreeze` path. There are no persisted format or layout changes.
+- **Seal coverage gate:** streams every RAW data segment of a dormant candidate through the retention-purpose reader. It decodes only `t` and `id`, keeps one line bounded by `readLineBound`, and reads at most the bytes the freeze would read. Every non-nil id must be non-keyed and `Covered` by the end-state boundary. A deferral is a protected `retentionMetadata` state, not `evictFailed`. Unchanged passes neither recover nor rescan; an append, inventory change or zero-time `Touch` invalidates it.
+- **Latch wakes (item 3):** removes `retentionStallBackoff`. The latch wakes on a `candidateRevision` change with `freezableCandidates > 0`, `ageDue`, the next dormancy deadline strictly after `Now`, a pushed `Touch`, `MarkRunnersKnown`, a limit change, total-cap pressure, or an explicit `sweep()`.
+  - Only alive, non-dormant sessions still holding data RAW contribute deadlines. Stub-only, `evictFailed`, gate-deferred, dormant and closed sessions contribute none.
+  - A recheck of zero means no time expiry. Stub detection reuses recovery metadata the pass already inspected, so it adds no cold reads.
+- **Dashboard wiring:** `openAudit` maps `IsRunning` as follows: owned sessions are `OwnsLive && !OwnsParked`, with `OwnsParked` checked first; non-owned sessions use metadata-only `PeekSession(s).Live`.
+  - `MarkRunnersKnown` fires after `Start` / `StartForPublication` returns. `StartForPublication` waits for `r.rejoined`, which `finishMCPRejoinWithActive` closes after holder recovery; `accepting` gates only fresh launches. It fires immediately when the runner lacks the ownership capabilities.
+  - `sessionChanged` (registry `EndedAt`) and `agentChanged` (runner `ClosedAt`, after the startup guard) queue a zero-time `Touch` only on alive-to-closed flips, so heartbeats never touch. `OnRemove` → `auditSessionRemoved` keeps its final `Touch` and clears the tracking maps.
+- **Tests:**
+  - 100+ dormant single tails freeze and revive (seq, boundaries, baselines, `Boundary` filtering): `TestDormantHundredSingleTailsFreezeAndRevive`.
+  - Seal gate and deferral: `TestDormantSealGateCachesEveryRawIdentity`, `TestDormantSealCoverageColdTailOmitsOlderIdentities`.
+  - Alive eviction protection: `TestDormantFreezeKeepsAliveAgeAndTotalProtection`.
+  - Readiness: `TestDormantBootReadinessAndActivity`, `TestDormantLatchParkDeadlineAndReadiness`, `TestAuditRunnersKnownAfterStart`.
+  - Zero redundant passes, including stub-only stores: `TestDormantLatchStubAndDeferredHaveNoDeadline`, `TestDormantLatchOnlyStubsNeverExpire`, `TestRetentionStallNoDeadlineWithoutTrigger`.
+  - Pushed closes: `TestRetentionStallCallbackOnlyCloseNeedsPush`, `TestTouchZeroRearmsLifecycleWithoutTimestamp`, `TestAuditRegistryClosureTouchesOnlyFlips`, `TestAuditRunnerClosureTouchesOnlyFlips`.
+  - `IsRunning` mapping: `TestAuditRunningOwnershipMapping`.
+  - Failure safety, asserted on file contents: `TestDormantFreezeVerifyFailureKeepsDataAndSnapshot`, `TestDormantUnreadableHeaderKeepsRecoveryEvidence`, `TestDormantAppendAfterInventoryDefersFreeze`, `TestDormantStubReopenDoesNotRefreshActivity`.
+  - T1 acceptance: the existing `baselineOldEvents` downgrade fixture in `TestArchiveDowngradeRawTrimSweepAndSequenceReuse` now also covers dormant-produced archives.
+
+Verification (w5090, at `a438f79f0f`):
+
+- `go vet ./internal/wsauditstore/ ./internal/wsdashboard/`, `go build ./...`, `GOOS=windows go vet` (same packages): OK, no output.
+- `go test -race -count=1 -v ./internal/wsauditstore`: all 267 listed tests (`go test -list .`) run in 4 disjoint `NR%4` shards. 66/67/67/67 pass, 0 skips, 0 failures, 0 data races.
+- `go test -race -count=1 -v ./internal/wsdashboard`: all 3240 listed tests run in 4 disjoint shards; 3200 passed outright.
+  - 4 failed, all because the parallel jobs ran in ephemeral workspaces without generated assets or under process-table load: `TestBoardJSONGoldenParity`, `TestCommandModalFileOpBudget`, `TestDevLiveRigStudioErrors`, `TestLocksWithoutHistoryPersistsColdCompletions`.
+  - A single job then built the frontend and package assets and reran all 40 failed or skipped tests: 30 pass, 0 failures, 0 data races.
+  - The 10 remaining skips are opt-in or environment-gated: Pi not installed, macOS firmlink and NFC/NFD alias probes, terminal measurement opt-ins, offline sample/capture env vars, the `ensure_electron` subprocess fixture, and the `wref` compat archive env.
+- Warnings: 0.
+- Lite review (`code-review-lite` + `code-review-performance:medium`) over `c1f351d1f5..a438f79f0f`: both clean.
+- Live post-reload expectations, not run by the worker:
+  - `FileIOCounters` shows separate retention / recovery / page-inspect / page-decode read sites.
+  - The first retention pass after `MarkRunnersKnown` seals and freezes non-keyed dormant sessions.
+  - No `archive_freeze` storm while latched.
+  - RAW should drop below 1 GiB unless running or recent sessions plus keyed-gated RAW exceed it. In that case the latch holds without per-trigger passes.
+
+Decisions:
+
+- **Full RAW identity scan instead of the recovered-ledger check.** `recoverHistoryTail` replays only from the newest complete header (`ring_recover.go#L251-L285`), and headers persist no retained ids, so a check against the recovered `ledger.retained` misses older identities. Approved by the lead.
+- **Keyed shortfall.** Keyed ids fail the gate conservatively, because RAW persists only `{Event, ID}` and not the keyed identity's yielding record. Read-only live measurement on 2026-12-12: 1362 of 5945 audit dirs contain keyed ids, holding 894,084 KB of 1,236,403 KB RAW (72%). That is the upper-bound shortfall; it stays below 1 GiB (1,048,576 KB) once every non-keyed dormant session freezes. The gate was not weakened.
+- **No park push.** Parks are not pushed as `Touch`; the store's dormancy deadline wake covers them.
+- **No separate start-failure readiness branch.** Neither runner start API returns an error.
