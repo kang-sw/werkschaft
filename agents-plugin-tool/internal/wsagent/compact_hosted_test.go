@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 func TestCompactionNativeHostedRoles(t *testing.T) {
@@ -30,6 +32,14 @@ func TestCompactionNativeHostedRoles(t *testing.T) {
 			h.opts.Backends[BackendCodex] = codex
 			probe := &restoreProbe{state: "fresh"}
 			h.opts.RestoreBundle = probe.render
+			resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+			if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+role.backend, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			if err := resolver.Set(wsconfig.ItemCompactionWorkerMode, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			NotifyCompactionConfigChanged()
 			h.startAt(codexSyntheticEndpoint)
 			var id string
 			if role.lead {

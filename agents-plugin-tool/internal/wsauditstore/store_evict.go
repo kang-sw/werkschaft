@@ -207,6 +207,12 @@ func (s *Store) touchNormalized(session string, at time.Time) {
 		return
 	}
 	s.observeRetentionLifecycle(info)
+	if at.IsZero() {
+		info.retentionMetadata = nil
+		s.refreshCandidateFloor(info)
+		s.rearmRetention()
+		return
+	}
 	info.lastSeen = maxTime(info.lastSeen, at)
 	if !at.After(info.recorded) {
 		return

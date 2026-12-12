@@ -542,6 +542,7 @@ func (d *Daemon) handleFSSave(w http.ResponseWriter, r *http.Request, replyID st
 	if !ok {
 		return
 	}
+	defer d.beginFSGitMarksWrite()()
 	savePreviewFile(w, r, replyID, root, rel, session, req, true)
 }
 

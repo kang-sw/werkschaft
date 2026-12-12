@@ -44,6 +44,10 @@ func registrationClosedAt(reg Registration, closedAt string) Registration {
 }
 
 func agentClosedAt(agents AgentHost, replyID string) string {
+	if host, ok := agents.(AgentClosedAtHost); ok {
+		closedAt, _ := host.AgentClosedAt(replyID)
+		return closedAt
+	}
 	if host, ok := agents.(AgentMetadataHost); ok {
 		if rec, found := host.AgentRecord(replyID); found {
 			return rec.ClosedAt

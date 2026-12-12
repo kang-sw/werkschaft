@@ -53,7 +53,7 @@ func ResolveWatermarkMode(lookup PolicyLookup) string {
 			return value
 		}
 	}
-	return WatermarkRequire
+	return WatermarkNudge
 }
 
 // ConfigPolicyLookup adapts the shared resolver for MCP and dashboard callers.

@@ -45,7 +45,7 @@ type TrySpan struct {
 func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScript, []Diagnostic, error) {
 	limits = normalizeLimits(limits)
 	if len(code) > limits.MaxScriptBytes {
-		d := []Diagnostic{{Line: 1, Message: fmt.Sprintf("script exceeds %d byte limit", limits.MaxScriptBytes)}}
+		d := []Diagnostic{{Line: 1, Message: fmt.Sprintf("script exceeds %d byte limit; pass large text via blobs and ws.blob(\"KEY\"), or split into smaller ws/do calls", limits.MaxScriptBytes)}}
 		return ValidatedScript{}, d, validationError(d)
 	}
 	source := scriptHeader + code + scriptFooter

@@ -19,12 +19,13 @@ type SummaryCommits struct {
 	pending []*frozenSummaryTurn
 	// Only IDs, never successful payloads. These also prevent resurrection
 	// after ordinary ring pruning within this receiver's lifetime.
-	closed  map[string]bool
-	failure error
-	write   func(string, string, []byte) error
-	dir     string
-	timer   *time.Timer
-	wake    func()
+	closed       map[string]bool
+	closedLoaded bool
+	failure      error
+	write        func(string, string, []byte) error
+	dir          string
+	timer        *time.Timer
+	wake         func()
 }
 
 type frozenSummaryTurn struct {
@@ -40,16 +41,43 @@ func SummaryStore(dir string) *SummaryCommits {
 		return store.(*SummaryCommits)
 	}
 	store := &SummaryCommits{closed: map[string]bool{}, write: writeFrozenRing, dir: dir}
+	actual, _ := summaryStores.LoadOrStore(dir, store)
+	return actual.(*SummaryCommits)
+}
+
+// ensureClosedLoaded scans persisted ring records on first Has/Register call
+// rather than eagerly during SummaryStore (which startup calls just for SetWake).
+func (s *SummaryCommits) ensureClosedLoaded() {
+	s.mu.Lock()
+	if s.closedLoaded || s.dir == "" {
+		s.closedLoaded = true
+		s.mu.Unlock()
+		return
+	}
+	dir := s.dir
+	s.mu.Unlock()
+
+	var commits []string
 	// Immutable ring records, not snapshots, are retained-summary authority.
 	if names, err := RingNames(dir); err == nil {
 		for _, name := range names {
 			if rec, ok := ReadRingEntry(dir, name); ok && rec.Kind == RingTurn && rec.SummaryHistory != nil {
-				store.closed[rec.SummaryHistory.Commit] = true
+				commits = append(commits, rec.SummaryHistory.Commit)
 			}
 		}
 	}
-	actual, _ := summaryStores.LoadOrStore(dir, store)
-	return actual.(*SummaryCommits)
+
+	s.mu.Lock()
+	if !s.closedLoaded {
+		if s.closed == nil {
+			s.closed = map[string]bool{}
+		}
+		for _, commit := range commits {
+			s.closed[commit] = true
+		}
+		s.closedLoaded = true
+	}
+	s.mu.Unlock()
 }
 
 // Available is checked before accepting any optional mutation. A failed disk
@@ -68,6 +96,7 @@ func (s *SummaryCommits) Available() error {
 }
 
 func (s *SummaryCommits) Has(commit string) bool {
+	s.ensureClosedLoaded()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed[commit] {
@@ -91,6 +120,7 @@ func (s *SummaryCommits) Register(entry RingEntry) error {
 	if err != nil {
 		return err
 	}
+	s.ensureClosedLoaded()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	commit := entry.SummaryHistory.Commit

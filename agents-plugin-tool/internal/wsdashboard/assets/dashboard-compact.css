@@ -18,20 +18,20 @@
 }
 
 :root[data-compact="1"]:not([data-theme="light"]) {
-  --ws-compact-bg: #181a1f;
-  --ws-compact-user-bg: #3c3222;
-  --ws-compact-user-fg: #f4ead6;
-  --ws-compact-ai-bg: #272a32;
-  --ws-compact-ai-fg: #e7e7e4;
+  --ws-compact-bg: var(--sumi-stage, #16181d);
+  --ws-compact-user-bg: var(--sumi-user);
+  --ws-compact-user-fg: var(--wb-fg);
+  --ws-compact-ai-bg: var(--sumi-lead);
+  --ws-compact-ai-fg: var(--wb-fg);
   --ws-compact-shadow: 0 2px 6px rgb(0 0 0 / .24);
 }
 
 :root[data-compact="1"][data-theme="dark"] {
-  --ws-compact-bg: #181a1f;
-  --ws-compact-user-bg: #3c3222;
-  --ws-compact-user-fg: #f4ead6;
-  --ws-compact-ai-bg: #272a32;
-  --ws-compact-ai-fg: #e7e7e4;
+  --ws-compact-bg: var(--sumi-stage, #16181d);
+  --ws-compact-user-bg: var(--sumi-user);
+  --ws-compact-user-fg: var(--wb-fg);
+  --ws-compact-ai-bg: var(--sumi-lead);
+  --ws-compact-ai-fg: var(--wb-fg);
   --ws-compact-shadow: 0 2px 6px rgb(0 0 0 / .24);
 }
 
@@ -151,8 +151,10 @@
 }
 
 :root[data-compact="1"] .conv {
+  --sumi-indent: 12px;
+  --sumi-height: 23px;
   padding: 8px 8px 6px;
-  gap: 8px;
+  gap: 0;
   font-size: 12.5px;
   line-height: 1.48;
 }
@@ -270,6 +272,56 @@
   grid-template-columns: 12px 14px minmax(0, 1fr) auto;
 }
 
+/* Sumi 360px compact tool rows, micro-footers, WB card chrome, and compaction divider */
+:root[data-compact="1"] .au-calls .conv-row.au-row,
+:root[data-compact="1"] .au-calls .au-call-details > summary.au-row.conv-row {
+  grid-template-columns: 0 14px minmax(0, 1fr) auto;
+  column-gap: 4px;
+  height: var(--sumi-height, 23px);
+  padding: 0 6px 0 1px;
+  font-size: 11px;
+}
+:root[data-compact="1"] .au-calls .au-row .au-right {
+  gap: 4px;
+  font-size: 10px;
+}
+:root[data-compact="1"] .au-calls .au-row:is([data-sumi="wb"], [data-sumi="spawn"], [data-sumi="recv"], [data-sumi="send"]) {
+  height: var(--sumi-height, 23px);
+  min-height: var(--sumi-height, 23px);
+  padding-block: 0;
+}
+:root[data-compact="1"] .turnline > summary.conv-row {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 4px;
+  padding: 0 2px;
+  font-size: 10.5px;
+}
+:root[data-compact="1"] .turnline > summary.conv-row > .row-time {
+  font-size: 10px;
+}
+:root[data-compact="1"] .turnline .turn-tok {
+  margin-left: 4px;
+  padding: 1px 4px;
+  font-size: 9.5px;
+}
+:root[data-compact="1"] .sysline.boundary-badge.compaction > summary {
+  background: var(--ws-compact-bg);
+}
+:root[data-compact="1"] .wbeffects.wbupdate:has(> .wbupdate-topic) > .wbupdate-head {
+  top: 8px;
+  right: 10px;
+}
+:root[data-compact="1"] .wbupdate-bar {
+  padding: 8px 10px 3px;
+  font-size: 12.5px;
+}
+:root[data-compact="1"] .wbeffects.wbupdate:has(> .wbupdate-head) > .wbupdate-topic:first-of-type > .wbupdate-bar {
+  padding-inline-end: calc(10px + 78px);
+}
+:root[data-compact="1"] .wbupdate-rows {
+  padding: 4px 8px 8px;
+}
+
 /* Collapsed turn summary (.toolsline.d-turn > summary.d-turn-sum) pins its
    cells to columns 1-4 = [icon][count/meta][time][chevron]. The trace template
    above has no chevron column and made column 2 only 14px, collapsing the count
@@ -291,7 +343,7 @@
 }
 
 :root[data-compact="1"] .turnline {
-  margin-left: 4px;
+  margin-left: 0;
   font-size: 11px;
 }
 

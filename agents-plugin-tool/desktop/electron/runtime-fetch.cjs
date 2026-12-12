@@ -1,5 +1,5 @@
 'use strict';
-// Background `ws-mcp runtime fetch --json`: 10 min after start, then every
+// Background runtime fetch: 10 min after start, then every
 // 6 h +-10%. Timers and randomness are injected. A fetch only stages a runtime
 // update on disk; it never restarts the daemon.
 const { tailCollector, SCRUBBED_ENV } = require('./daemon-launch.cjs');

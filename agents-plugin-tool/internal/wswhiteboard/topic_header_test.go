@@ -79,7 +79,7 @@ func TestTopicBarCarriesANotePen(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantAll(t, string(assets.FormScript)+string(assets.AnswersScript),
-		`window.wbAnswers.block(items, window.WsBoardNotes.topics())`, `window.wbAnswers = (function () {`)
+		`window.wbAnswers.block(Array.from(window.wbReplyItems.values()), window.WsBoardNotes.topics())`, `window.wbAnswers = (function () {`)
 	quiet := &State{}
 	mustApply(t, quiet, topicXML("only", "body"))
 	out := render(t, BuildView(quiet, ViewInput{Layout: LayoutFull, ReplyID: "r"}))

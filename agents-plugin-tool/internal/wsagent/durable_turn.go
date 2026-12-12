@@ -93,7 +93,8 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 		rec.PendingCompaction = nil
 	}
 	held := c.heldRes
-	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && (reports || settleHeld) && !c.ownsLiveExec()
+	continuingCollection := c.continuingCollectionTurn()
+	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && (reports || settleHeld) && !c.ownsLiveExec() && !(continuingCollection && c.holdsReport())
 	if publishedHeld {
 		err = c.publishWith(*c.heldRes, true, stage)
 	} else {
@@ -107,7 +108,7 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 		}
 		return false, err
 	}
-	if !publishedHeld && held != nil {
+	if !publishedHeld && held != nil && !continuingCollection {
 		held.collectionMember.noReport()
 	}
 	if reports {

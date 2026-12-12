@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 )
 
 func TestEnsureDesktopStartGuardsTheObservedPredecessor(t *testing.T) {
@@ -131,6 +132,9 @@ func waitForPreflightFile(t *testing.T, dir, name string) string {
 func TestDesktopGatedSuccessorChild(t *testing.T) {
 	if !slices.Contains(os.Args, "desktop-preflight-child") {
 		t.Skip("subprocess fixture")
+	}
+	if err := wsexecidentity.VerifyEnvironment(os.Stdout); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile("waiting", []byte("ready"), 0o600); err != nil {
 		t.Fatal(err)

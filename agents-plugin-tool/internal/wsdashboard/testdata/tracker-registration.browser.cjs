@@ -15,7 +15,9 @@ const css = readAssetSource('wswhiteboard', 'page.css') + readAssetSource('wsdas
   readAssetSource('wsdashboard', 'tracker.css') + read('ext-chat-drawer.css');
 const script = 'window.wsT=(k,...a)=>(' + JSON.stringify(dictionary) + '[k]||k).replace(/\\{(\\d+)\\}/g,(_,i)=>a[+i]??"");window.wsTn=wsT;' +
   readAssetSource('wsdashboard', 'tracker.js') +
-  '\nvar doc=document, compact=false;function shStage(fn){fn()}function shHolding(){return false}\n' + read('dashboard-animation.js') +
+  // sessionAuxiliaryReady (dashboard-session-scope.js) admits tracker reads after
+  // the first session paint; this fixture starts post-admission, so it always admits.
+  '\nvar doc=document, compact=false;function shStage(fn){fn()}function shHolding(){return false}function sessionAuxiliaryReady(){return true}\n' + read('dashboard-animation.js') +
   adapter + nudge +
   '\nfunction tkMount(){if(tkApi)return;tkApi=WsTracker.mount(tkAdapter,{header:document.getElementById("head"),qsSlot:document.getElementById("slot"),pageParent:document.getElementById("main"),onRender(){syncSpinnerPhases(document.getElementById("tkhandles"))}});' +
   'const external=document.createElement("span");external.className="ec-handles";external.innerHTML=\'<button id="external" class="tk-handle">Chat</button>\';document.getElementById("tkhandles").insertBefore(external,document.getElementById("tkadd"));window.external=external;}tkReload();';

@@ -3,6 +3,7 @@ package execjob
 import (
 	"cmp"
 	"container/heap"
+	"fmt"
 	"slices"
 	"unsafe"
 )
@@ -136,6 +137,14 @@ func (q *retentionOwners) Pop() any {
 func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 	var used int64
 	finished := 0
+	// Retry only terminal jobs that still own a failed unlink. This bounded
+	// pass also runs within budget, so cleanup does not depend on byHolder or
+	// another holder event. Jobs without spilled scripts perform no file I/O.
+	for _, j := range h.jobs {
+		if j.row.Terminal() && j.scriptPath != "" {
+			h.removeScriptLocked(j)
+		}
+	}
 	// Every admitted job uses h.rings. One lock captures a consistent accounting
 	// snapshot; the common within-budget path allocates no candidates or heap.
 	h.rings.mu.Lock()
@@ -161,7 +170,7 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 			owners[j.row.Owner] = owner
 		}
 		owner.share++
-		if j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j) {
+		if j.scriptPath != "" || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j) {
 			continue
 		}
 		candidates = append(candidates, retentionCandidate{job: j, bytes: residentJobMetadataBytes(j) + residentOutputBytesLocked(j.out)})
@@ -209,10 +218,20 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 			heap.Push(&queue, owner)
 		}
 		old := victim.job
+		reason := ""
+		if used > h.opts.MaxResidentBytes {
+			reason = fmt.Sprintf("resident bytes %d > limit %d", used, h.opts.MaxResidentBytes)
+		}
+		if finished > h.opts.MaxHistoryJobs {
+			if reason != "" {
+				reason += "; "
+			}
+			reason += fmt.Sprintf("finished history jobs %d > limit %d", finished, h.opts.MaxHistoryJobs)
+		}
 		used -= victim.bytes
 		finished--
 		delete(h.jobs, old.row.ID)
-		h.recordEvictedLocked(old.row.ID, old.row.Owner)
+		h.recordEvictedLocked(old.row.ID, old.row.Owner, reason)
 		if h.byHolder[old.row.HolderID] == old {
 			delete(h.byHolder, old.row.HolderID)
 		}

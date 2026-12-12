@@ -144,7 +144,7 @@ func TestPlainFolderGitOnlyToolsAnswerUnsupported(t *testing.T) {
 
 // plainGitOnlyPhrases are the Git-only banners and phrasing a plain-folder
 // manual or state must not carry.
-var plainGitOnlyPhrases = []string{"review-watermark:", "gitignored", "(gitignored)"}
+var plainGitOnlyPhrases = []string{"gitignored", "(gitignored)"}
 
 // TestPlainFolderWorkflowManualAndStateReportProjectMode pins project_mode:
 // plain in the FRESH-with-root and CONTINUE manuals and in workflow_state
@@ -165,6 +165,13 @@ func TestPlainFolderWorkflowManualAndStateReportProjectMode(t *testing.T) {
 		}
 		if !strings.Contains(resp, manualsAuthoringGuidancePlain) {
 			t.Fatalf("plain %s workflow_manual lacks the plain manuals guidance: %s", name, resp)
+		}
+		// Shared instructions may mention the marker label inline; only an
+		// emitted advisory line would claim checkpoint debt for a plain root.
+		for _, line := range strings.Split(resp, "\n") {
+			if strings.HasPrefix(line, "review-watermark:") {
+				t.Fatalf("plain %s workflow_manual carries a watermark advisory: %s", name, line)
+			}
 		}
 		for _, phrase := range plainGitOnlyPhrases {
 			if strings.Contains(resp, phrase) {

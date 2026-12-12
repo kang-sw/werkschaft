@@ -487,3 +487,45 @@ func TestRAMSnapshotRepeatedNativeFailuresKeepRetryBounded(t *testing.T) {
 		t.Fatalf("stopped %d/%d watchers", stops, starts)
 	}
 }
+
+func TestRAMSnapshotLinuxNativeWatchBudget(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux instance budget")
+	}
+	CloseWatchers()
+	original := startConfigWatch
+	starts, stops := 0, 0
+	startConfigWatch = func(string, func(string), func()) (func(), error) {
+		starts++
+		return func() { stops++ }, nil
+	}
+	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
+	root := wstestutil.CanonicalTempDir(t)
+	var last string
+	for i := range snapshotLimit + 3 {
+		last = filepath.Join(root, fmt.Sprint(i), "config.json")
+		if err := os.MkdirAll(filepath.Dir(last), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(last, []byte(`{"overrides":{"x":"one"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := configSnapshot(last); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if starts != snapshotLimit+3 {
+		t.Fatalf("starts = %d, want %d", starts, snapshotLimit+3)
+	}
+	// Native subscriptions now scale to the snapshot bound; eviction releases
+	// the old subscription instead of degrading the next directory to polling.
+	snapshots.Lock()
+	if len(snapshots.dirs) != snapshotLimit || !snapshots.dirs[filepath.Dir(last)].healthy.Load() {
+		t.Error("snapshot bound or native admission lost")
+	}
+	snapshots.Unlock()
+	CloseWatchers()
+	if stops != starts {
+		t.Fatalf("stops = %d, starts = %d", stops, starts)
+	}
+}

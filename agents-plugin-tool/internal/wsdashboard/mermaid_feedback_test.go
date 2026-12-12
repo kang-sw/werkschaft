@@ -12,6 +12,7 @@ import (
 func TestMermaidFeedbackRoute(t *testing.T) {
 	const rid = "mermaid-route-test"
 	d := &Daemon{index: &Index{opts: IndexOptions{Now: time.Now}, sessions: map[string]*indexEntry{rid: {session: Session{Registration: Registration{ReplyID: rid}}}}}}
+	d.index.publishRowsForTest()
 	for _, tc := range []struct {
 		method, origin, remote, body string
 		want                         int

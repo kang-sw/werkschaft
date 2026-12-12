@@ -858,22 +858,26 @@ func TestHostedLeadManualAndTurnsReadSessionStateAtDelivery(t *testing.T) {
 			t.Fatalf("hosted manual contains %q:\n%s", unwanted, manual)
 		}
 	}
-	assertState := func(text, version string) {
+	assertState := func(text, version string, compact bool) {
 		t.Helper()
-		for _, want := range append(stateParts, fmt.Sprintf(`"version": %q`, version)) {
+		versionJSON := fmt.Sprintf(`"version": %q`, version)
+		if compact {
+			versionJSON = fmt.Sprintf(`"version":%q`, version)
+		}
+		for _, want := range append(stateParts, versionJSON) {
 			if strings.Count(text, want) != 1 {
 				t.Fatalf("expected one %q in session state:\n%s", want, text)
 			}
 		}
 	}
-	assertState(toolText(t, f.call(t, "workflow_manual", map[string]any{})), "at-launch")
+	assertState(toolText(t, f.call(t, "workflow_manual", map[string]any{})), "at-launch", false)
 
 	setAgenda("first-turn")
 	first, err := RenderHostedLeadStartState(os.Environ(), f.root, render, f.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertState(first.Text, "first-turn")
+	assertState(first.Text, "first-turn", false)
 	for _, cause := range []string{"compaction", "restart"} {
 		setAgenda(cause)
 		t.Cleanup(func() { drainMCPBackground(t) })
@@ -881,7 +885,7 @@ func TestHostedLeadManualAndTurnsReadSessionStateAtDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertState(bundle, cause)
+		assertState(bundle, cause, true)
 	}
 }
 

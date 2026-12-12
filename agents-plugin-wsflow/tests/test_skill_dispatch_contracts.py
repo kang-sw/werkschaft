@@ -319,11 +319,14 @@ class SkillDispatchContractsTest(unittest.TestCase):
         rules = (
             "**Iterate narrow:** During edit-debug loops, run only the tightest target "
             "covering the change (single test/filter, single file, or typecheck).",
-            "**Verify touched scope once before handoff:** Before final commit/handoff, "
-            "run the build and test suite for each touched package or subsystem once "
-            "(plus a fast project-wide compile/typecheck when available, and any "
-            "caller-requested check). Leave full-repo regression suites to integration, "
-            "review sweeps, or CI unless explicitly requested.",
+            '**Verify once before handoff:** Run a fast compile/typecheck when available plus '
+            'focused or short tests covering changed behavior and its contracts. On a bounded '
+            'leaf, record an explicit reason before running an unfiltered, non-short full package '
+            'race suite (concurrency or cross-package invariant changes, or an explicit caller '
+            'request). Leave broader regression checks to integration, review sweeps, or CI.',
+            '**Match the surface:** For pure frontend/UI/style/locale/doc changes, run applicable '
+            'frontend/asset or document checks and only directly affected backend contract tests, '
+            'if any; do not run unfiltered backend race suites.',
             "**Keep tests independently runnable:** Every new or edited test must run "
             "in isolation (single test/file filter) with self-contained setup and no "
             "order or shared-state dependence.",
@@ -334,6 +337,18 @@ class SkillDispatchContractsTest(unittest.TestCase):
             for rule in rules:
                 with self.subTest(path=path.name, rule=rule):
                     self.assertIn(rule, body)
+
+    def test_elevated_worker_batches_broad_verification_by_default(self):
+        body = " ".join(playbook_source("ticket-worker-elevated").split())
+        for rule in (
+            "explicit affected-behavior test selectors",
+            "By default, leaves run fast compile/typecheck and focused or short tests",
+            "defer broad package/integration/race suites to one integrated run at phase/ticket end",
+            "Each leaf records deferred commands under `omitted:`",
+            "run the deferred checks once against the integrated result",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, body)
 
     def test_inline_implementer_retains_review_contract_and_optional_plan(self):
         implementer = playbook_source("delegate-implementer")

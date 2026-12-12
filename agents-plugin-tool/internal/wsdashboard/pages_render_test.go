@@ -25,7 +25,7 @@ func TestSessionPageRendersLiveRegions(t *testing.T) {
 		`id="composer"`, "live board text",
 		// A topic body sits in its sandboxed frame; there is no Now slot.
 		`<div class="doc-frame" title="Plan" data-doc="topic:Plan" data-doc-key="topic:Plan"`,
-		`<span class="src wb">whiteboard</span>`, `<span class="src">terminal</span>`,
+		`<span class="src">terminal</span>`,
 		"streamed &lt;partial&gt; reply",
 		// The mail whose history entry exists expands to its body; the
 		// other shows its first line only.

@@ -40,6 +40,7 @@ ticket-scoped execution to spawned playbooks:
 - **Playbook profile (`workflow.profile`):** `direct` (default, base lead
   playbooks) or `orchestrate` (routes through sub-leads on hosts verified for
   nested subagent spawn; inspect `config.list`).
+- **Hiring hosted peers:** see the workflow manual's `Hiring hosted peers` rules (`session.request_hire`, `session.roster`).
 
 ## Permissions and Child Authority
 

@@ -151,6 +151,7 @@ func TestRailWarmRollupUsesExecAndTreeRevisions(t *testing.T) {
 	d := &Daemon{dir: t.TempDir(), log: io.Discard, stats: stats, broker: newBroker(stats), railMsgs: newRailMessages(), snapshots: &SnapshotCache{}}
 	d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
 	d.index.sessions["lead"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "lead", Project: t.TempDir(), HeartbeatAt: stampFor(now)}, Rev: 1}}
+	d.index.publishRowsForTest()
 	owners := map[string]int{"child": 2}
 	d.hostedExecJobs = func() map[string]int { return owners }
 	tree := &hotfixExecTree{execTreeFake: &execTreeFake{execJobsFake: &execJobsFake{}, trees: map[string][]ExecTreeNode{"lead": {{ID: "child"}, {ID: "closed"}}}}}

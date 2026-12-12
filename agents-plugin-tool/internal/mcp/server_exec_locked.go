@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -279,4 +280,14 @@ func (s *Server) remoteLockedLaunch(owner, name, root, cwdArg string, args map[s
 		}
 	}
 	return req, nil
+}
+
+// lockWithCallReason copies the launch spec so reused callers retain ownership.
+func lockWithCallReason(ctx context.Context, spec *execjob.LockSpec) *execjob.LockSpec {
+	if spec == nil {
+		return nil
+	}
+	copied := *spec
+	copied.CallReason = toolCallReason(ctx)
+	return &copied
 }

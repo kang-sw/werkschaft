@@ -29,6 +29,33 @@ export function parseStateSpec(spec: string | null | undefined): ViewState {
   return out;
 }
 
+function atomStateKey(atom: string): string {
+  var s = atom.trim();
+  if (!s) return "";
+  var m = /^(?:!empty|not-empty)\s+([a-zA-Z0-9_.-]+)$/.exec(s) || /^([a-zA-Z0-9_.-]+)\s+(?:!empty|not-empty)$/.exec(s);
+  if (m) return m[1]!;
+  m = /^empty\s+([a-zA-Z0-9_.-]+)$/.exec(s) || /^([a-zA-Z0-9_.-]+)\s+empty$/.exec(s);
+  if (m) return m[1]!;
+  m = /^([a-zA-Z0-9_.-]+)\s+in\s+(.+)$/.exec(s);
+  if (m) return m[1]!;
+  m = /^([a-zA-Z0-9_.-]+)\s*(==|!=)\s*(.*)$/.exec(s);
+  if (m) return m[1]!;
+  if (s.charAt(0) === "!") return s.slice(1).trim();
+  return s;
+}
+
+export function exprReferencesStateKey(expr: string | null | undefined, key: string): boolean {
+  if (!expr || !key) return false;
+  var orParts = String(expr).split("||");
+  for (var i = 0; i < orParts.length; i++) {
+    var andParts = orParts[i]!.split("&&");
+    for (var j = 0; j < andParts.length; j++) {
+      if (atomStateKey(andParts[j]!) === key) return true;
+    }
+  }
+  return false;
+}
+
 export function evalAtom(atom: string, state: ViewState): boolean {
   var s = atom.trim();
   if (!s) return false;

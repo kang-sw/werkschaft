@@ -25,6 +25,7 @@ func TestAuditRegistryAliveUsesMembershipAndExplicitClosure(t *testing.T) {
 		{"retired", Registration{ReplyID: "retired", EndedAt: old}, false, false},
 	} {
 		d.index.sessions[tc.name] = &indexEntry{session: Session{Registration: tc.reg, Hidden: tc.hidden}}
+		d.index.publishRowsForTest()
 		before := wsstate.FileIOCounters()
 		got := d.auditRegistryAlive(tc.name)
 		after := wsstate.FileIOCounters()
@@ -36,6 +37,7 @@ func TestAuditRegistryAliveUsesMembershipAndExplicitClosure(t *testing.T) {
 		}
 	}
 	delete(d.index.sessions, "registered")
+	d.index.publishRowsForTest()
 	if d.auditRegistryAlive("registered") || d.auditRegistryAlive("missing") {
 		t.Fatal("deleted/missing session alive")
 	}

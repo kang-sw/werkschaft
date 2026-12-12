@@ -43,6 +43,14 @@
       notes = notes.filter(function (entry) { return entry.key !== target.key; });
       notes.push({ key: target.key, value: popup.getValue(), el: popup.getTextarea() });
     }
+    var tr = window.WsTopicReply;
+    if (tr && typeof tr.isOpen === "function" && tr.isOpen()) {
+      var trKey = tr.activeKey();
+      if (trKey) {
+        notes = notes.filter(function (entry) { return entry.key !== trKey; });
+        notes.push({ key: trKey, value: tr.getValue(), el: tr.getTextarea() });
+      }
+    }
     return notes;
   }
   // strayChips are the answer chips whose item left the board: their notes
@@ -360,6 +368,7 @@
       else cimgs.appendChild(el);
     });
     if (boardPopup && boardPopup.isOpen()) boardPopup.syncContent();
+    if (window.WsTopicReply && window.WsTopicReply.isOpen()) window.WsTopicReply.syncContent();
     imgRenderTargets = targets;
     var allTextChips = [];
     if (typeof textRefs !== "undefined" && typeof makeTextChip === "function") {
@@ -402,8 +411,10 @@
     if (types.indexOf("text/plain") < 0) e.preventDefault();
     var owner = el === mnote ? mpend : null;
     var target = boardPopup && boardPopup.isOpen() && boardPopup.getTextarea() === el ? boardPopup.currentTarget() : null;
+    var trKey = window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.getTextarea() === el ? window.WsTopicReply.activeKey() : "";
     setTimeout(function () {
       if (target && (!boardPopup.isOpen() || boardPopup.currentTarget() !== target)) return;
+      if (trKey && (!window.WsTopicReply || !window.WsTopicReply.isOpen() || window.WsTopicReply.activeKey() !== trKey || window.WsTopicReply.getTextarea() !== el)) return;
       if (el !== mnote || owner && owner === mpend && owner.rid === rid) addFiles(files, el);
     }, 0);
   }
