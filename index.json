@@ -118,7 +118,14 @@
       "registered_at": "2026-11-09T00:46:52Z"
     },
     "261110-bug-ws-mcp-move-close-guard-flake-and-suite-timeout": {
-      "registered_at": "2026-11-10T01:04:17Z"
+      "registered_at": "2026-11-10T01:04:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:46:27Z"
+      }
     },
     "261110-chore-ws-claude-mod-dashboard-engine-test-load-flake": {
       "registered_at": "2026-11-10T14:09:31Z"
