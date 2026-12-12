@@ -131,7 +131,18 @@ func (m *Manager) historicalStart(spec LaunchSpec) (string, error) {
 		return "", fmt.Errorf("start the session holder with %s: %w", python, err)
 	}
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	done := make(chan struct{})
+	if value, ok := testHolderRuns.Load(m.opts.Dir); ok {
+		runs := value.(*testHolderRunSet)
+		started, startErr := processStartTime(cmd.Process.Pid)
+		runs.mu.Lock()
+		runs.runs = append(runs.runs, testHolderRun{pid: cmd.Process.Pid, started: started, startErr: startErr, done: done})
+		runs.mu.Unlock()
+	}
+	go func() {
+		exited <- cmd.Wait()
+		close(done)
+	}()
 	deadline := time.Now().Add(m.opts.startTimeout)
 	poll := time.NewTicker(50 * time.Millisecond)
 	defer poll.Stop()

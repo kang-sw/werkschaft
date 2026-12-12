@@ -20,11 +20,12 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/pythonresolve"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // These tests run real holders: the embedded script under the python3 (or
 // python) on PATH, started detached as the daemon starts them. Every holder
-// a test leaves behind is killed by its descriptor's PID in cleanup.
+// a test leaves behind is killed by its recorded launch identity and joined.
 
 // testPython is the interpreter the tests run holders under.
 func testPython(t *testing.T) string {
@@ -114,21 +115,95 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// testHoldersDir is a holders directory whose leftover holders are killed
-// when the test ends.
+// testHolderRuns records only processes launched by this test harness, never
+// PIDs read from descriptors that tests can forge or rewrite.
+var testHolderRuns sync.Map // directory -> *testHolderRunSet
+
+type testHolderRunSet struct {
+	mu   sync.Mutex
+	runs []testHolderRun
+}
+
+type testHolderRun struct {
+	pid      int
+	started  time.Time
+	startErr error
+	done     <-chan struct{}
+}
+
+func (runs *testHolderRunSet) cleanup(t *testing.T) {
+	t.Helper()
+	runs.mu.Lock()
+	owned := append([]testHolderRun(nil), runs.runs...)
+	runs.mu.Unlock()
+	for _, run := range owned {
+		select {
+		case <-run.done:
+			continue
+		default:
+		}
+		// Use the real OS clock, independent of a manager's injected guard.
+		// Refuse a reused PID or an identity we could not establish at launch.
+		now, err := processStartTime(run.pid)
+		if processAlive(run.pid) {
+			if run.startErr != nil || err != nil || !now.Equal(run.started) {
+				t.Errorf("refusing cleanup kill of holder %d: process identity unavailable or changed", run.pid)
+				continue
+			}
+			if err := killHolder(run.pid); err != nil {
+				t.Errorf("kill test holder %d: %v", run.pid, err)
+			}
+		}
+		wstestutil.WaitSignal(t, fmt.Sprintf("test holder %d Wait completion", run.pid), run.done)
+	}
+}
+
+// testHoldersDir joins its known holder processes before TempDir deletion.
 func testHoldersDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), DirName)
+	runs := &testHolderRunSet{}
+	testHolderRuns.Store(dir, runs)
 	t.Cleanup(func() {
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			// A test may write a descriptor that names its own process.
-			if desc, err := ReadDescriptor(filepath.Join(dir, entry.Name())); err == nil && desc.PID != os.Getpid() && processAlive(desc.PID) {
-				_ = killHolder(desc.PID)
-			}
-		}
+		defer testHolderRuns.Delete(dir)
+		runs.cleanup(t)
 	})
 	return dir
+}
+
+// The nested test runs all cleanup before we inspect its Wait signal and
+// directory. Corrupt discovery data to ensure ownership comes from launch.
+func TestTestHoldersDirJoinsOwnedHolder(t *testing.T) {
+	var done <-chan struct{}
+	var dir string
+	outer := t
+	t.Run("owner", func(t *testing.T) {
+		dir = testHoldersDir(t)
+		m := testManager(t, dir, nil)
+		id, err := m.historicalLaunch(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, _ := testHolderRuns.Load(dir)
+		runs := value.(*testHolderRunSet)
+		// Also reap on a regression assertion failure.
+		outer.Cleanup(func() { runs.cleanup(outer) })
+		runs.mu.Lock()
+		done = runs.runs[0].done
+		runs.mu.Unlock()
+		rewriteDescriptor(t, dir, id, map[string]any{"pid": os.Getpid()})
+	})
+	if done == nil {
+		t.Fatal("holder was not launched")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("directory cleanup returned before holder Wait completed")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("holder directory survived TempDir cleanup: %v", err)
+	}
 }
 
 // testManager is a manager on dir with short holder periods; it is closed
