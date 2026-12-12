@@ -6,8 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-type block struct{ Kind, Text string }
+type block struct{ Kind, Text, Input string }
 type record struct {
+	Summary          string `json:"summary"`
 	IsLocalCommand   bool   `json:"-"`
 	Type             string `json:"type"`
 	SessionID        string `json:"sessionId"`
@@ -34,13 +35,14 @@ func parseRecord(line []byte) (record, bool) {
 	}
 	var s string
 	if json.Unmarshal(r.Message.Content, &s) == nil {
-		r.Blocks = append(r.Blocks, block{"text", s})
+		r.Blocks = append(r.Blocks, block{"text", s, ""})
 	} else {
 		var bs []struct {
 			Type    string
 			Text    string
 			Name    string
 			Content json.RawMessage
+			Input   json.RawMessage
 		}
 		if json.Unmarshal(r.Message.Content, &bs) != nil {
 			return r, true
@@ -48,9 +50,9 @@ func parseRecord(line []byte) (record, bool) {
 		for _, b := range bs {
 			switch b.Type {
 			case "text":
-				r.Blocks = append(r.Blocks, block{"text", b.Text})
+				r.Blocks = append(r.Blocks, block{"text", b.Text, ""})
 			case "tool_use":
-				r.Blocks = append(r.Blocks, block{"tool_use", "[tool: " + truncateRunes(b.Name, 100) + "]"})
+				r.Blocks = append(r.Blocks, block{"tool_use", "[tool: " + truncateRunes(b.Name, 100) + "]", truncateBytes(string(b.Input), 512)})
 			case "tool_result":
 				var text string
 				if json.Unmarshal(b.Content, &text) != nil {
@@ -63,9 +65,9 @@ func parseRecord(line []byte) (record, bool) {
 						}
 					}
 				}
-				r.Blocks = append(r.Blocks, block{"tool_result", text})
+				r.Blocks = append(r.Blocks, block{"tool_result", text, ""})
 			case "image", "document":
-				r.Blocks = append(r.Blocks, block{"image", "[image omitted]"})
+				r.Blocks = append(r.Blocks, block{"image", "[image omitted]", ""})
 			}
 		}
 	}
