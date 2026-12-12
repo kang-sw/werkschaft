@@ -349,3 +349,154 @@ func TestCompanionChoiceUnrepresentableDefaultPreservesSelection(t *testing.T) {
 		})
 	}
 }
+
+func setChoiceProfileDefault(t *testing.T, env *switchTestEnv, harness, model, effort string) {
+	t.Helper()
+	name := LeadProfileFor(harness, env.runner.opts.Backends)
+	rp, err := env.runner.resolve(name, env.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := rp.Definition
+	def.Model, def.Effort = model, effort
+	raw, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := wsconfig.NewResolver(env.runner.opts.Config, nil, nil, nil)
+	if err := resolver.SetStructured(ProfilePrefix+name, raw, wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := env.runner.resolve(name, env.root)
+	if err != nil || resolved.Definition.Model != model || resolved.Definition.Effort != effort {
+		t.Fatalf("profile default fixture did not resolve: %+v %v", resolved, err)
+	}
+}
+
+func TestCompanionChoiceConcreteProfileDefault(t *testing.T) {
+	env, st, _ := newChoiceTest(t)
+	setChoiceProfileDefault(t, env, BackendCodex, "concrete-default", "high")
+	w := choicePost(t, env, st.ID, "harness", `{"harness":"codex"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	assertChoice(t, env, "concrete-default", "high")
+	rec := env.diskRecord(st.ID)
+	if rec.Backend != BackendCodex || rec.Model != "concrete-default" || rec.Effort != "high" {
+		t.Fatalf("actual default not applied: %+v", rec)
+	}
+}
+
+func TestCompanionChoiceBlankAndOmittedSettings(t *testing.T) {
+	for _, brain := range []bool{true, false} {
+		label := "ordinary"
+		if brain {
+			label = "brain"
+		}
+		t.Run(label, func(t *testing.T) {
+			env, st, src := newChoiceTest(t)
+			if _, err := env.runner.SetSettings(st.ID, ptr("chosen"), nil); err != nil {
+				t.Fatal(err)
+			}
+			if !brain {
+				st = env.createLead(BackendClaude, LeadOptions{Model: "ordinary", Effort: "low"})
+			}
+			old := env.diskRecord(st.ID)
+			selector, choice, active, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saves := src.saves
+			w := choicePost(t, env, st.ID, "settings", `{}`)
+			if w.Code != http.StatusOK {
+				t.Fatalf("blank settings %d %s", w.Code, w.Body.String())
+			}
+			// settings/permission always requires explicit common permission
+			// intent, even when the rest is a valid generic settings payload.
+			for _, raw := range []string{`{}`, `{"model":"after","effort":"high","computer_use_access":true,"dashboard_control_access":true}`} {
+				w := choicePost(t, env, st.ID, "settings/permission", raw)
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("missing permission %d %s", w.Code, w.Body.String())
+				}
+			}
+			rec := env.diskRecord(st.ID)
+			if rec.Model != old.Model || rec.Effort != old.Effort || rec.ComputerUseAccess != old.ComputerUseAccess || rec.DashboardControlAccess != old.DashboardControlAccess {
+				t.Fatalf("blank/rejected request mutated record: before=%+v after=%+v", old, rec)
+			}
+			now, picked, enabled, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil || now != selector || picked != choice || enabled != active || src.saves != saves {
+				t.Fatalf("blank/rejected request changed global choice: %q %+v %v %v saves=%d", now, picked, enabled, err, src.saves)
+			}
+		})
+	}
+}
+
+func TestCompanionChoiceEffortOnlyDefaultBoundary(t *testing.T) {
+	for _, brain := range []bool{true, false} {
+		for _, concrete := range []bool{true, false} {
+			label := "ordinary"
+			if brain {
+				label = "brain"
+			}
+			if concrete {
+				label += "_concrete"
+			} else {
+				label += "_default"
+			}
+			t.Run(label, func(t *testing.T) {
+				env, st, src := newChoiceTest(t)
+				if _, err := env.runner.SetSettings(st.ID, ptr("prior-choice"), nil); err != nil {
+					t.Fatal(err)
+				}
+				if !brain {
+					model := ""
+					if concrete {
+						model = "ordinary"
+					}
+					st = env.createLead(BackendClaude, LeadOptions{Model: model, Effort: "low"})
+				} else if !concrete {
+					// A legacy auto Brain may have no concrete model yet.
+					c := env.runner.resident(st.ID)
+					var setupErr error
+					c.do(func() { setupErr = c.update(func(rec *Record) { rec.Model = "" }) })
+					if setupErr != nil {
+						t.Fatal(setupErr)
+					}
+				}
+				before := env.diskRecord(st.ID)
+				selector, prior, active, err := wsconfig.CompanionWorkSelection(src.opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				saves := src.saves
+				w := choicePost(t, env, st.ID, "settings", `{"effort":"high"}`)
+				if brain && !concrete {
+					if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "choose a model or the auto preset") {
+						t.Fatalf("unrepresentable effort write %d %s", w.Code, w.Body.String())
+					}
+					now, got, enabled, err := wsconfig.CompanionWorkSelection(src.opts)
+					rec := env.diskRecord(st.ID)
+					if err != nil || now != selector || got != prior || enabled != active || rec.Model != before.Model || rec.Effort != before.Effort || src.saves != saves {
+						t.Fatalf("rejected effort mutated state: selector=%q choice=%+v active=%v rec=%+v err=%v", now, got, enabled, rec, err)
+					}
+					return
+				}
+				if w.Code != http.StatusOK {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				rec := env.diskRecord(st.ID)
+				if rec.Model != before.Model || rec.Effort != "high" {
+					t.Fatalf("effort-only changed model: %+v", rec)
+				}
+				if brain {
+					assertChoice(t, env, before.Model, "high")
+				} else {
+					now, got, enabled, err := wsconfig.CompanionWorkSelection(src.opts)
+					if err != nil || now != selector || got != prior || enabled != active || src.saves != saves {
+						t.Fatalf("ordinary effort changed global choice: %q %+v %v %v", now, got, enabled, err)
+					}
+				}
+			})
+		}
+	}
+}

@@ -106,18 +106,8 @@ func TestCompanionChoiceRejectsAmbiguousJSON(t *testing.T) {
 }
 
 func TestCompanionChoiceHarnessOmitsUnsupportedProfileEffort(t *testing.T) {
-	env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
-		reg := regs[BackendCodex]
-		for i := range reg.Profiles {
-			if reg.Profiles[i].Name == reg.LeadProfile {
-				reg.Profiles[i].Definition.Model, reg.Profiles[i].Definition.Effort = "plain", "high"
-			}
-		}
-		regs[BackendCodex] = reg
-	})
-	st := env.createLead(BackendClaude, LeadOptions{CompanionRole: companionRoleWork, Model: "before", Effort: "low"})
-	src := &choiceTestSource{id: st.ID, opts: env.runner.opts.Config}
-	env.runner.SetCompanionPromptSource(src)
+	env, st, _ := newChoiceTest(t)
+	setChoiceProfileDefault(t, env, BackendCodex, "plain", "high")
 	support := NewSupport(SupportOptions{Runner: env.runner, Dir: env.dir, DeferLoad: true})
 	thinking := false
 	support.cache[BackendCodex] = cachedChoices{models: []ModelChoice{{ID: "plain", Thinking: &thinking}}, efforts: []string{"high"}, binaryGeneration: binaryGeneration.Load()}
