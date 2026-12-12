@@ -20,8 +20,12 @@
     if (!entries) pendingCancelRestores.set(row, entries = new Map());
     var entry = { payload: payload, saved: false };
     entries.set(id, entry);
-    persistCancelRestore(row, id, entry, false);
-    if (row === rid && cancelRestoreBooted) flushCancelRestores();
+    var saved = persistCancelRestore(row, id, entry, false);
+    if (hasWindowCapture(payload)) {
+      Promise.resolve(saved).then(function () {
+        if (entry.saved && row === rid && cancelRestoreBooted) return captureModule().then(flushCancelRestores);
+      }).catch(function () { if (row === rid) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); } });
+    } else if (row === rid && cancelRestoreBooted) flushCancelRestores();
   }
   function flushCancelRestores() {
     var row = rid, epoch = composerInputEpoch;
@@ -34,16 +38,23 @@
   }
   function applyCancelRestores(row, entries) {
     var pending = pendingCancelRestores.get(row);
-    if (pending) pending.forEach(function (entry, id) { entries.set(id, entry.payload); });
+    if (pending) pending.forEach(function (entry, id) {
+      if (!hasWindowCapture(entry.payload) || entry.saved) entries.set(id, entry.payload);
+    });
     if (!entries.size) return;
     var receipts = new Set(draftCancelReceipts), replay = [];
     entries.forEach(function (payload, id) {
       if (!receipts.has(id)) replay.push(payload);
       receipts.add(id);
     });
+    var protectedReplay = replay.some(hasWindowCapture);
+    if (protectedReplay && (!windowCaptureProtectionReady() || !window.WsCaptureSerialization)) return;
     if (replay.length) restoreHeld(replay);
     draftCancelReceipts = Array.from(receipts);
-    pendingCancelRestores.delete(row);
+    if (pending) {
+      entries.forEach(function (_payload, id) { pending.delete(id); });
+      if (!pending.size) pendingCancelRestores.delete(row);
+    }
   }
 
   function cancelLocalPrefix(row) { return "ws.dashboard.draft-cancel-entry." + encodeURIComponent(row) + ":"; }
@@ -101,7 +112,24 @@
   function persistCancelRestore(row, id, entry, syncOnly) {
     if (typeof draftStore === "undefined" || !draftStore || !row || entry.saved) return;
     var key = cancelLocalKey(row, id);
-    if (cancelWrites.has(key)) return;
+    if (cancelWrites.has(key)) return cancelWrites.get(key);
+    if (hasWindowCapture(entry.payload)) {
+      if (syncOnly) return;
+      // Structured clone is deliberate: protected cancel returns may carry
+      // response-owned PNG Blobs. JSON would destroy their durable bytes.
+      var protectedWrite = captureLock(row, function () {
+        return captureDatabase().then(function (db) {
+          if (!db) throw new Error("Capture cancel recovery unavailable");
+          return writeCancelRecords(db, function (store) {
+            store.put({ id: id, payload: entry.payload }, cancelRecordKey(row, id));
+          });
+        });
+      }).then(function () { entry.saved = true; }).catch(function () {
+        if (row === rid) draftUnsaved = true;
+      }).finally(function () { cancelWrites.delete(key); });
+      cancelWrites.set(key, protectedWrite);
+      return protectedWrite;
+    }
     try { entry.saved = railStore.save(key, JSON.stringify(entry.payload)) !== false; }
     catch (e) { /* Try IndexedDB if the browser refuses localStorage. */ }
     if (entry.saved || syncOnly) return;
@@ -119,14 +147,14 @@
     });
   }
 
-  function clearCancelJournal(row, ids) {
+  function clearRegularCancelJournal(row, ids, regularDB) {
     function removeLegacy(entries) {
       return Object.fromEntries(Object.entries(entries).filter(function (pair) { return !ids.includes(pair[0]); }));
     }
     var local = cancelLocalRemoval(row, ids, removeLegacy);
     // A warm boot can apply a payload from memory while its IDB write is
     // pending. Wait for that write so it cannot recreate a retired entry.
-    return Promise.all(ids.map(function (id) { return cancelWrites.get(cancelLocalKey(row, id)); })).then(cancelDatabase).then(function (db) {
+    return Promise.all(ids.map(function (id) { return cancelWrites.get(cancelLocalKey(row, id)); })).then(function () { return regularDB || cancelDatabase(); }).then(function (db) {
       if (!db) return [];
       return writeCancelRecords(db, function (store) {
         ids.forEach(function (id) { store.delete(cancelRecordKey(row, id)); });
@@ -140,6 +168,16 @@
         };
       }).then(function () { return local; });
     });
+  }
+  function clearCancelJournal(row, ids) {
+    return Promise.all(ids.map(function (id) { return cancelWrites.get(cancelLocalKey(row, id)); })).then(function () {
+      return captureDatabase();
+    }).then(function (db) {
+      if (!db) return;
+      return writeCancelRecords(db, function (store) {
+        ids.forEach(function (id) { store.delete(cancelRecordKey(row, id)); });
+      });
+    }).then(function () { return clearRegularCancelJournal(row, ids); });
   }
   function cancelLocalRemoval(row, ids, removeLegacy) {
     try {

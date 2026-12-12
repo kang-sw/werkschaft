@@ -569,10 +569,16 @@
     interrupting = true;
     interruptedTurn = leadTurn();
     syncBadge();
+    var originRow = rid, originLive = sessionCurrent();
     post("interrupt", {}, function (ok, res) {
       try {
         if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
         var list = res.held || [];
+        if (list.some(hasWindowCapture)) {
+          list.forEach(function (item) { queueCancelRestore(originRow, item.id, item); });
+          if (originLive()) noteOk(wsT("js.interrupt.restored"));
+          return;
+        }
         if (!list.length) { noteOk(wsT("js.interrupt.ok")); return; }
         restoreHeld(list);
         noteOk(wsT("js.interrupt.restored"));

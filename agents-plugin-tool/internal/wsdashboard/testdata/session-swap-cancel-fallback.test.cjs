@@ -69,7 +69,12 @@ function storage() {
       return tx;
     }
   };
-  state.indexedDB = { open() {
+  let protectedState;
+  state.indexedDB = { open(name) {
+    if (name === 'ws.dashboard.recovery.capture') {
+      protectedState ||= storage();
+      return protectedState.indexedDB.open('protected-fixture');
+    }
     if (state.refusal === 'throw') throw new Error('SecurityError');
     const req = { result: db };
     queueMicrotask(() => req.onsuccess());
@@ -164,6 +169,7 @@ function page(state, rid = 'A') {
   const swap = source('dashboard-session-swap');
   run(fn(swap, 'swapStepBegin') + String.fromCharCode(10) + fn(swap, 'swapStep'));
   run(fn(swap, 'swapCapable') + '\n' + swap.slice(swap.indexOf('  function prepareCancelLeave('), swap.indexOf('  function applySwap(')));
+  run(fn(source('dashboard-composer-delivery'), 'hasWindowCapture') + fn(source('dashboard-composer-delivery'), 'returnedWindowCaptureSlots'));
   run(fn(source('dashboard-composer-input'), 'post') + '\n' + fn(source('dashboard-composer-delivery'), 'cancelEntry'));
   c.composerInputEpoch = 0;
   return {

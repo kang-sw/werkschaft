@@ -574,7 +574,9 @@
       if (!row && added.length) renderImgs();
     }
     if (!row) return { ok: false, reason: "invalid" };
-    syncMarkers(); renderImgs(); queueDraft();
+    syncMarkers(); renderImgs();
+    if (c.card === "window") saveDraft();
+    else queueDraft();
     return { ok: true, key: row.key };
   }
   function captureNoteContent(c) {

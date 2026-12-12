@@ -11,7 +11,7 @@
   // Protection owns enabling Apply and the held-return handoff. Both stay
   // private to this closure; decoding itself needs no Desktop capability.
   function windowCaptureProtectionReady() {
-    return false;
+    return !!(draftLoaded && draftCaptureDB && !draftCaptureReadFailed && !draftDetached);
   }
   function restoreWindowCaptureHeld(list) {
     if (!windowCaptureProtectionReady()) {
@@ -659,7 +659,7 @@
         m.paused = false;
         m.cancel = false;
         m.sent = false;
-        if (m.recoveryState !== "queued") m.recoveryID = nextDeliveryID();
+        if (m.recoveryState !== "queued") { m.recoveryClaim = m.recoveryID; m.recoveryID = nextDeliveryID(); }
         m.user = lastUserEntry();
         showRecoveredDeliveries();
         outboxShowRows();
@@ -898,6 +898,7 @@
         return;
       }
       if (!ok) { failed(); noteWarn(wsT("js.cancel.fail", res)); return; }
+      if (hasWindowCapture(res)) { queueCancelRestore(originRid, id, res); return; }
       outbox.filter(function (m) { return m.acked && m.id === id; }).forEach(outboxDrop);
       restoreHeld([res]);
       noteOk(wsT("js.cancel.ok"));

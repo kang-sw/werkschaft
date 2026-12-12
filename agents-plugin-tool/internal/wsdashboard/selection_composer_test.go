@@ -19,7 +19,7 @@ func selectionCodecSource(t *testing.T) string {
 		t.Fatal(err)
 	}
 	src := mustAsset(t, "dashboard.js")
-	return string(b) + composerFunc(t, src, "hasWindowCapture") +
+	return "var draftLoaded = false, draftCaptureDB = null, draftCaptureReadFailed = false, draftDetached = false;\n" + string(b) + composerFunc(t, src, "hasWindowCapture") +
 		composerFunc(t, src, "restoreWindowCaptureHeld") + composerFunc(t, src, "windowCaptureProtectionReady") +
 		composerFunc(t, src, "returnedWindowCaptureSlots")
 }
