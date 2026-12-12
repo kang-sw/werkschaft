@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -587,8 +586,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				phase = "queued"
 				look := func() string {
-					program, err := wsexec.LookPath("rsync", opts.Env)
-					if err != nil || !wslockremote.RsyncSupportsProtectedArgs(program) {
+					probe := opts.lockRuntime().command(parent, "rsync")
+					program, err := probe.Path, probe.Err
+					if err != nil || !wslockremote.RsyncSupportsProtectedArgsEnv(program, opts.Env, opts.lockRuntime().Dir) {
 						return ""
 					}
 					return program

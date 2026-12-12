@@ -109,9 +109,19 @@ func TestLockRuntimeConcurrentLocalStops(t *testing.T) {
 		a := &attempt{dir: dir, out: newControllerCapture(), diag: newControllerCapture(), input: writer, stops: make(chan os.Signal, 1), done: make(chan struct{})}
 		attempts[i] = a
 		t.Cleanup(func() { cancel(); writer.Close(); reader.Close(); wstestutil.WaitSignal(t, "runtime joined", a.done) })
-		env := append(os.Environ(), "LOCK_RUNTIME_VALUE="+dir, "WS_CACHE_HOME="+filepath.Join(dir, "cache"))
+		env := append(os.Environ(), "LOCK_RUNTIME_VALUE="+dir,
+			"HOME="+dir, "USERPROFILE="+dir, "WS_CONFIG_HOME="+filepath.Join(dir, "config"),
+			"XDG_CACHE_HOME="+filepath.Join(dir, "xdg"), "LOCALAPPDATA="+filepath.Join(dir, "local"),
+			"TMPDIR="+dir, "TMP="+dir, "TEMP="+dir, "WS_CACHE_HOME="+filepath.Join(dir, "cache"))
+		profileDir := filepath.Join(dir, ".werkschaft")
+		if err := os.MkdirAll(profileDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(profileDir, "sys_lock_profile.json"), []byte(fmt.Sprintf(`{"lanes":{"default":{"max_concurrent":%d}}}`, i+1)), 0600); err != nil {
+			t.Fatal(err)
+		}
 		rt := lockRuntime{Dir: dir, Env: env, Stdin: reader, Stdout: a.out, Stderr: a.diag, Stops: a.stops}
-		args := []string{"--domain", uuid.NewString(), "--lock-root", filepath.Join(dir, "locks"), "--profile-file", filepath.Join(dir, "missing-profile"), "--", self, "lock-runtime-payload"}
+		args := []string{"--domain", uuid.NewString(), "--lock-root", "locks", "--", self, "lock-runtime-payload"}
 		go func() { a.code = runLockCommand(ctx, args, rt); close(a.done) }()
 	}
 	for _, a := range attempts {

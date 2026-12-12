@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wspackage"
+	"golang.org/x/net/http/httpproxy"
 )
 
 var lockReleaseRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-canary\.[0-9]+)?$`)
@@ -117,7 +118,7 @@ func lockReleaseBase(rts ...*lockRuntime) (string, error) {
 	}
 	return "https://github.com/" + c.Repository + "/releases/download/" + c.Tag, nil
 }
-func lockFetch(ctx context.Context, location string, limit int64) ([]byte, error) {
+func lockFetch(ctx context.Context, location string, limit int64, rts ...*lockRuntime) ([]byte, error) {
 	u, err := url.Parse(location)
 	if err != nil {
 		return nil, err
@@ -129,7 +130,12 @@ func lockFetch(ctx context.Context, location string, limit int64) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	res, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+	rt := selectLockRuntime(rts...)
+	proxy := (&httpproxy.Config{HTTPProxy: rt.getenv("HTTP_PROXY"), HTTPSProxy: rt.getenv("HTTPS_PROXY"), NoProxy: rt.getenv("NO_PROXY"), CGI: rt.getenv("REQUEST_METHOD") != ""}).ProxyFunc()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = func(req *http.Request) (*url.URL, error) { return proxy(req.URL) }
+	defer transport.CloseIdleConnections()
+	res, err := (&http.Client{Timeout: 2 * time.Minute, Transport: transport}).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +179,7 @@ func lockFileURLPath(u *url.URL, goos string) string {
 	return strings.ReplaceAll(p, "/", `\`)
 }
 func lockDownload(ctx context.Context, base, asset string, rts ...*lockRuntime) (string, string, error) {
-	sums, err := lockFetch(ctx, base+"/SHA256SUMS", 1<<20)
+	sums, err := lockFetch(ctx, base+"/SHA256SUMS", 1<<20, rts...)
 	if err != nil {
 		return "", "", err
 	}
@@ -206,7 +212,7 @@ func lockDownload(ctx context.Context, base, asset string, rts ...*lockRuntime) 
 	if b, e := lockReadFile(dest, 256<<20); e == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == expected {
 		return dest, expected, nil
 	}
-	b, err := lockFetch(ctx, base+"/"+asset, 256<<20)
+	b, err := lockFetch(ctx, base+"/"+asset, 256<<20, rts...)
 	if err != nil {
 		return "", "", err
 	}

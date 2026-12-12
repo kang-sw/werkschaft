@@ -152,6 +152,9 @@ func envLookup(env []string, getenv func(string) string, keys ...string) string 
 			return found
 		}
 	}
+	if env != nil {
+		return ""
+	}
 	for _, want := range keys {
 		if v := getenv(want); v != "" {
 			return v
@@ -309,6 +312,7 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (s
 	defer cancel()
 	cmd := exec.CommandContext(transfer, program, sftpArgs(p)...)
 	cmd.Env = p.Env
+	cmd.Dir = p.LocalRoot
 	// A terminated client can leave SSH holding the diagnostic pipes. Bound
 	// that drain too, so cancellation cannot turn into an unbounded Wait.
 	cmd.WaitDelay = time.Second
