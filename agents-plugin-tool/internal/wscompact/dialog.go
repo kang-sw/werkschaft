@@ -124,19 +124,20 @@ type DialogItem struct {
 	ToolArgs   string
 	ToolFailed bool
 	// ToolCalls carries a tally count (>1) when per-call previews are unavailable.
-	ToolCalls    int
-	FoldTotal    int
-	FoldCounts   []ToolFoldCount
-	HistoryKey   string
-	Direction    string
-	Peer         string
-	Title        string
-	Cause        string
-	Source       string
-	Caption      string
-	Command      string
-	bodyBytes    int
-	pairedMailID string
+	ToolCalls     int
+	FoldTotal     int
+	FoldCounts    []ToolFoldCount
+	HistoryKey    string
+	Direction     string
+	Peer          string
+	Title         string
+	Cause         string
+	Source        string
+	Caption       string
+	Command       string
+	bodyBytes     int
+	pairedMailID  string
+	pairedReceipt bool
 }
 
 // FoldToolRuns collapses the leading calls of any consecutive run of more than
@@ -370,6 +371,9 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		return renderedDialogEntry{text: text, toolFamily: true}, true
 
 	case DialogMail:
+		if item.pairedReceipt {
+			return renderedDialogEntry{}, false
+		}
 		dir := strings.TrimSpace(Scrub(item.Direction, secrets...))
 		peer := strings.TrimSpace(Scrub(item.Peer, secrets...))
 		title := strings.TrimSpace(Scrub(item.Title, secrets...))
@@ -405,9 +409,17 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		cause := strings.TrimSpace(Scrub(item.Cause, secrets...))
 		source := strings.TrimSpace(Scrub(item.Source, secrets...))
 		caption := strings.TrimSpace(Scrub(item.Caption, secrets...))
-		body := strings.TrimSpace(Scrub(item.Text, secrets...))
+		rawBody := Scrub(item.Text, secrets...)
+		body := strings.TrimSpace(rawBody)
 		if cause == "" && source == "" && caption == "" && body == "" {
 			return renderedDialogEntry{}, false
+		}
+		if ephemeralWake(item) {
+			return renderedDialogEntry{}, false
+		}
+		first, _, _ := strings.Cut(body, "\n")
+		if caption == strings.TrimSuffix(first, "\r") || restoreMailBatchHeadRE.MatchString(caption) {
+			caption = ""
 		}
 		var attrs strings.Builder
 		appendAttr(&attrs, "cause", cause)
@@ -425,7 +437,11 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		}
 		if cause == "mail" {
 			appendAttr(&attrs, "mail-id", mailID)
-			body = annotateMailEnvelopes(body)
+			// Annotate before display whitespace cleanup, which can remove a raw
+			// mail body's trailing spaces and otherwise break recent-mail identity.
+			body = stripDeliveryHeader(strings.TrimLeft(rawBody, " \t\r\n"))
+			body = strings.TrimSpace(annotateMailEnvelopes(body))
+			body = displayMailEnvelopes(body)
 			text, allowance := formatRestoredMailWake("<wake"+attrs.String()+">", "</wake>", body, min(innerBudget, restoredMailMaxBytes), item.Truncated, mailID)
 			return renderedDialogEntry{text: text, projectionBytes: allowance}, true
 		}
@@ -637,6 +653,7 @@ func pairMailWakes(items []DialogItem) {
 	for i, j := range matches {
 		if uses[j] == 1 && j < i {
 			items[i].pairedMailID = mailKey(items[j].HistoryKey)
+			items[j].pairedReceipt = items[j].Text == ""
 		}
 	}
 }
