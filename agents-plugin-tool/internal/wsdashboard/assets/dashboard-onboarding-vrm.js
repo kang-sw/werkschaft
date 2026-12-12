@@ -245,7 +245,8 @@
       } else if (res) {
         kind = !res.available ? "fail" : res.fallback_reason ? "warn" : "ok";
         text = res.available
-          ? [res.harness, res.model || t("js.settings.companion.agents.default_model"), res.effort].filter(Boolean).join(" · ")
+          // A direct choice names its raw provider: model IDs repeat across them.
+          ? [res.harness, res.model || t("js.settings.companion.agents.default_model"), res.direct ? res.provider : "", res.effort].filter(Boolean).join(" · ")
           : t("js.settings.companion.agents.unavailable");
       }
       // A re-read keeps the last readback, marked as refreshing.

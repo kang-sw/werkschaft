@@ -387,6 +387,20 @@ test("a choice saved in the Messenger refreshes Step 3; stale readbacks cannot p
   noBrainOrSoul(p);
 });
 
+test("a direct Brain readback names its raw provider; a preset and Body read as before", async () => {
+  const direct = agentPage({ level: "avatar", data: agentData({
+    work: resolution({ direct: true, configured: "", harness: "werk", model: "llama-3", provider: "lmstudio" }),
+    body: resolution({ model: "haiku", effort: "", provider: "anthropic" })
+  }) });
+  await flush();
+  assert.equal(readback(direct).text(), "werk · llama-3 · lmstudio · high");
+  assert.equal(readback(direct, "body").text(), "claude · haiku", "Body shows no provider");
+  const preset = agentPage({ data: agentData({ work: resolution({ configured: "codex.large", harness: "codex", model: "gpt-5", provider: "openai" }) }) });
+  await flush();
+  assert.equal(readback(preset).text(), "codex · gpt-5 · high", "a preset reads as before");
+  noBrainOrSoul(direct);
+});
+
 test("a failed global binding save rolls back and keeps the existing readback usable", async () => {
   const p = agentPage({ level: "avatar", body: "codex.large", overrides: { "POST /api/config/set": { status: 500, body: { error: "disk" } } } });
   await flush();

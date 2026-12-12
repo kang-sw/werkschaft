@@ -516,6 +516,9 @@
 
   // The footer trigger stays outside swapped regions.
   var composerTrigger = $("composer-harness"), composerRequest = false, composerGeneration = 0;
+  // Generations whose /harness switch started as a Companion Brain choice:
+  // their answers never announce a switch once that session is gone.
+  var companionSwitchGens = new Set();
   var composerBase = hostedHarnessAdapter({
     getState: function () { return lead.st; },
     getId: function () { return rid; },
@@ -542,29 +545,34 @@
     onStart: function () {
       leadEpoch++;
       companionPick.switching = companionOn();
-      if (companionPick.switching) { companionPick.error = ""; companionPick.lost = false; }
+      if (companionPick.switching) { companionPick.error = ""; companionPick.lost = false; companionSwitchGens.add(composerGeneration); }
       composerSync(lead.st);
     },
     onDone: function () { leadEpoch++; },
     onUpdated: function (id, v, gen) {
-      if (id !== rid || gen !== composerGeneration) return;
+      var brain = companionSwitchGens.delete(gen);
+      if (id !== rid || gen !== composerGeneration) return brain ? { quiet: true } : null;
       var was = companionPick.switching;
       companionPick.switching = false;
       // A Companion switch answered without the role cannot be shown as
-      // the saved Brain choice; read the session again instead.
+      // the saved Brain choice (nor completed as a switch); read the
+      // session again instead.
       if (was && v.companion_role !== "companion-work") {
         companionPick.lost = true;
         companionPick.error = wsT("js.lmenu.choice.err.role");
         leadFetch();
         leadDraw();
-        return;
+        return { error: companionPick.error };
       }
       lead.st = v;
       lead.gone = false;
-      if (was) companionSaved();
+      // The switch saved the target profile's binding as a direct choice.
+      if (was) { companionAccept(v, ""); companionSaved(); }
       leadDraw();
+      return null;
     },
     onError: function (id, status, msg, gen) {
+      companionSwitchGens.delete(gen);
       if (gen !== composerGeneration) return;
       companionPick.switching = false;
       leadFetch();
@@ -604,6 +612,15 @@
         ch.close();
       }
     } catch (e) { /* no channel: views refresh when reopened */ }
+  }
+  // companionAccept shows an accepted save as the saved readback at once:
+  // the binding the session now runs, under the submitted preset ("" for a
+  // direct choice). The re-read replaces it; a failed re-read keeps it.
+  function companionAccept(v, preset) {
+    var d = companionPick.data && typeof companionPick.data === "object" ? companionPick.data : {};
+    var work = { direct: !preset, configured: preset || "", harness: String(v.backend || ""), model: String(v.model || ""), effort: String(v.effort || ""), available: true };
+    if (v.provider) work.provider = String(v.provider);
+    companionPick.data = Object.assign({}, d, { work: work });
   }
   function companionBindingText(item) {
     return [permHarnessName(item.harness), item.model || wsT("js.lmenu.model.harness_default"), item.provider, item.effort].filter(Boolean).join(" · ");
@@ -674,6 +691,7 @@
       } else {
         lead.st = v;
         lead.gone = false;
+        companionAccept(v, body.preset ? String(body.preset) : "");
         companionSaved();
         if (done) done("", true);
       }

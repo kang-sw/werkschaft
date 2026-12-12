@@ -187,6 +187,35 @@ test("the Brain row links to the Messenger picker on a click and refreshes when 
   assert.equal(byData(hidden.root, "companionAgentOpen").length, 0, "no link when the Messenger cannot open");
 });
 
+test("a direct Brain readback names its raw provider; presets and Body stay unchanged", async () => {
+  const answer = (work, body) => () => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback({ work, body }) }) });
+  const direct = setup({ respond: answer(
+    { direct: true, configured: "", harness: "werk", model: "llama-3", provider: "lmstudio", effort: "high", available: true },
+    { configured: "auto", harness: "claude", model: "claude-small", provider: "anthropic", effort: "low", available: true }) });
+  await tick();
+  assert.equal(pillFor(direct.root, "work").textContent, "werk · llama-3 · lmstudio · high");
+  assert.equal(pillFor(direct.root, "body").textContent, "claude · claude-small · low", "Body shows no provider");
+  const preset = setup({ respond: answer({ configured: "brain", harness: "werk", model: "llama-3", provider: "lmstudio", effort: "high", available: true }) });
+  await tick();
+  assert.equal(pillFor(preset.root, "work").textContent, "werk · llama-3 · high", "a preset reads as before");
+});
+
+test("a failed re-read carries no earlier Brain choice", async () => {
+  const notices = h => byData(h.root, "companionAgentTerms");
+  const h = setup({ respond: () => ({ ok: true, status: 200, json: async () => ({ resolved_agents: readback({ work: { direct: true, configured: "", harness: "agy", model: "agy-medium", bundle: "b1", available: true } }) }) }) });
+  await tick();
+  assert.equal(notices(h).length, 1);
+  assert.equal(pillFor(h.root, "work").title, "b1");
+  h.setAnswer(() => ({ ok: false, status: 503, json: async () => ({}) }));
+  h.mod.refresh(h.ctx.rerender);
+  await tick();
+  const pill = pillFor(h.root, "work");
+  assert.equal(pill.textContent, "js.settings.companion.agents.load_failed");
+  assert.ok(!pill.title, "no stale bundle title");
+  assert.equal(byData(h.root, "companionAgentSource", "work").length, 0, "no stale saved source");
+  assert.equal(notices(h).length, 0, "no stale consent notice");
+});
+
 test("both tier keys are global-only: a project scope is read-only and never writes or pins auto", async () => {
   const globalLayer = [{ scope: "global", present: true, value: "codex.medium" }];
   // The settings snapshot marks a global-only key not editable outside the

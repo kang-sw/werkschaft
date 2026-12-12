@@ -27,6 +27,7 @@ const OPTIONS = [
   { value: 'alpha.large', kind: 'tier', harness: 'alpha', model: 'alpha-1', effort: 'high' },
   { value: 'brain', kind: 'alias', target: 'beta.large', harness: 'beta', model: 'beta-pro', effort: 'high' }
 ];
+const BRAIN_NO_ROLE = Object.assign({}, BRAIN, { effort: 'high', companion_role: undefined });
 const AUTO_WORK = { configured: 'auto', harness: 'alpha', model: 'alpha-1', effort: 'low', available: true };
 
 function setup(opts = {}) {
@@ -223,6 +224,100 @@ test('an unpicked cross-harness switch keeps /harness; an accepted role answer s
   assert.equal(t2.ctx.lead.st.backend, 'alpha');
   assert.equal(h2.err.textContent, 'js.lmenu.choice.err.role');
   assert.equal(t2.choiceChannels().length, 0);
+});
+
+const switchToasts = env => env.toasts.filter(x => /^js\.hswitch\.done/.test(x.msg)).map(x => x.msg);
+
+test('a Brain /harness switch announces itself only when the answer is accepted', () => {
+  const t = setup();
+  const h = t.open();
+  pickTarget(h, 'beta');
+  h.submit.click();
+  t.env.posts[0].done(200, t.saved({ backend: 'beta', model: 'beta-fast', effort: 'medium' }), '');
+  assert.deepEqual(switchToasts(t.env), ['js.hswitch.done(beta)'], 'an accepted switch is announced');
+  assert.equal(h.err.hidden, true);
+
+  // A role-less answer is a failed save: no switch toast, the staged
+  // target stays for a retry, and the card shows the role error.
+  const t2 = setup();
+  const h2 = t2.open();
+  pickTarget(h2, 'beta');
+  h2.submit.click();
+  t2.env.posts[0].done(200, t2.saved({ backend: 'beta', companion_role: undefined }), '');
+  assert.deepEqual(switchToasts(t2.env), [], 'no success toast beside the role error');
+  assert.equal(h2.err.hidden, false);
+  assert.equal(h2.err.textContent, 'js.lmenu.choice.err.role');
+  assert.match(h2.flow.textContent, /alpha → beta/, 'the staged target is not reset');
+  assert.equal(h2.submit.disabled, false, 'the retry stays actionable');
+  assert.equal(t2.choiceChannels().length, 0);
+
+  // A Brain answer landing after its session left says nothing about it.
+  const t3 = setup();
+  const h3 = t3.open();
+  pickTarget(h3, 'beta');
+  h3.submit.click();
+  t3.ctx.composerGeneration++;
+  t3.env.posts[0].done(200, t3.saved({ backend: 'beta' }), '');
+  assert.deepEqual(switchToasts(t3.env), []);
+  assert.equal(t3.choiceChannels().length, 0);
+
+  // An ordinary session's late answer keeps its toast.
+  const t4 = setup({ compact: false });
+  const h4 = t4.open();
+  pickTarget(h4, 'beta');
+  h4.submit.click();
+  t4.ctx.composerGeneration++;
+  t4.env.posts[0].done(200, t4.saved({ backend: 'beta', companion_role: undefined }), '');
+  assert.deepEqual(switchToasts(t4.env), ['js.hswitch.done(beta)']);
+});
+
+test('an accepted save is the readback at once; a failed re-read does not restore the old choice', () => {
+  // Preset: the submitted preset with the binding the State runs.
+  const t = setup();
+  const h = t.open();
+  assert.equal(t.checkedPreset(h), 'auto');
+  t.preset(h, 'alpha.large').click();
+  assert.equal(t.ctx.companionPick.data.work.configured, 'auto', 'nothing provisional before the answer');
+  t.choicePosts()[0].done(200, t.saved({ effort: 'high' }), '');
+  assert.equal(t.checkedPreset(h), 'alpha.large');
+  t.agentFetches().at(-1).done(503, null, '');
+  assert.equal(t.checkedPreset(h), 'alpha.large', 'the failed re-read keeps the accepted preset');
+  assert.equal(t.statusLine(h).hidden, true, 'no pending note for the saved choice');
+  assert.doesNotMatch(t.statusLine(h).textContent, /js\.lmenu\.choice\.pending/);
+
+  // The harness default row: a direct choice, so no preset stays checked.
+  const t2 = setup();
+  const h2 = t2.open();
+  pickModel(h2, '');
+  t2.choicePosts()[0].done(200, t2.saved({ model: '' }), '');
+  t2.agentFetches().at(-1).done(503, null, '');
+  assert.equal(t2.checkedPreset(h2), null, 'auto is no longer shown as saved');
+  assert.equal(t2.statusLine(h2).hidden, true);
+  assert.equal(JSON.stringify(t2.ctx.companionPick.data.work), JSON.stringify(
+    { direct: true, configured: '', harness: 'alpha', model: '', effort: 'low', available: true }));
+
+  // A legacy /harness switch saved the target's profile-filled binding.
+  const t3 = setup();
+  const h3 = t3.open();
+  pickTarget(h3, 'beta');
+  h3.submit.click();
+  t3.env.posts[0].done(200, t3.saved({ backend: 'beta', model: 'beta-pro', effort: 'high', provider: 'acme' }), '');
+  t3.agentFetches().at(-1).done(503, null, '');
+  const h3b = t3.open(false);
+  assert.equal(t3.checkedPreset(h3b), null);
+  assert.equal(t3.statusLine(h3b).hidden, true);
+  assert.equal(JSON.stringify(t3.ctx.companionPick.data.work), JSON.stringify(
+    { direct: true, configured: '', harness: 'beta', model: 'beta-pro', effort: 'high', available: true, provider: 'acme' }));
+
+  // A failed or role-less save leaves the old readback as it was.
+  for (const [status, body] of [[500, null], [200, BRAIN_NO_ROLE]]) {
+    const t4 = setup();
+    const h4 = t4.open();
+    t4.preset(h4, 'alpha.large').click();
+    t4.choicePosts()[0].done(status, body, 'boom');
+    assert.equal(t4.checkedPreset(h4), 'auto');
+    assert.equal(t4.ctx.companionPick.data.work.configured, 'auto');
+  }
 });
 
 test('the harness default row is distinct from auto and sends model "" with the supported effort', () => {

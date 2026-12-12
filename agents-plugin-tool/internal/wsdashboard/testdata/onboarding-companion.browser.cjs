@@ -1,6 +1,7 @@
 // Step 3 browser contract, called by onboarding.browser.cjs against its live Home frame.
 const assert = require('node:assert/strict');
 const { vrm1 } = require('./companion-zip-fixture.cjs');
+const { brainReadsBackOnly, opensPickerOnClick, closeMessenger } = require('./companion-choice-views.browser.cjs');
 module.exports = async function companionStep({ page, home, checkNoOverflow, shot, pinTheme, toc, snapVal }) {
 
     // This fixture daemon has no runtime resolver; the API shape is covered by Go tests.
@@ -11,15 +12,15 @@ module.exports = async function companionStep({ page, home, checkNoOverflow, sho
     } } }));
     // Home never reads the Soul or wakes the Messenger; the Brain link only
     // opens the Messenger's picker on a click.
-    const soulReads = [];
-    page.on('request', req => { if (/\/api\/companion\/soul/.test(new URL(req.url()).pathname)) soulReads.push(req.url()); });
+    const soulReads = [], brainReads = [];
+    page.on('request', req => {
+      const p = new URL(req.url()).pathname;
+      if (/\/api\/companion\/soul/.test(p)) soulReads.push(req.url());
+      if (p === '/api/companion/brain') brainReads.push(req.method());
+    });
     const agentsVisible = async (avatar) => {
-      await home.locator('[data-companion-agent-readback="work"].ok').waitFor();
-      const work = home.locator('[data-companion-agent-role="work"][data-companion-agent-readonly="1"]');
-      assert.equal(await work.isVisible(), true, 'the Brain choice reads back only');
+      await brainReadsBackOnly(home, { source: /auto/i, readback: /claude.*sonnet.*high/ });
       assert.equal(await home.locator('[data-onboarding-agent="work"]').count(), 0, 'no Brain select in the Guide');
-      assert.match(await home.locator('[data-companion-agent-source="work"]').textContent(), /auto/i);
-      assert.doesNotMatch(await work.textContent(), /companion_work_binding|js\.settings\./, 'no raw marker or key');
       assert.equal(await home.locator('[data-onboarding-agent="body"]').count(), avatar ? 1 : 0);
       assert.equal(await home.locator('[data-onboarding-persona]').isVisible(), true);
       assert.equal(await home.locator('[data-onboarding-persona-note]').count(), avatar ? 1 : 0);
@@ -85,13 +86,8 @@ module.exports = async function companionStep({ page, home, checkNoOverflow, sho
     await agentsVisible(false);
     assert.equal(await page.evaluate(() => !!(window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen())), false, 'Step 3 never opens the Messenger by itself');
     await bothThemes('f2-step2-messenger');
-    const pickerLink = home.locator('[data-companion-agent-open="work"]');
-    if (await pickerLink.count()) {
-      await pickerLink.click();
-      await page.waitForFunction(() => window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen(), null, { timeout: 5000 });
-      await page.evaluate(() => window.WsCompanionMessenger.close());
-      await page.waitForFunction(() => !window.WsCompanionMessenger.isOpen());
-    }
+    await opensPickerOnClick(page, home, brainReads);
+    await closeMessenger(page);
     await home.locator('[data-onboarding-open-messenger]').click();
     await page.waitForFunction(() => window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen(), null, { timeout: 5000 });
     await page.evaluate(() => window.WsCompanionMessenger.close());

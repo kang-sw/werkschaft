@@ -88,7 +88,8 @@
 
   function readbackText(tr, res) {
     if (!res || !res.available) return tr("js.settings.companion.agents.unavailable");
-    return [res.harness, res.model || tr("js.settings.companion.agents.default_model"), res.effort].filter(Boolean).join(" · ");
+    // A direct choice names its raw provider: model IDs repeat across them.
+    return [res.harness, res.model || tr("js.settings.companion.agents.default_model"), res.direct ? res.provider : "", res.effort].filter(Boolean).join(" · ");
   }
 
   function readbackPill(ctx, role) {
@@ -108,7 +109,7 @@
     pill.dataset.companionAgentReadback = role.id;
     pill.setAttribute("role", "status");
     if (refreshing) pill.setAttribute("aria-busy", "true");
-    if (res && res.bundle) pill.title = res.bundle;
+    if (res && res.bundle && !state.error) pill.title = res.bundle;
     return pill;
   }
 
@@ -251,7 +252,8 @@
     var used = roles.some(function (role) {
       if (role.readOnly) {
         // Only an explicit choice (direct or a preset) is consent; auto is not.
-        var res = state.data && state.data[role.id];
+        // A failed re-read shows no earlier choice.
+        var res = !state.error && state.data && state.data[role.id];
         var configured = res ? normalized(res.configured) : "";
         var explicit = res && (res.direct || (!res.fallback_reason && configured && configured !== AUTO));
         return !!(explicit && res.available && res.harness === TERMS_HARNESS);
