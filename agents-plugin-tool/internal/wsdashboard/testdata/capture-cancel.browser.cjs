@@ -37,10 +37,12 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
 (async () => {
  const browser = await chromium.launch({headless:true});
  try {
+  // Cases share the isolated server inbox, so later pages can render earlier ACKs.
+  const historicalPreviews = new Map();
   async function fixture(name, run) {
    if(process.env.CAPTURE_CANCEL_CASE && !name.includes(process.env.CAPTURE_CANCEL_CASE))return;
    const context = await browser.newContext({locale:'en-US',viewport:{width:1440,height:900}});
-   const errors=[], posts=[], reads=[], pages=[],unexpected=[],ackImages=new Map();
+   const sourceRequests=[], errors=[], posts=[], reads=[], pages=[],unexpected=[],ackImages=new Map();
    let originalPath=null,previewResolve;const previewReady=new Promise(resolve=>previewResolve=resolve);
    let deny=false, fault='', holdReturn=false, releaseReturn, enteredReturn;
    let returnEntered = new Promise(resolve=>enteredReturn=resolve);
@@ -66,15 +68,15 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
     const req=route.request(),url=req.url();
     if(!url.startsWith(base+'/'))return route.abort();
     if(/\/attachment\//.test(url)){
-     const requestPath=new URL(url).pathname;reads.push(requestPath);
+     const requestPath=new URL(url).pathname;reads.push(requestPath);sourceRequests.push({path:requestPath,type:req.resourceType()});
      if(deny){
       // Acknowledged messages render their newly uploaded attachment. Only
       // the exact ACK record's image may pass; the cancelled source stays gone.
-      const allowed=ackImages.get(requestPath);
+      const current=ackImages.get(requestPath), allowed=current||historicalPreviews.get(requestPath);
       if(allowed&&allowed.ordinal===2&&requestPath!==originalPath&&req.method()==='GET'&&req.resourceType()==='image'){
        const response=await route.fetch(),bytes=await response.body();
        assert.equal(response.status(),200);assert.equal(bytes.length,70);assert.equal(digest(bytes),pngHash);
-       await route.fulfill({response});previewResolve(allowed);return;
+       await route.fulfill({response});if(current)previewResolve(allowed);return;
       }
       if(requestPath!==originalPath)unexpected.push(requestPath);
       return route.fulfill({status:404,body:'synthetic unavailable'});
@@ -146,10 +148,11 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
     const response=w.page.waitForResponse(r=>r.request().method()==='POST'&&r.url()===base+'/s/livesession/message');
     await w.frame.evaluate(()=>cancelProbe.send());const r=await response;assert.equal(r.status(),200);const ack=await r.json();await w.frame.waitForFunction(id=>window.cancelAcked.has(id),ack.id);await saved(w);return ack;
    }
-   try{await run({open,api,seed,snapshot,saved,restored,journals,send,reads,posts,
+   try{await run({open,api,seed,snapshot,saved,restored,journals,send,reads,posts,sourceRequests,
     protectSource(value){originalPath=value;},sourceReads(value){return reads.filter(p=>p===value).length;},preview:()=>previewReady,deny:v=>deny=v,fault:v=>fault=v,
     hold(){holdReturn=true;return returnEntered;},release(){holdReturn=false;releaseReturn?.();}});
     assert.deepEqual(errors,[],'renderer exceptions');assert.deepEqual(unexpected,[],'no unexpected attachment paths');
+    for(const [requestPath,preview] of ackImages)if(preview.ordinal===2)historicalPreviews.set(requestPath,preview);
     for(const page of pages)for(const frame of page.frames())if(!frame.isDetached()&&await frame.evaluate(()=>!!window.cancelProbe).catch(()=>false))assert.deepEqual((await snapshot({frame})).leaks,[],'no raw capture storage leakage');
     console.log(JSON.stringify({case:name,passed:true,attachmentReads:reads.length,messagePosts:posts.length,pngBytes:Buffer.from(png,'base64').length,pngSHA256:pngHash}));
    }finally{holdReturn=false;releaseReturn?.();await context.close();}
@@ -170,7 +173,10 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
    const before=await f.snapshot(w);assert.equal(before.journals.length,1,'paused canonical journal retained');assert.equal(before.journals[0].copies[0].hash,pngHash);
    console.log(JSON.stringify({case:'cancel-only true boot '+(active?'with draft':'empty draft'),event:'durable-cancel-PNG',...barrier,sha256:before.journals[0].copies[0].hash}));
    const sourcePath='/s/livesession/attachment/'+barrier.slots[0].ref;f.protectSource(sourcePath);
-   const durableReads=f.sourceReads(sourcePath);assert.equal(durableReads,2,'original source read budget');
+   const durableReads=f.sourceReads(sourcePath);const sourceTypes=f.sourceRequests.filter(r=>r.path===sourcePath).map(r=>r.type);
+   assert.equal(sourceTypes.filter(type=>type==='fetch').length,1,'one PNG materialization fetch');
+   assert.ok(sourceTypes.every(type=>type==='fetch'||type==='image'),'only materialization and thumbnail reads');
+   assert.ok(sourceTypes.filter(type=>type==='image').length<=1,'at most one incidental source thumbnail');
    f.deny(true);await w.page.close();const a=await f.open();await f.restored(a);
    assert.equal(f.sourceReads(sourcePath),durableReads,'no original source read on first reopen');
    const restored=await f.snapshot(a);assert.equal(restored.images[0].hash,pngHash);assert.equal(restored.images[0].ref,'');
@@ -182,10 +188,10 @@ const canonical = n => `Window capture v1 (1x1 at 0,0 css px) [Image #${n}]\nNot
    assert.equal(f.posts.at(-1).text.includes(canonical(9)),true,'canonical image number preserved');
    const preview=await f.preview();assert.equal(preview.ackID,ack.id);assert.equal(preview.n,9);assert.notEqual(preview.path,sourcePath);
    const cleaned=await a.frame.evaluate(async()=>{const d=await cancelProbe.data('livesession');return !d.record?.active&&!Object.keys(d.record?.deliveries||{}).length&&!d.journals.length;});assert.equal(cleaned,true,'acknowledged send and cancel cleanup');
-   // Keep the original two-read budget through durability, both reopens and
-   // ACK. The separate ACK preview has its own verified filename and bytes.
-   assert.equal(f.sourceReads(sourcePath),count,'no read after durable copies');assert.equal(count,2);
-   console.log(JSON.stringify({case:'cancel-only true boot '+(active?'with draft':'empty draft'),event:'source-and-ack-budget',cancellationID:res.id,sourcePath,originalRequests:count,globalRequests:f.reads.length,preview}));
+   // One materialization fetch is required; the seed's lazy thumbnail can
+   // race cancellation. Neither both reopens nor ACK may reread the source.
+   assert.equal(f.sourceReads(sourcePath),count,'no read after durable copies');assert.equal(count,durableReads);
+   console.log(JSON.stringify({case:'cancel-only true boot '+(active?'with draft':'empty draft'),event:'source-and-ack-budget',cancellationID:res.id,sourcePath,originalRequests:count,sourceTypes,globalRequests:f.reads.length,preview}));
   });
  } finally {await browser.close();}
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
