@@ -621,7 +621,7 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			activity.LastActiveAt = rec.ClosedAt
 		}
 		child := AgentChild{
-			ActiveExecJobs: r.execLive(st.ID),
+			ActiveExecJobs: 0,
 			Address:        AgentAddress(st.ID),
 			Label:          rec.Label,
 			Tier:           st.Backend,
@@ -634,6 +634,10 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			Error:          st.Error,
 			CreatedAt:      st.CreatedAt,
 			Activity:       activity,
+		}
+		// Report observed counts, not execLive's conservative startup sentinel.
+		if counts := r.exec.live.Load(); counts != nil {
+			child.ActiveExecJobs = (*counts)[st.ID]
 		}
 		child.Grants = r.grantViews(rec, wsdashboard.SessionDir(r.opts.Dir, st.ID))
 		child.SubtreeGrants, child.SubtreeGrantsMore = r.subtreeGrantRows(st.ID)

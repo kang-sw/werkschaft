@@ -54,7 +54,7 @@ func summarizeAgentChildrenWithLimit(children []wsagent.AgentChild, inactiveLimi
 			settledInterruptError = c.Activity.SettledInterruptError
 			activity, _ = time.Parse(time.RFC3339, c.Activity.LastActiveAt)
 		}
-		if c.ActiveExecJobs > 0 || c.State == wsagent.AgentRunning || c.State == wsagent.AgentStarting || c.State == wsagent.AgentBackground ||
+		if c.ActiveExecJobs > 0 && c.State != wsagent.AgentClosed || c.State == wsagent.AgentRunning || c.State == wsagent.AgentStarting || c.State == wsagent.AgentBackground ||
 			len(c.Grants) > 0 || len(c.SubtreeGrants) > 0 || c.SubtreeGrantsMore > 0 || c.Held > 0 || awaitingReport || c.Error != "" && !settledInterruptError {
 			c.Activity = nil
 			view.Active = append(view.Active, c)

@@ -490,6 +490,11 @@ func TestAgentListActiveExecJobs(t *testing.T) {
 	rec := Record{ReplyID: "child", Parent: &parent}
 	r.convs = map[string]*conv{"child": {r: r, rec: rec}}
 	r.indexChildLocked(rec)
+	r.exec.deferred.Store(true)
+	child := findAgent(t, r.AgentList(AgentCaller{Parent: parent}), "child")
+	if child.ActiveExecJobs != 0 {
+		t.Fatalf("unbound startup count = %d, want 0", child.ActiveExecJobs)
+	}
 	for _, count := range []int{2, 0} {
 		counts := map[string]int{"child": count}
 		r.exec.live.Store(&counts)

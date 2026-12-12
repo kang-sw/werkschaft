@@ -169,3 +169,11 @@ func TestAgentListActiveExecJobs(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentListClosedExecChildStaysInactive(t *testing.T) {
+	children := []wsagent.AgentChild{{Address: "id:closed", State: wsagent.AgentClosed, ActiveExecJobs: 1}}
+	view := summarizeAgentChildren(children)
+	if len(view.Active) != 0 || len(view.RecentInactive) != 1 {
+		t.Fatalf("closed child = %+v", view)
+	}
+}

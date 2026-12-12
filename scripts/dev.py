@@ -622,8 +622,8 @@ def check_replacement_version(launcher, staged: Path, report: dict) -> None:
     running = report["version"]
     if target and running != target:
         raise ReplacementRefusedError(
-            f"daemon replacement refused: running {running} (PID {report.get('pid')}) "
-            f"vs target {target}; stage a build matching or newer than the running daemon. "
+            f"running daemon version {running} refused replacement by target version {target} "
+            f"(PID {report.get('pid')}); check the staged build version and select the intended build. "
             "The daemon downgrade guard remains enforced."
         )
 
