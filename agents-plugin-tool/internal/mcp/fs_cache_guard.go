@@ -224,6 +224,13 @@ func (g *fsCacheGuard) classify(path string) fsGuardVerdict {
 		return fsGuardOutside
 	}
 	rel := segments[len(g.roots[best].segments):]
+	// Windows names are case-insensitive; other hosts keep exact artifact names.
+	if runtime.GOOS == "windows" {
+		rel = slices.Clone(rel)
+		for i := range rel {
+			rel[i] = strings.ToLower(rel[i])
+		}
+	}
 	if g.roots[best].state {
 		return g.classifyState(rel)
 	}

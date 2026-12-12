@@ -55,13 +55,32 @@ func TestFSNativeCredentials(t *testing.T) {
 			t.Fatalf("grep %s = %v %s", path, failed, text)
 		}
 	}
-	for _, name := range []string{"ordinary.txt", filepath.Join(".cache", wsstate.DefaultCacheDirName, "dashboard", "prompt-paths", "brief.md"), filepath.Join(".cache", wsstate.DefaultCacheDirName, "review-paths", "review.md")} {
-		path := filepath.Join(home, name)
+	cache, err := wsstate.CacheRoot(fx.s.stateOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(home, "ordinary.txt"),
+		filepath.Join(cache, "proj", "worktree-key", "prompt-paths", "brief.md"),
+		filepath.Join(cache, "proj", "worktree-key", "review-paths", "review.md"),
+	} {
 		mustWrite(t, filepath.Dir(path), filepath.Base(path), "public-artifact")
 		for _, format := range []string{"text", "json"} {
 			text, failed := fx.call("fs.read", map[string]any{"path": path, "format": format})
 			if failed || !strings.Contains(text, "public-artifact") {
 				t.Fatalf("artifact %s = %v %s", path, failed, text)
+			}
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(cache, "review-paths", "review.md"),
+		filepath.Join(cache, "dashboard", "prompt-paths", "brief.md"),
+	} {
+		mustWrite(t, filepath.Dir(path), filepath.Base(path), "fixture-only-artifact")
+		for _, format := range []string{"text", "json"} {
+			text, failed := fx.call("fs.read", map[string]any{"path": path, "format": format})
+			if !failed || !strings.Contains(text, errFSCacheProtected.Error()) || strings.Contains(text, "fixture-only-artifact") {
+				t.Fatalf("legacy artifact %s = %v %s", path, failed, text)
 			}
 		}
 	}
@@ -195,7 +214,7 @@ func TestFSNativeCredentialWideWalk(t *testing.T) {
 	for i := 0; i < 300; i++ {
 		mustWrite(t, fx.root, fmt.Sprintf("dir-%03d/ordinary.txt", i), "public-needle")
 	}
-	guard := wsdashboard.NewFileCredentialProtection()
+	guard := newFSProtection(nil)
 	visited := 0
 	if err := fsWalk(fx.root, guard, func(path string, d fs.DirEntry) error {
 		if d.Name() == "ordinary.txt" {
@@ -297,12 +316,12 @@ func TestFSNativeCredentialBudgetExhaustion(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, err = fsCheckOpened(file, wsdashboard.NewFileCredentialProtection())
+				_, err = fsCheckOpened(file, newFSProtection(nil))
 				file.Close()
 				if err != nil {
 					t.Fatalf("ordinary match triggered credential scan: %v", err)
 				}
-				protection := wsdashboard.NewFileCredentialProtection()
+				protection := newFSProtection(nil)
 				err = fsWalk(root, protection, func(string, fs.DirEntry) error { return nil },
 					func() { t.Error("walk capped") },
 					&fsWalkOptions{respectIgnore: true, protection: protection})

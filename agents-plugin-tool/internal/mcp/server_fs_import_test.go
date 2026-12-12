@@ -42,29 +42,47 @@ func TestFSImportOwnership(t *testing.T) {
 			{"keyless", "", filepath.Join(own, name), true},
 		} {
 			t.Run(name+"/"+tc.label, func(t *testing.T) {
-				raw := callToolOnce(t, fx.s, 1, "fs.read", map[string]any{"session_key": tc.key, "path": tc.path})
-				if got := callResponseIsError(t, raw); got != tc.denied {
-					t.Fatalf("denied=%v want=%v: %s", got, tc.denied, raw)
+				if tc.key == "" {
+					// Dispatch requires a key; also prove the guard grants no ownership.
+					if err := newFSProtection(fx.s.newFSCacheGuard("")).CheckPath(tc.path); !errors.Is(err, errFSImportProtected) {
+						t.Fatalf("keyless import guard: %v", err)
+					}
 				}
-				if tc.denied && (strings.Contains(raw, "owner-private") || strings.Contains(raw, "other-private")) {
-					t.Fatal("private content leaked")
+				for _, tool := range []string{"fs.read", "fs.grep"} {
+					args := map[string]any{"session_key": tc.key, "path": tc.path}
+					if tool == "fs.grep" {
+						args["pattern"] = "private"
+					}
+					raw := callToolOnce(t, fx.s, 1, tool, args)
+					if got := callResponseIsError(t, raw); got != tc.denied {
+						t.Fatalf("%s denied=%v want=%v: %s", tool, got, tc.denied, raw)
+					}
+					if tc.denied {
+						if (tc.key != "" && !strings.Contains(raw, errFSImportProtected.Error())) || strings.Contains(raw, "owner-private") || strings.Contains(raw, "other-private") {
+							t.Fatalf("%s private import refusal: %s", tool, raw)
+						}
+					} else if !strings.Contains(raw, "owner-private") {
+						t.Fatalf("%s own import content missing: %s", tool, raw)
+					}
 				}
 			})
 		}
 	}
 	mustWrite(t, own, "ordinary.txt", "ordinary-content")
-	if out, failed := fx.call("fs.read", map[string]any{"path": filepath.Join(own, "ordinary.txt")}); failed || !strings.Contains(out, "ordinary-content") {
+	if out, failed := fx.call("fs.read", map[string]any{"path": filepath.Join(own, "ordinary.txt")}); !failed || !strings.Contains(out, errFSCacheProtected.Error()) || strings.Contains(out, "ordinary-content") {
 		t.Fatalf("%v %s", failed, out)
 	}
 	staged := filepath.Join(state, wsclaudeimport.StagingDirName, "job")
 	mustWrite(t, staged, "ordinary.txt", "staged-private")
-	for _, tool := range []string{"fs.read", "fs.grep"} {
+	for _, tool := range []string{"fs.read", "fs.grep", "fs.list", "fs.glob"} {
 		for _, path := range []string{filepath.Join(staged, "ordinary.txt"), filepath.Join(other, "import-handoff.json"), staged} {
-			args := map[string]any{"path": path, "pattern": "private"}
-			if tool == "fs.read" {
-				delete(args, "pattern")
+			args := map[string]any{"path": path}
+			if tool == "fs.grep" {
+				args["pattern"] = "private"
+			} else if tool == "fs.glob" {
+				args["pattern"] = "**"
 			}
-			if out, failed := fx.call(tool, args); !failed || strings.Contains(out, "staged-private") || strings.Contains(out, "other-private") {
+			if out, failed := fx.call(tool, args); !failed || !strings.Contains(out, errFSImportProtected.Error()) || strings.Contains(out, "staged-private") || strings.Contains(out, "other-private") {
 				t.Fatalf("%s denied=%v %s", tool, failed, out)
 			}
 		}
@@ -78,7 +96,7 @@ func TestFSImportGrep(t *testing.T) {
 	mustWrite(t, filepath.Join(state, wsclaudeimport.StagingDirName, "job"), "ordinary.txt", "needle-staging")
 	for _, mode := range []string{"legacy", "content", "files", "count"} {
 		t.Run(mode, func(t *testing.T) {
-			args := map[string]any{"path": state, "pattern": "needle"}
+			args := map[string]any{"path": filepath.Join(own, "import-handoff.json"), "pattern": "needle"}
 			if mode != "legacy" {
 				args["mode"] = mode
 				args["format"] = "json"
@@ -88,6 +106,18 @@ func TestFSImportGrep(t *testing.T) {
 				t.Fatalf("%v %s", failed, out)
 			}
 		})
+	}
+
+	for _, tool := range []string{"fs.grep", "fs.list"} {
+		for _, format := range []string{"text", "json"} {
+			args := map[string]any{"path": state, "format": format}
+			if tool == "fs.grep" {
+				args["pattern"] = "needle"
+			}
+			if out, failed := fx.call(tool, args); !failed || !strings.Contains(out, errFSCacheProtected.Error()) || strings.Contains(out, "needle-owner") || strings.Contains(out, "needle-other") || strings.Contains(out, "needle-staging") {
+				t.Fatalf("%s (%s) state directory refusal: %v %s", tool, format, failed, out)
+			}
+		}
 	}
 }
 
@@ -157,7 +187,7 @@ func TestFSImportCodeMode(t *testing.T) {
 func TestFSImportUnavailableState(t *testing.T) {
 	fx, _, _ := newImportFSFixture(t)
 	fx.s.dashboard.dir = func() (string, error) { return "", errors.New("unavailable") }
-	if fx.s.fsImportDenied("")(filepath.Join(fx.root, "import-handoff.json")) {
-		t.Fatal("unavailable state must be a no-op")
+	if err := fx.s.newFSCacheGuard("").checkPath(filepath.Join(fx.root, "import-handoff.json")); err != nil {
+		t.Fatalf("unavailable state must leave project imports readable: %v", err)
 	}
 }
