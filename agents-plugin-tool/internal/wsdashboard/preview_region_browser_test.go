@@ -725,9 +725,10 @@ const tests = {
     assert(!/[\r\n]/.test(l.text));
     const sent = await attachFrame('preserved note');
     const lines = sent.text.trim().split('\n');
-    assert.equal(lines.length, 3, sent.text);
+    assert.equal(lines.length, 4, sent.text);
     assert(lines[1].startsWith('DOM: ') && !lines[1].includes('STALE'));
-    assert.equal(lines[2], 'Note: preserved note');
+    assert.deepEqual(JSON.parse(lines[2].replace(/^Context \(JSON\): /, '')), { v: 1, source: 'frame', hits: [], nodes: [], partial: true, truncated: false });
+    assert.equal(lines[3], 'Note: preserved note');
   },
   async frame_supersede() {
     const { c, fr } = await frameSetup('defer');
@@ -753,7 +754,7 @@ const tests = {
     assert.equal((await result()).lineage, null);
     assert.equal((await result()).context.partial, true);
     const sent = await attachFrame('still attach');
-    assert(sent.text.includes('[raster omitted: browser fallback]\nDOM: (lineage unavailable)\nNote: still attach'), sent.text);
+    assert(sent.text.includes('[raster omitted: browser fallback]\nDOM: (lineage unavailable)\nContext (JSON): '+JSON.stringify({ v: 1, source: 'frame', hits: [], nodes: [], partial: true, truncated: false })+'\nNote: still attach'), sent.text);
     assert(/Preview capture: \/\S+ \(frame, \d+x\d+ at \d+,\d+ css px\)/.test(sent.text));
   },
   async frame_reload() {
