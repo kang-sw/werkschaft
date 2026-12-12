@@ -1,8 +1,11 @@
 package wsdashboard
 
 import (
+	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // The Squad Leader: per worktree, the topmost active, top-level, ordinary
@@ -101,8 +104,195 @@ func (d *Daemon) squadDirty() {
 	}
 }
 
-// squadSnapshot returns the current projection, rebuilding it when dirty or
-// past its liveness deadline. Phase 1 implements the build.
+// squadIdentity consumes registration evidence and passive memo entries only.
+func squadIdentity(reg Registration) (string, bool) {
+	if reg.GitCommonDir != "" {
+		c := filepath.Clean(reg.GitCommonDir)
+		if filepath.Base(c) == ".git" {
+			return filepath.Dir(c), true
+		}
+		return "", true
+	}
+	if v, ok := railFallbacks.Load(reg.Project); ok {
+		return v.(string), true
+	}
+	return "", false
+}
+
+func (d *Daemon) squadEligible(s Session, scope layoutScope, resolved bool, now time.Time) bool {
+	reg := s.Registration
+	if !resolved || s.Hidden || reg.Unlisted || reg.Agent || reg.ParentReplyID != "" ||
+		d.isMiniSession(reg.ReplyID) || (d.cardBound != nil && d.cardBound(reg.ReplyID)) || scope.child(reg.ReplyID) {
+		return false
+	}
+	if rec, ok := d.agentRecord(reg.ReplyID); ok {
+		if !rec.Lead || rec.Parent != nil || rec.CompanionRole != "" {
+			return false
+		}
+		reg = registrationClosedAt(reg, rec.ClosedAt)
+	}
+	switch DeriveSessionLifecycle(reg, s.Hidden, now) {
+	case SessionActiveOn, SessionAsleep, SessionStopped:
+		return true
+	}
+	return false
+}
+
 func (d *Daemon) squadSnapshot() *squadSnapshot {
-	return d.squad.snap.Load()
+	now := time.Now()
+	if d.index != nil && d.index.opts.Now != nil {
+		now = d.index.opts.Now()
+	}
+	valid := func(s *squadSnapshot) bool {
+		return s != nil && !d.squad.dirty.Load() && (s.deadline == 0 || now.UnixNano() < s.deadline)
+	}
+	if s := d.squad.snap.Load(); valid(s) {
+		return s
+	}
+	d.squad.mu.Lock()
+	if s := d.squad.snap.Load(); valid(s) {
+		d.squad.mu.Unlock()
+		return s
+	}
+	// Clear before building so concurrent publication re-dirties this build.
+	d.squad.dirty.Store(false)
+	snap, wanted, unresolved := d.buildSquad(now)
+	d.squad.snap.Store(snap)
+	d.squad.mu.Unlock()
+	// Callbacks may invoke the hook: no projection lock may be held here.
+	if d.rail != nil {
+		d.rail.squadLists(wanted, unresolved)
+	}
+	return snap
+}
+
+func (d *Daemon) buildSquad(now time.Time) (*squadSnapshot, map[string][]Registration, []Registration) {
+	snap := &squadSnapshot{views: map[string]SquadView{}}
+	wanted := map[string][]Registration{}
+	var unresolved []Registration
+	if d.index == nil {
+		return snap, wanted, nil
+	}
+	repos := map[string]railRepo{}
+	if d.rail != nil {
+		d.rail.mu.Lock()
+		for k, v := range d.rail.repos {
+			repos[k] = v
+		}
+		d.rail.mu.Unlock()
+	}
+	var inputs []railInput
+	known := map[string]bool{}
+	sessions := d.index.Sessions()
+
+	for _, s := range sessions {
+		if s.Unlisted || d.isMiniSession(s.ReplyID) {
+			continue
+		}
+		root, ok := squadIdentity(s.Registration)
+		known[s.ReplyID] = ok
+		// Keep only potential hot members' repository lists alive. Ended
+		// history supplies layout facts, never background discovery work.
+		if d.squadEligible(s, layoutScope{}, true, now) {
+			if !ok {
+				unresolved = append(unresolved, s.Registration)
+			}
+			if root != "" {
+				wanted[root] = append(wanted[root], s.Registration)
+			}
+		}
+		inputs = append(inputs, railInput{Session: s, Repo: root})
+	}
+	grouped := groupRailMembership(inputs, repos, d.workspaces.workspaces())
+	// A newly observed unlisted worktree requests one background refresh even
+	// when its repository already has a completed (older) worktree list.
+	for _, ms := range grouped.byWS {
+		for _, m := range ms {
+			if known[m.in.Session.ReplyID] && m.in.Repo != "" && !m.resolved &&
+				d.squadEligible(m.in.Session, layoutScope{}, true, now) {
+				unresolved = append(unresolved, m.in.Session.Registration)
+			}
+		}
+	}
+
+	// Canonical workspace spelling follows the rail's index order; Pos follows
+	// its live-row sort, independent of heartbeats or retained historical pages.
+	for _, ms := range grouped.byWS {
+		sort.SliceStable(ms, func(i, j int) bool {
+			a, b := ms[i].in.Session, ms[j].in.Session
+			if a.RegisteredAt != b.RegisteredAt {
+				return a.RegisteredAt < b.RegisteredAt
+			}
+			return a.ReplyID < b.ReplyID
+		})
+	}
+	facts := railFacts{rows: map[string]railFact{}, groups: map[string][]string{}}
+	members := map[string]railMembership{}
+	// Live rows precede ended rows, as in railFactsOf.
+	for _, live := range []bool{true, false} {
+		for ws, ms := range grouped.byWS {
+			for _, m := range ms {
+				s := m.in.Session
+				reg := s.Registration
+				if rec, ok := d.agentRecord(s.ReplyID); ok {
+					reg = registrationClosedAt(reg, rec.ClosedAt)
+				}
+				lc := DeriveSessionLifecycle(reg, s.Hidden, now)
+				active := lc == SessionActiveOn || lc == SessionAsleep || lc == SessionStopped
+				if active != live {
+					continue
+				}
+				group := ws + "\x00" + m.path
+				facts.rows[s.ReplyID] = railFact{WS: ws, Group: group, Live: active, Pos: len(facts.groups[group])}
+				facts.groups[group] = append(facts.groups[group], s.ReplyID)
+				members[s.ReplyID] = m
+			}
+		}
+	}
+	doc := &railLayoutDoc{}
+	if d.layout != nil {
+		d.layout.mu.Lock()
+		if d.layout.doc != nil {
+			doc = d.layout.doc
+		}
+		d.layout.mu.Unlock()
+	}
+	for group, ids := range facts.groups {
+		if len(ids) == 0 {
+			continue
+		}
+		scope := doc.scope(facts.rows[ids[0]].WS, facts, false)
+		eligible := map[string]bool{}
+		for _, id := range ids {
+			m := members[id]
+			if d.squadEligible(m.in.Session, scope, known[id] && m.resolved, now) {
+				eligible[id] = true
+				if !m.in.Session.Hosted {
+					if at, err := time.Parse(time.RFC3339Nano, m.in.Session.HeartbeatAt); err == nil {
+						// Live is inclusive; expire immediately beyond its boundary.
+						deadline := at.Add(LiveWindow).UnixNano() + 1
+						if snap.deadline == 0 || deadline < snap.deadline {
+							snap.deadline = deadline
+						}
+					}
+				}
+			}
+		}
+		leader := ""
+		for _, id := range scope.effectiveSeq(group) {
+			if facts.rows[id].Live && eligible[id] {
+				leader = id
+				break
+			}
+		}
+		if leader == "" {
+			continue
+		}
+		m := members[leader]
+		v := SquadView{WorktreeKey: admissionPathKey(m.path), Worktree: filepath.Base(m.path), LeaderID: leader, LeaderLabel: m.in.Session.Label}
+		for id := range eligible {
+			snap.views[id] = v
+		}
+	}
+	return snap, wanted, unresolved
 }

@@ -452,6 +452,9 @@ func (d *Daemon) approveHireLocked(proposals []HireProposal, index int) error {
 	if answer.Reason != "" {
 		return fmt.Errorf("attach hired session: %s", answer.Reason)
 	}
+	if answer.Changed {
+		d.squadDirty()
+	}
 	p.Session, p.Status = id, "approved"
 	return nil
 }

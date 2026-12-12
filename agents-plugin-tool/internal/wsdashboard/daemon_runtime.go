@@ -18,6 +18,7 @@ import (
 // entry files, and snapshot, and the source's caches of it
 // (SessionForgetter), once it left the index.
 func (d *Daemon) sessionChanged(replyID string) {
+	defer d.squadDirty()
 	defer d.notifyRemoteSession(replyID)
 	defer d.syncCatalogLiveRoots()
 	defer d.syncMailboxActiveSession(replyID)
