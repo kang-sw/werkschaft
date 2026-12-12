@@ -163,6 +163,35 @@ func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
 	}
 }
 
+func TestReadOnlyShellFormRefusalDiagnostic(t *testing.T) {
+	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"mixed", map[string]any{"cmd": "git ls-files CMD_PRIVATE_MARKER | head -n 5", "working_dir": "DIR_PRIVATE_MARKER"}, "mixed argument forms: cmd"},
+		{"empty_cmd", map[string]any{"cmd": " 	"}, "cmd must not be empty"},
+		{"empty_command", map[string]any{"command": " 	"}, "command must not be empty"},
+		{"profile_precedence", map[string]any{"cmd": "CMD_PRIVATE_MARKER", "working_dir": "DIR_PRIVATE_MARKER", "profile": "PROFILE_PRIVATE_MARKER"}, "remote execution requires write authority"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			text, failed := w.call("exec.shell", c.args)
+			if !failed || !strings.Contains(text, "exec.shell: permission denied:") || !strings.Contains(text, c.want) {
+				t.Fatalf("refusal = %v %q, want permission denial naming %q", failed, text, c.want)
+			}
+			if c.name == "mixed" && !strings.Contains(text, "working_dir to the legacy form") {
+				t.Fatalf("missing conflicting property: %s", text)
+			}
+			for _, marker := range []string{"CMD_PRIVATE_MARKER", "DIR_PRIVATE_MARKER", "PROFILE_PRIVATE_MARKER"} {
+				if strings.Contains(text, marker) {
+					t.Fatalf("refusal echoed argument value %q: %s", marker, text)
+				}
+			}
+		})
+	}
+}
+
 func TestReadOnlyLegacyShellParity(t *testing.T) {
 	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
 	gitIn(t, w.root, "add", ".")
