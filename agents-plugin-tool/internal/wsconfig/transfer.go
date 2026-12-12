@@ -95,8 +95,14 @@ func updateStoredConfigIf(opts Options, scope Scope, revision string, mutate fun
 		if err != nil {
 			return nil, err
 		}
+		priorRouting := bytes.Clone(cfg.StructuredOverrides[ItemAgentTierRouting])
 		if err := mutate(&cfg); err != nil {
 			return nil, err
+		}
+		if scope == ScopeGlobal && !bytes.Equal(priorRouting, cfg.StructuredOverrides[ItemAgentTierRouting]) {
+			if err := GuardCompanionWorkRouting(&cfg, priorRouting, nil); err != nil {
+				return nil, err
+			}
 		}
 		after, err := json.Marshal(cfg)
 		if err != nil {
