@@ -206,7 +206,7 @@ const scenarios = {
       await ready(tab);
       await tab.locator('.usage-number').first().waitFor({ state: 'attached' });
       const keys = platform === 'MacIntel' ? '⌘⇧A' : 'Ctrl+Shift+A';
-      for (const width of [360, 601, 640, 760, 900, 1280]) {
+      for (const width of [360, 601, 640, 760, 900, 901, 1280]) {
         await tab.setViewportSize({ width, height: 840 });
         await ready(tab);
         await tab.evaluate(() => document.fonts.ready);
@@ -221,6 +221,7 @@ const scenarios = {
           });
           assert(pop.l >= 0 && pop.r <= pop.vw && pop.t >= 0 && pop.b <= pop.vh, tag + ': picker inside viewport ' + JSON.stringify(pop));
           assert(pop.to.length > 3, tag + ': picker names the pinned recipient ' + pop.to);
+          assert(pop.toClip <= 0, tag + ': pinned recipient label is not clipped ' + JSON.stringify(pop));
           if (lang === 'en') assert.match(pop.to, /^To \S/);
           if (mode === 'armed') {
             await tab.locator('#wcam-pop .wcam-opt').first().click();
@@ -264,7 +265,7 @@ const scenarios = {
             if (width > 600) { assert.equal(m.kbd, keys, tag); assert(m.kbdShown > 0, tag + ': shortcut visible ' + J); }
             else assert.equal(m.kbdShown, 0, tag + ': compact hides shortcut text, title keeps it');
           }
-          if (width === 360 || width === 1280) await shot(tab.locator('.shell-bottom'), 'fit-' + lang + '-' + platform + '-' + width + '-' + mode);
+          if ([360, 601, 760, 900, 901, 1280].includes(width)) await shot(tab.locator('.shell-bottom'), 'fit-' + lang + '-' + platform + '-' + width + '-' + mode);
           if (mode === 'armed') await cam(tab).click();
           assert.equal(await camState(tab), 'idle', tag);
         }

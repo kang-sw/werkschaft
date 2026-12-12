@@ -804,17 +804,18 @@
 :root[data-camera-chrome="hidden"] .shell-bottom .camera-toggle *,
 :root[data-camera-chrome="hidden"] .wcam-pop { visibility: hidden; }
 /* A visible camera adds up to 50px (more with the Windows shortcut) to the
-   left cell. Up to 900px the full labels (de/fr measured 518/509px armed) no
+   left cell. Up to a 900px viewport (the container's content box is the bar
+   minus its 16px padding, hence 884px) the full labels (de/fr measured 518/509px armed) no
    longer leave the right-side telemetry its ~276px, so only a bar that shows
    the camera takes the existing <=600px icon-only left layout (names stay in
    title/aria-label). Without a camera the bar is unchanged; the dot and the
    shortcut stay, and the camera keeps its own sizing above. */
-@container shb (max-width: 900px) {
-  .shell-bottom:has(.camera-toggle:not([hidden])) .bot-btn:not(.camera-toggle) {
+@container shb (max-width: 884px) {
+  .shell-bottom:has(.camera-toggle:not([hidden])) #slot-bot-left .bot-btn:not(.camera-toggle) {
     width: 22px;
     padding: 0;
   }
-  .shell-bottom:has(.camera-toggle:not([hidden])) .bot-btn:not(.camera-toggle) .bot-lbl {
+  .shell-bottom:has(.camera-toggle:not([hidden])) #slot-bot-left .bot-btn:not(.camera-toggle) .bot-lbl {
     display: none;
   }
 }
