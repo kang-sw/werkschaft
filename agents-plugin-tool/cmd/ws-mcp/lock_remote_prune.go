@@ -90,7 +90,7 @@ func remotePruneLive(lockRoot string) (map[string]bool, error) {
 	return live, nil
 }
 
-func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []string, int64, error) {
+func remotePruneCandidates(o remotePruneOptions, notices *remotePruneNotices) ([]remotePruneCandidate, []string, int64, error) {
 	projects := filepath.Join(o.Root, "Projects")
 	info, err := os.Lstat(projects)
 	if os.IsNotExist(err) {
@@ -127,14 +127,12 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 				return err
 			}
 		}
-		if o.MinFreeBytes > 0 || (o.MaxBytes > 0 || o.CacheMaxBytes > 0) && (!aux || c.staging) {
+		if o.MinFreeBytes > 0 || o.MaxBytes > 0 && (!aux || c.staging) {
 			c.bytes, err = remotePruneSize(path)
-			if err != nil {
-				return err
-			}
+			notices.add(err)
 		}
 		if !aux && o.CacheMaxBytes > 0 && len(o.CacheSubpaths) > 0 {
-			c.cache, err = remotePruneCacheEntries(o, path)
+			c.cache, err = remotePruneCacheEntries(o, path, notices)
 			if err != nil {
 				return err
 			}
@@ -173,9 +171,7 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 			trash = append(trash, dir)
 			if o.MinFreeBytes > 0 {
 				n, err := remotePruneSize(dir)
-				if err != nil {
-					return nil, nil, 0, err
-				}
+				notices.add(err)
 				trashBytes = remoteSaturatingBytes(trashBytes, n)
 			}
 		} else if !os.IsNotExist(err) {
@@ -319,8 +315,10 @@ func remotePrune(o remotePruneOptions) error {
 	return errors.Join(goCacheErr, wsErr)
 }
 
-func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
-	candidates, trash, reclaimable, err := remotePruneCandidates(o)
+func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
+	var notices remotePruneNotices
+	defer func() { result = errors.Join(result, notices.err()) }()
+	candidates, trash, reclaimable, err := remotePruneCandidates(o, &notices)
 	if err != nil {
 		return err
 	}

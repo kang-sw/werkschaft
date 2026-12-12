@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,7 @@ type remotePruneCacheEntry struct {
 // artifacts. Walk each component without following links, so remote_links and
 // Windows junction targets are skipped rather than treated as candidate errors.
 // All recursive sizing happens before taking the admission gate.
-func remotePruneCacheEntries(o remotePruneOptions, workspace string) ([]remotePruneCacheEntry, error) {
+func remotePruneCacheEntries(o remotePruneOptions, workspace string, notices *remotePruneNotices) ([]remotePruneCacheEntry, error) {
 	var entries []remotePruneCacheEntry
 next:
 	for i, sub := range o.CacheSubpaths {
@@ -33,7 +34,8 @@ next:
 				continue next
 			}
 			if err != nil {
-				return nil, err
+				notices.add(fmt.Errorf("prune sizing notice: %s: %w", path, err))
+				continue next
 			}
 			if info.Mode().Type() != os.ModeDir || wslockremote.IsReparsePoint(path, info) {
 				continue next
@@ -46,9 +48,7 @@ next:
 			return nil, err
 		}
 		bytes, err := remotePruneSize(path)
-		if err != nil {
-			return nil, err
-		}
+		notices.add(err)
 		entries = append(entries, remotePruneCacheEntry{path: path, index: i, bytes: bytes, info: info})
 	}
 	return entries, nil
