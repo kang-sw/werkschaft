@@ -225,6 +225,15 @@ function segment(el: Element, state: FrozenDOM): string {
   return label;
 }
 
+// Hit testing never returns these SVG containers, only their painted
+// descendants; the outermost <svg> is returned. Rank them like
+// pointer-transparent boxes: structure only, never an unseen layer.
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgContainer(el: Element): boolean {
+  return el.namespaceURI === SVG_NS && (el.localName === "g" || el.localName === "a" || el.localName === "switch" ||
+    (el.localName === "svg" && !!(el as SVGSVGElement).ownerSVGElement));
+}
+
 type Projection = { x: number; y: number; sx: number; sy: number; clip: Rect; current: () => boolean; omitText?: boolean };
 function project(r: Rect, p: Projection): Rect {
   return { x: p.x + p.sx * r.x, y: p.y + p.sy * r.y, width: p.sx * r.width, height: p.sy * r.height };
@@ -549,7 +558,7 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     if (rect && validRect(rect)) {
       row = { id: ++nextID, parent, segment: segment(el, state), rank: 0, rect };
       count++;
-      const entry = { row, element: style.pointerEvents === "none" ? undefined : el };
+      const entry = { row, element: style.pointerEvents === "none" || svgContainer(el) ? undefined : el };
       if (el === guards.centre) {
         guards.onCentre?.(row.id);
         centre = row;

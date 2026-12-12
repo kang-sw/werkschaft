@@ -158,6 +158,47 @@ test("a busy document bounds paint probes and keeps unranked boxes in the partia
   assert.deepEqual(last.hits, [300]);
 });
 
+// Chromium never returns <g>, <a>, <switch> or a nested <svg> from
+// elementsFromPoint, only painted shapes and the outermost <svg>.
+function svgTree(namespaceURI: string) {
+  const doc = {
+    defaultView: {
+      innerWidth: viewport.width, innerHeight: viewport.height,
+      getComputedStyle: () => ({ visibility: "visible", overflowX: "visible", overflowY: "visible" }),
+    },
+    elementsFromPoint: () => [nodes.shape, nodes.root],
+  } as unknown as Document;
+  const nodes: Record<string, Element> = {};
+  const make = (id: string, localName: string, child: string | null, owner: string | null) => {
+    nodes[id] = {
+      ownerDocument: doc, nodeType: 1, namespaceURI, localName, attributes: [], matches: () => false,
+      getAttribute: (key: string) => key === "id" ? id : null, getBoundingClientRect: () => rect,
+      get ownerSVGElement() { return owner ? nodes[owner] : null; },
+      get firstChild() { return child ? nodes[child] : null; }, nextSibling: null,
+    } as unknown as Element;
+  };
+  make("root", "svg", "layer", null);
+  make("layer", "g", "inner", "root");
+  make("inner", "svg", "shape", "root");
+  make("shape", "rect", null, "inner");
+  Object.defineProperty(doc, "documentElement", { value: nodes.root });
+  return doc;
+}
+
+test("SVG containers that hit testing never returns stay structural instead of unseen layers", async () => {
+  const freeze = () => ({ deadline: performance.now() + 750, maxNodes: 1500 });
+  const snap = await collectFrozenDOM(svgTree("http://www.w3.org/2000/svg"), freeze());
+  assert(snap && !snap.partial && !snap.truncated);
+  assert.deepEqual(snap.nodes.map(n => [n.segment, n.rank]),
+    [["svg#root", 1], ["g#layer", 0], ["svg#inner", 0], ["rect#shape", 2]]);
+  const ctx = regionContext(snap, rect, "frame");
+  assert.equal(ctx.partial, false);
+  assert.deepEqual(ctx.hits, [4, 1, 2, 3]);
+  // The exemption is namespace-bound: an unseen non-SVG box still signals partial.
+  const html = await collectFrozenDOM(svgTree("http://www.w3.org/1999/xhtml"), freeze());
+  assert(html && html.partial);
+});
+
 test("expired budget stops before the first DOM probe", async () => {
   const doc = { defaultView: { innerWidth: 100, innerHeight: 80 }, documentElement: {} } as Document;
   const result = await collectFrozenDOM(doc, { deadline: performance.now() - 1, maxNodes: 1500 });
