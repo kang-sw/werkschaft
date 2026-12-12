@@ -213,7 +213,7 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 		return blocked()
 	}
 	checkWorktree := func() {
-		args := []string{"status", "--porcelain=v1", "--untracked-files=all"}
+		args := []string{"--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"}
 		// Read the porcelain status untrimmed: the trimming run() applies would
 		// strip the first entry's leading index-column space and misread an
 		// unstaged modification as a staged one.
@@ -463,7 +463,7 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	// travelled with the internal switch and is now stranded on the target
 	// checkout. Surface a non-blocking advisory naming the branch the caller
 	// now sits on so the leftover is not silently lost.
-	if dirty, statusErr := run("status", "--porcelain=v1", "--untracked-files=all"); statusErr == nil && dirty != "" {
+	if dirty, statusErr := run("--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"); statusErr == nil && dirty != "" {
 		n := len(strings.Split(dirty, "\n"))
 		entries := "entries"
 		if n == 1 {

@@ -77,15 +77,10 @@ func TestWorktreeAddErrorRollsBackPartialRegistration(t *testing.T) {
 				}
 				return nil, injected
 			}}
-			unlockTx, err := wsgit.LockGitTransaction(ctx, runner, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer unlockTx()
 			res, err := acquireWorktreeWithOptions(ctx, runner, nil, root, "develop", "partial-add",
 				builtinProfile(t, worktreeProfileFull), pool, "parent",
 				func(string) (string, error) { t.Error("failed add reached mint"); return "", nil },
-				worktreeAcquireOptions{ReleaseRepoTx: func() { globalReleased = true; unlockTx() }})
+				worktreeAcquireOptions{RepoTxReleased: func() { globalReleased = true }})
 			if failure == "caller_cancelled" {
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("acquire error = %v, want cancellation", err)
