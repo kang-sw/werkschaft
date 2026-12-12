@@ -33,6 +33,8 @@ func TestHostedRemoteLockStopWaitsForFetchCompletion(t *testing.T) {
 	j := fx.h.jobs[v.ID]
 	j.row.LockDomain, j.row.LockLane, j.row.LockProfile = "domain", "build", "builder"
 	j.remoteCancelAddress, j.remoteCancelToken = address, token
+	fx.h.hudTouchLocked(j)
+	fx.h.hudProofChangedLocked(j)
 	fx.h.mu.Unlock()
 
 	// A holder Stop would apply its five-second kill grace immediately.
@@ -124,6 +126,8 @@ func TestHostedRemoteLockLateCensusRestoresCancelBeforeReplayAndStop(t *testing.
 			fx.h.mu.Lock()
 			j := fx.h.jobs[v.ID]
 			j.row.LockProfile = "builder"
+			fx.h.hudTouchLocked(j)
+			fx.h.hudProofChangedLocked(j)
 			fx.h.mu.Unlock()
 			if reconcile {
 				fx.h.reconcileUnlisted([]*hostedJob{j})

@@ -22,6 +22,8 @@ func TestHostedRemoteCleanupProofWritesOnlyAtTerminalOrLateAck(t *testing.T) {
 			fx.h.mu.Lock()
 			j := fx.h.jobs[v.ID]
 			j.row.LockDomain, j.row.LockLane, j.row.LockProfile = "remote", "build", "builder"
+			fx.h.hudTouchLocked(j)
+			fx.h.hudProofChangedLocked(j)
 			fx.h.mu.Unlock()
 			raw := json.RawMessage(`{"cleanup_acknowledged":true}`)
 			if late {
@@ -85,6 +87,8 @@ func TestHostedRemoteCleanupRequiresExactIdentityAndRecognizedProof(t *testing.T
 	fx.h.mu.Lock()
 	j := fx.h.jobs[v.ID]
 	j.row.LockDomain, j.row.LockLane, j.row.LockProfile = "remote", "build", "builder"
+	fx.h.hudTouchLocked(j)
+	fx.h.hudProofChangedLocked(j)
 	fx.h.mu.Unlock()
 	fx.holders.exit(v.HolderID, 0)
 	for _, input := range []struct{ profile, lane, domain, raw string }{
@@ -150,6 +154,8 @@ func TestHostedRemoteCleanupFailedWriteStaysUnprovenAndRetries(t *testing.T) {
 	fx.h.mu.Lock()
 	j := fx.h.jobs[v.ID]
 	j.row.LockDomain, j.row.LockLane, j.row.LockProfile = "remote", "build", "builder"
+	fx.h.hudTouchLocked(j)
+	fx.h.hudProofChangedLocked(j)
 	fx.h.mu.Unlock()
 	fx.holders.exit(v.HolderID, 0)
 	fx.store.beforePut = func(row HostedJobRow) {

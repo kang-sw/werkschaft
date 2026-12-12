@@ -103,6 +103,8 @@ func TestHostedLockedExplicitStopFencesDomain(t *testing.T) {
 			j.row.LockDomain, j.row.LockLane = "domain", "build"
 			j.row.LockJobBreakaway = true
 			j.row.Error = "prior process diagnostic"
+			fx.h.hudTouchLocked(j)
+			fx.h.hudProofChangedLocked(j)
 			fx.h.mu.Unlock()
 			var got HostedView
 			var err error
@@ -156,6 +158,8 @@ func TestHostedLockedConcurrentStopsReportFenceFailure(t *testing.T) {
 	fx.h.opts.Locks = p
 	fx.h.mu.Lock()
 	fx.h.jobs[v.ID].row.LockDomain, fx.h.jobs[v.ID].row.LockLane = "domain", "build"
+	fx.h.hudTouchLocked(fx.h.jobs[v.ID])
+	fx.h.hudProofChangedLocked(fx.h.jobs[v.ID])
 	fx.h.mu.Unlock()
 	var release sync.Once
 	defer release.Do(func() { close(p.release) })
@@ -192,6 +196,8 @@ func TestHostedLockedFailedFenceRetriesTerminalJob(t *testing.T) {
 	fx.h.opts.Locks = p
 	fx.h.mu.Lock()
 	fx.h.jobs[v.ID].row.LockDomain, fx.h.jobs[v.ID].row.LockLane = "domain", "build"
+	fx.h.hudTouchLocked(fx.h.jobs[v.ID])
+	fx.h.hudProofChangedLocked(fx.h.jobs[v.ID])
 	fx.h.mu.Unlock()
 	for attempt := 1; attempt <= 2; attempt++ {
 		got, err := fx.h.Stop("lead", v.ID)
@@ -242,6 +248,8 @@ func TestHostedLockedStopRetryClearsStaleFenceErrorAndBreakawayCaveat(t *testing
 			j.row.LockDomain, j.row.LockLane = "domain", "build"
 			j.row.LockJobBreakaway = tc.breakaway
 			j.row.Error = tc.priorErr
+			fx.h.hudTouchLocked(j)
+			fx.h.hudProofChangedLocked(j)
 			fx.h.mu.Unlock()
 
 			// Two failed domain proofs must not duplicate the fence segment or caveat.

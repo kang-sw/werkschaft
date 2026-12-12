@@ -23,6 +23,8 @@ func TestHostedCleanupPendingExit(t *testing.T) {
 			fx.h.mu.Lock()
 			j := fx.h.jobs[v.ID]
 			j.row.LockDomain, j.row.LockLane = "domain", "build"
+			fx.h.hudTouchLocked(j)
+			fx.h.hudProofChangedLocked(j)
 			fx.h.mu.Unlock()
 			fx.h.opts.Locks = &stopFenceProjection{survivorProjection: survivorProjection{empty: true}}
 			failure := errors.New("termination refused")
@@ -66,6 +68,8 @@ func TestHostedCleanupPendingFenceRetry(t *testing.T) {
 	fx.h.mu.Lock()
 	j := fx.h.jobs[v.ID]
 	j.row.LockDomain, j.row.LockLane = "domain", "build"
+	fx.h.hudTouchLocked(j)
+	fx.h.hudProofChangedLocked(j)
 	fx.h.mu.Unlock()
 	p := &stopFenceProjection{}
 	fx.h.opts.Locks = p
@@ -108,6 +112,8 @@ func TestHostedCleanupPendingExitDuringFence(t *testing.T) {
 	fx.h.mu.Lock()
 	j := fx.h.jobs[v.ID]
 	j.row.LockDomain, j.row.LockLane = "domain", "build"
+	fx.h.hudTouchLocked(j)
+	fx.h.hudProofChangedLocked(j)
 	fx.h.mu.Unlock()
 	p := &runningPendingFence{blockingStopFenceProjection: blockingStopFenceProjection{entered: make(chan struct{}), release: make(chan struct{})}}
 	fx.h.opts.Locks = p

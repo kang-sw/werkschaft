@@ -50,6 +50,8 @@ func TestHostedSummaryLockFieldsUseCachedStatus(t *testing.T) {
 	j := fx.h.jobs[v.ID]
 	j.row.LockDomain, j.row.LockLane, j.row.LockProfile = "domain", "heavy", "build"
 	j.row.LockETA, j.row.LockNotice = "15m", "stored"
+	fx.h.hudTouchLocked(j)
+	fx.h.hudProofChangedLocked(j)
 	fx.h.mu.Unlock()
 	for _, state := range []string{"queued", "syncing", "running", "fetching", "absent"} {
 		p.state = state
@@ -111,6 +113,8 @@ func TestCancelLockUsesUserStopAndNotifiesOwner(t *testing.T) {
 	fx.h.mu.Lock()
 	fx.h.jobs[v.ID].row.LockDomain = domain
 	fx.h.jobs[v.ID].row.LockLane = "heavy"
+	fx.h.hudTouchLocked(fx.h.jobs[v.ID])
+	fx.h.hudProofChangedLocked(fx.h.jobs[v.ID])
 	fx.h.mu.Unlock()
 	if err := fx.h.CancelLock("missing"); !errors.Is(err, ErrExecNotFound) {
 		t.Fatal(err)
