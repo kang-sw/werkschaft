@@ -6,9 +6,10 @@ const hook='window.captureRetirement={ready:()=>draftLoaded,stopTimer(){clearTim
 (async()=>{
  const browser=await chromium.launch({headless:true}), measures=[];
  try {
-  async function fixture(name,run) {
+  async function fixture(name,run,init) {
    if(process.argv[3] && !name.includes(process.argv[3]))return;
    const context=await browser.newContext({viewport:{width:1440,height:900},locale:'en-US'});
+   if(init)await context.addInitScript(init);
    const errors=[],sent=[],leaks=[];
    let resolveSent;
    const sentReady=new Promise(resolve=>{resolveSent=resolve;});
@@ -35,7 +36,8 @@ const hook='window.captureRetirement={ready:()=>draftLoaded,stopTimer(){clearTim
      }
      if(/\/s\/[^/?]+\.js(?:\?.*)?$/.test(url)){
        const response=await route.fetch();
-       const body=(await response.text()).replace('  function inlineSend() {',hook+'\n  function inlineSend() {');
+       const extra='window.addEventListener("capture-test-close",()=>{draftCaptureDB?.close();draftCaptureDB=null;draftCaptureOpening=null;});captureRetirement.unsaved=()=>draftUnsaved;';
+       const body=(await response.text()).replace('  function inlineSend() {',hook+extra+'\n  function inlineSend() {');
        return route.fulfill({response,body});
      }
      return route.continue();
@@ -106,6 +108,43 @@ const hook='window.captureRetirement={ready:()=>draftLoaded,stopTimer(){clearTim
      console.log(JSON.stringify(measures.at(-1)));
    }finally{await context.close();}
   }
+
+  function denyCaptureOpen() {
+    const open=indexedDB.open.bind(indexedDB);
+    indexedDB.open=function(name,...args){
+      if(name==='ws.dashboard.recovery.capture'){
+        window.deniedCaptureOpens=(window.deniedCaptureOpens||0)+1;
+        const request={error:new DOMException('fixture denied protected recovery','SecurityError')};
+        queueMicrotask(()=>request.onerror?.());
+        return request;
+      }
+      return open(name,...args);
+    };
+  }
+  await fixture('read failure ordinary draft saves and restores',async f=>{
+    let a=await f.open();await f.input(a,'ordinary fallback');await f.save(a);
+    assert.equal(await a.frame.evaluate(()=>JSON.parse(localStorage.getItem('ws.dashboard.draft.livesession')).text),'ordinary fallback');
+    assert(await a.frame.evaluate(()=>deniedCaptureOpens>=2),'load and commit each attempt protected open');
+    a=await f.reopen(a);assert.equal((await f.snapshot(a)).text,'ordinary fallback');
+    await f.input(a,'ordinary fallback edited');await f.save(a);
+    a=await f.reopen(a);assert.equal((await f.snapshot(a)).text,'ordinary fallback edited');
+  },denyCaptureOpen);
+  await fixture('read failure previously protected session stays unsaved',async f=>{
+    let a=await f.open();await f.apply(a,'read-failure');await f.save(a);
+    await a.frame.evaluate(()=>{
+      // Lose the handle after a successful protected commit; the open retry
+      // now fails, even after removing the last Desktop capsule locally.
+      captureRetirement.stopTimer();
+    });
+    await a.frame.evaluate(denyCaptureOpen);
+    // Inject only handle invalidation into the existing closure.
+    await a.frame.evaluate(()=>window.dispatchEvent(new Event('capture-test-close')));
+    await a.frame.locator('.wsc-capture-remove').click();
+    assert.equal(await a.frame.evaluate(()=>wsSaveSessionDraft()),false);
+    assert.equal(await a.frame.evaluate(()=>localStorage.getItem('ws.dashboard.draft.livesession')),null,'no regular overwrite');
+    assert.equal(await a.frame.evaluate(()=>captureRetirement.unsaved()),true);
+    a=await f.reopen(a);assert.equal((await f.snapshot(a)).rows.filter(r=>r.kind==='capture').length,1,'durable original survives');
+  });
 
   async function storage(w) {
     return w.frame.evaluate(async()=>{

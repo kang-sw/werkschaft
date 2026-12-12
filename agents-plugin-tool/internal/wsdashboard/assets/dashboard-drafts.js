@@ -44,7 +44,7 @@
 
   // Desktop drafts are small mutable state plus opaque Blobs. The legacy
   // database stays at version 1; old pages never open this separate database.
-  var draftCaptureDB = null, draftCaptureOpening = null, draftCaptureReadFailed = false;
+  var draftCaptureDB = null, draftCaptureOpening = null, draftCaptureReadFailed = false, draftCaptureObserved = false;
   var draftCaptureRow = null, draftCaptureBase = null, draftInputKey = null;
   var draftRecoveryAction = false, draftActiveAmbiguity = null, draftExitHeld = false;
   var draftCaptureModule = null, draftCaptureLoading = null, draftHeldView = null;
@@ -83,6 +83,23 @@
       }).catch(function (error) { draftCaptureLoading = null; throw error; });
     }
     return draftCaptureLoading;
+  }
+  function captureReadForSave(row, protectedInput, live) {
+    // Retry a failed open on each commit. Ordinary drafts retain the legacy
+    // localStorage fallback, but a row once observed in this session must
+    // never be mistaken for absence while its database is unreadable.
+    var observed = draftCaptureObserved;
+    return captureDatabase().then(function (db) {
+      if (!db && (protectedInput || observed)) throw new Error("Capture recovery unavailable");
+      return db ? draftTransaction(false, null, row, db) : null;
+    }).then(function (record) {
+      if (live()) { draftCaptureReadFailed = false; if (record) draftCaptureObserved = true; }
+      return record;
+    }, function (error) {
+      if (live()) draftCaptureReadFailed = true;
+      if (protectedInput || observed) throw error;
+      return null;
+    });
   }
   function captureLock(row, action) {
     var locks = window.navigator && window.navigator.locks;
@@ -757,7 +774,7 @@
   if (typeof onSessionReset === "function") onSessionReset(function () {
     if (draftHeldView) draftHeldView.dispose();
     draftHeldView = null; draftCaptureRow = draftCaptureBase = draftInputKey = draftActiveAmbiguity = null;
-    draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = false; draftExitHeld = false;
+    draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = draftCaptureObserved = false; draftExitHeld = false;
   });
 
   function draftDatabase() {
@@ -1060,7 +1077,7 @@
       merge.bury.forEach(function (id) { draftTombstoned.add(id); });
     }
     var targetDB = draftDB, regularDB = draftDB, captureDB = null, protectedMeta = null, regularRead = null;
-    var store = draftStore, readFailed = draftCaptureReadFailed;
+    var store = draftStore;
     var ownBase = draftCaptureBase, ownCaptures = new Set(draftCaptureKnown), ownRefs = new Set(draftCaptureRefs);
     var ownSnapshot = structuredClone(d), sourceDraft = ownSnapshot, captureNumbers = null, protectedImages = null, completedTransfer = false;
     var removedForWrite = new Set(), removedImagesForWrite = new Set();
@@ -1074,15 +1091,9 @@
       if (textSaved && live()) draftLegacy = textKey;
     }
     function prepareStore() {
-      if (readFailed || draftExitHeld) return Promise.reject(new Error("Initial capture recovery read failed"));
-      return captureDatabase().then(function (db) {
-        captureDB = db;
-        if (!db) {
-          if (desktop) throw new Error("Capture recovery unavailable");
-          return null;
-        }
-        return draftTransaction(false, null, row, db);
-      }).then(function (existing) {
+      if (draftExitHeld) return Promise.reject(new Error("Capture recovery decision required"));
+      return captureReadForSave(row, desktop, live).then(function (existing) {
+        captureDB = draftCaptureDB;
         if (!existing && !desktop) {
           var ordinary = store.load(row);
           if (d.captureTransfer && WsRail.emptyDraft(Object.assign({}, d, { captureTransfer: null }))) {
@@ -1548,6 +1559,7 @@
         });
       }).then(function () {
       if (!live()) return pass;
+      if (protectedMeta) draftCaptureObserved = true;
       settleTombstones(pass);
       if (retiring || !pass.loose.length) return pass;
       return Promise.all([Promise.all(pass.loose.map(draftContentKey)), Promise.all(images.concat(savedTFiles).map(draftContentKey))]).then(function (keys) {
@@ -1632,12 +1644,10 @@
     return write;
   }
   function verifyRecoveryClaim(delivery) {
-    if (draftCaptureReadFailed) return Promise.reject(new Error("Delivery ownership unavailable"));
     var row = rid;
+    var live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     return captureLock(row, function () {
-      return captureDatabase().then(function (db) {
-        return db ? draftTransaction(false, null, row, db) : null;
-      }).then(function (protectedRow) {
+      return captureReadForSave(row, hasWindowCapture(delivery.back) || hasWindowCapture(delivery.body), live).then(function (protectedRow) {
         if (protectedRow) {
           if (protectedRow.handoff !== "done") throw new Error("Delivery handoff incomplete");
           if ((protectedRow.removedDeliveries || []).includes(delivery.recoveryID)) return null;
@@ -1689,6 +1699,7 @@
             if (!db || !live()) return regular;
             return draftTransaction(false, null, row, db, true).then(function (protectedRecords) {
               var protectedRecord = protectedRecords[0];
+              if (protectedRecord && live()) draftCaptureObserved = true;
               var combinedCancels = new Map(snapshot.cancels);
               protectedRecords[1].forEach(function (payload, id) { combinedCancels.set(id, payload); });
               if (!protectedRecord) {
@@ -1775,7 +1786,13 @@
             return regular;
           });
         }).catch(function () {
-          if (live()) draftCaptureReadFailed = true;
+          if (live()) {
+            draftCaptureReadFailed = true;
+            // A changing regular projection is not evidence of protection.
+            // Restore its latest legacy snapshot even when the coherent IDB
+            // recovery read could not complete.
+            legacy = store.load(row); draftLegacy = draftProjection(legacy);
+          }
           return null;
         });
       });
@@ -1865,7 +1882,7 @@
       if (!live()) return;
       draftLoaded = true;
       if (grid) grid.inert = false;
-      if (!draftDetached && ctext && !draftCaptureRow && !draftCaptureReadFailed && !pendingCancelRestores.has(row)) saveDraft();
+      if (!draftDetached && ctext && !draftCaptureRow && !(draftCaptureReadFailed && draftCaptureObserved) && !pendingCancelRestores.has(row)) saveDraft();
     }).then(function () {
       if (live() && pendingCancelRestores.has(row)) return flushCancelRestores(true);
     });
