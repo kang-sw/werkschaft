@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "Tableau JSON de chaînes de motifs à exclure. Les motifs globaux, du dépôt, du projet et du profil sont combinés ; un tableau vide conserve les exclusions héritées. Union avec sync_excludes de chaque appel. Voir: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "Résolu sur le serveur pendant votre modification — votre brouillon est conservé.",
   "wb.csr.conflict_deleted": "Supprimé du serveur pendant votre modification — votre brouillon est conservé.",
-  "wb.csr.conflict_dismiss": "Fermer"
+  "wb.csr.conflict_dismiss": "Fermer",
+  "wb.topic.reply.placeholder": "Répondre à ce sujet…",
+  "wb.topic.reply.title": "Écrire une réponse ou une note pour ce sujet",
+  "js.wb.treply.apply": "Appliquer",
+  "js.wb.treply.apply.title": "Préparer la note et replier (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Envoyer",
+  "js.wb.treply.send.title": "Envoyer maintenant (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Effacer le brouillon",
+  "js.wb.treply.draft.badge": "Brouillon"
 }

@@ -67,6 +67,8 @@
       bmentions.some(function (m) { if (isTopicMention(m, topic)) { found = m; return true; } return false; });
       if (!found) { found = { topic: topic, text: text }; bmentions.push(found); renderChips(); queueDraft(); }
     }
+    if (typeof setTab === "function" && typeof grid !== "undefined" && grid && typeof tabShown === "function" && !tabShown("convo")) setTab("convo");
+    if (typeof setCtab === "function" && typeof grid !== "undefined" && grid) setCtab("convo");
     if (ctext && typeof ctext.focus === "function") ctext.focus();
     return found;
   }
@@ -191,6 +193,7 @@
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.currentTarget();
     if (target && target.key === meta.key) popup.close("removed");
+    if (window.WsTopicReply && window.WsTopicReply.collapseIfKey) window.WsTopicReply.collapseIfKey(meta.key, "removed");
     if (window.WsBoardNotes) window.WsBoardNotes.delete(meta.key);
     syncBoardNote(null, { key: meta.key, topic: meta.topic, reason: "clear" });
   }
@@ -199,6 +202,7 @@
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.currentTarget();
     if (target && (target.kind === "topic" || target.kind === "panel")) popup.close("topic-notes");
+    if (window.WsTopicReply && window.WsTopicReply.isOpen()) window.WsTopicReply.collapse("topic-notes");
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(region("board"));
   }
   function focusTopicNote(ref) {

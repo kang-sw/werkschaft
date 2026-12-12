@@ -99,6 +99,7 @@
       el.addEventListener("change", build);
     });
     window.WsBoardNotes.syncPills(root);
+    if (window.WsTopicReply) window.WsTopicReply.bind(root);
     var popup = window.BoardPopupComposer.shared();
     if (popup.isOpen()) popup.reanchor(root);
     inPageLinks(root);
