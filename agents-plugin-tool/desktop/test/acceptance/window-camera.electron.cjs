@@ -187,12 +187,25 @@ async function runElectron() {
   async function events() { return js(wc, 'window.nativeEvents'); }
   async function installObserver() { await js(wc, 'window.nativeEvents=[];wsWindowCamera.onEvent(e=>nativeEvents.push(e));true;'); }
   const state = () => js(wc, `document.querySelector('#camera')?.getAttribute('data-camera-state')`);
-  async function arm(target) {
+  async function clickMain(selector) {
     main.focus(); wc.focus();
+    await until('main native window focused for picker input', () => main.isFocused() && wc.isFocused());
+    await paint(wc);
+    const point = await js(wc, `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    const zoom = wc.getZoomFactor(), x = Math.round(point.x * zoom), y = Math.round(point.y * zoom);
+    // A DOM .click() does not move focus out of the previous session iframe.
+    // Real input gives the status button the same focus/activation as a user
+    // press and avoids racing the picker's intentional iframe-blur dismissal.
+    wc.sendInputEvent({ type: 'mouseMove', x, y });
+    wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+  }
+  async function arm(target) {
     await cleanCamera();
-    await js(wc, `document.querySelector('#camera').click()`, true);
+    await clickMain('#camera');
     await until('production picker lists target', () => js(wc, `!!document.querySelector('.wcam-opt[data-target="${target.id}"]')`));
-    await js(wc, `document.querySelector('.wcam-opt[data-target="${target.id}"]').click()`, true);
+    await clickMain(`.wcam-opt[data-target="${target.id}"]`);
     await until('production status bar armed', async () => await state() === 'armed');
     return js(wc, 'nativeEvents.length');
   }
@@ -216,6 +229,8 @@ async function runElectron() {
   }
   async function cleanCamera() {
     await until('native arm listeners released', () => tracked().every(w => w.webContents.listenerCount('before-input-event') === inputBaseline.get(w.webContents.id)));
+    await until('frozen overlays released from active and parked receivers', () => js(wc,
+      `Array.from(document.querySelectorAll('iframe.sframe')).every(f=>!f.contentDocument?.querySelector('.wcam-layer'))`));
   }
   async function cancelReview() {
     await js(wc, `document.querySelector('iframe.sframe.on').contentDocument.querySelector('.wcam-x').click()`, true);
