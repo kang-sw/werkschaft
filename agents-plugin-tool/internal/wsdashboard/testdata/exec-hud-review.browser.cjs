@@ -792,23 +792,44 @@ async function run(browser, { lang, scheme }) {
     await sleep(2500);
     assert.equal(times.length, n, 'LIST-RETRY: no more reads once it answered (no event came)');
     await ctx.unroute('**/exec/jobs');
-    await post('/manual', { on: false });
-    await setJobs([]);
+    const cleanup = netLog(page, /\/exec\/jobs$/);
+    try {
+      await wake(cleanup, []);
+      await view.waitForSelector('.xchip[data-xid="exec_lr"]', { state: 'detached' });
+    } finally {
+      cleanup.stop();
+      await post('/manual', { on: false });
+    }
   });
 
   // GAP (round 2, I2): a stale list size must not hide a real eviction when the first read is re-seated at the tail.
   await sect('GAP', async () => {
-    await setJobs([J('exec_gap', 'tail -f big.log', { evicted: 262144 })]);
-    await view.waitForSelector('.xchip[data-xid="exec_gap"]');
-    await post('/out', { ID: 'exec_gap', Stream: 'stdout', Text: ('g'.repeat(1023) + '\n').repeat(511) + 'GAP-TAIL-LINE\n' });
-    await post('/reset');
-    await openChip(view, 'exec_gap');
-    await view.waitForFunction(() => document.querySelector('.xout').textContent.includes('GAP-TAIL-LINE'), null, { timeout: 8000 });
-    st = await get('/stats');
-    assert.equal(st.fromLog.exec_gap[0], 0, 'GAP: the first read used the stale list size: ' + JSON.stringify(st.fromLog));
-    assert.ok(st.fromLog.exec_gap[1] > 400000, 'GAP: it was then re-seated at the tail: ' + JSON.stringify(st.fromLog));
-    assert.equal(await view.evaluate(re => [...document.querySelectorAll('.xout .l.xp-sys')].filter(n => new RegExp(re).test(n.textContent)).length, T.gap.source), 1, 'GAP: the eviction notice is shown once');
-    await closePeek(page, view);
+    const net = netLog(page, /\/exec\/jobs$/);
+    await post('/manual', { on: true });
+    try {
+      // Finish the previous clear before publishing the seed. A chip alone does
+      // not prove that another queued list read cannot refresh its written size.
+      await wake(net, []);
+      const seed = await wake(net, [J('exec_gap', 'tail -f big.log', { evicted: 262144 })]);
+      assert.ok(net.bodyHas(seed, b => jobsOf(b).some(j => j.id === 'exec_gap' && j.written === 0)), 'GAP: the settled seed delivers written zero');
+      await view.waitForSelector('.xchip[data-xid="exec_gap"]');
+      await post('/out', { ID: 'exec_gap', Stream: 'stdout', Text: ('g'.repeat(1023) + '\n').repeat(511) + 'GAP-TAIL-LINE\n' });
+      await post('/reset');
+      await openChip(view, 'exec_gap');
+      await view.waitForFunction(() => document.querySelector('.xout').textContent.includes('GAP-TAIL-LINE'), null, { timeout: 8000 });
+      st = await get('/stats');
+      assert.equal(st.fromLog.exec_gap[0], 0, 'GAP: the first read used the stale list size: ' + JSON.stringify(st.fromLog));
+      assert.ok(st.fromLog.exec_gap[1] > 400000, 'GAP: it was then re-seated at the tail: ' + JSON.stringify(st.fromLog));
+      assert.equal(await view.evaluate(re => [...document.querySelectorAll('.xout .l.xp-sys')].filter(n => new RegExp(re).test(n.textContent)).length, T.gap.source), 1, 'GAP: the eviction notice is shown once');
+      await net.settled(4000);
+      const lists = net.log.filter(e => e.method === 'GET' && e.i >= seed.i);
+      assert.ok(lists.every(e => e.done && !e.failed && e.status === 200 && net.bodyHas(e, b => jobsOf(b).some(j => j.id === 'exec_gap' && j.written === 0))), 'GAP: no intervening list delivers a refreshed size: ' + JSON.stringify(lists.map(e => [e.i, e.status, e.body])));
+      note('GAP stale-size recovery ' + tag, 'first=' + st.fromLog.exec_gap[0] + ', reseated=' + st.fromLog.exec_gap[1] + ', notices=1');
+      await closePeek(page, view);
+    } finally {
+      net.stop();
+      await post('/manual', { on: false });
+    }
   });
 
   // POLL (round 2): a wake coalesced into a 404 is not lost; a read that never answers releases the tab.
