@@ -139,7 +139,7 @@ func TestLocalExecTimeoutSyncTree(t *testing.T) {
 			if bad || !strings.Contains(out, "status: timed out after 1s") {
 				t.Fatalf("expiry: %v %s", bad, out)
 			}
-			pid, err := strconv.Atoi(lineValue(t, regexp.MustCompile(`(?m)^PID ([0-9]+)$`), out))
+			pid, err := strconv.Atoi(lineValue(t, regexp.MustCompile(`(?m)^PID ([0-9]+)\r?$`), out))
 			if err != nil {
 				t.Fatal(err)
 			}
