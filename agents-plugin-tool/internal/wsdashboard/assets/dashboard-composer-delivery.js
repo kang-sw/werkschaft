@@ -20,8 +20,46 @@
     }
     return list;
   }
+  // Reconstruct only canonical groups whose image belongs to this response.
+  // The window wrapper deliberately remains narrow for protected storage.
+  function returnedCaptureSlots(res) {
+    if (!res || typeof res !== "object" || typeof res.text !== "string") return [];
+    var images = Array.isArray(res.images) ? res.images : [], nums = Array.isArray(res.nums) ? res.nums : [];
+    if (res.text.length > 65536 || images.length > 8 || nums.length > 8 ||
+        (res.nums !== undefined && (!Array.isArray(res.nums) || nums.length !== images.length ||
+          nums.some(function (n) { return typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0 || n > 999999; })))) return [];
+    var out = [], offset = 0;
+    parseCaptures(res.text).forEach(function (part) {
+      var start = offset;
+      offset += part.text.length;
+      var c = part.capture;
+      if (!c) return;
+      var slots = [];
+      if (c.image !== null) {
+        images.forEach(function (_, i) { if ((nums[i] || i + 1) === c.image) slots.push(i); });
+        if (slots.length !== 1 || typeof images[slots[0]] !== "string" || !images[slots[0]]) return;
+      }
+      var capture = { card: c.card, rect: Object.assign({}, c.rect), image: c.image,
+        raster: c.raster === "attached" ? "ok" : c.raster, lineage: null,
+        lineageState: c.lineageState === null ? "none" : c.lineageState, note: c.note };
+      if (c.path !== undefined) capture.path = c.path;
+      if (c.dom !== null) capture.projection = Object.assign({ v: 1 }, c.dom);
+      out.push({ start: start, end: offset, capture: capture, imageSlots: slots });
+    });
+    var legacy = window.WsCaptureSerialization ? window.WsCaptureSerialization.returnedWindowCaptureSlots(res) : [];
+    // Do not reinterpret a legacy-looking line inside an opaque capture group.
+    var at = 0, opaque = [];
+    parseCaptures(res.text).forEach(function (part) {
+      if (part.opaque || part.capture) opaque.push([at, at + part.text.length]);
+      at += part.text.length;
+    });
+    legacy.forEach(function (block) {
+      if (!opaque.some(function (range) { return range[0] < block.end && range[1] > block.start; })) out.push(block);
+    });
+    return out.sort(function (a, b) { return a.start - b.start; });
+  }
   function returnedWindowCaptureSlots(res) {
-    return window.WsCaptureSerialization ? window.WsCaptureSerialization.returnedWindowCaptureSlots(res) : [];
+    return returnedCaptureSlots(res).filter(function (block) { return block.capture.card === "window"; });
   }
   function hasWindowCapture(value) {
     if (!value || typeof value !== "object") return false;
@@ -30,6 +68,7 @@
     // Keep this recognizer classic: cancellation must choose protected storage
     // even without generated modules or when an image is no longer available.
     var text = typeof value.text === "string" ? value.text : "";
+    if (parseCaptures(text).some(function (part) { return part.capture && part.capture.card === "window"; })) return true;
     var pattern = /^Window capture v1 \(([1-9][0-9]{0,4})x([1-9][0-9]{0,4}) at (0|[1-9][0-9]{0,4}),(0|[1-9][0-9]{0,4}) css px\) (?:\[Image #([1-9][0-9]{0,5})\]|\[raster omitted: image removed\])\nNote \(JSON\): ([^\n]*)\nContext \(JSON\): ([^\n]*)\nEnd window capture v1(?=\n|$)/gm, m;
     while ((m = pattern.exec(text))) {
       if (m[6].length > 6 * 65536 || m[7].length > 16384 || [1,2,3,4].some(function (i) { return +m[i] > 16384; })) continue;
@@ -79,10 +118,14 @@
         .map(captureSegment).filter(Boolean).slice(-12), target: target, text: captureSingleLine(l.text, 200) };
     }
     var image = Number.isSafeInteger(raw.image) && raw.image > 0 && raw.image <= 999999 ? raw.image : null;
-    var raster = image ? "ok" : ["browser-fallback", "capture-failed", "image-removed"].indexOf(raw.raster) >= 0 ? raw.raster : "capture-failed";
+    var raster = image ? "ok" : ["ok", "browser-fallback", "older-shell", "secondary-window", "unavailable", "capture-failed", "image-removed"].indexOf(raw.raster) >= 0 ? raw.raster : "capture-failed";
     var out = { path: path, card: raw.card, rect: { x: r.x, y: r.y, width: r.width, height: r.height }, image: image, raster: raster,
-      lineage: raw.card === "frame" ? lineage : null, lineageState: raw.card === "image" ? "none" : lineage ? "ok" : "unavailable",
+      lineage: raw.card === "frame" ? lineage : null, lineageState: raw.card === "image" ? "none" : ["ok", "empty", "timeout", "unavailable"].indexOf(raw.lineageState) >= 0 ? raw.lineageState : "unavailable",
       note: typeof raw.note === "string" ? raw.note.replace(/\r\n?/g, "\n").trim() : "" };
+    if (raw.card === "frame") {
+      var projection = validCaptureProjection(raw.projection);
+      if (projection) out.projection = projection;
+    }
     if (raw.card === "frame" && window.WsCaptureSerialization) {
       var context = window.WsCaptureSerialization.boundedCaptureContext(raw.context, "frame");
       if (context) out.context = context;
@@ -92,15 +135,21 @@
   function captureBlock(payload) {
     var c = boundedCapture(payload);
     if (!c) return "";
-    if (c.card === "window") return window.WsCaptureSerialization.windowCaptureBlock(c);
-    var r = c.rect, omitted = { "browser-fallback": "browser fallback", "capture-failed": "capture failed", "image-removed": "image removed" };
-    var ref = c.image ? "[Image #" + c.image + "]" : "[raster omitted: " + omitted[c.raster] + "]";
-    var lines = ["Preview capture: " + c.path + " (" + c.card + ", " + r.width + "x" + r.height + " at " + r.x + "," + r.y + " " + (c.card === "image" ? "px" : "css px") + ") " + ref];
-    if (c.card === "frame") lines.push(c.lineage ? "DOM: " + c.lineage.chain.concat(c.lineage.target).join(" > ") + (c.lineage.text ? ' "' + c.lineage.text + '"' : "") : "DOM: (lineage unavailable)");
-    if (c.context) lines.push("Context (JSON): " + window.WsCaptureSerialization.captureJSON(c.context));
-    if (c.note) lines.push("Note: " + c.note);
-    return lines.join("\n");
+    var projection = c.card === "image" ? null : validCaptureProjection(c.projection);
+    if (!projection && c.card === "frame") projection = legacyLineageProjection(c.lineage);
+    var dom = null;
+    if (projection) {
+      dom = Object.assign({}, projection);
+      delete dom.v;
+    }
+    var wire = { card: c.card, rect: c.rect, image: c.image,
+      raster: c.image !== null ? "attached" : c.card === "window" ? "image-removed" : c.raster === "browser-fallback" ? "unavailable" : c.raster,
+      lineageState: c.card === "image" ? null : dom ? "ok" : ["empty", "timeout", "unavailable"].indexOf(c.lineageState) >= 0 ? c.lineageState : "unavailable",
+      dom: dom, note: c.note.replace(/\r\n?/g, "\n").trim() };
+    if (c.card !== "window") wire.path = c.path;
+    return captureEnvelope(wire);
   }
+
   function inlineSend() {
     var win = typeof window !== "undefined" ? window : null;
     var strip = win && win.WsInput && win.WsInput.stripMentions;
