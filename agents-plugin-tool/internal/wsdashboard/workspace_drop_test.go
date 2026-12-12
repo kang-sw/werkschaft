@@ -326,6 +326,7 @@ func TestWorkspaceDropPools(t *testing.T) {
 			d.index.sessions["listed"] = &indexEntry{session: Session{
 				Registration: Registration{ReplyID: "listed", Project: root, GitCommonDir: filepath.Join(root, ".git"), Unlisted: !c.listed},
 			}}
+			d.index.publishRowsForTest()
 			reads := 0
 			d.rail.read = func(got string, regs []Registration) (RepoWorktrees, error) {
 				reads++

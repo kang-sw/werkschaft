@@ -3,10 +3,12 @@ package wsdashboard
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
@@ -31,12 +33,27 @@ func providerCredentialPaths(cacheHome string) (dirs, files []string, err error)
 
 var errProviderCredentialPath = errors.New("the provider credential store is protected")
 
+// ErrProviderCredentialScanBudget reports an incomplete credential identity scan.
+// Search callers must propagate it rather than silently skip an ordinary path.
+var ErrProviderCredentialScanBudget = errors.New("provider credential identity scan budget exhausted")
+
 // ProviderCredentialProtection holds one file operation's view of the daemon's
 // credential store and the default and legacy locations it may have used.
 type ProviderCredentialProtection struct {
-	deny            *denySet
-	credentialFiles []string
-	identityErr     error
+	deny             *denySet
+	credentialFiles  []string
+	identityErr      error
+	nativeBases      []string
+	managedSlotRoots []string
+	nativeBudget     *int
+	nativeStat       func(string) (os.FileInfo, error)
+	nativeReady      bool
+	nativeIdentities []os.FileInfo
+	nativeDirs       []string
+	nativeErr        error
+	nativeScanned    bool
+	nativeScanErr    error
+	nativeEntries    []os.FileInfo
 }
 
 func NewProviderCredentialProtection() *ProviderCredentialProtection {
@@ -97,6 +114,49 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 	return p
 }
 
+// NewFileCredentialProtection protects provider and native harness credentials
+// without restricting unrelated dashboard or workflow cache files.
+func NewFileCredentialProtection() *ProviderCredentialProtection {
+	p := NewProviderCredentialProtection()
+	seen := make(map[string]bool)
+	for _, base := range p.deny.bases {
+		seen[base] = true
+	}
+	homes := homeDirs()
+	caches := []string{""}
+	for _, home := range homes {
+		caches = append(caches, filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
+	}
+	roots := map[string]bool{}
+	for _, cache := range caches {
+		if root, err := wscred.DefaultSlotsRoot(cache); err == nil && !roots[root] {
+			roots[root] = true
+			p.managedSlotRoots = append(p.managedSlotRoots, root)
+		}
+	}
+	bases := nativeCredentialBases(homes)
+	for _, base := range bases {
+		managed := false
+		for root := range roots {
+			if base == root || strings.HasPrefix(base, root+string(filepath.Separator)) {
+				managed = true
+				break
+			}
+		}
+		if !managed {
+			p.nativeBases = append(p.nativeBases, base)
+		}
+	}
+	for _, base := range bases {
+		if !seen[base] {
+			seen[base] = true
+			p.deny.bases = append(p.deny.bases, base)
+			p.deny.lower = append(p.deny.lower, strings.ToLower(base))
+		}
+	}
+	return p
+}
+
 // DeniesName checks a path without touching the filesystem, for directory walks.
 func (p *ProviderCredentialProtection) DeniesName(path string) bool {
 	name := credentialComparisonPath(path)
@@ -125,11 +185,144 @@ func (p *ProviderCredentialProtection) CheckPath(path string) error {
 	return p.checkIdentityError()
 }
 
-func (p *ProviderCredentialProtection) CheckOpened(_ *os.File, info os.FileInfo) error {
+func (p *ProviderCredentialProtection) CheckOpened(file *os.File, info os.FileInfo) error {
 	if p.deny.opened(info) {
 		return errProviderCredentialPath
 	}
+	if len(p.nativeBases) > 0 || len(p.managedSlotRoots) > 0 {
+		if err := p.checkOpenedNative(file, info); err != nil {
+			return err
+		}
+	}
 	return p.checkIdentityError()
+}
+
+// Native bases are refreshed lazily after the operation's first open. Every
+// handle, including a single-link file or directory, uses this fresh snapshot.
+// Only linked/uncountable regular files need the bounded directory snapshot;
+// ordinary workspace walks neither scan credential directories nor spend budget.
+func (p *ProviderCredentialProtection) checkOpenedNative(file *os.File, info os.FileInfo) error {
+	if !p.nativeReady {
+		p.nativeReady = true
+		p.refreshNativeBases()
+	}
+	for _, current := range p.nativeIdentities {
+		if os.SameFile(info, current) {
+			return errProviderCredentialPath
+		}
+	}
+	if p.nativeErr != nil {
+		return p.nativeErr
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	linked, linkErr := wsfs.HasMultipleLinks(file, info)
+	if !linked && linkErr == nil {
+		return nil
+	}
+	if !p.nativeScanned {
+		p.nativeScanned = true
+		if p.nativeBudget == nil {
+			remaining := 4096
+			p.nativeBudget = &remaining
+		}
+		if p.nativeScanErr == nil {
+			for _, dir := range p.nativeDirs {
+				if err := scanNativeCredentialDirectory(dir, &p.nativeEntries, p.nativeBudget, 0); err != nil {
+					p.nativeScanErr = err
+					break
+				}
+			}
+		}
+		if p.nativeScanErr == nil {
+			for _, root := range p.managedSlotRoots {
+				if err := scanManagedSlotCredentials(root, &p.nativeEntries, p.nativeBudget, 0); err != nil {
+					p.nativeScanErr = err
+					break
+				}
+			}
+		}
+	}
+	for _, current := range p.nativeEntries {
+		if os.SameFile(info, current) {
+			return errProviderCredentialPath
+		}
+	}
+	return p.nativeScanErr
+}
+
+func (p *ProviderCredentialProtection) refreshNativeBases() {
+	stat := p.nativeStat
+	if stat == nil {
+		stat = os.Stat
+	}
+	seen := make(map[string]bool)
+	for _, base := range p.nativeBases {
+		if seen[base] {
+			continue
+		}
+		seen[base] = true
+		if networkPath(base) || deviceElement(base) {
+			p.nativeScanErr = errProviderCredentialPath
+			continue
+		}
+		current, err := stat(base)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			p.nativeErr = errProviderCredentialPath
+			continue
+		}
+		p.nativeIdentities = append(p.nativeIdentities, current)
+		if current.IsDir() {
+			p.nativeDirs = append(p.nativeDirs, base)
+		}
+	}
+}
+
+// Bound the operation's cached identities, depth and each directory read. An
+// incomplete scan fails closed; budget failures stay distinct from credentials.
+// Symlinked child directories fail closed instead of escaping the budget.
+func scanNativeCredentialDirectory(dir string, identities *[]os.FileInfo, remaining *int, depth int) error {
+	if depth >= 32 {
+		return fmt.Errorf("%w: %s", ErrProviderCredentialScanBudget, dir)
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return errProviderCredentialPath
+	}
+	defer directory.Close()
+	for {
+		entries, readErr := directory.ReadDir(min(128, max(1, *remaining+1)))
+		for _, entry := range entries {
+			if *remaining <= 0 {
+				return fmt.Errorf("%w: %s", ErrProviderCredentialScanBudget, dir)
+			}
+			*remaining--
+			name := filepath.Join(dir, entry.Name())
+			info, err := os.Stat(name)
+			if err != nil {
+				return errProviderCredentialPath
+			}
+			*identities = append(*identities, info)
+			if info.IsDir() {
+				if entry.Type()&os.ModeSymlink != 0 {
+					return errProviderCredentialPath
+				}
+				if err := scanNativeCredentialDirectory(name, identities, remaining, depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return errProviderCredentialPath
+		}
+	}
 }
 
 func (p *ProviderCredentialProtection) checkIdentityError() error {
@@ -209,4 +402,104 @@ func credentialComparisonPath(p string) string {
 		return strings.ToLower(path.Clean(strings.ReplaceAll(p, "\\", "/")))
 	}
 	return strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
+}
+
+// scanManagedSlotCredentials lists only harness/slot directories. Slot history
+// never contributes identities or consumes the credential scan budget.
+func scanManagedSlotCredentials(dir string, identities *[]os.FileInfo, remaining *int, depth int) error {
+	info, err := managedCredentialInfo(dir, identities, remaining, false)
+	if err != nil {
+		return err
+	}
+	if info == nil {
+		if depth > 0 {
+			return errProviderCredentialPath
+		}
+		return nil
+	}
+	if !info.IsDir() {
+		// Listed ordinary files cannot name a harness or slot.
+		if depth > 0 && info.Mode().IsRegular() {
+			return nil
+		}
+		return errProviderCredentialPath
+	}
+	if depth == 2 {
+		prefixes := make(map[string]os.FileInfo)
+		for _, target := range wscred.ManagedSlotCredentialTargets() {
+			current := dir
+			parts := strings.Split(target, "/")
+			for i, part := range parts {
+				current = filepath.Join(current, part)
+				info, checked := prefixes[current]
+				if !checked {
+					var err error
+					info, err = managedCredentialInfo(current, identities, remaining, i == len(parts)-1)
+					if err != nil {
+						return err
+					}
+					prefixes[current] = info
+				}
+				if info == nil {
+					break
+				}
+				if i < len(parts)-1 && !info.IsDir() {
+					return errProviderCredentialPath
+				}
+				if i == len(parts)-1 && !info.Mode().IsRegular() {
+					return errProviderCredentialPath
+				}
+			}
+		}
+		return nil
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return errProviderCredentialPath
+	}
+	defer directory.Close()
+	for {
+		entries, readErr := directory.ReadDir(min(128, max(1, *remaining+1)))
+		for _, entry := range entries {
+			if err := scanManagedSlotCredentials(filepath.Join(dir, entry.Name()), identities, remaining, depth+1); err != nil {
+				return err
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return errProviderCredentialPath
+		}
+	}
+}
+
+// Missing optional paths are harmless; inaccessible or linked directory
+// components fail closed. File symlinks retain their resolved identity.
+func managedCredentialInfo(name string, identities *[]os.FileInfo, remaining *int, followFileLink bool) (os.FileInfo, error) {
+	if *remaining <= 0 {
+		return nil, fmt.Errorf("%w: %s", ErrProviderCredentialScanBudget, filepath.Dir(name))
+	}
+	*remaining--
+	if networkPath(name) || deviceElement(name) {
+		return nil, errProviderCredentialPath
+	}
+	info, err := os.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errProviderCredentialPath
+	}
+	if wscred.CredentialNameIsLink(info) {
+		if !followFileLink {
+			return nil, errProviderCredentialPath
+		}
+		info, err = os.Stat(name)
+		if err != nil || info.IsDir() {
+			return nil, errProviderCredentialPath
+		}
+	}
+	*identities = append(*identities, info)
+	return info, nil
 }

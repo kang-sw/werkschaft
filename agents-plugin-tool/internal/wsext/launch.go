@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 )
 
 // PythonEnv matches wsholder.PythonEnv / desktop python detection override.
-const PythonEnv = "WS_MCP_HOLDER_PYTHON"
+const PythonEnv = pythonresolve.Env
 
 // PluginSpec describes one installed extension plugin ready to be supervised.
 type PluginSpec struct {
@@ -63,34 +65,17 @@ func (o launchEnvOptions) resolvePython() (string, []string, error) {
 	if o.pythonResolver != nil {
 		return o.pythonResolver()
 	}
-	return ResolvePython(o.osName(), o.envGet, o.findExe)
+	return ResolvePython(o.osName(), o.envGet, o.lookPath)
 }
 
-// ResolvePython discovers a Python 3 interpreter matching Phase 1's discovery
+// ResolvePython discovers a Python >=3.10 interpreter matching the discovery
 // order: WS_MCP_HOLDER_PYTHON, python3, and on Windows `py -3` then `python`.
 func ResolvePython(goos string, getenv func(string) string, lookPath func(string) (string, error)) (string, []string, error) {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	if explicit := strings.TrimSpace(getenv(PythonEnv)); explicit != "" {
-		return explicit, nil, nil
-	}
-	if path, err := lookPath("python3"); err == nil {
-		return path, nil, nil
-	}
-	if goos == "windows" {
-		if pyPath, err := lookPath("py"); err == nil {
-			return pyPath, []string{"-3"}, nil
-		}
-		if path, err := lookPath("python"); err == nil {
-			return path, nil, nil
-		}
-		return "", nil, fmt.Errorf("no Python 3 interpreter found: %s is unset and none of python3, py, or python is on PATH", PythonEnv)
-	}
-	return "", nil, fmt.Errorf("no Python 3 interpreter found: %s is unset and python3 is not on PATH", PythonEnv)
+	return resolvePython(goos, getenv, lookPath, nil)
+}
+
+func resolvePython(goos string, getenv func(string) string, lookPath func(string) (string, error), probe pythonresolve.Probe) (string, []string, error) {
+	return pythonresolve.Resolve(goos, getenv, lookPath, probe)
 }
 
 // NormalizeNetworkConfig fills unspecified proxy fields from the host

@@ -585,3 +585,153 @@ func (h *Hub) replayPTY(id string, from uint64) error {
 		return ctx.Err()
 	}
 }
+
+// ReplayRestored recovers a late-bound exec sink on a fresh attachment. Never
+// call it from a sink or OnExit: the delivery worker owns its completion.
+// No Hosted, Hub, transport or persistence mutex is held while waiting.
+func (h *Hub) ReplayRestored(recoveryCtx context.Context, id string) error {
+	e, c, _, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	e.replayMu.Lock()
+	defer e.replayMu.Unlock()
+	ctx, cancel := h.callContext()
+	defer cancel()
+	// Hosted.Close may precede Hub.Close. Cancel both Attach and the fence
+	// wait without waiting for the hub's ordinary RPC timeout.
+	stopCancel := context.AfterFunc(recoveryCtx, cancel)
+	defer stopCancel()
+	if err := recoveryCtx.Err(); err != nil {
+		return err
+	}
+	e.transportMu.Lock()
+	f, err := c.Attach(ctx, e.raw, 0)
+	if err != nil {
+		e.transportMu.Unlock()
+		return err
+	}
+	r := &replayBarrier{epoch: f.AttachmentEpoch, reset: true, done: make(chan struct{})}
+	h.mu.Lock()
+	e.updateStatusLocked(f.Status)
+	e.attachedClient, e.attachedNext = c, f.NextSeq
+	e.needsReattach = false
+	e.recovery = r
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	select {
+	case <-r.done:
+		return nil
+	case <-c.Done():
+		return wsholder.ErrDetached
+	case <-e.workerDone:
+		// A successful Ack retires the entry before completing recovery.
+		select {
+		case <-r.done:
+			return nil
+		default:
+			return wsholder.ErrDetached
+		}
+	case <-h.done:
+		return wsholder.ErrDetached
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// requestRetirement never waits for operation, scan or persistence locks.
+func (h *Hub) requestRetirement() {
+	select {
+	case h.retireWake <- struct{}{}:
+	default:
+	}
+}
+
+func (h *Hub) retirementWorker() {
+	defer h.wg.Done()
+	for {
+		select {
+		case <-h.done:
+			return
+		case <-h.retireWake:
+			h.retireOtherHashes()
+		}
+	}
+}
+
+// retireOtherHashes shares admissions/full quit's opMu -> scanMu -> mu order.
+// Production scans/admissions begin only under StartDaemon's dashboard lock;
+// the predecessor has closed its hub before releasing that lock. Other-hash
+// generations receive no new reservations from this daemon.
+func (h *Hub) retireOtherHashes() {
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.scanMu.Lock()
+	defer h.scanMu.Unlock()
+	expected := map[string]string{}
+	for kind, manager := range map[string]*core.Manager{"core": h.opts.Core, "pty": h.opts.PTY} {
+		if manager != nil {
+			identity, err := manager.ExpectedExecutable()
+			if err == nil {
+				expected[kind] = identity.Hash
+			}
+		}
+	}
+	h.mu.Lock()
+	if h.closed || h.stopping {
+		h.mu.Unlock()
+		return
+	}
+	candidates := map[string]*generation{}
+	for id, g := range h.generations {
+		c := g.client
+		if c == nil || g.err != nil || c.Err() != nil {
+			continue
+		}
+		ep := c.Endpoint()
+		hash := expected[g.record.Kind]
+		if hash != "" && ep.Kind == g.record.Kind && ep.BinaryHash == g.record.BinaryHash && ep.BinaryHash != hash {
+			candidates[id] = g
+		}
+	}
+	h.mu.Unlock()
+	for id, g := range candidates {
+		h.mu.Lock()
+		c := g.client
+		active := !h.closed && !h.stopping && h.generations[id] == g && c != nil && g.err == nil
+		h.mu.Unlock()
+		if !active || c.Err() != nil {
+			continue
+		}
+		ctx, cancel := h.callContext()
+		err := finalInventory(ctx, c)
+		if err == nil {
+			stopped, shutdownErr := c.Shutdown(ctx, core.ShutdownOptions{})
+			err = shutdownErr
+			if err == nil && (!stopped.ShuttingDown || len(stopped.Remaining) != 0) {
+				err = errors.New("Go holder shutdown is incomplete")
+			}
+		}
+		cancel()
+		if err == nil {
+			h.retireGeneration(id, g, c)
+		}
+	}
+}
+
+// SharedProcessPIDs reports known Go generation processes from the active
+// census. These are infrastructure, never a child row's private sampling root.
+// Retained uncertain generations stay excluded until a later complete census.
+func (h *Hub) SharedProcessPIDs() []int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	seen := map[int]bool{}
+	var pids []int
+	for _, g := range h.generations {
+		if pid := g.record.PID; pid > 0 && !seen[pid] {
+			seen[pid] = true
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}

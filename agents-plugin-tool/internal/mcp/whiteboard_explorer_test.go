@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -359,5 +360,97 @@ func TestWhiteboardExplorerQueryPreservesHolds(t *testing.T) {
 	want := query(args)
 	if got != want || !strings.Contains(got, "[held]") {
 		t.Fatalf("explorer %q, lead %q", got, want)
+	}
+}
+
+func TestWorkerNarrowAllowlistCodeMode(t *testing.T) {
+	for _, mode := range []string{"on", "off"} {
+		for _, profile := range []string{"explorer", "support", "ordinary"} {
+			t.Run(mode+"/"+profile, func(t *testing.T) {
+				f := newWhiteboardFixture(t)
+				defer f.s.Close()
+				key := mintBoardExplorer(t, f)
+				allowed := wsagent.BoardExplorerWSTools
+				if profile != "explorer" {
+					var err error
+					key, err = f.s.sessions.mint(f.root, roleLeaf, f.key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					allowed = wsagent.SupportWSTools
+					if profile == "ordinary" {
+						allowed = []string{"do", "doc", "git.status"}
+					}
+				}
+				resolver := f.s.sessionResolver("", builtinConfigDefaults())
+				if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv(envHostedSession, "")
+				t.Setenv(wsagent.EnvAgentSessionKey, key)
+				t.Setenv(envAllowedTools, strings.Join(allowed, ","))
+				s := newTestBoardOwner(t, f.root, "test")
+				defer s.Close()
+				resp := s.handle(context.Background(), request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
+				if resp.Error != nil {
+					t.Fatal(resp.Error)
+				}
+				got := discoveryToolNames(resp.Result.(map[string]any)["tools"].([]map[string]any))
+				want := map[string]bool{}
+				for _, name := range allowed {
+					if profile != "ordinary" || mode == "off" || name != "git.status" {
+						want[name] = true
+					}
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("tools/list = %v, want %v", got, want)
+				}
+				if profile == "explorer" {
+					block, err := RenderWorkerToolCatalog(os.Environ(), f.root, HostedRender{Harness: "codex", Worker: true}, key)
+					if err != nil || block != "" {
+						t.Fatalf("catalog = %q, %v", block, err)
+					}
+				}
+				for _, cause := range []string{"compaction", "restart"} {
+					bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, HostedRender{Harness: "codex", Worker: true}, key, cause, nil)
+					if err != nil {
+						t.Fatalf("%s restore: %v", cause, err)
+					}
+					wantCatalog := profile == "ordinary" && mode == "on"
+					if strings.Contains(bundle, "<tool-catalog") != wantCatalog {
+						t.Fatalf("%s restore catalog presence, want %v: %s", cause, wantCatalog, bundle)
+					}
+					if !wantCatalog && (strings.Contains(bundle, "ws/do") || strings.Contains(bundle, "ws/doc")) {
+						t.Fatalf("%s restore emitted executor guidance: %s", cause, bundle)
+					}
+				}
+				for _, tool := range s.filteredTools() {
+					name := tool["name"].(string)
+					if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool {
+						t.Fatalf("worker leaked hosted lead tool %s", name)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestWorkerIdentityDoesNotGrantHostedTools(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	key, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envHostedSession, "")
+	t.Setenv(wsagent.EnvAgentSessionKey, key)
+	t.Setenv(envAllowedTools, "")
+	s := newTestBoardOwner(t, f.root, "test")
+	defer s.Close()
+	for _, tool := range s.filteredTools() {
+		name := tool["name"].(string)
+		if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool || name == computerUseTool || isExtChatTool(name) || isConvTool(name) {
+			t.Fatalf("worker identity granted hosted tool %s", name)
+		}
 	}
 }

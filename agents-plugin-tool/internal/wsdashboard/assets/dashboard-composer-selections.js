@@ -14,6 +14,7 @@
     // End the field's voice take and popup providers with their session.
     // The next selection creates a fresh editor on demand.
     if (boardPopup) boardPopup.reset();
+    if (window.WsTopicReply) window.WsTopicReply.reset();
     if (mbtn) mbtn.remove();
     mbtn = mnote = mimgs = mpend = null;
     mcomposing = false;
@@ -154,8 +155,9 @@
       document: doc, window: window, t: wsT,
       attachEditor: function (ta, target, api) {
         if (target.kind === "capture-note") {
+          if (ta.wsc) ta.wsc.detach();
           // Native textarea: no rich input adapters, file listeners, or marker insertion.
-          function changeNote() { api.onChange(); }
+          function changeNote(e) { api.onChange(e); }
           ta.addEventListener("input", changeNote);
           return {
             el: ta,
@@ -180,7 +182,7 @@
           if (input && target.commentMentions) input.setMentions(target.commentMentions);
         }
         function paste(e) { pasteImages(e, ta); }
-        function change() { api.onChange(); }
+        function change(e) { api.onChange(e); }
         ta.addEventListener("paste", paste);
         ta.addEventListener("input", change);
         return {
@@ -258,6 +260,85 @@
   }
   // Board triggers share the same rich editor hooks as selection comments.
   if (window.BoardPopupComposer) ensureBoardPopup();
+  function ensureTopicReply() {
+    if (!window.WsTopicReply || typeof window.WsTopicReply.setHooks !== "function") return;
+    window.WsTopicReply.setHooks({
+      t: wsT,
+      attachEditor: function (ta, target, api) {
+        var input = window.WsInput && window.WsInput.attach(ta, {
+          keymap: "newline-only", voice: false,
+          features: { markdown: true, capsules: true, mentions: true, topics: true, slash: true,
+            imagePaste: true, longPaste: false, listContinuation: true, bangMode: false, autoGrow: true },
+          providers: { files: rid ? fileCandidates : null, topics: capsuleTopics,
+            commands: rid ? function (q, done) { done(commandRows(hostCommandList(), q)); } : null },
+          preformattedCommands: true, renderCommand: commandRow, slashMax: 500,
+          mentionLabel: wsT("js.mention.label"), slashLabel: wsT("js.cmd.label")
+        });
+        if (!input && window.WsCapsules) window.WsCapsules.topicPicker(ta, capsuleTopics);
+        function paste(e) { pasteImages(e, ta); }
+        function change(e) { api.onChange(e); }
+        ta.addEventListener("paste", paste);
+        ta.addEventListener("input", change);
+        return {
+          el: ta,
+          getMentions: function () { return input ? input.getMentions() : []; },
+          setMentions: function (v) { if (input) input.setMentions(v); },
+          getValue: function () { return ta.value; },
+          setValue: function (v) { if (input) input.setValue(v); else ta.value = v; },
+          focus: function () { if (input && input.focus) input.focus(); else ta.focus(); },
+          snapshotCapsules: function () { return ta.wsc ? ta.wsc.snapshot() : []; },
+          restoreCapsules: function (v) { if (ta.wsc) ta.wsc.restore(v); },
+          destroy: function () {
+            ta.removeEventListener("paste", paste);
+            ta.removeEventListener("input", change);
+            if (input) input.destroy();
+          }
+        };
+      },
+      attachVoice: function (ta, button, cb) {
+        if (!window.WsVoiceInput || !window.WsVoiceInput.attachField) return null;
+        return window.WsVoiceInput.attachField(ta, {
+          button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
+          onVoiceCommitted: function (text) {
+            cb.onTranscript({ text: text });
+            if (cb.target && cb.target.key && window.WsBoardNotes) {
+              window.WsBoardNotes.setVoiceInput(cb.target.key, true);
+            }
+            noteVoiceInputCommitted();
+          }
+        });
+      },
+      renderImages: function (container) {
+        mimgs = container;
+        imgRenderSignature = "";
+        renderImgs();
+      },
+      onDropFiles: function (e, ta, checkOnly) {
+        var files = imageFiles(e.dataTransfer);
+        if (!files.length) return false;
+        if (!checkOnly) addFiles(files, ta);
+        return true;
+      },
+      onSendAndSteer: function () { sendAndSteerAll(); },
+      onVoiceInputChange: function () { recomputeVoiceInput(); },
+      onOpen: function () {
+        imgRenderSignature = "";
+        renderImgs();
+        if (window.WsBoardNotes) window.WsBoardNotes.syncPills(doc);
+      },
+      onClose: function () {
+        if (!boardPopup || !boardPopup.isOpen()) mimgs = null;
+        recomputeVoiceInput();
+        renderImgs();
+        if (deferred && !editing()) {
+          var next = deferred;
+          deferred = null;
+          swap("board", next.hash, next.html, true);
+        }
+      }
+    });
+  }
+  if (window.WsTopicReply) ensureTopicReply();
   doc.addEventListener("wb:note-change", function (e) {
     syncChips(e.target);
     syncMarkers();
@@ -439,6 +520,10 @@
       boardPopup.cancelVoice({ discardLast: true });
       boardPopup.apply();
     }
+    if (window.WsTopicReply && window.WsTopicReply.isOpen()) {
+      window.WsTopicReply.cancelVoice({ discardLast: true });
+      window.WsTopicReply.apply();
+    }
   }
   function hideSelectionActionOnOutside(e) {
     if (!mpend || mpend.locked || e.target.closest && e.target.closest(".wbsel-chip")) return;
@@ -547,30 +632,49 @@
   function addPreviewRegionCapture(spec) {
     if (!rid) return { ok: false, reason: "no-session" };
     var edit = inlineEditor();
+    if (spec && spec.card === "window" && !windowCaptureProtectionReady()) return { ok: false, reason: "protection-unavailable" };
     if (!edit || !spec || typeof spec !== "object" || typeof spec.note !== "string" ||
         (spec.image != null && (!(spec.image instanceof Blob) || spec.image.type !== "image/png" || !spec.image.size || spec.raster !== "ok")) ||
-        (spec.image == null && ["browser-fallback", "capture-failed"].indexOf(spec.raster) < 0) ||
-        (spec.card === "image" ? spec.lineageState !== "none" : ["ok", "unavailable"].indexOf(spec.lineageState) < 0)) return { ok: false, reason: "invalid" };
-    var c = boundedCapture(Object.assign({}, spec, { image: null }));
+        (spec.image == null && (spec.card === "window" || ["browser-fallback", "capture-failed"].indexOf(spec.raster) < 0)) ||
+        (spec.card === "image" || spec.card === "window" ? spec.lineageState !== "none" : ["ok", "unavailable"].indexOf(spec.lineageState) < 0)) return { ok: false, reason: "invalid" };
+    var c = boundedCapture(Object.assign({}, spec, { image: null, raster: spec.card === "window" ? "image-removed" : spec.raster }));
     if (!c || spec.lineageState === "ok" && !c.lineage) return { ok: false, reason: "invalid" };
-    var wasHeld = holdSync, row;
+    var wasHeld = holdSync, row, added = [];
     holdSync = true;
     try {
       if (spec.image) {
-        var added = addFiles([spec.image], ctext, { capsule: true });
+        added = addFiles([spec.image], ctext, { capsule: true });
         if (!added.length) return { ok: false, reason: "invalid" };
         c.image = added[0]; c.raster = "ok";
       }
-      row = edit.insertCapsule("capture", { anchor: "[capture:" + c.path + "]", capture: c });
-    } finally { holdSync = wasHeld; }
+      var payload = { anchor: "[capture:" + (c.card === "window" ? "window" : c.path) + "]", capture: c };
+      var options;
+      if (c.card === "window") {
+        // Capsule counters are local to one editor; two tabs can both be at 1.
+        options = { key: "window-capture:" + crypto.randomUUID() };
+        var owned = imgs.find(function (p) { return p.n === c.image; });
+        payload.captureImageId = owned ? savedImage(owned).id : null;
+      }
+      row = edit.insertCapsule("capture", payload, options);
+    } catch (_) { row = null; } finally {
+      if (!row) added.forEach(function (n) {
+        var image = imgs.find(function (p) { return p.n === n; });
+        if (image) { dropImg(image); release(image); }
+        if (imgTrash[n]) { release(imgTrash[n]); delete imgTrash[n]; }
+      });
+      holdSync = wasHeld;
+      if (!row && added.length) renderImgs();
+    }
     if (!row) return { ok: false, reason: "invalid" };
-    syncMarkers(); renderImgs(); queueDraft();
+    syncMarkers(); renderImgs();
+    if (c.card === "window") saveDraft();
+    else queueDraft();
     return { ok: true, key: row.key };
   }
   function captureNoteContent(c) {
     var content = doc.createElement("div"), chips = doc.createElement("div");
     content.className = "capture-note-content"; chips.className = "capture-note-chips";
-    [c.path, c.rect.x + ", " + c.rect.y + " · " + c.rect.width + "×" + c.rect.height + " " + (c.card === "image" ? "px" : "css px")].forEach(function (text) {
+    [c.card === "window" ? wsT("js.camera.note.title") : c.path, c.rect.x + ", " + c.rect.y + " · " + c.rect.width + "×" + c.rect.height + " " + (c.card === "image" ? "px" : "css px")].forEach(function (text) {
       var chip = doc.createElement("span"); chip.textContent = text; chip.title = text; chips.appendChild(chip);
     });
     content.appendChild(chips);
@@ -602,7 +706,7 @@
     var c = row && boundedCapture(row.payload.capture);
     if (!c) return;
     openCaptureNote({
-      key: "capture-note:" + row.key, title: c.path.split(/[\\/]/).pop(), content: captureNoteContent(c), value: c.note,
+      key: "capture-note:" + row.key, title: c.card === "window" ? wsT("js.camera.note.title") : c.path.split(/[\\/]/).pop(), content: captureNoteContent(c), value: c.note,
       anchorRect: e.detail.rect, applyLabel: wsT("js.composer.capture.apply"),
       onApply: function (note) {
         // The thumbnail or capsule may have been removed while editing.
@@ -615,5 +719,6 @@
     });
   });
   window.WsComposer = Object.assign(window.WsComposer || {}, {
-    addPreviewRegionCapture: addPreviewRegionCapture, openCaptureNote: openCaptureNote
+    addPreviewRegionCapture: addPreviewRegionCapture, openCaptureNote: openCaptureNote,
+    hasWindowCapture: hasWindowCapture, returnedWindowCaptureSlots: returnedWindowCaptureSlots
   });

@@ -33,7 +33,35 @@ class DaemonStartDetachmentTest(unittest.TestCase):
         process.poll.return_value = 0
         with mock.patch.object(dev.subprocess, "Popen", return_value=process) as popen:
             self.assertEqual(dev.run_daemon_start(None, Path("staged"), 123), {"outcome": "started"})
-        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        if os.name == "posix":
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        else:
+            self.assertNotIn("start_new_session", popen.call_args.kwargs)
+
+    def test_daemon_start_omits_posix_detachment_on_windows(self):
+        with mock.patch.object(dev.os, "name", "nt"):
+            self.assertEqual(dev._daemon_start_process_kwargs(), {})
+
+
+class OutputBufferingTest(unittest.TestCase):
+    def test_redirected_streams_flush_lines_and_unsupported_streams_are_safe(self):
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline='\n')
+        stderr = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline='\n')
+        self.addCleanup(stdout.close)
+        self.addCleanup(stderr.close)
+
+        self.assertFalse(stdout.isatty())
+        self.assertFalse(stderr.isatty())
+        dev.configure_line_buffering(stdout)
+        dev.configure_line_buffering(stderr)
+        stdout.write("build complete\n")
+        stderr.write("health confirmed\n")
+        self.assertEqual(stdout.buffer.getvalue(), b"build complete\n")
+        self.assertEqual(stderr.buffer.getvalue(), b"health confirmed\n")
+
+        # StringIO and similar caller-provided streams do not expose
+        # reconfigure; configuring output must remain harmless for them.
+        dev.configure_line_buffering(io.StringIO())
 
 
 class SeedPackageTest(unittest.TestCase):
@@ -196,7 +224,10 @@ class SeedPackageTest(unittest.TestCase):
         with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
             self.assertEqual(dev.run_daemon_start(self.launcher, self.built, 123), {"outcome": "started"})
         self.assertEqual(run.call_args.args[0], [str(self.built), "daemon-start", "--replace", "--build-time", "123"])
-        self.assertTrue(run.call_args.kwargs["start_new_session"])
+        if os.name == "posix":
+            self.assertTrue(run.call_args.kwargs["start_new_session"])
+        else:
+            self.assertNotIn("start_new_session", run.call_args.kwargs)
 
     def test_rerun_identical_or_changed_content_uses_only_daemon_start_for_the_drain(self):
         digest = self.launcher.sha256_file(self.built)
@@ -247,6 +278,105 @@ class SeedPackageTest(unittest.TestCase):
         self.assertEqual([p.name for p in runtime_dir.iterdir()], [])
 
 
+class FastKillTest(unittest.TestCase):
+    def setUp(self):
+        self.launcher = mock.Mock()
+        self.root = Path("daemon")
+        self.before = {"pid": 42, "content_hash": "old", "build_time": 123}
+        self.endpoint = {"pid": 42, "port": 1234}
+
+    def test_endpoint_only_stale_pid_is_refused_without_capture_or_signal(self):
+        with mock.patch.object(dev, "capture_daemon_process") as capture:
+            with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+                dev.fast_kill_predecessor(self.launcher, self.root, None)
+        capture.assert_not_called()
+
+    def test_reused_pid_or_changed_endpoint_is_refused_and_reference_closed(self):
+        for endpoint, health in (
+            (self.endpoint, None),
+            (self.endpoint, dict(self.before, build_time=124)),
+            (self.endpoint, dict(self.before, content_hash="other")),
+            (self.endpoint, dict(self.before, pid=43)),
+            (dict(self.endpoint, pid=43), self.before),
+            (None, None),
+        ):
+            with self.subTest(endpoint=endpoint, health=health):
+                stop, close = mock.Mock(), mock.Mock()
+                def capture(resources, pid):
+                    resources.callback(close)
+                    return stop
+                with (
+                    mock.patch.object(dev, "capture_daemon_process", side_effect=capture),
+                    mock.patch.object(dev, "current_health", return_value=(endpoint, health)),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                        dev.fast_kill_predecessor(self.launcher, self.root, self.before)
+                stop.assert_not_called()
+                close.assert_called_once()
+
+    def test_valid_daemon_is_rechecked_after_capture_then_stopped(self):
+        events = []
+        stop = mock.Mock(side_effect=lambda timeout: events.append("stop") or True)
+        def capture(resources, pid):
+            self.assertEqual(pid, 42)
+            events.append("capture")
+            resources.callback(events.append, "close")
+            return stop
+        def health(*args):
+            events.append("health")
+            return self.endpoint, self.before
+        with (
+            mock.patch.object(dev, "capture_daemon_process", side_effect=capture),
+            mock.patch.object(dev, "current_health", side_effect=health),
+        ):
+            dev.fast_kill_predecessor(self.launcher, self.root, self.before)
+        self.assertEqual(events, ["capture", "health", "stop", "close"])
+        stop.assert_called_once_with(5.0)
+        self.launcher.daemon_absence_proven.assert_called_once_with(self.root)
+
+    def test_missing_safe_reference_is_refused(self):
+        with (
+            mock.patch.object(dev, "capture_daemon_process", return_value=None),
+            mock.patch.object(dev, "current_health") as health,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "no safe OS process reference"):
+                dev.fast_kill_predecessor(self.launcher, self.root, self.before)
+        health.assert_not_called()
+
+    def test_windows_stop_uses_retained_handle(self):
+        api = mock.Mock(WAIT_OBJECT_0=0)
+        api.OpenProcess.return_value = 987
+        api.WaitForSingleObject.side_effect = [258, 0]
+        with (
+            mock.patch.dict(sys.modules, {"_winapi": api}),
+            mock.patch.object(dev.os, "name", "nt"), ExitStack() as resources,
+        ):
+            stop = dev.capture_daemon_process(resources, 42)
+            self.assertTrue(stop(5))
+            api.TerminateProcess.assert_called_once_with(987, 1)
+            api.CloseHandle.assert_not_called()
+        api.CloseHandle.assert_called_once_with(987)
+
+    def test_linux_stop_uses_retained_pidfd(self):
+        with (
+            mock.patch.object(dev.os, "name", "posix"),
+            mock.patch.object(dev.os, "pidfd_open", create=True, return_value=987) as opened,
+            mock.patch.object(dev.os, "close") as close,
+            mock.patch.object(dev.signal, "SIGKILL", 9, create=True),
+            mock.patch.object(dev.signal, "pidfd_send_signal", create=True) as send,
+            mock.patch.object(dev.select, "select", return_value=([987], [], [])),
+            mock.patch.object(dev.os, "kill") as kill,
+        ):
+            with ExitStack() as resources:
+                stop = dev.capture_daemon_process(resources, 42)
+                self.assertTrue(stop(5))
+                opened.assert_called_once_with(42)
+                send.assert_called_once_with(987, 9)
+                kill.assert_not_called()
+                close.assert_not_called()
+            close.assert_called_once_with(987)
+
+
 class DevLifecycleTest(unittest.TestCase):
     """No executable fixtures, native PID queries, builds or live endpoints."""
 
@@ -287,7 +417,8 @@ class DevLifecycleTest(unittest.TestCase):
         self.record = self.stack.enter_context(mock.patch.object(self.launcher, "read_running_executable", return_value=self.previous))
         self.stack.enter_context(mock.patch.object(self.launcher, "read_daemon_endpoint", return_value=self.endpoint))
         self.rest = self.stack.enter_context(mock.patch.object(self.launcher, "daemon_health", side_effect=self.fake_health))
-        self.stack.enter_context(mock.patch.object(self.launcher, "endpoint_process_alive", side_effect=AssertionError("no PID query")))
+        self.stack.enter_context(mock.patch.object(self.launcher, "daemon_absence_proven", return_value=True))
+        self.pid_alive = self.stack.enter_context(mock.patch.object(self.launcher, "endpoint_process_alive", return_value=None))
         for name in ("run", "Popen", "call", "check_call", "check_output"):
             spy = patch(f"subprocess.{name}", side_effect=AssertionError("unexpected executable spawn"))
             if name == "run":
@@ -302,6 +433,27 @@ class DevLifecycleTest(unittest.TestCase):
         patch("urllib.request.urlopen", side_effect=AssertionError("no live HTTP"))
         self.run.side_effect = self.successful_start
         self.daemon_dir = self.launcher.proxy_daemon_dir(dict(os.environ))
+
+    def test_fast_kill_stale_endpoint_refuses_before_start_with_zero_window(self):
+        self.health = None
+        with mock.patch.object(dev, "capture_daemon_process") as capture:
+            with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+                dev.rerun_daemon(local=True, health_window=0, fast_kill=True)
+        capture.assert_not_called()
+        self.run.assert_not_called()
+        self.seed.assert_not_called()
+        self.assert_gate_released()
+
+    def test_fast_kill_valid_predecessor_with_zero_window(self):
+        self.old["build_time"] = 123
+        self.endpoint["pid"] = self.old["pid"]
+        stop = mock.Mock(return_value=True)
+        with mock.patch.object(dev, "capture_daemon_process", return_value=stop) as capture:
+            self.assertEqual(dev.rerun_daemon(local=True, health_window=0, fast_kill=True), 0)
+        self.assertEqual(capture.call_args.args[1], self.old["pid"])
+        stop.assert_called_once_with(5.0)
+        self.run.assert_called_once()
+        self.assert_gate_released()
 
     def test_live_source_restored_after_confirmation(self):
         events = []
@@ -510,10 +662,10 @@ class DevLifecycleTest(unittest.TestCase):
             self.advance(12)
             return self.result(1, 'notice\n{"outcome":"unavailable","pid":0}', "successor not yet ready")
         self.run.side_effect = start
-        self.rest.side_effect = lambda port, timeout: self.fake_health(port, timeout) if self.now < 25 else self.expected_while_held()
+        self.rest.side_effect = lambda port, timeout: self.fake_health(port, timeout) if self.now < 14 else self.expected_while_held()
         self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 0)
-        self.assertGreaterEqual(self.now, 25)
-        self.assertLess(self.now, dev.START_TIMEOUT_SECONDS)
+        self.assertGreaterEqual(self.now, 14)
+        self.assertLessEqual(self.now, 12 + dev.RECOVERY_SETTLE_SECONDS)
         self.run.assert_called_once()
         self.assertIn('daemon-start exited 1: notice\n{"outcome":"unavailable","pid":0}', self.out.getvalue())
         self.assertIn("successor not yet ready", self.out.getvalue())
@@ -524,7 +676,7 @@ class DevLifecycleTest(unittest.TestCase):
         self.assert_gate_held()
         return self.expected
 
-    def test_unavailable_old_hash_no_health_and_pid_only_exhaust_original_budget(self):
+    def test_unavailable_old_hash_no_health_and_pid_only_fail_after_brief_reconciliation(self):
         for health in (self.old, None, {"pid": 12345}):
             with self.subTest(health=health):
                 self.now = 0
@@ -532,7 +684,7 @@ class DevLifecycleTest(unittest.TestCase):
                 self.run.reset_mock()
                 self.run.side_effect = lambda *a, **kw: self.result(1, '{"outcome":"unavailable"}', "original diagnostic")
                 self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 1)
-                self.assertEqual(self.now, dev.START_TIMEOUT_SECONDS)
+                self.assertEqual(self.now, dev.RECOVERY_SETTLE_SECONDS)
                 self.run.assert_called_once()
                 self.assertIn("lifecycle deadline", self.err.getvalue())
                 self.assertIn("original diagnostic", self.out.getvalue())
@@ -680,8 +832,59 @@ class DevLifecycleTest(unittest.TestCase):
         self.stage.assert_called_once()  # Dev staging only, no contender staging.
         self.assert_gate_released()
 
-    def test_start_timeout_budget_is_450_seconds(self):
-        self.assertEqual(dev.START_TIMEOUT_SECONDS, 450.0)
+    def test_start_timeout_budgets_cover_all_go_and_launcher_mirrors(self):
+        import re
+        dashboard = dev.REPO / "agents-plugin-tool/internal/wsdashboard"
+        lock = int(re.search(r"SuccessorLockWait = (\d+) \* time.Second",
+                             (dashboard / "daemon.go").read_text(encoding="utf-8"))[1])
+        extra = int(re.search(r"DefaultStartWait = SuccessorLockWait \+ (\d+)\*time.Second",
+                              (dashboard / "ensure.go").read_text(encoding="utf-8"))[1])
+        self.assertEqual(lock, 180)
+        start = lock + extra
+        self.assertEqual(self.launcher.DAEMON_SUCCESSOR_LOCK_WAIT, lock)
+        self.assertEqual(self.launcher.DAEMON_DEFAULT_START_WAIT, start)
+        go_budget = start + 2 * (lock + start)
+        self.assertEqual(go_budget, 945)
+        self.assertGreater(dev.MIN_DAEMON_START_TIMEOUT_SECONDS, go_budget)
+        self.assertGreater(dev.START_TIMEOUT_SECONDS, dev.MIN_DAEMON_START_TIMEOUT_SECONDS)
+        desktop = (dev.REPO / "agents-plugin-tool/desktop/electron/daemon-launch.cjs").read_text(encoding="utf-8")
+        desktop_wait = int(re.search(r"'--start-wait', '(\d+)s'", desktop)[1])
+        desktop_timeout = int(re.search(r"STARTER_TIMEOUT_MS = (\d+) \* 1000", desktop)[1])
+        self.assertGreater(desktop_timeout, start + 2 * (lock + desktop_wait))
+
+    def test_unavailable_diagnoses_captured_predecessor_without_signalling(self):
+        self.pid_alive.return_value = True
+        def start(*args, **kwargs):
+            # The endpoint is now the candidate: diagnostics must retain the
+            # PID observed before invoking --replace, not read this PID back.
+            self.health = None
+            return self.result(1, '{"outcome":"unavailable","pid":12345}')
+        self.run.side_effect = start
+        with mock.patch.object(self.launcher, "daemon_absence_proven", return_value=False):
+            with mock.patch.object(dev, "capture_daemon_process") as capture:
+                self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 1)
+        # Neither diagnostics nor failure reconciliation signals a process.
+        self.assertEqual(self.now, dev.RECOVERY_SETTLE_SECONDS)
+        self.pid_alive.assert_called_once_with({"pid": self.old["pid"]})
+        self.assertIn("predecessor PID 54321: still alive", self.err.getvalue())
+        self.assertIn("dashboard lock: held or unqueryable", self.err.getvalue())
+        capture.assert_not_called()
+        self.run.assert_called_once()
+        self.seed.assert_not_called()
+        self.assert_gate_released()
+
+    def test_unavailable_without_predecessor_health_uses_endpoint_pid(self):
+        self.health = None
+        self.pid_alive.return_value = False
+        self.run.side_effect = lambda *a, **kw: self.result(1, '{"outcome":"unavailable"}')
+        with mock.patch.object(self.launcher, "daemon_absence_proven", return_value=True):
+            self.assertEqual(dev.rerun_daemon(local=True, health_window=0), 1)
+        self.pid_alive.assert_called_once_with({"pid": self.endpoint["pid"]})
+        self.assertIn("predecessor PID 12345: exited", self.err.getvalue())
+        self.assertIn("dashboard lock: free", self.err.getvalue())
+        self.assertEqual(self.now, dev.RECOVERY_SETTLE_SECONDS)
+        self.run.assert_called_once()
+        self.assert_gate_released()
 
     def test_staged_reuses_existing_binary_without_building_or_staging(self):
         self.binary.write_bytes(b"staged-binary")

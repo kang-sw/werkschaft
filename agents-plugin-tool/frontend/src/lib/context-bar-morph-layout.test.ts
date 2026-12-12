@@ -9,6 +9,10 @@ import {
   defaultReadout,
   freeReadout,
   gutterSpan,
+  planThresholds,
+  thBox,
+  TH_HARD_RIGHT,
+  TH_SOFT_LEAD,
   inkFor,
   labelSpan,
   layoutBar,
@@ -70,7 +74,7 @@ test("callouts alternate top/bottom left to right without overlap or crossing", 
     const L = layoutBar({ W, fillFrac: 0.475, softFrac: 2 / 3, softLabelW: 60, hardLabelW: 110, segs: TYPICAL, readout: defaultReadout(FIG), measure });
     const order = [...L.plan.lanes.top.map((c) => ({ c, lane: "top" })), ...L.plan.lanes.bot.map((c) => ({ c, lane: "bot" }))].sort((a, b) => a.c.ax - b.c.ax);
     order.forEach((o, i) => assert.equal(o.lane, i % 2 === 0 ? "top" : "bot", "W=" + W + " callout " + i + " lane"));
-    const v = verifyLayout(L, 60, 110, 2 / 3);
+    const v = verifyLayout(L);
     assert.deepEqual(v.issues, [], "W=" + W);
     if (v.minGap !== null) assert.ok(v.minGap >= MIN_GAP, "W=" + W + " min gap " + v.minGap);
   }
@@ -82,7 +86,7 @@ test("a crowded tail of slivers still places cleanly", () => {
   for (const W of [760, 960, 1280]) {
     const L = layoutBar({ W, fillFrac: 0.4, softFrac: 2 / 3, softLabelW: 60, hardLabelW: 110, segs, readout: defaultReadout(FIG), measure });
     assert.ok(L.plan.lanes.top.length + L.plan.lanes.bot.length >= 5, "slivers become callouts");
-    assert.deepEqual(verifyLayout(L, 60, 110, 2 / 3).issues, [], "W=" + W);
+    assert.deepEqual(verifyLayout(L).issues, [], "W=" + W);
   }
 });
 
@@ -99,9 +103,14 @@ test("pickFit takes the richest variant that fits, else the narrowest flagged as
 });
 
 test("the gutter runs from the fill end to the soft marker, or to the hard label once past soft", () => {
-  assert.deepEqual(gutterSpan(1000, 400, 2 / 3, 110), { x0: 400 + RO_LEAD, x1: 1000 * (2 / 3) - RO_TRAIL });
-  assert.deepEqual(gutterSpan(1000, 700, 2 / 3, 110), { x0: 700 + RO_LEAD, x1: 1000 - (10 + 110 + RO_TRAIL) });
-  assert.deepEqual(gutterSpan(1000, 300, null, 0), { x0: 300 + RO_LEAD, x1: 1000 - RO_TRAIL });
+  const g = (W: number, fillEnd: number, softFrac: number | null, softW: number, hardW: number) => gutterSpan(W, fillEnd, planThresholds(W, fillEnd, softFrac, softW, hardW));
+  assert.deepEqual(g(1000, 400, 2 / 3, 60, 110), { x0: 400 + RO_LEAD, x1: 1000 * (2 / 3) - RO_TRAIL });
+  assert.deepEqual(g(1000, 700, 2 / 3, 60, 110), { x0: 700 + RO_LEAD, x1: 1000 - (10 + 110 + RO_TRAIL) });
+  assert.deepEqual(g(1000, 300, null, 0, 0), { x0: 300 + RO_LEAD, x1: 1000 - RO_TRAIL });
+  // Fill just past the soft marker with its label still showing: the gutter starts past the label.
+  const past = planThresholds(1000, 670, 2 / 3, 60, 110);
+  assert.equal(past.soft!.covered, false);
+  assert.deepEqual(gutterSpan(1000, 670, past), { x0: past.soft!.x1 + RO_LEAD, x1: 1000 - (10 + 110 + RO_TRAIL) });
   const L = layoutBar({ W: 1000, fillFrac: 0.475, softFrac: 2 / 3, softLabelW: 60, hardLabelW: 110, segs: TYPICAL, readout: defaultReadout(FIG), measure });
   assert.equal(L.readout.mode, "gutter");
   assert.equal(L.readout.index, 0);
@@ -118,11 +127,11 @@ test("high fill turns the readout into a chip inside the fill and demotes labels
     for (const fillFrac of [0.85, 0.93, 1]) {
       const L = layoutBar({ W, fillFrac, softFrac: 2 / 3, softLabelW: 60, hardLabelW: 110, segs, readout: variants, measure });
       const tag = "W=" + W + " fill=" + fillFrac;
-      const g = gutterSpan(W, W * fillFrac, 2 / 3, 110);
+      const g = gutterSpan(W, W * fillFrac, planThresholds(W, W * fillFrac, 2 / 3, 60, 110));
       if (narrowest <= g.x1 - g.x0) {
         // A wide bar still has room past the fill: the readout stays in the gutter.
         assert.equal(L.readout.mode, "gutter", tag);
-        assert.deepEqual(verifyLayout(L, 60, 110, 2 / 3).issues, [], tag);
+        assert.deepEqual(verifyLayout(L).issues, [], tag);
         continue;
       }
       chips++;
@@ -136,7 +145,7 @@ test("high fill turns the readout into a chip inside the fill and demotes labels
       const last = L.plan.segs.at(-1)!;
       assert.equal(last.tier, null, tag + " the label under the chip is demoted");
       assert.ok([...L.plan.lanes.top, ...L.plan.lanes.bot].some((c) => c.seg.key === last.key), tag + " and called out");
-      assert.deepEqual(verifyLayout(L, 60, 110, 2 / 3).issues, [], tag);
+      assert.deepEqual(verifyLayout(L).issues, [], tag);
     }
   }
   assert.ok(chips >= 8, "chip in " + chips + " of 9 high-fill cases");
@@ -194,7 +203,7 @@ test("scrub re-plans the readout: chip fallback demotes intersecting labels, a f
   }
   assert.equal(L.plan.segs.at(-1)!.tier, null, "the intersecting label is demoted");
   assert.ok([...L.plan.lanes.top, ...L.plan.lanes.bot].some((c) => c.seg.key === last.key), "and called out");
-  assert.deepEqual(verifyLayout(L, 40, 0, 0.611).issues, []);
+  assert.deepEqual(verifyLayout(L).issues, []);
 
   // A wide gutter (fill 30%) holds the short scrub readout inline.
   const low = { ...base, fillFrac: 0.3 };
@@ -211,4 +220,112 @@ test("scrub re-plans the readout: chip fallback demotes intersecting labels, a f
   const kept = planScrub(tiny, tinyRest, segmentReadout(segs[0]!));
   assert.equal(kept.scrubbed, false);
   assert.equal(kept.layout, tinyRest);
+});
+
+// ---- threshold labels (soft above hard when one row cannot hold both) ----
+
+// Hangul is about 1.7x a Latin glyph of the same role in the dashboard fonts.
+const measureKo: Measure = (text, kind) => [...text].reduce((w, ch) => w + PER[kind] * (ch.codePointAt(0)! >= 0x1100 ? 1.7 : 1), 0);
+
+// The reported popup: Korean labels, soft at 87.5% of the hard 206,720 track,
+// the hard label carrying the appended window ("하드 206,720 · 창 258,400").
+const KO_SOFT_W = 76;
+const KO_HARD_W = 132;
+const KO_FIG: BarFigures = { pct: "17%", tokens: "35,911 / 206,720", known: true, used: 35_911, track: 206_720, soft: 180_880 };
+const KO_SEGS = mix(35_911, [["ws_prompt", "ws 지침", 0.5], ["base", "기본", 0.47], ["ws", "ws 도구", 0.02], ["mailbox", "메일", 0.01]]);
+const koInput = (W: number, fillFrac: number, softFrac = 180_880 / 206_720, softLabelW = KO_SOFT_W, hardLabelW = KO_HARD_W) =>
+  ({ W, fillFrac, softFrac, softLabelW, hardLabelW, segs: KO_SEGS, readout: defaultReadout(KO_FIG), measure: measureKo });
+const thIssues = (L: ReturnType<typeof layoutBar>) => verifyLayout(L).issues.filter((i) => /threshold|readout/.test(i));
+
+test("regression: the reported soft and hard + window labels stack instead of overlapping", () => {
+  const W = 667;
+  const base = koInput(W, 35_911 / 206_720);
+  const L = layoutBar(base);
+  const softX = W * (180_880 / 206_720);
+  // The pre-fix single row: soft TH_SOFT_LEAD past its marker, hard TH_HARD_RIGHT from the end.
+  const naive = { ...L, th: { ...L.th, stacked: false, soft: { x0: softX + TH_SOFT_LEAD, x1: softX + TH_SOFT_LEAD + KO_SOFT_W, row: "mid" as const, covered: false }, hard: { ...L.th.hard!, row: "mid" as const } } };
+  const before = verifyLayout(naive).issues;
+  assert.ok(before.includes("threshold labels collide"), "pre-fix placement collides: " + before.join("; "));
+  assert.ok(before.includes("soft threshold label clipped"), "pre-fix soft label runs off the bar: " + before.join("; "));
+
+  const th = L.th;
+  assert.equal(th.stacked, true);
+  assert.equal(th.soft!.row, "hi");
+  assert.equal(th.hard!.row, "lo");
+  assert.ok(Math.abs(th.soft!.x1 - (softX - TH_SOFT_LEAD)) < 0.01, "soft flips before its marker rather than clip");
+  assert.ok(Math.abs(th.hard!.x1 - (W - TH_HARD_RIGHT)) < 0.01, "hard keeps its inset");
+  const sb = thBox(th.soft!), hb = thBox(th.hard!);
+  assert.ok(sb.y1 <= hb.y0 && sb.y0 >= 0 && hb.y1 <= 30, "rows are disjoint inside the 30px bar " + JSON.stringify([sb, hb]));
+  assert.ok(L.readout.x1 <= th.soft!.x0 - RO_TRAIL + 0.01, "the readout stops short of the soft label");
+  assert.deepEqual(verifyLayout(L).issues, []);
+
+  // Scrubbing the free track ("여유 170,809 · 소프트까지 145K") and every segment keeps the same labels clear.
+  const free = freeReadout(KO_FIG, "여유", "소프트까지")!;
+  assert.deepEqual(free[0]!.map((p) => p.text), ["여유", "170,809", "·", "소프트까지", "145K"]);
+  for (const variants of [free, ...KO_SEGS.map(segmentReadout)]) {
+    const sc = planScrub(base, L, variants);
+    assert.deepEqual(sc.layout.th, th, "scrub keeps the threshold plan");
+    assert.deepEqual(verifyLayout(sc.layout).issues, [], variants[0]!.map((p) => p.text).join(" "));
+  }
+});
+
+test("labels that clear each other by RO_TRAIL keep the single centred row", () => {
+  const L = layoutBar({ W: 1280, fillFrac: 0.475, softFrac: 2 / 3, softLabelW: 60, hardLabelW: 110, segs: TYPICAL, readout: defaultReadout(FIG), measure });
+  assert.equal(L.th.stacked, false);
+  assert.equal(L.th.soft!.row, "mid");
+  assert.equal(L.th.hard!.row, "mid");
+  assert.ok(Math.abs(L.th.soft!.x0 - (1280 * (2 / 3) + TH_SOFT_LEAD)) < 0.01, "soft stays past its marker");
+  assert.ok(L.th.hard!.x0 - L.th.soft!.x1 >= RO_TRAIL);
+  assert.deepEqual(verifyLayout(L).issues, []);
+  // The reported Korean labels too, once the bar is wide enough.
+  const wide = layoutBar(koInput(1600, 0.3, 0.6));
+  assert.equal(wide.th.stacked, false);
+  assert.deepEqual(verifyLayout(wide).issues, []);
+});
+
+test("threshold labels stay clear from narrow to wide at every fill, honouring the covered rule and the chip", () => {
+  let stacked = 0, single = 0, chips = 0;
+  for (const W of [360, 480, 600, 667, 760, 960, 1280]) {
+    for (const softFrac of [0.6, 0.875, 0.95]) {
+      for (const [sw, hw] of [[KO_SOFT_W, KO_HARD_W], [60, 110]] as const) {
+        for (let f = 0; f <= 100; f++) {
+          const base = koInput(W, f / 100, softFrac, sw, hw);
+          const L = layoutBar(base);
+          const tag = `W=${W} soft=${softFrac} labels=${sw}/${hw} fill=${f}%`;
+          assert.deepEqual(thIssues(L), [], tag);
+          const fillEnd = W * f / 100;
+          const { soft, hard } = L.th;
+          assert.equal(soft!.covered, fillEnd > soft!.x0 - 2, tag + " soft covered once the fill reaches it");
+          assert.equal(hard!.covered, fillEnd > hard!.x0 - 4, tag + " hard covered once the fill reaches it");
+          assert.equal(L.softCovered, soft!.covered, tag);
+          assert.equal(L.hardCovered, hard!.covered, tag);
+          const close = soft!.x0 < hard!.x1 + RO_TRAIL && hard!.x0 < soft!.x1 + RO_TRAIL;
+          assert.equal(L.th.stacked, !soft!.covered && !hard!.covered && close, tag + " stacks only when both show and crowd");
+          if (L.th.stacked) stacked++; else if (!soft!.covered && !hard!.covered) single++;
+          if (L.readout.mode === "chip") chips++;
+          // Scrub over a segment re-plans only the readout; the labels stay put and clear.
+          if (f % 10 === 5 && f > 0) {
+            const sc = planScrub(base, L, segmentReadout(KO_SEGS[0]!));
+            assert.deepEqual(sc.layout.th, L.th, tag + " scrub");
+            assert.deepEqual(thIssues(sc.layout), [], tag + " scrub");
+          }
+        }
+      }
+    }
+  }
+  assert.ok(stacked > 100 && single > 100 && chips > 100, JSON.stringify({ stacked, single, chips }));
+});
+
+test("high fill covers both labels and keeps the in-fill chip", () => {
+  for (const W of [600, 760, 1280]) {
+    for (const fillFrac of [0.93, 0.97, 1]) {
+      const L = layoutBar(koInput(W, fillFrac));
+      const tag = "W=" + W + " fill=" + fillFrac;
+      assert.equal(L.softCovered, true, tag);
+      assert.equal(L.hardCovered, true, tag);
+      assert.equal(L.th.stacked, false, tag);
+      assert.equal(L.readout.mode, "chip", tag);
+      assert.deepEqual(thIssues(L), [], tag);
+    }
+  }
 });

@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wspathenv"
 )
 
 // launchdSpawn starts exe as a launchd job with ProcessType Interactive.
@@ -75,7 +77,7 @@ func launchdPlist(label, target, exe string, args []string, dir string, env []st
 		str(a)
 	}
 	w.WriteString("</array><key>EnvironmentVariables</key><dict>")
-	for _, kv := range env {
+	for _, kv := range wspathenv.DarwinFallback(env) {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || k == "" {
 			continue

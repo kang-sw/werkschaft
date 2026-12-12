@@ -7,10 +7,14 @@ import (
 	"os"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func hashExecutableWithStableInfo(exe string) (string, os.FileInfo) {
+	if own, sum := wsexecidentity.Current(); sum != "" && wsexecidentity.MatchesPath(own, exe) {
+		return sum, nil
+	}
 	return hashExecutableWithInfo(exe, wsdashboard.ExecutableContentHash)
 }
 

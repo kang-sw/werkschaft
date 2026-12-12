@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -421,12 +422,19 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.decideFSCutover(rec, def, &spec, level)
 	}
 	c.decideScratchWrites(rec, def, &spec, level)
+	oldHarnessRecord := rec
+	var harnessParts HarnessInstructionParts
+	harnessSetup := !attach && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
+	if harnessSetup {
+		harnessParts = c.r.resolveHarnessInstructions(rec)
+	}
+	resumedInstructions := spec.SessionID != "" || spec.SessionFile != ""
 	if !attach {
 		instructions := ""
 		instrBytes := 0
 		var err error
 		catalog := ""
-		if len(def.WSTools) > 0 && c.r.opts.WorkerToolCatalog != nil {
+		if slices.Contains(def.WSTools, "do") && c.r.opts.WorkerToolCatalog != nil {
 			var catalogErr error
 			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
 			if catalogErr != nil {
@@ -437,9 +445,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
 		c.mu.Unlock()
 		if rec.WebResearchOnly {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "")
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "", "")
 		} else {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), catalog)
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), catalog)
 		}
 		if err != nil {
 			c.r.revokeToken(rec.ReplyID)
@@ -561,8 +569,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	wantListed := def.ListInIndex && rec.CompanionRole == ""
 	listedChanged := wantListed != rec.Listed
 	promptChanged := hasInjectedBytes && injectedBytes != rec.InjectedPromptBytes
-	if listedChanged || promptChanged {
+	if listedChanged || promptChanged || harnessSetup {
 		c.update(func(rec *Record) {
+			c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, c.r.opts.Backends[rec.Backend].Lifecycle.ResumeReappliesInstructions, oldHarnessRecord)
 			rec.Listed = wantListed
 			if hasInjectedBytes {
 				rec.InjectedPromptBytes = injectedBytes

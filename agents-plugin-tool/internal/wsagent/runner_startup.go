@@ -2,6 +2,8 @@
 package wsagent
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,7 +92,11 @@ func NewRunner(opts Options) *Runner {
 			opts.Backends = cloned
 		}
 	}
-	r := &Runner{opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		panic(fmt.Sprintf("runner instance nonce: %v", err))
+	}
+	r := &Runner{instance: hex.EncodeToString(nonce[:]), opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
 	r.escalations = NewRootEscalationBroker(opts.EscalationClock, DefaultRootEscalationTimeout, r.escalationsChanged, r.escalationNotice)
 	r.awake = newKeepAwake(opts)
 	if opts.Holders != nil {

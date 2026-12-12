@@ -570,3 +570,89 @@ test('forged ws:act loses action attributes, all action classes and SVG cues', (
     walk(clone);
   }
 });
+
+test('ws-view.css defines Option A attached folder tabs, compact overflow rules and surface tokens', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const rules = cssRules(css);
+
+  assert.match(css, /--wsv-tab-surface:\s*var\(--wb-card/);
+  assert.match(css, /--wsv-tab-card:/);
+  assert.doesNotMatch(css, /#(?:ff9da2|9dc5ff|8ee09a|f3c87b|cfb7ff|111317|1a1c22|262930)\b/i);
+
+  const attachedWrap = rules.find(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached');
+  assert.ok(attachedWrap, 'attached wrap rule exists');
+  assert.match(attachedWrap.body, /gap:\s*0/);
+  assert.match(attachedWrap.body, /box-shadow:\s*var\(--wb-shadow\)/);
+
+  const rail = rules.find(r => r.selector === '.wsv-tabs');
+  assert.ok(rail, 'tab rail rule exists');
+  assert.match(rail.body, /flex-wrap:\s*nowrap/);
+  assert.match(rail.body, /overflow-x:\s*auto/);
+  assert.match(rail.body, /scrollbar-width:\s*none/);
+
+  const attachedRail = rules.find(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs');
+  assert.ok(attachedRail, 'attached tab rail rule exists');
+  assert.doesNotMatch(attachedRail.body, /box-shadow\s*:/);
+
+  const attachedActiveIdx = rules.findIndex(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab[data-ws-active="true"]');
+  assert.notEqual(attachedActiveIdx, -1, 'attached active tab rule exists');
+  assert.match(rules[attachedActiveIdx].body, /box-shadow:\s*none/);
+
+  const standaloneFocus = rules.find(r => r.selector === '.wsv-tab:focus-visible');
+  assert.ok(standaloneFocus, 'standalone tab focus-visible rule exists');
+  assert.match(standaloneFocus.body, /outline:\s*2px solid var\(--wb-primary\)/);
+
+  const attachedFocusIdx = rules.findIndex(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab:focus-visible');
+  assert.notEqual(attachedFocusIdx, -1, 'attached tab focus-visible rule exists');
+  assert.ok(attachedFocusIdx > attachedActiveIdx, 'attached tab :focus-visible follows active tab box-shadow: none in cascade order');
+  assert.match(rules[attachedFocusIdx].body, /outline:\s*none/);
+  assert.match(rules[attachedFocusIdx].body, /box-shadow:\s*inset 0 2px 0 0 var\(--wb-primary\),\s*inset 2px 0 0 0 var\(--wb-primary\),\s*inset -2px 0 0 0 var\(--wb-primary\)/);
+
+  const attachedActiveBefore = rules.find(r => r.selector === '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab[data-ws-active="true"]::before');
+  assert.ok(attachedActiveBefore, 'active tab accent bar pseudo-element exists');
+  assert.match(attachedActiveBefore.body, /background:\s*var\(--wb-primary\)/);
+
+  const panel = rules.find(r => r.selector === '.wsv-tab-panel');
+  assert.ok(panel, 'attached tab panel rule exists');
+  assert.match(panel.body, /padding:\s*18px 18px 20px/);
+  assert.match(panel.body, /background:\s*var\(--wsv-tab-surface\)/);
+  assert.match(panel.body, /border-radius:\s*0 0 12px 12px/);
+
+  const inPanelStep = rules.find(r => r.selector === '.wsv-tab-panel .wsv-step:not(.pdg-b)');
+  assert.ok(inPanelStep, 'in-panel step card geometry rule exists');
+  assert.match(inPanelStep.body, /padding:\s*12px 14px/);
+  assert.match(inPanelStep.body, /border-radius:\s*10px/);
+
+  const baseBeatSection = rules.find(r => r.selector === '.wsv-beat-section');
+  assert.ok(baseBeatSection, 'base beat section rule exists');
+  assert.doesNotMatch(baseBeatSection.body, /padding\s*:|border-radius\s*:|background\s*:/);
+
+  // Compact <=440px overrides must appear after all base attached-tab rules so equal-specificity padding/gap win cascade order.
+  const compactHeaderRe = /@container wsv \(max-width:\s*440px\)\s*\{/g;
+  const compactBlocks = [];
+  for (let m; (m = compactHeaderRe.exec(css)); ) {
+    let depth = 1, i = m.index + m[0].length;
+    while (i < css.length && depth > 0) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}') depth--;
+      i++;
+    }
+    compactBlocks.push({ index: m.index, end: i, body: css.slice(m.index + m[0].length, i - 1) });
+  }
+  const tabCompact = compactBlocks.find(b => b.body.includes('.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs'));
+  assert.ok(tabCompact, 'compact <=440px container block for attached tabs exists');
+  const beforeCompact = css.slice(0, tabCompact.index);
+  const afterCompact = css.slice(tabCompact.end);
+  for (const sel of [
+    '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs {',
+    '.wsv-tabs-wrap.wsv-tabs-attached > .wsv-tabs > .wsv-tab {',
+    '.wsv-tab-panel {',
+  ]) {
+    assert.ok(beforeCompact.includes(sel), 'base rule precedes compact override: ' + sel);
+    assert.equal(afterCompact.includes(sel), false, 'no later rule overwrites compact override: ' + sel);
+  }
+  assert.match(tabCompact.body, /\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tabs\s*\{[^}]*padding:\s*5px 6px 0;\s*gap:\s*2px;/);
+  assert.match(tabCompact.body, /\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tabs\s*>\s*\.wsv-tab\s*\{[^}]*padding:\s*7px 11px 8px;\s*font-size:\s*12px;/);
+  assert.match(tabCompact.body, /\.wsv-tabs-wrap\.wsv-tabs-attached\s*>\s*\.wsv-tab-panel\s*\{[^}]*padding:\s*12px 12px 14px;/);
+  assert.ok(rules.some(r => r.selector.includes('.wsv-tab-panel :is(.wsv-card') && r.body.includes('--wsv-tab-card')));
+});

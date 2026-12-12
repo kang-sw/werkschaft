@@ -395,7 +395,7 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
       bound = Math.max(bound, ar);
       top = Math.max(top, ay + ah);
     }
-    // Keep the full padded bound outside the 240-degree periodic self-overlap zone.
+    // Keep the camera outside the padded bounds, including at full coverage.
     // Shrink horizontal geometry instead of moving close heroes back to the horizon.
     // The extra margin survives Float32 packing of centers and bounds.
     const maxBound = h.dist / 1.251;

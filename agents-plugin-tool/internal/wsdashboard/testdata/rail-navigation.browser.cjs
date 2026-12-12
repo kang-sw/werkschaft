@@ -67,6 +67,8 @@ async function openRail(page) {
         assert.equal(await home.evaluate(el => el.nextElementSibling.className), 'bot-btn memo-count');
         assert.equal(await home.evaluate(el => el.nextElementSibling.nextElementSibling.className), 'bot-btn r-config-global');
         assert.equal(await home.evaluate(el => el.nextElementSibling.nextElementSibling.nextElementSibling.id), 'gear');
+        assert.equal(await page.locator('#gear').evaluate(el => el.nextElementSibling && el.nextElementSibling.id), 'camera', 'the window camera sits right of #gear');
+        assert.equal(await page.locator('#camera').evaluate(el => el.hidden === !(window.WsDesktopCaps.present() || window.werkschaftDesktop)), true, 'the camera shows only in a Desktop host');
         assert.equal(await home.locator('use').getAttribute('href'), '#l-house');
         const gearBox = await page.locator('#gear').boundingBox(), homeBox = await home.boundingBox();
         const memoBox = await page.locator('#memo-trigger').boundingBox();

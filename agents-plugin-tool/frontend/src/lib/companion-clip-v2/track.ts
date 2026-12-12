@@ -16,6 +16,8 @@ export interface IKTarget {
   effector: Effector;
   point: Vec3;
   rotation?: Quat;
+  /** Cue-world reference orientation; absent retains absolute sharing. */
+  twistRef?: Quat;
   pole?: Vec3;
   palmIndex?: Vec3;
   palmLittle?: Vec3;
@@ -180,8 +182,9 @@ function evaluate(
       const basis = reference ? frame.inputs.anchor(anchorName(reference, frame.mirrorIK))?.rotation : pinned?.rotation;
       const point = shift(target, cue, frame, basis);
       const rotation = orientation(cue, target, frame, pinned?.rotation);
-      return point && rotation !== null ? {
-        kind: "ik", effector, point, rotation, pole, split: clamp(split),
+      const twistAngles = vector(cue.twistRef, frame);
+      return point && rotation !== null && (!cue.twistRef || twistAngles) ? {
+        kind: "ik", effector, point, rotation, twistRef: twistAngles && eulerXYZ(twistAngles), pole, split: clamp(split),
         palmIndex: palmIndex && palmLittle ? palmIndex : undefined,
         palmLittle: palmIndex && palmLittle ? palmLittle : undefined,
         tip: cue.tip, solver: cue.solver, avoid: cue.avoid, pinned: pin || undefined, weight,
@@ -263,7 +266,7 @@ function transition(cue: Cue, a: Channel | undefined, b: Channel, u: number, fra
   if (a.kind === "expr" && b.kind === "expr") return { ...b, amount: clamp(lerp(a.amount, b.amount, u)) };
   const weight = clamp(lerp(a.weight, b.weight, u));
   if (a.kind === "ik" && b.kind === "ik") {
-    if (b.effector !== "head" && (a.solver !== b.solver || a.tip !== b.tip || a.blendFrom)) {
+    if (b.effector !== "head" && (a.solver !== b.solver || a.tip !== b.tip || a.twistRef || b.twistRef || a.blendFrom)) {
       if (u <= 0) return { ...a, weight };
       if (u < 1) return { ...b, weight, blendFrom: a, blendAlpha: clamp(u) };
       return { ...b, weight };
@@ -299,7 +302,7 @@ function finiteChannel(channel: Channel | undefined): channel is Channel {
   switch (channel.kind) {
     case "bone": return valid(channel.rotation);
     case "hips": return valid(channel.position) && valid(channel.rotation);
-    case "ik": return valid(channel.point) && valid(channel.rotation) && valid(channel.pole)
+    case "ik": return valid(channel.point) && valid(channel.rotation) && valid(channel.twistRef) && valid(channel.pole)
       && valid(channel.palmIndex) && valid(channel.palmLittle) && Number.isFinite(channel.split);
     case "prop": return valid(channel.transform.position) && valid(channel.transform.rotation);
     case "look": return "point" in channel ? valid(channel.point) : valid([channel.yaw, channel.pitch]);
@@ -321,7 +324,7 @@ function priorIK(cue: Cue, frame: ValueFrame, host: CaptureInputs, time: number,
 
 function solverSwitch(cue: Cue, previous: Cue | undefined): boolean {
   return cue.kind === "ik" && previous?.kind === "ik"
-    && (cue.solver !== previous.solver || cue.tip !== previous.tip);
+    && (cue.solver !== previous.solver || cue.tip !== previous.tip || !!cue.twistRef || !!previous.twistRef);
 }
 
 function poseBoundary(cue: Cue, previous: Cue | undefined): boolean {

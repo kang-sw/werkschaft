@@ -22,8 +22,26 @@ type fsFixture struct {
 	key  string
 }
 
+// isolateFSProviderEnv keeps native credential identity scans inside test fixtures.
+// WS_CACHE_HOME is set separately to retain the caller's daemon-state fixture.
+func isolateFSProviderEnv(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE"} {
+		t.Setenv(key, home)
+	}
+	for _, key := range []string{
+		"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA",
+		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "GH_CONFIG_DIR",
+		"KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE",
+	} {
+		t.Setenv(key, filepath.Join(home, key))
+	}
+}
+
 func newFSFixture(t *testing.T, harness string) *fsFixture {
 	t.Helper()
+	isolateFSProviderEnv(t)
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)

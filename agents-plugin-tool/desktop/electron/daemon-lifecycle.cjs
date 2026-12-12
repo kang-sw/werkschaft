@@ -109,6 +109,8 @@ class NativeLifecycle {
     return pkg.reopen(path.join(canonical(stages), entry.stage), entry.binary_sha256, this.platform);
   }
 
+  // LKG uses the same read-only canonical selection as a normal launch. A
+  // null predecessor is not permission to publish; Go arbitrates late winners.
   async launchKept(candidate) {
     try {
       const launch = await launchCandidate({

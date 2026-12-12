@@ -21,6 +21,53 @@ const report = [];
 const partial = !!(process.env.WS_EXEC_HUD_SECTS || process.env.WS_EXEC_HUD_COMBOS);
 const note = (k, v) => { report.push(k + ' = ' + v); console.log('MEASURE ' + k + ' = ' + v); };
 
+
+async function chooseTheme(page, view, theme) {
+  // Use the shipped preference: media colorScheme does not select the app theme.
+  const openedRail = !await page.locator('#gear').isVisible();
+  if (openedRail) await page.locator('#railbtn').click();
+  await page.locator('#gear').click();
+  await page.locator(`#gmenu [data-theme-set="${theme}"]`).click();
+  await page.locator(`html[data-theme="${theme}"]`).waitFor();
+  await view.locator(`html[data-theme="${theme}"]`).waitFor();
+  await page.keyboard.press('Escape');
+  if (openedRail) {
+    await page.keyboard.press('Escape');
+    await page.locator('html:not(.rail-open)').waitFor();
+  }
+  page.hudCaptureTheme = theme;
+}
+
+async function assertTheme(page, view, name) {
+  const theme = page.hudCaptureTheme;
+  assert.ok(theme === 'light' || theme === 'dark', 'capture theme was selected through the gear menu');
+  const palette = theme === 'light' ? ['#f3f3f0', '#ffffff', '#1b1d21'] : ['#141518', '#1e2024', '#e7e7e4'];
+  const sample = () => {
+    const root = document.documentElement, css = getComputedStyle(root);
+    const surfaces = {};
+    for (const selector of ['#rail', '#composer', '.xchip', '.xpeek', '#bgpop', '.bgp-tail']) {
+      const node = [...document.querySelectorAll(selector)].find(n => !n.closest('[hidden]') && n.getClientRects().length);
+      if (node) {
+        const style = getComputedStyle(node);
+        surfaces[selector] = { background: style.backgroundColor, color: style.color };
+      }
+    }
+    return {
+      theme: root.getAttribute('data-theme'),
+      palette: ['--wb-bg', '--wb-card', '--wb-fg'].map(key => css.getPropertyValue(key).trim().toLowerCase()),
+      colorScheme: css.colorScheme,
+      surfaces,
+    };
+  };
+  const shell = await page.evaluate(sample), frame = await view.evaluate(sample);
+  for (const [where, actual] of [['shell', shell], ['frame', frame]]) {
+    assert.equal(actual.theme, theme, name + ' ' + where + ' data-theme');
+    assert.deepEqual(actual.palette, palette, name + ' ' + where + ' computed palette');
+    assert.equal(actual.colorScheme, theme, name + ' ' + where + ' computed color-scheme');
+  }
+  console.log('CAPTURE_THEME ' + JSON.stringify({ name, theme, shell, frame }));
+}
+
 async function openPage(browser, { lang, scheme, width = 1280 }) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === 'ko' ? 'ko-KR' : 'en-US', colorScheme: scheme, permissions: ['clipboard-read', 'clipboard-write'] });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
@@ -46,6 +93,7 @@ async function openPage(browser, { lang, scheme, width = 1280 }) {
   }
   assert.ok(view, 'no session frame');
   await view.waitForSelector('#composer[data-cexec="1"]', { state: 'attached', timeout: 15000 });
+  await chooseTheme(page, view, scheme);
   return { ctx, page, view, errors };
 }
 async function setJobs(jobs) { await post('/jobs', jobs); await post('/bump'); }
@@ -76,6 +124,7 @@ async function fakeBadges(view, o = {}) {
 
 async function snap(page, view, name, extra = 0) {
   if (!shots) return;
+  await assertTheme(page, view, name);
   const box = await view.evaluate(() => { const c = document.getElementById('composer').getBoundingClientRect(); return { top: c.top, bottom: c.bottom, right: c.right }; });
   const fb = await (await view.frameElement()).boundingBox();
   const y = Math.max(0, fb.y + box.top - 480 - extra), bottom = Math.min(fb.y + fb.height, fb.y + box.bottom + 14);
@@ -280,27 +329,35 @@ async function run(browser, { lang, scheme }) {
     await closePeek(page, view);
   });
 
-  // I4: Escape in the HUD does not close the real drawer; the drawer's own Escape still does.
+  // I4: HUD Escape leaves real command search open; the modal editor's Escape still closes it.
   await sect('I4', async () => {
     await setJobs([J('exec_e1', 'sleep 300')]);
     await view.waitForSelector('.xchip[data-xid="exec_e1"]');
     await openChip(view, 'exec_e1');
     await view.click('.xpeek [data-xact="pin"]');
     // A pinned frame popover sits above shell pointer targets. Activate the
-    // real search control by keyboard to exercise drawer Escape independently.
+    // real search control by keyboard to exercise modal Escape independently.
     await page.locator('#tkqs').focus();
     await page.keyboard.press('Enter');
-    await view.waitForSelector('.drawer.open', { state: 'attached' });
+    const modal = page.locator('#cq-modal');
+    await modal.waitFor({state:'visible'});
     await view.locator('.xp-tab[aria-selected="true"]').focus();
+    assert.ok((await focusInfo(view)).inPeek, 'I4: pinned peek has keyboard focus');
+    await view.evaluate(() => {
+      window.hudEscapeReachedDocument = false;
+      document.addEventListener('keydown', function check(e) {
+        if (e.key !== 'Escape') return;
+        window.hudEscapeReachedDocument = true;
+        document.removeEventListener('keydown', check, true);
+      }, true);
+    });
     await page.keyboard.press('Escape');
     await view.waitForSelector('.xpeek', { state: 'hidden' });
-    assert.equal(await view.locator('.drawer.open').count(), 1, 'I4: the HUD Escape leaves the drawer open');
-    await sleep(150);
-    await view.evaluate(() => document.querySelector('.xchip[data-xid="exec_e1"]').focus());
-    await view.evaluate(() => { const sh = document.getElementById('shandle'); if (sh) sh.blur(); const qi = document.getElementById('tkqin'); if (qi) qi.blur(); });
-    await view.evaluate(() => { const c = document.querySelector('.xchip[data-xid="exec_e1"]'); if (c) c.blur(); document.body.focus(); });
-    await page.keyboard.press('Escape');
-    await view.waitForFunction(() => !document.querySelector('.drawer.open'), null, { timeout: 4000 });
+    assert.equal(await view.evaluate(() => window.hudEscapeReachedDocument), false, 'I4: HUD Escape consumed before document capture');
+    assert.equal(await modal.isVisible(), true, 'I4: HUD Escape leaves command search open');
+    await modal.locator('.wsc-editor').press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+    console.log('I4 modal escape verified',tag);
   });
 
   // I5: the keyboard survives a confirmation timeout, an end under the confirmation, and a fold.
@@ -784,23 +841,44 @@ async function run(browser, { lang, scheme }) {
     await sleep(2500);
     assert.equal(times.length, n, 'LIST-RETRY: no more reads once it answered (no event came)');
     await ctx.unroute('**/exec/jobs');
-    await post('/manual', { on: false });
-    await setJobs([]);
+    const cleanup = netLog(page, /\/exec\/jobs$/);
+    try {
+      await wake(cleanup, []);
+      await view.waitForSelector('.xchip[data-xid="exec_lr"]', { state: 'detached' });
+    } finally {
+      cleanup.stop();
+      await post('/manual', { on: false });
+    }
   });
 
   // GAP (round 2, I2): a stale list size must not hide a real eviction when the first read is re-seated at the tail.
   await sect('GAP', async () => {
-    await setJobs([J('exec_gap', 'tail -f big.log', { evicted: 262144 })]);
-    await view.waitForSelector('.xchip[data-xid="exec_gap"]');
-    await post('/out', { ID: 'exec_gap', Stream: 'stdout', Text: ('g'.repeat(1023) + '\n').repeat(511) + 'GAP-TAIL-LINE\n' });
-    await post('/reset');
-    await openChip(view, 'exec_gap');
-    await view.waitForFunction(() => document.querySelector('.xout').textContent.includes('GAP-TAIL-LINE'), null, { timeout: 8000 });
-    st = await get('/stats');
-    assert.equal(st.fromLog.exec_gap[0], 0, 'GAP: the first read used the stale list size: ' + JSON.stringify(st.fromLog));
-    assert.ok(st.fromLog.exec_gap[1] > 400000, 'GAP: it was then re-seated at the tail: ' + JSON.stringify(st.fromLog));
-    assert.equal(await view.evaluate(re => [...document.querySelectorAll('.xout .l.xp-sys')].filter(n => new RegExp(re).test(n.textContent)).length, T.gap.source), 1, 'GAP: the eviction notice is shown once');
-    await closePeek(page, view);
+    const net = netLog(page, /\/exec\/jobs$/);
+    await post('/manual', { on: true });
+    try {
+      // Finish the previous clear before publishing the seed. A chip alone does
+      // not prove that another queued list read cannot refresh its written size.
+      await wake(net, []);
+      const seed = await wake(net, [J('exec_gap', 'tail -f big.log', { evicted: 262144 })]);
+      assert.ok(net.bodyHas(seed, b => jobsOf(b).some(j => j.id === 'exec_gap' && j.written === 0)), 'GAP: the settled seed delivers written zero');
+      await view.waitForSelector('.xchip[data-xid="exec_gap"]');
+      await post('/out', { ID: 'exec_gap', Stream: 'stdout', Text: ('g'.repeat(1023) + '\n').repeat(511) + 'GAP-TAIL-LINE\n' });
+      await post('/reset');
+      await openChip(view, 'exec_gap');
+      await view.waitForFunction(() => document.querySelector('.xout').textContent.includes('GAP-TAIL-LINE'), null, { timeout: 8000 });
+      st = await get('/stats');
+      assert.equal(st.fromLog.exec_gap[0], 0, 'GAP: the first read used the stale list size: ' + JSON.stringify(st.fromLog));
+      assert.ok(st.fromLog.exec_gap[1] > 400000, 'GAP: it was then re-seated at the tail: ' + JSON.stringify(st.fromLog));
+      assert.equal(await view.evaluate(re => [...document.querySelectorAll('.xout .l.xp-sys')].filter(n => new RegExp(re).test(n.textContent)).length, T.gap.source), 1, 'GAP: the eviction notice is shown once');
+      await net.settled(4000);
+      const lists = net.log.filter(e => e.method === 'GET' && e.i >= seed.i);
+      assert.ok(lists.every(e => e.done && !e.failed && e.status === 200 && net.bodyHas(e, b => jobsOf(b).some(j => j.id === 'exec_gap' && j.written === 0))), 'GAP: no intervening list delivers a refreshed size: ' + JSON.stringify(lists.map(e => [e.i, e.status, e.body])));
+      note('GAP stale-size recovery ' + tag, 'first=' + st.fromLog.exec_gap[0] + ', reseated=' + st.fromLog.exec_gap[1] + ', notices=1');
+      await closePeek(page, view);
+    } finally {
+      net.stop();
+      await post('/manual', { on: false });
+    }
   });
 
   // POLL (round 2): a wake coalesced into a 404 is not lost; a read that never answers releases the tab.

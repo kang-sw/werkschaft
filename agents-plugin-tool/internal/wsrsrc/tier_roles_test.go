@@ -99,7 +99,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	"ticket-worker":                {"implement:*", "medium"},
 	"ticket-worker-elevated":       {"orchestrate:*", "large"},
 	"ticket-handler":               {"orchestrate:*", "large"},
-	"ship-handler":                 {"orchestrate:*", "small"},
+	"ship-handler":                 {"orchestrate:*", "large"},
 	"review-handler":               {"orchestrate:*", "large"},
 	"reviewer":                     {"review:*", "large"},
 	"code-review-correctness":      {"review:*", "large"},

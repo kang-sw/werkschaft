@@ -20,10 +20,10 @@ type lockRemoteTelemetryForwarder struct {
 	cancel context.CancelFunc
 }
 
-func newLockRemoteTelemetryForwarder(profile string) *lockRemoteTelemetryForwarder {
+func newLockRemoteTelemetryForwarder(profile string, rts ...*lockRuntime) *lockRemoteTelemetryForwarder {
 	return newLockRemoteTelemetrySender(profile, func(ctx context.Context) remoteTelemetrySender {
 		// Discover once, just as newLockWakes does, without starting a daemon.
-		dir, err := wsdashboard.Dir("")
+		dir, err := wsdashboard.Dir(selectLockRuntime(rts...).cacheHome())
 		if err != nil {
 			return nil
 		}

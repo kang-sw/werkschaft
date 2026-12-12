@@ -24,7 +24,7 @@ export function makeTarget(gl: WebGL2RenderingContext, w: number, h: number, wra
     gl.deleteTexture(tex);
     throw new Error('sky-base: render target incomplete');
   }
-  return { tex, fbo, w, h };
+  return { tex, fbo, w, h, halfFloat };
 }
 
 export function makeSolid(gl: WebGL2RenderingContext, rgba: number[], wrapT: number) {

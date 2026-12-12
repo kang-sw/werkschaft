@@ -30,8 +30,8 @@ ticket-scoped execution to spawned playbooks:
 - **Review (`lead-review`):** run `review-handler` over a branch or
   `base..head` range and stamp the review ledger (`review.marker`,
   `review.stamp`).
-- **Ship (`lead-ship`):** run the project's release gate and configured
-  publish steps via `ship-handler`.
+- **Ship (`lead-ship`):** run the release gate, then a `ship-handler` release
+  sublead that stops at the Final Gate and publishes once approved.
 - **Other lead skills:** `lead-tune` (workflow tuning), `lead-mockup`
   (visual/interactive mockups), `lead-bootstrap` (project setup and template
   migration), `lead-revive` (inline post-compaction recovery),
@@ -40,6 +40,7 @@ ticket-scoped execution to spawned playbooks:
 - **Playbook profile (`workflow.profile`):** `direct` (default, base lead
   playbooks) or `orchestrate` (routes through sub-leads on hosts verified for
   nested subagent spawn; inspect `config.list`).
+- **Hiring hosted peers:** see the workflow manual's `Hiring hosted peers` rules (`session.request_hire`, `session.roster`).
 
 ## Permissions and Child Authority
 
@@ -109,3 +110,12 @@ Before claiming a capability is missing or unsupported, check live discovery:
 - `project_tree`: project document map and active ticket inventory.
 - `playbook.read`, `convention.read`, and `infra.read`: inspect bundled
   procedures, conventions, and guide topics on demand.
+
+### Bootstrap template access
+
+Hosted leads receive the exact shipped `AGENTS.template.md` and `WORKFLOW.md`
+appended to `/lead-bootstrap` and `playbook.read(name: "lead-bootstrap")`.
+Leads and delegated subagents can read each source independently through
+`infra.read(name: "lead-bootstrap-agents-template")` and
+`infra.read(name: "lead-bootstrap-workflow")`.
+Local `skills/lead-bootstrap/` files are the standalone fallback when MCP is unavailable.

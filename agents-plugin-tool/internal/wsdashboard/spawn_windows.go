@@ -30,9 +30,14 @@ func startDetached(exe string, args []string, dir string) (*exec.Cmd, error) {
 }
 
 func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*exec.Cmd, error) {
+	return startDetachedWithEnvironment(exe, args, dir, stdin, stdout, mode, nil)
+}
+
+func startDetachedWithEnvironment(exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode, env []string) (*exec.Cmd, error) {
 	start := func(flags uint32) (*exec.Cmd, error) {
 		cmd := exec.Command(exe, args...)
 		cmd.Dir = dir
+		cmd.Env = env
 		if stdin != nil {
 			cmd.Stdin = stdin
 		}

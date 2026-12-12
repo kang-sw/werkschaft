@@ -18,6 +18,53 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const report = [];
 const note = (k, v) => { report.push(k + ' = ' + v); console.log('MEASURE ' + k + ' = ' + v); };
 
+
+async function chooseTheme(page, view, theme) {
+  // Use the shipped preference: media colorScheme does not select the app theme.
+  const openedRail = !await page.locator('#gear').isVisible();
+  if (openedRail) await page.locator('#railbtn').click();
+  await page.locator('#gear').click();
+  await page.locator(`#gmenu [data-theme-set="${theme}"]`).click();
+  await page.locator(`html[data-theme="${theme}"]`).waitFor();
+  await view.locator(`html[data-theme="${theme}"]`).waitFor();
+  await page.keyboard.press('Escape');
+  if (openedRail) {
+    await page.keyboard.press('Escape');
+    await page.locator('html:not(.rail-open)').waitFor();
+  }
+  page.hudCaptureTheme = theme;
+}
+
+async function assertTheme(page, view, name) {
+  const theme = page.hudCaptureTheme;
+  assert.ok(theme === 'light' || theme === 'dark', 'capture theme was selected through the gear menu');
+  const palette = theme === 'light' ? ['#f3f3f0', '#ffffff', '#1b1d21'] : ['#141518', '#1e2024', '#e7e7e4'];
+  const sample = () => {
+    const root = document.documentElement, css = getComputedStyle(root);
+    const surfaces = {};
+    for (const selector of ['#rail', '#composer', '.xchip', '.xpeek', '#bgpop', '.bgp-tail']) {
+      const node = [...document.querySelectorAll(selector)].find(n => !n.closest('[hidden]') && n.getClientRects().length);
+      if (node) {
+        const style = getComputedStyle(node);
+        surfaces[selector] = { background: style.backgroundColor, color: style.color };
+      }
+    }
+    return {
+      theme: root.getAttribute('data-theme'),
+      palette: ['--wb-bg', '--wb-card', '--wb-fg'].map(key => css.getPropertyValue(key).trim().toLowerCase()),
+      colorScheme: css.colorScheme,
+      surfaces,
+    };
+  };
+  const shell = await page.evaluate(sample), frame = await view.evaluate(sample);
+  for (const [where, actual] of [['shell', shell], ['frame', frame]]) {
+    assert.equal(actual.theme, theme, name + ' ' + where + ' data-theme');
+    assert.deepEqual(actual.palette, palette, name + ' ' + where + ' computed palette');
+    assert.equal(actual.colorScheme, theme, name + ' ' + where + ' computed color-scheme');
+  }
+  console.log('CAPTURE_THEME ' + JSON.stringify({ name, theme, shell, frame }));
+}
+
 async function openPage(browser, { lang, scheme, width = 1280, reduced = false, filterExecEvent = false, list404 = false }) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === 'ko' ? 'ko-KR' : 'en-US', colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
@@ -66,6 +113,7 @@ async function openPage(browser, { lang, scheme, width = 1280, reduced = false, 
   }
   // Lazy agents stub: its idle fill would redo the faked badges.
   await view.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
+  await chooseTheme(page, view, scheme);
   return { ctx, page, view, errors, requests };
 }
 const chips = view => view.evaluate(() => [...document.querySelectorAll('.xgroup .xchip:not(.xagg), .xgroup .xmore')].filter(n => n.getClientRects().length).map(n => ({ id: n.getAttribute('data-xid'), kind: n.getAttribute('data-xkind'), text: n.textContent, st: n.getAttribute('data-st') })));
@@ -110,6 +158,7 @@ async function metrics(view) {
 }
 async function snap(page, view, name, extra = 0) {
   if (!shots) return;
+  await assertTheme(page, view, name);
   const box = await view.evaluate(() => { const c = document.getElementById('composer').getBoundingClientRect(); return { top: c.top, bottom: c.bottom, right: c.right }; });
   const fb = await (await view.frameElement()).boundingBox();
   const y = Math.max(0, fb.y + box.top - 480 - extra), bottom = Math.min(fb.y + fb.height, fb.y + box.bottom + 14);
@@ -232,8 +281,11 @@ async function run(browser, { lang, scheme, full }) {
 
   // 4. ended states, pinning and the fade timers.
   const t0 = Date.now();
+  // exec_ok keeps 3 s of its 12 s window so a slow delta under load still
+  // renders it; its fade below is awaited, not slept for.
+  const okEndedAt = t0 - 9000;
   const ended = [
-    J('exec_ok', 'make -j8', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 88000, ended_at: t0 - 11200 }),
+    J('exec_ok', 'make -j8', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 88000, ended_at: okEndedAt }),
     J('exec_exit', 'go test ./...', { state: 'exited', exit_code: 2, started_at: t0 - 130000, ended_at: t0 - 44000 }),
     J('exec_stopped', 'python3 -m http.server', { state: 'stopped', async: true, stopped_by_user: true, stop_notice: 'sent', started_at: t0 - 410000, ended_at: t0 - 63000 }),
     J('exec_lost', 'tail -f daemon.log', { state: 'lost', started_at: t0 - 3200000, ended_at: t0 - 1800000 }),
@@ -242,7 +294,9 @@ async function run(browser, { lang, scheme, full }) {
     J('exec_just', 'cargo build', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 20000, ended_at: t0 - 2000 }),
   ];
   await setJobs(view, ended);
-  await view.waitForSelector('.xgroup:not([hidden]) .xchip');
+  // The previous set's chips already match a generic chip selector: wait for
+  // a chip only this set has, so the assertions read the applied update.
+  await view.waitForSelector('.xgroup:not([hidden]) .xchip[data-xid="exec_exit"]');
   await fakeBadges(view, { ib: false, sub: '', bg: '' });
   await sleep(200);
   let c2 = await chips(view);
@@ -254,7 +308,9 @@ async function run(browser, { lang, scheme, full }) {
   assert.ok(ids.indexOf('exec_just') >= 0 && ids.indexOf('exec_just') < ids.indexOf('exec_run'), 'an ok job that just ended is pinned ahead of the running job: ' + ids);
   const okVisible = ids.includes('exec_ok');
   assert.ok(okVisible, 'an ok job inside its 12 s window is still shown at load: ' + ids);
-  await sleep(1100);
+  await view.waitForFunction(() => ![...document.querySelectorAll('.xgroup .xchip:not(.xagg)')]
+    .some(n => n.getAttribute('data-xid') === 'exec_ok' && n.getClientRects().length));
+  assert.ok(Date.now() - okEndedAt >= 12000 - 250, 'an ok job does not fade before 12 s: ' + (Date.now() - okEndedAt) + ' ms');
   ids = (await chips(view)).filter(x => x.id).map(x => x.id);
   assert.ok(!ids.includes('exec_ok'), 'an ok job fades 12 s after it ended: ' + ids);
   const states = await view.evaluate(() => Object.fromEntries([...document.querySelectorAll('.xchip[data-xid]')].map(n => [n.getAttribute('data-xid'), n.textContent])));
@@ -561,33 +617,33 @@ async function run(browser, { lang, scheme, full }) {
       await ctx.close();
     }
     // the list read answers 404 (what a LAN viewer gets from the localhost-only route): the page asked
-    // exactly once, mounted no HUD, and never asks again this load.
+    // /changes once then /jobs once, mounts no HUD, and never asks again this load.
     {
       await post('/jobs', [J('exec_lan', 'sleep 100')]);
       const { ctx, view, errors, requests } = await openPage(browser, { lang: 'en', scheme: 'light', list404: true });
       await sleep(1500);
       assert.equal(await hudShown(view), false, '404 on the list: no HUD');
-      assert.deepEqual(requests, ['GET /s/livesession/exec/jobs'], '404 on the list: asked once: ' + requests);
+      assert.deepEqual(requests, ['GET /s/livesession/exec/changes', 'GET /s/livesession/exec/jobs'], '404 on the list: one sequential probe and fallback: ' + requests);
       assert.deepEqual(errors.filter(e => e.startsWith('pageerror')), []);
       await post('/bump');
       await post('/bump');
       await sleep(600);
-      assert.equal(requests.length, 1, '404 on the list: later events are not read: ' + requests);
+      assert.equal(requests.length, 2, '404 on the list: later events are not read: ' + requests);
       await ctx.close();
     }
     // the service is unbound (a lead that closed): the daemon still announces its revision on connect, the
-    // route answers 404 for the missing service, and the page asks exactly once, mounts nothing, asks no more.
+    // routes answer 404 for the missing service: one /changes probe, one /jobs fallback, no more requests.
     {
       await post('/set', { unbind: true });
       const { ctx, view, errors, requests } = await openPage(browser, { lang: 'en', scheme: 'light' });
       await sleep(1500);
       assert.equal(await hudShown(view), false, 'unbound service: no HUD');
-      assert.deepEqual(requests, ['GET /s/livesession/exec/jobs'], 'unbound service: asked once: ' + requests);
+      assert.deepEqual(requests, ['GET /s/livesession/exec/changes', 'GET /s/livesession/exec/jobs'], 'unbound service: one sequential probe and fallback: ' + requests);
       assert.deepEqual(errors.filter(e => e.startsWith('pageerror')), []);
       await post('/bump');
       await post('/bump');
       await sleep(600);
-      assert.equal(requests.length, 1, 'unbound service: later events are not read: ' + requests);
+      assert.equal(requests.length, 2, 'unbound service: later events are not read: ' + requests);
       await ctx.close();
       await post('/set', { bind: true });
     }

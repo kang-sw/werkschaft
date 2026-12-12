@@ -38,7 +38,7 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 	}
 	dir := t.TempDir()
 	opts := core.EnsureOptions{CacheDir: dir, Executable: identity}
-	first := newDashboardHoldersWithCore(dir, io.Discard, &hostedExecLink{}, opts)
+	first := newDashboardHolders(dir, io.Discard, &hostedExecLink{}, identity)
 	events := &cutoverEvents{byID: map[string][]wsholder.Event{}}
 	first.AddSink(events)
 	t.Cleanup(first.Close)
@@ -94,14 +94,66 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 	second := newDashboardHoldersWithCore(dir, io.Discard, &hostedExecLink{}, opts)
 	second.AddSink(events)
 	t.Cleanup(func() {
+		defer second.Close()
 		result, release := second.StopAllFenced()
 		release()
-		second.Close()
+		pending := []string{}
+		for _, survivor := range result.Remaining {
+			if strings.HasPrefix(survivor.Error, "cleanup_pending:") {
+				pending = append(pending, survivor.ID)
+			}
+		}
+		if len(pending) > 0 {
+			// Stop may return while Core is still draining the child. Observe
+			// its exit without issuing another blocking stop inside the predicate.
+			wstestutil.WaitFor(t, 10*time.Second, "cleanup_pending holders exit", func() (bool, string) {
+				for _, id := range pending {
+					exited := false
+					for _, event := range events.snapshot(id) {
+						if event.Event == "exit" {
+							exited = true
+							break
+						}
+					}
+					if !exited {
+						return false, "waiting for exit: " + id
+					}
+				}
+				return true, "all pending holders exited"
+			})
+			result, release = second.StopAllFenced()
+			release()
+		}
 		if len(result.Remaining) > 0 {
 			t.Errorf("remaining children: %+v", result.Remaining)
 		}
 	})
 	second.Scan()
+	// Reopen/new launches must reuse both explicitly supplied image generations.
+	for _, kind := range []string{"core", "pty"} {
+		var id string
+		var err error
+		if kind == "core" {
+			id, err = second.LaunchWith(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)})
+		} else {
+			id, err = second.Launch([]byte(`{"kind":"terminal"}`))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: dir, Kind: kind})
+		want := coreRecords[0].Record
+		if kind == "pty" {
+			want = ptyRecords[0].Record
+		}
+		if err != nil || len(records) != 1 || records[0].Record.ID != want.ID || records[0].Record.BinaryHash != identity.Hash {
+			t.Fatalf("reopen %s generation: %+v %v", kind, records, err)
+		}
+		if err := second.Stop(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	for _, id := range ids {
 		found := false
 		for _, info := range second.List().Holders {

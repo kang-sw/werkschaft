@@ -820,6 +820,23 @@
   gap: 12px;
   flex-wrap: wrap;
 }
+.tier-head-top > .tier-reload-models {
+  flex: 0 0 auto;
+  margin-left: auto;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tier-head-top > .tier-reload-models:hover:not(:disabled) { background: var(--wb-wash); color: var(--wb-fg); }
+.tier-head-top > .tier-reload-models:disabled { opacity: .4; cursor: not-allowed; }
+.tier-head-top > .tier-reload-models:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .tier-htabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

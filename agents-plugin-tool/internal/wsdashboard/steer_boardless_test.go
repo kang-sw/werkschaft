@@ -42,6 +42,7 @@ func TestSteerBoardlessAndPlainEntries(t *testing.T) {
 				// is deliberately unopened, so its incarnation gate rejects too.
 				source: agentSessions{inner: incarnationSource{folder: wswhiteboard.FolderStore{Dir: filepath.Join(root, "unopened")}}},
 			}
+			d.index.publishRowsForTest()
 			dir := sessionInbox(root, reg.ReplyID)
 			entry := wsinbox.Entry{Parts: []string{"held text"}}
 			if tc.chip {

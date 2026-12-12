@@ -197,9 +197,11 @@ test('health retains replacement metadata and shutdown authenticates daemon-only
   const daemon = await ep.discoverAt(root, io);
   assert.equal(daemon.buildTime, 1700000000123);
   assert.equal(daemon.contentHash, 'a'.repeat(64));
-  await daemon.shutdown();
+  await daemon.shutdown({ callerVersion: '0.55.7', intent: 'pre-update-drain' });
   const shutdown = state.seen.find(r => r.url === '/shutdown');
   assert.equal(shutdown.method, 'POST');
+  assert.equal(shutdown.headers['x-ws-caller-version'], '0.55.7');
+  assert.equal(shutdown.headers['x-ws-shutdown-intent'], 'pre-update-drain');
   assert.equal(shutdown.headers.authorization, `Bearer ${state.token}`);
   assert.equal(state.seen.some(r => r.url === '/shutdown/all'), false);
 });
@@ -222,4 +224,61 @@ test('hung health is aborted by the two-second pre-drain budget', async t => {
   await ready;
   controller.abort(new Error('health timed out'));
   await rejected;
+});
+
+test('shutdown reports policy refusal and full stop sends no version metadata', async t => {
+  const { root, state, io } = await dashboard(t, {
+    route(req, send) {
+      if (req.url === '/shutdown') { send(409, { error: 'newer_daemon_running' }); return true; }
+      if (req.url === '/shutdown/all') { send(202, { shutting_down: true, remaining: [] }); return true; }
+    },
+  });
+  const daemon = await ep.discoverAt(root, io);
+  await assert.rejects(daemon.shutdown({ callerVersion: '0.55.7', intent: 'pre-update-drain' }), /shutdown was refused/);
+  assert.deepEqual(await daemon.fullStop(), { kind: 'stopped' });
+  const fullStop = state.seen.find(r => r.url === '/shutdown/all');
+  assert.equal(fullStop.headers['x-ws-caller-version'], undefined);
+  assert.equal(fullStop.headers['x-ws-shutdown-intent'], undefined);
+});
+
+test('runtime service uses endpoint bearer, preserves results, and only falls back on 404/405', async (t) => {
+  const body = { channel: 'canary', into: '/updates', shell_api: 1, manifest_url: 'https://example.com/feed' };
+  let status = 200, result = { status: 'up-to-date', version: '0.55.1' };
+  const s = await dashboard(t, { route: (req, send) => {
+    if (req.url !== '/api/runtime/fetch') return false;
+    send(status, result); return true;
+  } });
+  const daemon = await ep.discoverAt(s.root, s.io);
+  assert.deepEqual(await daemon.runtimeFetch(body), result);
+  const sent = s.state.seen.at(-1);
+  assert.equal(sent.method, 'POST');
+  assert.equal(sent.headers.authorization, `Bearer ${s.state.token}`);
+  assert.equal(sent.headers.origin, undefined);
+  assert.deepEqual(JSON.parse(sent.body), body);
+  result = { status: 'error', error: 'signature rejected' };
+  assert.deepEqual(await daemon.runtimeFetch(body), result);
+  for (status of [404, 405]) assert.equal(await daemon.runtimeFetch(body), null);
+  for (status of [401, 403, 500]) await assert.rejects(daemon.runtimeFetch(body), /service refused/);
+  status = 200; result = { status: 'unexpected' };
+  await assert.rejects(daemon.runtimeFetch(body), /Invalid runtime update service/);
+});
+
+test('runtime service falls back for refused connection, missing or changed endpoint; timeout stays terminal', async (t) => {
+  const s = await dashboard(t);
+  let failure = new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'ECONNREFUSED' }) });
+  let signal;
+  const io = { ...s.io, fetch: async (url, options) => {
+    if (new URL(url).pathname !== '/api/runtime/fetch') return s.io.fetch(url, options);
+    signal = options.signal;
+    throw failure;
+  } };
+  const daemon = await ep.discoverAt(s.root, io);
+  assert.equal(await daemon.runtimeFetch({}), null);
+  assert.ok(signal instanceof AbortSignal);
+  failure = Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+  await assert.rejects(daemon.runtimeFetch({}), /service request failed/);
+  s.record({ pid: s.state.pid + 1 });
+  assert.equal(await daemon.runtimeFetch({}), null);
+  fs.unlinkSync(path.join(s.root, 'dashboard', 'endpoint.json'));
+  assert.equal(await daemon.runtimeFetch({}), null);
 });

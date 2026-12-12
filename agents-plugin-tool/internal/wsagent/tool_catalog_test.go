@@ -27,7 +27,8 @@ func TestWorkerToolCatalogComposeAndSpawn(t *testing.T) {
 	}
 	for _, degraded := range []bool{false, true} {
 		t.Run(map[bool]string{false: "normal", true: "degraded"}[degraded], func(t *testing.T) {
-			h := newHarness(t, map[string]string{"chat": chatProfile})
+			// Catalog composition requires the profile to expose its executor.
+			h := newHarness(t, map[string]string{"chat": strings.Replace(chatProfile, `"tools":["Read"]`, `"tools":["Read"],"ws_tools":["do","doc","git.status"]`, 1)})
 			var mu sync.Mutex
 			var log bytes.Buffer
 			h.config.Log = &workerNotesLogWriter{mu: &mu, buf: &log}

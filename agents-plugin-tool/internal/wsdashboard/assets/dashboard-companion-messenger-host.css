@@ -4,10 +4,9 @@
    (dashboard-companion-messenger-host.js): the messenger level's whole entry
    and the avatar stage's fallback. data-place picks where it rides:
    rail  - a ~58px footer inside #rail-companion-slot, icon aligned left with a
-           hover-revealed settings gear beside it;
-   top   - top-right under the topbar when no persistent rail is visible,
-           clear of the rail
-           hamburger (top-left) and the full-width composer (bottom). */
+           hover-revealed settings gear and remote control beside it;
+   float - draggable 44px button positioned in shell coordinates (auxiliary
+           controls stay hidden). */
 .ws-companion-entry {
   position: fixed;
   z-index: calc(var(--z-popovers, 60) - 2);
@@ -18,9 +17,9 @@
 }
 .ws-companion-entry[data-place="hidden"],
 .ws-companion-entry[data-place="hidden"] .ws-companion-narrow-entry { display: none; }
-.ws-companion-entry[data-place="top"] {
-  top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + 8px + env(safe-area-inset-top));
-  right: max(12px, env(safe-area-inset-right));
+.ws-companion-entry[data-place="float"] {
+  left: max(12px, env(safe-area-inset-left));
+  bottom: calc(var(--botbar-h, 26px) + 10px + env(safe-area-inset-bottom));
 }
 /* The rail footer: the slot stands --companion-slot (58px) tall at the rail's
    foot; a card-toned fade lets scrolled rows pass behind the icon. */
@@ -34,7 +33,23 @@
   bottom: 8px;
   z-index: auto;
 }
-.ws-companion-entry[data-place="top"] .ws-companion-entry-gear { display: none; }
+.ws-companion-entry[data-place="float"] .ws-companion-entry-gear { display: none; }
+.ws-companion-entry[data-place="float"] .ws-companion-narrow-entry {
+  cursor: grab;
+  touch-action: none;
+}
+.ws-companion-entry[data-place="float"][data-dragging="1"] .ws-companion-narrow-entry {
+  cursor: grabbing;
+  transition: none;
+  transform: none;
+}
+:root[data-companion-dragging] {
+  user-select: none;
+}
+:root[data-companion-dragging] .frames,
+:root[data-companion-dragging] .ws-cm-frame {
+  pointer-events: none !important;
+}
 
 /* The 44px circular Material Blue icon. */
 .ws-companion-narrow-entry {
@@ -87,8 +102,8 @@
   box-sizing: border-box;
 }
 
-/* Hover/focus label pill: above the icon (left-aligned so the rail edge never
-   clips it), below and right-aligned at the top-right place. */
+/* Hover/focus label pill: adapts to the launcher's edge in float mode and
+   stays above and left-aligned inside the rail footer. */
 .ws-companion-fab-tip {
   position: absolute;
   left: 0;
@@ -104,11 +119,16 @@
   pointer-events: none;
   transition: opacity .12s ease;
 }
-.ws-companion-entry[data-place="top"] .ws-companion-fab-tip {
-  left: auto;
-  right: 0;
+.ws-companion-entry[data-place="float"][data-tip-y="below"] .ws-companion-fab-tip {
   bottom: auto;
   top: calc(100% + 7px);
+}
+.ws-companion-entry[data-place="float"][data-tip-x="right"] .ws-companion-fab-tip {
+  left: auto;
+  right: 0;
+}
+.ws-companion-entry[data-place="float"][data-dragging="1"] .ws-companion-fab-tip {
+  opacity: 0;
 }
 .ws-companion-narrow-entry:is(:hover, :focus-visible) .ws-companion-fab-tip { opacity: 1; }
 

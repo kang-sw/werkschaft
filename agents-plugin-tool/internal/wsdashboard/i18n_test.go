@@ -210,12 +210,12 @@ func TestEntryCacheKeepsLanguagesApart(t *testing.T) {
 	url := f.base + "/s/livesession?frame=1"
 	for i, lang := range []string{"ko", "en", "ko", "en"} {
 		_, body := getLang(t, url, lang, "")
-		en, ko := `<span class="src wb">whiteboard</span>`, `<span class="src wb">화이트보드</span>`
+		en, ko := `<span class="src">terminal</span>`, `<span class="src">터미널</span>`
 		want, not := en, ko
 		if lang == "ko" {
 			want, not = ko, en
 		}
-		// The board-origin user entry is in the entries region, rendered
+		// The terminal-origin user entry is in the entries region, rendered
 		// through the cache.
 		entries := body[strings.Index(body, `data-region="entries"`):]
 		entries = entries[:strings.Index(entries, `data-region="convlive"`)]
@@ -254,7 +254,7 @@ func TestStreamAndHistoryFollowTheCookie(t *testing.T) {
 	if err := json.Unmarshal([]byte(hist), &answer); err != nil {
 		t.Fatalf("history: %v: %s", err, hist)
 	}
-	if !strings.Contains(answer.HTML, "화이트보드") || strings.Contains(answer.HTML, ">whiteboard<") {
+	if !strings.Contains(answer.HTML, "터미널") || strings.Contains(answer.HTML, ">terminal<") {
 		t.Fatalf("history entries are not Korean: %.300s", answer.HTML)
 	}
 }

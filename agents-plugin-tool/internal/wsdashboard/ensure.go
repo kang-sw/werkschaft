@@ -231,6 +231,9 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 				}
 				if opts.SpawnBeforeShutdown {
 					if err := replaceWithPreparedSuccessor(ctx, client, opts, previous, info, intent, logw); err != nil {
+						if errors.Is(err, ErrShutdownRefusedNewer) {
+							return OutcomeRunning, nil
+						}
 						return OutcomeUnavailable, err
 					}
 					if !waitForSuccessor(ctx, client, opts, previous.Token, true, logw, true) {
@@ -238,8 +241,12 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 					}
 					return OutcomeReplaced, nil
 				}
-				if err := RequestShutdown(ctx, client, previous); err != nil {
-					fmt.Fprintf(logw, "dashboard: older daemon %s refused shutdown: %v\n", info.Version, err)
+				if err := RequestShutdown(ctx, client, previous, shutdownMetadata(opts, intent)); err != nil {
+					if errors.Is(err, ErrShutdownRefusedNewer) {
+						fmt.Fprintf(logw, "dashboard: newer daemon remains running: %v\n", err)
+					} else {
+						fmt.Fprintf(logw, "dashboard: older daemon %s refused shutdown: %v\n", info.Version, err)
+					}
 					return OutcomeRunning, nil
 				}
 				fmt.Fprintf(logw, "dashboard: replacing daemon %s (lan %v, build %d) with %s (lan %v, build %d)\n", info.Version, info.LAN, info.BuildTime, opts.Version, opts.LAN, opts.BuildTime)
@@ -310,7 +317,11 @@ func replaceWithPreparedSuccessor(ctx context.Context, client *http.Client, opts
 		return errors.New("dashboard: predecessor endpoint changed before drain")
 	}
 	fmt.Fprintf(logw, "dashboard: successor %s preflight admitted; requesting shutdown of daemon %s\n", opts.Version, health.Version)
-	if err := RequestShutdown(ctx, client, current); err != nil {
+	if err := RequestShutdown(ctx, client, current, shutdownMetadata(opts, intent)); err != nil {
+		if errors.Is(err, ErrShutdownRefusedNewer) {
+			fmt.Fprintf(logw, "dashboard: newer daemon remains running; successor admission withheld: %v\n", err)
+			return err
+		}
 		return fmt.Errorf("dashboard: authenticated drain uncertain: %w", err)
 	}
 	allowed = true

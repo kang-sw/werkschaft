@@ -19,17 +19,17 @@ type lockPlatformHint struct {
 	CacheRoot string `json:"CacheRoot,omitempty"`
 }
 
-func lockPlatformFile(p wslockremote.Profile) string {
-	root, err := os.UserCacheDir()
+func lockPlatformFile(p wslockremote.Profile, rts ...*lockRuntime) string {
+	root, err := selectLockRuntime(rts...).userCache()
 	if err != nil {
 		return ""
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", p.Host, p.User, p.Port))))
 	return filepath.Join(root, "werkschaft", "ws-mcp", "hosts", key+".json")
 }
-func lockReadPlatform(p wslockremote.Profile) lockPlatformHint {
+func lockReadPlatform(p wslockremote.Profile, rts ...*lockRuntime) lockPlatformHint {
 	var h lockPlatformHint
-	b, err := lockReadFile(lockPlatformFile(p), 4096)
+	b, err := lockReadFile(lockPlatformFile(p, rts...), 4096)
 	if err != nil {
 		return h
 	}
@@ -44,8 +44,8 @@ func lockReadPlatform(p wslockremote.Profile) lockPlatformHint {
 	}
 	return h
 }
-func lockWritePlatform(p wslockremote.Profile, h lockPlatformHint) {
-	path := lockPlatformFile(p)
+func lockWritePlatform(p wslockremote.Profile, h lockPlatformHint, rts ...*lockRuntime) {
+	path := lockPlatformFile(p, rts...)
 	if path == "" {
 		return
 	}
@@ -75,11 +75,11 @@ func lockCachePathForPlatform(h lockPlatformHint) string {
 	}
 	return lockCachePath(h.OS)
 }
-func prepareLockRemoteAttemptBinary(p wslockremote.Profile, remote *lockRemoteOptions) (needsBootstrap bool) {
+func prepareLockRemoteAttemptBinary(p wslockremote.Profile, remote *lockRemoteOptions, rts ...*lockRuntime) (needsBootstrap bool) {
 	if p.RemoteBinPath != "" {
 		return false
 	}
-	cached := lockReadPlatform(p)
+	cached := lockReadPlatform(p, rts...)
 	if p.OSHint != "" && cached.OS != p.OSHint {
 		cached = lockPlatformHint{OS: p.OSHint}
 	}

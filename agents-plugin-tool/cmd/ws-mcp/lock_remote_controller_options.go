@@ -62,7 +62,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		return wslockremote.Profile{}, s, err
 	}
 	opts.Remote.FetchDest = wslockremote.NormalizeFetchDest(opts.Remote.FetchDest)
-	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+	raw, ok := wsconfig.GlobalOverride(opts.lockRuntime().configOptions(), wslockremote.ProfilesConfigKey)
 	if !ok {
 		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
 	}
@@ -106,11 +106,11 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		if worktree == "" {
 			worktree = "."
 		}
-		abs, e := filepath.Abs(worktree)
+		abs, e := opts.lockRuntime().abs(worktree)
 		if e != nil {
 			return p, s, e
 		}
-		opts.Remote.Project = defaultLockRemoteProject(abs)
+		opts.Remote.Project = defaultLockRemoteProject(abs, opts.lockRuntime())
 	}
 	project := wslockremote.SafeSegment(opts.Remote.Project)
 	if project == "" {
@@ -122,7 +122,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if opts.Remote.Worktree == "" {
 		opts.Remote.Worktree = "."
 	}
-	opts.Remote.Worktree, err = filepath.Abs(opts.Remote.Worktree)
+	opts.Remote.Worktree, err = opts.lockRuntime().abs(opts.Remote.Worktree)
 	if err != nil {
 		return p, s, err
 	}
@@ -226,7 +226,12 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 				break
 			}
 		}
-		excludes, err = wsconfig.LockSyncExcludes(wsconfig.Options{RepoRoot: root, ProjectRoot: root}, p.SyncExcludes)
+		excludes, err = wsconfig.LockSyncExcludes(func() wsconfig.Options {
+			o := opts.lockRuntime().configOptions()
+			o.RepoRoot = root
+			o.ProjectRoot = root
+			return o
+		}(), p.SyncExcludes)
 		if err != nil {
 			return p, s, err
 		}
@@ -253,7 +258,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if !opts.Remote.Probe {
 		environ := opts.Env
 		if environ == nil {
-			environ = os.Environ()
+			environ = opts.lockRuntime().Env
 		}
 		raw := ""
 		for _, v := range environ {
@@ -318,22 +323,16 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 }
 
 func validateLockRemoteStartFrame(s wslockremote.Control) error {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return fmt.Errorf("marshal remote start: %w", err)
-	}
-	if len(raw) > wslockremote.MaxFramePayload {
-		return fmt.Errorf("remote start payload (%d bytes) exceeds max frame size (%d bytes)", len(raw), wslockremote.MaxFramePayload)
-	}
-	return nil
+	return wslockremote.ValidateStartFrame(s)
 }
 
 // defaultLockRemoteProject derives the implicit remote project the same way
 // ws/exec.locked does: the git common-root basename, so linked worktrees of a
 // repository share its remote cache. A folder Git does not recognize as a
 // repository falls back to the worktree's own basename.
-func defaultLockRemoteProject(absWorktree string) string {
-	if _, project, _, err := wsstate.NewManager(wsstate.Options{}).Resolve(absWorktree); err == nil && project.RepoBasename != "" {
+func defaultLockRemoteProject(absWorktree string, rts ...*lockRuntime) string {
+	rt := selectLockRuntime(rts...)
+	if _, project, _, err := wsstate.NewManager(wsstate.Options{Env: rt.Env, CacheHome: rt.cacheHome()}).Resolve(absWorktree); err == nil && project.RepoBasename != "" {
 		return project.RepoBasename
 	}
 	return filepath.Base(absWorktree)

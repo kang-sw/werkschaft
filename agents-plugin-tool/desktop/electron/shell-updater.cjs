@@ -310,7 +310,8 @@ class ShellUpdater extends EventEmitter {
       const daemon = await this.discoverDaemon();
       const order = daemon ? comparePrecedence(daemon.version, version) : null;
       if (!daemon || order > 0) return;
-      await daemon.shutdown();
+      // Drain on behalf of the offered successor, which may be newer than this shell.
+      await daemon.shutdown({ callerVersion: version, intent: 'pre-update-drain' });
       await daemon.waitStopped(45000);
     } catch (error) {
       this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');

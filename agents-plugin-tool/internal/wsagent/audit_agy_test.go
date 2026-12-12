@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -493,6 +494,7 @@ func TestAgyInferredCompactionCut(t *testing.T) {
 
 	t.Run("usage_drop", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		setNativeLeadCompaction(t, h)
 		sink := &memSink{}
 		h.opts.AuditSink = sink
 		h.startAt("http://127.0.0.1:1")
@@ -546,6 +548,11 @@ func TestAgyInferredCompactionCut(t *testing.T) {
 
 	t.Run("command_end", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+		if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendAgy, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		NotifyCompactionConfigChanged()
 		auditRoot := t.TempDir()
 		sink := openStoreSink(t, auditRoot)
 		h.opts.AuditSink = sink

@@ -5,8 +5,9 @@ import (
 )
 
 type choiceRefresh struct {
-	done  chan struct{}
-	dirty bool
+	done   chan struct{}
+	dirty  bool
+	forced bool
 }
 
 // RefreshChoices invalidates and warms one harness after an explicit account or
@@ -14,44 +15,69 @@ type choiceRefresh struct {
 // account-change event when it returns. Concurrent refreshes share the listing;
 // a change arriving during that listing schedules one follow-up with fresh state.
 func (s *Support) RefreshChoices(harness string) {
+	_ = s.refreshChoices(context.Background(), harness, false)
+}
+
+func (s *Support) refreshChoices(ctx context.Context, harness string, forced bool) error {
 	if s == nil || s.opts.Runner == nil {
-		return
+		return nil
 	}
-	if harness == "" {
+	if harness == "" && !forced {
 		for name := range s.opts.Runner.opts.Backends {
-			s.RefreshChoices(name)
+			if err := s.refreshChoices(ctx, name, forced); err != nil {
+				return err
+			}
 		}
-		return
+		return nil
 	}
 	s.refreshMu.Lock()
-	if active := s.refresh[harness]; active != nil {
-		active.dirty = true
-		s.refreshMu.Unlock()
-		<-active.done
-		return
-	}
-	if s.refresh == nil {
-		s.refresh = map[string]*choiceRefresh{}
-	}
-	active := &choiceRefresh{done: make(chan struct{})}
-	s.refresh[harness] = active
-	s.refreshMu.Unlock()
-	for {
-		s.refreshHarnessChoices(harness)
-		s.refreshMu.Lock()
-		if active.dirty {
-			active.dirty = false
-			s.refreshMu.Unlock()
-			continue
+	active := s.refresh[harness]
+	if active != nil {
+		if !forced || !active.forced {
+			active.dirty = true
 		}
-		delete(s.refresh, harness)
-		close(active.done)
-		s.refreshMu.Unlock()
-		return
+		active.forced = active.forced || forced
+	} else {
+		if s.refresh == nil {
+			s.refresh = map[string]*choiceRefresh{}
+		}
+		active = &choiceRefresh{done: make(chan struct{}), forced: forced}
+		s.refresh[harness] = active
+		go func() {
+			for {
+				s.refreshMu.Lock()
+				force := active.forced
+				s.refreshMu.Unlock()
+				if harness == "" {
+					for name := range s.opts.Runner.opts.Backends {
+						_ = s.refreshChoices(context.Background(), name, force)
+					}
+				} else {
+					s.refreshHarnessChoices(harness, force)
+				}
+				s.refreshMu.Lock()
+				if active.dirty {
+					active.dirty = false
+					s.refreshMu.Unlock()
+					continue
+				}
+				delete(s.refresh, harness)
+				close(active.done)
+				s.refreshMu.Unlock()
+				return
+			}
+		}()
+	}
+	s.refreshMu.Unlock()
+	select {
+	case <-active.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
-func (s *Support) refreshHarnessChoices(harness string) {
+func (s *Support) refreshHarnessChoices(harness string, forced bool) {
 	reg, ok := s.opts.Runner.opts.Backends[harness]
 	if !ok {
 		return
@@ -75,5 +101,8 @@ func (s *Support) refreshHarnessChoices(harness string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), choicesTimeout)
 	defer cancel()
+	if forced {
+		ctx = withBypassCodexDiskCache(ctx)
+	}
 	s.harnessChoices(ctx, harness, reg.Backend, cl, true)
 }

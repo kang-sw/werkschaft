@@ -23,7 +23,7 @@ func fsRead(path string, offset, limit int) (string, error) {
 	if limit > fsReadMaxLines {
 		limit = fsReadMaxLines
 	}
-	protection := wsdashboard.NewProviderCredentialProtection()
+	protection := wsdashboard.NewFileCredentialProtection()
 	if err := protection.CheckPath(path); err != nil {
 		return "", err
 	}

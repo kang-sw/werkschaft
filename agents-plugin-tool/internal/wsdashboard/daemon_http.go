@@ -59,6 +59,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(wscred.TokenRoutePath, d.handleProviderToken)
 	mux.HandleFunc(credentialChangePath, d.handleProviderChange)
 	mux.HandleFunc(EndpointChangePath, d.handleEndpointChange)
+	mux.HandleFunc(RuntimeFetchPath, d.handleRuntimeFetch)
 	mux.HandleFunc(MetaAgentRecordPath, d.handleMetaAgentRecord)
 	mux.HandleFunc(MetaHostedDescendantPath, d.handleMetaHostedDescendant)
 	mux.HandleFunc(MetaUnregisterCheckPath, d.handleMetaUnregisterCheck)
@@ -86,6 +87,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(frontendDumpRoute, d.handleFrontendDump)
 	mux.HandleFunc("/api/release-notes", d.handleReleaseNotes)
 	mux.HandleFunc("/api/conv/search", d.handleConvSearchHTTP)
+	mux.HandleFunc("/api/config/harness-instructions", d.handleHarnessInstructions)
 	mux.HandleFunc("/api/config/snapshot", d.handleConfigSnapshot)
 	mux.HandleFunc("/api/config/transfer/", d.handleConfigTransfer)
 	mux.HandleFunc("/api/weather/state", d.handleWeatherState)
@@ -156,6 +158,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(SelfMetricsPath, d.handleSelfMetrics)
 	mux.HandleFunc("/api/locks/fence", d.handleLocks)
 	mux.HandleFunc("/api/locks/cancel", d.handleLocks)
+	mux.HandleFunc(claudeImportRoute, d.handleClaudeImport)
 	mux.HandleFunc(ephemeralCallsRoute, d.handleEphemeralCalls)
 	mux.HandleFunc(ephemeralCallsRoute+"/", d.handleEphemeralCalls)
 	if d.pprof {
@@ -286,6 +289,9 @@ func (d *Daemon) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	}
 	if !d.endpointBearer(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !d.allowShutdown(w, r) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"shutting_down": true})

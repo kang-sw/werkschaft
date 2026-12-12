@@ -27,6 +27,7 @@ for (const theme of ['dark','light']) {
  await page.addScriptTag({content:read('internal/wsdashboard/assets/confirm.js')});
  await page.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-remote-chat.js')});
  await page.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-remote-toggle.mjs')});
+ await page.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-launcher-classic.mjs')});
  await page.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-companion-messenger-host.js')});
  await page.evaluate(()=>{WsCompanion.stageInternals={tOr:window.wsT};});
  const stageSource=read('internal/wsdashboard/assets/dashboard-companion-stage.js');
@@ -45,7 +46,7 @@ for (const theme of ['dark','light']) {
  await page.evaluate(()=>rcDirectory([{session_reply_id:'brain-a',binding_mode:'remote_bound'}]));assert.equal(await twin.getAttribute('aria-pressed'),'true');
  await page.evaluate(()=>document.dispatchEvent(new CustomEvent('ws-companion-brain-state',{detail:{replyId:''}})));assert.equal(await twin.getAttribute('aria-pressed'),'true');
  id='brain-b';await twin.click();await page.waitForFunction(()=>!document.querySelector('.ws-companion-remote').disabled);assert.deepEqual(writes.at(-1),{rid:'brain-b',mode:'unbound'});
- await page.evaluate(()=>document.dispatchEvent(new CustomEvent('ws-companion-brain-state',{detail:{replyId:'brain-c'}})));await twin.click();await page.locator('dialog .go').click();await page.waitForFunction(()=>!document.querySelector('.ws-companion-remote').disabled);assert.equal(writes.at(-1).rid,'brain-c');
+ id='brain-c';await page.evaluate(()=>document.dispatchEvent(new CustomEvent('ws-companion-brain-state',{detail:{replyId:'brain-c'}})));await twin.click();await page.locator('dialog .go').click();await page.waitForFunction(()=>!document.querySelector('.ws-companion-remote').disabled);assert.equal(writes.at(-1).rid,'brain-c');
  // Hold an OFF response at the handoff boundary, then forward it to the new Brain.
  let entered,release;
  const offEntered=new Promise(resolve=>{entered=resolve;});
@@ -62,9 +63,9 @@ for (const theme of ['dark','light']) {
  const grip=await page.locator('.ws-companion-resize').boundingBox();
  const dr=await dock.boundingBox(),gr=await page.locator('.ws-companion-dock .ws-companion-gear:not(.ws-companion-remote)').boundingBox();assert.ok(dr&&gr&&dr.x>=gr.x+gr.width);assert.ok(grip&&dr.y>=grip.y+grip.height);
  const a=await twin.boundingBox(),g=await page.locator('.ws-companion-entry button.ws-companion-entry-gear:not(.ws-companion-remote)').boundingBox();assert.ok(a&&g&&a.x>=g.x+g.width);
- await page.setViewportSize({width:1000,height:900});await page.waitForFunction(()=>entry.place()==='top');assert.equal(await twin.isVisible(),false);
- await page.setViewportSize({width:1700,height:900});await page.evaluate(()=>document.documentElement.setAttribute('data-rail-collapsed','true'));await page.waitForFunction(()=>entry.place()==='top');assert.equal(await twin.isVisible(),false);
- await page.evaluate(()=>document.documentElement.setAttribute('data-home-rail',''));await page.waitForFunction(()=>entry.place()==='rail');assert.equal(await twin.isVisible(),true);
+ await page.setViewportSize({width:1000,height:900});await page.waitForFunction(()=>entry.place()==='float');assert.equal(await twin.isVisible(),false);assert.equal(await page.locator('.ws-companion-entry button.ws-companion-entry-gear:not(.ws-companion-remote)').isVisible(),false);
+ await page.setViewportSize({width:1700,height:900});await page.evaluate(()=>document.documentElement.setAttribute('data-rail-collapsed','true'));await page.waitForFunction(()=>entry.place()==='float');assert.equal(await twin.isVisible(),false);assert.equal(await page.locator('.ws-companion-entry button.ws-companion-entry-gear:not(.ws-companion-remote)').isVisible(),false);
+ await page.evaluate(()=>document.documentElement.setAttribute('data-home-rail',''));await page.waitForFunction(()=>entry.place()==='rail');assert.equal(await twin.isVisible(),true);assert.equal(await page.locator('.ws-companion-entry button.ws-companion-entry-gear:not(.ws-companion-remote)').isVisible(),true);
  await page.close();
 
  // Reload scenarios with persisted remote_bound Brain and Messenger unopened.
@@ -91,6 +92,7 @@ for (const theme of ['dark','light']) {
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/confirm.js')});
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-remote-chat.js')});
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-remote-toggle.mjs')});
+  await reload.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-launcher-classic.mjs')});
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-companion-messenger-host.js')});
   await reload.evaluate(()=>{WsCompanion.stageInternals={tOr:window.wsT};});
   await reload.addScriptTag({content:stageSource.slice(0,stageSource.indexOf('  function mount(config'))+' C.testCreateStage = createStageDom; })(window.WsCompanion);'});
@@ -112,7 +114,7 @@ for (const theme of ['dark','light']) {
   assert.deepEqual(reloadWrites,[{rid:activeId,mode:'unbound'}]);
   assert.equal(await rt.getAttribute('aria-pressed'),'false');
   assert.equal(await rd.getAttribute('aria-pressed'),'false');
-  assert.equal(brainFetches,mode==='click-before-sse'?1:0);
+  assert.equal(brainFetches,mode==='passive-sse'?0:1);
   await reload.close();
  }
  console.log(theme+': confirmation/cancel/Escape, immediate/forwarded disable, reload hydration, shared directory sync, clear/lazy resolution, handoff, hint, twins and geometry PASS');

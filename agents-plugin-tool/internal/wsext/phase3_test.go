@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -538,7 +537,7 @@ func TestBlobStorePrepareCommitVerifyAbortAndTTLSweep(t *testing.T) {
 }
 
 func TestSupervisorPhase3EndToEndSyncCacheEphemeralAndBlobFetchDedup(t *testing.T) {
-	pyExe, pyPrefix, err := ResolvePython(runtime.GOOS, os.Getenv, exec.LookPath)
+	pyExe, pyPrefix, err := ResolvePython(runtime.GOOS, os.Getenv, nil)
 	if err != nil {
 		t.Skipf("python3 unavailable in test environment: %v", err)
 	}

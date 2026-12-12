@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -49,18 +50,29 @@ func Health(ctx context.Context, client *http.Client, ep Endpoint) (HealthInfo, 
 }
 
 // RequestShutdown asks the daemon ep names to stop, authenticated with the
-// endpoint file's token.
-func RequestShutdown(ctx context.Context, client *http.Client, ep Endpoint) error {
+// endpoint file's token and carrying the caller's version and shutdown intent.
+func RequestShutdown(ctx context.Context, client *http.Client, ep Endpoint, meta ShutdownMetadata) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL(ep, "/shutdown"), nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	if caller := strings.TrimSpace(meta.CallerVersion); caller != "" {
+		req.Header.Set(callerVersionHeader, caller)
+		req.Header.Set(shutdownIntentHeader, string(meta.Intent))
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		var refusal ShutdownRefusal
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&refusal); err == nil && refusal.Code == shutdownNewerCode {
+			return &refusal
+		}
+		return fmt.Errorf("shutdown: status %d", resp.StatusCode)
+	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusAccepted {
 		return fmt.Errorf("shutdown: status %d", resp.StatusCode)

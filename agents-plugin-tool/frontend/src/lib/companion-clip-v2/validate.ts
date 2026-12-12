@@ -41,7 +41,7 @@ const cueForms = new Map<string, CueForm>([
   ["bone", [4, 4, ["dur", "ease"]]],
   ["pose", [1, 1, ["dur", "ease"]]],
   ["hips", [1, 2, ["dur", "ease", "arc", "via", "offset"]]],
-  ["ik", [2, 2, ["dur", "ease", "w", "rot", "rot_of", "aim", "pole", "palm_index", "palm_little", "split", "tip", "solver", "avoid", "arc", "via", "offset"]]],
+  ["ik", [2, 2, ["dur", "ease", "w", "rot", "rot_of", "aim", "pole", "twist_ref", "palm_index", "palm_little", "split", "tip", "solver", "avoid", "arc", "via", "offset"]]],
   ["ik_off", [1, 1, ["dur", "ease"]]],
   ["prop", [2, 2, ["show", "dur", "ease", "pos", "rot", "rot_of", "aim", "offset", "w", "arc", "via"]]],
   ["look", [1, 1, ["dur", "ease", "w"]]],
@@ -429,7 +429,7 @@ class ClipCheck {
   private option(name: string, value: unknown): void {
     switch (name) {
       case "w": case "split": return this.value(value, "Scalar");
-      case "rot": case "arc": case "offset": case "pos": return this.value(value, "Vec3");
+      case "twist_ref": case "rot": case "arc": case "offset": case "pos": return this.value(value, "Vec3");
       case "aim": case "pole": case "via": case "palm_index": case "palm_little": return this.value(value, "Point");
       case "loop":
         if (typeof value !== "boolean") loopBounds(value);

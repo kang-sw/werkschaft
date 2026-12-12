@@ -14,6 +14,13 @@ func (s *Server) connectionSessionKey() string {
 	return s.getenv(wsagent.EnvAgentSessionKey)
 }
 
+// connectionSessionEntry resolves discovery identity without granting hosted authority.
+func (s *Server) connectionSessionEntry() (string, sessionEntry, bool) {
+	key := s.connectionSessionKey()
+	entry, ok := s.lookupSession(key)
+	return key, entry, ok
+}
+
 // codeModeEnabled latches discovery for the connection. Initialization may
 // supply a harness after an early inventory probe; only that transition retries.
 func (s *Server) codeModeEnabled() bool {
@@ -60,7 +67,8 @@ func (s *Server) initCodeModeConnection() {
 	s.codeModeConnectionOnce.Do(func() {
 		entry, ok := s.hostedSessionEntry()
 		s.webResearchToolsForRole(entry)
-		s.codeModeConnectionBypass = ok && s.codeModeBypassEntry(entry)
+		allowed := s.explicitAllowedTools()
+		s.codeModeConnectionBypass = len(allowed) > 0 && !allowed["do"] || ok && s.codeModeBypassEntry(entry)
 		s.codeModeWorkerForwards = s.workerForwards() || s.renderWorkerForwards
 	})
 }
@@ -73,8 +81,8 @@ func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
 	case "do", "doc", "compact":
 		return true
 	case "whiteboard.query", whiteboardReadReferencedTool:
-		if entry, ok := s.hostedSessionEntry(); ok {
-			board, refusal := s.whiteboardToolAccess(canonicalName, s.hostedSessionKey(), entry)
+		if key, entry, ok := s.connectionSessionEntry(); ok {
+			board, refusal := s.whiteboardToolAccess(canonicalName, key, entry)
 			if refusal == "" && board != nil && board.explorer {
 				return true
 			}

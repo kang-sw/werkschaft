@@ -172,6 +172,12 @@ func playbookProfile(p Profile, system string) Profile {
 	return p
 }
 
+// Worker instructions live in a composed file, including on reattach. The
+// narrowed profile preserves explorer isolation without rereading that file.
+func boardExplorerSpec(spec StartSpec) bool {
+	return boardExplorerPrompt(spec.SystemPrompt) || slices.Equal(spec.Profile.WSTools, BoardExplorerWSTools)
+}
+
 func boardExplorerPrompt(system string) bool {
 	return slices.Contains(strings.Split(system, "\n"), PlaybookBoardExplorerMarker)
 }

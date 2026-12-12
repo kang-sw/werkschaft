@@ -27,6 +27,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wspathenv"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -430,9 +431,9 @@ func (s *Server) Getenv(key string) string { return s.getenv(key) }
 // subprocess a tool starts runs under.
 func (s *Server) environ() []string {
 	if s.env == nil {
-		return os.Environ()
+		return wspathenv.DarwinFallback(os.Environ())
 	}
-	return append([]string(nil), s.env.list...)
+	return wspathenv.DarwinFallback(append([]string(nil), s.env.list...))
 }
 
 // Environ is environ for the command layer.

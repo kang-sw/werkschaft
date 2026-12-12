@@ -73,7 +73,6 @@ type BoardDB struct {
 	displayProjection  *BoardDisplayProjection
 	displayHeld        []int
 	entryLookup        *boardEntryLookup
-	entryIndex         map[string]EntryTarget
 	inputTopics        map[string]map[int][]inputHeader
 	generation         int
 	importedGeneration int
@@ -103,11 +102,13 @@ type boardDBTopic struct {
 }
 
 type boardDBTopicRow struct {
-	Dir      string
-	Key      string
-	Position int
-	Data     []byte
-	Entries  []boardDBEntryRow
+	Dir         string
+	Key         string
+	Position    int
+	Data        []byte
+	MetaChanged bool
+	EntryCount  int
+	Entries     []boardDBEntryRow
 }
 
 type boardDBEntryRow struct {

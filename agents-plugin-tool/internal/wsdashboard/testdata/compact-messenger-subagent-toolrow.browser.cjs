@@ -3,9 +3,8 @@
 // stylesheet bundle (no daemon):
 //  1. the subagent island (.agisland) collapsed to a clipped sliver because the
 //     compact CSS overrode its JS-measured width/height/padding;
-//  2. the collapsed turn summary (.toolsline.d-turn > summary.d-turn-sum) showed
-//     "✓ · ... 15:11 >" because the compact trace grid squeezed its content
-//     column to 14px.
+//  2. flat tool rows and turn footers keep readable content and tokens
+//     inside the narrow pane.
 // Run: WS_PLAYWRIGHT_MODULE=<abs playwright> node testdata/compact-messenger-subagent-toolrow.browser.cjs [shots-dir]
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -34,7 +33,9 @@ function html(theme, mode) {
     <div class="agpop" id="agpop"${mode === 'full' ? '' : ' hidden'}><div class="r-tree" id="r-tree"><div class="agp-hd"><span class="agp-title"><span>Agents</span></span></div><div class="agp-body"><section class="tgroup run agp-sec">${agents}</section></div></div></div>
    </div>
    <div class="convo" id="convo" style="flex:1;overflow:auto;padding:40px 8px 0"><div class="conv">
-    <details class="toolsline d-turn" data-conv-turn="1"><summary class="conv-row d-turn-sum"><span class="row-icon d-turn-ico">${icon('check')}</span><span class="row-content d-turn-main"><span class="d-turn-head"><span class="d-turn-count">15 tool calls</span><span class="d-turn-meta"><span class="d-turn-dot">·</span><span class="d-turn-dur">2m 14s</span></span></span><span class="d-turn-dot">·</span><span class="d-turn-tok">48.2k tok</span></span><span class="row-time">15:11</span><span class="row-chevron">${icon('chev')}</span></summary></details>
+    <div class="au-tools" data-entry="001" data-key="tools-001"><ol class="au-calls"><li><details class="au-call-details" data-key="call-compact"><summary class="conv-row au-row au-done" data-call="compact" data-sumi="tool"><span class="row-icon au-mk">${icon('check')}</span><span class="row-content trace-content"><span class="au-tool" title="Read">Read</span><span class="au-args au-pv">a long descriptive tool argument to truncate inside a compact pane</span></span><span class="row-time au-right"><span class="au-dur">2m 14s</span><span class="au-tok">+48k</span></span></summary><div class="conv-audit-items"></div></details></li></ol></div>
+    <details class="turnline" data-entry="002" data-key="turn-002" data-conv-turn="1" data-turn-tok="48200"><summary class="conv-row"><span class="row-icon">${icon('check')}</span><span class="row-content">Worked for 2m 14s <span class="turn-tok">+48.2k tok</span></span><span class="row-time">15:11</span><span class="row-chevron">${icon('chev')}</span></summary><div class="conv-audit-items"></div></details>
+
    </div></div>
   </div></body></html>`;
 }
@@ -114,14 +115,14 @@ async function run(theme) {
         }
         if (mode === 'compact') {
           const t = await page.evaluate(() => {
-            const sum = document.querySelector('.d-turn-sum'), c = sum.querySelector('.row-content'), r = el => el.getBoundingClientRect();
-            return { sumW: r(sum).width, contentW: r(c).width, text: c.innerText, countW: r(sum.querySelector('.d-turn-count')).width,
-              tokVisible: r(sum.querySelector('.d-turn-tok')).width > 0, timeX: r(sum.querySelector('.row-time')).left, contentR: r(c).right,
+            const sum = document.querySelector('.turnline > summary'), c = sum.querySelector('.row-content'), r = el => el.getBoundingClientRect();
+            return { sumW: r(sum).width, contentW: r(c).width, text: c.innerText, toolVisible: r(document.querySelector('.au-tool')).width > 0,
+              tokVisible: r(sum.querySelector('.turn-tok')).width > 0, timeX: r(sum.querySelector('.row-time')).left, contentR: r(c).right,
               chevR: r(sum.querySelector('.row-chevron')).right, sumR: r(sum).right, cols: getComputedStyle(sum).gridTemplateColumns };
           });
-          assert.ok(t.contentW >= 150, `tool summary content is readable (${JSON.stringify(t)})`);
-          assert.match(t.text, /15 tool calls/);
-          assert.ok(t.countW >= 60, 'tool count is not crushed');
+          assert.ok(t.contentW >= 150, `turn footer content is readable (${JSON.stringify(t)})`);
+          assert.match(t.text, /Worked for 2m 14s/);
+          assert.ok(t.toolVisible, 'flat tool name stays visible');
           assert.ok(t.tokVisible, 'token total is visible');
           assert.ok(t.contentR <= t.timeX + 0.5, 'content does not run under the time');
           assert.ok(t.chevR <= t.sumR + 0.5, 'chevron stays inside the row');
@@ -129,7 +130,7 @@ async function run(theme) {
           await page.evaluate(() => document.getElementById('agisland').setAttribute('data-mode', 'idle'));
           assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('agisland')).display), 'none', 'idle island is hidden');
           await page.evaluate(() => document.getElementById('agisland').setAttribute('data-mode', 'compact'));
-          if (width === 400 && theme === 'dark' && shots) await page.locator('.d-turn').screenshot({ path: path.join(shots, 'compact-toolrow.png') });
+          if (width === 400 && theme === 'dark' && shots) await page.locator('.turnline').screenshot({ path: path.join(shots, 'compact-toolrow.png') });
         }
         await page.close();
       }

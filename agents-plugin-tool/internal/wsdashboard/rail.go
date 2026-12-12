@@ -41,6 +41,7 @@ const railEventsRoute = "/rail/events"
 func (d *Daemon) railOrderedView(r pageReader) RailView {
 	view := d.railBaseView(r)
 	layout, gen := d.layout.current()
+	d.railHiring(&view, layout)
 	orderRailView(&view, layout, railFactsOf(view))
 	splitRailArchived(&view)
 	view.LayoutGen = gen
@@ -103,7 +104,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	}
 	seen := map[string]bool{}
 	agentMeta, _ := d.agents.(AgentSessionMetaHost)
-	for _, s := range d.index.Sessions() {
+	for s := range d.index.sessionRows() {
 		if s.Unlisted || d.isMiniSession(s.ReplyID) {
 			continue
 		}

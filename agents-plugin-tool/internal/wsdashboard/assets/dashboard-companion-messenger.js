@@ -310,6 +310,7 @@
       S.popoutBtn = S.pinBtn = S.settingsBtn = S.closeBtn = null;
       S.popup = S.caret = S.statusDot = S.nameEl = S.subtitleEl = null;
       S.brainWrap = S.brainFrame = S.brainFallbackEl = S.brainFallbackMsg = S.brainRetryBtn = null;
+      S.brainFrameLoaded = false;
       S.brainMode = false;
       S.brainAgentState = null;
       S.brainClosed = false;

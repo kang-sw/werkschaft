@@ -865,6 +865,7 @@ func TestPruneKeepsAJobWhoseStopNoticeIsStillPending(t *testing.T) {
 	frozen := time.UnixMilli(1_700_000_000_000)
 	fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir(), now: func() time.Time { return frozen }}
 	fx.open(time.Second)
+	fx.h.opts.MaxHistoryJobs = HostedMaxJobs
 	fx.sessions.mu.Lock()
 	fx.sessions.outcome = NoticeDeferred
 	fx.sessions.mu.Unlock()
@@ -960,7 +961,10 @@ func TestPruneKeepsAUserStoppedJobThroughItsFirstNoticeAdmission(t *testing.T) {
 	fx.sessions.mu.Lock()
 	fx.sessions.beforeNotify = nil
 	fx.sessions.mu.Unlock()
-	fx.asyncJob(HostedLaunch{}) // the 201st job: admission prunes a finished one
+	fx.h.mu.Lock()
+	fx.h.opts.MaxResidentBytes = 1
+	fx.h.mu.Unlock()
+	fx.asyncJob(HostedLaunch{}) // admission must preserve the owed stop notice even over budget
 	if _, err := fx.h.Get("lead", first.ID); err != nil {
 		t.Fatalf("the stopped job was pruned while its notice was being admitted: %v", err)
 	}

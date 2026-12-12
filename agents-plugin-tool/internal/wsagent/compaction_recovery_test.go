@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -17,18 +18,18 @@ func TestReplayCompactionOnlyRestoresCrossingFrontier(t *testing.T) {
 	end := wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}
 	c.replayCompaction(start)
 	c.replayCompaction(end)
-	if c.compacting || c.compactNote != "" {
+	if c.compacting || c.compactNote != "" || c.compactPending != nil {
 		t.Fatal("historical compaction left a restore")
 	}
 	c.replayCompaction(start)
 	c.compactEvent(end)
-	if c.compacting || !strings.Contains(c.compactNote, "Context was compacted") || c.compactResume {
+	if c.compacting || c.compactNote != "" || c.compactResume || c.compactPending == nil || !c.compactPending.nativeReconcile || c.compactPending.resume {
 		t.Fatalf("crossing restore or inferred continuation: compacting=%v note=%q resume=%v", c.compacting, c.compactNote, c.compactResume)
 	}
-	old := c.compactNote
+	old := c.compactPending
 	c.compactEvent(end)
-	if c.compactNote != old {
-		t.Fatal("duplicate end changed restore")
+	if c.compactPending != old || c.compactNote != "" {
+		t.Fatal("duplicate end changed the managed recovery request")
 	}
 }
 
@@ -54,6 +55,11 @@ func TestClaudeRecoveryUsageRequiresRealTokens(t *testing.T) {
 func TestGracefulDrainCompletesDispatchedCompaction(t *testing.T) {
 	t.Parallel()
 	h := compactionHarness(t)
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
 	probe := &restoreProbe{state: "fresh"}
 	h.runner.opts.RestoreBundle = probe.render
 	id, holder := h.runLead("one")
@@ -78,7 +84,7 @@ func TestGracefulDrainCompletesDispatchedCompaction(t *testing.T) {
 
 func TestRejoinCompactionSpanningSwap(t *testing.T) {
 	t.Parallel()
-	h := compactionHarness(t)
+	h := nativeCompactionHarness(t)
 	probe := &restoreProbe{state: "fresh"}
 	h.runner.opts.RestoreBundle = probe.render
 	h.opts.RestoreBundle = probe.render

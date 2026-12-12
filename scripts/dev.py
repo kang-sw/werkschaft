@@ -75,16 +75,29 @@ DAEMON_PACKAGE = REPO / "agents-plugin-wsflow"
 
 # One lifecycle budget for starter-gate acquisition, daemon-start and REST
 # confirmation. Builds and seeding stay outside this deadline and the gate.
-START_TIMEOUT_SECONDS = 450.0
+START_TIMEOUT_SECONDS = 975.0
 # Minimum timeout for daemon-start --replace so lock-gate contention cannot
-# starve daemon-start below its own DefaultStartWait + 2 * (SuccessorLockWait + effectiveStartWait) (420s) budget, plus diagnostics.
-MIN_DAEMON_START_TIMEOUT_SECONDS = 435.0
+# starve daemon-start below its own DefaultStartWait + 2 * (SuccessorLockWait + effectiveStartWait) (945s) budget, plus diagnostics.
+MIN_DAEMON_START_TIMEOUT_SECONDS = 960.0
 # Brief settle window to re-check /health after a daemon-start timeout/failure
 # before concluding the replacement failed and running rollback.
 RECOVERY_SETTLE_SECONDS = 5.0
 HEALTH_WINDOW_SECONDS = 300
 HEALTH_INTERVAL_SECONDS = 20
 ROLLBACK_STOP_SECONDS = 15
+
+
+def configure_line_buffering(stream) -> None:
+    """Flush each completed output line when the stream supports reconfigure."""
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(line_buffering=True)
+    except (AttributeError, OSError, TypeError, ValueError):
+        # Test doubles and redirected streams supplied by callers may not
+        # support changing buffering after construction.
+        return
 
 
 def load_launcher():
@@ -627,7 +640,12 @@ def recheck_live_replacement(launcher, daemon_dir: Path, digest: str,
 
 
 def confirm_daemon(launcher, daemon_dir: Path, digest: str, deadline: float, report: dict,
-                   *, build_time: int | None = None) -> tuple[dict, dict]:
+                   *, build_time: int | None = None, predecessor_pid: int | None = None) -> tuple[dict, dict]:
+    # daemon-start already finished: reconcile a late endpoint briefly, rather
+    # than spending the remaining full lifecycle budget on a failed starter.
+    unavailable = report["outcome"] == "unavailable"
+    if unavailable:
+        deadline = min(deadline, time.monotonic() + RECOVERY_SETTLE_SECONDS)
     after = None
     while (remaining := deadline - time.monotonic()) > 0:
         endpoint, after = current_health(launcher, daemon_dir, timeout=min(3.0, remaining))
@@ -638,9 +656,18 @@ def confirm_daemon(launcher, daemon_dir: Path, digest: str, deadline: float, rep
                 print("daemon-start recovered: expected build confirmed over REST")
             return endpoint, after
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+    diagnostic = ""
+    if unavailable:
+        # These probes are diagnostic only. A PID (possibly recycled) never
+        # authorizes signalling or proves singleton absence.
+        alive = launcher.endpoint_process_alive({"pid": predecessor_pid})
+        state = "still alive" if alive is True else "exited" if alive is False else "unknown"
+        absent = launcher.daemon_absence_proven(daemon_dir)
+        lock = "free" if absent else "held or unqueryable"
+        diagnostic = f"; predecessor PID {predecessor_pid}: {state}; dashboard lock: {lock}"
     raise HealthConfirmationError(
         f"expected build was not confirmed over /health within the lifecycle deadline "
-        f"(outcome {report['outcome']}; observed {describe(after)})"
+        f"(outcome {report['outcome']}; observed {describe(after)}){diagnostic}"
     )
 
 
@@ -940,7 +967,7 @@ def restore_daemon(launcher, daemon_dir: Path, previous: dict, stop,
 
 def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = HEALTH_WINDOW_SECONDS,
                  staged: Path | str | None = None, embedded: bool = False,
-                 perf_warmup: float = 30, no_perf_watch: bool = False) -> int:
+                 perf_warmup: float = 30, no_perf_watch: bool = False, fast_kill: bool = False) -> int:
     if local and staged is not None:
         raise RuntimeError("--local and --staged are mutually exclusive")
     launcher = load_launcher()
@@ -954,7 +981,7 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
             raise RuntimeError(f"staged binary does not exist: {built}")
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, stage=False, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch, fast_kill=fast_kill)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
@@ -963,14 +990,44 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
         built = build(launcher, Path(scratch), local)
         check_built(launcher, built)
         digest = launcher.sha256_file(built)
-        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch)
+        result = restart_daemon(launcher, daemon_dir, bin_dir, built, digest, health_window, embedded=embedded, perf_warmup=perf_warmup, no_perf_watch=no_perf_watch, fast_kill=fast_kill)
         if result == 0 and seed:
             seed_packages(launcher, built)
         return result
 
 
+def fast_kill_predecessor(launcher, daemon_dir: Path, before: dict | None,
+                          timeout: float = 5.0) -> None:
+    pid = (before or {}).get("pid")
+    if (type(pid) is not int or pid <= 0 or not before.get("content_hash")
+            or type(before.get("build_time")) is not int):
+        raise RuntimeError("refusing fast-kill: predecessor identity is not confirmed by /health")
+    with ExitStack() as resources:
+        stop = capture_daemon_process(resources, pid)
+        if stop is None:
+            raise RuntimeError("refusing fast-kill: no safe OS process reference is available")
+        # Capture first, then recheck the live daemon. A recycled PID cannot
+        # confirm the original identity; later exits leave stop bound to the
+        # retained OS object, never a replacement process using the same PID.
+        endpoint, health = current_health(launcher, daemon_dir)
+        if (endpoint is None or endpoint.get("pid") != pid or health is None
+                or any(health.get(key) != before.get(key)
+                       for key in ("pid", "content_hash", "build_time"))):
+            raise RuntimeError("refusing fast-kill: predecessor identity changed after process capture")
+        print(f"fast-kill: terminating verified predecessor PID {pid}")
+        if not stop(timeout):
+            raise RuntimeError("fast-kill: predecessor process did not exit")
+    deadline = time.monotonic() + timeout
+    while not launcher.daemon_absence_proven(daemon_dir):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("fast-kill: dashboard lock did not release")
+        time.sleep(min(0.1, remaining))
+
+
 def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, digest: str, health_window: float,
-                   *, stage: bool = True, embedded: bool = False, perf_warmup: float = 30, no_perf_watch: bool = False) -> int:
+                   *, stage: bool = True, embedded: bool = False, perf_warmup: float = 30, no_perf_watch: bool = False,
+                   fast_kill: bool = False) -> int:
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     starter = launcher.LauncherStartLock(daemon_dir)
     try:
@@ -985,7 +1042,9 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError("lifecycle deadline expired before daemon-start")
+        predecessor = launcher.read_daemon_endpoint(daemon_dir)
         _, before = current_health(launcher, daemon_dir, timeout=min(3.0, remaining))
+        predecessor_pid = (before or predecessor or {}).get("pid")
         print(f"daemon before: {describe(before)}")
         if time.monotonic() >= deadline:
             raise RuntimeError("lifecycle deadline expired before daemon-start")
@@ -1044,10 +1103,12 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
                     print(f"error: build {failed} failed ({exc}); restored {describe(restored)}", file=sys.stderr)
                 return 1
 
+            if fast_kill:
+                fast_kill_predecessor(launcher, daemon_dir, before, timeout=5.0)
             try:
                 report = run_daemon_start(launcher, staged, build_time, timeout=start_timeout, perf_watch=not no_perf_watch)
                 endpoint, after = confirm_daemon(launcher, daemon_dir, digest, confirm_deadline, report,
-                                                 build_time=target_build_time)
+                                                 build_time=target_build_time, predecessor_pid=predecessor_pid)
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 if report is None and (previous is not None or isinstance(exc, subprocess.TimeoutExpired)):
                     endpoint, after = recheck_live_replacement(
@@ -1158,6 +1219,8 @@ def live_source(action: str, path: Path | None = None) -> int:
 
 
 def main(argv: list[str]) -> int:
+    configure_line_buffering(sys.stdout)
+    configure_line_buffering(sys.stderr)
     parser = argparse.ArgumentParser(prog="dev", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     rerun = sub.add_parser("rerun", help="replace a running component with the working-tree build")
@@ -1172,6 +1235,8 @@ def main(argv: list[str]) -> int:
                         help="monitor the replacement before accepting it (default: 300, 0 disables)")
     daemon.add_argument("--perf-warmup", type=float, default=30)
     daemon.add_argument("--no-perf-watch", action="store_true")
+    daemon.add_argument("--fast-kill", "--kill", dest="fast_kill", action="store_true",
+                        help="force-kill the running daemon PID after staging so reload skips graceful drain")
     log = sub.add_parser("perf-log", help="show local reload measurements")
     log.add_argument("--last", type=int, default=10)
     baseline = sub.add_parser("perf-baseline", help="show or pin local baseline")
@@ -1197,7 +1262,7 @@ def main(argv: list[str]) -> int:
                 daemon.error("--health-window must be finite and non-negative")
             if not math.isfinite(args.perf_warmup) or args.perf_warmup < 0:
                 daemon.error("--perf-warmup must be finite and non-negative")
-            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged, args.embedded, args.perf_warmup, args.no_perf_watch)
+            return rerun_daemon(args.local, not args.no_seed, args.health_window, args.staged, args.embedded, args.perf_warmup, args.no_perf_watch, args.fast_kill)
     except (RuntimeError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
