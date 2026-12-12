@@ -24,7 +24,9 @@ func init() {
 var companionWorkPairIDPattern = regexp.MustCompile("^[a-z0-9]{14}$")
 
 // CompanionModelChoice is the portable part of a direct Brain selection.
-// Provider is an identifier only. Harnesses without effort omit it.
+// Provider is an identifier only. An explicitly empty Model retains the harness
+// default; runtime admission still enforces that harness's launch requirements.
+// Harnesses without effort omit it.
 type CompanionModelChoice struct {
 	Harness  string `json:"harness"`
 	Provider string `json:"provider,omitempty"`
@@ -55,7 +57,7 @@ func ValidateCompanionModelChoice(choice CompanionModelChoice) error {
 	if err := ValidateTierProvider(choice.Harness, choice.Provider); err != nil {
 		return err
 	}
-	if !LaunchModelPattern.MatchString(choice.Model) || strings.Contains(choice.Model, "://") {
+	if choice.Model != "" && (!LaunchModelPattern.MatchString(choice.Model) || strings.Contains(choice.Model, "://")) {
 		return fmt.Errorf("companion choice needs a model matching %s, without a URL", LaunchModelPattern)
 	}
 	if choice.Effort != "" && !LaunchEffortPattern.MatchString(choice.Effort) {
@@ -111,7 +113,11 @@ func ActiveCompanionWorkChoice(cfg Config) (CompanionModelChoice, bool) {
 	if err := dec.Decode(new(any)); err != io.EOF || fields["pair_id"] != id {
 		return CompanionModelChoice{}, false
 	}
-	choice := CompanionModelChoice{Harness: fields["harness"], Provider: fields["provider"], Model: fields["model"], Effort: fields["effort"]}
+	model, hasModel := fields["model"]
+	if !hasModel {
+		return CompanionModelChoice{}, false
+	}
+	choice := CompanionModelChoice{Harness: fields["harness"], Provider: fields["provider"], Model: model, Effort: fields["effort"]}
 	if ValidateCompanionModelChoice(choice) != nil {
 		return CompanionModelChoice{}, false
 	}

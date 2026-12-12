@@ -35,6 +35,9 @@ func companionWorkReadBytes(t *testing.T, opts Options) []byte {
 func TestCompanionWorkChoiceValidation(t *testing.T) {
 	for _, choice := range []CompanionModelChoice{
 		{Harness: "codex", Model: "gpt-5", Effort: "high"},
+		{Harness: "codex", Model: ""},
+		{Harness: "codex", Model: "", Effort: "high"},
+		{Harness: "claude", Model: "", Effort: "high"},
 		{Harness: "claude", Model: "opus[1m]"},
 		{Harness: "agy", Model: "gemini-4"},
 		{Harness: "werk", Provider: "openai", Model: "gpt-5"},
@@ -50,6 +53,8 @@ func TestCompanionWorkChoiceValidation(t *testing.T) {
 		{Harness: "codex", Model: " model"}, {Harness: "codex", Model: "model;sh"},
 		{Harness: "codex", Model: "https://example.com/model"}, {Harness: "codex", Model: strings.Repeat("m", 129)},
 		{Harness: "codex", Model: "model", Effort: "HIGH"},
+		{Harness: "codex", Model: "", Effort: "HIGH"},
+		{Harness: "codex", Model: "", Provider: "openai"},
 		{Harness: "codex", Model: "model", Provider: "openai"},
 		{Harness: "werk", Model: "model", Provider: "https://example.com"},
 		{Harness: "werk", Model: "model", Provider: "other"},
@@ -104,6 +109,117 @@ func TestCompanionWorkActivePairStrict(t *testing.T) {
 			got, active := ActiveCompanionWorkChoice(cfg)
 			if active != tc.active || active && got != want || !active && got != (CompanionModelChoice{}) {
 				t.Fatalf("active=%v choice=%+v", active, got)
+			}
+		})
+	}
+}
+
+func TestCompanionWorkHarnessDefaultPairStrict(t *testing.T) {
+	const marker = "companion.d-abcdefghijklmn"
+	for _, tc := range []struct {
+		name, field string
+		active      bool
+	}{
+		{"explicit empty", `,"model":""`, true},
+		{"missing model is malformed", "", false},
+		{"null model", `,"model":null`, false},
+		{"non-string model", `,"model":0`, false},
+		{"duplicate empty model", `,"model":"","model":""`, false},
+		{"case variant", `,"Model":""`, false},
+		{"malformed nonempty model", `,"model":" "`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"pair_id":"abcdefghijklmn","harness":"codex","effort":"high"` + tc.field + "}"
+			cfg := Config{
+				Overrides:           map[string]string{ItemCompanionWorkTier: marker},
+				StructuredOverrides: map[string]json.RawMessage{ItemCompanionWorkBinding: json.RawMessage(raw)},
+			}
+			got, active := ActiveCompanionWorkChoice(cfg)
+			want := CompanionModelChoice{Harness: "codex", Model: "", Effort: "high"}
+			if active != tc.active || active && got != want || !active && got != (CompanionModelChoice{}) {
+				t.Fatalf("choice=%+v active=%v want active=%v", got, active, tc.active)
+			}
+		})
+	}
+}
+
+func TestCompanionWorkHarnessDefaultPersists(t *testing.T) {
+	for _, effort := range []string{"", "high"} {
+		t.Run("effort="+effort, func(t *testing.T) {
+			opts := companionWorkTestOptions(t)
+			// Runtime admission determines supported effort; storage keeps its raw value.
+			choice := CompanionModelChoice{Harness: "codex", Model: "", Effort: effort}
+			if err := SaveCompanionWorkChoice(opts, "", &choice); err != nil {
+				t.Fatal(err)
+			}
+			marker, got, active, err := CompanionWorkSelection(opts)
+			if err != nil || !active || got != choice || !IsCompanionWorkMarker(marker) {
+				t.Fatalf("fresh pair=%q %+v active=%v err=%v", marker, got, active, err)
+			}
+			original := companionWorkReadBytes(t, opts)
+			stored, _, err := ReadStoredConfig(opts, ScopeGlobal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(stored.StructuredOverrides[ItemCompanionWorkBinding], &fields); err != nil {
+				t.Fatal(err)
+			}
+			if raw, exists := fields["model"]; !exists || string(raw) != `""` {
+				t.Fatalf("empty model must be explicit in private JSON: %s", raw)
+			}
+			portable, err := json.Marshal(got)
+			if err != nil || !bytes.Contains(portable, []byte(`"model":""`)) {
+				t.Fatalf("portable JSON omitted empty model: %s %v", portable, err)
+			}
+			for _, cold := range []bool{false, true} {
+				if cold {
+					CloseWatchers()
+				}
+				next, got, active, err := CompanionWorkSelection(opts)
+				if err != nil || next != marker || !active || got != choice {
+					t.Fatalf("cold=%v selection=%q %+v active=%v err=%v", cold, next, got, active, err)
+				}
+				if !bytes.Equal(original, companionWorkReadBytes(t, opts)) {
+					t.Fatal("readback changed persisted pair")
+				}
+			}
+			r := NewResolver(opts, nil, nil, nil)
+			if err := r.Set(ItemCompanionWorkTier, marker, SetOptions{ExplicitScope: ScopeGlobal}); err == nil {
+				t.Fatal("generic rewrite of exact raw marker accepted")
+			}
+			if !bytes.Equal(original, companionWorkReadBytes(t, opts)) {
+				t.Fatal("refused marker rewrite changed pair")
+			}
+			if err := r.Unset(ItemCompanionWorkTier, SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			if scalar, _, active, err := CompanionWorkSelection(opts); err != nil || active || scalar != "" {
+				t.Fatalf("reset selection=%q active=%v err=%v", scalar, active, err)
+			}
+			reset := companionWorkReadBytes(t, opts)
+			if err := r.Set(ItemCompanionWorkTier, marker, SetOptions{ExplicitScope: ScopeGlobal}); err == nil {
+				t.Fatal("generic raw marker re-armed reset default")
+			}
+			if !bytes.Equal(reset, companionWorkReadBytes(t, opts)) {
+				t.Fatal("refused re-arm changed reset bytes")
+			}
+			if err := SaveCompanionWorkChoice(opts, "", &choice); err != nil {
+				t.Fatal(err)
+			}
+			next, got, active, err := CompanionWorkSelection(opts)
+			if err != nil || !active || got != choice || next == marker {
+				t.Fatalf("fresh restored pair=%q %+v active=%v err=%v", next, got, active, err)
+			}
+			if err := SaveCompanionWorkChoice(opts, "auto", nil); err != nil {
+				t.Fatal(err)
+			}
+			if scalar, _, active, err := CompanionWorkSelection(opts); err != nil || active || scalar != "auto" {
+				t.Fatalf("auto preset=%q active=%v err=%v", scalar, active, err)
+			}
+			stored, _, err = ReadStoredConfig(opts, ScopeGlobal)
+			if err != nil || len(stored.StructuredOverrides[ItemCompanionWorkBinding]) != 0 {
+				t.Fatalf("auto retained direct default: %+v %v", stored, err)
 			}
 		})
 	}
@@ -186,7 +302,7 @@ func TestCompanionWorkSaveAtomicAndLegacy(t *testing.T) {
 
 func TestCompanionWorkSaveFailuresAndGenericRefusal(t *testing.T) {
 	opts := companionWorkTestOptions(t)
-	choice := CompanionModelChoice{Harness: "codex", Model: "model"}
+	choice := CompanionModelChoice{Harness: "codex", Model: "", Effort: "high"}
 	if err := SaveCompanionWorkChoice(opts, "", &choice); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +335,7 @@ func TestCompanionWorkSaveFailuresAndGenericRefusal(t *testing.T) {
 	if err := SaveCompanionWorkChoice(opts, "auto", &choice); err == nil {
 		t.Fatal("conflicting choice and preset accepted")
 	}
-	if err := SaveCompanionWorkChoice(opts, "", &CompanionModelChoice{Harness: "codex"}); err == nil {
+	if err := SaveCompanionWorkChoice(opts, "", &CompanionModelChoice{Harness: "codex", Model: " "}); err == nil {
 		t.Fatal("invalid choice accepted")
 	}
 	var cfg Config
