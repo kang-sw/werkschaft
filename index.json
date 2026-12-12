@@ -234,7 +234,14 @@
       }
     },
     "261108-bug-ws-ledger-moved-reissued-events-lose-intra-batch-refs": {
-      "registered_at": "2026-11-08T07:47:49Z"
+      "registered_at": "2026-11-08T07:47:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:49:20Z"
+      }
     },
     "261108-bug-ws-whiteboard-item-raw-html": {
       "registered_at": "2026-11-08T04:42:23Z"
