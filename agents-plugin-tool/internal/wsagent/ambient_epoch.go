@@ -7,13 +7,15 @@ import "strings"
 // Epoch changes discard them before the continuation prompt is constructed.
 type compactionAmbientState struct {
 	squad, pendingSquad squadDelivery
-	address             string
-	pendingAddress      string
-	steerAddresses      map[string]string
-	compactions         int
-	values              map[string]bool
-	pending             map[string]bool
-	steers              map[string]map[string]bool
+	// Only accepted hotfix history survives compaction; never authorization.
+	hotfixCarry    struct{ worktreeKey, hotfixOrig string }
+	address        string
+	pendingAddress string
+	steerAddresses map[string]string
+	compactions    int
+	values         map[string]bool
+	pending        map[string]bool
+	steers         map[string]map[string]bool
 }
 
 func (c *conv) compactionAmbientSteerQueued(id string) {
@@ -109,7 +111,12 @@ const parallelWorktreeInactiveDirective = "Parallel worktree mode is no longer a
 func (c *conv) compactionAmbientBlock() string {
 	epoch, _ := c.compactionCount()
 	if c.compactionAmbient.compactions != epoch {
-		c.compactionAmbient = compactionAmbientState{compactions: epoch}
+		carry := c.compactionAmbient.hotfixCarry
+		if c.compactionAmbient.squad.hotfixOrig != "" {
+			carry.worktreeKey = c.compactionAmbient.squad.worktreeKey
+			carry.hotfixOrig = c.compactionAmbient.squad.hotfixOrig
+		}
+		c.compactionAmbient = compactionAmbientState{compactions: epoch, hotfixCarry: carry}
 	}
 	address := c.sessionAddressDirective()
 	if !c.rec.Lead {
@@ -137,6 +144,7 @@ func (c *conv) compactionAmbientSettled(sent bool) {
 	if sent {
 		if s.pendingSquad.digest != "" {
 			s.squad = s.pendingSquad
+			s.hotfixCarry.worktreeKey, s.hotfixCarry.hotfixOrig = "", ""
 		}
 		if s.pendingAddress != "" {
 			s.address = s.pendingAddress

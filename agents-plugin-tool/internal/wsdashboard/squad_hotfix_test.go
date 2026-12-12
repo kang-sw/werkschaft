@@ -73,7 +73,7 @@ func TestSquadHotfixRecognition(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte(tc.head), 0600); err != nil {
 				t.Fatal(err)
 			}
-			got := evaluateSquadHotfix(context.Background(), nil, root, dir)
+			got := evaluateSquadHotfix(context.Background(), nil, root, dir, nil)
 			if got != tc.want {
 				t.Fatalf("got %q want %q", got, tc.want)
 			}
@@ -199,11 +199,17 @@ func TestSquadHotfixRestartAndOperationCounts(t *testing.T) {
 	checkEvent := func(want string, wantSpawns int64, wantHooks int64) {
 		t.Helper()
 		before := wsstate.FileIOCounters()["file_io_read_file"]
+		allBefore := wsstate.FileIOCounters()["file_io_total"]
 		calls, notifications := spawns.Load(), hooks.Load()
 		watch.changed()
 		wstestutil.WaitSignal(t, "event evaluated", evaluated)
 		squadHotfixWant(t, d, "a", want)
-		if reads := wsstate.FileIOCounters()["file_io_read_file"] - before; reads != 1 || spawns.Load()-calls != wantSpawns || hooks.Load()-notifications != wantHooks {
+		wantReads := int64(1)
+		if want != "" {
+			wantReads++ // commondir resolution for ref-watch admission
+		}
+		t.Logf("event want=%q reads=%d total=%d git=%d", want, wsstate.FileIOCounters()["file_io_read_file"]-before, wsstate.FileIOCounters()["file_io_total"]-allBefore, spawns.Load()-calls)
+		if reads := wsstate.FileIOCounters()["file_io_read_file"] - before; reads != wantReads || spawns.Load()-calls != wantSpawns || hooks.Load()-notifications != wantHooks {
 			t.Fatalf("reads=%d spawns=%d hooks=%d", reads, spawns.Load()-calls, hooks.Load()-notifications)
 		}
 	}
@@ -234,7 +240,7 @@ func TestSquadHotfixRestartAndOperationCounts(t *testing.T) {
 	if hooks.Load() != beforeHooks {
 		t.Fatal("notification after shutdown")
 	}
-	t.Log("entry: HEAD reads=1 git spawns=1; exit: HEAD reads=1 git spawns=0; unchanged turns: file reads=0 git spawns=0")
+	t.Log("entry: HEAD reads=1 commondir reads=1 git spawns=1; exit: HEAD reads=1 git spawns=0; unchanged turns: file reads=0 git spawns=0")
 }
 
 func TestSquadHotfixRemovalGeneration(t *testing.T) {
@@ -284,4 +290,96 @@ type squadHotfixRunnerFunc func(context.Context, string, ...string) ([]byte, err
 
 func (f squadHotfixRunnerFunc) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
 	return f(ctx, root, args...)
+}
+
+func TestSquadHotfixSupersededProbe(t *testing.T) {
+	home := squadHotfixHome(t)
+	root := squadHotfixRepo(t, home, "repo")
+	squadHotfixGit(t, root, "checkout", "-b", "hotfix/develop")
+	d, now := squadFixture(t)
+	d.hotfix.closed = false
+	t.Cleanup(d.hotfix.close)
+	d.rail = newRailLister(nil, nil, nil)
+	d.rail.repos[root] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: root}}}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	releaseProbe := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(releaseProbe)
+	var changed func()
+	d.hotfix.startFile = func(_ string, event, _ func()) (func(), error) {
+		changed = event
+		return func() {}, nil
+	}
+	d.hotfix.runner = squadHotfixRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+		close(entered)
+		<-release
+		return []byte("oid"), nil
+	})
+	var stale atomic.Bool
+	check := func() {
+		if d.hotfix.orig(admissionPathKey(root)) != "" {
+			stale.Store(true)
+		}
+	}
+	evaluated := make(chan struct{}, 16)
+	d.hotfix.evaluated = func() { check(); evaluated <- struct{}{} }
+	d.SetSquadChanged(check)
+	squadPut(d, squadSession("a", root, root, *now))
+	d.SquadFor("a")
+	wstestutil.WaitSignal(t, "probe held after reading HEAD", entered)
+	squadHotfixGit(t, root, "checkout", "develop")
+	changed()
+	releaseProbe()
+	wstestutil.WaitSignal(t, "current HEAD published", evaluated)
+	squadHotfixWant(t, d, "a", "")
+	d.hotfix.close()
+	if stale.Load() {
+		t.Fatal("superseded active result published")
+	}
+}
+
+func TestSquadHotfixOriginalRefEvents(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		for _, mode := range []string{"loose", "packed", "slash"} {
+			t.Run(fmt.Sprintf("linked=%v/%s", linked, mode), func(t *testing.T) {
+				home := squadHotfixHome(t)
+				root := squadHotfixRepo(t, home, "repo")
+				orig := "target"
+				if mode == "slash" {
+					orig = "feature/x"
+				}
+				squadHotfixGit(t, root, "branch", orig)
+				checkout := root
+				if linked {
+					checkout = filepath.Join(home, "linked")
+					squadHotfixGit(t, root, "worktree", "add", "-b", "other", checkout)
+				}
+				d, now := squadFixture(t)
+				d.hotfix.closed = false
+				t.Cleanup(d.hotfix.close)
+				d.rail = newRailLister(nil, nil, nil)
+				d.rail.repos[root] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: checkout}}}
+				evaluated := make(chan struct{}, 128)
+				d.hotfix.evaluated = func() { evaluated <- struct{}{} }
+				squadPut(d, squadSession("a", checkout, root, *now))
+				d.SquadFor("a")
+				wstestutil.WaitSignal(t, "HEAD watch armed", evaluated)
+				squadHotfixGit(t, checkout, "checkout", "-b", "hotfix/"+orig)
+				squadHotfixWant(t, d, "a", orig)
+				if mode == "packed" {
+					squadHotfixGit(t, checkout, "pack-refs", "--all")
+				}
+				squadHotfixGit(t, checkout, "branch", "-D", orig)
+				squadHotfixWant(t, d, "a", "")
+				if mode == "slash" {
+					if _, err := os.Stat(filepath.Join(root, ".git", "refs", "heads", "feature")); !os.IsNotExist(err) {
+						t.Fatalf("expected pruned ref parent: %v", err)
+					}
+				}
+				squadHotfixGit(t, checkout, "branch", orig, "HEAD")
+				squadHotfixWant(t, d, "a", orig)
+				d.hotfix.close()
+			})
+		}
+	}
 }

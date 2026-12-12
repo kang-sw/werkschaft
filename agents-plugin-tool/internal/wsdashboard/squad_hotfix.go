@@ -72,14 +72,21 @@ func squadHotfixGitdir(path string) (string, error) {
 }
 
 // HEAD evaluation costs one read and, only for a candidate, one local-only
-// verification. The context also lets removal/shutdown terminate a stuck git.
-func evaluateSquadHotfix(ctx context.Context, runner wsgit.Runner, path, gitdir string) string {
+// verification. arm admits ref watches before verification (additional setup
+// I/O only for candidates). Removal/shutdown can terminate a stuck git.
+func evaluateSquadHotfix(ctx context.Context, runner wsgit.Runner, path, gitdir string, arm func(string) bool) string {
 	wsstate.CountFileIO("read_file")
 	head, err := os.ReadFile(filepath.Join(gitdir, "HEAD"))
 	if err != nil {
+		if arm != nil {
+			arm("")
+		}
 		return ""
 	}
 	orig := parseSquadHotfixHEAD(string(head))
+	if arm != nil && !arm(orig) {
+		return ""
+	}
 	if orig == "" {
 		return ""
 	}
@@ -197,25 +204,88 @@ func (d *Daemon) watchSquadHotfix(ctx context.Context, key, path string, w *squa
 		d.publishSquadHotfix(key, w, "", true)
 		return
 	}
+	// Ref watches belong to this worker and are joined before its done signal.
+	var refStops []func()
+	stopRefs := func() {
+		for _, stop := range refStops {
+			stop()
+		}
+		refStops = nil
+	}
+	defer stopRefs()
+	armRefs := func(orig string) bool {
+		stopRefs()
+		if orig == "" {
+			return true
+		}
+		common := gitdir
+		wsstate.CountFileIO("read_file")
+		data, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
+		if err == nil {
+			common = strings.TrimSpace(string(data))
+			if !filepath.IsAbs(common) {
+				common = filepath.Join(gitdir, common)
+			}
+		} else if !os.IsNotExist(err) {
+			return false
+		}
+		arm := func(dir, entry string) bool {
+			stop, err := wsdirwatch.Start(dir, func(name string) {
+				if name == "" || name == entry {
+					signal(events)
+				}
+			}, func() { signal(events) })
+			if stop != nil {
+				refStops = append(refStops, stop)
+			}
+			return err == nil && stop != nil
+		}
+		if !arm(common, "packed-refs") {
+			return false
+		}
+		// Watch the next missing component until the full loose-ref parent
+		// exists. A removed directory invalidates only these ref watches.
+		parent := filepath.Join(common, "refs", "heads", filepath.Dir(filepath.FromSlash(orig)))
+		entry := filepath.Base(orig)
+		for {
+			wsstate.CountFileIO("stat")
+			info, err := os.Stat(parent)
+			if err == nil && info.IsDir() && arm(parent, entry) {
+				return true
+			}
+			if err != nil && !os.IsNotExist(err) || parent == common || filepath.Dir(parent) == parent {
+				return false
+			}
+			entry, parent = filepath.Base(parent), filepath.Dir(parent)
+		}
+	}
 	evaluate := func() bool {
-		orig := evaluateSquadHotfix(ctx, d.hotfix.runner, path, gitdir)
-		// Cancellation and watch failure take precedence over a completed probe.
-		select {
-		case <-ctx.Done():
-			return false
-		default:
-		}
-		select {
-		case <-failures:
-			d.publishSquadHotfix(key, w, "", true)
-			return false
-		default:
+		for {
+			orig := evaluateSquadHotfix(ctx, d.hotfix.runner, path, gitdir, armRefs)
+			// Cancellation and HEAD watch failure outrank both a completed
+			// probe and queued invalidations. Never publish a superseded probe.
+			select {
+			case <-ctx.Done():
+				return false
+			default:
+			}
+			select {
+			case <-failures:
+				d.publishSquadHotfix(key, w, "", true)
+				return false
+			default:
+			}
+			select {
+			case <-events:
+				continue
+			default:
+			}
 			d.publishSquadHotfix(key, w, orig, false)
+			if d.hotfix.evaluated != nil {
+				d.hotfix.evaluated()
+			}
+			return true
 		}
-		if d.hotfix.evaluated != nil {
-			d.hotfix.evaluated()
-		}
-		return true
 	}
 	if !evaluate() {
 		return

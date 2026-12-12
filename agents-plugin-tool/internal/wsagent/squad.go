@@ -121,6 +121,9 @@ func (c *conv) squadBlock() string {
 	if !ok {
 		return ""
 	}
+	if s.hotfixCarry.worktreeKey != v.WorktreeKey || v.HotfixOrig != "" {
+		s.hotfixCarry.worktreeKey, s.hotfixCarry.hotfixOrig = "", ""
+	}
 	next := squadDelivery{squadDigest(v, c.rec.ReplyID), v.WorktreeKey, v.LeaderID, v.LeaderLabel, v.HotfixOrig}
 	if next.digest == s.squad.digest {
 		return ""
@@ -131,6 +134,9 @@ func (c *conv) squadBlock() string {
 	}
 	s.pendingSquad = next
 	ev := SquadEvents{Leader: change}
+	if s.hotfixCarry.worktreeKey == next.worktreeKey && v.HotfixOrig == "" {
+		ev.HotfixEndedOrig = s.hotfixCarry.hotfixOrig
+	}
 	if s.squad.digest != "" && s.squad.worktreeKey == next.worktreeKey && s.squad.hotfixOrig != "" && v.HotfixOrig == "" {
 		ev.HotfixEndedOrig = s.squad.hotfixOrig
 	}

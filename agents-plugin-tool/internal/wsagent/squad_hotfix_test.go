@@ -106,8 +106,15 @@ func TestSquadHotfixEpoch(t *testing.T) {
 			c.compactionAmbientBlock()
 			c.compactionAmbientSettled(true)
 			v.HotfixOrig = ""
+			c.compactionAmbientBlock()
+			c.compactionAmbientSettled(false)
 			c.cmpCount++
-			if got = c.compactionAmbientBlock(); strings.Contains(got, "hotfix-event=") || strings.Contains(got, "Hotfix mode") {
+			if got = c.compactionAmbientBlock(); !strings.Contains(got, `hotfix-event="ended"`) || !strings.Contains(got, "`feature/x` restored") {
+				t.Fatal(got)
+			}
+			c.compactionAmbientSettled(true)
+			c.cmpCount++
+			if got = c.compactionAmbientBlock(); strings.Contains(got, "hotfix-event=") {
 				t.Fatal(got)
 			}
 			c.compactionAmbientSettled(true)
@@ -236,5 +243,31 @@ func TestSquadHotfixNotifier(t *testing.T) {
 	}
 	if d := wsstate.FileIOCounters()["file_io_total"] - before; d != 0 {
 		t.Fatal(d)
+	}
+}
+
+func TestSquadHotfixEndedCarryCurrentRole(t *testing.T) {
+	c, v, _ := squadTestConv()
+	c.rec.ReplyID = "a"
+	v.HotfixOrig = "feature/x"
+	c.compactionAmbientBlock()
+	c.compactionAmbientSettled(true)
+	v.HotfixOrig = ""
+	c.compactionAmbientBlock()
+	c.compactionAmbientSettled(false)
+	v.LeaderID = "b"
+	for range 2 {
+		c.cmpCount++
+		got := c.compactionAmbientBlock()
+		if !strings.Contains(got, `hotfix-event="ended"`) || !strings.Contains(got, squadHotfixLine("member", "feature/x", true)) || c.r.HotfixRelaxed(c.rec.ReplyID) {
+			t.Fatal(got)
+		}
+		c.compactionAmbientSettled(false)
+	}
+	c.compactionAmbientBlock()
+	c.compactionAmbientSettled(true)
+	c.cmpCount++
+	if got := c.compactionAmbientBlock(); strings.Contains(got, "hotfix-event=") {
+		t.Fatal(got)
 	}
 }
