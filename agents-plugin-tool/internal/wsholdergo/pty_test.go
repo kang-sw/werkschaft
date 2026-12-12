@@ -240,6 +240,10 @@ func TestPTYNativeEOFAndLaunchFailure(t *testing.T) {
 	if err != nil || failed.Exit == nil || failed.Exit.Reason != "launch_failed" {
 		t.Fatalf("launch=%+v %v", failed, err)
 	}
+	// The starter's refusal is the failure's story: the -1 exit carries it.
+	if failed.Exit.Detail == "" {
+		t.Fatalf("launch exit without detail: %+v", failed.Exit)
+	}
 	log.waitExit(t, id)
 	sibling := ptySpawn(t, c, "terminal", "emit")
 	log.waitExit(t, sibling.ChildID)
