@@ -170,6 +170,9 @@ fallback, or start a native prompt with
      dependency order. If a later move fails, restore earlier moved tickets to
      their prior statuses and report `blocked` (note any failed restore in
      `blocker:`).
+   - The `followups` parameter of `{{.McpNamespace}}/git.commit` is root-lead-only.
+     As a child ticket-handler, omit it and pass reviewer follow-ups to the lead
+     in `follow_ups:`.
    - All operations: one `{{.McpNamespace}}/git.commit` for the members with
      `expected_branch` from the task block and `## AI Context` naming the
      promotion order, epic review, or revised phase and trigger. Report `done`.
