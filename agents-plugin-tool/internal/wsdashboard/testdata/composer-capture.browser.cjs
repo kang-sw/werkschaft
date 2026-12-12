@@ -1,10 +1,21 @@
 const assert = require('node:assert/strict');
+const fixtures = require('../../wsinbox/testdata/capture-envelope.json');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const tab = await browser.newPage({ viewport: { width: 980, height: 900 } });
     const errors = [];
+    if (process.argv[3] === 'badge_history') {
+      let holdHistory = true;
+      // The optimistic bubble is built on ACK. Hold stream hydration until
+      // reload so the client bubble remains the interaction target.
+      tab.resumeCaptureStream = () => { holdHistory = false; };
+      await tab.routeWebSocket('**/*', socket => {
+        const server = socket.connectToServer();
+        server.onMessage(data => { if (!holdHistory) socket.send(data); });
+      });
+    }
     tab.on('pageerror', e => errors.push(e.message));
     // Exercise the complete production bundle; only expose closure state to the fixture.
     const hooks = [
@@ -69,6 +80,13 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       const bitmap=await createImageBitmap(capturePngBlob);
       const size={width:bitmap.width,height:bitmap.height}; bitmap.close(); return size;
     }),{width:1,height:1},'the PNG fixture decodes to real pixels');
+    const scenario = process.argv[3] || 'composer';
+    if (scenario !== 'composer') {
+      await envelopeScenario(tab, page, scenario);
+      assert.deepEqual(errors, []);
+      console.log('PASS ' + scenario);
+      return;
+    }
     assert.deepEqual(await page.evaluate(() => {
       captureTest.setSession(''); const result=addCapture(); captureTest.setSession('livesession'); return result;
     }), {ok:false,reason:'no-session'});
@@ -670,3 +688,191 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     console.log('PASS composer capture: inline badge, deterministic S5, capsule-owned images, removal, draft blob/ref restore, plain note popup, additive legacy DOM, sanitization, no-session, window clipboard isolation, protected Cut, old rich transfer, window wire and flattened return, command refusal, bounded context, byte/slot correlation, removed-image notes, PNG rollback, native note detach');
   } finally { await browser.close(); }
 })().catch(e=>{ console.error(e); process.exitCode=1; });
+
+
+// Each scenario has an isolated server/browser fixture. Reloads use the real
+// IndexedDB save and production boot/restore path; sends reach the daemon.
+async function envelopeScenario(tab, initialPage, scenario) {
+  let page = initialPage;
+  const endpoint = r => r.url().endsWith('/s/livesession/message') && r.method() === 'POST';
+  const parse = async text => page.evaluate(text => {
+    const captures = WsCaptureCodec.parseCaptures(text).filter(p => p.capture);
+    if (captures.length !== 1) throw Error('expected one canonical capture: ' + text);
+    return captures[0].capture;
+  }, text);
+  async function reload() {
+    if (tab.resumeCaptureStream) tab.resumeCaptureStream();
+    await tab.reload({waitUntil:'domcontentloaded'});
+    page = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await page.waitForFunction(() => window.captureTest && captureTest.draftReady());
+    await page.evaluate(() => { window.ctext = document.getElementById('ctext'); });
+  }
+  async function send() {
+    const response = tab.waitForResponse(r => endpoint(r.request()));
+    await page.locator('#csend').click();
+    const ack = await response;
+    assert.equal(ack.status(),200,await ack.text());
+    return {sent:ack.request().postDataJSON(),id:(await ack.json()).id};
+  }
+  const capsule = () => page.locator('.msg .icapsule-capture').last();
+  const note = () => page.locator('.msg .icapsule-capture-note').last();
+  const pop = () => page.locator('#icapsule-pop:not([hidden])');
+  const canon = el => {
+    function visit(n) {
+      if (n.nodeType === Node.TEXT_NODE) return n.data;
+      if (n.nodeType !== Node.ELEMENT_NODE) return null;
+      // Blob URLs become durable attachment URLs on ACK. Viewer interaction
+      // state and attachment filenames are not capture structure.
+      const attrs = [...n.attributes].filter(a => !['aria-expanded','src','href','title','alt'].includes(a.name))
+        .map(a => [a.name,a.value]).sort((a,b) => a[0].localeCompare(b[0]));
+      return [n.localName,attrs,[...(n.content || n).childNodes].map(visit).filter(x => x !== null)];
+    }
+    return visit(el);
+  };
+  async function inspect(c) {
+    assert.equal(await note().textContent(),c.note);
+    assert(await note().isVisible(),'note is visible before opening the badge');
+    assert.equal(await note().evaluate(n => !!n.closest('.icapsule-capture')),false,'note is outside the badge');
+    await capsule().focus();
+    await capsule().press('Enter');
+    await pop().waitFor({state:'visible'});
+    const fields = await pop().locator('.icapsule-pop-item').evaluateAll(nodes => Object.fromEntries(
+      nodes.map(n => [n.querySelector('b').textContent,n.querySelector('pre').textContent])));
+    const label = key => page.evaluate(key => wsT('js.capture.badge.'+key),key);
+    if (c.path) assert.equal(fields[await label('path')],c.path);
+    else assert(!Object.hasOwn(fields,await label('path')),'window has no invented path');
+    assert.equal(fields[await label('rect')],c.rect.x+','+c.rect.y+','+c.rect.width+'x'+c.rect.height);
+    assert.equal(fields[await label('raster')],await label('raster.'+c.raster));
+    assert.equal(fields[await label('lineage-state')],await label('lineage.'+c.lineageState));
+    if (c.dom) {
+      assert.equal(fields[await label('context')],c.dom.context.join(' > '));
+      if (c.dom.center) assert.equal(fields[await label('center')],c.dom.center);
+      for (const item of c.dom.items) assert.equal(fields[item.selector],item.text);
+    }
+  }
+  async function lightbox() {
+    const thumb=pop().locator('a.thumb'), img=thumb.locator('img');
+    assert.equal(await thumb.count(),1,'image bound once in the badge');
+    await img.evaluate(img => img.decode());
+    const style=await img.evaluate(img => {
+      const read=() => { const s=getComputedStyle(img); return [s.width,s.height,s.borderRadius,s.objectFit]; };
+      const withClass=read();
+      img.classList.remove('icapsule-pop-img');
+      const withoutClass=read();
+      img.classList.add('icapsule-pop-img');
+      return {withClass,withoutClass};
+    });
+    assert.deepEqual(style.withClass,['160px','120px','6px','contain'],'thumbnail sizing wins over the viewer class');
+    assert.deepEqual(style.withClass,style.withoutClass,'adding the viewer class changes no thumbnail geometry');
+    const pages=tab.context().pages().length, src=await img.evaluate(img => img.src);
+    await img.click();
+    await tab.waitForFunction(() => !!document.querySelector('.wbv:not([hidden])') ||
+      !!document.querySelector('iframe.sframe.on').contentDocument.querySelector('.wbv:not([hidden])'));
+    const opened=await tab.locator('.wbv:not([hidden])').count() ? tab : page;
+    const content=opened.locator('.wbv-content');
+    await content.evaluate(img => img.decode());
+    assert.equal(await content.getAttribute('src'),src);
+    assert.equal(tab.context().pages().length,pages,'thumbnail click opens the viewer, not target=_blank');
+    await opened.locator('.wbv').press('Escape');
+    await opened.locator('.wbv').waitFor({state:'hidden'});
+  }
+  if (scenario === 'badge_history') {
+    const dom = fixtures.valid.find(f => f.name === 'frame-full').capture.dom;
+    await page.evaluate(dom => {
+      captureTest.clear();
+      const result=addCapture({projection:{v:1,...dom},note:'visible capture note'});
+      if (!result.ok) throw Error(JSON.stringify(result));
+    },dom);
+    const {sent}=await send();
+    await capsule().waitFor({state:'visible'});
+    const optimistic=await capsule().evaluate(canon);
+    const c=await parse(sent.text);
+    await inspect(c);
+    await lightbox();
+    await reload();
+    await capsule().waitFor({state:'visible'});
+    assert.deepEqual(await capsule().evaluate(canon),optimistic,'optimistic/server badge structure and text agree');
+    await inspect(c);
+    await lightbox();
+    assert.equal(await page.locator('.msg .thumbs .thumb').count(),0,'no duplicate loose thumbnail');
+    await page.locator('#icapsule-pop').press('Escape');
+
+    // The no-path Desktop window envelope uses the same badge interaction.
+    const winFixture=fixtures.valid.find(f => f.name === 'window-budget-and-ancestors-truncated');
+    await page.evaluate(text => captureTest.restoreHeld([{text,images:[],nums:[]}]),winFixture.text);
+    const win=await send(), windowCapture=await parse(win.sent.text);
+    assert.equal(windowCapture.card,'window');
+    assert.equal(Object.hasOwn(windowCapture,'path'),false,'window envelope omits path');
+    await inspect(windowCapture);
+    await reload();
+    await inspect(windowCapture);
+  } else if (scenario === 'image_removed_history') {
+    await page.evaluate(() => {
+      captureTest.clear();
+      if (!addCapture({note:'removed image note'}).ok) throw Error('capture insertion refused');
+    });
+    await page.locator('#cimgs .unimg').click();
+    const {sent}=await send(), c=await parse(sent.text);
+    assert.equal(c.raster,'image-removed');
+    assert.equal(c.image,null);
+    assert.equal((sent.images || []).length,0);
+    await inspect(c);
+    assert.equal(await pop().locator('a.thumb').count(),0);
+    await reload();
+    await inspect(c);
+    assert.equal(await pop().locator('a.thumb').count(),0);
+  } else if (scenario === 'literal_history') {
+    const text=fixtures.malformed.filter(f => ['unknown-attribute','note-inside-dom','nested-capture'].includes(f.name))
+      .map(f => f.text).join('\n\n')+'\n\nPreview capture: /old/view.html (frame)\nlegacy note <ws:note>literal</ws:note>';
+    await page.evaluate(text => {
+      captureTest.clear(); ctext.value=text; ctext.dispatchEvent(new Event('input',{bubbles:true}));
+    },text);
+    const {sent}=await send();
+    assert.equal(sent.text,text);
+    const body=() => page.locator('.msg .bub').last();
+    assert.equal(await body().textContent(),text);
+    assert.equal(await capsule().count(),0);
+    await reload();
+    assert.equal(await body().textContent(),text);
+    assert.equal(await capsule().count(),0);
+  } else {
+    const fits={draft_budget_excerpts:'excerpts-last-to-first',draft_budget_context:'root-context-before-last-item',
+      draft_budget_items:'drop-items-after-all-context-centre-retained'};
+    const fit=fixtures.fits.find(f => f.name === fits[scenario]);
+    const state=scenario === 'draft_empty' ? 'empty' : scenario === 'draft_timeout' ? 'timeout' : 'unavailable';
+    const inserted=await page.evaluate(({fit,state,scenario}) => {
+      captureTest.clear();
+      const result=addCapture({image:null,raster:'unavailable',lineage:null,lineageState:state,note:'restored note'});
+      if (!result.ok) return result;
+      const row=ctext.wsc.snapshot()[0], c={...row.payload.capture};
+      if (fit) { c.projection=fit.input; c.lineageState='ok'; }
+      if (scenario === 'draft_camera_era') {
+        delete c.projection; delete c.lineage; c.lineageState='ok';
+        c.context={v:1,source:'frame',hits:[1],nodes:[{id:1,parent:null,segment:'button#old',children:[],text:'Old'}],partial:false,truncated:false};
+      }
+      ctext.wsc.upsert('capture',row.key,{...row.payload,capture:c});
+      return result;
+    },{fit,state,scenario});
+    assert(inserted.ok,JSON.stringify(inserted));
+    assert.equal(await page.evaluate(() => wsSaveSessionDraft()),true,'draft durably saved');
+    await reload();
+    const restored=await page.evaluate(() => ctext.wsc.snapshot()[0].payload.capture);
+    if (fit) assert.deepEqual(restored.projection,fit.input,'over-budget projection survives reload until classic send');
+    else if (scenario !== 'draft_camera_era') assert.equal(restored.lineageState,state);
+    else {
+      assert(!restored.projection && !restored.lineage);
+      assert(restored.context,'camera-era context survives restore');
+    }
+    const {sent}=await send(), c=await parse(sent.text);
+    if (fit) {
+      const {v,...want}=fit.output;
+      assert.equal(c.lineageState,'ok');
+      assert.deepEqual(c.dom,want,'classic serializer re-fits the restored projection in documented order');
+      assert(Buffer.byteLength(sent.text.match(/<ws:dom[\s\S]*?<\/ws:dom>/)[0],'utf8') <= 2048);
+    } else {
+      assert.equal(c.lineageState,state);
+      assert.equal(c.dom,null);
+      assert(!sent.text.includes('<ws:dom'));
+    }
+  }
+}

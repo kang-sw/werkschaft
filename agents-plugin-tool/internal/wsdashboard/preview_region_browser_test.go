@@ -51,6 +51,7 @@ func TestPreviewRegionBrowser(t *testing.T) {
 		"frame_context", "frame_geometry", "frame_fallback", "frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
 		"frame_electron", "frame_busy", "frame_busy_timeout", "frame_cancel", "frame_legacy",
 		"coalesced_drag", "clear_note", "frame_clip", "frame_embed_clip",
+		"frame_deep_dom", "frame_multi_items", "frame_center_gap", "frame_secondary",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -343,7 +344,79 @@ async function assertCaptureRestored(c, target) {
   await note().waitFor({ state: 'visible' });
 }
 
+// Real sandboxed frame -> camera collector -> Apply-time projection -> composer
+// -> HTTP send. Geometry is explicit so each scenario runs independently.
+async function projectedFrame(kind) {
+  let body;
+  if (kind === 'deep') body = Array.from({length:10},(_,i) => '<div id="level'+i+'">').join('') +
+    '<button id="deep" style="width:300px;height:150px">Deep action</button>'+'</div>'.repeat(10);
+  else if (kind === 'multi') body = '<main id="many" style="position:relative;width:320px;height:100px">' +
+    Array.from({length:7},(_,i) => '<button id="item'+i+'" style="position:absolute;left:'+(i*44)+'px;top:10px;width:38px;height:40px">Action '+i+'</button>').join('')+'</main>';
+  else body = '<main id="gap" style="position:relative;width:320px;height:180px">' +
+    [[0,0],[240,0],[0,100],[240,100]].map(([x,y],i) => '<button id="corner'+i+'" style="position:absolute;left:'+x+'px;top:'+y+'px;width:60px;height:40px">Corner '+i+'</button>').join('')+'</main>';
+  fs.writeFileSync(path.join(root,htmlName),'<!doctype html><body style="margin:0">'+body+'</body>');
+  const c = await openSession(htmlName);
+  const fr = await (await c.locator('.pv-sand-stage > iframe').elementHandle()).contentFrame();
+  await fr.waitForFunction(() => document.readyState === 'complete' && document.querySelector('button'));
+  await startCamera(c);
+  const r = await rectOf(c,'.pv-sand-stage > iframe');
+  if (kind === 'deep') await select(c,r.x+15,r.y+12,r.x+135,r.y+72);
+  else await select(c,r.x+2,r.y+2,r.x+310,r.y+(kind === 'multi' ? 70 : 150));
+  await settled();
+  const context = (await result()).context;
+  assert(context && context.nodes.length && context.hits.length,'real camera context collected');
+  const sent = await attachFrame('projected '+kind);
+  const wire = await captureWire(sent.text);
+  const stored = await page.evaluate(() => document.getElementById('ctext').wsc.snapshot()[0].payload.capture);
+  assert.deepEqual(stored.context,context,'Apply keeps the original camera context');
+  const {v,...dom} = stored.projection;
+  assert.equal(v,1);
+  assert.deepEqual(wire.dom,dom,'send consumes the projection stored at Apply');
+  assert.equal(wire.lineageState,'ok');
+  const request = tab.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/s/livesession/message'));
+  await page.locator('#csend').click();
+  const response = await request;
+  assert.equal(response.status(),200,await response.text());
+  assert.equal(response.request().postDataJSON().text,sent.text,'projected envelope reaches HTTP unchanged');
+  return {wire,context};
+}
+
 const tests = {
+  async frame_deep_dom() {
+    const {wire} = await projectedFrame('deep');
+    assert.equal(wire.dom.ancestorsTruncated,true);
+    assert.deepEqual(wire.dom.context,['div#level4','div#level5','div#level6','div#level7','div#level8','div#level9']);
+    // The crop clips the button's painted text, so its excerpt stays redacted.
+    assert.deepEqual(wire.dom.items,[{selector:'button#deep',text:''}]);
+  },
+  async frame_multi_items() {
+    const {wire,context} = await projectedFrame('multi');
+    assert(context.hits.length > 5,'collector provides more than five candidates');
+    assert.equal(wire.dom.itemsTruncated,true);
+    assert.equal(wire.dom.items.length,5);
+    assert.equal(wire.dom.items[0].selector,'button#item3','centre candidate remains first');
+    assert(wire.dom.items.every(it => /^button#item[0-6]$/.test(it.selector)));
+    assert.equal(new Set(wire.dom.items.map(it => it.selector)).size,5);
+  },
+  async frame_center_gap() {
+    const {wire} = await projectedFrame('gap');
+    assert.equal(wire.dom.center,'main#gap');
+    assert.deepEqual(wire.dom.items.map(it => it.selector).sort(),
+      ['button#corner0','button#corner1','button#corner2','button#corner3']);
+    assert.equal(wire.dom.itemsTruncated,false);
+  },
+  async frame_secondary() {
+    await tab.evaluate(() => {
+      window.werkschaftSecondary = true;
+      window.__wsDesktopCaps = {shell:'electron',apiVersion:1,features:['audio.duck.v1']};
+    });
+    await frameSetup();
+    await settled();
+    assert.equal((await result()).raster,'secondary-window');
+    assert.equal(await note().locator('.pv-rc-omitted').textContent(),await ko('js.preview.capture.fallback.secondary-window'));
+    const sent = await attachFrame('secondary fallback');
+    assert.equal((await captureWire(sent.text)).raster,'secondary-window');
+  },
   async coalesced_drag() {
     const c = await openSession(pngName);
     await startCamera(c);
