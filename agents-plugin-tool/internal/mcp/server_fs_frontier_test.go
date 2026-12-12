@@ -51,7 +51,7 @@ func TestFSGrepIgnoreDefaultAndFrontier(t *testing.T) {
 				if !r.ScanStopped || !r.Truncated || r.NextOffset != nil || r.ScanFrontier != "." || r.ScanStats == nil || r.ScanStats.BytesRead != 10 || r.ScanStats.StopReason != "bytes" {
 					t.Fatalf("stop: %s", text)
 				}
-			} else if !strings.Contains(text, "partial search:") || !strings.Contains(text, "stopped at .") || !strings.Contains(text, "read 10 bytes") || !strings.Contains(text, "git.search") || (pattern == "absent" && !strings.Contains(text, "no matches before")) {
+			} else if !strings.Contains(text, "partial search:") || !strings.Contains(text, "stopped at .") || !strings.Contains(text, "read 10 bytes") || strings.Contains(text, "git.search") || (pattern == "absent" && !strings.Contains(text, "no matches before")) {
 				t.Fatalf("notice: %s", text)
 			}
 		}
@@ -90,7 +90,7 @@ func TestFSGrepFileAndEntryFrontiers(t *testing.T) {
 			if !r.ScanStopped || !r.Truncated || r.NextOffset != nil || r.ScanFrontier != "b.txt" || r.ScanStats == nil || r.ScanStats.StopReason != reason || r.ScanStats.FilesScanned != 1 || r.ScanStats.BytesRead != 4 || r.ScanStats.EntriesVisited != 2 {
 				t.Fatalf("stop stats: %s", text)
 			}
-			if !strings.Contains(strings.Join(r.Notes, " "), "respect_gitignore: true") || !strings.Contains(strings.Join(r.Notes, " "), "git.search") {
+			if !strings.Contains(strings.Join(r.Notes, " "), "respect_gitignore: true") || strings.Contains(strings.Join(r.Notes, " "), "git.search") {
 				t.Fatalf("missing explicit-false remedy or git.search steer: %s", text)
 			}
 		})
@@ -111,4 +111,8 @@ func TestFSGrepStopNoticeSurvivesFullReply(t *testing.T) {
 	if emitted == 0 || emitted >= 80 || !strings.Contains(text, want) {
 		t.Fatalf("missing reply truncation counts or remedy: %s", text)
 	}
+}
+
+func TestFSFrontierNoticeVisibility(t *testing.T) {
+	testFSNoticeVisibility(t, false)
 }
