@@ -520,7 +520,17 @@
       }
     },
     "261212-feat-harness-model-default-instructions": {
-      "registered_at": "2026-12-11T23:53:06Z"
+      "registered_at": "2026-12-11T23:53:06Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T00:41:19Z",
+        "impl": {
+          "branch": "impl/develop/docs-harness-model-prompts"
+        }
+      }
     }
   }
 }
