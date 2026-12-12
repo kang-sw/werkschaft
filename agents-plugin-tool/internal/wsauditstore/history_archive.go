@@ -15,7 +15,7 @@ func (s *Store) archiveHistory(dir, name string) (*historyEvidence, error) {
 		return nil, err
 	}
 	defer closeFile(f)
-	gz, err := openGzip(archiveReader{f})
+	gz, err := openGzip(recoveryReader{f})
 	if err != nil {
 		return nil, err
 	}

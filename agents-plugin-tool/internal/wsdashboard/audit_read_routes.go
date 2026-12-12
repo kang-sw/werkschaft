@@ -32,6 +32,24 @@ func auditArchiveFlag(r *http.Request) (bool, error) {
 	return false, auditBadRequest("include_archived must be 0 or 1")
 }
 
+// auditEventsArchiveFlag preserves archive inclusion for existing event callers.
+func auditEventsArchiveFlag(r *http.Request) (bool, error) {
+	q, err := auditQuery(r)
+	if err != nil {
+		return false, err
+	}
+	if _, present := q["include_archived"]; !present {
+		return true, nil
+	}
+	switch q.Get("include_archived") {
+	case "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	}
+	return false, auditBadRequest("include_archived must be 0, false, 1 or true")
+}
+
 func auditSearchRequest(r *http.Request, revision uint64) (auditSearch, *searchPos, bool, error) {
 	var s auditSearch
 	q, err := auditQuery(r)
@@ -111,7 +129,11 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 		writeAuditJSON(w, ans)
 		return nil
 	}
-	query := wsauditstore.EventReadQuery{IncludeArchived: true, WithContext: true, Before: q.Get("before"), After: q.Get("after")}
+	include, err := auditEventsArchiveFlag(r)
+	if err != nil {
+		return err
+	}
+	query := wsauditstore.EventReadQuery{IncludeArchived: include, WithContext: true, Before: q.Get("before"), After: q.Get("after")}
 	if query.Before != "" && query.After != "" {
 		return auditBadRequest("before and after cannot be combined")
 	}

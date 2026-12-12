@@ -175,7 +175,7 @@ func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeFile(a)) }()
-	gz, err := openGzip(bufio.NewReaderSize(archiveReader{a}, archiveVerifyBufferBytes))
+	gz, err := openGzip(bufio.NewReaderSize(retentionReader{a}, archiveVerifyBufferBytes))
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (s *Store) verifyArchive(seg retainedSegment, raw string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeFile(f)) }()
-	rawReader := bufio.NewReaderSize(archiveReader{f}, archiveVerifyBufferBytes)
+	rawReader := bufio.NewReaderSize(retentionReader{f}, archiveVerifyBufferBytes)
 	left, right := make([]byte, 32<<10), make([]byte, 32<<10)
 	for {
 		// Read directly so a short final chunk cannot hide a truncated trailer

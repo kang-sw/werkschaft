@@ -31,14 +31,6 @@ var (
 	}
 )
 
-// Count streaming operations too; the inventory holds no permanent cold handle.
-type archiveReader struct{ file *os.File }
-
-func (r archiveReader) Read(p []byte) (int, error) {
-	wsstate.CountFileIO("read")
-	return r.file.Read(p)
-}
-
 type archiveWriter struct{ file *os.File }
 
 func (w archiveWriter) Write(p []byte) (int, error) { return writeFile(w.file, p) }
@@ -180,7 +172,7 @@ func (s *Store) writeArchive(seg retainedSegment, source string) (name string, s
 		return "", 0, errors.New("RAW segment changed since inventory")
 	}
 	gz := gzip.NewWriter(buf)
-	copied, err := archiveCopy(gz, archiveReader{src})
+	copied, err := archiveCopy(gz, retentionReader{src})
 	if err == nil && copied != seg.rawSize {
 		err = io.ErrUnexpectedEOF
 	}

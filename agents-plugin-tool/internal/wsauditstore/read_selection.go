@@ -157,7 +157,7 @@ func (s *Store) inspectRaw(ctx context.Context, dir string, seg retainedSegment,
 	}
 	rd := &segmentReader{file: f, refs: 1}
 	defer rd.release()
-	return scanLines(ctx, io.LimitReader(archiveReader{f}, seg.rawSize), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+	return scanLines(ctx, io.LimitReader(pageInspectReader{f}, seg.rawSize), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 		m, err := metadata(raw)
 		if err != nil {
 			return false, err
@@ -174,7 +174,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 		return err
 	}
 	defer closeFile(f)
-	gz, err := openGzip(contextReader{ctx, archiveReader{f}})
+	gz, err := openGzip(contextReader{ctx, pageInspectReader{f}})
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Env
 		if err != nil {
 			return nil, err
 		}
-		gz, e := openGzip(contextReader{ctx, archiveReader{f}})
+		gz, e := openGzip(contextReader{ctx, pageDecodeReader{f}})
 		if e == nil {
 			e = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 				i, ok := wanted[off]

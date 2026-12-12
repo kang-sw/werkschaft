@@ -263,3 +263,33 @@ func TestAuditSearchReportsUnknownHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditEventsArchiveFlagLiveTail(t *testing.T) {
+	s, _ := auditArchiveFixture(t, 1, false)
+	d := auditDaemon(s)
+	for _, flag := range []string{"0", "false"} {
+		before := wsstate.FileIOCounters()
+		p := auditJSON[pageOut](t, d, "/s/sess/audit/events?after=e4&include_archived="+flag, 200)
+		sameIDs(t, "live tail", p.ids(), []string{"e5", "e6"})
+		for _, ev := range p.Events {
+			if ev["archived"] == true {
+				t.Fatal(p)
+			}
+		}
+		// A resident RAW tail needs no cold handle or gzip inspection.
+		after := wsstate.FileIOCounters()
+		if after["file_io_open_file"] != before["file_io_open_file"] {
+			t.Fatal("live tail opened a cold file")
+		}
+	}
+	for _, flag := range []string{"", "&include_archived=1", "&include_archived=true"} {
+		p := auditJSON[pageOut](t, d, "/s/sess/audit/events?before=e4"+flag, 200)
+		sameIDs(t, "history", p.ids(), []string{"e1", "e2", "e3"})
+		if p.Events[0]["archived"] != true {
+			t.Fatal(p)
+		}
+	}
+	for _, flag := range []string{"", "invalid"} {
+		auditJSON[map[string]string](t, d, "/s/sess/audit/events?include_archived="+flag, 400)
+	}
+}
