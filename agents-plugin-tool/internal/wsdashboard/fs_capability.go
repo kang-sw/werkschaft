@@ -389,9 +389,29 @@ function segment(el) {
  classes.forEach(function(c) { if (safe(c) && v.length + c.length < 120) v += "." + c; });
  return v;
 }
+// Keep computed-paint eligibility aligned with the generated collector.
+function visiblePaint(paint) {
+ var match = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((.*)\)$/.exec(paint);
+ if (!match) return false;
+ var value = match[1], alpha = value.includes("/") ? value.split("/").pop() :
+ /^(rgba|hsla)\(/.test(paint) ? value.split(",").pop() : "1";
+ return parseFloat(alpha) > 0;
+}
+function obscuresText(s) {
+ return s.clip !== "auto" || s.clipPath !== "none" || s.maskImage !== "none" ||
+ /url\(/.test(s.filter) || /opacity\(\s*0(?:\.0*)?%?\s*\)/.test(s.filter);
+}
+function visibleTextPaint(el, s) {
+ if (s.fontSize === "0px" || s.getPropertyValue("-webkit-text-security") !== "none") return false;
+ if (el.namespaceURI === "http://www.w3.org/2000/svg") {
+ return visiblePaint(s.fill) && parseFloat(s.fillOpacity) > 0 ||
+ visiblePaint(s.stroke) && parseFloat(s.strokeOpacity) > 0 && parseFloat(s.strokeWidth) > 0;
+ }
+ return visiblePaint(s.webkitTextFillColor || s.color);
+}
 function excerpt(el, r) {
  var t = el.firstChild;
- if (!t || t.nodeType !== 3 || t.length > 2048) return "";
+ if (!t || t.nodeType !== 3 || t.length > 2048 || !visibleTextPaint(el, getComputedStyle(el))) return "";
  var raw = t.data.replace(/\s+/g," ").trim();
  if (privateText.test(raw) || /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(raw)) return "";
  var range = document.createRange();
@@ -401,7 +421,7 @@ function excerpt(el, r) {
  b.right > Math.min(innerWidth,r.x+r.width) || b.bottom > Math.min(innerHeight,r.y+r.height)) return "";
  for (var a = el; a; a = a.parentElement) {
  var s = getComputedStyle(a), box = a.getBoundingClientRect();
- if (s.color === "rgba(0, 0, 0, 0)" || s.webkitTextFillColor === "rgba(0, 0, 0, 0)" || s.fontSize === "0px" ||
+ if (obscuresText(s) ||
  b.left < box.left || b.right > box.right || b.top < box.top || b.bottom > box.bottom) return "";
  }
  return Array.from(raw).slice(0,200).join("");

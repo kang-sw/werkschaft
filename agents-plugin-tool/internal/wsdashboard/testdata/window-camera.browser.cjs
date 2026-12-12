@@ -269,6 +269,82 @@ const selBox = frame => frame.evaluate(() => {
 const note = frame => frame.locator('.bpc-pop[data-kind="capture-note"]:not([hidden])');
 
 const scenarios = {
+  async text(browser) {
+    const { ctx, tab, errors } = await open(browser, {});
+    try {
+      await tab.goto(base + '/s/livesession');
+      const url = await tab.evaluate(() => new URL(document.documentElement.dataset.previewRegionModule, location.href).href);
+      await tab.route('**/text-host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+      await tab.goto(base + '/text-host');
+      const results = await tab.evaluate(async url => {
+        const mod = await import(url), results = [];
+        const hidden = 'buried phrase', shown = 'Public phrase';
+        const svg = css => '<svg width="320" height="180"><text id="paint" x="20" y="100" style="' + css + '">' + hidden + '</text></svg>';
+        const html = css => '<div id="paint" style="' + css + '">' + hidden + '</div>';
+        const cases = [
+          ['masked', html('-webkit-text-security:disc'), ''],
+          ['inherited', '<div style="-webkit-text-security:square"><span id="paint">' + hidden + '</span></div>', ''],
+          ['alpha', html('color:rgba(127,7,3,0)'), ''],
+          ['fill', html('-webkit-text-fill-color:rgba(0,220,0,0)'), ''],
+          ['modern-alpha', html('color:color(display-p3 1 0 0 / 0)'), ''],
+          ['svg-transparent', svg('fill:rgba(127,7,3,0)'), ''],
+          ['svg-none', svg('fill:none;stroke:none'), ''],
+          ['svg-opacity', svg('fill-opacity:0'), ''],
+          ['svg-stroke-zero', svg('fill:none;stroke:red;stroke-opacity:0'), ''],
+          ['svg-stroke-width', svg('fill:none;stroke:red;stroke-width:0'), ''],
+          ['clip', html('position:absolute;clip:rect(0,0,0,0)'), ''],
+          ['clip-path', html('clip-path:inset(100%)'), ''],
+          ['filter', html('filter:opacity(0%)'), ''],
+          ['filter-child', '<div style="filter:opacity(0)"><span id="paint">' + hidden + '</span></div>', ''],
+          ['clip-child', '<div style="clip-path:inset(100%)"><span id="paint">' + hidden + '</span></div>', ''],
+          ['mask-child', '<div style="mask-image:linear-gradient(transparent,transparent)"><span id="paint">' + hidden + '</span></div>', ''],
+          ['svg-group', '<svg width="320" height="180"><g fill="none"><text id="paint" x="20" y="100">' + hidden + '</text></g></svg>', ''],
+          ['before', '<div id="paint">' + shown + '<span style="-webkit-text-security:disc">' + hidden + '</span> later</div>', shown],
+          ['after', '<div id="paint"><span style="-webkit-text-security:disc">' + hidden + '</span>' + shown + '</div>', shown],
+          ['color-child', '<div style="color:transparent"><span id="paint" style="color:rgba(210,200,50,.8)">' + shown + '</span></div>', shown],
+          ['color', html('color:rgba(210,200,50,.8)').replace(hidden, shown), shown],
+          ['filter-visible', html('filter:opacity(.6)').replace(hidden, shown), shown],
+          ['fill-visible', html('color:transparent;-webkit-text-fill-color:red').replace(hidden, shown), shown],
+          ['svg-visible', svg('fill:rgba(210,20,50,.8);color:transparent').replace(hidden, shown), shown],
+          ['svg-stroke', svg('fill:none;stroke:red;stroke-width:1;stroke-opacity:.5').replace(hidden, shown), shown],
+        ];
+        document.body.style.cssText = 'margin:0;font:16px/24px sans-serif;color:black';
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('div{width:330px;height:104px}svg{display:block}');
+        document.adoptedStyleSheets = [sheet];
+        for (const [name, markup, expected] of cases) {
+          document.body.innerHTML = markup;
+          const snap = await mod.collectFrozenDOM(document, { maxNodes: 1500, deadline: performance.now() + 750 });
+          const context = mod.regionContext(snap, { x: 0, y: 0, width: 500, height: 300 }, 'main');
+          results.push({ name, expected, valid: !!mod.validSnapshot(snap),
+            row: snap.nodes.find(n => n.segment.endsWith('#paint')),
+            frozen: snap.nodes.flatMap(n => n.text ? [n.text] : []),
+            texts: context.nodes.flatMap(n => n.text ? [n.text] : []) });
+        }
+        // Same-origin frames share the ancestor's suppression, while a
+        // following sibling keeps its visible text and matching cues.
+        document.body.innerHTML = '<div style="filter:opacity(0)"><iframe></iframe></div><p id="paint">' + shown + '</p>';
+        const frame = document.querySelector('iframe');
+        await new Promise(resolve => { frame.onload = resolve; frame.srcdoc = '<p>' + hidden + '</p>'; });
+        const snap = await mod.collectFrozenDOM(document, { maxNodes: 1500, deadline: performance.now() + 750 });
+        results.push({ name: 'nested-frame', expected: shown, valid: !!mod.validSnapshot(snap),
+          row: snap.nodes.find(n => n.segment === 'p#paint'),
+          frozen: snap.nodes.flatMap(n => n.text ? [n.text] : []),
+          texts: mod.regionContext(snap, { x: 0, y: 0, width: 500, height: 300 }, 'main').nodes.flatMap(n => n.text ? [n.text] : []) });
+        return results;
+      }, url);
+      for (const r of results) {
+        assert(r.valid, r.name + ': valid frozen snapshot');
+        assert(r.row, r.name + ': matching row retained');
+        assert.deepEqual(r.frozen, r.expected ? [r.expected] : [], r.name + ': transient text');
+        assert.deepEqual(r.texts, r.expected ? [r.expected] : [], r.name + ': selected text');
+        assert.equal(r.row.text, r.expected || undefined, r.name + ': own excerpt');
+        if (!r.expected) assert.equal(r.row.textRect, undefined, r.name + ': no text bounds');
+      }
+      assert.deepEqual(errors, []);
+      console.log(results.length + ' production collector text cases passed');
+    } finally { await ctx.close(); }
+  },
   async order(browser) {
     const { ctx, tab, errors } = await open(browser, {});
     try {

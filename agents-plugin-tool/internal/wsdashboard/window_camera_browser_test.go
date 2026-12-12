@@ -33,7 +33,7 @@ func TestWindowCameraBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"layout", "fit", "order", "owner", "nosession", "older", "picker", "flow", "escape", "reload", "receiver", "recovery"} {
+	for _, scenario := range []string{"layout", "fit", "order", "text", "owner", "nosession", "older", "picker", "flow", "escape", "reload", "receiver", "recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))

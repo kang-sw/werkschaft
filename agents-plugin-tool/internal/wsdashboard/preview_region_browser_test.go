@@ -605,6 +605,104 @@ const tests = {
     assert.equal(replies[1].text, '');
     assert(replies.slice(2).every(v => !v.ok));
     assert(!JSON.stringify(replies).includes('leak'));
+
+    // Exercise both actual responders. frame_legacy tests the separate
+    // missing-rect capability path, not the no-generated-module fallback.
+    for (const [kind, script] of [
+      ['classic', fs.readFileSync(fallback, 'utf8')],
+      ['compiled', fs.readFileSync(path.join('assets', 'generated', 'capture-responder.mjs'), 'utf8')],
+    ]) {
+      const results = await page.evaluate(async script => {
+        const results = [], text = 'Public phrase';
+        const cases = [
+          ['plain', '', true],
+          ['masked', '-webkit-text-security:disc', false],
+          ['inherited', '-webkit-text-security:square', false, 'span'],
+          ['alpha', 'color:rgba(127,7,3,0)', false],
+          ['fill', '-webkit-text-fill-color:rgba(0,220,0,0)', false],
+          ['modern', 'color:color(display-p3 1 0 0 / 0)', false],
+          ['filtered', 'filter:opacity(0%)', false],
+          ['filter-child', 'filter:opacity(0)', false, 'span'],
+          ['clip', 'position:absolute;clip:rect(0,0,0,0)', false],
+          ['inset', 'clip-path:inset(100%)', false, 'span'],
+          ['mask', 'mask-image:linear-gradient(transparent,transparent)', false, 'span'],
+          ['visible', 'color:rgba(120,80,0,.72)', true],
+          ['visible-filter', 'filter:opacity(.6)', true],
+          ['override', 'color:transparent', true, 'span', 'color:red'],
+          ['svg-alpha', 'fill:rgba(127,7,3,0)', false, 'svg'],
+          ['svg-none', 'fill:none;stroke:none', false, 'svg'],
+          ['svg-opacity', 'fill-opacity:0', false, 'svg'],
+          ['svg-stroke-zero', 'fill:none;stroke:red;stroke-opacity:0', false, 'svg'],
+          ['svg-visible', 'fill:rgba(210,20,50,.8);color:transparent', true, 'svg'],
+          ['svg-stroke', 'fill:none;stroke:red;stroke-width:1;stroke-opacity:.5', true, 'svg'],
+        ];
+        // CSSOM writes work even when the dashboard's inherited CSP blocks
+        // style attributes and inline style sheets in srcdoc markup.
+        const setup = function(css, childCSS) {
+          document.documentElement.style.cssText = 'width:320px;height:180px';
+          document.body.style.cssText = 'margin:0;width:320px;height:180px;color:black;font:20px/180px sans-serif';
+          const holder = document.getElementById('holder'), paint = document.getElementById('paint') || holder;
+          holder.style.cssText = 'display:block;width:320px;height:180px;text-align:center;' + css;
+          if (paint !== holder) paint.style.cssText = 'display:block;width:320px;height:180px;' + (childCSS || '');
+          if (paint.namespaceURI === 'http://www.w3.org/2000/svg') {
+            holder.style.textAlign = '';
+            paint.style.pointerEvents = 'all';
+          }
+        };
+        for (let i = 0; i < cases.length; i++) {
+          const [name, css, visible, tag, childCSS] = cases[i];
+          const f = document.createElement('iframe');
+          f.sandbox = 'allow-scripts';
+          f.style.cssText = 'position:fixed;inset:0;width:320px;height:180px;border:0';
+          const markup = tag === 'svg' ? '<svg id="holder" width="320" height="180"><text id="paint" x="20" y="100" textLength="280" lengthAdjust="spacingAndGlyphs">' + text + '</text></svg>' :
+            tag === 'span' ? '<div id="holder"><span id="paint">' + text + '</span></div>' : '<div id="holder">' + text + '</div>';
+          const parentProbe = 'addEventListener("message",function(e){if(e.data?.probeParent){' +
+            'dispatchEvent(new MessageEvent("message",{source:window,data:{wsPreviewLineage:{id:9000,rect:{x:0,y:0,width:320,height:180}}}}));' +
+            'window.postMessage({checkedParent:true},"*");' +
+            '}else if(e.source===window&&e.data?.checkedParent){parent.postMessage({checkedParent:true},"*");}});';
+          f.srcdoc = '<!doctype html><body>' + markup + '<script>(' + setup.toString() + ')(' + JSON.stringify(css) + ',' + JSON.stringify(childCSS || '') + ');' + script + parentProbe + '</script>';
+          await new Promise(resolve => { f.onload = resolve; document.body.appendChild(f); });
+          const value = await new Promise(resolve => {
+            function receive(e) {
+              if (e.source !== f.contentWindow || e.origin !== 'null' || e.data?.wsPreviewLineage?.id !== i + 1) return;
+              removeEventListener('message', receive);
+              resolve(e.data.wsPreviewLineage);
+            }
+            addEventListener('message', receive);
+            f.contentWindow.postMessage({ wsPreviewLineage: { id: i + 1, rect: { x: 0, y: 0, width: 320, height: 180 } } }, '*');
+          });
+          // The next posted event is a barrier after all microtasks from
+          // the synthetic wrong-source request; no elapsed-time assertion.
+          const parentOnly = await new Promise(resolve => {
+            let wrongReply = false;
+            function receive(e) {
+              if (e.source !== f.contentWindow || e.origin !== 'null') return;
+              if (e.data?.wsPreviewLineage?.id === 9000) wrongReply = true;
+              if (!e.data?.checkedParent) return;
+              removeEventListener('message', receive);
+              resolve(!wrongReply);
+            }
+            addEventListener('message', receive);
+            f.contentWindow.postMessage({ probeParent: true }, '*');
+          });
+          f.remove();
+          results.push({ name, visible, value, parentOnly });
+        }
+        return results;
+      }, script);
+      for (const { name, visible, value, parentOnly } of results) {
+        const label = kind + '/' + name;
+        assert(parentOnly, label + ': only the direct parent can request lineage');
+        assert.equal(value.text, visible ? 'Public phrase' : '', label + ': centre excerpt');
+        if (visible) assert(value.ok, label + ': visible centre retained');
+        if (kind === 'classic') assert.equal(value.context, undefined, label + ': single-centre fallback');
+        else {
+          const texts = value.context.nodes.flatMap(n => n.text ? [n.text] : []);
+          assert.deepEqual(texts, visible ? ['Public phrase'] : [], label + ': multi-element context');
+        }
+      }
+      console.log(kind + ': ' + results.length + ' sandboxed text paint cases passed');
+    }
   },
   async frame_svg() {
     const { c } = await frameSetup(null, true);

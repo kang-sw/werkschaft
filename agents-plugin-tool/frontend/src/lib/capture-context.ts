@@ -219,9 +219,39 @@ function segment(el: Element, state: FrozenDOM): string {
   return label;
 }
 
-type Projection = { x: number; y: number; sx: number; sy: number; clip: Rect; current: () => boolean };
+type Projection = { x: number; y: number; sx: number; sy: number; clip: Rect; current: () => boolean; omitText?: boolean };
 function project(r: Rect, p: Projection): Rect {
   return { x: p.x + p.sx * r.x, y: p.y + p.sy * r.y, width: p.sx * r.width, height: p.sy * r.height };
+}
+
+// Computed colors may retain nonzero RGB channels at zero alpha, or use
+// modern color spaces. Read their alpha without a canvas or layout probe.
+// Paint servers and other unresolved paint are ambiguous: omit the excerpt.
+function visiblePaint(paint: string): boolean {
+  const match = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((.*)\)$/.exec(paint);
+  if (!match) return false;
+  const value = match[1]!;
+  const alpha = value.includes("/") ? value.split("/").at(-1)! :
+    /^(rgba|hsla)\(/.test(paint) ? value.split(",").at(-1)! : "1";
+  return Number.parseFloat(alpha) > 0;
+}
+
+// Ranges report layout bounds even when these effects suppress all paint.
+// Arbitrary clips/masks cannot prove an entire text node is visible. Keep
+// their structure, but carry text suppression through the existing traversal.
+function obscuresText(style: CSSStyleDeclaration): boolean {
+  return !!(style.clip && style.clip !== "auto" || style.clipPath && style.clipPath !== "none" ||
+    style.maskImage && style.maskImage !== "none" ||
+    /url\(/.test(style.filter) || /opacity\(\s*0(?:\.0*)?%?\s*\)/.test(style.filter));
+}
+
+function visibleTextPaint(el: Element, style: CSSStyleDeclaration): boolean {
+  if (style.fontSize === "0px" || style.getPropertyValue("-webkit-text-security") !== "none") return false;
+  if (el.namespaceURI === "http://www.w3.org/2000/svg") {
+    return visiblePaint(style.fill) && Number.parseFloat(style.fillOpacity) > 0 ||
+      visiblePaint(style.stroke) && Number.parseFloat(style.strokeOpacity) > 0 && Number.parseFloat(style.strokeWidth) > 0;
+  }
+  return visiblePaint(style.webkitTextFillColor || style.color);
 }
 
 // Range bounds refer to the entire direct text node. Never shorten a box to
@@ -457,7 +487,7 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
       frame.contentDocument === child && signature() === pinned &&
       (!frame.matches("iframe.sframe") || (frame === guards.activeFrame && frame.matches(".on"))) &&
       !guards.exclude?.(frame);
-    const nested: Projection = { x, y, sx, sy, clip: visible, current };
+    const nested: Projection = { x, y, sx, sy, clip: visible, current, omitText: p.omitText };
     if (child?.documentElement) {
       entry.nested = walk(child.documentElement, nested, entry.row.id, depth + 1);
       rankDocument(entry.nested, child, nested, paintBudget, state);
@@ -484,7 +514,7 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
         const parent = n.parent === null ? entry.row.id : ids.get(n.parent) ?? entry.row.id;
         ids.set(n.id, id);
         const row: FrozenNode = { id, parent, segment: n.segment, rank: n.rank, rect };
-        if (n.textRect && n.text) {
+        if (!nested.omitText && n.textRect && n.text) {
           const textRect = project(n.textRect, nested);
           if (contains(rect, textRect)) { row.text = n.text; row.textRect = textRect; }
         }
@@ -505,6 +535,7 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     const style = el.ownerDocument.defaultView!.getComputedStyle(el);
     if (style.display === "none" || style.visibility !== "visible" || style.contentVisibility === "hidden" ||
         Number(style.opacity) === 0 || (style.display !== "contents" && guards.visible && !guards.visible(el))) return [];
+    if (!p.omitText && obscuresText(style)) p = { ...p, omitText: true };
     const r = project(el.getBoundingClientRect(), p);
     const rect = clip(r, p.clip);
     const result: Entry[] = [];
@@ -550,8 +581,7 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
       } else {
         if (exhausted()) break;
         visits++;
-        if (row && node.nodeType === 3 && style.fontSize !== "0px" && style.color !== "rgba(0, 0, 0, 0)" &&
-            style.webkitTextFillColor !== "rgba(0, 0, 0, 0)") {
+        if (row && node.nodeType === 3 && !p.omitText && visibleTextPaint(el, style)) {
           directText(node as Text, row, p, guards, state);
         }
       }
