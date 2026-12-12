@@ -256,10 +256,11 @@ test("dashboard-companion-stage-signals.js reports unreadCount direction and kno
   vm.runInContext(readAsset("dashboard-companion-vrm-actuators.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
 
+  const rect = { left: 0, top: 0, width: 100, height: 100 };
   const S = {
     now: 500,
     beat: { expression: "idle" },
-    hit: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
+    hit: { getBoundingClientRect: () => rect },
     rig: {},
     character: { dataset: {} as Record<string, string> },
     brainUnread: { unread: 0 },
@@ -270,7 +271,7 @@ test("dashboard-companion-stage-signals.js reports unreadCount direction and kno
     vrmHeight: 100,
   };
   const api = (win.WsCompanion as {
-    stageSignals: { create: (S: unknown, deps: unknown) => { syncUnread: () => void; knockBody: (x: number, y: number) => void } };
+    stageSignals: { create: (S: unknown, deps: unknown) => { syncUnread: () => void; knockBody: (x?: number, y?: number) => void } };
   }).stageSignals.create(S, { syncUnreadPop() {} });
 
   S.brainUnread.unread = 3;
@@ -282,8 +283,21 @@ test("dashboard-companion-stage-signals.js reports unreadCount direction and kno
   assert.deepEqual(events.map(e => [e.kind, e.payload]), [
     ["messenger:unread", { unreadCount: 3 }],
     ["messenger:read", { unreadCount: 1 }],
-    ["ui:pointer", { hover: "stage", action: "poke", knock: { kind: "knock_startle", count: 1 } }],
+    ["ui:pointer", { hover: "stage", action: "poke", knock: { kind: "knock_startle", count: 1, dirX: 0, dirY: -0.19999999999999996 } }],
   ]);
+  Object.assign(rect, { left: 20, top: 30, width: 80, height: 40 });
+  api.knockBody(1000, -100);
+  assert.equal((events.at(-1)!.payload as any).knock.dirX, 1);
+  assert.equal((events.at(-1)!.payload as any).knock.dirY, -1);
+  api.knockBody();
+  const keyboard = events.at(-1)!;
+  assert.equal(keyboard.kind, "ui:pointer");
+  assert.equal("dirX" in (keyboard.payload as any).knock, false);
+  assert.equal("dirY" in (keyboard.payload as any).knock, false);
+  rect.width = 0;
+  api.knockBody(50, 40);
+  assert.equal("dirX" in (events.at(-1)!.payload as any).knock, false);
+  assert.equal("dirY" in (events.at(-1)!.payload as any).knock, false);
 });
 
 test("dashboard-notifications.js wraps daemonReloadToast for daemon:reloaded and wires user-alert onMetadata", async () => {

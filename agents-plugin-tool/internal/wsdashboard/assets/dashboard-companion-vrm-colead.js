@@ -123,7 +123,8 @@
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
       getPhoneScale: props.getPhoneScale, readKeyboardWorld: props.readKeyboardWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
-      getPropRestWorld: props.getPropRestWorld, getPropObjects: props.getPropObjects, dispose: props.dispose
+      getPropRestWorld: props.getPropRestWorld, getPropObjects: props.getPropObjects,
+      getPropObject: props.getPropObject, dispose: props.dispose
     };
   }
 

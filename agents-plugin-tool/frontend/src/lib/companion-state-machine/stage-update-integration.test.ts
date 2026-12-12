@@ -150,14 +150,14 @@ test("live attachment wires desired state, visibility, switches and marks throug
   assert.equal(tickerCtx().alerts.activeCount, 2);
   assert.equal(tickerCtx().pendingLaptopSwap, false);
   assert.equal(tickerEpoch(), 0);
-  const desired = { base: null, expression: "happy", gaze: "camera" };
+  const desired = { base: null, expression: "happy", gaze: { target: "dir", x: 0.5, y: -0.3, weight: 1 } };
   mixerListener(desired);
   assert.equal(S.mixerState, desired);
   assert.equal(states.at(-1), desired);
   const passive = { pose: "stand", expression: "neutral", gaze: "desk" };
   const beat = C.stateMachine.composeBeat(S, passive, null);
   assert.equal(beat.expression, "happy");
-  assert.equal(beat.gaze, "camera");
+  assert.deepEqual(beat.gaze, desired.gaze);
   assert.equal(C.stateMachine.composeBeat(S, passive, null), beat);
   const directed = { ...passive, expression: "angry" };
   assert.equal(C.stateMachine.composeBeat(S, directed, { entry: { priority: 62 }, beat: directed }).expression, "happy");

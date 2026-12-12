@@ -32,7 +32,7 @@ test("types violate the whole state, while unusable identifiers only warn", () =
   for (const raw of [false, [], 1, { fallback: false }, { base: [] }, { base: { clip: 1 } },
     { base: { clip: "idle", speed: NaN } }, { base: { clip: "idle", loop: 1 } },
     { base: { clip: "idle", section: 1 } }, { base: { clip: "idle", ease: 1 } },
-    { overlays: {} }, { overlays: [{ clip: "wave" }] }, { expression: 1 }, { gaze: 1 },
+    { overlays: {} }, { overlays: [{ clip: "wave" }] }, { expression: 1 },
     { spawns: [{}] }, { spawns: [{ id: "spark", seq: "1" }] }, { nextTickMs: Infinity }]) {
     assert.equal(validateMixerState(raw, catalog).ok, false, JSON.stringify(raw));
   }
@@ -123,4 +123,34 @@ test("STD_MOTION_KEYS matches bundled clip-std/motion assets", () => {
     .map(name => name.slice(0, -".clip2.json".length))
     .sort();
   assert.deepEqual([...STD_MOTION_KEYS].sort(), disk);
+});
+
+test("directional gaze clamps with default strength and preserves string targets", () => {
+  for (const [gaze, expected] of [
+    [{ target: "dir", x: 9, y: -3 }, { target: "dir", x: 1, y: -1, weight: 1 }],
+    [{ target: "dir", x: 0.2, y: 0.3, weight: -1 }, { target: "dir", x: 0.2, y: 0.3, weight: 0 }],
+    [{ target: "dir", x: -1, y: 1, weight: 3 }, { target: "dir", x: -1, y: 1, weight: 1 }],
+    [{ target: "dir", x: 0, y: 0, weight: 0.4 }, { target: "dir", x: 0, y: 0, weight: 0.4 }],
+  ]) {
+    const result = valid({ gaze });
+    assert.deepEqual(result.state, { gaze: expected });
+    assert.equal(result.warnings.length, 0);
+  }
+  for (const gaze of ["cursor", "camera", "prop:laptop", "scan", "up", "down", "composer-top"]) {
+    assert.deepEqual(valid({ gaze }).state, { gaze });
+  }
+});
+
+test("invalid gaze warns exactly once and keeps the rest of the state without a Violation", () => {
+  for (const gaze of [null, 1, false, [], {}, { target: "future", x: 0, y: 0 },
+    { target: "dir", x: 0 }, { target: "dir", x: NaN, y: 0 },
+    { target: "dir", x: 0, y: Infinity }, { target: "dir", x: "0", y: 0 },
+    { target: "dir", x: 0, y: 0, weight: NaN },
+    { target: "dir", x: 0, y: 0, weight: null },
+    { target: "dir", x: 0, y: 0, weight: Infinity }]) {
+    const result = valid({ gaze, base: null, expression: "happy", nextTickMs: 100 });
+    assert.deepEqual(result.state, { base: null, expression: "happy", nextTickMs: 100 });
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0]!, /gaze.*dropped/);
+  }
 });

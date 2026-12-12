@@ -57,7 +57,7 @@ test("live afterPose preserves desk lock and yields clip-owned gesture bones", a
   const body = source.slice(source.indexOf("        const afterPose = (pose, deskIK) => {"), source.indexOf("        if (S.clipRt?.mixerEngine", source.indexOf("        const afterPose = (pose, deskIK) => {")));
   for (const owned of [false, true]) {
     const writes: string[] = [], locks: string[] = [];
-    let fx = 0;
+    let fx = 0, directional = 0;
     const S = { clipRt: { mixerEngine: () => engine }, activeGesture: "test", vrm: {},
       breakout: { target: "rail-alert", frame: { env: 1 }, applyPose() {},
         deskLockArms(_p: unknown, _d: unknown, o: any) { return { hand_l: !o.left, hand_r: !o.right }; },
@@ -65,7 +65,7 @@ test("live afterPose preserves desk lock and yields clip-owned gesture bones", a
     const apply = (sink: string[]) => (_: unknown, allow: (name: string) => boolean) => {
       for (const side of ["hand_l", "hand_r"]) if (allow(side)) sink.push(side);
     };
-    const make = new Function("S", "C", "deskArmLock", "vrmGestures", "setBoneEuler", `
+    const make = new Function("S", "C", "deskArmLock", "vrmGestures", "setBoneEuler", "applyDirectionalHead", `
       let poseOwnership; const steppedClip = null, avatarSinkY = 1, dt = .016, THREE = {}, isVrm0 = false, physics = {}, extra = {};
       ${body}
       return afterPose;
@@ -73,10 +73,11 @@ test("live afterPose preserves desk lock and yields clip-owned gesture bones", a
     const after = make(S, { clamp: (x: number) => x },
       { apply: apply(locks), capture() {}, reset() {} },
       new Map([["test", (ctx: any) => { ctx.setBoneEuler("rightHand", 1, 2, 3); ctx.setBoneEuler("leftHand", 1, 2, 3); fx++; }]]),
-      (name: string) => writes.push(name));
+      (name: string) => writes.push(name), () => { assert.equal(fx, 1); directional++; });
     after({ touched: new Set(owned ? ["rightHand"] : []), bones: new Map(), full: false });
     assert.deepEqual(locks, owned ? ["hand_l"] : ["hand_l", "hand_r"]);
     assert.deepEqual(writes, owned ? ["leftHand"] : ["rightHand", "leftHand"]);
     assert.equal(fx, 1);
+    assert.equal(directional, 1, "directional head composition follows procedural gestures");
   }
 });

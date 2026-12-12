@@ -650,6 +650,11 @@
       return out;
     }
 
+    // Direct lookup for hot-path gaze without constructing the inventory array.
+    function getPropObject(id) {
+      return id === "laptop" ? laptopGroup : id === "smartphone" || id === "phone" ? phoneGroup : null;
+    }
+
     // One metrics view refreshed in place per call (zero allocation per frame);
     // callers read it immediately and never retain it across frames.
     const metrics = { liveLaptopOffset, propStats, palmGrip };
@@ -728,6 +733,7 @@
       getLaptopObject, readKeyboardWorld,
       projectLaptopBounds,
       getPropObjects,
+      getPropObject,
       getMetrics,
       applyLaptopVariant,
       getLaptopSeed,

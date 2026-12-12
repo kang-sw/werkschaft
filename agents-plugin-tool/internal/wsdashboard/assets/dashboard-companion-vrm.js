@@ -395,6 +395,7 @@
           baseEyes() {
             avatar.applyEyeTarget(clipContext.dt);
           },
+          finalEyes: () => avatar.applyDirectionalEyes(),
           eyes() {
             if (!S.vrm.lookAt?.autoUpdate) return;
             S.vrm.humanoid?.getRawBoneNode?.("head")?.updateWorldMatrix(true, false);
@@ -402,7 +403,7 @@
             S.vrm.lookAt.update(clipContext.dt);
           },
           convergence(target, ownsPhone) {
-            if (ownsPhone && target) avatar.convergePhoneEyes(1);
+            if (ownsPhone && target) avatar.convergePhoneEyes(1 - avatar.getDirectionalGazeWeight());
             S.vrm.lookAt?.applier?.expressions?.update();
           },
           eyeSmile: () => exprCtrl.applyEyeSmile()
@@ -479,6 +480,7 @@
         exprCtrl.setClipReflexes(null);
         avatar.stepEyeReflexes(clampedDt);
         avatar.applyEyeTarget(clampedDt);
+        avatar.applyDirectionalEyes();
         speech.sample(clampedDt);
         exprCtrl.update(clampedDt);
         springStepper.update(clampedDt, kick);

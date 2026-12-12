@@ -265,9 +265,14 @@
       const res = C.vrmActuators.classifyKnock({ nowMs: S.now, taps,
         asleep: S.mixerState?.expression === "idle_doze" });
       const rect = S.hit.getBoundingClientRect?.();
+      const knock = { ...res };
+      if (rect?.width > 0 && rect?.height > 0 && Number.isFinite(fxX) && Number.isFinite(fxY)) {
+        knock.dirX = clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1);
+        knock.dirY = clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1);
+      }
       S.lastBusy = S.now;
       S.nextIdle = S.now + 45000;
-      C.stateMachine?.reportMetadata?.({ pointer: { hover: "stage", action: "poke", knock: res } });
+      C.stateMachine?.reportMetadata?.({ pointer: { hover: "stage", action: "poke", knock } });
       const label = res.kind === "wakeup_jolt"
         ? tOr("js.companion.knock.wakeup", "화들짝!")
         : res?.kind === "annoyed_tap"
@@ -688,6 +693,8 @@
     }
 
     function gazeMark(key, playing) {
+      // Directional MixerState gaze is composed in 3D after clip evaluation.
+      if (typeof key !== "string") return null;
       const signal = playing?.signal;
       const rid = signal?.rid || (!playing ? S.posture.rid : "");
       if (key === "rail-alert") return railLandmark(rid);
@@ -791,7 +798,8 @@
     }
 
     function look(age, dt, playing) {
-      const key = S.beat.gaze;
+      const gaze = S.beat.gaze;
+      const key = gaze?.target === "dir" ? undefined : gaze;
       let x = S.home.rail && !S.cursorSeen ? 0.24 : (S.cursor.x - S.position.x) / 150;
       let y = S.home.rail && !S.cursorSeen ? -0.06 : (S.cursor.y - S.position.y + S.vrmHeight * 0.6) / 120;
       const mark = gazeMark(key, playing);
