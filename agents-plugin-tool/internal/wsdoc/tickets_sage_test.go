@@ -1840,6 +1840,31 @@ func TestNormalizeTicketForSageFreshnessStripsResultAndEditionSections(t *testin
 	}
 }
 
+func TestNormalizeTicketForSageFreshnessStripsOperationalBlockedSections(t *testing.T) {
+	head := "---\ntitle: T\n---\n\n# T\n\n## Phases\n\n### Phase 1: One\n\nplan.\n"
+	for _, blocked := range []string{
+		"## Blocked (2026-12-12)\n\nstop note.\n\n### Follow-up\n\nmore stop detail.\n",
+		"## Blocked - pending Windows Edition (2026-12-12)\n\nstop note.\n\n### Follow-up\n\nmore stop detail.\n",
+	} {
+		doc := head + "\n" + blocked + "\n## Sage Review Round 1 (2026-12-11)\n\nround finding.\n\n## Follow-up\n\nretained section.\n"
+		got := normalizeTicketForSageFreshness(doc)
+		if strings.Contains(got, "stop note.") || strings.Contains(got, "more stop detail.") {
+			t.Errorf("operational Blocked section was retained: %q", got)
+		}
+		for _, want := range []string{"## Sage Review Round 1", "round finding.", "## Follow-up", "retained section."} {
+			if !strings.Contains(got, want) {
+				t.Errorf("operational Blocked normalization dropped %q: %q", want, got)
+			}
+		}
+	}
+
+	// An unrelated H2 ends Blocked and remains part of the digest; the
+	// similarly named Sage Review Round heading must never be stripped.
+	if got := normalizeTicketForSageFreshness(head + "\n## Sage Review Round 1\n\nround finding.\n"); !strings.Contains(got, "round finding.") {
+		t.Errorf("Sage Review Round section was stripped: %q", got)
+	}
+}
+
 func TestSageGateResultAppendStaysFreshAndLegacyDigestStillReads(t *testing.T) {
 	root := t.TempDir()
 	stem := "260101-epic-resultappend"
@@ -1885,6 +1910,36 @@ func TestSageGateResultAppendStaysFreshAndLegacyDigestStillReads(t *testing.T) {
 	f, err = sageReviewFreshnessCheck(nil, root, "ai-docs/tickets/todo/"+stem+".md", []string{"design"})
 	if err != nil || len(f.Stages) != 1 {
 		t.Fatalf("body edit: freshness = %+v, err = %v, want stale", f, err)
+	}
+}
+
+func TestSageFreshnessBlockedAppendStaysFresh(t *testing.T) {
+	root := t.TempDir()
+	stem := "260101-epic-blockedappend"
+	path := writeSageTicket(t, root, stem, nil)
+	initSageFreshnessRepo(t, root)
+	commitSageFreshnessRepo(t, root, "initial")
+	if _, err := SageRecord(root, SageRecordOptions{
+		TicketStem: stem, Stage: "design", Today: "2026-07-29",
+		Verdicts: []SageVerdict{{Reviewer: "design", Verdict: "pass"}},
+	}); err != nil {
+		t.Fatalf("SageRecord: %v", err)
+	}
+	commitSageFreshnessRepo(t, root, "stamp review")
+
+	for _, blocked := range []string{
+		"## Blocked (2026-12-12)",
+		"## Blocked - pending Windows Edition (2026-12-12)",
+	} {
+		stamped := readFileString(t, path)
+		withBlocked := stamped + "\n" + blocked + "\n\n### Stop detail\n\nwaiting.\n"
+		if err := os.WriteFile(path, []byte(withBlocked), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f, err := sageReviewFreshnessCheck(nil, root, "ai-docs/tickets/todo/"+stem+".md", []string{"design"})
+		if err != nil || len(f.Stages) != 0 {
+			t.Fatalf("%s append: freshness = %+v, err = %v, want fresh", blocked, f, err)
+		}
 	}
 }
 

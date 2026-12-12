@@ -211,7 +211,7 @@ func (d *Daemon) refreshAccountView() {
 func (d *Daemon) ExecJobsChanged() {
 	d.execRev.Add(1)
 	if b := d.remoteBridge.Load(); b != nil {
-		b.NotifyDirectoryChanged()
+		b.NotifyTaskCountsChanged()
 	}
 	if d.broker == nil {
 		return
@@ -373,6 +373,7 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		close(d.stop)
+		d.closeClaudeImport()
 		d.tierBadges.close()
 		d.hudTiers.close()
 		d.closeMeetings()

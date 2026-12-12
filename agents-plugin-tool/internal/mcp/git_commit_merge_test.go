@@ -264,6 +264,7 @@ func TestGitCommitUnrelatedStagedPathOmitsMergeWording(t *testing.T) {
 	mustWrite(t, root, "keep.txt", "keep edited\n")
 	mustWrite(t, root, "offtopic.txt", "staged off topic\n")
 	runGit(t, root, "add", "offtopic.txt")
+	indexBefore := runGitOutput(t, root, "ls-files", "--stage", "-z")
 	server := NewServer(root, "test")
 	t.Cleanup(server.Close)
 	request := map[string]any{
@@ -283,6 +284,9 @@ func TestGitCommitUnrelatedStagedPathOmitsMergeWording(t *testing.T) {
 	}
 	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
 	text, failed := toolText(t, byID["1"]), toolIsError(t, byID["1"])
+	if after := runGitOutput(t, root, "ls-files", "--stage", "-z"); !bytes.Equal(after, indexBefore) {
+		t.Fatal("non-merge refusal staged the caller path")
+	}
 	if !failed || !strings.Contains(text, "refusing to commit unrelated staged path") ||
 		!strings.Contains(text, "unstage the unrelated path or include it in paths") ||
 		strings.Contains(text, "MERGE_HEAD") || strings.Contains(text, "automatic merge admission") {

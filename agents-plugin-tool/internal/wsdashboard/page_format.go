@@ -72,23 +72,20 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"marked":          func(text string) template.HTML { return markedText(lang, text) },
 		"renderSelection": func(s *SelectionView) template.HTML { return renderSelectionInlineHTML(lang, s, nil) },
 		// The tool summary's token and batch lines.
-		"tokenText":         func(requests int, u *wslive.TokenUsage) string { return tokenText(lang, requests, u) },
-		"tokenTitle":        func(requests int, u *wslive.TokenUsage) string { return tokenTitle(lang, requests, u) },
-		"estContextText":    estContextText,
-		"estContextTitle":   estContextTitle,
-		"requests":          summaryRequests,
-		"batchSpanText":     batchSpanText,
-		"batchNums":         func(b wslive.ToolBatch) []batchNum { return batchNums(lang, b) },
-		"turnBatchNums":     func(b wslive.ToolBatch) []batchNum { return turnBatchNums(lang, b) },
-		"turnBatchCategory": turnBatchCategory,
-		"batchArgs":         batchArgs,
-		"argsList":          batchArgsList,
-		"toolsHasCallIDs":   toolsHasCallIDs,
-		"auditCallRows":     func(s *wslive.ToolSummary) []auditCallRow { return buildAuditCallRows(lang, s) },
-		"auditTools":        makeAuditToolsCtx,
-		"atRFC":             formatAtRFC,
-		"phaseWord":         func(phase string) string { return phaseWord(lang, phase) },
-		"ctxBoundaryTitle":  func(kind, arg string) string { return ctxBoundaryTitle(lang, kind, arg) },
+		"tokenText":        func(requests int, u *wslive.TokenUsage) string { return tokenText(lang, requests, u) },
+		"tokenTitle":       func(requests int, u *wslive.TokenUsage) string { return tokenTitle(lang, requests, u) },
+		"estContextText":   estContextText,
+		"estContextTitle":  estContextTitle,
+		"requests":         summaryRequests,
+		"batchSpanText":    batchSpanText,
+		"batchNums":        func(b wslive.ToolBatch) []batchNum { return batchNums(lang, b) },
+		"batchArgs":        batchArgs,
+		"argsList":         batchArgsList,
+		"auditCallRows":    func(c auditToolsCtx) []auditCallRow { return buildAuditCallRows(lang, c.Tools, c.DoAnchors) },
+		"auditTools":       makeAuditToolsCtx,
+		"atRFC":            formatAtRFC,
+		"phaseWord":        func(phase string) string { return phaseWord(lang, phase) },
+		"ctxBoundaryTitle": func(kind, arg string) string { return ctxBoundaryTitle(lang, kind, arg) },
 		// Retained for the SHA256-pinned historical template fixture (testdata/pre_effects/dashboard.tmpl).
 		"flagText":  flagText,
 		"limitName": limitName,
@@ -424,6 +421,11 @@ func batchArgsList(b wslive.ToolBatch) string {
 }
 
 type auditCallRow struct {
+	Sumi, DoID, DoSeq string
+	DoInner, DoHead   bool
+	InBytes, OutBytes int
+
+	ParentID      string
 	ID            string
 	Name          string
 	ShortName     string
@@ -439,6 +441,8 @@ type auditCallRow struct {
 }
 
 type auditToolsCtx struct {
+	DoAnchors map[string]string
+
 	Entry string
 	AtUTC string
 	Tools *wslive.ToolSummary
@@ -454,30 +458,20 @@ func formatAtRFC(ms int64, rfc string) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
 }
 
-func makeAuditToolsCtx(entry string, at int64, atRFC string, tools *wslive.ToolSummary) auditToolsCtx {
-	return auditToolsCtx{Entry: entry, AtUTC: formatAtRFC(at, atRFC), Tools: tools}
+func makeAuditToolsCtx(entry string, at int64, atRFC string, tools *wslive.ToolSummary, anchors ...map[string]string) auditToolsCtx {
+	var a map[string]string
+	if len(anchors) > 0 {
+		a = anchors[0]
+	}
+	return auditToolsCtx{Entry: entry, AtUTC: formatAtRFC(at, atRFC), Tools: tools, DoAnchors: a}
 }
 
-// toolsHasCallIDs reports whether any carried call carries an audit call ID.
-// When false, the template preserves the legacy collapsed <details class="toolsline"> pill.
-func toolsHasCallIDs(s *wslive.ToolSummary) bool {
-	if s == nil {
-		return false
-	}
-	for _, b := range s.Batches {
-		for _, c := range b.CallArgs {
-			if c.ID != "" {
-				return true
-			}
-		}
-	}
-	return false
-}
+// buildAuditCallRows constructs flat audit rows and ws/do membership in one
+// traversal. Final emission follows collected index links so later outer rows
+// can own their earlier children without rescanning the summary.
+func buildAuditCallRows(lang string, s *wslive.ToolSummary, anchors ...map[string]string) []auditCallRow {
+	groups := newDoRows(lang, anchors)
 
-// buildAuditCallRows flattens the summary into one row per call. Every row is
-// always shown; there is no group frame or fold. Rows with a call ID open the
-// per-command popup, the rest are static summary rows.
-func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 	var rows []auditCallRow
 	if s == nil {
 		return rows
@@ -502,7 +496,9 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 				argsIn += max(c.InBytes, 0)
 				argsOut += max(c.OutBytes, 0)
 				row := auditCallRow{
-					ID:          c.ID,
+					ID:      c.ID,
+					InBytes: c.InBytes, OutBytes: c.OutBytes,
+					ParentID:    c.ParentID,
 					Name:        c.Name,
 					ShortName:   toolName(c.Name),
 					Category:    toolFamilyCategory(c.Name),
@@ -520,6 +516,7 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 					row.IsSummary = true
 				}
 				rows = append(rows, row)
+				groups.add(&rows[len(rows)-1], len(rows)-1)
 			}
 			if rest := b.Calls - len(b.CallArgs); rest > 0 {
 				label := wsi18n.Plural(lang, "batch.calls", rest)
@@ -572,6 +569,7 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 				row.DurationTitle = wsi18n.T(lang, "batch.duration", commafy(b.DurationMs))
 			}
 			rows = append(rows, row)
+			groups.add(&rows[len(rows)-1], len(rows)-1)
 		}
 	}
 	if s.BatchesOmitted > 0 {
@@ -588,7 +586,7 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 			IsSummary: true,
 		})
 	}
-	return rows
+	return groups.finish(rows)
 }
 
 // railCount keeps rail icon subscripts compact while titles retain the full count.

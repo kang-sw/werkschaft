@@ -87,15 +87,21 @@ func listStatusDirEntries(statusDir string) ([]os.DirEntry, error) {
 // seen on the next scan. A directory's map is replaced on every scan, so a
 // vanished file leaves the cache with it.
 //
-// stripped counts, per directory, the map-root evictions that dropped its
-// documents. A scan that snapshotted the map before such an eviction drops
-// the documents it carried instead of publishing them back for a root no
-// longer under the root cap.
+// stripEpoch fences in-flight scans after any document eviction. A single
+// generation avoids retaining tombstones for every directory ever scanned;
+// unrelated concurrent scans conservatively drop documents too.
+const maxTicketCacheDirs = 12
+
 var ticketCache = struct {
 	sync.Mutex
-	dirs     map[string]map[string]ticketCacheEntry
-	stripped map[string]uint64
-}{dirs: map[string]map[string]ticketCacheEntry{}, stripped: map[string]uint64{}}
+	dirs       map[string]map[string]ticketCacheEntry
+	order      map[string]uint64
+	seq        uint64
+	stripEpoch uint64
+}{
+	dirs:  map[string]map[string]ticketCacheEntry{},
+	order: map[string]uint64{},
+}
 
 // scanStatusDir parses every ticket file in one status directory, rereading
 // only files whose listed size or mtime changed since the last scan.
@@ -137,7 +143,7 @@ func scanStatusDirWith(root, statusDir, status string, wantDoc bool) (scans []ti
 func scanStatusEntries(root, statusDir, status string, entries []os.DirEntry, wantDoc bool) ([]ticketScan, bool, error) {
 	ticketCache.Lock()
 	prev := ticketCache.dirs[statusDir]
-	epoch := ticketCache.stripped[statusDir]
+	epoch := ticketCache.stripEpoch
 	ticketCache.Unlock()
 
 	next := map[string]ticketCacheEntry{}
@@ -199,13 +205,38 @@ func scanStatusEntries(root, statusDir, status string, entries []os.DirEntry, wa
 	}
 
 	ticketCache.Lock()
-	if ticketCache.stripped[statusDir] != epoch {
+	if ticketCache.stripEpoch != epoch {
 		for name, entry := range next {
 			entry.doc = nil
 			next[name] = entry
 		}
 	}
+	if ticketCache.order == nil {
+		ticketCache.order = map[string]uint64{}
+	}
+	ticketCache.seq++
 	ticketCache.dirs[statusDir] = next
+	ticketCache.order[statusDir] = ticketCache.seq
+	for len(ticketCache.dirs) > maxTicketCacheDirs {
+		var oldestDir string
+		oldestSeq := ^uint64(0)
+		for dir := range ticketCache.dirs {
+			if dir == statusDir {
+				continue
+			}
+			if seq := ticketCache.order[dir]; seq < oldestSeq {
+				oldestDir, oldestSeq = dir, seq
+			}
+		}
+		if oldestDir == "" {
+			break
+		}
+		// Fence in-flight scans holding this directory's old documents,
+		// even if map-root eviction can no longer find the directory.
+		ticketCache.stripEpoch++
+		delete(ticketCache.dirs, oldestDir)
+		delete(ticketCache.order, oldestDir)
+	}
 	ticketCache.Unlock()
 	return out, vanished, nil
 }

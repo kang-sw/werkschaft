@@ -28,7 +28,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", boardJSONModule: "createBoardJson", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", hudExecBadgesModule: "WsHudExecBadges =", hudCardModule: "WsHudCard =", cardScrollStoreModule: "WsCardScrollStore =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", contextBarModule: "mount", sessionUsageModalModule: "mount", railFolderDropModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
+	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", boardJSONModule: "createBoardJson", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", hudExecBadgesModule: "WsHudExecBadges =", hudCardModule: "WsHudCard =", cardScrollStoreModule: "WsCardScrollStore =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", contextBarModule: "mount", sessionUsageModalModule: "mount", railFolderDropModule: "mount", claudeImportPickerModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
 		wsViewModule: "createView", wsViewClassicModule: "WsView",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
@@ -629,5 +629,62 @@ func TestRailFolderDropAssetRoute(t *testing.T) {
 	}
 	if assets.data.RailFolderDropFile != name || !bytes.Contains([]byte(assets.data.CSS), []byte(".rail-drop-overlay")) {
 		t.Fatal("dashboard assets must carry rail-folder-drop module name and overlay styles")
+	}
+}
+
+func TestClaudeImportPickerModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "export function mount() {}"
+	if err := writeLiveAsset(t, filepath.Join(gen, claudeImportPickerModule), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, claudeImportPickerModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestClaudeImportPickerAssetRoute(t *testing.T) {
+	wsdevassets.Revert()
+	name, data := claudeImportPickerAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^claude-import-picker-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected content-hashed filename, got %s", name)
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("authenticated module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+	assets, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assets.data.ClaudeImportPickerFile != name || !bytes.Contains([]byte(assets.data.CSS), []byte(".ci-modal")) {
+		t.Fatal("dashboard assets must carry claude-import-picker module name and picker styles")
 	}
 }

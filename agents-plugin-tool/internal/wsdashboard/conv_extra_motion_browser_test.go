@@ -30,7 +30,7 @@ func TestConvExtraMotionEmbeddedAndUnitHarness(t *testing.T) {
 	}
 	runNode(t, "conv-extra-motion unit harness", `
 		const cp = require("node:child_process");
-		const res = cp.spawnSync(process.execPath, ["--test", "./testdata/conv-extra-motion.test.cjs"], { encoding: "utf8" });
+		const res = cp.spawnSync(process.execPath, ["--test", "./testdata/conv-extra-motion.test.cjs", "./testdata/conv-sumi-behavior.test.cjs"], { encoding: "utf8" });
 		if (res.status !== 0) {
 			throw new Error((res.stdout || "") + "\n" + (res.stderr || ""));
 		}

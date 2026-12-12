@@ -8,6 +8,7 @@ import (
 // Details is display metadata from the hosted launch and controller payload clock.
 // No lookup here calls Hosted: Hosted itself reads this projection under its lock.
 type Details struct {
+	CallReason   string   `json:"call_reason,omitempty"`
 	Command      string   `json:"command,omitempty"`
 	Cwd          string   `json:"cwd,omitempty"`
 	EnqueuedAt   int64    `json:"enqueued_at,omitempty"`
@@ -30,6 +31,7 @@ func (d Details) clone() Details {
 func (p *Projector) details(domain string) Details {
 	w := p.wakes[domain].Details.clone()
 	if m, ok := p.own[domain]; ok {
+		w.CallReason = m.CallReason
 		if w.Command == "" {
 			w.Command = m.Command
 		}

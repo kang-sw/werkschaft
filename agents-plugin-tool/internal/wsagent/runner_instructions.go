@@ -136,7 +136,7 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 	return path, err
 }
 
-func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool, scratch string, harnessInstructions ...string) (string, int, error) {
+func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool, scratch string, addenda ...string) (string, int, error) {
 	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
 	text := hostedLeadCronGuidance + " "
@@ -180,7 +180,7 @@ Read ws/convention.read(name: "ws-view") only for advanced tags or state express
 			}
 		}
 	}
-	for _, part := range harnessInstructions {
+	for _, part := range addenda {
 		if part = strings.TrimSpace(part); part != "" {
 			text += "\n\n" + part
 		}

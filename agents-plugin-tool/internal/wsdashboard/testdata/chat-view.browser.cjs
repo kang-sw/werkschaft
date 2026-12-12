@@ -169,25 +169,18 @@ openLinkMenu = function() { window.__chatView.links.push(arguments[0]); return o
     assert.equal(await page.evaluate(() => __chatView.stats().detached), 0);
     console.log('PASS history insertion, bounded bands, retained heights, remount and reading anchor');
 
-    // Cloned live frames become inert before insertion; folded originals demount.
+    // Prompt posture leaves the original flat reply and its managed frame visible.
     await first.scrollIntoViewIfNeeded();
     await page.waitForFunction(key => document.querySelector('iframe.doc-frame[data-doc-key="' + key + '"]'), firstKey);
-    await first.evaluate(n => {
-      const copy = n.cloneNode(true);
-      __chatView.clone(copy);
-      if (copy.querySelector('iframe')) throw Error('clone committed an unmanaged document');
-      copy.removeAttribute('data-entry');
-      const fold = document.createElement('details'); fold.id = 'test-fold';
-      fold.innerHTML = '<summary>Folded reply</summary>';
-      fold.append(copy); n.after(fold);
-      n.dataset.wbFolded = '1';
-    });
-    await page.waitForFunction(key => !document.querySelector('.msg[data-wb-folded="1"] iframe[data-doc-key="' + key + '"]'), firstKey);
-    assert.equal(await page.locator('#test-fold iframe').count(), 0);
-    await page.locator('#test-fold').evaluate(n => { n.open = true; });
-    await page.waitForFunction(() => document.querySelector('#test-fold iframe.doc-frame'));
+    const originalFrame = await first.locator('iframe.doc-frame').elementHandle();
+    await page.evaluate(() => __chatView.fold(true));
+    await settled();
+    assert.equal(await first.isVisible(), true);
+    assert.equal(await first.locator('iframe.doc-frame').evaluate((n, original) => n === original, originalFrame), true);
     assert.equal(await page.locator('iframe[data-doc-key="' + firstKey + '"]').count(), 1);
-    console.log('PASS folded originals and clone open hold one managed live frame');
+    assert.equal(await page.locator('[data-wb-folded], [data-wb-clone]').count(), 0);
+    await page.evaluate(() => __chatView.fold(false));
+    console.log('PASS prompt posture preserves the original managed live frame');
 
     // Real compact session in the default 360px Messenger-sized iframe.
     await load(true); v = await viewFrame();

@@ -81,8 +81,8 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		}
 		fence := s.pageFence(info, 0)
 		pageSnapshotGap()
-		entries, rev := s.segments.snapshot(dir)
-		fence.inventory = rev
+		entries, globalRev, sessionRev := s.segments.snapshotWithSessionRev(dir)
+		fence.inventory = sessionRev
 		encoded, keyErr := json.Marshal(q)
 		key := pageKey{pageFence: fence, query: string(encoded)}
 		var page EventPage
@@ -92,11 +92,11 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		}
 		var err error
 		if !hit {
-			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, rev, q)
+			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, sessionRev, q)
 		}
 		exact, consistent := s.pageConsistency(fence)
 		if exact || (consistent && err == nil) {
-			page.InventoryRevision = rev
+			page.InventoryRevision = globalRev
 			if exact && err == nil && !hit && keyErr == nil {
 				s.cachePage(key, page)
 			}

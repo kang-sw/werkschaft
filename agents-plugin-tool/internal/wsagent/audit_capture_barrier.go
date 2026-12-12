@@ -24,7 +24,7 @@ func (c *auditCapture) flushAccepted(ctx context.Context) error {
 		return ctx.Err()
 	case <-c.done:
 		return nil
-	case c.in <- auditItem{kind: auditItemBarrier, barrier: &auditBarrier{ctx: ctx, done: done}}:
+	case c.in <- &auditItem{kind: auditItemBarrier, barrier: &auditBarrier{ctx: ctx, done: done}}:
 	}
 	select {
 	case <-ctx.Done():

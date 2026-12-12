@@ -129,6 +129,8 @@ type darwinDomain struct {
 	uncertain    bool
 	uncertainErr error
 	closed       bool
+	emptyProven  bool
+	scan         func(context.Context, *unixProofWindow) ([]unixProcMember, error)
 
 	// tracked records exact raw (pid -> P_starttime) pairs observed in the
 	// supervisor's descendant tree via periodic syscall-only kern.proc.all
@@ -483,30 +485,64 @@ func (d *darwinDomain) Probe() Liveness {
 	}
 }
 
-func (d *darwinDomain) Empty() (bool, error) {
+func (d *darwinDomain) scanWindow(ctx context.Context, w *unixProofWindow) ([]unixProcMember, error) {
+	if d.scan != nil {
+		return d.scan(ctx, w)
+	}
+	return darwinSessionWindow(ctx, d.identity.PID, d.identity.Start, d.trackedCopy(), true, w, func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") }, unix.Getsid, unixFenceBackoff, time.Now)
+}
+
+func (d *darwinDomain) proveEmpty() {
+	d.mu.Lock()
+	d.emptyProven = true
+	d.mu.Unlock()
+}
+
+func (d *darwinDomain) Empty() (bool, error) { return d.emptyContext(context.Background()) }
+
+func (d *darwinDomain) emptyContext(ctx context.Context) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d.mu.Lock()
 	if d.uncertain {
 		err := d.uncertainErr
 		d.mu.Unlock()
 		return false, err
 	}
+	proven := d.emptyProven
 	d.mu.Unlock()
-
+	if proven {
+		return true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	switch d.Probe() {
 	case Alive:
 		return false, nil
 	case Unknown:
 		return false, errDomainUnknown
 	}
-
-	members, err := darwinSessionMembers(context.Background(), d.identity.PID, d.identity.Start, d.trackedCopy(), true)
+	w := &unixProofWindow{}
+	members, err := d.scanWindow(ctx, w)
 	if err != nil {
 		if errors.Is(err, errIdentityMismatch) {
 			d.markUncertain(err)
 		}
+		return false, w.classify(ctx, d.Probe(), err)
+	}
+	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	return len(members) == 0, nil
+	if len(members) != 0 {
+		return false, nil
+	}
+	if d.Probe() != Dead {
+		return false, errDomainUnknown
+	}
+	d.proveEmpty()
+	return true, nil
 }
 
 func (d *darwinDomain) Fence(ctx context.Context) (result error) {
@@ -520,18 +556,35 @@ func (d *darwinDomain) Fence(ctx context.Context) (result error) {
 		d.mu.Unlock()
 		return err
 	}
+
 	d.mu.Unlock()
 
 	for attempt := 0; ; attempt++ {
-		members, err := darwinSessionMembers(ctx, d.identity.PID, d.identity.Start, d.trackedCopy(), true)
+		w := &unixProofWindow{}
+		members, err := d.scanWindow(ctx, w)
 		if err != nil {
 			if errors.Is(err, errIdentityMismatch) {
 				d.markUncertain(err)
 			}
+			return w.classify(ctx, d.Probe(), err)
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(members) == 0 {
+		leaderState := d.Probe()
+		if leaderState == Unknown {
+			d.mu.Lock()
+			uncertain := d.uncertain
+			uErr := d.uncertainErr
+			d.mu.Unlock()
+			if uncertain && uErr != nil {
+				return uErr
+			}
+			return errDomainUnknown
+		}
+		if len(members) == 0 && leaderState == Dead {
 			d.markDead()
+			d.proveEmpty()
 			return nil
 		}
 		if err := signalUnixMembers(members, func(m unixProcMember) error {
@@ -636,13 +689,25 @@ func darwinSessionMembers(ctx context.Context, targetSID int, leaderStart uint64
 func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool,
 	snapshot func() ([]unix.KinfoProc, error), backoff func(context.Context, int) error,
 ) ([]unixProcMember, error) {
+	return darwinSessionWindow(ctx, targetSID, leaderStart, tracked, requireStableEmpty, &unixProofWindow{}, snapshot, unix.Getsid, backoff, time.Now)
+}
+
+func darwinSessionWindow(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool, w *unixProofWindow,
+	snapshot func() ([]unix.KinfoProc, error), getsid func(int) (int, error), backoff func(context.Context, int) error, now func() time.Time,
+) ([]unixProcMember, error) {
+	nonmembers := make(map[int]uint64)
+	var elapsed time.Duration
 	selfUID := os.Getuid()
 	selfEUID := os.Geteuid()
 
 	for attempt := 0; attempt < darwinMaxEmptySnapshotRetries; attempt++ {
+		started := now()
 		// Immediate rescans can exhaust every attempt during one process-exit
 		// burst. Space retries while retaining the bound and stable-empty proof.
 		if attempt > 0 {
+			if !unixProofRetryFits(ctx, now(), elapsed, attempt-1) {
+				break
+			}
 			if err := backoff(ctx, attempt-1); err != nil {
 				return nil, err
 			}
@@ -650,11 +715,14 @@ func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart ui
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		started = now()
+		w.attempts++
 		s1, err := snapshot()
 		if err != nil {
 			return nil, err
 		}
-		members, checkedStarts, sawVanished, err := scanDarwinSnapshot(s1, targetSID, leaderStart, tracked, selfUID, selfEUID)
+		members, checkedStarts, sawVanished, err := scanDarwinSnapshot(s1, targetSID, leaderStart, tracked, selfUID, selfEUID, nonmembers, getsid)
+		w.memberSeen = w.memberSeen || len(members) > 0
 		if err != nil {
 			return nil, err
 		}
@@ -665,6 +733,7 @@ func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart ui
 			return members, nil
 		}
 		if sawVanished {
+			elapsed = now().Sub(started)
 			continue
 		}
 
@@ -692,8 +761,9 @@ func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart ui
 					return nil, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, start)
 				}
 				if kp.Proc.P_stat != darwinSZOMB {
+					w.memberSeen = true
 					s2Restart = true
-					break
+					continue
 				}
 				continue
 			}
@@ -702,43 +772,53 @@ func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart ui
 			}
 			s2Starts[pid] = start
 			if int(kp.Eproc.Pgid) == targetSID {
+				w.memberSeen = true
 				s2Restart = true
-				break
+				continue
 			}
 			if wantStart, ok := tracked[pid]; ok && wantStart == start {
+				w.memberSeen = true
 				s2Restart = true
-				break
+				continue
 			}
-			if _, wasChecked := checkedStarts[pid]; !wasChecked {
+			if checkedStarts[pid] != start && nonmembers[pid] != start {
 				// Process appeared after S1: check if it belongs to targetSID.
-				sid, err := unix.Getsid(pid)
+				sid, err := getsid(pid)
+				if err == nil && sid == targetSID {
+					w.memberSeen = true
+				}
 				if errors.Is(err, unix.ESRCH) || (err == nil && sid == targetSID) {
 					s2Restart = true
-					break
+					continue
+				}
+				if err != nil && !(errors.Is(err, unix.EPERM) && selfEUID != 0 && int(kp.Eproc.Pcred.P_ruid) != selfUID && int(kp.Eproc.Ucred.Uid) != selfEUID) {
+					return nil, err
 				}
 			}
-		}
-		if s2Restart {
-			continue
 		}
 		stable := true
 		for pid, start1 := range checkedStarts {
 			if start2, ok := s2Starts[pid]; !ok || start2 != start1 {
 				stable = false
-				break
+			} else {
+				nonmembers[pid] = start1
 			}
 		}
+		elapsed = now().Sub(started)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if stable {
+		if stable && !s2Restart {
 			return nil, nil
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return nil, errUnstableSnapshot
 }
 
-func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint64, tracked map[int]uint64, selfUID, selfEUID int) (members []unixProcMember, checkedSameUID map[int]uint64, sawVanished bool, err error) {
+func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint64, tracked map[int]uint64, selfUID, selfEUID int, nonmembers map[int]uint64, getsid func(int) (int, error)) (members []unixProcMember, checkedSameUID map[int]uint64, sawVanished bool, err error) {
 	checkedSameUID = make(map[int]uint64, len(procs))
 	seen := make(map[int]struct{})
 	for i := range procs {
@@ -750,7 +830,7 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 		start := darwinStartTime(kp.Proc.P_starttime)
 		if pid == targetSID {
 			if start != leaderStart {
-				return nil, nil, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, start)
+				return members, nil, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, start)
 			}
 			if kp.Proc.P_stat == darwinSZOMB {
 				continue
@@ -792,8 +872,11 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 			continue
 		}
 
+		if nonmembers[pid] == start && start != 0 {
+			continue
+		}
 		sameUID := selfEUID == 0 || int(kp.Eproc.Pcred.P_ruid) == selfUID || int(kp.Eproc.Ucred.Uid) == selfEUID
-		sid, sidErr := unix.Getsid(pid)
+		sid, sidErr := getsid(pid)
 		if errors.Is(sidErr, unix.ESRCH) {
 			if sameUID {
 				sawVanished = true
@@ -804,10 +887,10 @@ func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint6
 			if !sameUID {
 				continue
 			}
-			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
+			return members, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
 		}
 		if sidErr != nil {
-			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
+			return members, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
 		}
 		if sid == targetSID {
 			if _, dup := seen[pid]; !dup {

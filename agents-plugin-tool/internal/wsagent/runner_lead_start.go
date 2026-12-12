@@ -388,6 +388,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		harnessParts = c.r.resolveHarnessInstructions(rec)
 	}
 	resumedInstructions := spec.SessionID != "" || spec.SessionFile != ""
+	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
 	if !attach {
 		if life.ComposedLeadInstructions {
 			instructions := ""
@@ -398,7 +399,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
 				instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec)
 			} else {
-				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text())
+				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), c.importHandoffInstructions(nativeReadsRemoved))
 			}
 			if err != nil {
 				c.r.revokeToken(rec.ReplyID)
@@ -406,10 +407,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 				c.writeRegistration()
 				return err
 			}
+
 			spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 		}
 	}
-	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
 	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && c.r.opts.LeadNativeAutoAllowedTools != nil {
 		launchRec := rec
 		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")

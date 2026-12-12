@@ -423,6 +423,7 @@ func dashboardCommand(args []string) {
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
+		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnCacheGC: func(ctx context.Context) {

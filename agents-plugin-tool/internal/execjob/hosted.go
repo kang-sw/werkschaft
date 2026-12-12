@@ -133,6 +133,8 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
+	callReason string // Live-only call description; never part of the durable row.
+
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
 
 	remoteCancelAddress, remoteCancelToken string

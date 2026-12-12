@@ -269,12 +269,14 @@ func (b *Bridge) handleDirectoryWake() {
 			b.attachmentCapable() != b.attachment.advertised ||
 			hasStopped
 	}
-	// When a debounce timer is already armed (not yet due) and no immediate or
-	// structural directory change arrived, skip ListSessions(): high-frequency
-	// turn/task wakes will be coalesced when the debounce deadline fires.
-	if !immediate && !structural && b.dirDebounce.active && !b.dirDebounce.due() {
+	// Coalesce wakes only after a real change has armed the timer. First
+	// wakes and turn reverts need the directory diff to detect no-ops.
+	if !immediate && !structural && b.dirDebounce.active && !b.dirDebounce.due() && len(turns) > 0 {
+		turnsChanged := !sameTurnMap(b.dirPendingTurns, turns)
 		b.dirPendingTurns = turns
-		return
+		if !turnsChanged || !b.dirDebounce.schedule(b.opts.Now()) {
+			return
+		}
 	}
 	entries := b.ListSessions()
 	if !immediate {

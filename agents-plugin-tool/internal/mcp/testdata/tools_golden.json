@@ -39,7 +39,7 @@
     "name": "doc"
   },
   {
-    "description": "Execute plain ES6+ JS with ws tools (no TypeScript). Use ws.blob(\"KEY\") for raw text. Validates syntax, security, visibility and arguments before execution. Trace appears on request, diagnostics or undefined return.",
+    "description": "Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob(\"KEY\"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2308,11 +2308,11 @@
     "name": "git.merge"
   },
   {
-    "description": "Workflow-aware commit of explicit paths.",
+    "description": "Commit explicit paths.",
     "inputSchema": {
       "properties": {
         "ai_context": {
-          "description": "AI Context bullets.",
+          "description": "AI Context list.",
           "items": {
             "type": "string"
           },
@@ -2327,7 +2327,7 @@
           "type": "string"
         },
         "followups": {
-          "description": "Root lead only: ownerless work; IDs in order.",
+          "description": "Root lead only; workers omit/report to lead; ownerless work; IDs in order.",
           "items": {
             "properties": {
               "category": {
@@ -2365,7 +2365,7 @@
           "type": "string"
         },
         "paths": {
-          "description": "Only these paths are staged.",
+          "description": "Stage only these paths.",
           "items": {
             "type": "string"
           },
@@ -2383,7 +2383,7 @@
           "type": "string"
         },
         "title": {
-          "description": "Commit title.",
+          "description": "Title.",
           "type": "string"
         },
         "updated_tickets": {

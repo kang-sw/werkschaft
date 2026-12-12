@@ -2,7 +2,7 @@
   // Board and conversation frames use the same sandbox bridge and paced mounts.
   function frameShown(f) {
     if (!f.isConnected) return false;
-    for (var p = f.parentNode; p && p.nodeType === 1; p = p.parentNode) if (p.getAttribute("data-wb-folded") === "1" || p.hidden || p.tagName === "DETAILS" && !p.open) return false;
+    for (var p = f.parentNode; p && p.nodeType === 1; p = p.parentNode) if (p.hidden || p.tagName === "DETAILS" && !p.open) return false;
     return true;
   }
   // Mockups can run arbitrary author timers, so suspend their document rather
@@ -22,7 +22,7 @@
     // Observe only the actual frame and its visibility-owning ancestors.
     // Ancestors need direct child changes, never a document-wide subtree watch.
     if (mockupChanges) for (var p = f; p && p.nodeType === 1; p = p.parentNode) mockupChanges.observe(p, {
-      childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
+      childList: true, attributes: true, attributeFilter: ["hidden", "open"]
     });
   }
   function isMockupFrame(f) {

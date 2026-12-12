@@ -186,7 +186,7 @@ func TestSupervisorSnapshotResidentAuthorityTelemetryAndExec(t *testing.T) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		_, _ = c.live.st.Apply(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 1000}}, now.UnixMilli())
-		c.live.st.RecordDoSubCall("call", "read", "a.go", now.Add(-time.Second).UnixMilli(), now.UnixMilli(), false)
+		c.live.st.RecordDoSubCall("call", "", "read", "a.go", now.Add(-time.Second).UnixMilli(), now.UnixMilli(), false)
 	})
 	src := &supervisorExecList{fakeExecJobs: newFakeExecJobs()}
 	src.views = append(src.views, execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "terminal", State: execjob.HostedExited}})
