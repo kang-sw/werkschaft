@@ -188,7 +188,7 @@ func (c *conv) seedSpawnRows() {
 	// Bound inactive non-closed children before applying to wslive: with
 	// hundreds of parked waiting children (> FinishedAgentCap + evictedCap),
 	// feeding every idle row into applyQuietBatch triggers a perpetual
-	// retain/eviction treadmill on every refresh. Keep every known row,
+	// retain/eviction treadmill on every refresh. Keep known closed rows,
 	// every protected (active/holding/alive/bg) row plus its ancestors, and
 	// at most the newest FinishedAgentCap remaining open rows.
 	byID := make(map[string]int, len(tree))
@@ -196,6 +196,7 @@ func (c *conv) seedSpawnRows() {
 		byID[st.ID] = i
 	}
 	keep := make([]bool, len(tree))
+	protectedKeep := make([]bool, len(tree))
 	keptCount := 0
 	markKeep := func(i int) {
 		if !keep[i] {
@@ -204,7 +205,7 @@ func (c *conv) seedSpawnRows() {
 		}
 	}
 	for i, st := range tree {
-		if known["pi:"+st.ID] {
+		if st.Status == StatusClosed && known["pi:"+st.ID] {
 			markKeep(i)
 		}
 		showLiveness := st.Status != StatusClosed && (!st.WakeBlocked || st.Status == StatusRunning)
@@ -215,26 +216,40 @@ func (c *conv) seedSpawnRows() {
 			cur := i
 			for {
 				markKeep(cur)
+				protectedKeep[cur] = true
 				p := tree[cur].Parent
 				if p == nil || p.Kind != ParentConversation {
 					break
 				}
 				pIdx, ok := byID[p.ReplyID]
-				if !ok || keep[pIdx] {
+				if !ok || protectedKeep[pIdx] {
 					break
 				}
 				cur = pIdx
 			}
 		}
 	}
-	// tree is oldest-first; keep only the newest FinishedAgentCap remaining open rows.
+	// Count known idle rows when walking the newest window too; skipping them
+	// fills another full window with older rows on each refresh. Protected
+	// children and their ancestors do not consume the idle budget.
 	extraFinished := 0
 	for i := len(tree) - 1; i >= 0 && extraFinished < wslive.FinishedAgentCap; i-- {
-		if keep[i] || tree[i].Status == StatusClosed {
+		if protectedKeep[i] || tree[i].Status == StatusClosed {
 			continue
 		}
 		markKeep(i)
 		extraFinished++
+	}
+	// Reconcile this producer's exact selection before the shared reducer's
+	// finished-time/ID tie-break can retain a deselected older idle row.
+	var omitted []string
+	for i, st := range tree {
+		if !keep[i] && known["pi:"+st.ID] && st.Status != StatusClosed {
+			omitted = append(omitted, "pi:"+st.ID)
+		}
+	}
+	if c.live.st.EvictSpawnRows(omitted) {
+		c.live.stateRev++
 	}
 	if keptCount == 0 {
 		return
@@ -270,7 +285,11 @@ func (c *conv) seedSpawnRows() {
 			events = append(events, SpawnAgentEvents(st, rec.WSKey)...)
 		}
 	}
+	// Ancestors can look finished until the protected descendant's event
+	// arrives; retain only after the complete selected tree has been folded.
+	release := c.live.st.HoldRetention()
 	c.live.applyQuietBatch(events)
+	release()
 }
 
 // wakeSpawnParents never waits on another conversation's loop. A parent

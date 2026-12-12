@@ -1,0 +1,130 @@
+package wsagent
+
+import (
+	"fmt"
+	"io"
+	"reflect"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+func TestSeedSpawnRowsOverCapSelectionAndWake(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := NewRunner(Options{Now: func() time.Time { return now }})
+	parent := &conv{r: r, rec: Record{ReplyID: "parent"}, live: newLiveWriter(t.TempDir(), "parent-key", "pi", r.opts.Now, io.Discard)}
+	r.convs["parent"] = parent
+	add := func(id, parentID string) *conv {
+		c := &conv{r: r, rec: Record{ReplyID: id, WSKey: id + "-key", CreatedAt: id, Parent: &ParentRef{Kind: ParentConversation, ReplyID: parentID}}}
+		r.convs[id] = c
+		r.indexChildLocked(c.rec)
+		return c
+	}
+	want := []string{}
+	// Each protected child has two old idle ancestors outside the newest idle
+	// window. All must survive even though their own lifecycle is finished.
+	for i, kind := range []string{"running", "holding", "background", "held"} {
+		a, b, leaf := fmt.Sprintf("a%d", i), fmt.Sprintf("b%d", i), fmt.Sprintf("p%d", i)
+		add(a, "parent")
+		add(b, a)
+		c := add(leaf, b)
+		switch kind {
+		case "running":
+			c.turn = true
+		case "holding":
+			c.holding = true
+		case "background":
+			c.bgTasks = 1
+		case "held":
+			c.held = 1
+		}
+		want = append(want, "pi:"+a, "pi:"+b, "pi:"+leaf)
+	}
+	// evictedCap is private to wslive (256). Exceed it plus the finished cap,
+	// so feeding all indexed children would exercise the eviction treadmill.
+	total := wslive.FinishedAgentCap + 300
+	for i := 0; i < total; i++ {
+		add(fmt.Sprintf("z%04d", i), "parent")
+	}
+	for i := total - wslive.FinishedAgentCap; i < total; i++ {
+		want = append(want, fmt.Sprintf("pi:z%04d", i))
+	}
+	assertRows := func() {
+		t.Helper()
+		got := []string{}
+		for _, row := range parent.live.st.AgentRows() {
+			got = append(got, row.ID)
+		}
+		sort.Strings(got)
+		sort.Strings(want)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("selected identities = %v; want %v", got, want)
+		}
+	}
+	seed := func() { parent.spawnDirty, parent.spawnNext = true, time.Time{}; parent.seedSpawnRows() }
+	seed()
+	assertRows()
+	// Repeated passes must not rotate older omitted rows into the snapshot.
+	for range 3 {
+		seed()
+		assertRows()
+	}
+	// A new idle child takes a slot even when the finished budget was full.
+	now = now.Add(time.Second)
+	add("z9999", "parent")
+	for i, id := range want {
+		if id == fmt.Sprintf("pi:z%04d", total-wslive.FinishedAgentCap) {
+			want = append(want[:i], want[i+1:]...)
+			break
+		}
+	}
+	want = append(want, "pi:z9999")
+	seed()
+	assertRows()
+	omitted := r.convs["z0000"]
+	omitted.turn = true
+	seed()
+	want = append(want, "pi:z0000")
+	assertRows()
+	for _, row := range parent.live.st.AgentRows() {
+		if row.ID == "pi:z0000" && row.Status != wslive.StatusRunning {
+			t.Fatalf("awakened row status = %q", row.Status)
+		}
+	}
+}
+
+func TestSeedSpawnRowsKnownIntermediateProtectsOmittedAncestor(t *testing.T) {
+	r := NewRunner(Options{})
+	parent := &conv{r: r, rec: Record{ReplyID: "parent"}, live: newLiveWriter(t.TempDir(), "parent-key", "pi", r.opts.Now, io.Discard)}
+	r.convs["parent"] = parent
+	add := func(id, p string) *conv {
+		c := &conv{r: r, rec: Record{ReplyID: id, WSKey: id + "-key", Parent: &ParentRef{Kind: ParentConversation, ReplyID: p}}}
+		r.convs[id] = c
+		r.indexChildLocked(c.rec)
+		return c
+	}
+	add("ancestor", "parent")
+	add("middle", "ancestor")
+	leaf := add("leaf", "middle")
+	leaf.turn = true
+	for i := range 20 {
+		add(fmt.Sprintf("z%02d", i), "parent")
+	}
+	parent.live.applyQuiet(SpawnAgentEvent(State{ID: "middle", Status: StatusIdle, Parent: &ParentRef{Kind: ParentConversation, ReplyID: "ancestor"}}, "middle-key"))
+	parent.spawnDirty = true
+	parent.seedSpawnRows()
+	got := []string{}
+	for _, row := range parent.live.st.AgentRows() {
+		got = append(got, row.ID)
+	}
+	sort.Strings(got)
+	want := []string{"pi:ancestor", "pi:leaf", "pi:middle"}
+	for i := 20 - wslive.FinishedAgentCap; i < 20; i++ {
+		want = append(want, fmt.Sprintf("pi:z%02d", i))
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("protected ancestry = %v, want %v", got, want)
+	}
+}
