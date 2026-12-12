@@ -380,7 +380,14 @@
       }
     },
     "261117-research-ws-dashboard-data-only-client-assembly": {
-      "registered_at": "2026-11-17T03:50:30Z"
+      "registered_at": "2026-11-17T03:50:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:44:29Z"
+      }
     },
     "261118-feat-ship-gate-facts": {
       "registered_at": "2026-11-18T13:13:07Z"
