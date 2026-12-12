@@ -679,7 +679,7 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: fx.manager, Store: store, Sessions: fx.sessions, ExitDir: t.TempDir(), Window: 5 * time.Second})
+	h, err := execjob.NewHosted(execjob.HostedOptions{MaxHistoryJobs: 20, Holders: fx.manager, Store: store, Sessions: fx.sessions, ExitDir: t.TempDir(), Window: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,7 +696,7 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 			args["from_byte"] = 0
 		}
 		text, bad := fx.call("exec.tail", args)
-		if !bad || !strings.Contains(text, "evicted from retained history (cap 200)") || !strings.Contains(text, "output is no longer retained") {
+		if !bad || !strings.Contains(text, "evicted from retained history (resident budget or retention ceiling)") || !strings.Contains(text, "output is no longer retained") {
 			t.Fatalf("owner: %v %s", bad, text)
 		}
 		fx.s.conversation = "other"
