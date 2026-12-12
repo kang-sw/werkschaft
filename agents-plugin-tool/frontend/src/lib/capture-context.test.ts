@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  collectFrozenDOM, parseLineageResponse, regionContext, validFrameContext, validFrozen, validSnapshot,
+  type Rect, collectFrozenDOM, parseLineageResponse, regionContext, validFrameContext, validFrozen, validSnapshot,
 } from "../preview-region-capture.ts";
 import type { FrozenDOM, FrozenNode } from "./window-capture-contract.ts";
 
@@ -107,6 +107,55 @@ test("frame context rejects unknown fields, broken links and unreferenced data",
     id: 1, ok: true, target: "p", chain: ["span#api-key", "div"], text: "Bearer 123456789",
   } });
   assert.deepEqual(reply?.lineage, { target: "p", chain: ["div"], text: "" });
+});
+
+// Minimal admitted boxes let the test control the browser's stack and count
+// probes independently of runtime speed. Real CSS and frames run in Chromium.
+function paintFixture(boxes: Rect[]) {
+  let probes = 0;
+  const doc = {
+    defaultView: {
+      innerWidth: viewport.width, innerHeight: viewport.height,
+      getComputedStyle: () => ({ visibility: "visible", overflowX: "visible", overflowY: "visible" }),
+    },
+    elementsFromPoint(x: number) {
+      probes++;
+      return elements.filter((_, i) => x >= boxes[i]!.x && x < boxes[i]!.x + boxes[i]!.width);
+    },
+  } as unknown as Document;
+  const elements: Element[] = boxes.map((box, i) => ({
+    ownerDocument: doc, nodeType: 1, localName: "div", attributes: [], matches: () => false,
+    getAttribute: (key: string) => key === "id" ? "box" + i : null,
+    getBoundingClientRect: () => box,
+    get firstChild() { return !i ? elements[1] : null; },
+    get nextSibling() { return i ? elements[i + 1] : null; },
+  } as unknown as Element));
+  Object.defineProperty(doc, "documentElement", { value: elements[0] });
+  return { doc, probes: () => probes, elements };
+}
+
+test("coincident boxes share a single probe and an explicit preview centre wins without probing", async () => {
+  const f = paintFixture([rect, rect, rect]);
+  const freeze = () => ({ deadline: performance.now() + 750, maxNodes: 1500 });
+  const snap = await collectFrozenDOM(f.doc, freeze());
+  assert(snap && !snap.partial);
+  assert.deepEqual(regionContext(structuredClone(snap), rect, "main").hits, [1, 2, 3]);
+  assert.equal(f.probes(), 1);
+  let centre: number | undefined;
+  const preview = await collectFrozenDOM(f.doc, { ...freeze(), centre: f.elements[1], onCentre: id => { centre = id; } });
+  assert.equal(centre, 2);
+  assert.deepEqual(regionContext(preview, rect, "frame").hits, [2, 1, 3]);
+  assert.equal(f.probes(), 1);
+});
+
+test("a busy document bounds paint probes and keeps unranked boxes in the partial snapshot", async () => {
+  const f = paintFixture(Array.from({ length: 300 }, (_, i) => ({ ...rect, x: i * 2, width: 2 })));
+  const snap = await collectFrozenDOM(f.doc, { deadline: performance.now() + 750, maxNodes: 1500 });
+  assert(snap && snap.partial && !snap.truncated);
+  assert(f.probes() > 0 && f.probes() <= 128);
+  const last = regionContext(snap, { ...rect, x: 598, width: 2 }, "secondary");
+  assert(last.partial);
+  assert.deepEqual(last.hits, [300]);
 });
 
 test("expired budget stops before the first DOM probe", async () => {

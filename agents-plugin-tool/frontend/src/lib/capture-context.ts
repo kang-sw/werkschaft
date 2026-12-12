@@ -278,13 +278,98 @@ function requestSnapshot(frame: HTMLIFrameElement, viewport: Size, maxNodes: num
   });
 }
 
-type Entry = { row: FrozenNode; paint: number[]; nested?: Entry[] };
-function paintOrder(a: Entry, b: Entry): number {
-  for (let i = 0; i < Math.max(a.paint.length, b.paint.length); i++) {
-    const delta = (a.paint[i] ?? 0) - (b.paint[i] ?? 0);
-    if (delta) return delta;
+type Entry = { row: FrozenNode; element?: Element; nested?: Entry[] };
+type Layer = { row: FrozenNode; above: number; below: Layer[]; seen: boolean };
+type PaintBudget = { probes: number; hits: number; deadline: number };
+
+// One rank per box can represent ordinary stacking, including overlapping
+// siblings whose own centres miss each other. Sample each distinct overlap
+// while the document is frozen. Only adjacent admitted hits need an edge.
+function rankDocument(entries: Entry[], doc: Document, p: Projection, budget: PaintBudget, state: FrozenDOM) {
+  const layers = new Map<Element, Layer>();
+  const boxes = new Map<string, Rect>();
+  const repeated = new Set<Rect>();
+  for (const { element, row } of entries) {
+    if (!element) continue; // Pointer-transparent boxes still contribute structure.
+    layers.set(element, { row, above: 0, below: [], seen: false });
+    const r = row.rect;
+    const key = [r.x, r.y, r.width, r.height].join();
+    const existing = boxes.get(key);
+    if (existing) repeated.add(existing);
+    else boxes.set(key, r);
   }
-  return 0;
+  const sampled = new Set<string>();
+  // Reserve some probes for the containing page when a busy session is visited first.
+  const reserve = entries[0]?.row.parent == null ? 0 : Math.floor(budget.probes / 4);
+  function sample(r: Rect) {
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    const key = x + "," + y;
+    if (sampled.has(key)) return true;
+    if (budget.probes <= reserve || budget.hits <= 0 || performance.now() >= budget.deadline) return false;
+    budget.probes--;
+    sampled.add(key);
+    const hits = doc.elementsFromPoint((x - p.x) / p.sx, (y - p.y) / p.sy);
+    const length = Math.min(hits.length, budget.hits, CONTEXT_MAX_NODES);
+    budget.hits -= length;
+    const seen = new Set<Layer>();
+    let previous: Layer | undefined;
+    for (let i = 0; i < length; i++) {
+      const layer = layers.get(hits[i]!);
+      if (!layer || seen.has(layer)) continue;
+      seen.add(layer);
+      layer.seen = true;
+      if (previous) {
+        previous.below.push(layer);
+        layer.above++;
+      }
+      previous = layer;
+    }
+    return length === hits.length && performance.now() < budget.deadline;
+  }
+
+  // Sweep by left edge. Bound even unsuccessful comparisons (e.g. a
+  // column of disjoint rows), distinct probes and total stack entries.
+  const rects = [...boxes.values()].sort((a, b) => a.x - b.x);
+  function measure() {
+    // Prioritize coincident boxes and narrow crossings over ordinary
+    // containment, which a probe at the inner box centre already covers.
+    for (const r of repeated) if (!sample(r)) return false;
+    let pairs = entries.length * 16;
+    sweep: for (let i = 0; i < rects.length; i++) {
+      const r = rects[i]!;
+      for (let j = i + 1; j < rects.length && rects[j]!.x < r.x + r.width; j++) {
+        if (--pairs < 0) { state.partial = true; break sweep; }
+        if (pairs % 256 === 0 && performance.now() >= budget.deadline) return false;
+        const other = rects[j]!;
+        if (contains(r, other) || contains(other, r)) continue;
+        const overlap = clip(r, other);
+        if (overlap && !sample(overlap)) return false;
+      }
+    }
+    return rects.every(sample);
+  }
+  let complete = false;
+  try { complete = measure(); } catch { /* Unavailable hit testing. */ }
+  if (!complete) state.partial = true;
+
+  // Topological order keeps every sampled stack intact. A shape missed
+  // by all samples or conflicting stacks (e.g. crossing 3D planes) cannot
+  // be represented reliably by one rank. Keep the boxes and signal partial.
+  const ready: Layer[] = [];
+  for (const layer of layers.values()) {
+    if (!layer.seen && complete) { state.partial = true; continue; }
+    if (!layer.above) ready.push(layer);
+  }
+  ready.reverse();
+  for (let i = 0; i < ready.length; i++) {
+    const layer = ready[i]!;
+    layer.row.rank = layers.size - i;
+    for (const lower of layer.below) {
+      lower.above--;
+      if (!lower.above) ready.push(lower);
+    }
+  }
+  for (const layer of layers.values()) if (layer.above) state.partial = true;
 }
 
 export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Promise<FrozenDOM | null> {
@@ -297,6 +382,8 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
   // Leave time for validation, JSON encoding and IPC inside the host budget.
   const deadline = Math.min(performance.now() + COLLECT_DEADLINE_MS, guards.deadline) - 45;
   const pending: Promise<void>[] = [];
+  const paintBudget = { probes: Math.min(128, limit * 2), hits: limit * 8, deadline };
+  let centre: FrozenNode | undefined;
   let visits = 0, count = 0, nextID = 0;
   const priority = new Map<Element, Element>();
   // Visit the displayed session before long rails or parked frames, then
@@ -324,7 +411,8 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     const nested: Projection = { x, y, sx, sy, clip: visible };
     const child = frame.contentDocument;
     if (child?.documentElement) {
-      entry.nested = walk(child.documentElement, nested, entry.row.id, entry.paint, depth + 1);
+      entry.nested = walk(child.documentElement, nested, entry.row.id, depth + 1);
+      rankDocument(entry.nested, child, nested, paintBudget, state);
       return;
     }
     if (!previewFrame(frame)) { state.partial = true; return; }
@@ -347,17 +435,17 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
         const id = base + entry.nested.length + 1;
         const parent = n.parent === null ? entry.row.id : ids.get(n.parent) ?? entry.row.id;
         ids.set(n.id, id);
-        const row: FrozenNode = { id, parent, segment: n.segment, rank: 0, rect };
+        const row: FrozenNode = { id, parent, segment: n.segment, rank: n.rank, rect };
         if (n.textRect && n.text) {
           const textRect = project(n.textRect, nested);
           if (contains(rect, textRect)) { row.text = n.text; row.textRect = textRect; }
         }
-        entry.nested.push({ row, paint: [...entry.paint, n.rank] });
+        entry.nested.push({ row });
       }
     }));
   }
 
-  function walk(el: Element, p: Projection, parent: number | null, stack: number[], depth: number): Entry[] {
+  function walk(el: Element, p: Projection, parent: number | null, depth: number): Entry[] {
     if (depth >= 96) { state.truncated = true; return []; }
     if (exhausted()) return [];
     visits++;
@@ -372,16 +460,14 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     const r = project(el.getBoundingClientRect(), p);
     const rect = clip(r, p.clip);
     const result: Entry[] = [];
-    const z = Number(style.zIndex) || 0;
-    const paint = z || el.localName === "iframe" ? [...stack, z] : stack;
     let row: FrozenNode | undefined;
     if (rect && validRect(rect)) {
       row = { id: ++nextID, parent, segment: segment(el, state), rank: 0, rect };
       count++;
-      const entry = { row, paint };
+      const entry = { row, element: style.pointerEvents === "none" ? undefined : el };
       if (el === guards.centre) {
         guards.onCentre?.(row.id);
-        entry.paint = [Infinity];
+        centre = row;
       }
       result.push(entry);
       parent = row.id;
@@ -405,14 +491,14 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
       p = { ...p, clip: visible };
     }
     const first = priority.get(el);
-    let preferred = first && walk(first, p, parent, paint, depth + 1);
+    let preferred = first && walk(first, p, parent, depth + 1);
     for (let node = el.firstChild; node; node = node.nextSibling) {
       if (node === first) {
         if (preferred) result.push(...preferred);
         preferred = undefined;
       } else if (node.nodeType === 1) {
         if (exhausted()) break;
-        result.push(...walk(node as Element, p, parent, paint, depth + 1));
+        result.push(...walk(node as Element, p, parent, depth + 1));
       } else {
         if (exhausted()) break;
         visits++;
@@ -427,7 +513,9 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
   }
 
   const root: Projection = { x: 0, y: 0, sx: 1, sy: 1, clip: { x: 0, y: 0, ...viewport } };
-  const entries = walk(doc.documentElement, root, null, [], 0);
+  const entries = walk(doc.documentElement, root, null, 0);
+  // Finish every local probe before yielding to asynchronous frame replies.
+  if (!centre) rankDocument(entries, doc, root, paintBudget, state);
   await Promise.all(pending);
   const ordered: Entry[] = [];
   function flatten(items: Entry[]) {
@@ -437,9 +525,18 @@ export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Pr
     }
   }
   flatten(entries);
-  // Stable document order breaks equal stacking ranks. Overlay selection
-  // must never invoke hit testing on the live, possibly changed window.
-  ordered.slice().sort(paintOrder).forEach(({ row }, i) => { row.rank = i + 1; });
+  // A frame occupies one position in its owner's stack. Its contents
+  // outrank the frame itself but cannot escape above the next sibling.
+  let rank = 0;
+  function compose(items: Entry[], interactive: boolean) {
+    for (const { row, nested } of items.slice().sort((a, b) => a.row.rank - b.row.rank)) {
+      row.rank = interactive && row.rank ? ++rank : 0;
+      if (nested) compose(nested, row.rank > 0);
+    }
+  }
+  compose(entries, true);
+  // A preview query already hit-tested its exact centre in the responder.
+  if (centre) centre.rank = rank + 1;
   let size = bytes(state);
   for (const { row } of ordered) {
     size += bytes(row) + 1;

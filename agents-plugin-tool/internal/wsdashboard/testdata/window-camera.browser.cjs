@@ -269,6 +269,89 @@ const selBox = frame => frame.evaluate(() => {
 const note = frame => frame.locator('.bpc-pop[data-kind="capture-note"]:not([hidden])');
 
 const scenarios = {
+  async order(browser) {
+    const { ctx, tab, errors } = await open(browser, {});
+    try {
+      const opaque = '/s/livesession/fs/cap/example/order.html';
+      const responder = fs.readFileSync(path.join(__dirname, '../assets/generated/capture-responder.mjs'), 'utf8');
+      await tab.route('**' + opaque, route => route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><style>body{margin:0}div{width:90px;height:60px}</style>' +
+        '<div id="opaqueTop" style="position:absolute"></div><div id="opaqueBottom"></div>' +
+        '<script>(function(){' + responder + '})();</script>' }));
+      await tab.goto(base + '/s/livesession');
+      const url = await tab.evaluate(() => new URL(document.documentElement.dataset.previewRegionModule, location.href).href);
+      // Run in the preview's direct parent, as required by the responder.
+      await tab.route('**/order-host', route => route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><style>body{margin:0}div{width:100px;height:80px}</style><body>' }));
+      await tab.goto(base + '/order-host');
+      const results = await tab.evaluate(async ({ opaque, url }) => {
+        const mod = await import(url);
+        const doc = document;
+        const freeze = async () => mod.validSnapshot(structuredClone(await mod.collectFrozenDOM(doc, {
+          deadline: performance.now() + 750, maxNodes: 1500,
+        })));
+        const select = (snap, x, y) => {
+          const c = mod.regionContext(snap, { x: x - 2, y: y - 2, width: 4, height: 4 }, 'main');
+          return c.hits.map(id => c.nodes.find(n => n.id === id).segment);
+        };
+        const cases = [];
+        for (const [markup, x] of [
+          ['<div id="auto" style="position:absolute;left:85px"></div><div id="static"></div>', 92],
+          ...['transform:translateX(0)', 'position:absolute;z-index:0'].map(style => [
+            '<div id="group" style="' + style + '"><div id="child" style="position:absolute;z-index:999"></div></div>' +
+            '<div id="sibling" style="position:absolute;top:0;z-index:1"></div>', 40]),
+          ['<dialog id="modal" style="margin:0;width:100px;height:80px"></dialog>' +
+            '<div id="page" style="position:absolute;z-index:100"></div>', 40],
+          ['<div id="target" style="position:absolute"></div>' +
+            '<div id="decor" style="position:absolute;pointer-events:none;z-index:9"></div>', 40],
+        ]) {
+          doc.body.innerHTML = markup;
+          doc.querySelector('dialog')?.showModal();
+          const hit = doc.elementFromPoint(x, 30);
+          const snap = await freeze();
+          doc.body.replaceChildren();
+          cases.push({ expected: hit.localName + '#' + hit.id, hits: select(snap, x, 30) });
+        }
+
+        // The iframe border and scale move the sampled centre. A page
+        // sibling covers only the right half of the same-origin child.
+        doc.body.innerHTML = '<section class="pv-sand-stage"></section>' +
+          '<div id="cover" style="position:absolute;left:125px;top:45px;z-index:1"></div>';
+        const add = async (left, sandbox) => {
+          const f = doc.createElement('iframe');
+          f.style.cssText = 'position:absolute;top:40px;left:' + left + 'px;width:100px;height:70px;border:3px solid;transform-origin:0 0;transform:scale(2)';
+          if (sandbox) { f.sandbox = 'allow-scripts'; f.src = opaque; }
+          else f.srcdoc = '<!doctype html><style>body{margin:0}div{width:90px;height:60px}</style>' +
+            '<div id="inner" style="position:absolute;z-index:999"></div><div id="base"></div>';
+          await new Promise(resolve => { f.onload = resolve; doc.querySelector('section').appendChild(f); });
+        };
+        await add(20, false);
+        await add(300, true);
+        const snap = await freeze();
+        doc.body.replaceChildren();
+        return { cases, inner: select(snap, 70, 80), cover: select(snap, 155, 80), opaque: select(snap, 355, 80) };
+      }, { opaque, url });
+      const named = hits => hits.filter(s => s.includes('#'));
+      const expected = [
+        ['div#auto', 'div#static'], ['div#sibling', 'div#group', 'div#child'],
+        ['div#sibling', 'div#group', 'div#child'], ['dialog#modal', 'div#page'], ['div#target', 'div#decor'],
+      ];
+      results.cases.forEach(({ hits, expected: actual }, i) => {
+        assert.equal(hits[0], actual, 'frozen first hit matches Chromium ' + JSON.stringify(hits));
+        assert.deepEqual(named(hits), expected[i]);
+      });
+      for (const [hits, order] of [
+        [results.inner, ['div#inner', 'div#base']],
+        [results.cover, ['div#cover', 'div#inner', 'div#base']],
+        [results.opaque, ['div#opaqueTop', 'div#opaqueBottom']],
+      ]) {
+        assert.equal(hits[0], order[0], JSON.stringify(hits));
+        assert.deepEqual(named(hits), order);
+      }
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  },
+
   // Wide and compact status bars: the camera sits right of the gear and fits.
   async layout(browser) {
     for (const v of [{ width: 1280, height: 800 }, { width: 760, height: 800 }, { width: 360, height: 740 }]) {
