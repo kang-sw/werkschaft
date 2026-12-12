@@ -962,17 +962,7 @@
       "registered_at": "2026-12-11T12:27:07Z"
     },
     "261212-bug-session-switch-responsiveness-and-deferred-hydration": {
-      "registered_at": "2026-12-12T07:21:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T08:06:06Z",
-        "impl": {
-          "branch": "impl/develop/image-boil-ivy"
-        }
-      }
+      "registered_at": "2026-12-12T07:21:13Z"
     },
     "261212-bug-unify-hosted-compaction-session-rotation": {
       "registered_at": "2026-12-12T14:49:21Z",
