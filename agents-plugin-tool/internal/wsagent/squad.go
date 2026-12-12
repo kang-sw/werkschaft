@@ -90,7 +90,9 @@ type squadDelivery struct{ digest, worktreeKey, leaderID, leaderLabel string }
 func (c *conv) squadBlock() string {
 	s := &c.compactionAmbient
 	s.pendingSquad = squadDelivery{}
-	if !c.rec.Lead || c.rec.CompanionRole != "" || c.r.opts.SquadContext == nil {
+	// A runner-less conversation has no projection source, the same as
+	// sessionAddress (session_address.go).
+	if c.r == nil || !c.rec.Lead || c.rec.CompanionRole != "" || c.r.opts.SquadContext == nil {
 		return ""
 	}
 	v, ok := c.r.opts.SquadContext(c.rec.ReplyID)
