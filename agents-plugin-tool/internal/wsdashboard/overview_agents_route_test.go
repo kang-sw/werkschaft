@@ -47,6 +47,7 @@ func overviewFixture(t *testing.T) (*Daemon, *overviewSource, *overviewHost) {
 	host := &overviewHost{records: map[string]AgentRecordSnapshot{}}
 	x := NewIndex(IndexOptions{Now: func() time.Time { return testNow }})
 	x.sessions["owner"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "owner", Project: "/project"}}}
+	x.publishRowsForTest()
 	d := &Daemon{dir: t.TempDir(), source: agentSessions{inner: src}, agents: host, index: x, snapshots: &SnapshotCache{}}
 	return d, src, host
 }
@@ -141,8 +142,9 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 		"nested":      {Label: "Nested", Status: "running", Parent: &AgentRecordParent{ReplyID: "run"}},
 	}
 	d.index.sessions["nested"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "nested"}}}
+	d.index.publishRowsForTest()
 	owner := wslive.Snapshot{Agents: []wslive.Agent{
-		{ReplyID: "run", Status: "running", StartedAt: 100, TurnStartedAt: 200, Activity: wslive.Activity{Phase: "tool", Caption: "Editing", Batches: []wslive.BatchView{{Running: &wslive.RunningView{ToolName: "apply_patch"}}}}, ContextTokens: 250, ContextWindow: 1000, Compactions: 3, CompactOrigin: "auto", BackgroundTasks: 2},
+		{ReplyID: "run", Status: "running", StartedAt: 100, TurnStartedAt: 200, Activity: wslive.Activity{Phase: "tool", Caption: "Editing", Batches: []wslive.BatchView{{Running: &wslive.RunningView{ToolName: "apply_patch"}}}}, ContextTokens: 250, ContextWindow: 1000, Compactions: 3, CompactionWarnings: 5, CompactOrigin: "auto", BackgroundTasks: 2},
 		{ID: "pi:holding", ReplyID: "retained-alias", Status: "done", Holding: true, Alive: true},
 		{ReplyID: "idle", Status: "done", Alive: true},
 		{ReplyID: "closed", Status: "running", Alive: true},
@@ -193,7 +195,7 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 		}
 	}
 	run := group.Active[0]
-	if run.Phase != "tool" || run.Tool != "apply_patch" || run.Role != "review" || run.Harness != "codex" || run.ContextPct == nil || *run.ContextPct != 65 || run.Compactions != 3 || run.ActiveMs != 4500 || run.LastActiveAtMs != testNow.UnixMilli() || run.StartedAtMs != testNow.Add(-time.Hour).UnixMilli() || run.TurnStartedAtMs != 200 || run.UnreadMail != 2 || run.PendingReports != 1 || run.BgJobs != 2 || run.LastTurn.Summary != "previous" {
+	if run.Phase != "tool" || run.Tool != "apply_patch" || run.Role != "review" || run.Harness != "codex" || run.ContextPct == nil || *run.ContextPct != 65 || run.Compactions != 3 || run.CompactionWarnings != 5 || run.ActiveMs != 4500 || run.LastActiveAtMs != testNow.UnixMilli() || run.StartedAtMs != testNow.Add(-time.Hour).UnixMilli() || run.TurnStartedAtMs != 200 || run.UnreadMail != 2 || run.PendingReports != 1 || run.BgJobs != 2 || run.LastTurn.Summary != "previous" {
 		t.Fatalf("telemetry=%+v", run)
 	}
 	if run.Git == nil || run.Git.Branch != "feature" || *run.Git.Dirty != 6 || *run.Git.Ahead != 4 || *run.Git.Behind != 5 || run.Git.Worktree != "run" {

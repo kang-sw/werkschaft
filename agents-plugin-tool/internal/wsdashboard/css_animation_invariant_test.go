@@ -14,6 +14,8 @@ import (
 // spinner cannot silently become an idle decoration or voice default.
 func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	allowed := map[string]string{
+		// Active import step cue; removed when the step completes.
+		"wsdashboard/assets/dashboard-claude-import.css|.ci-step-active .ci-step-dot": "ci-spin",
 		// Active host telemetry connection cue; removed when connecting ends.
 		"wsdashboard/assets/dashboard-locks.css|.lk-m-pulse": "lk-m-pulse",
 		// Active live file tracking cue on a preview card; removed when tracking stops.

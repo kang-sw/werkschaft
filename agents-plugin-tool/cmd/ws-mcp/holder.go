@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
@@ -72,6 +74,11 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 	return holderArguments{*kind, *cache, *idle, *unconsumed}, 0, nil
 }
 func holderMain(args []string, stderr io.Writer) int {
+	bootstrap := wsholdergo.BootstrapFromEnvironment()
+	if err := wsholdergo.VerifyBootstrapIdentity(bootstrap); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	o, code, err := parseHolder(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return code
@@ -80,7 +87,6 @@ func holderMain(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ws-mcp holder: %v\n", err)
 		return code
 	}
-	bootstrap := wsholdergo.BootstrapFromEnvironment()
 	wsholdergo.ScrubServiceEnvironment()
 	restartSafe, err := wsholdergo.PrepareServiceProcess()
 	if err != nil {
@@ -89,10 +95,31 @@ func holderMain(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
+	var starter wsholdergo.Starter
+	var executable wsholdergo.ExecutableIdentity
+	if o.kind == "core" {
+		locks := verifiedHolderLockStarter()
+		starter, executable = locks, locks.identity
+	}
+	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Executable: executable, Starter: starter, Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
 	if err != nil {
 		fmt.Fprintf(stderr, "ws-mcp holder: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// Seed the in-holder controller matcher before any canonical-path replacement.
+// The legacy constructor hashes the pathname; a bound launch already has the
+// image's verified hash and file identity and must never re-prove those later.
+func verifiedHolderLockStarter() *holderLockStarter {
+	path, sum := wsexecidentity.Current()
+	if sum == "" {
+		return newHolderLockStarter()
+	}
+	s := &holderLockStarter{native: wsholdergo.NativeStarter(), identity: wsholdergo.ExecutableIdentity{Path: path, Hash: sum}, own: wsexecidentity.Info()}
+	bytes, _ := hex.DecodeString(sum)
+	copy(s.hash[:], bytes)
+	s.dir, _ = os.Getwd()
+	return s
 }

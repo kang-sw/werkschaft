@@ -47,6 +47,40 @@ func headSubject(t *testing.T, root string) string {
 	return strings.TrimSpace(string(runGitOutput(t, root, "log", "-1", "--format=%s")))
 }
 
+func TestGitCommitEmptyFollowupsAcceptedFromChild(t *testing.T) {
+	server, root, branch := followupsFixture(t)
+	rootLead, err := server.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	childLead, err := server.sessions.mint(root, roleLead, rootLead)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := callToolOnce(t, server, 1, "git.commit", followupCommitArgs(childLead, branch, map[string]any{
+		"followups": []any{},
+		"format":    "json",
+	}))
+	if toolIsError(t, resp) {
+		t.Fatalf("empty followups from a child key refused: %s", resp)
+	}
+	var result struct {
+		Hash      string     `json:"hash"`
+		Followups []struct{} `json:"followups"`
+	}
+	if err := json.Unmarshal([]byte(toolText(t, resp)), &result); err != nil {
+		t.Fatalf("parse result: %v\n%s", err, resp)
+	}
+	if result.Hash == "" || len(result.Followups) != 0 {
+		t.Fatalf("empty followups commit result = %#v", result)
+	}
+	body := string(runGitOutput(t, root, "log", "-1", "--format=%B"))
+	if strings.Contains(body, "## Follow-ups") {
+		t.Fatalf("empty followups wrote a follow-up section:\n%s", body)
+	}
+}
+
 func TestGitCommitFollowupsRequireRootLeadSession(t *testing.T) {
 	server, root, branch := followupsFixture(t)
 	rootLead, err := server.sessions.mint(root, roleLead, "")
@@ -78,14 +112,8 @@ func TestGitCommitFollowupsRequireRootLeadSession(t *testing.T) {
 			t.Fatalf("%s: refused followups commit staged %q", tc.label, staged)
 		}
 	}
-	// An empty-but-present followups argument is still gated.
-	resp := callToolOnce(t, server, 20, "git.commit", followupCommitArgs(childLead, branch, map[string]any{"followups": []any{}}))
-	if !toolIsError(t, resp) || !strings.Contains(toolText(t, resp), "root lead") {
-		t.Fatalf("empty followups from a child key = %s", resp)
-	}
-
 	// The root lead records them and gets the minted id back.
-	resp = callToolOnce(t, server, 21, "git.commit", followupCommitArgs(rootLead, branch, map[string]any{
+	resp := callToolOnce(t, server, 21, "git.commit", followupCommitArgs(rootLead, branch, map[string]any{
 		"followups": []any{
 			map[string]any{"level": "minor", "category": "review", "content": "src.txt:1 duplicated literal"},
 			map[string]any{"level": "important", "category": "review", "content": "src.txt:2 untested edge"},

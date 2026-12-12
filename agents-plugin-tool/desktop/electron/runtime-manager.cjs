@@ -68,6 +68,7 @@ class RuntimeManager extends EventEmitter {
     this.homedir = options.homedir;
     this.fetch = options.fetch || globalThis.fetch;
     this.spawn = options.spawn || childProcess.spawn;
+    this.serviceFetch = options.serviceFetch || ((daemon, body) => daemon.runtimeFetch(body));
     this.now = options.now || Date.now;
     this.timers = options.timers || { setTimeout, clearTimeout };
     this.random = options.random || Math.random;
@@ -349,7 +350,7 @@ class RuntimeManager extends EventEmitter {
     return null;
   }
 
-  // One `ws-mcp runtime fetch`. Sets the pending update when a newer runtime
+  // One service fetch (CLI fallback when unavailable). Sets the pending update when a newer runtime
   // is staged. Returns the parsed answer (or null).
   // A fetch never overlaps a prune (which stops at its next removal), and the
   // fetch's own completion is a safe point to prune at.
@@ -399,11 +400,27 @@ class RuntimeManager extends EventEmitter {
     if (returning && parseSemver(current)?.pre.length === 0) {
       return { status: 'up-to-date', version: current };
     }
-    const args = fetcher.fetchArgs({ channel, into: this.paths.runtimeUpdates, shellApi: this.apiVersion,
-      currentVersion: returning ? null : current, mcpProtocol: this.bundledProtocol() });
-    if (target) args.push('--manifest-url', assetUrl(GITHUB, 'v' + target.version, 'ws-mcp-runtime.json'));
-    const { result, exitCode, stderr } = await fetcher.runFetch({ spawn: this.spawn, binary, args, cwd: path.dirname(binary),
-      env: this.env, platform: this.platform, timers: this.timers });
+    const options = { channel, into: this.paths.runtimeUpdates, shellApi: this.apiVersion,
+      currentVersion: returning ? null : current, mcpProtocol: this.bundledProtocol() };
+    const manifestUrl = target ? assetUrl(GITHUB, 'v' + target.version, 'ws-mcp-runtime.json') : undefined;
+    let result;
+    try {
+      result = await this.serviceFetch(this._pinned.daemon, {
+        channel, into: options.into, shell_api: options.shellApi,
+        current_version: options.currentVersion || undefined, mcp_protocol: options.mcpProtocol,
+        manifest_url: manifestUrl,
+      });
+    } catch {
+      // A failed/invalid service answer is terminal: never launch a second fetch.
+      result = { status: 'error', error: 'Runtime update service request failed.' };
+    }
+    let exitCode = null, stderr = '';
+    if (result === null) {
+      const args = fetcher.fetchArgs(options);
+      if (manifestUrl) args.push('--manifest-url', manifestUrl);
+      ({ result, exitCode, stderr } = await fetcher.runFetch({ spawn: this.spawn, binary, args, cwd: path.dirname(binary),
+        env: this.env, platform: this.platform, timers: this.timers }));
+    }
     if (!result) {
       this.log(`Runtime update check gave no answer (exit code ${exitCode}): ${redact(stderr.trim().slice(-400), { env: this.env, platform: this.platform })}`);
       return null;

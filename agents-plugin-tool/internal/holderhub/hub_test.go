@@ -112,7 +112,7 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error, 
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	manager, err := core.NewManager(core.EnsureOptions{CacheDir: dir})
+	manager, err := core.NewManager(core.EnsureOptions{CacheDir: dir, Executable: core.ExecutableIdentity{Path: os.Args[0], Hash: endpoint.BinaryHash}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +247,54 @@ func TestExitDurableBeforeAckAndRetry(t *testing.T) {
 	if err != nil || !st.Acked {
 		t.Fatalf("exit retry not acknowledged: %+v %v", st, err)
 	}
+}
+
+// TestLaunchFailureDetailReachesStatusSinkAndDurable: a child whose Starter
+// refused ends with launch_failed, and the refusal reaches the consumer as
+// the optional Detail: in the Spawn status, in the live exit event, and in
+// the durable exit callback.
+func TestLaunchFailureDetailReachesStatusSinkAndDurable(t *testing.T) {
+	var durableMu sync.Mutex
+	var durable []wsholder.Exit
+	h, _, _, g, _, _ := fixture(t, func(desc wsholder.Descriptor, exit wsholder.Exit) error {
+		durableMu.Lock()
+		defer durableMu.Unlock()
+		durable = append(durable, exit)
+		return nil
+	}, func(o *core.Options) {
+		o.Starter = core.StartFunc(func(context.Context, core.SpawnSpec) (core.Process, error) {
+			return nil, errors.New("starter refused")
+		})
+	})
+	events := &sink{}
+	h.AddSink(events)
+	id := reserve(t, h, g, "lead")
+	st, err := h.Spawn(id, wsholder.SpawnSpec{Argv: []string{"fixture"}, Mode: "pipe", Env: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "exited" || st.ExitCode == nil || *st.ExitCode != -1 || st.Reason != "launch_failed" || st.Detail != "starter refused" {
+		t.Fatalf("child status = %+v", st)
+	}
+	wstestutil.Wait(t, "exit event with detail", func() (bool, string) {
+		events.mu.Lock()
+		defer events.mu.Unlock()
+		for _, e := range events.events {
+			if e.Event == "exit" {
+				return e.Reason == "launch_failed" && e.Detail == "starter refused", fmt.Sprintf("%+v", e)
+			}
+		}
+		return false, "no exit event yet"
+	})
+	wstestutil.Wait(t, "durable exit with detail", func() (bool, string) {
+		durableMu.Lock()
+		defer durableMu.Unlock()
+		if len(durable) == 0 {
+			return false, "no durable exit yet"
+		}
+		e := durable[len(durable)-1]
+		return e.Reason == "launch_failed" && e.Detail == "starter refused" && e.ExitCode != nil && *e.ExitCode == -1, fmt.Sprintf("%+v", e)
+	})
 }
 
 type exitSink struct{ delivered *atomic.Bool }

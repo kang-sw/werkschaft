@@ -272,7 +272,7 @@ func configureWorktreeCommand(cmd *exec.Cmd) {
 }
 
 // wsgit cannot import execjob (execjob already imports wsgit). Keep its general
-// runner intact and configure Phase B's concrete subprocesses at this boundary,
+// runner intact and configure provisioning subprocesses at this boundary,
 // preserving an injected Output callback such as worktree identity invalidation.
 func worktreePhaseRunner(runner wsgit.Runner) wsgit.Runner {
 	r, ok := runner.(wsgit.ExecRunner)

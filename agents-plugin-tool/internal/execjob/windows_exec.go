@@ -1,6 +1,7 @@
 package execjob
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,12 +68,14 @@ func (h *Hosted) sweepScripts() {
 		id := strings.TrimSuffix(entry.Name(), ".sh")
 		h.mu.Lock()
 		j := h.jobs[id]
-		keep := j != nil && !j.row.Terminal()
-		if keep {
+		if j != nil {
 			j.scriptPath = h.scriptPath(id)
+			if j.row.Terminal() {
+				h.removeScriptLocked(j)
+			}
 		}
 		h.mu.Unlock()
-		if !keep {
+		if j == nil {
 			_ = os.Remove(h.scriptPath(id))
 		}
 	}
@@ -99,4 +102,19 @@ func mergeLaunchEnv(base []string, env map[string]string, windows bool) []string
 		out = windowsPythonEnv(out)
 	}
 	return out
+}
+
+// removeScriptLocked is called only once the payload is known to have ended
+// or its holder has confirmed termination. A failed unlink keeps ownership so
+// retirement can retry, and retention cannot discard the cleanup reference.
+// Ordinary jobs have no spill and perform no file operations here.
+func (h *Hosted) removeScriptLocked(j *hostedJob) {
+	if j.scriptPath == "" {
+		return
+	}
+	if err := os.Remove(j.scriptPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		h.logf("remove command script for job %s: %v; retaining cleanup ownership", j.row.ID, err)
+		return
+	}
+	j.scriptPath = ""
 }

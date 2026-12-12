@@ -442,7 +442,10 @@ func FormatID(id int) string {
 
 // TextRefs projects authored references for plain-text consumers.
 func (s *State) TextRefs(source string) string {
-	return PrepareReferenceText(source, NewReferenceLookup(s)).Plain()
+	if !strings.Contains(source, "<ws:wref") {
+		return source
+	}
+	return PrepareReferenceText(source, newTextReferenceLookup(s)).Plain()
 }
 
 // EntryTextRefs also projects the attributed producer portion of system rows.

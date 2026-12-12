@@ -165,10 +165,7 @@ const callLi = (id, { dur = "1s", tok = "+1k", fail = false, input = "ls", tool 
   `<span class="row-time au-right"><span class="au-att" hidden></span><span class="au-dur">${dur}</span><span class="au-tok">${tok}</span></span></summary>` +
   `${input ? `<pre class="au-call-input">${input}</pre>` : ""}<div class="conv-audit-items"></div></details></li>`;
 
-const turn = (rev, count, calls) =>
-  `<details class="toolsline d-turn d-turn-live" data-conv-turn="1" data-entry="002" data-key="turn-live" data-turn-rev="${rev}">` +
-  `<summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false"><span class="d-turn-count">${count}</span></summary>` +
-  `<div class="d-turn-drawer" data-conv-turn-drawer><div class="d-turn-gap"><ol class="au-calls">${calls.join("")}</ol></div></div></details>`;
+const turn = (rev, count, calls) => `<div class="au-tools" data-entry="002" data-key="tools-live" data-test-rev="${rev}"><ol class="au-calls">${calls.join("")}</ol></div>`;
 
 // harness wires the production sources against one document and a fetch stub;
 // bundles maps a call id to its audit bundle.
@@ -293,10 +290,15 @@ function harness(bundles, opts = {}) {
     sliceBetween(auditViewSrc, "  function auApplyHydration(summaries, markChecked, opts) {", "\n  function auGetHydrationState(") +
     sliceBetween(navSrc, "  function entryText(msg) {", "  function copyEntry(msg) {") +
     foldSrc +
-    ";globalThis.__api = { mergeEntries, swapConvLive, entryText, auRenderedEntries, wbFoldSync, wbNeedsFoldForMutations, syncCallSummary, liveCallStore, auApplyHydration, reset: () => doc.dispatchEvent({ type: 'ws-history-reset' }), cache: auPreviewCache, cap: AU_PREVIEW_CAP };",
+    ";globalThis.__api = { mergeEntries, swapConvLive, entryText, auRenderedEntries, syncCallSummary, liveCallStore, auApplyHydration, reset: () => doc.dispatchEvent({ type: 'ws-history-reset' }), cache: auPreviewCache, cap: AU_PREVIEW_CAP };",
     sandbox
   );
-  const merge = (html) => sandbox.__api.mergeEntries(box, wrap(parse(html)));
+  const rendered = new Map();
+  const merge = html => {
+    const nodes = parse(html), changed = Object.create(null);
+    nodes.forEach(n => { const key = n.getAttribute("data-entry"); changed[key] = rendered.get(key) !== n.outerHTML; rendered.set(key, n.outerHTML); });
+    return sandbox.__api.mergeEntries(box, wrap(nodes), changed);
+  };
   const swapLive = (html) => sandbox.__api.swapConvLive(convlive, html);
   return { doc, box, convlive, fetches, pins, merge, swapLive, openState, updatedEvents, api: sandbox.__api, parse, sandbox };
 }
@@ -310,13 +312,8 @@ const bundle = (id, { result = true } = {}) => ({
 
 // phase is the live region's data-phase ("tool" while a tool executes).
 const liveRegionHtml = (rev, calls, phase = "replying") =>
-  `<div class="conv clive" data-phase="${phase}"><details class="toolsline d-turn live d-turn-live" data-conv-turn="1" data-key="turn-live" data-turn-rev="${rev}">` +
-  `<summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false"><span class="d-turn-count">${rev}</span></summary>` +
-  `<div class="d-turn-drawer" data-conv-turn-drawer><div class="d-turn-gap"><ol class="au-calls">${calls.join("")}</ol></div></div></details></div>`;
-
+  `<div class="conv clive" data-phase="${phase}"><div class="au-tools" data-key="tools-live"><ol class="au-calls">${calls.join("")}</ol></div></div>`;
 const completedTurn = (entry, rev, calls) =>
-  `<details class="toolsline d-turn" data-conv-turn="1" data-entry="${entry}" data-key="turn-${entry}" data-turn-rev="${rev}">` +
-  `<summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false"><span class="d-turn-count">${rev}</span></summary>` +
-  `<div class="d-turn-drawer" data-conv-turn-drawer><div class="d-turn-gap"><ol class="au-calls">${calls.join("")}</ol></div></div><div class="conv-audit-items"></div></details>`;
+  `<div class="au-tools" data-entry="${entry}" data-key="tools-${entry}"><ol class="au-calls">${calls.join("")}</ol></div>`;
 
 module.exports = { El, parse, callLi, turn, harness, flush, eventsFetches, bundle, liveRegionHtml, completedTurn };

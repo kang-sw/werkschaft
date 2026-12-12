@@ -17,266 +17,82 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-func TestNativeFirstFallbackPreservesSessionOnShrink(t *testing.T) {
-	t.Run("forced_stage2_interrupt_preserves_session_and_resumes", func(t *testing.T) {
-		h, id, holder := wsWorkerHarness(t)
-		c := h.runner.conv(id)
-		bt := newBatchTracker("t")
-		c.do(func() {
-			c.compactHard = wsconfig.Threshold{Tokens: 200_000}
-			c.handle(hardUsage(250_000, 320_000))
-		})
-		toolBoundary(c, &bt, "a", 1)
-		c.do(func() {
-			if !c.compactHardInterrupt {
-				t.Errorf("expected Stage 2 forced interrupt at >=120%% of hard")
-				return
+func TestWSWorkerOverflowRotates(t *testing.T) {
+	for _, forced := range []bool{true, false} {
+		t.Run(map[bool]string{true: "forced_tool_boundary", false: "natural_turn_end"}[forced], func(t *testing.T) {
+			h, id, holder := wsWorkerHarness(t)
+			c := h.runner.conv(id)
+			c.do(func() {
+				c.compactHard = wsconfig.Threshold{Tokens: 200_000}
+				tokens := int64(210_000)
+				if forced {
+					tokens = 250_000
+				}
+				c.handle(hardUsage(tokens, 320_000))
+			})
+			if forced {
+				bt := newBatchTracker("overflow")
+				toolBoundary(c, &bt, "cut", 1)
 			}
-			c.summaryReason = wslive.TurnAborted
-			c.endTurn("", false)
-			c.summaryReason = ""
-		})
-		eventually(t, "native /compact dispatched on existing holder", func() bool {
-			return slices.Contains(h.userInputs(holder), "/compact")
-		})
-		// Native compaction succeeds and emits CompactEnd.
-		h.holders.out(holder,
-			`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":250000}}`,
-			resultLine(),
-		)
-		eventually(t, "resumed on the same holder after native CompactEnd", func() bool {
-			for _, in := range h.userInputs(holder) {
-				if strings.Contains(in, "Continue the work that was pending.") {
-					return true
+			c.do(func() {
+				if forced && !c.compactHardInterrupt {
+					t.Error("hard overflow did not interrupt at the tool boundary")
+				}
+				if forced {
+					c.summaryReason = wslive.TurnAborted
+				}
+				c.endTurn("", false)
+				c.summaryReason = ""
+			})
+			next := waitHolderSwap(t, h, id, holder)
+			if forced {
+				input := waitFirstInput(t, h, next)
+				if !strings.Contains(input, "Continue the work that was pending.") {
+					t.Fatalf("forced rotation lost continuation: %s", input)
+				}
+			} else {
+				h.quiesce(id)
+				if len(h.userInputs(next)) != 0 {
+					t.Fatal("natural turn-end rotation reopened the worker")
 				}
 			}
-			return false
-		})
-		// Fresh post-compaction usage shrank below hard: session stays on the original holder.
-		c.do(func() {
-			c.handle(hardUsage(90_000, 320_000))
-			if c.compactNativeFallback != nil {
-				t.Errorf("compactNativeFallback was not cleared after verified shrink")
-			}
-			if c.compactPending != nil {
-				t.Errorf("unexpected Stage 2 fallback queued after verified shrink: %+v", c.compactPending)
-			}
-			if c.compactNoShrink != 0 {
-				t.Errorf("compactNoShrink = %d, want 0 after shrink", c.compactNoShrink)
+			if slices.Contains(h.userInputs(holder), "/compact") {
+				t.Fatal("ws-mode overflow sent native compact")
 			}
 		})
-		if gotHolder := h.holder(id); gotHolder != holder {
-			t.Fatalf("holder rotated despite native shrink: %q -> %q", holder, gotHolder)
-		}
-	})
-
-	t.Run("natural_turn_end_overflow_preserves_session_without_reopening", func(t *testing.T) {
-		h, id, holder := wsWorkerHarness(t)
-		h.holders.out(holder, `{"type":"system","subtype":"init","session_id":"worker","model":"claude-opus-5-5","permissionMode":"dontAsk","claude_code_version":"2.1.332","slash_commands":["clear","compact","context"]}`)
-		h.holders.out(holder, string(usageLine(220_000, "")))
-		h.holders.out(holder, resultLine())
-		eventually(t, "native /compact dispatched at natural worker turn end", func() bool {
-			return slices.Contains(h.userInputs(holder), "/compact")
-		})
-		h.holders.out(holder,
-			`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":220000}}`,
-			resultLine(),
-		)
-		eventually(t, "worker idle after native compaction", func() bool {
-			return h.state(id).Status == StatusIdle
-		})
-		if gotHolder := h.holder(id); gotHolder != holder {
-			t.Fatalf("holder rotated on natural turn-end native compact: %q -> %q", holder, gotHolder)
-		}
-		for _, in := range h.userInputs(holder) {
-			if strings.Contains(in, "Continue the work that was pending.") {
-				t.Fatalf("natural worker turn-end overflow must not reopen turn (resume=false): %q", in)
-			}
-		}
-	})
+	}
 }
 
-func TestNativeFirstFallbackEscalatesOnErrorToWorkerFallbackRotation(t *testing.T) {
-	t.Run("async_compact_failed_escalates_with_worker_fallback_summary", func(t *testing.T) {
-		h, id, holder := wsWorkerHarness(t)
-		editedPath := filepath.Join(h.root, "edited.go")
-		if err := os.WriteFile(editedPath, []byte("package demo\n// edited before native compact error\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		c := h.runner.conv(id)
-		c.do(func() {
-			if err := wslive.AppendRing(filepath.Join(c.dir, "ring"), []wslive.RingEntry{{
-				Kind: wslive.RingTools,
-				Tools: &wslive.ToolSummary{
-					Calls: 1,
-					Batches: []wslive.ToolBatch{{
-						Calls:    1,
-						CallArgs: []wslive.ToolCallArgs{{Name: "edit_file", ArgsPreview: editedPath}},
-					}},
-				},
-			}}); err != nil {
-				t.Errorf("AppendRing: %v", err)
-			}
-			c.compactHard = wsconfig.Threshold{Tokens: 200_000}
-			c.handle(hardUsage(250_000, 320_000))
-		})
-		bt := newBatchTracker("t")
-		toolBoundary(c, &bt, "a", 1)
-		c.do(func() {
-			c.summaryReason = wslive.TurnAborted
-			c.endTurn("", false)
-			c.summaryReason = ""
-		})
-		eventually(t, "Stage 1 native /compact dispatched first", func() bool {
-			return slices.Contains(h.userInputs(holder), "/compact")
-		})
-		// Native /compact fails -> Stage 2 escalation rotates with BuildWorkerFallbackSummary.
-		c.do(func() {
-			c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "native compact unsupported"}})
-		})
-		eventually(t, "Stage 2 escalated to external rotation", func() bool {
-			rec, err := h.readRecord(id)
-			return err == nil && rec.HolderID != "" && rec.HolderID != holder
-		})
-		next := h.holder(id)
-		eventually(t, "resumed worker received fallback summary + reread", func() bool {
-			in := h.userInputs(next)
-			return len(in) >= 1 && strings.Contains(in[0], "Continue the work that was pending.")
-		})
-		cp := h.userInputs(next)[0]
-		for _, want := range []string{"<worker-summary>", "Edited files: edited.go", `<file path="edited.go">`, "// edited before native compact error"} {
-			if !strings.Contains(cp, want) {
-				t.Fatalf("escalated checkpoint missing %q:\n%s", want, cp)
-			}
-		}
-	})
-
-	t.Run("timeout_escalates_even_after_stopping_stalled_process", func(t *testing.T) {
-		h, id, holder := wsWorkerHarness(t)
-		c := h.runner.conv(id)
-		bt := newBatchTracker("t")
-		c.do(func() {
-			c.compactHard = wsconfig.Threshold{Tokens: 200_000}
-			c.handle(hardUsage(250_000, 320_000))
-		})
-		toolBoundary(c, &bt, "a", 1)
-		c.do(func() {
-			c.summaryReason = wslive.TurnAborted
-			c.endTurn("", false)
-			c.summaryReason = ""
-		})
-		eventually(t, "Stage 1 native /compact dispatched", func() bool {
-			return slices.Contains(h.userInputs(holder), "/compact")
-		})
-		c.do(func() {
-			c.compactTimedOut()
-		})
-		eventually(t, "timeout escalated to fresh rotated holder", func() bool {
-			rec, err := h.readRecord(id)
-			return err == nil && rec.HolderID != "" && rec.HolderID != holder
-		})
-		next := h.holder(id)
-		eventually(t, "resumed after timeout escalation", func() bool {
-			in := h.userInputs(next)
-			return len(in) >= 1 && strings.Contains(in[0], "Continue the work that was pending.")
-		})
-	})
-}
-
-func TestNativeFirstFallbackEscalatesOnNoShrinkToWorkerFallbackRotation(t *testing.T) {
+func TestWSWorkerSummarylessRotationPreservesEditedFiles(t *testing.T) {
 	h, id, holder := wsWorkerHarness(t)
-	editedPath := filepath.Join(h.root, "noshrink.go")
-	if err := os.WriteFile(editedPath, []byte("package demo\n// preserved across no-shrink escalation\n"), 0o644); err != nil {
+	editedPath := filepath.Join(h.root, "edited.go")
+	if err := os.WriteFile(editedPath, []byte("package demo\n// retained edit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c := h.runner.conv(id)
 	c.do(func() {
 		if err := wslive.AppendRing(filepath.Join(c.dir, "ring"), []wslive.RingEntry{{
-			Kind: wslive.RingTools,
-			Tools: &wslive.ToolSummary{
-				Calls: 1,
-				Batches: []wslive.ToolBatch{{
-					Calls:    1,
-					CallArgs: []wslive.ToolCallArgs{{Name: "edit_file", ArgsPreview: editedPath}},
-				}},
-			},
+			Kind: wslive.RingTools, Tools: &wslive.ToolSummary{Calls: 1, Batches: []wslive.ToolBatch{{
+				Calls: 1, CallArgs: []wslive.ToolCallArgs{{Name: "edit_file", ArgsPreview: editedPath}},
+			}}},
 		}}); err != nil {
-			t.Errorf("AppendRing: %v", err)
-		}
-		c.compactHard = wsconfig.Threshold{Tokens: 200_000}
-		c.handle(hardUsage(250_000, 320_000))
-	})
-	bt := newBatchTracker("t")
-	toolBoundary(c, &bt, "a", 1)
-	c.do(func() {
-		c.summaryReason = wslive.TurnAborted
-		c.endTurn("", false)
-		c.summaryReason = ""
-	})
-	eventually(t, "Stage 1 native /compact dispatched", func() bool {
-		return slices.Contains(h.userInputs(holder), "/compact")
-	})
-	// Native compact finishes with CompactEnd and resumes on the same holder.
-	h.holders.out(holder,
-		`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":250000}}`,
-		resultLine(),
-	)
-	eventually(t, "continuation sent on original holder", func() bool {
-		for _, in := range h.userInputs(holder) {
-			if strings.Contains(in, "Continue the work that was pending.") {
-				return true
-			}
-		}
-		return false
-	})
-	// First post-compaction usage sample is STILL >= hard (no-shrink!).
-	c.do(func() {
-		c.handle(hardUsage(240_000, 320_000))
-		if c.compactPending == nil || !c.compactPending.forceRotate {
-			t.Errorf("expected Stage 2 forceRotate pending on no-shrink, got %+v", c.compactPending)
+			t.Error(err)
 		}
 	})
-	// Next safe tool boundary interrupts the turn so Stage 2 rotation executes.
-	toolBoundary(c, &bt, "b", 10)
-	c.do(func() {
-		if !c.compactHardInterrupt {
-			t.Errorf("expected interrupt at tool boundary for pending no-shrink fallback rotation")
-			return
-		}
-		c.summaryReason = wslive.TurnAborted
-		c.endTurn("", false)
-		c.summaryReason = ""
-	})
-	eventually(t, "no-shrink escalated to external rotation", func() bool {
-		rec, err := h.readRecord(id)
-		return err == nil && rec.HolderID != "" && rec.HolderID != holder
-	})
-	next := h.holder(id)
-	eventually(t, "resumed on rotated holder with fallback summary", func() bool {
-		in := h.userInputs(next)
-		return len(in) >= 1 && strings.Contains(in[0], "Continue the work that was pending.")
-	})
-	cp := h.userInputs(next)[0]
-	for _, want := range []string{"<worker-summary>", "Edited files: noshrink.go", "// preserved across no-shrink escalation"} {
-		if !strings.Contains(cp, want) {
-			t.Fatalf("no-shrink escalated checkpoint missing %q:\n%s", want, cp)
+	if res := h.runner.Compact(h.record(id).WSKey, "", nil); res.Status != "queued" {
+		t.Fatal(res)
+	}
+	h.holders.out(holder, resultLine())
+	next := waitHolderSwap(t, h, id, holder)
+	input := waitFirstInput(t, h, next)
+	for _, want := range []string{"<worker-summary>", "Edited files: edited.go", "<file path=\"edited.go\">", "// retained edit"} {
+		if !strings.Contains(input, want) {
+			t.Fatalf("checkpoint missing %q: %s", want, input)
 		}
 	}
-	// If even the fresh rotated session reports >= hard, compactNoShrink reaches cap (2) and halts!
-	c.do(func() {
-		if c.compactTurnRotations != 1 {
-			t.Errorf("native + no-shrink escalation should count as 1 logical rotation, got %d", c.compactTurnRotations)
-		}
-		c.compactHard = wsconfig.Threshold{Tokens: 200_000}
-		c.compactAwaitTurn = false
-		c.handle(hardUsage(240_000, 320_000))
-		if c.compactNoShrink != compactNoShrinkCap || !c.compactHardHandled {
-			t.Errorf("post-escalation no-shrink did not trip cap: noShrink=%d handled=%v", c.compactNoShrink, c.compactHardHandled)
-		}
-	})
 }
 
-func TestNativeFirstFallbackPendingAccountSlotBypassesNativeCompact(t *testing.T) {
+func TestWSWorkerPendingAccountSlotBypassesNativeCompact(t *testing.T) {
 	reg, _ := compactionSlotRegistry(t, BackendClaude)
 	h, id, holder := compactionSlotWorker(t, reg)
 	c := h.runner.conv(id)
@@ -297,7 +113,7 @@ func TestNativeFirstFallbackPendingAccountSlotBypassesNativeCompact(t *testing.T
 	}
 }
 
-func TestNativeFirstFallbackVoluntarySummaryStillRotatesDirectly(t *testing.T) {
+func TestWSWorkerVoluntarySummaryRotatesDirectly(t *testing.T) {
 	h, id, holder := wsWorkerHarness(t)
 	key := h.record(id).WSKey
 	prose := make([]string, len(wscompact.ProseFields()))
@@ -316,8 +132,7 @@ func TestNativeFirstFallbackVoluntarySummaryStillRotatesDirectly(t *testing.T) {
 	}
 }
 
-func TestNativeFirstFallbackLeadStage2AndFailureEscalation(t *testing.T) {
-	t.Parallel()
+func TestWSLeadAutoCompactionRotates(t *testing.T) {
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
@@ -333,21 +148,13 @@ func TestNativeFirstFallbackLeadStage2AndFailureEscalation(t *testing.T) {
 		c.endTurn("", false)
 		c.summaryReason = ""
 	})
-	eventually(t, "lead Stage 2 tried native /compact first", func() bool {
-		return slices.Contains(h.userInputs(holder), "/compact")
-	})
-	c.do(func() {
-		c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "native error"}})
-	})
-	eventually(t, "lead escalated to external rotation after native failure", func() bool {
-		rec, err := h.readRecord(id)
-		return err == nil && rec.HolderID != "" && rec.HolderID != holder
-	})
-	next := h.holder(id)
-	eventually(t, "lead resumed after Stage 2 escalation", func() bool {
-		in := h.userInputs(next)
-		return len(in) >= 1 && strings.Contains(in[0], "Continue the work that was pending.")
-	})
+	next := waitHolderSwap(t, h, id, holder)
+	if !strings.Contains(waitFirstInput(t, h, next), "Continue the work that was pending.") {
+		t.Fatal("automatic lead rotation lost continuation")
+	}
+	if slices.Contains(h.userInputs(holder), "/compact") {
+		t.Fatal("automatic lead rotation sent native compact")
+	}
 }
 
 func TestClaudeWorkerCompactionSteerDecoupledFromItemSteer(t *testing.T) {

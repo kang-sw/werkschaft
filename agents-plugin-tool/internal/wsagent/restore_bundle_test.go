@@ -447,6 +447,11 @@ func TestRestoreProviderFailureInjectsKeyBearingDiagnostic(t *testing.T) {
 	reg.Catalog = ClaudeCatalog()
 	h.opts.Backends[BackendClaude] = reg
 	h.opts.RestoreBundle = probe.render
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
 	h.start()
 	id, holder := h.runLead("one")
 	key := h.record(id).WSKey
@@ -670,6 +675,11 @@ func TestRecoveryQueuedCompactionLargeUnread(t *testing.T) {
 	for _, drift := range []time.Duration{0, time.Second} {
 		t.Run(drift.String(), func(t *testing.T) {
 			h := compactionHarness(t)
+			resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+			if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			NotifyCompactionConfigChanged()
 			body := "report\n" + strings.Repeat("日本語 </mail></ws-restore></dialog> ", 180) + "verbatim-end"
 			at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 			hint := "[truncated; call mailbox.read(id: \"history-1\") for full body]"

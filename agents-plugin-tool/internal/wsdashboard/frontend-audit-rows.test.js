@@ -295,6 +295,7 @@ test('gap reset invalidates pending interval and refetches displayed coverage', 
   dom.doc.dispatchEvent({ type: 'ws-entries-merged', detail: { oldestAt: '2026-11-20T10:00:02Z' } });
   await ctx.auFetchQueue;
   assert.match(urls[1], /since=/);
+  assert.doesNotMatch(urls[1], /include_archived=0/);
   assert.doesNotMatch(urls[1], /after=/);
   assert.equal(ctx.auLatestAfter, 'fresh');
 });
@@ -326,6 +327,7 @@ test('page two 503 leaves interval uncommitted and next merge retries full inter
 test('live refresh drains reconnect backlog beyond 200 events', async () => {
   const cursors = [];
   const { ctx } = raceRowsHarness(async (url) => {
+    assert.equal(new URL(url, 'http://fixture').searchParams.get('include_archived'), '0');
     const cursor = new URL(url, 'http://fixture').searchParams.get('after');
     cursors.push(cursor);
     const n = Number(cursor);

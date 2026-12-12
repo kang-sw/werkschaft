@@ -185,6 +185,8 @@ func (p *pageData) nodeDependencies(name string, data any) (any, []string) {
 			}{t.Name, t.StreamTotal(), t.PanelVersions(), len(t.PanelRecaps), t.StreamLines()}, nil
 		case "asks":
 			return name, nil
+		case "treply":
+			return struct{ Name, Label string }{t.Name, t.Label}, nil
 		case "doc":
 			return struct {
 				Name, At, Class, Doc, Recap     string

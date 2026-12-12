@@ -1619,7 +1619,7 @@ test('queued compact shown and focus messages cannot revive a closed messenger',
   let open = true;
   const ctx = { compact: true, window: { parent: { WsCompanionMessenger: { isOpen: () => open } } },
     m: { wsShell: 'shown', shown: true }, shHidden: false, ctext: { focus() { calls.push('focus'); } },
-    hideFrameNow() { ctx.shHidden = true; calls.push('hide'); },
+    hideFrameNow() { ctx.shHidden = true; calls.push('hide'); }, frameCameraClose() {},
     syncPageVisibility() {}, shUnstage() {}, showRegions() { calls.push('show'); }, pauseDocFrames() {},
     mountFramesPaced() {}, boardRevealSchedule() {}, tickTimes() {}, entryJumpRunPending() {},
     doc: {}, shTrackerRev: null, queue() {}, shPost() {} };

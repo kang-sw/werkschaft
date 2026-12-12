@@ -145,7 +145,9 @@
   function boardJsonEditorHeld(name, section) {
     var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.isOpen() ? popup.currentTarget() : null;
-    if ((target && target.topic === name) || (editing() && a && section.contains(a))) return true;
+    if ((target && target.topic === name) ||
+        (window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.activeTopic() === name) ||
+        (editing() && a && section.contains(a))) return true;
     return !!(window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) {
       return entry.key.indexOf("mention:") !== 0 && entry.topic === name && entry.text.trim();
     }));

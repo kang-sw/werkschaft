@@ -1,7 +1,9 @@
 package execjob
 
 import (
+	"context"
 	"errors"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
@@ -32,6 +34,10 @@ func (h *Hosted) HolderGoneDurable(desc wsholder.Descriptor, exit wsholder.Exit)
 		h.mu.Unlock()
 		return nil
 	}
+	if j.recovering {
+		h.mu.Unlock()
+		return errors.New("exec holder output recovery is not complete")
+	}
 	h.mu.Unlock()
 	h.HolderGone(desc, exit)
 	h.mu.Lock()
@@ -42,4 +48,14 @@ func (h *Hosted) HolderGoneDurable(desc wsholder.Descriptor, exit wsholder.Exit)
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	return h.save(j, row, rev)
+}
+
+// replayHolder runs on startup/reconciliation, never inside a holder callback.
+func (h *Hosted) replayHolder(id string) error {
+	if recovery, ok := h.opts.Holders.(interface {
+		ReplayRestored(context.Context, string) error
+	}); ok && strings.HasPrefix(id, "gc-") {
+		return recovery.ReplayRestored(h.replayCtx, id)
+	}
+	return h.opts.Holders.Replay(id)
 }

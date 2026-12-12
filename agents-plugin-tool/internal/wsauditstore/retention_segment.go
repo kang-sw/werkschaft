@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,10 @@ func (s *Store) resolveRetentionSession(info *sessionInfo) error {
 }
 
 func (s *Store) retentionRecoveryPoint(info *sessionInfo, alive bool) (retentionSession, error) {
+	return s.retentionRecoveryPointWithTail(info, alive, sealedTailState{})
+}
+
+func (s *Store) retentionRecoveryPointWithTail(info *sessionInfo, alive bool, sealed sealedTailState) (retentionSession, error) {
 	state := retentionSession{info: info, alive: alive}
 	entries, _ := s.segments.snapshot(info.dir)
 	if len(entries) == 0 {
@@ -48,18 +53,26 @@ func (s *Store) retentionRecoveryPoint(info *sessionInfo, alive bool) (retention
 		return state, nil
 	}
 	if r := info.ring; r != nil && !r.forceRotate && r.readOnly == nil {
+		state.rawData = len(r.segs) > 1 || (len(r.segs) == 1 && r.segs[0].content)
 		return state, nil
 	}
-	if s.foreign(info) {
-		return state, ErrNewerFormat
+	if sealed.recovered {
+		// sealClosedTailState just recovered and validated the tail on this
+		// writer pass; reuse its rawData instead of re-reading the directory.
+		state.rawData = sealed.rawData
+	} else {
+		if s.foreign(info) {
+			return state, ErrNewerFormat
+		}
+		// Header probes alone cannot prove the latest boundary is readable. Do
+		// not trim an older recovery point when the tail's full read fails.
+		tail := s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
+		if tail == nil {
+			return state, errors.New("cannot read the recovery tail; nothing removed")
+		}
+		state.rawData = len(tail.segs) > 1 || (len(tail.segs) == 1 && tail.segs[0].content)
+		tail.retire()
 	}
-	// Header probes alone cannot prove the latest boundary is readable. Do
-	// not trim an older recovery point when the tail's full read fails.
-	tail := s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
-	if tail == nil {
-		return state, errors.New("cannot read the recovery tail; nothing removed")
-	}
-	tail.retire()
 	var seqs []uint64
 	for _, seg := range entries {
 		if seg.raw {
@@ -95,7 +108,7 @@ func (s *Store) readableColdHeader(seg retainedSegment, name string) error {
 		return err
 	}
 	defer closeFile(f)
-	gz, err := openGzip(archiveReader{f})
+	gz, err := openGzip(bufio.NewReaderSize(retentionReader{f}, 16<<10))
 	if err != nil {
 		return err
 	}

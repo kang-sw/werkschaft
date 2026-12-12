@@ -31,14 +31,6 @@ var (
 	}
 )
 
-// Count streaming operations too; the inventory holds no permanent cold handle.
-type archiveReader struct{ file *os.File }
-
-func (r archiveReader) Read(p []byte) (int, error) {
-	wsstate.CountFileIO("read")
-	return r.file.Read(p)
-}
-
 type archiveWriter struct{ file *os.File }
 
 func (w archiveWriter) Write(p []byte) (int, error) { return writeFile(w.file, p) }
@@ -88,7 +80,7 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 	if info.evictFailed || info.newer {
 		return errors.New("segment retention is deferred after a failure")
 	}
-	if protectedSegment(seg, info, s.alive(info)) {
+	if protectedSegment(seg, info, s.freezeAlive(info)) {
 		return errors.New("segment belongs to a protected window")
 	}
 	defer info.beginValidationPass()()
@@ -103,7 +95,7 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 	if info.session == "" {
 		info.session = hdr.session
 	}
-	if protectedSegment(seg, info, s.alive(info)) {
+	if protectedSegment(seg, info, s.freezeAlive(info)) {
 		return errors.New("segment belongs to a protected window")
 	}
 	if err := s.freezeRingReadable(info); err != nil {
@@ -180,7 +172,7 @@ func (s *Store) writeArchive(seg retainedSegment, source string) (name string, s
 		return "", 0, errors.New("RAW segment changed since inventory")
 	}
 	gz := gzip.NewWriter(buf)
-	copied, err := archiveCopy(gz, archiveReader{src})
+	copied, err := archiveCopy(gz, retentionReader{src})
 	if err == nil && copied != seg.rawSize {
 		err = io.ErrUnexpectedEOF
 	}
