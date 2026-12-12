@@ -92,6 +92,9 @@ func TestWatermarkSweepFlow(t *testing.T) {
 				if acq.Head != crossing || head(acq.Path) != crossing {
 					t.Fatalf("snapshot: %+v want=%s", acq, crossing)
 				}
+				if dirty := string(runGitOutput(t, acq.Path, "status", "--porcelain", "--untracked-files=no")); dirty != "" {
+					t.Fatalf("ops-runner snapshot precondition: dirty checkout: %s", dirty)
+				}
 				// A held checkout proves in-flight ordering synchronously: another merge
 				// completes before this lease is released or its stamp is appended.
 				land(later("later"), frontier)
@@ -169,5 +172,69 @@ func TestWatermarkSweepLeaseHeadMismatch(t *testing.T) {
 	out := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": key, "key": acq.WorkerKey})
 	if toolIsError(t, out) {
 		t.Fatal(out)
+	}
+}
+
+// The lead owns scheduling; these cases exercise its returned stamps through
+// the real dispatcher against a frontier advanced by another completed sweep.
+func TestWatermarkSweepFlowStampSafety(t *testing.T) {
+	for _, shape := range []string{"late second sweep", "resumed gap", "exact duplicate"} {
+		t.Run(shape, func(t *testing.T) {
+			useLeadProfile(t)
+			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			root, branch, frontier := watermarkFixture(t, "develop")
+			landed, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, nil)
+			if err != nil || landed.Status != "merged" {
+				t.Fatalf("landing: %+v err=%v", landed, err)
+			}
+			s := NewServer(root, "test")
+			t.Cleanup(s.Close)
+			key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stamp := func(base, head, ref string) string {
+				t.Helper()
+				return callToolOnce(t, s, 10, "review.stamp", map[string]any{"session_key": key, "base": base, "head": head, "verdict": "pass", "ref": ref})
+			}
+			if out := stamp(frontier, landed.Commit, "first"); toolIsError(t, out) || !strings.Contains(toolText(t, out), "stamped review ledger:") {
+				t.Fatal(out)
+			}
+			f, found, err := wsreview.Frontier(root)
+			if err != nil || !found || f.Head != landed.Commit {
+				t.Fatalf("frontier=%+v found=%v err=%v", f, found, err)
+			}
+			base, head, ref := frontier, landed.Commit, "late-second"
+			want := "refused: superseded"
+			if shape == "resumed gap" {
+				// A later landing leaves an uncovered interval after C1. Resuming
+				// at that new base skips it even though both objects are on track.
+				runGit(t, root, "add", "ai-docs/.review-ledger.md")
+				runGit(t, root, "commit", "-m", "first sweep stamp")
+				runGit(t, root, "commit", "--allow-empty", "-m", "later landing")
+				base = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+				runGit(t, root, "commit", "--allow-empty", "-m", "resumed sweep tip")
+				head = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+				want = "refused: gap"
+			} else if shape == "exact duplicate" {
+				ref, want = "first", "already records"
+			}
+			before, err := os.ReadFile(wsreview.LedgerPath(root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := stamp(base, head, ref)
+			if !strings.Contains(toolText(t, out), want) || !strings.Contains(toolText(t, out), "nothing written") {
+				t.Fatal(out)
+			}
+			if toolIsError(t, out) != (shape != "exact duplicate") {
+				t.Fatalf("unexpected success/error: %s", out)
+			}
+			after, err := os.ReadFile(wsreview.LedgerPath(root))
+			if err != nil || string(before) != string(after) {
+				t.Fatalf("stamp changed ledger: %v", err)
+			}
+		})
 	}
 }
