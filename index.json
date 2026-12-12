@@ -418,9 +418,6 @@
           "branch": "impl/develop/imply-ivy-chafe"
         }
       }
-    },
-    "261213-feat-exec-shell-local-timeout": {
-      "registered_at": "2026-12-12T15:36:51Z"
     }
   }
 }
