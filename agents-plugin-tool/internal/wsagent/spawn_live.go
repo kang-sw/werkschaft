@@ -7,6 +7,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+// spawnAgentID is the snapshot row identity shared by publication and reseeding.
+// Retained name check: older daemons persisted the pi: prefix for all hosted
+// children, regardless of their harness (TestAgentSpawnHostedWorkerRows).
+func spawnAgentID(replyID string) string { return "pi:" + replyID }
+
 // SpawnAgentEvent projects a daemon conversation onto the ordinary subagent
 // feed. The prefix separates daemon ids from the harness's own ids. Keep
 // legacy reducer statuses here; the dashboard derives Pi sleep/deleted labels
@@ -31,7 +36,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	// snapshots written by older daemons (TestAgentSpawnHostedWorkerRows).
 	showLiveness := st.Status != StatusClosed && (!st.WakeBlocked || st.Status == StatusRunning)
 	holding := showLiveness && st.Holding
-	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: "pi:" + st.ID,
+	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: spawnAgentID(st.ID),
 		AgentKind: wslive.AgentKindPi, Harness: st.Backend, Label: label, Status: status,
 		Model: st.Model, Effort: st.Effort, TierBundle: st.TierBundle, Observed: st.Observed, SessionKey: key,
 		ContextTokens: st.ContextTokens, OutputTps: st.OutputTps,
@@ -59,7 +64,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 		ev.Batches = append(ev.Batches, raw)
 	}
 	if st.Parent != nil && st.Parent.Kind == ParentConversation {
-		ev.ParentID = "pi:" + st.Parent.ReplyID
+		ev.ParentID = spawnAgentID(st.Parent.ReplyID)
 	}
 	return ev
 }
@@ -205,7 +210,7 @@ func (c *conv) seedSpawnRows() {
 		}
 	}
 	for i, st := range tree {
-		if st.Status == StatusClosed && known["pi:"+st.ID] {
+		if st.Status == StatusClosed && known[spawnAgentID(st.ID)] {
 			markKeep(i)
 		}
 		showLiveness := st.Status != StatusClosed && (!st.WakeBlocked || st.Status == StatusRunning)
@@ -244,8 +249,8 @@ func (c *conv) seedSpawnRows() {
 	// finished-time/ID tie-break can retain a deselected older idle row.
 	var omitted []string
 	for i, st := range tree {
-		if !keep[i] && known["pi:"+st.ID] && st.Status != StatusClosed {
-			omitted = append(omitted, "pi:"+st.ID)
+		if !keep[i] && known[spawnAgentID(st.ID)] && st.Status != StatusClosed {
+			omitted = append(omitted, spawnAgentID(st.ID))
 		}
 	}
 	if c.live.st.EvictSpawnRows(omitted) {
@@ -261,7 +266,7 @@ func (c *conv) seedSpawnRows() {
 		if !keep[i] {
 			continue
 		}
-		if st.Status == StatusClosed && !known["pi:"+st.ID] {
+		if st.Status == StatusClosed && !known[spawnAgentID(st.ID)] {
 			continue
 		}
 		if st.Status == StatusClosed {
@@ -274,7 +279,7 @@ func (c *conv) seedSpawnRows() {
 			// child with no conversation in this run (closed before the
 			// restart) has no count of its own to publish, and the zero would
 			// overwrite the row's: it republishes the row's.
-			if row, held := rows["pi:"+st.ID]; held && row.Compactions > st.Compactions {
+			if row, held := rows[spawnAgentID(st.ID)]; held && row.Compactions > st.Compactions {
 				if child := c.r.resident(st.ID); child != nil {
 					child.seedCompactions(row.Compactions, row.CompactOrigin)
 					st.Compactions, st.CompactOrigin = child.compactionCount()
