@@ -151,12 +151,13 @@ type ListItem struct {
 
 // ListResult is the list endpoint's 200 body.
 type ListResult struct {
-	Workspace  string     `json:"workspace"`
-	SourceDirs []string   `json:"source_dirs"`
-	Total      int        `json:"total"`
-	Page       int        `json:"page"`
-	PageSize   int        `json:"page_size"`
-	Items      []ListItem `json:"items"`
+	SearchTruncated bool       `json:"search_truncated,omitempty"`
+	Workspace       string     `json:"workspace"`
+	SourceDirs      []string   `json:"source_dirs"`
+	Total           int        `json:"total"`
+	Page            int        `json:"page"`
+	PageSize        int        `json:"page_size"`
+	Items           []ListItem `json:"items"`
 }
 
 // Turn is one conversation turn shown in a preview.
