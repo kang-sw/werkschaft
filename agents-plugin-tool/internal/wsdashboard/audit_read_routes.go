@@ -100,6 +100,10 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 	if err != nil {
 		return err
 	}
+	include, err := auditEventsArchiveFlag(r)
+	if err != nil {
+		return err
+	}
 	if call, ok := q["call"]; ok {
 		for _, key := range []string{"before", "after", "n", "kinds", "since", "until"} {
 			if _, set := q[key]; set {
@@ -112,7 +116,7 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 		if err := auditID("call", call[0]); err != nil {
 			return err
 		}
-		page, err := reader.ReadPage(r.Context(), session, wsauditstore.EventReadQuery{IncludeArchived: true, CallID: call[0], WithContext: true})
+		page, err := reader.ReadPage(r.Context(), session, wsauditstore.EventReadQuery{IncludeArchived: include, CallID: call[0], WithContext: true})
 		if err != nil {
 			return auditReadError(err)
 		}
@@ -128,10 +132,6 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 		}
 		writeAuditJSON(w, ans)
 		return nil
-	}
-	include, err := auditEventsArchiveFlag(r)
-	if err != nil {
-		return err
 	}
 	query := wsauditstore.EventReadQuery{IncludeArchived: include, WithContext: true, Before: q.Get("before"), After: q.Get("after")}
 	if query.Before != "" && query.After != "" {

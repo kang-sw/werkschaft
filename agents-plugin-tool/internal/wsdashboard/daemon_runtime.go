@@ -111,6 +111,7 @@ func (d *Daemon) agentChanged(replyID, _ string) {
 		// Index.Refresh; skip per-conversation RereadLive storms here.
 		return
 	}
+	d.auditAgentChanged(replyID)
 	d.invalidateSnapshot(replyID)
 	// Mail a hosted Brain claims (LeadMailbox.Drain) is appended to the ring
 	// without a slot hand-off; this write hook is where the director sees it.
