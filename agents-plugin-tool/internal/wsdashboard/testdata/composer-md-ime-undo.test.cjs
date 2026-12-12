@@ -569,3 +569,64 @@ test('native Korean typing beside a capsule performs no capsule or editor writes
   assert.equal(chip.parentNode, line);
   assert.equal(h.selection.anchorNode, tail);
 });
+
+test('standalone undo and redo restore a leading capsule without detaching the insertion cursor', () => {
+  const h = createHarness();
+  const editor = h.doc.createElement('div');
+  h.doc.body.appendChild(editor);
+  editor.focus();
+  const md = h.win.WsMdEditor.attach(editor);
+  const line = h.doc.createElement('span');
+  line.className = 'wsmd-line';
+  const capsule = h.doc.createElement('span');
+  capsule.className = 'wsc-capsule wsc-topic';
+  capsule.setAttribute('data-wsc-kind', 'topic');
+  capsule.setAttribute('data-wsc-id', 'leading');
+  capsule.setAttribute('data-wsc-label', 'Leading topic');
+  capsule.textContent = 'Leading topic';
+  const tail = h.doc.createTextNode(' first');
+  line.appendChild(capsule);
+  line.appendChild(tail);
+  editor.appendChild(line);
+  h.selection.setBaseAndExtent(tail, tail.nodeValue.length, tail, tail.nodeValue.length);
+  editor.dispatchEvent(new h.EventObj('input', { bubbles: true }));
+  h.flushRaf();
+  const first = h.win.WsMdEditor.readEditorDom(editor).text;
+  h.advanceTime(800);
+  tail.nodeValue += ' second';
+  h.selection.setBaseAndExtent(tail, tail.nodeValue.length, tail, tail.nodeValue.length);
+  editor.dispatchEvent(new h.EventObj('input', { bubbles: true }));
+  h.flushRaf();
+  const second = h.win.WsMdEditor.readEditorDom(editor).text;
+
+  function verify(text) {
+    const state = h.win.WsMdEditor.readEditorDom(editor);
+    assert.equal(state.text, text);
+    const chip = editor.querySelector('[data-wsc-kind="topic"]');
+    if (text) {
+      assert.ok(chip, 'restored capsule remains attached to the editor');
+      assert.ok(h.doc.body.contains(chip));
+      assert.equal(state.capsules.length, 1);
+      assert.equal(state.capsules[0].start, 0);
+      assert.equal(state.capsules[0].id, 'leading');
+    } else assert.equal(chip, null);
+    for (const end of ['anchor', 'focus']) {
+      const node = h.selection[end + 'Node'], offset = h.selection[end + 'Offset'];
+      assert.ok(editor.contains(node), 'caret container remains attached');
+      assert.equal(h.win.WsMdEditor.readEditorDom(editor, { node, offset }).position, text.length);
+    }
+  }
+  function history(shiftKey, text) {
+    editor.dispatchEvent(new h.EventObj('keydown', { key: 'z', ctrlKey: true, shiftKey, cancelable: true }));
+    h.flushRaf();
+    verify(text);
+  }
+  verify(second);
+  history(false, first);
+  history(false, '');
+  history(true, first);
+  history(true, second);
+  history(false, first);
+  history(true, second);
+  md.detach();
+});

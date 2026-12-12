@@ -111,8 +111,16 @@
       for (var i = 0; i < kids.length; i++) {
         var next = kids[i];
         if (!current || !compatible(current, next)) {
+          // Insert the wrapper while the cursor is still a child of parent.
+          // Materializing its capsules may move that cursor (or its descendants)
+          // into the wrapper, so resume from the inserted node's live sibling.
+          parent.insertBefore(next, current);
           var replacement = materialize(next);
-          parent.insertBefore(replacement, current);
+          if (replacement !== next) {
+            parent.insertBefore(replacement, next);
+            parent.removeChild(next);
+          }
+          current = replacement.nextSibling;
           changed = true;
           continue;
         }
