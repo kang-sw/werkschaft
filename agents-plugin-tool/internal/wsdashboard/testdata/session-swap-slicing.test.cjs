@@ -18,7 +18,7 @@ function swapWorld(channel = true) {
     swapGen: 1, swapBoot: false, SWAP_ROOT: [], root: {}, doc: {},
     sessionCurrent: () => { const e = epoch; return () => epoch === e; },
     performance: { now: () => clock },
-    bindSession() { events.push('fragment'); },
+    streamInputSeedFragment(){}, bindSession() { events.push('fragment'); },
     bootSession() { assert.equal(c.swapBoot, true); events.push('boot'); },
     sessionBootHooks: [],
     sessionRun(hooks) { for (const hook of hooks) { try { hook(); } catch (_) {} } },

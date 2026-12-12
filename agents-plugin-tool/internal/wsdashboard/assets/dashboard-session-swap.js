@@ -214,6 +214,7 @@
       });
       Object.keys(a.slots || {}).forEach(function (id) { swapSlot($(id), a.slots[id]); });
       bindSession(boot, boardSeedInput);
+      streamInputSeedFragment(a.regions);
     });
     // Keep layout-phase rAFs from firing mid-swap between yielded boot slices;
     // postBoot flushes all queued reads/writes together in one wsLayoutFlush(true).
