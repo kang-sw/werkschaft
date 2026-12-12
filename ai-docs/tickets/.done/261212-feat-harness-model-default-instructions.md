@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a8862bcdaeb854f7
 sage-review-completeness-reviewed: a8862bcdaeb854f7
+completed: 2026-12-12
 ---
 
 # Add harness defaults and exact harness-model instructions
