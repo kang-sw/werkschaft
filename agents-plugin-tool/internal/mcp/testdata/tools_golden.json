@@ -661,11 +661,11 @@
     "name": "exec.spawn"
   },
   {
-    "description": "Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling. On Windows, Git Bash's default MSYS path conversion can rewrite native `/flag` arguments (for example, `tasklist /FI \"PID eq 37760\"`); use `exec.run` with literal argv for such commands, or set `MSYS_NO_PATHCONV=1` for that command.",
+    "description": "Run Bash via cmd. profile enables unlocked/no-sync remote inspection (existing workspace; CPU breaker); writes need authority. Heavy: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.",
     "inputSchema": {
       "properties": {
         "async": {
-          "description": "Return immediately.",
+          "description": "Immediate return.",
           "type": "boolean"
         },
         "cmd": {
@@ -673,30 +673,30 @@
           "type": "string"
         },
         "command": {
-          "description": "Legacy shell line; do not mix forms.",
+          "description": "Legacy; do not mix.",
           "type": "string"
         },
         "cwd": {
-          "description": "Working dir; default root.",
+          "description": "Working dir; root default.",
           "type": "string"
         },
         "env": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Environment overlay.",
+          "description": "Env overlay.",
           "type": "object"
         },
         "lane": {
-          "description": "Remote lane; default \"default\". Requires profile.",
+          "description": "Remote lane; default \"default\"; profile required.",
           "type": "string"
         },
         "max_bytes": {
-          "description": "Output bytes: default 4096, max 65536.",
+          "description": "Bytes: default 4096, max 65536.",
           "type": "integer"
         },
         "profile": {
-          "description": "SSH profile; omit for local.",
+          "description": "SSH profile; local omit.",
           "type": "string"
         },
         "session_key": {
@@ -708,15 +708,15 @@
           "type": "string"
         },
         "stdin": {
-          "description": "Input, then close.",
+          "description": "Input; then close.",
           "type": "string"
         },
         "stdin_open": {
-          "description": "Keep input open; omit stdin.",
+          "description": "Keep open; omit stdin.",
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile.",
+          "description": "Remote seconds 0..3600; 0 disables; profile required.",
           "type": "integer"
         },
         "working_dir": {

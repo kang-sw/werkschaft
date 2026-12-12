@@ -97,7 +97,7 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 	before := p.Revision()
 	defer func() {
 		if before != p.Revision() {
-			d.ExecJobsChanged()
+			d.execLockJobsChanged(svc)
 		}
 	}()
 	if get {

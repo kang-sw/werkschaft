@@ -29,6 +29,9 @@ postprocessing in `agents-plugin-tool/internal/mcp/server_schemas.go:12`).
 and versions containing `-dev` retain it. Backend dispatch stays available. Never-released tools may freely iterate their
 schemas until graduation removes the annotation; shared stores still follow T0–T4. `exec.locked` has graduated from `@dev_only` and is now GA: release binaries list it and standard T0–T4 compatibility governance applies (see `ai-docs/manuals/release-compatibility.md`).
 
+`git.search` is hidden unless explicitly allowlisted. Filesystem partial-scan
+notices recommend it only when the current session can call it.
+
 ## Tool Output Convention
 
 An MCP tool's output is read by an LLM before it is read by anything else, so a

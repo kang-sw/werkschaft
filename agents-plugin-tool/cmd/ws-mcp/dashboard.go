@@ -591,6 +591,8 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 			d.ExecJobsChanged()
 		}
 	}
+	agents.SetExecPresentationChanged(execJobsChanged)
+	defer agents.SetExecPresentationChanged(nil)
 	agents.SetWebResearchChanged(execJobsChanged)
 	execjob.SetActiveObserver(execJobsChanged)
 	defer execjob.SetActiveObserver(nil)
