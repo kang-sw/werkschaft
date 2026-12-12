@@ -23,7 +23,7 @@ export function stageLead(unit: SkyUnit, profile: ResolvedSkyProfile, mode: stri
   const fade = burst ? BURST_FADE : MORPH_FADE[mode as keyof typeof MORPH_FADE];
   const rate = profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'];
   const bakeSec = burst ? Math.ceil(unit.totalTiles / profile.burstTiles) * frameDt
-    : unit.totalTiles / Math.min(rate, profile.burstTiles / frameDt);
+    : unit.totalTiles / rate;
   const remainingFade = unit.fade < 1 ? (1 - unit.fade) * (burst ? Math.min(unit.fadeDur, BURST_FADE) : unit.fadeDur) : 0;
   return Math.max(bakeSec, remainingFade) + fade / 2;
 }
@@ -51,7 +51,9 @@ export function createSkyFade(ctx: FadeContext) {
     unit.pendingSnap = null;
     const lead = stageLead(unit, ctx.profile, ctx.params.morphTickMode, ctx.frameDt, burst);
     const q = QUALITY[ctx.params.quality as keyof typeof QUALITY] || QUALITY.balanced;
-    unit.stage = {snap: ctx.makeSnap(unit.index, ctx.params.quality, lead), q, done: 0, burst, lead};
+    const snap = ctx.makeSnap(unit.index, ctx.params.quality, lead);
+    unit.S.snapshot = snap;
+    unit.stage = {snap, q, done: 0, burst, lead};
   }
 
   function promote(unit: SkyUnit, snap = reducedMotion) {
@@ -99,6 +101,9 @@ export function createSkyFade(ctx: FadeContext) {
       for (const unit of ctx.units) if (unit?.stage && !unit.stage.burst) unit.stage = null;
     }
     let budget = profile.burstTiles;
+    if (profile.tier === 2 && dt > 1 / 60) {
+      budget = Math.min(2 * budget, Math.round(budget * dt * 60));
+    }
     let bursting = false;
     for (const index of BURST_ORDER) {
       const unit = ctx.units[index];
@@ -113,9 +118,16 @@ export function createSkyFade(ctx: FadeContext) {
     if (reducedMotion || mode === 'off' || !order.length) { ambientDebt = Math.min(ambientDebt, profile.burstTiles); return; }
     const unit = ctx.units[order[rr % order.length]!]!;
     if (unit.pendingPromote) { ambientDebt = Math.min(ambientDebt, profile.burstTiles); return; }
+    if (dt <= 0) return;
     if (!unit.stage) startStage(unit, false);
     ambientDebt += profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'] * dt;
-    const count = Math.min(Math.floor(ambientDebt + 1e-9), profile.burstTiles);
+    // Idle hosts render at 6 Hz. Spend their elapsed share in one strip,
+    // bounded even on resume. At 60 Hz batch small strips to leave drift-only frames.
+    const cap = Math.max(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 6));
+    const batch = Math.min(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 30));
+    ambientDebt = Math.min(ambientDebt, cap);
+    if (ambientDebt + 1e-9 < batch) return;
+    const count = Math.min(Math.floor(ambientDebt + 1e-9), dt < 1 / 12 ? batch * 2 : cap);
     const consumed = ctx.bakeStage(unit, count);
     ambientDebt -= consumed;
     if (unit.stage!.done >= unit.totalTiles) {
@@ -128,9 +140,9 @@ export function createSkyFade(ctx: FadeContext) {
 
   /** Fades are scalar state only; consumers mix A/B directly in their shader. */
   function updateFades(dt: number) {
-    const snap = reducedMotion || dt <= 0;
     for (const unit of ctx.units) {
       if (!unit) continue;
+      const snap = reducedMotion || (dt <= 0 && (unit.burstFade || unit.pendingBurst));
       if (unit.fade < 1) unit.fade = snap ? 1 : Math.min(1, unit.fade + dt / unit.fadeDur);
       if (unit.fade >= 1) unit.burstFade = false;
       if (unit.fade >= 1 && unit.pendingPromote) promote(unit, snap);

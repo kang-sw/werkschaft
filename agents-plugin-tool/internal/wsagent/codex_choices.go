@@ -14,6 +14,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
+// Only explicit model reloads bypass the persistent model vocabulary.
+type bypassCodexDiskCacheKey struct{}
+
+func withBypassCodexDiskCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bypassCodexDiskCacheKey{}, true)
+}
+
 func normalizeCodexHomeKey(home string) string {
 	home = strings.TrimSpace(home)
 	if home == "" {
@@ -91,6 +98,12 @@ func (b CodexBackend) hostedChoicesForHomeContext(ctx context.Context, home stri
 	}
 	if home == "" {
 		return nil, nil, nil
+	}
+	if bypass, _ := ctx.Value(bypassCodexDiskCacheKey{}).(bool); bypass {
+		if models, efforts, probed, err := b.probeCodexChoicesContext(ctx, home); probed && err == nil && len(models) > 0 {
+			return models, efforts, nil
+		}
+		// Offline, unavailable and empty probes retain the working disk list.
 	}
 	// Support owns the TTL: one read per listing window, no stat/probe on
 	// render. Never log raw bytes, paths, parse errors or account metadata.

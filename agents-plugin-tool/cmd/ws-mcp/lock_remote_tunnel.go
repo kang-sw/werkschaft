@@ -146,6 +146,8 @@ func buildTunnelForwardArgs(p wslockremote.Profile, localPort, remotePort int) [
 }
 
 type remoteWorkerDialRequest struct {
+	Force                          *lockForce
+	Dir                            string
 	Profile                        wslockremote.Profile
 	DetectedOS, Binary, SSHProgram string
 	Env                            []string
@@ -167,6 +169,34 @@ type remoteWorkerSession struct {
 	forwardDrain chan struct{}
 	once         sync.Once
 	killOnClose  bool
+}
+
+// forceStop interrupts transports without joining: the controller still owns
+// Close and all waiter joins. This keeps holder KILL independent of remote
+// keepalive and graceful cancel deadlines.
+func (s *remoteWorkerSession) forceStop() {
+	if s.Conn != nil {
+		_ = s.Conn.Close()
+	}
+	s.forward.forceStop()
+	s.worker.forceStop()
+}
+func (p *tunnelProcess) forceStop() {
+	if p == nil {
+		return
+	}
+	if p.input != nil {
+		_ = p.input.Close()
+	}
+	if p.cmd != nil && p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
+	if p.output != nil {
+		_ = p.output.Close()
+	}
+	if p.warningsPipe != nil {
+		_ = p.warningsPipe.Close()
+	}
 }
 
 func (s *remoteWorkerSession) SSHFailed() bool { return s.worker.failed.Load() }
@@ -354,6 +384,18 @@ func readTunnelAnnouncement(r io.Reader) (tunnelAnnouncement, error) {
 	}
 }
 func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *remoteWorkerSession, miss bool, err error) {
+	rt := lockRuntime{Env: req.Env, Dir: req.Dir}
+	if rt.Env == nil || rt.Dir == "" {
+		// Legacy direct dial callers inherit process context; embedded callers
+		// always pass a complete (possibly empty) env and absolute directory.
+		process := processLockRuntime()
+		if rt.Env == nil {
+			rt.Env = process.Env
+		}
+		if rt.Dir == "" {
+			rt.Dir = process.Dir
+		}
+	}
 	ssh := req.SSHProgram
 	if ssh == "" {
 		ssh = "ssh"
@@ -370,11 +412,15 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 	if tunnel {
 		args = append(args, "--listen-loopback", "--accept-ttl", formatTunnelAcceptTTL(ttl))
 	}
-	cmd := exec.Command(ssh, buildLockRemoteWorkerSSHArgs(req.Profile, req.DetectedOS, tunnel, req.Binary, args...)...)
-	cmd.Env = req.Env
+	// The session owns SSH lifetime: cancellation must send protocol stop and
+	// finish fetch/release before closing SSH, as with the former exec.Command.
+	cmd := rt.command(context.WithoutCancel(ctx), ssh, buildLockRemoteWorkerSSHArgs(req.Profile, req.DetectedOS, tunnel, req.Binary, args...)...)
 	worker, err := startTunnelProcess(cmd, !tunnel, req.Stderr)
 	if err != nil {
 		return nil, false, fmt.Errorf("remote worker connection lost: %w", err)
+	}
+	if req.Force != nil {
+		defer req.Force.register(worker.forceStop)()
 	}
 	sess := &remoteWorkerSession{worker: worker, killOnClose: req.KillOnClose}
 	success := false
@@ -451,11 +497,13 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 		if err != nil {
 			return nil, false, fmt.Errorf("reserve tunnel port: %w", err)
 		}
-		fcmd := exec.Command(ssh, buildTunnelForwardArgs(req.Profile, port, ann.ListenPort)...)
-		fcmd.Env = req.Env
+		fcmd := rt.command(context.WithoutCancel(ctx), ssh, buildTunnelForwardArgs(req.Profile, port, ann.ListenPort)...)
 		forward, err := startTunnelProcess(fcmd, false, nil)
 		if err != nil {
 			return nil, false, fmt.Errorf("start tunnel forwarder: %w", err)
+		}
+		if req.Force != nil {
+			defer req.Force.register(forward.forceStop)()
 		}
 		sess.forward = forward
 		// Forward stdout is never a control transport.

@@ -2,8 +2,13 @@
   // again in place for each session a swap brings in (dashboard-session-swap.js),
   // after resetSession has ended the one before.
   var sessionBooted = false;
-  function bootSession() {
+  function bootSession(bootOpt) {
+    var deferred = bootOpt && Array.isArray(bootOpt.deferred) ? bootOpt.deferred : null;
     function step(op, fn) { return swapStep(op, fn); }
+    function later(op, fn) {
+      if (deferred) deferred.push({ op: op, fn: fn });
+      else step(op, fn);
+    }
     step("mountBoard", function () {
       if (cardBoard && !window.WsCards.bound()) {
         var wasBooting = window.wsDashboardBooting;
@@ -29,7 +34,8 @@
       } finally { bootingPanes = false; }
       if (live || worktree) revealPanes();
     });
-    step("bootBoard", function () {
+    sessionBooted = true;
+    later("bootBoard", function () {
       restoreOpen(doc);
       // A body frame that posted its height before the listener above existed
       // posts it again.
@@ -47,7 +53,7 @@
       if (cardBoard) sessionAfterPaint(mountBoardOverview);
       boardRestoreReload();
     });
-    step("bootComposer", function () {
+    later("bootComposer", function () {
       applySent();
       if (typeof initWbUpdateCards === "function") initWbUpdateCards();
       startDraftRecovery();
@@ -57,12 +63,12 @@
       else if (handedPage) leadFetch();
       syncBadge();
     });
-    step("bootFormat", function () {
+    later("bootFormat", function () {
       fmtTimes(doc);
       mermaid();
       math();
     });
-    step("bootScroll", function () {
+    later("bootScroll", function () {
       if (swapBoot) ConvoScroll.pinPhased(); else pinConvo();
       restoreSessionView();
       if (typeof entryJumpFromHash === "function") {
@@ -75,7 +81,6 @@
       }
       nearTop();
     });
-    sessionBooted = true;
   }
   swapStep("bootSession", bootSession);
   if (framed) shFrameInit();

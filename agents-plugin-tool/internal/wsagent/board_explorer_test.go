@@ -1,11 +1,15 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
@@ -36,6 +40,69 @@ func TestBoardExplorerProfile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBoardExplorerCodexStartDisablesUserMCP(t *testing.T) {
+	restoreGrace := closeGrace
+	closeGrace = 20 * time.Millisecond
+	t.Cleanup(func() { closeGrace = restoreGrace })
+
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[mcp_servers.user]\ncommand = \"user-mcp\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", home)
+	argvFile := filepath.Join(home, "argv")
+	script := writeFakeCLIScript(t, fmt.Sprintf(`
+printf '%%s\n' "$@" > %q
+while IFS= read -r line; do
+  id=$(printf '%%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"id":"%%s","result":{"userAgent":"codex-fake/1.0"}}\n' "$id"
+      ;;
+    *'"method":"thread/start"'*)
+      printf '{"id":"%%s","result":{"thread":{"id":"board-explorer"},"approvalPolicy":"never","sandbox":{"type":"readOnly"}}}\n' "$id"
+      ;;
+    *'"method":"model/list"'*)
+      printf '{"id":"%%s","result":{"data":[]}}\n' "$id"
+      ;;
+  esac
+done
+`, argvFile))
+
+	spec := StartSpec{
+		Root:            home,
+		Cwd:             home,
+		Dir:             t.TempDir(),
+		Profile:         Profile{WSTools: slices.Clone(BoardExplorerWSTools)},
+		PermissionLevel: PermissionReadOnly,
+		Model:           "gpt-5.3-codex",
+		SystemPrompt:    PlaybookBoardExplorerMarker,
+		MCPSession:      &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "test-token"},
+		Env:             os.Environ(),
+	}
+	proc, err := (CodexBackend{Command: script}).Start(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.Close()
+
+	raw, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	for _, want := range []string{
+		"app-server",
+		"features.apps=false",
+		"features.plugins=false",
+		"mcp_servers.user.enabled=false",
+	} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("board explorer Codex argv missing %q: %v", want, args)
+		}
 	}
 }
 

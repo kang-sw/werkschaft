@@ -144,7 +144,7 @@ test('caps: base features, speech only when loaded, frozen', () => {
   const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'darwin' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
     shell: 'electron', platform: 'darwin', apiVersion: 1, shellVersion: '0.1.0',
-    features: ['folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'meeting-recording.v1'],
+    features: ['folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1', 'meeting-recording.v1'],
   });
   assert.ok(policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' }).features.includes('titlebar.v1'));
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));

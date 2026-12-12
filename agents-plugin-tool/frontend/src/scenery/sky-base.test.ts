@@ -66,23 +66,29 @@ function settle(sky: ReturnType<typeof createSkyBase>, limit = 1000) {
   assert.equal(sky.isTransitioning(), false, 'bounded bake/fade work must eventually settle');
 }
 
+const airSizes = [[128, 48], [32, 16], [192, 128], [192, 128]];
+
 test('cirrus-only allocates three targets and never bakes disabled cloud/shadow units', () => {
   const { gl, calls, uniforms } = fakeGL();
   const sky = createSkyBase(gl, { enabledLayers: ['cirrus'], morphTickMode: 'normal', seed: 42 });
   const targets = calls.filter(c => c.name === 'texStorage2D');
-  assert.equal(targets.length, 3);
-  assert.deepEqual(targets.map(c => c.args.slice(3)), Array(3).fill([1024, 256]));
-  assert.equal(calls.filter(c => c.name === 'createFramebuffer').length, 4); // Three targets + one temporary noise FBO.
-  assert.equal(calls.filter(c => c.name === 'createTexture').length, 6); // Three targets + noise + two fallbacks.
+  assert.equal(targets.length, 7);
+  assert.deepEqual(targets.map(c => c.args.slice(3)), Array(3).fill([1024, 256]).concat(airSizes));
+  assert.equal(calls.filter(c => c.name === 'createFramebuffer').length, 8); // Seven targets + one temporary noise FBO.
+  assert.equal(calls.filter(c => c.name === 'createTexture').length, 10); // Seven targets + noise + two fallbacks.
   const solids = calls.filter(c => c.name === 'texImage2D');
   const fallbackLayer = solids[0]!.texture, fallbackShadow = solids[1]!.texture;
-  assert.deepEqual(Array.from(solids[0]!.args[8] as Uint8Array), [0, 0, 0, 0]);
+  assert.deepEqual(Array.from(solids[0]!.args[8] as Uint8Array), [0, 0, 0, 255]);
   assert.deepEqual(Array.from(solids[1]!.args[8] as Uint8Array), [255, 255, 255, 255]);
   calls.length = 0;
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, 1024 * 256);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 256 * 64);
   assert.ok(sky.getDebugInfo().layerTextures[0]);
-  for (let i = 1; i < 4; i++) assert.equal(sky.getDebugInfo().layerTextures[i], fallbackLayer);
+  for (const i of [1, 3]) assert.equal(sky.getDebugInfo().layerTextures[i], fallbackLayer);
+  const view = targets[5]!.texture;
+  assert.equal(sky.getDebugInfo().layerTextures[2], view);
+  assert.equal(calls.filter(c => c.name === 'drawArrays').length, 4);
+  calls.length = 0;
   assert.equal(sky.getDebugInfo().shadowTexture, fallbackShadow);
   for (let i = 1; i <= 200; i++) sky.stepBake(0.1, i * 0.1);
   const draws = calls.filter(c => c.name === 'drawArrays');
@@ -91,7 +97,7 @@ test('cirrus-only allocates three targets and never bakes disabled cloud/shadow 
   calls.length = 0;
   sky.bindSamplers(gl, gl.createProgram()!);
   const bindings = calls.filter(c => c.name === 'bindTexture' && c.args[0] === gl.TEXTURE_2D);
-  assert.deepEqual(bindings.slice(0, 5).map(c => c.args[1]), [sky.getDebugInfo().layerTextures[0], fallbackLayer, fallbackLayer, fallbackLayer, fallbackShadow]);
+  assert.deepEqual(bindings.slice(0, 5).map(c => c.args[1]), [sky.getDebugInfo().layerTextures[0], fallbackLayer, view, fallbackLayer, fallbackShadow]);
   assert.ok(targets.some(target => target.texture === bindings[5]!.args[1]));
   assert.deepEqual(bindings.slice(6).map(c => c.args[1]), [fallbackLayer, fallbackLayer, fallbackShadow]);
   sky.dispose();
@@ -103,7 +109,7 @@ test('compact profile controls targets, noise mip allocation and precipitation i
     const sky = createSkyBase(gl, { profile: id, weather: 'rain' });
     const profile = sky.getProfile();
     const sizes = profile.layers.filter((_, i) => i !== 2).map(l => [l.w, l.h]).concat([[profile.shadowSize, profile.shadowSize]]);
-    assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), sizes.flatMap(size => Array(3).fill(size)));
+    assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), sizes.flatMap(size => Array(3).fill(size)).concat(airSizes));
     const noise = calls.find(c => c.name === 'texStorage3D')!;
     assert.deepEqual(noise.args, [gl.TEXTURE_3D, id === 'full' ? 7 : 6, gl.RGBA8, profile.noiseSize, profile.noiseSize, profile.noiseSize]);
     assert.equal(calls.filter(c => c.name === 'generateMipmap' && c.args[0] === gl.TEXTURE_3D).length, 1);
@@ -121,18 +127,22 @@ test('compact profile controls targets, noise mip allocation and precipitation i
   sky.dispose();
 });
 
-test('empty enabled mask creates no targets, bakes or fades and binds only fallbacks', () => {
+test('empty enabled mask caches atmospheric scattering without any cloud work', () => {
   const { gl, calls } = fakeGL();
   const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: [] });
-  assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 0);
+  assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 4);
   calls.length = 0;
   sky.stepBake(0.1, 0);
   sky.setSeed(99);
   sky.stepBake(0.1, 1);
   sky.stepBake(0.1, 2);
-  assert.equal(calls.filter(c => c.name === 'drawArrays').length, 0);
+  assert.equal(calls.filter(c => c.name === 'drawArrays').length, 3);
   assert.equal(sky.isTransitioning(), false);
   assert.equal(sky.getDebugInfo().tileCount, 0);
+  calls.length = 0;
+  sky.setParams({sunElevationDeg: 2});
+  sky.stepBake(0.1, 3);
+  assert.equal(calls.filter(c => c.name === 'drawArrays').length, 1, 'only view LUT changes');
   sky.bindSamplers(gl, gl.createProgram()!);
   assert.ok(sky.getDebugInfo().layerTextures.every(Boolean));
   assert.ok(sky.getDebugInfo().shadowTexture);
@@ -221,14 +231,14 @@ test('profile layer metadata and shadow extent reach bake uniforms', () => {
   const sky = createSkyBase(gl, { profile: { id: 'rail-compact', layers, shadowExtentM: 6500 } });
   calls.length = 0;
   sky.stepBake(0, 0);
-  for (const [name, expected] of [['uPeriod', 3], ['uTexelRad', 0.02], ['uShadowExtentM', 6500]] as const) {
+  for (const [name, expected] of [['uPeriod', 3], ['uTexelRad', 0.04], ['uShadowExtentM', 6500]] as const) {
     const uploads = calls.filter(c => c.name === 'uniform1f' && uniformName(c) === name);
     assert.ok(uploads.length > 0);
     assert.ok(uploads.every(c => c.args[1] === expected));
   }
   assert.ok(calls.filter(c => c.name === 'uniform2f' && uniformName(c) === 'uElRange').every(c => c.args[1] === 0.1 && c.args[2] === 0.9));
   assert.match(SHADOW_FRAGMENT, /uv \* uShadowExtentM/);
-  assert.doesNotMatch(SHADOW_FRAGMENT, /4000\.0/);
+  assert.doesNotMatch(SHADOW_FRAGMENT, /uv\s*\*\s*4000\.0/);
   sky.dispose();
 });
 
@@ -266,10 +276,10 @@ test('compact warm previews amortize one unit per update while cold previews fil
   const { gl } = fakeGL();
   const sky = createSkyBase(gl, { profile: 'rail-compact', morphTickMode: 'off' });
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, sky.getProfile().layers.filter((_, i) => i !== 2).reduce((sum, l) => sum + l.w * l.h, 128 * 128));
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 2 * 256 * 64 + 2 * 512 * 128);
   assert.ok(sky.getDebugInfo().layerTextures.every(Boolean));
   sky.setSeed(89);
-  const sizes = sky.getProfile().layers.filter((_, i) => i !== 2).map(l => l.w * l.h).concat(128 * 128);
+  const sizes = [256 * 64, 512 * 128, 512 * 128, 128 * 128];
   for (let i = 0; i < 4; i++) {
     sky.stepBake(0.1, i);
     assert.equal(sky.getDebugInfo().bakePxThisFrame, sizes[i]);
@@ -349,12 +359,29 @@ test('unified volume preserves sampler API while allocating no Bank targets', ()
   const {gl, calls} = fakeGL();
   const sky = createSkyBase(gl, {morphTickMode: 'fast', coverage: 0.95});
   assert.deepEqual(sky.getProfile().enabledMask, [true, true, true, true, true]);
-  assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 12);
+  assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 16);
   sky.stepBake(0, 0);
   assert.ok(calls.some(c => c.name === 'uniform1f'
-    && (c.args[0] as {name: string})?.name === 'uSculpt' && c.args[1] === 1));
+    && (c.args[0] as {name: string})?.name === 'uSculpt' && Math.abs(Number(c.args[1]) - 1) < 1e-6));
   for (let i = 0; i < 100; i++) sky.stepBake(0.1, i * 0.1);
   assert.equal(sky.bindSamplers(gl, {} as WebGLProgram), 9);
   assert.equal(sky.getDebugInfo().layerTextures.length, 4);
   sky.dispose();
+});
+
+test('reported memory matches actual texture formats with and without half float', () => {
+  for (const halfFloat of [true, false]) {
+    const {gl, calls} = fakeGL({halfFloat});
+    const sky = createSkyBase(gl, {tier: 2});
+    const allocations = calls.filter(c => c.name === 'texStorage2D' || (c.name === 'texImage2D' && c.args[2] === gl.RGBA16F));
+    assert.equal(allocations.filter(c => c.args[2] === gl.RGBA16F).length, halfFloat ? 13 : 0);
+    const bytes = allocations.reduce((sum, c) => sum + Number(c.args[3])*Number(c.args[4])*(c.args[2] === gl.RGBA16F ? 8 : 4), 0);
+    const {vram} = sky.getProfile();
+    assert.equal(vram.totalBytes, bytes + vram.noiseBytes + 8);
+    sky.stepBake(0, 0);
+    sky.bindSamplers(gl, gl.createProgram()!);
+    const flags = calls.find(c => c.name === 'uniform4f' && uniformName(c) === 'uEncodedBanks')!;
+    assert.deepEqual(flags.args.slice(1), Array(4).fill(halfFloat ? 0 : 1));
+    sky.dispose();
+  }
 });

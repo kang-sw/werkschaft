@@ -241,3 +241,68 @@ func TestMapOffset(t *testing.T) {
 		}
 	}
 }
+
+// TestRulePrerequisitesPreserveSpans compares the fast rejection path with
+// the unchanged regexps, including case folding, invalid UTF-8 and boundaries.
+func TestRulePrerequisitesPreserveSpans(t *testing.T) {
+	inputs := append([]string(nil), redactCorpus...)
+	inputs = append(inputs,
+		"AKIAIOSFODNN7EXAMPLE ASIAY34FZKBOKMUTVV7A ghp_abcdefghij github_pat_abcdefghij glpat-abcdefghij xoxb-abcdefghij",
+		"sk-ant-abcdefghij sk-proj-abcdefghijklmnopqrstuvwxyz AIza0123456789abcdefgh eyJabcdefghijk.xyz.sig",
+		"AUTHORIZATION: BEARER abc PASSWORD=abc --API-KEY abc",
+		"paſſword=abc --paſſword abc", // Go's Unicode case folding includes long s.
+		"\xff password=abc \xffghp_abcdefghij", "xghp_abcdefghij", "a-password=abc",
+	)
+	for _, ru := range rules {
+		t.Run(ru.name, func(t *testing.T) {
+			for _, in := range inputs {
+				got, want := ru.spans(in), groupSpans(ru.re, in)
+				if len(got) != len(want) {
+					t.Fatalf("input %q: spans %v, want %v", in, got, want)
+				}
+				for i := range want {
+					if got[i] != want[i] {
+						t.Fatalf("input %q: spans %v, want %v", in, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The retention fixture uses BodyBytes-64 ordinary bytes, far beyond the
+// original 4 KiB preview use case. A credential after that body must still be
+// masked with its full original offset; truncating the scan is not a fix.
+func TestRedactLargeAuditBody(t *testing.T) {
+	body := strings.Repeat("y", 256*1024-64)
+	got, matches := Redact(body)
+	if got != body || len(matches) != 0 {
+		t.Fatal("ordinary audit body changed")
+	}
+	in := body + " PASSWORD=hunter2"
+	got, matches = Redact(in)
+	want := Match{Offset: len(body) + 10, OrigOffset: len(body) + 10, Length: 7, Rule: "secret_assignment"}
+	if got != body+" PASSWORD=***" || len(matches) != 1 || matches[0] != want {
+		t.Fatalf("large body tail: length %d, matches %+v", len(got), matches)
+	}
+}
+
+// Run both paths on identical input to measure regexp CPU independently of
+// audit-store I/O and retention. No wall-clock assertion belongs in correctness.
+func BenchmarkRedactLargeOrdinaryBody(b *testing.B) {
+	body := strings.Repeat("y", 256*1024-64)
+	b.Run("legacy", func(b *testing.B) {
+		b.SetBytes(int64(len(body)))
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			legacySecrets(body)
+		}
+	})
+	b.Run("redact", func(b *testing.B) {
+		b.SetBytes(int64(len(body)))
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			Redact(body)
+		}
+	})
+}

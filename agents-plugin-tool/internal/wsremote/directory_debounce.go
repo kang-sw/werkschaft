@@ -262,13 +262,25 @@ func (b *Bridge) resetDirDebounce() {
 
 func (b *Bridge) handleDirectoryWake() {
 	immediate := b.directoryImmediate.Swap(false)
-	entries := b.ListSessions()
+	structural := b.directoryStructural.Swap(false)
 	turns, hasStopped := b.snapshotPendingTurns()
 	if !immediate {
 		immediate = b.daemonRoomFanout() != b.room.advertised ||
 			b.attachmentCapable() != b.attachment.advertised ||
-			hasStopped ||
-			hasDirectoryLifecycleChange(b.lastDirectory, entries)
+			hasStopped
+	}
+	// Coalesce wakes only after a real change has armed the timer. First
+	// wakes and turn reverts need the directory diff to detect no-ops.
+	if !immediate && !structural && b.dirDebounce.active && !b.dirDebounce.due() && len(turns) > 0 {
+		turnsChanged := !sameTurnMap(b.dirPendingTurns, turns)
+		b.dirPendingTurns = turns
+		if !turnsChanged || !b.dirDebounce.schedule(b.opts.Now()) {
+			return
+		}
+	}
+	entries := b.ListSessions()
+	if !immediate {
+		immediate = hasDirectoryLifecycleChange(b.lastDirectory, entries)
 	}
 	if immediate || b.dirDebounce.due() {
 		b.publishDirectory()

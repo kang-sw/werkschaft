@@ -561,25 +561,6 @@
   }
   function entryJumpRevealTarget(box, el, key) {
     var target = el;
-    if (el.getAttribute && el.getAttribute("data-wb-folded") === "1") {
-      var turns = box.querySelectorAll("[data-conv-turn][data-replies]");
-      for (var i = 0; i < turns.length; i++) {
-        var ids = (turns[i].getAttribute("data-replies") || "").split(" ");
-        var idx = ids.indexOf(key);
-        if (idx >= 0) {
-          turns[i].open = true;
-          var clones = turns[i].querySelectorAll("[data-wb-clone]");
-          var exact = null;
-          for (var c = 0; c < clones.length; c++) {
-            if (clones[c].getAttribute && clones[c].getAttribute("data-wb-clone-entry") === key) { exact = clones[c]; break; }
-          }
-          target = exact || clones[idx] || clones[0] || turns[i];
-          break;
-        }
-      }
-    }
-    // A row inside a whiteboard-only cluster is hidden until its cluster opens.
-    if (typeof wbRevealClustered === "function") wbRevealClustered(box, target);
     for (var p = target; p && p !== box; p = p.parentNode) {
       if (p.tagName === "DETAILS") p.open = true;
     }
@@ -613,7 +594,6 @@
       if (epoch !== entryJumpEpoch) return false;
       // Flush any pending async whiteboard-only fold before revealing/flashing
       // so newly paginated replies are already cloned into their turn drawer.
-      if (typeof wbOnlyOn === "function" && wbOnlyOn() && typeof wbFoldSync === "function") wbFoldSync();
       var target = entryJumpRevealTarget(box, el, key);
       if (ConvoScroll.jump(target, opts && opts.instant ? { instant: true } : undefined) !== false) entryJumpDone = key;
       entryJumpFlash(target);

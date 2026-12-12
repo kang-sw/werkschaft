@@ -50,8 +50,10 @@
   function hasDerivedVoiceInput() {
     var store = window.WsBoardNotes;
     var popup = window.BoardPopupComposer && typeof window.BoardPopupComposer.shared === "function" && window.BoardPopupComposer.shared();
+    var tr = window.WsTopicReply;
     return !!((store && typeof store.hasAnyVoiceInput === "function" && store.hasAnyVoiceInput()) ||
       (popup && typeof popup.isOpen === "function" && popup.isOpen() && typeof popup.getVoiceInput === "function" && popup.getVoiceInput()) ||
+      (tr && typeof tr.isOpen === "function" && tr.isOpen() && typeof tr.getVoiceInput === "function" && tr.getVoiceInput()) ||
       bselections.some(function (s) { return !!s.voiceInput; }) ||
       closeRequests.some(function (r) { return !!r.voiceInput; }));
   }
@@ -224,6 +226,9 @@
   // The editor owns order and deletion. Board controls remain a view of its
   // answer and note tokens; this guard prevents a board change echoing back.
   var syncingInline = false;
+  if (ctext) ctext.addEventListener("wsc:clipboard-blocked", function (e) {
+    noteWarn(wsT(e.detail.action === "cut" ? "js.composer.capture.cut-blocked" : "js.composer.capture.paste-blocked"));
+  });
   if (ctext) ctext.addEventListener("wsc:change", function (e) {
     if (syncingInline) return;
     syncingInline = true;

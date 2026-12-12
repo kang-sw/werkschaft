@@ -48,7 +48,7 @@ const DiffJSONByteLimit = 40960
 // byte length. Output at or below the limit is returned unchanged with a
 // zero length.
 func TruncateDiffOutput(output string) (string, bool, int) {
-	return truncateDiffToLimit(output, DiffOutputByteLimit, DiffModeFull)
+	return truncateDiffToLimit(output, DiffOutputByteLimit, DiffModeFull, false)
 }
 
 // TruncateDiffResult bounds a result for JSON transport: first the raw
@@ -58,8 +58,9 @@ func TruncateDiffOutput(output string) (string, bool, int) {
 // output; a result within both bounds is returned unchanged.
 func TruncateDiffResult(result DiffResult) DiffResult {
 	original := result.Output
+	singlePath := len(result.Paths) == 1
 	if len(original) > DiffOutputByteLimit {
-		result.Output, result.Truncated, result.OutputBytes = truncateDiffToLimit(original, DiffOutputByteLimit, result.Mode)
+		result.Output, result.Truncated, result.OutputBytes = truncateDiffToLimit(original, DiffOutputByteLimit, result.Mode, singlePath)
 	}
 	if encodedDiffSize(result) <= DiffJSONByteLimit {
 		return result
@@ -71,7 +72,7 @@ func TruncateDiffResult(result DiffResult) DiffResult {
 	// encoding the search has to account for.
 	fits := func(budget int) bool {
 		probe := result
-		probe.Output, _, _ = truncateDiffToLimit(original, budget, result.Mode)
+		probe.Output, _, _ = truncateDiffToLimit(original, budget, result.Mode, singlePath)
 		probe.Truncated = true
 		probe.OutputBytes = len(original)
 		return encodedDiffSize(probe) <= DiffJSONByteLimit
@@ -85,7 +86,7 @@ func TruncateDiffResult(result DiffResult) DiffResult {
 			hi = mid - 1
 		}
 	}
-	clipped, _, total := truncateDiffToLimit(original, lo, result.Mode)
+	clipped, _, total := truncateDiffToLimit(original, lo, result.Mode, singlePath)
 	result.Output, result.Truncated, result.OutputBytes = clipped, true, total
 	return result
 }
@@ -108,28 +109,34 @@ func encodedDiffSize(result DiffResult) int {
 	return compact.Len()
 }
 
-func truncateDiffToLimit(output string, limit int, mode string) (string, bool, int) {
+func truncateDiffToLimit(output string, limit int, mode string, singlePath bool) (string, bool, int) {
 	total := len(output)
 	if total <= limit {
 		return output, false, 0
 	}
 	// Reserve the notice at its widest plausible digit counts so the final
 	// clip plus notice always fits the limit.
-	reserved := truncationNotice(total, total, mode)
+	reserved := truncationNotice(total, total, mode, singlePath)
 	budget := limit - len(reserved) - 1
 	if budget < 0 {
 		budget = 0
 	}
 	shown := output[:clipDiffBoundary(output, budget)]
-	clipped := shown + truncationNotice(len(shown), total, mode)
+	clipped := shown + truncationNotice(len(shown), total, mode, singlePath)
 	if strings.HasSuffix(shown, "\n") {
 		// The clip already ends on a line boundary; skip the blank line.
-		clipped = shown + strings.TrimPrefix(truncationNotice(len(shown), total, mode), "\n")
+		clipped = shown + strings.TrimPrefix(truncationNotice(len(shown), total, mode, singlePath), "\n")
 	}
 	return clipped, true, total
 }
 
-func truncationNotice(shown, total int, mode string) string {
+func truncationNotice(shown, total int, mode string, singlePath bool) string {
+	if singlePath {
+		if mode == DiffModeStat || mode == "" {
+			return fmt.Sprintf("\n... [truncated: showing %d of %d bytes; single path already narrowed - use mode=\"name_only\" or a narrower range]", shown, total)
+		}
+		return fmt.Sprintf("\n... [truncated: showing %d of %d bytes; single path already narrowed - use mode=\"stat\" or a narrower range, or inspect the file in chunks]", shown, total)
+	}
 	if mode == DiffModeStat || mode == "" {
 		return fmt.Sprintf("\n... [truncated: showing %d of %d bytes; narrow with paths]", shown, total)
 	}

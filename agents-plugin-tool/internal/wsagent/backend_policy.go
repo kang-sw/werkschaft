@@ -133,6 +133,13 @@ type LifecyclePolicy struct {
 	// instruction file the daemon composes on every launch (key and workflow
 	// manual); another obtains them through its own extension or bridge.
 	ComposedLeadInstructions bool
+	// ResumeReappliesInstructions marks a backend whose adapter applies the
+	// composed instruction file afresh when it resumes a prior native session
+	// (a per-process system prompt), replacing what the earlier process
+	// received. Such a resume is an instruction setup that refreshes the
+	// session's applied harness instructions. Without it, only a fresh
+	// session start is a setup, and a resume keeps the earlier text pending.
+	ResumeReappliesInstructions bool
 	// LeadHTTPMCP marks a backend whose hosted lead reaches ws-mcp over the
 	// daemon's HTTP route with a token drawn at each launch.
 	LeadHTTPMCP bool

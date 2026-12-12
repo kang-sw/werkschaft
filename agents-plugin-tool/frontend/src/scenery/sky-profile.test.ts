@@ -23,21 +23,24 @@ test('quality profiles preserve full dimensions and halve compact cloud resoluti
   assert.deepEqual(resolveSkyProfile().enabledMask, [true, true, true, true, true]);
 });
 
-test('VRAM includes three RGBA8 targets per enabled unit and every 3D noise mip', () => {
+test('VRAM includes HDR cloud banks, byte shadows, four LUTs, solid fallbacks and every 3D noise mip', () => {
   const full = estimateSkyVramBytes('full'), rail = estimateSkyVramBytes('rail-compact');
   assert.equal(estimateNoise3DBytes(64), (64 ** 3 + 32 ** 3 + 16 ** 3 + 8 ** 3 + 4 ** 3 + 2 ** 3 + 1) * 4);
   assert.equal(estimateNoise3DBytes(32), (32 ** 3 + 16 ** 3 + 8 ** 3 + 4 ** 3 + 2 ** 3 + 1) * 4);
-  assert.equal(full.totalBytes, 27.75 * 1024 ** 2 + estimateNoise3DBytes(64));
-  assert.equal(rail.totalBytes, 27.75 * 1024 ** 2 / 4 + estimateNoise3DBytes(32));
-  assert.ok(Math.abs(full.totalMiB - 28.89) < 0.01);
-  assert.ok(rail.totalMiB <= 12);
+  const air = (128*48 + 32*16 + 2*192*128)*8;
+  const fallback = estimateSkyVramBytes('full', undefined, [], false);
+  assert.equal(full.atmosphereBytes, air);
+  assert.equal(fallback.totalBytes, 8 + air/2 + 27.75 * 1024 ** 2 + estimateNoise3DBytes(64));
+  assert.equal(rail.totalBytes, 8 + air + 54.75 * 1024 ** 2 / 4 + estimateNoise3DBytes(32));
+  assert.equal(full.totalBytes, 8 + air + 54.75 * 1024 ** 2 + estimateNoise3DBytes(64));
+  assert.ok(rail.totalMiB <= 15);
   assert.ok(1 - rail.totalBytes / full.totalBytes >= 0.70);
   const cirrus = resolveSkyProfile('rail-compact', ['cirrus']);
-  assert.deepEqual(cirrus.vram.layerBytes, [512 * 128 * 12, 0, 0, 0]);
+  assert.deepEqual(cirrus.vram.layerBytes, [512 * 128 * 24, 0, 0, 0]);
   assert.equal(cirrus.vram.shadowBytes, 0);
   assert.equal(cirrus.vram.noiseBytes, estimateNoise3DBytes(32));
-  assert.ok(cirrus.vram.totalMiB < 2);
-  assert.equal(resolveSkyProfile('full', []).vram.totalBytes, estimateNoise3DBytes(64));
+  assert.ok(cirrus.vram.totalMiB < 2.1);
+  assert.equal(resolveSkyProfile('full', []).vram.totalBytes, 8 + air + estimateNoise3DBytes(64));
 });
 
 test('profile overrides and layer descriptors resolve without mutating shared defaults', () => {
@@ -57,14 +60,14 @@ test('full tiers keep cirrus fixed, reserve three targets, and leave compact pin
   assert.equal(full.tier, 1);
   assert.equal(high.tier, 2);
   assert.deepEqual(high.layers.map(l => [l.w, l.h]), [[1024, 256], [4096, 1024], [4096, 1024], [2048, 512]]);
-  assert.deepEqual(high.layers.map(l => l.texelRad), [0.004, 0.00085, 0.00085, 0.0031]);
+  assert.deepEqual(high.layers.map(l => l.texelRad), [0.0061, 0.00155, 0.00155, 0.0031]);
   assert.deepEqual([high.maxDpr, high.maxBackingPixels], [1.5, 4_000_000]);
-  assert.deepEqual([full.burstTiles, high.burstTiles], [4, 4]);
-  assert.deepEqual(full.ambientTilesPerSec, {slow: 24, normal: 48});
-  assert.deepEqual(high.ambientTilesPerSec, full.ambientTilesPerSec);
-  assert.deepEqual(resolveSkyProfile('rail-compact').ambientTilesPerSec, {slow: 12, normal: 24});
-  assert.ok(high.vram.totalMiB >= 64 && high.vram.totalMiB <= 75);
-  assert.ok(Math.abs(high.vram.totalMiB - 64.89) < 0.01);
+  assert.deepEqual([full.burstTiles, high.burstTiles], [4, 9]);
+  assert.deepEqual(full.ambientTilesPerSec, {slow: 100, normal: 120});
+  assert.deepEqual(high.ambientTilesPerSec, {slow: 224, normal: 272});
+  assert.deepEqual(resolveSkyProfile('rail-compact').ambientTilesPerSec, {slow: 25, normal: 30});
+  assert.equal(high.vram.totalBytes - full.vram.totalBytes, 3 * 1024 ** 2 * 8 * 3);
+  assert.ok(high.vram.totalMiB < 129);
   assert.deepEqual(estimateSkyVramBytes(FULL_SKY_PROFILE_2X), high.vram);
   assert.deepEqual(resolveSkyProfile(undefined, 2), high);
   assert.deepEqual(resolveSkyProfile(FULL_SKY_PROFILE, 2), high);

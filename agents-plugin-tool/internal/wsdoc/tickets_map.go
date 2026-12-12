@@ -340,11 +340,8 @@ func evictTicketMapRoots() {
 			}
 			ticketCache.dirs[dir] = stripped
 			// A scan of dir already past its snapshot must not publish the
-			// documents back (scanStatusEntries compares this count).
-			if ticketCache.stripped == nil {
-				ticketCache.stripped = map[string]uint64{}
-			}
-			ticketCache.stripped[dir]++
+			// documents back (scanStatusEntries compares this generation).
+			ticketCache.stripEpoch++
 		}
 		ticketCache.Unlock()
 		ticketRefCache.Lock()

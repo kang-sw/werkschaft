@@ -78,6 +78,10 @@ func (d *Daemon) handleTopicHistory(w http.ResponseWriter, r *http.Request, repl
 func serveRevalidatedJSON(w http.ResponseWriter, r *http.Request, raw []byte) {
 	sum := sha256.Sum256(raw)
 	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
+	serveRevalidatedJSONWithETag(w, r, raw, etag)
+}
+
+func serveRevalidatedJSONWithETag(w http.ResponseWriter, r *http.Request, raw []byte, etag string) {
 	h := w.Header()
 	h.Set("ETag", etag)
 	h.Set("Cache-Control", "private, no-cache")

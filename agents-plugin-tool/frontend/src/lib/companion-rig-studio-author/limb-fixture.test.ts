@@ -10,7 +10,7 @@ import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 /** Real workspace/Draft/history and classic runtime, with deterministic rest geometry. */
-export async function limbFixture(steps: unknown[][] = [], references: Record<string, unknown[][]> = {}) {
+export async function limbFixture(steps: unknown[][] = [], references: Record<string, unknown[][]> = {}, config: { document?: ClipV2Document; time?: number; laptop?: boolean } = {}) {
   const f = await workspaceFixture();
   const { THREE } = await import(new URL("companion-vrm-runtime.mjs", assets).href);
   const C: any = { clipV2: { schema: "ws-companion-clip/v2" } };
@@ -27,17 +27,31 @@ export async function limbFixture(steps: unknown[][] = [], references: Record<st
   const humanoid = { humanBones: nodes, getNormalizedBoneNode: (name: string) => nodes[name] };
   const vrm = { scene: root, update() {}, meta: { metaVersion: "1" }, humanoid };
   const props: any[] = [];
+  if (config.laptop) {
+    const laptop = new THREE.Group(); laptop.name = "ws-colead-laptop";
+    laptop.position.set(.2, .8, .3); scene.add(laptop); props.push(laptop);
+  }
   const options = { THREE, scene, vrm, getProps: () => props };
   const preview = C.rigStudioPreview.createClip(options);
   const raw = (key: string, entries: unknown[][]) => JSON.stringify({ schema: "ws-companion-clip/v2", key, dur: 2, steps: entries });
-  const closure = await engine.loadClipClosure("limbs", async (_source, key) => raw(key, key === "limbs" ? steps : references[key]!));
+  const closure = await engine.loadClipClosure("limbs", async (source, key) => source === "std"
+    ? readFileSync(new URL("companion/clip-std/" + key.slice(4) + ".clip2.json", assets), "utf8")
+    : key === "limbs" && config.document ? JSON.stringify({ ...config.document, key: "limbs" })
+    : raw(key, key === "limbs" ? steps : references[key]!));
   const loaded: StudioAsset = { engine, document: closure.clips.get("limbs")!.document as ClipV2Document,
-    program: engine.compileClosure(closure), duration: 2, loop: null };
+    program: engine.compileClosure(closure), duration: Number(config.document?.dur ?? 2), loop: config.document?.loop ?? null };
   const item = { key: "limbs", kind: "clip-v2", clip: loaded.document, v2Asset: loaded, saved: true };
   f.state.items.clear(); f.state.items.set(item.key, item); f.state.selectedKey = item.key;
-  f.state.playTime = f.state.v2Total = .5;
+  f.state.playTime = f.state.v2Total = config.time ?? .5;
   let evaluated: StudioAsset | undefined;
-  function reset() { for (const node of Object.values(nodes)) node.quaternion.identity(); scene.updateMatrixWorld(true); }
+  const restPositions = Object.fromEntries(Object.entries(nodes).map(([name, node]) => [name, node.position.clone()]));
+  function reset() {
+    // Live applyClipV2 restores rest hips before a replacement rig captures its basis.
+    for (const [name, node] of Object.entries(nodes)) {
+      node.quaternion.identity(); node.position.copy(restPositions[name]);
+    }
+    scene.updateMatrixWorld(true);
+  }
   f.S.evaluateCurrentPose = () => {
     const asset = f.workspace.getPreviewAsset!(item) ?? item.v2Asset;
     if (evaluated !== asset) reset();

@@ -663,6 +663,57 @@ func readTicketFromBytes(relPath, status, text string) TicketInfo {
 			info.UnresolvedPhases = append(info.UnresolvedPhases, phase.Heading)
 		}
 	}
+	return detachTicketInfo(info)
+}
+
+// detachTicketInfo clones substrings sliced from the full ticket file text so
+// caching TicketInfo in RAM never retains the full markdown body buffer.
+func detachTicketInfo(info TicketInfo) TicketInfo {
+	info.Stem = strings.Clone(info.Stem)
+	info.Path = strings.Clone(info.Path)
+	info.Status = strings.Clone(info.Status)
+	info.Title = strings.Clone(info.Title)
+	info.Parent = strings.Clone(info.Parent)
+	info.Completed = strings.Clone(info.Completed)
+	info.Dropped = strings.Clone(info.Dropped)
+	if len(info.Related) > 0 {
+		m := make(map[string]string, len(info.Related))
+		for k, v := range info.Related {
+			m[strings.Clone(k)] = strings.Clone(v)
+		}
+		info.Related = m
+	}
+	if len(info.RouteFacts) > 0 {
+		m := make(map[string]string, len(info.RouteFacts))
+		for k, v := range info.RouteFacts {
+			m[strings.Clone(k)] = strings.Clone(v)
+		}
+		info.RouteFacts = m
+	}
+	cloneStrings := func(in []string) []string {
+		if len(in) == 0 {
+			return in
+		}
+		out := make([]string, len(in))
+		for i, s := range in {
+			out[i] = strings.Clone(s)
+		}
+		return out
+	}
+	info.Plans = cloneStrings(info.Plans)
+	info.Skeletons = cloneStrings(info.Skeletons)
+	info.UnresolvedPhases = cloneStrings(info.UnresolvedPhases)
+	info.MatchingSnippets = cloneStrings(info.MatchingSnippets)
+	info.BlockedBy = cloneStrings(info.BlockedBy)
+	info.BlockedHeadings = cloneStrings(info.BlockedHeadings)
+	info.Assignee = cloneStrings(info.Assignee)
+	if len(info.Phases) > 0 {
+		phases := make([]TicketPhase, len(info.Phases))
+		for i, p := range info.Phases {
+			phases[i] = TicketPhase{Heading: strings.Clone(p.Heading), ResultPresent: p.ResultPresent}
+		}
+		info.Phases = phases
+	}
 	return info
 }
 

@@ -23,12 +23,13 @@ func TestLeadDelegateReadContract(t *testing.T) {
 			if strings.TrimSpace(body) == "" {
 				t.Fatal("lead-delegate playbook is empty")
 			}
-			for _, token := range []string{namespace + ":lead-delegate", namespace + "/playbook.render", namespace + "/mailbox.send", `authority: "workdir-write"`} {
+			for _, token := range []string{namespace + ":lead-delegate", namespace + "/mailbox.send", `authority: "workdir-write"`,
+				"**Bundled launch** `delegate-implementer[:design]:<size>`", "with the brief inline in `prompt`"} {
 				if !strings.Contains(body, token) {
 					t.Errorf("render missing namespace token %q", token)
 				}
 			}
-			for _, retired := range []string{namespace + ":lead-ticket", namespace + ":lead-review", namespace + ":lead-run", namespace + "/tickets.close"} {
+			for _, retired := range []string{namespace + ":lead-ticket", namespace + ":lead-review", namespace + ":lead-run", namespace + "/tickets.close", "plan_stem", "plan-path"} {
 				if strings.Contains(body, retired) {
 					t.Errorf("render retains retired namespace token %q", retired)
 				}

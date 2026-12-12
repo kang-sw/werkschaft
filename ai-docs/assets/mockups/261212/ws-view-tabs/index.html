@@ -1,0 +1,1606 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ws:view 탭바-본문 연결감 개선 목업</title>
+<style>
+  :root,
+  :root[data-theme="dark"] {
+    --wb-bg: #141518;
+    --wb-stage: #1e1f22;
+    --wb-card: #1e2024;
+    --wb-panel: #23262d;
+    --wb-panel-inner: #2b2e36;
+    --wb-recessed: #16181c;
+    --wb-topic: #2a2d33;
+    --wb-muted: #2b2d32;
+    --wb-fg: #e7e7e4;
+    --wb-muted-fg: #a2a6ad;
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-fail: #f0797e;
+    --wb-purple: #b69ef8;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+    --wb-line-soft: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+    --wb-radius: 12px;
+    --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --wsv-ease: cubic-bezier(0.2, 0, 0, 1);
+    --wsv-dur-fast: 140ms;
+    --wsv-dur: 190ms;
+    color-scheme: dark;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--wb-bg);
+    color: var(--wb-fg);
+    font: 14px/1.55 var(--wb-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page-shell {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 20px 18px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* ── Top Comparison Switcher Bar ── */
+  .compare-bar {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .compare-bar-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .compare-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .compare-title {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+    color: var(--wb-fg);
+  }
+
+  .compare-sub {
+    margin: 0;
+    font-size: 12.2px;
+    color: var(--wb-muted-fg);
+  }
+
+  .compare-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+    background: var(--wb-recessed);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+
+  .compare-hint kbd {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    background: var(--wb-muted);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  .variant-switcher {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    background: var(--wb-recessed);
+    padding: 4px;
+    border-radius: 10px;
+  }
+
+  .variant-btn {
+    border: 0;
+    border-radius: 7px;
+    padding: 8px 10px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 12.5px/1.3 var(--wb-sans);
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    transition: background var(--wsv-dur-fast) var(--wsv-ease), color var(--wsv-dur-fast) var(--wsv-ease), box-shadow var(--wsv-dur-fast) var(--wsv-ease);
+  }
+
+  .variant-btn:hover {
+    background: var(--wb-wash);
+    color: var(--wb-fg);
+  }
+
+  .variant-btn[aria-selected="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted));
+    color: var(--wb-fg);
+    box-shadow: 0 1px 3px rgb(0 0 0 / .28), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 38%, transparent);
+  }
+
+  .variant-btn:focus-visible {
+    outline: 2px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+
+  .variant-btn-tag {
+    font-size: 10.5px;
+    font-weight: 750;
+    letter-spacing: 0.02em;
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .variant-btn[aria-selected="true"] .variant-btn-tag {
+    color: var(--wb-primary);
+  }
+
+  .variant-btn[data-variant="before"][aria-selected="true"] .variant-btn-tag {
+    color: var(--wb-warn);
+  }
+
+  .variant-btn-name {
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ── Simulated Whiteboard Panel Stage ── */
+  .wb-panel-frame {
+    background: var(--wb-stage);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow-hi);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wb-panel-chrome {
+    background: var(--wb-topic);
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 36px;
+  }
+
+  .wb-panel-chrome-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .wb-panel-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--wb-primary);
+    flex: none;
+  }
+
+  .wb-panel-dot.is-before { background: var(--wb-warn); }
+
+  .wb-panel-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wb-panel-badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wb-panel-badge.is-before {
+    background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card));
+    color: var(--wb-warn);
+  }
+
+  .wb-panel-body {
+    padding: 22px 24px 24px;
+    background: var(--wb-card);
+  }
+
+  /* ── ws-view Article Core Styles (Faithful to ws-view.css) ── */
+  .wsv-view {
+    --wsv-blue: var(--wb-primary);
+    --wsv-amber: var(--wb-warn);
+    --wsv-green: var(--wb-ok);
+    --wsv-purple: var(--wb-purple);
+    --wsv-red: var(--wb-fail);
+    --wsv-muted-accent: var(--wb-muted-fg);
+    --wsv-surface: var(--wb-card);
+    --wsv-surface-lifted: var(--wb-muted);
+    --wsv-surface-recessed: var(--wb-recessed);
+
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    color: var(--wb-fg);
+    font: 13.5px/1.55 var(--wb-sans);
+    container-type: inline-size;
+    container-name: wsv;
+  }
+
+  .wsv-tone-default { --wsv-accent: var(--wb-primary); }
+  .wsv-tone-blue    { --wsv-accent: var(--wsv-blue); }
+  .wsv-tone-amber   { --wsv-accent: var(--wsv-amber); }
+  .wsv-tone-green   { --wsv-accent: var(--wsv-green); }
+  .wsv-tone-purple  { --wsv-accent: var(--wsv-purple); }
+  .wsv-tone-red     { --wsv-accent: var(--wsv-red); }
+  .wsv-tone-muted   { --wsv-accent: var(--wsv-muted-accent); }
+
+  .wsv-art-root {
+    min-width: 0;
+    color: color-mix(in srgb, var(--wb-fg) 92%, transparent);
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    text-align: left;
+  }
+
+  .wsv-art-header {
+    margin-bottom: 18px;
+  }
+
+  .wsv-art-eyebrow {
+    display: inline-block;
+    margin-bottom: 6px;
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--wsv-blue);
+  }
+
+  .wsv-art-h1 {
+    margin: 0 0 8px;
+    font-size: 21px;
+    font-weight: 800;
+    line-height: 1.32;
+    letter-spacing: -0.02em;
+    color: var(--wb-fg);
+  }
+
+  .wsv-art-subtitle {
+    margin: 0;
+    font-size: 13.8px;
+    line-height: 1.6;
+    color: var(--wb-muted-fg);
+  }
+
+  .wsv-beats-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .wsv-beat-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .wsv-beat-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: 9px;
+  }
+
+  .wsv-beat-num {
+    font-family: var(--wb-mono);
+    font-size: 11.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--wsv-accent, var(--wsv-blue)) 14%, var(--wsv-surface-recessed));
+    color: var(--wsv-accent, var(--wsv-blue));
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wsv-beat-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 750;
+    line-height: 1.36;
+    letter-spacing: -0.012em;
+    color: var(--wb-fg);
+  }
+
+  .wsv-beat-lead {
+    margin: 0;
+    font-size: 14.2px;
+    font-weight: 600;
+    line-height: 1.6;
+    color: var(--wb-fg);
+  }
+
+  .wsv-grid { display: grid; gap: 10px; min-width: 0; }
+  .wsv-grid > * { min-width: 0; }
+  .wsv-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wsv-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .wsv-metric {
+    padding: 11px 13px;
+    border-radius: 10px;
+    background: var(--wsv-card-surface, var(--wb-panel-inner));
+    box-shadow: var(--wb-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wsv-metric-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  .wsv-metric-val-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px;
+  }
+
+  .wsv-metric-value {
+    font-size: 19px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--wb-fg);
+  }
+
+  .wsv-metric-unit {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  .wsv-metric-delta {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wsv-accent, var(--wsv-muted-accent)) 15%, transparent);
+    color: var(--wsv-accent, var(--wsv-muted-accent));
+    white-space: nowrap;
+  }
+
+  .wsv-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--wsv-card-surface, var(--wb-panel-inner));
+    color: var(--wb-fg);
+    box-shadow: var(--wb-shadow);
+  }
+
+  .wsv-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .wsv-card-title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--wb-fg);
+  }
+
+  .wsv-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wsv-accent, var(--wb-fg)) 14%, transparent);
+    color: var(--wsv-accent, var(--wb-muted-fg));
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wsv-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.6px;
+    line-height: 1.55;
+    color: color-mix(in srgb, var(--wb-fg) 88%, transparent);
+  }
+
+  .wsv-card-body p { margin: 0; }
+
+  .wsv-card-body ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .wsv-card-body ul li {
+    position: relative;
+    padding-left: 13px;
+  }
+
+  .wsv-card-body ul li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 0.65em;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--wsv-accent, var(--wsv-blue)) 78%, transparent);
+  }
+
+  .wsv-callout {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 14px;
+    border-left: 3px solid color-mix(in srgb, var(--wsv-accent, var(--wb-primary)) 55%, transparent);
+    border-radius: 0 9px 9px 0;
+    background: color-mix(in srgb, var(--wsv-accent, var(--wb-primary)) 10%, var(--wb-recessed));
+    font-size: 13px;
+    line-height: 1.58;
+    color: color-mix(in srgb, var(--wb-fg) 90%, transparent);
+  }
+
+  .wsv-callout-title {
+    font-size: 12px;
+    font-weight: 750;
+    color: var(--wsv-accent, var(--wb-fg));
+  }
+
+  .wsv-kv {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .wsv-kv + .wsv-kv {
+    border-top: 1px solid rgb(255 255 255 / .06);
+  }
+
+  .wsv-kv-k {
+    color: var(--wb-muted-fg);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .wsv-kv-v {
+    text-align: right;
+    color: var(--wb-fg);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .wsv-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .wsv-step {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--wsv-step-surface, var(--wb-panel-inner));
+    box-shadow: var(--wb-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .wsv-step .wsv-beat-head {
+    justify-content: space-between;
+  }
+
+  .wsv-step-head-left {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .wsv-step-body {
+    margin: 0;
+    font-size: 12.8px;
+    line-height: 1.56;
+    color: color-mix(in srgb, var(--wb-fg) 88%, transparent);
+  }
+
+  /* ── Variant 0: Before (Current Detached Pill) ── */
+  .tabs-shell--before {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    --wsv-card-surface: #25282f;
+    --wsv-step-surface: #25282f;
+  }
+
+  .tabs-shell--before .wsv-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    width: fit-content;
+    max-width: 100%;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--wb-recessed);
+    user-select: none;
+  }
+
+  .tabs-shell--before .wsv-tab {
+    border: 0;
+    border-radius: 7px;
+    padding: 5px 12px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 12.5px/1.35 var(--wb-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--wsv-dur-fast) var(--wsv-ease), color var(--wsv-dur-fast) var(--wsv-ease), box-shadow var(--wsv-dur-fast) var(--wsv-ease);
+  }
+
+  .tabs-shell--before .wsv-tab:hover {
+    color: var(--wb-fg);
+  }
+
+  .tabs-shell--before .wsv-tab[aria-selected="true"] {
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+    box-shadow: 0 1px 3px rgb(0 0 0 / .24);
+  }
+
+  .tabs-shell--before .wsv-when {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .before-disconnect-cue {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--wb-warn);
+    opacity: 0.9;
+    padding: 2px 0;
+  }
+
+  .before-disconnect-line {
+    flex: 1;
+    height: 1px;
+    border-top: 1px dashed color-mix(in srgb, var(--wb-warn) 38%, transparent);
+  }
+
+  /* ── Variant 1: Option A (Connected Folder / Surface Tabs) ── */
+  .tabs-shell--opt-a {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    border-radius: 12px;
+    box-shadow: var(--wb-shadow);
+    --wsv-surface-tab-well: #252830;
+    --wsv-card-surface: #2d3039;
+    --wsv-step-surface: #2d3039;
+  }
+
+  .tabs-shell--opt-a .opt-a-rail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 4px;
+    padding: 6px 8px 0;
+    background: var(--wb-recessed);
+    border-radius: 12px 12px 0 0;
+  }
+
+  .tabs-shell--opt-a .opt-a-tab {
+    position: relative;
+    border: 0;
+    border-radius: 9px 9px 0 0;
+    padding: 8px 15px 9px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 12.5px/1.35 var(--wb-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--wsv-dur-fast) var(--wsv-ease), color var(--wsv-dur-fast) var(--wsv-ease);
+  }
+
+  .tabs-shell--opt-a .opt-a-tab:hover {
+    background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    color: var(--wb-fg);
+  }
+
+  .tabs-shell--opt-a .opt-a-tab[aria-selected="true"] {
+    background: var(--wsv-surface-tab-well);
+    color: var(--wb-fg);
+    font-weight: 700;
+    z-index: 2;
+  }
+
+  .tabs-shell--opt-a .opt-a-tab[aria-selected="true"]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 10px;
+    right: 10px;
+    height: 2.5px;
+    border-radius: 0 0 3px 3px;
+    background: var(--wb-primary);
+  }
+
+  .tabs-shell--opt-a .opt-a-panel {
+    background: var(--wsv-surface-tab-well);
+    border-radius: 0 0 12px 12px;
+    padding: 18px 18px 20px;
+  }
+
+  /* ── Variant 2: Option B (Full-Width Underline Header + Content Well) ── */
+  .tabs-shell--opt-b {
+    display: flex;
+    flex-direction: column;
+    border-radius: 12px;
+    background: #22252c;
+    box-shadow: var(--wb-shadow);
+    overflow: hidden;
+    --wsv-card-surface: #2a2d36;
+    --wsv-step-surface: #2a2d36;
+  }
+
+  .tabs-shell--opt-b .opt-b-header {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 2px;
+    padding: 0 12px;
+    background: #282b33;
+    border-bottom: 1px solid var(--wb-line-soft);
+  }
+
+  .tabs-shell--opt-b .opt-b-tab {
+    position: relative;
+    border: 0;
+    padding: 11px 14px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 12.8px/1.35 var(--wb-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--wsv-dur-fast) var(--wsv-ease), color var(--wsv-dur-fast) var(--wsv-ease);
+  }
+
+  .tabs-shell--opt-b .opt-b-tab:hover {
+    background: color-mix(in srgb, var(--wb-fg) 5%, transparent);
+    color: var(--wb-fg);
+  }
+
+  .tabs-shell--opt-b .opt-b-tab[aria-selected="true"] {
+    color: var(--wb-fg);
+    font-weight: 700;
+    background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--wb-primary) 11%, transparent) 100%);
+  }
+
+  .tabs-shell--opt-b .opt-b-indicator {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 2.5px;
+    border-radius: 2px 2px 0 0;
+    background: var(--wb-primary);
+    pointer-events: none;
+    transition: transform 210ms var(--wsv-ease), width 210ms var(--wsv-ease);
+  }
+
+  .tabs-shell--opt-b .opt-b-well {
+    padding: 18px 18px 20px;
+    background: #20232a;
+  }
+
+  /* ── Variant 3: Option C (Embedded Segmented Header inside Panel Chrome) ── */
+  .tabs-shell--opt-c {
+    display: flex;
+    flex-direction: column;
+    border-radius: 12px;
+    background: #22252c;
+    box-shadow: var(--wb-shadow);
+    overflow: hidden;
+    --wsv-card-surface: #2a2d36;
+    --wsv-step-surface: #2a2d36;
+  }
+
+  .tabs-shell--opt-c .opt-c-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #282b33;
+    border-bottom: 1px solid var(--wb-line-soft);
+  }
+
+  .tabs-shell--opt-c .opt-c-track {
+    position: relative;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--wb-recessed);
+  }
+
+  .tabs-shell--opt-c .opt-c-thumb {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-radius: 7px;
+    background: #2f333d;
+    box-shadow: 0 1px 3px rgb(0 0 0 / .28), inset 0 1px 0 rgb(255 255 255 / .05);
+    pointer-events: none;
+    transition: transform 200ms var(--wsv-ease), width 200ms var(--wsv-ease), height 200ms var(--wsv-ease);
+  }
+
+  .tabs-shell--opt-c .opt-c-tab {
+    position: relative;
+    z-index: 1;
+    border: 0;
+    border-radius: 7px;
+    padding: 5px 12px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 12.4px/1.35 var(--wb-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: color var(--wsv-dur-fast) var(--wsv-ease);
+  }
+
+  .tabs-shell--opt-c .opt-c-tab:hover {
+    color: var(--wb-fg);
+  }
+
+  .tabs-shell--opt-c .opt-c-tab[aria-selected="true"] {
+    color: var(--wb-fg);
+    font-weight: 700;
+  }
+
+  .tabs-shell--opt-c .opt-c-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--wb-muted-fg);
+    opacity: 0.4;
+    transition: background var(--wsv-dur-fast) var(--wsv-ease), opacity var(--wsv-dur-fast) var(--wsv-ease);
+  }
+
+  .tabs-shell--opt-c .opt-c-tab[aria-selected="true"] .opt-c-dot {
+    background: var(--wb-primary);
+    opacity: 1;
+  }
+
+  .tabs-shell--opt-c .opt-c-context {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--wb-recessed);
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabs-shell--opt-c .opt-c-context-count {
+    font-family: var(--wb-mono);
+    font-weight: 700;
+    color: var(--wb-primary);
+  }
+
+  .tabs-shell--opt-c .opt-c-body {
+    padding: 18px 18px 20px;
+    background: #20232a;
+  }
+
+  /* Focus ring shared */
+  .wsv-tab-focus:focus-visible {
+    outline: 2px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+
+  /* Subtle swap motion for connected options */
+  .swap-animate {
+    animation: wsvPanelSwap 180ms var(--wsv-ease);
+  }
+
+  @keyframes wsvPanelSwap {
+    from { opacity: 0.35; transform: translateY(3px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ── Compact Korean Design Note Card at Bottom ── */
+  .design-note-bar {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .design-note-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .design-note-title {
+    font-size: 13px;
+    font-weight: 750;
+    color: var(--wb-fg);
+  }
+
+  .design-note-arch-pill {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-recessed));
+    color: var(--wb-ok);
+    white-space: nowrap;
+  }
+
+  .design-note-arch-pill.is-warn {
+    background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-recessed));
+    color: var(--wb-warn);
+  }
+
+  .design-note-arch-pill.is-info {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-recessed));
+    color: var(--wb-primary);
+  }
+
+  .design-note-body {
+    margin: 0;
+    font-size: 12.8px;
+    line-height: 1.58;
+    color: color-mix(in srgb, var(--wb-fg) 88%, transparent);
+    word-break: keep-all;
+  }
+
+  .design-note-struct {
+    margin: 0;
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: var(--wb-recessed);
+    font-size: 12.2px;
+    line-height: 1.52;
+    color: var(--wb-muted-fg);
+    word-break: keep-all;
+  }
+
+  .design-note-struct strong {
+    color: var(--wb-fg);
+    font-weight: 700;
+  }
+
+  .design-note-struct code {
+    font-family: var(--wb-mono);
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--wb-muted);
+    color: var(--wb-primary);
+  }
+
+  @container wsv (max-width: 660px) {
+    .wsv-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @container wsv (max-width: 520px) {
+    .wsv-grid-2, .wsv-grid-3 { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 720px) {
+    .variant-switcher { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wb-panel-body { padding: 16px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .swap-animate { animation: none; }
+    .tabs-shell--opt-b .opt-b-indicator,
+    .tabs-shell--opt-c .opt-c-thumb,
+    .variant-btn,
+    .opt-a-tab,
+    .opt-b-tab,
+    .opt-c-tab { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="page-shell">
+  <!-- Interactive Variant Switcher -->
+  <section class="compare-bar" aria-label="디자인 시안 선택">
+    <div class="compare-bar-top">
+      <div class="compare-title-wrap">
+        <h2 class="compare-title">뷰 탭바 · 본문 연결감 개선안 비교</h2>
+        <p class="compare-sub">동일한 3개 탭 아티클을 전환하며 탭 제어부와 본문 영역의 일체감을 확인합니다.</p>
+      </div>
+      <div class="compare-hint">
+        <span>단축키</span>
+        <kbd>1</kbd>–<kbd>4</kbd>
+        <span>· 아래 탭 클릭으로 본문 전환</span>
+      </div>
+    </div>
+
+    <div class="variant-switcher" role="tablist" aria-label="시안 비교">
+      <button type="button" class="variant-btn" role="tab" data-variant="before" aria-selected="true">
+        <span class="variant-btn-tag">0 · 현재 상태</span>
+        <span class="variant-btn-name">현재 (Before)</span>
+      </button>
+      <button type="button" class="variant-btn" role="tab" data-variant="opt-a" aria-selected="false">
+        <span class="variant-btn-tag">1 · 안 A</span>
+        <span class="variant-btn-name">부착형 서피스 탭</span>
+      </button>
+      <button type="button" class="variant-btn" role="tab" data-variant="opt-b" aria-selected="false">
+        <span class="variant-btn-tag">2 · 안 B</span>
+        <span class="variant-btn-name">통합 헤더 언더라인</span>
+      </button>
+      <button type="button" class="variant-btn" role="tab" data-variant="opt-c" aria-selected="false">
+        <span class="variant-btn-tag">3 · 안 C</span>
+        <span class="variant-btn-name">카드 내장 세그먼트</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Simulated Whiteboard Panel Stage -->
+  <section class="wb-panel-frame" aria-label="미리보기 패널">
+    <header class="wb-panel-chrome">
+      <div class="wb-panel-chrome-left">
+        <span id="chromeDot" class="wb-panel-dot is-before" aria-hidden="true"></span>
+        <span id="chromeTitle" class="wb-panel-title">화이트보드 패널 미리보기 — 현재 (분리된 알약 탭)</span>
+      </div>
+      <span id="chromeBadge" class="wb-panel-badge is-before">현재 · 분리형</span>
+    </header>
+
+    <div class="wb-panel-body">
+      <div class="wsv-view">
+        <article class="wsv-art-root">
+          <header class="wsv-art-header">
+            <span class="wsv-art-eyebrow">화이트보드 뷰 점검 · UI 아키텍처</span>
+            <h1 class="wsv-art-h1">시각화 뷰의 표면 계층과 전환 일관성 점검</h1>
+            <p class="wsv-art-subtitle">탭 제어부와 본문 영역이 시각적으로 분리되는 문제를 진단하고, 톤 기반 표면 계층·소비처·렌더링 제약을 한눈에 비교합니다.</p>
+          </header>
+
+          <!-- Dynamic Variant Mount (Before / Opt A / Opt B / Opt C) -->
+          <div id="variantMount"></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Compact Korean Design Note for Active Variant -->
+  <section id="designNote" class="design-note-bar" aria-live="polite">
+    <div class="design-note-head">
+      <span id="noteTitle" class="design-note-title"></span>
+      <span id="notePill" class="design-note-arch-pill"></span>
+    </div>
+    <p id="noteBody" class="design-note-body"></p>
+    <p id="noteStruct" class="design-note-struct"></p>
+  </section>
+</main>
+
+<!-- Shared Identical Article Tab Content Templates -->
+<template id="tpl-tab-0">
+  <div class="wsv-beats-stack">
+    <section class="wsv-beat-section">
+      <div class="wsv-beat-head">
+        <span class="wsv-beat-num">01</span>
+        <h2 class="wsv-beat-title">제어부 분리와 계층 모호성 6가지</h2>
+      </div>
+      <p class="wsv-beat-lead">현재 탭 막대는 작은 알약 형태가 본문 위에 떠 있어, 아래 섹션을 전환하는 제어기라는 인과관계가 약하게 보입니다.</p>
+
+      <div class="wsv-grid wsv-grid-3">
+        <div class="wsv-metric wsv-tone-amber">
+          <span class="wsv-metric-label">시각적 단절 지점</span>
+          <div class="wsv-metric-val-row">
+            <span class="wsv-metric-value">6</span>
+            <span class="wsv-metric-unit">건</span>
+            <span class="wsv-metric-delta">즉시 개선</span>
+          </div>
+        </div>
+        <div class="wsv-metric wsv-tone-blue">
+          <span class="wsv-metric-label">톤 대비 단계</span>
+          <div class="wsv-metric-val-row">
+            <span class="wsv-metric-value">1.2</span>
+            <span class="wsv-metric-unit">단계</span>
+            <span class="wsv-metric-delta">보조 계층 부족</span>
+          </div>
+        </div>
+        <div class="wsv-metric wsv-tone-red">
+          <span class="wsv-metric-label">인지 전환 비용</span>
+          <div class="wsv-metric-val-row">
+            <span class="wsv-metric-value">중간</span>
+            <span class="wsv-metric-unit">수준</span>
+            <span class="wsv-metric-delta">시선 분산</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="wsv-grid wsv-grid-2">
+        <div class="wsv-card wsv-tone-amber">
+          <div class="wsv-card-head">
+            <h3 class="wsv-card-title">1. 톤 분리 부재</h3>
+            <span class="wsv-badge">구조</span>
+          </div>
+          <div class="wsv-card-body">
+            <ul>
+              <li>탭 바가 배경과 같은 계층 위에 단독 알약으로 떠 있음</li>
+              <li>본문 섹션이 패널로 묶이지 않아 전환 범위가 불명확함</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="wsv-card wsv-tone-red">
+          <div class="wsv-card-head">
+            <h3 class="wsv-card-title">2. 라디오 버튼 오인</h3>
+            <span class="wsv-badge">인지</span>
+          </div>
+          <div class="wsv-card-body">
+            <ul>
+              <li>고정 너비 알약 형태가 필터 토글이나 라디오 그룹처럼 보임</li>
+              <li>긴 탭 제목이 3개 이상이면 우측 여백 불균형이 심해짐</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="wsv-card wsv-tone-blue">
+          <div class="wsv-card-head">
+            <h3 class="wsv-card-title">3. 초점·전환 단서 부족</h3>
+            <span class="wsv-badge">상태</span>
+          </div>
+          <div class="wsv-card-body">
+            <ul>
+              <li>탭 클릭 시 본문 영역 전체가 바뀐다는 모션·시각 힌트가 약함</li>
+              <li>본문 내부 카드와 탭 바의 모서리 곡률·그림자가 따로 노는 현상</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="wsv-card wsv-tone-purple">
+          <div class="wsv-card-head">
+            <h3 class="wsv-card-title">4. 다중 조건 블록 파편화</h3>
+            <span class="wsv-badge">레이아웃</span>
+          </div>
+          <div class="wsv-card-body">
+            <ul>
+              <li>탭 아래 여러 조건부 블록이 나열되면 소속감이 더 희미해짐</li>
+              <li>긴 스크롤 중 현재 어느 탭 문맥을 읽는지 상단 연결이 끊김</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<template id="tpl-tab-1">
+  <div class="wsv-beats-stack">
+    <section class="wsv-beat-section">
+      <div class="wsv-beat-head">
+        <span class="wsv-beat-num">02</span>
+        <h2 class="wsv-beat-title">뷰가 노출되는 3가지 화면 맥락</h2>
+      </div>
+      <p class="wsv-beat-lead">같은 탭 컴포넌트라도 배치되는 컨테이너 폭과 배경 톤에 따라 연결감 손실이 다르게 나타납니다.</p>
+
+      <div class="wsv-steps">
+        <section class="wsv-step wsv-tone-blue">
+          <div class="wsv-beat-head">
+            <div class="wsv-step-head-left">
+              <span class="wsv-beat-num">01</span>
+              <h3 class="wsv-beat-title">화이트보드 패널 본문</h3>
+            </div>
+            <span class="wsv-badge wsv-tone-blue">표준 폭 · 720px</span>
+          </div>
+          <p class="wsv-step-body">문서형 아티클 상단에 배치될 때 가장 먼저 분리감이 두드러집니다. 하단 비트 섹션이 배경에 직접 놓여 있어 경계가 모호합니다.</p>
+        </section>
+
+        <section class="wsv-step wsv-tone-green">
+          <div class="wsv-beat-head">
+            <div class="wsv-step-head-left">
+              <span class="wsv-beat-num">02</span>
+              <h3 class="wsv-beat-title">전체 화면 확장 보기</h3>
+            </div>
+            <span class="wsv-badge wsv-tone-green">넓은 화면 · 1120px+</span>
+          </div>
+          <p class="wsv-step-body">가로 폭이 넓어질수록 좌측 정렬된 작은 알약 탭 바 오른쪽에 빈 여백이 크게 남아, 우측 콘텐츠와의 시각적 연결이 끊깁니다.</p>
+        </section>
+
+        <section class="wsv-step wsv-tone-amber">
+          <div class="wsv-beat-head">
+            <div class="wsv-step-head-left">
+              <span class="wsv-beat-num">03</span>
+              <h3 class="wsv-beat-title">일반 채팅 버블 카드</h3>
+            </div>
+            <span class="wsv-badge wsv-tone-amber">컴팩트 · 420px</span>
+          </div>
+          <p class="wsv-step-body">좁은 카드 안에서 탭과 조건부 콜아웃이 함께 쓰일 때, 간격 10px만으로는 탭에 종속된 결과물임을 알아채기 어렵습니다.</p>
+        </section>
+      </div>
+
+      <div class="wsv-card wsv-tone-green">
+        <div class="wsv-card-head">
+          <h3 class="wsv-card-title">누락 점검 체크리스트</h3>
+          <span class="wsv-badge">4/4 확인</span>
+        </div>
+        <div class="wsv-card-body">
+          <div class="wsv-kv"><span class="wsv-kv-k">패널 비교 보기</span><span class="wsv-kv-v">이전/이후 동시 표시 시 탭 높이 유지</span></div>
+          <div class="wsv-kv"><span class="wsv-kv-k">키보드 탐색</span><span class="wsv-kv-v">좌우 화살표 이동 및 포커스 링 시인성</span></div>
+          <div class="wsv-kv"><span class="wsv-kv-k">좁은 화면 줄바꿈</span><span class="wsv-kv-v">작은 폭에서 자연스러운 줄바꿈 또는 균등 배치</span></div>
+          <div class="wsv-kv"><span class="wsv-kv-k">하위 접기 블록 연동</span><span class="wsv-kv-v">펼침 시 패널 컨테이너 높이 자동 확장</span></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<template id="tpl-tab-2">
+  <div class="wsv-beats-stack">
+    <section class="wsv-beat-section">
+      <div class="wsv-beat-head">
+        <span class="wsv-beat-num">03</span>
+        <h2 class="wsv-beat-title">다크 테마 환경의 표면 및 모션 규칙</h2>
+      </div>
+      <p class="wsv-beat-lead">실제 운영 환경에서는 저대비 다크 톤과 성능 제약 때문에 불필요한 블러나 1px 외곽선 남용을 피해야 합니다.</p>
+
+      <div class="wsv-callout wsv-tone-blue">
+        <span class="wsv-callout-title">핵심 스타일 원칙</span>
+        <span>선명한 1px 테두리 대신 톤 단계 차이와 부드러운 그림자로 계층을 나눕니다. 호버 시에도 과도한 튀어오름 대신 5~6% 수준의 잔잔한 톤 워시를 사용합니다.</span>
+      </div>
+
+      <div class="wsv-grid wsv-grid-2">
+        <div class="wsv-card wsv-tone-purple">
+          <div class="wsv-card-head">
+            <h3 class="wsv-card-title">반투명 글래스 제한</h3>
+            <span class="wsv-badge">성능</span>
+          </div>
+          <div class="wsv-card-body">
+            <ul>
+              <li>다크 테마 패널 내부에서는 실시간 배경 블러를 끄고 불투명 톤 서피스를 유지해 프레임 저하를 방지합니다.</li>
+              <li>슬라이딩 인디케이터는 레이아웃 재계산이 없는 이동 변환을 우선 적용합니다.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="wsv-card wsv-tone-green">
+          <div class="wsv-card-head">
+            <h3 class="wsv-card-title">모션 및 접근성 제어</h3>
+            <span class="wsv-badge">접근성</span>
+          </div>
+          <div class="wsv-card-body">
+            <ul>
+              <li>모션 축소 환경에서는 슬라이드·페이드 전환을 즉시 생략하고 상태만 전환합니다.</li>
+              <li>활성 탭 색상은 강조 파랑을 절제해 사용하고, 비활성 탭은 차분한 보조 잉크를 유지합니다.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script>
+(function () {
+  "use strict";
+
+  var TABS = [
+    { id: "t0", label: "6대 구조·시각 문제", cue: "핵심 진단 · 지표 3 · 카드 4" },
+    { id: "t1", label: "전체 소비처 지도 (누락 점검)", cue: "화면 맥락 3 · 체크리스트 4" },
+    { id: "t2", label: "성능·글래스·호버 제약", cue: "핵심 원칙 · 제약 카드 2" }
+  ];
+
+  var VARIANTS = {
+    before: {
+      chromeTitle: "화이트보드 패널 미리보기 — 현재 (분리된 알약 탭)",
+      chromeBadge: "현재 · 분리형",
+      isBefore: true,
+      noteTitle: "0. 현재 (Before) — 둥근 알약 바가 본문과 분리됨",
+      notePill: "개선 필요",
+      pillTone: "is-warn",
+      noteBody: "작은 세그먼트 알약이 본문 위에 단독으로 떠 있고 아래 섹션들은 공통 패널 컨테이너 없이 배경에 바로 놓여 있어, 탭을 눌러 아래 영역 전체가 바뀐다는 시각적 연결감이 약합니다.",
+      noteStruct: "<strong>현재 DOM 구조:</strong> <code>&lt;v:tabs&gt;</code>가 <code>width: fit-content</code> 알약 바만 출력하고, 본문은 형제 <code>&lt;v:when&gt;</code> 블록이나 각 <code>&lt;v:tab&gt;</code> 내부 패널에 별도 감싸기 없이 노출됩니다."
+    },
+    "opt-a": {
+      chromeTitle: "화이트보드 패널 미리보기 — 안 A · 부착형 폴더/서피스 탭",
+      chromeBadge: "안 A · 서피스 연결",
+      isBefore: false,
+      noteTitle: "1. 안 A — 부착형 폴더/서피스 탭 (Connected Surface Tabs)",
+      notePill: "CSS 형제 묶기 + 선택적 <v:tab-panel>",
+      pillTone: "",
+      noteBody: "활성 탭과 아래 본문 컨테이너가 동일한 톤 표면(#252830)을 공유하며 경계선 없이 하나로 이어집니다. 비활성 탭은 움푹 들어간 레일(#16181c)에 차분히 가라앉아 어떤 탭이 현재 본문을 지배하는지 즉시 읽힙니다.",
+      noteStruct: "<strong>구현/구조 메모:</strong> <code>&lt;v:tabs&gt;</code> 바로 아래에 단일 <code>&lt;v:when&gt;</code>만 올 때는 CSS 형제 선택자(<code>.wsv-tabs-wrap + .wsv-when</code>)만으로 이음새를 붙일 수 있습니다. 다만 여러 <code>&lt;v:when&gt;</code>을 하나의 통일된 본문 웰로 묶으려면 선택적 <code>&lt;v:tab-panel&gt;</code> 래퍼(또는 컴파일러의 연속 형제 자동 래핑)가 가장 안정적입니다."
+    },
+    "opt-b": {
+      chromeTitle: "화이트보드 패널 미리보기 — 안 B · 통합 헤더 언더라인 탭",
+      chromeBadge: "안 B · 통합 헤더 웰",
+      isBefore: false,
+      noteTitle: "2. 안 B — 통합 헤더 언더라인 탭 (Full-Width Underline Header + Content Well)",
+      notePill: "<v:tab-panel> 래퍼 권장",
+      pillTone: "is-info",
+      noteBody: "전체 너비를 채우는 헤더 밴드와 아래 본문 웰을 하나의 둥근 패널로 통합해 넓은 화면에서도 우측 빈 공간에 의한 단절이 없습니다. 슬라이딩 언더라인과 은은한 상단 워시가 전환 방향을 분명하게 안내합니다.",
+      noteStruct: "<strong>구현/구조 메모:</strong> 전체 너비 헤더와 본문 웰이 하나의 <code>border-radius: 12px</code> 외곽 패널과 그림자를 공유해야 하므로, 순수 CSS 형제 선택자만으로는 다중 <code>&lt;v:when&gt;</code>의 하단 라운드·배경·여백을 일관되게 묶기 어렵습니다. <code>&lt;v:tab&gt;</code> 자식 패널 또는 선택적 <code>&lt;v:tab-panel&gt;</code> 래퍼(컴파일러 자동 그룹핑 포함)가 적합합니다."
+    },
+    "opt-c": {
+      chromeTitle: "화이트보드 패널 미리보기 — 안 C · 카드 내장 세그먼트 헤더",
+      chromeBadge: "안 C · 내장 세그먼트",
+      isBefore: false,
+      noteTitle: "3. 안 C — 카드 내장 세그먼트 헤더 (Embedded Segmented Bar inside Panel Chrome)",
+      notePill: "헤더 밴드 + 선택적 <v:tab-panel>",
+      pillTone: "is-info",
+      noteBody: "기존의 컴팩트한 세그먼트 알약 미감과 미끄러지는 하이라이트를 그대로 살리되, 패널 상단 헤더 밴드 안으로 편입시키고 우측에 현재 탭 순서·요약 큐를 함께 배치해 ‘패널 전체를 제어하는 헤더’로 격상시켰습니다.",
+      noteStruct: "<strong>구현/구조 메모:</strong> 좌측 알약 트랙 스타일 변경은 CSS만으로 가능하지만, 우측 맥락 배지와 본문 전체를 감싸는 단일 패널 크롬을 유지하려면 <code>&lt;v:tab&gt;</code> 직속 패널 또는 선택적 <code>&lt;v:tab-panel&gt;</code> 래퍼(혹은 <code>&lt;v:tabs&gt;</code> 직후 형제 <code>&lt;v:when&gt;</code> 자동 그룹핑)가 함께 필요합니다."
+    }
+  };
+
+  var activeVariant = "before";
+  var activeTabIdx = 0;
+
+  var variantMount = document.getElementById("variantMount");
+  var variantButtons = Array.prototype.slice.call(document.querySelectorAll(".variant-btn"));
+  var chromeDot = document.getElementById("chromeDot");
+  var chromeTitle = document.getElementById("chromeTitle");
+  var chromeBadge = document.getElementById("chromeBadge");
+  var noteTitle = document.getElementById("noteTitle");
+  var notePill = document.getElementById("notePill");
+  var noteBody = document.getElementById("noteBody");
+  var noteStruct = document.getElementById("noteStruct");
+
+  function cloneTabContent(idx) {
+    var tpl = document.getElementById("tpl-tab-" + idx);
+    return tpl ? tpl.content.cloneNode(true) : document.createDocumentFragment();
+  }
+
+  function updateDesignNote(key) {
+    var meta = VARIANTS[key];
+    chromeTitle.textContent = meta.chromeTitle;
+    chromeBadge.textContent = meta.chromeBadge;
+    chromeDot.classList.toggle("is-before", meta.isBefore);
+    chromeBadge.classList.toggle("is-before", meta.isBefore);
+
+    noteTitle.textContent = meta.noteTitle;
+    notePill.textContent = meta.notePill;
+    notePill.className = "design-note-arch-pill" + (meta.pillTone ? " " + meta.pillTone : "");
+    noteBody.textContent = meta.noteBody;
+    noteStruct.innerHTML = meta.noteStruct;
+  }
+
+  function positionSlider(container, target, indicator, use2D) {
+    if (!container || !target || !indicator) return;
+    var left = target.offsetLeft;
+    var top = target.offsetTop;
+    var width = target.offsetWidth;
+    var height = target.offsetHeight;
+    if (use2D) {
+      indicator.style.width = width + "px";
+      indicator.style.height = height + "px";
+      indicator.style.transform = "translate(" + left + "px, " + top + "px)";
+    } else {
+      indicator.style.width = width + "px";
+      indicator.style.transform = "translate(" + left + "px, " + (top + height - 2.5) + "px)";
+    }
+  }
+
+  function wireTabKeyboard(tabButtons, onSelect) {
+    tabButtons.forEach(function (btn, idx) {
+      btn.addEventListener("keydown", function (ev) {
+        if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          var next = (idx + 1) % tabButtons.length;
+          onSelect(next, true);
+          tabButtons[next].focus();
+        } else if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          var prev = (idx - 1 + tabButtons.length) % tabButtons.length;
+          onSelect(prev, true);
+          tabButtons[prev].focus();
+        }
+      });
+    });
+  }
+
+  function renderVariant() {
+    variantMount.innerHTML = "";
+
+    var shell = document.createElement("div");
+    var tabButtons = [];
+    var contentHost = null;
+    var contextCueCount = null;
+    var contextCueLabel = null;
+    var sliderEl = null;
+    var sliderHost = null;
+    var slider2D = false;
+
+    if (activeVariant === "before") {
+      shell.className = "tabs-shell--before";
+      var bar = document.createElement("div");
+      bar.className = "wsv-tabs";
+      bar.setAttribute("role", "tablist");
+      TABS.forEach(function (t, i) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "wsv-tab wsv-tab-focus";
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", i === activeTabIdx ? "true" : "false");
+        b.textContent = t.label;
+        bar.appendChild(b);
+        tabButtons.push(b);
+      });
+      shell.appendChild(bar);
+
+      var cue = document.createElement("div");
+      cue.className = "before-disconnect-cue";
+      cue.innerHTML = '<span>시각적 단절 구간 (10–12px 공백 · 본문 래퍼 없음)</span><span class="before-disconnect-line"></span>';
+      shell.appendChild(cue);
+
+      contentHost = document.createElement("div");
+      contentHost.className = "wsv-when";
+      shell.appendChild(contentHost);
+    } else if (activeVariant === "opt-a") {
+      shell.className = "tabs-shell--opt-a";
+      var rail = document.createElement("div");
+      rail.className = "opt-a-rail";
+      rail.setAttribute("role", "tablist");
+      TABS.forEach(function (t, i) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "opt-a-tab wsv-tab-focus";
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", i === activeTabIdx ? "true" : "false");
+        b.textContent = t.label;
+        rail.appendChild(b);
+        tabButtons.push(b);
+      });
+      shell.appendChild(rail);
+
+      contentHost = document.createElement("div");
+      contentHost.className = "opt-a-panel";
+      contentHost.setAttribute("role", "tabpanel");
+      shell.appendChild(contentHost);
+    } else if (activeVariant === "opt-b") {
+      shell.className = "tabs-shell--opt-b";
+      var header = document.createElement("div");
+      header.className = "opt-b-header";
+      header.setAttribute("role", "tablist");
+      TABS.forEach(function (t, i) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "opt-b-tab wsv-tab-focus";
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", i === activeTabIdx ? "true" : "false");
+        b.textContent = t.label;
+        header.appendChild(b);
+        tabButtons.push(b);
+      });
+      sliderEl = document.createElement("span");
+      sliderEl.className = "opt-b-indicator";
+      sliderEl.setAttribute("aria-hidden", "true");
+      header.appendChild(sliderEl);
+      sliderHost = header;
+      slider2D = false;
+      shell.appendChild(header);
+
+      contentHost = document.createElement("div");
+      contentHost.className = "opt-b-well";
+      contentHost.setAttribute("role", "tabpanel");
+      shell.appendChild(contentHost);
+    } else if (activeVariant === "opt-c") {
+      shell.className = "tabs-shell--opt-c";
+      var cHeader = document.createElement("div");
+      cHeader.className = "opt-c-header";
+
+      var track = document.createElement("div");
+      track.className = "opt-c-track";
+      track.setAttribute("role", "tablist");
+
+      sliderEl = document.createElement("span");
+      sliderEl.className = "opt-c-thumb";
+      sliderEl.setAttribute("aria-hidden", "true");
+      track.appendChild(sliderEl);
+      sliderHost = track;
+      slider2D = true;
+
+      TABS.forEach(function (t, i) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "opt-c-tab wsv-tab-focus";
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", i === activeTabIdx ? "true" : "false");
+        b.innerHTML = '<span class="opt-c-dot" aria-hidden="true"></span><span></span>';
+        b.querySelector("span:last-child").textContent = t.label;
+        track.appendChild(b);
+        tabButtons.push(b);
+      });
+      cHeader.appendChild(track);
+
+      var ctx = document.createElement("div");
+      ctx.className = "opt-c-context";
+      contextCueCount = document.createElement("span");
+      contextCueCount.className = "opt-c-context-count";
+      contextCueLabel = document.createElement("span");
+      ctx.appendChild(contextCueCount);
+      ctx.appendChild(contextCueLabel);
+      cHeader.appendChild(ctx);
+      shell.appendChild(cHeader);
+
+      contentHost = document.createElement("div");
+      contentHost.className = "opt-c-body";
+      contentHost.setAttribute("role", "tabpanel");
+      shell.appendChild(contentHost);
+    }
+
+    function applyTab(nextIdx, animate) {
+      activeTabIdx = nextIdx;
+      tabButtons.forEach(function (btn, i) {
+        btn.setAttribute("aria-selected", i === activeTabIdx ? "true" : "false");
+      });
+
+      contentHost.innerHTML = "";
+      contentHost.appendChild(cloneTabContent(activeTabIdx));
+
+      if (animate && activeVariant !== "before") {
+        contentHost.classList.remove("swap-animate");
+        void contentHost.offsetWidth;
+        contentHost.classList.add("swap-animate");
+      }
+
+      if (contextCueCount && contextCueLabel) {
+        contextCueCount.textContent = (activeTabIdx + 1) + " / " + TABS.length;
+        contextCueLabel.textContent = TABS[activeTabIdx].cue;
+      }
+
+      if (sliderEl && sliderHost) {
+        positionSlider(sliderHost, tabButtons[activeTabIdx], sliderEl, slider2D);
+      }
+    }
+
+    tabButtons.forEach(function (btn, idx) {
+      btn.addEventListener("click", function () {
+        if (idx !== activeTabIdx) applyTab(idx, true);
+      });
+    });
+    wireTabKeyboard(tabButtons, applyTab);
+
+    variantMount.appendChild(shell);
+    applyTab(activeTabIdx, false);
+    updateDesignNote(activeVariant);
+
+    if (sliderEl && sliderHost) {
+      window.requestAnimationFrame(function () {
+        positionSlider(sliderHost, tabButtons[activeTabIdx], sliderEl, slider2D);
+      });
+    }
+  }
+
+  function selectVariant(next) {
+    if (!VARIANTS[next] || next === activeVariant) return;
+    activeVariant = next;
+    variantButtons.forEach(function (btn) {
+      btn.setAttribute("aria-selected", btn.getAttribute("data-variant") === activeVariant ? "true" : "false");
+    });
+    renderVariant();
+  }
+
+  variantButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      selectVariant(btn.getAttribute("data-variant"));
+    });
+  });
+
+  window.addEventListener("keydown", function (ev) {
+    if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) return;
+    var map = { "1": "before", "2": "opt-a", "3": "opt-b", "4": "opt-c" };
+    if (map[ev.key]) selectVariant(map[ev.key]);
+  });
+
+  window.addEventListener("resize", function () {
+    if (activeVariant === "opt-b" || activeVariant === "opt-c") {
+      var host = variantMount.querySelector(activeVariant === "opt-b" ? ".opt-b-header" : ".opt-c-track");
+      var slider = variantMount.querySelector(activeVariant === "opt-b" ? ".opt-b-indicator" : ".opt-c-thumb");
+      var activeBtn = host ? host.querySelector('[aria-selected="true"]') : null;
+      if (host && slider && activeBtn) {
+        positionSlider(host, activeBtn, slider, activeVariant === "opt-c");
+      }
+    }
+  });
+
+  renderVariant();
+})();
+</script>
+</body>
+</html>

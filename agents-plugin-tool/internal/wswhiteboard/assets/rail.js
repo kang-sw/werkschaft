@@ -77,29 +77,35 @@
 
   var panelRows = [], panelDirty = true, panelStuck = null, panelHeadH = 0;
   var panelSizeCache = new WeakMap();
+  var scrollSeen = false, deferredFrames = 0, DEFER_FRAMES = 6;
   // A paired card (div.entry-panel) folds from its head button; its tools
   // share the head's row, so they stick and compact with it.
   var OPEN_PANELS = 'details.entry-panel[open]:not([data-max]), div.entry-panel[data-open]:not([data-max]):not(.msg)';
   function headOf(p) { return p.querySelector(p.tagName === 'DETAILS' ? ':scope > summary' : ':scope > .entry-panel-head'); }
   function toolsOf(p) { return p.tagName === 'DETAILS' ? null : p.querySelector(':scope > .entry-panel-tools'); }
   function panelOpen(p) { return p.tagName === 'DETAILS' ? p.open : p.hasAttribute('data-open'); }
-  // Read cache keys first, insert all uncached probes together, then read both
-  // layouts together. Body-only resizes reuse header dimensions without probes.
-  function measurePanels(panels) {
-    var pending = [];
-    panels.forEach(function (p) {
+  // Capture the complete inventory before inserting any header probes.
+  function readPanels() {
+    var scroll = root ? root.scrollTop : window.scrollY;
+    var origin = root ? root.getBoundingClientRect().top : 0;
+    var pending = [], inventory = [];
+    Array.prototype.forEach.call(host.querySelectorAll(OPEN_PANELS), function (p) {
       var sum = headOf(p), tools = toolsOf(p);
-      if (!sum) return;
-      // Skipped content has no usable header geometry. Its visibility event
-      // invalidates the inventory when the browser renders it again.
+      if (!sum || p.isConnected === false) return;
       if (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true })) return;
-      var width = p.getBoundingClientRect().width;
+      var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
+      var topic = p.closest('section.topic'), head = topic && topic.querySelector(':scope > .tophead');
       var key = sum.innerHTML + '\n' + p.className + '\n' + sum.className.replace(/\bwb-panel-stuck\b/g, '').trim() +
         (tools ? '\n' + tools.innerHTML : '');
       var cached = panelSizeCache.get(p);
-      if (cached && cached.width === width && cached.key === key) return;
-      pending.push({ panel: p, sum: sum, tools: tools, width: width, key: key });
+      inventory.push({ panel: p, sum: sum, tools: tools, start: a.top - origin + scroll,
+        end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 });
+      if (!cached || cached.width !== r.width || cached.key !== key)
+        pending.push({ panel: p, sum: sum, tools: tools, width: r.width, key: key });
     });
+    return { pending: pending, inventory: inventory };
+  }
+  function measurePanels(pending) {
     pending.forEach(function (item) {
       item.probes = [false, true].map(function (compact) {
         var probe = item.panel.cloneNode(false), copy = item.sum.cloneNode(true);
@@ -130,29 +136,18 @@
     sum.classList.remove('wb-panel-stuck');
     if (sum.parentElement) sum.parentElement.style.removeProperty('--wb-stuck-comp');
   }
-  function readPanels() {
-    if (!panelDirty) return;
-    panelDirty = false;
-    var scroll = root ? root.scrollTop : window.scrollY;
-    var origin = root ? root.getBoundingClientRect().top : 0;
-    var panels = Array.prototype.slice.call(host.querySelectorAll(OPEN_PANELS));
-    measurePanels(panels);
-    panelRows = panels.map(function (p) {
-      if (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true })) return null;
-      var sum = headOf(p), tools = toolsOf(p), topic = p.closest('section.topic');
-      var head = topic && topic.querySelector(':scope > .tophead');
-      var sizes = panelSizeCache.get(p) || { comp: 0, compact: 0 };
-      var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
-      return { panel: p, sum: sum, tools: tools, start: a.top - origin + scroll,
-        comp: sizes.comp, compact: sizes.compact, end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
-    }).filter(function (r) { return r && r.sum && r.end > r.start; });
+  function finishPanels(pass) {
+    measurePanels(pass.pending);
+    panelRows = pass.inventory.filter(function (r) {
+      var sizes = panelSizeCache.get(r.panel);
+      if (!sizes || r.panel.isConnected === false || r.end <= r.start) return false;
+      r.comp = sizes.comp; r.compact = sizes.compact;
+      return true;
+    });
     panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
     observeLayoutTargets();
   }
-  function drawPanels() {
-    var publishOffsets = panelDirty;
-    readPanels();
-    var line = (root ? root.scrollTop : window.scrollY) + padTop + inset;
+  function drawPanels(line, publishOffsets, deferred) {
     var lo = 0, hi = panelRows.length;
     while (lo < hi) {
       var mid = (lo + hi) >>> 1;
@@ -164,12 +159,18 @@
     var row = null, next = null;
     while (lo > 0) {
       var candidate = panelRows[--lo];
+      if (candidate.panel.isConnected === false) continue;
       if (panelOpen(candidate.panel) && candidate.start + candidate.comp <= line + candidate.headH &&
           candidate.end > candidate.start + candidate.comp + candidate.compact && candidate.end > line + candidate.headH) {
         row = candidate; next = row.sum; break;
       }
     }
-    panelHeadH = row ? row.compact : 0;
+    // Refresh may clear the inventory while the connected stuck head survives.
+    var keepStuck = deferred && !row && panelStuck && panelStuck.isConnected !== false &&
+      (!host.contains || host.contains(panelStuck)) &&
+      !panelRows.some(function (r) { return r.sum === panelStuck; });
+    if (keepStuck) next = panelStuck;
+    else panelHeadH = row ? row.compact : 0;
     (window.wsWritePhase || function (f) { f(); })(function () {
       if (stopped) return;
       if (publishOffsets) panelRows.forEach(function (r) {
@@ -180,20 +181,42 @@
           put(r.tools, '--wb-topic-head-h', r.headH + 'px');
         }
       });
-      if (next) next.parentElement.style.setProperty('--wb-stuck-comp', row.comp + 'px');
+      if (next && !keepStuck) next.parentElement.style.setProperty('--wb-stuck-comp', row.comp + 'px');
       if (panelStuck !== next) {
         clearPanel(panelStuck);
         if (next) next.classList.add('wb-panel-stuck');
         panelStuck = next;
       }
+      if (panelDirty && !stopped) kick();
     });
   }
   var freeWinKey = "", freeWinChanged = false;
   function run() {
+    var scrollFrame = scrollSeen; scrollSeen = false;
     raf = 0;
     if (stopped) return;
     readInset();
-    drawPanels();
+    var deferred = panelDirty && scrollFrame && deferredFrames < DEFER_FRAMES;
+    var pass = null;
+    if (deferred) deferredFrames++;
+    else if (panelDirty) {
+      deferredFrames = 0;
+      panelDirty = false;
+      pass = readPanels();
+    }
+    var line = (root ? root.scrollTop : window.scrollY) + padTop + inset;
+    var state = readTopics();
+    function finish() {
+      if (stopped) return;
+      if (pass) finishPanels(pass);
+      drawPanels(line, !!pass, deferred);
+      draw(state);
+    }
+    // Probes run after this round's other readers, before sticky writes publish.
+    if (pass && pass.pending.length && window.wsReadPhase) window.wsReadPhase(finish);
+    else finish();
+  }
+  function readTopics() {
     var freeInfo = (host.hasAttribute && host.hasAttribute("data-board-free") && window.WsBoardAnchor && window.WsBoardAnchor.windowInfo) ? window.WsBoardAnchor.windowInfo() : null;
     if (freeInfo && !freeInfo.active) freeInfo = null;
     if (freeInfo) {
@@ -214,7 +237,7 @@
       dirty = false;
       topics = railList;
       var wn = winTopics.length;
-      if (!wn || !railList.length) return draw(null);
+      if (!wn || !railList.length) return null;
       var fvt = viewTop(), fi = -1;
       for (var fk = 0; fk < wn && winRects[fk].top <= fvt + 1; fk++) fi = fk;
       var curLocal = fi >= 0 && winRects[fi].bottom > fvt + 1 ? fi : -1;
@@ -229,13 +252,13 @@
           fbarOff = Math.max(0, Math.round(winRects[0].top - fvt));
         }
       }
-      return draw({
+      return {
         cur: fcur,
         bar: fbar,
         barH: fbar ? fbar.offsetHeight : 0,
         barOff: fbarOff,
         stuck: curLocal >= 0 && winRects[curLocal].top < fvt - 0.5
-      });
+      };
     }
     freeWinKey = "";
     if (dirty) { found = Array.prototype.slice.call(box.querySelectorAll(ITEMS)); dirty = false; fresh = true; }
@@ -244,7 +267,7 @@
     found.forEach(function (t) { var r = t.getBoundingClientRect(); if (r.height) { topics.push(t); rects.push(r); } });
     var n = topics.length;
     // Nothing rendered (the board tab is hidden) or nothing to rail.
-    if (!n) return draw(null);
+    if (!n) return null;
     var vt = viewTop();
     // i is the last topic whose top has reached where its head sticks; it is
     // current while its card still spans that line, and otherwise (the gap
@@ -262,7 +285,7 @@
         barOff = Math.max(0, Math.round(rects[0].top - vt));
       }
     }
-    draw({
+    return {
       cur: cur,
       // The current head sits at the stick line; it is stuck (and casts its
       // shadow) once its card's top has passed that line.
@@ -270,7 +293,7 @@
       barH: bar ? bar.offsetHeight : 0,
       barOff: barOff,
       stuck: cur >= 0 && rects[cur].top < vt - 0.5
-    });
+    };
   }
 
   var drawState = null, drawQueued = false;
@@ -351,7 +374,8 @@
   // Observe only host inputs, not the offset writes below it.
   var mo = window.MutationObserver ? new window.MutationObserver(reflow) : null;
   if (mo) mo.observe(host, { attributes: true, attributeFilter: ["style", "class"] });
-  scroller.addEventListener("scroll", kick, { passive: true });
+  function onScroll() { scrollSeen = true; kick(); }
+  scroller.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("resize", reflow);
   var boardWidth = -1;
   function onResize(entries) {
@@ -440,7 +464,7 @@
     st.host = null;
     st.sessionID = null;
     clearPanel(panelStuck);
-    scroller.removeEventListener("scroll", kick);
+    scroller.removeEventListener("scroll", onScroll);
     window.removeEventListener("resize", reflow);
     if (stuck) stuck.classList.remove("wb-stuck");
     stuck = null;

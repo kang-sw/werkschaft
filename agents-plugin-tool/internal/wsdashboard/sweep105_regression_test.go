@@ -80,6 +80,7 @@ func TestColdDrainSharesAndBoundsProjectMemo(t *testing.T) {
 	register(t, dir, "newcold", project, time.Now().Add(-time.Hour))
 	x.mu.Lock()
 	x.sessions["newcold"] = &indexEntry{pendingHydration: true}
+	x.publishRowsForTest()
 	x.mu.Unlock()
 	x.startHydration([]string{"newcold"})
 	x.Settle()

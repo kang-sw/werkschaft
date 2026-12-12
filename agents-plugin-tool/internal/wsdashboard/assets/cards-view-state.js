@@ -107,9 +107,10 @@
     return seed;
   }
   function viewLive(body) {
-    var content = body && body.firstElementChild;
+    if (!body || body.isConnected === false || body.hidden) return false;
+    var content = body.firstElementChild;
     // The body's box stays visible when its own auto contents are skipped.
-    return !!(body && body.isConnected !== false && body.clientWidth && body.clientHeight &&
+    return !!(body.clientWidth && body.clientHeight &&
       (!body.checkVisibility || (body.checkVisibility({ contentVisibilityAuto: true }) &&
         (!content || content.checkVisibility({ contentVisibilityAuto: true })))));
   }
@@ -119,10 +120,10 @@
   function viewSnapshot() {
     if (!opt || viewTearingDown) return;
     var table = viewTable(false);
-    cards.forEach(function (c) { if (c.k.viewState) viewBoundary(c, table, c.k.viewState(c)); });
+    cards.forEach(function (c) { if (!c._deferredOpen && c.k.viewState) viewBoundary(c, table, c.k.viewState(c)); });
     Object.keys(topics).forEach(function (key) {
       var sec = topics[key].el, body = sec && child(sec, "gal-pbody");
-      if (!viewLive(body) || viewScrollPending.has(body)) return;
+      if (!body || viewScrollPending.has(body) || !viewLive(body)) return;
       if (body.scrollTop || body.scrollLeft) {
         viewWrite(table, "p:t:" + key, { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft });
         body._galleryViewSeen = true;
@@ -145,8 +146,10 @@
     });
     if (teardown === true) viewTearingDown = true;
   }
+  var viewFlushQueued = false;
   function viewMount() {
     viewTearingDown = false;
+    viewFlushQueued = false;
     viewScrollPending.clear(); viewZoomKeys.clear();
     var table = viewTable(false), store = viewStore(), owner = opt, gen = ++viewMountGen;
     function restoreZoom(late) {
@@ -166,15 +169,24 @@
     restoreZoom(false);
     if (store && !store.hydrated()) store.ready().then(function () { restoreZoom(true); });
   }
-  function viewTryBody(body, final) {
-    var state = viewScrollPending.get(body), sec = body.parentNode;
-    if (!state || !viewLive(body) || (sec && (sec.hasAttribute("data-wb-stub") || sec.hasAttribute("data-wb-virtual")))) return;
+  function viewPlanBody(body, final) {
+    var state = viewScrollPending.get(body), sec = body && body.parentNode;
+    if (!state || (sec && sec.hasAttribute && (sec.hasAttribute("data-wb-stub") || sec.hasAttribute("data-wb-virtual"))) || !viewLive(body)) return null;
+    var y = state.scrollTop || 0, x = state.scrollLeft || 0;
     // History admission/frame sizing can leave a live body with no range yet.
-    if (!final && ((state.scrollTop || 0) > body.scrollHeight - body.clientHeight ||
-        (state.scrollLeft || 0) > body.scrollWidth - body.clientWidth)) return;
-    body.scrollTop = state.scrollTop || 0; body.scrollLeft = state.scrollLeft || 0;
+    if (!final && (y > body.scrollHeight - body.clientHeight || x > body.scrollWidth - body.clientWidth)) return null;
+    return { body: body, state: state, y: y, x: x, input: body._galleryViewInput || 0 };
+  }
+  function viewApplyBody(plan) {
+    var body = plan.body;
+    if (body.isConnected === false || viewScrollPending.get(body) !== plan.state || (body._galleryViewInput || 0) !== plan.input) return;
+    body.scrollTop = plan.y; body.scrollLeft = plan.x;
     if (body.scrollTop || body.scrollLeft) body._galleryViewSeen = true;
     viewScrollPending.delete(body);
+  }
+  function viewTryBody(body, final) {
+    var plan = viewPlanBody(body, final);
+    if (plan) viewApplyBody(plan);
   }
   function viewCancel(target) {
     var body = target && target.closest && target.closest(".gal-pbody");
@@ -185,14 +197,14 @@
     }
   }
   // Delegated input capture is installed once, outside the reading hooks.
-  ["pointerdown", "touchstart"].forEach(function (type) {
+  ["pointerdown", "touchstart", "wheel"].forEach(function (type) {
     window.addEventListener(type, function (e) { viewCancel(e.target); }, { capture: true, passive: true });
   });
   function viewFinish(root) {
     var body = root && root.closest && root.closest(".gal-pbody");
     if (body && root._wbFillPending === false && !root._wbHistoryFilling && !(root._wbHistoryPending || []).length && !root.querySelector(".history-gap[data-lazy]")) viewTryBody(body, true);
   }
-  function viewRestoreBody(body, ref) {
+  function viewRestoreBody(body, ref, defer) {
     if (!body) return;
     if (!body._galleryViewRead || body._galleryViewRead.ref !== ref || body._galleryViewRead.gen !== viewMountGen) {
       var read = body._galleryViewRead = { ref: ref, gen: viewMountGen };
@@ -209,9 +221,10 @@
       });
     }
     // Docked stubs replace their body, then decorate/wrap it after hydration.
-    viewTryBody(body);
+    if (!defer) viewTryBody(body);
   }
   function viewResume(c) {
+    if (c._deferredOpen) return;
     if (c._inlineView) restoreInlineView(c);
     if (c.k && c.k.resumeView) c.k.resumeView(c);
     else if (c.kind === "preview" && window.WsPreview) window.WsPreview.resumeView(c);
@@ -223,14 +236,53 @@
     // use viewResume directly and must never synthesize a sizing event.
     if (c.k && !c.k.resumeView && c.k.sized) c.k.sized(c);
   }
-  function viewFlush() {
+  function viewReadBatch() {
+    var bodyPlans = [], stale = [];
     viewScrollPending.forEach(function (state, body) {
-      if (!body.isConnected) { viewScrollPending.delete(body); return; }
-      viewTryBody(body);
+      if (body.isConnected === false) { stale.push(body); return; }
+      var plan = viewPlanBody(body, false);
+      if (plan) bodyPlans.push(plan);
     });
-    cards.forEach(viewResume);
-    var m = galCursor.scope === "global" && globalMounts[galCursor.id];
-    if (m && !m.unavail) viewResume(m.card);
+    stale.forEach(function (body) { viewScrollPending.delete(body); });
+    var prevBatch = typeof scrollBatchStart === "function" ? scrollBatchStart() : null;
+    var cardPlans;
+    try {
+      cards.forEach(viewResume);
+      var m = galCursor.scope === "global" && globalMounts[galCursor.id];
+      if (m && !m.unavail) viewResume(m.card);
+    } finally {
+      cardPlans = typeof scrollBatchEnd === "function" ? scrollBatchEnd(prevBatch) : [];
+    }
+    return { bodyPlans: bodyPlans, cardPlans: cardPlans };
+  }
+  function viewWriteBatch(batch) {
+    batch.bodyPlans.forEach(viewApplyBody);
+    batch.cardPlans.forEach(scrollApply);
+  }
+  function viewFlush() {
+    if (typeof finishVisibleCards === "function") finishVisibleCards();
+    var hasGlobal = galCursor.scope === "global" && globalMounts[galCursor.id] && !globalMounts[galCursor.id].unavail;
+    var hasCards = cards.some(function (c) { return !c._deferredOpen; });
+    if (!viewScrollPending.size && !hasCards && !hasGlobal) return;
+    var phased = (typeof cardsPhasedLayout !== "undefined" && cardsPhasedLayout) ||
+      (typeof window !== "undefined" && (window.swapBoot || window.wsDashboardBooting));
+    if (phased && typeof window !== "undefined" && typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function") {
+      if (viewFlushQueued) return;
+      viewFlushQueued = true;
+      var gen = viewMountGen;
+      window.wsReadPhase(function () {
+        viewFlushQueued = false;
+        if (viewTearingDown || gen !== viewMountGen) return;
+        var batch = viewReadBatch();
+        if (batch.bodyPlans.length || batch.cardPlans.length) {
+          window.wsWritePhase(function () {
+            if (!viewTearingDown && gen === viewMountGen) viewWriteBatch(batch);
+          });
+        }
+      });
+      return;
+    }
+    viewWriteBatch(viewReadBatch());
   }
   function viewRestoreGlobal(card) {
     if (card.kind === "preview" && window.WsPreview) viewRestore(card, viewTable(true));

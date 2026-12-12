@@ -89,5 +89,5 @@ func spliceLargePreviewHTML(f io.ReadSeeker, size int64) (io.ReadSeeker, error) 
 	if idx < 0 {
 		idx = len(tail)
 	}
-	return &previewSplice{file: f, insert: []byte(previewLineageBridgeScript + previewZoomBridgeScript), split: size - int64(len(tail)) + int64(idx), size: size}, nil
+	return &previewSplice{file: f, insert: []byte(previewLineageBridgeScript() + previewZoomBridgeScript), split: size - int64(len(tail)) + int64(idx), size: size}, nil
 }

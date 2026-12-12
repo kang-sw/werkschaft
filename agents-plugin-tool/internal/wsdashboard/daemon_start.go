@@ -237,6 +237,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		holders:                    opts.Holders,
 		boardAuditBackend:          opts.BoardAudit,
 		ephemeralCalls:             opts.EphemeralCalls,
+		claudeImport:               opts.ClaudeImport,
 		accountChangedHook:         opts.AccountChanged,
 		hireNow:                    opts.hireNow,
 		auth:                       localhostAuth{now: opts.authNow},
@@ -268,6 +269,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 			fmt.Fprintf(logw, "dashboard: load account slots: %v\n", err)
 		}
 		d.accountSlots.SetOnChange(d.accountChanged)
+	}
+	if err := d.initClaudeImport(); err != nil {
+		_ = listener.Close()
+		return nil, err
 	}
 	weatherOptions := wsweather.ServiceOptions{}
 	if opts.WeatherOptions != nil {
@@ -489,24 +494,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	}
 	// The runner takes its change hook before the first request can reach
 	// it.
-	if d.agents != nil {
-		if lh, ok := d.agents.(AgentLiveHost); ok {
-			lh.SetLiveHost(d)
-		}
-		if eh, ok := d.agents.(AgentEndpointHost); ok {
-			eh.SetEndpoint(endpointURL(d.endpoint, ""))
-		}
-		if ah, ok := d.agents.(AgentAuditHost); ok {
-			ah.SetAuditSink(d.AuditSink())
-		}
-		d.agentStarting.Store(true)
-		if startup, ok := d.agents.(AgentStartupHost); ok {
-			startup.StartForPublication(d.agentChanged, accepting)
-		} else {
-			d.agents.Start(d.agentChanged)
-		}
-		d.agentStarting.Store(false)
-	}
+	d.startAgents(accepting)
 	if opts.OnAgentsReady != nil {
 		opts.OnAgentsReady(d)
 	}
@@ -696,4 +684,38 @@ func newToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+// startAgents completes held-session ownership recovery before enabling audit
+// dormancy. StartForPublication waits on Runner.rejoined, not on accepting;
+// only fresh process launches wait for publication. Neither start API returns
+// an error, so there is no separate runner-start failure path here.
+func (d *Daemon) startAgents(accepting <-chan struct{}) {
+	_, hasLive := d.agents.(interface{ OwnsLive(string) bool })
+	_, hasParked := d.agents.(interface{ OwnsParked(string) bool })
+	waitForOwnership := hasLive && hasParked
+	if !waitForOwnership {
+		d.auditRunnersKnown()
+	}
+	if d.agents != nil {
+		if lh, ok := d.agents.(AgentLiveHost); ok {
+			lh.SetLiveHost(d)
+		}
+		if eh, ok := d.agents.(AgentEndpointHost); ok {
+			eh.SetEndpoint(endpointURL(d.endpoint, ""))
+		}
+		if ah, ok := d.agents.(AgentAuditHost); ok {
+			ah.SetAuditSink(d.AuditSink())
+		}
+		d.agentStarting.Store(true)
+		if startup, ok := d.agents.(AgentStartupHost); ok {
+			startup.StartForPublication(d.agentChanged, accepting)
+		} else {
+			d.agents.Start(d.agentChanged)
+		}
+		d.agentStarting.Store(false)
+	}
+	if waitForOwnership {
+		d.auditRunnersKnown()
+	}
 }

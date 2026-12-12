@@ -569,7 +569,7 @@ func (s *Server) checkWorktreeLiveExecJobs(target string) error {
 	if len(parts) == 0 {
 		return nil
 	}
-	return fmt.Errorf("worktree.release refuses %s: running exec job(s) have their cwd in this worktree (%s). Nothing was changed. Wait for them to end or stop them with exec.stop, then release again; force: true does not override a running exec job", target, strings.Join(parts, ", "))
+	return fmt.Errorf("worktree.release refuses %s: running exec job(s) have their cwd in this worktree (%s). Nothing was changed. exec.list and exec.stop must be used in each owning conversation; have each owning conversation stop its jobs (for a child-owned job, ask the child), or let them finish, then release again; force: true does not override a running exec job", target, strings.Join(parts, ", "))
 }
 
 // releaseWorktreeAs is releaseWorktree on behalf of caller (nil: no lease
@@ -700,4 +700,36 @@ func (s *Server) inspectWorktreeAcquireOccupancy(ctx context.Context, target str
 		occupants = append(occupants, child.Address)
 	}
 	return occupants, nil
+}
+
+// worktreeIdleCloser is an optional daemon capability, separate from occupancy.
+type worktreeIdleCloser interface {
+	CloseIdleWorktreeChildren(worktree, callerKey string) error
+}
+
+func (s *Server) closeOwnedIdleWorktreeChildren(ctx context.Context, target, key string) error {
+	if closer, ok := s.worktreeChildren.(worktreeIdleCloser); ok {
+		return closer.CloseIdleWorktreeChildren(target, key)
+	}
+	if s.workerForwards() {
+		occ, err := s.worktreeOccupancy(ctx, target)
+		if err != nil {
+			return fmt.Errorf("could not check bound child agents: %w", err)
+		}
+		children := currentBindings(occ.Children)
+		if len(children) == 0 {
+			return nil
+		}
+		var answer struct {
+			ClosedIdle bool `json:"closed_idle"`
+		}
+		if err := s.workerCall(ctx, "worktree.children", map[string]any{"worktree": target, "close_owned_idle": true}, workerForwardTimeout, &answer); err != nil {
+			return err
+		}
+		if !answer.ClosedIdle {
+			return fmt.Errorf("worktree.release refuses: bound children %v; daemon did not acknowledge safe idle closure; update the daemon. Nothing was changed", children)
+		}
+		return nil
+	}
+	return s.checkWorktreeBoundChildren(ctx, target)
 }

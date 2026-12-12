@@ -3,10 +3,25 @@
 ## Verification
 
 - Honor project test strategy and plan annotations (TDD, post-implementation,
-  manual) when present; otherwise run affected build and test commands (from
-  `AGENTS.md` or project manuals), broadening when
-  integration risk or failures warrant it. For docs-only changes, run checks
-  covering the edited docs; report when no applicable suite exists.
+  manual) when present; otherwise:
+
+  - **Iterate narrow:** During edit-debug loops, run only the tightest target
+    covering the change (single test/filter, single file, or typecheck).
+  - **Verify once before handoff:** Run a fast compile/typecheck when available
+    plus focused or short tests covering changed behavior and its contracts.
+    On a bounded leaf, record an explicit reason before running an unfiltered,
+    non-short full package race suite (concurrency or cross-package invariant
+    changes, or an explicit caller request). Leave broader regression checks to
+    integration, review sweeps, or CI.
+  - **Match the surface:** For pure frontend/UI/style/locale/doc changes, run
+    applicable frontend/asset or document checks and only directly affected
+    backend contract tests, if any; do not run unfiltered backend race suites.
+  - **Keep tests independently runnable:** Every new or edited test must run in
+    isolation (single test/file filter) with self-contained setup and no order or
+    shared-state dependence.
+
+  For docs-only changes, run checks covering the edited docs; report when no
+  applicable suite exists.
 - Reuse passing verification evidence only while its covered inputs (code,
   tests, dependencies, build config, generated files) are unchanged. Claim
   "pass" only after verifying each command's exit status, summary, and any

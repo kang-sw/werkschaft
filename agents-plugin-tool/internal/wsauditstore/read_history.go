@@ -56,7 +56,8 @@ func (s *Store) memoReadCoverage(ctx context.Context, info *sessionInfo, entries
 		return nil
 	}
 	_, err := s.call(ctx, job{kind: jobReadHistory, fn: func() {
-		if info.gen.Load() != gen || info.busy.Load() != 0 || s.InventoryRevision() != revision {
+		sessionRev, _ := s.segments.sessionFence(info.dir)
+		if info.gen.Load() != gen || info.busy.Load() != 0 || sessionRev != revision {
 			return
 		}
 		s.mu.Lock()

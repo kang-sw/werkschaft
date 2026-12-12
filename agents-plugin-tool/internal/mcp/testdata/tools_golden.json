@@ -39,7 +39,7 @@
     "name": "doc"
   },
   {
-    "description": "Execute plain ES6+ JS with ws tools (no TypeScript). Use ws.blob(\"KEY\") for raw text. Validates syntax, security, visibility and arguments before execution. Trace appears on request, diagnostics or undefined return.",
+    "description": "Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob(\"KEY\"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2007,6 +2007,13 @@
           "description": "Maximum commits to return. Defaults to 20 and is capped at 100.",
           "type": "integer"
         },
+        "paths": {
+          "description": "Optional path filters appended after --.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "range": {
           "description": "Optional revision range.",
           "type": "string"
@@ -2301,11 +2308,11 @@
     "name": "git.merge"
   },
   {
-    "description": "Workflow-aware commit of explicit paths.",
+    "description": "Commit explicit paths.",
     "inputSchema": {
       "properties": {
         "ai_context": {
-          "description": "AI Context bullets.",
+          "description": "AI Context list.",
           "items": {
             "type": "string"
           },
@@ -2320,7 +2327,7 @@
           "type": "string"
         },
         "followups": {
-          "description": "Root lead only: ownerless work; IDs in order.",
+          "description": "Root lead only; workers omit/report to lead; ownerless work; IDs in order.",
           "items": {
             "properties": {
               "category": {
@@ -2358,7 +2365,7 @@
           "type": "string"
         },
         "paths": {
-          "description": "Only these paths are staged.",
+          "description": "Stage only these paths.",
           "items": {
             "type": "string"
           },
@@ -2376,7 +2383,7 @@
           "type": "string"
         },
         "title": {
-          "description": "Commit title.",
+          "description": "Title.",
           "type": "string"
         },
         "updated_tickets": {
@@ -4280,14 +4287,14 @@
     "name": "playbook.read"
   },
   {
-    "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer also reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
+    "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer with a non-blank context.plan_stem reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
     "inputSchema": {
       "properties": {
         "context": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Optional template and plan inputs, such as plan_stem.",
+          "description": "Optional template inputs. Optional plan_stem reserves a plan only for a top-level lead rendering delegate-implementer with a non-blank value.",
           "type": "object"
         },
         "name": {
@@ -6183,7 +6190,7 @@
     "name": "agent.spawn"
   },
   {
-    "description": "Spawn a child with an in-memory playbook and one session key. Use playbook.render for plan-reserving or sublead playbooks.",
+    "description": "Spawn a child with an in-memory playbook and one session key. Use playbook.render for sublead playbooks.",
     "inputSchema": {
       "properties": {
         "authority": {

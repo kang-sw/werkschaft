@@ -105,7 +105,7 @@ const (
 	workflowManualPlaybookName = "lead-workflow-manual"
 	preferSubagentEnabledValue = "on"
 	// delegateImplementerPlaybookName is the only stem whose render reserves a
-	// write-once plan file, and only for a top-level lead caller: a worker's
+	// write-once plan file with explicit non-blank plan_stem for a top-level lead: a worker's
 	// leaves are governed by its ticket, so a plan per leaf would be noise.
 	delegateImplementerPlaybookName = "delegate-implementer"
 	// planStemContextKey carries the plan stem in the render context. The
@@ -113,9 +113,6 @@ const (
 	// declared template variable and a render that gets no plan never fails
 	// over it.
 	planStemContextKey = "plan_stem"
-	// defaultPlanStem prefixes default plans; random suffixes reduce collisions
-	// across worktrees, where exclusive creation cannot protect plan paths.
-	defaultPlanStem = "delegate"
 	// planPathLinePrefix starts both the plan-path output line (appended after
 	// the prompt path, which callers read as the first line) and the line the
 	// rendered floor ends with.

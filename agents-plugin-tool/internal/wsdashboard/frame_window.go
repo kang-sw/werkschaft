@@ -89,37 +89,13 @@ func windowEntries(rows *keyedRows, n int) (string, bool) {
 	return b.String(), true
 }
 
-// entryWindowStart is the index of the first row the window keeps: n rows
-// from the end, hidden markers (a folded turn's absorbed rows, a suppressed
-// mail wake) not counted. A completed turn's summary stands at its first
-// row (data-turn-key, the key of the turn's closing row), so a turn whose
-// closing row the window keeps keeps its summary too: the window never shows
-// a turn's folded rows without the summary holding them.
+// entryWindowStart keeps the newest n visible rows, excluding suppressed mail wakes.
 func entryWindowStart(rows *keyedRows, n int) int {
 	start, seen := len(rows.order), 0
 	for start > 0 && seen < n {
 		start--
 		if !strings.HasPrefix(rows.rows[rows.order[start]].HTML, "<span hidden ") {
 			seen++
-		}
-	}
-	if start == 0 {
-		return 0
-	}
-	at := make(map[string]int, len(rows.order))
-	for i, key := range rows.order {
-		at[key] = i
-	}
-	for i := start - 1; i >= 0; i-- {
-		row := rows.rows[rows.order[i]].HTML
-		tag, _, _ := strings.Cut(row, ">")
-		_, rest, ok := strings.Cut(tag, ` data-turn-key="`)
-		if !ok {
-			continue
-		}
-		closing, _, _ := strings.Cut(rest, `"`)
-		if j, ok := at[closing]; ok && j >= start {
-			start = i
 		}
 	}
 	return start

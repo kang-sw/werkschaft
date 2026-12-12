@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Locks · 공유 풀 실행 카드</title>
+<style>
+/* Adapted from dashboard-locks.css & dashboard-style.md: borderless Material tonal surfaces, lkHostGroup header, graph row, 46px slot rows, tooltip and collapsible detail panel. */
+:root{color-scheme:dark;--wb-bg:#141518;--wb-card:#1e2024;--wb-muted:#2b2d32;--wb-topic:#2a2d33;--wb-well:#16181c;--wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;--wb-primary:#7aa2ff;--wb-ok:#6cc39a;--wb-warn:#e0a36c;--wb-line:color-mix(in srgb,var(--wb-fg) 16%,transparent);--wb-shadow:0 1px 2px #0008,0 2px 8px #0005;--wb-shadow-hi:0 2px 4px #0009,0 8px 22px #0007;--wb-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font:14px/1.5 system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{margin:0;background:var(--wb-bg);color:var(--wb-fg)}
+main{max-width:1080px;margin:auto;padding:24px}
+button{font:inherit;color:inherit;border:0;cursor:pointer;background:transparent;border-radius:7px;padding:8px 12px;min-height:40px}
+button:hover{background:var(--wb-muted)}
+button:focus-visible{outline:2px solid var(--wb-primary);outline-offset:3px}
+button[aria-pressed=true]{background:#26385e;color:#d2dcf6}
+header,.toolbar,.headmain,.footer,.section-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:20px;margin:0}
+p{margin:0}
+.muted{color:var(--wb-muted-fg)}
+.sample,.chip{font-size:11px;padding:3px 8px;border-radius:99px;background:var(--wb-muted)}
+.sample{color:var(--wb-warn)}
+.intro{margin:6px 0 20px;font-size:12px;color:var(--wb-muted-fg)}
+.toolbar{justify-content:space-between;margin-bottom:14px;gap:14px}
+.scenarios{display:flex;gap:4px;flex-wrap:wrap}
+.scenarios button{font-size:12px}
+.toolbar-hint{font-size:11px;color:var(--wb-muted-fg)}
+.stage{background:#16181d;border-radius:12px;overflow:hidden;padding:14px}
+.section-title{margin:0 0 12px;justify-content:space-between;font-size:12px}
+.section-title strong{font-size:13px}
+.lk-host-group{border-radius:10px;background:var(--wb-card);box-shadow:var(--wb-shadow);overflow:hidden;margin-bottom:12px}
+.lk-host-hd{padding:8px 12px;background:color-mix(in srgb,var(--wb-topic) 85%,var(--wb-card))}
+.headmain{gap:6px 8px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--wb-ok);flex:none}
+.unknown .dot{background:var(--wb-warn)}
+.names{display:flex;gap:6px 10px;flex-wrap:wrap;min-width:0}
+.names strong{font-size:13px;overflow-wrap:anywhere}
+.join{color:var(--wb-muted-fg);font-weight:400}
+.remote{font-size:10px;color:var(--wb-primary);background:#26385e;border-radius:99px;padding:1px 7px}
+.state{font-size:11px;color:var(--wb-muted-fg)}
+.queue{margin-left:auto;font-size:11px;color:var(--wb-warn);background:#3a3029;padding:4px 8px;border-radius:7px}
+.second{margin-top:5px;padding-left:15px}
+.second .names strong{font-size:12px;font-weight:600;color:#c6c9d0}
+.headtitle{font-size:13px}
+.graphrow{display:grid;grid-template-columns:184px minmax(0,1fr);min-height:92px}
+.metrics{padding:10px 12px;font-size:11px;display:grid;gap:5px}
+.metrics span:nth-child(1){color:var(--wb-primary)}
+.metrics span:nth-child(2){color:#b5a3e6}
+.metrics span:nth-child(3){color:var(--wb-warn)}
+.graph{min-width:0;background:#ffffff03;position:relative;display:flex;align-items:center;justify-content:center}
+.graph svg{width:100%;height:80px}
+.graph small{font-size:11px;color:var(--wb-muted-fg)}
+.axis{display:flex;justify-content:space-between;padding:4px 12px 4px 196px;color:var(--wb-muted-fg);font-size:10px;background:var(--wb-well)}
+.slot{display:grid;grid-template-columns:184px minmax(0,1fr);min-height:46px}
+.label{padding:7px 12px;box-shadow:inset 3px 0 0 #7aa2ff55;font-size:11px}
+.label small{display:block;white-space:nowrap;word-break:keep-all;font-size:10px;color:var(--wb-muted-fg)}
+.slot:nth-child(even){background:#ffffff03}
+.track{min-width:0;padding:5px 8px;display:flex;align-items:center}
+.work{display:block;width:100%;min-width:0;min-height:0;border-radius:6px;background:#26385e;padding:4px 9px;font-size:11px;text-align:left;transition:background .12s,box-shadow .12s}
+.work:hover{background:#2d4370}
+.work:focus-visible{outline:2px solid var(--wb-primary);outline-offset:2px}
+.work[aria-expanded=true]{background:#2e4574;box-shadow:inset 0 0 0 1.5px var(--wb-primary);color:var(--wb-fg)}
+.work-id{display:block;font-weight:700;color:var(--wb-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.work-sub{display:block;font-size:10px;color:#c0cdea;overflow-wrap:anywhere}
+.work-sub.is-fallback{color:var(--wb-muted-fg)}
+.idle{font-size:11px;color:var(--wb-muted-fg)}
+.cardfoot{display:flex;gap:8px;flex-wrap:wrap;padding:8px 12px;background:#ffffff03;font-size:11px;color:var(--wb-muted-fg)}
+.detail-hint{padding:8px 12px;border-radius:9px;background:var(--wb-card);color:var(--wb-muted-fg);font-size:11.5px;margin-bottom:4px}
+.detail-panel{border-radius:10px;background:var(--wb-card);box-shadow:var(--wb-shadow),inset 3px 0 0 var(--wb-primary);padding:11px 14px;display:flex;flex-direction:column;gap:10px;margin-bottom:4px}
+.detail-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.detail-st{font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;background:color-mix(in srgb,var(--wb-ok) 18%,transparent);color:var(--wb-ok)}
+.detail-loc{font:700 11.5px/1 var(--wb-mono);padding:4px 8px;border-radius:6px;background:var(--wb-well);color:var(--wb-fg)}
+.detail-prof{font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;background:#26385e;color:#d2dcf6}
+.detail-spacer{flex:1 1 auto}
+.detail-close{min-height:28px;padding:4px 10px;font-size:11px;color:var(--wb-muted-fg);background:color-mix(in srgb,var(--wb-fg) 6%,transparent);border-radius:6px}
+.detail-close:hover{background:var(--wb-muted);color:var(--wb-fg)}
+.detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.detail-card{margin:0;border-radius:8px;background:#25272c;padding:8px 10px;display:grid;gap:7px}
+.detail-field{display:flex;flex-direction:column;gap:2px;min-width:0}
+.detail-field dt{font-size:10.5px;font-weight:700;color:var(--wb-muted-fg)}
+.detail-field dd{margin:0;font-size:12px;color:var(--wb-fg);overflow-wrap:anywhere}
+.detail-mono{font:600 11.5px/1.4 var(--wb-mono)}
+.detail-cmd{display:flex;align-items:flex-start;gap:8px;padding:7px 10px;border-radius:7px;background:var(--wb-well);font:600 11.5px/1.45 var(--wb-mono)}
+.detail-prompt{color:var(--wb-primary);user-select:none}
+.detail-cmd code{min-width:0;overflow-wrap:anywhere;color:var(--wb-fg)}
+.tip{position:fixed;z-index:110;width:300px;max-width:calc(100vw - 24px);padding:9px 11px;border-radius:9px;background:var(--wb-card);color:var(--wb-fg);box-shadow:var(--wb-shadow-hi),inset 0 0 0 1px var(--wb-line);pointer-events:none;display:flex;flex-direction:column;gap:6px;font-size:11px}
+.tip-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700}
+.tip-loc{font:700 11px/1.2 var(--wb-mono)}
+.tip-st{font-size:10px;padding:2px 7px;border-radius:99px;background:color-mix(in srgb,var(--wb-ok) 18%,transparent);color:var(--wb-ok)}
+.tip-tree{display:flex;flex-direction:column;gap:2px;color:var(--wb-muted-fg)}
+.tip-tree .is-lead{color:var(--wb-fg);font-weight:700}
+.tip-row{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.tip-k{font-size:10px;font-weight:700;color:var(--wb-muted-fg)}
+.tip-prof{font:700 10.5px/1.2 var(--wb-mono);padding:2px 7px;border-radius:99px;background:#26385e;color:#d2dcf6}
+.tip-path{padding:4px 6px;border-radius:5px;background:var(--wb-well);font:10px/1.35 var(--wb-mono);color:var(--wb-muted-fg);overflow-wrap:anywhere}
+.tip-meta{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--wb-muted-fg)}
+.footer{padding:10px 2px 0;font-size:11px;justify-content:space-between}
+.capsule{background:var(--wb-card);border-radius:99px;padding:6px 10px}
+.note{font-size:11px;color:var(--wb-muted-fg);margin-top:12px}
+.unknown .label{box-shadow:none}
+.unknown .metrics span{color:var(--wb-muted-fg)}
+[hidden]{display:none!important}
+@media(max-width:600px){main{padding:14px 10px}.stage{padding:10px}.toolbar{display:block}.scenarios{margin-bottom:8px}.scenarios button{padding:7px 8px}.graphrow,.slot{grid-template-columns:110px minmax(0,1fr)}.axis{padding-left:122px}.metrics,.label{padding-left:9px;padding-right:5px}.queue{margin-left:15px}.headmain{gap:6px}.state{margin-left:15px}.graphrow{min-height:92px}.work{padding:5px 7px}.detail-grid{grid-template-columns:1fr}.detail-close{min-height:40px;padding:6px 12px}.footer{align-items:flex-start}.names{column-gap:6px}.second{padding-left:15px}}
+</style>
+</head>
+<body><main>
+<header><h1>Locks</h1><span class="sample">예시 데이터</span><span class="muted" style="font-size:12px">공유 풀 · 실행 사유 및 프로필 상세</span></header>
+<p class="intro">모든 수치, 프로필, 세션 및 작업은 가상 예시입니다. 실제 연결 상태나 가용 용량을 나타내지 않습니다.</p>
+<div class="toolbar"><div class="scenarios" role="group" aria-label="상태 예시"><button type="button" data-state="shared" aria-pressed="true">공유 확인</button><button type="button" data-state="unknown" aria-pressed="false">미확인 · 연결 끊김</button><button type="button" data-state="different" aria-pressed="false">다른 풀 확인</button></div><span class="toolbar-hint">막대 호버·포커스로 요청 프로필 확인 · 클릭해 상세 열기</span></div>
+<section class="stage" aria-label="Locks 타임라인 예시"><div class="section-title"><strong id="scenario-title"></strong><span class="muted">10:24 기준 · 예시</span></div><div id="cards"></div><div id="detail-region"></div><div class="footer" id="footer"></div></section>
+<p class="note" id="note"></p>
+</main>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<script>
+'use strict';
+const profiles=['demo-build','demo-pipelines'];
+let state='shared',selectedId=null,lastTriggerId=null,suppressTipOnFocus=false;
+const JOBS={
+ 'alpha-1':{id:'alpha-1',pool:'pool-alpha',slot:1,profile:profiles[0],status:'실행 중',session:'결제 리드 · feat/cart-tax',tree:['acme-shop','feat/cart-tax','결제 리드'],reason:'장바구니 세금 계산 단위 테스트 실행',context:'acme-shop · packages/cart',worktree:'D:/Sample/acme-shop',startedAt:'10:21:14',elapsed:'02:46',command:'pnpm --filter cart test:unit'},
+ 'alpha-2':{id:'alpha-2',pool:'pool-alpha',slot:2,profile:profiles[1],status:'실행 중',session:'배포 워커 · main',tree:['nova-pipeline','main','배포 워커','e2e-runner'],reason:'',context:'nova-pipeline · scripts/e2e',worktree:'D:/Sample/nova-pipeline',startedAt:'10:22:30',elapsed:'01:30',command:'node scripts/e2e/run-smoke.mjs'},
+ 'beta-1':{id:'beta-1',pool:'pool-beta',slot:1,profile:profiles[1],status:'실행 중',session:'배포 워커 · main',tree:['nova-pipeline','main','배포 워커','e2e-runner'],reason:'',context:'nova-pipeline · scripts/e2e',worktree:'D:/Sample/nova-pipeline',startedAt:'10:22:30',elapsed:'01:30',command:'node scripts/e2e/run-smoke.mjs'}
+};
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const names=items=>`<div class="names">${items.map((n,i)=>`${i?'<span class="join">+</span>':''}<strong>${esc(n)}</strong>`).join('')}</div>`;
+function jobAria(j){
+ const why=j.reason?`사유: ${j.reason}`:`사유 없음, 컨텍스트: ${j.context}`;
+ return `슬롯 #${j.slot} · ${j.session} · ${j.status} · ${why} · 요청 프로필: ${j.profile}`;
+}
+function jobListForState(){
+ if(state==='shared')return[JOBS['alpha-1'],JOBS['alpha-2']];
+ if(state==='different')return[JOBS['alpha-1'],JOBS['beta-1']];
+ return[];
+}
+function card(items,pool,unknown=false,index=0){
+ const shared=items.length===2;
+ const jobs=shared?[JOBS['alpha-1'],JOBS['alpha-2'],null]:[JOBS[index?'beta-1':'alpha-1'],null];
+ const count=shared?'2 / 3':'1 / 2';
+ const head=shared?'<strong class="headtitle">공유 큐</strong>':names(items);
+ return `<article class="lk-host-group ${unknown?'unknown':''}" aria-label="${esc(items.join(' 및 '))} 예시"><div class="lk-host-hd"><div class="headmain"><span class="dot"></span>${head}<span class="remote">원격</span><span class="state">${unknown?(index?'연결 끊김':'풀 식별 미확인'):(shared?'공유 풀 확인':'별도 풀 확인')}</span><span class="queue">대기 ${unknown?'미확인':shared?'1 · 00:42':index?'1 · 00:42':'0'}</span></div>${shared?`<div class="second">${names(items)}</div>`:''}</div>
+ <div class="graphrow"><div class="metrics"><span>CPU ${unknown?'미확인':shared?'46%':index?'28%':'38%'}</span><span>RAM ${unknown?'미확인':shared?'18 / 64 GB':index?'12 / 32 GB':'16 / 64 GB'}</span><span>I/O ${unknown?'미확인':shared?'12 MB/s':index?'4 MB/s':'8 MB/s'}</span></div><div class="graph">${unknown?'<small>수신 데이터 없음</small>':`<svg viewBox="0 0 600 80" preserveAspectRatio="none" role="img" aria-label="CPU, RAM, I/O 예시 추이"><path d="M0 58 L50 48 L100 54 L150 30 L200 38 L250 42 L300 28 L350 36 L400 22 L450 30 L500 32 L550 24 L600 28" fill="none" stroke="#7aa2ff" stroke-width="1.5"/><path d="M0 60 L100 58 L200 59 L300 55 L400 56 L500 53 L600 54" fill="none" stroke="#b5a3e6" stroke-width="1.5"/><path d="M0 72 L100 68 L180 73 L240 52 L280 70 L400 69 L480 60 L520 71 L600 68" fill="none" stroke="#e0a36c" stroke-width="1.5"/></svg>`}</div></div>
+ ${unknown?'<div class="slot"><div class="label">슬롯 미확인</div><div class="track"><span class="idle">실행 · 유휴 여부 미확인</span></div></div>':`<div class="axis"><span>10:20</span><span>10:22</span><span>10:24</span></div>${jobs.map((j,i)=>`<div class="slot"><div class="label">슬롯 #${i+1}${i===0?`<small>${count} 사용</small>`:''}</div><div class="track">${j?`<button type="button" class="work" data-job="${j.id}" aria-label="${esc(jobAria(j))}" aria-expanded="${String(selectedId===j.id)}" aria-controls="detail-panel"><b class="work-id">${esc(j.session)}</b><small class="work-sub${j.reason?'':' is-fallback'}">${esc(j.reason||j.context)}</small></button>`:'<span class="idle">유휴 슬롯</span>'}</div></div>`).join('')}`}
+ <div class="cardfoot"><span>${unknown?'풀 ID 미확인':`풀 ${esc(pool)}`}</span><span>·</span><span>${unknown?'슬롯 · 활동 집계 미확인':(shared?'공유 실행 풀':'독립 실행 풀')}</span></div></article>`;
+}
+function renderDetail(){
+ const box=document.getElementById('detail-region');
+ if(state==='unknown'){box.innerHTML='';return;}
+ const j=selectedId&&jobListForState().find(x=>x.id===selectedId);
+ if(!j){
+  box.innerHTML='<div class="detail-hint" role="status">실행 중인 작업을 선택하면 원래 요청 프로필, 실행 사유, 작업 경로 상세가 열립니다.</div>';
+  return;
+ }
+ box.innerHTML=`<section class="detail-panel" id="detail-panel" aria-label="선택된 작업 상세" aria-live="polite">
+  <div class="detail-hd"><span class="detail-st">${esc(j.status)}</span><span class="detail-loc">${esc(j.pool)} · 슬롯 #${j.slot}</span><span class="detail-prof">요청 프로필: ${esc(j.profile)}</span><span class="detail-spacer"></span><button type="button" class="detail-close" id="detail-close" aria-label="작업 상세 닫기">닫기 · Esc</button></div>
+  <div class="detail-grid">
+   <dl class="detail-card"><div class="detail-field"><dt>세션 식별</dt><dd>${esc(j.tree.join(' › '))}</dd></div><div class="detail-field"><dt>원래 요청 프로필</dt><dd class="detail-mono">${esc(j.profile)}</dd></div><div class="detail-field"><dt>작업 경로</dt><dd class="detail-mono">${esc(j.worktree)}</dd></div></dl>
+   <dl class="detail-card"><div class="detail-field"><dt>실행 사유</dt><dd>${j.reason?esc(j.reason):`<span class="muted">사유 없음 · 컨텍스트 대체 (${esc(j.context)})</span>`}</dd></div><div class="detail-field"><dt>시작 · 경과</dt><dd class="detail-mono">${esc(j.startedAt)} · ${esc(j.elapsed)}</dd></div><div class="detail-field"><dt>컨텍스트</dt><dd>${esc(j.context)}</dd></div></dl>
+  </div>
+  <div class="detail-cmd"><span class="detail-prompt">$</span><code>${esc(j.command)}</code></div>
+ </section>`;
+ document.getElementById('detail-close').addEventListener('click',closeDetail);
+}
+function hideTip(){document.getElementById('tip').hidden=true;}
+function positionTip(el){
+ const tip=document.getElementById('tip');
+ if(tip.hidden||!el)return;
+ const r=el.getBoundingClientRect(),pad=12,w=tip.offsetWidth||300,h=tip.offsetHeight||120;
+ const left=Math.max(pad,Math.min(window.innerWidth-w-pad,r.left+12));
+ let top=r.top-h-8;
+ if(top<pad)top=Math.min(window.innerHeight-h-pad,r.bottom+8);
+ tip.style.left=Math.round(left)+'px';
+ tip.style.top=Math.round(top)+'px';
+}
+function showTip(el){
+ const j=JOBS[el.dataset.job];
+ if(!j)return;
+ const tip=document.getElementById('tip');
+ tip.innerHTML=`<div class="tip-hd"><span class="tip-loc">${esc(j.pool)} · 슬롯 #${j.slot}</span><span class="tip-st">${esc(j.status)}</span></div>
+  <div class="tip-tree">${j.tree.map((s,i)=>`<span class="${i===2?'is-lead':''}" style="padding-left:${i*8}px">${i?'↳ ':''}${esc(s)}</span>`).join('')}</div>
+  <div class="tip-row"><span class="tip-k">요청 프로필</span><span class="tip-prof">${esc(j.profile)}</span></div>
+  <div class="tip-row"><span class="tip-k">${j.reason?'실행 사유':'컨텍스트 (사유 없음)'}</span><span>${esc(j.reason||j.context)}</span></div>
+  <div class="tip-path">${esc(j.worktree)}</div>
+  <div class="tip-meta"><span>시작 ${esc(j.startedAt)} (${esc(j.elapsed)})</span><span>클릭하여 상세 보기</span></div>`;
+ tip.hidden=false;
+ positionTip(el);
+}
+function closeDetail(restoreFocus=true){
+ if(!selectedId)return;
+ const targetId=lastTriggerId||selectedId;
+ selectedId=null;
+ render({scrollDetail:false});
+ if(restoreFocus&&targetId){
+  const btn=document.querySelector(`.work[data-job="${targetId}"]`);
+  if(btn){
+   suppressTipOnFocus=true;
+   btn.focus();
+   suppressTipOnFocus=false;
+  }
+ }
+}
+function selectJob(id){
+ hideTip();
+ if(selectedId===id){closeDetail(false);return;}
+ selectedId=id;
+ lastTriggerId=id;
+ render({scrollDetail:true});
+ const btn=document.querySelector(`.work[data-job="${id}"]`);
+ if(btn&&document.activeElement===document.body){
+  suppressTipOnFocus=true;
+  btn.focus({preventScroll:true});
+  suppressTipOnFocus=false;
+ }
+}
+function bindCards(){
+ document.querySelectorAll('.work[data-job]').forEach(btn=>{
+  btn.addEventListener('mouseenter',()=>showTip(btn));
+  btn.addEventListener('focus',()=>{if(!suppressTipOnFocus&&btn.matches(':focus-visible'))showTip(btn);});
+  btn.addEventListener('mouseleave',hideTip);
+  btn.addEventListener('blur',hideTip);
+  btn.addEventListener('click',()=>selectJob(btn.dataset.job));
+ });
+}
+function render(opts={}){
+ hideTip();
+ document.getElementById('scenario-title').textContent=state==='shared'?'01 · 같은 풀로 확인된 프로필':state==='unknown'?'02 · 동일성 미확인 / 연결 끊김':'03 · 서로 다른 풀로 확인된 프로필';
+ document.getElementById('cards').innerHTML=state==='shared'?card(profiles,'pool-alpha'):profiles.map((p,i)=>card([p],i?'pool-beta':'pool-alpha',state==='unknown',i)).join('');
+ renderDetail();
+ bindCards();
+ document.getElementById('footer').innerHTML=state==='unknown'?'<span class="capsule">원격 · 활동 미확인</span><span class="muted">연결 미확인 1 · 끊김 1</span>':'<span class="capsule">원격 · 실행 2 · 대기 1</span><span class="muted">'+(state==='shared'?'확인된 풀 1개':'확인된 풀 2개 (독립)')+'</span>';
+ document.getElementById('note').textContent=state==='shared'?'같은 풀의 자원·슬롯·작업을 한 번만 집계합니다. 작업 막대에는 세션과 실행 사유(없으면 컨텍스트)를 표시하고, 요청 프로필은 툴팁과 상세 패널에서 확인합니다.':state==='unknown'?'동일 풀이 확인되기 전에는 프로필을 합치지 않습니다. 연결이 끊긴 상태를 유휴로 표시하지 않습니다.':'서로 다른 풀은 자원과 슬롯 대기열을 각각 독립적으로 유지합니다.';
+ document.querySelectorAll('[data-state]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.state===state)));
+ if(opts.scrollDetail){
+  const panel=document.getElementById('detail-panel');
+  if(panel)panel.scrollIntoView({behavior:'smooth',block:'nearest'});
+ }
+}
+document.querySelectorAll('[data-state]').forEach(b=>b.addEventListener('click',()=>{state=b.dataset.state;selectedId=null;lastTriggerId=null;render();}));
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Escape')return;
+ const tip=document.getElementById('tip');
+ if(!tip.hidden){hideTip();return;}
+ if(selectedId)closeDetail(true);
+});
+window.addEventListener('scroll',hideTip,{passive:true});
+render();
+</script>
+</body></html>
