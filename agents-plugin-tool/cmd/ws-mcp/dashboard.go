@@ -83,6 +83,12 @@ func dashboardCommand(args []string) {
 	hashPhase := wsstate.BeginStartupPhase()
 	contentHash, exeInfo := hashExecutableWithStableInfo(exe)
 	hashPhase = hashPhase.Finish()
+	// Capture once before resources/holders are constructed; both kinds launch
+	// retain this captured identity if its pathname is replaced later.
+	holderExecutable := wsholdergo.ExecutableIdentity{Path: exe, Hash: contentHash}
+	if holderExecutable.Path == "" || holderExecutable.Hash == "" {
+		fatal("dashboard", errors.New("cannot capture holder executable identity"))
+	}
 	configPath, _ := wsconfig.GlobalPath(wsconfig.Options{})
 	logw := openDashboardLog(dir)
 	// Dev assets switch on before the daemon serves its first request. The
@@ -218,7 +224,7 @@ func dashboardCommand(args []string) {
 	cron := &cronHost{}
 	alarmsHost := &userAlarmsHost{}
 	meetingsHost := &meetingHost{}
-	holders := newDashboardHolders(dir, logw, execLink)
+	holders := newDashboardHolders(dir, logw, execLink, holderExecutable)
 	// Mail sender labels read the runner and the daemon once each exists.
 	labels := &mailLabels{}
 	// The one provider credential store: the daemon's token route and its
@@ -933,8 +939,8 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 	}
 }
 
-func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *holderhub.Hub {
-	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir})
+func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, executable wsholdergo.ExecutableIdentity) *holderhub.Hub {
+	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir, Executable: executable})
 }
 
 func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
