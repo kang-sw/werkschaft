@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 
@@ -28,8 +27,8 @@ func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
 		return nil, fmt.Errorf("reasoning summary receiver has no daemon ownership")
 	}
 	dir := filepath.Dir(filepath.Dir(ls.dir))
-	if err := ensureHotSession(context.Background(), dir, ls.replyID, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
-		return nil, err
+	if !ls.hasAdmission() {
+		return nil, fmt.Errorf("live attachment admission retired")
 	}
 	unlock, err := wsdashboard.LockRegistration(dir, ls.replyID)
 	if err != nil {
@@ -49,7 +48,7 @@ func (s *Server) lockSummaryOwner(ls *liveSession) (func(), error) {
 
 func (s *Server) publishSummaryOwned(ls *liveSession, snap wslive.Snapshot) {
 	dir := filepath.Dir(filepath.Dir(ls.dir))
-	if err := ensureHotSession(context.Background(), dir, ls.replyID, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
+	if !ls.hasAdmission() {
 		return
 	}
 	unlock, err := wsdashboard.LockRegistration(dir, ls.replyID)
