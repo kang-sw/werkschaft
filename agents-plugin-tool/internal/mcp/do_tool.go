@@ -54,6 +54,27 @@ func blankDoArgument(value any) bool {
 	return ok && strings.TrimSpace(str) == ""
 }
 
+// doFSReadDefaultMaxBytes leaves room below wsdo.MaxReturnBytes for JSON
+// escaping and fs.read's continuation metadata. Direct MCP keeps its 65536
+// byte default; this smaller default applies only when ws/do omits the budget.
+const doFSReadDefaultMaxBytes = 24 << 10
+
+func doFSReadNeedsDefault(value any, present bool) bool {
+	if !present {
+		return true
+	}
+	switch value := value.(type) {
+	case float64:
+		return value <= 0
+	case int:
+		return value <= 0
+	case int64:
+		return value <= 0
+	default:
+		return false
+	}
+}
+
 func doArguments(canonical string, args map[string]any, outerKey string) map[string]any {
 	args = maps.Clone(args)
 	if args == nil {
@@ -64,6 +85,10 @@ func doArguments(canonical string, args map[string]any, outerKey string) map[str
 	}
 	if blankDoArgument(args["format"]) && shouldAutoInjectJSONFormat(canonical) {
 		args["format"] = "json"
+	}
+	_, hasMaxBytes := args["max_bytes"]
+	if canonical == "fs.read" && args["format"] == "json" && doFSReadNeedsDefault(args["max_bytes"], hasMaxBytes) {
+		args["max_bytes"] = doFSReadDefaultMaxBytes
 	}
 	return args
 }
