@@ -793,10 +793,13 @@ func TestRailLayoutRoute(t *testing.T) {
 	if stamp() == before {
 		t.Error("a layout write left the rail's stamp as it was")
 	}
-	ev := waitRegionHolding(t, stream, regionRail, `data-star="1"`)
+	ev := waitRegionHolding(t, stream, regionRail, `data-rid="boardsession" data-asks="" data-squad-leader="1"`)
 	board, live := strings.Index(ev.HTML, `data-rid="boardsession"`), strings.Index(ev.HTML, `data-rid="livesession"`)
 	if board < 0 || live < 0 || board > live || strings.Contains(ev.HTML, "data-layout-empty") {
 		t.Errorf("the rail after the import does not lead with the starred boardsession:\n%s", ev.HTML)
+	}
+	if strings.Contains(ev.HTML, `data-star=`) || strings.Contains(ev.HTML, `class="hstar"`) {
+		t.Errorf("the rail rendered retired favorite markup:\n%s", ev.HTML)
 	}
 	if !strings.Contains(ev.HTML, `data-lgen="`) {
 		t.Error("the rail lacks the layout generation")
@@ -810,13 +813,13 @@ func TestRailLayoutRoute(t *testing.T) {
 	if code != http.StatusOK || !reply.Applied {
 		t.Errorf("a move across the former star boundary = %d %+v", code, reply)
 	}
-	waitRegionHolding(t, stream, regionRail, `data-rid="livesession"`)
+	waitRegionHolding(t, stream, regionRail, `data-rid="livesession" data-asks="" data-busy="1" data-active="1" data-squad-leader="1"`)
 	// A stale client can star again after the fold; unstar below remains a write.
 	code, reply = post(`{"op":"star","rid":"boardsession"}`)
 	if code != http.StatusOK || !reply.Applied {
 		t.Fatalf("legacy re-star = %d %+v", code, reply)
 	}
-	waitRegionHolding(t, stream, regionRail, `data-star="1"`)
+	waitRegionHolding(t, stream, regionRail, `data-rid="boardsession" data-asks="" data-squad-leader="1"`)
 	code, reply = post(`{"op":"star","rid":"nope"}`)
 	if code != http.StatusConflict || reply.Reason != layoutUnknown {
 		t.Errorf("star unknown = %d %+v, want 409 unknown", code, reply)
@@ -830,9 +833,9 @@ func TestRailLayoutRoute(t *testing.T) {
 	if code != http.StatusOK || !reply.Applied {
 		t.Fatalf("unstar = %d %+v", code, reply)
 	}
-	ev = waitRegionHolding(t, stream, regionRail, `data-rid="livesession"`)
-	if strings.Contains(ev.HTML, `data-star="1"`) {
-		t.Error("the rail still shows a star after the unstar")
+	ev = waitRegionHolding(t, stream, regionRail, `data-rid="livesession" data-asks="" data-busy="1" data-active="1" data-squad-leader="1"`)
+	if strings.Contains(ev.HTML, `data-star=`) {
+		t.Error("the rail rendered retired data-star markup")
 	}
 	persistedDoc, _ := reopenLayoutForTest(t, f.d).current()
 	persistedRaw, err := persistedDoc.encode()

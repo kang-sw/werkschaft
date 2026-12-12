@@ -33,7 +33,7 @@ func (w sessionRowWorktrees) ReadRepoWorktrees(string, []Registration) (RepoWork
 
 type sessionRowAgents struct {
 	mu     sync.Mutex
-	create func() (string, error)
+	create func(label string) (string, error)
 }
 
 func (*sessionRowAgents) Start(func(string, string)) {}
@@ -53,9 +53,13 @@ func (a *sessionRowAgents) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		var req struct {
+			Label string `json:"label"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		id, err := a.create()
+		id, err := a.create(strings.TrimSpace(req.Label))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -143,12 +147,18 @@ func TestRailSessionRowBrowser(t *testing.T) {
 		})
 	})
 	n := 0
-	agents.create = func() (string, error) {
+	agents.create = func(label string) (string, error) {
 		n++
 		id := fmt.Sprintf("freshsession%d", n)
-		if err := seed(id, "", "pi", 0, time.Now()); err != nil {
+		if err := seed(id, label, "pi", 0, time.Now()); err != nil {
 			return "", err
 		}
+		if label != "" {
+			if err := d.setSessionLabel(id, label); err != nil {
+				return "", err
+			}
+		}
+		d.Index().RefreshSession(id)
 		d.Index().Refresh()
 		return id, nil
 	}
