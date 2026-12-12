@@ -11,6 +11,7 @@ package wswhiteboard
 // under b.mu and the lock is released between batches.
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"sort"
@@ -102,6 +103,54 @@ func topicClosedAt(doc *TopicDoc) time.Time {
 	return fallback
 }
 
+// topicClosedAtDBLocked finds the close timestamp of a closed topic from SQLite
+// without hydrating the entire board into memory.
+func (b *BoardDB) topicClosedAtDBLocked(topicDir string) (time.Time, error) {
+	rows, err := b.db.Query(`SELECT entry_json FROM entries WHERE topic_dir=? AND entry_json LIKE '%"kind":"system"%' ORDER BY entry_seq DESC`, topicDir)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return time.Time{}, err
+		}
+		var e Entry
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		if e.Kind == EntrySystem && strings.HasPrefix(e.Text, "Topic closed") {
+			if at, err := time.Parse(time.RFC3339Nano, e.At); err == nil {
+				return at, nil
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return time.Time{}, err
+	}
+	// Fallback: latest entry with a parseable timestamp.
+	frows, err := b.db.Query(`SELECT entry_json FROM entries WHERE topic_dir=? ORDER BY entry_seq DESC LIMIT 8`, topicDir)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer frows.Close()
+	for frows.Next() {
+		var raw []byte
+		if err := frows.Scan(&raw); err != nil {
+			return time.Time{}, err
+		}
+		var e Entry
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339Nano, e.At); err == nil {
+			return at, nil
+		}
+	}
+	return time.Time{}, frows.Err()
+}
+
 // mockupVictimsLocked lists, in prune order, the bundles retention removes now:
 // closed topics past MockupClosedMaxAge, then open-topic superseded bundles past
 // MockupSupersededMaxAge, then - only while the board is over its budget - the
@@ -111,40 +160,113 @@ func (b *BoardDB) mockupVictimsLocked(now time.Time) ([]string, error) {
 	if len(b.mockups) == 0 || b.state == nil {
 		return nil, nil
 	}
-	if err := b.ensureFullLocked(); err != nil {
-		return nil, err
-	}
 	var cands []*mockupCandidate
-	for _, key := range folderKeys(b.state) {
-		doc := folderDoc(b.state, key)
-		if doc == nil || b.topicDirs[key] == "" {
-			continue
+	if b.full {
+		for _, key := range folderKeys(b.state) {
+			doc := folderDoc(b.state, key)
+			if doc == nil || b.topicDirs[key] == "" {
+				continue
+			}
+			closed := slices.Contains(b.state.ClosedTopics, key)
+			var closedAt time.Time
+			if closed {
+				closedAt = topicClosedAt(doc)
+			}
+			byPanel := map[string][]*mockupCandidate{}
+			for _, e := range doc.Entries {
+				if e.Kind != EntryPanel || e.Mockup == nil {
+					continue
+				}
+				if _, ok := b.mockups[e.ID]; !ok {
+					continue
+				}
+				at, err := time.Parse(time.RFC3339Nano, e.At)
+				if err != nil {
+					at = now // an unreadable stamp is never old
+				}
+				c := &mockupCandidate{id: e.ID, at: at, closed: closed, closedAt: closedAt, size: b.mockupSizes[e.ID]}
+				byPanel[e.PanelID] = append(byPanel[e.PanelID], c)
+				cands = append(cands, c)
+			}
+			for _, list := range byPanel {
+				// Entry order is append order, so the last one is the newest.
+				for i := range list {
+					list[len(list)-1-i].rank = i
+				}
+			}
 		}
-		closed := slices.Contains(b.state.ClosedTopics, key)
-		var closedAt time.Time
-		if closed {
-			closedAt = topicClosedAt(doc)
+	} else {
+		// Query only the mockup bundle entries (without panel bodies) so idle
+		// mockup GC never hydrates full board history into RAM on cold boards.
+		rows, err := b.db.Query(`SELECT e.entry_json, t.topic_key, e.topic_dir FROM mockup_bundles m JOIN entries e ON e.entry_id=m.entry_id JOIN topics t ON t.topic_dir=e.topic_dir ORDER BY e.entry_seq`)
+		if err != nil {
+			return nil, err
 		}
-		byPanel := map[string][]*mockupCandidate{}
-		for _, e := range doc.Entries {
-			if e.Kind != EntryPanel || e.Mockup == nil {
+		type topicMockupRow struct {
+			entry    Entry
+			topicKey string
+			topicDir string
+		}
+		var fetched []topicMockupRow
+		for rows.Next() {
+			var raw []byte
+			var topicKey, topicDir string
+			if err := rows.Scan(&raw, &topicKey, &topicDir); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			var e Entry
+			if err := json.Unmarshal(raw, &e); err != nil {
+				continue
+			}
+			fetched = append(fetched, topicMockupRow{entry: e, topicKey: topicKey, topicDir: topicDir})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		closedAtCache := map[string]time.Time{}
+		byTopicPanel := map[string]map[string][]*mockupCandidate{}
+		for _, r := range fetched {
+			e := r.entry
+			if e.Kind != EntryPanel || e.Mockup == nil || b.topicDirs[r.topicKey] == "" {
 				continue
 			}
 			if _, ok := b.mockups[e.ID]; !ok {
 				continue
 			}
+			closed := slices.Contains(b.state.ClosedTopics, r.topicKey)
+			var closedAt time.Time
+			if closed {
+				var ok bool
+				if closedAt, ok = closedAtCache[r.topicDir]; !ok {
+					var err error
+					closedAt, err = b.topicClosedAtDBLocked(r.topicDir)
+					if err != nil {
+						return nil, err
+					}
+					closedAtCache[r.topicDir] = closedAt
+				}
+			}
 			at, err := time.Parse(time.RFC3339Nano, e.At)
 			if err != nil {
-				at = now // an unreadable stamp is never old
+				at = now
 			}
 			c := &mockupCandidate{id: e.ID, at: at, closed: closed, closedAt: closedAt, size: b.mockupSizes[e.ID]}
-			byPanel[e.PanelID] = append(byPanel[e.PanelID], c)
+			panels := byTopicPanel[r.topicKey]
+			if panels == nil {
+				panels = map[string][]*mockupCandidate{}
+				byTopicPanel[r.topicKey] = panels
+			}
+			panels[e.PanelID] = append(panels[e.PanelID], c)
 			cands = append(cands, c)
 		}
-		for _, list := range byPanel {
-			// Entry order is append order, so the last one is the newest.
-			for i := range list {
-				list[len(list)-1-i].rank = i
+		for _, panels := range byTopicPanel {
+			for _, list := range panels {
+				for i := range list {
+					list[len(list)-1-i].rank = i
+				}
 			}
 		}
 	}

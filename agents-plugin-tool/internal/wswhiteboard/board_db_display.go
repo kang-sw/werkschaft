@@ -308,21 +308,13 @@ func (b *BoardDB) ensureFullLocked() error {
 	b.warmRangeFactsLocked()
 	// Previously published lookups retain this immutable generation across an
 	// update or archive replacement. The full state already owns these payloads.
-	b.entryIndex = entryTargets(b.state)
 	if b.entryLookup != nil {
-		b.entryLookup.full = b.entryIndex
+		b.entryLookup.state = b.state
 	}
 	return nil
 }
 
-func (b *BoardDB) prepareDisplayLocked(work *State, before, after boardDBRows) *boardDisplayCache {
-	changed := map[string]bool{}
-	for dir, row := range after.Topics {
-		old, ok := before.Topics[dir]
-		if !ok || !reflect.DeepEqual(row, old) {
-			changed[row.Key] = true
-		}
-	}
+func (b *BoardDB) prepareDisplayLocked(work *State, changed map[string]bool) *boardDisplayCache {
 	if b.display == nil {
 		return buildBoardDisplay(work, nil, nil)
 	}

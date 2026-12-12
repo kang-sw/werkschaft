@@ -206,6 +206,7 @@ func (b *BoardDB) TopicAgentRelations() map[string][]TopicAgentLink {
 }
 
 type agentRelationIndex struct {
+	full   bool
 	topics map[string]map[string]string // reply -> topic -> role
 	seen   map[string]map[string]bool   // topic -> transition key
 }
@@ -221,7 +222,7 @@ func (b *BoardDB) agentRelationsLocked() *agentRelationIndex {
 	if b.agentIndex != nil && b.agentIndexRevision == b.generation {
 		return b.agentIndex
 	}
-	index := &agentRelationIndex{topics: map[string]map[string]string{}, seen: map[string]map[string]bool{}}
+	index := &agentRelationIndex{full: b.full, topics: map[string]map[string]string{}, seen: map[string]map[string]bool{}}
 	for _, doc := range b.state.Topics {
 		relations := topicAgentRelations(doc)
 		if !b.full && b.display != nil {
@@ -262,11 +263,30 @@ func (b *BoardDB) RecordAgentLifecycle(a AgentEvent, now time.Time) error {
 	if b.closed {
 		return fmt.Errorf("whiteboard board DB is closed")
 	}
+	// Check resident relations before forcing a full SQLite hydration:
+	// unrelated agents and agents linked only to closed topics touch zero I/O.
+	if len(b.agentRelationsLocked().topics[a.ReplyID]) == 0 {
+		return nil
+	}
+	if !b.full {
+		hasOpen := false
+		for topic := range b.agentRelationsLocked().topics[a.ReplyID] {
+			if !b.state.topicClosed(topic) {
+				hasOpen = true
+				break
+			}
+		}
+		if !hasOpen {
+			return nil
+		}
+	}
 	if err := b.ensureFullLocked(); err != nil {
 		return err
 	}
 	// A partial index contains links only, not lifecycle dedup evidence.
-	b.agentIndex = nil
+	if b.agentIndex != nil && !b.agentIndex.full {
+		b.agentIndex = nil
+	}
 	index := b.agentRelationsLocked()
 	key := agentEventKey(a)
 	var topics []string

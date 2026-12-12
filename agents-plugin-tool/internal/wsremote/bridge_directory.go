@@ -32,6 +32,13 @@ func (b *Bridge) NotifyDirectoryChanged() {
 	b.signalDirectory()
 }
 
+// NotifyTaskCountsChanged invalidates the cached directory snapshot and wakes
+// the debouncer without marking a structural session lifecycle change.
+func (b *Bridge) NotifyTaskCountsChanged() {
+	b.invalidateDirectory()
+	b.signalDirectory()
+}
+
 func (b *Bridge) signalDirectory() {
 	signalBridge(b.directoryWake)
 	if b.mesh != nil {

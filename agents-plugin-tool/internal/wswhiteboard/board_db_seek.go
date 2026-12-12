@@ -14,29 +14,44 @@ const boardEntrySelect = `SELECT e.entry_json,p.body FROM entries e LEFT JOIN pa
 type boardEntryLookup struct {
 	generation int
 	maxID      int
-	full       map[string]EntryTarget
+	state      *State
 	cached     map[string]EntryTarget
 	seen       map[string]bool
 }
 
-func entryTargets(state *State) map[string]EntryTarget {
-	out := map[string]EntryTarget{}
+// findEntryInState locates an immutable entry by its durable eN ID using binary
+// search over each topic's strictly ascending entry sequence.
+func findEntryInState(state *State, id string) (EntryTarget, bool) {
+	if state == nil {
+		return EntryTarget{}, false
+	}
+	seq := folderNumber(id, "e")
+	if seq <= 0 || seq > state.EntrySeq {
+		return EntryTarget{}, false
+	}
 	for _, doc := range state.Topics {
-		for _, e := range doc.Entries {
-			out[e.ID] = EntryTarget{doc.Name, e}
+		n := len(doc.Entries)
+		if n == 0 {
+			continue
+		}
+		if folderNumber(doc.Entries[0].ID, "e") > seq || folderNumber(doc.Entries[n-1].ID, "e") < seq {
+			continue
+		}
+		idx := sort.Search(n, func(i int) bool {
+			return folderNumber(doc.Entries[i].ID, "e") >= seq
+		})
+		if idx < n && doc.Entries[idx].ID == id {
+			return EntryTarget{doc.Name, doc.Entries[idx]}, true
 		}
 	}
-	return out
+	return EntryTarget{}, false
 }
 
 func (b *BoardDB) generationLookupLocked() EntryLookup {
 	if b.entryLookup == nil || b.entryLookup.generation != b.generation {
 		lookup := &boardEntryLookup{generation: b.generation, maxID: b.state.EntrySeq, cached: map[string]EntryTarget{}, seen: map[string]bool{}}
 		if b.full {
-			if b.entryIndex == nil {
-				b.entryIndex = entryTargets(b.state)
-			}
-			lookup.full = b.entryIndex
+			lookup.state = b.state
 		}
 		b.entryLookup = lookup
 	}
@@ -49,8 +64,8 @@ func (b *BoardDB) generationLookupLocked() EntryLookup {
 			if folderNumber(id, "e") > lookup.maxID {
 				continue
 			}
-			if lookup.full != nil {
-				if target, ok := lookup.full[id]; ok {
+			if lookup.state != nil {
+				if target, ok := findEntryInState(lookup.state, id); ok {
 					out[id] = target
 				}
 			} else {
@@ -89,10 +104,7 @@ func (b *BoardDB) LookupEntries(ids []string) map[string]EntryTarget {
 
 func (b *BoardDB) lookupEntryLocked(id string) (EntryTarget, bool, error) {
 	if b.full {
-		if b.entryIndex == nil {
-			b.entryIndex = entryTargets(b.state)
-		}
-		target, ok := b.entryIndex[id]
+		target, ok := findEntryInState(b.state, id)
 		return target, ok, nil
 	}
 	if b.entryLookup != nil && b.entryLookup.generation == b.generation && b.entryLookup.seen[id] {
