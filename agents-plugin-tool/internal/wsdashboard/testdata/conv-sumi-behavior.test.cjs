@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { parse } = require('./conv-live-harness.cjs');
+const { parse, harness, callLi, liveRegionHtml, completedTurn } = require('./conv-live-harness.cjs');
 const asset = n => fs.readFileSync(path.join(__dirname, '../assets/dashboard-' + n + '.js'), 'utf8');
 function inspector() {
   const [convo] = parse('<div id="convo"><div data-entry="r0" data-at="2026-12-12T00:00:00Z"></div><div data-entry="r1" data-at="2026-12-12T00:00:02Z"><li class="au-do-child" data-do-id="r1:do-7"><summary class="au-row" data-call="do-7-1"></summary></li></div><div data-entry="mail" data-at="2026-12-12T00:00:03Z"></div><div data-entry="r2" data-at="2026-12-12T00:00:04Z"><li class="au-do-child" data-do-id="r1:do-7"><summary class="au-row" data-call="do-7-2"></summary></li><li class="au-do-child" data-do-id="other"><summary class="au-row" data-call="do-7-3"></summary></li></div></div>');
@@ -74,4 +74,45 @@ test('synthetic group head does not repaint when Go replaces its live anchor',()
  h.engine.syncEntries([group('r20:do-8')],true);
  assert.equal(h.engine.getState().arrivals.length,2);
  h.engine.destroy();
+});
+
+// Exercise the region dispatcher with the real mutable key cache, merge and
+// live-call graft, then forward its exact roots to the production motion engine.
+for (const mode of ['delta', 'full']) test(`entries region ${mode} forwards fresh rows and suppresses handoff replay`, () => {
+ const h = harness({}), m = motion(), observed = [];
+ const src = asset('conversation');
+ const fn = name => {
+   const start = src.indexOf('  function ' + name + '(');
+   const end = src.indexOf('\n  }\n', start);
+   assert.ok(start >= 0 && end > start, name);
+   return src.slice(start, end + 5);
+ };
+ Object.assign(h.sandbox, {
+   keyedSame: (a,b) => a.join() === b.join(),
+   keyedRowTake: row => parse(row.html)[0],
+   keyedInputNodes: input => h.sandbox.frag('<div class="centries">' + input.order.map(k => input.rows[k].html).join('') + '</div>'),
+   sweepOutImgs(){}, mermaid(){}, math(){}, histReset(){},
+   convMotionSync(name, rows) {
+     assert.equal(name, 'entries'); observed.push(Array.from(rows, n => n.getAttribute('data-entry')));
+     m.engine.syncEntries(rows, true);
+   },
+ });
+ vm.runInNewContext(['gapped', 'gappedKey', 'evictEntries', 'entryRowNode', 'mergeEntriesRegion'].map(fn).join('') + ';globalThis.mergeRegion=mergeEntriesRegion;', h.sandbox);
+ const user = (key, text) => `<div class="msg user" data-sumi="user" data-entry="${key}">${text}</div>`;
+ h.merge(user('r0', 'old'));
+ const live = liveRegionHtml('1', [callLi('handoff')]);
+ h.swapLive(live);
+ const liveCall = h.convlive.querySelector('details.au-call-details');
+ m.engine.syncEntries([h.convlive], false);
+ const rows = {r0: {html:user('r0', 'changed')}, r1: {html:user('r1', 'new')}, r2: {html:completedTurn('r2', '2', [callLi('handoff')])}};
+ const previous = {shell:'old', order:['r0'], rows:{r0:{html:user('r0','old')}}, entrySource:{}};
+ const next = {shell:mode === 'delta' ? 'old' : 'new', order:['r0','r1','r2'], rows, delta:mode === 'delta', entrySource:previous.entrySource};
+ try {
+   h.sandbox.mergeRegion(h.sandbox.region('entries'), next, false, previous);
+   assert.deepEqual(observed, [['r1','r2']], 'changed existing key must not be an arrival');
+   assert.equal(h.box.children[0].textContent, 'changed', 'existing row really was replaced');
+   assert.equal(h.box.querySelector('details.au-call-details'), liveCall, 'handoff graft keeps live call node');
+   // getState().arrivals lists arrival kinds: only r1 (user) plays; the r2 tools handoff must not replay.
+   assert.deepEqual(Array.from(m.engine.getState().arrivals), ['user'], 'handoff must reach engine without replay');
+ } finally { m.engine.destroy(); }
 });
