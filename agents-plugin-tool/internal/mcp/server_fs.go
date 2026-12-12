@@ -140,7 +140,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			}
 		}
 		if !advanced {
-			text, err = fsGrep(grepRoot, path, pattern, glob)
+			text, err = fsGrep(grepRoot, path, pattern, glob, s.toolAllowed(gitSearchTool))
 			break
 		}
 		o := fsGrepOptions{}
@@ -161,7 +161,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 		}
 		if err == nil {
 			o.before, o.after, o.offset, o.limit = values[0], values[1], values[2], values[3]
-			text, err = fsGrepWithOptions(grepRoot, path, pattern, glob, o)
+			text, err = fsGrepWithOptions(grepRoot, path, pattern, glob, o, s.toolAllowed(gitSearchTool))
 		}
 	case "fs.glob":
 		pattern, _ := args["pattern"].(string)
@@ -175,7 +175,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			var limit int
 			limit, err = exactIntegerArgument(args, "limit", 200)
 			if err == nil {
-				text, err = fsGlob(path, pattern, respectIgnore, offset, limit, args["format"] == "json")
+				text, err = fsGlob(path, pattern, respectIgnore, offset, limit, args["format"] == "json", s.toolAllowed(gitSearchTool))
 			}
 		}
 	case "fs.list":
@@ -620,7 +620,7 @@ func fsDisplayPath(root, path string) string {
 // path:line:text with one-based line numbers. A directory walk (fsWalk)
 // skips .git directories, symlinked directories and binary files, and
 // stops at the scan caps: entries visited, files opened, bytes read.
-func fsGrep(root, path, pattern, glob string) (string, error) {
+func fsGrep(root, path, pattern, glob string, allowGitSearch ...bool) (string, error) {
 	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
@@ -750,7 +750,7 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 		}
 	}
 	if walk.stop != "" {
-		stop = walk.grepNotice(path, true)
+		stop = walk.grepNotice(path, true, len(allowGitSearch) > 0 && allowGitSearch[0])
 	}
 	if matches == 0 && walk.stop != "" {
 		out.b.WriteString("no matches before the scan stopped.\n")
@@ -1062,7 +1062,7 @@ type fsGlobEntry struct {
 	Mtime     string `json:"mtime,omitempty"`
 }
 
-func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFormat bool) (string, error) {
+func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFormat bool, allowGitSearch ...bool) (string, error) {
 	if pattern == "" {
 		return "", errors.New("pattern is required")
 	}
@@ -1152,7 +1152,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		result.ScanStopped = true
 		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
 		result.ScanStats = &fsGrepScanStats{walk.bytes, walk.files, walk.entries, walk.reason}
-		result.Notes = []string{walk.grepNotice(path, respectIgnore)}
+		result.Notes = []string{walk.grepNotice(path, respectIgnore, len(allowGitSearch) > 0 && allowGitSearch[0])}
 	}
 	if end < len(entries) {
 		next := end
@@ -1181,7 +1181,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 		fmt.Fprintf(&out.b, "[truncated: continue with offset=%d]\n", start+shown)
 	}
 	if capped {
-		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.grepNotice(path, respectIgnore))
+		fmt.Fprintf(&out.b, "[truncated: %s; narrow the path or pattern]\n", walk.grepNotice(path, respectIgnore, len(allowGitSearch) > 0 && allowGitSearch[0]))
 	}
 	return out.b.String(), nil
 }
@@ -1219,7 +1219,7 @@ type fsGrepResult struct {
 	ScanStats    *fsGrepScanStats `json:"scan_stats,omitempty"`
 }
 
-func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (string, error) {
+func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowGitSearch ...bool) (string, error) {
 	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
@@ -1435,7 +1435,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 		result.ScanStopped = true
 		result.ScanFrontier = fsScanFrontier(path, walk.frontier)
 		result.ScanStats = &fsGrepScanStats{walk.bytes, walk.files, walk.entries, walk.reason}
-		result.Notes = append(result.Notes, walk.grepNotice(path, o.respectIgnore))
+		result.Notes = append(result.Notes, walk.grepNotice(path, o.respectIgnore, len(allowGitSearch) > 0 && allowGitSearch[0]))
 	}
 	if skippedBinary > 0 {
 		result.Notes = append(result.Notes, fmt.Sprintf("%d binary files skipped", skippedBinary))
