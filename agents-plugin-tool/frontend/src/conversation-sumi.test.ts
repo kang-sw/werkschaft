@@ -187,3 +187,29 @@ test("split settlement suppresses only previously streamed segments", () => {
   assert.equal(h.counts().glides, 2);
   h.engine.destroy();
 });
+
+for (const boot of [false, true]) test(`history seed preserves pending handoff (boot: ${boot})`, () => {
+  const h = scene();
+  const { parse } = createRequire(import.meta.url)("../../internal/wsdashboard/testdata/conv-live-harness.cjs");
+  let reveals = 0;
+  const row = (html: string) => {
+    const [r] = parse(html);
+    r.isRoot = true;
+    r.animate = () => { reveals++; return { cancel() {} }; };
+    return r;
+  };
+  const live = row('<div class="msg fromlead" data-live-seg="0" data-live-start="50"><div data-live-h="A">A</div></div>');
+  h.engine.syncEntries([live], !boot);
+  assert.equal(reveals, boot ? 0 : 1);
+  const glides = h.counts().glides;
+  const oldUser = row('<div class="msg user" data-entry="old-user">older turn</div>');
+  const oldReply = row('<div class="msg fromlead" data-entry="old-reply" data-reply-seg="0" data-reply-h="older">older reply</div>');
+  h.engine.syncEntries([oldUser, oldReply, live], false);
+  h.engine.syncEntries([row('<div class="msg fromlead" data-entry="r50" data-reply-seg="0" data-reply-h="AB">AB</div>')], true);
+  assert.equal(reveals, boot ? 0 : 1);
+  assert.equal(h.counts().glides - glides, 0);
+  h.engine.syncEntries([row('<div class="msg fromlead" data-entry="r51" data-reply-seg="0" data-reply-h="next">next turn</div>')], true);
+  assert.equal(reveals, boot ? 1 : 2);
+  assert.equal(h.counts().glides - glides, 1);
+  h.engine.destroy();
+});

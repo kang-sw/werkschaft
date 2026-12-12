@@ -141,3 +141,19 @@ test('split settlement animates the new segment only',()=>{
  assert.deepEqual(h.counts(),{glides:2,reveals:1});
  h.engine.destroy();
 });
+
+for(const boot of [false,true]) test(`history seed preserves pending handoff (boot: ${boot})`,()=>{
+ const h=motion();
+ const live=h.row('<div class="msg fromlead" data-live-seg="0" data-live-start="50"><div data-live-h="A">A</div></div>');
+ h.engine.syncEntries([live],!boot);
+ const initial=boot?0:1;
+ assert.deepEqual(h.counts(),{glides:initial,reveals:initial});
+ const oldUser=h.row('<div class="msg user" data-entry="old-user">older turn</div>');
+ const oldReply=h.row('<div class="msg fromlead" data-entry="old-reply" data-reply-seg="0" data-reply-h="older">older reply</div>');
+ h.engine.syncEntries([oldUser,oldReply,live],false);
+ h.engine.syncEntries([h.row('<div class="msg fromlead" data-entry="r50" data-reply-seg="0" data-reply-h="AB">AB</div>')],true);
+ assert.deepEqual(h.counts(),{glides:initial,reveals:initial},'history and settlement add no reveal or glide');
+ h.engine.syncEntries([h.row('<div class="msg fromlead" data-entry="r51" data-reply-seg="0" data-reply-h="next">next turn</div>')],true);
+ assert.deepEqual(h.counts(),{glides:initial+1,reveals:initial+1},'next standalone reply animates');
+ h.engine.destroy();
+});

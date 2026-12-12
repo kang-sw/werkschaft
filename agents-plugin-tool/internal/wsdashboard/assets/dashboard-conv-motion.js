@@ -801,7 +801,7 @@
       // mount and remember recent identities even while motion is disabled.
       var seen = new Map(), liveNodes = new WeakSet(), streamSegments = new Set(), streamStart = "", settledSegments = new Set(), settledEntry = "";
       var rowSelector = ".wbupdate, .msg.user, .msg.fromlead, .mailline, .mail-notification, summary.au-row, .au-do-head, .au-hid.au-kind-subagent";
-      function queueEntry(row, play) {
+      function queueEntry(row, play, fresh) {
         var call = row.getAttribute("data-call");
         var data = row.getAttribute("data-sumi");
         var entry = row.closest && row.closest("[data-entry]");
@@ -822,13 +822,15 @@
         // Content can change on finalization without a matching live snapshot.
         // Keep observed segment indexes through an empty live tick, then bind
         // them to exactly one finalized entry (including all its split rows).
+        // History scans seed identities only; only fresh deliveries may settle
+        // or abandon the handoff, even when motion itself is disabled.
         if (row.hasAttribute("data-live-seg")) {
           var start = row.getAttribute("data-live-start");
           if (start && start !== streamStart) { streamSegments.clear(); streamStart = start; }
           var liveSegment = row.getAttribute("data-live-seg");
           key = "live:" + streamStart + ":" + liveSegment;
           if (!seen.has(key)) streamSegments.add(liveSegment);
-        } else if (row.hasAttribute("data-reply-h") && !seen.has(key)) {
+        } else if (fresh && row.hasAttribute("data-reply-h") && !seen.has(key)) {
           var replyEntry = entry && entry.getAttribute("data-entry");
           if (streamSegments.size && replyEntry !== settledEntry) {
             settledEntry = replyEntry;
@@ -837,7 +839,7 @@
           }
           if (replyEntry && replyEntry === settledEntry &&
               settledSegments.has(row.getAttribute("data-reply-seg"))) play = false;
-        } else if (row.matches(".msg.user") && !seen.has(key)) {
+        } else if (fresh && row.matches(".msg.user") && !seen.has(key)) {
           // A new turn cannot inherit an abandoned streaming handoff.
           streamSegments.clear();
         }
@@ -887,8 +889,8 @@
           (typeof ConvoScroll === "undefined" || ConvoScroll.following());
         roots.forEach(function (root) {
           if (!root || !root.querySelectorAll) return;
-          if (root.matches && root.matches(rowSelector)) queueEntry(root, play);
-          root.querySelectorAll(rowSelector).forEach(function (row) { queueEntry(row, play); });
+          if (root.matches && root.matches(rowSelector)) queueEntry(root, play, animate);
+          root.querySelectorAll(rowSelector).forEach(function (row) { queueEntry(row, play, animate); });
         });
         if (state.arrivals.length) {
           if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
