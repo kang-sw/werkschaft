@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -733,6 +734,18 @@ func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
 				resp := runDo(t, live, key, "return ws."+name+"({});")
 				if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "read-only ws/do calls require ChildSafeWSTools") {
 					t.Fatalf("%s runtime enforcement: %s", name, doResponseText(resp))
+				}
+			}
+			// Mailbox is child-safe; advertised canonical and flattened paths must
+			// both pass static validation without sending any message.
+			if !visible["mailbox.send"] {
+				t.Fatal("read-only worker lost child-safe mailbox.send")
+			}
+			for _, name := range []string{"mailbox.send", "mailbox_send"} {
+				resp := live.preDispatchCheck(context.Background(), doRequest(nil, name,
+					doArguments("mailbox.send", map[string]any{"to": "id:test", "content": "test"}, key), nil))
+				if responseIsError(resp) {
+					t.Fatalf("%s preflight: %s", name, doResponseText(resp))
 				}
 			}
 			// The safe spawn wrapper remains usable on forwarding connections;
