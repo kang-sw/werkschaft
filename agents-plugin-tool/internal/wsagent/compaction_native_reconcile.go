@@ -15,17 +15,23 @@ func (c *conv) reconcileNativeAutoCompaction() {
 		req = &compactRequest{
 			selfQueued: c.turn, resume: c.turn || c.compactResume,
 			internal: c.compactInternalTurn, auto: true, rotate: true,
-			triggerPath: "native_auto_reconcile",
+			triggerPath: "native_auto_reconcile", reconcileOwnsResume: true,
 		}
 		c.compactPending = req
 	} else {
 		req.selfQueued = req.selfQueued || c.turn
+		if !req.resume && c.turn {
+			req.reconcileOwnsResume = true
+		}
 		req.resume = req.resume || c.turn
 	}
 	req.nativeReconcile = true
 	if c.compactStage1Active {
 		req.resume = c.compactStage1Resume
 		req.internal = c.compactStage1Internal
+		if c.compactStage1Resume {
+			req.reconcileOwnsResume = false
+		}
 	}
 	c.armCompactBoundary(req.selfQueued)
 	c.publishCompaction(false)
@@ -39,11 +45,11 @@ func (c *conv) reconcileNativeAutoCompaction() {
 	}
 }
 
-// Only an accepted tool-boundary cut owns a continuation. Natural completion,
-// unrelated interruption, or failure settles the work before rotating idle.
+// A continuation added by native recovery needs an accepted tool-boundary cut.
+// Preserve continuation intent already supplied by a caller or Stage 1.
 func (c *conv) settleNativeReconcile(cut, quiet bool) {
 	req := c.compactPending
-	if quiet || c.replaying || req == nil || !req.nativeReconcile || cut {
+	if quiet || c.replaying || req == nil || !req.nativeReconcile || !req.reconcileOwnsResume || cut {
 		return
 	}
 	req.resume = false

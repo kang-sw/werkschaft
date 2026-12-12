@@ -610,11 +610,12 @@ func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *
 			Dir:    t.TempDir(),
 			Backends: map[string]BackendRegistration{
 				BackendClaude: {
-					Backend:          backend,
-					NativeCompaction: fixtureCompaction(),
+					Backend: backend,
 				},
 			},
-			Keys:     &spyRevisionKeyStore{},
+			// Compaction resolves its configured mode through the session root;
+			// the revision spy deliberately reports a nonexistent root.
+			Keys:     &fakeKeys{},
 			LeadKeys: &fakeLeadKeys{},
 			Holders:  newFakeHolders(t),
 			RestoreBundle: func(_, _, wsKey string, cause RestoreCause, _ []AgentChild) (string, error) {
@@ -647,6 +648,9 @@ func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *
 			compactResume: true,
 			compactNote:   "<ws-restore>resumed</ws-restore>",
 			ambient:       ambientBlock(WorkflowLanguageInstruction("Korean")),
+		}
+		if c.leadCompactionMode(c.record()) != wsconfig.CompactionModeNative || c.wsManagedCompaction() {
+			t.Fatal("in-place resume fixture must resolve native compaction mode")
 		}
 		c.passive.putAdvisory(0, whiteboardOnlyAdvisory, 1, true)
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})

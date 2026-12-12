@@ -209,6 +209,43 @@ func TestWSNativeAutoCompactionCoalescesWithPendingCompaction(t *testing.T) {
 	}
 }
 
+func TestWSNativeAutoCompactionCoalescedExplicitResumeSurvivesNaturalTurnEnd(t *testing.T) {
+	r, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	old := b.latest()
+	resume := true
+	if res := r.Compact(c.record().WSKey, "", &resume); res.Status != "queued" {
+		t.Fatal(res)
+	}
+	c.do(func() {
+		req := c.compactPending
+		nativeAutoCompact(c)
+		if c.compactPending != req || !req.resume || req.reconcileOwnsResume || !c.compactHoldsReport() {
+			t.Errorf("reconcile took ownership of caller continuation: req=%+v", req)
+		}
+	})
+	nativeAutoNoOldRestore(t, c, old)
+	c.do(func() {
+		c.reply = "pre-rotation result"
+		// No tool boundary was cut: caller intent must survive natural end.
+		c.handle(Event{TurnEnd: true})
+	})
+	first := assertRotationLaunch(t, b, c, old, true)
+	if !strings.Contains(first, "Continue the work that was pending.") {
+		t.Fatalf("explicit continuation lost at natural end: %s", first)
+	}
+	c.do(func() {
+		if !c.turn || !c.rec.TurnOpen || len(got.list()) != 0 {
+			t.Errorf("parent report escaped before explicit continuation: turn=%v record=%+v reports=%+v", c.turn, c.rec, got.list())
+		}
+		c.reply = "explicit continuation settled"
+		c.handle(Event{TurnEnd: true})
+	})
+	nativeAutoReport(t, got, "explicit continuation settled", TurnDone)
+	if starts, _, _ := b.snapshot(); len(starts) != 2 {
+		t.Fatalf("explicit resume rotated more than once: starts=%d", len(starts))
+	}
+}
+
 type nativeAutoSteerProc struct {
 	*wsCompactProc
 	steers []string // Only accessed on the conversation loop.
@@ -323,8 +360,9 @@ func TestWSNativeAutoCompactionIdleRotatesBeforeNextInput(t *testing.T) {
 }
 
 func TestWSNativeAutoCompactionLeadStage1Reconciles(t *testing.T) {
-	for _, resume := range []bool{false, true} {
-		t.Run(fmt.Sprintf("resume=%v", resume), func(t *testing.T) {
+	for _, tc := range []struct{ resume, natural bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("resume=%v/natural=%v", tc.resume, tc.natural), func(t *testing.T) {
+			resume := tc.resume
 			r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendCodex, wsconfig.CompactionModeWS,
 				func(string, string, string, RestoreCause, []AgentChild) (string, error) {
 					return `<ws-restore cause="compaction">lead recovery</ws-restore>`, nil
@@ -349,8 +387,12 @@ func TestWSNativeAutoCompactionLeadStage1Reconciles(t *testing.T) {
 				if c.compactPending != req || req.resume != resume || !req.selfQueued || !req.stage1 || req.triggerPath != "kept-trigger" || c.compactStage1Active || c.compactNote != "" {
 					t.Errorf("Stage 1 intent was not preserved: req=%+v active=%v note=%q", req, c.compactStage1Active, c.compactNote)
 				}
-				nativeAutoBoundary(c)
-				c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted})
+				if tc.natural {
+					c.handle(Event{TurnEnd: true})
+				} else {
+					nativeAutoBoundary(c)
+					c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted})
+				}
 			})
 			wstestutil.Wait(t, "lead rotation", func() (bool, string) {
 				starts, _, _ := b.snapshot()

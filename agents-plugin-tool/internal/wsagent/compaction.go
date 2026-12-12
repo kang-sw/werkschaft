@@ -194,23 +194,24 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 }
 
 type compactRequest struct {
-	selfQueued         bool
-	resume             bool
-	internal           bool
-	auto               bool
-	crossing           bool
-	stage1             bool
-	forceRotate        bool
-	promptRefresh      bool
-	fromNativeNoShrink bool
-	nativeReconcile    bool
-	triggerPath        string
-	err                error
-	lead               *wscompact.LeadDraft
-	rotate             bool
-	target             *harnessTarget
-	slotOverrideRev    uint64
-	targetSlotID       string
+	selfQueued          bool
+	resume              bool
+	internal            bool
+	auto                bool
+	crossing            bool
+	stage1              bool
+	forceRotate         bool
+	promptRefresh       bool
+	fromNativeNoShrink  bool
+	nativeReconcile     bool
+	reconcileOwnsResume bool
+	triggerPath         string
+	err                 error
+	lead                *wscompact.LeadDraft
+	rotate              bool
+	target              *harnessTarget
+	slotOverrideRev     uint64
+	targetSlotID        string
 }
 
 // nativeCompactFallback tracks a summary-less ws-mode compaction that tried
