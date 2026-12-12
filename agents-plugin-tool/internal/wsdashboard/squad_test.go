@@ -22,7 +22,11 @@ import (
 func squadFixture(t *testing.T) (*Daemon, *time.Time) {
 	t.Helper()
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	// Synthetic election fixtures have no real checkouts. Observer tests opt in
+	// explicitly, avoiding background probes in unrelated operation counters.
 	d := &Daemon{}
+	d.hotfix.closed = true
+	t.Cleanup(d.hotfix.close)
 	d.index = &Index{opts: IndexOptions{Now: func() time.Time { return now }}, sessions: map[string]*indexEntry{}}
 	d.layout = &railLayoutStore{doc: emptyLayout()}
 	return d, &now

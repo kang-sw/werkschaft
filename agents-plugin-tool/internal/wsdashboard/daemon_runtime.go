@@ -374,6 +374,7 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		close(d.stop)
+		d.hotfix.close()
 		d.closeClaudeImport()
 		d.tierBadges.close()
 		d.hudTiers.close()

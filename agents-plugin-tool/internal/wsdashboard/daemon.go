@@ -724,6 +724,7 @@ type Daemon struct {
 	rail       *railLister
 	railMsgs   *railMessages
 	railInputs railInputCache
+	hotfix     squadHotfixState
 	squad      squadState // the Squad Leader projection (squad.go)
 	// workspaces holds the stored workspaces, nil without them
 	// (workspaces.go); wsAdmission holds rejected unregistered workspaces

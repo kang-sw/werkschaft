@@ -65,8 +65,9 @@ type squadState struct {
 // reply id, and the earliest instant a non-hosted member's liveness lapses
 // (zero when none), after which the next read rebuilds.
 type squadSnapshot struct {
-	views    map[string]SquadView
-	deadline int64 // unix nanoseconds; 0 = none
+	worktrees map[string]string
+	views     map[string]SquadView
+	deadline  int64 // unix nanoseconds; 0 = none
 	// Election work counters exclude the linear membership/facts pass.
 	electionCandidates, electionOrderEntries int
 }
@@ -168,6 +169,7 @@ func (d *Daemon) squadSnapshot() *squadSnapshot {
 	snap, wanted, unresolved := d.buildSquad(now)
 	d.squad.snap.Store(snap)
 	d.squad.mu.Unlock()
+	d.reconcileSquadHotfix(snap)
 	// Callbacks may invoke the hook: no projection lock may be held here.
 	if d.rail != nil {
 		d.rail.squadLists(wanted, unresolved)
@@ -176,7 +178,7 @@ func (d *Daemon) squadSnapshot() *squadSnapshot {
 }
 
 func (d *Daemon) buildSquad(now time.Time) (*squadSnapshot, map[string][]Registration, []Registration) {
-	snap := &squadSnapshot{views: map[string]SquadView{}}
+	snap := &squadSnapshot{views: map[string]SquadView{}, worktrees: map[string]string{}}
 	wanted := map[string][]Registration{}
 	var unresolved []Registration
 	if d.index == nil {
@@ -307,6 +309,8 @@ func (d *Daemon) buildSquad(now time.Time) (*squadSnapshot, map[string][]Registr
 		}
 		m := members[leader]
 		v := SquadView{WorktreeKey: admissionPathKey(m.path), Worktree: filepath.Base(m.path), LeaderID: leader, LeaderLabel: m.in.Session.Label}
+		snap.worktrees[v.WorktreeKey] = m.path
+		v.HotfixOrig = d.hotfix.orig(v.WorktreeKey)
 		for id := range eligible {
 			snap.views[id] = v
 		}
