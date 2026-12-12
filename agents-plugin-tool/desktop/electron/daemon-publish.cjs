@@ -34,46 +34,16 @@ async function acquirePublisher(bin, { timers, now, deadline, io = fs }) {
   }
 }
 
-function cleanupAsides(bin, log, io = fs) {
-  for (const entry of io.readdirSync(bin, { withFileTypes: true })) {
-    if (!entry.isFile() || !/^ws-mcp-dashboard\.exe\.ws-mcp-dashboard\..+\.tmp\.old$/.test(entry.name)) continue;
-    try { io.unlinkSync(path.join(bin, entry.name)); }
-    catch (error) { log('dashboard: retained executable aside ' + path.join(bin, entry.name) + ': ' + error.message); }
-  }
-}
-
-// Files are executable blobs, not a state store. Publication is startup-only.
-function selectWindowsBinary(candidate, bin, identity, log = () => {}, io = fs) {
-  const sum = candidate.binarySha256.toLowerCase();
+// Selection is read-only even when discovery reported no daemon. Only the Go
+// starter can join launcher-start.lock and arbitrate against a late winner.
+// The caller holds publisher ownership through canonical image verification;
+// a missing/differing canonical instead uses the immutable package starter.
+function selectWindowsBinary(candidate, bin) {
   const canonical = path.join(bin, 'ws-mcp-dashboard.exe');
-  let existing = null;
-  try { existing = hashFile(canonical); } catch {}
-  if (existing === sum) return canonical;
-  // Only the live-daemon upgrade case retains a transient runtime-package
-  // starter. Go arbitrates before publishing; a losing build never publishes.
-  if (existing && identity !== null && identity !== undefined) return candidate.binary;
-  cleanupAsides(bin, log, io);
-  const temp = path.join(bin, 'ws-mcp-dashboard.' + crypto.randomBytes(12).toString('hex') + '.tmp');
-  const aside = canonical + '.' + path.basename(temp) + '.old';
-  let moved = false;
   try {
-    io.copyFileSync(candidate.binary, temp, fs.constants.COPYFILE_EXCL);
-    if (hashFile(temp) !== sum) throw new Error('Canonical executable source hash mismatch');
-    try { io.renameSync(canonical, aside); moved = true; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-    try { io.renameSync(temp, canonical); }
-    catch (error) {
-      if (moved) {
-        try { io.renameSync(aside, canonical); }
-        catch (rollback) { throw new AggregateError([error, rollback], 'Canonical publish and rollback failed'); }
-      }
-      throw error;
-    }
-  } finally {
-    try { io.unlinkSync(temp); } catch (error) { if (error.code !== 'ENOENT') log('dashboard: retained executable temp ' + temp + ': ' + error.message); }
-  }
-  cleanupAsides(bin, log, io);
-  return canonical;
+    if (hashFile(canonical) === candidate.binarySha256.toLowerCase()) return canonical;
+  } catch {}
+  return candidate.binary;
 }
 
 module.exports = { EXLOCK, hashFile, acquirePublisher, selectWindowsBinary };

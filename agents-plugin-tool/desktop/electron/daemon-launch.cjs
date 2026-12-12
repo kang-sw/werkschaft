@@ -82,12 +82,13 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
       let expectedHash;
       if (platform === 'win32') {
         const bin = path.join(cache, 'dashboard', 'bin');
-        // Electron cannot take Python/Go's byte-range launcher-start.lock.
-        // The Go child's JoinStarterLock owns it through the handoff. Never
-        // publish over a live differing build here; let Go arbitrate instead.
+        // Reuse only equal canonical bytes under identity binding. Never
+        // publish based on discovery's stale absence/predecessor evidence:
+        // a package starter joins launcher-start.lock and lets Go arbitrate
+        // before acquiring publisher ownership and publishing a winner.
         releasePublisher = await acquirePublisher(bin, { timers, now, deadline });
         expectedHash = (candidate.binarySha256 || hashFile(candidate.binary)).toLowerCase();
-        binary = selectWindowsBinary({ ...candidate, binarySha256: expectedHash }, bin, identity, log);
+        binary = selectWindowsBinary({ ...candidate, binarySha256: expectedHash }, bin);
         if (binary === candidate.binary) releasePublisher();
       }
       if (now() >= deadline) throw new Error('Daemon starter launch deadline exceeded');

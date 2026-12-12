@@ -29,43 +29,25 @@ function child() {
   return c;
 }
 
-test('publication selects equal, missing, differing offline and differing live builds', t => {
+test('selection never publishes missing, corrupt or differing canonical bytes, regardless of stale identity', t => {
   const f = fixture(t);
+  const before = fs.readdirSync(f.bin);
+  assert.equal(selectWindowsBinary(f.candidate, f.bin, null), f.candidate.binary);
+  assert.deepEqual(fs.readdirSync(f.bin), before, 'missing canonical stays missing');
+  for (const bytes of ['', 'newer winner']) {
+    fs.writeFileSync(f.canonical, bytes);
+    for (const identity of [null, undefined, {}]) {
+      assert.equal(selectWindowsBinary(f.candidate, f.bin, identity), f.candidate.binary);
+      assert.equal(fs.readFileSync(f.canonical, 'utf8'), bytes);
+    }
+  }
+  fs.copyFileSync(f.candidate.binary, f.canonical);
   assert.equal(selectWindowsBinary(f.candidate, f.bin, null), f.canonical);
-  const io = { ...fs, copyFileSync() { assert.fail('equal build copied'); } };
-  assert.equal(selectWindowsBinary(f.candidate, f.bin, {}, undefined, io), f.canonical);
-  fs.writeFileSync(f.canonical, 'other build');
-  assert.equal(selectWindowsBinary(f.candidate, f.bin, {}), f.candidate.binary);
-  assert.equal(fs.readFileSync(f.canonical, 'utf8'), 'other build');
-  assert.equal(selectWindowsBinary(f.candidate, f.bin, null), f.canonical);
-  assert.equal(hashFile(f.canonical), f.candidate.binarySha256);
-  assert.deepEqual(fs.readdirSync(f.bin), ['ws-mcp-dashboard.exe']);
-});
-
-test('rename-aside follows Go naming, rollback preserves previous bytes', t => {
-  const f = fixture(t);
-  fs.writeFileSync(f.canonical, 'previous');
-  let aside;
-  const io = { ...fs, renameSync(from, to) {
-    if (from === f.canonical) { aside = to; return fs.renameSync(from, to); }
-    if (to === f.canonical && from !== aside) throw new Error('publish refused');
-    return fs.renameSync(from, to);
-  } };
-  assert.throws(() => selectWindowsBinary(f.candidate, f.bin, null, undefined, io), /publish refused/);
-  assert.match(path.basename(aside), /^ws-mcp-dashboard\.exe\.ws-mcp-dashboard\..+\.tmp\.old$/);
-  assert.equal(fs.readFileSync(f.canonical, 'utf8'), 'previous');
-});
-
-test('source corruption fails before modifying canonical', t => {
-  const f = fixture(t);
-  fs.writeFileSync(f.canonical, 'previous');
-  fs.writeFileSync(f.candidate.binary, 'tampered');
-  assert.throws(() => selectWindowsBinary(f.candidate, f.bin, null), /hash mismatch/);
-  assert.equal(fs.readFileSync(f.canonical, 'utf8'), 'previous');
 });
 
 test('Windows spawn uses canonical, holds publisher through identity, detaches at outcome', async t => {
   const f = fixture(t), c = child();
+  fs.copyFileSync(f.candidate.binary, f.canonical);
   const clock = manualClock();
   let call;
   const started = launchCandidate({ candidate: f.candidate, cache: f.root, platform: 'win32',
@@ -172,21 +154,6 @@ test('real serving process returns at outcome, remains alive, and is never timed
 });
 
 
-test('publication reports undeletable asides and leaves them for Go cleanup', t => {
-  const f = fixture(t), logs = [];
-  fs.writeFileSync(f.canonical, 'old running image');
-  const io = { ...fs, unlinkSync(file) {
-    if (file.endsWith('.tmp.old')) throw Object.assign(new Error('mapped image'), { code: 'EACCES' });
-    fs.unlinkSync(file);
-  } };
-  selectWindowsBinary(f.candidate, f.bin, null, line => logs.push(line), io);
-  const asides = fs.readdirSync(f.bin).filter(name => name.endsWith('.tmp.old'));
-  assert.equal(asides.length, 1);
-  assert.equal(logs.length, 1);
-  assert.match(logs[0], /retained executable aside .*mapped image/);
-  assert.equal(hashFile(f.canonical), f.candidate.binarySha256);
-});
-
 test('native Windows CreateFile share zero excludes Node EXLOCK until close', { skip: process.platform !== 'win32', timeout: 15000 }, async t => {
   const f = fixture(t), lock = path.join(f.bin, 'ws-mcp-dashboard.publish.lock');
   const script = "$ErrorActionPreference='Stop';$f=[IO.File]::Open($env:WS_TEST_PUBLISH_LOCK,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);[Console]::WriteLine('held');[Console]::ReadLine()|Out-Null;$f.Dispose()";
@@ -206,4 +173,31 @@ test('native Windows CreateFile share zero excludes Node EXLOCK until close', { 
   holder.stdin.end('\n');
   assert.equal((await exited)[0], 0);
   fs.closeSync(fs.openSync(lock, fs.constants.O_RDWR | EXLOCK));
+});
+
+test('native Windows: winner publishes while Electron waits, then loser enters Go without publisher ownership', { skip: process.platform !== 'win32' }, async t => {
+  const f = fixture(t), c = child(), clock = manualClock();
+  const lock = path.join(f.bin, 'ws-mcp-dashboard.publish.lock');
+  let fd = fs.openSync(lock, fs.constants.O_CREAT | fs.constants.O_RDWR | EXLOCK);
+  t.after(() => { if (fd !== null) fs.closeSync(fd); });
+  let spawned = false;
+  const result = launchCandidate({ candidate: f.candidate, cache: f.root, identity: null, platform: 'win32',
+    timers: clock.timers, now: clock.now,
+    spawn(binary) {
+      spawned = true;
+      assert.equal(binary, f.candidate.binary);
+      assert.equal(fs.readFileSync(f.canonical, 'utf8'), 'newer starter B');
+      fs.closeSync(fs.openSync(lock, fs.constants.O_RDWR | EXLOCK));
+      return c;
+    } });
+  assert.equal(clock.pending().length, 1, 'A reached publisher contention');
+  assert.equal(spawned, false);
+  fs.writeFileSync(f.canonical, 'newer starter B');
+  fs.closeSync(fd); fd = null;
+  await clock.fireNext();
+  assert.equal(spawned, true);
+  c.stdout.write('{"outcome":"running"}\n');
+  assert.equal((await result).started, true);
+  assert.equal(fs.readFileSync(f.canonical, 'utf8'), 'newer starter B');
+  assert.equal(clock.pending().length, 0);
 });

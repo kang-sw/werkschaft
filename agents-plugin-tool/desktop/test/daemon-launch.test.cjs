@@ -116,6 +116,9 @@ test('launchCandidate on Windows: independent lifetime, then the breakaway retry
   const env = { Path: 'C:\\bin', ws_hosted_session_key: 'scrubbed case-insensitively' };
   const result = await launch.launchCandidate({ candidate: local, cache: root, platform: 'win32', env, spawn, timers: clock.timers, now: clock.now, log: m => logs.push(m) });
   assert.equal(calls.length, 2);
+  assert.equal(calls[0].binary, own, 'a missing canonical uses the package starter');
+  assert.equal(calls[1].binary, own);
+  assert.equal(fs.existsSync(path.join(root, 'dashboard', 'bin', 'ws-mcp-dashboard.exe')), false);
   assert.deepEqual(calls[0].args.slice(-1), ['--require-independent-lifetime']);
   assert.equal(calls[0].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '0');
   assert.equal(calls[1].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '1');
