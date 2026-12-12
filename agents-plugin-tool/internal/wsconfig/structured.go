@@ -23,16 +23,23 @@ type StructuredValue struct {
 // ListStructured resolves every structured item whose key starts with prefix,
 // walking project > repo > global > builtin per key; the first scope holding a
 // key supplies its whole value (no field-level merge). Session scope never
-// holds structured values. builtin supplies the code-default floor. The result
-// is sorted by key. A malformed file fails the whole listing, naming the file.
+// holds structured values. Harness instructions use only global and builtin.
+// The result is sorted by key. A malformed file in scope fails the listing.
 func (r *Resolver) ListStructured(prefix string, builtin map[string]json.RawMessage) ([]StructuredValue, error) {
-	layers, err := r.structuredLayers()
+	load := r.structuredLayers
+	if strings.HasPrefix(prefix, HarnessInstructionsPrefix) {
+		load = r.globalStructuredLayers
+	}
+	layers, err := load()
 	if err != nil {
 		return nil, err
 	}
 	winners := map[string]StructuredValue{}
 	for _, layer := range layers {
 		for key, value := range layer.values {
+			if layer.scope != ScopeGlobal && strings.HasPrefix(key, HarnessInstructionsPrefix) {
+				continue
+			}
 			if !strings.HasPrefix(key, prefix) {
 				continue
 			}
@@ -89,6 +96,14 @@ func (r *Resolver) structuredLayers() ([]structuredLayer, error) {
 		layers = append(layers, structuredLayer{ScopeRepo, repoPath, repoCfg.StructuredOverrides})
 	}
 
+	global, err := r.globalStructuredLayers()
+	if err != nil {
+		return nil, err
+	}
+	return append(layers, global...), nil
+}
+
+func (r *Resolver) globalStructuredLayers() ([]structuredLayer, error) {
 	globalPath, err := GlobalPath(r.opts)
 	if err != nil {
 		return nil, err
@@ -97,8 +112,7 @@ func (r *Resolver) structuredLayers() ([]structuredLayer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolver: load global config %s: %w", globalPath, err)
 	}
-	layers = append(layers, structuredLayer{ScopeGlobal, globalPath, globalCfg.StructuredOverrides})
-	return layers, nil
+	return []structuredLayer{{ScopeGlobal, globalPath, globalCfg.StructuredOverrides}}, nil
 }
 
 // StructuredScopePath reports the file a structured write to scope lands in.
@@ -117,7 +131,8 @@ func (r *Resolver) StructuredScopePath(scope Scope) (string, error) {
 }
 
 // SetStructured writes value (already validated by the caller) as the whole
-// structured value of itemKey in scope.
+// structured value of itemKey in scope. Harness instructions validate and
+// merge only the supplied fields under the global file lock.
 func (r *Resolver) SetStructured(itemKey string, value json.RawMessage, scope Scope) error {
 	return r.SetStructuredIf(itemKey, value, scope, nil)
 }
@@ -133,6 +148,12 @@ type StructuredPrecondition func(current Config) error
 // value cannot be overtaken by another writer of the same file between the
 // compare and the write. The repo scope takes no check.
 func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope Scope, check StructuredPrecondition) error {
+	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
+		if value == nil {
+			return errors.New("missing harness instruction patch")
+		}
+		return r.updateHarnessInstructions(itemKey, scope, value, "", check)
+	}
 	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)
 	}
@@ -213,7 +234,8 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 var errRepoPrecondition = errors.New("resolver: a checked structured write has no repo scope")
 
 // UnsetStructured removes itemKey's structured value from scope, so the key
-// resolves from the next broader scope again. Removing an absent key, or from
+// resolves from the next broader scope again. Harness instructions reset only
+// the harness level, retaining model overrides. Removing an absent key, or from
 // an absent file, is a no-op that writes nothing.
 func (r *Resolver) UnsetStructured(itemKey string, scope Scope) error {
 	return r.UnsetStructuredIf(itemKey, scope, nil)
@@ -224,6 +246,9 @@ func (r *Resolver) UnsetStructured(itemKey string, scope Scope) error {
 // check runs even when there is nothing to remove, so a refused reset is
 // reported the same way whatever is stored.
 func (r *Resolver) UnsetStructuredIf(itemKey string, scope Scope, check StructuredPrecondition) error {
+	if strings.HasPrefix(itemKey, HarnessInstructionsPrefix) {
+		return r.updateHarnessInstructions(itemKey, scope, nil, "", check)
+	}
 	if itemKey == ItemAgentTierRoutingBadges && scope != ScopeGlobal {
 		return fmt.Errorf("%s is stored in global scope only", itemKey)
 	}

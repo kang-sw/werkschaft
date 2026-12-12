@@ -39,6 +39,9 @@ type fileSnapshot struct {
 	untracked                 bool
 	effectiveOnce, globalOnce sync.Once
 	effective, global         Config
+	instructionsOnce          sync.Once
+	instructions              HarnessInstructionView
+	instructionsErr           error
 }
 type configDirectory struct {
 	revision     atomic.Uint64
