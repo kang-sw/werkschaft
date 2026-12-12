@@ -125,7 +125,7 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 			c := h.runner.conv(id)
 			failure("first")
 			eventually(t, "tool failure check completed", func() bool {
-				return workerMCPCheckCompleted(c, h, holder)
+				return workerMCPCheckCompleted(c, c.do, h, holder)
 			})
 			countReconnect := func() int {
 				n := 0
@@ -219,10 +219,11 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 
 // Read entry evidence and completion in one loop callback. A pre-entry idle
 // snapshot combined with later control history can mistake an active probe for
-// completion, before it has even requested reconnect.
-func workerMCPCheckCompleted(c *conv, h *leadHarness, holder string) bool {
+// completion, before it has even requested reconnect. The observe argument
+// lets the regression advance recovery exactly after the loop observation.
+func workerMCPCheckCompleted(c *conv, observe func(func()) bool, h *leadHarness, holder string) bool {
 	done := false
-	c.do(func() { done = len(h.controlSubtypes(holder)) > 0 && !c.mcpChecking })
+	observe(func() { done = len(h.controlSubtypes(holder)) > 0 && !c.mcpChecking })
 	return done
 }
 
@@ -246,24 +247,26 @@ func TestWorkerMCPCheckCompletionBarrier(t *testing.T) {
 			}
 		}
 	})
-	// Force the split observation's first half before the failure enters.
-	idleBefore := false
-	c.do(func() { idleBefore = !c.mcpChecking })
-	workerMCPFailure(h, holder)
-	wait(t, "status response held", entered)
-	// The old predicate's second half now sees entry. The response gate
-	// proves recovery cannot yet reach reconnect or completion.
-	if !idleBefore || len(h.controlSubtypes(holder)) == 0 {
-		t.Fatal("split-observation interleaving was not established")
+	// Advance recovery immediately after the predicate's loop observation.
+	// With split reads, that observation sees idle, then the later history
+	// read sees the held status request and incorrectly returns complete.
+	observe := func(fn func()) bool {
+		ran := c.do(fn)
+		workerMCPFailure(h, holder)
+		wait(t, "status response held", entered)
+		return ran
 	}
-	if workerMCPCheckCompleted(c, h, holder) {
+	if workerMCPCheckCompleted(c, observe, h, holder) {
+		t.Fatal("completion barrier combined pre-entry idle with active recovery")
+	}
+	if workerMCPCheckCompleted(c, c.do, h, holder) {
 		t.Fatal("completion barrier passed while status response was held")
 	}
 	if got := h.controlSubtypes(holder); len(got) != 1 || got[0] != "mcp_status" {
 		t.Fatalf("held recovery controls=%v", got)
 	}
 	release()
-	eventually(t, "held recovery completed", func() bool { return workerMCPCheckCompleted(c, h, holder) })
+	eventually(t, "held recovery completed", func() bool { return workerMCPCheckCompleted(c, c.do, h, holder) })
 	broken := false
 	c.do(func() { broken = len(c.mcpBroken) > 0 })
 	if !broken || !strings.Contains(strings.Join(h.controlSubtypes(holder), ","), "mcp_reconnect") {
