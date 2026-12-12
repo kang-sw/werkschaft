@@ -440,6 +440,56 @@ func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
 	}
 }
 
+func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
+	const guidance = "Pass caller session_key on the outer ws/do call."
+	cases := []struct {
+		name, text string
+		want       string
+	}{
+		{
+			name: "successful text containing phrase",
+			text: "successful text: missing required: session_key",
+			want: "successful text: missing required: session_key",
+		},
+		{
+			name: "successful JSON containing phrase",
+			text: `{"message":"missing required: session_key"}`,
+			want: `{"message":"missing required: session_key"}`,
+		},
+		{
+			name: "arbitrary error containing phrase",
+			text: "git.status: permission denied\nmissing required: session_key",
+			want: "git.status: permission denied\nmissing required: session_key",
+		},
+		{
+			name: "field prefix does not match",
+			text: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key_extra",
+			want: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key_extra",
+		},
+		{
+			name: "multiple missing keys with session first",
+			text: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key, title",
+			want: "git.status: invalid arguments; the tool did not run.\nmissing required: session_key, title\n" + guidance,
+		},
+		{
+			name: "multiple missing keys with session last",
+			text: "git.status: invalid arguments; the tool did not run.\nmissing required: title, session_key",
+			want: "git.status: invalid arguments; the tool did not run.\nmissing required: title, session_key\n" + guidance,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := doOuterSessionKeyGuidance(tc.text, ""); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	refusal := "git.status: invalid arguments; the tool did not run.\nmissing required: title, session_key"
+	if got := doOuterSessionKeyGuidance(refusal, "outer"); got != refusal {
+		t.Fatalf("outer key changed refusal: %q", got)
+	}
+}
+
 func TestDoStrictSchemaTypesAndExceptions(t *testing.T) {
 	s, key := doTestServer(t)
 	_ = s

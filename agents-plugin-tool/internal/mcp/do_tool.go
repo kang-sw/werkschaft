@@ -54,8 +54,27 @@ func blankDoArgument(value any) bool {
 	return ok && strings.TrimSpace(str) == ""
 }
 
+func doMissingSessionKeyRefusal(text string) bool {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 2 || !strings.HasSuffix(lines[0], ": invalid arguments; the tool did not run.") {
+		return false
+	}
+	const missingPrefix = "missing required: "
+	for _, line := range lines[1:] {
+		if !strings.HasPrefix(line, missingPrefix) {
+			continue
+		}
+		for _, key := range strings.Split(strings.TrimPrefix(line, missingPrefix), ",") {
+			if strings.TrimSpace(key) == "session_key" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func doOuterSessionKeyGuidance(text, outerKey string) string {
-	if strings.TrimSpace(outerKey) != "" || !strings.Contains(text, "missing required: session_key") {
+	if strings.TrimSpace(outerKey) != "" || !doMissingSessionKeyRefusal(text) {
 		return text
 	}
 	return text + "\nPass caller session_key on the outer ws/do call."
@@ -505,8 +524,11 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	for _, images := range collectors {
 		images.collect(resp)
 	}
-	text := doOuterSessionKeyGuidance(doResponseText(resp), callerKey)
+	text := doResponseText(resp)
 	failed := responseIsError(resp)
+	if failed {
+		text = doOuterSessionKeyGuidance(text, callerKey)
+	}
 	audit(wsaudit.KindToolResult, text, !failed)
 	if ls := s.live.existing(callerKey); ls != nil {
 		now := time.Now().UnixMilli()
