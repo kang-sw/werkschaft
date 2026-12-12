@@ -33,12 +33,10 @@ text only.
    **Batch review boundary** throughout.
 2. Check contradiction anchors:
    - **Ready inventory (selective reads):** enumerate all `ready/` metadata with
-     `ws/tickets.query(statuses: ["ready"], limit: 200,
-     format: "json")`, advancing `offset` by 200 while 200 rows return.
-     In `ws/do`, paginate by raw row count and return only needed
-     fields (`path`, `stem`, `title`, `parent`, `related`, `blocked_by`)
-     to stay below the 49 KB return cap; on direct MCP calls, read any saved
-     output file in full.
+     `ws/tickets.query(statuses: ["ready"], fields: ["path", "stem", "title", "parent", "related", "blocked_by"], limit: 100,
+     format: "json")`, advancing `offset` by 100 while 100 rows return.
+     Process each projected page separately to stay below the 49 KB return
+     cap; continue pagination until fewer than 100 rows return.
      Screen every other `ready/` ticket by `stem`, `title`, `parent`,
      `related`, and `blocked_by`, and read bodies only for candidates whose
      domain, contract, or surface could overlap or conflict with the reviewed

@@ -17,13 +17,11 @@ anything unsettled. Edit only the assigned ticket file; do not commit.
 ## Task
 
 1. Read the ticket. Paginate open tickets via
-   `{{.McpNamespace}}/tickets.query(limit: 200, format: "json")` (advancing
-   `offset` by 200 while 200 rows return); read in full only tickets whose
+   `{{.McpNamespace}}/tickets.query(fields: ["path", "stem", "status", "title", "unresolved_phases"], limit: 100, format: "json")` (advancing
+   `offset` by 100 while 100 rows return); read in full only tickets whose
    title or unresolved phases overlap this work.
-   In `{{.McpNamespace}}/do`, paginate by raw row count and return only needed
-   fields (`path`, `stem`, `status`, `title`, `unresolved_phases`) to
-   stay below the 49 KB return cap; on direct MCP calls, read any saved output
-   file in full.
+   Process each projected page separately to stay below the 49 KB return
+   cap; continue pagination until fewer than 100 rows return.
    Point-resolve via
    `{{.McpNamespace}}/tickets.query(ticket_stem: "<stem>", format: "json")`
    any blocker, predecessor, or landing-order ticket named by this ticket that
