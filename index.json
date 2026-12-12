@@ -4,244 +4,14 @@
     "last_gc": "2026-11-25T11:04:07Z"
   },
   "registrations": {
-    "260626-research-playbook-print-lead-surface-leak": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:12Z"
-      }
-    },
-    "260726-feat-ws-cli-call-stdin-payload": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:36Z"
-      }
-    },
-    "260726-feat-ws-cli-lenient-tool-name-resolution": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:42Z"
-      }
-    },
-    "260728-bug-chmod-based-tests-skip-silently": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:49Z"
-      }
-    },
-    "260901-bug-ticket-scanner-silently-skips-noncanonical-status-dir": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:55Z"
-      }
-    },
     "260909-research-ws-refoundation-evidence-audit": {
       "registered_at": "2026-09-24T10:38:33Z"
-    },
-    "260910-feat-ws-agent-list-bounded-output": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:45:59Z"
-      }
-    },
-    "260913-bug-ticket-guardrails-dont-enforce-category-enum": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:00Z"
-      }
-    },
-    "260915-bug-ticket-move-parallel-index-lock-contention": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:07Z"
-      }
-    },
-    "260915-bug-ticket-worker-serial-route-acquires-extra-worktree": {
-      "registered_at": "2026-09-24T10:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:14Z"
-      }
-    },
-    "260924-bug-acquire-impl-record-ignores-branch-stem": {
-      "registered_at": "2026-12-12T14:48:20Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:20Z"
-      }
-    },
-    "260924-research-rationale-incremental-history-cache": {
-      "registered_at": "2026-12-12T14:48:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:26Z"
-      }
-    },
-    "260925-bug-windows-remote-timeout-leaves-child-processes": {
-      "registered_at": "2026-09-25T02:03:47Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:42:57Z"
-      }
-    },
-    "260926-bug-parallel-workers-collide-on-shared-git-stash": {
-      "registered_at": "2026-09-26T04:40:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:32Z"
-      }
     },
     "260930-bug-wsconfig-writer-replaces-symlinked-config": {
       "registered_at": "2026-09-30T02:49:06Z"
     },
-    "261002-bug-lead-run-effort-agent-type-missing-fallback": {
-      "registered_at": "2026-10-02T13:27:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:06Z"
-      }
-    },
-    "261007-bug-sage-gate-keeps-stale-skipped-design-posture": {
-      "registered_at": "2026-10-07T05:20:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:39Z"
-      }
-    },
-    "261007-feat-stale-agenda-pruning-nudge": {
-      "registered_at": "2026-10-07T05:36:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:46Z"
-      }
-    },
-    "261008-bug-servestdio-eof-exit-unbounded": {
-      "registered_at": "2026-10-08T14:15:28Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:48:54Z"
-      }
-    },
-    "261020-bug-worktree-profiles-review-followups": {
-      "registered_at": "2026-10-20T13:35:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:49:00Z"
-      }
-    },
-    "261029-chore-wsflow-no-agent-env-rename-and-setup-tool-removal": {
-      "registered_at": "2026-10-29T00:09:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:49:07Z"
-      }
-    },
     "261030-bug-workflow-manual-sentinel-mints-lead-key-for-subagents": {
       "registered_at": "2026-10-30T14:07:33Z"
-    },
-    "261106-bug-claude-mod-startup-config-get-permission-flood": {
-      "registered_at": "2026-11-06T10:11:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:13Z"
-      }
-    },
-    "261106-bug-git-commit-trailer-placement": {
-      "registered_at": "2026-11-06T07:33:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:20Z"
-      }
-    },
-    "261108-bug-tracker-reregister-second-member-same-machine-key": {
-      "registered_at": "2026-11-08T10:52:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:49:13Z"
-      }
-    },
-    "261108-bug-ws-ledger-moved-reissued-events-lose-intra-batch-refs": {
-      "registered_at": "2026-11-08T07:47:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:49:20Z"
-      }
     },
     "261108-bug-ws-whiteboard-item-raw-html": {
       "registered_at": "2026-11-08T04:42:23Z"
@@ -249,121 +19,11 @@
     "261109-research-windows-code-signing-signpath": {
       "registered_at": "2026-11-09T00:46:52Z"
     },
-    "261110-bug-ws-mcp-move-close-guard-flake-and-suite-timeout": {
-      "registered_at": "2026-11-10T01:04:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:27Z"
-      }
-    },
-    "261110-chore-ws-claude-mod-dashboard-engine-test-load-flake": {
-      "registered_at": "2026-11-10T14:09:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:24Z"
-      }
-    },
-    "261110-chore-ws-mcp-ci-windows-rest-shard-speed": {
-      "registered_at": "2026-11-10T13:20:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:03Z"
-      }
-    },
-    "261110-epic-ws-dashboard-agent-host": {
-      "registered_at": "2026-11-09T15:09:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:40Z"
-      }
-    },
-    "261111-bug-ws-dashboard-daemon-idle-cpu-windows": {
-      "registered_at": "2026-11-11T07:52:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:46Z"
-      }
-    },
-    "261111-bug-ws-tracker-body-merge-minor-gaps": {
-      "registered_at": "2026-11-11T10:28:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:49:26Z"
-      }
-    },
-    "261112-feat-ws-dashboard-session-rewind": {
-      "registered_at": "2026-11-12T08:40:41Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:49:38Z"
-      }
-    },
     "261112-feat-ws-mixed-version-compat-guards": {
       "registered_at": "2026-11-12T01:58:07Z"
     },
-    "261112-research-ws-ade-desktop-shell-and-rename": {
-      "registered_at": "2026-11-12T14:01:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:53Z"
-      }
-    },
-    "261112-research-ws-daemon-extension-protocol-chat-adapter": {
-      "registered_at": "2026-11-12T14:01:09Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:49:45Z"
-      }
-    },
-    "261113-bug-ws-installed-plugin-locked-out-by-newer-minor-dev-daemon": {
-      "registered_at": "2026-12-12T14:47:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:18Z"
-      }
-    },
     "261113-feat-ws-configurable-per-turn-lead-reminder": {
       "registered_at": "2026-11-13T04:59:31Z"
-    },
-    "261113-feat-ws-dashboard-harness-auth-slots": {
-      "registered_at": "2026-11-13T08:05:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:09Z"
-      }
     },
     "261113-feat-ws-tracker-calendar-multi-day-spans": {
       "registered_at": "2026-11-13T13:42:45Z"
@@ -407,16 +67,6 @@
     "261114-chore-ws-dashboard-index-removal-diagnostics": {
       "registered_at": "2026-11-14T12:12:39Z"
     },
-    "261114-epic-ws-common-session-foundation": {
-      "registered_at": "2026-11-14T11:13:55Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:59Z"
-      }
-    },
     "261114-feat-ws-prompt-refusal-conversation-notice": {
       "registered_at": "2026-11-14T12:34:19Z"
     },
@@ -441,31 +91,11 @@
     "261114-ws-dashboard-reusable-file-explorer-card": {
       "registered_at": "2026-11-14T13:05:40Z"
     },
-    "261115-bug-live-summary-registration-fixture-init": {
-      "registered_at": "2026-11-15T02:41:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:15Z"
-      }
-    },
     "261115-bug-native-windows-implementation-route-revision-path-length": {
       "registered_at": "2026-11-14T15:00:37Z"
     },
     "261115-bug-ws-claude-binary-provenance-and-resume-model": {
       "registered_at": "2026-11-14T23:28:48Z"
-    },
-    "261115-bug-ws-dashboard-fixture-real-home-plan-usage-probe": {
-      "registered_at": "2026-11-15T02:27:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:35Z"
-      }
     },
     "261115-bug-ws-selection-note-repeated-click-chip-count": {
       "registered_at": "2026-11-14T15:49:56Z"
@@ -476,24 +106,11 @@
     "261115-chore-settings-hidden-theme-and-rail-swap-tests": {
       "registered_at": "2026-11-15T04:00:54Z"
     },
-    "261115-feat-ws-claude-reasoning-summary-producer": {
-      "registered_at": "2026-11-15T09:31:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T13:51:23Z"
-      }
-    },
     "261115-feat-ws-permission-profile": {
       "registered_at": "2026-11-15T07:40:45Z"
     },
     "261115-feat-ws-revive-topic-state-summaries": {
       "registered_at": "2026-11-15T02:02:38Z"
-    },
-    "261115-feat-ws-session-hire-approval": {
-      "registered_at": "2026-11-15T05:41:00Z"
     },
     "261115-feat-ws-whiteboard-agent-card": {
       "registered_at": "2026-11-15T08:26:47Z"
@@ -503,16 +120,6 @@
     },
     "261115-feat-ws-worker-profile-session-spawn": {
       "registered_at": "2026-11-15T07:40:58Z"
-    },
-    "261115-research-git-commit-empty-ticket-updates": {
-      "registered_at": "2026-11-15T04:35:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:22Z"
-      }
     },
     "261115-research-pi-reviewer-explore-capability-ceiling-rejection": {
       "registered_at": "2026-11-14T23:09:11Z"
@@ -535,81 +142,11 @@
     "261116-feat-ws-dashboard-generalized-mentions": {
       "registered_at": "2026-11-16T13:07:35Z"
     },
-    "261116-research-ws-holder-embeddable-python-v3": {
-      "registered_at": "2026-12-12T14:46:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:53Z"
-      }
-    },
-    "261116-research-ws-hosted-session-first-tier": {
-      "registered_at": "2026-12-12T14:44:06Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:06Z"
-      }
-    },
-    "261116-research-ws-polling-minimization-event-ledger": {
-      "registered_at": "2026-11-16T04:15:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:12Z"
-      }
-    },
     "261117-feat-role-scoped-workflow-context": {
       "registered_at": "2026-11-17T05:54:39Z"
     },
     "261117-feat-ws-exec-mux-terminal": {
       "registered_at": "2026-11-17T10:17:08Z"
-    },
-    "261117-feat-ws-single-session-holder": {
-      "registered_at": "2026-11-17T08:21:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:40Z"
-      }
-    },
-    "261117-refactor-playbook-compression": {
-      "registered_at": "2026-11-17T13:13:25Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:18Z"
-      }
-    },
-    "261117-research-ws-daemon-file-touch-map": {
-      "registered_at": "2026-11-17T04:32:22Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:24Z"
-      }
-    },
-    "261117-research-ws-dashboard-data-only-client-assembly": {
-      "registered_at": "2026-11-17T03:50:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:29Z"
-      }
     },
     "261118-feat-ship-gate-facts": {
       "registered_at": "2026-11-18T13:13:07Z"
@@ -631,16 +168,6 @@
     },
     "261119-bug-ws-agent-v2-dogfood-surprises": {
       "registered_at": "2026-11-19T13:16:47Z"
-    },
-    "261119-epic-ws-daemon-sqlite-storage": {
-      "registered_at": "2026-11-19T12:55:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:36Z"
-      }
     },
     "261119-feat-ws-audit-sqlite-store": {
       "registered_at": "2026-11-19T14:04:38Z"
@@ -666,57 +193,17 @@
     "261121-feat-ws-board-search-ranking": {
       "registered_at": "2026-11-21T09:35:55Z"
     },
-    "261121-research-werkschaft-lead-companion-rig": {
-      "registered_at": "2026-12-12T14:46:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:46:46Z"
-      }
-    },
     "261121-research-werkschaft-lead-companion-wasu-rig": {
       "registered_at": "2026-11-21T09:52:43Z"
     },
     "261122-bug-ws-agent-startup-scan-double-start": {
       "registered_at": "2026-11-22T12:55:56Z"
     },
-    "261122-chore-ws-companion-official-art-pack": {
-      "registered_at": "2026-11-22T00:24:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:00Z"
-      }
-    },
-    "261122-epic-werkschaft-lead-companion": {
-      "registered_at": "2026-11-22T00:23:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:42Z"
-      }
-    },
     "261122-feat-werkschaft-tray-notifications-full-quit": {
       "registered_at": "2026-11-21T15:44:25Z"
     },
     "261122-feat-ws-dashboard-session-stats": {
       "registered_at": "2026-11-22T10:16:59Z"
-    },
-    "261123-bug-ws-dashboard-renderer-native-memory-growth": {
-      "registered_at": "2026-11-23T02:06:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:49Z"
-      }
     },
     "261123-bug-ws-windows-test-env-failures": {
       "registered_at": "2026-11-22T17:27:57Z"
@@ -727,28 +214,8 @@
     "261124-refactor-remove-terminal-handoff": {
       "registered_at": "2026-11-24T07:52:19Z"
     },
-    "261125-epic-ws-voice-chat": {
-      "registered_at": "2026-11-25T12:37:57Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:44:55Z"
-      }
-    },
     "261125-feat-ws-daemon-prompt-injection-mcp-output-budget": {
       "registered_at": "2026-11-25T14:00:10Z"
-    },
-    "261125-refactor-ws-split-runner-conv": {
-      "registered_at": "2026-11-25T03:48:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:45:01Z"
-      }
     },
     "261125-research-ws-live-voice-gpt-realtime": {
       "registered_at": "2026-11-25T12:38:04Z"
@@ -756,44 +223,14 @@
     "261126-research-housekeeping-sparse-dirty-and-einval": {
       "registered_at": "2026-11-26T01:35:04Z"
     },
-    "261126-research-ws-companion-hybrid-vrm-bust-spike": {
-      "registered_at": "2026-11-26T08:34:43Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:45:08Z"
-      }
-    },
     "261127-bug-ws-cutover-floor-downgrade-startup-guard": {
       "registered_at": "2026-11-27T09:28:14Z"
-    },
-    "261127-bug-ws-dashboard-session-reentry-freeze": {
-      "registered_at": "2026-11-27T04:40:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:30Z"
-      }
     },
     "261127-feat-ws-whiteboard-selected-topics-html-export": {
       "registered_at": "2026-11-27T02:19:52Z"
     },
     "261127-refactor-split-oversized-multi-responsibility-files": {
       "registered_at": "2026-11-27T01:26:05Z"
-    },
-    "261128-refactor-ws-live-observed-batch-writes": {
-      "registered_at": "2026-11-28T11:39:25Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:45:14Z"
-      }
     },
     "261129-research-companion-puppeteer-control-sheet": {
       "registered_at": "2026-11-29T14:18:16Z"
@@ -813,48 +250,8 @@
     "261201-epic-ws-ssh-remote-workspace": {
       "registered_at": "2026-12-01T10:16:03Z"
     },
-    "261201-research-companion-sandbox-state-machine-and-optimize-skill": {
-      "registered_at": "2026-12-01T13:05:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:45:22Z"
-      }
-    },
-    "261201-research-ws-harness-custom-skills-mcp-plugins": {
-      "registered_at": "2026-12-01T08:42:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:47:06Z"
-      }
-    },
     "261203-epic-local-file-indexer-werk-sandbox": {
       "registered_at": "2026-12-03T05:41:54Z"
-    },
-    "261203-research-gotto-hando-computer-use": {
-      "registered_at": "2026-12-03T07:42:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:28Z"
-      }
-    },
-    "261203-research-local-file-indexer-werk-sandbox": {
-      "registered_at": "2026-12-03T04:36:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:43:34Z"
-      }
     },
     "261203-research-ws-code-review-graph-go-port-and-roi": {
       "registered_at": "2026-12-02T21:20:01Z"
@@ -873,16 +270,6 @@
     },
     "261204-research-werk-cost-efficient-multitier-memory-architecture": {
       "registered_at": "2026-12-04T07:25:08Z"
-    },
-    "261205-research-exec-resource-governor-and-remote-sys-lock": {
-      "registered_at": "2026-12-05T13:44:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T14:45:28Z"
-      }
     },
     "261206-epic-werkschaft-extensibility-and-unified-marketplace": {
       "registered_at": "2026-12-06T03:36:58Z"
@@ -952,17 +339,11 @@
     "261210-feat-periodic-ephemeral-project-triage-agent": {
       "registered_at": "2026-12-10T11:01:20Z"
     },
-    "261211-feat-claude-native-session-import": {
-      "registered_at": "2026-12-11T11:15:02Z"
-    },
     "261211-feat-daemon-shutdown-headerless-rejection": {
       "registered_at": "2026-12-11T11:28:44Z"
     },
     "261211-feat-session-rail-cross-workspace-move": {
       "registered_at": "2026-12-11T12:27:07Z"
-    },
-    "261212-bug-session-switch-responsiveness-and-deferred-hydration": {
-      "registered_at": "2026-12-12T07:21:13Z"
     },
     "261212-bug-unify-hosted-compaction-session-rotation": {
       "registered_at": "2026-12-12T14:49:21Z",
@@ -976,9 +357,6 @@
           "branch": "impl/develop/hurt-putt-ebook"
         }
       }
-    },
-    "261212-feat-chat-panel-chronological-stream-and-sumi-rework": {
-      "registered_at": "2026-12-12T06:59:25Z"
     },
     "261212-feat-companion-canonical-model-picker": {
       "registered_at": "2026-12-11T23:11:15Z",
@@ -1019,14 +397,8 @@
         }
       }
     },
-    "261212-feat-harness-model-default-instructions": {
-      "registered_at": "2026-12-11T23:53:06Z"
-    },
     "261212-feat-lead-hotfix-mode-and-reconciliation": {
       "registered_at": "2026-12-12T12:24:04Z"
-    },
-    "261212-feat-messenger-draggable-launcher": {
-      "registered_at": "2026-12-12T03:05:17Z"
     },
     "261212-feat-preview-capture-badge-and-secondary-electron": {
       "registered_at": "2026-12-12T03:29:38Z",
@@ -1042,7 +414,14 @@
       }
     },
     "261212-feat-session-index-hot-archive-buckets-and-lazy-load": {
-      "registered_at": "2026-12-12T11:47:49Z"
+      "registered_at": "2026-12-12T11:47:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T18:19:35Z"
+      }
     },
     "261212-feat-worktree-squad-leader-and-star-deprecation": {
       "registered_at": "2026-12-12T12:21:56Z",
