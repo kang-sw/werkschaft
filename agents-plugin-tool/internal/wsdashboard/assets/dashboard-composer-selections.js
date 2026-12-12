@@ -563,7 +563,15 @@
         if (!added.length) return { ok: false, reason: "invalid" };
         c.image = added[0]; c.raster = "ok";
       }
-      row = edit.insertCapsule("capture", { anchor: "[capture:" + (c.card === "window" ? "window" : c.path) + "]", capture: c });
+      var payload = { anchor: "[capture:" + (c.card === "window" ? "window" : c.path) + "]", capture: c };
+      var options;
+      if (c.card === "window") {
+        // Capsule counters are local to one editor; two tabs can both be at 1.
+        options = { key: "window-capture:" + crypto.randomUUID() };
+        var owned = imgs.find(function (p) { return p.n === c.image; });
+        payload.captureImageId = owned ? savedImage(owned).id : null;
+      }
+      row = edit.insertCapsule("capture", payload, options);
     } catch (_) { row = null; } finally {
       if (!row) added.forEach(function (n) {
         var image = imgs.find(function (p) { return p.n === n; });

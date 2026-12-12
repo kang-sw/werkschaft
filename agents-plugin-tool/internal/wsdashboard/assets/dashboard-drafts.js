@@ -187,10 +187,120 @@
   function captureKeepVersion(record, active, source) {
     if (!active || !active.draft) return;
     var held = record.held || (record.held = []);
-    var projection = JSON.stringify(active.draft);
-    if (held.some(function (item) { return JSON.stringify(item.active.draft) === projection; })) return;
+    if (held.some(function (item) {
+      var other = item.active;
+      if (active.versionKey && other.versionKey) return active.versionKey === other.versionKey;
+      return JSON.stringify(active.draft) === JSON.stringify(other.draft) &&
+        JSON.stringify((active.images || []).map(function (p) { return [p.id, p.n, p.ref]; })) ===
+          JSON.stringify((other.images || []).map(function (p) { return [p.id, p.n, p.ref]; })) &&
+        (active.images || []).every(function (p, i) { return other.images[i] && p.blob === other.images[i].blob; }) &&
+        !(active.textFiles || []).length && !(other.textFiles || []).length;
+    })) return;
     if (held.length >= CAPTURE_HELD_CAP) throw new Error("Too many held capture versions");
     held.push({ id: nextDeliveryID(), source: source || "protected", active: active });
+  }
+  // Bind numbers only within the complete version that owns them. Once an ID
+  // exists, another tab's equal number must never answer that association.
+  function captureBindDraft(d, images) {
+    if (!d) return d;
+    var owned = (images || []).concat(d.refs || []);
+    return Object.assign({}, d, { capsules: (d.capsules || []).map(function (r) {
+      var c = r.kind === "capture" && r.payload && r.payload.capture;
+      if (!c) return r;
+      var id = r.payload.captureImageId;
+      var image = c.image == null ? null : owned.find(function (p) { return id ? p.id === id : p.n === c.image; });
+      return Object.assign({}, r, { payload: Object.assign({}, r.payload, {
+        captureImageId: image ? image.id || "ref:" + image.ref : null,
+        capture: Object.assign({}, c, { image: image ? image.n : null, raster: image ? c.raster : "image-removed" })
+      }) });
+    }) });
+  }
+  function captureNumberDraft(d, numbers, images) {
+    if (!d) return d;
+    var renum = {}, owned = (images || []).concat(d.refs || []);
+    owned.forEach(function (p) { if (numbers.has(p.id || "ref:" + p.ref)) renum[p.n] = numbers.get(p.id || "ref:" + p.ref); });
+    var rn = function (text) { return (text || "").replace(/\[Image #([1-9][0-9]{0,5})\]/g, function (mark, n) {
+      return renum[+n] ? marker(renum[+n]) : mark;
+    }); };
+    // Rebuild gaps and ranges together, rather than adjusting offsets with a
+    // global regexp (which would also rewrite note/context metadata).
+    var text = "", cursor = 0, ranges = [];
+    (d.capsules || []).forEach(function (r) {
+      text += rn((d.text || "").slice(cursor, r.start));
+      var c = r.kind === "capture" && r.payload && r.payload.capture;
+      var anchor = (d.text || "").slice(r.start, r.end), payload = r.payload;
+      if (c) {
+        var n = numbers.get(payload.captureImageId);
+        payload = Object.assign({}, payload, { capture: Object.assign({}, c,
+          { image: c.image == null || !n ? null : n, raster: c.image == null || !n ? "image-removed" : c.raster }) });
+      } else {
+        anchor = rn(anchor);
+        if (payload) payload = Object.assign({}, payload, { anchor: anchor });
+      }
+      ranges.push(Object.assign({}, r, { start: text.length, end: text.length + anchor.length, payload: payload }));
+      text += anchor; cursor = r.end;
+    });
+    text += rn((d.text || "").slice(cursor));
+    var next = Object.assign({}, d, { text: text, capsules: ranges,
+      refs: (d.refs || []).map(function (p) { return Object.assign({}, p, { id: p.id || "ref:" + p.ref, n: renum[p.n] || p.n }); }),
+      lost: (d.lost || []).map(function (n) { return renum[n] || n; }),
+      selections: (d.selections || []).map(function (v) { return Object.assign({}, v, { images: (v.images || []).map(function (n) { return renum[n] || n; }) }); })
+    });
+    if (d.answers) {
+      next.answers = {};
+      Object.keys(d.answers).forEach(function (key) { next.answers[key] = Object.assign({}, d.answers[key], { note: rn(d.answers[key].note) }); });
+    }
+    if (d.chips) next.chips = d.chips.map(function (v) { return Object.assign({}, v, { note: rn(v.note) }); });
+    // A merge moves the caret only on reopen. Do not retain stale mention
+    // offsets after a marker's digit width changed.
+    if (text !== d.text && window.WsCapsules) {
+      function offset(at) { return rn((d.text || "").slice(0, at)).length; }
+      next.mentions = (d.mentions || []).map(function (r) { return Object.assign({}, r, { start: offset(r.start), end: offset(r.end), text: rn(r.text) }); });
+      next.sel = Array.isArray(d.sel) ? [offset(d.sel[0]), offset(d.sel[1])] : [text.length, text.length];
+    }
+    return next;
+  }
+  function captureNumberTextDraft(d, files, numbers) {
+    if (!d) return d;
+    var renum = {};
+    (files || []).concat((d.textFiles || []).filter(function (f) { return f.ref; })).forEach(function (p) {
+      var id = p.id || "ref:" + p.ref;
+      if (numbers.has(id)) renum[p.n] = numbers.get(id);
+    });
+    var rn = function (text) { return (text || "").replace(/\[Text #([1-9][0-9]{0,5})\]/g, function (mark, n) {
+      return renum[+n] ? "[Text #" + renum[+n] + "]" : mark;
+    }); };
+    var text = "", cursor = 0, ranges = [];
+    (d.capsules || []).forEach(function (r) {
+      text += rn((d.text || "").slice(cursor, r.start));
+      var anchor = (d.text || "").slice(r.start, r.end), payload = r.payload;
+      if (r.kind !== "capture") {
+        anchor = rn(anchor);
+        if (payload) payload = Object.assign({}, payload, { anchor: anchor });
+      }
+      ranges.push(Object.assign({}, r, { start: text.length, end: text.length + anchor.length, payload: payload }));
+      text += anchor; cursor = r.end;
+    });
+    text += rn((d.text || "").slice(cursor));
+    var next = Object.assign({}, d, { text: text, capsules: ranges,
+      textFiles: (d.textFiles || []).map(function (p) { return Object.assign({}, p, { n: renum[p.n] || p.n }); }),
+      lostTextFiles: (d.lostTextFiles || []).map(function (n) { return renum[n] || n; })
+    });
+    if (text !== d.text) {
+      function offset(at) { return rn((d.text || "").slice(0, at)).length; }
+      next.mentions = (d.mentions || []).map(function (r) { return Object.assign({}, r, { start: offset(r.start), end: offset(r.end), text: rn(r.text) }); });
+      next.sel = Array.isArray(d.sel) ? [offset(d.sel[0]), offset(d.sel[1])] : [text.length, text.length];
+    }
+    return next;
+  }
+  function captureVersionKey(active) {
+    if (!active) return Promise.resolve(null);
+    return Promise.all((active.images || []).concat(active.textFiles || []).map(function (p) {
+      return draftDigest(p.blob).then(function (digest) {
+        if (p.blob && !digest) throw new Error("Capture image identity unavailable");
+        return [p.id, p.n, p.name, p.ref, p.blob && p.blob.type, p.blob && p.blob.size, digest];
+      });
+    })).then(function (keys) { active.versionKey = JSON.stringify([active.draft, keys]); return active; });
   }
   function captureEvidence(record) {
     var shared = record.supersedes && record.supersedes.text || "", messages = [];
@@ -565,7 +675,9 @@
     var targetDB = draftDB, regularDB = draftDB, captureDB = null, protectedMeta = null, regularRead = null;
     var store = draftStore, readFailed = draftCaptureReadFailed;
     var ownBase = draftCaptureBase, ownCaptures = new Set(draftCaptureKnown), ownRefs = new Set(draftCaptureRefs);
-    var retiring = null, acknowledge = false;
+    var ownSnapshot = structuredClone(d), sourceDraft = ownSnapshot, captureNumbers = null, protectedImages = null, completedTransfer = false;
+    var removedForWrite = new Set(), removedImagesForWrite = new Set();
+    var retiring = null, acknowledge = false, protectedTextFiles = null, textNumbers = null;
     function mirrorRegular(value, textKey) {
       // The lock has affirmed this destination is regular. A late save keeps
       // its own store and projection, and never settles the next session.
@@ -582,7 +694,16 @@
         }
         return draftTransaction(false, null, row, db);
       }).then(function (existing) {
-        if (!existing && !desktop) return;
+        if (!existing && !desktop) {
+          var ordinary = store.load(row);
+          if (ordinary && ordinary.captureTransfer) {
+            d.captureTransfer = ordinary.captureTransfer;
+            ownSnapshot.captureTransfer = ordinary.captureTransfer;
+            projection = draftProjection(d); mirror = Object.assign({}, d, { stamp: stamp });
+            written = mirrorNow ? projection : draftProjection(mirror);
+          }
+          return;
+        }
         if (!captureDB) throw new Error("Capture recovery unavailable");
         targetDB = captureDB;
         return captureModule().then(function (mod) {
@@ -601,45 +722,181 @@
                 protectedMeta.handoff = "done";
               }
             }
-            var current = protectedMeta.active;
-            var removedCapsules = new Set(protectedMeta.removedCapsules || []), currentKeys = new Set(mod.captureKeys(d));
-            ownCaptures.forEach(function (id) { if (!currentKeys.has(id)) removedCapsules.add(id); });
-            d = mod.removeCaptureVersions(d, Array.from(removedCapsules));
-            var removedRefs = new Set(protectedMeta.removedRefs || []);
-            var refs = new Set((d.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
-            ownRefs.forEach(function (id) { if (!refs.has(id)) removedRefs.add(id); });
-            d.refs = (d.refs || []).filter(function (p) { return !removedRefs.has(p.id || "ref:" + p.ref); });
-            protectedMeta.removedCapsules = Array.from(removedCapsules).slice(-DRAFT_TOMBSTONES);
-            protectedMeta.removedRefs = Array.from(removedRefs).slice(-DRAFT_TOMBSTONES);
-            if (current) {
-              var combined = mod.mergeCaptureDraft(mod.removeCaptureVersions(current.draft, Array.from(removedCapsules)), d, ownBase);
+            var importedImages = !existing && regular.record && regular.record.active && regular.record.active.images || [];
+            return Promise.all([Promise.all([protectedMeta.active].concat(protectedMeta.held.map(function (v) { return v.active; })).map(captureVersionKey)),
+              Promise.all(importedImages.map(draftContentKey))]).then(function (prepared) {
+              importedImages = importedImages.map(function (p, i) {
+                var id = p.id || (prepared[1][i] ? "legacy:" + prepared[1][i] : "");
+                if (!id) throw new Error("Imported image identity unavailable");
+                return Object.assign({}, p, { id: id });
+              });
+              var current = protectedMeta.active;
+              completedTransfer = !existing && regular.draft && typeof regular.draft.captureTransfer === "string" &&
+                ownBase && ownBase.captureTransfer !== regular.draft.captureTransfer && mod.captureKeys(ownBase).length > 0;
+              if (completedTransfer) {
+                current = regular.record && regular.record.active || { draft: regular.draft, images: [], textFiles: [], mine: [] };
+                current = Object.assign({}, current, { draft: regular.draft });
+              }
+              var removedCapsules = new Set(protectedMeta.removedCapsules || []), currentKeys = new Set(mod.captureKeys(d));
+              var deliveryImages = new Set();
+              deliveries.forEach(function (m) {
+                mod.captureKeys(m.back && m.back.inline || m.back).forEach(function (id) { currentKeys.add(id); });
+                m.pics.forEach(function (p) { deliveryImages.add(p.id); });
+              });
+              ownCaptures.forEach(function (id) { if (!currentKeys.has(id)) removedCapsules.add(id); });
+              if (completedTransfer) {
+                var transferredKeys = new Set(mod.captureKeys(regular.draft));
+                mod.captureKeys(ownBase).forEach(function (id) { if (!transferredKeys.has(id)) removedCapsules.add(id); });
+              }
+              removedForWrite = removedCapsules;
+              var removedRefs = new Set(protectedMeta.removedRefs || []);
+              var refs = new Set((d.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
+              ownRefs.forEach(function (id) { if (!refs.has(id)) removedRefs.add(id); });
+              protectedMeta.removedCapsules = Array.from(removedCapsules).slice(-DRAFT_TOMBSTONES);
+              protectedMeta.removedRefs = Array.from(removedRefs).slice(-DRAFT_TOMBSTONES);
+              var missingImage = (d.lost || []).some(function (n) {
+                if (images.some(function (p) { return p.n === n; })) return false;
+                var r = (d.capsules || []).find(function (r) { return r.kind === "capture" && r.payload && r.payload.capture && r.payload.capture.image === n; });
+                return !(r && (removedCapsules.has(r.key || r.id) || r.payload.captureImageId && (existing && existing.removed || []).indexOf(r.payload.captureImageId) >= 0));
+              });
+              var missingText = (d.lostTextFiles || []).some(function (n) { return !savedTFiles.some(function (p) { return p.n === n; }); });
+              if (missingImage || missingText) throw new Error("Capture draft attachment bytes unavailable");
+              ownSnapshot = captureBindDraft(ownSnapshot, images);
+              d = captureBindDraft(d, images);
+              var currentDraft = current && captureBindDraft(current.draft, current.images);
+              if (current) {
+                var availableIDs = new Set((current.images || []).concat(current.draft.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
+                var missingCurrent = (current.draft.capsules || []).some(function (r) {
+                  var c = r.kind === "capture" && r.payload && r.payload.capture;
+                  return c && c.image != null && r.payload.captureImageId && !availableIDs.has(r.payload.captureImageId) &&
+                    !removedCapsules.has(r.key || r.id) && (existing && existing.removed || []).indexOf(r.payload.captureImageId) < 0;
+                });
+                if (missingCurrent) throw new Error("Stored capture attachment bytes unavailable");
+              }
+              var deadImages = new Set(existing && existing.removed || []);
+              knownImages.forEach(function (_key, id) {
+                if (!deliveryImages.has(id) && !images.concat(savedTFiles).some(function (p) { return p.id === id; })) deadImages.add(id);
+              });
+              [d, currentDraft, ownBase].forEach(function (version) {
+                (version && version.capsules || []).forEach(function (r) {
+                  if (removedCapsules.has(r.key || r.id) && r.payload && r.payload.captureImageId) deadImages.add(r.payload.captureImageId);
+                });
+              });
+              removedImagesForWrite = deadImages;
+              deliveries.forEach(function (m) {
+                if (m.claim || before.has(m.id) || !hasWindowCapture(m.back)) return;
+                var back = m.back && m.back.inline || m.back;
+                if (mod.captureKeys(back).some(function (id) { return removedCapsules.has(id); }) ||
+                    m.pics.some(function (p) { return deadImages.has(p.id); })) throw new Error("Capture removed in another window");
+              });
+              // Current row owns its numbers; imported images get collision-free
+              // numbers by stable ID, and every imported range/marker follows.
+              captureNumbers = new Map();
+              var used = new Set(), top = 0, pool = new Map();
+              function include(p) {
+                if (!p) return;
+                var id = p.id || (p.ref ? "ref:" + p.ref : "");
+                if (!id || deadImages.has(id) || removedRefs.has(id) || pool.has(id)) return;
+                var n = p.n;
+                if (!(n >= 1) || used.has(n)) { do { n = ++top; } while (used.has(n)); }
+                top = Math.max(top, n); used.add(n); captureNumbers.set(id, n);
+                pool.set(id, Object.assign({}, p, { id: id, n: n }));
+              }
+              if (current) (current.images || []).concat(current.draft.refs || []).forEach(include);
+              importedImages.forEach(include);
+              images.concat(d.refs || []).forEach(include);
+              d = captureNumberDraft(d, captureNumbers, images);
+              var base = ownBase && captureNumberDraft(ownBase, captureNumbers, []);
+              currentDraft = currentDraft && captureNumberDraft(currentDraft, captureNumbers, current.images);
+              textNumbers = new Map();
+              var textPool = new Map(), textUsed = new Set(), textTop = 0;
+              [d, currentDraft].forEach(function (v) {
+                (v && v.textRefs || []).forEach(function (p) { textUsed.add(p.n); textTop = Math.max(textTop, p.n); });
+              });
+              function includeText(p) {
+                var id = p && (p.id || (p.ref ? "ref:" + p.ref : ""));
+                if (!id || deadImages.has(id) || textPool.has(id)) return;
+                var n = p.n;
+                if (!(n >= 1) || textUsed.has(n)) { do { n = ++textTop; } while (textUsed.has(n)); }
+                textTop = Math.max(textTop, n); textUsed.add(n); textNumbers.set(id, n);
+                textPool.set(id, Object.assign({}, p, { id: id, n: n }));
+              }
+              if (current) (current.textFiles || []).concat((current.draft.textFiles || []).filter(function (p) { return p.ref; })).forEach(includeText);
+              savedTFiles.concat((d.textFiles || []).filter(function (p) { return p.ref; })).forEach(includeText);
+              d = captureNumberTextDraft(d, savedTFiles, textNumbers);
+              base = base && captureNumberTextDraft(base, savedTFiles, textNumbers);
+              currentDraft = currentDraft && captureNumberTextDraft(currentDraft, current.textFiles, textNumbers);
+              // All three versions must inhabit the same coordinate system.
+              d = mod.removeCaptureVersions(d, Array.from(removedCapsules));
+              base = base && mod.removeCaptureVersions(base, Array.from(removedCapsules));
+              currentDraft = currentDraft && mod.removeCaptureVersions(currentDraft, Array.from(removedCapsules));
+              var combined = current ? mod.mergeCaptureDraft(currentDraft, d, base) : { draft: d, conflict: null };
               d = combined.draft;
-              if (combined.conflict) captureKeepVersion(protectedMeta, Object.assign({}, current, { draft: combined.conflict }));
-              // Foreign capsules and their version stay together; retained
-              // snapshots carry the full original image set.
-              d.refs = (d.refs || []).concat((current.draft.refs || []).filter(function (p) {
-                return !removedRefs.has(p.id || "ref:" + p.ref) && !(d.refs || []).some(function (q) { return q.ref === p.ref; });
-              }));
-            }
-            record = { base: previous, projection: draftProjection(d), draft: d, images: images, textFiles: savedTFiles,
-              mine: images.map(function (p) { return p.id; }), textMine: savedTFiles.map(function (p) { return p.id; }) };
-            // User removal retains the PRE-exit version until a positively
-            // correlated projection commits, even when that projection is empty.
-            var removedLast = current && hasWindowCapture(current.draft) && !hasWindowCapture(d) && ownCaptures.size;
-            acknowledge = !hasDraft && before.size > 0 && !deliveries.length && !protectedMeta.held.length;
-            if (removedLast && !deliveries.length && !protectedMeta.held.length && ctext && !acknowledge) {
-              retiring = Object.assign({}, existing, { handoff: "retiring", transferId: stamp });
-              d = Object.assign({}, d, { captureTransfer: stamp });
-              mirror = d; written = draftProjection(d); projection = written;
-              record = Object.assign({}, record, { draft: d, projection: written });
-              return captureHash(written).then(function (hash) { retiring.transferHash = hash; });
-            }
-            if (!existing && regular.record) {
-              var legacyActive = regular.record.active;
-              if (legacyActive && legacyActive.images) record.images = record.images.concat(legacyActive.images.filter(function (p) {
-                return !record.images.some(function (q) { return p.id && q.id === p.id; });
-              }));
-            }
+              if (combined.conflict) {
+                // Retain that version's own Blobs, never the incoming version's
+                // equal-number image. Its ranges use the same normalized slots.
+                var heldImages = (current.images || []).filter(function (p) { return pool.has(p.id); }).map(function (p) { return pool.get(p.id); });
+                var heldActive = Object.assign({}, current, { draft: combined.conflict, images: heldImages,
+                  textFiles: (current.textFiles || []).filter(function (p) { return textPool.has(p.id); }).map(function (p) { return textPool.get(p.id); }) });
+                return captureVersionKey(heldActive).then(function () {
+                  captureKeepVersion(protectedMeta, heldActive);
+                  finishCaptureMerge(true);
+                });
+              }
+              finishCaptureMerge(false);
+              function finishCaptureMerge(conflict) {
+                var permitted = conflict ? new Set(images.map(function (p) { return p.id; })) : null;
+                protectedImages = Array.from(pool.values()).filter(function (p) { return !p.ref && (!permitted || permitted.has(p.id)); });
+                d.refs = (d.refs || []).concat(!conflict && currentDraft ? currentDraft.refs || [] : []).filter(function (p, i, all) {
+                  return pool.has(p.id || "ref:" + p.ref) && all.findIndex(function (q) { return (q.id || "ref:" + q.ref) === (p.id || "ref:" + p.ref); }) === i;
+                });
+                // Associations whose IDs were tombstoned become image-removed;
+                // neither a dangling number nor its stale PNG can reach send.
+                d = captureBindDraft(d, protectedImages);
+                d.lost = protectedImages.map(function (p) { return p.n; });
+                var textPermitted = conflict ? new Set(savedTFiles.map(function (p) { return p.id; })) : null;
+                protectedTextFiles = Array.from(textPool.values()).filter(function (p) { return !p.ref && (!textPermitted || textPermitted.has(p.id)); });
+                var textRefs = Array.from(textPool.values()).filter(function (p) { return p.ref; });
+                d.textFiles = protectedTextFiles.concat(textRefs).map(function (p) {
+                  var meta = { n: p.n, name: p.name || "", bytes: p.bytes || 0, lines: p.lines || 0 };
+                  if (p.ref) meta.ref = p.ref;
+                  return meta;
+                });
+                d.lostTextFiles = protectedTextFiles.map(function (p) { return p.n; });
+                record = { base: previous, projection: draftProjection(d), draft: d, images: protectedImages, textFiles: protectedTextFiles,
+                  mine: protectedImages.map(function (p) { return p.id; }), textMine: protectedTextFiles.map(function (p) { return p.id; }) };
+              }
+              if (completedTransfer && !hasWindowCapture(d) && !deliveries.length && !protectedMeta.held.length) {
+                d.captureTransfer = regular.draft.captureTransfer;
+                images = record.images;
+                ownSnapshot = mod.removeCaptureVersions(ownSnapshot, Array.from(removedCapsules));
+                var missingImage = (d.lost || []).some(function (n) {
+                if (images.some(function (p) { return p.n === n; })) return false;
+                var r = (d.capsules || []).find(function (r) { return r.kind === "capture" && r.payload && r.payload.capture && r.payload.capture.image === n; });
+                return !(r && (removedCapsules.has(r.key || r.id) || r.payload.captureImageId && (existing && existing.removed || []).indexOf(r.payload.captureImageId) >= 0));
+              });
+              var missingText = (d.lostTextFiles || []).some(function (n) { return !savedTFiles.some(function (p) { return p.n === n; }); });
+              if (missingImage || missingText) throw new Error("Capture draft attachment bytes unavailable");
+              ownSnapshot = captureBindDraft(ownSnapshot, images);
+                ownSnapshot.captureTransfer = d.captureTransfer;
+                ownSnapshot.lost = images.map(function (p) { return p.n; });
+                protectedMeta = null; targetDB = regularDB;
+                projection = draftProjection(d); mirror = Object.assign({}, d, { stamp: stamp });
+                written = mirrorNow ? projection : draftProjection(mirror);
+                return;
+              }
+              // User removal retains the PRE-exit version until a positively
+              // correlated projection commits, even when that projection is empty.
+              var removedLast = current && hasWindowCapture(current.draft) && !hasWindowCapture(d) && ownCaptures.size;
+              acknowledge = !hasDraft && before.size > 0 && !deliveries.length && !protectedMeta.held.length;
+              if (removedLast && !deliveries.length && !protectedMeta.held.length && ctext && !acknowledge) {
+                retiring = Object.assign({}, existing, { handoff: "retiring", transferId: stamp });
+                d = Object.assign({}, d, { captureTransfer: stamp });
+                mirror = d; written = draftProjection(d); projection = written;
+                record = Object.assign({}, record, { draft: d, projection: written });
+                return captureHash(written).then(function (hash) { retiring.transferHash = hash; });
+              }
+            });
           });
         });
       });
@@ -722,6 +979,33 @@
         merged[m.id] = m;
       });
       pass = mergeImages(existing, null, null);
+      if (protectedMeta) {
+        var removedImages = new Set(pass.removed.concat(Array.from(removedImagesForWrite)));
+        // Capsule tombstones also own the old image ID, even when the stale
+        // writer never loaded the Blob and so cannot infer its deletion.
+        (protectedMeta.removedCapsules || []).forEach(function (id) {
+          (existing && existing.active && existing.active.draft.capsules || []).forEach(function (r) {
+            if ((r.key || r.id) === id && r.payload && r.payload.captureImageId) removedImages.add(r.payload.captureImageId);
+          });
+        });
+        record.images = record.images.filter(function (p) { return !removedImages.has(p.id); });
+        record.draft = captureBindDraft(record.draft, record.images);
+        record.draft.lost = record.images.map(function (p) { return p.n; });
+        record.mine = record.images.map(function (p) { return p.id; });
+        record.textFiles = record.textFiles.filter(function (p) { return !removedImages.has(p.id); });
+        record.textMine = record.textFiles.map(function (p) { return p.id; });
+        record.draft.lostTextFiles = record.textFiles.map(function (p) { return p.n; });
+        record.projection = draftProjection(record.draft);
+        var refCount = (record.draft.refs || []).length +
+          (record.draft.textFiles || []).filter(function (p) { return p.ref; }).length;
+        if (record.images.length + record.textFiles.length + refCount > IMG_MAX) throw new Error("Merged capture attachments exceed limit");
+        pass.active = record;
+        pass.removed = Array.from(removedImages).slice(-DRAFT_TOMBSTONES);
+        pass.loose = [];
+        // The final canonical set above, including refs and text files, is
+        // authoritative; legacy's foreign-image estimate may count duplicates.
+        pass.full = false;
+      }
       if (retiring) return Object.assign({}, retiring, { stamp: stamp });
       if (!pass.active && !Object.keys(merged).length && !pass.removed.length) return null;
       // stamp marks this write: a second pass applies only to the row as
@@ -792,13 +1076,34 @@
       if (merge.full) { draftUnsaved = true; return false; }
       draftCommitted = key;
       draftInputKey = inputKey;
+      // Apply only shared removals to a still-matching editor input. Foreign
+      // text stays in the shared row; later edits compare against this tab's
+      // own baseline. This also prevents a stale PNG being staged for send.
+      if (ctext && draftCaptureModule && (removedForWrite.size || removedImagesForWrite.size) &&
+          (readDraft().text || "") === (sourceDraft.text || "") &&
+          JSON.stringify(readDraft().capsules) === JSON.stringify(sourceDraft.capsules)) {
+        var localBefore = readDraft();
+        var local = draftCaptureModule.removeCaptureVersions(localBefore, Array.from(removedForWrite));
+        var gone = new Set(Array.from(removedImagesForWrite));
+        imgs.slice().forEach(function (p) { if (gone.has(p.id)) { dropImg(p); release(p); } });
+        local = captureBindDraft(local, imgs);
+        if (local.text !== localBefore.text || JSON.stringify(local.capsules) !== JSON.stringify(localBefore.capsules)) {
+          restoring = true; holdSync = true;
+          try { ctext.value = local.text || ""; ctext.wsc.restore(local.capsules || []); renderImgs(); }
+          finally { holdSync = false; restoring = false; }
+          ownSnapshot = local;
+          draftInputKey = null;
+        }
+      }
+      // This renderer has seen its input, not foreign text merged into the
+      // shared row. Reusing that unseen row as its next base loses edits.
+      draftCaptureBase = ownSnapshot;
       if (protectedMeta) {
-        draftCaptureBase = d;
-        draftCaptureKnown = new Set(draftCaptureModule.captureKeys(d));
-        draftCaptureRefs = new Set((d.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
+        draftCaptureKnown = new Set(draftCaptureModule.captureKeys(ownSnapshot));
+        draftCaptureRefs = new Set((ownSnapshot.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
       }
       // A superseded save's mirror would only be outranked by the row.
-      draftUnsaved = missingBlob || !protectedMeta && !superseded && !textSaved && !rich && hasDraft;
+      draftUnsaved = !protectedMeta && missingBlob || !protectedMeta && !superseded && !textSaved && !rich && hasDraft;
       return !draftUnsaved;
     }, function () {
       if (draftWrite === write && live()) {
@@ -863,6 +1168,9 @@
                   }
                   function loaded(record) {
                     if (!live()) return regular;
+                    if (record.active) record = Object.assign({}, record, { active: Object.assign({}, record.active, {
+                      draft: captureBindDraft(record.active.draft, record.active.images)
+                    }) });
                     draftCaptureRow = record;
                     var result = Object.assign({}, record);
                     if (classification === "held") result.active = null;
@@ -984,6 +1292,7 @@
       restoreDeliveries(deliveries);
       if (record) draftCommitted = draftRecoveryKey(active || null, draftDeliveryState);
       draftCancelReceipts = Array.from(new Set(cancelReceipts(legacy).concat(cancelReceipts(active && active.draft))));
+      if (ctext && !draftCaptureBase) draftCaptureBase = structuredClone(readDraft());
       if (ctext) {
         var cancels = readLocalCancels(row, loaded.cancels || new Map());
         applyCancelRestores(row, cancels);

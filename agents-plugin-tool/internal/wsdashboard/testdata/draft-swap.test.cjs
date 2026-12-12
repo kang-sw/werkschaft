@@ -63,7 +63,7 @@ function keyedDB() {
 // deliveries back in the outbox, as the composer does.
 function renderer(db, legacy, rid) {
   const ctx = {
-    IDBKeyRange: { bound() {} }, Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
+    IDBKeyRange: { bound() {} }, Blob, URL, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
     WsRail, railStore: { load: k => (legacy.has(k) ? legacy.get(k) : null), save: (k, v) => { if (v === null) legacy.delete(k); else legacy.set(k, v); return true; } },
     rid, shell: false, mode: 'live', live: false, grid: { inert: false }, doc: {},
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [], restored: [],
@@ -192,6 +192,8 @@ test('plain saves wait for the protected gate, then stay out of regular IDB', as
   page.draftDB = db;
   page.draftLoaded = true;
   page.ctext.value = 'ordinary text';
+  let copies = 0;
+  page.structuredClone = value => { copies++; return structuredClone(value); };
   let release;
   page.captureDatabase = () => new Promise(resolve => { release = resolve; });
   const saving = page.saveDraft();
@@ -205,6 +207,7 @@ test('plain saves wait for the protected gate, then stay out of regular IDB', as
   page.captureDatabase = () => assert.fail('unchanged input must not reopen recovery');
   assert.equal(await page.saveDraft(), true);
   assert.equal(page.draftUnsaved, false);
+  assert.equal(copies, 1, 'changed ordinary input snapshots metadata once; unchanged saves copy nothing');
 });
 
 test('failed legacy text uses regular IDB and a later ordinary edit clears that row', async () => {

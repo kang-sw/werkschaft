@@ -28,7 +28,7 @@ test("capsule tombstones remove stale anchors without deleting neighboring text"
   const d = { text: "old [capture:window] after", capsules: [capture] };
   assert.deepEqual(captureKeys(d), ["window-1"]);
   const next = removeCaptureVersions(d, ["window-1"]);
-  assert.equal(next.text, "old  after");
+  assert.equal(next.text, "old after", "the editor removes one following separator too");
   assert.deepEqual(next.capsules, []);
   assert.equal(d.text, "old [capture:window] after");
 });
@@ -49,6 +49,103 @@ test("evidence requires an exact actual identified later user message", () => {
   assert.equal(exactCaptureEvidence("old", 10, [{ text:"old",at:11,id:"actual" }]), "old");
   for (const item of [{text:"old",at:10,id:"actual"},{text:"old",at:12,id:""},{text:"old plus",at:12,id:"actual"}])
     assert.equal(exactCaptureEvidence("old",10,[item]), "");
+});
+
+const version = (note: string, key="window-1", image: number | null=1): CaptureDraft => ({
+  text:"before [capture:window] after",
+  capsules:[{...capture,start:7,end:23,key,id:key,payload:{anchor:"[capture:window]",
+    captureImageId:image == null ? null : "png-"+key,
+    capture:{card:"window",note,image,raster:image == null ? "image-removed" : "ok",
+      context:{v:1,nodes:[{id:1,text:"unchanged context 1"}]}}}}],
+});
+function captured(d: CaptureDraft) { return d.capsules!.map(r => r.payload!.capture!); }
+function validRanges(d: CaptureDraft) {
+  for (const r of d.capsules || []) assert.equal(d.text!.slice(r.start,r.end),r.payload!.anchor);
+}
+test("identical anchor text does not overwrite a changed note with a stale payload", () => {
+  const base=version("original"), revised=version("revised");
+  assert.deepEqual(mergeCaptureDraft(revised,base,base).draft,revised);
+  assert.deepEqual(mergeCaptureDraft(base,revised,base).draft,revised);
+});
+test("two overlapping note edits retain a complete conflicting payload", () => {
+  const base=version("original"), first=version("first"), second=version("second");
+  const merged=mergeCaptureDraft(first,second,base);
+  assert.deepEqual(merged.draft,second);assert.deepEqual(merged.conflict,first);
+  assert.deepEqual(captured(merged.conflict!)[0]!.context,captured(first)[0]!.context);
+});
+test("independent note changes and surrounding multi-splice text merge with valid offsets", () => {
+  const base=version("old note");
+  const other={...version("new note"),text:"prefix before [capture:window] after suffix",
+    capsules:version("new note").capsules!.map(r => ({...r,start:r.start+7,end:r.end+7}))};
+  const local={...base,text:"before [capture:window] local after"};
+  const merged=mergeCaptureDraft(other,local,base);
+  assert.equal(merged.conflict,null);
+  assert.equal(merged.draft.text,"prefix before [capture:window] local after suffix");
+  assert.equal(captured(merged.draft)[0]!.note,"new note");validRanges(merged.draft);
+  const clean=mergeCaptureDraft(merged.draft,local,local);
+  assert.equal(clean.conflict,null);assert.deepEqual(clean.draft,merged.draft);
+  const later={...local,text:"before [capture:window] local after!"};
+  const next=mergeCaptureDraft(clean.draft,later,local);
+  assert.equal(next.draft.text,"prefix before [capture:window] local after! suffix");validRanges(next.draft);
+});
+test("independent captures inserted at the same offset retain distinct identity and payload", () => {
+  const base={text:"before  after",capsules:[]};
+  const a=version("alpha","a",1), b=version("beta","b",2);
+  const merged=mergeCaptureDraft(a,b,base);
+  assert.equal(merged.conflict,null);assert.deepEqual(captureKeys(merged.draft),["a","b"]);
+  assert.deepEqual(captured(merged.draft).map(c=>[c.note,c.image]),[["alpha",1],["beta",2]]);
+  validRanges(merged.draft);
+});
+test("image removal wins a stale note edit in either direction without losing note or context", () => {
+  const base=version("original"), gone=version("original","window-1",null), edit=version("revised");
+  for (const [a,b] of [[gone,edit],[edit,gone]]) {
+    const merged=mergeCaptureDraft(a!,b!,base);
+    assert.equal(merged.conflict,null);
+    assert.equal(captured(merged.draft)[0]!.note,"revised");
+    assert.equal(captured(merged.draft)[0]!.image,null);
+    assert.equal(captured(merged.draft)[0]!.raster,"image-removed");validRanges(merged.draft);
+  }
+});
+test("removal normalizes baseline too: surviving equal anchor, note and omitted raster stay exact", () => {
+  const first=version("alpha","alpha"), second=version("beta","beta",null);
+  const base: CaptureDraft={text:"plain seed note [capture:window] [capture:window] ",
+    capsules:[{...first.capsules![0]!,start:16,end:32},{...second.capsules![0]!,start:33,end:49}]};
+  const after=removeCaptureVersions(base,["alpha"]);
+  assert.equal(after.text,"plain seed note [capture:window] ");
+  const merged=mergeCaptureDraft(base,after,base);
+  assert.equal(merged.conflict,null);assert.equal(merged.draft.text,after.text);
+  assert.deepEqual(captureKeys(merged.draft),["beta"]);validRanges(merged.draft);
+  assert.equal(captured(merged.draft)[0]!.note,"beta");
+  assert.equal(captured(merged.draft)[0]!.image,null);
+  assert.equal(captured(merged.draft)[0]!.raster,"image-removed");
+  assert.deepEqual(captured(merged.draft)[0]!.context,captured(second)[0]!.context);
+  const last=removeCaptureVersions(merged.draft,["beta"]);
+  const retired=mergeCaptureDraft(merged.draft,last,after);
+  assert.equal(retired.conflict,null);assert.equal(retired.draft.text,"plain seed note ");
+  assert.deepEqual(retired.draft.capsules,[]);
+});
+test("a clean capture-free tab keeps both later text edits when the row became protected", () => {
+  const base={text:"plain seed note",capsules:[]};
+  const current={...version("capture"),text:"plain seed note [capture:window] ",
+    capsules:version("capture").capsules!.map(r=>({...r,start:16,end:32}))};
+  const own={text:"plain revised note",capsules:[]};
+  const first=mergeCaptureDraft(current,own,base);
+  assert.equal(first.conflict,null);assert.equal(first.draft.text,"plain revised note [capture:window] ");
+  assert.equal(mergeCaptureDraft(first.draft,own,own).conflict,null);
+  const next=mergeCaptureDraft(first.draft,{text:"plain revised note!",capsules:[]},own);
+  assert.equal(next.conflict,null);assert.equal(next.draft.text,"plain revised note! [capture:window] ");validRanges(next.draft);
+});
+
+test("long ordinary paste around one stable capture merges a bounded splice without argument spreading", () => {
+  const prefix="plain ".repeat(30000), suffix=" after".repeat(30000);
+  const base: CaptureDraft={...version("original"),text:prefix+"[capture:window]"+suffix,
+    capsules:version("original").capsules!.map(r=>({...r,start:prefix.length,end:prefix.length+16}))};
+  const current={...base,text:"new "+base.text,
+    capsules:base.capsules!.map(r=>({...r,start:r.start+4,end:r.end+4}))};
+  const incoming={...base,capsules:base.capsules!.map(r=>({...r,payload:{...r.payload,capture:{...r.payload!.capture,note:"revised"}}}))};
+  const merged=mergeCaptureDraft(current,incoming,base);
+  assert.equal(merged.conflict,null);assert.equal(merged.draft.text,current.text);
+  assert.equal(captured(merged.draft)[0]!.note,"revised");validRanges(merged.draft);
 });
 
 // These VM checks execute the actual classic storage glue. The fake IDB stages
@@ -237,4 +334,21 @@ test("acknowledged draft cleanup retains cancel-only pinning until journal clean
   assert.equal(remaining.pinned,true);
   await f.glue.writeCancelRecords(f.db,s => s.delete(key),{row:"new",remove:["return"]});
   assert.equal(f.sessions.size,0);
+});
+
+test("held deduplication includes stable IDs and exact Blob bytes, not just equal draft text", async () => {
+  let sequence=0;
+  const context={window:{crypto:globalThis.crypto},draftDigests:new WeakMap(),CAPTURE_HELD_CAP:64,
+    Uint8Array,Promise,Array,JSON,Error,nextDeliveryID:()=>String(++sequence)};
+  const glue=vm.runInNewContext(["draftDigest","captureVersionKey","captureKeepVersion"].map(n=>productionFunction(draftSource,n)).join("\n")+
+    "\n({captureVersionKey,captureKeepVersion})",context) as {
+      captureVersionKey(active: unknown): Promise<unknown>;
+      captureKeepVersion(record: unknown,active: unknown): void;
+    };
+  const active=(id: string,bytes: string)=>({draft:version("same note"),images:[{id,n:1,name:"same.png",blob:new Blob([bytes],{type:"image/png"})}]});
+  const record={held:[] as unknown[]};
+  for (const item of [active("same-id","one"),active("same-id","two"),active("another-id","one"),active("same-id","one")]) {
+    await glue.captureVersionKey(item);glue.captureKeepVersion(record,item);
+  }
+  assert.equal(record.held.length,3,"exact duplicate dedupes; distinct bytes or IDs stay complete");
 });

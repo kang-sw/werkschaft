@@ -84,7 +84,7 @@ function renderer(db, legacy = new Map()) {
     return out;
   };
   const ctx = {
-    IDBKeyRange: { bound() {} }, Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
+    IDBKeyRange: { bound() {} }, Blob, URL, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
     WsRail, railStore: { load: k => (legacy.has(k) ? legacy.get(k) : null), save: (k, v) => { if (v === null) legacy.delete(k); else legacy.set(k, v); return true; } },
     rid: 'session', shell: false, mode: 'live', live: false, grid: { inert: false }, doc: {},
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [],
