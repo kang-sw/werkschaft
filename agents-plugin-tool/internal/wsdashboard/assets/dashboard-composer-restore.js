@@ -155,10 +155,12 @@
       var split = splitSelectionText(originalInline ? res.inline.text : strippedTxt.text), text = "", rr = [], pos = 0;
       var sourceRanges = originalInline ? selectionRanges(res.inline.capsules || [], split.cuts || []) : [];
       if (!originalInline && inlineEditor()) {
-        sourceRanges = returnedWindowCaptureSlots(Object.assign({}, res, { text: split.text })).map(function (block) {
-          var key = "returned-window-" + (res.windowCaptureCancelID ? res.windowCaptureCancelID + "-" + block.start : crypto.randomUUID());
-          return { start: block.start, end: block.end, kind: "capture", id: key, key: key, label: wsT("js.camera.note.title"),
-            payload: { anchor: "[capture:window]", capture: block.capture } };
+        sourceRanges = returnedCaptureSlots(Object.assign({}, res, { text: split.text })).map(function (block) {
+          var key = "returned-capture-" + (res.windowCaptureCancelID ? res.windowCaptureCancelID + "-" + block.start : crypto.randomUUID());
+          var c = block.capture, windowCard = c.card === "window", name = windowCard ? "" : c.path.split(/[\\/]/).pop();
+          return { start: block.start, end: block.end, kind: "capture", id: key, key: key,
+            label: windowCard ? wsT("js.camera.note.title") : name + " · " + c.rect.width + "×" + c.rect.height,
+            payload: { anchor: "[capture:" + (windowCard ? "window" : c.path) + "]", capture: c } };
         });
       }
       var prefixOffset = backOffset + (backs.length ? 2 : 0);

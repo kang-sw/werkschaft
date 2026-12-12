@@ -82,7 +82,7 @@ const cases={
    assert.equal(Object.keys(s.regular.row?.deliveries||{}).length,0);
   }
   assert.equal(f.posts.length,2,'one uncertain capture send and one unrelated legacy send');
-  assert.equal(f.posts.filter(p=>p.body.text.includes('Window capture v1')).length,1);
+  assert.equal(f.posts.filter(p=>p.body.text.includes('<ws:capture card="window"')).length,1);
  },
  async exit_before(f){
   const original=await f.retiring('retiring');const old=await f.old(),s=await f.snap(old);

@@ -204,3 +204,39 @@ func TestSessionPageDropsANoteOnlySentMarkOnceItsTurnSettles(t *testing.T) {
 		t.Fatalf("sent data after a turn that started after the note = %q, want the value mark alone", got)
 	}
 }
+
+func TestCaptureViewsBindImageOnceWithinMessage(t *testing.T) {
+	c := captureHistoryFixtures(t)[0].Capture
+	n := 1
+	c.Image = &n
+	block := captureHistoryBlock(t, c)
+	sel := selectionHistoryBlock(t, wsinbox.Selection{Mentions: []wsinbox.Mention{{Topic: "t", Text: "quote"}}, Images: []int{1}})
+	images := []AttachmentView{{Num: 1, Path: "/one", Src: "/s/self/attachment/one.png"}, {Num: 2, Path: "/two"}}
+	for _, text := range []string{block + "\n" + block + "\n" + sel, sel + "\n" + block + "\n" + block} {
+		content, loose := selectionViews(wsinbox.ParseSelections(text), images)
+		if !reflect.DeepEqual(loose, images[1:]) {
+			t.Fatalf("loose = %+v", loose)
+		}
+		bound := 0
+		for _, p := range content {
+			if p.Capture != nil && p.Capture.Image != nil {
+				bound++
+			}
+			if p.Selection != nil {
+				bound += len(p.Selection.Images)
+			}
+		}
+		if bound != 1 {
+			t.Fatalf("bound %d times", bound)
+		}
+	}
+	// No global lookup can bind a reference belonging to another message.
+	content, loose := selectionViews(wsinbox.ParseSelections(block), nil)
+	if len(loose) != 0 || len(content) != 1 || content[0].Capture.Image.Src != "" || content[0].Capture.Image.Path != "" {
+		t.Fatalf("cross-message binding: %+v %+v", content, loose)
+	}
+	content, _ = selectionViews(wsinbox.ParseSelections("<wb:selection>\n"+block+"\n</wb:selection>"), images)
+	if len(content) != 1 || !content[0].Plain || content[0].Capture != nil {
+		t.Fatalf("selection opacity lost: %+v", content)
+	}
+}

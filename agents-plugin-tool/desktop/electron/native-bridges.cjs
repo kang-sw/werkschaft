@@ -2,7 +2,7 @@
 // The main-process side of every dashboard page bridge (DASHBOARD channels of
 // ipc-channels.cjs, all but ws:init which main.cjs answers). Each handler
 // re-checks the main pinned-origin top frame (tracked shell frames for
-// audio, recording and camera responses), and validates the payload's shape and size
+// audio, recording, rect capture and camera responses), and validates the payload's shape and size
 // as the Rust bridges did. User activation for arm/apply/replace is enforced by
 // the preload; this side only validates.
 //
@@ -67,7 +67,7 @@ function isMainWindowFocusedAndVisible(win) {
 
 function installNativeBridges(options = {}) {
   const {
-    ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
+    ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, isCaptureSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
     Notification, clipboard, app, dock = app?.dock, platform = process.platform, aumid, log, timers,
     nativeImage, onTheme, replaceDaemon, now, fs, iconPath,
   } = options;
@@ -190,7 +190,7 @@ function installNativeBridges(options = {}) {
   // and replies from the exact collecting frame may come from a secondary.
   const camera = createWindowCamera({
     mainWindow, pinned, platform, timers, screen: options.screen, getCards: options.getCards,
-    getWindows: options.getWindows, isTracked: isAudioDuckSender,
+    getWindows: options.getWindows, isTracked: isCaptureSender,
   });
   handle(DASHBOARD.CAMERA_LIST, () => [], camera.list);
   handle(DASHBOARD.CAMERA_ARM, false, camera.arm);
@@ -219,7 +219,9 @@ function installNativeBridges(options = {}) {
       push(DASHBOARD.NOTIFY_CLICK, { tag: clicked.tag, sessionId: clicked.sessionId || '', topic: clicked.topic || '' });
     } });
   });
-  handle(DASHBOARD.CAPTURE, () => ({ ok: false, error: 'screenshot_unavailable' }), (event, payload) => capturer.capture(event.sender, payload));
+  handle(DASHBOARD.CAPTURE, () => ({ ok: false, error: 'screenshot_unavailable' }), (event, payload) => capturer.capture(event.sender, payload), (event) => {
+    try { return isCaptureSender(event) === true; } catch { return false; }
+  });
   handle(DASHBOARD.DRAG, () => ({ ok: false, error: 'drag_unavailable' }), (event, payload) => dragger.start(event.sender, payload, epochOf(event.sender)));
   handle(DASHBOARD.MEETING_RECORDING, () => ({ ok: false, error: 'unauthorized' }),
     (event, payload) => recorder.handle(event.sender, payload), (event) => {

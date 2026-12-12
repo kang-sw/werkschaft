@@ -11,6 +11,10 @@
 .icapsule-topic { background: var(--wb-muted); box-shadow: inset 0 0 0 1px var(--wb-line); }
 .icapsule-topic .icapsule-sub { font-style: normal; }
 .icapsule-mention, .icapsule-selection, .icapsule-pick { background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); }
+.icapsule-capture { background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-hot), inset 0 0 0 1px var(--wb-line); }
+.icapsule-capture .icapsule-sub { font-style: normal; }
+/* the user's note stays visible beside the badge; LF and runs of spaces are kept */
+.icapsule-capture-note { display: inline; margin-left: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--wb-fg); }
 .icapsule-console { background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-warn), inset 0 0 0 1px var(--wb-line); }
 .icapsule-mailbox { background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); font-weight: 600; }
 .icapsule-count, .icapsule-note-mk, .icapsule-img-mk { flex: none; font-size: 10.5px; font-weight: 700; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
@@ -35,6 +39,11 @@
 .icapsule-pop-lines { border-left-color: var(--wb-warn); }
 .icapsule-pop-comment { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--wb-line); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--wb-fg); }
 .icapsule-pop-imgs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.icapsule-pop-imgs .icapsule-pop-meta { flex: 1 0 100%; margin-bottom: 0; }
+.icapsule-pop-imgs .thumb { position: relative; display: block; }
+.icapsule-pop-imgs .thumb img { display: block; width: 160px; height: 120px; max-width: 100%; border-radius: 6px; object-fit: contain; background: var(--wb-muted); }
+.icapsule-pop-imgs .tnum { position: absolute; left: 2px; bottom: 2px; font-size: 10px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--wb-card) 85%, transparent); color: var(--wb-fg); pointer-events: none; }
+.icapsule-pop-imgs .ipath { font-size: 12px; color: var(--wb-muted-fg); word-break: break-all; }
 .icapsule-pop-meta-dim { flex: none; font-size: 11px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .icapsule-pop-textref { margin: 0; padding: 7px 9px; border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); font-family: var(--wb-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 .icapsule-pop-tf-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }

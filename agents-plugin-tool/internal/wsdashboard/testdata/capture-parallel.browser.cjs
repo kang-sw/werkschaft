@@ -252,7 +252,10 @@ const hook='window.captureParallel={ready:()=>draftLoaded,row:()=>draftTransacti
     await f.sentReady;
     assert.equal(f.sent.length,1,'fresh complete capture reaches the ordinary message path');
     assert.equal(f.sent[0].images.length,1);assert.equal(hash(f.sent[0].images[0].data),alpha.hash);
-    assert(f.sent[0].text.includes('[Image #'+f.sent[0].images[0].n+']'));
+    const captures=await a.frame.evaluate(text=>WsCaptureCodec.parseCaptures(text).filter(p=>p.capture).map(p=>p.capture),f.sent[0].text);
+    assert.equal(captures.length,1);
+    assert.equal(captures[0].card,'window');
+    assert.equal(captures[0].image,f.sent[0].images[0].n,'envelope owns the exact PNG attachment');
   });
   console.log(JSON.stringify({measures,cases:measures.length}));
  }finally{await browser.close();}

@@ -197,9 +197,9 @@ test('degraded Linux caps reach the page with no tray feature or speech bridge',
   assert.equal(h.exposed.werkschaftSpeech, undefined);
 });
 
-test('a secondary window learns only that it is a secondary', () => {
+test('a secondary window receives its marker and capture bridge', () => {
   const h = load({ init: { origin: ORIGIN, secondary: true } });
-  assert.deepEqual(keys(h), ['werkschaftSecondary']);
+  assert.deepEqual(keys(h), ['__wsDesktopCaps', 'werkschaftSecondary', 'wsDaemonNativeCapture']);
   assert.equal(h.exposed.werkschaftSecondary, true);
 });
 
@@ -293,7 +293,7 @@ test('secondary exposes just a bounded responder, including the dedicated studio
   for (const options of [{ init, route: '/s/abc' }, { ...studio, studioApp: true }]) {
     const h = cameraPage(options);
     assert.ok(h.sent.some(([c]) => c === DASHBOARD.CAMERA_READY));
-    assert.deepEqual(keys(h), ['werkschaftSecondary', 'wsWindowCamera']);
+    assert.deepEqual(keys(h), ['__wsDesktopCaps', 'werkschaftSecondary', 'wsDaemonNativeCapture', 'wsWindowCamera']);
     assert.deepEqual(Object.keys(h.exposed.wsWindowCamera), ['onCollect']);
     assert.ok(!h.on.has(DASHBOARD.CAMERA_EVENT));
     for (const data of [{ nodes: Array(1501).fill(null) }, { nodes: ['界'.repeat(800000)] }]) {
@@ -492,10 +492,10 @@ test('audio-duck.v1 independently exposes a frozen tokenized IPC bridge', async 
   }
 });
 
-test('secondary exposes only audio duck after the origin, top-frame and login gates', () => {
+test('secondary audio duck respects the origin, top-frame and login gates', () => {
   const init = { origin: ORIGIN, secondary: true, audioDuck: true };
   const h = load({ init });
-  assert.deepEqual(Object.keys(h.exposed).sort(), ['werkschaftAudioDuck', 'werkschaftSecondary']);
+  assert.deepEqual(Object.keys(h.exposed).sort(), ['__wsDesktopCaps', 'werkschaftAudioDuck', 'werkschaftSecondary', 'wsDaemonNativeCapture']);
   for (const options of [{ top: false }, { origin: 'https://evil.test' }, { html: element({ 'data-login-gate': '' }) }]) {
     assert.equal(load({ init, ...options }).exposed.werkschaftAudioDuck, undefined);
   }
@@ -528,4 +528,25 @@ test('folder-drop bridge is gated, frozen, and returns only paths', () => {
   for (const p of [null, undefined, 42]) assert.equal(load({ init, pathFor: () => p }).exposed.werkschaftFolderDrop.pathFor(file), '');
   for (const opts of [{ top: false }, { origin: 'http://evil' }, { html: element({ 'data-login-gate': '' }) }])
     assert.equal(load({ init, ...opts }).exposed.werkschaftFolderDrop, undefined);
+});
+
+test('secondary declarations match capture and enabled audio installations', () => {
+  const policy = require('../electron/main-policy.cjs');
+  for (const audioDuck of [false, true]) for (const meeting of [false, true]) {
+    const caps = policy.buildCaps({ shellVersion: '1', apiVersion: 1, audioDuck });
+    const init = policy.initAnswer({ isSecondaryWindow: true, isMainFrame: true,
+      frameUrl: ORIGIN + '/', pin: ORIGIN,
+      caps: { ...caps, features: caps.features.filter(f => meeting || f !== 'meeting-recording.v1') } });
+    const h = load({ init });
+    assert.deepEqual(plain(h.exposed.__wsDesktopCaps.features), ['capture.v1', 'capture.rect.v1',
+      ...(audioDuck ? ['audio-duck.v1'] : []), ...(meeting ? ['meeting-recording.v1'] : [])]);
+    assert.equal(typeof h.exposed.wsDaemonNativeCapture.capture, 'function');
+    assert.equal(!!h.exposed.werkschaftAudioDuck, audioDuck);
+    assert.equal(!!h.exposed.werkschaftMeetingRecording, meeting);
+    for (const options of [{ top: false }, { origin: 'https://evil.test' }, { html: element({ 'data-login-gate': '' }) }]) {
+      const denied = load({ init, ...options });
+      assert.equal(denied.exposed.__wsDesktopCaps, undefined);
+      assert.equal(denied.exposed.wsDaemonNativeCapture, undefined);
+    }
+  }
 });

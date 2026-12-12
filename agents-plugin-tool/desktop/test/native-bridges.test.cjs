@@ -452,3 +452,23 @@ test('last-lease restore recovers on its scheduled retry after teardown', async 
   assert.ok(restores >= 2);
   assert.equal(clock.pending, 0);
 });
+
+test('capture uses its dedicated gate and retains strict request keys', async () => {
+  const contents = new FakeWebContents(ORIGIN + '/s/secondary');
+  let calls = 0;
+  contents.capturePage = async () => { calls++; return { isEmpty: () => true }; };
+  const s = setup({ isCaptureSender: e => e.sender === contents });
+  const event = senderEvent(contents);
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.CAPTURE, event, { other: true }), { ok: false, error: 'bad_request' });
+  assert.equal(calls, 0);
+  await s.ipcMain.invoke(DASHBOARD.CAPTURE, event, {});
+  assert.equal(calls, 1);
+  await s.ipcMain.invoke(DASHBOARD.CAPTURE, s.event, {});
+  assert.equal(calls, 1);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.CAMERA_ARM, event, {}), false);
+  s.bridges.dispose();
+  const fallback = setup({ isAudioDuckSender: () => true });
+  await fallback.ipcMain.invoke(DASHBOARD.CAPTURE, event, {});
+  assert.equal(calls, 1, 'missing capture gate stays main-only');
+  fallback.bridges.dispose();
+});

@@ -520,6 +520,8 @@ function start() {
     if (location.origin !== init.origin || loginGate()) return;
     installWindowCamera(init);
     if (init.secondary) {
+      installCaps(init.caps);
+      installCapture();
       if (init.audioDuck === true) installAudioDuck();
       if (init.meetingRecording === true) installMeetingRecording();
     } else installAll(init);

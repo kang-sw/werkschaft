@@ -113,3 +113,6 @@ export function parseLineageResponse(data: unknown): {id:number;ok:boolean;linea
 export { boundedCaptureContext, boundedWindowCapture, captureJSON, windowCaptureBlock, returnedWindowCaptureSlots } from "./lib/capture-serialization.ts";
 
 export { classifyCaptureRecovery, captureKeys, removeCaptureVersions, mergeCaptureDraft, exactCaptureEvidence } from "./lib/capture-recovery.ts";
+
+export { CAPTURE_DOM_BUDGET, escapeCaptureText, escapeCaptureAttr, serializeCaptureDOM, fitCaptureProjection, validCaptureProjection, projectCaptureContext, legacyLineageProjection, captureLineageState } from "./lib/capture-projection.ts";
+export type { CaptureProjection } from "./lib/capture-projection.ts";

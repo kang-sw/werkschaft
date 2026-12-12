@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { boundedCaptureContext, boundedWindowCapture, captureJSON, returnedWindowCaptureSlots, windowCaptureBlock } from "./capture-serialization.ts";
 import { validCaptureContext, validFrameContext } from "./capture-context.ts";
+import { projectCaptureContext, validCaptureProjection, serializeCaptureDOM } from "./capture-projection.ts";
 import type { CaptureContext } from "./window-capture-contract.ts";
 
 const context = (): CaptureContext => ({ v: 1, source: "main", hits: [1],
@@ -63,7 +64,7 @@ test("untrusted context is validated without widening the preview-only reader", 
     assert.equal(boundedWindowCapture({ ...capture(), context: { ...context(), ...patch } }), null);
   }
   for (const patch of [{ path: "/invented" }, { image: 0 }, { raster: "capture-failed" }, { note: "é".repeat(32769) },
-    { rect: { x: 0, y: 0, width: 16385, height: 2 } }, { lineage: {} }, { lineageState: "ok" }]) {
+    { rect: { x: 0, y: 0, width: 16385, height: 2 } }, { lineage: {} }, { lineageState: "invalid" }]) {
     assert.equal(boundedWindowCapture({ ...capture(), ...patch }), null);
   }
   assert.equal(boundedCaptureContext(context(), "frame"), null);
@@ -89,4 +90,38 @@ test("multiple captures retain slot alignment with mixed-width numbers and unrel
   const rows = returnedWindowCaptureSlots({ text, images: ["a.png", "b.png", "ordinary.png"], nums: [9, 100, 1] });
   assert.deepEqual(rows.map(r => r.imageSlots), [[0], [1]]);
   assert.deepEqual(rows.map(r => text.slice(r.start, r.end)), [windowCaptureBlock(a), windowCaptureBlock(b)]);
+});
+
+
+test("stored window captures retain every lineage state without requiring camera context", () => {
+  const { context: omitted, ...raw } = capture();
+  for (const lineageState of ["none", "ok", "empty", "timeout", "unavailable"]) {
+    const result = boundedWindowCapture({ ...raw, lineageState });
+    assert(result);
+    assert.equal(result.lineageState, lineageState);
+    assert(!Object.hasOwn(result, "context"));
+  }
+  for (const lineageState of [null, 1, true, { toString: () => "ok" }])
+    assert.equal(boundedWindowCapture({ ...raw, lineageState }), null);
+  assert.equal(boundedWindowCapture({ ...raw, context: null }), null);
+  // Legacy blocks need context; reconstructed canonical captures do not use this codec.
+  assert.equal(windowCaptureBlock(raw), "");
+});
+
+test("stored projections are copied, validated and re-fitted while lineage state survives restore", () => {
+  const projection = projectCaptureContext(context())!;
+  const over = { ...projection, context: Array(6).fill("&".repeat(120)) };
+  const c = boundedWindowCapture({ ...capture(), lineageState: "timeout", projection: over })!;
+  assert(c.projection);
+  assert.deepEqual(c.projection, validCaptureProjection(over));
+  assert(c.projection.budgetTruncated);
+  assert.equal(c.lineageState, "timeout");
+  assert(Buffer.byteLength(serializeCaptureDOM(c.projection)) <= 2048);
+  assert.deepEqual(boundedWindowCapture(c), c);
+  c.projection.items[0]!.text = "Changed";
+  assert.notEqual(over.items[0]!.text, "Changed");
+  for (const bad of [{}, { ...projection, v: 2 }, { ...projection, context: [], ancestorsTruncated: true },
+    { ...projection, items: [{ selector: "bad selector", text: "" }] }])
+    assert.equal(boundedWindowCapture({ ...capture(), projection: bad }), null);
+  assert.equal(boundedWindowCapture({ ...capture(), projection: null })!.projection, null);
 });
