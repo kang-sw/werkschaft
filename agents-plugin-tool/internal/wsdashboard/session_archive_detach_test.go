@@ -9,22 +9,30 @@ import (
 
 type archiveDetachRuntime struct {
 	archiveRuntimeFake
-	held  bool
-	calls int
+	held     bool
+	calls    int
+	detached map[string]bool
 }
 
 func (r *archiveDetachRuntime) ArchiveFacts(ids []string) map[string]ArchiveRuntimeFacts {
 	facts := map[string]ArchiveRuntimeFacts{}
 	for _, id := range ids {
+		if r.detached[id] {
+			continue
+		}
 		facts[id] = ArchiveRuntimeFacts{Known: true, Closed: true, CronUnverified: true}
 	}
 	return facts
 }
-func (r *archiveDetachRuntime) ArchiveDetach(string) error {
+func (r *archiveDetachRuntime) ArchiveDetach(id string) error {
 	r.calls++
 	if r.held {
 		return ErrArchiveBusy
 	}
+	if r.detached == nil {
+		r.detached = map[string]bool{}
+	}
+	r.detached[id] = true
 	return nil
 }
 

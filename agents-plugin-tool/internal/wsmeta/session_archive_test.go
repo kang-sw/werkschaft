@@ -451,3 +451,31 @@ func TestArchiveImportFenceAndIDValidation(t *testing.T) {
 		t.Fatal("bad id")
 	}
 }
+
+func TestArchiveShadowRowsForUsesReplyIDIndex(t *testing.T) {
+	s, _ := importedStore(t)
+	ctx := context.Background()
+	var shadows []LayoutShadowRow
+	for i := 0; i < 100; i++ {
+		shadows = append(shadows, LayoutShadowRow{Scope: "/w", ReplyID: fmt.Sprintf("cold%03d", i)})
+	}
+	archiveOK(t, s.UpdateRailLayoutWithShadow(ctx, RailLayoutPatch{}, shadows, nil))
+	rows, err := s.ShadowRowsFor(ctx, "cold050")
+	archiveOK(t, err)
+	if len(rows) != 1 || rows[0].ReplyID != "cold050" {
+		t.Fatalf("read rows=%+v", rows)
+	}
+	archiveOK(t, s.read(ctx, func(q querier) error {
+		return archiveEach(ctx, q, "EXPLAIN QUERY PLAN SELECT scope,reply_id FROM session_layout_shadow WHERE reply_id=? ORDER BY scope,reply_id", func(row scanner) error {
+			var id, parent, unused int
+			var detail string
+			if err := row.Scan(&id, &parent, &unused, &detail); err != nil {
+				return err
+			}
+			if strings.Contains(detail, "SCAN session_layout_shadow") {
+				return fmt.Errorf("unbounded shadow read: %s", detail)
+			}
+			return nil
+		}, "cold050")
+	}))
+}

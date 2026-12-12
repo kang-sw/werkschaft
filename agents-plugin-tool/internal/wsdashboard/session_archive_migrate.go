@@ -95,11 +95,17 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	}
 	m, err := a.meta.ArchiveMigrationState(ctx)
 	if err != nil || m.Complete {
+		if err == nil && m.Complete {
+			a.listed = nil
+		}
 		return m.Complete, err
 	}
 	if !m.Classified {
-		names := append([]string(nil), a.listed...)
-		sort.Strings(names)
+		if !a.listedSorted {
+			sort.Strings(a.listed)
+			a.listedSorted = true
+		}
+		names := a.listed
 		start := sort.SearchStrings(names, m.Cursor)
 		for start < len(names) && names[start] <= m.Cursor {
 			start++
@@ -144,6 +150,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 		}
 		return false, a.yieldBatch(ctx)
 	}
+	a.listed = nil // Classification and startup reconciliation no longer need the name list.
 	moved, err := a.evictPass(ctx)
 	if err != nil {
 		return false, err
@@ -172,8 +179,14 @@ func (a *sessionArchive) hotCount() int {
 	if a.idx == nil {
 		return 0
 	}
-	return len(a.idx.Sessions())
+	return a.idx.membershipCount()
 }
 
 // Catalogue keys are type-2 SQLite state. Classification and its cursor commit
 // together; a failed batch is safe to replay without remapping prior keys.
+
+func (a *sessionArchive) captureListed(names []string) {
+	a.listed = append([]string(nil), names...)
+	sort.Strings(a.listed)
+	a.listedSorted = true
+}

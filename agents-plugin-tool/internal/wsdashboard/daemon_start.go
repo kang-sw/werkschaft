@@ -468,7 +468,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	}
 	d.archive = newSessionArchive(d)
 	if d.archive != nil && d.index != nil {
-		d.index.opts.OnListed = func(names []string) { d.archive.listed = append([]string(nil), names...) }
+		d.index.opts.OnListed = d.archive.captureListed
 	}
 	d.loadSessionRetention()
 	d.openInsights()

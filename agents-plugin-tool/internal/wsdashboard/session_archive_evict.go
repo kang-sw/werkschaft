@@ -93,12 +93,31 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 		timer = time.After
 	}
 	a.notifyArchive("")
+	backoff := time.Second
 	for {
 		done, err := a.migrateStep(ctx)
 		if err != nil {
+
+			if ctx.Err() != nil {
+				return
+			}
 			a.logWorker(err)
-			return
+			due := timer(backoff)
+			backoff = min(2*backoff, 5*time.Minute)
+			waiting := true
+			for waiting {
+				select {
+				case <-ctx.Done():
+					return
+				case <-due:
+					waiting = false
+				case <-a.wake:
+					a.serviceArchiveWake(ctx)
+				}
+			}
+			continue
 		}
+		backoff = time.Second
 		if done {
 			break
 		}
@@ -113,13 +132,7 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-a.wake:
-			a.dirty.Range(func(k, v any) bool {
-				a.dirty.Delete(k)
-				if err := a.refreshArchiveCounts(ctx, k.(string)); err != nil {
-					a.logWorker(err)
-				}
-				return true
-			})
+			a.serviceArchiveWake(ctx)
 			count := a.hotCount()
 			if count != previous {
 				previous = count
@@ -127,15 +140,16 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 					due = timer(30 * time.Second)
 				}
 			}
-			if err := a.repairStep(ctx); err != nil {
-				a.logWorker(err)
-			}
 		case <-due:
 			due = nil
 			moved, err := a.evictPass(ctx)
 			if err != nil {
 				a.logWorker(err)
+				due = timer(backoff)
+				backoff = min(2*backoff, 5*time.Minute)
+				continue
 			}
+			backoff = time.Second
 			previous = a.hotCount()
 			if previous > archiveHotTarget {
 				delay := time.Hour
@@ -229,4 +243,17 @@ func (a *sessionArchive) putChangedHotRows(ctx context.Context, rows []wsmeta.Ca
 		return nil
 	}
 	return a.meta.CatalogPutBatch(ctx, changed, nil)
+}
+
+func (a *sessionArchive) serviceArchiveWake(ctx context.Context) {
+	a.dirty.Range(func(k, v any) bool {
+		a.dirty.Delete(k)
+		if err := a.refreshArchiveCounts(ctx, k.(string)); err != nil {
+			a.logWorker(err)
+		}
+		return true
+	})
+	if err := a.repairStep(ctx); err != nil {
+		a.logWorker(err)
+	}
 }

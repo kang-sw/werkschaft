@@ -301,3 +301,44 @@ func TestArchivePromotionRestoresSendDeliverAndReopen(t *testing.T) {
 		})
 	}
 }
+
+func TestArchiveDetachStaticPinsOnlyProtectNonEnded(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprint(ended), func(t *testing.T) {
+			dir := t.TempDir()
+			store, snap := openCutoverTestMeta(t, dir)
+			r := NewRunner(Options{Dir: dir})
+			r.SetMeta(store, snap)
+			defer r.Close()
+			rec := archiveAgentRecord("pinned")
+			rec.Lead = true
+			if !ended {
+				rec.ClosedAt = ""
+			}
+			rec.Mail = []string{"retained mail"}
+			rec.PendingReports = []PendingReport{{ID: "retained-report"}}
+			raw, _ := json.Marshal(rec)
+			if err := store.PutRecord(context.Background(), rec.ReplyID, "", raw); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.AdoptArchived(rec.ReplyID); err != nil {
+				t.Fatal(err)
+			}
+			err := r.ArchiveDetach(rec.ReplyID)
+			if ended && err != nil || !ended && !errors.Is(err, wsdashboard.ErrArchiveBusy) {
+				t.Fatalf("ended=%v detach=%v", ended, err)
+			}
+			stored, ok, err := store.Record(context.Background(), rec.ReplyID)
+			if err != nil || !ok {
+				t.Fatalf("record missing: %v", err)
+			}
+			var retained Record
+			if err := json.Unmarshal(stored.JSON, &retained); err != nil {
+				t.Fatal(err)
+			}
+			if len(retained.Mail) != 1 || len(retained.PendingReports) != 1 {
+				t.Fatal("durable static pins lost")
+			}
+		})
+	}
+}

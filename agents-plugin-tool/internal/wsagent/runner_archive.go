@@ -132,7 +132,7 @@ func (r *Runner) ArchiveDetach(id string) error {
 	if s, found := r.closedIndex[id]; found {
 		f = s.archiveFacts
 	}
-	if f.TurnOpen || f.Busy || f.UnreadMail != 0 || f.PendingReports != 0 {
+	if f.TurnOpen || f.Busy || (!(f.Closed || f.Retired) && (f.UnreadMail != 0 || f.PendingReports != 0)) {
 		r.mu.Unlock()
 		return wsdashboard.ErrArchiveBusy
 	}
@@ -194,3 +194,25 @@ func (r *Runner) AdoptArchived(id string) error {
 	}
 	return nil
 }
+
+// ArchiveRelatedIDs discovers direct children from the resident ownership index.
+// Callers walk the closure; no unrelated records or cold bodies are read.
+func (r *Runner) ArchiveRelatedIDs(ids []string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	found := map[string]bool{}
+	for _, id := range ids {
+		for _, kind := range []string{ParentLead, ParentConversation} {
+			for child := range r.childrenIndex[ParentRef{Kind: kind, ReplyID: id}] {
+				found[child] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(found))
+	for id := range found {
+		out = append(out, id)
+	}
+	return out
+}
+
+var _ wsdashboard.SessionArchiveRelations = (*Runner)(nil)

@@ -343,9 +343,10 @@ func TestArchiveConcurrentLaneOperations(t *testing.T) {
 	a, g := archiveFixture(t)
 	ctx := context.Background()
 	entered, release := make(chan struct{}), make(chan struct{})
+	var enteredOnce sync.Once
 	base := a.recheck
 	a.recheck = func(ctx context.Context, g archiveGroup, facts map[string]ArchiveRuntimeFacts) error {
-		close(entered)
+		enteredOnce.Do(func() { close(entered) })
 		<-release
 		return base(ctx, g, facts)
 	}

@@ -1271,3 +1271,10 @@ func (x *Index) evictArchived(replyID string) {
 		x.opts.OnChange(replyID)
 	}
 }
+
+// membershipCount avoids building the session projection for maintenance wakes.
+func (x *Index) membershipCount() int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return len(x.sessions)
+}

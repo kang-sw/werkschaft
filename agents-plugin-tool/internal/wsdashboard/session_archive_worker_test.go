@@ -200,3 +200,41 @@ func TestArchiveMigrationConcurrentPromotion(t *testing.T) {
 		t.Fatalf("promotion=%d rearchive=%d", a.promotions.Load(), a.rearchives.Load())
 	}
 }
+
+func TestArchiveWorkerRetriesTransientMigrationFailure(t *testing.T) {
+	a, _ := archiveMigrationFixture(t, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	a.yield = func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return errors.New("transient checkpoint failure")
+		}
+		return nil
+	}
+	armed := make(chan time.Duration, 4)
+	tick := make(chan time.Time, 1)
+	a.after = func(d time.Duration) <-chan time.Time { armed <- d; return tick }
+	finished := make(chan struct{})
+	go func() { defer close(finished); a.runWorker(ctx) }()
+	defer func() { cancel(); wstestutil.WaitSignal(t, "retry worker stopped", finished) }()
+	var delay time.Duration
+	wstestutil.Wait(t, "migration retry armed", func() (bool, string) {
+		select {
+		case delay = <-armed:
+			return true, "armed"
+		default:
+			return false, "waiting"
+		}
+	})
+	if delay != time.Second {
+		t.Fatalf("retry delay %s", delay)
+	}
+	a.notifyArchive("fixture00000") // Notifications remain serviceable during backoff.
+	tick <- a.now()
+	wstestutil.Wait(t, "worker resumed durable migration", func() (bool, string) {
+		state, err := a.meta.ArchiveMigrationState(ctx)
+		return err == nil && state.Complete, fmt.Sprintf("%+v %v", state, err)
+	})
+}

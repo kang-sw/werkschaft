@@ -54,3 +54,5 @@ func bindArchiveRunner(r *wsagent.Runner, d *wsdashboard.Daemon, dir string) {
 		return dirs
 	})
 }
+
+var _ wsdashboard.SessionArchiveRelations = dashboardArchiveRuntime{}

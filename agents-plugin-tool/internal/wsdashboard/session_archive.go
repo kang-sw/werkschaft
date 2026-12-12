@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -26,6 +27,10 @@ type SessionArchiveRuntime interface {
 	ArchiveDetach(string) error
 	AdoptArchived(string) error
 }
+
+// SessionArchiveRelations supplies indexed ownership discovery for production runtimes.
+type SessionArchiveRelations interface{ ArchiveRelatedIDs([]string) []string }
+
 type ArchiveRuntimeFacts struct {
 	Known, Resident, Parked, Closed, Retired             bool
 	Lead                                                 bool
@@ -40,8 +45,10 @@ var ErrArchiveBusy = errors.New("wsdashboard: session busy; archive refused")
 var ErrArchiveMissing = errors.New("wsdashboard: archived session missing")
 
 type archiveGroup struct {
-	ID      string
-	Members []archiveMember
+	ID       string
+	Members  []archiveMember
+	closure  []string
+	detached map[string]archiveFacts
 }
 type archiveMember struct {
 	ID, Bucket string
@@ -68,6 +75,7 @@ type sessionArchive struct {
 	cache                                     map[string]wsmeta.CatalogRow
 	order                                     []string // least recently used first; at most 256 locations
 	listed                                    []string
+	listedSorted                              bool
 	workerDone                                chan struct{}
 	repairReadDir                             func(string) ([]os.DirEntry, error)
 	repairBuckets                             []os.DirEntry
@@ -386,6 +394,10 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 		}
 		return errors.Join(cause, err)
 	}
+	g.detached = make(map[string]archiveFacts)
+	if len(g.closure) == 0 {
+		g.closure = append([]string(nil), ids...)
+	}
 	facts := map[string]ArchiveRuntimeFacts{}
 	if a.rt != nil {
 		facts = a.rt.ArchiveFacts(ids)
@@ -401,7 +413,7 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 		if a.rt != nil {
 			fresh = a.rt.ArchiveFacts([]string{member.ID})
 		}
-		if err := a.recheck(ctx, archiveGroup{ID: g.ID, Members: []archiveMember{member}}, fresh); err != nil {
+		if err := a.recheck(ctx, archiveGroup{ID: g.ID, Members: []archiveMember{member}, closure: g.closure, detached: g.detached}, fresh); err != nil {
 			return rollback(err)
 		}
 		if a.rt != nil {
@@ -414,6 +426,12 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 				return rollback(err)
 			}
 			detached = append(detached, in.ReplyID)
+			var session Session
+			_ = json.Unmarshal(member.Row.RowJSON, &session)
+			if session.ReplyID == "" {
+				session = Session{Registration: Registration{ReplyID: member.ID}}
+			}
+			g.detached[member.ID] = archiveFacts{Session: session, Runtime: fresh[member.ID], Catalog: member.Row, ParentClosed: member.Row.Tier == 1}
 		}
 		a.evictions.Store(in.ReplyID, struct{}{})
 		defer a.evictions.Delete(in.ReplyID)

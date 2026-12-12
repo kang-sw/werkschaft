@@ -149,10 +149,50 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			edges[b] = append(edges[b], a)
 		}
 	}
+	reverseMini := map[string]string{}
+	children := map[string]bool{}
 	for id, f := range facts {
+		if f.Runtime.MiniReplyID != "" {
+			reverseMini[f.Runtime.MiniReplyID] = id
+		}
+		if f.Runtime.Parent != "" {
+			children[f.Runtime.Parent] = true
+		}
+		if f.Runtime.MiniOwnerReplyID != "" {
+			children[f.Runtime.MiniOwnerReplyID] = true
+		}
 		link(id, f.Runtime.Parent)
 		link(id, f.Runtime.MiniOwnerReplyID)
 		link(id, f.Runtime.MiniReplyID)
+	}
+
+	// Every member shares its component slice, including ended child-only groups.
+	// Building a closure separately for each sibling would be quadratic.
+	components := map[string][]string{}
+	for id := range facts {
+		if _, ok := components[id]; ok {
+			continue
+		}
+		seen := map[string]bool{}
+		var component []string
+		var visit func(string)
+		visit = func(n string) {
+			if seen[n] {
+				return
+			}
+			seen[n] = true
+			if _, ok := facts[n]; !ok {
+				return
+			}
+			component = append(component, n)
+			for _, v := range edges[n] {
+				visit(v)
+			}
+		}
+		visit(id)
+		for _, n := range component {
+			components[n] = component
+		}
 	}
 	protected := map[string]bool{}
 	var pin func(string)
@@ -171,12 +211,7 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			owner = f.Runtime.MiniOwnerReplyID
 		}
 		if owner == "" {
-			for pid, p := range facts {
-				if p.Runtime.MiniReplyID == id {
-					owner = pid
-					break
-				}
-			}
+			owner = reverseMini[id]
 		}
 		if p, ok := facts[owner]; ok {
 			f.ParentClosed = archiveEnded(p, now) || p.Session.Hidden || p.Catalog.Location == wsmeta.ArchiveArchived
@@ -208,13 +243,7 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 		f := facts[id]
 		tier, _ := classifyArchiveTier(f, now)
 		if tier == 4 {
-			hasChild := false
-			for _, q := range facts {
-				if q.Runtime.Parent == id || q.Runtime.MiniOwnerReplyID == id {
-					hasChild = true
-					break
-				}
-			}
+			hasChild := children[id]
 			if f.Runtime.MiniReplyID != "" {
 				hasChild = true
 			}
@@ -260,6 +289,8 @@ func buildArchiveGroups(facts map[string]archiveFacts, now time.Time) []archiveG
 			g.Members = append(g.Members, archiveMember{ID: v, Bucket: row.BucketDate, Row: row, Stamp: q.Session.LastSeen()})
 			seen[v] = true
 		}
+
+		g.closure = components[id]
 		groups = append(groups, g)
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
@@ -279,14 +310,59 @@ func (a *sessionArchive) recheckLadder(ctx context.Context, g archiveGroup, runt
 	if err := a.recheckGroup(ctx, g, runtime); err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(g.Members))
-	for _, m := range g.Members {
-		ids = append(ids, m.ID)
+
+	ids := g.closure
+	if len(ids) == 0 {
+		for _, m := range g.Members {
+			ids = append(ids, m.ID)
+		}
 	}
-	facts, err := a.collectArchiveFacts(ctx, ids, false)
+	captured := map[string]bool{}
+	for _, id := range ids {
+		captured[id] = true
+	}
+	if discovery, ok := a.rt.(SessionArchiveRelations); ok {
+		for _, id := range discovery.ArchiveRelatedIDs(ids) {
+			if !captured[id] {
+				return ErrArchiveBusy
+			}
+		}
+	}
+
+	// A detached member may have been explicitly adopted again since our move.
+	// Unknown is expected after detach; fresh ownership is an external revival.
+	if a.rt != nil && len(g.detached) > 0 {
+		detachedIDs := make([]string, 0, len(g.detached))
+		for id := range g.detached {
+			detachedIDs = append(detachedIDs, id)
+		}
+		for _, fresh := range a.rt.ArchiveFacts(detachedIDs) {
+			if fresh.Known || fresh.Resident || fresh.Busy || fresh.ExecLive > 0 || fresh.CronHeld || fresh.CronScheduled || fresh.TurnOpen {
+				return ErrArchiveBusy
+			}
+		}
+	}
+	active := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, detached := g.detached[id]; !detached {
+			active = append(active, id)
+		}
+	}
+	facts, err := a.collectArchiveFacts(ctx, active, false)
 	if err != nil {
 		return err
 	}
+	for id, f := range g.detached {
+		facts[id] = f
+	}
+	for _, f := range facts {
+		for _, related := range []string{f.Runtime.Parent, f.Runtime.MiniOwnerReplyID, f.Runtime.MiniReplyID} {
+			if related != "" && !captured[related] {
+				return ErrArchiveBusy
+			}
+		}
+	}
+
 	for _, m := range g.Members {
 		f := facts[m.ID]
 		reg, err := ReadRegistrationFresh(a.dir, m.ID)
@@ -302,38 +378,19 @@ func (a *sessionArchive) recheckLadder(ctx context.Context, g archiveGroup, runt
 			return ErrArchiveBusy
 		}
 	}
-	// A child may have become live since classification, including a newly
-	// discovered child outside this group. Rebuild protection from hot facts.
-	agentGroup := false
-	for _, f := range facts {
-		if f.Session.Hosted || f.Session.Agent {
-			agentGroup = true
-		}
-	}
-	if agentGroup {
-		allIDs := []string{}
-		for _, s := range a.idx.Sessions() {
-			allIDs = append(allIDs, s.ReplyID)
-		}
-		all, err := a.collectArchiveFacts(ctx, allIDs, false)
-		if err != nil {
-			return err
-		}
-		for id, f := range facts {
-			all[id] = f
-		}
-		allowed := map[string]bool{}
-		for _, candidate := range buildArchiveGroups(all, a.now()) {
-			for _, member := range candidate.Members {
-				allowed[member.ID] = true
-			}
-		}
-		for _, member := range g.Members {
-			if !allowed[member.ID] {
-				return ErrArchiveBusy
-			}
-		}
-	}
 
+	// Rebuild protection only within the captured closure. Detached members keep
+	// their pre-detach facts; loss of runner ownership is our own mutation.
+	allowed := map[string]bool{}
+	for _, candidate := range buildArchiveGroups(facts, a.now()) {
+		for _, member := range candidate.Members {
+			allowed[member.ID] = true
+		}
+	}
+	for _, member := range g.Members {
+		if !allowed[member.ID] {
+			return ErrArchiveBusy
+		}
+	}
 	return nil
 }

@@ -349,11 +349,10 @@ func (s *railLayoutStore) commitPromotion(ctx context.Context, id string, commit
 	if s.importErr != nil {
 		return s.importErr
 	}
-	rows, err := s.meta.ShadowRows(ctx)
+	rows, err := s.meta.ShadowRowsFor(ctx, id)
 	if err != nil {
 		return err
 	}
-	rows = slices.DeleteFunc(rows, func(r wsmeta.LayoutShadowRow) bool { return r.ReplyID != id })
 	next := s.doc.clone()
 	restoreShadowRows(next, rows)
 	patch, err := diffRailLayoutPatch(s.doc, next)

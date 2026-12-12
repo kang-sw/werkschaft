@@ -435,16 +435,28 @@ func (s *Store) ClearIntent(ctx context.Context, id string, dropShadow bool) err
 	})
 }
 func (s *Store) ShadowRows(ctx context.Context) ([]LayoutShadowRow, error) {
+	return s.shadowRows(ctx, "", nil)
+}
+
+// ShadowRowsFor reads only one session through session_layout_shadow_id.
+func (s *Store) ShadowRowsFor(ctx context.Context, id string) ([]LayoutShadowRow, error) {
+	if err := validReplyID(id); err != nil {
+		return nil, err
+	}
+	return s.shadowRows(ctx, " WHERE reply_id=?", []any{id})
+}
+
+func (s *Store) shadowRows(ctx context.Context, where string, args []any) ([]LayoutShadowRow, error) {
 	var out []LayoutShadowRow
 	err := s.archiveRead(ctx, func(q querier) error {
-		return archiveEach(ctx, q, "SELECT scope,reply_id,starred,parent,prev_id,next_id,ordinal,in_order,scope_json,revision FROM session_layout_shadow ORDER BY scope,reply_id", func(row scanner) error {
+		return archiveEach(ctx, q, "SELECT scope,reply_id,starred,parent,prev_id,next_id,ordinal,in_order,scope_json,revision FROM session_layout_shadow"+where+" ORDER BY scope,reply_id", func(row scanner) error {
 			var r LayoutShadowRow
 			err := row.Scan(&r.Scope, &r.ReplyID, &r.Starred, &r.Parent, &r.PrevID, &r.NextID, &r.Ordinal, &r.InOrder, &r.ScopeJSON, &r.Revision)
 			if err == nil {
 				out = append(out, r)
 			}
 			return err
-		})
+		}, args...)
 	})
 	return out, err
 }
