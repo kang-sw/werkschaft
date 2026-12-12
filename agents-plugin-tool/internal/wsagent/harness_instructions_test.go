@@ -138,15 +138,16 @@ func TestInstructionStatusPerRunningSession(t *testing.T) {
 	r.parked = map[string]bool{"parked": true}
 	r.convs["asleep"] = &conv{rec: c.rec}
 	r.convs["closed"] = &conv{proc: proc, closed: true, rec: c.rec}
-	before := wsstate.FileIOCounters()
+	// Join setup watcher work before measuring only runner inspections.
+	wsconfig.CloseWatchers()
+	before := wsstate.FileIOTotal()
 	for range 100 {
 		checkInstructionStatus(t, r, "first", wsdashboard.InstructionsCurrent)
 		for _, id := range []string{"missing", "asleep", "parked", "closed"} {
 			checkInstructionStatus(t, r, id, "")
 		}
 	}
-	after := wsstate.FileIOCounters()
-	if ops := after["file_io_total"] - after["file_io_watch"] - (before["file_io_total"] - before["file_io_watch"]); ops != 0 || !r.parked["parked"] {
+	if ops := wsstate.FileIOTotal() - before; ops != 0 || !r.parked["parked"] {
 		t.Fatalf("inspection used %d file operations, parked=%v", ops, r.parked)
 	}
 }

@@ -71,8 +71,9 @@ func TestHarnessInstructionsDefaultsAndExactResolution(t *testing.T) {
 	if h, m := clean.Resolve("custom.ext", "a.b/c"); h != "" || m != "" {
 		t.Fatal("write mutated a previously loaded view")
 	}
-	// Exclude asynchronous directory watch re-arms as in TestRAMSnapshotSteadyReads.
-	before := wsstate.FileIOCounters()
+	// Join setup watcher work before measuring only the immutable view.
+	CloseWatchers()
+	before := wsstate.FileIOTotal()
 	for _, tc := range []struct{ harness, model, base, extra string }{
 		{"custom.ext", "a.b/c", "base", "model"},
 		{"custom.ext", "__proto__", "base", "proto"},
@@ -89,8 +90,7 @@ func TestHarnessInstructionsDefaultsAndExactResolution(t *testing.T) {
 			t.Errorf("Resolve(%q,%q) = %q,%q", tc.harness, tc.model, h, m)
 		}
 	}
-	after := wsstate.FileIOCounters()
-	if count := after["file_io_total"] - after["file_io_watch"] - (before["file_io_total"] - before["file_io_watch"]); count != 0 {
+	if count := wsstate.FileIOTotal() - before; count != 0 {
 		t.Fatalf("Resolve used %d file operations", count)
 	}
 }
