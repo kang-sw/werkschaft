@@ -826,6 +826,8 @@ func (c *conv) kickInput() {
 	sentAt := c.r.opts.Now()
 	startedAt := sentAt.UnixMilli()
 	heldAgy := c.r.heldInternalWorker(c.record())
+	// Capture before AgY acceptance consumes Reports and clears HeldTurn.
+	collectionHolds := c.continuingCollectionTurn() && c.holdsReport()
 
 	if !durable && len(recs) > 0 {
 		// Keep drained input recoverable until the send succeeds.
@@ -935,7 +937,7 @@ func (c *conv) kickInput() {
 			// turn; the record never keeps both.
 			rec.HeldTurn = nil
 		}
-		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() {
+		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() && !collectionHolds {
 			// A worker that still owns a live exec job keeps holding (below).
 			// The reports open the held turn's successor, so the held turn
 			// is published in that same write (as below for other workers):
@@ -1025,7 +1027,7 @@ func (c *conv) kickInput() {
 	// A worker that still owns a live exec job keeps holding: its report
 	// waits for the job, and this successor's own turn reports later.
 	if !durable {
-		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() {
+		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() && !collectionHolds {
 			res := *c.heldRes
 			c.hold(nil)
 			c.publish(res, heldAgy)
