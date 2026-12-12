@@ -1045,7 +1045,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T18:02:54Z"
+        "touched_at": "2026-12-12T18:03:32Z",
+        "impl": {
+          "branch": "impl/develop/clad-guise-wince"
+        }
       }
     },
     "261212-feat-session-index-hot-archive-buckets-and-lazy-load": {
