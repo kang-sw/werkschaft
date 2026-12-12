@@ -260,7 +260,8 @@
     perr.appendChild(mk("span", null, wsT("js.perm.refused.create")));
     perr.hidden = true;
 
-    var adv = foot.appendChild(mk("details", "ns-adv pmadv"));
+    var footBot = foot.appendChild(mk("div", "ns-foot-bot"));
+    var adv = footBot.appendChild(mk("details", "ns-adv pmadv"));
     adv.hidden = true;
     var advSum = adv.appendChild(mk("summary"));
     var advAr = advSum.appendChild(mk("span", "ns-ar", "▸"));
@@ -274,6 +275,12 @@
     advCap.setAttribute("aria-label", wsT("js.lead.mode"));
     var advNote = advBody.appendChild(mk("p", "ns-adv-note spdesc"));
     advNote.hidden = true;
+
+    var importBtn = footBot.appendChild(rpBtn("ns-import-btn", wsT("js.claude_import.trigger")));
+    importBtn.type = "button";
+    importBtn.setAttribute("data-claude-import-trigger", "1");
+    importBtn.setAttribute("data-testid", "ns-claude-import-btn");
+    importBtn.title = wsT("js.claude_import.trigger.hint");
 
     function fillCaps(box, modes, cur, dis, onPick) {
       var sig = modes.join("\n");
@@ -373,6 +380,7 @@
       var modes = leadModes(P.harness), danger = dangerNow();
       var missingModel = P.harness === "werk" && !P.model && !P.loading;
       start.disabled = P.busy || P.loading || off(P.harness) || (P.harness === "werk" && !P.model);
+      importBtn.disabled = start.disabled;
       if (start.classList) start.classList.toggle("danger", !!danger);
       startLbl.textContent = P.busy && P.statusText ? P.statusText : wsT(P.refused ? "js.perm.recheck" : gone ? (modes.length ? "js.perm.start.native" : "js.perm.start.plain") : (supported && level === "full") ? "js.perm.start.full" : "js.lead.start");
       startWarn.hidden = !danger;
@@ -520,6 +528,71 @@
         return;
       }
       launch(launchSnap(level, false));
+    }
+    function buildClaudeImportLaunch(snap, label) {
+      var form = snap.form, perm = !!form.level;
+      var body = WsRail.leadBody(P.root, form);
+      var iso = body.plugin_isolation !== undefined ? body.plugin_isolation : form.isolation;
+      var wbFirst = typeof body.whiteboard_first === "boolean" ? body.whiteboard_first : !!form.whiteboardFirst;
+      var convHist = typeof body.conv_history_access === "boolean" ? body.conv_history_access : !!form.convHistoryAccess;
+      var dashCtrl = typeof body.dashboard_control_access === "boolean" ? body.dashboard_control_access : !!form.dashboardControl;
+      return {
+        root: body.root || P.root,
+        harness: body.harness || form.harness || "",
+        provider: body.provider || form.provider || "",
+        model: body.model || form.model || "",
+        effort: body.effort || form.effort || "",
+        label: label || "",
+        permission_level: perm ? (body.permission_level || form.level || "") : "",
+        permission_full_ack: !!(perm && (body.permission_full_ack || form.ack)),
+        approval_strategy: perm && form.strategy ? form.strategy : "",
+        permission_mode: perm ? "" : (body.permission_mode || form.mode || ""),
+        isolation: iso === "isolated",
+        whiteboard_first: wbFirst,
+        conversation_history: convHist,
+        dashboard_control: dashCtrl,
+        tier_bundle: body.tier_bundle || form.tier_bundle || ""
+      };
+    }
+    function dispatchClaudeImport(snap, label, gen) {
+      var launchSpec = buildClaudeImportLaunch(snap, label);
+      var hasEff = leadEfforts(snap.harness, snap.form.model).length > 0 || !!snap.form.effort;
+      var targetParts = [permHarness(snap.harness), snap.form.model || wsT("js.sup.default"), hasEff ? (snap.form.effort || wsT("js.sup.default")) : null].filter(Boolean);
+      var detail = {
+        root: launchSpec.root,
+        launch: launchSpec,
+        targetLabel: targetParts.join(" · "),
+        onOpenSession: function (sessionUrl, sessionId) {
+          if (snap.wbOnly && sessionId) {
+            try { localStorage.setItem("ws.dashboard.whiteboardFirst." + String(sessionId), "1"); } catch (_) { /* storage may be unavailable */ }
+          }
+          if (rpLive(P, gen)) railPopClose(false);
+          railOpen(false);
+          saveDraft();
+          go(sessionUrl);
+        }
+      };
+      if (doc && typeof doc.dispatchEvent === "function") {
+        var ev = typeof CustomEvent === "function"
+          ? new CustomEvent("ws:claude-import-open", { detail: detail })
+          : { type: "ws:claude-import-open", detail: detail };
+        doc.dispatchEvent(ev);
+      }
+    }
+    function openClaudeImport() {
+      sync();
+      if (start.disabled) return;
+      if (!tierAgrees() && !reapplyTier()) return;
+      if (P.refused) { recheck(); return; }
+      if (labelIn.value.indexOf('"') !== -1) { setErr(wsT("js.session.label.no_double_quotes")); return; }
+      var level = dropped() ? "" : P.level;
+      var label = leadLabelClean(labelIn.value);
+      if (level === "full") {
+        var gen = P.gen, asked = launchSnap("full", true);
+        permFullAsk({ harness: asked.harness, path: locText() }, function () { if (rpLive(P, gen)) dispatchClaudeImport(asked, label, gen); }, function () {});
+        return;
+      }
+      dispatchClaudeImport(launchSnap(level, false), label, P.gen);
     }
     function launchSnap(level, ack) {
       var chosen = currentPick();
@@ -678,6 +751,7 @@
     effRst.addEventListener("click", function () { if (P.busy || P.loading || !P.effort) return; P.effort = ""; tierPick.manual(); edited(); });
     xBtn.addEventListener("click", function () { railPopClose(true); });
     start.addEventListener("click", submit);
+    importBtn.addEventListener("click", openClaudeImport);
     labelIn.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229 || e.key !== "Enter") return;
       e.preventDefault();

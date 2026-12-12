@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a1bd527648758d16
 sage-review-completeness-reviewed: a1bd527648758d16
+completed: 2026-12-13
 ---
 
 # Native Claude Code Session Import (Ephemeral Compaction Handoff & Read-Only Snapshot)
@@ -287,6 +288,51 @@ Implement the complete backend pipeline and locked HTTP contract:
    - Go unit and HTTP handler tests covering: mangling (macOS/Linux/Windows punctuation + symlinks), pagination + search + LRU cache hits/evictions, tail-64 KiB preview boundary, streaming preprocessor (base64 removal, multi-MB line OOM guard, 192 KiB packing), ephemeral job lifecycle + cancellation + schema validation + error propagation, security tests (traversal, symlink escape, `CLAUDE_CONFIG_DIR/.credentials.json` rejection, non-local viewer rejection, `256 MiB` cap, cross-session and owner-child snapshot read refusal in `server_fs.go`), snapshot part splitting (line boundaries, `48 MiB` parts, oversize single line, byte-exact concatenation), route gates (`TrustedWrite` cross-origin `403` / non-local `404` on `POST`/`DELETE`; `localViewer` on `GET`), launch field and status-code parity with `/agents/leads` and `/agents/leads/permission` (`400`/`403` before preprocessing), cancellation boundary (`DELETE` during `summarize` leaves no session/files; `409` once `create_session` starts; staging or `CreateLead` failure leaves no registered session and no staging residue), handoff files present in `<sessionDir>` before the session is published, unknown-file retention in session directories, and 5-harness handoff injection tests (composed instructions on `claude`, `codex`, `agy`, `pi-rpc`, `werk`; harness-specific read-route nudge; handoff still present after a forced compaction).
    - Record performance measurements (file-op counts per action, 500-file + 50 MiB cold fixture latency, peak memory, LRU eviction) in `### Result`.
 
+### Result (fc33d5c931) - 2026-12-12
+
+Landed on `impl/develop/finch-deck-woven` (`c2e266ef0d..fc33d5c931`):
+
+- `06461fd9fa` contract spine: stdlib-only `internal/wsclaudeimport` (limits, `ImportHandoff`, `Summary`, list/preview/job shapes, `ReadRoute`, part naming) and the dashboard `ClaudeImportBridge` seam (wsdashboard cannot import wsagent).
+- `02b284203a` discovery (`$HOME/.claude/projects` + `CLAUDE_CONFIG_DIR/projects`, managed slot dirs excluded, raw + `EvalSymlinks` mangling with head-`cwd` confirmation), paginated list with 16 KiB head reads and a bounded LRU (512 entries / 2 MiB / idle eviction, keyed by canonical path, size, mtime_ns), tail-64 KiB preview, strict source / session-ID validation.
+- `2eb34cf9e1` streaming preprocessor (single `bufio` pass, 4 MiB per-line cap, 192 KiB digest keeping the first user goal + latest turns, line-boundary 48 MiB part plan), atomic 0600 snapshot parts and handoff, harness-route instruction rendering, summary schema / prompt / parser.
+- `ee9a01bad6` wsagent: `PrepareImportLaunch` (shared pre-create validation, same 400/403 as `/agents/leads[/permission]`), `ImportSummaryTarget` (standalone `CompactionSummaryRole` resolver with launch fallback), `CreateImportedLead` (staged files renamed into the session dir before `persistAgentRecord` / `startConvWith`; full rollback on failure), handoff appended to composed lead instructions on every launch, including compaction restarts. The route is chosen from `ExecReadTools` / the FS cutover decision / agy code mode.
+- `54c8631ede` `/api/claude-import/{sessions,preview,jobs,jobs/{id}}` (GET `localViewer`; POST/DELETE `TrustedWrite` + JSON rule), bounded job manager (2 running, 16 stored, 30 min TTL), staging under `<daemonDir>/claude-import-staging/<job_id>` (removed on failure, on eviction and at daemon start), jobs cancelled at daemon stop, dedicated `cmd/ws-mcp` adapter forwarding schema, both timeouts and `claude-import` attribution to `EphemeralPool.Execute`.
+- `26ca531094` `internal/mcp` ownership guard: `fs.read` (text/JSON/image) and `fs.grep` (both walkers), direct and code-mode, admit `<stateDir>/sessions/<id>/{imported-claude-transcript.NNN.jsonl,import-handoff.json}` only when `wsmailbox.ReplyID(session_key) == <id>`, and refuse the staging tree; `ProviderCredentialProtection` unchanged.
+- `fc33d5c931` review repairs: linear, bounded tool-result accumulation; head-cache string ownership + full byte accounting; snapshot bound to the summarized bytes (streaming SHA-256 of `[0, SourceSize)` computed during preprocessing and verified while copying, source revalidated and `os.SameFile` identity required before `CreateLead`).
+
+Verification (w5090, Linux):
+
+- Integrated at `26ca531094`: gofmt clean on every touched file; `go build ./...` 0; `go vet` and `GOOS=windows go vet` over `wsclaudeimport wsagent wsdashboard mcp cmd/ws-mcp` 0 with no output; `-race` `./internal/wsclaudeimport` ok; `-race -run 'Import|ClaudeImport'` over `wsagent wsdashboard cmd/ws-mcp mcp` ok.
+- After repairs at `fc33d5c931`: scoped vet (Linux + Windows), gofmt, build, `wsclaudeimport` race suite, filtered dashboard/wsagent/ws-mcp race suites and the timing suite all exit 0; 0 warnings.
+- Per-leaf full package runs: `wsagent` + `wsclaudeimport` 5,103 passes (4 existing skips) with the one pre-existing failure skipped; `wsdashboard` and `internal/mcp` full suites green except the pre-existing failures below.
+- Pre-existing failures on base `c2e266ef0d` (none touched by this change): wsagent `TestCommonCodeHasNoHarnessNameBranch` (`spawn_live.go` count; fixed on `impl/develop/fix-hf-wsdoc-wsremote-wsagent-regressions @ 8770d71a60`); wsdashboard `TestAuditLiveRingCutAndStaleCursors`, `TestAuditCaptureKeepsUpDuringALongSearch`, `TestAuditSessionSeenDoesNotPreloadRings` (reproduced with this change removed; fixed on develop `0e666bc6cd`); wsdashboard `TestFSWatchAtomicSaveAndDelete` (w5090 inotify instance exhaustion from a concurrent job; passes in isolation); internal/mcp `TestToolCatalogTiersAndBudget` (30,011 > 30,000 B; fixed on develop `4148c0931e`). gofmt drift in untouched files left as is.
+- Covered by tests: mangling (Unix/Windows punctuation, symlinks, case), pagination/search/LRU hits and evictions, preview boundary, preprocessor (base64, oversized lines, 192 KiB packing), part splitting (boundaries, oversize line, byte-exact concatenation), job lifecycle/cancel/409/failure cleanup/caps/TTL/shutdown, route gates, launch parity, source security (traversal, symlink escape, `.credentials.json`, 256 MiB cap, session-ID regex), rewrite/replacement/append binding, 5-harness injection plus forced compaction, persist-before-publish and rollback, unknown-file retention (wsagent lifecycle and dashboard registry), MCP cross-session / owner-child / staging refusal.
+
+Performance measurements (w5090 Linux; `//go:build timing`; supporting evidence only, as no Windows + scanner baseline was measured):
+
+| Action | Latency | File operations |
+|---|---|---|
+| List, cold (500 transcripts, page of 8) | 3.38 ms | 1 ReadDir, 501 Info, 8 opens, 30,660 B read |
+| List, warm repeat | 2.35 ms | 1 ReadDir, 501 Info, 0 opens, 0 B read |
+| Search over 500 | 44.3 ms | 1 ReadDir, 501 Info, 492 opens (16 KiB heads), 3,679,037 B read |
+| Preview, 50 MiB transcript | 2.05 ms | 1 open, 65,536 B read |
+| Preprocess, 52,455,359 B fixture | 1,087 ms (incl. SHA-256) | 1 open, 2,175 reads, 102,470 B digest |
+| Snapshot copy, same fixture | 47.4 ms | 2 parts |
+| Import job pipeline | — | source open 2, stat 2, close 2; 1 handoff write; 1 write per part |
+
+- Memory: list run HeapAlloc peak 3.67 MB sampled, steady 0.79 MB after GC; preprocess of 50 MiB peak HeapAlloc 3.62 MB sampled, steady 0.72 MB (`TotalAlloc` delta 251 MB of short-lived per-line garbage).
+- LRU: measurement run 16 hits / 500 misses, 500 entries, 140,844 B, no evictions; entry-cap, byte-cap and idle eviction are asserted by correctness tests.
+
+Review (lite): `code-review-lite` and `code-review-performance:medium` found no Critical findings and 3 Important findings, all fixed in `fc33d5c931`: quadratic tool-result concatenation, head-cache substring retention, and a snapshot not bound to the summarized source.
+
+Decisions:
+
+- The `launch` object accepts exactly the ticket's 15 fields. `isolation` maps to plugin isolation `isolated` / default, and empty `approval_strategy` / `permission_mode` mean omitted. Any permission field selects `/agents/leads/permission` semantics with user authority. Computer-use and external-chat access are not accepted and stay at the default (off).
+- The summary schema uses only `type` / `properties` / `required` / `additionalProperties` / `items` (all six fields required). `ParseSummary` enforces the length caps.
+- A nil bridge returns 404 on all routes and an ambiguous session ID returns 409. A DELETE without a body needs no Content-Type; one with a body follows the POST JSON rule.
+- MCP guard residual (accepted): the guard canonicalizes only import-named or state-dir-prefixed paths. An ordinary-named symlink to another session's import file is outside this defense-in-depth guard.
+- Handoff presence is read once per conversation (the file is immutable) and appended inside the existing atomic `instructions.md` write.
+
 ### Phase 2: Frontend Picker Modal, New Session Hook, i18n & Visual Verification
 
 Build the interactive dashboard UI against Phase 1's landed HTTP contract and approved mockup (`ai-docs/assets/mockups/261211/claude-native-session-import/index.html`):
@@ -308,3 +354,63 @@ Build the interactive dashboard UI against Phase 1's landed HTTP contract and ap
    - Extend `new-session.test.js` (`node:test`) to verify the bottom-right button hook, modal launch spec handoff, and zero regression on existing New Session tests.
    - Extend/add Go `browser`-tagged Playwright E2E test (`new_session_modal_browser_test.go` or sibling browser test) exercising New Session → button click → paginated picker → search → A-variant preview → manual fallback → mocked/live 4-step import → session open.
    - Capture live Chromium screenshots of the implemented New Session modal + picker (list + A-variant preview + empty/manual fallback + 4-step completion) and perform a **side-by-side visual comparison against `ai-docs/assets/mockups/261211/claude-native-session-import/index.html`**, recording the comparison result in `### Result`.
+
+### Result (fdc9515ac6) - 2026-12-13
+
+Landed on `impl/develop/finch-deck-woven` (`1a5848a636..fdc9515ac6`):
+
+- `3ef622dbe2` adds the picker UI, the New Session hook and translations:
+  - A TypeScript picker module: `frontend/src/claude-import-picker.ts` is the entry, `lib/claude-import-picker.ts` holds the controller and DOM, and `lib/claude-import-picker-model.ts` holds state and URL builders. It compiles to a generated ESM bundle served at `/s/claude-import-picker-<sha>.mjs`.
+  - The session, shell and index pages inject the bundle only when it was built (`ClaudeImportPickerFile`). Without a build there is no script tag and the open event does nothing.
+  - `dashboard-claude-import.css` is added to `dashboardStyleFiles`.
+  - In New Session, a `.ns-foot-bot` row places the `기존 Claude 채팅에서 이어받기` trigger opposite the advanced disclosure. The trigger is disabled whenever Start is. It maps the form through `WsRail.leadBody` into the 15-field `launch` object, runs the full-permission confirmation through `permFullAsk`, then dispatches `ws:claude-import-open` on `document`.
+  - 68 `js.claude_import.*` keys are added to all 11 locale tables.
+- `b5e1309b6c` runs gofmt on `pageAssetsData`.
+- `a91bd9058f` aligns the picker with the mockup and fixes two problems found by the E2E test:
+  - Mockup alignment: surface, radius and rim; header metadata; recessed search field and preview pane; selection bar; step cards; completion card; tonal trigger button.
+  - Fix: the header no longer overflows horizontally at 480 px.
+  - Fix: the rail popover's outside-click and Escape handlers now skip the open picker (`.ci-scrim`, like `.pmdlg`). Clicking or pressing Escape in the picker no longer closes New Session.
+- `9abaf59831` adds the browser test `TestClaudeImportPickerBrowser` (`//go:build browser`) with `testdata/claude-import-picker.browser.cjs`. It drives rail → New Session → trigger → picker and checks:
+  - 11 mocked sessions, paging 1/2 ↔ 2/2 with the query parameters asserted;
+  - debounced search;
+  - a preview requested only when a row is selected, with the tail indicator;
+  - a zero-match empty state, then a manual source;
+  - the POST body (source plus the full launch object);
+  - the polled four-step transitions (`data-state`), then the done view, then navigation to `session_url`;
+  - DELETE cancellation.
+
+  `WS_CLAUDE_IMPORT_SHOTS` and `WS_CLAUDE_IMPORT_MOCKUP` are registered in `fixture_env_test.go`.
+- `fdc9515ac6` fixes the review findings:
+  - Submission tokens discard stale POST results after close/reopen or a newer submit.
+  - A DELETE 409 re-fetches the full job and applies the normal transition, so a job that finished during cancellation reaches the done view.
+  - A 404 or other permanent error stops polling and offers Back. Retryable failures back off exponentially up to 15 s and reset on success.
+  - Unchanged progress rows are reused rather than rebuilt.
+
+Verification (w5090, integrated at `fdc9515ac6`): every command exited 0 with 0 warnings. A grep for "warning" matched 10 lines, all of them test names.
+
+- `node frontend/build.mjs --install` (60 bundles), `generate-package-assets.py`, `npm run --prefix frontend verify` (typecheck; 3,207 pass, 0 fail, 0 skip), `node frontend/build.mjs --check`, `node --test internal/wsdashboard/new-session.test.js` (20/20).
+- gofmt on the touched Go files, `go build ./...`, `go vet` (wsdashboard, wsi18n), `go vet -tags browser` and `GOOS=windows go vet ./internal/wsdashboard` all produced no output.
+- `go test ./internal/wsi18n` ok.
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -run 'Page|Asset|Script|Style|Generated|NewSession|I18n|Inline|ClaudeImport' ./internal/wsdashboard` ok (62.4 s).
+- `go test -tags browser -run 'ClaudeImport|NewSessionModal' ./internal/wsdashboard`: `TestClaudeImportPickerBrowser` and `TestNewSessionModalBrowser` pass.
+
+Visual comparison: Chromium on w5090 in Korean and dark theme, at 1280×800 and 480×800. Production screenshots come from the browser test and reference screenshots from the mockup opened via `file://`; each pair was reviewed side by side.
+
+- compared ns-foot-prod.png vs ns-foot-mock.png: match
+- compared list-preview-prod.png vs list-preview-mock.png: match. Differences: the data comes from the test fixture; the assistant label reads `어시스턴트` (mockup: `Claude`); the long fixture path wraps the header metadata onto two lines.
+- compared list-preview-480-prod.png vs list-preview-480-mock.png: match. List and preview stack, with no horizontal overflow.
+- compared empty-manual-prod.png vs empty-manual-mock.png: match. Production shows a zero-match search where the mockup shows an empty workspace, so the copy differs. Production also leaves out the second manual-input button because the manual panel is already open.
+- compared progress-prod.png vs progress-mock.png: match in structure. The step labels (대화 기록 정리 / 핵심 맥락 요약 / 새 세션 생성 / 완료) follow the job contract `preprocess → summarize → create_session → done`, not the mockup's sample order. The mockup copies the snapshot first, but snapshots are actually staged during `create_session`. The footer shows a working `이어받기 취소` button instead of a disabled submit button.
+- compared done-prod.png vs done-mock.png: match in structure. The summary renders as its six schema sections plus a read-only snapshot-path card, where the mockup shows raw handoff text.
+
+Review (lite): `code-review-lite` and `code-review-performance:medium` over `1a5848a636..9abaf59831` reported no Critical or Minor findings and 3 Important findings, all fixed in `fdc9515ac6`:
+
+- a stale POST result was taken over by the picker after close/reopen;
+- a race between cancellation and completion left a finished import stuck in the progress view;
+- error responses were polled every 900 ms with no bound.
+
+Decisions:
+
+- The translation keys use the `js.claude_import.*` snake-case prefix, matching the tables, and exist in all 11 locales because `wsi18n` enforces key parity.
+- The picker is an event-opened ESM module. `dashboard-new-session.js` gains only the trigger, the launch mapper and the event dispatch, and the trigger does nothing when the bundle is absent.
+- `new-session-fixture.cjs` gains `window`, a `CustomEvent` polyfill and dispatch recording; no defensive checks were added to production JS.

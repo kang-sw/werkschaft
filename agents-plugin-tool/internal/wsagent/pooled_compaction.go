@@ -68,26 +68,14 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	}
 	if anyPooled && cache.wired {
 		cfg := c.r.supervisorConfig(c.record())
-		graph, err := c.r.tierGraph(AgentCaller{Config: cfg})
-		if err == nil {
-			bindings := NewTierBindingResolver(cfg, c.r.opts.Backends)
-			leadHarness := c.r.RootLeadHarness(c.r.holderCaller(c.record()))
-			for _, h := range harnesses {
-				routed, err := graph.Resolve(CompactionSummaryRole+":"+summaryStageSize(w.Stage), h, leadHarness)
-				if err != nil {
-					continue
-				}
-				for _, ceiling := range []string{"", "small", "medium", "large", "xlarge"} {
-					capped := capSummaryRoute(routed, ceiling)
-					binding, err := bindings.Routed(capped)
-					if err != nil || !w.Pool.SupportsHarness(TierRuntimeHarness(capped.Harness)) {
-						continue
-					}
-					cache.targets[summaryTargetKey{h, ceiling}] = AcquireSpec{
-						Harness: TierRuntimeHarness(capped.Harness), Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider,
-						Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt,
-					}
-					cache.tiers[summaryTargetKey{h, ceiling}] = capped.Rank()
+		leadHarness := c.r.RootLeadHarness(c.r.holderCaller(c.record()))
+		resolve := c.r.summaryTargetResolver(cfg, leadHarness)
+		for _, h := range harnesses {
+			for _, ceiling := range []string{"", "small", "medium", "large", "xlarge"} {
+				spec, tier, ok := resolve(h, ceiling)
+				if ok {
+					cache.targets[summaryTargetKey{h, ceiling}] = spec
+					cache.tiers[summaryTargetKey{h, ceiling}] = tier
 				}
 			}
 		}
@@ -541,4 +529,31 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 		return err
 	})
 	return true
+}
+
+// summaryTargetResolver shares tier selection between compaction and import.
+// Resolve configuration once per refresh, not once per harness and ceiling.
+func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, leadHarness string) func(string, string) (AcquireSpec, string, bool) {
+	unavailable := func(string, string) (AcquireSpec, string, bool) { return AcquireSpec{}, "", false }
+	w := r.compactionSummaryWiring()
+	if w.Pool == nil {
+		return unavailable
+	}
+	graph, err := r.tierGraph(AgentCaller{Config: cfg})
+	if err != nil {
+		return unavailable
+	}
+	bindings := NewTierBindingResolver(cfg, r.opts.Backends)
+	return func(harness, ceiling string) (AcquireSpec, string, bool) {
+		routed, err := graph.Resolve(CompactionSummaryRole+":"+summaryStageSize(w.Stage), harness, leadHarness)
+		if err != nil {
+			return AcquireSpec{}, "", false
+		}
+		capped := capSummaryRoute(routed, ceiling)
+		binding, err := bindings.Routed(capped)
+		if err != nil || !w.Pool.SupportsHarness(TierRuntimeHarness(capped.Harness)) {
+			return AcquireSpec{}, "", false
+		}
+		return AcquireSpec{Harness: TierRuntimeHarness(capped.Harness), Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt}, capped.Rank(), true
+	}
 }

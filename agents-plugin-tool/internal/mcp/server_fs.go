@@ -12,12 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsbufio"
+	"github.com/kang-sw/devenv/internal/wsclaudeimport"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -100,6 +102,14 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			grepRoot = eval
 		}
 	}
+	var importDenied func(string) bool
+	if name == "fs.read" || name == "fs.grep" {
+		key, _ := args["session_key"].(string)
+		importDenied = s.fsImportDenied(key)
+		if importDenied(path) {
+			return toolTextResponse(id, "", errors.New("session-private import files are protected"))
+		}
+	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
 		if _, err := compileFSBasenameMatcher(glob); err != nil {
@@ -140,10 +150,10 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 			}
 		}
 		if !advanced {
-			text, err = fsGrep(grepRoot, path, pattern, glob)
+			text, err = fsGrep(grepRoot, path, pattern, glob, importDenied)
 			break
 		}
-		o := fsGrepOptions{}
+		o := fsGrepOptions{denied: importDenied}
 		o.mode, _ = args["mode"].(string)
 		o.insensitive, _ = args["case_insensitive"].(bool)
 		o.literal, _ = args["literal"].(bool)
@@ -191,6 +201,71 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
 	return toolTextResponse(id, text, nil)
+}
+
+// fsImportDenied scopes immutable import artifacts to their owning session.
+// Ordinary paths do no filesystem work here. An ordinary-named symlink outside
+// stateDir is consequently outside this defense-in-depth guard; native reads
+// are outside the MCP boundary as well.
+func (s *Server) fsImportDenied(key string) func(string) bool {
+	state, err := s.dashboard.stateDir()
+	if err != nil || state == "" {
+		return func(string) bool { return false }
+	}
+	compare := func(path string) string {
+		path = filepath.Clean(path)
+		if runtime.GOOS == "windows" {
+			path = strings.ToLower(path)
+		}
+		return path
+	}
+	state = filepath.Clean(state)
+	literalState := compare(state)
+	owner := ""
+	if key != "" {
+		owner = compare(s.mailboxReplyID(key))
+	}
+	under := func(path, base string) bool {
+		return path == base || strings.HasPrefix(path, base+string(filepath.Separator))
+	}
+	denied := func(path, base string) bool {
+		if under(path, filepath.Join(base, wsclaudeimport.StagingDirName)) {
+			return true
+		}
+		sessions := filepath.Join(base, "sessions")
+		if !under(path, sessions) {
+			return false
+		}
+		rel, err := filepath.Rel(sessions, path)
+		if err != nil {
+			return false
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		return len(parts) == 2 && wsclaudeimport.IsImportFileName(parts[1]) &&
+			(owner == "" || parts[0] != owner)
+	}
+	var canonicalState string
+	return func(path string) bool {
+		path = filepath.Clean(path)
+		name := compare(filepath.Base(path))
+		literal := compare(path)
+		if !wsclaudeimport.IsImportFileName(name) && !under(literal, literalState) {
+			return false
+		}
+		if denied(literal, literalState) {
+			return true
+		}
+		if canonicalState == "" {
+			canonicalState = literalState
+			if real, err := filepath.EvalSymlinks(state); err == nil {
+				canonicalState = compare(real)
+			}
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			return denied(compare(real), canonicalState)
+		}
+		return false
+	}
 }
 
 // fsResolvePath resolves path: beneath root when relative, as given when
@@ -620,7 +695,7 @@ func fsDisplayPath(root, path string) string {
 // path:line:text with one-based line numbers. A directory walk (fsWalk)
 // skips .git directories, symlinked directories and binary files, and
 // stops at the scan caps: entries visited, files opened, bytes read.
-func fsGrep(root, path, pattern, glob string) (string, error) {
+func fsGrep(root, path, pattern, glob string, denied ...func(string) bool) (string, error) {
 	matcher, globErr := compileFSBasenameMatcher(glob)
 	if globErr != nil {
 		return "", globErr
@@ -644,6 +719,9 @@ func fsGrep(root, path, pattern, glob string) (string, error) {
 	var out fsBudget
 	matches, skippedBinary, skippedLarge := 0, 0, 0
 	walk := &fsWalkOptions{respectIgnore: true, protection: protection}
+	if len(denied) > 0 {
+		walk.denied = denied[0]
+	}
 	stop := ""
 	searchFile := func(file string, size int64) error {
 		if walk.checkTime(file) {
@@ -879,7 +957,7 @@ func fsWalk(root string, protection *wsdashboard.ProviderCredentialProtection, v
 					return stop()
 				}
 				p := filepath.Join(dir, e.Name())
-				if protection.DeniesName(p) {
+				if protection.DeniesName(p) || (o.denied != nil && o.denied(p)) {
 					continue
 				}
 				if e.Name() == ".git" && (e.IsDir() || o.directories) {
@@ -1187,6 +1265,7 @@ func fsGlob(path, pattern string, respectIgnore bool, offset, limit int, jsonFor
 }
 
 type fsGrepOptions struct {
+	denied                                          func(string) bool
 	mode                                            string
 	before, after, offset, limit                    int
 	insensitive, literal, respectIgnore, jsonFormat bool
@@ -1261,7 +1340,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions) (strin
 	if err != nil {
 		return "", err
 	}
-	walk := &fsWalkOptions{respectIgnore: o.respectIgnore, protection: protection}
+	walk := &fsWalkOptions{respectIgnore: o.respectIgnore, protection: protection, denied: o.denied}
 	result := fsGrepResult{Root: root, Mode: o.mode}
 	matches := []fsGrepMatch{}
 	files := []fsGrepFile{}
