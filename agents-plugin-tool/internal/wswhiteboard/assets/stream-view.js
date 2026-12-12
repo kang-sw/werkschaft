@@ -678,9 +678,10 @@
         if (parent && under.has(parent)) return under.get(parent).scroller;
         var cached = scrollerCacheLookup(node, overview);
         if (cached) return cached.scroller;
-        var chain = [], parents = [], states = [], found = null, speculative = false, hitTerminal = false;
+        var chain = [], parents = [], states = [], found = null, speculative = false, hitTerminal = false, localHit = false;
         for (var p = parent; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
           if (under.has(p)) {
+            localHit = true;
             var hit = under.get(p);
             found = hit.scroller;
             if (hit.speculative) speculative = true;
@@ -701,7 +702,7 @@
         if (!found) found = docScroller();
         var entry = { scroller: found, speculative: speculative, hitTerminal: hitTerminal };
         chain.forEach(function (c) { under.set(c, entry); });
-        if (scrollerCache && node && typeof node === "object" && !speculative && parents.length) {
+        if (scrollerCache && node && typeof node === "object" && !speculative && !localHit && parents.length) {
           scrollerCache.set(node, { scroller: found, parents: parents, states: states, overview: overview, gen: layoutGen, hitTerminal: hitTerminal });
         }
         return found;

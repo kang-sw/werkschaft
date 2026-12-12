@@ -498,3 +498,21 @@ check('fast scroll owners perform zero getComputedStyle reads', styleReads, 0);
 check('fast scroll owners perform zero scrollHeight/clientHeight reads', geomReads, 0);
 `)
 }
+
+// A snapshot-local suffix is valid only for that read pass, never as a
+// persistent ancestry proof after a subtree moves.
+func TestViewKitSnapshotMovedSubtreeUnderNode(t *testing.T) {
+	runViewKit(t, `
+var a = body.add(new El('ownerA')), b = body.add(new El('ownerB'));
+a.wbScrollOwner = b.wbScrollOwner = true;
+a.classList = b.classList = {contains:function(c){return c === 'bc-body';}};
+var shared = a.add(new El('shared')), first = shared.add(new El('first'));
+var branch = shared.add(new El('branch')), second = branch.add(new El('second'));
+var k = viewKit(win), snap = k.snapshot();
+check('first seeds shared ancestry', snap.scroller(first) === a, true);
+check('deeper sibling uses local suffix', snap.scroller(second) === a, true);
+b.add(branch);
+check('fresh snapshot follows moved branch', k.snapshot().scroller(second) === b, true);
+check('direct lookup follows moved branch', k.keep(second, {capture:false}).scroller === b, true);
+`)
+}
