@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -23,6 +24,11 @@ const (
 	HostedFailed = "failed"
 	// HostedLost: its holder is gone and left no exit status.
 	HostedLost = "lost"
+	// HostedTimedOut: its local deadline (DeadlineAt) passed and the
+	// holder stop that deadline started ended it. Unlike HostedStopped, it
+	// owes an async or converted job's completion notice. An older daemon
+	// shows the state string as is.
+	HostedTimedOut = "timed_out"
 )
 
 // Completion notice states of an async or converted job.
@@ -92,6 +98,12 @@ type HostedJobRow struct {
 	// running.
 	StartedAt int64
 	EndedAt   int64
+	// DeadlineAt is a local launch's deadline in epoch milliseconds, 0 for
+	// none: the hand-over sets it with StartedAt (StartedAt plus
+	// HostedLaunch.Timeout), so their difference is the timeout. A remote
+	// (Probe) or locked launch never carries one. A restarted daemon re-arms
+	// a running row's deadline from it.
+	DeadlineAt int64
 	// Notify marks an async or converted job, whose end sends one
 	// completion notice; Notice is that notice's state.
 	Notify bool
@@ -106,6 +118,23 @@ type HostedJobRow struct {
 
 // Terminal reports whether the row's state is final.
 func (r HostedJobRow) Terminal() bool { return r.State != HostedRunning }
+
+// Timeout is the row's local deadline length: DeadlineAt measured from
+// StartedAt, which the hand-over sets together with it. Zero without a
+// deadline.
+func (r HostedJobRow) Timeout() time.Duration {
+	if r.DeadlineAt == 0 || r.StartedAt == 0 || r.DeadlineAt < r.StartedAt {
+		return 0
+	}
+	return time.Duration(r.DeadlineAt-r.StartedAt) * time.Millisecond
+}
+
+// TimeoutSeconds is a deadline length as timeout_sec states it: whole
+// seconds as an integer ("30"), a sub-second remainder as a decimal
+// fraction ("0.05").
+func TimeoutSeconds(d time.Duration) string {
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
+}
 
 // HostedStore persists hosted job rows. Load runs once, at construction;
 // Put inserts or replaces one row in one transaction; Delete removes rows.

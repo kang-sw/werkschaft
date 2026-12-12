@@ -118,6 +118,11 @@ type HostedOptions struct {
 	// between retried holder stops and reconcile scans (a test seam; zero
 	// keeps retireRetryMin and retireRetryMax).
 	RetireRetryMin, RetireRetryMax time.Duration
+	// DeadlineAfter schedules a local deadline's expiry (HostedLaunch.Timeout,
+	// HostedJobRow.DeadlineAt): it runs f once after d, on its own goroutine,
+	// and returns a cancel that reports false once f has started. Nil uses
+	// time.AfterFunc (a test seam: a test fires f when it chooses).
+	DeadlineAfter func(d time.Duration, f func()) (cancel func() bool)
 	// OnRunning is called, with no lock held, after a job enters or leaves
 	// the running set RunningOwners counts, after a job is spawned and
 	// saved (its start time and process are set), and after a user stop's
@@ -1184,6 +1189,14 @@ type HostedLaunch struct {
 	// Window overrides the execution window of this launch (zero keeps the
 	// daemon's).
 	Window time.Duration
+	// Timeout is a local launch's deadline, measured from its process start
+	// (the hand-over to its holder): when it passes, the job is stopped
+	// through its holder like exec.stop and ends HostedTimedOut, whether its
+	// call is still in the window, converted to async, or async from the
+	// start, and whether or not its stdin is open. Zero arms none. Launch
+	// refuses a negative Timeout, and any Timeout with Lock or Probe (a
+	// remote probe keeps its own remote deadline, ProbeSpec.TimeoutSec).
+	Timeout time.Duration
 	// CheckGen makes ExpectGen binding (zero is a real generation): a
 	// conversation that has reopened since the caller decided refuses the
 	// launch.
