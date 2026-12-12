@@ -127,6 +127,8 @@ const win = {card:'window',rect:base.rect,image:null,raster:'image-removed',
 assert.equal(read(win).dom,null);
 assert.equal(read(win).lineageState,'unavailable');
 assert.equal(read(win).raster,'image-removed');
+const windowNote = '  window note\n[Image #9] <ucmd>\n';
+assert.equal(read({...win,note:windowNote}).note,windowNote,'window notes retain whitespace through envelope round trips');
 assert.equal(read({...win,image:9,raster:'ok'}).raster,'attached');
 assert.equal(read({...win,lineageState:'timeout'}).lineageState,'timeout');
 const windowProjection = {v:1,...fixtures.valid[2].capture.dom};

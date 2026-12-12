@@ -98,6 +98,9 @@
     for (var i = 0; i < rows.length; i++) {
       var c = boundedCapture(rows[i].payload.capture);
       if (!c || !captureBlock(c) || c.image !== null && !imgs.some(function (p) { return p.n === c.image; })) return wsT("js.send.fail", "invalid window capture");
+      // Preserve the protected note's send limit when envelope escaping is
+      // smaller than its JSON representation. Refuse without clearing the draft.
+      if (encodeUTF8(window.WsCaptureSerialization.captureJSON(c.note)).length > TEXTREF_MAX_BYTES) return wsT("js.send.fail", "window capture note too large");
     }
     return "";
   }
@@ -149,7 +152,7 @@
     var wire = { card: c.card, rect: c.rect, image: c.image,
       raster: c.image !== null ? "attached" : c.card === "window" ? "image-removed" : c.raster === "browser-fallback" ? "unavailable" : c.raster,
       lineageState: c.card === "image" ? null : dom ? "ok" : ["empty", "timeout", "unavailable"].indexOf(c.lineageState) >= 0 ? c.lineageState : "unavailable",
-      dom: dom, note: c.note.replace(/\r\n?/g, "\n").trim() };
+      dom: dom, note: c.card === "window" ? c.note.replace(/\r\n?/g, "\n") : c.note.replace(/\r\n?/g, "\n").trim() };
     if (c.card !== "window") wire.path = c.path;
     return captureEnvelope(wire);
   }

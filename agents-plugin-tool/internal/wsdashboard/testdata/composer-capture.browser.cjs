@@ -459,11 +459,13 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     });
     assert(state.invalid); assert.deepEqual(state.after,state.before); assert.equal(state.now,state.queued);
     state=await page.evaluate(() => {
-      captureTest.clear(); addCapture({...windowSpec,note:'['.repeat(12000)});
+      captureTest.clear(); const result=addCapture({...windowSpec,note:'['.repeat(12000)});
       const before=captureTest.snapshot(),queued=captureTest.queued();
       captureTest.sendNow();
-      return {before:before.d,after:captureTest.snapshot().d,queued,now:captureTest.queued(),files:captureTest.textFileCount()};
+      return {result,before:before.d,after:captureTest.snapshot().d,images:before.images.length,queued,now:captureTest.queued(),files:captureTest.textFileCount()};
     });
+    assert(state.result.ok); assert.equal(state.images,1);
+    assert.equal(state.before.capsules[0].payload.capture.note,'['.repeat(12000),'the refused note remains recoverable');
     assert.deepEqual(state.after,state.before); assert.equal(state.now,state.queued); assert.equal(state.files,0);
     // Existing plain note popup supports window clear/edit/reopen without a path.
     await page.evaluate(() => {captureTest.clear(); addCapture(windowSpec);});
