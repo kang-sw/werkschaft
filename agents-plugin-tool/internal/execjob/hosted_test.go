@@ -1858,6 +1858,9 @@ func TestHostedStaleHolderEndLeavesTheJob(t *testing.T) {
 // delete that succeeded removes it.
 func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 	fx := newHostedFixture(t, 5*time.Second)
+	var now atomic.Int64
+	now.Store(time.Now().UnixMilli())
+	fx.h.opts.Now = func() time.Time { return time.UnixMilli(now.Load()) }
 	v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1876,7 +1879,8 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		got, _ := fx.h.Get("lead", v.ID)
 		return got.Notice == NoticeDelivered
 	})
-	time.Sleep(3 * time.Millisecond) // the oldest end: the cap drops it first
+	// Advance fixture time so the cap deterministically drops this end first.
+	now.Add(1)
 	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v.ID})
 	gone := func() {
 		fx.h.HolderGone(wsholder.Descriptor{ID: v.HolderID, Session: session}, wsholder.Exit{ExitCode: &code, Reason: "stop"})
@@ -1889,18 +1893,48 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		}
 		wg.Wait()
 	}
+	callbackErrors := make(chan error, 8)
 	rowKeepsCopy := func(when string) {
-		t.Helper()
 		if _, ok := fx.store.row(v.ID); !ok {
 			return
 		}
 		if _, err := os.Stat(copyPath); err != nil {
-			t.Fatalf("%s: the exit copy went while the running row stays: %v", when, err)
+			callbackErrors <- fmt.Errorf("%s: the exit copy went while the running row stays: %w", when, err)
 		}
 	}
 	goneRacing(4)
 	rowKeepsCopy("repeated ends before the prune")
 
+	deleteEntered, releaseDelete := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseDelete) })
+	terminalEntered, releaseTerminal := make(chan struct{}), make(chan struct{})
+	resumeTerminal := sync.OnceFunc(func() { close(releaseTerminal) })
+	var gateTerminal atomic.Bool
+	var exits sync.WaitGroup
+	joinExits := func() {
+		exitsDone := make(chan struct{})
+		go func() { exits.Wait(); close(exitsDone) }()
+		waitExecSignal(t, "all exit callbacks completed", exitsDone)
+	}
+	launchDone := make(chan struct{})
+	var launchStarted bool
+	t.Cleanup(func() {
+		release()
+		resumeTerminal()
+		if launchStarted {
+			waitExecSignal(t, "admission launch cleanup", launchDone)
+		}
+		joinExits()
+	})
+	// endLocked opens done before save calls Put. Holding this terminal Put
+	// forces the next admission, rather than this exit's save, to prune.
+	fx.store.beforePut = func(row HostedJobRow) {
+		if row.Terminal() && gateTerminal.CompareAndSwap(true, false) {
+			close(terminalEntered)
+			<-releaseTerminal
+		}
+	}
+	var blockDelete sync.Once
 	fx.store.mu.Lock()
 	fx.store.failPut = nil
 	fx.store.failDelete = true
@@ -1908,20 +1942,62 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		if slices.Contains(ids, v.ID) {
 			goneRacing(4)
 			rowKeepsCopy("ends racing the failing delete")
+			blockDelete.Do(func() {
+				close(deleteEntered)
+				<-releaseDelete
+			})
 		}
 	}
 	fx.store.mu.Unlock()
 	fx.h.opts.MaxHistoryJobs = HostedMaxJobs
-	fx.quickJobs()
-	for i := 0; i <= HostedMaxJobs; i++ {
-		fx.launchFinished()
+	fx.holders.mu.Lock()
+	fx.holders.onSpawn = func(id string) {
+		exits.Add(1)
+		go func() { defer exits.Done(); fx.holders.exit(id, 0) }()
 	}
+	fx.holders.mu.Unlock()
+	for i := 0; i < HostedMaxJobs-1; i++ {
+		fx.launchFinished()
+		joinExits()
+	}
+	gateTerminal.Store(true)
+	fx.launchFinished()
+	waitExecSignal(t, "terminal save entered before pruning", terminalEntered)
+	launchErrors := make(chan error, 1)
+	launchStarted = true
+	go func() {
+		defer close(launchDone)
+		view, err := fx.launch(context.Background(), nil, HostedLaunch{})
+		if err == nil && view.Outcome != OutcomeDone {
+			err = fmt.Errorf("admission launch outcome = %v", view.Outcome)
+		}
+		launchErrors <- err
+	}()
+	waitExecSignal(t, "the target delete entered", deleteEntered)
 	fx.h.mu.Lock()
-	_, pending := fx.h.deleting[v.ID]
+	tomb := fx.h.deleting[v.ID]
+	pending := tomb != nil && tomb.claim != 0
 	fx.h.mu.Unlock()
 	if !pending {
 		t.Fatalf("job %s is not pending delete", v.ID)
 	}
+	goneRacing(4)
+	rowKeepsCopy("repeated ends while the failed delete is claimed")
+	release()
+	// Existence alone is insufficient: an in-flight delete cannot be retried.
+	// Keep this barrier before replacing the failing store hook.
+	eventuallyExec(t, "the target failed delete released its claim", func() bool {
+		fx.h.mu.Lock()
+		defer fx.h.mu.Unlock()
+		tomb := fx.h.deleting[v.ID]
+		return tomb != nil && tomb.claim == 0
+	})
+	waitExecSignal(t, "admission launch completed", launchDone)
+	if err := <-launchErrors; err != nil {
+		t.Fatal(err)
+	}
+	resumeTerminal()
+	joinExits()
 	goneRacing(4)
 	rowKeepsCopy("repeated ends after the failed delete")
 
@@ -1935,7 +2011,22 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		}
 	}
 	fx.store.mu.Unlock()
+	// A launch observes done before the exit callback saves and prunes.
+	// Join that callback before reading the hook result or deleted copy.
+	retryDone := make(chan struct{})
+	fx.holders.mu.Lock()
+	fx.holders.onSpawn = func(id string) {
+		exits.Add(1)
+		go func() {
+			defer exits.Done()
+			defer close(retryDone)
+			fx.holders.exit(id, 0)
+		}()
+	}
+	fx.holders.mu.Unlock()
 	fx.launchFinished()
+	waitExecSignal(t, "the retry exit callback completed", retryDone)
+	joinExits()
 	if during != nil {
 		t.Fatalf("the exit copy went before the retried delete answered: %v", during)
 	}
@@ -1946,6 +2037,10 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		t.Fatalf("the exit copy stays after its row's delete: %v", err)
 	}
 	goneRacing(4)
+	close(callbackErrors)
+	for err := range callbackErrors {
+		t.Error(err)
+	}
 }
 
 // TestHostedStartSweepsExitCopiesWithoutARow: an exit copy whose job has

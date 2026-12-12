@@ -127,7 +127,7 @@ func (q *retentionOwners) Pop() any {
 }
 
 // pruneHistoryLocked keeps each owner's newest eligible jobs during ordinary
-// pruning. The byte budget overrides that floor, but never eligibility guards.
+// pruning. Either hard limit overrides that floor, but never eligibility guards.
 // A prune can retire more than 200 rows at once: keeping their output resident
 // until SQLite recovers would defeat the hard byte budget. Each victim leaves
 // only a tombstone; admission refuses once pending deletes and live holders
@@ -185,11 +185,11 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 	hard := false
 	for used > h.opts.MaxResidentBytes || finished > h.opts.MaxHistoryJobs {
 		if len(queue) == 0 {
-			if hard || used <= h.opts.MaxResidentBytes {
+			if hard {
 				break
 			}
-			// All remaining eligible jobs are protected. Rebuild once for the hard
-			// byte-budget override; the same share/age ordering still applies.
+			// All remaining eligible jobs are at the owner floor. Rebuild once
+			// for either hard limit; the same share/age ordering still applies.
 			hard = true
 			for _, owner := range owners {
 				if owner.next < len(owner.jobs) {

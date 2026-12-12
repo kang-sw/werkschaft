@@ -60,8 +60,8 @@ func TestHostedRetentionAccountsEveryRowField(t *testing.T) {
 // A deliberately simple quadratic reference checks that the owner heap keeps
 // the established share/age ordering, including its switch to the hard budget.
 func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
-	for _, hard := range []bool{false, true} {
-		t.Run(fmt.Sprintf("hard=%v", hard), func(t *testing.T) {
+	for _, mode := range []string{"ordinary", "bytes", "count"} {
+		t.Run(mode, func(t *testing.T) {
 			fx := newHostedFixture(t, time.Second)
 			fx.h.opts.MinOwnerRetained = 2
 			fx.h.opts.MaxHistoryJobs = 21
@@ -76,7 +76,10 @@ func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 				}
 			}
 			fx.h.jobs["running"] = &hostedJob{row: HostedJobRow{ID: "running", Owner: "0", State: HostedRunning}, out: fx.h.rings.NewJob()}
-			if hard {
+			if mode == "count" {
+				fx.h.opts.MaxHistoryJobs = 8
+			}
+			if mode == "bytes" {
 				fx.h.opts.MaxHistoryJobs = HostedMaxHistoryJobs
 				fx.h.opts.MaxResidentBytes = 10 * fx.h.residentBytesLocked(fx.h.jobs["running"])
 			}
@@ -122,9 +125,6 @@ func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 				}
 				victim := choose(true)
 				if victim < 0 {
-					if used <= fx.h.opts.MaxResidentBytes {
-						break
-					}
 					victim = choose(false)
 				}
 				old := candidates[victim]
