@@ -585,3 +585,49 @@ func (h *Hub) replayPTY(id string, from uint64) error {
 		return ctx.Err()
 	}
 }
+
+// ReplayRestored recovers a late-bound exec sink on a fresh attachment. Never
+// call it from a sink or OnExit: the delivery worker owns its completion.
+// No Hosted, Hub, transport or persistence mutex is held while waiting.
+func (h *Hub) ReplayRestored(id string) error {
+	e, c, _, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	e.replayMu.Lock()
+	defer e.replayMu.Unlock()
+	ctx, cancel := h.callContext()
+	defer cancel()
+	e.transportMu.Lock()
+	f, err := c.Attach(ctx, e.raw, 0)
+	if err != nil {
+		e.transportMu.Unlock()
+		return err
+	}
+	r := &replayBarrier{epoch: f.AttachmentEpoch, reset: true, done: make(chan struct{})}
+	h.mu.Lock()
+	e.updateStatusLocked(f.Status)
+	e.attachedClient, e.attachedNext = c, f.NextSeq
+	e.needsReattach = false
+	e.recovery = r
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	select {
+	case <-r.done:
+		return nil
+	case <-c.Done():
+		return wsholder.ErrDetached
+	case <-e.workerDone:
+		// A successful Ack retires the entry before completing recovery.
+		select {
+		case <-r.done:
+			return nil
+		default:
+			return wsholder.ErrDetached
+		}
+	case <-h.done:
+		return wsholder.ErrDetached
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

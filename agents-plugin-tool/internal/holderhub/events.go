@@ -264,6 +264,9 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	e.attachedClient = c
 	e.attachedNext = f.NextSeq
 	e.needsReattach = false
+	if e.recovery != nil {
+		e.recovery.epoch = f.AttachmentEpoch
+	}
 	if e.replay != nil {
 		if e.generation.record.Kind == "pty" {
 			// PTY delivery filters strictly by e.status.AttachmentEpoch, so keep
@@ -459,6 +462,19 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		return
 	}
 	ev := d.event
+	recovery := e.recovery
+	beginRecovery := false
+	if recovery != nil {
+		if ev.AttachmentEpoch != recovery.epoch {
+			h.mu.Unlock()
+			return
+		}
+		if recovery.reset {
+			recovery.reset = false
+			e.seq = 0
+			beginRecovery = true
+		}
+	}
 	if e.generation.record.Kind == "pty" {
 		if ev.AttachmentEpoch != e.status.AttachmentEpoch {
 			h.mu.Unlock()
@@ -496,6 +512,11 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		audit = 1
 	}
 	h.mu.Unlock()
+	if beginRecovery {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_begin"})
+		}
+	}
 	if audit != 0 && *auditEpoch != ev.AttachmentEpoch {
 		for _, sink := range sinks {
 			sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditAttached, Next: next, Conn: ev.AttachmentEpoch})
@@ -542,6 +563,21 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	h.mu.Unlock()
+	if recovery != nil && ev.Op == "replay_done" {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done"})
+		}
+		// Clearing the consumer gate precedes the durable retry. Both calls
+		// run outside Hub.mu and transportMu, on the ordered delivery worker.
+		h.mu.Lock()
+		e.recovery = nil
+		exited := e.exitSeen
+		h.mu.Unlock()
+		if exited {
+			_ = h.persistExit(e)
+		}
+		close(recovery.done)
+	}
 	if ev.Op == "exit" && e.generation.record.Kind != "pty" {
 		_ = h.persistExit(e)
 	}
