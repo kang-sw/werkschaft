@@ -294,7 +294,7 @@ func agentFailure(id json.RawMessage, tool string, err error) response {
 // agentFollowUp is how a caller sends a child a follow-up: mail to its
 // address, which the daemon routes to the child it owns.
 func agentFollowUp(address string) string {
-	return fmt.Sprintf("Send it a follow-up with mailbox.send(to: %q): a running turn takes it as a steer where its harness allows one, else its next turn does; a sleeping child wakes for it.", address)
+	return fmt.Sprintf("Send it a follow-up with mailbox.send(to: %q): a running turn takes it as a steer where its harness allows one, else its next turn does; a sleeping child wakes for it. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool.", address)
 }
 
 func formatAgentSpawn(res wsagent.AgentSpawnResult, worker bool) string {

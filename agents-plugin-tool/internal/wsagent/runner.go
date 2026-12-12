@@ -232,6 +232,8 @@ type Options struct {
 	// token (mayHoldToken), without passing any bearer secret to the renderer.
 	// Nil or an empty result appends nothing; errors degrade without failing spawn.
 	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
+	// WorkerDirectTools returns the directly exposed worker tools; nil retains legacy exposure.
+	WorkerDirectTools func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) ([]string, error)
 	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)

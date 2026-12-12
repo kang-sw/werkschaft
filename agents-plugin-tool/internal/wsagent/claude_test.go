@@ -961,3 +961,19 @@ func TestClaudeNotebookEditRemovalKeepsWebResearch(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeWorkerDirectToolProjection(t *testing.T) {
+	for _, codeMode := range []bool{false, true} {
+		spec := StartSpec{WSMCP: &MCPCommand{}, Profile: Profile{WSTools: []string{"do", "doc", "compact", "mailbox.send", "git.status", "fs.read"}}, PermissionLevel: PermissionWorkdirWrite}
+		if codeMode {
+			spec.workerDirectTools = []string{"do", "doc", "compact", "fs.read"}
+		}
+		rules := claudeAllowedRules(spec)
+		for _, name := range spec.Profile.WSTools {
+			want := !codeMode || name == "do" || name == "doc" || name == "compact" || name == "fs.read"
+			if slices.Contains(rules, claudeMCPToolName(ReservedMCPServer, name)) != want {
+				t.Fatalf("mode=%v tool=%s rules=%v", codeMode, name, rules)
+			}
+		}
+	}
+}

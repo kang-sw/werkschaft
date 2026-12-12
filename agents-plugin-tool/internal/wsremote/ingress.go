@@ -55,9 +55,9 @@ func sanitize(raw string, limit int) string {
 }
 func provenance(r InboundRequest, handle string) string {
 	if r.ConvKind == DirectMessage {
-		return fmt.Sprintf("[ws note: message from paired remote owner (1:1 remote chat). Reply with mailbox.send(to: %q). Ordinary assistant replies and whiteboard updates are not delivered there.]", handle)
+		return fmt.Sprintf("[ws note: message from paired remote owner (1:1 remote chat). Reply with mailbox.send(to: %q). Ordinary assistant replies and whiteboard updates are not delivered there. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool.]", handle)
 	}
-	return fmt.Sprintf("[ws note: group room %s (members: %s). Sender: %s. Reply to the room with mailbox.send(to: %q). Ordinary assistant replies and whiteboard updates are not posted to the room. You may choose not to reply — staying silent is completely fine if you have nothing new to add.]",
+	return fmt.Sprintf("[ws note: group room %s (members: %s). Sender: %s. Reply to the room with mailbox.send(to: %q). Ordinary assistant replies and whiteboard updates are not posted to the room. You may choose not to reply — staying silent is completely fine if you have nothing new to add. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool.]",
 		strconv.Quote(sanitize(r.RoomTitle, 80)), strconv.Quote(sanitize(r.Members, 256)), strconv.Quote(sanitize(r.Sender, 64)), handle)
 }
 func bindingAllows(mode BindingMode, local bool) bool {
