@@ -17,7 +17,8 @@ import (
 // Desktop host mock: wide and compact placement right of #gear, the
 // no-session and older-host states, picker keyboard and cancellation, the
 // frozen overlay in the pinned session frame (draw, move, resize, reselect,
-// note retention, fail-closed and intercepted Apply), Esc and close-button
+// note retention, fail-closed and intercepted Apply), footer fit against the
+// real right telemetry in en/ko/de/fr, Esc and close-button
 // release, reload cancellation, and the held recovery UI. Set
 // WS_CAMERA_SHOT_DIR to keep screenshots (never committed).
 func TestWindowCameraBrowser(t *testing.T) {
@@ -29,7 +30,7 @@ func TestWindowCameraBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"layout", "nosession", "older", "picker", "flow", "escape", "reload", "recovery"} {
+	for _, scenario := range []string{"layout", "fit", "nosession", "older", "picker", "flow", "escape", "reload", "recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))

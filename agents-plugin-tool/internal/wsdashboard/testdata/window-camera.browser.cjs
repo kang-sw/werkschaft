@@ -17,6 +17,7 @@ const TARGETS = [{ id: 1, source: 'main', label: 'Werkschaft' }, { id: 2, source
 // the Desktop main window, so frames stay plain.
 function installHost(opt) {
   if (window !== window.top) return;
+  if (opt.platform) Object.defineProperty(navigator, 'platform', { get: () => opt.platform });
   if (opt.legacyDesktop) { window.werkschaftDesktop = {}; return; }
   if (opt.features) window.__wsDesktopCaps = { shell: 'werkschaft', apiVersion: 1, features: opt.features };
   if (!opt.camera) return;
@@ -174,6 +175,100 @@ const scenarios = {
       await shot(tab, 'layout-' + v.width + '-picker');
       await tab.keyboard.press('Escape');
       await shot(tab.locator('.shell-bottom'), 'layout-' + v.width + '-bar');
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  },
+
+  // Footer fit (ticket 261212): at 601-900px an idle or armed camera must not
+  // clip or overlap the real right-side telemetry in any shipped language, the
+  // left group goes icon-only with names kept in title/aria-label, and the dot
+  // and freeze shortcut stay when armed. Windows' longer shortcut is the worst
+  // case; macOS is covered for English.
+  async fit(browser) {
+    const at = Date.now();
+    const usage = [{ harness: 'claude', asOf: at, windows: [
+      { kind: 'five_hour', percent: 20, asOf: at, resetsAt: at + 3 * 3600000 },
+      { kind: 'seven_day', percent: 53, asOf: at, resetsAt: at + 4 * 86400000 }] },
+    { harness: 'codex', asOf: at, windows: [{ kind: 'seven_day', percent: 38, asOf: at, resetsAt: at + 4 * 86400000 }] }];
+    const runs = [['en', 'Win32'], ['ko', 'Win32'], ['de', 'Win32'], ['fr', 'Win32'], ['en', 'MacIntel']];
+    for (const [lang, platform] of runs) {
+      const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true, platform });
+      await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
+      await ctx.route('**/*', route => {
+        const u = new URL(route.request().url());
+        if (u.origin !== new URL(base).origin) return route.abort();
+        if (u.pathname === '/rail/usage') return route.fulfill({ json: { entries: usage, warnPercent: 80, critPercent: 95 } });
+        return route.continue();
+      });
+      await tab.goto(base + '/s/livesession');
+      await sessionFrame(tab);
+      await ready(tab);
+      await tab.locator('.usage-number').first().waitFor({ state: 'attached' });
+      const keys = platform === 'MacIntel' ? '⌘⇧A' : 'Ctrl+Shift+A';
+      for (const width of [360, 601, 640, 760, 900, 1280]) {
+        await tab.setViewportSize({ width, height: 840 });
+        await ready(tab);
+        await tab.evaluate(() => document.fonts.ready);
+        for (const mode of ['idle', 'armed']) {
+          const tag = lang + '/' + platform + '/' + width + '/' + mode;
+          await cam(tab).click();
+          await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+          const pop = await tab.evaluate(() => {
+            const r = document.getElementById('wcam-pop').getBoundingClientRect();
+            return { l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight,
+              to: document.querySelector('#wcam-pop .wcam-to').textContent.trim(), toClip: document.querySelector('#wcam-pop .wcam-to').scrollWidth - document.querySelector('#wcam-pop .wcam-to').clientWidth };
+          });
+          assert(pop.l >= 0 && pop.r <= pop.vw && pop.t >= 0 && pop.b <= pop.vh, tag + ': picker inside viewport ' + JSON.stringify(pop));
+          assert(pop.to.length > 3, tag + ': picker names the pinned recipient ' + pop.to);
+          if (lang === 'en') assert.match(pop.to, /^To \S/);
+          if (mode === 'armed') {
+            await tab.locator('#wcam-pop .wcam-opt').first().click();
+            await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
+          } else {
+            await tab.keyboard.press('Escape');
+          }
+          const m = await tab.evaluate(async () => {
+            for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
+            const $ = id => document.getElementById(id), n = Math.round;
+            const bar = $('shell-bottom'), left = $('slot-bot-left'), right = $('slot-bot-right'), c = $('camera');
+            const lr = left.getBoundingClientRect(), rr = right.getBoundingClientRect(), cr = c.getBoundingClientRect(), br = bar.getBoundingClientRect();
+            const kids = Array.from(right.children).filter(e => getComputedStyle(e).display !== 'none');
+            const kr = kids.map(e => ({ cls: e.className, r: e.getBoundingClientRect() }));
+            const hit = kids.map(e => { const r = e.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && e.contains(t); });
+            const lefts = Array.from(left.querySelectorAll('.bot-btn,button')).filter(e => getComputedStyle(e).display !== 'none' && e.id !== 'camera')
+              .map(e => ({ id: e.id || e.className, w: n(e.getBoundingClientRect().width), name: e.getAttribute('aria-label') || e.getAttribute('title') || '', lbl: !!e.querySelector('.bot-lbl') && getComputedStyle(e.querySelector('.bot-lbl')).display !== 'none' }));
+            return { vw: innerWidth, bar: [br.left, br.right], left: [lr.left, lr.right], leftOver: left.scrollWidth - left.clientWidth,
+              right: [rr.left, rr.right], rightOver: right.scrollWidth - right.clientWidth, cam: [cr.left, cr.right, cr.width],
+              kids: kr.map(k => [k.cls, k.r.left, k.r.right]), hit, lefts,
+              state: c.getAttribute('data-camera-state'), title: c.title, label: c.getAttribute('aria-label'),
+              dot: getComputedStyle(c.querySelector('.wcam-dot')).display, kbd: c.querySelector('.wcam-kbd').textContent, kbdShown: c.querySelector('.wcam-kbd').getBoundingClientRect().width };
+          });
+          const J = JSON.stringify(m);
+          assert.equal(m.state, mode, tag);
+          assert(m.cam[0] >= m.left[0] - 0.5 && m.cam[1] <= m.left[1] + 0.5, tag + ': camera not clipped by the left cell ' + J);
+          assert(m.cam[1] <= m.vw, tag + ': camera inside viewport ' + J);
+          assert(m.leftOver <= 0 && m.rightOver <= 0, tag + ': neither cell scrolls/clips ' + J);
+          assert(m.kids.length > 0, tag + ': real right controls present');
+          for (const k of m.kids) {
+            assert(k[1] >= m.left[1] - 0.5, tag + ': right control ' + k[0] + ' does not overlap the left group ' + J);
+            assert(k[1] >= m.right[0] - 0.5 && k[2] <= m.right[1] + 0.5 && k[2] <= m.vw + 0.5, tag + ': right control ' + k[0] + ' not clipped ' + J);
+          }
+          assert(m.hit.every(Boolean), tag + ': right controls reachable ' + J);
+          for (const b of m.lefts) assert(b.name.length > 0, tag + ': left control keeps an accessible name ' + J);
+          if (width <= 900) assert(m.lefts.every(b => !b.lbl), tag + ': narrow bar with camera is icon-only ' + J);
+          else assert(m.lefts.some(b => b.lbl), tag + ': wide bar keeps labels ' + J);
+          if (mode === 'armed') {
+            assert.equal(m.dot, 'block', tag + ': armed dot');
+            assert.equal(m.label && m.title.includes(keys), true, tag + ': title names ' + keys + ' ' + J);
+            if (width > 600) { assert.equal(m.kbd, keys, tag); assert(m.kbdShown > 0, tag + ': shortcut visible ' + J); }
+            else assert.equal(m.kbdShown, 0, tag + ': compact hides shortcut text, title keeps it');
+          }
+          if (width === 360 || width === 1280) await shot(tab.locator('.shell-bottom'), 'fit-' + lang + '-' + platform + '-' + width + '-' + mode);
+          if (mode === 'armed') await cam(tab).click();
+          assert.equal(await camState(tab), 'idle', tag);
+        }
+      }
       assert.deepEqual(errors, []);
       await ctx.close();
     }
