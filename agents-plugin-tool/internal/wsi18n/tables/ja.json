@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "リモート同期の除外パターンを指定する JSON 文字列配列です。グローバル、リポジトリ、プロジェクト、プロファイルのパターンを結合します。空の配列は継承した除外を保持します。 呼び出しごとの sync_excludes と結合. 参照: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "編集中にサーバーで処理されました — 下書きは保持されています。",
   "wb.csr.conflict_deleted": "編集中にサーバーから削除されました — 下書きは保持されています。",
-  "wb.csr.conflict_dismiss": "閉じる"
+  "wb.csr.conflict_dismiss": "閉じる",
+  "wb.topic.reply.placeholder": "このトピックに返信またはメモを入力…",
+  "wb.topic.reply.title": "このトピックに返信またはメモを書く",
+  "js.wb.treply.apply": "適用",
+  "js.wb.treply.apply.title": "メモを保存して閉じる (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "送信",
+  "js.wb.treply.send.title": "すぐに送信 (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "下書きをクリア",
+  "js.wb.treply.draft.badge": "下書き"
 }

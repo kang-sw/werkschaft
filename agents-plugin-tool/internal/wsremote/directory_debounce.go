@@ -262,13 +262,30 @@ func (b *Bridge) resetDirDebounce() {
 
 func (b *Bridge) handleDirectoryWake() {
 	immediate := b.directoryImmediate.Swap(false)
-	entries := b.ListSessions()
+	structural := b.directoryStructural.Swap(false)
 	turns, hasStopped := b.snapshotPendingTurns()
 	if !immediate {
 		immediate = b.daemonRoomFanout() != b.room.advertised ||
 			b.attachmentCapable() != b.attachment.advertised ||
-			hasStopped ||
-			hasDirectoryLifecycleChange(b.lastDirectory, entries)
+			hasStopped
+	}
+	// Non-structural, non-immediate wakes (turn busy/idle transitions, exec
+	// job count updates) cannot add, remove, stop, or rebind sessions. Arm or
+	// slide the debounce timer without scanning all sessions via ListSessions()
+	// until the trailing deadline fires.
+	if !immediate && !structural && !b.dirDebounce.due() {
+		turnsChanged := !b.dirDebounce.active || !sameTurnMap(b.dirPendingTurns, turns)
+		b.dirPendingTurns = turns
+		if !turnsChanged {
+			return
+		}
+		if !b.dirDebounce.schedule(b.opts.Now()) {
+			return
+		}
+	}
+	entries := b.ListSessions()
+	if !immediate {
+		immediate = hasDirectoryLifecycleChange(b.lastDirectory, entries)
 	}
 	if immediate || b.dirDebounce.due() {
 		b.publishDirectory()

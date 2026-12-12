@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0224744e57d86072
 sage-review-completeness-reviewed: 0224744e57d86072
+dropped: 2026-12-12
 ---
 
 # Daemon Hot-Path Cache Misses, Repeated Value-Copy Allocations, and Tracker Polling Overload
@@ -137,3 +138,8 @@ Verification:
   - Allocation & parity test (`internal/wslive`): `State.Apply` for `KindReply`/`KindStatus` at a fixpoint performs 0 `retain()` allocations; event sequences covering reset, `SeedFinished`, permission-created rows, stale-path alias records, and running/finished cap overflow leave `Snapshot`, `evicted` and alias maps identical to an always-`retain()` reference (excluding the documented nondeterministic duplicate-reply-id pi case).
   - Regression test (`internal/wstrackerhost`): with a counting seam on registry refreshes/decodes, `PollOnce` over N local-only (`Remote == ""`) stores whose handles exist and whose sweep is not due performs one `Stores()` refresh per round (not `N+1`) and skips `storeStamp`/`trySweep`; due remote stores decode the registry at most once per distinct registry content (`(3645)`); after a read or decode failure followed by the previously decoded bytes, and after a local `writeRegistry` publish followed by an external revert to the memoized bytes, the next `Stores()` republishes so `StoreSnapshot`/`memoryEntry` return the file's current entries with no error; a store unregistered or re-registered between the round's `Stores()` read and its network step still fails closed at `applyGate`/`attempt`, and another process's successful sync recorded in `host-sync.json` still resets this poller's backoff.
   - Record executed tests, warnings, skips, and results.
+
+
+## Resolution (2026-12-12)
+
+Dropped per owner directive (2026-12-12 21:53 KST). Items 2+3 already landed on develop via 084cbb89eb; remaining items overlap with HF1-HF6 and will be re-evaluated one-by-one from live measurements.

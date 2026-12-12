@@ -229,6 +229,7 @@ func TestDaemonDispatchUserAlertTitleAndDisarmOrder(t *testing.T) {
 	d := &Daemon{log: io.Discard, labels: map[string]string{"lead": "Named lead"}}
 	d.index = NewIndex(IndexOptions{})
 	d.index.sessions["indexed"] = &indexEntry{session: Session{Label: "Indexed lead"}}
+	d.index.publishRowsForTest()
 	for _, tc := range []struct{ reply, title, want string }{{"lead", "", "Named lead"}, {"indexed", "", "Indexed lead"}, {"fallback", "", "fallback"}, {"lead", "Custom", "Custom"}} {
 		result, err := d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: tc.reply, Title: tc.title})
 		if err != nil || result.AlarmDisarmed {
@@ -512,6 +513,7 @@ func TestUserAlertCachedAddressDispatchAndReplay(t *testing.T) {
 		Registration: Registration{ReplyID: "cached", Project: root, GitCommonDir: filepath.Join(workspace, ".git"), Harness: "codex", Branch: "registered"},
 		Label:        "Old label",
 	}}
+	d.index.publishRowsForTest()
 	d.git = newGitWatcher(func(string) GitBadge { t.Fatal("Git read on alert path"); return GitBadge{} }, nil, nil)
 	d.git.roots[gitKey(root)] = &gitRoot{badge: &GitBadge{State: gitOK, Repo: wslive.Repo{Branch: "cached-branch"}}}
 	if _, err := d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: "cached", AlertID: "enriched"}); err != nil {
@@ -584,6 +586,7 @@ func TestUserAlertAddressCacheMissAndOptionalJSON(t *testing.T) {
 	}
 	// Registration evidence remains useful without a live badge or label cache.
 	d.index.sessions["registered"] = &indexEntry{session: Session{Registration: Registration{Project: "cached-project", Branch: "registered-branch", Harness: "claude"}, Label: "Indexed label"}}
+	d.index.publishRowsForTest()
 	got := d.enrichUserAlert(UserAlert{ReplyID: "registered"})
 	if got.Workspace != "cached-project" || got.Worktree != "" || got.Branch != "registered-branch" || got.SessionLabel != "Indexed label" {
 		t.Fatalf("registration fallback = %+v", got)
@@ -602,6 +605,7 @@ func TestUserAlertAddressFolderNames(t *testing.T) {
 			d.index.sessions["session"] = &indexEntry{session: Session{Registration: Registration{
 				Project: filepath.FromSlash(tc.project), GitCommonDir: filepath.FromSlash(tc.common),
 			}}}
+			d.index.publishRowsForTest()
 			got := d.enrichUserAlert(UserAlert{ReplyID: "session"})
 			if got.Workspace != tc.workspace || got.Worktree != tc.worktree {
 				t.Fatalf("address = %+v, want workspace %q worktree %q", got, tc.workspace, tc.worktree)

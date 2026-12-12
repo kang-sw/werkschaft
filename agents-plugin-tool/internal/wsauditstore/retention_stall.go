@@ -1,14 +1,13 @@
 package wsauditstore
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"math"
+	"path/filepath"
 	"time"
 )
-
-// retentionStallBackoff bounds how long a soft-excess stall trusts that no
-// retention candidate appeared. Candidate events rearm sooner; this backoff
-// catches a registry close observed only through the IsAlive callback.
-const retentionStallBackoff = time.Minute
 
 // These caches belong to the single writer. Neither survives Open: recovery
 // must validate a restarted store before trusting any cached recovery point.
@@ -16,7 +15,7 @@ type retentionStall struct {
 	candidates uint64 // segmentInventory.candidateRevision at the latch
 	limits     Limits
 	ageDue     time.Time
-	recheck    time.Time // safety backoff deadline on Options.Now
+	recheck    time.Time // earliest age/dormancy deadline on Options.Now; zero means none
 }
 
 type retentionMetadataKey struct {
@@ -24,6 +23,7 @@ type retentionMetadataKey struct {
 	bytes            int64
 	windowKnown      bool
 	alive            bool
+	dormant          bool
 	session          string
 	forceRotate      bool
 	pending          bool
@@ -65,13 +65,13 @@ func (i *segmentInventory) retentionRevision(dir string) uint64 {
 // must not run under info.mu. A session the last pass saw alive protects
 // every sealed segment at or after its window start, so its own rotations and
 // reloads cannot unprotect anything (protectedSegment). Failed sessions wait
-// for a sweep. A close seen only through the callback is caught by the stall's
-// safety backoff.
+// for a sweep. Pushed lifecycle changes and dormancy deadlines rearm the
+// latch before reevaluating these floors (decision 3629).
 func (s *Store) candidateFloor(info *sessionInfo) uint64 {
 	if info.evictFailed {
 		return 0
 	}
-	if m := info.retentionMetadata; m == nil || !m.key.alive {
+	if m := info.retentionMetadata; m == nil || !m.key.alive || m.state.dormant {
 		return math.MaxUint64
 	}
 	start, known := info.window()
@@ -87,7 +87,10 @@ func (s *Store) refreshCandidateFloor(info *sessionInfo) {
 
 // retentionStalled keeps an unchanged latch or re-latches candidate events
 // with zero freezable candidates in O(1), without snapshots, sorting, session
-// walks or header reads. Backoff expiry bypasses both fast paths.
+// walks or header reads. Age/dormancy expiry bypasses both fast paths.
+// Wake sources (decision 3629): candidate changes with a positive count,
+// age/dormancy deadlines, pushed lifecycle flips, runner readiness, changed
+// limits, total-cap pressure, and explicit sweeps. Expiry is lazy on a trigger.
 func (s *Store) retentionStalled() bool {
 	stall := s.retentionStall
 	if stall == nil {
@@ -95,7 +98,7 @@ func (s *Store) retentionStalled() bool {
 	}
 	now := s.opts.Now()
 	if stall.limits != s.limits ||
-		s.overTotal() || (!stall.ageDue.IsZero() && !now.Before(stall.ageDue)) || !now.Before(stall.recheck) {
+		s.overTotal() || (!stall.ageDue.IsZero() && !now.Before(stall.ageDue)) || (!stall.recheck.IsZero() && !now.Before(stall.recheck)) {
 		s.retentionStall = nil
 		return false
 	}
@@ -123,10 +126,10 @@ func (s *Store) rearmRetention() {
 }
 
 // Touch observes registry lifecycle without making every heartbeat a pass.
-// Callback changes without a Touch are observed by the stall's safety backoff
-// and every sweep.
+// IsAlive flips must be pushed with Touch; explicit sweeps also reobserve them.
+// A missed park is observed at the next dormancy deadline (decision 3629).
 func (s *Store) observeRetentionLifecycle(info *sessionInfo) {
-	if cached := info.retentionMetadata; cached != nil && cached.key.alive != s.alive(info) {
+	if cached := info.retentionMetadata; cached != nil && (cached.key.alive != s.alive(info) || cached.key.dormant != s.dormant(info, s.alive(info))) {
 		info.retentionMetadata = nil
 		s.refreshCandidateFloor(info)
 		s.rearmRetention()
@@ -136,7 +139,7 @@ func (s *Store) observeRetentionLifecycle(info *sessionInfo) {
 func (s *Store) retentionKey(info *sessionInfo, alive bool) retentionMetadataKey {
 	window, known := info.window()
 	key := retentionMetadataKey{revision: s.segments.retentionRevision(info.dir),
-		bytes: info.bytes, window: window, windowKnown: known, alive: alive,
+		bytes: info.bytes, window: window, windowKnown: known, alive: alive, dormant: s.dormant(info, alive),
 		session: info.session, limits: s.limits}
 	if r := info.ring; r != nil {
 		key.forceRotate = r.forceRotate || r.readOnly != nil
@@ -145,12 +148,52 @@ func (s *Store) retentionKey(info *sessionInfo, alive bool) retentionMetadataKey
 	return key
 }
 
+// tryColdStubRetentionState resolves a cold dead session whose sole RAW file is
+// already a single-line complete recovery header stub in one small read,
+// skipping ReadDir, sealClosedTail, and recoverHistoryTail.
+func (s *Store) tryColdStubRetentionState(info *sessionInfo) (retentionSession, bool) {
+	if info.ring != nil || info.bytes <= 0 || info.evictFailed || info.newer {
+		return retentionSession{}, false
+	}
+	rawSegs, _ := s.segments.rawSnapshot(info.dir)
+	if len(rawSegs) != 1 || rawSegs[0].rawSize <= 0 || rawSegs[0].rawSize > HeaderBound {
+		return retentionSession{}, false
+	}
+	seg := rawSegs[0]
+	head, err := readHead(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), int(HeaderBound)+1)
+	if err != nil || int64(len(head)) != seg.rawSize {
+		return retentionSession{}, false
+	}
+	nl := bytes.IndexByte(head, '\n')
+	if nl < 0 || nl != len(head)-1 {
+		return retentionSession{}, false
+	}
+	var ln line
+	if json.Unmarshal(head[:nl], &ln) != nil || ln.T != lineHeader || ln.V != RingSchemaVersion ||
+		ln.State == nil || ln.Session == "" || sessionDirName(ln.Session) != info.dir {
+		return retentionSession{}, false
+	}
+	if info.session == "" {
+		info.session = ln.Session
+	}
+	if s.alive(info) {
+		return retentionSession{}, false
+	}
+	info.markScanned()
+	state := retentionSession{info: info, alive: false, dormant: false, rawData: false, keepRAW: seg.id.seq}
+	info.retentionMetadata = &retentionMetadata{key: s.retentionKey(info, false), state: state}
+	return state, true
+}
+
 func (s *Store) retentionState(info *sessionInfo) (retentionSession, error) {
 	alive := s.alive(info)
 	if cached := info.retentionMetadata; cached != nil && cached.key == s.retentionKey(info, alive) {
 		return cached.state, nil
 	}
 	info.retentionMetadata = nil
+	if state, ok := s.tryColdStubRetentionState(info); ok {
+		return state, nil
+	}
 	// Resolve hashed identities before checking protection. Failed validation
 	// never populates the cache, and sweeps invalidate failed sessions only.
 	if info.session == "" && info.bytes > 0 {
@@ -159,22 +202,46 @@ func (s *Store) retentionState(info *sessionInfo) (retentionSession, error) {
 		}
 		alive = s.alive(info)
 	}
-	if !alive && info.bytes > 0 {
-		if err := s.sealClosedTail(info); err != nil {
+	dormant := s.dormant(info, alive)
+	deferred := false
+	var sealed sealedTailState
+	if (!alive || dormant) && info.bytes > 0 {
+		var err error
+		if sealed, err = s.sealClosedTailState(info); errors.Is(err, errDormantUncovered) {
+			deferred = true
+		} else if err != nil {
 			return retentionSession{}, err
 		}
 	}
-	state, err := s.retentionRecoveryPoint(info, alive)
+	// A coverage deferral is a valid protected state cached under its candidate
+	// key, so later passes neither recover nor scan its RAW identities again.
+	state, err := s.retentionRecoveryPointWithTail(info, alive, sealed)
 	if err == nil {
-		info.retentionMetadata = &retentionMetadata{key: s.retentionKey(info, alive), state: state}
+		key := s.retentionKey(info, alive)
+		state.dormant = dormant && !deferred && key.dormant
+		info.retentionMetadata = &retentionMetadata{key: key, state: state}
 	}
 	return state, err
 }
 
 func (s *Store) stallRetention(states map[string]retentionSession) {
 	now := s.opts.Now()
-	stall := &retentionStall{candidates: s.segments.candidateRevision, limits: s.limits,
-		recheck: now.Add(retentionStallBackoff)}
+	stall := &retentionStall{candidates: s.segments.candidateRevision, limits: s.limits}
+	// Decision 3629 replaces blind retries with eligibility deadlines. Only
+	// future deadlines count: a past deadline would expire on every trigger.
+	if s.runnersKnown && s.opts.IsRunning != nil {
+		for _, state := range states {
+			info := state.info
+			m := info.retentionMetadata
+			if !state.alive || info.evictFailed || !state.rawData || m == nil || m.key.dormant {
+				continue // includes deferred seals and already-dormant stubs
+			}
+			due := s.lastRetentionActivity(info).Add(dormancyGrace)
+			if due.After(now) && (stall.recheck.IsZero() || due.Before(stall.recheck)) {
+				stall.recheck = due
+			}
+		}
+	}
 	entries, _ := s.segments.snapshot("")
 	for _, seg := range entries {
 		state, ok := states[seg.id.dir]
@@ -186,6 +253,9 @@ func (s *Store) stallRetention(states map[string]retentionSession) {
 		if stall.ageDue.IsZero() || due.Before(stall.ageDue) {
 			stall.ageDue = due
 		}
+	}
+	if !stall.ageDue.IsZero() && (stall.recheck.IsZero() || stall.ageDue.Before(stall.recheck)) {
+		stall.recheck = stall.ageDue
 	}
 	s.retentionStall = stall
 }

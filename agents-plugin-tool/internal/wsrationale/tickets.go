@@ -182,7 +182,7 @@ func ticketRecords(t rawTicket) []Record {
 					Section: sectionText,
 					Date:    date,
 					Text:    text,
-					Paths:   append([]string(nil), t.paths...),
+					Paths:   t.paths,
 					Stems:   []string{t.stem},
 				})
 			}

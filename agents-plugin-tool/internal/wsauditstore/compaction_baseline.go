@@ -381,7 +381,7 @@ func (s *Store) scanCompactionBaseline(ctx context.Context, info *sessionInfo, d
 			return e
 		}
 		defer closeFile(f)
-		return scanLines(ctx, io.LimitReader(archiveReader{f}, seg.rawSize), s.readLineBound(), func(b []byte, _ int64) (bool, error) {
+		return scanLines(ctx, io.LimitReader(recoveryReader{f}, seg.rawSize), s.readLineBound(), func(b []byte, _ int64) (bool, error) {
 			m, e := metadata(b)
 			if e != nil {
 				return false, e

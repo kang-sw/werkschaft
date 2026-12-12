@@ -201,6 +201,30 @@ func (r *Runner) RecordByReplyID(replyID string) (Record, bool) {
 	return r.recordOf(replyID)
 }
 
+var _ wsdashboard.AgentClosedAtHost = (*Runner)(nil)
+
+// AgentClosedAt follows memoryRecordOf: live conversation, closed cache, then
+// closedIndex summary. It reads only closure without constructing metadata.
+// Release r.mu before taking c.mu, as record() does.
+func (r *Runner) AgentClosedAt(replyID string) (string, bool) {
+	r.mu.Lock()
+	c := r.convs[replyID]
+	if c != nil {
+		r.mu.Unlock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.rec.ClosedAt, true
+	}
+	if rec, ok := r.closed[replyID]; ok {
+		closedAt := rec.ClosedAt
+		r.mu.Unlock()
+		return closedAt, true
+	}
+	summary, ok := r.closedIndex[replyID]
+	r.mu.Unlock()
+	return summary.state.ClosedAt, ok
+}
+
 // AgentRecord implements wsdashboard.AgentMetadataHost using the runner's
 // in-memory conversation records.
 func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, bool) {

@@ -36,6 +36,9 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	// Terminal holder state is not containment proof. Local locked rows can
 	// still own survivors, including after an earlier fence failed.
 	terminal := j.row.Terminal()
+	if terminal && j.scriptPath != "" {
+		h.removeScriptLocked(j)
+	}
 	if terminal && (j.row.LockDomain == "" || j.row.LockProfile != "") {
 		h.mu.Unlock()
 		return nil

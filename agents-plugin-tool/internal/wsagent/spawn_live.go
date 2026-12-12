@@ -170,9 +170,10 @@ func (c *conv) seedSpawnRows() {
 	}
 	// Only row identity and compaction counts are read, so the lean row list
 	// stands in for a whole snapshot.
-	known := map[string]bool{}
-	rows := map[string]wslive.AgentRow{}
-	for _, a := range c.live.st.AgentRows() {
+	existing := c.live.st.AgentRows()
+	known := make(map[string]bool, len(existing))
+	rows := make(map[string]wslive.AgentRow, len(existing))
+	for _, a := range existing {
 		known[a.ID] = true
 		rows[a.ID] = a
 	}
@@ -183,10 +184,68 @@ func (c *conv) seedSpawnRows() {
 	}
 	// The rows go in as one batch: collecting them first changes nothing, as
 	// the loop reads no state the events change.
-	var events []wslive.Event
+	tree := SpawnTree(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID}, c.r.Children)
+	// Bound inactive non-closed children before applying to wslive: with
+	// hundreds of parked waiting children (> FinishedAgentCap + evictedCap),
+	// feeding every idle row into applyQuietBatch triggers a perpetual
+	// retain/eviction treadmill on every refresh. Keep every known row,
+	// every protected (active/holding/alive/bg) row plus its ancestors, and
+	// at most the newest FinishedAgentCap remaining open rows.
+	byID := make(map[string]int, len(tree))
+	for i, st := range tree {
+		byID[st.ID] = i
+	}
+	keep := make([]bool, len(tree))
+	keptCount := 0
+	markKeep := func(i int) {
+		if !keep[i] {
+			keep[i] = true
+			keptCount++
+		}
+	}
+	for i, st := range tree {
+		if known["pi:"+st.ID] {
+			markKeep(i)
+		}
+		showLiveness := st.Status != StatusClosed && (!st.WakeBlocked || st.Status == StatusRunning)
+		protected := st.Status == StatusRunning ||
+			(!st.WakeBlocked && st.Held > 0) ||
+			(showLiveness && (st.Holding || st.Process || st.BackgroundTasks > 0))
+		if protected {
+			cur := i
+			for {
+				markKeep(cur)
+				p := tree[cur].Parent
+				if p == nil || p.Kind != ParentConversation {
+					break
+				}
+				pIdx, ok := byID[p.ReplyID]
+				if !ok || keep[pIdx] {
+					break
+				}
+				cur = pIdx
+			}
+		}
+	}
+	// tree is oldest-first; keep only the newest FinishedAgentCap remaining open rows.
+	extraFinished := 0
+	for i := len(tree) - 1; i >= 0 && extraFinished < wslive.FinishedAgentCap; i-- {
+		if keep[i] || tree[i].Status == StatusClosed {
+			continue
+		}
+		markKeep(i)
+		extraFinished++
+	}
+	if keptCount == 0 {
+		return
+	}
+	events := make([]wslive.Event, 0, keptCount)
 	// Retained name check: a Pi child row's live agent id carries the pi: prefix in
 	// snapshots older daemons wrote (TestAgentSpawnHostedWorkerRows).
-	for _, st := range SpawnTree(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID}, c.r.Children) {
+	for i, st := range tree {
+		if !keep[i] {
+			continue
+		}
 		if st.Status == StatusClosed && !known["pi:"+st.ID] {
 			continue
 		}

@@ -526,6 +526,7 @@
     if (!window.WsOverview || !window.WsOverview.previewNode) return;
     var liveNode = window.WsOverview.previewNode();
     if (!liveNode || !liveNode.isConnected) return;
+    if (window.WsTopicReply && window.WsTopicReply.isOpen() && liveNode.contains(window.WsTopicReply.activeBar())) return;
     var key = topicKey(liveNode);
     if (key === null) return;
     var incoming = null;
@@ -580,6 +581,7 @@
     mountFrames(target);
     writeAnswers(target, answers);
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(target);
+    if (window.WsTopicReply) window.WsTopicReply.bind(target);
     if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reanchor(target);
     q(".doc-frame", target).forEach(function (f) { f.wbKeep = true; });
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate();

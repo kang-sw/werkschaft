@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 39fef53f1f3a0aca
 sage-review-completeness-reviewed: 39fef53f1f3a0aca
+dropped: 2026-12-12
 ---
 
 # Daemon Resident Heap Leaks, Directory Watcher Sprawl, Parked Worktree Symlink/Unpark Bug, and Idle Lead Auto-Parking
@@ -188,3 +189,8 @@ Verification:
     - **Rings:** pin-dependent readers return the same results for an idle session before and after lazy pinning, and an unpin racing a re-pin never loses an append.
   - Audit burst envelope (`internal/wsagent`): against a stalled sink, 4,096 queued lines are admitted with `refused == 0`, and the next line is refused exactly as today.
   - Record executed tests, warnings, skips, and results.
+
+
+## Resolution (2026-12-12)
+
+Dropped per owner directive (2026-12-12 21:53 KST). Portions (wsdoc strings.Clone, ticketCache dirs LRU, auditCapture pointer channel) already landed via HF5-HF6; remaining items will be re-evaluated one-by-one from live measurements.

@@ -2007,6 +2007,13 @@
           "description": "Maximum commits to return. Defaults to 20 and is capped at 100.",
           "type": "integer"
         },
+        "paths": {
+          "description": "Optional path filters appended after --.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "range": {
           "description": "Optional revision range.",
           "type": "string"

@@ -49,14 +49,18 @@ func referenceSummary(source string) string {
 
 func referenceTopic(name string) string { return "topic-" + hex.EncodeToString([]byte(name)) }
 
-// NewReferenceLookup includes closed topics and every retained entry/version.
-// It does no I/O and retains no mutable State data.
-func NewReferenceLookup(s *State) ReferenceLookup {
-	out := ReferenceLookup{}
+// newTextReferenceLookup builds the label-only subset of ReferenceLookup used
+// by plain-text projection (State.TextRefs), skipping expensive PlainHTML
+// summary extraction across every historical item and panel in the board.
+func newTextReferenceLookup(s *State) ReferenceLookup {
 	if s == nil {
-		return out
+		return ReferenceLookup{}
 	}
+	out := make(ReferenceLookup, len(s.Items)+len(s.Topics)*4)
 	addTopic := func(name string) {
+		if _, exists := out[referenceKey("topic", name)]; exists {
+			return
+		}
 		label := s.Labels[name]
 		if label == "" {
 			label = name
@@ -64,21 +68,75 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 		anchor := referenceTopic(name)
 		out[referenceKey("topic", name)] = Reference{Kind: "topic", ID: name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true}
 	}
-	closed := map[string]bool{}
-	for _, name := range s.ClosedTopics {
-		closed[name] = true
-	}
 	for _, item := range s.Items {
 		addTopic(item.Topic)
 		id := strconv.Itoa(item.ID)
-		topicRef := out[referenceKey("topic", item.Topic)]
-		topicRef.Summary = referenceSummary(item.Title)
-		topicRef.Status = "open"
-		if closed[item.Topic] {
-			topicRef.Status = "closed"
+		out[referenceKey("q", id)] = Reference{Kind: "q", ID: id, Label: FormatID(item.ID), Anchor: "item-" + id, Topic: referenceTopic(item.Topic), Resolved: true, Status: item.Status}
+	}
+	for _, topic := range s.Topics {
+		anchor := referenceTopic(topic.Name)
+		label := s.Labels[topic.Name]
+		if label == "" {
+			label = topic.Name
 		}
-		out[referenceKey("topic", item.Topic)] = topicRef
+		out[referenceKey("topic", topic.Name)] = Reference{Kind: "topic", ID: topic.Name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true}
+		names := make(map[string]string)
+		for _, e := range topic.Entries {
+			if e.PanelName != "" {
+				names[e.PanelID] = e.PanelName
+			}
+		}
+		for _, e := range topic.Entries {
+			out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true}
+			if e.PanelID != "" {
+				ref := Reference{Kind: "p", ID: e.PanelID, Label: e.PanelID, Anchor: e.PanelID, Topic: anchor, Resolved: true}
+				out[referenceKey("p", e.PanelID)] = ref
+				if name := names[e.PanelID]; name != "" {
+					ref.Kind, ref.Label = "topic", label+" · "+name
+					out[panelReferenceKey(topic.Name, name)] = ref
+				}
+			}
+		}
+	}
+	return out
+}
+
+// NewReferenceLookup includes closed topics and every retained entry/version.
+// It does no I/O and retains no mutable State data.
+func NewReferenceLookup(s *State) ReferenceLookup {
+	if s == nil {
+		return ReferenceLookup{}
+	}
+	out := make(ReferenceLookup, len(s.Items)+len(s.Topics)*4)
+	closed := make(map[string]bool, len(s.ClosedTopics))
+	for _, name := range s.ClosedTopics {
+		closed[name] = true
+	}
+	topicDocs := make(map[string]struct{}, len(s.Topics))
+	for _, topic := range s.Topics {
+		topicDocs[topic.Name] = struct{}{}
+	}
+	// Track only the last item title per item-only topic so referenceSummary
+	// runs once per such topic rather than on every historical item.
+	lastItemTitle := make(map[string]string)
+	for _, item := range s.Items {
+		if _, hasDoc := topicDocs[item.Topic]; !hasDoc {
+			lastItemTitle[item.Topic] = item.Title
+		}
+		id := strconv.Itoa(item.ID)
 		out[referenceKey("q", id)] = Reference{Kind: "q", ID: id, Label: FormatID(item.ID), Anchor: "item-" + id, Topic: referenceTopic(item.Topic), Resolved: true, Summary: referenceSummary(item.Title + " " + item.Rationale), Status: item.Status}
+	}
+	for name, title := range lastItemTitle {
+		label := s.Labels[name]
+		if label == "" {
+			label = name
+		}
+		anchor := referenceTopic(name)
+		status := "open"
+		if closed[name] {
+			status = "closed"
+		}
+		out[referenceKey("topic", name)] = Reference{Kind: "topic", ID: name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true, Summary: referenceSummary(title), Status: status}
 	}
 	for _, topic := range s.Topics {
 		anchor := referenceTopic(topic.Name)
@@ -102,18 +160,19 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 			status = "closed"
 		}
 		out[referenceKey("topic", topic.Name)] = Reference{Kind: "topic", ID: topic.Name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true, Summary: referenceSummary(summary), Status: status}
-		names := map[string]string{}
+		names := make(map[string]string)
 		for _, e := range topic.Entries {
 			if e.PanelName != "" {
 				names[e.PanelID] = e.PanelName
 			}
 		}
 		for _, e := range topic.Entries {
-			out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true, Summary: referenceSummary(e.Recap + " " + e.Text), Status: status}
+			sum := referenceSummary(e.Recap + " " + e.Text)
+			out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true, Summary: sum, Status: status}
 			if e.PanelID != "" {
-				out[referenceKey("p", e.PanelID)] = Reference{Kind: "p", ID: e.PanelID, Label: e.PanelID, Anchor: e.PanelID, Topic: anchor, Resolved: true, Summary: referenceSummary(e.Recap + " " + e.Text), Status: status}
+				ref := Reference{Kind: "p", ID: e.PanelID, Label: e.PanelID, Anchor: e.PanelID, Topic: anchor, Resolved: true, Summary: sum, Status: status}
+				out[referenceKey("p", e.PanelID)] = ref
 				if name := names[e.PanelID]; name != "" {
-					ref := out[referenceKey("p", e.PanelID)]
 					ref.Kind, ref.Label = "topic", label+" · "+name
 					out[panelReferenceKey(topic.Name, name)] = ref
 				}

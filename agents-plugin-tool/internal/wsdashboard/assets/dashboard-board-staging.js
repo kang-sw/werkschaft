@@ -450,6 +450,7 @@
       return entry.key.indexOf("mention:") !== 0 && entry.text.trim();
     }).map(function (entry) { return entry.topic; }) : [];
     if (popup && popup.isOpen()) topics.push(popup.currentTarget().topic);
+    if (window.WsTopicReply && window.WsTopicReply.isOpen()) topics.push(window.WsTopicReply.activeTopic());
     topics.forEach(function (k) { if (k && keys.indexOf(k) < 0) keys.push(k); });
     visible.concat(ed ? [ed] : []).forEach(function (n) {
       var k = n && topicKey(n);
@@ -500,7 +501,9 @@
       var popupTarget = popup && popup.isOpen() ? popup.currentTarget() : null;
       var selectionPopup = !!(selection && maxPanel && popupTarget && popupTarget.kind === "selection");
       var held = !selectionPopup && ((editing() && a && live.contains(a)) ||
-        (popupTarget && popupTarget.topic === k) || selection);
+        (popupTarget && popupTarget.topic === k) ||
+        (window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.activeTopic() === k) ||
+        selection);
       if (!held && window.WsBoardNotes) held = window.WsBoardNotes.entries().some(function (entry) {
         return entry.key.indexOf("mention:") !== 0 && entry.topic === k && entry.text.trim();
       });

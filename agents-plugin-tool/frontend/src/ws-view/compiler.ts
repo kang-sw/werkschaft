@@ -1,4 +1,4 @@
-import { assignSourceLocators, evalExpr, expandSelfClosing, extractPrimaryKey, extractTermBodies, parseStateSpec, preprocessDsl, stripQuotes } from "./dsl.ts";
+import { assignSourceLocators, evalExpr, expandSelfClosing, exprReferencesStateKey, extractPrimaryKey, extractTermBodies, parseStateSpec, preprocessDsl, stripQuotes } from "./dsl.ts";
 import { DANGEROUS_TAGS, EMBED_BLOCK_TAGS, SAFE_TAGS, SVG_SAFE_ATTRS, SVG_SAFE_TAGS, isChipEvent, normalizeTone, safeClasses, safeURL, toneClass, validAct, validChip } from "./sanitize.ts";
 import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
 import { viewT } from "./i18n-theme.ts";
@@ -8,10 +8,42 @@ import type { DiagramController, DiffPayload, LocatorEntry, PopoverEntry, Resolv
 
 type CompiledElement = (HTMLElement | SVGElement) & { __wsvPortaled?: boolean };
 type CompiledNode = CompiledElement | (DocumentFragment & { __wsvPortaled?: boolean });
+interface TabButtonEntry {
+  btn: HTMLButtonElement;
+  val: string;
+  panel: HTMLDivElement | null;
+}
+interface TabGroupMeta {
+  stateKey: string;
+  groupId: string;
+  buttons: TabButtonEntry[];
+  inlinePanels: HTMLDivElement[];
+}
 export interface MountTargetWithDiff extends HTMLElement {
   __wsvPanelDiff?: { source: Element | null; items: ResolvedDiffItem[] };
 }
 const activeViews: ViewInstance[] = [];
+let nextViewSeq = 0;
+
+function collectAttachedWhenNodes(nodes: Node[], startIdx: number, stateKey: string): Array<{ index: number; el: Element }> {
+  const matched: Array<{ index: number; el: Element }> = [];
+  for (let j = startIdx; j < nodes.length; j++) {
+    const n = nodes[j]!;
+    if (n.nodeType === 8) continue;
+    if (n.nodeType === 3) {
+      if (n.textContent && n.textContent.trim()) break;
+      continue;
+    }
+    if (n.nodeType !== 1) continue;
+    const el = n as Element;
+    if (el.tagName.toLowerCase() === "v:when" && exprReferencesStateKey(el.getAttribute("expr"), stateKey)) {
+      matched.push({ index: j, el });
+      continue;
+    }
+    break;
+  }
+  return matched;
+}
 
 export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload?: DiffPayload | null, sourceEl?: Element | null): ViewInstance | null {
   const doc = mountTarget.ownerDocument;
@@ -22,6 +54,9 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
   let srcRoot = parsed.body.querySelector("ws\\:view") || parsed.body.firstElementChild;
   if (!srcRoot) return null;
 
+  const viewSeq = ++nextViewSeq;
+  let tabGroupSeq = 0;
+  const tabGroupMeta = new WeakMap<HTMLElement, TabGroupMeta>();
   let state = parseStateSpec(srcRoot.getAttribute("state"));
   let watchers: Array<() => void> = [];
   let popovers: PopoverEntry[] = [];
@@ -163,18 +198,83 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
     pop.style.maxHeight = Math.round(maxH) + "px";
   }
 
+  function attachFollowingWhens(nodes: Node[], startIdx: number, wrapEl: HTMLElement): { lastIndex: number; lastBuilt: CompiledNode | null } {
+    const meta = tabGroupMeta.get(wrapEl);
+    if (!meta) return { lastIndex: startIdx - 1, lastBuilt: null };
+    const matches = collectAttachedWhenNodes(nodes, startIdx, meta.stateKey);
+    if (!matches.length) return { lastIndex: startIdx - 1, lastBuilt: null };
+
+    const whenPanelId = meta.groupId + "-when-panel";
+    const whenPanel = doc.createElement("div");
+    whenPanel.className = "wsv-tab-panel wsv-tabs-when-panel";
+    whenPanel.setAttribute("role", "tabpanel");
+    whenPanel.setAttribute("id", whenPanelId);
+    wrapEl.appendChild(whenPanel);
+
+    meta.buttons.forEach(function (entry) {
+      if (!entry.panel && !entry.btn.getAttribute("aria-controls")) {
+        entry.btn.setAttribute("aria-controls", whenPanelId);
+      }
+    });
+
+    const whenEls: HTMLElement[] = [];
+    let lastIndex = startIdx - 1;
+    let lastBuilt: CompiledNode | null = null;
+    let whenPrevOut: CompiledNode | null = null;
+    matches.forEach(function (m) {
+      const builtWhen = compileElement(m.el, whenPrevOut);
+      if (builtWhen && !builtWhen.__wsvPortaled) {
+        whenPanel.appendChild(builtWhen);
+        whenPrevOut = builtWhen;
+        lastBuilt = builtWhen;
+        if (builtWhen.nodeType === 1) whenEls.push(builtWhen as HTMLElement);
+      }
+      lastIndex = m.index;
+    });
+
+    // Run after matched <v:when> watchers so .hidden flags reflect the current sync() pass.
+    watchers.push(function () {
+      const anyWhenVisible = whenEls.some(function (w) { return !w.hidden; });
+      whenPanel.hidden = !anyWhenVisible;
+      const activeEntry = meta.buttons.find(function (b) { return b.btn.getAttribute("data-ws-active") === "true"; });
+      const activeTabId = activeEntry?.btn.getAttribute("id");
+      if (activeTabId && anyWhenVisible) {
+        whenPanel.setAttribute("aria-labelledby", activeTabId);
+      } else {
+        whenPanel.removeAttribute("aria-labelledby");
+      }
+      const anyInlineVisible = meta.inlinePanels.some(function (p) { return !p.hidden; });
+      wrapEl.classList.toggle("wsv-tabs-attached", anyInlineVisible || anyWhenVisible);
+    });
+
+    return { lastIndex, lastBuilt };
+  }
+
   function compileChildren(srcParent: Node, destParent: Node) {
     let prevOut: CompiledNode | null = null;
-    Array.from(srcParent.childNodes).forEach(function (child) {
+    const nodes = Array.from(srcParent.childNodes);
+    for (let i = 0; i < nodes.length; i++) {
+      const child = nodes[i]!;
       if (child.nodeType === 3) {
         if (child.textContent && (child.textContent.trim() || (srcParent as Element).closest?.("pre"))) destParent.appendChild(doc.createTextNode(child.textContent));
         else if (child.textContent && destParent.childNodes.length) destParent.appendChild(doc.createTextNode(" "));
-        return;
+        continue;
       }
-      if (child.nodeType !== 1) return;
-      let built = compileElement(child as Element, prevOut);
-      if (built && !built.__wsvPortaled) { destParent.appendChild(built); prevOut = built; }
-    });
+      if (child.nodeType !== 1) continue;
+      const childEl = child as Element;
+      const built = compileElement(childEl, prevOut);
+      if (built && !built.__wsvPortaled) {
+        destParent.appendChild(built);
+        prevOut = built;
+        if (childEl.tagName.toLowerCase() === "v:tabs" && built.nodeType === 1) {
+          const attached = attachFollowingWhens(nodes, i + 1, built as HTMLElement);
+          if (attached.lastIndex > i) {
+            i = attached.lastIndex;
+            if (attached.lastBuilt) prevOut = attached.lastBuilt;
+          }
+        }
+      }
+    }
   }
 
   function compileHtmlFragment(htmlStr: string, destEl: HTMLElement) {
@@ -252,6 +352,13 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
         if (embedEl && !embedEl.__wsvPortaled) {
           destParent.appendChild(embedEl);
           prevOut = embedEl;
+          if (childTag === "v:tabs" && embedEl.nodeType === 1) {
+            const attached = attachFollowingWhens(nodes, i + 1, embedEl as HTMLElement);
+            if (attached.lastIndex > i) {
+              i = attached.lastIndex;
+              if (attached.lastBuilt) prevOut = attached.lastBuilt;
+            }
+          }
         }
         continue;
       }
@@ -262,6 +369,13 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
         let host = useProseBox ? targetProse() : destParent;
         host.appendChild(built);
         prevOut = built;
+        if (childTag === "v:tabs" && built.nodeType === 1) {
+          const attached = attachFollowingWhens(nodes, i + 1, built as HTMLElement);
+          if (attached.lastIndex > i) {
+            i = attached.lastIndex;
+            if (attached.lastBuilt) prevOut = attached.lastBuilt;
+          }
+        }
       }
     }
   }
@@ -640,40 +754,82 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
     }
     if (tag === "v:tabs") {
       let sk = el.getAttribute("state") || "tab";
+      let groupId = "wsv-t-" + viewSeq + "-" + (++tabGroupSeq);
       let wrap = doc.createElement("div");
       wrap.className = "wsv-tabs-wrap";
       let bar = doc.createElement("div");
       bar.className = "wsv-tabs";
       bar.setAttribute("role", "tablist");
       wrap.appendChild(bar);
+      let buttons: TabButtonEntry[] = [];
+      let inlinePanels: HTMLDivElement[] = [];
       Array.from(el.children).filter(function (c) { return c.tagName.toLowerCase() === "v:tab"; }).forEach(function (tabSrc, idx) {
         let val = tabSrc.getAttribute("value") || String(idx);
         if (state[sk] === undefined && idx === 0) state[sk] = val;
+        let tabId = groupId + "-tab-" + idx;
         let btn = doc.createElement("button");
-        btn.type = "button"; btn.className = "wsv-tab"; btn.setAttribute("role", "tab");
+        btn.type = "button";
+        btn.className = "wsv-tab";
+        btn.setAttribute("id", tabId);
+        btn.setAttribute("role", "tab");
         btn.textContent = tabSrc.getAttribute("label") || val;
         btn.addEventListener("click", function () { state[sk] = val; sync(); });
+        btn.addEventListener("keydown", function (event) {
+          const ev = event as KeyboardEvent;
+          if (ev.altKey || ev.ctrlKey || ev.metaKey || !buttons.length) return;
+          let nextIdx = -1;
+          if (ev.key === "ArrowRight") nextIdx = (idx + 1) % buttons.length;
+          else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + buttons.length) % buttons.length;
+          else if (ev.key === "Home") nextIdx = 0;
+          else if (ev.key === "End") nextIdx = buttons.length - 1;
+          if (nextIdx < 0) return;
+          ev.preventDefault();
+          const target = buttons[nextIdx]!;
+          (target.btn as HTMLElement & { focus?: () => void }).focus?.();
+          (target.btn as HTMLElement & { scrollIntoView?: (opts?: ScrollIntoViewOptions) => void }).scrollIntoView?.({ block: "nearest", inline: "nearest" });
+          state[sk] = target.val;
+          sync();
+        });
         bar.appendChild(btn);
         let tabLoc = hasDiff ? nodeToLoc!.get(tabSrc) : undefined;
         let panel: HTMLDivElement | null = null;
         if (tabSrc.innerHTML.trim() || (tabLoc && diffDelContainers!.has(tabLoc))) {
+          let panelId = groupId + "-panel-" + idx;
           panel = doc.createElement("div");
           panel.className = "wsv-tab-panel";
+          panel.setAttribute("id", panelId);
+          panel.setAttribute("role", "tabpanel");
+          panel.setAttribute("aria-labelledby", tabId);
+          btn.setAttribute("aria-controls", panelId);
           compileChildren(tabSrc, panel);
           wrap.appendChild(panel);
+          inlinePanels.push(panel);
         }
         if (hasDiff && tabLoc !== undefined) {
           let tabTarget = panel || wrap;
           locatorMap!.set(tabLoc, tabTarget);
           containerBodyMap!.set(tabLoc, { host: tabTarget, block: tabTarget });
         }
-        watchers.push(function () {
-          let active = String(state[sk] || "") === val;
-          btn.setAttribute("data-ws-active", active ? "true" : "false");
-          btn.setAttribute("aria-selected", active ? "true" : "false");
-          if (panel) panel.hidden = !active;
-        });
+        buttons.push({ btn, val, panel });
       });
+      watchers.push(function () {
+        let anyActive = false;
+        let anyInlineVisible = false;
+        buttons.forEach(function (entry) {
+          const active = String(state[sk] || "") === entry.val;
+          if (active) anyActive = true;
+          entry.btn.setAttribute("data-ws-active", active ? "true" : "false");
+          entry.btn.setAttribute("aria-selected", active ? "true" : "false");
+          entry.btn.setAttribute("tabindex", active ? "0" : "-1");
+          if (entry.panel) {
+            entry.panel.hidden = !active;
+            if (active) anyInlineVisible = true;
+          }
+        });
+        if (!anyActive && buttons.length) buttons[0]!.btn.setAttribute("tabindex", "0");
+        wrap.classList.toggle("wsv-tabs-attached", anyInlineVisible);
+      });
+      tabGroupMeta.set(wrap, { stateKey: sk, groupId, buttons, inlinePanels });
       recordLocator(el, wrap, bar, wrap);
       return wrap;
     }

@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "JSON string array of remote sync exclude patterns. Global, repository, project, and profile patterns are combined; empty arrays retain inherited exclusions. Union with per-call sync_excludes. See: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "Settled on the server while you were editing — your draft is kept.",
   "wb.csr.conflict_deleted": "Removed on the server while you were editing — your draft is kept.",
-  "wb.csr.conflict_dismiss": "Dismiss"
+  "wb.csr.conflict_dismiss": "Dismiss",
+  "wb.topic.reply.placeholder": "Reply to this topic…",
+  "wb.topic.reply.title": "Write a reply or note for this topic",
+  "js.wb.treply.apply": "Apply",
+  "js.wb.treply.apply.title": "Stage note & collapse (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Send",
+  "js.wb.treply.send.title": "Send now (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Clear draft",
+  "js.wb.treply.draft.badge": "Draft"
 }

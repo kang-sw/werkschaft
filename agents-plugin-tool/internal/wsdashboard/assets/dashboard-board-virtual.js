@@ -40,6 +40,8 @@
     if (!s.querySelectorAll) return false;
     var topic = s.getAttribute("data-topic"), popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     if (popup && popup.isOpen() && popup.currentTarget().topic === topic) return true;
+    if (window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.activeTopic() === topic) return true;
+    if (s.querySelector('.wb-treply[data-treply-open="1"]')) return true;
     var notes = window.WsBoardNotes, i;
     if (notes && (notes.has("topic:" + topic) || notes.entries("panel:").some(function (entry) { return entry.topic === topic && entry.text.trim(); }) || notes.entries("item:").some(function (entry) {
       return entry.text.trim() && (entry.topic === topic || !!s.querySelector('[data-id="' + vpEsc(entry.id) + '"]'));

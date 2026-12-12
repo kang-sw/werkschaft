@@ -23,7 +23,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/topic-reply-bar.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -82,6 +82,7 @@ type pageAssets struct {
 	// and the dashboard composer read.
 	answers            string
 	boardPopupComposer string
+	topicReplyBar      string
 	form               string
 	topicClose         string
 	// selectAll scopes page selections; sandboxed body frames never load it.
@@ -241,6 +242,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		css:                template.CSS(get("page.css")),
 		answers:            get("answers.js"),
 		boardPopupComposer: get("board-popup-composer.js"),
+		topicReplyBar:      get("topic-reply-bar.js"),
 		form:               get("form.js"),
 		topicClose:         get("topic-close.js"),
 		selectAll:          get("select-all.js"),

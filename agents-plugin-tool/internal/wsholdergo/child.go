@@ -303,7 +303,9 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 		s.clearInputLocked(c)
 		close(c.inputDone)
 		close(c.launched)
-		s.finishLocked(c, ExitStatus{Code: -1, Reason: "launch_failed"})
+		// The Starter error is the launch failure's story: record it as the
+		// optional Detail of the reason, so a consumer can explain the -1.
+		s.finishLocked(c, ExitStatus{Code: -1, Reason: "launch_failed", Detail: err.Error()})
 		s.mu.Unlock()
 		return
 	}

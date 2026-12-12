@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "Matriz JSON de cadenas con patrones de exclusión. Se combinan los patrones globales, del repositorio, del proyecto y del perfil; una matriz vacía conserva las exclusiones heredadas. Unión con sync_excludes de cada llamada. Véase: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "Se resolvió en el servidor mientras editabas — se conserva tu borrador.",
   "wb.csr.conflict_deleted": "Se eliminó del servidor mientras editabas — se conserva tu borrador.",
-  "wb.csr.conflict_dismiss": "Cerrar"
+  "wb.csr.conflict_dismiss": "Cerrar",
+  "wb.topic.reply.placeholder": "Responder a este tema…",
+  "wb.topic.reply.title": "Escribir una respuesta o nota para este tema",
+  "js.wb.treply.apply": "Aplicar",
+  "js.wb.treply.apply.title": "Guardar nota y contraer (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "Enviar",
+  "js.wb.treply.send.title": "Enviar ahora (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "Borrar borrador",
+  "js.wb.treply.draft.badge": "Borrador"
 }

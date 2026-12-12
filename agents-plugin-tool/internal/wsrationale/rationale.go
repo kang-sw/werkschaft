@@ -273,10 +273,14 @@ func buildRecords(commits []rawCommit, tickets []rawTicket) []Record {
 	for _, t := range tickets {
 		recs := ticketRecords(t)
 		extra := stemCommitPaths[t.stem]
+		var merged []string
+		if len(extra) > 0 && len(recs) > 0 {
+			merged = mergePaths(t.paths, extra)
+		}
 		for i := range recs {
 			recs[i].Subject = t.title // ranking document carries the title
-			if len(extra) > 0 {
-				recs[i].Paths = mergePaths(recs[i].Paths, extra)
+			if merged != nil {
+				recs[i].Paths = merged
 			}
 		}
 		ticketRecs = append(ticketRecs, recs...)
@@ -305,11 +309,15 @@ func mergePaths(existing []string, extra map[string]bool) []string {
 // surviving records into ordered threads. It sets Omitted's records-past-limit
 // note and leaves scan-count/truncation to the caller.
 func assemble(records []Record, opts Options, since, until string) Result {
-	stats := newBM25(records)
 	queryTokens := tokenize(opts.Query)
+	var stats bm25
+	if len(queryTokens) > 0 {
+		stats = newBM25(records)
+	}
 
 	kinds := kindSet(opts.Kinds)
 	stemFilter := stringSet(opts.Stems)
+	compiledPaths := compileGlobs(opts.Paths)
 
 	// Filter.
 	candidates := records[:0:0]
@@ -326,7 +334,7 @@ func assemble(records []Record, opts Options, since, until string) Result {
 		if opts.ExcludeStem != "" && recordExcluded(rec, opts.ExcludeStem) {
 			continue
 		}
-		if len(opts.Paths) > 0 && !matchAnyGlob(opts.Paths, rec.Paths) {
+		if len(compiledPaths) > 0 && !matchAnyCompiled(compiledPaths, rec.Paths) {
 			continue
 		}
 		if len(queryTokens) > 0 {

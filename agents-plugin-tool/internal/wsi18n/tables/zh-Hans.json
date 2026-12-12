@@ -7936,5 +7936,13 @@
   "js.settings.key.exec.lock_sync_excludes.description": "远程同步排除模式的 JSON 字符串数组。合并全局、仓库、项目和配置中的模式；空数组保留继承的排除项。 与每次调用的 sync_excludes 合并. 参见: ws/infra.read(name: \"exec-locked-setup\").",
   "wb.csr.conflict_settled": "编辑时已在服务器上处理 — 你的草稿已保留。",
   "wb.csr.conflict_deleted": "编辑时已从服务器移除 — 你的草稿已保留。",
-  "wb.csr.conflict_dismiss": "关闭"
+  "wb.csr.conflict_dismiss": "关闭",
+  "wb.topic.reply.placeholder": "回复此话题或添加备注…",
+  "wb.topic.reply.title": "为此话题编写回复或备注",
+  "js.wb.treply.apply": "应用",
+  "js.wb.treply.apply.title": "暂存备注并收起 (⌘/Ctrl+Enter)",
+  "js.wb.treply.send": "发送",
+  "js.wb.treply.send.title": "立即发送 (⌘/Ctrl+Shift+Enter)",
+  "js.wb.treply.clear.title": "清空草稿",
+  "js.wb.treply.draft.badge": "草稿"
 }

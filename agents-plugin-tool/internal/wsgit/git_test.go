@@ -264,3 +264,43 @@ func (r *sequenceRunner) RunGit(_ context.Context, root string, args ...string) 
 	}
 	return out, err
 }
+
+func TestLogArgsPathFilters(t *testing.T) {
+	for _, revision := range []string{"", "HEAD~1..HEAD"} {
+		paths := []string{"a.txt", "-option.txt"}
+		args, _, err := LogArgs(LogOptions{Range: revision, Paths: paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := append([]string{"--"}, paths...)
+		if !reflect.DeepEqual(args[len(args)-3:], want) {
+			t.Fatalf("args = %#v", args)
+		}
+		if revision != "" && args[len(args)-4] != revision {
+			t.Fatalf("range misplaced: %#v", args)
+		}
+	}
+	for _, revision := range []string{"-- foo", "--", "-n"} {
+		_, _, err := LogArgs(LogOptions{Range: revision})
+		if err == nil || !strings.Contains(err.Error(), "pass path filters via the paths parameter") {
+			t.Fatalf("error = %v", err)
+		}
+	}
+}
+
+func TestClientLogFiltersByPath(t *testing.T) {
+	root := t.TempDir()
+	sparseTestInitGit(t, root)
+	for _, name := range []string{"chosen.txt", "other.txt"} {
+		mustWriteGitTestFixture(t, root, name, name)
+		sparseTestRunGit(t, root, "add", "--", name)
+		sparseTestRunGit(t, root, "commit", "-m", name)
+	}
+	result, err := (Client{}).Log(context.Background(), root, LogOptions{Paths: []string{"chosen.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Commits) != 1 || result.Commits[0].Subject != "chosen.txt" || !reflect.DeepEqual(result.Paths, []string{"chosen.txt"}) {
+		t.Fatalf("result = %#v", result)
+	}
+}
