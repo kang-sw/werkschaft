@@ -501,7 +501,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T13:02:57Z"
+        "touched_at": "2026-12-12T13:03:15Z",
+        "impl": {
+          "branch": "impl/develop/finch-deck-woven"
+        }
       }
     },
     "261211-feat-daemon-shutdown-headerless-rejection": {
