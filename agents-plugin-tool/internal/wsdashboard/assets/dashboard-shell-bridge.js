@@ -441,7 +441,7 @@
     // dim is the alpha of the backdrop the page shows over the whole
     // window: a modal dialog's, or an overlay's (the item and git windows,
     // the image viewer, fullscreen diagram modal, a maximized card's scrim, the
-    // ticket map).
+    // ticket map, the session telemetry modal).
     function dim() {
       var a = window.WsOverview && window.WsOverview.active() ? 0.72 : 0;
       q("dialog[open]").forEach(function (d) {
@@ -449,7 +449,7 @@
         try { modal = d.matches(":modal"); } catch (x) { modal = false; }
         if (modal) a = Math.max(a, window.WsShell.alpha(getComputedStyle(d, "::backdrop").backgroundColor));
       });
-      q(".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .wsv-fullscreen, .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden])").forEach(function (el) {
+      q(".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .wsv-fullscreen, .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden]), .ssu-back.open").forEach(function (el) {
         if (el.getClientRects().length) a = Math.max(a, window.WsShell.alpha(getComputedStyle(el).backgroundColor));
       });
       return Math.round(a * 100) / 100;
@@ -545,10 +545,30 @@
         if (top) new MutationObserver(queueHead).observe(top, { subtree: true, childList: true, attributes: true, characterData: true });
         mo.observe(root, { attributes: true, attributeFilter: ["style", "data-pincol"] });
         mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
+        // Telemetry appends a single backdrop directly to body and reuses
+        // it. Observe its class without subscribing to other class changes.
+        function watchBackdrop(el) {
+          var open = el.classList.contains("open");
+          new MutationObserver(function () {
+            var next = el.classList.contains("open");
+            if (next === open) return;
+            open = next;
+            queue();
+          }).observe(el, { attributes: true, attributeFilter: ["class"] });
+        }
+        q(".ssu-back").forEach(watchBackdrop);
         // A second observe() of the same node on one observer replaces its
         // options, so the body's direct children (a popover appended already
         // shown) need their own observer.
-        new MutationObserver(function () { bindToastObserver(); queue(); }).observe(doc.body, { childList: true });
+        new MutationObserver(function (records) {
+          records.forEach(function (record) {
+            record.addedNodes.forEach(function (el) {
+              if (el.nodeType === 1 && el.matches(".ssu-back")) watchBackdrop(el);
+            });
+          });
+          bindToastObserver();
+          queue();
+        }).observe(doc.body, { childList: true });
         bindToastObserver();
       }
       window.addEventListener("resize", queueHead);
