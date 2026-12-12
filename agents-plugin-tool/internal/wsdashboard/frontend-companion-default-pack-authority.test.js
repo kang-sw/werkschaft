@@ -9,7 +9,7 @@ const SOURCE = fs.readFileSync(path.join(PACK, "state-machine.js"), "utf8");
 const BODY = ["holdingPhone", "slackingOnPhone", "asleep", "deepAsleep", "idleStage", "idleBreakFlip"];
 const event = (kind, payload = {}) => ({ kind, payload });
 
-function fixture(phase = "idle") {
+function fixture(phase = "idle", initial = {}) {
   const sandbox = vm.createContext({});
   vm.runInContext(SOURCE.replace(/^export function update/m, "function update"), sandbox);
   const update = vm.runInContext("update", sandbox);
@@ -17,6 +17,7 @@ function fixture(phase = "idle") {
     brain: { phase }, lead: { phase: "idle" },
     ui: { clockMs: new Date(2026, 11, 7, 12).getTime() },
   };
+  Object.assign(ctx, initial);
   let current;
   const emissions = [];
   const inspect = expression => JSON.parse(vm.runInContext(`JSON.stringify(${expression})`, sandbox));
@@ -139,7 +140,7 @@ test("cooldown-refused idle break keeps its stage and coffee alternation until a
   assert.equal(f.inspect("state.idleBreakFlip"), 3);
 });
 
-test("rejected recovery/phone candidates preserve posture while activity facts apply immediately", () => {
+test("guarded or admission-rejected activity preserves posture while updating applicable facts", () => {
   for (const [kind, payload] of [
     ["lead:state_change", { phase: "thinking" }], ["lead:permission_wait", {}], ["lead:error", {}],
     ["lead:turn_done", {}], ["lead:tool_activity", { runningSubagents: 1 }],
@@ -389,6 +390,9 @@ test("sleep wins faces and emits sequenced bubbles only at cadence and wake", ()
     f.tick();
     assert.equal(f.emissions.length, n);
     f.tick(2999);
+    f.run('state.queue = [loopStep("sleepy_deep")];');
+    f.tick();
+    assert.ok(f.emissions.length > n, "force a new base emission before the next spawn cadence");
     assert.equal(f.inspect("state.sleepSpawn"), null, "spawn is consumed after its emission");
     assert.ok(f.emissions.slice(n).every(out => out.spawns === undefined),
       "later non-null states do not replay the spawn; null ticks retain the previous output");
@@ -552,3 +556,170 @@ for (const [index, [clip, duration, markMs]] of swapVariants.entries()) {
     assert.equal(commits, 1);
   });
 }
+
+test("background mail and completion skip sleep or held phone but react at an idle desk", () => {
+  for (const [kind, payload, clip] of [
+    ["messenger:unread", { unreadCount: 1 }, "phone_glance"],
+    ["rail:other_session", { completions: 1 }, "head_nod"],
+  ]) {
+    for (const idleMs of [210000, 130000]) {
+      const f = fixture();
+      f.idle(idleMs);
+      f.tick(10000); // Finish the entry one-shot, preserving the sleep/phone posture.
+      assert.equal(f.inspect("state.asleep"), idleMs === 210000);
+      assert.equal(f.inspect("state.holdingPhone"), idleMs === 130000);
+      const before = f.body();
+      const base = f.current().base.clip;
+      const idle = f.inspect("state.idleMs");
+      const count = f.emissions.length;
+      f.send(kind, payload);
+      assert.deepEqual(f.body(), before);
+      assert.equal(f.current().base.clip, base);
+      assert.equal(f.emissions.length, count, kind);
+      assert.equal(f.inspect("state.idleMs"), idle);
+    }
+    const f = fixture();
+    f.tick(1000);
+    const out = f.send(kind, payload);
+    assert.equal(f.inspect("state.queue[0].clip"), clip);
+    assert.ok(out.base.clip === clip || out.overlays.some(layer => layer.clip === clip));
+    assert.equal(f.inspect("state.idleMs"), 0);
+  }
+});
+
+test("cold start seeds Brain reply, lead work clock and context edge baselines", () => {
+  const phone = fixture("working", { brain: { phase: "working", replying: true } });
+  assert.equal(phone.current().base.clip, "phone_typing");
+  assert.equal(phone.inspect("state.brainReplying"), true);
+  for (const phase of ["thinking", "tool", "replying"]) {
+    const f = fixture("idle", { lead: { phase },
+      input: { voice: { active: false }, typing: { active: false } } });
+    assert.equal(f.inspect("state.ctxLeadPhase"), phase);
+    assert.equal(f.inspect("state.leadWorkStartMs"), f.ctx.ui.clockMs);
+    assert.equal(f.current().base.clip, phase === "thinking" ? "laptop_thinking" : "laptop_work");
+    assert.equal(f.inspect("state.ctxVoiceActive"), false);
+    assert.equal(f.inspect("state.ctxTypingActive"), false);
+    const started = f.inspect("state.leadWorkStartMs");
+    f.tick(1000);
+    assert.equal(f.inspect("state.leadWorkStartMs"), started);
+  }
+});
+
+test("context input edges synthesize once and deduplicate matching batch events", () => {
+  for (const [name, handler] of [["voice", "handleVoiceActivity"], ["typing", "handleTypingActivity"]]) {
+    for (const explicit of [false, true]) {
+      const f = fixture("idle", { input: { [name]: { active: false, surface: "composer" } } });
+      f.run(`let calls = 0; const original = ${handler};
+        ${handler} = (...args) => { calls++; return original(...args); };`);
+      for (const active of [true, false]) {
+        f.ctx.input[name].active = active;
+        const payload = { active, surface: "composer" };
+        f.tick(0, explicit ? [event(`user:${name}_activity`, payload)] : []);
+        assert.equal(f.inspect("calls"), active ? 1 : 2);
+        assert.equal(f.inspect(`state.${name === "voice" ? "voiceActive" : "typingActive"}`), active);
+        f.tick();
+        assert.equal(f.inspect("calls"), active ? 1 : 2, "stable context never repeats an edge");
+      }
+    }
+  }
+  const f = fixture();
+  f.run('let leadCalls = 0; const originalLead = handleLeadState; handleLeadState = (...args) => { leadCalls++; return originalLead(...args); };');
+  f.ctx.lead.phase = "thinking";
+  f.send("lead:state_change", { phase: "thinking" });
+  f.tick();
+  assert.equal(f.inspect("leadCalls"), 1);
+});
+
+test("messenger read updates unread tracking and close or typing end puts down the phone", () => {
+  const read = fixture();
+  read.send("messenger:unread", { unreadCount: 3 });
+  read.send("messenger:read", { unreadCount: 0 });
+  assert.equal(read.inspect("state.seen.unread"), 0);
+  for (const kind of ["messenger:close", "user:typing_activity"]) {
+    const f = fixture();
+    f.send("user:typing_activity", { active: true, surface: "companion-messenger" });
+    f.tick(1640);
+    assert.equal(f.inspect("state.holdingPhone"), true);
+    assert.equal(f.send(kind, { active: false, surface: "companion-messenger" }).base.clip, "phone_putdown");
+    assert.equal(f.inspect("state.typingActive"), false);
+    assert.equal(f.inspect("state.holdingPhone"), false);
+  }
+});
+
+test("idle reports cannot override Brain, lead, voice or typing work and lead idle resets the clock", () => {
+  for (const mode of ["brain", "lead", "voice", "typing"]) {
+    const f = fixture();
+    if (mode === "brain") f.brain("working");
+    if (mode === "lead") { f.ctx.lead.phase = "tool"; f.send("lead:state_change", { phase: "tool" }); }
+    if (mode === "voice") f.send("user:voice_activity", { active: true });
+    if (mode === "typing") f.send("user:typing_activity", { active: true, surface: "composer" });
+    const before = f.body();
+    f.idle(300000);
+    assert.equal(f.inspect("state.idleMs"), 0);
+    assert.deepEqual(f.body(), before);
+  }
+  const f = fixture("idle", { lead: { phase: "tool" } });
+  f.run("state.idleMs = 300000;");
+  f.ctx.lead.phase = "idle";
+  assert.equal(f.send("lead:state_change", { phase: "idle" }).base.clip, "idle");
+  assert.equal(f.inspect("state.idleMs"), 0);
+});
+
+test("relax and break idle stages put down a held phone before continuing", () => {
+  for (const idleMs of [35000, 80000]) {
+    const f = fixture();
+    f.run('state.holdingPhone = true; state.slackingOnPhone = true; state.queue = [loopStep("phone_browse")];');
+    assert.equal(f.idle(idleMs).base.clip, "phone_putdown");
+    assert.equal(f.inspect("state.holdingPhone"), false);
+    assert.equal(f.inspect("state.slackingOnPhone"), false);
+    assert.equal(f.inspect("state.idleStage"), idleMs === 35000 ? 1 : 2);
+    assert.equal(f.inspect("state.queue[state.queue.length - 1].clip"), "idle_relaxed");
+  }
+});
+
+test("unknown classified knocks fall back and invalid durations cannot freeze the queue", () => {
+  const knock = fixture();
+  knock.send("ui:pointer", { action: "poke", knock: { kind: "future_kind", count: 1 } });
+  assert.equal(knock.inspect("state.queue[0].clip"), "knock_startle");
+  for (const ms of ["0", "-1", "NaN", "Infinity"]) {
+    for (const trailing of [false, true]) {
+      const f = fixture();
+      f.run(`state.queue = [oneShotStep("head_nod", ${ms})${trailing ? ', loopStep("idle_relaxed")' : ""}]; state.activePriority = 99;`);
+      assert.equal(f.tick(1).base.clip, trailing ? "idle_relaxed" : "idle");
+      assert.equal(f.inspect("state.activePriority"), 0);
+    }
+  }
+});
+
+test("Brain reply edges preserve pickup and restore typing after a knock", () => {
+  const f = fixture();
+  f.brain("working");
+  f.tick(500);
+  const seq = f.inspect("state.queue[0].seq");
+  f.brain("working", true);
+  assert.equal(f.current().base.clip, "phone_hold");
+  assert.equal(f.inspect("state.queue[0].seq"), seq);
+  assert.equal(f.inspect("state.stepElapsedMs"), 500);
+  assert.equal(f.tick(1140).base.clip, "phone_typing");
+  f.send("ui:pointer", { action: "poke", knock: { kind: "knock_startle", count: 1 } });
+  assert.equal(f.current().base.clip, "phone_typing");
+  assert.equal(f.tick(10000).base.clip, "phone_typing");
+});
+
+test("batch counters track each event before the final context snapshot", () => {
+  for (const reverse of [false, true]) {
+    const f = fixture();
+    f.ctx.lead.runningSubagents = 2;
+    f.tick(0, reverse
+      ? [event("mail:sent"), event("lead:tool_activity", { runningSubagents: 1 }), event("lead:tool_activity", { runningSubagents: 2 })]
+      : [event("lead:tool_activity", { runningSubagents: 1 }), event("mail:sent"), event("lead:tool_activity", { runningSubagents: 2 })]);
+    assert.deepEqual(f.current().spawns.map(s => s.assetId), reverse
+      ? ["mail_sent", "agent_spawn", "agent_spawn"] : ["agent_spawn", "mail_sent", "agent_spawn"]);
+    const g = fixture();
+    g.run("let unreadCalls = 0; const originalUnread = handleUnreadMail; handleUnreadMail = () => { unreadCalls++; return originalUnread(); };");
+    g.tick(0, [event("messenger:unread", { unreadCount: 2 }), event("messenger:read", { unreadCount: 0 }),
+      event("messenger:unread", { unreadCount: 1 })]);
+    assert.equal(g.inspect("state.seen.unread"), 1);
+    assert.equal(g.inspect("unreadCalls"), 2, "read resets the event-local baseline inside the batch");
+  }
+});
