@@ -284,6 +284,7 @@ function bootFixture() {
       }
     }),
     readLocalCancels:(_row: string,entries: Map<string,unknown>) => entries,
+    pendingCancelRestores:new Map(),flushCancelRestores:() => {},protectedCancelPayload:() => false,applyCancelRestores:() => {},
     captureKeepVersion:() => {},captureShowHeld:() => {},captureHoldSnapshot:async (record: unknown) => ({record,changed:false}),boardDraft:(d: unknown) => d,
     draftContentKey:async () => "",restoreDraft:() => {},restoreDeliveries:() => {},draftRecoveryKey:() => "key",cancelReceipts:() => [],
     wsT:(key: string) => key,noteWarn:() => {},

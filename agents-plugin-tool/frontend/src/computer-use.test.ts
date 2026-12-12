@@ -204,6 +204,7 @@ test("trailing slash and bang prompts bypass local actions when sent as Computer
       ctext: { value: prompt }, restoring: false, draftStore: null,
       commitOpenMention: () => {}, cmdSel: null, outboxInFlight: () => false,
       cexecSend: assert.fail, sendCommand: assert.fail, sendInlineCommand: assert.fail,
+      composerWindowSendError: () => "", noteWarn: assert.fail,
       reached: false, window: {}, doc: { getElementById: () => null },
     });
     vm.runInContext(body + "reached = true; }\nsendMessageNow({ computerUsePlain: true });", ctx);
