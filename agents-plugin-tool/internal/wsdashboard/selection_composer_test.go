@@ -358,11 +358,13 @@ process.stdout.write(bad.join("\n"));
 
 func selectionDraftSource(t *testing.T) string {
 	t.Helper()
-	block := regexp.MustCompile(`(?s)\n  // --- per-session drafts -.*?\n\n  // --- iframe shell`).FindString(mustAsset(t, "dashboard.js"))
-	if block == "" {
+	// Read the drafts fragment directly so the harness does not depend on
+	// which pages.go fragment follows it in the merged dashboard.js.
+	block := mustAsset(t, "dashboard-drafts.js")
+	if !strings.HasPrefix(block, "  // --- per-session drafts -") {
 		t.Fatal("missing draft section")
 	}
-	return mustAsset(t, "dashboard-cancel-journal.js") + strings.TrimSuffix(block, "// --- iframe shell")
+	return mustAsset(t, "dashboard-cancel-journal.js") + "\n" + block
 }
 
 // TestComposerCapsuleVisibility exercises the shipped guard in both page modes.

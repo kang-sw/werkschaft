@@ -39,8 +39,10 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
 	// transactions. Explicit gates control completion; no scheduler sleeps.
 	frameHTML := `<textarea id="frame-draft"></textarea><script>
  var draftUnsaved=false,draftDetached=false,draftTimer=null;
- var outboxInFlight=()=>false, behavior="", started=false, finished=false, releaseSave;
+ var outboxInFlight=()=>false, outboxUnsent=()=>false, behavior="", started=false, finished=false, releaseSave;
  var db, input=document.querySelector("#frame-draft");
+ // The prepare API re-captures the draft around each write and reads its answers.
+ function readDraft(){return {text:input.value,answers:{}}}
  var draftReady=new Promise((resolve,reject)=>{
    var req=indexedDB.open("reload-drafts",1);
    req.onupgradeneeded=()=>req.result.createObjectStore("drafts");
