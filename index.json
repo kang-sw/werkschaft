@@ -493,6 +493,16 @@
     "261121-feat-ws-board-search-ranking": {
       "registered_at": "2026-11-21T09:35:55Z"
     },
+    "261121-research-werkschaft-lead-companion-rig": {
+      "registered_at": "2026-12-12T14:46:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:46:46Z"
+      }
+    },
     "261121-research-werkschaft-lead-companion-wasu-rig": {
       "registered_at": "2026-11-21T09:52:43Z"
     },
