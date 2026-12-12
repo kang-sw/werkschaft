@@ -38,6 +38,15 @@ type leadGateAnchor struct {
 	used uint64
 }
 
+// HotfixPostureReader is an optional extension of the gate's reader. It
+// reports, from daemon RAM only, whether replyID is its worktree's Squad
+// Leader while that worktree's checkout is on hotfix/<orig>. The relaxation is
+// a derived overlay: it is never written to configuration, and a reader
+// without this method (standalone servers, older hosts) never relaxes.
+type HotfixPostureReader interface {
+	HotfixRelaxed(replyID string) bool
+}
+
 func NewLeadDelegationGate(reader AgentCompactionReader) *LeadDelegationGate {
 	return &LeadDelegationGate{reader: reader, sessions: map[string]*leadGateSession{}, anchors: map[string]leadGateAnchor{}}
 }

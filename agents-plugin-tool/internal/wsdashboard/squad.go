@@ -31,6 +31,10 @@ type SquadAttr struct {
 // LeaderID and LeaderLabel name the elected leader, which is the recipient
 // itself when it leads. Attrs and Addendum are the extension seams: extra
 // attributes and extra body lines, both part of the delivered digest.
+// HotfixOrig is the worktree's live hotfix fact: "<orig>" exactly while the
+// worktree checkout's HEAD is on hotfix/<orig> under the recognition rule
+// (squad_hotfix.go), else "". It comes from the daemon's event-driven HEAD
+// observer at build time, never from a persisted record.
 type SquadView struct {
 	WorktreeKey string
 	Worktree    string
@@ -38,6 +42,7 @@ type SquadView struct {
 	LeaderLabel string
 	Attrs       []SquadAttr
 	Addendum    []string
+	HotfixOrig  string
 }
 
 // squadState is the daemon's squad projection: the current snapshot, the
