@@ -177,7 +177,7 @@
       if (victims.length < excess) { tx.abort(); return; }
       victims.forEach(function (entry) { drafts.delete(entry.row); sessions.delete(entry.row); });
       if (next) sessions.put(next, row);
-      else sessions.delete(row);
+      else if (old) sessions.delete(row);
       done();
       } catch (error) { tx.abort(); }
     };
@@ -1166,6 +1166,12 @@
               }
               removedForWrite = removedCapsules;
               var removedRefs = new Set(protectedMeta.removedRefs || []);
+              // Returned text refs have no Blob ID. Track their ownership
+              // separately so marker removal cannot leave hidden occupied slots.
+              var removedTextRefs = new Set(protectedMeta.removedTextRefs || []);
+              var textRefsNow = new Set((d.textFiles || []).filter(function (p) { return p.ref; }).map(function (p) { return p.ref; }));
+              (ownBase && ownBase.textFiles || []).forEach(function (p) { if (p.ref && !textRefsNow.has(p.ref)) removedTextRefs.add(p.ref); });
+              protectedMeta.removedTextRefs = Array.from(removedTextRefs).slice(-DRAFT_TOMBSTONES);
               var refs = new Set((d.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
               ownRefs.forEach(function (id) { if (!refs.has(id)) removedRefs.add(id); });
               protectedMeta.removedCapsules = Array.from(removedCapsules).slice(-DRAFT_TOMBSTONES);
@@ -1212,7 +1218,11 @@
               function include(p) {
                 if (!p) return;
                 var id = p.id || (p.ref ? "ref:" + p.ref : "");
-                if (!id || deadImages.has(id) || removedRefs.has(id) || pool.has(id)) return;
+                if (!id || deadImages.has(id) || removedRefs.has(id)) return;
+                if (pool.has(id)) {
+                  if (!p.ref && p.blob && pool.get(id).ref) pool.set(id, Object.assign({}, p, { id: id, n: pool.get(id).n }));
+                  return;
+                }
                 var n = p.n;
                 if (!(n >= 1) || used.has(n)) { do { n = ++top; } while (used.has(n)); }
                 top = Math.max(top, n); used.add(n); captureNumbers.set(id, n);
@@ -1230,7 +1240,7 @@
               });
               function includeText(p) {
                 var id = p && (p.id || (p.ref ? "ref:" + p.ref : ""));
-                if (!id || deadImages.has(id) || textPool.has(id)) return;
+                if (!id || deadImages.has(id) || p.ref && removedTextRefs.has(p.ref) || textPool.has(id)) return;
                 var n = p.n;
                 if (!(n >= 1) || textUsed.has(n)) { do { n = ++textTop; } while (textUsed.has(n)); }
                 textTop = Math.max(textTop, n); textUsed.add(n); textNumbers.set(id, n);
@@ -1263,7 +1273,7 @@
                 var permitted = conflict ? new Set(images.map(function (p) { return p.id; })) : null;
                 protectedImages = Array.from(pool.values()).filter(function (p) { return !p.ref && (!permitted || permitted.has(p.id)); });
                 d.refs = (d.refs || []).concat(!conflict && currentDraft ? currentDraft.refs || [] : []).filter(function (p, i, all) {
-                  return pool.has(p.id || "ref:" + p.ref) && all.findIndex(function (q) { return (q.id || "ref:" + q.ref) === (p.id || "ref:" + p.ref); }) === i;
+                  return pool.has(p.id || "ref:" + p.ref) && !!pool.get(p.id || "ref:" + p.ref).ref && all.findIndex(function (q) { return (q.id || "ref:" + q.ref) === (p.id || "ref:" + p.ref); }) === i;
                 });
                 // Associations whose IDs were tombstoned become image-removed;
                 // neither a dangling number nor its stale PNG can reach send.
@@ -1843,13 +1853,21 @@
       if (ctext && !draftCaptureBase) draftCaptureBase = structuredClone(readDraft());
       if (ctext) {
         var cancels = readLocalCancels(row, loaded.cancels || new Map());
+        if (Array.from(cancels.values()).some(protectedCancelPayload)) {
+          var pending = pendingCancelRestores.get(row);
+          if (!pending) pendingCancelRestores.set(row, pending = new Map());
+          cancels.forEach(function (payload, id) { if (!pending.has(id)) pending.set(id, { payload: payload, saved: true }); });
+          return captureModule();
+        }
         applyCancelRestores(row, cancels);
       }
     }).finally(function () {
       if (!live()) return;
       draftLoaded = true;
       if (grid) grid.inert = false;
-      if (!draftDetached && ctext && !draftCaptureRow && !draftCaptureReadFailed) saveDraft();
+      if (!draftDetached && ctext && !draftCaptureRow && !draftCaptureReadFailed && !pendingCancelRestores.has(row)) saveDraft();
+    }).then(function () {
+      if (live() && pendingCancelRestores.has(row)) return flushCancelRestores(true);
     });
   }
   function boardDraft(d) {

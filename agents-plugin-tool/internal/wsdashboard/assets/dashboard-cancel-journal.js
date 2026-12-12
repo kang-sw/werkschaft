@@ -1,7 +1,7 @@
   // Deferred cancels stay with their origin across warm swaps. Each journal
   // entry is an independent recovery delta, keyed by the daemon's message ID.
   var pendingCancelRestores = new Map(), cancelRequests = new Set(), cancelWrites = new Map();
-  var cancelRestoreBooted = true, cancelDBOpening = null;
+  var cancelRestoreBooted = true, cancelDBOpening = null, cancelHydrations = new Map();
   var draftCancelReceipts = [], retiringCancelReceipts = null;
   if (typeof onSessionReset === "function") onSessionReset(function () { cancelRestoreBooted = false; });
   if (typeof onSessionBoot === "function") onSessionBoot(function () { cancelRestoreBooted = true; flushCancelRestores(); });
@@ -15,31 +15,177 @@
       finally { cancelRequests.delete(request); finish(); }
     };
   }
-  function queueCancelRestore(row, id, payload) {
+  function protectedCancelPayload(payload) {
+    return hasWindowCapture(payload) || !!(payload && payload.windowCaptureCancelGroup);
+  }
+  function cancelPNG(p) {
+    return p && p.blob instanceof Blob && p.blob.type === "image/png" && p.blob.size > 0 && p.blob.size <= IMG_BYTES;
+  }
+  function cancelSlots(payload) {
+    return Array.from(new Set(returnedWindowCaptureSlots(payload).reduce(function (slots, block) { return slots.concat(block.imageSlots); }, [])));
+  }
+  function cancelImage(payload, slot) {
+    return (payload.windowCaptureImages || []).find(function (p) {
+      return p.slot === slot && p.ref === payload.images[slot] && p.n === (payload.nums[slot] || slot + 1) && cancelPNG(p);
+    });
+  }
+  // Originals live only in the existing delivery/draft lifetime. A response
+  // must identify the same message and exact canonical text before using one.
+  function cancelOriginals(row) {
+    return row === rid ? outbox.filter(function (m) { return m.acked; }).map(function (m) {
+      return { id: m.id, text: m.back.text, sentAt: m.back.sentAt, pics: m.pics.slice() };
+    }) : [];
+  }
+  function queueCancelRestore(row, id, payload, originals) {
+    return queueCancelRestoreList(row, [{ id: id, payload: payload }], originals);
+  }
+  function queueCancelRestoreList(row, list, originals) {
+    var protectedList = list.some(function (item) { return protectedCancelPayload(item.payload); });
+    var group = protectedList ? list.map(function (item) { return item.id; }) : null;
     var entries = pendingCancelRestores.get(row);
     if (!entries) pendingCancelRestores.set(row, entries = new Map());
-    var entry = { payload: payload, saved: false };
-    entries.set(id, entry);
-    var saved = persistCancelRestore(row, id, entry, false);
-    if (hasWindowCapture(payload)) {
-      Promise.resolve(saved).then(function () {
-        if (entry.saved && row === rid && cancelRestoreBooted) return captureModule().then(flushCancelRestores);
+    list.forEach(function (item, order) {
+      if (entries.has(item.id)) return;
+      var payload = Object.assign({}, item.payload);
+      if (protectedList) {
+        payload.windowCaptureCancelID = item.id;
+        payload.windowCaptureCancelGroup = group;
+        payload.windowCaptureCancelOrder = order;
+        var original = (originals || []).find(function (m) {
+          return m.id === item.id && m.text === payload.text;
+        });
+        if (original && window.WsCaptureSerialization) {
+          payload.windowCaptureImages = cancelSlots(payload).map(function (slot) {
+            var n = payload.nums[slot] || slot + 1, pics = original.pics.filter(function (p) { return p.n === n; });
+            return pics.length === 1 && cancelPNG(pics[0]) ? { slot: slot, ref: payload.images[slot], n: n, blob: pics[0].blob } : null;
+          }).filter(Boolean);
+        }
+      }
+      var entry = { payload: payload, saved: false };
+      entries.set(item.id, entry);
+      persistCancelRestore(row, item.id, entry, false);
+    });
+    if (protectedList) {
+      var work = Promise.all(Array.from(entries.keys()).map(function (id) { return cancelWrites.get(cancelLocalKey(row, id)); })).then(async function () {
+        await captureModule();
+        for (var item of list) {
+          var entry = entries.get(item.id);
+          if (!entry || !entry.saved) continue;
+          try {
+            var hydrated = await hydrateCancel(row, item.id, entry.payload);
+            if (hydrated) entry.payload = hydrated;
+          } catch (error) {
+            if (error.payload) entry.payload = error.payload;
+            if (row === rid) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
+          }
+        }
       }).catch(function () { if (row === rid) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); } });
-    } else if (row === rid && cancelRestoreBooted) flushCancelRestores();
-  }
-  function flushCancelRestores() {
-    var row = rid, epoch = composerInputEpoch;
-    function run() {
-      if (!cancelRestoreBooted || row !== rid || epoch !== composerInputEpoch || !pendingCancelRestores.has(row)) return;
-      applyCancelRestores(row, new Map());
-      if (typeof saveDraft === "function") return saveDraft();
+      var key = cancelLocalKey(row, list[0].id);
+      cancelHydrations.set(key, work);
+      return work.finally(function () { cancelHydrations.delete(key); }).then(function () {
+        if (row === rid && cancelRestoreBooted) return flushCancelRestores();
+      });
     }
-    return Promise.resolve(typeof draftReady === "undefined" ? null : draftReady).then(run, run);
+    if (row === rid && cancelRestoreBooted) return flushCancelRestores();
+  }
+  async function readCancelPNG(row, name) {
+    if (typeof row !== "string" || !/^[A-Za-z0-9_-]+$/.test(row) || !/^[0-9a-f]{16}-[1-9][0-9]?\.png$/.test(name)) throw new Error("Invalid capture attachment");
+    var url = new URL("/s/" + encodeURIComponent(row) + "/attachment/" + encodeURIComponent(name), location.origin);
+    var response = await fetch(url.href, { mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store" });
+    if (!response.ok || response.redirected || response.url !== url.href || response.headers.get("Content-Type") !== "image/png" ||
+        +response.headers.get("Content-Length") > IMG_BYTES || !response.body) throw new Error("Capture attachment unavailable");
+    var reader = response.body.getReader(), chunks = [], size = 0;
+    try {
+      for (;;) {
+        var part = await reader.read();
+        if (part.done) break;
+        size += part.value.byteLength;
+        if (size > IMG_BYTES) throw new Error("Capture attachment too large");
+        chunks.push(part.value);
+      }
+    } finally { await reader.cancel(); reader.releaseLock(); }
+    var blob = new Blob(chunks, { type: "image/png" });
+    if (!size) throw new Error("Empty capture attachment");
+    var decoded = await createImageBitmap(blob);
+    decoded.close();
+    return blob;
+  }
+  function hydrateCancel(row, id, payload) {
+    if (!hasWindowCapture(payload)) return Promise.resolve(payload);
+    return captureLock(row, function () {
+      return captureDatabase().then(async function (db) {
+        var records = await draftTransaction(false, null, row, db, true), latest = records[1].get(id);
+        if (!latest) return null; // A peer retired it while the read was pending.
+        var identity = JSON.stringify(Object.assign({}, latest, { windowCaptureImages: null }));
+        if (identity !== JSON.stringify(Object.assign({}, payload, { windowCaptureImages: null }))) throw new Error("Capture cancellation changed");
+        var slots = cancelSlots(latest);
+        if (latest.images.length > IMG_MAX || latest.nums.length !== latest.images.length || !returnedWindowCaptureSlots(latest).length) throw new Error("Invalid capture cancellation");
+        var copies = [];
+        for (var slot of slots) {
+          var copy = cancelImage(latest, slot) || cancelImage(payload, slot);
+          if (!copy) copy = { slot: slot, ref: latest.images[slot], n: latest.nums[slot] || slot + 1, blob: await readCancelPNG(row, latest.images[slot]) };
+          copies.push(copy);
+        }
+        if (slots.every(function (slot) { return !!cancelImage(latest, slot); })) return latest;
+        var next = Object.assign({}, latest, { windowCaptureImages: copies });
+        try { await writeCancelRecords(db, function (store) {
+          var req = store.get(cancelRecordKey(row, id));
+          req.onsuccess = function () {
+            if (!req.result) return;
+            if (JSON.stringify(Object.assign({}, req.result.payload, { windowCaptureImages: null })) !== identity) { store.transaction.abort(); return; }
+            store.put({ id: id, payload: next }, cancelRecordKey(row, id));
+          };
+        }, { row: row }); }
+        catch (error) { error.payload = next; throw error; }
+        return next;
+      });
+    });
+  }
+  function flushCancelRestores(boot) {
+    var row = rid, epoch = composerInputEpoch;
+    function current() { return cancelRestoreBooted && row === rid && epoch === composerInputEpoch; }
+    function run() {
+      if (!current()) return;
+      var pending = pendingCancelRestores.get(row);
+      if (!pending || !Array.from(pending.values()).some(function (entry) { return protectedCancelPayload(entry.payload); })) {
+        if (pending) applyCancelRestores(row, new Map());
+        if (typeof saveDraft === "function") return saveDraft();
+        return;
+      }
+      // A separate replay lock spans apply AND its ordinary save. The save
+      // acquires the storage lock itself, so no nested lock or boot re-entry.
+      return captureLock("cancel-replay:" + row, async function () {
+        await captureModule();
+        await Promise.all(Array.from(cancelWrites.values()));
+        var db = await captureDatabase(), records = await draftTransaction(false, null, row, db, true);
+        var entries = records[1];
+        var receiptsBefore = cancelReceipts(records[0] && records[0].active && records[0].active.draft);
+        entries.forEach(function (payload) {
+          if ((payload.windowCaptureCancelGroup || []).some(function (id) { return !entries.has(id) && !receiptsBefore.includes(id); })) throw new Error("Incomplete cancellation response");
+        });
+        pending.forEach(function (entry, id) { if (protectedCancelPayload(entry.payload) && !entries.has(id) && entry.saved) pending.delete(id); });
+        for (var pair of entries) {
+          var memory = pending.get(pair[0]);
+          var hydrated = await hydrateCancel(row, pair[0], memory ? memory.payload : pair[1]);
+          if (hydrated) entries.set(pair[0], hydrated); else entries.delete(pair[0]);
+        }
+        if (!current()) return;
+        // Use the current receipts as well as this window's, including when a
+        // peer already applied the journal. Do not resurrect a removed return.
+        records = await draftTransaction(false, null, row, db, true);
+        var receipts = cancelReceipts(records[0] && records[0].active && records[0].active.draft);
+        entries.forEach(function (_payload, id) { if (receipts.includes(id) || !records[1].has(id)) { entries.delete(id); pending.delete(id); } });
+        if (applyCancelRestores(row, entries) === false) return;
+        var saved = await saveDraft();
+        if (!saved) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
+      }).catch(function () { if (current()) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); } });
+    }
+    return (boot === true ? Promise.resolve() : Promise.resolve(typeof draftReady === "undefined" ? null : draftReady)).then(run, run);
   }
   function applyCancelRestores(row, entries) {
     var pending = pendingCancelRestores.get(row);
     if (pending) pending.forEach(function (entry, id) {
-      if (!hasWindowCapture(entry.payload) || entry.saved) entries.set(id, entry.payload);
+      if (!protectedCancelPayload(entry.payload) && !entries.has(id)) entries.set(id, entry.payload);
     });
     if (!entries.size) return;
     var receipts = new Set(draftCancelReceipts), replay = [];
@@ -47,14 +193,19 @@
       if (!receipts.has(id)) replay.push(payload);
       receipts.add(id);
     });
-    var protectedReplay = replay.some(hasWindowCapture);
-    if (protectedReplay && (!windowCaptureProtectionReady() || !window.WsCaptureSerialization)) return;
-    if (replay.length) restoreHeld(replay);
+    // Group order is part of the receipt, independent of IDB's key order.
+    replay.sort(function (a, b) {
+      return a.windowCaptureCancelGroup && b.windowCaptureCancelGroup && JSON.stringify(a.windowCaptureCancelGroup) === JSON.stringify(b.windowCaptureCancelGroup)
+        ? a.windowCaptureCancelOrder - b.windowCaptureCancelOrder : 0;
+    });
+    if (replay.some(protectedCancelPayload) && (!windowCaptureProtectionReady() || !window.WsCaptureSerialization)) return false;
+    if (replay.length && restoreHeld(replay) === false) return false;
     draftCancelReceipts = Array.from(receipts);
     if (pending) {
       entries.forEach(function (_payload, id) { pending.delete(id); });
       if (!pending.size) pendingCancelRestores.delete(row);
     }
+    return true;
   }
 
   function cancelLocalPrefix(row) { return "ws.dashboard.draft-cancel-entry." + encodeURIComponent(row) + ":"; }
@@ -122,7 +273,7 @@
     if (typeof draftStore === "undefined" || !draftStore || !row || entry.saved) return;
     var key = cancelLocalKey(row, id);
     if (cancelWrites.has(key)) return cancelWrites.get(key);
-    if (hasWindowCapture(entry.payload)) {
+    if (protectedCancelPayload(entry.payload)) {
       if (syncOnly) return;
       // Structured clone is deliberate: protected cancel returns may carry
       // response-owned PNG Blobs. JSON would destroy their durable bytes.
@@ -185,11 +336,18 @@
       return captureDatabase();
     }).then(function (db) {
       if (!db) return;
-      return writeCancelRecords(db, function (store) {
-        ids.forEach(function (id) { store.delete(cancelRecordKey(row, id)); });
-      }, { row: row, remove: ids });
+      return captureLock(row, function () {
+        return draftTransaction(false, null, row, db, true).then(function (records) {
+          var present = ids.filter(function (id) { return records[1].has(id); });
+          if (!present.length) return;
+          return writeCancelRecords(db, function (store) {
+            present.forEach(function (id) { store.delete(cancelRecordKey(row, id)); });
+          }, { row: row, remove: present });
+        });
+      });
     }).then(function () { return clearRegularCancelJournal(row, ids); });
   }
+
   function cancelLocalRemoval(row, ids, removeLegacy) {
     try {
       var storage = window.localStorage, failed = new Set();
@@ -227,7 +385,7 @@
   function waitForCancelLeave(save) {
     cancelRestoreBooted = false;
     function drain() {
-      var work = Array.from(cancelRequests).concat(Array.from(cancelWrites.values()));
+      var work = Array.from(cancelRequests).concat(Array.from(cancelWrites.values()), Array.from(cancelHydrations.values()));
       if (work.length) return Promise.all(work).then(drain);
     }
     var ready = Promise.resolve().then(function () {

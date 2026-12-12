@@ -208,6 +208,7 @@
     }
     if (reserved()) { if (done) done(false); return; }
     var origin = typeof rid === "undefined" ? null : rid;
+    var originals = cancelOriginals(originRid);
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
     function run() {
       if (reserved()) { if (done) done(false); return; }
@@ -916,14 +917,19 @@
   }
   function cancelEntry(id, failed) {
     var originRid = typeof rid === "undefined" ? null : rid;
+    var originals = cancelOriginals(originRid);
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
     post(originRid === null ? "cancel" : "/s/" + originRid + "/cancel", { id: id }, trackCancelResponse(function (ok, res) {
       if ((originRid !== null && originRid !== rid) || (epoch !== null && epoch !== composerInputEpoch) || cancelRestoreBooted === false) {
-        if (ok) queueCancelRestore(originRid, id, res);
+        if (ok) queueCancelRestore(originRid, id, res, originals);
         return;
       }
       if (!ok) { failed(); noteWarn(wsT("js.cancel.fail", res)); return; }
-      if (hasWindowCapture(res)) { queueCancelRestore(originRid, id, res); return; }
+      if (hasWindowCapture(res)) {
+        queueCancelRestore(originRid, id, res, originals);
+        outbox.filter(function (m) { return m.acked && m.id === id; }).forEach(outboxDrop);
+        return;
+      }
       outbox.filter(function (m) { return m.acked && m.id === id; }).forEach(outboxDrop);
       restoreHeld([res]);
       noteOk(wsT("js.cancel.ok"));

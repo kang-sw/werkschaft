@@ -32,7 +32,20 @@
   function restoreHeld(list) {
     if (list.some(hasWindowCapture)) {
       list = restoreWindowCaptureHeld(list);
-      if (!list) return;
+      if (!list) return false;
+    }
+    if (list.some(hasWindowCapture)) {
+      var slots = new Set(imgs.map(function (p) { return p.id || p.ref || p.name; }));
+      var count = imgs.length + (typeof textFiles !== "undefined" ? textFiles.length : 0);
+      list.forEach(function (res) {
+        (res.images || []).forEach(function (name) { if (!slots.has("ref:" + name) && !imgs.some(function (p) { return p.ref === name; })) { slots.add("ref:" + name); count++; } });
+        var files = typeof stripTextBlocks === "function" ? stripTextBlocks(res.text || "").files : [];
+        (files || []).concat(res.textFiles || []).forEach(function (f) {
+          var ref = f.attachmentName || f.ref, key = "text:" + (ref || f.id);
+          if (!slots.has(key) && !(typeof textFiles !== "undefined" && textFiles.some(function (p) { return ref && p.ref === ref; }))) { slots.add(key); count++; }
+        });
+      });
+      if (count > IMG_MAX) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); return false; }
     }
     holdSync = true;
     restoringInlineBack = true;
@@ -50,6 +63,7 @@
     }
     syncMarkers();
     renderImgs();
+    return true;
   }
   function restoreHeldNow(list) {
     var cmd = null, astext = 0;
@@ -87,7 +101,7 @@
       var names = res.images || [], nums = res.nums || [], renum = {}, offset = top;
       var captureSlots = returnedWindowCaptureSlots(res).reduce(function (all, block) { return all.concat(block.imageSlots); }, []);
       names.forEach(function (name, i) {
-        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name.replace(/#p[0-9]+$/, ""); })[0];
+        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name.replace(/#p[0-9]+$/, "") || p.id === "ref:" + name; })[0];
         renum[n] = have ? have.n : n + offset;
         // A protected journal may supply durable bytes, correlated to this
         // response's original slot, name and number. Never borrow another image.
@@ -97,9 +111,10 @@
         });
         if (have && materialized && !have.blob) {
           have.url = URL.createObjectURL(materialized.blob);
+          have.id = have.id || "ref:" + name;
           have.ref = ""; have.blob = materialized.blob; have.data = null;
         }
-        if (!have) imgs.push(materialized ? { name: name, url: URL.createObjectURL(materialized.blob), data: null, ref: "", blob: materialized.blob, n: renum[n] }
+        if (!have) imgs.push(materialized ? { id: "ref:" + name, name: name, url: URL.createObjectURL(materialized.blob), data: null, ref: "", blob: materialized.blob, n: renum[n] }
           : { name: name, url: attachSrc(name), data: null, ref: name, n: renum[n] });
         top = Math.max(top, renum[n]);
       });
@@ -141,7 +156,7 @@
       var sourceRanges = originalInline ? selectionRanges(res.inline.capsules || [], split.cuts || []) : [];
       if (!originalInline && inlineEditor()) {
         sourceRanges = returnedWindowCaptureSlots(Object.assign({}, res, { text: split.text })).map(function (block) {
-          var key = "returned-window-" + crypto.randomUUID();
+          var key = "returned-window-" + (res.windowCaptureCancelID ? res.windowCaptureCancelID + "-" + block.start : crypto.randomUUID());
           return { start: block.start, end: block.end, kind: "capture", id: key, key: key, label: wsT("js.camera.note.title"),
             payload: { anchor: "[capture:window]", capture: block.capture } };
         });

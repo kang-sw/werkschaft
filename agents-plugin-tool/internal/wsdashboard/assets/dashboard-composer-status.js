@@ -569,13 +569,13 @@
     interrupting = true;
     interruptedTurn = leadTurn();
     syncBadge();
-    var originRow = rid, originLive = sessionCurrent();
-    post("interrupt", {}, function (ok, res) {
+    var originRow = rid, originLive = sessionCurrent(), originals = cancelOriginals(rid);
+    post("/s/" + originRow + "/interrupt", {}, trackCancelResponse(function (ok, res) {
       try {
         if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
         var list = res.held || [];
-        if (list.some(hasWindowCapture)) {
-          list.forEach(function (item) { queueCancelRestore(originRow, item.id, item); });
+        if (!originLive() || !cancelRestoreBooted || list.some(hasWindowCapture)) {
+          queueCancelRestoreList(originRow, list.map(function (item) { return { id: item.id, payload: item }; }), originals);
           if (originLive()) noteOk(wsT("js.interrupt.restored"));
           return;
         }
@@ -586,7 +586,7 @@
       } finally {
         if (done) done(ok, ok ? "" : String(res || wsT("js.interrupt.fail", "")));
       }
-    });
+    }));
   }
   if (typeof compact !== "undefined" && compact && window.parent && window.parent !== window) {
     window.addEventListener("message", function (e) {
