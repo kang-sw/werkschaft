@@ -1893,13 +1893,13 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		}
 		wg.Wait()
 	}
+	callbackErrors := make(chan error, 8)
 	rowKeepsCopy := func(when string) {
-		t.Helper()
 		if _, ok := fx.store.row(v.ID); !ok {
 			return
 		}
 		if _, err := os.Stat(copyPath); err != nil {
-			t.Fatalf("%s: the exit copy went while the running row stays: %v", when, err)
+			callbackErrors <- fmt.Errorf("%s: the exit copy went while the running row stays: %w", when, err)
 		}
 	}
 	goneRacing(4)
@@ -1907,7 +1907,33 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 
 	deleteEntered, releaseDelete := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(releaseDelete) })
-	t.Cleanup(release)
+	terminalEntered, releaseTerminal := make(chan struct{}), make(chan struct{})
+	resumeTerminal := sync.OnceFunc(func() { close(releaseTerminal) })
+	var gateTerminal atomic.Bool
+	var exits sync.WaitGroup
+	joinExits := func() {
+		exitsDone := make(chan struct{})
+		go func() { exits.Wait(); close(exitsDone) }()
+		waitExecSignal(t, "all exit callbacks completed", exitsDone)
+	}
+	launchDone := make(chan struct{})
+	var launchStarted bool
+	t.Cleanup(func() {
+		release()
+		resumeTerminal()
+		if launchStarted {
+			waitExecSignal(t, "admission launch cleanup", launchDone)
+		}
+		joinExits()
+	})
+	// endLocked opens done before save calls Put. Holding this terminal Put
+	// forces the next admission, rather than this exit's save, to prune.
+	fx.store.beforePut = func(row HostedJobRow) {
+		if row.Terminal() && gateTerminal.CompareAndSwap(true, false) {
+			close(terminalEntered)
+			<-releaseTerminal
+		}
+	}
 	var blockDelete sync.Once
 	fx.store.mu.Lock()
 	fx.store.failPut = nil
@@ -1918,16 +1944,35 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 			rowKeepsCopy("ends racing the failing delete")
 			blockDelete.Do(func() {
 				close(deleteEntered)
-				waitExecSignal(t, "release the failing delete", releaseDelete)
+				<-releaseDelete
 			})
 		}
 	}
 	fx.store.mu.Unlock()
 	fx.h.opts.MaxHistoryJobs = HostedMaxJobs
-	fx.quickJobs()
-	for i := 0; i <= HostedMaxJobs; i++ {
-		fx.launchFinished()
+	fx.holders.mu.Lock()
+	fx.holders.onSpawn = func(id string) {
+		exits.Add(1)
+		go func() { defer exits.Done(); fx.holders.exit(id, 0) }()
 	}
+	fx.holders.mu.Unlock()
+	for i := 0; i < HostedMaxJobs-1; i++ {
+		fx.launchFinished()
+		joinExits()
+	}
+	gateTerminal.Store(true)
+	fx.launchFinished()
+	waitExecSignal(t, "terminal save entered before pruning", terminalEntered)
+	launchErrors := make(chan error, 1)
+	launchStarted = true
+	go func() {
+		defer close(launchDone)
+		view, err := fx.launch(context.Background(), nil, HostedLaunch{})
+		if err == nil && view.Outcome != OutcomeDone {
+			err = fmt.Errorf("admission launch outcome = %v", view.Outcome)
+		}
+		launchErrors <- err
+	}()
 	waitExecSignal(t, "the target delete entered", deleteEntered)
 	fx.h.mu.Lock()
 	tomb := fx.h.deleting[v.ID]
@@ -1947,6 +1992,12 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		tomb := fx.h.deleting[v.ID]
 		return tomb != nil && tomb.claim == 0
 	})
+	waitExecSignal(t, "admission launch completed", launchDone)
+	if err := <-launchErrors; err != nil {
+		t.Fatal(err)
+	}
+	resumeTerminal()
+	joinExits()
 	goneRacing(4)
 	rowKeepsCopy("repeated ends after the failed delete")
 
@@ -1965,7 +2016,9 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 	retryDone := make(chan struct{})
 	fx.holders.mu.Lock()
 	fx.holders.onSpawn = func(id string) {
+		exits.Add(1)
 		go func() {
+			defer exits.Done()
 			defer close(retryDone)
 			fx.holders.exit(id, 0)
 		}()
@@ -1973,6 +2026,7 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 	fx.holders.mu.Unlock()
 	fx.launchFinished()
 	waitExecSignal(t, "the retry exit callback completed", retryDone)
+	joinExits()
 	if during != nil {
 		t.Fatalf("the exit copy went before the retried delete answered: %v", during)
 	}
@@ -1983,6 +2037,10 @@ func TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds(t *testing.T) {
 		t.Fatalf("the exit copy stays after its row's delete: %v", err)
 	}
 	goneRacing(4)
+	close(callbackErrors)
+	for err := range callbackErrors {
+		t.Error(err)
+	}
 }
 
 // TestHostedStartSweepsExitCopiesWithoutARow: an exit copy whose job has
