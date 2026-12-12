@@ -127,7 +127,7 @@ func TestComposerOutcomesToast(t *testing.T) {
 	for _, name := range []string{"cancelHeld", "steerHeld", "interruptTurn"} {
 		fns.WriteString(composerFunc(t, src, name))
 	}
-	runNode(t, "composer toasts", selectionCodecSource(t)+composerToastPrelude+notes+"var sending = false;\n"+fns.String()+`
+	runNode(t, "composer toasts", selectionCodecSource(t)+composerToastPrelude+composerFunc(t, src, "sessionCurrent")+notes+"var sending = false, rid = 'toast-session', sessionEpoch = 0;\n"+fns.String()+`
 sendMessage();
 check("an empty send warns", toasts, [["js.send.empty", "warn"]]);
 toasts = []; ctext.value = "hi"; answer = [false, "busy"]; sendMessage();

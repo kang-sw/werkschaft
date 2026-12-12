@@ -342,7 +342,10 @@ imgs = [{n:1,name:"written",ref:"written.png"},{n:2,name:"unsent",data:"QUJD"}];
 var prefix = selectionPrefix(bselections), saved = readDraft();
 check("groups use existing text only", [saved.text,Object.prototype.hasOwnProperty.call(saved,"groups"),Object.prototype.hasOwnProperty.call(saved,"bselections")], [prefix+ctext.value,false,false]);
 check("rich capsule and legacy mention offsets shift with prefix", [saved.capsules[0].start,saved.mentions[0].start,saved.sel], [prefix.length+5,prefix.length,[prefix.length+2,prefix.length+4]]);
-saveDraft();
+// The fixture deliberately has no Blob for image 2: recovery reports unsaved
+// bytes, while its legacy text and written refs must commit before the switch.
+check("missing image bytes keep the unsaved indication", await saveDraft(), false);
+check("text and written refs committed before changing sessions", [draftStore.load(rid).text,draftStore.load(rid).refs], [saved.text,saved.refs]);
 // Another session sees neither this group's source nor its references.
 rid = "sess2"; bselections=[]; ctext.value=""; imgs=[]; mentions=[];
 restoreDraft(draftStore.load(rid)); check("session isolation", [bselections.length,ctext.value,imgs.length], [0,"",0]);

@@ -88,6 +88,67 @@ async function ready(tab) {
   });
 }
 
+// Expose observations only; the real listener, popup, Apply and draft writer
+// remain installed. No receiving composer is supplied by this fixture.
+async function exposeCameraDraft(tab) {
+  await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/, async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('  function inlineSend() {', `
+window.cameraTest = {
+  ready: windowCaptureProtectionReady,
+  read: function () { return { draft: readDraft(), images: imgs.map(savedImage) }; },
+  records: async function () { return {
+    regular: await draftTransaction(false, null, rid, draftDB),
+    protected: await draftTransaction(false, null, rid, draftCaptureDB),
+    projection: draftStore.load(rid)
+  }; }
+};
+  function inlineSend() {`);
+    await route.fulfill({ response, body });
+  });
+}
+
+async function watchCameraDraft(frame) {
+  await frame.waitForFunction(() => window.cameraTest && cameraTest.ready());
+  await frame.evaluate(async () => {
+    const field = document.getElementById('ctext');
+    field.value = 'ordinary draft before camera';
+    field.setSelectionRange(field.value.length, field.value.length);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!await wsSaveSessionDraft()) throw new Error('seeded ordinary draft did not commit');
+    window.__cameraDraftBefore = cameraTest.read().draft;
+    window.__cameraWrites = [];
+    for (const method of ['setItem', 'removeItem']) {
+      const original = Storage.prototype[method];
+      Storage.prototype[method] = function (key, ...args) {
+        if (this === localStorage && key.startsWith('ws.dashboard.draft')) __cameraWrites.push(['localStorage', method, key]);
+        return original.call(this, key, ...args);
+      };
+    }
+    for (const method of ['put', 'add', 'delete', 'clear']) {
+      const original = IDBObjectStore.prototype[method];
+      IDBObjectStore.prototype[method] = function (...args) {
+        if (['ws.dashboard.recovery', 'ws.dashboard.recovery.capture'].includes(this.transaction.db.name))
+          __cameraWrites.push([this.transaction.db.name, this.name, method]);
+        return original.apply(this, args);
+      };
+    }
+  });
+}
+
+async function assertNoCameraWrites(frame, label) {
+  const state = await frame.evaluate(async () => {
+    // Drain event-triggered autosave at this known interaction boundary.
+    // The seeded draft is unchanged, so the production writer must be a no-op.
+    const saved = await wsSaveSessionDraft(), current = cameraTest.read();
+    return { saved, writes: __cameraWrites, draft: current.draft, before: __cameraDraftBefore, images: current.images.length };
+  });
+  assert(state.saved, label + ': ordinary draft remains saved');
+  assert.deepEqual(state.writes, [], label + ': no regular or protected writes');
+  assert.deepEqual(state.draft, state.before, label + ': no camera content in the ordinary draft');
+  assert.equal(state.images, 0, label + ': no camera PNG attached');
+}
+
 const cam = tab => tab.locator('#camera');
 const camState = tab => tab.evaluate(() => document.getElementById('camera').getAttribute('data-camera-state'));
 const toasts = page => page.evaluate(() => Array.from(document.querySelectorAll('.wstoast')).map(t => t.textContent));
@@ -210,8 +271,10 @@ async function armAndFreeze(tab, opts) {
   opts = opts || {};
   await cam(tab).click();
   await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+  if (opts.checkDraft) await opts.checkDraft('choosing');
   await tab.locator('#wcam-pop .wcam-opt[data-target="' + (opts.target || 1) + '"]').click();
   await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
+  if (opts.checkDraft) await opts.checkDraft('armed');
   if (opts.armedShot) await shot(tab.locator('.shell-bottom'), opts.armedShot);
   const before = await tab.evaluate(() => { const r = document.getElementById('camera').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
   const send = opts.stale ? await hostFreeze(tab) : null;
@@ -247,9 +310,11 @@ async function armAndFreeze(tab, opts) {
     const after = await tab.evaluate(b64 => { __camMock.freeze(b64, { id: 'stale-capture' }); return document.getElementById('camera').getAttribute('data-camera-state'); }, 'iVBORw0KGgo=');
     assert.equal(after, 'collecting', 'a stale frozen id is ignored');
   }
+  if (opts.checkDraft) await opts.checkDraft('freezing');
   if (send) await send(hidden.snap);
   else await tab.evaluate(b64 => __camMock.freeze(b64), (await tab.screenshot()).toString('base64'));
   await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'review');
+  if (opts.checkDraft) await opts.checkDraft('reviewing before Apply');
   assert.equal(await tab.evaluate(() => document.documentElement.getAttribute('data-camera-chrome')), null, 'chrome restored after freeze');
   return tab.evaluate(() => __camMock.armed.id);
 }
@@ -800,12 +865,14 @@ const scenarios = {
 
   // The full capture at device scale 2: frozen overlay in the pinned session
   // frame, draw/move/resize/reselect, note text retention (a deliberate clear
-  // included), production fail-closed Apply, then an intercepted Apply.
+  // included), rejected Apply and retry through the real protected composer.
   async flow(browser) {
     const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true }, { width: 1280, height: 800, dsf: 2 });
+    await exposeCameraDraft(tab);
     await tab.goto(base + '/s/livesession');
     const { el, frame } = await sessionFrame(tab);
     await ready(tab);
+    await watchCameraDraft(frame);
     await tab.evaluate(insertCaptureFixture);
     await frame.evaluate(() => {
       const marker = document.createElement('div');
@@ -813,7 +880,7 @@ const scenarios = {
       marker.textContent = 'Inside session';
       document.body.prepend(marker);
     });
-    const id = await armAndFreeze(tab, { stale: true, armedShot: 'flow-armed-bar' });
+    const id = await armAndFreeze(tab, { stale: true, armedShot: 'flow-armed-bar', checkDraft: label => assertNoCameraWrites(frame, label) });
     await frame.locator('.wcam-layer[data-ready]').waitFor();
     await tab.evaluate(() => { document.getElementById('staged').firstChild.textContent = 'After freeze'; });
     const lay = await frame.evaluate(() => {
@@ -838,6 +905,9 @@ const scenarios = {
     assert(Math.abs(r1.w - 160) <= 1 && Math.abs(r1.h - 90) <= 1, 'drawn ' + JSON.stringify(r1));
     const recip = await note(frame).locator('[data-wcam-recipient]').textContent();
     assert.match(recip, /^To \S/, 'note names the pinned recipient');
+    assert.deepEqual(await frame.evaluate(() => ({
+      rid: document.documentElement.getAttribute('data-rid'), popup: BoardPopupComposer.shared().currentTarget().kind
+    })), { rid: 'livesession', popup: 'capture-note' }, 'the pinned session uses the real shared popup');
     assert.equal(await note(frame).locator('.wcam-chip-src').textContent(), 'Werkschaft');
     await note(frame).locator('.pv-rc-thumb-img').waitFor();
     await shot(tab, 'flow-note');
@@ -864,7 +934,20 @@ const scenarios = {
     await note(frame).waitFor();
     assert.equal(await note(frame).locator('.bpc-input').inputValue(), '', 'a deliberate clear is preserved');
     const sel = await selBox(frame);
-    // Production Apply fails closed until the composer/storage leaves land.
+    await assertNoCameraWrites(frame, 'draw, move, resize, note and reselect before Apply');
+    // Reject one call to retain the retry UI coverage. A separate composer
+    // browser case blocks the actual protected database and tests its gate.
+    // Every successful call below passes through to production unchanged.
+    await frame.evaluate(() => {
+      window.__specs = []; window.__applyResults = [];
+      const original = WsComposer.addPreviewRegionCapture;
+      WsComposer.addPreviewRegionCapture = function (spec) {
+        __specs.push(spec);
+        const result = __specs.length === 1 ? { ok: false, reason: 'protection-unavailable' } : original.call(this, spec);
+        __applyResults.push(result);
+        return result;
+      };
+    });
     await note(frame).locator('.bpc-input').fill('the header wraps');
     await note(frame).locator('.bpc-input').press('Control+Enter');
     await frame.waitForFunction(() => Array.from(document.querySelectorAll('.wstoast')).some(t => /cannot be attached yet/.test(t.textContent)));
@@ -872,19 +955,18 @@ const scenarios = {
     assert.equal(await note(frame).locator('.bpc-input').inputValue(), 'the header wraps', 'note reopens with its text');
     assert.equal(await frame.locator('.wcam-layer').count(), 1, 'overlay stays after a fail-closed apply');
     assert.equal(await camState(tab), 'review');
+    assert.deepEqual(await frame.evaluate(() => __applyResults), [{ ok: false, reason: 'protection-unavailable' }]);
+    await assertNoCameraWrites(frame, 'rejected Apply retains the ordinary draft without camera content');
     await shot(tab, 'flow-apply-unsupported');
-    // Intercepted Apply: inspect the cropped spec.
-    await frame.evaluate(() => {
-      window.__specs = [];
-      WsComposer.addPreviewRegionCapture = spec => { window.__specs.push(spec); return { ok: true, key: 'k' }; };
-    });
+    assert.equal(await frame.evaluate(() => cameraTest.ready()), true, 'retry uses the actual enabled protection gate');
     await note(frame).locator('.bpc-input').press('Control+Enter');
-    await frame.waitForFunction(() => window.__specs.length === 1 && !document.querySelector('.wcam-layer'));
+    await frame.waitForFunction(() => window.__specs.length === 2 && !document.querySelector('.wcam-layer'));
     const spec = await frame.evaluate(async () => {
-      const s = window.__specs[0];
+      const s = window.__specs[1];
       const bm = await createImageBitmap(s.image);
-      return { keys: Object.keys(s).sort(), card: s.card, rect: s.rect, raster: s.raster, lineage: s.lineage, lineageState: s.lineageState,
+      const out = { keys: Object.keys(s).sort(), card: s.card, rect: s.rect, raster: s.raster, lineage: s.lineage, lineageState: s.lineageState,
         note: s.note, type: s.image.type, size: s.image.size, bw: bm.width, bh: bm.height, ctx: s.context };
+      bm.close(); return out;
     });
     assert.deepEqual(spec.keys, ['card', 'context', 'image', 'lineage', 'lineageState', 'note', 'raster', 'rect']);
     assert.equal(spec.card, 'window');
@@ -905,6 +987,35 @@ const scenarios = {
     assert(spec.ctx.hits.length > 0 && spec.ctx.hits.length <= 40);
     assert(spec.ctx.nodes.some(n => n.text === 'Before freeze'), JSON.stringify(spec.ctx));
     assert(!/After freeze|forbidden|Inside session/i.test(JSON.stringify(spec.ctx)));
+    const committed = await frame.evaluate(async () => {
+      const saved = await wsSaveSessionDraft(), records = await cameraTest.records(), live = cameraTest.read();
+      const digest = async blob => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())));
+      const image = records.protected.active.images[0];
+      return { saved, result: __applyResults[1], handoff: records.protected.handoff,
+        regular: records.regular, projection: records.projection, active: records.protected.active.draft, live: live.draft,
+        stored: { n: image.n, type: image.blob.type, size: image.blob.size, hash: await digest(image.blob) },
+        images: live.images.length, storedImages: records.protected.active.images.length,
+        liveHash: await digest(live.images[0].blob), cropHash: await digest(__specs[1].image) };
+    });
+    assert(committed.saved, 'production wsSaveSessionDraft commits the protected capture');
+    assert(committed.result.ok);
+    assert.equal(committed.handoff, 'done');
+    assert.equal(committed.regular, null, 'no regular recovery copy');
+    assert.equal(committed.projection, null, 'no regular localStorage projection');
+    assert.equal(committed.images, 1); assert.equal(committed.storedImages, 1);
+    assert.deepEqual(committed.stored.hash, committed.cropHash, 'protected PNG matches the frozen crop');
+    assert.deepEqual(committed.liveHash, committed.cropHash, 'live capsule owns that PNG');
+    assert.equal(committed.stored.type, 'image/png'); assert.equal(committed.stored.size, spec.size);
+    const capsule = committed.live.capsules[0];
+    assert.equal(committed.live.capsules.length, 1);
+    assert.equal(capsule.key, committed.result.key);
+    assert.equal(capsule.payload.capture.image, committed.stored.n);
+    assert.equal(capsule.payload.capture.note, spec.note);
+    assert(capsule.payload.capture.note.length <= 65536);
+    assert(Buffer.byteLength(JSON.stringify(capsule.payload.capture.context)) <= 16384);
+    assert.deepEqual(capsule.payload.capture.context, spec.ctx);
+    assert.deepEqual(committed.active.capsules, committed.live.capsules, 'protected state keeps the live capsule and context');
+    assert(committed.active.text.startsWith('ordinary draft before camera'), 'seeded ordinary prose joins protected state');
     await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
     const log = await tab.evaluate(() => __camMock.log);
     assert.deepEqual(log[log.length - 1], ['cancel', id], 'Apply releases the host freeze with cancel(id)');
@@ -918,10 +1029,13 @@ const scenarios = {
   async escape(browser) {
     await checkSecondary(browser);
     const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true });
+    await exposeCameraDraft(tab);
     await tab.goto(base + '/s/livesession');
     const { frame } = await sessionFrame(tab);
     await ready(tab);
-    const id = await armAndFreeze(tab, { target: 2 });
+    await watchCameraDraft(frame);
+    const checkDraft = label => assertNoCameraWrites(frame, label);
+    const id = await armAndFreeze(tab, { target: 2, checkDraft });
     await frame.locator('.wcam-layer[data-ready]').waitFor();
     assert.equal(await frame.locator('.wcam-layer .wcam-src').textContent(), 'Companion');
     await shot(tab, 'escape-secondary-overlay');
@@ -932,13 +1046,23 @@ const scenarios = {
     await frame.waitForFunction(() => !document.querySelector('.wcam-layer'));
     await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
     assert.deepEqual((await tab.evaluate(() => __camMock.log)).filter(e => e[0] === 'cancel'), [['cancel', id]]);
+    await checkDraft('Esc cancellation');
     // The close button ends the next capture the same way.
-    const id2 = await armAndFreeze(tab);
+    const id2 = await armAndFreeze(tab, { checkDraft });
     await frame.locator('.wcam-layer[data-ready]').waitFor();
     await tab.waitForFunction(() => document.documentElement.hasAttribute('data-fpopover'));
     await frame.locator('.wcam-layer .wcam-x').click();
     await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
     assert.deepEqual((await tab.evaluate(() => __camMock.log)).filter(e => e[0] === 'cancel').map(e => e[1]), [id, id2]);
+    await checkDraft('re-arm and close cancellation');
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().click();
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
+    await checkDraft('re-armed without freezing');
+    const id3 = await tab.evaluate(() => __camMock.armed.id);
+    await cam(tab).click();
+    await checkDraft('armed cancellation');
+    assert.deepEqual((await tab.evaluate(() => __camMock.log)).filter(e => e[0] === 'cancel').map(e => e[1]), [id, id2, id3]);
     assert.deepEqual(errors, []);
     await ctx.close();
   },
@@ -1037,8 +1161,7 @@ const scenarios = {
     await settled('/s/boardsession', 'nosession');
     await noPicker('after swap to board');
     await tab.evaluate(() => WsShellHost.navigate('/s/livesession'));
-    ({ frame } = await sessionFrame(tab));
-    await ready(tab);
+    frame = await settled('/s/livesession', 'ready');
     // Stale receiver loss while armed: the session swaps to a board-only route.
     await cam(tab).click();
     await tab.locator('#wcam-pop .wcam-opt').first().click();
@@ -1055,8 +1178,7 @@ const scenarios = {
     // An invalid receiver cannot be frozen through a stale path: the frame
     // stops being a live composer between arm and freeze, without a swap.
     await tab.evaluate(() => WsShellHost.navigate('/s/livesession'));
-    ({ frame } = await sessionFrame(tab));
-    await ready(tab);
+    frame = await settled('/s/livesession', 'ready');
     await cam(tab).click();
     await tab.locator('#wcam-pop .wcam-opt').first().click();
     await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
@@ -1072,8 +1194,7 @@ const scenarios = {
     await tab.evaluate(() => WsShellHost.navigate('/s/boardsession'));
     await settled('/s/boardsession', 'nosession');
     await tab.evaluate(() => WsShellHost.navigate('/s/livesession'));
-    ({ frame } = await sessionFrame(tab));
-    await ready(tab);
+    frame = await settled('/s/livesession', 'ready');
     const id3 = await armAndFreeze(tab);
     await frame.locator('.wcam-layer[data-ready]').waitFor();
     const fb = await (await tab.locator('iframe.sframe.on').elementHandle()).boundingBox();

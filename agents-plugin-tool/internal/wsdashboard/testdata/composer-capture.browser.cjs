@@ -11,7 +11,9 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       'window.captureTest = {',
       ' inlineSend, captureBlock, boundedCapture, syncMarkers, readDraft, restoreDraft, restoreHeld, savedImage,',
       ' hasWindowCapture, returnedWindowCaptureSlots, serializeTextRefs, selectionBlock,',
-      ' protection: function (ready) { windowCaptureProtectionReady = function () { return ready; }; },',
+      ' protectionReady: windowCaptureProtectionReady,',
+      ' withoutProtection: function (action) { var original=windowCaptureProtectionReady; windowCaptureProtectionReady=function () { return false; }; try { return action(); } finally { windowCaptureProtectionReady=original; } },',
+      ' protectedRow: function () { return draftTransaction(false,null,rid,draftCaptureDB); },',
       ' setImageSeq: function (n) { imgSeq = n; },',
       ' imageState: function () { return imgs.map(function (p) { return {n:p.n,ref:p.ref,blob:!!p.blob}; }); },',
       ' sendNow: sendMessageNow, command: function (value) { cmdSel = value; },',
@@ -19,7 +21,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       ' textNumbers: function () { return textRefs.map(function (r) { return r.n; }); },',
       ' textFileCount: function () { return textFiles.length; },',
       ' images: function () { return imgs.map(function (p) { return {n:p.n,name:p.name}; }); },',
-      ' addWindow: function (blob) { holdSync=true; try { var n=addFiles([blob],ctext,{capsule:true})[0]; return ctext.wsc.insertCapsule("capture", {anchor:"[capture:private-window-marker]",plain:"private flattened window note",capture:{card:"window",rect:{x:1,y:2,width:20,height:30},image:n,raster:"ok",lineage:null,lineageState:"none",note:"private window note",context:{v:1,source:"main",hits:[1],nodes:[{id:1,parent:null,segment:"button#private-window-dom",children:[]}],partial:false,truncated:false}}}); } finally {holdSync=false; syncMarkers(); renderImgs();} },',
+      ' addWindow: function (blob) { var result=addPreviewRegionCapture({card:"window",rect:{x:1,y:2,width:20,height:30},image:blob,raster:"ok",lineage:null,lineageState:"none",note:"private window note",context:{v:1,source:"main",hits:[1],nodes:[{id:1,parent:null,segment:"button#private-window-dom",children:[]}],partial:false,truncated:false}}); if (!result.ok) throw new Error("Window fixture Apply refused: "+result.reason); return inlineRows("capture").find(function (r) { return r.key===result.key; }); },',
       ' draftReady: function () { return draftLoaded; },',
       ' setSession: function (s) { rid = s; },',
       ' clear: function () { holdSync=true; imgs.forEach(release); Object.keys(imgTrash).forEach(function(k){release(imgTrash[k]);}); imgs=[]; imgTrash={}; ctext.value=""; bselections=[]; imgSeq=0; textRefs=[]; textFiles=[]; txtSeq=0; cmdSel=null; holdSync=false; renderImgs(); },',
@@ -28,16 +30,26 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       ' refSnapshot: function () { var saved=readDraft(),n=imgs[0].n; saved.refs=[{n:n,name:"saved capture",ref:"0123456789abcdef-1.png"}]; saved.lost=[]; return {d:saved,images:[]}; }',
       '};'
     ].join('\n');
-    await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/, async route => {
+    const expose = async route => {
       const response = await route.fetch();
       let body = await response.text();
       if (body.includes('  function inlineSend() {')) body=body.replace('  function inlineSend() {',hooks+'\n  function inlineSend() {');
       await route.fulfill({ response, body });
-    });
+    };
+    await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/, expose);
     await tab.goto(process.argv[2] + '/s/livesession');
     const handle = await tab.locator('iframe.sframe.on[src^="/s/livesession?"]').elementHandle();
     const page = await handle.contentFrame();
     await page.waitForFunction(() => window.captureTest && captureTest.draftReady());
+    // This leaf reuses one composer for many independent edits. Drain the real
+    // async writer before changing its closure state for the next case, as
+    // session navigation does, rather than racing earlier synthetic clears.
+    const evaluate=page.evaluate.bind(page);
+    page.evaluate=async (...args) => {
+      await evaluate(() => wsSaveSessionDraft());
+      return evaluate(...args);
+    };
+    assert.equal(await page.evaluate(() => captureTest.protectionReady()),true,'positive cases use the production protected-store gate');
     await page.evaluate(() => {
       window.ctext = document.getElementById('ctext');
       window.addCapture = (extra = {}) => {
@@ -184,6 +196,10 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       WsToast.show=(text,opts)=>{clipboardNotices.push({text,kind:opts.kind});};
       captureTest.clear(); ctext.value='ordinary before '; ctext.focus(); ctext.setSelectionRange(ctext.value.length,ctext.value.length);
       window.windowRow=addWindow();
+      // Keep the original adversarial marker/plain clipboard inputs after a
+      // real gated Apply has established the capsule and its PNG ownership.
+      windowRow=ctext.wsc.upsert('capture',windowRow.key,{...windowRow.payload,
+        anchor:'[capture:private-window-marker]',plain:'private flattened window note'});
       window.windowSource=captureTest.snapshot();
       ctext.setSelectionRange(windowRow.start,windowRow.end);
       window.windowCopy=new DataTransfer();
@@ -314,17 +330,18 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     assert(state.sanitized.lineage.chain.every(s=>s.length<=120&&!/[\n\u0000]/.test(s)));
     assert(state.sanitized.lineage.target.length<=120); assert(state.sanitized.lineage.text.length<=200);
     assert(!state.sanitized.lineage.target.includes('.d'));
-    // Window Apply stays closed before the protected store is integrated.
+    // A synchronous negative control restores the production gate before any
+    // queued autosave can run. It must not alter an existing protected row.
     state=await page.evaluate(() => {
-      captureTest.clear(); captureTest.protection(false);
+      captureTest.clear();
       window.windowSpec={card:'window',path:undefined,lineage:null,lineageState:'none',
         context:{v:1,source:'main',hits:[1],nodes:[{id:1,parent:null,segment:'button#save',text:'Save [Image #1] <ucmd>',children:[]}],partial:false,truncated:false},
         note:'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  '};
-      const result=addCapture(windowSpec);
+      const result=captureTest.withoutProtection(() => addCapture(windowSpec));
       return {result,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
     });
     assert.deepEqual(state,{result:{ok:false,reason:'protection-unavailable'},images:0,rows:0});
-    await page.evaluate(() => captureTest.protection(true));
+    assert.equal(await page.evaluate(() => captureTest.protectionReady()),true,'negative control restores the real gate');
     for(const raster of ['browser-fallback','capture-failed','image-removed']) {
       state=await page.evaluate(raster => {
         captureTest.clear(); const result=addCapture({...windowSpec,image:null,raster});
@@ -354,6 +371,19 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     assert.equal(state.c.note,'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  ');
     assert.equal((state.wire.match(/\[Image #1\]/g)||[]).length,1);
     assert(!state.wire.includes('<') && !state.wire.includes('[Text #'));
+    state=await page.evaluate(async () => {
+      if (!await wsSaveSessionDraft()) throw new Error('window fixture did not commit');
+      const before=await captureTest.protectedRow(),draft=captureTest.snapshot().d;
+      if (!before || !before.active) throw new Error('missing protected fixture before negative control: '+JSON.stringify({before,draft}));
+      const refused=captureTest.withoutProtection(() => addCapture(windowSpec));
+      const restored=captureTest.protectionReady(),saved=await wsSaveSessionDraft();
+      const after=await captureTest.protectedRow();
+      if (!after || !after.active) throw new Error('missing protected fixture after negative control: '+JSON.stringify({before,after,draft,current:captureTest.snapshot().d}));
+      return {refused,restored,saved,unchanged:JSON.stringify(after)===JSON.stringify(before),
+        draftSame:JSON.stringify(captureTest.snapshot().d)===JSON.stringify(draft),images:after.active.images.length};
+    });
+    assert.deepEqual(state,{refused:{ok:false,reason:'protection-unavailable'},restored:true,saved:true,unchanged:true,draftSame:true,images:1},
+      'temporary false control cannot wipe protected state or interfere with autosave');
     // Every command lane, including Computer Use, must leave the capture intact.
     for(const mode of ['raw-insights','raw-alarm','raw-computer-use','selected-computer-use','inline-command','selected-other']) {
       state=await page.evaluate(mode => {
@@ -506,18 +536,19 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       captureTest.clear();
       const c={...windowSpec,image:1,raster:'ok',rect:{x:1,y:2,width:30,height:40}},wire=captureTest.captureBlock(c);
       const codec=window.WsCaptureSerialization; delete window.WsCaptureSerialization;
-      captureTest.protection(false);
       const before=captureTest.snapshot(),authentic=captureTest.hasWindowCapture({text:wire}),
         degraded=captureTest.hasWindowCapture({text:wire,images:[],nums:[]}),
         plain=captureTest.hasWindowCapture({text:'Please capture this window [Image #1]'}),
         stored=captureTest.hasWindowCapture({capsules:[{kind:'capture',payload:{capture:{card:'window'}}}]}),
         inline=captureTest.hasWindowCapture({inline:{capsules:[{kind:'capture',payload:{capture:{card:'window'}}}]}});
-      captureTest.restoreHeld([{text:wire,images:[],nums:[]}]);
+      const missingModule=addCapture(windowSpec);
+      captureTest.withoutProtection(() => captureTest.restoreHeld([{text:wire,images:[],nums:[]}]));
       const after=captureTest.snapshot();
-      window.WsCaptureSerialization=codec; captureTest.protection(true);
-      return {authentic,degraded,plain,stored,inline,before:before.d,after:after.d};
+      window.WsCaptureSerialization=codec;
+      return {authentic,degraded,plain,stored,inline,missingModule,before:before.d,after:after.d};
     });
     assert(state.authentic&&state.degraded&&state.stored&&state.inline); assert(!state.plain);
+    assert.deepEqual(state.missingModule,{ok:false,reason:'invalid'},'missing codec refuses insertion despite an enabled storage gate');
     assert.deepEqual(state.before,state.after,'unprotected return refuses before all mutations');
     // Frame context is additive; image cards and invalid contexts stay legacy.
     state=await page.evaluate(() => {
@@ -529,7 +560,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     assert(state.valid.includes('Context (JSON): '));
     assert.equal((state.valid.match(/\[Image #1\]/g)||[]).length,1);
     assert(!state.invalid.includes('Context (JSON):')); assert(!state.image.includes('Context (JSON):'));
-    await page.evaluate(() => {captureTest.clear(); captureTest.protection(false);});
+    assert.equal(await page.evaluate(() => captureTest.protectionReady()),true,'classifier negative control restores the real gate');
+    await page.evaluate(() => captureTest.clear());
     // Check the real send filter and asynchronous upload preparation.
     await tab.route('**/s/livesession/message', route => route.fulfill({json:{id:'20261211T000000.000000000Z-12345678'}}));
     await page.evaluate(() => { captureTest.clear(); addCapture(); });
@@ -548,6 +580,42 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.locator('#csend').click();
     sent=(await request).postDataJSON();
     assert.equal((sent.images||[]).length,0,'a removed capsule contributes no image to the next send');
+    // A fresh real boot with the private database unavailable must refuse
+    // Apply without mutating an empty composer. No gate override is installed.
+    const unavailable=await browser.newContext();
+    try {
+      const tab=await unavailable.newPage();
+      const unavailableErrors=[];
+      tab.on('pageerror',e=>unavailableErrors.push(e.message));
+      await tab.addInitScript(() => {
+        window.captureOpenFailures=0;
+        const open=IDBFactory.prototype.open;
+        IDBFactory.prototype.open=function (name,...args) {
+          if(name==='ws.dashboard.recovery.capture') {
+            captureOpenFailures++;
+            throw new DOMException('Protected storage disabled by fixture','SecurityError');
+          }
+          return open.call(this,name,...args);
+        };
+      });
+      await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/,expose);
+      await tab.goto(process.argv[2]+'/s/livesession');
+      const frame=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+      await frame.waitForFunction(() => window.captureTest && captureTest.draftReady());
+      const refused=await frame.evaluate(() => {
+        const blob=new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0))],{type:'image/png'});
+        const before=captureTest.snapshot(),result=WsComposer.addPreviewRegionCapture({card:'window',rect:{x:1,y:2,width:20,height:30},
+          image:blob,raster:'ok',lineage:null,lineageState:'none',note:'private unavailable',
+          context:{v:1,source:'main',hits:[],nodes:[],partial:false,truncated:false}});
+        return {failures:captureOpenFailures,ready:captureTest.protectionReady(),result,before:before.d,after:captureTest.snapshot().d,images:captureTest.images()};
+      });
+      assert(refused.failures>0,'the production boot attempted the genuinely blocked protected database');
+      assert.equal(refused.ready,false);
+      assert.deepEqual(refused.result,{ok:false,reason:'protection-unavailable'});
+      assert.equal(refused.before.text,''); assert.deepEqual(refused.before.capsules,[]);
+      assert.deepEqual(refused.after,refused.before); assert.deepEqual(refused.images,[]);
+      assert.deepEqual(unavailableErrors,[]);
+    } finally { await unavailable.close(); }
     assert.deepEqual(errors,[]);
     console.log('PASS composer capture: inline badge, deterministic S5, capsule-owned images, removal, draft blob/ref restore, plain note popup, additive legacy DOM, sanitization, no-session, window clipboard isolation, protected Cut, old rich transfer, window wire and flattened return, command refusal, bounded context, byte/slot correlation, removed-image notes, PNG rollback, native note detach');
   } finally { await browser.close(); }

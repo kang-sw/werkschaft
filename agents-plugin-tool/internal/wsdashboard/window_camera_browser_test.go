@@ -17,7 +17,9 @@ import (
 // Desktop host mock: wide and compact placement right of #gear, the
 // no-session and older-host states, picker keyboard and cancellation, the
 // frozen overlay in the pinned session frame (draw, move, resize, reselect,
-// note retention, fail-closed and intercepted Apply), footer fit against the
+// note retention, refused Apply and real protected Apply/persistence), no
+// camera writes before Apply or through cancel/re-arm with ordinary prose,
+// footer fit against the
 // real right telemetry in en/ko/de/fr/es/ja, Esc and close-button
 // release, reload cancellation, the live-receiver gate (board-only and
 // history routes, swap and receiver loss), direct-owner opaque preview
