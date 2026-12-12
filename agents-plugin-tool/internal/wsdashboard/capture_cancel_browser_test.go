@@ -22,7 +22,7 @@ func TestCaptureCancelBrowser(t *testing.T) {
 	f.d.snapshots.Invalidate(f.dir, "livesession")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/capture-cancel.browser.cjs", f.base).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/capture-cancel.browser.cjs", f.base, sessionInbox(f.dir, "livesession")).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("capture cancellation in isolated Chromium: %v", err)
