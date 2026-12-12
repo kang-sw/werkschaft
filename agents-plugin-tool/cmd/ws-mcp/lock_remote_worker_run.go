@@ -15,6 +15,7 @@ import (
 )
 
 type remoteRun struct {
+	lockRoot, queueID         string
 	declaredLanes             map[string]wslock.DeclaredLane
 	ctx                       context.Context
 	c                         *wslockremote.Conn
@@ -51,8 +52,8 @@ type remoteRun struct {
 	laneFallback              bool
 }
 
-func newRemoteRun(ctx context.Context, c *wslockremote.Conn, s wslockremote.Control, work string, cancel context.CancelFunc) *remoteRun {
-	r := &remoteRun{ctx: ctx, c: c, start: s, work: work, cancel: cancel, phase: "queued", transferCtx: ctx, routerDone: make(chan struct{}),
+func newRemoteRun(ctx context.Context, c *wslockremote.Conn, s wslockremote.Control, work string, cancel context.CancelFunc, lockRoot string) *remoteRun {
+	r := &remoteRun{lockRoot: lockRoot, ctx: ctx, c: c, start: s, work: work, cancel: cancel, phase: "queued", transferCtx: ctx, routerDone: make(chan struct{}),
 		stop: make(chan struct{}), run: make(chan struct{}, 1), finish: make(chan struct{}, 1), events: make(chan struct{}, 1)}
 	go r.route()
 	return r
@@ -159,6 +160,7 @@ func (r *remoteRun) lanesLocked() (lane, requested string, fallback bool) {
 func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockremote.Control {
 	r.mu.Lock()
 	declared := maps.Clone(r.declaredLanes)
+	queueID := r.queueID
 	work := r.work
 	effectiveSyncMode := ""
 	if phase == "syncing" {
@@ -181,6 +183,7 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 	}
 	return wslockremote.Control{
 		Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback,
+		QueueID: queueID, CapacityKnown: len(declared) > 0,
 		DeclaredLanes:     declared,
 		Type:              wslockremote.ControlState,
 		State:             phase,
@@ -201,6 +204,8 @@ func (r *remoteRun) stateControl(phase string, code any, outcome string) wslockr
 
 func (r *remoteRun) exitControl(code int) wslockremote.Control {
 	r.mu.Lock()
+	queueID := r.queueID
+	declared := r.declaredLanes
 	lane, requestedLane, laneFallback := r.lanesLocked()
 	baseCapacity, tier := r.baseCapacity, r.tier
 	capacity, slot, exclusive, priority, jobBreakaway := r.capacity, r.slot, r.exclusive, r.priority, r.jobBreakaway
@@ -218,6 +223,7 @@ func (r *remoteRun) exitControl(code int) wslockremote.Control {
 	}
 	return wslockremote.Control{
 		Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback,
+		QueueID: queueID, CapacityKnown: len(declared) > 0,
 		Type:     wslockremote.ControlExit,
 		Code:     code,
 		Outcome:  r.outcome,
@@ -347,6 +353,12 @@ func (r *remoteRun) hooks() lockControllerHooks {
 }
 
 func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
+	// The existing lock open has created the root. Resolve identity once, before
+	// publication; state and queue wake paths subsequently use only memory.
+	queueID := wslock.QueueID(r.lockRoot)
+	r.mu.Lock()
+	r.queueID = queueID
+	r.mu.Unlock()
 	done, stop := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -390,9 +402,10 @@ func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
 			r.mu.Lock()
 			capacity, baseCapacity := max(r.capacity, snap.Capacity), r.baseCapacity
 			declared := maps.Clone(r.declaredLanes)
+			queueID := r.queueID
 			jobBreakaway := r.jobBreakaway || r.start.JobBreakaway
 			r.mu.Unlock()
-			if err := r.c.SendControl(wslockremote.Control{Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback, DeclaredLanes: declared, Type: wslockremote.ControlState, State: "queued", Position: position, Capacity: capacity, BaseCapacity: baseCapacity, Exclusive: r.start.Exclusive, Priority: r.start.Priority, JobBreakaway: jobBreakaway, Lanes: raw}); err != nil {
+			if err := r.c.SendControl(wslockremote.Control{QueueID: queueID, CapacityKnown: len(declared) > 0, Lane: lane, RequestedLane: requestedLane, LaneFallback: laneFallback, DeclaredLanes: declared, Type: wslockremote.ControlState, State: "queued", Position: position, Capacity: capacity, BaseCapacity: baseCapacity, Exclusive: r.start.Exclusive, Priority: r.start.Priority, JobBreakaway: jobBreakaway, Lanes: raw}); err != nil {
 				return
 			}
 		}

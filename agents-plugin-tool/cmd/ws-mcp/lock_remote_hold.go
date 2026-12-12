@@ -22,7 +22,7 @@ import (
 // The remote supervisor remains behind its gate for the entire lease. Keeping
 // the normal domain makes peer fencing and crash recovery identical to run.
 func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremote.Conn, start wslockremote.Control, root, profile string, diagnostic io.Writer, clock wslockremote.Clock, admission *flock.Flock, guard remoteGuardDeps, guardTripped *atomic.Bool) int {
-	r := newRemoteRun(ctx, c, start, "", cancel)
+	r := newRemoteRun(ctx, c, start, "", cancel, root)
 	defer r.close()
 	hooks := r.hooks()
 	hooks.Diagnostic = diagnostic

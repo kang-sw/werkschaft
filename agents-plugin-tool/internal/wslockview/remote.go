@@ -41,6 +41,8 @@ type RemoteAttempt struct {
 // (nil until a wake carrying declared_lanes arrives in this daemon process). A
 // profile with a retained table is emitted even with zero attempts.
 type RemoteProfile struct {
+	QueueID       string                         `json:"queue_id,omitempty"`
+	CapacityKnown bool                           `json:"capacity_known,omitempty"`
 	Profile       string                         `json:"profile"`
 	Lanes         json.RawMessage                `json:"lanes,omitempty"`
 	Attempts      []RemoteAttempt                `json:"attempts"`
@@ -51,8 +53,15 @@ type RemoteProfile struct {
 func (p *Projector) remoteState() []RemoteProfile {
 	groups := map[string]*RemoteProfile{}
 	for profile, table := range p.declaredLanes {
-		groups[profile] = &RemoteProfile{Profile: profile, DeclaredLanes: maps.Clone(table), Attempts: []RemoteAttempt{}}
+		groups[profile] = &RemoteProfile{Profile: profile, QueueID: p.remoteQueueIDs[profile], CapacityKnown: p.remoteCapacityKnown[profile], DeclaredLanes: maps.Clone(table), Attempts: []RemoteAttempt{}}
 	}
+
+	for profile, queueID := range p.remoteQueueIDs {
+		if groups[profile] == nil {
+			groups[profile] = &RemoteProfile{Profile: profile, QueueID: queueID, Attempts: []RemoteAttempt{}}
+		}
+	}
+
 	members := make(map[string]bool)
 	for domain := range p.own {
 		members[domain] = true
@@ -80,7 +89,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 		}
 		group := groups[meta.Profile]
 		if group == nil {
-			group = &RemoteProfile{Profile: meta.Profile, Attempts: []RemoteAttempt{}}
+			group = &RemoteProfile{Profile: meta.Profile, QueueID: p.remoteQueueIDs[meta.Profile], CapacityKnown: p.remoteCapacityKnown[meta.Profile], Attempts: []RemoteAttempt{}}
 			groups[meta.Profile] = group
 		}
 		a := RemoteAttempt{ETA: meta.ETA, Details: p.details(domain), External: !own, Domain: domain, ExecID: meta.ExecID, Owner: meta.Owner, Lane: meta.Lane, State: "queued", Exclusive: meta.Exclusive, Priority: meta.Priority}

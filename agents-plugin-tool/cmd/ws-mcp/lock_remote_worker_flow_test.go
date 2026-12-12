@@ -112,6 +112,10 @@ func remoteWorkerLayoutFlow(t *testing.T, ephemeral bool) {
 				t.Fatal("no remote profile notice")
 			}
 			state := p.state(t, "syncing")
+			if state.QueueID != wslock.QueueID(locks) || !state.CapacityKnown {
+				t.Fatalf("worker queue evidence: %+v", state)
+			}
+
 			work := filepath.Join(cache, "Projects", "project", pair[0]+"__"+pair[1])
 			if ephemeral {
 				work = state.WorkDir

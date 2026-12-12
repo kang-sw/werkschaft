@@ -287,7 +287,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	}
 	go pump(outReader, wslockremote.ChanStdout)
 	go pump(errReader, wslockremote.ChanStderr)
-	session := newRemoteRun(ctx, c, start, work, cancel)
+	session := newRemoteRun(ctx, c, start, work, cancel, root)
 	session.preSyncCheck = func() error {
 		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guard)
 		sendNotice(notice)
