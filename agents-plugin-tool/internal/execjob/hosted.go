@@ -575,7 +575,11 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 			j.row.State = HostedStopped
 		}
 		j.row.ExitCode, j.row.Signal = exit.ExitCode, exit.Signal
-		if exit.ExitCode == nil && exit.Signal == nil {
+		if exit.Reason == "launch_failed" {
+			// No process ever ran: the launch failure is the job's story, and
+			// its error stands even when the exit carries no code.
+			j.row.Error = launchFailedError(exit.Detail)
+		} else if exit.ExitCode == nil && exit.Signal == nil {
 			j.row.Error = "the job's holder ended (" + exit.Reason + ") with no exit status"
 		}
 	} else {
@@ -614,6 +618,9 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 		h.logf("holder %s ended: job %s runs under holder %q, so it stays", desc.ID, execID, current)
 		return
 	}
+	if j != nil {
+		h.removeScriptLocked(j)
+	}
 	if b := h.byHolder[desc.ID]; b != nil && b.row.ID == execID {
 		delete(h.byHolder, desc.ID)
 	}
@@ -634,6 +641,16 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 	// the delete removes it once it succeeds (forget).
 }
 
+// launchFailedError explains a child whose launch failed: the holder never
+// started the process, so the exit's -1 code is not a process exit. The
+// holder records the starter's error as the exit's optional Detail.
+func launchFailedError(detail string) string {
+	if detail != "" {
+		return "launch failed: " + detail
+	}
+	return "launch failed"
+}
+
 // endFromExit ends running job j with the status its holder's exit.json
 // kept.
 func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
@@ -647,7 +664,12 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 		j.row.State = HostedStopped
 	}
 	j.row.ExitCode, j.row.Signal = exit.ExitCode, exit.Signal
-	if exit.ExitCode == nil && exit.Signal == nil && !j.stopping {
+	if exit.Reason == "launch_failed" {
+		// No process ever ran: the launch failure is the job's story, and its
+		// error stands even when the exit carries no code; the generic lost
+		// status below must not replace it.
+		j.row.Error = launchFailedError(exit.Detail)
+	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping {
 		j.row.State, j.row.Error = HostedLost, "exec job worker is no longer active: its holder ended ("+exit.Reason+") with no exit status"
 	}
 	h.endLocked(j)
@@ -741,6 +763,11 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		j.row.State = HostedStopped
 	}
 	j.row.ExitCode, j.row.Signal = ev.ExitCode, ev.Signal
+	if ev.Reason == "launch_failed" {
+		// No process ever ran: keep the launch failure's story in the row's
+		// error even though the exit carries an (invalid) -1 code.
+		j.row.Error = launchFailedError(ev.Detail)
+	}
 	h.endLocked(j)
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
@@ -750,13 +777,29 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	h.noticeStopped(j)
 	// The process ended; its holder stays until stopped, and its stop takes
 	// the rest of the job's process group with it.
-	h.goBackground(func() { h.stopHolder(id) })
+	h.goBackground(func() { h.stopJobHolder(j, id) })
 }
 
 func (h *Hosted) stopHolder(id string) {
-	if err := h.opts.Holders.Stop(id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	h.mu.Lock()
+	j := h.byHolder[id]
+	h.mu.Unlock()
+	h.stopJobHolder(j, id)
+}
+
+// Keep the job reference across Stop: its OnExit callback may remove byHolder
+// before Stop returns. A retained script still belongs to this job afterwards.
+func (h *Hosted) stopJobHolder(j *hostedJob, id string) {
+	if err := h.opts.Holders.Stop(id); err != nil &&
+		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 		h.logf("stop holder %s: %v", id, err)
+		return
 	}
+	h.mu.Lock()
+	if j != nil {
+		h.removeScriptLocked(j)
+	}
+	h.mu.Unlock()
 }
 
 // retireHolder stops holder, launched for job j after j ended, and once
@@ -772,6 +815,7 @@ func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 		}
 		h.mu.Lock()
 		j.holderPinned = false
+		h.removeScriptLocked(j)
 		h.mu.Unlock()
 		h.pruneBeforeAdmit()
 	}
@@ -864,10 +908,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	}
 	h.settleProbeLocked(j)
 	h.settleLockOutcomeLocked(j)
-	if j.scriptPath != "" {
-		_ = os.Remove(j.scriptPath)
-		j.scriptPath = ""
-	}
+	h.removeScriptLocked(j)
 	j.row.EndedAt = h.opts.Now().UnixMilli()
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).

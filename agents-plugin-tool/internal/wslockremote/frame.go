@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -177,4 +178,17 @@ func (r *frameReader) read() (frame, error) {
 		return f, err
 	}
 	return f, f.validate()
+}
+
+// ValidateStartFrame checks the encoded size, including JSON escaping and metadata.
+// It does not perform I/O; callers can reject oversized inline scripts before spawning.
+func ValidateStartFrame(s Control) error {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("marshal remote start: %w", err)
+	}
+	if len(raw) > MaxFramePayload {
+		return fmt.Errorf("remote start payload (%d bytes) exceeds max frame size (%d bytes; 64 KiB Control frame limit); stage the script into a synced file and invoke that file instead of passing an inline command", len(raw), MaxFramePayload)
+	}
+	return nil
 }

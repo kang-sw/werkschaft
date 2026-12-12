@@ -394,6 +394,7 @@ func translate(ev core.Event) wsholder.Event {
 		v.ExitCode = &ev.Exit.Code
 		v.Signal = signalNumber(ev.Exit.Signal)
 		v.Reason = ev.Exit.Reason
+		v.Detail = ev.Exit.Detail
 		if ev.Exit.Signal != "" && v.Signal == nil {
 			v.Reason = ev.Exit.Signal
 		}
@@ -634,7 +635,7 @@ func (h *Hub) persistExit(e *entry) error {
 	}
 	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
 	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
-	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt}
+	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt, Detail: exit.Detail}
 	if exit.Signal != "" && durable.Signal == nil {
 		durable.Reason = exit.Signal
 	}
