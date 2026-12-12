@@ -142,7 +142,7 @@ func (c Client) Commit(ctx context.Context, root string, opts CommitOptions) (Co
 	}
 	for _, args := range stagingCommandsForCommit(opts.Paths, preStatus, opts.SparseScopeActive) {
 		if _, err := runner.RunGit(ctx, root, args...); err != nil {
-			return CommitResult{}, err
+			return CommitResult{}, diagnoseIndexLock(ctx, runner, root, err)
 		}
 	}
 	statusOut, err := runner.RunGit(ctx, root, StatusArgs()...)
@@ -214,7 +214,7 @@ func (c Client) Commit(ctx context.Context, root string, opts CommitOptions) (Co
 	// Match Git's non-editing whitespace cleanup while preserving Markdown
 	// headings even when the caller configured commit.cleanup=strip.
 	if _, err := runner.RunGit(ctx, root, "commit", "-m", message, "--cleanup=whitespace"); err != nil {
-		return CommitResult{}, err
+		return CommitResult{}, diagnoseIndexLock(ctx, runner, root, err)
 	}
 	hashOut, err := runner.RunGit(ctx, root, "rev-parse", "HEAD")
 	if err != nil {

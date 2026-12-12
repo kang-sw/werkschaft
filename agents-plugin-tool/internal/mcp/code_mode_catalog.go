@@ -29,6 +29,7 @@ type codeCatalogKey struct {
 	TopLevelLead, WhiteboardAllowed, BoardExplorer                                     bool
 	CompanionRole, CompanionPosture                                                    string
 	ReadOnly, NoAgent, AgentListed, WorkerForwards, CompactSummary, UserCommandsListed bool
+	NativeAuto, ImmutableReadOnly                                                      bool
 	ExecCutover                                                                        string
 	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                                    bool
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion                              string
@@ -156,6 +157,8 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		FSRead: s.fsReadInnerForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
 		ExecListed:         (s.hostedExec() || descriptor.leadRender) && s.execCutover != "",
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
+		NativeAuto:         s.isNativeAuto(),
+		ImmutableReadOnly:  s.immutableReadOnlyWorker(),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
 		ExplicitAllowedKey: stableCodeModeKey(s.explicitAllowedTools()), BuildVersion: catalogBuildVersion,
 		TrackerSupportKey: trackerSupportKey,
@@ -194,7 +197,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	var visible []map[string]any
 	for _, tool := range tools() {
 		name := tool["name"].(string)
-		if !s.toolSchemaVisible(name) {
+		if !s.toolSchemaVisible(name) || s.nativeAutoIndirectRefusal(name) != "" {
 			continue
 		}
 		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.locked" && name != "exec.shell" && name != "exec.write")
@@ -287,7 +290,7 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 		if !hit {
 			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
 			guidance := codeModeJSGuidance
-			signatures := s.renderBriefCatalogForTools(visible, ToolTierCore)
+			signatures := s.renderExecCodeCatalog(visible)
 			if ck.CompanionRole == CompanionRoleRigStudio {
 				guidance = "Write plain ES6+ JS; use ws/do to batch pack-confined reads, edits, previews and captures. Destructive studio.file_delete must be called directly, outside ws/do."
 				signatures = s.renderRigStudioCodeCatalog(visible)
@@ -440,4 +443,22 @@ func (s *Server) renderTier2BriefIndex(visible []map[string]any, companionRole s
 		fmt.Fprintf(&b, "ws.%s — @brief %s\n", name, lines[name])
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// Exec is Tier 0 for direct calls, but its admitted inner surface belongs in
+// the declarations alongside core tools. Preserve the core whiteboard promotion.
+func (s *Server) renderExecCodeCatalog(visible []map[string]any) string {
+	aliases := map[string]string{}
+	for name, alias := range s.connectionDescriptor().aliases.catalogAliases() {
+		aliases[name] = alias
+	}
+	aliases["whiteboard.update"] = "whiteboard_update"
+	include := map[string]bool{"whiteboard.update": true}
+	for _, name := range cutoverExecTools {
+		include[name] = true
+	}
+	return RenderBriefCatalog(visible, BriefCatalogOptions{
+		Version: s.version, Tiers: []ToolTier{ToolTierCore}, Namespace: s.runtimeNamespace(), Include: include,
+		Aliases: aliases,
+	})
 }

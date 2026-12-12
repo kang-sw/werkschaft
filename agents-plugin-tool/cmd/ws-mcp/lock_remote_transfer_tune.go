@@ -23,10 +23,10 @@ type lockRemoteTransferTuner struct {
 	local               wslockremote.TransferTuner
 }
 
-func newLockRemoteTransferTuner(profile string) *lockRemoteTransferTuner {
+func newLockRemoteTransferTuner(profile string, rts ...*lockRuntime) *lockRemoteTransferTuner {
 	return newLockRemoteTransferTuneSender(profile, func(context.Context) remoteTransferTuneSender {
 		// Discover lazily once; never launch or repair a daemon from a lock call.
-		dir, err := wsdashboard.Dir("")
+		dir, err := wsdashboard.Dir(selectLockRuntime(rts...).cacheHome())
 		if err != nil {
 			return nil
 		}

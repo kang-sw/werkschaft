@@ -610,3 +610,71 @@ test('stable-return with an already stable runtime skips fetch and staging', asy
   assert.equal(s.world.fetches.length, before);
   assert.equal(s.manager.runtimeUpdateState().pending, null);
 });
+
+test('service results never spawn a fetch subprocess, including errors and rejected answers', async (t) => {
+  for (const answer of [{ status: 'up-to-date', version: '0.50.1-dev' }, { status: 'error', error: 'signature rejected' }, new Error('refused')]) {
+    const seen = [];
+    const s = setup(t, { manager: { serviceFetch: async (daemon, body) => {
+      seen.push({ daemon, body });
+      if (answer instanceof Error) throw answer;
+      return answer;
+    } } });
+    await s.manager.connect();
+    const result = await s.manager.checkForUpdate();
+    assert.equal(result.status, answer instanceof Error ? 'error' : answer.status);
+    assert.equal(s.world.fetches.length, 0);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].daemon, s.manager._pinned.daemon);
+    assert.deepEqual(seen[0].body, { channel: 'stable', into: s.paths.runtimeUpdates, shell_api: 1,
+      current_version: '0.50.1-dev', mcp_protocol: '2025-03-26', manifest_url: undefined });
+  }
+});
+
+test('unavailable service falls back to exactly one CLI fetch', async (t) => {
+  let calls = 0;
+  const s = setup(t, { manager: { serviceFetch: async () => { calls++; return null; } } });
+  await s.manager.connect();
+  s.world.onFetch = () => ({ code: 0, stdout: '{"status":"up-to-date"}\n' });
+  assert.equal((await s.manager.checkForUpdate()).status, 'up-to-date');
+  assert.equal(calls, 1);
+  assert.equal(s.world.fetches.length, 1);
+});
+
+test('injected scheduler timers execute service fetches at ten minutes and jittered six hours', async (t) => {
+  const { manualClock } = require('./runtime-harness.cjs');
+  const clock = manualClock();
+  let calls = 0;
+  const s = setup(t, { manager: { serviceFetch: async () => { calls++; return { status: 'up-to-date' }; } } });
+  await s.manager.connect();
+  s.manager._scheduler.timers = clock.timers;
+  s.manager._scheduler.random = () => 0;
+  assert.equal(s.manager.startAutoFetch(), true);
+  assert.equal(clock.pending()[0].ms, 600000);
+  // _tick is normally fire-and-forget; use its completion as the fixture event.
+  let completed;
+  const tick = s.manager._scheduler._tick.bind(s.manager._scheduler);
+  s.manager._scheduler._tick = async () => { await tick(); completed(); };
+  for (let tick = 0; tick < 2; tick++) {
+    const done = new Promise(resolve => { completed = resolve; });
+    await clock.fireNext();
+    await done;
+    assert.equal(calls, tick + 1);
+    assert.equal(clock.pending()[0].ms, Math.round(6 * 60 * 60 * 1000 * 0.9));
+  }
+  s.manager.stopAutoFetch();
+  assert.equal(s.world.fetches.length, 0);
+});
+
+test('service installed result exposes pending update and carries the selected manifest', async (t) => {
+  let result, sent;
+  const s = setup(t, { manager: { serviceFetch: async (_daemon, body) => { sent = body; return result; } } });
+  await s.manager.connect();
+  const runtime = s.stage('0.51.2');
+  result = { status: 'installed', version: runtime.version, dir: runtime.dir, channel: 'stable', min_shell_api: 1 };
+  const { ACTIONS } = require('../electron/update-feed.cjs');
+  assert.deepEqual(await s.manager.checkForUpdate({ version: '0.51.2', action: ACTIONS.STABLE }), result);
+  assert.equal(sent.manifest_url, 'https://github.com/kang-sw/werkschaft/releases/download/v0.51.2/ws-mcp-runtime.json');
+  assert.equal(sent.channel, 'stable');
+  assert.equal(s.world.fetches.length, 0);
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.51.2');
+});

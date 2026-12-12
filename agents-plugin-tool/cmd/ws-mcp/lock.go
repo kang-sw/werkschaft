@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ var (
 // lockControllerOptions makes controller inputs explicit. Hosted holders invoke
 // the same native entry point with their domain UUID, cwd, environment and stdio.
 type lockControllerOptions struct {
+	Runtime                                  *lockRuntime
 	Workspace                                *wslock.Workspace
 	Remote                                   lockRemoteOptions
 	Lane, ETA, Domain, LockRoot, ProfileFile string
@@ -48,13 +50,40 @@ type lockControllerOptions struct {
 }
 
 func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	rt := processLockRuntime()
+	rt.Executable, _ = os.Executable() // CLI rsync bridge; embedded callers supply an explicit bridge executable.
+	rt.Stdin, rt.Stdout, rt.Stderr = stdin, stdout, stderr
+	stops := make(chan os.Signal, 1)
+	signal.Notify(stops, lockStopSignals()...)
+	defer signal.Stop(stops)
+	rt.Stops = stops
+	return runLockCommand(context.Background(), argv, rt)
+}
+
+func runLockCommand(ctx context.Context, argv []string, rt lockRuntime) (code int) {
+	if rt.Stdout == nil {
+		rt.Stdout = io.Discard
+	}
+	if rt.Stderr == nil {
+		rt.Stderr = io.Discard
+	}
+	rt.Env = append([]string{}, rt.Env...)
+	if !filepath.IsAbs(rt.Dir) {
+		return lockError(rt.Stderr, 2, errors.New("lock runtime requires an absolute directory"))
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			code = lockError(rt.Stderr, 3, fmt.Errorf("controller panic: %v", recovered))
+		}
+	}()
+	stdin, stdout, stderr := rt.Stdin, rt.Stdout, rt.Stderr
 	probe := len(argv) > 0 && argv[0] == "probe"
 	if len(argv) > 0 && (argv[0] == "run" || probe) {
 		argv = argv[1:]
 	}
 	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	opts := lockControllerOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	opts := lockControllerOptions{Runtime: &rt, Env: rt.Env, Executable: rt.Executable, Stdin: stdin, Stdout: stdout, Stderr: stderr}
 	opts.Remote.Probe = probe
 	fs.StringVar(&opts.Remote.Profile, "profile", "", "global remote SSH profile")
 	fs.StringVar(&opts.Remote.Project, "project", "", "remote project name (default: repository or worktree name)")
@@ -120,6 +149,19 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
 	}
 	opts.Payload = argv[split+1:]
+	if cmdFile != "" {
+		var err error
+		cmdFile, err = rt.abs(cmdFile)
+		if err != nil {
+			return lockError(stderr, 2, err)
+		}
+	}
+	if opts.LockRoot != "" {
+		opts.LockRoot, _ = rt.abs(opts.LockRoot)
+	}
+	if opts.ProfileFile != "" {
+		opts.ProfileFile, _ = rt.abs(opts.ProfileFile)
+	}
 	if err := loadLockCommandFile(&opts, cmdFile); err != nil {
 		return lockError(stderr, 2, err)
 	}
@@ -206,10 +248,10 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer complete()
 		opts.Remote.Cancel = cancel
 	}
-	stops := make(chan os.Signal, 1)
-	signal.Notify(stops, lockStopSignals()...)
-	defer signal.Stop(stops)
-	return runLockController(context.Background(), opts, stops)
+	if opts.Remote.Profile == "" {
+		opts.Cwd = rt.Dir
+	}
+	return runLockController(ctx, opts, rt.Stops)
 }
 
 func lockError(stderr io.Writer, code int, err error) int {
@@ -256,6 +298,15 @@ func lockStopCode(ctx context.Context) int {
 // releases a lease until Fence and Release's independent Empty proof succeed.
 // stops may be nil when the caller uses ctx cancellation instead of OS signals.
 func runLockController(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal) int {
+	rt := opts.lockRuntime()
+	opts.Runtime = rt
+	if opts.Env == nil {
+		opts.Env = append([]string{}, rt.Env...)
+	}
+	if opts.Cwd == "" && opts.Remote.Profile == "" {
+		opts.Cwd = rt.Dir
+	}
+
 	if opts.Remote.Profile != "" {
 		return runLockRemoteController(parent, opts, stops)
 	}
@@ -267,7 +318,7 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 func checkLockHoldNesting(opts lockControllerOptions, p wslockremote.Profile) error {
 	environ := opts.Env
 	if environ == nil {
-		environ = os.Environ()
+		environ = opts.lockRuntime().Env
 	}
 	return wslockremote.CheckHoldNestingEnv(environ, p.Host, p.RemoteRoot, opts.Lane)
 }
@@ -356,13 +407,13 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		}
 	}
 	if opts.LockRoot == "" {
-		opts.LockRoot, err = wslock.Root()
+		opts.LockRoot, err = opts.lockRuntime().lockRoot()
 		if err != nil {
 			return fail(2, err)
 		}
 	}
 	if opts.ProfileFile == "" {
-		opts.ProfileFile, err = wslock.ProfilePath()
+		opts.ProfileFile, err = opts.lockRuntime().profilePath()
 		if err != nil {
 			return fail(2, err)
 		}
@@ -389,12 +440,6 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	effective := res.Config
 	effectiveBreakaway := effective.JobBreakaway || opts.JobBreakaway
 	notice := joinLockNotices(loadNotice, laneNotice)
-	if opts.Executable == "" {
-		opts.Executable, err = os.Executable()
-		if err != nil {
-			return fail(2, err)
-		}
-	}
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	go func() {
@@ -417,15 +462,22 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		wakes.mu.Unlock()
 	}
 	defer wakes.close()
-	cmd := exec.Command(opts.Executable, append([]string{"lock-supervisor", "--"}, opts.Payload...)...)
-	cmd.Dir, cmd.Env = opts.Cwd, opts.Env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = opts.Stdin, opts.Stdout, opts.Stderr
-	gate, err := wslock.NewStartGate(cmd)
+	streams := &lockAnchorIO{}
+	defer streams.close()
+	argv := opts.Payload
+	if hooks.Hold != nil {
+		// A held lease never admits this placeholder.
+		argv = []string{"ws-lock-hold"}
+	}
+	env := opts.Env
+	if env == nil {
+		env = opts.lockRuntime().Env // Legacy direct-controller and remote-worker callers.
+	}
+	spec, err := streams.spec(argv, opts.Cwd, env, opts.Stdin, opts.Stdout, opts.Stderr)
 	if err != nil {
 		return fail(3, err)
 	}
-	defer gate.Abort()
-	d, domainNotice, err := wslock.StartDomainWithOptions(cmd, opts.Domain, wslock.StartDomainOptions{
+	d, domainNotice, err := wslock.StartAnchor(opts.Domain, spec, wslock.StartDomainOptions{
 		CPUAffinity:  effective.CPUAffinity,
 		MaxCPUCount:  opts.MaxCPUCount,
 		JobBreakaway: effectiveBreakaway,
@@ -434,6 +486,27 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		return fail(3, err)
 	}
 	defer d.Close()
+	if force := opts.lockRuntime().Force; force != nil {
+		defer force.register(func() {
+			// A canceled fence still sends the kernel kill before its first
+			// wait. The controller owns the subsequent drain and proof.
+			bounded, done := context.WithCancel(context.Background())
+			done()
+			_ = d.Fence(bounded)
+		})()
+	}
+	defer d.Abort()
+	fenced := false
+	defer func() {
+		// A recovered controller panic must not leave an admitted payload alive.
+		if !fenced {
+			bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+			defer done()
+			if d.Fence(bounded) != nil {
+				streams.interruptOutputs()
+			}
+		}
+	}()
 	notice = joinLockNotices(loadNotice, laneNotice, domainNotice, wslock.BreakawayPayloadNotice(runtime.GOOS, effectiveBreakaway, opts.Payload))
 	baseCapacity := 0
 	if effective.Elastic != nil {
@@ -441,7 +514,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	wakes.configure(effective.Capacity(), effectiveBreakaway, notice, baseCapacity)
 	if hooks.Configured != nil {
-		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway, profile.DeclaredLanes())
+		hooks.Configured(effective.Capacity(), baseCapacity, effectiveBreakaway, profile.ValidatedDeclaredLanes(loadNotice))
 	}
 	if notice != "" {
 		if hooks.Notice != nil {
@@ -456,14 +529,18 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	drainNotices := func() {
 		drainDomainNotices(domainNotices, emitNotice)
 	}
-	// Reap the supervisor concurrently: a killed Unix supervisor may otherwise
-	// remain a zombie while Fence proves the rest of the domain empty.
+	// Reap the anchor concurrently so Fence can prove the domain empty.
 	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
+	go func() { waited <- d.Wait() }()
 	drain := func() error {
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
 		defer done()
-		return lockFenceDomain(bounded, d)
+		err := lockFenceDomain(bounded, d)
+		if err == nil {
+			fenced = true
+			streams.close()
+		}
+		return err
 	}
 	join := func() (error, error) {
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
@@ -474,12 +551,6 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		case <-bounded.Done():
 			return nil, fmt.Errorf("supervisor wait: %w", bounded.Err())
 		}
-	}
-	if err = gate.Started(); err != nil {
-		fenceErr := drain()
-		_, waitErr := join()
-		drainNotices()
-		return fail(3, errors.Join(err, fenceErr, waitErr))
 	}
 	l, err := wslock.New(laneDir, wslock.Options{Workspace: opts.Workspace, QueuedCancel: true, Event: func(e wslock.Event) {
 		drainNotices()
@@ -511,7 +582,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	})
 	stopWaiting()
 	if err != nil {
-		_ = gate.Abort()
+		_ = d.Abort()
 		fenceErr := drain()
 		_, waitErr := join()
 		drainNotices()
@@ -543,7 +614,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	if hooks.Hold != nil {
 		code, outcome = hooks.Hold(ctx)
-		_ = gate.Abort()
+		_ = d.Abort()
 		fenceErr := drain()
 		_, waitErr := join()
 		drainNotices()
@@ -572,7 +643,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if hooks.StartPayload != nil {
 			hooks.StartPayload(&startPayload)
 		}
-		if err = gate.OpenWithPayload(startPayload); err != nil {
+		if err = d.Admit(startPayload); err != nil && !lockAnchorPayloadError(err) {
 			gateErr = err
 		} else {
 			started = true
@@ -637,8 +708,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	case gateErr != nil:
 		code = fail(3, gateErr)
 	default:
-		var exited *exec.ExitError
-		if payloadErr != nil && !errors.As(payloadErr, &exited) {
+		if _, ok := wslock.AnchorExitCode(payloadErr); !ok {
 			code = fail(3, payloadErr)
 		} else {
 			// A signal-killed payload is still a payload exit, including the
@@ -673,14 +743,15 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 // lockPayloadCode keeps the supervisor's payload status separate from worker
 // protocol success (the latter exits zero after sending an exit control).
 func lockPayloadCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	var exited *exec.ExitError
-	if errors.As(err, &exited) {
-		return exited.ExitCode()
-	}
-	return -1
+	code, _ := wslock.AnchorExitCode(err)
+	return code
+}
+
+// Lookup and creation failures are already diagnosed by Admit; Wait reports 127 or 126.
+func lockAnchorPayloadError(err error) bool {
+	var lookup *exec.Error
+	var start *wslock.PayloadStartError
+	return errors.As(err, &lookup) || errors.As(err, &start)
 }
 
 // Domain validation precedes all attempt diagnostics and resource acquisition.

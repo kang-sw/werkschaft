@@ -69,6 +69,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	wscred.TokenRoutePath:      false,
 	credentialChangePath:       false,
 	EndpointChangePath:         false,
+	RuntimeFetchPath:           false,
 	MetaAgentRecordPath:        false,
 	MetaHostedDescendantPath:   false,
 	MetaUnregisterCheckPath:    false,

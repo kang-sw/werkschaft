@@ -86,11 +86,10 @@ func (e ConvEntry) TurnTokenText() string {
 	return prefix + compactTokens(e.TurnTok) + " tok"
 }
 func (e ConvEntry) TurnTokenTitle() string {
-	key := "conv.turn.tokens.exact"
 	if e.TurnTokEst {
-		key = "conv.turn.tokens.est"
+		return wsi18n.T(e.Lang, "conv.turn.tokens.est", commafy(e.TurnTok))
 	}
-	return wsi18n.T(e.Lang, key, commafy(e.TurnTok))
+	return wsi18n.T(e.Lang, "conv.turn.tokens.exact", commafy(e.TurnTok))
 }
 
 type doRowGroup struct {

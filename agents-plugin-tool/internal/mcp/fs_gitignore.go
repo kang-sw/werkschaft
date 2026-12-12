@@ -149,6 +149,69 @@ func fsPathPattern(pattern string, braces bool) (*regexp.Regexp, error) {
 	return regexp.Compile("^(?:" + body + ")$")
 }
 
+// fsPathPatternMaxDepth counts the maximum separators in the compiled glob.
+// Using the compiler's expression keeps escapes, classes and alternatives in
+// sync with matching. Zero means unbounded (or an unknown expression).
+func fsPathPatternMaxDepth(pattern *regexp.Regexp) int {
+	re, err := syntax.Parse(pattern.String(), syntax.Perl)
+	if err != nil {
+		return 0
+	}
+	var separators func(*syntax.Regexp) int
+	separators = func(r *syntax.Regexp) int {
+		switch r.Op {
+		case syntax.OpEmptyMatch, syntax.OpBeginText, syntax.OpEndText, syntax.OpNoMatch:
+			return 0
+		case syntax.OpLiteral:
+			return strings.Count(string(r.Rune), "/")
+		case syntax.OpCharClass:
+			for i := 0; i < len(r.Rune); i += 2 {
+				if r.Rune[i] <= '/' && '/' <= r.Rune[i+1] {
+					return 1
+				}
+			}
+			return 0
+		case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+			return 1
+		case syntax.OpCapture, syntax.OpQuest:
+			return separators(r.Sub[0])
+		case syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
+			n := separators(r.Sub[0])
+			if n < 0 {
+				return -1
+			}
+			if r.Op != syntax.OpRepeat || r.Max < 0 {
+				if n > 0 {
+					return -1
+				}
+				return 0
+			}
+			return n * r.Max
+		case syntax.OpConcat, syntax.OpAlternate:
+			total := 0
+			for _, sub := range r.Sub {
+				n := separators(sub)
+				if n < 0 {
+					return -1
+				}
+				if r.Op == syntax.OpAlternate {
+					total = max(total, n)
+				} else {
+					total += n
+				}
+			}
+			return total
+		default:
+			return -1
+		}
+	}
+	n := separators(re)
+	if n < 0 {
+		return 0
+	}
+	return n + 1
+}
+
 type fsIgnoreRule struct {
 	scope                       string
 	pattern                     *regexp.Regexp
@@ -220,6 +283,8 @@ func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 // Counters are shared with grep's content reads. Ignore inputs are type-5
 // project files, read at most once per visited scope during an action.
 type fsWalkOptions struct {
+	// maxDepth bounds glob descent; zero preserves unrestricted traversal.
+	maxDepth                   int
 	denied                     func(string) bool
 	protectionErr              error
 	deadline                   time.Time

@@ -24,11 +24,11 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // manuals summary index when present (also omitted under
 // PlaybookNoRepoContextMarker). It returns "" when there is nothing to append.
 func composeInstructions(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
-	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, "", toolCatalog...)
+	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, "", "", toolCatalog...)
 	return path, err
 }
 
-func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch string, toolCatalog ...string) (string, int, error) {
+func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch, harnessInstructions string, toolCatalog ...string) (string, int, error) {
 	if rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")
 		data := []byte(strings.TrimSpace(system) + "\n")
@@ -55,6 +55,9 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 		if text := strings.TrimSpace(workerNotes); text != "" {
 			parts = append(parts, text)
 		}
+	}
+	if text := strings.TrimSpace(harnessInstructions); text != "" {
+		parts = append(parts, text)
 	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
@@ -177,11 +180,13 @@ Read ws/convention.read(name: "ws-view") only for advanced tags or state express
 			}
 		}
 	}
+	for _, part := range addenda {
+		if part = strings.TrimSpace(part); part != "" {
+			text += "\n\n" + part
+		}
+	}
 	if scratch != "" {
 		text += "\n\n" + scratch
-	}
-	for _, addendum := range addenda {
-		text += addendum
 	}
 	path := filepath.Join(dir, "instructions.md")
 	data := []byte(text + "\n")

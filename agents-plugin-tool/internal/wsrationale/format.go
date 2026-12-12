@@ -246,7 +246,43 @@ func FormatJSONBounded(res Result, maxBytes int) string {
 			return text
 		}
 	}
-	text := render(boundResult(res, maxBytes, true, render))
+	bounded := boundResult(res, maxBytes, true, render)
+	text := render(bounded)
+	if len(bounded.Threads) == 0 || len(text) > maxBytes {
+		// Optional metadata can outweigh the record payload. Build the floor
+		// from the real first record, retaining its address and scan accounting.
+		total := 0
+		for _, th := range res.Threads {
+			total += len(th.Records)
+		}
+		for _, th := range res.Threads {
+			if len(th.Records) == 0 {
+				continue
+			}
+			rec := th.Records[0]
+			rec.Paths, rec.Stems, rec.Text = nil, nil, ""
+			rec.Subject, rec.Date, rec.Provenance = "", "", nil
+			floor := Result{
+				ScannedCommits: res.ScannedCommits,
+				Truncated:      true,
+				Threads:        []Thread{{Stem: th.Stem, Records: []Record{rec}}},
+				Omitted:        []string{"record fields and metadata clipped by byte budget"},
+			}
+			if total > 1 {
+				floor.Omitted = append(floor.Omitted, fmt.Sprintf("%d record entries omitted by byte budget (including thread duplicates)", total-1))
+			}
+			// The record pointer carries ticket identity even if its duplicated
+			// thread label is too large for the remaining envelope.
+			if minimal := render(floor); len(minimal) <= maxBytes {
+				return minimal
+			}
+			floor.Threads[0].Stem = ""
+			if minimal := render(floor); len(minimal) <= maxBytes {
+				return minimal
+			}
+			break
+		}
+	}
 	if len(text) <= maxBytes {
 		return text
 	}
@@ -270,11 +306,23 @@ func boundResult(res Result, maxBytes int, jsonMode bool, render func(Result) st
 	}
 	kept := 0
 	clipped := false
+	fieldsClipped := false
+	if jsonMode {
+		for _, th := range res.Threads {
+			for _, rec := range th.Records {
+				fieldsClipped = fieldsClipped || len(rec.Paths) > maxThreadPaths || len(rec.Stems) > maxThreadPaths
+			}
+		}
+	}
 	summary := func(r Result, count int, trimmed bool) Result {
 		r.Omitted = append([]string(nil), res.Omitted...)
 		r.Truncated = res.Truncated || count > 0 || trimmed
 		if count > 0 {
 			r.Omitted = append(r.Omitted, fmt.Sprintf("%d record entries omitted by byte budget (including thread duplicates)", count))
+		}
+		if fieldsClipped {
+			r.Truncated = true
+			r.Omitted = append(r.Omitted, "record paths/stems clipped by byte budget")
 		}
 		if trimmed {
 			r.Omitted = append(r.Omitted, "record text clipped by byte budget")
@@ -286,6 +334,16 @@ func boundResult(res Result, maxBytes int, jsonMode bool, render func(Result) st
 		next.Records = nil
 		for _, rec := range th.Records {
 			trimmed := false
+			if jsonMode {
+				if len(rec.Paths) > maxThreadPaths {
+					rec.Paths = rec.Paths[:maxThreadPaths]
+					fieldsClipped = true
+				}
+				if len(rec.Stems) > maxThreadPaths {
+					rec.Stems = rec.Stems[:maxThreadPaths]
+					fieldsClipped = true
+				}
+			}
 			if jsonMode && len(rec.Text) > 4096 {
 				n := 4096 - len("…")
 				for n > 0 && !utf8.RuneStart(rec.Text[n]) {
@@ -299,6 +357,30 @@ func boundResult(res Result, maxBytes int, jsonMode bool, render func(Result) st
 			last := len(candidate.Threads) - 1
 			candidate.Threads[last].Records = append(append([]Record(nil), next.Records...), rec)
 			candidate = summary(candidate, total-kept-1, clipped || trimmed)
+			if jsonMode && kept == 0 {
+				for len(render(candidate)) > maxBytes {
+					switch {
+					case len(rec.Paths) > 0:
+						rec.Paths = rec.Paths[:len(rec.Paths)/2]
+						fieldsClipped = true
+					case len(rec.Stems) > 0:
+						rec.Stems = rec.Stems[:len(rec.Stems)/2]
+						fieldsClipped = true
+					case len(rec.Text) > 0:
+						n := len(rec.Text) / 2
+						for n > 0 && !utf8.RuneStart(rec.Text[n]) {
+							n--
+						}
+						rec.Text = rec.Text[:n]
+						trimmed = true
+					default:
+						goto fitted
+					}
+					candidate.Threads[last].Records[len(candidate.Threads[last].Records)-1] = rec
+					candidate = summary(candidate, total-kept-1, clipped || trimmed)
+				}
+			}
+		fitted:
 			if len(render(candidate)) > maxBytes {
 				continue
 			}

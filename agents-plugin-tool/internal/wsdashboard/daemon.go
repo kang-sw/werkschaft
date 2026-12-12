@@ -337,6 +337,10 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	runtimeFetchOnce sync.Once
+	runtimeFetchGate chan struct{}
+
+	fsGitMarks    fsGitMarksCache
 	fileWatchOnce sync.Once
 	fileWatches   *fileWatchHub
 
@@ -732,14 +736,16 @@ type Daemon struct {
 	// (rail_layout.go).
 	layout *railLayoutStore
 	// hireMu serializes proposal decisions, flag changes, and rail nesting.
-	hireMu     sync.Mutex
-	hireNow    func() time.Time
-	hireAfter  func(time.Duration) (<-chan time.Time, func())
-	hireRead   func() ([]HireProposal, error)
-	hireInLoop bool // guarded by hireMu
-	hireWake   chan struct{}
-	hireDone   chan struct{}
-	pollDone   chan struct{}
+	hirePendingMu sync.RWMutex // leaf lock: never acquire hireMu while held
+	hirePending   map[string][]RailHirePending
+	hireMu        sync.Mutex
+	hireNow       func() time.Time
+	hireAfter     func(time.Duration) (<-chan time.Time, func())
+	hireRead      func() ([]HireProposal, error)
+	hireInLoop    bool // guarded by hireMu
+	hireWake      chan struct{}
+	hireDone      chan struct{}
+	pollDone      chan struct{}
 	// beforeUnlock is DaemonOptions.BeforeUnlock.
 	beforeUnlock func()
 	endLog       func()

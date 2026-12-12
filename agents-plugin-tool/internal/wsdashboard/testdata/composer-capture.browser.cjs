@@ -10,29 +10,50 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     const hooks = [
       'window.captureTest = {',
       ' inlineSend, captureBlock, boundedCapture, syncMarkers, readDraft, restoreDraft, restoreHeld, savedImage,',
+      ' hasWindowCapture, returnedWindowCaptureSlots, serializeTextRefs, selectionBlock,',
+      ' protectionReady: windowCaptureProtectionReady,',
+      ' withoutProtection: function (action) { var original=windowCaptureProtectionReady; windowCaptureProtectionReady=function () { return false; }; try { return action(); } finally { windowCaptureProtectionReady=original; } },',
+      ' protectedRow: function () { return draftTransaction(false,null,rid,draftCaptureDB); },',
+      ' setImageSeq: function (n) { imgSeq = n; },',
+      ' imageState: function () { return imgs.map(function (p) { return {n:p.n,ref:p.ref,blob:!!p.blob}; }); },',
+      ' sendNow: sendMessageNow, command: function (value) { cmdSel = value; },',
+      ' queued: function () { return outbox.length; },',
+      ' textNumbers: function () { return textRefs.map(function (r) { return r.n; }); },',
+      ' textFileCount: function () { return textFiles.length; },',
       ' images: function () { return imgs.map(function (p) { return {n:p.n,name:p.name}; }); },',
+      ' addWindow: function (blob) { var result=addPreviewRegionCapture({card:"window",rect:{x:1,y:2,width:20,height:30},image:blob,raster:"ok",lineage:null,lineageState:"none",note:"private window note",context:{v:1,source:"main",hits:[1],nodes:[{id:1,parent:null,segment:"button#private-window-dom",children:[]}],partial:false,truncated:false}}); if (!result.ok) throw new Error("Window fixture Apply refused: "+result.reason); return inlineRows("capture").find(function (r) { return r.key===result.key; }); },',
       ' draftReady: function () { return draftLoaded; },',
       ' setSession: function (s) { rid = s; },',
-      ' clear: function () { holdSync=true; imgs.forEach(release); Object.keys(imgTrash).forEach(function(k){release(imgTrash[k]);}); imgs=[]; imgTrash={}; ctext.value=""; bselections=[]; imgSeq=0; holdSync=false; renderImgs(); },',
+      ' clear: function () { holdSync=true; imgs.forEach(release); Object.keys(imgTrash).forEach(function(k){release(imgTrash[k]);}); imgs=[]; imgTrash={}; ctext.value=""; bselections=[]; imgSeq=0; textRefs=[]; textFiles=[]; txtSeq=0; cmdSel=null; holdSync=false; renderImgs(); },',
       ' snapshot: function () { return {d:JSON.parse(JSON.stringify(readDraft())),images:imgs.map(savedImage)}; },',
       ' restore: function (saved) { this.clear(); holdSync=true; try {restoreDraft(saved.d,saved.images);} finally {holdSync=false;} syncMarkers(); renderImgs(); },',
       ' refSnapshot: function () { var saved=readDraft(),n=imgs[0].n; saved.refs=[{n:n,name:"saved capture",ref:"0123456789abcdef-1.png"}]; saved.lost=[]; return {d:saved,images:[]}; }',
       '};'
     ].join('\n');
-    await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/, async route => {
+    const expose = async route => {
       const response = await route.fetch();
       let body = await response.text();
       if (body.includes('  function inlineSend() {')) body=body.replace('  function inlineSend() {',hooks+'\n  function inlineSend() {');
       await route.fulfill({ response, body });
-    });
+    };
+    await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/, expose);
     await tab.goto(process.argv[2] + '/s/livesession');
     const handle = await tab.locator('iframe.sframe.on[src^="/s/livesession?"]').elementHandle();
     const page = await handle.contentFrame();
     await page.waitForFunction(() => window.captureTest && captureTest.draftReady());
+    // This leaf reuses one composer for many independent edits. Drain the real
+    // async writer before changing its closure state for the next case, as
+    // session navigation does, rather than racing earlier synthetic clears.
+    const evaluate=page.evaluate.bind(page);
+    page.evaluate=async (...args) => {
+      await evaluate(() => wsSaveSessionDraft());
+      return evaluate(...args);
+    };
+    assert.equal(await page.evaluate(() => captureTest.protectionReady()),true,'positive cases use the production protected-store gate');
     await page.evaluate(() => {
       window.ctext = document.getElementById('ctext');
       window.addCapture = (extra = {}) => {
-        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6XkAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
         return WsComposer.addPreviewRegionCapture(Object.assign({
           path:'/proj/view.html', card:'frame', rect:{x:4,y:8,width:40,height:30},
           image:new Blob([bytes],{type:'image/png'}), raster:'ok',
@@ -42,6 +63,12 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       };
       captureTest.clear();
     });
+    assert.deepEqual(await page.evaluate(async () => {
+      const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0));
+      window.capturePngBlob=new Blob([bytes],{type:'image/png'});
+      const bitmap=await createImageBitmap(capturePngBlob);
+      const size={width:bitmap.width,height:bitmap.height}; bitmap.close(); return size;
+    }),{width:1,height:1},'the PNG fixture decodes to real pixels');
     assert.deepEqual(await page.evaluate(() => {
       captureTest.setSession(''); const result=addCapture(); captureTest.setSession('livesession'); return result;
     }), {ok:false,reason:'no-session'});
@@ -155,6 +182,140 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       assert.equal(await page.evaluate(() => captureTest.images().length),0,action+' drops image');
       assert.equal(await page.locator('.wsc-capture').count(),0,action+' removes capsule');
     }
+    // Actual shared editor + production ownership/listeners, using only DataTransfer.
+    await page.evaluate(() => {
+      window.clipboardMime='application/x-wsc-capsules+json';
+      window.clipboardEvent=(field,type,dt) => {
+        const event=new ClipboardEvent(type,{clipboardData:dt,bubbles:true,cancelable:true});
+        field.wsc.editor.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      window.addWindow=() => captureTest.addWindow(new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0))],{type:'image/png'}));
+      window.clipboardNotices=[];
+      window.originalToast=WsToast.show;
+      WsToast.show=(text,opts)=>{clipboardNotices.push({text,kind:opts.kind});};
+      captureTest.clear(); ctext.value='ordinary before '; ctext.focus(); ctext.setSelectionRange(ctext.value.length,ctext.value.length);
+      window.windowRow=addWindow();
+      // Keep the original adversarial marker/plain clipboard inputs after a
+      // real gated Apply has established the capsule and its PNG ownership.
+      windowRow=ctext.wsc.upsert('capture',windowRow.key,{...windowRow.payload,
+        anchor:'[capture:private-window-marker]',plain:'private flattened window note'});
+      window.windowSource=captureTest.snapshot();
+      ctext.setSelectionRange(windowRow.start,windowRow.end);
+      window.windowCopy=new DataTransfer();
+    });
+    state=await page.evaluate(() => ({
+      prevented:clipboardEvent(ctext,'copy',windowCopy),
+      plain:windowCopy.getData('text/plain'),rich:windowCopy.getData(clipboardMime),
+      imageSame:captureTest.snapshot().images[0].blob===windowSource.images[0].blob
+    }));
+    assert.deepEqual(state,{prevented:true,plain:'[capture:window]',rich:'',imageSame:true});
+    state=await page.evaluate(() => {
+      ctext.setSelectionRange(0,ctext.value.length);
+      const dt=new DataTransfer(); dt.setData('text/plain','unchanged clipboard');
+      const prevented=clipboardEvent(ctext,'cut',dt);
+      const now=captureTest.snapshot();
+      return {prevented,text:ctext.value,rows:ctext.wsc.snapshot(),images:now.images.map(i=>i.n),
+        imageSame:now.images[0].blob===windowSource.images[0].blob,
+        source:windowSource.d,clipboard:dt.getData('text/plain'),notice:clipboardNotices.at(-1)};
+    });
+    assert(state.prevented); assert.equal(state.text,state.source.text);
+    assert.deepEqual(state.rows,state.source.capsules);
+    assert.deepEqual(state.images,[1]); assert(state.imageSame);
+    assert.equal(state.clipboard,'unchanged clipboard');
+    assert.deepEqual(state.notice,{text:'Window captures cannot be cut because their images cannot follow. The original capture was kept.',kind:'warn'});
+    // Mixed selection keeps ordinary text and other kinds rich, with corrected offsets.
+    state=await page.evaluate(() => {
+      ctext.setSelectionRange(ctext.value.length,ctext.value.length);
+      addCapture({path:'/proj/mixed.html',note:'frame remains rich'});
+      ctext.wsc.insertCapsule('mention',{anchor:'{{p2}}',plain:'mention plain',label:'p2',mention:{topic:'review',text:'sibling'}});
+      ctext.setSelectionRange(0,ctext.value.length);
+      window.mixedCopy=new DataTransfer(); clipboardEvent(ctext,'copy',mixedCopy);
+      const rich=JSON.parse(mixedCopy.getData(clipboardMime));
+      return {plain:mixedCopy.getData('text/plain'),rich,valid:WsCapsules.valid(rich.text,rich.ranges).length};
+    });
+    assert(state.plain.startsWith('ordinary before [capture:window]'));
+    assert.deepEqual(state.rich.ranges.map(r=>r.kind),['capture','mention']);
+    assert.equal(state.rich.ranges[0].payload.capture.card,'frame');
+    assert.equal(state.rich.ranges[0].payload.capture.note,'frame remains rich');
+    assert.equal(state.valid,2);
+    assert(!JSON.stringify(state).includes('private'),'neither marker nor nested metadata reaches clipboard');
+    state=await page.evaluate(() => {
+      const note=document.createElement('textarea'); document.body.appendChild(note); WsCapsules.attach(note); note.focus();
+      clipboardEvent(note,'paste',mixedCopy);
+      const rows=note.wsc.snapshot(); note.wsc.editor.remove(); note.remove();
+      return {text:note.value,rows};
+    });
+    assert(state.text.includes('[capture:window]'));
+    assert.deepEqual(state.rows.map(r=>r.kind),['capture','mention']);
+    assert.equal(state.rows[0].payload.capture.card,'frame','another editor gets only old richness');
+    // Raw incoming rich data cannot borrow an occupied image number, replace a
+    // selected capsule, or let the earlier field listener attach another PNG.
+    for (const selected of ['caret','capsule','image-marker','raw']) {
+      state=await page.evaluate(selected => {
+        captureTest.clear(); addCapture({note:'unrelated original frame'});
+        if(selected==='image-marker') ctext.value+='[Image #1]';
+        ctext.focus();
+        const row=ctext.wsc.snapshot()[0];
+        ctext.setSelectionRange(selected==='caret'?ctext.value.length:selected==='image-marker'?row.end:row.start,
+          selected==='capsule'||selected==='raw'?row.end:ctext.value.length);
+        if(selected==='raw') ctext.wsc.editor.dispatchEvent(new KeyboardEvent('keydown',{key:'V',code:'KeyV',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+        const before=captureTest.snapshot(),dt=new DataTransfer();
+        const incoming={...windowRow,start:0,end:windowRow.payload.anchor.length};
+        dt.setData(clipboardMime,JSON.stringify({text:incoming.payload.anchor,ranges:[incoming]}));
+        dt.setData('text/plain','private flattened window note');
+        if(selected!=='caret') dt.items.add(new File(['unrelated bytes'],'unrelated.png',{type:'image/png'}));
+        let forwarded=0; const count=()=>forwarded++;
+        ctext.addEventListener('paste',count);
+        const prevented=clipboardEvent(ctext,'paste',dt);
+        ctext.removeEventListener('paste',count);
+        const now=captureTest.snapshot();
+        return {prevented,forwarded,before:before.d,after:now.d,
+          images:now.images.map(i=>i.n),imageSame:now.images[0].blob===before.images[0].blob,notice:clipboardNotices.at(-1)};
+      },selected);
+      assert(state.prevented); assert.equal(state.forwarded,0,selected+' rejects before forwarding');
+      assert.deepEqual(state.after,state.before,selected+' preserves text and capsules');
+      assert.deepEqual(state.images,[1]); assert(state.imageSame,selected+' preserves unrelated PNG');
+      assert.deepEqual(state.notice,{text:'This window capture cannot be pasted with its image. Nothing was replaced.',kind:'warn'});
+    }
+    state=await page.evaluate(() => {
+      const note=document.createElement('textarea'); note.value='existing note';
+      document.body.appendChild(note); WsCapsules.attach(note); note.focus(); note.setSelectionRange(0,note.value.length);
+      const dt=new DataTransfer(),incoming={...windowRow,start:0,end:windowRow.payload.anchor.length};
+      dt.setData(clipboardMime,JSON.stringify({text:incoming.payload.anchor,ranges:[incoming]}));
+      dt.setData('text/plain','private flattened window note');
+      const prevented=clipboardEvent(note,'paste',dt),result={prevented,text:note.value,rows:note.wsc.snapshot()};
+      note.wsc.editor.remove(); note.remove(); return result;
+    });
+    assert.deepEqual(state,{prevented:true,text:'existing note',rows:[]},'another note cannot import window identity or metadata');
+    // Window delete and explicit removal retain the same ownership cleanup as frames.
+    for (const action of ['Backspace','Delete','remove']) {
+      await page.evaluate(action => {
+        captureTest.clear(); const row=addWindow(); ctext.focus();
+        const at=action==='Delete'?row.start:row.end; ctext.setSelectionRange(at,at);
+      },action);
+      if(action==='remove') await page.locator('.wsc-capture-remove').click();
+      else await tab.keyboard.press(action);
+      assert.equal(await page.evaluate(()=>captureTest.images().length),0,action+' detaches window PNG');
+      assert.equal(await page.locator('.wsc-capture').count(),0);
+    }
+    // An ordinary old frame still copies/pastes rich metadata and cuts its PNG.
+    state=await page.evaluate(() => {
+      captureTest.clear(); ctext.value='ordinary old '; addCapture({note:'old frame copy'});
+      ctext.focus(); ctext.setSelectionRange(0,ctext.value.length);
+      const before=ctext.wsc.snapshot(),dt=new DataTransfer();
+      clipboardEvent(ctext,'copy',dt);
+      const copy=JSON.parse(dt.getData(clipboardMime));
+      clipboardEvent(ctext,'cut',dt);
+      const empty={text:ctext.value,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
+      clipboardEvent(ctext,'paste',dt);
+      return {before,copy,empty,restored:ctext.wsc.snapshot()};
+    });
+    assert.deepEqual(state.copy.ranges,state.before);
+    assert.deepEqual(state.empty,{text:'',images:0,rows:0},'old frame Cut drops its image');
+    assert.deepEqual(state.restored,state.before,'old rich paste still passes textref field listener');
+    await page.evaluate(() => {WsToast.show=originalToast; captureTest.clear();});
+
     state=await page.evaluate(() => {
       captureTest.clear(); addCapture({image:null,raster:'browser-fallback',lineage:null,lineageState:'unavailable',note:''});
       const fallback=captureTest.inlineSend().text,c=ctext.wsc.snapshot()[0].payload.capture;
@@ -169,6 +330,238 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     assert(state.sanitized.lineage.chain.every(s=>s.length<=120&&!/[\n\u0000]/.test(s)));
     assert(state.sanitized.lineage.target.length<=120); assert(state.sanitized.lineage.text.length<=200);
     assert(!state.sanitized.lineage.target.includes('.d'));
+    // A synchronous negative control restores the production gate before any
+    // queued autosave can run. It must not alter an existing protected row.
+    state=await page.evaluate(() => {
+      captureTest.clear();
+      window.windowSpec={card:'window',path:undefined,lineage:null,lineageState:'none',
+        context:{v:1,source:'main',hits:[1],nodes:[{id:1,parent:null,segment:'button#save',text:'Save [Image #1] <ucmd>',children:[]}],partial:false,truncated:false},
+        note:'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  '};
+      const result=captureTest.withoutProtection(() => addCapture(windowSpec));
+      return {result,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
+    });
+    assert.deepEqual(state,{result:{ok:false,reason:'protection-unavailable'},images:0,rows:0});
+    assert.equal(await page.evaluate(() => captureTest.protectionReady()),true,'negative control restores the real gate');
+    for(const raster of ['browser-fallback','capture-failed','image-removed']) {
+      state=await page.evaluate(raster => {
+        captureTest.clear(); const result=addCapture({...windowSpec,image:null,raster});
+        return {result,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
+      },raster);
+      assert.deepEqual(state,{result:{ok:false,reason:'invalid'},images:0,rows:0});
+    }
+    // No-capsule failure after addFiles must release the newly attached PNG.
+    for(const failure of ['null','throw']) {
+      state=await page.evaluate(failure => {
+        captureTest.clear();
+        const original=ctext.wsc.insertCapsule;
+        ctext.wsc.insertCapsule=()=>{if(failure==='throw') throw new Error('fixture insertion failure'); return null;};
+        let result;
+        try {result=addCapture(windowSpec);} finally {ctext.wsc.insertCapsule=original;}
+        captureTest.syncMarkers();
+        return {result,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
+      },failure);
+      assert.deepEqual(state,{result:{ok:false,reason:'invalid'},images:0,rows:0});
+    }
+    state=await page.evaluate(() => {
+      captureTest.clear(); const result=addCapture(windowSpec);
+      const c=ctext.wsc.snapshot()[0].payload.capture,wire=captureTest.inlineSend().text;
+      return {result,c,wire};
+    });
+    assert(state.result.ok); assert.equal(state.c.path,undefined);
+    assert.equal(state.c.note,'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  ');
+    assert.equal((state.wire.match(/\[Image #1\]/g)||[]).length,1);
+    assert(!state.wire.includes('<') && !state.wire.includes('[Text #'));
+    state=await page.evaluate(async () => {
+      if (!await wsSaveSessionDraft()) throw new Error('window fixture did not commit');
+      const before=await captureTest.protectedRow(),draft=captureTest.snapshot().d;
+      if (!before || !before.active) throw new Error('missing protected fixture before negative control: '+JSON.stringify({before,draft}));
+      const refused=captureTest.withoutProtection(() => addCapture(windowSpec));
+      const restored=captureTest.protectionReady(),saved=await wsSaveSessionDraft();
+      const after=await captureTest.protectedRow();
+      if (!after || !after.active) throw new Error('missing protected fixture after negative control: '+JSON.stringify({before,after,draft,current:captureTest.snapshot().d}));
+      return {refused,restored,saved,unchanged:JSON.stringify(after)===JSON.stringify(before),
+        draftSame:JSON.stringify(captureTest.snapshot().d)===JSON.stringify(draft),images:after.active.images.length};
+    });
+    assert.deepEqual(state,{refused:{ok:false,reason:'protection-unavailable'},restored:true,saved:true,unchanged:true,draftSame:true,images:1},
+      'temporary false control cannot wipe protected state or interfere with autosave');
+    // Every command lane, including Computer Use, must leave the capture intact.
+    for(const mode of ['raw-insights','raw-alarm','raw-computer-use','selected-computer-use','inline-command','selected-other']) {
+      state=await page.evaluate(mode => {
+        captureTest.clear(); addCapture(windowSpec);
+        const command=mode.split('-').slice(1).join('-');
+        if(mode.startsWith('raw-')) ctext.value='/'+command+' '+ctext.value;
+        if(mode.startsWith('selected-')) captureTest.command({name:command,args:''});
+        if(mode==='inline-command') {ctext.setSelectionRange(0,0);ctext.wsc.insert('skill','review','review',{start:0,end:0});}
+        const before=captureTest.snapshot(),queued=captureTest.queued();
+        captureTest.sendNow();
+        const after=captureTest.snapshot();
+        captureTest.command(null);
+        return {before:before.d,after:after.d,queued,now:captureTest.queued(),images:after.images.length};
+      },mode);
+      assert.deepEqual(state.after,state.before,mode+' keeps the draft');
+      assert.equal(state.now,state.queued); assert.equal(state.images,1);
+    }
+    // A corrupt stored capture refuses a send; it keeps its note and PNG.
+    state=await page.evaluate(() => {
+      captureTest.clear(); addCapture(windowSpec);
+      const r=ctext.wsc.snapshot()[0];
+      ctext.wsc.upsert('capture',r.key,{...r.payload,capture:{...r.payload.capture,context:{v:7}}});
+      const before=captureTest.snapshot(),queued=captureTest.queued(),wire=captureTest.inlineSend();
+      captureTest.sendNow();
+      return {before:before.d,after:captureTest.snapshot().d,queued,now:captureTest.queued(),invalid:wire.invalidCapture};
+    });
+    assert(state.invalid); assert.deepEqual(state.after,state.before); assert.equal(state.now,state.queued);
+    state=await page.evaluate(() => {
+      captureTest.clear(); addCapture({...windowSpec,note:'['.repeat(12000)});
+      const before=captureTest.snapshot(),queued=captureTest.queued();
+      captureTest.sendNow();
+      return {before:before.d,after:captureTest.snapshot().d,queued,now:captureTest.queued(),files:captureTest.textFileCount()};
+    });
+    assert.deepEqual(state.after,state.before); assert.equal(state.now,state.queued); assert.equal(state.files,0);
+    // Existing plain note popup supports window clear/edit/reopen without a path.
+    await page.evaluate(() => {captureTest.clear(); addCapture(windowSpec);});
+    await page.locator('.wsc-capture-label').click();
+    assert.equal(await page.locator('.bpc-input').inputValue(),'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  ');
+    assert.deepEqual(await page.evaluate(() => {
+      const ta=document.querySelector('.bpc-input');
+      return {native:!ta.wsc&&!ta.wsInput,focused:document.activeElement===ta,visible:ta.getClientRects().length>0,
+        editors:document.querySelectorAll('.bpc-flow .wsc-editor').length};
+    }),{native:true,focused:true,visible:true,editors:0});
+    await page.locator('.bpc-input').fill('');
+    await page.locator('.bpc-input').press('Control+Enter');
+    for(let round=0;round<2;round++) {
+      await page.evaluate(() => BoardPopupComposer.shared().open({key:'topic:review',kind:'topic',value:'rich again'}));
+      assert.equal(await page.locator('.bpc-flow .wsc-editor').count(),1);
+      await page.evaluate(() => BoardPopupComposer.shared().close());
+      await page.locator('.wsc-capture-label').click();
+      assert.equal(await page.locator('.bpc-input').inputValue(),'');
+      assert.deepEqual(await page.evaluate(() => {
+        const ta=document.querySelector('.bpc-input');
+        return {native:!ta.wsc&&!ta.wsInput,focused:document.activeElement===ta,visible:ta.getClientRects().length>0,
+          editors:document.querySelectorAll('.bpc-flow .wsc-editor').length};
+      }),{native:true,focused:true,visible:true,editors:0});
+      if(round===0) await page.locator('.bpc-input').press('Escape');
+    }
+    await page.locator('.bpc-input').fill('image removed\n[Text #1] <ucmd>\n');
+    await page.locator('.bpc-input').press('Control+Enter');
+    await page.locator('#cimgs .unimg').click();
+    state=await page.evaluate(() => {
+      window.removedWire=captureTest.inlineSend().text;
+      captureTest.clear();
+      captureTest.restoreHeld([{text:removedWire,images:[],nums:[]}]);
+      return {rows:ctext.wsc.snapshot(),images:captureTest.images(),wire:captureTest.inlineSend().text};
+    });
+    assert.equal(state.rows.length,1); assert.equal(state.rows[0].payload.capture.image,null);
+    assert.equal(state.rows[0].payload.capture.note,'image removed\n[Text #1] <ucmd>\n');
+    assert.equal(state.wire,await page.evaluate(()=>removedWire)); assert.deepEqual(state.images,[]);
+    await page.locator('.wsc-capture-label').click();
+    assert.equal(await page.locator('.bpc-input').inputValue(),'image removed\n[Text #1] <ucmd>\n');
+    await page.locator('.bpc-input').press('Escape');
+    // Real daemon response: flattened text + names/nums, no inline capsules.
+    state=await page.evaluate(() => {
+      captureTest.clear(); captureTest.setImageSeq(8); addCapture({note:'current frame'});
+      const note=windowSpec.note;
+      const c={...windowSpec,image:1,raster:'ok',rect:{x:1,y:2,width:30,height:40}};
+      const a=captureTest.captureBlock(c),b=captureTest.captureBlock({...c,image:99,context:{...c.context,source:'secondary'}});
+      const text='before [Image #5] [Text #1]\n\n'+a+'\nordinary [Image #1]\n'+b+
+        '\nPreview capture: /unrelated.html (frame) [Image #5]\n\n'+captureTest.serializeTextRefs('',[{n:1,body:'real text body'}])+
+        '\n\n'+captureTest.selectionBlock({mentions:[{topic:'review',text:'selection'}],comment:'selection note',images:[]});
+      window.flattened={text,images:['return-a.png','return-b.png','ordinary.png'],nums:[1,99,5],sentAt:Date.now(),
+        mentions:[{topic:'review',text:'returned mention'}],
+        picks:[{url:'http://localhost:5173/a',selector:'#saved',text:'Saved'}],
+        consoles:[{url:'http://localhost:5173/a',lines:['saved log']}]};
+      const slots=captureTest.returnedWindowCaptureSlots(flattened).map(r=>r.imageSlots);
+      captureTest.restoreHeld([flattened]);
+      captureTest.syncMarkers();
+      return {slots,raw:ctext.value,rows:ctext.wsc.snapshot(),images:captureTest.imageState(),
+        wire:captureTest.inlineSend(),textNumbers:captureTest.textNumbers(),note};
+    });
+    assert.deepEqual(state.slots,[[0],[1]]);
+    const wins=state.rows.filter(r=>r.kind==='capture'&&r.payload.capture.card==='window');
+    assert.deepEqual(wins.map(r=>r.payload.capture.image),[10,108]);
+    assert(wins.every(r=>r.payload.capture.note===state.note));
+    assert.equal(state.rows.filter(r=>r.kind==='capture').length,3,'unrelated legacy prose stays prose');
+    assert(state.raw.includes('before [Image #14] [Text #1]'));
+    assert(state.raw.includes('ordinary [Image #10]'));
+    assert(state.raw.includes('/unrelated.html'));
+    assert.deepEqual(state.textNumbers,[1]);
+    assert.equal(state.wire.mentions.filter(m=>m.text==='returned mention').length,1);
+    assert.equal(state.wire.picks[0].selector,'#saved'); assert.deepEqual(state.wire.consoles[0].lines,['saved log']);
+    assert.equal((state.wire.text.match(/\[Image #108\]/g)||[]).length,1);
+    assert(state.rows.every(r=>state.raw.slice(r.start,r.end)===r.payload.anchor));
+    // Three interrupt entries, mixing flattened and old inline representations.
+    state=await page.evaluate(() => {
+      captureTest.clear(); captureTest.setImageSeq(98);
+      const c={...windowSpec,image:1,raster:'ok',rect:{x:1,y:2,width:30,height:40}};
+      const first={text:'first\n'+captureTest.captureBlock(c),images:['first.png'],nums:[1]};
+      const second={text:'second\n'+captureTest.captureBlock({...c,image:9}),images:['second.png'],nums:[9]};
+      const anchor='[capture:/legacy.html]';
+      const legacy={text:'third [Image #9] '+anchor+' [Image #9]',images:['third.png'],nums:[9],
+        inline:{text:'third [Image #9] '+anchor+' [Image #9]',capsules:[{start:17,end:17+anchor.length,kind:'capture',id:'legacy-return',key:'legacy-return',label:'legacy',
+          payload:{anchor,capture:{path:'/legacy.html',card:'frame',rect:{x:0,y:0,width:5,height:6},image:9,raster:'ok',lineage:null,lineageState:'unavailable',note:'legacy note'}}}]}};
+      // Derive the old anchor offset, without assuming marker digit widths.
+      legacy.inline.capsules[0].start=legacy.inline.text.indexOf(anchor);
+      legacy.inline.capsules[0].end=legacy.inline.capsules[0].start+anchor.length;
+      captureTest.restoreHeld([first,second,legacy]);
+      return {text:ctext.value,rows:ctext.wsc.snapshot(),wire:captureTest.inlineSend().text};
+    });
+    assert.equal(state.rows.length,3);
+    assert(state.rows.every(r=>state.text.slice(r.start,r.end)===r.payload.anchor),'all three capsule offsets are exact');
+    assert.deepEqual(state.rows.map(r=>r.payload.capture.image),[99,108,117]);
+    assert(state.text.includes('third [Image #117] [capture:/legacy.html] [Image #117]'));
+    // Materialized bytes use the original matching response slot, name and n.
+    state=await page.evaluate(() => {
+      captureTest.clear();
+      const c={...windowSpec,image:9,raster:'ok',rect:{x:1,y:2,width:30,height:40}};
+      const blob=capturePngBlob;
+      const text=captureTest.captureBlock(c)+'\nordinary [Image #1]';
+      captureTest.restoreHeld([{text,images:['ordinary.png','durable.png'],nums:[1,9],
+        windowCaptureImages:[{slot:0,ref:'ordinary.png',n:1,blob},{slot:1,ref:'durable.png',n:9,blob}]}]);
+      return {images:captureTest.imageState(),capture:ctext.wsc.snapshot()[0].payload.capture};
+    });
+    assert.deepEqual(state.images,[{n:1,ref:'ordinary.png',blob:false},{n:9,ref:'',blob:true}]);
+    assert.equal(state.capture.image,9);
+    for (const wrong of ['slot','ref','n']) {
+      state=await page.evaluate(wrong => {
+        captureTest.clear();
+        const c={...windowSpec,image:9,raster:'ok',rect:{x:1,y:2,width:30,height:40}},blob=capturePngBlob;
+        const saved={slot:0,ref:'matching.png',n:9,blob}; saved[wrong]=wrong==='ref'?'different.png':99;
+        captureTest.restoreHeld([{text:captureTest.captureBlock(c),images:['matching.png'],nums:[9],windowCaptureImages:[saved]}]);
+        return captureTest.imageState();
+      },wrong);
+      assert.deepEqual(state,[{n:9,ref:'matching.png',blob:false}],wrong+' cannot borrow a blob');
+    }
+    // A decisive classifier remains available before the codec / host loads.
+    state=await page.evaluate(() => {
+      captureTest.clear();
+      const c={...windowSpec,image:1,raster:'ok',rect:{x:1,y:2,width:30,height:40}},wire=captureTest.captureBlock(c);
+      const codec=window.WsCaptureSerialization; delete window.WsCaptureSerialization;
+      const before=captureTest.snapshot(),authentic=captureTest.hasWindowCapture({text:wire}),
+        degraded=captureTest.hasWindowCapture({text:wire,images:[],nums:[]}),
+        plain=captureTest.hasWindowCapture({text:'Please capture this window [Image #1]'}),
+        stored=captureTest.hasWindowCapture({capsules:[{kind:'capture',payload:{capture:{card:'window'}}}]}),
+        inline=captureTest.hasWindowCapture({inline:{capsules:[{kind:'capture',payload:{capture:{card:'window'}}}]}});
+      const missingModule=addCapture(windowSpec);
+      captureTest.withoutProtection(() => captureTest.restoreHeld([{text:wire,images:[],nums:[]}]));
+      const after=captureTest.snapshot();
+      window.WsCaptureSerialization=codec;
+      return {authentic,degraded,plain,stored,inline,missingModule,before:before.d,after:after.d};
+    });
+    assert(state.authentic&&state.degraded&&state.stored&&state.inline); assert(!state.plain);
+    assert.deepEqual(state.missingModule,{ok:false,reason:'invalid'},'missing codec refuses insertion despite an enabled storage gate');
+    assert.deepEqual(state.before,state.after,'unprotected return refuses before all mutations');
+    // Frame context is additive; image cards and invalid contexts stay legacy.
+    state=await page.evaluate(() => {
+      captureTest.clear(); addCapture({context:{...windowSpec.context,source:'frame'}});
+      const valid=captureTest.inlineSend().text,c=ctext.wsc.snapshot()[0].payload.capture;
+      return {valid,invalid:captureTest.captureBlock({...c,context:{v:7}}),image:captureTest.captureBlock({...c,card:'image'})};
+    });
+    assert(state.valid.includes('DOM: html > body > main > button#save.primary'));
+    assert(state.valid.includes('Context (JSON): '));
+    assert.equal((state.valid.match(/\[Image #1\]/g)||[]).length,1);
+    assert(!state.invalid.includes('Context (JSON):')); assert(!state.image.includes('Context (JSON):'));
+    assert.equal(await page.evaluate(() => captureTest.protectionReady()),true,'classifier negative control restores the real gate');
+    await page.evaluate(() => captureTest.clear());
     // Check the real send filter and asynchronous upload preparation.
     await tab.route('**/s/livesession/message', route => route.fulfill({json:{id:'20261211T000000.000000000Z-12345678'}}));
     await page.evaluate(() => { captureTest.clear(); addCapture(); });
@@ -187,7 +580,43 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.locator('#csend').click();
     sent=(await request).postDataJSON();
     assert.equal((sent.images||[]).length,0,'a removed capsule contributes no image to the next send');
+    // A fresh real boot with the private database unavailable must refuse
+    // Apply without mutating an empty composer. No gate override is installed.
+    const unavailable=await browser.newContext();
+    try {
+      const tab=await unavailable.newPage();
+      const unavailableErrors=[];
+      tab.on('pageerror',e=>unavailableErrors.push(e.message));
+      await tab.addInitScript(() => {
+        window.captureOpenFailures=0;
+        const open=IDBFactory.prototype.open;
+        IDBFactory.prototype.open=function (name,...args) {
+          if(name==='ws.dashboard.recovery.capture') {
+            captureOpenFailures++;
+            throw new DOMException('Protected storage disabled by fixture','SecurityError');
+          }
+          return open.call(this,name,...args);
+        };
+      });
+      await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/,expose);
+      await tab.goto(process.argv[2]+'/s/livesession');
+      const frame=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+      await frame.waitForFunction(() => window.captureTest && captureTest.draftReady());
+      const refused=await frame.evaluate(() => {
+        const blob=new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0))],{type:'image/png'});
+        const before=captureTest.snapshot(),result=WsComposer.addPreviewRegionCapture({card:'window',rect:{x:1,y:2,width:20,height:30},
+          image:blob,raster:'ok',lineage:null,lineageState:'none',note:'private unavailable',
+          context:{v:1,source:'main',hits:[],nodes:[],partial:false,truncated:false}});
+        return {failures:captureOpenFailures,ready:captureTest.protectionReady(),result,before:before.d,after:captureTest.snapshot().d,images:captureTest.images()};
+      });
+      assert(refused.failures>0,'the production boot attempted the genuinely blocked protected database');
+      assert.equal(refused.ready,false);
+      assert.deepEqual(refused.result,{ok:false,reason:'protection-unavailable'});
+      assert.equal(refused.before.text,''); assert.deepEqual(refused.before.capsules,[]);
+      assert.deepEqual(refused.after,refused.before); assert.deepEqual(refused.images,[]);
+      assert.deepEqual(unavailableErrors,[]);
+    } finally { await unavailable.close(); }
     assert.deepEqual(errors,[]);
-    console.log('PASS composer capture: inline badge, deterministic S5, capsule-owned images, removal, draft blob/ref restore, plain note popup, additive legacy DOM, sanitization, no-session');
+    console.log('PASS composer capture: inline badge, deterministic S5, capsule-owned images, removal, draft blob/ref restore, plain note popup, additive legacy DOM, sanitization, no-session, window clipboard isolation, protected Cut, old rich transfer, window wire and flattened return, command refusal, bounded context, byte/slot correlation, removed-image notes, PNG rollback, native note detach');
   } finally { await browser.close(); }
 })().catch(e=>{ console.error(e); process.exitCode=1; });

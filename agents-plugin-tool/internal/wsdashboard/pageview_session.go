@@ -204,6 +204,8 @@ type pageInputs struct {
 	WhiteboardOnlyRev int64
 	// Model and Effort are the session's configured spawn/selected values.
 	Model, Effort string
+	// HarnessInstructions is the live process's harness/model instruction status.
+	HarnessInstructions *AgentHarnessInstructionsStatus
 	// Lookup resolves the other sessions this daemon serves that the view
 	// names.
 	Lookup sessionLookup
@@ -304,6 +306,13 @@ func buildSessionView(in pageInputs) SessionView {
 	}
 	if v.WhiteboardCapable {
 		v.WhiteboardOnlyRev = in.WhiteboardOnlyRev
+	}
+	if in.HarnessInstructions != nil {
+		v.HarnessInstructions = &AgentHarnessInstructionsStatus{
+			State:        in.HarnessInstructions.State,
+			Stale:        append([]string(nil), in.HarnessInstructions.Stale...),
+			AppliedModel: in.HarnessInstructions.AppliedModel,
+		}
 	}
 	if in.Snapshot != nil {
 		v.ActivityAt = in.Snapshot.UpdatedAt

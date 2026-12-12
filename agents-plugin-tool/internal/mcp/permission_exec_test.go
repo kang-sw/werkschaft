@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
@@ -158,6 +159,35 @@ func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
 			}
 			if text, isErr = w.call("exec.shell", map[string]any{"cmd": `echo "$x"`}); !isErr {
 				t.Fatalf("a $ inside double quotes passed: %s", text)
+			}
+		})
+	}
+}
+
+func TestReadOnlyShellFormRefusalDiagnostic(t *testing.T) {
+	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"mixed", map[string]any{"cmd": "git ls-files CMD_PRIVATE_MARKER | head -n 5", "working_dir": "DIR_PRIVATE_MARKER"}, "mixed argument forms: cmd"},
+		{"empty_cmd", map[string]any{"cmd": " 	"}, "cmd must not be empty"},
+		{"empty_command", map[string]any{"command": " 	"}, "command must not be empty"},
+		{"profile_precedence", map[string]any{"cmd": "CMD_PRIVATE_MARKER", "working_dir": "DIR_PRIVATE_MARKER", "profile": "PROFILE_PRIVATE_MARKER"}, "remote execution requires write authority"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			text, failed := w.call("exec.shell", c.args)
+			if !failed || !strings.Contains(text, "exec.shell: permission denied:") || !strings.Contains(text, c.want) {
+				t.Fatalf("refusal = %v %q, want permission denial naming %q", failed, text, c.want)
+			}
+			if c.name == "mixed" && !strings.Contains(text, "working_dir to the legacy form") {
+				t.Fatalf("missing conflicting property: %s", text)
+			}
+			for _, marker := range []string{"CMD_PRIVATE_MARKER", "DIR_PRIVATE_MARKER", "PROFILE_PRIVATE_MARKER"} {
+				if strings.Contains(text, marker) {
+					t.Fatalf("refusal echoed argument value %q: %s", marker, text)
+				}
 			}
 		})
 	}
@@ -603,6 +633,88 @@ func TestWerkReadOnlyLeadFailClosedAndWorkerAllowlistParity(t *testing.T) {
 	})
 }
 
+func TestDoImmutableReadOnlyExecParity(t *testing.T) {
+	w := werkHelloEnvWorker(t)
+	run := func(code string) response {
+		return w.worker.callTool(context.Background(), doRequest(json.RawMessage("1"), "do",
+			map[string]any{"session_key": w.key, "code": code},
+			map[string]any{mcpframe.ToolCallIDMeta: "do-exec"}))
+	}
+	gitIn(t, w.root, "init")
+	gitIn(t, w.root, "commit", "--allow-empty", "-m", "fixture")
+	for _, code := range []string{
+		`return ws.exec_run({exe:"git",args:["status"]});`,
+		`return ws.exec_shell({cmd:"git log --oneline"});`,
+		`return ws.exec_list({});`,
+	} {
+		resp := run(code)
+		if responseIsError(resp) {
+			t.Fatal(doResponseText(resp))
+		}
+	}
+	for _, code := range []string{
+		`return ws.exec_run({exe:"rm",args:["pwned"]});`,
+		`return ws.exec_run({exe:"git",args:["commit","-m","x"]});`,
+		`return ws.exec_run({exe:"git",args:["status"],env:{GIT_PAGER:"evil"}});`,
+		`return ws.exec_run({exe:"git",args:["status"],profile:"remote"});`,
+		`return ws.exec_shell({cmd:"git status",shell:"bash"});`,
+		`return ws.exec_locked({cmd:"git status"});`,
+		`return ws.exec_write({exec_id:"missing",text:"x"});`,
+	} {
+		resp := run(code)
+		if !responseIsError(resp) {
+			t.Fatalf("accepted %s: %s", code, doResponseText(resp))
+		}
+	}
+	w.worker.approvalStrategy = func() string { return string(wsagent.ApprovalStrategyNativeAuto) }
+	for _, tool := range []string{"exec.run", "exec.shell"} {
+		req := doRequest(json.RawMessage("1"), tool, map[string]any{"session_key": w.key}, nil)
+		for _, resp := range []response{
+			w.worker.preDispatchCheck(context.Background(), req),
+			w.worker.callToolInternal(context.Background(), req, dispatchOptions{doInner: true, suppressPiggyback: true}),
+		} {
+			if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "native auto classification") {
+				t.Fatal(doResponseText(resp))
+			}
+		}
+	}
+	w.worker.approvalStrategy = nil
+
+	for _, live := range []bool{true, false} {
+		w.worker.fileWrites.LiveAuthority = live
+		if !live {
+			w.worker.fileWrites.Authority = wsfs.AuthorityWorkdirWrite
+		}
+		for _, tool := range []string{"exec.run", "exec.shell"} {
+			args := map[string]any{"session_key": w.key, "exe": "git", "args": []string{"status"}}
+			if tool == "exec.shell" {
+				args = map[string]any{"session_key": w.key, "cmd": "git status"}
+			}
+			req := doRequest(json.RawMessage("1"), tool, args, nil)
+			for _, resp := range []response{
+				w.worker.preDispatchCheck(context.Background(), req),
+				w.worker.callToolInternal(context.Background(), req, dispatchOptions{doInner: true, suppressPiggyback: true}),
+			} {
+				if !responseIsError(resp) {
+					t.Fatalf("live=%v %s accepted", live, tool)
+				}
+			}
+			resp := run("return ws." + tool + "(" + string(mustExecJSON(t, args)) + ");")
+			if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "0 calls") {
+				t.Fatal(doResponseText(resp))
+			}
+		}
+	}
+}
+
+func mustExecJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 func TestReadOnlyLegacyShellRefusalHint(t *testing.T) {
 	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
 	got := w.worker.permissionRefusal("exec.shell", map[string]any{"command": "pwd", "shell": "sh"})

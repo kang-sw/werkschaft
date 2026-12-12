@@ -26,8 +26,8 @@ func TestSquadLeaderI18nContracts(t *testing.T) {
 		"rail.squad.leader.title",
 		"js.rail.menu.promote_squad_leader",
 		"js.rail.layout.stars",
-	}
-	removedKeys := []string{
+		// Retain legacy translations for mixed-version consumers. The rail
+		// script contracts verify that retired favorite controls stay absent.
 		"js.rail.menu.star",
 		"js.rail.menu.unstar",
 		"js.rail.starred",
@@ -59,11 +59,6 @@ func TestSquadLeaderI18nContracts(t *testing.T) {
 				if strings.Contains(low, bad) {
 					t.Errorf("%s: key %q contains forbidden substring %q: %q", code, k, bad, v)
 				}
-			}
-		}
-		for _, k := range removedKeys {
-			if _, ok := tbl[k]; ok {
-				t.Errorf("%s: retired favorite UI key %q still present", code, k)
 			}
 		}
 	}

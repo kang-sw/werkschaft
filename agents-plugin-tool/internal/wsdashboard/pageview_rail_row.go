@@ -12,6 +12,9 @@ import (
 
 // RailRow is one session.
 type RailRow struct {
+	HireOn      bool
+	HireLock    string
+	HirePending []RailHirePending
 	// Hover is presentation-only reuse of this session's existing snapshot.
 	Hover            railHover
 	TierBundle       string

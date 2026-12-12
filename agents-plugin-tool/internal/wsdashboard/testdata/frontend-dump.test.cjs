@@ -381,7 +381,7 @@ test('result toast never claims a save it cannot know about', () => {
 });
 
 test('new frontend dump assets stay under the 40,960 byte file limit', () => {
-  for (const f of ['dashboard-frontend-capture.js', 'dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump.js', 'dashboard-lifecycle.js', 'dashboard-shell-host.js']) {
+  for (const f of ['dashboard-frontend-capture.js', 'dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump.js', 'dashboard-lifecycle.js', 'dashboard-shell-host.js', 'dashboard-shell-controls.js']) {
     assert.ok(fs.statSync(path.join(assets, f)).size < 40960, f + ' is ' + fs.statSync(path.join(assets, f)).size + ' bytes');
   }
 });

@@ -88,7 +88,11 @@ type SessionView struct {
 	// Model and Effort are the session's resolved display values for the
 	// composer footer strip.
 	Model, Effort string
-	Version       string
+	// HarnessInstructions is the live process's harness/model instruction
+	// status (current, pending, unknown); nil when no process runs or the
+	// session does not compose harness instructions.
+	HarnessInstructions *AgentHarnessInstructionsStatus
+	Version             string
 	// Lang is the page language (wsi18n); empty renders the default. LangPref
 	// is the language the browser chose in the gear menu, empty when it
 	// follows the browser. Both are set per request, never by the builders.

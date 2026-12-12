@@ -124,6 +124,7 @@ func TestCompactionDeliveryNativeAndRestart(t *testing.T) {
 		for _, persists := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/persists=%t", cause, persists), func(t *testing.T) {
 				h := newLeadHarness(t)
+				setNativeLeadCompaction(t, h)
 				reg := h.opts.Backends[BackendClaude]
 				reg.Catalog = ClaudeCatalog()
 				reg.Catalog.Compaction.PromptPersists = persists

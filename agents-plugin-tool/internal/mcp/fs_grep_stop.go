@@ -55,12 +55,14 @@ func fsScanFrontier(base, path string) string {
 	return filepath.ToSlash(filepath.Clean(rel))
 }
 
-func (o *fsWalkOptions) grepNotice(base string, respectIgnore bool) string {
+func (o *fsWalkOptions) grepNotice(base string, respectIgnore, allowGitSearch bool) string {
 	hint := "narrow path or glob"
 	if !respectIgnore {
 		hint += ", or use respect_gitignore: true"
 	}
-	hint += ", or use git.search for large Git-tracked trees"
+	if allowGitSearch {
+		hint += ", or use git.search for large Git-tracked trees"
+	}
 	return fmt.Sprintf("partial search: %s; stopped at %s; read %s, scanned %d files, visited %d entries; files past this point were not searched; %s", o.stop, fsScanFrontier(base, o.frontier), fsSize(o.bytes), o.files, o.entries, hint)
 }
 

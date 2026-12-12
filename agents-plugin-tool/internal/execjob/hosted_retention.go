@@ -3,6 +3,7 @@ package execjob
 import (
 	"cmp"
 	"container/heap"
+	"fmt"
 	"slices"
 	"unsafe"
 )
@@ -81,6 +82,14 @@ func (h *Hosted) pruneBeforeAdmit() {
 	}
 	dropped, ids, claim := h.pruneHistoryLocked()
 	h.mu.Unlock()
+	if len(dropped) > 0 {
+		// Only terminal rows were removed. Flush their proof deletions without
+		// rebuilding active lock metadata or invoking Track/Untrack.
+		h.lockMu.Lock()
+		h.syncRemoteCleanupProofs()
+		h.lockMu.Unlock()
+		h.hudChanged()
+	}
 	h.forget(dropped, ids, claim)
 }
 
@@ -217,10 +226,21 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 			heap.Push(&queue, owner)
 		}
 		old := victim.job
+		reason := ""
+		if used > h.opts.MaxResidentBytes {
+			reason = fmt.Sprintf("resident bytes %d > limit %d", used, h.opts.MaxResidentBytes)
+		}
+		if finished > h.opts.MaxHistoryJobs {
+			if reason != "" {
+				reason += "; "
+			}
+			reason += fmt.Sprintf("finished history jobs %d > limit %d", finished, h.opts.MaxHistoryJobs)
+		}
 		used -= victim.bytes
 		finished--
+		h.hudRemoveLocked(old)
 		delete(h.jobs, old.row.ID)
-		h.recordEvictedLocked(old.row.ID, old.row.Owner)
+		h.recordEvictedLocked(old.row.ID, old.row.Owner, reason)
 		if h.byHolder[old.row.HolderID] == old {
 			delete(h.byHolder, old.row.HolderID)
 		}
