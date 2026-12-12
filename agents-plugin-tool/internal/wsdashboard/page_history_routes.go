@@ -3,6 +3,7 @@
 package wsdashboard
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -95,6 +96,10 @@ const closedPageMax = 10 * wswhiteboard.ClosedCap
 // next show-more control when more remain. It is read-only and serves what
 // the session page shows, so it takes the page's own access rule.
 func (d *Daemon) handleClosedTopics(w http.ResponseWriter, r *http.Request, replyID string) {
+	tw, tr, finish := beginServerTiming(w, r, closedServerTimingNames)
+	w, r = tw, tr
+	defer finish()
+	timing := requestTiming(r)
 	query := r.URL.Query()
 	from, err := strconv.Atoi(query.Get("from"))
 	if err != nil || from < 1 {
@@ -121,17 +126,32 @@ func (d *Daemon) handleClosedTopics(w http.ResponseWriter, r *http.Request, repl
 	var html template.HTML
 	if ok {
 		lang, _ := requestLang(r)
+		started := timing.Start()
 		html, ok = src.ReadClosedTopics(s.Registration, lang, from, n)
+		timing.End("source", started, "")
 	}
 	if !ok {
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
+	started := timing.Start()
+	defer func() { timing.End("write", started, "") }()
 	raw, _ := json.Marshal(map[string]string{"html": string(wswhiteboard.ThemeFrames(html, requestTheme(r)))})
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(raw)
+	if len(raw) >= topicHistoryGzipMin && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := topicHistoryGzip.Get().(*gzip.Writer)
+		zw.Reset(w)
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
+		zw.Reset(nil)
+		topicHistoryGzip.Put(zw)
+	} else {
+		_, _ = w.Write(raw)
+	}
 }
 
 // handleBoardArchive serves /s/<reply-id>/board.zip: the session's board

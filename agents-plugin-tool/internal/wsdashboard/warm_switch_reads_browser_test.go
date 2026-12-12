@@ -18,8 +18,8 @@ import (
 )
 
 // TestWarmSwitchReadsBrowser checks in Chromium that the region updates a
-// hidden framed page held apply on its show with one scroll read phase, not
-// one per region.
+// hidden framed page held apply across tasks, without reading pane offsets
+// that belong to the conversation and board anchor controllers.
 func TestWarmSwitchReadsBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

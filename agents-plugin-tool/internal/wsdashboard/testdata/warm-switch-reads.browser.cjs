@@ -1,6 +1,6 @@
 // Run by TestWarmSwitchReadsBrowser: region messages that arrive in one frame
-// (a shown frame's stream sends every region that changed meanwhile) share one
-// scroll read phase instead of reading each scroller's offset per message.
+// (a shown frame's stream sends every region that changed meanwhile) install
+// one region per task, preserving the independently owned pane scrollers.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
@@ -76,7 +76,7 @@ const CHANGEABLE = ['convlive', 'entries', 'tree', 'ctx', 'git', 'cmds', 'sline'
     assert.equal(phase.bcol, 0, 'the anchor-owned board column offset is never read by scrollState');
     // 0e021baa4: #convo is ConvoScroll's alone, so scrollState skips it too.
     assert.equal(phase.convo, 0, 'the ConvoScroll-owned conversation pane offset is never read by scrollState');
-    assert.equal(phase.root, 1, 'the document offset is read once for ' + delivered + ' messages in one frame');
+    assert.equal(phase.root, delivered, 'each region task captures its own document offset');
     // A frame later the share has ended: the next message reads afresh.
     await f.evaluate(() => { window.phase.convo = 0; window.phase.bcol = 0; window.phase.root = 0; });
     await f.evaluate(() => {
@@ -89,7 +89,7 @@ const CHANGEABLE = ['convlive', 'entries', 'tree', 'ctx', 'git', 'cmds', 'sline'
     assert.equal(await f.evaluate(() => window.phase.convo), 0, 'a later-frame message still skips ConvoScroll-owned convo');
     assert.equal(await f.evaluate(() => window.phase.root), 1, 'a message in a later frame reads the offsets again');
     assert.deepEqual(errors, []);
-    console.log('PASS ' + delivered + ' region messages in one frame share one scroll read phase');
+    console.log('PASS ' + delivered + ' region messages install across tasks with no pane offset reads');
   } finally {
     await browser.close();
   }

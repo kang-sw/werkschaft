@@ -19,6 +19,10 @@ type historyContext struct {
 func (b *BoardDB) HistoryTopics(names []string, tail int) (*BoardDisplayProjection, uint64, []int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.historyTopicsLocked(names, tail)
+}
+
+func (b *BoardDB) historyTopicsLocked(names []string, tail int) (*BoardDisplayProjection, uint64, []int, error) {
 	gen, held := uint64(b.generation), b.heldIDsLocked()
 	if b.closed {
 		return nil, gen, held, fmt.Errorf("whiteboard board DB is closed")

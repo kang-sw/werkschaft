@@ -16,7 +16,10 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     const unit = fs.readFileSync(path.join(boardAssets, 'cards-unit.js'), 'utf8');
     const helpers = fs.readFileSync(path.join(boardAssets, 'cards.js'), 'utf8');
     // Exercise the production decoration prefix, before unrelated docking machinery.
-    const decorate = unit.slice(unit.indexOf('      var head ='), unit.indexOf('      sec.setAttribute("data-size"'));
+    const decorateStart = unit.indexOf('    var head = child(sec, "tophead"');
+    const decorateEnd = unit.indexOf('    var sizeVal = r && r.folded');
+    assert.ok(decorateStart >= 0 && decorateEnd > decorateStart, 'cards decoration prefix markers');
+    const decorate = unit.slice(decorateStart, decorateEnd);
     const child = unit.slice(unit.indexOf('  function child('), unit.indexOf('  // pinTopic'));
     const ibtn = helpers.slice(helpers.indexOf('  function ibtn('), helpers.indexOf('  function isCard('));
     await page.evaluate(({decorate, child, ibtn}) => {

@@ -426,6 +426,13 @@ const probe = () => {
       }, id);
       shellTrace.push(state);
     };
+    await shell.evaluate(() => {
+      window.__originalFrame = document.querySelector('#frames > iframe.on');
+      window.__originalWindow = window.__originalFrame.contentWindow;
+      const t = window.__originalWindow.document.getElementById('ctext');
+      t.value = 'durable shell draft';
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     let seen = false;
     for (const id of ['livepeer', 'livesession', 'livepeer', 'boardsession', 'livesession']) {
       await go(id);
@@ -441,6 +448,15 @@ const probe = () => {
           messages: await shell.evaluate(() => window.__swapMessages) }));
       }
       assert.equal(identity, seen ? undefined : 'shell-original', id + (seen ? ' loaded after the fallback' : ' swapped in place, no reload'));
+      if (!seen) {
+        assert.equal(await shell.evaluate(() => {
+          const el = document.querySelector('#frames > iframe.on');
+          return el === window.__originalFrame && el.contentWindow === window.__originalWindow;
+        }), true, 'saved draft preserves frame element and window identity');
+        if (id === 'livesession') {
+          await shell.waitForFunction(() => document.querySelector('#frames > iframe.on').contentDocument.getElementById('ctext').value === 'durable shell draft');
+        }
+      }
     }
     assert.equal(await shell.evaluate(() => window.__maxFrames), 1, 'never two session frames');
     assert.deepEqual(errors, []);

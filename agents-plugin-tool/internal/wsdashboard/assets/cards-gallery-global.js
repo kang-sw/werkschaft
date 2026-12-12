@@ -7,6 +7,10 @@
 
   var globalPanels = [], globalPresets = [], globalRev = 0, globalWritable = false;
   var globalLoaded = false, globalFetching = false, globalSseBound = false;
+  // globalRevalidate marks a memo-seeded catalog that no server snapshot has
+  // confirmed yet. It outlives session resets; only an applied server snapshot
+  // clears it (seedGlobalSnapshot never does).
+  var globalRevalidate = false;
   var globalGroupEl = null, sepSysEl = null, globalDropEmptyEl = null;
   var globalPageEls = {}, globalMounts = {}, globalKinds = {};
   var globalRemoving = Object.create(null), globalRetained = Object.create(null), globalPendingRemoteRemove = Object.create(null);
@@ -507,6 +511,7 @@
     if (typeof snap.writable === "boolean") globalWritable = snap.writable;
     else if (!globalLoaded) globalWritable = isLocalViewer();
     globalLoaded = true;
+    globalRevalidate = false;
     rememberGlobalSnapshot();
     if (stale && globalWritable === prevWritable) return;
     reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
@@ -834,20 +839,43 @@
   function canOpenCardMenu(target) { return cardMenuItems(target).length > 0; }
 
   // --- mount / unmount hooks for warm session swaps ---------------------------
+  var globalReadQueued = false;
+  // A memo-seeded catalog (cold frame load) is read after paint until a server
+  // snapshot confirms it (this read, an explicit open read, SSE or a write
+  // reply). A session reset that cancels the queued read keeps the mark, so the
+  // next warm mount queues it again; a confirmed catalog skips the read.
+  function deferGlobalPanels() {
+    if ((globalLoaded && !globalRevalidate) || globalFetching || globalReadQueued) return;
+    if (!window.wsSessionAfterPaint) { fetchGlobalPanels(); return; }
+    globalReadQueued = true;
+    window.wsSessionAfterPaint(function () {
+      globalReadQueued = false;
+      if (!globalLoaded || globalRevalidate) fetchGlobalPanels();
+    });
+  }
+  var globalLaunchReadEl = null;
   function onCardsMountGlobal(first) {
+    if (plusEl && plusEl !== globalLaunchReadEl) {
+      globalLaunchReadEl = plusEl;
+      var readOnOpen = function () { if (!globalLoaded) fetchGlobalPanels(); };
+      plusEl.addEventListener("pointerdown", readOnOpen);
+      plusEl.addEventListener("focusin", readOnOpen);
+    }
     if (!globalSseBound && typeof window !== "undefined" && window.addEventListener) {
       globalSseBound = true; window.addEventListener("ws-global-panels", onGlobalPanelsEvent);
     }
     if (first) {
       seedGlobalSnapshot();
-      fetchGlobalPanels();
+      globalRevalidate = true;
+      deferGlobalPanels();
     } else {
       reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
-      if (!globalLoaded && !globalFetching) fetchGlobalPanels();
+      deferGlobalPanels();
     }
   }
 
   function onCardsUnmountGlobal() {
+    globalReadQueued = false;
     closeCardMenu(false);
     if (galEl) galEl.classList.remove("gal-drag-global-ok");
   }

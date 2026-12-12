@@ -48,6 +48,9 @@ function setup({ answers = [], hosted = true, stored = {}, dismissStatus = 200 }
     doc: { createElement: (t) => new Element(t), addEventListener() {}, hidden: false },
     $: (id) => (id === 'convo' ? convo : id === 'qcbox' ? qcbox : id === 'r-entries' ? entries : id === 'r-convlive' ? live : null),
     region: () => null,
+    // dashboard-session-scope.js helper: these suites cover the card after
+    // admission; boot/idle/open admission is pinned by auxiliary-deferral.test.cjs.
+    sessionAuxiliaryReady: () => true,
     wsT: (k, ...a) => (a.length ? k + ':' + a.join(':') : k),
     noteWarn: (t) => calls.warn.push(t),
     setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout() {},

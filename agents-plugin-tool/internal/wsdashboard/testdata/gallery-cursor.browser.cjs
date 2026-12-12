@@ -165,8 +165,14 @@ async function heldSwap(tab, f, rid) {
       await active(f, 'session', 0);
       console.log('PASS (c) session memory and empty-session fallback width=' + width);
 
-      // (f) Force the shell's shLoadIn path while retaining its JSON memo.
-      await f.evaluate(() => { WsCards.showGlobal('g1'); window.wsCanSwapSession = () => false; });
+      // (f) Force the shell's shLoadIn path while retaining its JSON memo. The
+      // shell asks the async safe-to-swap gate first (wsPrepareSessionSwap);
+      // the sync predicate is only the older-page fallback.
+      await f.evaluate(() => {
+        WsCards.showGlobal('g1');
+        window.wsPrepareSessionSwap = () => Promise.resolve(false);
+        window.wsCanSwapSession = () => false;
+      });
       assert.equal(await tab.evaluate(() => typeof WsShell.memo('ws.gallery.global-panels', 1, 0).get('snapshot')), 'string');
       const navigated = tab.waitForEvent('framenavigated', frame => frame !== tab.mainFrame() && frame.url().includes('/s/livepeer'));
       await navigate(f, 'livepeer'); await navigated;

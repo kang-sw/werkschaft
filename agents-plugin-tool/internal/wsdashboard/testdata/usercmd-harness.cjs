@@ -246,6 +246,7 @@ function makeUcmdHarness(initialFetchImpl) {
   window.clearTimeout = fakeClearTimeout;
 
   const ctx = vm.createContext({
+    sessionAuxiliaryReady: () => true, cexecPrime() {},
     window,
     document,
     doc: document,

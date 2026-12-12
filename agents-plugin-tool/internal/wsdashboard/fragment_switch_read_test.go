@@ -1,0 +1,255 @@
+package wsdashboard
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// This source uses the real session read/build/render pipeline, with the same
+// no-board content shape DashboardSessionSource returns before board creation.
+func TestSwitchReadFreshValidation(t *testing.T) {
+	f := startPageFixture(t)
+	f.src.putPage("livesession", PageContent{})
+	src := f.d.sessionSwitchReadSource(wsdevassets.Embedded(), nil, "livesession", "en", "", nil)
+	p := f.d.cache.acquire(src.key, nil)
+	defer f.d.cache.release(src.key, p)
+	read := func() pageRender { return f.d.cache.renderSwitch(p, src, true) }
+	read()
+	before := read() // first publication has no pre-read stamp
+	generation, renders, reads := p.generation.Load(), f.d.stats.SessionRenders.Load(), f.src.readCount("livesession")
+	timing := &ServerTiming{}
+	src.timing = timing
+	after := read()
+	if after.view != before.view || p.generation.Load() != generation || f.d.stats.SessionRenders.Load() != renders {
+		t.Fatal("unchanged fresh read did not reuse publication")
+	}
+	if f.src.readCount("livesession") <= reads || !strings.Contains(timing.header(), `render;`) || !strings.Contains(timing.header(), `desc="reuse"`) {
+		t.Fatalf("reuse skipped fresh read or timing: %s", timing.header())
+	}
+	// A prior publication with different dependency inputs must not be reused,
+	// even if its stamp matches (the constructor owns the final input check).
+	mismatch := before
+	mismatch.inputs = refreshInputs{ids: []string{"different"}}
+	if got := src.render(&liveRender{prev: mismatch}); got.view == before.view {
+		t.Fatal("input mismatch reused publication")
+	}
+	// No broker wake: only the snapshot file changes, while metadata still match.
+	at := f.d.cache.broker.current()
+	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 30000,
+		Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, Reply: &wslive.Reply{Text: "changed without a broker wake"}}})
+	if f.d.cache.broker.current() != at {
+		t.Fatal("fixture unexpectedly raised a wake")
+	}
+	changed := read()
+	found := false
+	for _, region := range changed.regions {
+		found = found || strings.Contains(string(region.content()), "changed without a broker wake")
+	}
+	if changed.view == after.view || !found {
+		t.Fatal("silent snapshot change reused stale render")
+	}
+}
+func fullDocumentFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, error) {
+	a := p.resolvedAssets
+	var err error
+	if a == nil {
+		a, err = loadDashboardAssetsFor(snap)
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.resolvedAssets = a
+	doc, err := renderSessionPageDataFor(snap, p)
+	if err != nil {
+		return nil, err
+	}
+	out, err := splitFramedPage(doc)
+	if err != nil {
+		return nil, err
+	}
+	out.V, out.Kind = fragmentVersion, p.Kind
+	out.Assets.ID, out.Assets.Script, out.Assets.CSS = a.data.ID, a.data.FrameScriptFile, a.data.FrameCSSFile
+	out.Boot.RID, out.Boot.Mode = p.ReplyID, p.Mode()
+	out.Regions = make(map[string]fragmentRegion, len(p.regions))
+	for name, r := range p.regions {
+		out.Regions[name] = fragmentRegion{r.Hash, string(r.content())}
+	}
+	return json.Marshal(out)
+}
+
+func switchFlightFixture() (*pageCache, *sharedPage, pageSource) {
+	c, p, src := flightFixture()
+	src.render = func(previous *liveRender) pageRender {
+		if previous != nil {
+			return previous.prev
+		}
+		r := flightValue("switch")
+		r.view = &SessionView{ReplyID: "session"}
+		return r
+	}
+	c.renderFresh(p, src)
+	return c, p, src
+}
+
+func TestSwitchReadEligibility(t *testing.T) {
+	for _, name := range []string{"reuse", "assets", "partial", "stamp", "unknown-stamp", "wake", "inputs", "error", "absent", "panic"} {
+		t.Run(name, func(t *testing.T) {
+			c, p, src := switchFlightFixture()
+			before, generation, at := p.r, p.generation.Load(), p.at
+			stable, wantReuse := true, name == "reuse"
+			switch name {
+			case "assets":
+				snap := &wsdevassets.Snapshot{Root: &wsdevassets.Root{}}
+				if !snap.Active() {
+					t.Fatal("fixture must have active dev assets")
+				}
+				stable = !snap.Active()
+			case "partial":
+				p.fullGeneration--
+			case "stamp":
+				src.stamp = func(refreshInputs) (string, bool) { return "changed", true }
+			case "unknown-stamp":
+				src.stamp = func(refreshInputs) (string, bool) { return "", false }
+			case "wake":
+				c.broker.wake("session")
+			case "inputs":
+				// Even when all metadata match, a different fresh read cannot reuse.
+				original := src.render
+				src.render = func(previous *liveRender) pageRender {
+					if previous == nil {
+						t.Error("fixture did not reach read comparison")
+					}
+					r := original(nil)
+					r.inputs.ids = []string{"other"}
+					return r
+				}
+			case "error":
+				src.render = func(*liveRender) pageRender { return pageRender{err: errors.New("read failed")} }
+			case "absent":
+				src.render = func(*liveRender) pageRender { return pageRender{} }
+			case "panic":
+				src.render = func(*liveRender) pageRender { panic("read failed") }
+			}
+			var result pageRender
+			func() {
+				defer func() {
+					if v := recover(); v != nil && name != "panic" {
+						panic(v)
+					}
+				}()
+				result = c.renderSwitch(p, src, stable)
+			}()
+			if p.flight != nil {
+				t.Fatal("flight was stranded")
+			}
+			if name == "error" || name == "absent" || name == "panic" {
+				if p.r.view != before.view || p.generation.Load() != generation {
+					t.Fatal("failure changed publication")
+				}
+				return
+			}
+			if (result.view == before.view) != wantReuse {
+				t.Fatalf("reuse=%v want %v", result.view == before.view, wantReuse)
+			}
+			if wantReuse && (p.generation.Load() != generation || p.at != at || p.checked.IsZero()) {
+				t.Fatal("reuse changed generation/watermark")
+			}
+		})
+	}
+}
+
+func TestSwitchReadWakeDuringRead(t *testing.T) {
+	c, p, src := switchFlightFixture()
+	before, generation := p.r, p.generation.Load()
+	original := src.render
+	src.render = func(previous *liveRender) pageRender {
+		c.broker.wake("session")
+		return original(previous)
+	}
+	if got := c.renderSwitch(p, src, true); got.view != before.view {
+		t.Fatal("equal read did not reuse")
+	}
+	if p.generation.Load() != generation || c.broker.unchangedSince(p.r.deps, p.at) {
+		t.Fatal("wake during reuse swallowed")
+	}
+	sub, cancel := c.broker.subscribe()
+	defer cancel()
+	c.broker.follow(sub, p.r.deps, p.at)
+	wstestutil.WaitSignal(t, "trailing wake delivered", sub.ch)
+	src.render = original
+	c.renderSwitch(p, src, true)
+	if p.generation.Load() != generation+1 {
+		t.Fatal("pending wake did not force render")
+	}
+}
+
+func TestSwitchReadSerializesWithStreamRefresh(t *testing.T) {
+	c, p, src := switchFlightFixture()
+	entered, release, done, refreshDone, waited := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		unblock()
+		wstestutil.WaitSignal(t, "switch joined", done)
+		wstestutil.WaitSignal(t, "refresh joined", refreshDone)
+	})
+	c.onFlightWait = func() { waited <- struct{}{} }
+	blocking := src
+	blocking.render = func(previous *liveRender) pageRender { close(entered); <-release; return src.render(previous) }
+	go func() { c.renderSwitch(p, blocking, true); close(done) }()
+	wstestutil.WaitSignal(t, "switch entered", entered)
+	c.broker.wake("session")
+	go func() { c.get(p, src, true); close(refreshDone) }()
+	wstestutil.WaitSignal(t, "refresh joined flight", waited)
+	unblock()
+	wstestutil.WaitSignal(t, "refresh completed", refreshDone)
+}
+
+func TestSwitchReadEnvelopeParity(t *testing.T) {
+	f := startPageFixture(t)
+	snap := wsdevassets.Embedded()
+	for _, tc := range []struct{ name, id, query string }{
+		{"live", "livesession", ""}, {"history", "boardsession", ""}, {"compact", "livesession", "?compact=1&hide_composer=1"}, {"korean", "livesession", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/s/"+tc.id+"/fragment"+tc.query, nil)
+			if tc.name == "korean" {
+				r.Header.Set("Accept-Language", "ko")
+			}
+			page, pr, status := f.d.switchPageFor(snap, r, tc.id)
+			if tc.name == "korean" && page.Lang != "ko" {
+				t.Fatalf("language=%q", page.Lang)
+			}
+			if status != 0 || pr.assetErr != nil {
+				t.Fatalf("page status=%d error=%v", status, pr.assetErr)
+			}
+			page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, ""), pr.view)
+			// Include the capability-dependent slots and terminal skeleton explicitly.
+			page.Hosted, page.CanEditSettings, page.WhiteboardCapable = true, true, true
+			page.Terminal = "xterm.js"
+			page.Kind = frameKindFor(snap, page)
+			full, err := fullDocumentFragmentFor(snap, page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			direct, err := sessionFragmentFor(snap, page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(full, direct) {
+				t.Fatalf("direct envelope differs from full document: full=%s direct=%s", full, direct)
+			}
+		})
+	}
+}

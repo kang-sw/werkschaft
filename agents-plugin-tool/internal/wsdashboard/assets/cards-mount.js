@@ -44,12 +44,102 @@
   }
 
   // --- the module -----------------------------------------------------------------
-  function add(kind, rec) {
+  var deferredCardQueue = [], deferredCardTimer = 0, cardViewportIO = null;
+  function cancelDeferredCardWork() {
+    if (typeof cancelDecorateQueue === "function") cancelDecorateQueue();
+    deferredCardQueue = [];
+    if (deferredCardTimer) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(deferredCardTimer);
+      else clearTimeout(deferredCardTimer);
+      deferredCardTimer = 0;
+    }
+    if (cardViewportIO) {
+      try { cardViewportIO.disconnect(); } catch (e) {}
+      cardViewportIO = null;
+    }
+  }
+  function finishCard(c) {
+    if (!c || c.disposed || !c._deferredOpen) return false;
+    c._deferredOpen = false;
+    if (c.el && c.el.removeAttribute) c.el.removeAttribute("data-card-deferred");
+    if (cardViewportIO && c.el) { try { cardViewportIO.unobserve(c.el); } catch (e) {} }
+    viewRestoreCard(c);
+    c.k.open(c);
+    c.paint();
+    return true;
+  }
+  function finishInteractionTarget(target) {
+    if (!target || !target.closest) return;
+    var cardEl = target.closest(".bcard[data-card]");
+    if (cardEl) {
+      var u = unitOf(cardEl);
+      if (u && u._deferredOpen) finishCard(u);
+    }
+    var sec = target.closest("section.topic[data-topic]");
+    if (sec && typeof ensureTopicDecorated === "function") ensureTopicDecorated(sec);
+  }
+  function finishVisibleCards() {
+    if (!deferredCardQueue.length || !gal) return;
+    var pos = typeof galCursor === "object" && galCursor && galCursor.scope === "session" ? gal.cur : -1;
+    var activePage = pos >= 0 && gal.pages ? gal.pages[pos] : null;
+    var activeRefs = activePage && G.refs ? new Set(G.refs(activePage.tree)) : null;
+    if (!activeRefs || !activeRefs.size) return;
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      if (c._deferredOpen && activeRefs.has(refOf(c))) c._deferredPriority = true;
+    }
+    prioritizeDeferredCards();
+  }
+  function prioritizeDeferredCards() {
+    deferredCardQueue = deferredCardQueue.filter(function (c) { return c._deferredPriority; }).concat(
+      deferredCardQueue.filter(function (c) { return !c._deferredPriority; }));
+    scheduleDeferredCards(mountEpoch);
+  }
+  function observeDeferredCard(c) {
+    if (!c || !c.el || typeof IntersectionObserver !== "function") return;
+    if (!cardViewportIO) {
+      var epoch = mountEpoch;
+      cardViewportIO = new IntersectionObserver(function (entries) {
+        if (epoch !== mountEpoch || !opt) return;
+        for (var i = 0; i < entries.length; i++) {
+          if (!entries[i].isIntersecting) continue;
+          var u = unitOf(entries[i].target);
+          if (u && u._deferredOpen) u._deferredPriority = true;
+          else if (cardViewportIO) { try { cardViewportIO.unobserve(entries[i].target); } catch (e) {} }
+        }
+        prioritizeDeferredCards();
+      }, { rootMargin: "200px 0px" });
+    }
+    try { cardViewportIO.observe(c.el); } catch (e) {}
+  }
+  function scheduleDeferredCards(epoch) {
+    if (deferredCardTimer || !deferredCardQueue.length) return;
+    var sched = typeof requestAnimationFrame === "function" ? requestAnimationFrame : function (fn) { return setTimeout(fn, 0); };
+    deferredCardTimer = sched(function () {
+      deferredCardTimer = 0;
+      if (epoch !== mountEpoch || !opt) { deferredCardQueue = []; return; }
+      var start = cardNow(), count = 0;
+      while (deferredCardQueue.length && (count === 0 || cardNow() - start < CARD_SLICE_MS)) {
+        var c = deferredCardQueue.shift();
+        if (!c || c.disposed || !c._deferredOpen) continue;
+        finishCard(c);
+        count++;
+      }
+      if (deferredCardQueue.length) scheduleDeferredCards(epoch);
+    });
+  }
+  function add(kind, rec, deferOpen) {
     var c = new Card(kind, rec);
     c.openN = ++openN;
     if (!openTick) { openTick = {}; Promise.resolve().then(function () { openTick = null; }); }
     c.openTick = openTick;
     cards.push(c);
+    if (deferOpen) {
+      c._deferredOpen = true;
+      if (c.el && c.el.setAttribute) c.el.setAttribute("data-card-deferred", "");
+      deferredCardQueue.push(c);
+      return c;
+    }
     viewRestoreCard(c);
     c.k.open(c);
     c.paint();
@@ -182,6 +272,7 @@
     viewSnapshot();
     auditStop();
     mountEpoch++;
+    cancelDeferredCardWork();
     // Disposal is not a user close: never persist a progressively emptied
     // gallery, nor let a kind's late save write through the next session.
     opt = null;
@@ -215,8 +306,10 @@
     ["data-fpane-max", "data-files-docked", "data-explorer-max"].forEach(function (k) { doc.body.removeAttribute(k); });
     var old = cards; cards = [];
     old.forEach(function (c) {
+      var unopened = !!c._deferredOpen;
+      c._deferredOpen = false;
       c.disposed = true;
-      try { if (c.k.dispose || c.k.close) (c.k.dispose || c.k.close)(c); }
+      try { if (!unopened && (c.k.dispose || c.k.close)) (c.k.dispose || c.k.close)(c); }
       catch (e) { /* one failed kind must not retain the other session cards */ }
       finally { if (c.el.parentNode) c.el.parentNode.removeChild(c.el); }
     });
@@ -301,7 +394,22 @@
       cardsPhasedLayout = false;
       gal = G.load(raw(), function (c) { return typeof c.kind === "string" && !!kinds[c.kind]; });
       s.topics.forEach(function (r) { topics[r.n] = { name: r.n, pinned: +r.p || 0, at: +r.a || 0, bar: r.b === null ? null : +r.b || 0, folded: !!r.f, rank: r.rank, el: null }; });
-      s.cards.forEach(function (r) { add(r.kind, r); });
+      var activePage = gal && gal.pages && gal.pages[gal.cur];
+      var activeRefs = activePage && G.refs ? new Set(G.refs(activePage.tree)) : null;
+      var syncBoardCards = 0;
+      s.cards.forEach(function (r) {
+        var kind = kinds[r.kind];
+        var ref = "c:" + r.id;
+        var onActivePage = !!(activeRefs && activeRefs.has(ref));
+        var isPinned = !!(+r.pinned || (gal && G.pageOf && G.pageOf(gal, ref) >= 0));
+        var defer = false;
+        if (typeof IntersectionObserver === "function" && !kind.unpinCloses && !onActivePage) {
+          if (isPinned) defer = true;
+          else if (r.fold || syncBoardCards >= 2) defer = true;
+          else syncBoardCards++;
+        }
+        add(r.kind, r, defer);
+      });
       cvMount();
       sync();
       cvLoading = false;
@@ -329,6 +437,10 @@
       onCardsMountGlobal(first);
       board.insertBefore(toolbar, board.firstChild);
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
+      if (deferredCardQueue.length) {
+        deferredCardQueue.forEach(observeDeferredCard);
+        scheduleDeferredCards(mountEpoch);
+      }
       releaseSessionHold();
       attachBoardPreview();
       bindUnheldPill();
@@ -337,8 +449,10 @@
       if (!first) { fetchMissing(); return; }
       [board, galEl, cvPages].filter(Boolean).forEach(function (box) {
         box.addEventListener("toggle", syncHoldAll, true);
-        box.addEventListener("pointerdown", function (e) { titlePressStart(e); dragStart(e); });
+        box.addEventListener("focusin", function (e) { finishInteractionTarget(e.target); });
+        box.addEventListener("pointerdown", function (e) { finishInteractionTarget(e.target); titlePressStart(e); dragStart(e); });
         box.addEventListener("click", function (e) {
+          finishInteractionTarget(e.target);
           var pp = e.target.closest && e.target.closest(".ppin");
           if (pp && pp.parentNode && (pp.parentNode.tagName === "SUMMARY" || pp.parentNode.classList.contains("entry-panel-tools"))) {
             e.preventDefault();
