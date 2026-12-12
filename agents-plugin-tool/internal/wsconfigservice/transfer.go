@@ -429,6 +429,7 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 	if preview.Diagnostics == nil {
 		preview.Diagnostics = []TransferDiagnostic{}
 	}
+	duplicates := duplicateHarnessTransferSources(bundle)
 	for _, original := range bundle.Records {
 		r, stripped := transferCandidate(original, scope)
 		category, disposition := TransferClassification(r.Key)
@@ -437,6 +438,8 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 			row.Warnings = append(row.Warnings, "bare_stripped")
 		}
 		switch {
+		case duplicates[TransferRecordID(r)]:
+			row.Status = "conflicting_sources"
 		case disposition == "excluded":
 			row.Status = "excluded"
 		case disposition != "portable" || !c.transferRegistered(r.Key):
@@ -505,6 +508,7 @@ func jsonEqual(a, b json.RawMessage) bool {
 }
 
 func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([]TransferRecord, error) {
+	duplicates := duplicateHarnessTransferSources(bundle)
 	records := map[string]TransferRecord{}
 	for _, r := range bundle.Records {
 		records[r.ID] = r
@@ -520,6 +524,12 @@ func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([
 		r, ok := records[id]
 		if !ok {
 			return nil, ErrInvalid
+		}
+		if duplicates[TransferRecordID(r)] {
+			return nil, errors.New("conflicting_sources")
+		}
+		if strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) && r.Scope != wsconfig.ScopeGlobal {
+			return nil, ErrScope
 		}
 		_, disposition := TransferClassification(r.Key)
 		if disposition != "portable" {
@@ -709,4 +719,22 @@ func (c *Catalog) transferRegistered(key string) bool {
 	}
 	_, ok := c.rule(key)
 	return ok && !strings.HasSuffix(key, ".*")
+}
+
+// A source identity carries one value in the interchange format. Detect
+// ambiguous in-memory bundles too, rather than silently taking their last row.
+// Field merging is between an explicit source and the existing destination.
+func duplicateHarnessTransferSources(bundle TransferBundle) map[string]bool {
+	seen, duplicates := map[string]bool{}, map[string]bool{}
+	for _, r := range bundle.Records {
+		if !strings.HasPrefix(r.Key, wsconfig.HarnessInstructionsPrefix) {
+			continue
+		}
+		id := TransferRecordID(r)
+		if seen[id] {
+			duplicates[id] = true
+		}
+		seen[id] = true
+	}
+	return duplicates
 }

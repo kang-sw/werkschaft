@@ -2,6 +2,7 @@ package wsconfigservice
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"path/filepath"
 	"testing"
@@ -72,5 +73,75 @@ func TestHarnessInstructionsTransfer(t *testing.T) {
 	oldBundle, err := old.StoredTransfer(opts)
 	if err != nil || len(oldBundle.Records) != 0 || len(oldBundle.Diagnostics) != 1 || oldBundle.Diagnostics[0].Code != "unknown_key" {
 		t.Fatal(oldBundle, err)
+	}
+}
+
+func TestHarnessInstructionsTransferSourceConsistency(t *testing.T) {
+	for _, incoming := range []string{
+		`{"models":{"new":{"text":"added"}}}`,
+		`{"text":"replacement","models":{"chosen":{"disabled":true}}}`,
+	} {
+		t.Run(incoming, func(t *testing.T) {
+			c, _ := NewCatalog([]Rule{{Key: wsconfig.HarnessInstructionsPrefix + "*", Structured: true, GlobalOnly: true, Type: "object"}})
+			opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+			key := wsconfig.HarnessInstructionsKey("extension")
+			before := json.RawMessage(`{"text":"base","future":{"x":1},"models":{"chosen":{"text":"kept","future":true},"sibling":{"text":"unchanged"}}}`)
+			saveTransferConfig(t, opts, wsconfig.ScopeGlobal, wsconfig.Config{StructuredOverrides: map[string]json.RawMessage{key: before}})
+			want, err := wsconfig.MergeHarnessInstructions("extension", before, json.RawMessage(incoming))
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := transferRecord(wsconfig.ScopeGlobal, key, incoming, nil)
+			bundle := TransferBundle{Records: []TransferRecord{record}}
+			preview, err := c.PreviewTransfer(opts, wsconfig.ScopeGlobal, bundle)
+			if err != nil || !preview.Rows[0].Applicable || preview.Rows[0].Status != "changed" {
+				t.Fatal(preview, err)
+			}
+			if _, err := c.ApplyTransfer(opts, wsconfig.ScopeGlobal, bundle, []string{record.ID}, preview.Revision); err != nil {
+				t.Fatal(err)
+			}
+			after, revision, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+			if err != nil || !jsonEqual(after.StructuredOverrides[key], want) {
+				t.Fatalf("got %s want %s: %v", after.StructuredOverrides[key], want, err)
+			}
+			preview, err = c.PreviewTransfer(opts, wsconfig.ScopeGlobal, bundle)
+			if err != nil || preview.Rows[0].Status != "unchanged" {
+				t.Fatal(preview, err)
+			}
+
+			// The interchange decoder rejects duplicate source identities. Direct
+			// service callers must get the same refusal, even for disjoint fields.
+			duplicate := TransferBundle{Records: []TransferRecord{record, transferRecord(wsconfig.ScopeGlobal, key, `{"disabled":true}`, nil)}}
+			preview, err = c.PreviewTransfer(opts, wsconfig.ScopeGlobal, duplicate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range preview.Rows {
+				if row.Applicable || row.Status != "conflicting_sources" {
+					t.Fatal(row)
+				}
+			}
+			if _, err = c.ApplyTransfer(opts, wsconfig.ScopeGlobal, duplicate, []string{record.ID}, revision); err == nil || err.Error() != "conflicting_sources" {
+				t.Fatal(err)
+			}
+
+			// A project source is forbidden even when it agrees with a global
+			// source, and therefore cannot disappear through source deduplication.
+			project := record
+			project.Scope = wsconfig.ScopeProject
+			project.ID = TransferRecordID(project)
+			mixed := TransferBundle{Records: []TransferRecord{record, project}}
+			preview, err = c.PreviewTransfer(opts, wsconfig.ScopeGlobal, mixed)
+			if err != nil || preview.Rows[1].Applicable || preview.Rows[1].Status != "global_only" {
+				t.Fatal(preview, err)
+			}
+			if _, err = c.ApplyTransfer(opts, wsconfig.ScopeGlobal, mixed, []string{record.ID, project.ID}, revision); !errors.Is(err, ErrScope) {
+				t.Fatal(err)
+			}
+			final, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+			if err != nil || !jsonEqual(final.StructuredOverrides[key], want) {
+				t.Fatal("refused import changed stored data", err)
+			}
+		})
 	}
 }
