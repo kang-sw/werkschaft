@@ -144,6 +144,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			remoteError(c, "protocol", err)
 			return 1
 		}
+		sendNotice(remoteEntryFreeSpaceNotice(start.RemoteRoot, start.WarnFreeBytes, remoteAvailableBytes))
 	}
 	if start.Type == wslockremote.ControlStart {
 		if start.KeepaliveSec > 0 {

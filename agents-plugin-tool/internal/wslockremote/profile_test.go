@@ -734,3 +734,77 @@ func TestGocacheProfileJSONCompat(t *testing.T) {
 		t.Fatal("strict read accepted unknown field")
 	}
 }
+
+func TestPruneWatermarkProfileFields(t *testing.T) {
+	for _, field := range []string{"prune_min_free_bytes", "warn_free_bytes"} {
+		t.Run(field, func(t *testing.T) {
+			for _, value := range []int64{0, 1, 9223372036854775807} {
+				raw := wave2bProfileJSON(map[string]any{field: value})
+				profiles, err := ParseProfiles(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ValidateProfilesJSON(raw); err != nil {
+					t.Fatal(err)
+				}
+				got := profiles["build"].PruneMinFreeBytes
+				if field == "warn_free_bytes" {
+					got = profiles["build"].WarnFreeBytes
+				}
+				if got != value {
+					t.Fatal(got, value)
+				}
+			}
+			for _, value := range []any{-1, nil, "1", 1.5, json.Number("9223372036854775808")} {
+				assertWave2bProfileRejected(t, map[string]any{field: value})
+			}
+		})
+	}
+}
+
+func TestPruneWatermarkProfileAndControlJSONCompat(t *testing.T) {
+	for _, set := range []bool{false, true} {
+		p := Profile{Host: "build-host", RemoteRoot: "/srv/build"}
+		s := Control{Type: ControlStart, Lane: "lane"}
+		if set {
+			p.PruneMinFreeBytes, p.WarnFreeBytes = 123, 456
+			s.PruneMinFreeBytes, s.WarnFreeBytes = 123, 456
+		}
+		for _, value := range []any{p, s} {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"prune_min_free_bytes", "warn_free_bytes"} {
+				if strings.Contains(string(raw), field) != set {
+					t.Fatal(string(raw), field, set)
+				}
+			}
+			var back Control
+			if err := json.Unmarshal(raw, &back); err != nil || back.PruneMinFreeBytes != s.PruneMinFreeBytes || back.WarnFreeBytes != s.WarnFreeBytes {
+				t.Fatal(back, err)
+			}
+			var old struct {
+				Host string
+				Type string
+			}
+			if err := json.Unmarshal(raw, &old); err != nil || old.Host != p.Host && old.Type != s.Type {
+				t.Fatal(old, err)
+			}
+		}
+	}
+}
+
+func TestPruneWatermarkValidateStart(t *testing.T) {
+	for _, tc := range []struct {
+		min, warn int64
+		bad       bool
+	}{
+		{0, 0, false}, {123, 456, false}, {-1, 0, true}, {0, -1, true},
+	} {
+		s := Control{Type: ControlStart, Domain: "cbda489f-53f0-4c99-9948-e8058f5f1509", Project: "p", WorktreeKey: "key", Lane: "lane", RemoteRoot: t.TempDir(), Argv: []string{"echo"}, PruneMinFreeBytes: tc.min, WarnFreeBytes: tc.warn}
+		if err := ValidateStart(&s); (err != nil) != tc.bad {
+			t.Fatal(tc, err)
+		}
+	}
+}

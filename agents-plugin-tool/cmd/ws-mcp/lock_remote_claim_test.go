@@ -392,7 +392,7 @@ func TestPruneRemoteClaimSidecarsExcluded(t *testing.T) {
 					claimTestLock(t, path)
 				}
 			}
-			candidates, _, err := remotePruneCandidates(o)
+			candidates, _, _, err := remotePruneCandidates(o)
 			if err != nil {
 				t.Fatal(err)
 			}
