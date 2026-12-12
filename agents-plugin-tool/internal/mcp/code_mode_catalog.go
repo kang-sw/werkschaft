@@ -24,7 +24,7 @@ const codeModeBlobGuidance = "Raw text: pass multiline or backtick/${...} payloa
 
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
-const codeModeToolReferenceGuidance = "Prompt references to `ws/<ns>.<op>` or `<ns>.<op>` (for example, `ws/mailbox.send`) mean `ws.<ns>_<op>` inside `ws/do`; never call a direct `mcp__ws__*` tool unless it is explicitly listed in `tools/list`."
+const codeModeToolReferenceGuidance = "`ws/<ns>.<op>` is a prompt/reference spelling; for catalog-declared inner tools, use the exact JavaScript name shown by the catalog inside `ws/do` (for example, `ws.mailbox.send(...)`, or an explicitly advertised flattened alias such as `ws.mailbox_send(...)`). Directly advertised Tier 0 tools—including read-only `exec.*` when present—must be called as direct MCP tools outside `ws/do`; `ws/doc` visibility or schema availability alone does not prove inner callability. Other Tier 0 tools may be inner-callable when the catalog and runtime gate admit them."
 
 type codeCatalogKey struct {
 	Role                                                                               toolRole

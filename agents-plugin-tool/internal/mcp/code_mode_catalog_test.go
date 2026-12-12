@@ -8,9 +8,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -775,8 +777,54 @@ func TestCodeModeCatalogToolReferencePreamble(t *testing.T) {
 	entry, found := s.lookupSession(key)
 	block, _, _ := s.codeModeCatalog(key, entry, found)
 	preamble, _, ok := strings.Cut(block, "```ts")
-	if !ok || !strings.Contains(preamble, codeModeToolReferenceGuidance) {
+	if !ok {
 		t.Fatalf("tool reference guidance missing: %s", preamble)
+	}
+	for _, fragment := range []string{
+		"ws/<ns>.<op>",
+		"ws.mailbox.send(...)",
+		"ws.mailbox_send(...)",
+		"catalog-declared inner tools",
+		"Directly advertised Tier 0 tools",
+		"read-only `exec.*`",
+		"direct MCP tools outside `ws/do`",
+		"`ws/doc` visibility or schema availability alone does not prove inner callability",
+		"Other Tier 0 tools may be inner-callable",
+	} {
+		if !strings.Contains(preamble, fragment) {
+			t.Fatalf("preamble missing %q: %s", fragment, preamble)
+		}
+	}
+	if strings.Contains(preamble, "never call a direct") || strings.Contains(preamble, "all Tier 0") {
+		t.Fatalf("preamble overstates direct/inner boundaries: %s", preamble)
+	}
+
+	// Read-only exec is documented through the direct discovery surface, while
+	// the same tool remains unavailable as an inner ws/do call.
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	s = newCallTestServer(t.TempDir())
+	t.Cleanup(s.Close)
+	s.conversation, s.execCutover = "lead", "codex"
+	s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
+	s.fileWrites = &FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityReadOnly}
+	key, err := s.sessions.mint(s.root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, found = s.lookupSession(key)
+	inner := discoveryToolNames(s.codeModeDiscoveryTools(key, entry, found))
+	if inner["exec.shell"] {
+		t.Fatal("read-only exec.shell leaked into the inner catalog")
+	}
+	if direct := discoveryToolNames(s.callDiscoveryTools(key, entry, found)); !direct["exec.shell"] {
+		t.Fatal("read-only exec.shell disappeared from direct discovery")
+	}
+	assertDocVisibility(t, s, key, "exec.shell", true)
+	resp := runDo(t, s, key, "return ws.exec.shell({cmd:'git log'});")
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "ChildSafeWSTools") {
+		t.Fatal(doResponseText(resp))
 	}
 }
 
