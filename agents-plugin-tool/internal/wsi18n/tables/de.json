@@ -7999,7 +7999,6 @@
   "js.claude_import.trigger": "Aus Claude-Chat importieren",
   "js.claude_import.trigger.hint": "Ein Claude-Code-Protokoll automatisch komprimiert in einer neuen Sitzung fortführen",
   "js.claude_import.workspace_label": "Ziel-Arbeitsbereich",
-  "js.settings.companion.open_studio_disabled_remote": "Pakete aus entfernten Quellen werden bei Updates ersetzt. Importieren Sie ein lokales .vrm-Paket.",
   "js.lk.pool.shared": "Gemeinsame Warteschlange",
   "js.lk.pool.verified.shared": "Gemeinsamer Pool bestätigt",
   "js.lk.pool.verified": "Pool bestätigt",

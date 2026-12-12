@@ -7999,7 +7999,6 @@
   "js.claude_import.trigger": "Импорт из чата Claude",
   "js.claude_import.trigger.hint": "Продолжить запись Claude Code в новой сессии с автоматическим сжатием",
   "js.claude_import.workspace_label": "Целевая рабочая область",
-  "js.settings.companion.open_studio_disabled_remote": "Удалённые пакеты заменяются при обновлении. Импортируйте локальный .vrm-пакет.",
   "js.lk.pool.shared": "Общая очередь",
   "js.lk.pool.verified.shared": "Общий пул подтверждён",
   "js.lk.pool.verified": "Пул подтверждён",

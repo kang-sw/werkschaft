@@ -7999,7 +7999,6 @@
   "js.claude_import.trigger": "Importar desde chat de Claude",
   "js.claude_import.trigger.hint": "Continúa una transcripción de Claude Code en una nueva sesión con compactación automática",
   "js.claude_import.workspace_label": "Espacio de trabajo destino",
-  "js.settings.companion.open_studio_disabled_remote": "Los paquetes de fuentes remotas se reemplazan al actualizar. Importa un paquete .vrm local.",
   "js.lk.pool.shared": "Cola compartida",
   "js.lk.pool.verified.shared": "Grupo compartido verificado",
   "js.lk.pool.verified": "Grupo verificado",
