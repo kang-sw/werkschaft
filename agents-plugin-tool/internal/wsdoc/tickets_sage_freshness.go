@@ -312,7 +312,9 @@ func stripTicketResultSections(body string) string {
 	var fenceChar byte
 	fenceLen := 0
 	// skip is "" when keeping, "result" inside a Result section, "edition"
-	// inside a stray Edition block.
+	// inside a stray Edition block, or "blocked" inside an operational Blocked
+	// section. Blocked sections end only at the next H2 so their nested H3+
+	// stop notes are excluded without consuming a following sage round.
 	skip := ""
 	for _, line := range lines {
 		// Fences follow CommonMark, as ticketPhaseHeadingProblems does: the
@@ -336,14 +338,24 @@ func stripTicketResultSections(body string) string {
 			continue
 		}
 		if level, title, ok := sageHeading(line); ok {
-			switch {
-			case level <= 3 && skip != "":
-				skip = ""
-			case level == 4 && skip == "edition":
-				skip = ""
+			switch skip {
+			case "blocked":
+				if level <= 2 {
+					skip = ""
+				}
+			case "edition":
+					if level <= 4 {
+					skip = ""
+				}
+			case "result":
+				if level <= 3 {
+					skip = ""
+				}
 			}
 			if skip == "" {
 				switch {
+				case level == 2 && sageHeadingNamed(title, "Blocked"):
+					skip = "blocked"
 				case level == 3 && sageHeadingNamed(title, "Result"):
 					skip = "result"
 				case level == 4 && sageHeadingNamed(title, "Edition"):
@@ -351,7 +363,8 @@ func stripTicketResultSections(body string) string {
 				}
 			}
 			// A heading of level 4+ never ends a Result section; a level-4
-			// non-Edition heading ends a stray Edition block.
+			// non-Edition heading ends a stray Edition block. A Blocked
+			// section consumes all nested H3+ headings and ends at H2.
 		}
 		if skip == "" {
 			kept = append(kept, line)
