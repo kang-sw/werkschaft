@@ -76,6 +76,7 @@ func readLeverLines(t *testing.T) leverLines {
 func leverHarness(t *testing.T) (*leadHarness, *leverTimers) {
 	timers := &leverTimers{}
 	h := newLeadHarness(t)
+	setNativeLeadCompaction(t, h)
 	h.opts.Timer = timers.start
 	return h.start(), timers
 }

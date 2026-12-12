@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -605,10 +606,12 @@ func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *
 	t.Run("non-durable resume and lazy restart restore", func(t *testing.T) {
 		backend := &wsCompactBackend{}
 		r := NewRunner(Options{
-			Dir: t.TempDir(),
+			Config: nativeModeTestConfig(t, wsconfig.ItemCompactionLeadMode, BackendClaude),
+			Dir:    t.TempDir(),
 			Backends: map[string]BackendRegistration{
 				BackendClaude: {
-					Backend: backend,
+					Backend:          backend,
+					NativeCompaction: fixtureCompaction(),
 				},
 			},
 			Keys:     &spyRevisionKeyStore{},

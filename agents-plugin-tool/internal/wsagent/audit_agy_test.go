@@ -494,6 +494,7 @@ func TestAgyInferredCompactionCut(t *testing.T) {
 
 	t.Run("usage_drop", func(t *testing.T) {
 		h, f := newAgyLeadHarness(t)
+		setNativeLeadCompaction(t, h)
 		sink := &memSink{}
 		h.opts.AuditSink = sink
 		h.startAt("http://127.0.0.1:1")

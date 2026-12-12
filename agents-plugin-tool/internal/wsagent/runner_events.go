@@ -646,6 +646,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
 	cut := c.consumeCompactCut(turnErr, quiet)
+	c.settleNativeReconcile(cut, quiet)
 	c.turnSettled(turnErr, quiet, compactCommand)
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {

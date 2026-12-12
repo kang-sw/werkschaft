@@ -1075,13 +1075,16 @@ func TestStage1NativeCutSatisfiesDashboardCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitWSCompact(t, "prompt after the native cut", func() bool {
-		sends, _ := p.sent()
-		return len(sends) == 3 && strings.Contains(sends[2], "work after native cut")
+		sends, _ := b.latest().sent()
+		return b.latest() != p && len(sends) == 1 && strings.Contains(sends[0], "work after native cut")
 	})
 	_, commands := p.sent()
 	st, err := runner.Get(id)
-	if len(commands) != 0 || err != nil || st.Compactions != 1 {
-		t.Fatalf("native cut must satisfy Stage 1: commands=%v state=%+v err=%v", commands, st, err)
+	starts, _, _ := b.snapshot()
+	oldInputs, _ := p.sent()
+	newInputs, _ := b.latest().sent()
+	if len(commands) != 0 || err != nil || st.Compactions != 2 || len(starts) != 2 || len(oldInputs) != 2 || strings.Contains(newInputs[0], "Continue the work that was pending.") {
+		t.Fatalf("native cut must reconcile Stage 1 with one idle rotation: commands=%v starts=%d old=%q new=%q state=%+v err=%v", commands, len(starts), oldInputs, newInputs, st, err)
 	}
 }
 

@@ -203,6 +203,7 @@ type compactRequest struct {
 	forceRotate        bool
 	promptRefresh      bool
 	fromNativeNoShrink bool
+	nativeReconcile    bool
 	triggerPath        string
 	err                error
 	lead               *wscompact.LeadDraft
@@ -1008,7 +1009,7 @@ func (c *conv) compactIdle() bool {
 	}
 	if c.accountSlotBoundaryPending {
 		c.accountSlotBoundaryPending = false
-		if !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact_boundary") != "" {
+		if (c.compactPending == nil || !c.compactPending.nativeReconcile) && !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact_boundary") != "" {
 			if !c.rec.Lead && !c.compactResume {
 				if err := c.retireAndCommitPendingSlot(); err != nil {
 					c.setStatus(func() { c.lastErr = "account slot switch: " + err.Error() })
@@ -1094,7 +1095,7 @@ func (c *conv) compactIdle() bool {
 		if req.lead == nil {
 			_, _, hasDelta = c.ringPostCutState(req.fromNativeNoShrink)
 		}
-		if req.lead == nil && req.auto && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
+		if req.lead == nil && req.auto && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
 			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta {
 			c.compactPending = nil
 			c.compactCommand = false
@@ -1118,7 +1119,7 @@ func (c *conv) compactIdle() bool {
 				req.rotate = true
 			}
 		}
-		if req.stage1 && c.proc != nil && !pinnedAccountSwitch {
+		if req.stage1 && !req.nativeReconcile && c.proc != nil && !pinnedAccountSwitch {
 			if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(stage1CompactionPrompt()) }); err != nil {
 				if checkout, ok := releasedInput(err); ok {
 					req.err = err
@@ -2416,7 +2417,10 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			origin = wslive.CompactOriginNative
 		}
 		c.setStatus(func() { c.cmpCount++; c.cmpLast = origin })
-		if c.compactPending != nil && c.compactPending.crossing && !c.compactPending.promptRefresh {
+		reconcile := !c.compactRotated && !c.replaying && c.wsManagedCompaction()
+		if reconcile {
+			c.reconcileNativeAutoCompaction()
+		} else if c.compactPending != nil && c.compactPending.crossing && !c.compactPending.promptRefresh {
 			// Native compaction already handled the queued request's crossing.
 			c.compactPending = nil
 		}
@@ -2436,7 +2440,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.compactNoShrink++
 			c.compactHardHandled = c.compactNoShrink >= compactNoShrinkCap
 		}
-		if !c.compactRotated {
+		if !c.compactRotated && !reconcile {
 			if origin == wslive.TriggerAuto {
 				c.compactTurnRotations++
 			} else if origin == wslive.TriggerManual {
@@ -2450,7 +2454,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactPrevTokens = 0
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued, c.compactUsageFresh = false, false, false, false, false
 		c.compactWorkerBand, c.compactWorkerSteerID, c.compactWorkerSteerBand = 0, "", 0
-		if !c.compactRotated {
+		if !c.compactRotated && !reconcile {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()
 		}
@@ -2460,7 +2464,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			// cold-restart commit until endTurn -> compactIdle() (D6).
 			c.accountSlotBoundaryPending = true
 		}
-		if !c.compactRotated && !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume && !c.replaying && c.rec.PendingCompaction != nil {
+		if !c.compactRotated && !reconcile && !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume && !c.replaying && c.rec.PendingCompaction != nil {
 			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 		}
 	}

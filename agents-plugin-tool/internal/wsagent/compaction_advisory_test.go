@@ -158,7 +158,7 @@ func TestCompactionHardGuidanceFailureLeavesCrossingUnsteered(t *testing.T) {
 
 func TestCompactionHardNativeCompletionHandlesQueuedCrossing(t *testing.T) {
 	t.Parallel()
-	h := compactionHarness(t)
+	h := nativeCompactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() { c.handle(compactionUsage(90_000)) })
@@ -425,7 +425,9 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 
 	// After compaction completes, bands reset cleanly and fire again from soft in the next segment.
 	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
+	c.compactRotated = true
 	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
+	c.compactRotated = false
 	c.resetHardOverflow()
 	c.compactAwaitTurn = false
 	if c.compactWorkerBand != 0 {

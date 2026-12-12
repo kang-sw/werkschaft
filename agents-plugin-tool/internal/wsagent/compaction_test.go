@@ -285,9 +285,10 @@ func TestCompactionAutoDoesNotStartContinue(t *testing.T) {
 			var h *leadHarness
 			switch backend {
 			case BackendClaude:
-				h = compactionHarness(t)
+				h = nativeCompactionHarness(t)
 			case BackendCodex:
 				h, _ = newCodexLeadHarness(t)
+				setNativeLeadCompaction(t, h)
 				h.startAt(codexSyntheticEndpoint)
 
 			}
@@ -516,6 +517,7 @@ func TestCompactionFailureLatchesUntilExplicitRetry(t *testing.T) {
 func TestCompactionRestoreRespectsPromptDescriptor(t *testing.T) {
 	t.Parallel()
 	h := newLeadHarness(t)
+	setNativeLeadCompaction(t, h)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()
 	reg.Catalog.Compaction.PromptPersists = false
@@ -1047,6 +1049,7 @@ func TestCompactionWorkerRestoreUsesSystemPromptNotLeadManual(t *testing.T) {
 	p.PromptPersists = false
 	manual := &leadManualRender{text: "LEAD MANUAL MUST NOT APPEAR"}
 	r := NewRunner(Options{
+		Config:     nativeModeTestConfig(t, wsconfig.ItemCompactionWorkerMode, BackendClaude),
 		LeadManual: manual.render,
 		Backends:   map[string]BackendRegistration{BackendClaude: {NativeCompaction: &p}},
 	})
@@ -1321,6 +1324,7 @@ func TestCompactionAgyCommandAndPromptResponse(t *testing.T) {
 func TestCompactionAgyUsageDropAutoDetection(t *testing.T) {
 	t.Parallel()
 	h, f := newAgyLeadHarness(t)
+	setNativeLeadCompaction(t, h)
 	probe := &restoreProbe{state: "fresh"}
 	h.opts.RestoreBundle = probe.render
 	h.startAt("http://127.0.0.1:1")
