@@ -68,8 +68,9 @@ test('global catalog mount: queued once and explicit catalog fetch wins idle rac
 test('terminal restoration and closed dock fetch retain ownership guards',()=>{
  const term=read('terminal');
  assert.match(term,/wsSessionAfterPaint\(function/);
- assert.match(term,/epoch === sessionEpoch && !auxiliaryListRead/);
- assert.match(term,/if \(!current\(\)\) return;\s+auxiliaryListRead = true/);
+ assert.match(term,/sessionActive && epoch === sessionEpoch\) reconcile\(auxiliaryListRead\)/);
+ assert.match(term,/if \(!current\(\)\) return;\s+auxiliaryListRead = \{ value: v, asked: wait\.asked \}/);
+ assert.match(term,/sessionEpoch\+\+;\s+auxiliaryListRead = false;/);
  const closed=read('dashboard-board-mount');
  assert.match(closed,/var current = sessionCurrent\(\)/);
  assert.match(closed,/if \(current\(\)\) done\(frag/);
