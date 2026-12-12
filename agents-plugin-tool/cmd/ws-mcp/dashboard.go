@@ -43,6 +43,13 @@ import (
 // and, with WS_MCP_DASHBOARD_DEV_SOURCE set, for editing the page assets
 // live.
 func dashboardCommand(args []string) {
+	if code := dashboardServeCommand(args, nil); code != 0 {
+		os.Exit(code)
+	}
+}
+
+// admission runs at the same pre-lock boundary as detached desktop preflight.
+func dashboardServeCommand(args []string, admission func() bool) int {
 	totalPhase := wsstate.BeginStartupPhase()
 	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
 	port := fs.Int("port", wsdashboard.DefaultPort, "preferred loopback port; 0 lets the OS choose, and a taken port falls back to an OS-chosen one")
@@ -337,10 +344,10 @@ func dashboardCommand(args []string) {
 	if packageErr != nil {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)
 	}
-	if *preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout) {
+	if (admission != nil && !admission()) || (*preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout)) {
 		closePool()
 		closeTracker()
-		return
+		return 0
 	}
 	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
 	var trackerHookSnapshot *wsmeta.Snapshot
@@ -502,7 +509,7 @@ func dashboardCommand(args []string) {
 		closePool()
 		closeTracker()
 		fmt.Fprintln(os.Stderr, "ws-mcp dashboard: another dashboard daemon is running (it holds the lock); exiting")
-		os.Exit(3)
+		return 3
 	}
 	if err != nil {
 		closePool()
@@ -698,6 +705,7 @@ func dashboardCommand(args []string) {
 	}
 	drainCancel()
 	closeTracker()
+	return 0
 }
 
 const dashboardBackgroundDrainBudget = 10 * time.Second
