@@ -195,6 +195,13 @@ func ValidRingName(name string) bool { return ringNamePattern.MatchString(name) 
 // segment rotation covering RingHistoryCap; unpinned/external writers write
 // atomic per-entry .json files and close their handles immediately.
 func AppendRing(dir string, entries []RingEntry) error {
+	_, err := AppendRingN(dir, entries)
+	return err
+}
+
+// AppendRingN is AppendRing with the number of leading entries committed before
+// any error. Observers receive only that committed prefix, including on failure.
+func AppendRingN(dir string, entries []RingEntry) (int, error) {
 	return appendRingEntries(dir, entries)
 }
 

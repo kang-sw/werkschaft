@@ -52,14 +52,18 @@ func TestToolSummariesReachRunningFinishedAndPermissionRows(t *testing.T) {
 			}
 			c := call("mcp_ws_runtime_read", 10, 20, false)
 			c["argsPreview"] = string(raw)
-			mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, withCalls(finishedAt(1, 10, 20, 1, 0, "mcp_ws_runtime_read"), c))}, 30)
-			if got := st.Snapshot(31).Lead.ToolGap.Batches[0].CallArgs[0].ArgsPreview; got != want {
+			completion := mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, withCalls(finishedAt(1, 10, 20, 1, 0, "mcp_ws_runtime_read"), c))}, 30)
+			if len(completion.Ring) != 1 || completion.Ring[0].Kind != RingTools {
+				t.Fatalf("completion = %+v", completion.Ring)
+			}
+			if got := completion.Ring[0].Tools.Batches[0].CallArgs[0].ArgsPreview; got != want {
 				t.Fatalf("finished summary = %q, want %q", got, want)
 			}
 			res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "done"}, 40)
-			if got := res.Ring[0].Tools.Batches[0].CallArgs[0].ArgsPreview; got != want {
-				t.Fatalf("ring summary = %q, want %q", got, want)
+			if len(res.Ring) != 1 || res.Ring[0].Kind != RingReply || st.ToolGap() != nil {
+				t.Fatalf("reply duplicated completion: %+v", res.Ring)
 			}
+			assertToolEntriesRoundTrip(t, completion.Ring)
 		})
 	}
 }

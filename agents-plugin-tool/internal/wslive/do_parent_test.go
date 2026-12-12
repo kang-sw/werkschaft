@@ -9,7 +9,7 @@ import (
 func TestDoSubCallParentID(t *testing.T) {
 	st := NewState("test")
 	st.RecordDoSubCall("do-1-1", strings.Repeat("p", CallIDMaxBytes+1), "doc", "", 1, 2, false)
-	calls := st.Snapshot(2).Lead.ToolGap.Batches[0].CallArgs
+	calls := st.FlushTools()[0].Tools.Batches[0].CallArgs
 	if len(calls) != 1 || calls[0].ParentID != strings.Repeat("p", CallIDMaxBytes-1)+"…" {
 		t.Fatalf("calls: %+v", calls)
 	}

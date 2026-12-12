@@ -22,169 +22,128 @@ func finishedAt(seq int64, start, end int64, calls, failed int, tools ...string)
 	return b
 }
 
-// TestToolsRowFlushesBeforeTheNextConversationEntry pins each flush point:
-// the finished lead batches of a gap become one tools entry written just
-// before the reply, user message, or compaction that ends the gap, and a
-// gap that had no finished batch writes none.
+// TestToolsRowFlushesBeforeTheNextConversationEntry pins immediate intake
+// emission: later conversation boundaries never repeat completed tools.
 func TestToolsRowFlushesBeforeTheNextConversationEntry(t *testing.T) {
 	st := NewState(ownerKey)
 	mustApply(t, st, Event{Kind: KindTurnStart, At: 1}, 1)
 	if res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "hello"}, 2); !reflect.DeepEqual(kinds(res.Ring), []string{RingReply}) {
-		t.Fatalf("a gap with no finished batch ring = %v, want the reply alone", kinds(res.Ring))
+		t.Fatalf("empty drain = %v", kinds(res.Ring))
 	}
-
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, finishedAt(1, 100, 200, 2, 0, "Bash"), running(2, 1, 0, "Read", ""))}, 3)
-	res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "next"}, 4)
-	if !reflect.DeepEqual(kinds(res.Ring), []string{RingTools, RingReply}) {
-		t.Fatalf("reply flush ring = %v", kinds(res.Ring))
-	}
-	got := res.Ring[0].Tools
+	got := applyBatches(t, st, finishedAt(1, 100, 200, 2, 0, "Bash"), running(2, 1, 0, "Read", ""))
 	want := &ToolSummary{Calls: 2, DurationMs: 100, Tools: []ToolTally{{Name: "Bash", Calls: 2}}, Batches: []ToolBatch{{Names: []string{"Bash"}, Calls: 2, DurationMs: 100}}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("summary = %+v, want %+v", got, want)
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Tools, want) {
+		t.Fatalf("immediate summary = %+v", got)
 	}
-
-	// The gap is empty again; the running batch finishes into the next one.
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, finishedAt(2, 300, 450, 1, 1, "Read"))}, 5)
-	res = mustApply(t, st, Event{Kind: KindUser, Text: "q"}, 6)
-	if !reflect.DeepEqual(kinds(res.Ring), []string{RingTools, RingUser}) || res.Ring[0].Tools.Failed != 1 {
-		t.Fatalf("user flush ring = %+v", res.Ring)
+	if res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "next"}, 4); !reflect.DeepEqual(kinds(res.Ring), []string{RingReply}) {
+		t.Fatalf("reply ring = %v", kinds(res.Ring))
 	}
-
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, finishedAt(3, 500, 600, 1, 0, "Grep"))}, 7)
-	res = mustApply(t, st, Event{Kind: KindCompact, Phase: CompactEnd}, 8)
-	if !reflect.DeepEqual(kinds(res.Ring), []string{RingTools, RingCompact}) {
-		t.Fatalf("compact flush ring = %v", kinds(res.Ring))
+	got = applyBatches(t, st, finishedAt(2, 300, 450, 1, 1, "Read"))
+	if len(got) != 1 || got[0].Tools.Failed != 1 {
+		t.Fatalf("completion = %+v", got)
 	}
-
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, finishedAt(4, 700, 800, 1, 0, "Edit"))}, 9)
-	if res := mustApply(t, st, Event{Kind: KindCompact, Phase: CompactStart}, 10); len(res.Ring) != 0 {
-		t.Fatalf("a compaction start wrote %v", kinds(res.Ring))
+	for _, ev := range []Event{{Kind: KindUser, Text: "q"}, {Kind: KindCompact, Phase: CompactEnd}, {Kind: KindCommand, Command: "/test"}, {Kind: KindWake, Cause: "mail", Source: "sender"}} {
+		got = applyBatches(t, st, finishedAt(3+int64(st.BatchesEnded()), 500, 600, 1, 0, "Grep"))
+		if len(got) != 1 || got[0].Kind != RingTools {
+			t.Fatalf("completion = %+v", got)
+		}
+		res := mustApply(t, st, ev, 700)
+		expected := ev.Kind
+		if ev.Kind == KindWake {
+			expected = RingWake
+		}
+		if !reflect.DeepEqual(kinds(res.Ring), []string{expected}) {
+			t.Fatalf("%s drain ring = %v", ev.Kind, kinds(res.Ring))
+		}
 	}
-	res = mustApply(t, st, Event{Kind: KindTurnEnd, At: 1000}, 1000)
-	if !reflect.DeepEqual(kinds(res.Ring), []string{RingTools, RingTurn}) {
-		t.Fatalf("turn end ring = %v", kinds(res.Ring))
-	}
-	if turn := res.Ring[1]; turn.Done != 4 || turn.Tools != nil {
-		t.Fatalf("the turn line changed: %+v", turn)
-	}
-	if st.Snapshot(1000).Lead.ToolGap != nil || len(st.FlushTools()) != 0 {
-		t.Fatal("the gap outlived its flush")
+	if st.ToolGap() != nil || st.FlushTools() != nil {
+		t.Fatal("finished calls remained live or pending")
 	}
 }
 
-// TestToolsRowOrderAtTurnBoundaries pins the order around a reply that is
-// still streaming and a batch the turn end closes: tools, reply, tools the
-// close finished, turn line.
+// Completed entries leave on intake; turn end closes only remaining work,
+// ordered after the streaming reply and before the unchanged turn footer.
 func TestToolsRowOrderAtTurnBoundaries(t *testing.T) {
 	st := NewState(ownerKey)
 	mustApply(t, st, Event{Kind: KindTurnStart, At: 1000}, 1000)
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, finishedAt(1, 1100, 1200, 1, 0, "Bash"), running(2, 2, 1, "Read", ""))}, 1300)
+	if got := applyBatches(t, st, finishedAt(1, 1100, 1200, 1, 0, "Bash"), running(2, 2, 1, "Read", "")); len(got) != 1 {
+		t.Fatalf("initial = %+v", got)
+	}
 	mustApply(t, st, Event{Kind: KindReply, Text: "streaming"}, 1400)
 	res := mustApply(t, st, Event{Kind: KindTurnEnd, At: 2000}, 2000)
-	if !reflect.DeepEqual(kinds(res.Ring), []string{RingTools, RingReply, RingTools, RingTurn}) {
-		t.Fatalf("ring = %v", kinds(res.Ring))
+	if !reflect.DeepEqual(kinds(res.Ring), []string{RingReply, RingTools, RingTurn}) {
+		t.Fatalf("turn ring = %v", kinds(res.Ring))
 	}
-	closed := res.Ring[2].Tools
-	if closed.Calls != 2 || closed.Failed != 1 {
-		t.Fatalf("the batch the turn end closed = %+v, want 2 calls 1 failed", closed)
+	if closed := res.Ring[1].Tools; closed.Calls != 2 || closed.Failed != 1 {
+		t.Fatalf("closed = %+v", closed)
 	}
-
-	// turn_start flushes ahead of the reply it settles.
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, finishedAt(3, 2100, 2200, 1, 0, "Bash"))}, 2300)
+	if got := applyBatches(t, st, finishedAt(3, 2100, 2200, 1, 0, "Bash")); len(got) != 1 {
+		t.Fatalf("completion = %+v", got)
+	}
 	mustApply(t, st, Event{Kind: KindReply, Text: "left open"}, 2400)
 	res = mustApply(t, st, Event{Kind: KindTurnStart, At: 3000}, 3000)
-	if !reflect.DeepEqual(kinds(res.Ring), []string{RingTools, RingReply}) {
-		t.Fatalf("turn start ring = %v", kinds(res.Ring))
+	if !reflect.DeepEqual(kinds(res.Ring), []string{RingReply}) {
+		t.Fatalf("turn start = %v", kinds(res.Ring))
 	}
 }
 
-// TestToolsRowIsTheLeadsAndCountsEachBatchOnce pins that subagent batches
-// never enter the lead's gap, a batch repeated in later lists counts once,
-// and the open gap shows in the snapshot as it grows.
 func TestToolsRowIsTheLeadsAndCountsEachBatchOnce(t *testing.T) {
 	st := NewState(ownerKey)
-	mustApply(t, st, Event{Kind: KindAgent, AgentID: "sub", Status: StatusRunning, Batches: batchesJSON(t, finished(1, 9, 0, "Grep"))}, 10)
+	res := mustApply(t, st, Event{Kind: KindAgent, AgentID: "sub", Status: StatusRunning, Batches: batchesJSON(t, finished(1, 9, 0, "Grep"))}, 10)
 	mustApply(t, st, Event{Kind: KindAgent, AgentID: "sub", Status: StatusDone}, 11)
-	if st.Snapshot(12).Lead.ToolGap != nil {
-		t.Fatal("a subagent's batch entered the lead's gap")
+	if len(res.Ring) != 0 || st.ToolGap() != nil {
+		t.Fatal("subagent entered lead stream")
 	}
-
 	b1 := finishedAt(1, 100, 200, 1, 0, "Bash")
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, b1)}, 20)
-	if gap := st.Snapshot(21).Lead.ToolGap; gap == nil || gap.Calls != 1 {
-		t.Fatalf("gap after one batch = %+v", gap)
+	first := applyBatches(t, st, b1)
+	second := applyBatches(t, st, b1, finishedAt(2, 250, 400, 3, 0, "Bash"))
+	if len(first) != 1 || first[0].Tools.Calls != 1 || len(second) != 1 || second[0].Tools.Calls != 3 || second[0].Tools.DurationMs != 150 {
+		t.Fatalf("entries = %+v / %+v", first, second)
 	}
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, b1, finishedAt(2, 250, 400, 3, 0, "Bash"))}, 30)
-	gap := st.Snapshot(31).Lead.ToolGap
-	if gap == nil || gap.Calls != 4 || gap.DurationMs != 300 || len(gap.Batches) != 2 || gap.Tools[0] != (ToolTally{Name: "Bash", Calls: 4}) {
-		t.Fatalf("gap after a repeated list = %+v", gap)
-	}
-	// The snapshot copy is the caller's: reading it never empties the gap.
-	gap.Calls = 99
-	if st.Snapshot(32).Lead.ToolGap.Calls != 4 {
-		t.Fatal("the snapshot shares the gap's state")
-	}
-	res := mustApply(t, st, Event{Kind: KindUser, Text: "x"}, 40)
-	if res.Ring[0].Tools.Calls != 4 {
-		t.Fatalf("flushed %+v", res.Ring[0].Tools)
+	if st.Snapshot(31).Lead.Done != 4 || st.ToolGap() != nil || st.FlushTools() != nil {
+		t.Fatal("completed counts or drain incorrect")
 	}
 }
 
-// TestToolsRowCountsCallsPerTool pins the attribution a distinct-name batch
-// allows: all calls to the one tool of a single-tool batch, one call each
-// plus an unattributed remainder otherwise, most calls first.
+// Count-only historical adapters still use distinct-name attribution.
 func TestToolsRowCountsCallsPerTool(t *testing.T) {
 	st := NewState(ownerKey)
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t,
-		finishedAt(1, 100, 110, 4, 0, "Bash"),
-		finishedAt(2, 110, 120, 5, 1, "Read", "Bash"),
-		finishedAt(3, 120, 130, 2, 0),
-	)}, 40)
-	got := st.Snapshot(41).Lead.ToolGap
-	want := &ToolSummary{
-		Calls: 11, Failed: 1, DurationMs: 30,
-		Tools:      []ToolTally{{Name: "Bash", Calls: 5}, {Name: "Read", Calls: 1}},
-		OtherCalls: 5,
-		Batches: []ToolBatch{
-			{Names: []string{"Bash"}, Calls: 4, DurationMs: 10},
-			{Names: []string{"Read", "Bash"}, Calls: 5, Failed: 1, DurationMs: 10},
-			{Calls: 2, DurationMs: 10},
-		},
+	got := applyBatches(t, st, finishedAt(1, 100, 110, 4, 0, "Bash"), finishedAt(2, 110, 120, 5, 1, "Read", "Bash"), finishedAt(3, 120, 130, 2, 0))
+	want := []*ToolSummary{
+		{Calls: 4, DurationMs: 10, Tools: []ToolTally{{Name: "Bash", Calls: 4}}, Batches: []ToolBatch{{Names: []string{"Bash"}, Calls: 4, DurationMs: 10}}},
+		{Calls: 5, Failed: 1, DurationMs: 10, Tools: []ToolTally{{Name: "Bash", Calls: 1}, {Name: "Read", Calls: 1}}, OtherCalls: 3, Batches: []ToolBatch{{Names: []string{"Read", "Bash"}, Calls: 5, Failed: 1, DurationMs: 10}}},
+		{Calls: 2, DurationMs: 10, OtherCalls: 2, Batches: []ToolBatch{{Calls: 2, DurationMs: 10}}},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("summary = %+v\nwant     %+v", got, want)
+	if len(got) != len(want) {
+		t.Fatalf("entries = %d", len(got))
 	}
-	total := got.OtherCalls
-	for _, tl := range got.Tools {
-		total += tl.Calls
-	}
-	if total != got.Calls {
-		t.Fatalf("tallies sum to %d, calls %d", total, got.Calls)
+	for i, e := range got {
+		if !reflect.DeepEqual(e.Tools, want[i]) {
+			t.Fatalf("entry %d = %+v; want %+v", i, e.Tools, want[i])
+		}
+		total := e.Tools.OtherCalls
+		for _, tl := range e.Tools.Tools {
+			total += tl.Calls
+		}
+		if total != e.Tools.Calls {
+			t.Fatalf("tallies = %d; calls = %d", total, e.Tools.Calls)
+		}
 	}
 }
 
-// TestToolsRowIsBounded pins the caps: tool kinds past ToolSummaryKinds fold
-// into the unattributed count, batches past ToolSummaryBatches are only
-// counted, and the call total stays exact.
+// The shared historical-summary builder remains bounded even though State
+// now emits one completion at a time.
 func TestToolsRowIsBounded(t *testing.T) {
 	st := NewState(ownerKey)
-	total := 0
+	var g toolGap
 	for i := 1; i <= ToolSummaryBatches+10; i++ {
-		var batches []map[string]any
-		batches = append(batches, finishedAt(int64(i), int64(i)*10, int64(i)*10+5, 1, 0, fmt.Sprintf("tool-%d", i)))
-		total++
-		mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, batches...)}, int64(i)*10)
+		b := finishedAt(int64(i), int64(i)*10, int64(i)*10+5, 1, 0, fmt.Sprintf("tool-%d", i))
+		g.add(st.normalizeBatches(batchesJSON(t, b))[0])
 	}
-	gap := st.Snapshot(1_000).Lead.ToolGap
-	if len(gap.Tools) != ToolSummaryKinds || len(gap.Batches) != ToolSummaryBatches || gap.BatchesOmitted != 10 {
-		t.Fatalf("tools %d batches %d omitted %d", len(gap.Tools), len(gap.Batches), gap.BatchesOmitted)
-	}
-	if gap.Calls != total || gap.OtherCalls != total-ToolSummaryKinds {
-		t.Fatalf("calls %d other %d, want %d and %d", gap.Calls, gap.OtherCalls, total, total-ToolSummaryKinds)
-	}
-	if st.gap.counts == nil || len(st.gap.counts) > ToolSummaryKinds {
-		t.Fatalf("the accumulator holds %d kinds", len(st.gap.counts))
+	gap := g.summary()
+	total := ToolSummaryBatches + 10
+	if len(gap.Tools) != ToolSummaryKinds || len(gap.Batches) != ToolSummaryBatches || gap.BatchesOmitted != 10 || gap.Calls != total || gap.OtherCalls != total-ToolSummaryKinds || len(g.counts) > ToolSummaryKinds {
+		t.Fatalf("bounded summary = %+v", gap)
 	}
 }
 
@@ -213,50 +172,58 @@ func call(name string, start, end int64, failed bool) map[string]any {
 // TestToolsRowIsExactWithPerCallData pins the exact path: a batch carrying
 // its calls credits each call to its own tool (overall and per batch, in
 // call order), keeps its duration and failed count, and its request's
-// tokens add to the gap's totals. A batch without calls beside it still
+// tokens add across its entries. A batch without calls beside it still
 // takes the approximate path.
 func TestToolsRowIsExactWithPerCallData(t *testing.T) {
 	st := NewState(ownerKey)
-	b1 := withCalls(finishedAt(1, 100, 1300, 4, 1, "Read", "Bash"),
-		call("Read", 110, 200, false), call("Bash", 110, 1300, true), call("Read", 120, 210, false), call("Read", 130, 220, false))
-	b1["usage"] = map[string]any{"input": 12, "output": 340, "cacheRead": 45_000, "cacheWrite": 1_200}
+	b1 := withCalls(finishedAt(1, 100, 1300, 4, 1, "Read", "Bash"), call("Read", 110, 200, false), call("Bash", 110, 1300, true), call("Read", 120, 210, false), call("Read", 130, 220, false))
+	b1["usage"] = TokenUsage{Input: 12, Output: 340, CacheRead: 45000, CacheWrite: 1200}
 	b2 := withCalls(finishedAt(2, 1400, 1500, 1, 0, "Grep"), call("Grep", 1400, 1500, false))
-	b2["usage"] = map[string]any{"input": 3, "output": 60, "cacheRead": 46_000}
-	b3 := finishedAt(3, 1600, 1700, 3, 0, "Edit", "Bash") // an older adapter's batch: no calls, no usage
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, b1, b2, b3)}, 2000)
-
-	got := st.Snapshot(2001).Lead.ToolGap
-	want := &ToolSummary{
-		Calls: 8, Failed: 1, DurationMs: 1600,
-		Tools:      []ToolTally{{Name: "Read", Calls: 3}, {Name: "Bash", Calls: 2}, {Name: "Edit", Calls: 1}, {Name: "Grep", Calls: 1}},
-		OtherCalls: 1,
-		Batches: []ToolBatch{
-			{Names: []string{"Read", "Bash"}, Tools: []ToolTally{{Name: "Read", Calls: 3}, {Name: "Bash", Calls: 1}}, Calls: 4, Failed: 1, DurationMs: 1200,
-				Usage: &TokenUsage{Input: 12, Output: 340, CacheRead: 45_000, CacheWrite: 1_200}},
-			{Names: []string{"Grep"}, Tools: []ToolTally{{Name: "Grep", Calls: 1}}, Calls: 1, DurationMs: 100, Usage: &TokenUsage{Input: 3, Output: 60, CacheRead: 46_000}},
-			{Names: []string{"Edit", "Bash"}, Calls: 3, DurationMs: 100},
-		},
-		Usage: &TokenUsage{Input: 15, Output: 400, CacheRead: 91_000, CacheWrite: 1_200},
+	b2["usage"] = TokenUsage{Input: 3, Output: 60, CacheRead: 46000}
+	entries := applyBatches(t, st, b1, b2, finishedAt(3, 1600, 1700, 3, 0, "Edit", "Bash"))
+	if len(entries) != 6 {
+		t.Fatalf("entries = %d", len(entries))
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("summary = %+v\nwant      %+v", got, want)
+	names := []string{"Read", "Read", "Read", "Bash", "Grep"}
+	durations := []int64{90, 90, 90, 1190, 100}
+	var usage TokenUsage
+	for i, e := range entries {
+		s := e.Tools
+		if i < 5 && (s.Calls != 1 || s.DurationMs != durations[i] || !reflect.DeepEqual(s.Tools, []ToolTally{{Name: names[i], Calls: 1}}) || !reflect.DeepEqual(s.Batches[0].Tools, s.Tools) || s.Batches[0].DurationMs != durations[i]) {
+			t.Fatalf("call %d = %+v", i, s)
+		}
+		if (i == 3 && s.Failed != 1) || (i != 3 && s.Failed != 0) {
+			t.Fatalf("failure %d = %+v", i, s)
+		}
+		if s.Usage != nil {
+			usage.add(*s.Usage)
+		}
+		if (i == 0 || i == 4) != (s.Usage != nil) {
+			t.Fatalf("usage placement %d = %+v", i, s.Usage)
+		}
 	}
-	// The ring entry is the same summary, and it round-trips through a file.
-	res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "done"}, 2100)
-	if !reflect.DeepEqual(res.Ring[0].Tools, want) {
-		t.Fatalf("ring summary = %+v", res.Ring[0].Tools)
+	if last := entries[5].Tools; last.Calls != 3 || last.OtherCalls != 1 || last.DurationMs != 100 || !reflect.DeepEqual(last.Batches[0].Names, []string{"Edit", "Bash"}) {
+		t.Fatalf("legacy = %+v", last)
+	}
+	if usage != (TokenUsage{Input: 15, Output: 400, CacheRead: 91000, CacheWrite: 1200}) {
+		t.Fatalf("usage = %+v", usage)
 	}
 	dir := t.TempDir()
-	if err := AppendRing(dir, res.Ring[:1]); err != nil {
+	if err := AppendRing(dir, entries); err != nil {
 		t.Fatal(err)
 	}
-	if recs, err := ReadRing(dir); err != nil || !reflect.DeepEqual(recs[0].Tools, want) {
-		t.Fatalf("read back %+v err %v", recs, err)
+	records, err := ReadRing(dir)
+	if err != nil || len(records) != len(entries) {
+		t.Fatalf("round trip = %d,%v", len(records), err)
 	}
-	// The snapshot's batch list never carries the per-call data.
+	for i, r := range records {
+		if !reflect.DeepEqual(r.RingEntry, entries[i]) {
+			t.Fatalf("round trip entry %d", i)
+		}
+	}
 	raw, err := json.Marshal(st.Snapshot(2200))
 	if err != nil || strings.Contains(string(raw), `"calls"`) || strings.Contains(string(raw), "cacheRead") {
-		t.Fatalf("snapshot carries per-call data: %s", raw)
+		t.Fatalf("snapshot leaks finished calls/usage: %s", raw)
 	}
 }
 
@@ -268,42 +235,51 @@ func TestToolsRowIsExactWithPerCallData(t *testing.T) {
 // sends no args) gets no CallArgs, so it renders as before.
 func TestCallArgsReachTheRingEntry(t *testing.T) {
 	st := NewState(ownerKey)
-	withArgs := func(c map[string]any, args string) map[string]any {
-		c["argsPreview"] = args
-		return c
+	c1 := call("Read", 100, 150, false)
+	c1["argsPreview"] = "file_path: /a.go"
+	c2 := call("Read", 100, 160, false)
+	c3 := call("Bash", 100, 200, false)
+	c3["argsPreview"] = "command: echo " + ownerKey + " \n  " + strings.Repeat("y", ArgsPreviewCap)
+	entries := applyBatches(t, st, withCalls(finishedAt(1, 100, 200, 3, 0, "Read", "Bash"), c1, c2, c3), withCalls(finishedAt(2, 300, 400, 1, 0, "Grep"), call("Grep", 300, 400, false)))
+	if len(entries) != 4 {
+		t.Fatalf("entries = %d", len(entries))
 	}
-	long := strings.Repeat("y", ArgsPreviewCap)
-	b1 := withCalls(finishedAt(1, 100, 200, 3, 0, "Read", "Bash"),
-		withArgs(call("Read", 100, 150, false), "file_path: /a.go"),
-		call("Read", 100, 160, false),
-		withArgs(call("Bash", 100, 200, false), "command: echo "+ownerKey+" \n  "+long))
-	b2 := withCalls(finishedAt(2, 300, 400, 1, 0, "Grep"), call("Grep", 300, 400, false))
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, b1, b2)}, 500)
-	res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "done"}, 600)
-	if len(res.Ring) != 2 || res.Ring[0].Kind != RingTools {
-		t.Fatalf("ring = %+v", res.Ring)
+	if args := entries[0].Tools.Batches[0].CallArgs; !reflect.DeepEqual(args, []ToolCallArgs{{Name: "Read", ArgsPreview: "file_path: /a.go"}}) {
+		t.Fatalf("args = %+v", args)
 	}
-	batches := res.Ring[0].Tools.Batches
-	args := batches[0].CallArgs
-	if len(args) != 3 || args[0] != (ToolCallArgs{Name: "Read", ArgsPreview: "file_path: /a.go"}) || args[1] != (ToolCallArgs{Name: "Read"}) || args[2].Name != "Bash" {
-		t.Fatalf("call args = %+v", args)
+	if entries[1].Tools.Batches[0].CallArgs != nil || entries[3].Tools.Batches[0].CallArgs != nil {
+		t.Fatal("calls without metadata gained CallArgs")
 	}
-	bash := args[2].ArgsPreview
+	args := entries[2].Tools.Batches[0].CallArgs
+	if len(args) != 1 || args[0].Name != "Bash" {
+		t.Fatalf("bash args = %+v", args)
+	}
+	bash := args[0].ArgsPreview
 	if strings.Contains(bash, ownerKey) || strings.Contains(bash, "\n") || strings.Contains(bash, "  ") || len([]rune(bash)) != ArgsPreviewCap || !strings.HasPrefix(bash, "command: echo ") {
-		t.Fatalf("bash preview not scrubbed and capped: %q (%d runes)", bash, len([]rune(bash)))
+		t.Fatalf("preview = %q", bash)
 	}
-	if batches[1].CallArgs != nil {
-		t.Fatalf("a batch without args carries CallArgs: %+v", batches[1].CallArgs)
+	for _, e := range entries {
+		if e.Tools.Calls != 1 || e.Tools.Tools[0].Calls != 1 {
+			t.Fatalf("call counts = %+v", e.Tools)
+		}
 	}
-	if res.Ring[0].Tools.Calls != 4 || res.Ring[0].Tools.Tools[0] != (ToolTally{Name: "Read", Calls: 2}) {
-		t.Fatalf("counts changed: %+v", res.Ring[0].Tools)
-	}
+	assertToolEntriesRoundTrip(t, entries)
+}
+
+func assertToolEntriesRoundTrip(t *testing.T, entries []RingEntry) {
+	t.Helper()
 	dir := t.TempDir()
-	if err := AppendRing(dir, res.Ring[:1]); err != nil {
+	if err := AppendRing(dir, entries); err != nil {
 		t.Fatal(err)
 	}
-	if recs, err := ReadRing(dir); err != nil || !reflect.DeepEqual(recs[0].Tools, res.Ring[0].Tools) {
-		t.Fatalf("read back %+v err %v", recs, err)
+	records, err := ReadRing(dir)
+	if err != nil || len(records) != len(entries) {
+		t.Fatalf("read = %d,%v", len(records), err)
+	}
+	for i, r := range records {
+		if !reflect.DeepEqual(r.RingEntry, entries[i]) {
+			t.Fatalf("round trip entry %d = %+v", i, r.RingEntry)
+		}
 	}
 }
 
@@ -324,21 +300,16 @@ func TestCallIDsReachTheRingEntry(t *testing.T) {
 		withID(call("Read", 100, 150, false), "toolu_01"),
 		withID(call("Bash", 100, 200, false), digest),
 		withID(call("Read", 100, 160, false), strings.Repeat("z", CallIDMaxBytes+1)))
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, b1)}, 500)
-	res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "done"}, 600)
-	args := res.Ring[0].Tools.Batches[0].CallArgs
-	want := []ToolCallArgs{{Name: "Read", ID: "toolu_01"}, {Name: "Bash", ID: digest}, {Name: "Read"}}
+	res := applyBatches(t, st, b1)
+	if len(res) != 3 || res[1].Tools.Batches[0].CallArgs != nil {
+		t.Fatalf("invalid-ID call = %+v", res)
+	}
+	args := append(append([]ToolCallArgs(nil), res[0].Tools.Batches[0].CallArgs...), res[2].Tools.Batches[0].CallArgs...)
+	want := []ToolCallArgs{{Name: "Read", ID: "toolu_01"}, {Name: "Bash", ID: digest}}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("call args = %+v, want %+v", args, want)
 	}
-	dir := t.TempDir()
-	if err := AppendRing(dir, res.Ring[:1]); err != nil {
-		t.Fatal(err)
-	}
-	recs, err := ReadRing(dir)
-	if err != nil || !reflect.DeepEqual(recs[0].Tools.Batches[0].CallArgs, want) {
-		t.Fatalf("read back %+v err %v", recs, err)
-	}
+	assertToolEntriesRoundTrip(t, res)
 
 	// An entry an older daemon wrote: CallArgs without ids.
 	var old RingEntry
@@ -371,7 +342,7 @@ func TestBatchCallsAndUsageAreBounded(t *testing.T) {
 	odd["usage"] = map[string]any{"input": -5, "output": 7}
 	bad := withCalls(finishedAt(4, 30, 40, 1, 0, "Grep"), call("Grep", 30, 40, false))
 	bad["usage"] = "lots"
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, big, short, odd, bad)}, 100)
+	entries := applyBatches(t, st, big, short, odd, bad)
 
 	batches := st.lead.batches
 	if len(batches) != 4 {
@@ -393,10 +364,20 @@ func TestBatchCallsAndUsageAreBounded(t *testing.T) {
 	if batches[3].Usage != nil || len(batches[3].Calls) != 1 {
 		t.Fatalf("malformed usage kept or calls lost: %+v", batches[3])
 	}
-	gap := st.Snapshot(101).Lead.ToolGap
-	if gap.Calls != BatchCallCap+8+1+3+1 || gap.OtherCalls != 8+2 {
-		t.Fatalf("gap calls %d other %d", gap.Calls, gap.OtherCalls)
+	total, remainder := 0, 0
+	for _, e := range entries {
+		total += e.Tools.Calls
+		if e.Tools.Calls > 1 {
+			remainder += e.Tools.Calls
+			if e.Tools.Batches[0].CallArgs != nil {
+				t.Fatal("remainder carries calls")
+			}
+		}
 	}
+	if total != BatchCallCap+8+1+3+1 || remainder != 8+2 {
+		t.Fatalf("calls = %d remainder = %d", total, remainder)
+	}
+
 }
 
 // TestFinishedBatchesPastTheWindowCountOnce pins the batch-loss fix: an
@@ -410,32 +391,35 @@ func TestFinishedBatchesPastTheWindowCountOnce(t *testing.T) {
 	for i := int64(1); i <= 8; i++ {
 		list = append(list, withCalls(finishedAt(i, i*10, i*10+5, 1, 0, "Bash"), call("Bash", i*10, i*10+5, false)))
 	}
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, list...)}, 100)
+	entries := applyBatches(t, st, list...)
 	snap := st.Snapshot(101)
 	if len(snap.Lead.Batches) != BatchCap || snap.Lead.Batches[0].Seq != 4 {
 		t.Fatalf("kept batches %+v, want the newest %d", snap.Lead.Batches, BatchCap)
 	}
-	if snap.Lead.ToolGap.Calls != 8 || snap.Lead.Done != 8 {
-		t.Fatalf("gap calls %d done %d, want 8 and 8", snap.Lead.ToolGap.Calls, snap.Lead.Done)
+	if len(entries) != 8 || snap.Lead.Done != 8 {
+		t.Fatalf("entries = %d done = %d", len(entries), snap.Lead.Done)
 	}
 	// A call that was delivered but whose answer was lost: the same list again.
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, list...)}, 110)
+	if got := applyBatches(t, st, list...); len(got) != 0 {
+		t.Fatalf("resent window emitted %d", len(got))
+	}
 	// The adapter learned of delivery: only the window, plus a new batch.
 	next := append(append([]map[string]any(nil), list[4:]...), withCalls(finishedAt(9, 90, 95, 2, 0, "Read"), call("Read", 90, 95, false), call("Read", 90, 95, false)))
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, next...)}, 120)
+	entries = applyBatches(t, st, next...)
 	snap = st.Snapshot(121)
-	if snap.Lead.ToolGap.Calls != 10 || snap.Lead.Done != 10 || len(snap.Lead.ToolGap.Batches) != 9 {
-		t.Fatalf("after resend: gap calls %d done %d batches %d, want 10, 10, 9", snap.Lead.ToolGap.Calls, snap.Lead.Done, len(snap.Lead.ToolGap.Batches))
+	if len(entries) != 2 || snap.Lead.Done != 10 {
+		t.Fatalf("after resend: entries=%d done=%d", len(entries), snap.Lead.Done)
 	}
 	// The wire cap keeps the newest BatchWireCap of an oversized list.
 	var huge []map[string]any
 	for i := int64(100); i < 100+BatchWireCap+5; i++ {
 		huge = append(huge, finishedAt(i, i, i+1, 1, 0, "Grep"))
 	}
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, huge...)}, 130)
-	if got := st.Snapshot(131).Lead.ToolGap.Calls; got != 10+BatchWireCap {
-		t.Fatalf("gap calls after an oversized list = %d, want %d", got, 10+BatchWireCap)
+	entries = applyBatches(t, st, huge...)
+	if len(entries) != BatchWireCap || st.Snapshot(131).Lead.Done != 10+BatchWireCap {
+		t.Fatalf("oversized list entries = %d", len(entries))
 	}
+
 }
 
 // A batch whose start is unknown (zero) has no measurable duration: it must
@@ -443,22 +427,16 @@ func TestFinishedBatchesPastTheWindowCountOnce(t *testing.T) {
 // what the snapshot showed.
 func TestToolsRowTreatsAZeroStartAsUnknown(t *testing.T) {
 	st := NewState(ownerKey)
-	unknown := finishedAt(1, 0, 5_000_000, 1, 0, "Bash")
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, unknown)}, 20)
-	gap := st.Snapshot(21).Lead.ToolGap
-	if gap == nil || gap.DurationMs != 0 || gap.Batches[0].DurationMs != 0 {
-		t.Fatalf("gap with an unknown start = %+v", gap)
+	unknown := finishedAt(1, 0, 5000000, 1, 0, "Bash")
+	entries := applyBatches(t, st, unknown)
+	if len(entries) != 1 || entries[0].Tools.DurationMs != 0 || entries[0].Tools.Batches[0].DurationMs != 0 {
+		t.Fatalf("unknown start = %+v", entries)
 	}
-	// A known start in a later batch still bounds the group from there.
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, unknown, finishedAt(2, 1000, 1400, 1, 0, "Bash"))}, 30)
-	gap = st.Snapshot(31).Lead.ToolGap
-	if gap.DurationMs != 5_000_000-1000 || gap.Batches[0].DurationMs != 0 || gap.Batches[1].DurationMs != 400 {
-		t.Fatalf("gap with one known start = %+v", gap)
+	entries = applyBatches(t, st, unknown, finishedAt(2, 1000, 1400, 1, 0, "Bash"))
+	if len(entries) != 1 || entries[0].Tools.DurationMs != 400 || entries[0].Tools.Batches[0].DurationMs != 400 {
+		t.Fatalf("known start = %+v", entries)
 	}
-	res := mustApply(t, st, Event{Kind: KindUser, Text: "x"}, 40)
-	if got := res.Ring[0].Tools.DurationMs; got != 5_000_000-1000 {
-		t.Fatalf("persisted duration = %d", got)
-	}
+	assertToolEntriesRoundTrip(t, entries)
 }
 
 // TestEveryArgsPreviewIsMasked pins the one choke point: a permission
@@ -483,8 +461,11 @@ func TestEveryArgsPreviewIsMasked(t *testing.T) {
 	done := withCalls(finishedAt(1, 10, 20, 2, 0, "Bash"),
 		map[string]any{"name": "Bash", "startedAt": 10, "endedAt": 20, "argsPreview": "password=hunter2 ./deploy"},
 		map[string]any{"name": "Bash", "startedAt": 10, "endedAt": 20, "argsPreview": head + secret})
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, done)}, 30)
-	args := st.Snapshot(31).Lead.ToolGap.Batches[0].CallArgs
+	entries := applyBatches(t, st, done)
+	if len(entries) != 2 {
+		t.Fatalf("entries = %d", len(entries))
+	}
+	args := append(entries[0].Tools.Batches[0].CallArgs, entries[1].Tools.Batches[0].CallArgs...)
 	if len(args) != 2 || args[0].ArgsPreview != "password=*** ./deploy" || strings.Contains(args[1].ArgsPreview, "ghp_") {
 		t.Fatalf("finished call args = %+v", args)
 	}
@@ -495,62 +476,53 @@ func TestEveryArgsPreviewIsMasked(t *testing.T) {
 // ToolSummary (including omitted batches), and ring persistence.
 func TestCallBytesAndFailedReachToolSummaryAndRing(t *testing.T) {
 	st := NewState(ownerKey)
-	withBytes := func(c map[string]any, id string, inB, outB int) map[string]any {
-		if id != "" {
-			c["id"] = id
-		}
-		c["inBytes"] = inB
-		c["outBytes"] = outB
-		return c
-	}
-	b1 := withCalls(finishedAt(1, 100, 300, 2, 1, "Read", "Bash"),
-		withBytes(call("Read", 100, 180, false), "c1", 200, 1800),
-		withBytes(call("Bash", 120, 300, true), "c2", -50, 600))
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, b1)}, 4000)
-	// Fill past ToolSummaryBatches in a second snapshot (each snapshot caps at
-	// MaxBatches) so the last batch is omitted but still contributes its bytes
-	// to ToolSummary.InBytes / OutBytes.
+	b1 := withCalls(finishedAt(1, 100, 300, 2, 1, "Read", "Bash"), identifiedCall("Read", "c1", 100, 180, false, 200, 1800), identifiedCall("Bash", "c2", 120, 300, true, -50, 600))
+	entries := applyBatches(t, st, b1)
 	var batches []map[string]any
 	for i := 2; i <= ToolSummaryBatches+1; i++ {
-		batches = append(batches, withCalls(finishedAt(int64(i), int64(i*100), int64(i*100+50), 1, 0, "Grep"),
-			withBytes(call("Grep", int64(i*100), int64(i*100+50), false), "", 100, 300)))
+		batches = append(batches, withCalls(finishedAt(int64(i), int64(i*100), int64(i*100+50), 1, 0, "Grep"), identifiedCall("Grep", "", int64(i*100), int64(i*100+50), false, 100, 300)))
 	}
-	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, batches...)}, 5000)
-	res := mustApply(t, st, Event{Kind: KindReply, Final: true, Text: "done"}, 5100)
-	if len(res.Ring) != 2 || res.Ring[0].Tools == nil {
-		t.Fatalf("ring = %+v", res.Ring)
+	entries = append(entries, applyBatches(t, st, batches...)...)
+	if len(entries) != ToolSummaryBatches+2 {
+		t.Fatalf("entries = %d", len(entries))
 	}
-	ts := res.Ring[0].Tools
-	wantTotalIn := 200 + ToolSummaryBatches*100
-	wantTotalOut := 1800 + 600 + ToolSummaryBatches*300
-	if ts.InBytes != wantTotalIn || ts.OutBytes != wantTotalOut || ts.BatchesOmitted != 1 {
-		t.Fatalf("summary bytes = (%d, %d) omitted=%d, want (%d, %d) omitted=1", ts.InBytes, ts.OutBytes, ts.BatchesOmitted, wantTotalIn, wantTotalOut)
+	in, out := 0, 0
+	for _, e := range entries {
+		ts := e.Tools
+		if ts.Calls != 1 || len(ts.Batches) != 1 || ts.InBytes != ts.Batches[0].InBytes || ts.OutBytes != ts.Batches[0].OutBytes || ts.BatchesOmitted != 0 {
+			t.Fatalf("per-call bytes = %+v", ts)
+		}
+		in += ts.InBytes
+		out += ts.OutBytes
 	}
-	first := ts.Batches[0]
-	if first.InBytes != 200 || first.OutBytes != 2400 {
-		t.Fatalf("batch 0 bytes = (%d, %d), want (200, 2400)", first.InBytes, first.OutBytes)
+	if in != 200+ToolSummaryBatches*100 || out != 2400+ToolSummaryBatches*300 {
+		t.Fatalf("total bytes = %d/%d", in, out)
 	}
-	wantArgs := []ToolCallArgs{
-		{Name: "Read", ID: "c1", Failed: false, InBytes: 200, OutBytes: 1800},
-		{Name: "Bash", ID: "c2", Failed: true, InBytes: 0, OutBytes: 600},
+	wantArgs := []ToolCallArgs{{Name: "Read", ID: "c1", InBytes: 200, OutBytes: 1800}, {Name: "Bash", ID: "c2", Failed: true, OutBytes: 600}}
+	for i, want := range wantArgs {
+		if got := entries[i].Tools.Batches[0].CallArgs; !reflect.DeepEqual(got, []ToolCallArgs{want}) {
+			t.Fatalf("call %d = %+v", i, got)
+		}
 	}
-	if !reflect.DeepEqual(first.CallArgs, wantArgs) {
-		t.Fatalf("batch 0 CallArgs = %+v, want %+v", first.CallArgs, wantArgs)
+	assertToolEntriesRoundTrip(t, entries)
+	// Historical builder coverage: omitted batches still contribute bytes.
+	var g toolGap
+	for _, raw := range batchesJSON(t, append([]map[string]any{b1}, batches...)...) {
+		b, ok := st.normalizeBatch(raw)
+		if !ok {
+			t.Fatal("invalid historical batch fixture")
+		}
+		g.add(b)
 	}
-	dir := t.TempDir()
-	if err := AppendRing(dir, res.Ring[:1]); err != nil {
-		t.Fatal(err)
+	summary := g.summary()
+	if summary.InBytes != in || summary.OutBytes != out || summary.BatchesOmitted != 1 {
+		t.Fatalf("historical omitted bytes = %+v", summary)
 	}
-	recs, err := ReadRing(dir)
-	if err != nil || !reflect.DeepEqual(recs[0].Tools, ts) {
-		t.Fatalf("ring round-trip = %+v err %v", recs, err)
-	}
-	// T0 compatibility: legacy ring JSON lacking inBytes/outBytes/failed reads cleanly.
 	var legacy ToolSummary
 	if err := json.Unmarshal([]byte(`{"calls":1,"batches":[{"names":["Read"],"calls":1,"callArgs":[{"name":"Read","id":"old1"}]}]}`), &legacy); err != nil {
-		t.Fatalf("legacy unmarshal failed: %v", err)
+		t.Fatal(err)
 	}
 	if legacy.InBytes != 0 || legacy.OutBytes != 0 || legacy.Batches[0].CallArgs[0].Failed {
-		t.Fatalf("legacy zero defaults violated: %+v", legacy)
+		t.Fatalf("legacy defaults = %+v", legacy)
 	}
 }
