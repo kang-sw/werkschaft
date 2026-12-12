@@ -88,7 +88,7 @@ func attemptRemoteTelemetry(ctx context.Context, p wslockremote.Profile, opts lo
 	if ssh == "" {
 		ssh = "ssh"
 	}
-	cmd := opts.lockRuntime().command(childCtx, ssh, p.SSHArgs(opts.Remote.Binary,
+	cmd := opts.childRuntime().command(childCtx, ssh, p.SSHArgs(opts.Remote.Binary,
 		"lock-remote-telemetry", "--nonce", nonce.String(), "--interval", "1500ms")...)
 	cmd.Env = opts.Env
 	cmd.Cancel = func() error { return cmd.Process.Kill() }

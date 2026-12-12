@@ -586,7 +586,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				phase = "queued"
 				look := func() string {
-					probe := opts.lockRuntime().command(parent, "rsync")
+					probe := opts.childRuntime().command(parent, "rsync")
 					program, err := probe.Path, probe.Err
 					if err != nil || !wslockremote.RsyncSupportsProtectedArgsEnv(program, opts.Env, opts.lockRuntime().Dir) {
 						return ""

@@ -187,3 +187,25 @@ func TestLockRuntimeEntryRecoversPanic(t *testing.T) {
 		t.Fatalf("missing sanitized panic diagnostic: %q", diagnostic.String())
 	}
 }
+
+func TestLockRuntimeLegacyChildEnvironmentDoesNotSelectMetadata(t *testing.T) {
+	// Legacy options may capture child env before configuration/cache/release
+	// overrides change. Only explicit Runtime opts into complete metadata isolation.
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "ambient-cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "ambient-config"))
+	t.Setenv("WS_MCP_RELEASE_BASE_URL", "https://ambient.invalid")
+	opts := lockControllerOptions{Env: []string{"PATH=child-only", "WS_CACHE_HOME=stale-cache", "WS_CONFIG_HOME=stale-config", "WS_MCP_RELEASE_BASE_URL=https://stale.invalid"}}
+	rt := opts.lockRuntime()
+	if rt.getenv("WS_CACHE_HOME") != os.Getenv("WS_CACHE_HOME") || rt.getenv("WS_CONFIG_HOME") != os.Getenv("WS_CONFIG_HOME") || rt.getenv("WS_MCP_RELEASE_BASE_URL") != "https://ambient.invalid" {
+		t.Fatalf("legacy metadata used child env: %v", rt.Env)
+	}
+	child := opts.childRuntime()
+	if child.getenv("PATH") != "child-only" || child.getenv("WS_MCP_RELEASE_BASE_URL") != "https://stale.invalid" {
+		t.Fatalf("child environment changed: %v", child.Env)
+	}
+	explicit := lockRuntime{Dir: t.TempDir(), Env: []string{"WS_MCP_RELEASE_BASE_URL=https://explicit.invalid"}}
+	opts.Runtime = &explicit
+	if opts.lockRuntime().getenv("WS_MCP_RELEASE_BASE_URL") != "https://explicit.invalid" {
+		t.Fatal("explicit runtime inherited metadata")
+	}
+}

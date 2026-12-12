@@ -243,7 +243,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		ssh = "ssh"
 	}
 	run := func(command string) (string, error) {
-		cmd := opts.lockRuntime().command(ctx, ssh, p.SSHArgs(command)...)
+		cmd := opts.childRuntime().command(ctx, ssh, p.SSHArgs(command)...)
 		cmd.Env = opts.Env
 		b, err := lockBootstrapOutput(cmd)
 		if len(b) > 1<<20 {
@@ -309,7 +309,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		}
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		cmd := opts.lockRuntime().command(cleanCtx, ssh, p.SSHArgs(cleanup)...)
+		cmd := opts.childRuntime().command(cleanCtx, ssh, p.SSHArgs(cleanup)...)
 		cmd.Env = opts.Env
 		_, _ = lockBootstrapOutput(cmd)
 	}()
@@ -338,7 +338,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		if scp == "" {
 			scp = "scp"
 		}
-		cmd := opts.lockRuntime().command(ctx, scp, append(args, "--", local, host+":"+temp)...)
+		cmd := opts.childRuntime().command(ctx, scp, append(args, "--", local, host+":"+temp)...)
 		cmd.Env = opts.Env
 		if b, e := lockBootstrapOutput(cmd); e != nil {
 			return fmt.Errorf("bootstrap scp: %w: %s", e, strings.Join(strings.Fields(string(b)), " "))

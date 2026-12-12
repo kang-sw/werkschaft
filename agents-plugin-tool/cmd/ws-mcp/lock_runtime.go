@@ -44,9 +44,6 @@ func (o lockControllerOptions) lockRuntime() *lockRuntime {
 		return o.Runtime
 	}
 	rt := processLockRuntime()
-	if o.Env != nil {
-		rt.Env = append([]string{}, o.Env...)
-	}
 	if o.Cwd != "" && o.Remote.Profile == "" {
 		rt.Dir = o.Cwd
 	}
@@ -55,6 +52,17 @@ func (o lockControllerOptions) lockRuntime() *lockRuntime {
 	}
 	return &rt
 }
+
+// Legacy direct options use ambient metadata/config but may supply a distinct
+// complete child environment. An explicit Runtime owns both contexts at entry.
+func (o lockControllerOptions) childRuntime() *lockRuntime {
+	rt := *o.lockRuntime()
+	if o.Env != nil {
+		rt.Env = append([]string{}, o.Env...)
+	}
+	return &rt
+}
+
 func (r *lockRuntime) getenv(key string) string {
 	value := ""
 	for _, pair := range r.Env {
