@@ -270,6 +270,16 @@ def source_runtime_metadata(tool_dir: Path) -> dict:
     version = re.search(r'^var version = "([^"]+)"', main, re.MULTILINE)
     commit = re.search(r'^var sourceCommit = "([^"]+)"', main, re.MULTILINE)
     protocol = re.search(r'^const ProtocolVersion = "([^"]+)"', server, re.MULTILINE)
+    if protocol is None:
+        # Newer source trees share the literal through mcpframe; older trees
+        # declare it in server.go and need no mcpframe package.
+        protocol_source = tool_dir / "internal" / "mcpframe" / "protocol.go"
+        if protocol_source.is_file():
+            protocol = re.search(
+                r'^const ProtocolVersion = "([^"]+)"',
+                protocol_source.read_text(encoding="utf-8"),
+                re.MULTILINE,
+            )
     if version is None or commit is None or protocol is None:
         raise ValueError("cannot read runtime identity from build source")
     return {"version": version[1], "source_commit": commit[1], "mcp_protocol": protocol[1]}
