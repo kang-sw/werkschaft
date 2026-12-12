@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ee8be7b5b4582254
 sage-review-completeness-reviewed: ee8be7b5b4582254
+completed: 2026-12-13
 ---
 
 # Chat Panel Rework: Chronological Flat Stream and Sumi Five-Tier UI
@@ -265,3 +266,90 @@ Depends on Phase 1's committed flat-stream DOM contract and `data-do-parent` emi
 - Apply `(3665)=a`: 360px Compact Messenger retains flat chronological one-line extreme-dim tool rows with clean description truncation. Apply `(3666)=a`: every completed `RingTurn`, including zero-tool turns, has an ultra-quiet single-line micro-footer with duration, tokens, thinking, and audit access.
 - Migrate and expand frontend TS tests (`frontend/src/conversation-sumi.test.ts` imported from prototype `627acc9ad6` (absent from HEAD; `git ls-tree -r --name-only HEAD agents-plugin-tool/frontend/src/`), `frontend/src/lib/mini-frame-bridge.test.ts`), CJS tests (`testdata/conv-*.test.cjs`, `testdata/whiteboard-only.test.cjs`, `testdata/convo-scroll-*.test.cjs`, `testdata/entries-floor.test.cjs`), and Playwright browser tests (`*_browser_test.go`, `testdata/*.browser.cjs`) on `w5090`.
 - **Visual verification requirement:** capture rendered desktop and compact screenshots of the live conversation panel and perform a side-by-side comparison against approved mockup `ai-docs/assets/mockups/261212/chat-panel-rework-tones/index.html`, verifying all five tiers, truncation priority, magnifier alignment, WB card bounds, spacing rhythm, and chronological interleaving.
+
+### Result (2c24f22dbe) - 2026-12-13
+
+Landed on `impl/develop/mumps-thong-folk` as `6f76e917c1`, `91974f2201`, `7ff64156e3`, `ed0158e5ac`, and `2c24f22dbe`. Both phases stay on the branch for one atomic merge into `develop`; the worker did not merge.
+
+- **Sumi five-tier UI (`6f76e917c1`):** CSS across the conversation, turn, trace, audit-row, compact, and composer sheets, plus `.au-lens` in `dashboard.tmpl`, keyed on the server `data-sumi` tier:
+  - `wb`: lifted card with an inner panel.
+  - Replies: bubbles.
+  - `spawn`: lifted one-line card.
+  - `recv`/`send`: mail rows with a directional left rule.
+  - `tool`: dim one-line mono rows with `+tok`.
+  - `wsdo`: group heads with guide-lined children.
+
+  The eight live-UI fixes land with them:
+  - protected tool names with ellipsized descriptions;
+  - a centered inline magnifier;
+  - WB timestamps inside the card chrome;
+  - a whisper-quiet `.turnline` micro-footer, with a red failed variant;
+  - a quiet compaction divider;
+  - one vertical rhythm across tiers.
+
+  New visual gate: `TestConvSumiVisualBrowser` (`testdata/conv-sumi-visual.browser.cjs`, screenshots via `CONV_SUMI_SHOTS`).
+- **Motion and inspector (`91974f2201`):**
+  - `WsConvMotion` v2 animates live arrivals only. Arrivals are capped at 12, and the idle, hidden, reduced-motion, disabled, and reading gates apply.
+  - Streamed replies do not replay at final (`data-reply-seg`/`data-reply-h`).
+  - Tool and group handoffs do not replay, keyed by call id and synthetic group child id.
+  - Arrivals glide with `ConvoScroll` anchors.
+  - The `ws/do` group inspector opens by exact ID (`(3687)`).
+
+  Tests: `conversation-sumi.test.ts` (5), `conv-sumi-behavior.test.cjs` (7), `conv-extra-motion` (28), and `TestReplySegmentPaintIdentity`.
+- **Review repair (`7ff64156e3`):** `mergeEntriesRegion` aliased the mutable `box.wsKeys` cache as its pre-merge key set, so `convMotionSync("entries", …)` always received `[]`. Both the delta and full branches now capture fresh keys before merging. Delta and full cases in `conv-sumi-behavior.test.cjs` cover this.
+- **Integration repair (`ed0158e5ac`, `2c24f22dbe`):** five browser tests passed at base and failed at HEAD. All are fixed:
+  - `TestConversationRowOverflowBrowser`: the fixture no longer opens the retired drawer. The production footer content is now a flex row, so a long reason ellipsizes while `.turn-tok` stays visible.
+  - `TestAppearanceMessengerThemesBrowser`: the companion-messenger popup's default dark theme now uses the Brain's Sumi compact tokens.
+  - `TestKeyedRowsClientHelpers`: the harness extracts the real `entryKeys`.
+  - `TestSessionReentryBurstClientContracts`: checks that the server revision is unchanged replace the retired WB-fold assertions. The motion stub root gains `getAttribute`, with assertions for catch-up suppression, resume, and non-replay.
+  - `TestConversationRowGrammarBrowser`: the mail colour now comes from `--sumi-mail`. The footer chevron added in `6f76e917c1` is removed, which restores the no-chevron row-grammar contract from base and matches the mockup.
+  - Stale `.d-turn` selectors are migrated in `command-modal-lifecycle.browser.cjs`, `command-modal-visual.browser.cjs`, and the unregistered `convo-scroll-css.test.cjs`.
+
+Verification ran on `w5090`.
+
+- **Build, vet, and frontend (`7ff64156e3`):** asset generation has 0 warnings. `go build ./...`, `go vet ./internal/wsdashboard/`, and `go vet -tags browser ./internal/wsdashboard/` exit 0. `npm run verify` passes 3194/3194.
+- **`-race` (`7ff64156e3`):**
+  - `wslive`: ok.
+  - `wsdashboard`: fails only on two pre-existing problems. `TestBoardJSONGoldenParity` is golden drift. `TestCompanionBrainMailAndSubagentSSEWithoutLLM` is a race inside the test: it writes `f.d.config` at `companion_brain_mail_test.go:90` while daemon startup (`daemon_start.go:556`) reads it in `lock_history.go:146`. None of those files changed in this range.
+- **Integrated browser run (`91974f2201`):** five `NR%5` shards plus a solo `TestCompanionVrmPhase3MotionBrowser`, 127 failures in total.
+  - 44 are on Phase 1's fail-at-base list.
+  - The other 83 were rerun at base `cbf3de1df8`, and 79 fail there too. Failure messages were compared for every conversation-adjacent suspect and match.
+  - `TestConversationRowGrammarBrowser` fails earlier at base.
+  - The four that passed at base, plus row grammar, are the five fixed above.
+- **Repair gate (`2c24f22dbe`):** 9/9 pass:
+  - `TestConversationRowOverflowBrowser`, `TestAppearanceMessengerThemesBrowser`, `TestKeyedRowsClientHelpers`, `TestSessionReentryBurstClientContracts`;
+  - `TestConvSumiVisualBrowser`, `TestConvExtraMotionEmbeddedAndUnitHarness`, `TestReplySegmentPaintIdentity`, `TestConversationLiveCallGraft`;
+  - the whiteboard-only suite.
+
+  Two tests now stop at failures that also occur at base: `TestConversationRowGrammarBrowser` at `click expands tool details`, and `TestCommandModalBrowser` at `cross-session hit`. The non-browser CSS and asset contract suites that read the changed CSS have 38 pass, 1 skip, 0 fail. `go build` and `go vet -tags browser` exit 0 with 0 warnings. The `7ff64156e3` gate passes node 84/84 across 9 conv CJS files.
+- **Visual (re-captured at `2c24f22dbe`):**
+  - Compared `live-desktop-1440x900.png` and `live-desktop-convo-top.png`/`live-desktop-convo-bottom.png` vs `mockup-desktop-1440x900.png`: match.
+  - Compared `live-compact-360-top.png`/`live-compact-360-bottom.png` vs `mockup-compact-360.png`: match.
+
+  Known deltas:
+  - The live capture includes app chrome.
+  - Spawn is a one-line card, where the mockup has a two-line card with a status pill.
+  - At 360px the mockup overflows horizontally, while live rows truncate.
+- **Reviews:**
+  - code-review-lite (full coverage): one Important, the alias bug fixed in `7ff64156e3`. The `previousDo` finding was withdrawn per the Goal's continuation contract.
+  - Re-review of `7ff64156e3`: clean.
+  - Performance review: clean. Caps are unchanged and the motion gates are confirmed.
+  - Lite review of `7ff64156e3..2c24f22dbe`: clean.
+
+Carried as pre-existing or unresolved:
+
+- `TestBoardJSONGoldenParity` golden drift.
+- The test-side data race in `TestCompanionBrainMailAndSubagentSSEWithoutLLM`.
+- 123 browser tests that also fail at base, mostly HTTP 503 console errors from `/api/locks` and `/api/alerts/history` on `w5090`, plus timeouts. `TestCompanionVrmPhase3MotionBrowser` fails at both base and HEAD without hanging.
+- Assertions blocked by failures that also occur at base:
+  - `cross-session hit` stops `TestCommandModalBrowser` before the migrated lifecycle and visual selectors run.
+  - `click expands tool details` stops `TestConversationRowGrammarBrowser` before the `.au-turn-tool` alignment block.
+- `convo-scroll-css.test.cjs` (2/2 pass) and the other CJS files without a Go runner are still not run by any Go test.
+
+Decisions:
+
+- A `ws/do` continuation keeps the same `do-<seq>` identity across a mid-script mail or reply flush (Goal, `(3684)`).
+- Spawn renders as a lifted one-line card, following the one-line tool-row rule rather than the mockup's two-line card.
+- The popup default theme follows the Brain's Sumi compact tokens; the Brain view is the source of truth.
+- The turn footer has no chevron, following the base row-grammar contract and the mockup.
+- Leaves ran focused checks only. The phase had one integrated sharded run, with base reruns for every unexplained failure.
