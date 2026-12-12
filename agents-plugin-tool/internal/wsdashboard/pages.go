@@ -516,9 +516,10 @@ type pageAssetsData struct {
 	SettingsScript        template.JS
 	SettingsCatalog       template.JS
 	TransferFile          string
-	AppearanceFontsFile   string
-	LegacyNoticeFile      string
-	ExtChatFile           string
+	AppearanceFontsFile      string
+	LegacyNoticeFile         string
+	HarnessInstructionsFile  string
+	ExtChatFile              string
 	SettingsCSSFile       string
 	SettingsScriptFile    string
 	SettingsI18nFiles     map[string]string
@@ -780,6 +781,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	settingsTransferName, _ := asset(settingsTransferAssetFor(snap))
 	appearanceFontsName, _ := asset(appearanceFontsAssetFor(snap))
 	settingsLegacyNoticeName, _ := asset(settingsProjectNoticeAssetFor(snap))
+	settingsHarnessInstructionsName, _ := asset(settingsHarnessInstructionsAssetFor(snap))
 	extChatName, _ := asset(extChatDrawerAssetFor(snap))
 	sceneFiles, sceneErr := companionSceneFilesFor(snap)
 	if err != nil {
@@ -922,10 +924,11 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			BoardJSONFile:       boardJSONName,
 			GallerySceneryFile:  gallerySceneryName,
 			TransferFile:        settingsTransferName,
-			AppearanceFontsFile: appearanceFontsName,
-			LegacyNoticeFile:    settingsLegacyNoticeName,
-			ExtChatFile:         extChatName,
-			SettingsCSS:         template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
+			AppearanceFontsFile:     appearanceFontsName,
+			LegacyNoticeFile:        settingsLegacyNoticeName,
+			HarnessInstructionsFile: settingsHarnessInstructionsName,
+			ExtChatFile:             extChatName,
+			SettingsCSS:         template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
 			SettingsScript:      template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + string(badgeJS) + "\n;\n" + get("dashboard-settings-tiers-badges.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + harnessBinaryPickerScript + "\n;\n" + get("dashboard-settings-account-binary.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-appearance-messenger.js") + "\n;\n" + get("dashboard-settings-weather.js") + "\n;\n" + get("dashboard-shader-pack-feed.js") + "\n;\n" + get("dashboard-settings-appearance-shader-dev.js") + "\n;\n" + get("dashboard-settings-appearance.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:     template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:      template.JS(overviewJoined),
