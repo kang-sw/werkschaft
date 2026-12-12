@@ -94,9 +94,10 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		if !hit {
 			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, rev, q)
 		}
-		if s.pageCurrent(fence) {
+		exact, consistent := s.pageConsistency(fence)
+		if exact || (consistent && err == nil) {
 			page.InventoryRevision = rev
-			if err == nil && !hit && keyErr == nil {
+			if exact && err == nil && !hit && keyErr == nil {
 				s.cachePage(key, page)
 			}
 			return page, unavailable(err)

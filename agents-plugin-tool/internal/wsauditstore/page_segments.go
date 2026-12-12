@@ -52,7 +52,10 @@ func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
 	c.events = append([]eventIndex(nil), c.events...)
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	if key.info.gen.Load() != gen || key.info.busy.Load() != 0 || (key.raw && key.info.view.Load() != nil) || s.isClosed() {
+	// Immutable sealed archive segments (!key.raw) never change when live RAW
+	// appends or flushes advance info.gen or info.busy; only RAW metadata needs
+	// the live writer fence.
+	if s.isClosed() || (key.raw && (key.info.gen.Load() != gen || key.info.busy.Load() != 0 || key.info.view.Load() != nil)) {
 		return
 	}
 	if s.reads.segments == nil {
@@ -97,9 +100,6 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 		return visitPageSegment(ctx, seg, c, visit)
 	}
 	_, budget := s.segmentBudgets()
-	if reuse != nil {
-		budget = reuse.limit - reuse.bytes
-	}
 	c := &pageSegment{bytes: 1024 + len(key.name) + len(key.id.dir)}
 	stopped := false
 	overflow, multipleHeaders := false, false

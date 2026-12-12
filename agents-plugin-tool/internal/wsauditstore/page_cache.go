@@ -44,16 +44,29 @@ func (s *Store) pageFence(info *sessionInfo, inventory uint64) pageFence {
 // The same revision used by View fences publication. In particular a decoder
 // that finishes after an append or retirement cannot populate the new revision.
 func (s *Store) pageCurrent(f pageFence) bool {
+	exact, _ := s.pageConsistency(f)
+	return exact
+}
+
+// pageConsistency distinguishes an exact fence match (safe to cache under
+// pageKey) from a structurally consistent snapshot where only live ring
+// appends advanced ring.revision while older segments/archives were scanned
+// (safe to return without caching, avoiding retry storms on active sessions).
+func (s *Store) pageConsistency(f pageFence) (exact, consistent bool) {
 	if f.info.busy.Load() != 0 || f.info.gen.Load() != f.gen || f.info.view.Load() != f.ring || s.InventoryRevision() != f.inventory {
-		return false
+		return false, false
 	}
 	if f.ring != nil {
 		f.ring.view.RLock()
-		ok := !f.ring.unloaded && f.ring.revision == f.revision
+		unloaded := f.ring.unloaded
+		rev := f.ring.revision
 		f.ring.view.RUnlock()
-		return ok
+		if unloaded {
+			return false, false
+		}
+		return rev == f.revision, true
 	}
-	return true
+	return true, true
 }
 
 func clonePage(p EventPage) EventPage {

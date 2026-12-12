@@ -27,6 +27,7 @@ func (b *Bridge) invalidateDirectory() {
 }
 
 func (b *Bridge) NotifyDirectoryChanged() {
+	b.directoryStructural.Store(true)
 	b.invalidateDirectory()
 	b.signalDirectory()
 }

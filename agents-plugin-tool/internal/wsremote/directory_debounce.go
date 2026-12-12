@@ -262,13 +262,23 @@ func (b *Bridge) resetDirDebounce() {
 
 func (b *Bridge) handleDirectoryWake() {
 	immediate := b.directoryImmediate.Swap(false)
-	entries := b.ListSessions()
+	structural := b.directoryStructural.Swap(false)
 	turns, hasStopped := b.snapshotPendingTurns()
 	if !immediate {
 		immediate = b.daemonRoomFanout() != b.room.advertised ||
 			b.attachmentCapable() != b.attachment.advertised ||
-			hasStopped ||
-			hasDirectoryLifecycleChange(b.lastDirectory, entries)
+			hasStopped
+	}
+	// When a debounce timer is already armed (not yet due) and no immediate or
+	// structural directory change arrived, skip ListSessions(): high-frequency
+	// turn/task wakes will be coalesced when the debounce deadline fires.
+	if !immediate && !structural && b.dirDebounce.active && !b.dirDebounce.due() {
+		b.dirPendingTurns = turns
+		return
+	}
+	entries := b.ListSessions()
+	if !immediate {
+		immediate = hasDirectoryLifecycleChange(b.lastDirectory, entries)
 	}
 	if immediate || b.dirDebounce.due() {
 		b.publishDirectory()
