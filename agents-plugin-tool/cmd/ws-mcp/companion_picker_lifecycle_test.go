@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -25,12 +26,18 @@ import (
 // admission. WrapDurableBackend intentionally does not forward ChoiceLister.
 type pickerLifecycleBackend struct{ *companionTestBackend }
 
-type pickerLifecycleProcess struct { *companionTestProc }
+type pickerLifecycleProcess struct{ *companionTestProc }
+
 func (*pickerLifecycleProcess) HolderInfo() (string, int, bool) { return "fixture-holder", 0, true }
-func (*pickerLifecycleProcess) StopError() error { return nil }
+func (*pickerLifecycleProcess) StopError() error                { return nil }
+func (*pickerLifecycleProcess) HolderKilled() bool              { return false }
+func (*pickerLifecycleProcess) ReplayUntil(uint64, uint64)      {}
+func (*pickerLifecycleProcess) Detach() bool                    { return true }
 func (b *pickerLifecycleBackend) Start(ctx context.Context, spec wsagent.StartSpec) (wsagent.Process, error) {
 	proc, err := b.companionTestBackend.Start(ctx, spec)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	return &pickerLifecycleProcess{proc.(*companionTestProc)}, nil
 }
 
@@ -228,8 +235,9 @@ func (p *pickerLifecycleFixture) settleLaunch(id string, want wsconfig.Companion
 	p.backend.mu.Lock()
 	spec := p.backend.procs[len(p.backend.procs)-1].spec
 	p.backend.mu.Unlock()
-	if spec.Model != want.Model || spec.Provider != want.Provider || spec.Effort != want.Effort {
-		p.t.Fatalf("actual StartSpec model=%q provider=%q effort=%q want %+v", spec.Model, spec.Provider, spec.Effort, want)
+	got := wsconfig.CompanionModelChoice{Harness: spec.Profile.Backend, Model: spec.Model, Provider: spec.Provider, Effort: spec.Effort}
+	if got != want {
+		p.t.Fatalf("actual StartSpec choice %+v want %+v", got, want)
 	}
 }
 
@@ -286,6 +294,11 @@ func TestCompanionPickerLegacyLifecycle(t *testing.T) {
 					t.Fatal("accepted choice handed off")
 				}
 			}
+			p.rt.OnMessengerClosed("fixture-messenger")
+			reopened, err := p.rt.BrainEndpoint()
+			if err != nil || reopened.ReplyID != id {
+				t.Fatalf("Messenger reopen changed Brain: same=%v err=%v", reopened.ReplyID == id, err)
+			}
 			// Omitted model and effort still handle independent fields without
 			// replacing the accepted pair or its identifier.
 			p.post(id, "settings", `{"dashboard_control_access":true}`, 200)
@@ -306,8 +319,17 @@ func TestCompanionPickerLegacyLifecycle(t *testing.T) {
 			if _, err := p.agents.Reopen(id); err != nil {
 				t.Fatal(err)
 			}
+			p.assertChoice(id, want)
+			// An explicit conversation close retires its key for this
+			// runtime. The reopened record keeps the pair; Messenger may
+			// create a fresh Brain once, then must reuse it.
+			closedID := id
+			id = p.ensure(want)
+			if id == closedID {
+				t.Fatal("explicit close did not reset Brain identity")
+			}
 			if p.ensure(want) != id {
-				t.Fatal("reopen caused handoff")
+				t.Fatal("reopen caused repeated handoff")
 			}
 			if _, err := p.agents.Stop(id); err != nil {
 				t.Fatal(err)
@@ -317,7 +339,9 @@ func TestCompanionPickerLegacyLifecycle(t *testing.T) {
 			// runner and Support. No warmed capabilities cross this boundary.
 			p.close()
 			p.open()
-			id = p.ensure(want)
+			if restarted := p.ensure(want); restarted != id {
+				t.Fatal("cold restart caused a spurious handoff")
+			}
 			p.settleLaunch(id, want)
 			for range 2 {
 				if p.ensure(want) != id {
@@ -391,6 +415,9 @@ func TestCompanionPickerEnsureOverlappingSave(t *testing.T) {
 	}
 	id := p.ensure(want)
 	gate := &pickerSaveGate{companionRuntime: p.rt, entered: make(chan struct{}), release: make(chan struct{})}
+	p.backend.mu.Lock()
+	startsBefore := len(p.backend.procs)
+	p.backend.mu.Unlock()
 	p.agents.SetCompanionPromptSource(gate)
 	writeDone, ensureEntered, ensureDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -420,5 +447,81 @@ func TestCompanionPickerEnsureOverlappingSave(t *testing.T) {
 	want.Model, want.Effort = model, effort
 	if p.ensure(want) != id {
 		t.Fatal("completed save caused redundant launch")
+	}
+	p.backend.mu.Lock()
+	startsAfter := len(p.backend.procs)
+	p.backend.mu.Unlock()
+	if startsAfter != startsBefore {
+		t.Fatal("overlapping ensure launched an extra process")
+	}
+}
+
+func TestCompanionPickerPresetRemapAndDirectIsolation(t *testing.T) {
+	rt, opts := companionTierRuntime(t, "claude", "codex")
+	t.Cleanup(rt.agents.Close)
+	t.Cleanup(rt.Close)
+	remap := func(harness, model, effort string) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"bundles": map[string]any{"quick": map[string]string{
+			"harness": harness, "model": model, "effort": effort,
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		setCompanionStructured(t, opts, wsconfig.ItemAgentTierRouting, string(raw))
+	}
+	read := func() companionAgentsReadback { return rt.AgentsReadback().(companionAgentsReadback) }
+	remap("claude", "first", "low")
+	if err := wsconfig.SaveCompanionWorkChoice(opts, "quick", nil); err != nil {
+		t.Fatal(err)
+	}
+	before := read()
+	if before.Work.Direct || before.Work.Configured != "quick" || before.Work.Model != "first" {
+		t.Fatalf("preset not resolved: %+v", before.Work)
+	}
+	remap("codex", "second", "high")
+	after := read()
+	if after.Work.Direct || after.Work.Configured != "quick" || after.Work.Harness != "codex" || after.Work.Model != "second" || after.Work.Effort != "high" {
+		t.Fatalf("unchanged preset did not follow remap: %+v", after.Work)
+	}
+	if before.Body != after.Body {
+		t.Fatal("work preset remap changed Body")
+	}
+	found := false
+	for _, option := range after.Options {
+		if option.Value == "quick" {
+			found = option.Harness == "codex" && option.Model == "second" && option.Effort == "high"
+		}
+	}
+	if !found {
+		t.Fatal("preset listing did not follow remap")
+	}
+	graphBefore, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	namedBefore := rt.agents.ResolveCompanionTier(opts, "codex.medium", "medium")
+	want := wsconfig.CompanionModelChoice{Harness: "codex", Model: "", Effort: "high"}
+	if err := wsconfig.SaveCompanionWorkChoice(opts, "", &want); err != nil {
+		t.Fatal(err)
+	}
+	graphAfter, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := read()
+	if !direct.Work.Direct || direct.Work.Harness != want.Harness || direct.Work.Model != want.Model || direct.Work.Effort != want.Effort || direct.Work.Provider != want.Provider {
+		t.Fatalf("direct default was overridden: %+v", direct.Work)
+	}
+	// The direct save leaves both the named controls and the raw fallback
+	// graph intact, including routes used outside Companion (e.g. research).
+	if direct.Body != after.Body || !reflect.DeepEqual(direct.Options, after.Options) ||
+		!bytes.Equal(graphBefore.StructuredOverrides[wsconfig.ItemAgentTierRouting], graphAfter.StructuredOverrides[wsconfig.ItemAgentTierRouting]) ||
+		rt.agents.ResolveCompanionTier(opts, "codex.medium", "medium") != namedBefore {
+		t.Fatal("direct save changed Body, named tier listings, or fallback graph")
+	}
+	remap("claude", "third", "low")
+	if final := read(); final.Work != direct.Work || final.Body != direct.Body {
+		t.Fatal("later preset remap changed the direct choice or Body")
 	}
 }
