@@ -171,7 +171,7 @@ function indexedFixture(entries: Meta[]) {
     const requests: (() => void)[] = [];
     let aborted = false, scheduled = false;
     const tx = {
-      oncomplete: () => {}, onabort: () => {}, error: null,
+      oncomplete: () => {}, onabort: () => {}, error: null as unknown,
       abort() { aborted = true; },
       objectStore(name: "drafts" | "sessions") {
         const table = working[name];
@@ -183,7 +183,12 @@ function indexedFixture(entries: Meta[]) {
         if (!scheduled) {
           scheduled = true;
           queueMicrotask(() => {
-            while (requests.length && !aborted) requests.shift()!();
+            try {
+              while (requests.length && !aborted) requests.shift()!();
+            } catch (error) {
+              tx.error = error;
+              tx.abort();
+            }
             if (aborted) { tx.onabort(); return; }
             for (const [live, staged] of [[drafts,working.drafts],[sessions,working.sessions]]) {
               live!.clear();
@@ -193,27 +198,50 @@ function indexedFixture(entries: Meta[]) {
           });
         }
         return {
+          transaction: tx,
           get(key: unknown) { if (name === "drafts") payloadReads.push(key); return request(() => table.get(JSON.stringify(key)) ?? table.get(key)); },
           getAll() { assert.equal(name,"sessions","LRU reads metadata only"); return request(() => [...table.values()]); },
           put(value: unknown, key: unknown) { table.set(Array.isArray(key) ? JSON.stringify(key) : key,structuredClone(value)); },
-          delete(key: unknown) { table.delete(Array.isArray(key) ? JSON.stringify(key) : key); }
+          delete(key: unknown) {
+            if (key instanceof BlobRange) {
+              for (const stored of table.keys()) {
+                if (typeof stored !== "string" || !stored.startsWith("[")) continue;
+                const parts: unknown = JSON.parse(stored);
+                if (Array.isArray(parts) && parts[0] === "blob" && parts[1] === key.row) table.delete(stored);
+              }
+            } else table.delete(Array.isArray(key) ? JSON.stringify(key) : key);
+          }
         };
       }
     };
     return tx;
   } };
+  // The production blob range covers all attachment keys for exactly one row.
+  class BlobRange {
+    readonly row: string;
+    constructor(row: string) { this.row = row; }
+  }
+  const blobCache = new Map();
   const context = {
     draftCaptureDB: db, draftDB: db, rid:"new", CAPTURE_SESSION_CAP:50,
-    Promise, Map, Set, Date, Error, Object, Array, JSON,
+    draftCaptureBlobs: blobCache, draftCaptureBlobBytes: 0, draftDigests: new WeakMap(),
+    IDBKeyRange: { bound(lower: unknown[], upper: unknown[], lowerOpen: boolean, upperOpen: boolean) {
+      assert.deepEqual(Array.from(lower),["blob",lower[1],""]);
+      assert.deepEqual(JSON.parse(JSON.stringify(upper)),["blob",lower[1],[]]);
+      assert.equal(lowerOpen,false); assert.equal(upperOpen,true);
+      return new BlobRange(lower[1] as string);
+    } },
+    Promise, Map, Set, Date, Error, Object, Array, JSON, Blob,
   };
-  const glue = vm.runInNewContext(productionFunction(draftSource,"captureUpdateIndex") +
-    productionFunction(draftSource,"draftTransaction") + productionFunction(journalSource,"writeCancelRecords") +
+  const glue = vm.runInNewContext(["captureMapParts","captureCacheBlob","captureHydrateRecord","captureDeleteBlobs",
+    "captureStoreRecord","captureUpdateIndex","draftTransaction"].map(n => productionFunction(draftSource,n)).join("\n") +
+    productionFunction(journalSource,"writeCancelRecords") +
     "\n({draftTransaction,writeCancelRecords})",context) as {
-      draftTransaction(write: boolean, update: () => unknown, row: string, db: unknown): Promise<unknown>;
+      draftTransaction(write: boolean, update: (() => unknown) | null, row: string, db: unknown): Promise<unknown>;
       writeCancelRecords(db: unknown, write: (store: {put(value: unknown,key: unknown): void; delete(key: unknown): void}) => void,
         change: {row: string; add?: string[]; remove?: string[]}): Promise<unknown>;
     };
-  return {sessions,drafts,db,glue,payloadReads};
+  return {sessions,drafts,db,glue,payloadReads,blobCache};
 }
 const metadata = (row: string, pinned: boolean, at = 1): Meta => ({
   row,pinned,at,hasDraft:true,dataPinned:pinned,cancels:[],
@@ -264,7 +292,7 @@ function bootFixture() {
   const context = {
     Promise,Map,Set,Array,Object,JSON,Date,structuredClone,clearTimeout,
     draftStore:{load:() => structuredClone(legacy)},rid:"origin",sessionCurrent:() => () => true,
-    draftCaptureDB:{},draftDB:null,draftCaptureReadFailed:false,draftCaptureRow:null,
+    draftCaptureDB:{},draftDB:null,draftCaptureReadFailed:false,draftCaptureObserved:false,draftCaptureRow:null,
     draftCancelReceipts:[],draftLegacy:null,grid:null,draftReady:null,draftLoaded:false,draftDetached:false,
     ctext:null,draftRetained:null,draftRetainedImages:[],draftRetainedTextFiles:[],draftCommitted:null,
     draftDeliveryState:new Map(),draftCancelReceipts2:[],draftCaptureBase:null,draftCaptureKnown:new Set(),draftCaptureRefs:new Set(),
@@ -337,11 +365,28 @@ test("acknowledged draft cleanup retains cancel-only pinning until journal clean
   assert.equal(f.sessions.size,0);
 });
 
+test("protected attachment references hydrate from cold storage and retire with their row", async () => {
+  const f=indexedFixture([]);
+  const image={id:"png",n:1,blob:new Blob(["exact png bytes"],{type:"image/png"})};
+  await f.glue.draftTransaction(true,() => ({handoff:"done",active:{draft:version("stored"),images:[image]}}),"new",f.db);
+  const stored=f.drafts.get("new") as {active:{images:{blob:null;blobKey:unknown[]}[]}};
+  assert.equal(stored.active.images[0]!.blob,null);
+  const blobKey=stored.active.images[0]!.blobKey;
+  assert.equal(f.drafts.has(JSON.stringify(blobKey)),true);
+  f.blobCache.clear();
+  const restored=await f.glue.draftTransaction(false,null,"new",f.db) as {active:{images:{blob:Blob}[]}};
+  assert.equal(await restored.active.images[0]!.blob.text(),"exact png bytes");
+  assert.deepEqual(f.payloadReads,["new","new",blobKey]);
+  await f.glue.draftTransaction(true,() => null,"new",f.db);
+  assert.equal(f.drafts.size,0);
+  assert.equal(f.sessions.size,0);
+});
+
 test("held deduplication includes stable IDs and exact Blob bytes, not just equal draft text", async () => {
   let sequence=0;
   const context={window:{crypto:globalThis.crypto},draftDigests:new WeakMap(),CAPTURE_HELD_CAP:64,
     Uint8Array,TextEncoder,Promise,Array,JSON,Error,nextDeliveryID:()=>String(++sequence)};
-  const glue=vm.runInNewContext(["draftDigest","captureHash","captureDraftIdentity","captureVersionKey","captureKeepVersion"].map(n=>productionFunction(draftSource,n)).join("\n")+
+  const glue=vm.runInNewContext(["draftDigest","captureImageDigest","captureHash","captureDraftIdentity","captureVersionKey","captureKeepVersion"].map(n=>productionFunction(draftSource,n)).join("\n")+
     "\n({captureVersionKey,captureKeepVersion})",context) as {
       captureVersionKey(active: unknown): Promise<unknown>;
       captureKeepVersion(record: unknown,active: unknown): void;
@@ -359,7 +404,7 @@ test("held deduplication includes stable IDs and exact Blob bytes, not just equa
 test("immutable held digests avoid Blob rereads; current edits and raw legacy keys recompute", async () => {
   let reads = 0;
   const context = {window:{crypto:globalThis.crypto},draftDigests:new WeakMap(),Uint8Array,TextEncoder,Promise,Array,JSON,Error};
-  const glue = vm.runInNewContext(["draftDigest","captureHash","captureDraftIdentity","captureVersionKey","captureHeldVersionKey"].map(n=>productionFunction(draftSource,n)).join("\n")+
+  const glue = vm.runInNewContext(["draftDigest","captureImageDigest","captureHash","captureDraftIdentity","captureVersionKey","captureHeldVersionKey"].map(n=>productionFunction(draftSource,n)).join("\n")+
     "\n({captureVersionKey,captureHeldVersionKey})",context) as {
       captureVersionKey(active: unknown): Promise<{versionKey: string}>;
       captureHeldVersionKey(active: unknown): Promise<{versionKey: string}>;
