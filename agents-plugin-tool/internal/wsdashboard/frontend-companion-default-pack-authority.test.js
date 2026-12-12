@@ -34,6 +34,7 @@ function fixture(phase = "idle") {
   const idle = idleMs => send("ui:idle", { idleMs });
   function brain(next, replying = false) {
     ctx.brain.phase = next;
+    ctx.brain.replying = replying;
     return send("brain:phase", { next, replying });
   }
   const body = () => Object.fromEntries(BODY.map(key => [key, inspect(`state.${key}`)]));
@@ -70,6 +71,7 @@ test("work_start and working phase in either batch order preserve pickup before 
   for (const reverse of [false, true]) {
     const f = fixture();
     f.ctx.brain.phase = "working";
+    f.ctx.brain.replying = true;
     const events = [event("brain:state", { state: "work_start" }),
       event("brain:phase", { next: "working", replying: true })];
     assert.equal(f.tick(0, reverse ? events.reverse() : events).base.clip, "phone_hold");
@@ -154,7 +156,7 @@ test("rejected recovery/phone candidates preserve posture while activity facts a
     const before = f.body();
     f.send(kind, payload);
     assert.deepEqual(f.body(), before, kind);
-    assert.equal(f.inspect("state.idleMs"), kind === "rail:other_session" ? 300000 : 0, kind);
+    assert.equal(f.inspect("state.idleMs"), ["rail:other_session", "messenger:unread"].includes(kind) ? 300000 : 0, kind);
     if (kind === "lead:state_change") assert.equal(f.inspect("state.leadPhase"), "thinking");
     if (kind === "user:voice_activity") assert.equal(f.inspect("state.voiceActive"), true);
     if (kind === "user:typing_activity") assert.equal(f.inspect("state.typingActive"), true);
@@ -355,7 +357,7 @@ test("retry clears when a new phase needs no transition; idle messenger hold nev
 });
 
 
-test("lead face table holds independently of Brain and reaction lifetime", () => {
+test("lead phase faces persist while event faces are transient and yield to Brain work", () => {
   for (const brain of ["idle", "working"]) {
     const f = fixture(brain);
     for (const [phase, face] of [["error", "cry"], ["permission", "focused"],
@@ -365,9 +367,12 @@ test("lead face table holds independently of Brain and reaction lifetime", () =>
       assert.equal(f.tick(5000).expression, face);
       assert.equal(f.current().reflex, undefined);
     }
-    assert.equal(f.send("lead:error").expression, "cry");
-    assert.equal(f.tick(5000).expression, "cry");
-    assert.equal(f.send("lead:permission_wait").expression, "focused");
+    assert.equal(f.send("lead:error").expression, brain === "working" ? undefined : "cry");
+    assert.equal(f.inspect("state.leadPhase"), "idle");
+    assert.equal(f.tick(5000).expression, undefined);
+    assert.equal(f.send("lead:permission_wait").expression, brain === "working" ? undefined : "focused");
+    assert.equal(f.inspect("state.leadPhase"), "idle");
+    assert.equal(f.tick(5000).expression, undefined);
   }
 });
 
@@ -384,7 +389,9 @@ test("sleep wins faces and emits sequenced bubbles only at cadence and wake", ()
     f.tick();
     assert.equal(f.emissions.length, n);
     f.tick(2999);
-    assert.equal(f.current().spawns[0].seq, 1);
+    assert.equal(f.inspect("state.sleepSpawn"), null, "spawn is consumed after its emission");
+    assert.ok(f.emissions.slice(n).every(out => out.spawns === undefined),
+      "later non-null states do not replay the spawn; null ticks retain the previous output");
     f.tick(1);
     assert.equal(f.current().spawns[0].seq, 2);
     n = f.emissions.length;
