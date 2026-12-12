@@ -18,6 +18,7 @@ import (
 // entry files, and snapshot, and the source's caches of it
 // (SessionForgetter), once it left the index.
 func (d *Daemon) sessionChanged(replyID string) {
+	d.archive.notifyArchive(replyID)
 	defer d.notifyRemoteSession(replyID)
 	defer d.syncCatalogLiveRoots()
 	defer d.syncMailboxActiveSession(replyID)
@@ -107,6 +108,7 @@ func (d *Daemon) invalidateSnapshot(replyID string) {
 // stream reads the conversation's own live files; the re-read's change, if
 // any, wakes it again when it lands.
 func (d *Daemon) agentChanged(replyID, _ string) {
+	d.archive.notifyArchive(replyID)
 	defer d.notifyRemoteSession(replyID)
 	if d.agentStarting.Load() {
 		// Bulk startup runs before Serve and before poll's initial
@@ -296,7 +298,12 @@ func (d *Daemon) poll(interval time.Duration) {
 	archiveCtx, archiveCancel := context.WithCancel(context.Background())
 	archiveStopped := make(chan struct{})
 	defer close(archiveStopped)
-	defer archiveCancel()
+	defer func() {
+		archiveCancel()
+		if d.archive != nil && d.archive.workerDone != nil {
+			<-d.archive.workerDone
+		}
+	}()
 	go func() {
 		select {
 		case <-d.stop:

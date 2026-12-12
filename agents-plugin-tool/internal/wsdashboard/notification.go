@@ -25,6 +25,7 @@ func (d *Daemon) NotifySessionChange(stateDir string, body NudgeBody) (int, bool
 		return 0, false
 	default:
 	}
+	d.archive.notifyArchive(body.ReplyID)
 	d.invalidateInboxNames(body.ReplyID)
 	d.invalidateSnapshot(body.ReplyID)
 	if d.mailWake != nil {

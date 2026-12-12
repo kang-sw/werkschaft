@@ -61,6 +61,7 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 	if err := a.commitPromotion(ctx, id); err != nil {
 		return false, err
 	}
+	a.promotions.Add(1)
 	return true, a.adopt(id)
 }
 func (a *sessionArchive) commitPromotion(ctx context.Context, id string) error {
@@ -167,7 +168,12 @@ func (a *sessionArchive) start(ctx context.Context) error {
 			return err
 		}
 	}
-	return a.reconcile(ctx, a.listed)
+	if err := a.reconcile(ctx, a.listed); err != nil {
+		return err
+	}
+	a.workerDone = make(chan struct{})
+	go func() { defer close(a.workerDone); a.runWorker(ctx) }()
+	return nil
 }
 
 // reconcile uses names captured by the initial hot listing; archive history is

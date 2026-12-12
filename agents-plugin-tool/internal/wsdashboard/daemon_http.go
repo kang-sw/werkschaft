@@ -421,6 +421,7 @@ func (d *Daemon) handleNudge(w http.ResponseWriter, r *http.Request) {
 	}
 	// Before the registration check: a mail sender need not be a
 	// registered session, and each woken wait rechecks its own target.
+	d.archive.notifyArchive(body.ReplyID)
 	d.invalidateInboxNames(body.ReplyID)
 	d.invalidateSnapshot(body.ReplyID)
 	if d.mailWake != nil {

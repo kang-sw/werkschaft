@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -52,20 +53,29 @@ type archiveMember struct {
 // enter without runner locks. Hold mu for one group or promotion only, never
 // across an eviction pass; interactive promotion waits at most one group.
 type sessionArchive struct {
-	dir       string
-	meta      *wsmeta.Store
-	idx       *Index
-	layout    *railLayoutStore
-	rt        SessionArchiveRuntime
-	daemon    *Daemon
-	now       func() time.Time
-	rename    func(string, string) error
-	recheck   func(context.Context, archiveGroup, map[string]ArchiveRuntimeFacts) error
-	mu        sync.Mutex // serializes catalog/location changes, including lazy recovery
-	evictions sync.Map
-	cache     map[string]wsmeta.CatalogRow
-	order     []string // least recently used first; at most 256 locations
-	listed    []string
+	dir                                       string
+	meta                                      *wsmeta.Store
+	idx                                       *Index
+	layout                                    *railLayoutStore
+	rt                                        SessionArchiveRuntime
+	daemon                                    *Daemon
+	now                                       func() time.Time
+	rename                                    func(string, string) error
+	recheck                                   func(context.Context, archiveGroup, map[string]ArchiveRuntimeFacts) error
+	mu                                        sync.Mutex // serializes catalog/location changes, including lazy recovery
+	evictions                                 sync.Map
+	cache                                     map[string]wsmeta.CatalogRow
+	order                                     []string // least recently used first; at most 256 locations
+	listed                                    []string
+	workerDone                                chan struct{}
+	repairReadDir                             func(string) ([]os.DirEntry, error)
+	repairBuckets                             []os.DirEntry
+	wake                                      chan struct{}
+	dirty                                     sync.Map
+	passing                                   atomic.Bool
+	registrationReads, promotions, rearchives atomic.Int64
+	yield                                     func(context.Context) error
+	after                                     func(time.Duration) <-chan time.Time
 }
 
 func ArchivedSessionDir(dir, bucket, id string) string {
@@ -75,8 +85,8 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 	if d == nil || d.meta == nil {
 		return nil
 	}
-	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, cache: make(map[string]wsmeta.CatalogRow)}
-	a.recheck = a.recheckGroup
+	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), cache: make(map[string]wsmeta.CatalogRow)}
+	a.recheck = a.recheckLadder
 	return a
 }
 func (a *sessionArchive) Enabled() bool { return a != nil && a.meta != nil }
@@ -212,7 +222,16 @@ func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
 	if r.Location == wsmeta.ArchiveConflict && a.daemon != nil && a.daemon.log != nil {
 		fmt.Fprintf(a.daemon.log, "dashboard: session archive conflict %s; keeping both copies\n", r.ReplyID)
 	}
-	return a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil)
+	if err := a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil); err != nil {
+		return err
+	}
+	if r.Location == wsmeta.ArchiveMissing {
+		if err := a.meta.RequestArchiveRepair(ctx); err != nil {
+			return err
+		}
+		a.notifyArchive(r.ReplyID)
+	}
+	return nil
 }
 func renameRetry(ctx context.Context, rename func(string, string) error, src, dst string) error {
 	var err error
@@ -249,7 +268,7 @@ func (a *sessionArchive) recheckGroup(ctx context.Context, g archiveGroup, facts
 			return ErrArchiveBusy
 		}
 		f := facts[m.ID]
-		if f.Resident && !f.Parked && !f.Closed || f.ExecLive > 0 || f.CronHeld || f.TurnOpen || f.Busy {
+		if f.Resident && !f.Parked && !f.Closed || f.ExecLive > 0 || f.CronHeld || f.CronScheduled || f.TurnOpen || f.Busy {
 			return ErrArchiveBusy
 		}
 		if m.DirStamp.Identity != "" {
@@ -369,7 +388,7 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 		if a.rt != nil {
 			fresh = a.rt.ArchiveFacts([]string{member.ID})
 		}
-		if err := a.recheckGroup(ctx, archiveGroup{ID: g.ID, Members: []archiveMember{member}}, fresh); err != nil {
+		if err := a.recheck(ctx, archiveGroup{ID: g.ID, Members: []archiveMember{member}}, fresh); err != nil {
 			return rollback(err)
 		}
 		if a.rt != nil {
