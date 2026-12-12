@@ -522,6 +522,9 @@
         }
       }
     },
+    "261212-feat-exec-hud-incremental-updates": {
+      "registered_at": "2026-12-12T02:14:58Z"
+    },
     "261212-feat-harness-model-default-instructions": {
       "registered_at": "2026-12-11T23:53:06Z",
       "lease": {
