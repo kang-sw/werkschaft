@@ -142,3 +142,48 @@ test("live segment revisions and the matching settled copy share one reveal", ()
   h.engine.syncEntries([next], true);
   assert.equal(h.counts().glides, 2);
 });
+
+for (const clearsFirst of [false, true]) test(`different-hash settlement reveals once (live clears first: ${clearsFirst})`, () => {
+  const h = scene();
+  const { parse } = createRequire(import.meta.url)("../../internal/wsdashboard/testdata/conv-live-harness.cjs");
+  let reveals = 0;
+  const row = (html: string) => {
+    const [r] = parse(html);
+    r.isRoot = true;
+    r.animate = () => { reveals++; return { cancel() {} }; };
+    return r;
+  };
+  const live = row('<div class="msg fromlead" data-live-seg="0" data-live-start="30"><div data-live-h="A">A</div></div>');
+  h.engine.syncEntries([live], true);
+  assert.equal(reveals, 1);
+  const glides = h.counts().glides;
+  if (clearsFirst) {
+    live.isRoot = false;
+    h.engine.syncEntries([row('<div></div>')], true);
+  }
+  const final = row('<div class="msg fromlead" data-entry="r30" data-reply-seg="0" data-reply-h="AB">AB</div>');
+  h.engine.syncEntries([final], true);
+  assert.equal(reveals, 1);
+  assert.equal(h.counts().glides - glides, 0);
+  // A stale live-region revision after final delivery cannot re-arm the handoff.
+  h.engine.syncEntries([live], true);
+  const next = row('<div class="msg fromlead" data-entry="r31" data-reply-seg="0" data-reply-h="AB">AB</div>');
+  h.engine.syncEntries([next], true);
+  assert.equal(reveals, 2, "next turn standalone reply animates even with the same hash");
+  h.engine.destroy();
+});
+
+test("split settlement suppresses only previously streamed segments", () => {
+  const h = scene();
+  const { parse } = createRequire(import.meta.url)("../../internal/wsdashboard/testdata/conv-live-harness.cjs");
+  const reveals: string[] = [];
+  const [live] = parse('<div class="msg fromlead" data-live-seg="0" data-live-start="40"><div data-live-h="A">A</div></div>');
+  live.animate = () => { reveals.push("live"); return { cancel() {} }; };
+  h.engine.syncEntries([live], true);
+  const [batch] = parse('<div data-entry="r40"><div class="msg fromlead" data-reply-seg="0" data-reply-h="A1">A1</div><div class="msg fromlead" data-reply-seg="1" data-reply-h="B2">B2</div></div>');
+  for (const r of batch.children) r.animate = () => { reveals.push(r.getAttribute("data-reply-seg")); return { cancel() {} }; };
+  h.engine.syncEntries([batch], true);
+  assert.deepEqual(reveals, ["live", "1"]);
+  assert.equal(h.counts().glides, 2);
+  h.engine.destroy();
+});

@@ -799,7 +799,7 @@
 
       // Revisions move keyed calls between live and completed turns. Seed on
       // mount and remember recent identities even while motion is disabled.
-      var seen = new Map(), liveNodes = new WeakSet(), streamHashes = new Map(), streamStart = "";
+      var seen = new Map(), liveNodes = new WeakSet(), streamSegments = new Set(), streamStart = "", settledSegments = new Set(), settledEntry = "";
       var rowSelector = ".wbupdate, .msg.user, .msg.fromlead, .mailline, .mail-notification, summary.au-row, .au-do-head, .au-hid.au-kind-subagent";
       function queueEntry(row, play) {
         var call = row.getAttribute("data-call");
@@ -819,18 +819,27 @@
             if (child && seen.has("call:" + child.getAttribute("data-call"))) play = false;
           });
         }
-        // A streaming segment keeps its node while its body changes. The
-        // server gives the settled copy a new entry id but the same body hash.
+        // Content can change on finalization without a matching live snapshot.
+        // Keep observed segment indexes through an empty live tick, then bind
+        // them to exactly one finalized entry (including all its split rows).
         if (row.hasAttribute("data-live-seg")) {
           var start = row.getAttribute("data-live-start");
-          if (start && start !== streamStart) { streamHashes.clear(); streamStart = start; }
-          key = "live:" + streamStart + ":" + row.getAttribute("data-live-seg");
-          var body = row.querySelector("[data-live-h]");
-          if (body) streamHashes.set(row.getAttribute("data-live-seg"), body.getAttribute("data-live-h"));
-        } else if (row.hasAttribute("data-reply-h")) {
-          var segment = row.getAttribute("data-reply-seg");
-          if (streamHashes.get(segment) === row.getAttribute("data-reply-h")) play = false;
-          streamHashes.delete(segment);
+          if (start && start !== streamStart) { streamSegments.clear(); streamStart = start; }
+          var liveSegment = row.getAttribute("data-live-seg");
+          key = "live:" + streamStart + ":" + liveSegment;
+          if (!seen.has(key)) streamSegments.add(liveSegment);
+        } else if (row.hasAttribute("data-reply-h") && !seen.has(key)) {
+          var replyEntry = entry && entry.getAttribute("data-entry");
+          if (streamSegments.size && replyEntry !== settledEntry) {
+            settledEntry = replyEntry;
+            settledSegments = new Set(streamSegments);
+            streamSegments.clear();
+          }
+          if (replyEntry && replyEntry === settledEntry &&
+              settledSegments.has(row.getAttribute("data-reply-seg"))) play = false;
+        } else if (row.matches(".msg.user") && !seen.has(key)) {
+          // A new turn cannot inherit an abandoned streaming handoff.
+          streamSegments.clear();
         }
         if (key) {
           if (seen.has(key)) {

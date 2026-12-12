@@ -42,12 +42,12 @@ test('Enter and Space activate group heads within the conversation',()=>{
  assert.equal(opened,1);assert.equal(prevented,1); }
 });
 function motion(){
- const noop=()=>{}; const frames=new Set();
+ const noop=()=>{}; const frames=new Set(); let glides=0, reveals=0;
  const ctx=new Proxy({createLinearGradient:()=>({addColorStop:noop}),createRadialGradient:()=>({addColorStop:noop})},{get:(o,k)=>o[k]||noop});
- const Ws=vm.runInNewContext(asset('conv-motion')+';WsConvMotion',{ConvoScroll:{following:()=>true,glideToBottom:noop,finishGlide:noop}});
+ const Ws=vm.runInNewContext(asset('conv-motion')+';WsConvMotion',{ConvoScroll:{following:()=>true,glideToBottom:()=>glides++,finishGlide:noop}});
  const engine=Ws.createEngine({canvas:{getContext:()=>ctx,getBoundingClientRect:()=>({left:0,top:0,width:300,height:300})},enabled:true,convoVisible:true,requestAnimationFrame:()=>{frames.add(1);return 1},cancelAnimationFrame:id=>frames.delete(id)});
- function row(html){const [r]=parse(html);r.isRoot=true;r.getBoundingClientRect=()=>({left:10,top:10,width:100,height:20});return r;}
- return {engine,frames,row};
+ function row(html){const [r]=parse(html);r.isRoot=true;r.animate=()=>{reveals++;return {cancel:noop}};r.getBoundingClientRect=()=>({left:10,top:10,width:100,height:20});return r;}
+ return {engine,frames,row,counts:()=>({glides,reveals})};
 }
 test('history, reduced motion, keyed updates and live-to-ring call handoff never replay',()=>{
  const h=motion();const row=id=>h.row(`<summary class="au-row" data-call="${id}" data-sumi="tool"></summary>`);
@@ -115,4 +115,29 @@ for (const mode of ['delta', 'full']) test(`entries region ${mode} forwards fres
    // getState().arrivals lists arrival kinds: only r1 (user) plays; the r2 tools handoff must not replay.
    assert.deepEqual(Array.from(m.engine.getState().arrivals), ['user'], 'handoff must reach engine without replay');
  } finally { m.engine.destroy(); }
+});
+
+for (const clearsFirst of [false, true]) test(`different-hash settlement reveals once (live clears first: ${clearsFirst})`, () => {
+ const h=motion();
+ const live=h.row('<div class="msg fromlead" data-live-seg="0" data-live-start="30"><div data-live-h="A">A</div></div>');
+ h.engine.syncEntries([live],true);
+ assert.deepEqual(h.counts(),{glides:1,reveals:1});
+ if(clearsFirst){live.isRoot=false;h.engine.syncEntries([h.row('<div></div>')],true);}
+ h.engine.syncEntries([h.row('<div class="msg fromlead" data-entry="r30" data-reply-seg="0" data-reply-h="AB">AB</div>')],true);
+ assert.deepEqual(h.counts(),{glides:1,reveals:1},'settlement adds no reveal or glide');
+ h.engine.syncEntries([live],true); // stale live revision must not re-arm suppression
+ h.engine.syncEntries([h.row('<div class="msg fromlead" data-entry="r31" data-reply-seg="0" data-reply-h="AB">AB</div>')],true);
+ assert.deepEqual(h.counts(),{glides:2,reveals:2},'next turn standalone reply animates');
+ h.engine.destroy();
+});
+test('split settlement animates the new segment only',()=>{
+ const h=motion();
+ h.engine.syncEntries([h.row('<div class="msg fromlead" data-live-seg="0" data-live-start="40"><div data-live-h="A">A</div></div>')],true);
+ const batch=h.row('<div data-entry="r40"><div class="msg fromlead" data-reply-seg="0" data-reply-h="A1">A1</div><div class="msg fromlead" data-reply-seg="1" data-reply-h="B2">B2</div></div>');
+ const reveals=[];
+ for(const r of batch.children) r.animate=()=>{reveals.push(r.getAttribute('data-reply-seg'));return {cancel(){}}};
+ h.engine.syncEntries([batch],true);
+ assert.deepEqual(reveals,['1']);
+ assert.deepEqual(h.counts(),{glides:2,reveals:1});
+ h.engine.destroy();
 });
