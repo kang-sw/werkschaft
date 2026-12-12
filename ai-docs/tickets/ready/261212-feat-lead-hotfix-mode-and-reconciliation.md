@@ -201,6 +201,59 @@ Acceptance:
 
 Verification boundary: focused guard, ambient epoch, Squad Leader, branch-observation and render fixtures, including standalone capability handling. No exit procedure.
 
+### Result (164bdcc0cc) - 2026-12-13
+
+Commits `4eed51bb74`, `3078af0528`, `260a5c9cfc`, `164bdcc0cc` on `impl/develop/slam-oak-skirt` (base `c3ae2de429`).
+
+**Landed:**
+- **Spine (`4eed51bb74`):** `SquadView.HotfixOrig` (`wsdashboard/squad.go`), the locked Decision 7 addendum lines as constants plus `squadHotfixLine(role, orig, ended)` (`wsagent/squad_hotfix.go`), and the optional `mcp.HotfixPostureReader{HotfixRelaxed(replyID) bool}` (`mcp/lead_delegation_gate.go`).
+- **Event-driven HEAD observer (`3078af0528`, `164bdcc0cc`):** `wsdashboard/squad_hotfix.go` keeps one watch per squad worktree, reconciled after each projection rebuild (`reconcileSquadHotfix`). `wsdirwatch.StartFile` watches the checkout's `HEAD`, with a 25 ms debounce. `parseSquadHotfixHEAD` implements Decision 9: a symbolic ref to `refs/heads/hotfix/<orig>`, with `<orig>` allowed to contain slashes. It rejects nested `hotfix/`, detached HEAD, invalid ref-name syntax, multi-line content and reftable placeholders. Only a candidate spawns one local-only `git rev-parse --verify --quiet refs/heads/<orig>^{commit}` (`GIT_NO_LAZY_FETCH=1`, `GIT_OPTIONAL_LOCKS=0`, 5 s bound). While HEAD names a candidate, `wsdirwatch.Start` also watches the common dir's `packed-refs` and the deepest existing loose-ref directory of `<orig>`. Deleting or recreating `<orig>` therefore re-evaluates without a HEAD change. A watch-identity generation token drops late results from removed watches. A probe overtaken by a queued event is re-evaluated, never published. `Daemon.Close` (`daemon_runtime.go`) joins every worker.
+- **Single stateless renderer and delivery (`260a5c9cfc`, `164bdcc0cc`):** `RenderSquadBlockWith(v, recipient, ns, SquadEvents{Leader, HotfixEndedOrig})` (`wsagent/squad.go`) is the only source of `<ws:squad>` content; `RenderSquadBlock` remains a wrapper. The squad digest includes `HotfixOrig`. Entry and exit reuse the prerequisite epoch cadence (live non-replacing steer for running leads, next-turn delta for idle ones, no wake). `hotfix-event="ended"` is derived from the last accepted delivery (`squadDelivery.hotfixOrig`), so a rejected steer retries it. Across a compaction epoch, only that accepted hotfix identity is carried (`compactionAmbientState.hotfixCarry`, `ambient_epoch.go`). The carry yields the ended notice with the current role and never authorization; the active line comes only from live `v.HotfixOrig`.
+- **Leader posture overlay (`260a5c9cfc`):** `(*wsagent.Runner).HotfixRelaxed(replyID)` returns true only when the live RAM squad projection is eligible for that session, names it as `LeaderID`, and has a non-empty `HotfixOrig`. `leadDelegationRefusal` checks `gate.hotfixRelaxed` before `gate.armed`, so relaxation never arms or consumes a compaction window. A demoted lead is back under the guard on its next call. `cmd/ws-mcp/dashboard.go` asserts at compile time that the daemon gate's reader implements the extension.
+- **Parallel directive (`260a5c9cfc`):** `wsagent.ParallelWorktreeDirective` (`ambient.go:17`) appends "The only exception is the Squad Leader's user-approved hotfix switch to `hotfix/<branch>` and back (/lead-hotfix)." The prohibition is unchanged everywhere else.
+- **Tests:** wsdashboard `TestSquadHotfixRecognition`, `TestSquadHotfixRealWorktrees` (two worktrees of one repo plus an unrelated repo; leader change mid-hotfix; exit), `TestSquadHotfixRestartAndOperationCounts`, `TestSquadHotfixRemovalGeneration`, `TestSquadHotfixSupersededProbe`, `TestSquadHotfixOriginalRefEvents` (main and linked worktrees, loose and packed refs, pruned slash-name directories). wsagent `TestSquadHotfixGolden` (wsflow, ws and custom namespaces; escaping), `TestSquadHotfixEpoch` (rejected steer, queued delivery, compaction race, ended carry), `TestSquadHotfixEndedCarryCurrentRole`, `TestSquadHotfixLeadership`, `TestSquadHotfixRelaxed`, `TestSquadHotfixNotifier`. mcp `TestLeadDelegationHotfixDispatch` (direct and inner calls; no window armed; global config bytes unchanged), `TestLeadDelegationHotfixFallback` (member, old reader without the method, nil reader, nil gate), `TestLeadDelegationHotfixIneligible` (child, companion). The synthetic `squadFixture` disables the observer by default so existing file-I/O counters stay exact.
+
+**Additive `<ws:squad>` contract:** `<ws:squad worktree=… role="leader|member" … [hotfix="hotfix/<orig>"] [hotfix-event="ended"]>`. The two attributes are mutually exclusive. Each adds exactly one locked Decision 7 line after the role guidance (writer `wsagent/squad.go:63-66` attributes, `:88-92` lines).
+
+**Operation counts (measured, `wsstate` counters):** entry costs 2 file reads (HEAD, `commondir`) and 1 Git spawn (14 instrumented file operations including ref-watch stat and setup); exit costs 1 read and 0 spawns (2 operations); unchanged projection reads and guard checks cost 0 file operations and 0 spawns. Per turn there are no SQLite reads.
+
+**Directional grade: T0.**
+- Nothing is persisted. `HotfixOrig`, the watches, the delivery state and the carry are RAM only. No wsstate, config, meta or ledger field is added, and the dispatch test pins unchanged config bytes. After a restart the observer re-derives from the live HEAD (`TestSquadHotfixRestartAndOperationCounts`), and the epoch re-emits.
+- `<ws:squad>` is model-facing ambient text. No Go reader parses it (`rg 'ws:squad'` finds only the renderer). An older daemon never emits the attributes, and their absence means normal posture. The new attributes and lines are additive for hosts and playbooks that predate them.
+- The guard's reader extension is optional, discovered by type assertion (`lead_delegation_gate.go:97`). Readers without it, including standalone servers and the nil fallback gate, never relax. No MCP tool, argument or `/mcp` hello field changes.
+
+**Verification (w5090):**
+- Pre-repair integrated run at `260a5c9cfc`: FE build, package-asset generation, `go build ./...`, `go vet` (wsagent, mcp, wsdashboard, cmd/ws-mcp) and `go test -run '^$' ./...` all PASS. `go test -race -count=1 -timeout=60m` PASS: wsconfig 24.6s, mcp 809.0s, wsagent 282.6s, wsstate 3.2s, wsdashboard 1960.3s.
+- Repair leaf at `164bdcc0cc`: build; vet (wsdashboard, wsagent); dashboard `-run Squad`; agent `-run 'Squad|Ambient'`; each new test in isolation; `GOMAXPROCS=2 go test -race -count=3 -run SquadHotfix` on wsdashboard and wsagent. All PASS.
+- Post-repair integrated run at `164bdcc0cc`: FE, generation, build, vet (wsagent, wsdashboard, mcp, cmd/ws-mcp) and the all-package compile PASS. `go test -race -count=1 -timeout=60m` PASS: wsagent 277.6s, wsdashboard 1967.0s. `GOMAXPROCS=2 go test -race -count=5 -run 'Squad|Ambient|Hotfix'` PASS: wsagent 2.8s, wsdashboard 45.4s; wsstate matched no tests. `go test -count=1 -run 'Squad|LeadDelegation|ParallelWorktree' ./cmd/ws-mcp` PASS.
+- Known base failures outside this diff: none observed in the selected packages.
+- Warnings: 0.
+
+**Review (lite):** `code-review-performance:medium` was clean. `code-review-lite` raised 3 Important findings: a superseded probe could publish; `<orig>` ref transitions were unobserved; the ended notice was lost across compaction. All three were fixed in `164bdcc0cc` by a fresh repair leaf. Lite review has no re-review round.
+
+**Decisions:**
+- The overlay lives only in the live `<ws:squad>` block and the delegation guard. No playbook or manual render depends on it, so nothing rendered or persisted can outlive the branch fact.
+- Exec, build, test and reload calls have no existing lead guard, so their relaxation is guidance carried by the leader addendum.
+- Reftable, unknown HEAD formats, verification failure and ref-watch arm failure all count conservatively as not hotfix.
+- Ended history is carried across compaction from accepted delivery state only. It never re-authorizes relaxation.
+- The member merge hold remains guidance only (Decision 11); `git.merge` is unchanged.
+- Hosts without a daemon squad projection get no `<ws:squad>` hotfix lines and no relaxation.
+ ./...` all PASS. `go test -race -count=1 -timeout=60m` PASS: wsconfig 24.6s, mcp 809.0s, wsagent 282.6s, wsstate 3.2s, wsdashboard 1960.3s.
+- Repair leaf at `164bdcc0cc`: build; vet (wsdashboard, wsagent); dashboard `-run Squad`; agent `-run 'Squad|Ambient'`; each new test in isolation; `GOMAXPROCS=2 go test -race -count=3 -run SquadHotfix` on wsdashboard and wsagent. All PASS.
+- Post-repair integrated run at `164bdcc0cc`: FE, generation, build, vet (wsagent, wsdashboard, mcp, cmd/ws-mcp) and the all-package compile PASS. `go test -race -count=1 -timeout=60m` PASS: wsagent 277.6s, wsdashboard 1967.0s. `GOMAXPROCS=2 go test -race -count=5 -run 'Squad|Ambient|Hotfix'` PASS: wsagent 2.8s, wsdashboard 45.4s; wsstate matched no tests. `go test -count=1 -run 'Squad|LeadDelegation|ParallelWorktree' ./cmd/ws-mcp` PASS.
+- Known base failures outside this diff: none observed in the selected packages.
+- Warnings: 0.
+
+**Review (lite):** `code-review-performance:medium` was clean. `code-review-lite` raised 3 Important findings: a superseded probe could publish; `<orig>` ref transitions were unobserved; the ended notice was lost across compaction. All three were fixed in `164bdcc0cc` by a fresh repair leaf. Lite review has no re-review round.
+
+**Decisions:**
+- The overlay lives only in the live `<ws:squad>` block and the delegation guard. No playbook or manual render depends on it, so nothing rendered or persisted can outlive the branch fact.
+- Exec, build, test and reload calls have no existing lead guard, so their relaxation is guidance carried by the leader addendum.
+- Reftable, unknown HEAD formats, verification failure and ref-watch arm failure all count conservatively as not hotfix.
+- Ended history is carried across compaction from accepted delivery state only. It never re-authorizes relaxation.
+- The member merge hold remains guidance only (Decision 11); `git.merge` is unchanged.
+- Hosts without a daemon squad projection get no `<ws:squad>` hotfix lines and no relaxation.
+
 ### Phase 2: Ordered exit reconciliation and full exit review
 
 Implement the four mandatory exit stages in Decisions through the playbook procedure and any tool support it needs. A surviving `hotfix/<orig>` branch plus Git reachability is the only recovery evidence; resume without reintegrating or deleting unrelated work. Integrate the shared full range review/ledger contract without a hotfix bootstrap escape hatch.
