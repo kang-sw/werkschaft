@@ -58,7 +58,7 @@ func TestProbeCLIRejectsLockFlags(t *testing.T) {
 			}
 		})
 	}
-	for _, argv := range [][]string{{"probe", "--", "status"}, {"probe", "--profile", "remote", "--timeout-sec=-1", "--", "status"}, {"probe", "--profile", "remote", "--timeout-sec=3601", "--", "status"}} {
+	for _, argv := range [][]string{{"probe", "--", "status"}, {"probe", "--profile", "remote", "--timeout-sec=-1", "--", "status"}, {"probe", "--profile", "remote", "--timeout-sec=9223372037", "--", "status"}} {
 		var output bytes.Buffer
 		if code := lockMain(argv, nil, &output, &output); code != 2 {
 			t.Fatalf("%d %s", code, &output)
@@ -79,9 +79,9 @@ func TestProbeControllerPreparationAndHoldContext(t *testing.T) {
 	if err != nil || s.Mode != wslockremote.ModeProbe || s.TimeoutSec != 0 || s.ProbeCPUPercent != 175 || s.ProbeCPUWindowSec != 12 || s.SyncDriver != wslockremote.SyncDriverNone || len(s.Excludes) != 0 {
 		t.Fatalf("%+v %v", s, err)
 	}
-	opts.Timeout = time.Duration(wslockremote.MaxProbeTimeoutSec+1) * time.Second
-	if _, _, err := prepareLockRemote(&opts); err == nil {
-		t.Fatal("accepted large timeout")
+	opts.Timeout = 604801 * time.Second
+	if _, _, err := prepareLockRemote(&opts); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -145,5 +145,21 @@ func TestProbeControllerRequiresFeature(t *testing.T) {
 	}
 	if _, err := os.Stat(startFile); !os.IsNotExist(err) {
 		t.Fatal("start sent", err)
+	}
+}
+
+func TestProbeDurationLimit(t *testing.T) {
+	max := time.Duration(1<<63 - 1)
+	for _, d := range []time.Duration{0, time.Second, time.Second + 1, max} {
+		if err := lockRemoteTimeout(d, true); err != nil {
+			t.Fatal(err)
+		}
+		sec := lockTimeoutSeconds(d)
+		if sec < 0 || int64(sec) > 9223372036 {
+			t.Fatalf("overflow: %v -> %d", d, sec)
+		}
+	}
+	if lockRemoteTimeout(-1, true) == nil || lockRemoteTimeout(604801*time.Second, false) == nil {
+		t.Fatal("invalid timeout accepted")
 	}
 }

@@ -28,6 +28,8 @@ func (h *Hosted) summaryLockView(s HostedSummary) HostedSummary {
 		if p, ok := h.opts.Locks.(interface{ Notice(string) string }); ok && s.LockProfile != "" {
 			s.LockNotice = p.Notice(s.lockDomain)
 		}
+	case s.State == HostedTimedOut:
+		s.LockState = "timed_out"
 	case s.State == HostedStopped || s.State == HostedLost || s.Signal != nil:
 		s.LockState = "stopped"
 	default:

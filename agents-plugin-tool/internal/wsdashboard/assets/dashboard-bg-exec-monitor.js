@@ -83,6 +83,7 @@
     if (j.state === "running") return bgSt.stopping[j.id] ? "stopping" : "running";
     if (j.state === "exited") return j.exit_code === 0 && j.signal == null ? "ok" : "failed";
     if (j.state === "failed") return "nostart";
+    if (j.state === "timed_out") return "timed_out";
     return j.state === "stopped" || j.state === "lost" ? j.state : "failed";
   }
 
@@ -90,7 +91,7 @@
     var s = bgJobState(j);
     if (s === "running") return "is-run";
     if (s === "ok") return "is-ok";
-    if (s === "failed") return "is-fail";
+    if (s === "failed" || s === "timed_out") return "is-fail";
     if (s === "lost" || s === "nostart") return "is-warn";
     return "is-stop";
   }
@@ -106,7 +107,8 @@
       stopping: "js.bgexec.stopping",
       ok: "js.xhud.st.ok",
       lost: "js.xhud.st.lost",
-      nostart: "js.xhud.st.nostart"
+      nostart: "js.xhud.st.nostart",
+      timed_out: "js.xhud.st.timed_out"
     };
     return wsT(map[s] || "js.xhud.st.stopped");
   }

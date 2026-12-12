@@ -64,7 +64,7 @@ export type Scope = "owner" | "subtree";
 export type Order = "list" | "peek" | "live" | "strip" | "quiet";
 export interface Placement { id: string; before: string | null }
 export interface Placements { drop: string[]; place: Placement[] }
-export type DisplayState = "running" | "stopping" | "ok" | "failed" | "nostart" | "lost" | "stopped";
+export type DisplayState = "running" | "stopping" | "ok" | "failed" | "nostart" | "lost" | "stopped" | "timed_out";
 export interface Issue {
   readonly serial: number;
   readonly epoch: number;
@@ -114,11 +114,13 @@ export function displayState(j: Job, stopping = false): DisplayState {
   if (j.state === "running") return stopping ? "stopping" : "running";
   if (j.state === "exited") return j.exit_code === 0 && j.signal == null ? "ok" : "failed";
   if (j.state === "failed") return "nostart";
+  // The deadline of a local exec.shell/exec.run expired and its process tree was stopped.
+  if (j.state === "timed_out") return "timed_out";
   return j.state === "stopped" || j.state === "lost" ? j.state : "failed";
 }
 export function attention(j: Job, stopping = false): boolean {
   const s = displayState(j, stopping);
-  return s === "failed" || s === "lost" || s === "nostart" || s === "stopping" ||
+  return s === "failed" || s === "timed_out" || s === "lost" || s === "nostart" || s === "stopping" ||
     (s === "stopped" && !!j.stopped_by_user && j.origin !== "user" && (j.stop_notice === "failed" || j.stop_notice === "closed"));
 }
 export function skipSyncAgent(j: Job, stopping = false): boolean {
@@ -479,7 +481,7 @@ export class ExecHudModel {
   private item(e: Entry, group: number, time: number): OrderItem {
     const s = displayState(e.view, e.stopping);
     return { id: e.view.id, group, time, attention: attention(e.view, e.stopping) ? 1 : 0,
-      failures: s === "failed" ? 1 : 0, warnings: s === "lost" || s === "nostart" ? 1 : 0,
+      failures: s === "failed" || s === "timed_out" ? 1 : 0, warnings: s === "lost" || s === "nostart" ? 1 : 0,
       live: e.view.state === "running" ? 1 : 0, ticking: s === "running" ? 1 : 0 };
   }
   private index(e: Entry, now: number): void {

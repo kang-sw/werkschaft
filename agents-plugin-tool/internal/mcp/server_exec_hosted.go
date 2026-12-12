@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -159,10 +160,24 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		return toolTextResponse(id, fmt.Sprintf("exec_id: %s\nstatus: %s\n%s\n", v.ID, hostedStatus(v), written), nil)
 	}
 
+	var timeout time.Duration
 	var probe *execjob.ProbeSpec
 	if name == "exec.shell" || name == "exec.run" {
+		if _, present := args["timeout_sec"]; present {
+			sec, parseErr := exactIntegerArgument(args, "timeout_sec", 0)
+			if parseErr != nil {
+				return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, parseErr))
+			}
+			if sec < 0 {
+				return toolTextResponse(id, "", fmt.Errorf("%s: timeout_sec must be >= 0", name))
+			}
+			if int64(sec) > math.MaxInt64/int64(time.Second) {
+				return toolTextResponse(id, "", fmt.Errorf("%s: timeout_sec exceeds the longest Go duration (9223372036 seconds)", name))
+			}
+			timeout = time.Duration(sec) * time.Second
+		}
 		if _, present := args["profile"]; !present {
-			for _, field := range []string{"lane", "timeout_sec"} {
+			for _, field := range []string{"lane"} {
 				if _, present := args[field]; present {
 					return toolTextResponse(id, "", fmt.Errorf("%s: %s requires profile", name, field))
 				}
@@ -254,6 +269,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
+	}
+	if probe == nil && name != "exec.locked" {
+		req.Timeout = timeout
 	}
 	req.Lock = lockWithCallReason(ctx, lock)
 	req.ExtraRoots = reach.Roots
@@ -510,6 +528,8 @@ func hostedStatus(v execjob.HostedView) string {
 			return "killed by signal " + strconv.Itoa(*v.Signal)
 		}
 		return "exited"
+	case execjob.HostedTimedOut:
+		return "timed out after " + execjob.TimeoutSeconds(v.Timeout()) + "s"
 	case execjob.HostedStopped:
 		return "stopped"
 	case execjob.HostedFailed:
@@ -578,6 +598,9 @@ func writeHostedMeta(b *strings.Builder, v execjob.HostedView, evicted int64) {
 	fmt.Fprintf(b, "status: %s\n", hostedStatus(v))
 	formatHostedProbe(b, v)
 	formatHostedLock(b, v)
+	if v.DeadlineAt != 0 {
+		fmt.Fprintf(b, "timeout_sec: %s\n", execjob.TimeoutSeconds(v.Timeout()))
+	}
 	if v.Error != "" {
 		fmt.Fprintf(b, "error: %s\n", v.Error)
 	}

@@ -76,6 +76,8 @@ func legacyStatus(row HostedJobRow) string {
 			return stateSucceeded
 		}
 		return stateFailed
+	case HostedTimedOut:
+		return stateFailed
 	case HostedStopped:
 		return stateCancelled
 	}
@@ -87,6 +89,8 @@ func legacyError(row HostedJobRow) string {
 	switch {
 	case row.Error != "":
 		return row.Error
+	case row.State == HostedTimedOut:
+		return "exec job timed out after timeout_sec=" + TimeoutSeconds(row.Timeout())
 	case row.State == HostedStopped:
 		return "exec job cancelled"
 	case row.State != HostedExited:
@@ -157,7 +161,7 @@ func (h *Hosted) LegacyAbort(root, key string) (Response, bool) {
 	if j == nil {
 		return Response{}, false
 	}
-	h.stop(j, false)
+	h.stop(j, stopByAgent)
 	return h.LegacyResponse(h.view(j, 0), false), true
 }
 

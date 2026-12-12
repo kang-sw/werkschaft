@@ -90,7 +90,7 @@ func newLockWakesWithTicks(opts lockControllerOptions, notice string, factory fu
 	}
 	w := &lockWakes{body: wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Profile: opts.Remote.Profile, Notice: notice,
 		Exclusive: opts.Exclusive, Priority: priority, JobBreakaway: opts.JobBreakaway,
-		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: int((opts.Timeout + time.Second - 1) / time.Second),
+		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: lockTimeoutSeconds(opts.Timeout),
 		SyncDirs: append([]string(nil), opts.Remote.Sync...), FetchPaths: append([]string(nil), opts.Remote.Fetch...)},
 		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
 	go func() {

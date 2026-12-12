@@ -297,6 +297,8 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 				v.LockState, v.QueuePosition = state, position
 			}
 		}
+	case v.State == HostedTimedOut:
+		v.LockState = "timed_out"
 	case v.State == HostedStopped || v.State == HostedLost || v.Signal != nil:
 		v.LockState = "stopped"
 	default:
