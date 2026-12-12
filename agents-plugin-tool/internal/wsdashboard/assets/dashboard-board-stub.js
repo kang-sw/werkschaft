@@ -4,7 +4,7 @@
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 12, STUB_SLICE_MS = 6;
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, update: null, dockQueued: false });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
   }
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
   function stubLoadingApply(active, detail) {
@@ -74,6 +74,7 @@
         if (st.mount.indexOf(mount[i]) < 0) st.mount.push(mount[i]);
       }
     }
+    if ((mount && mount.length) || full !== false) st.tail = null;
     st.reconcile = st.reconcile || full !== false;
     if (st.settle) return;
     st.settle = true;
@@ -82,7 +83,7 @@
       st.settle = false;
       stubSettleSlice(st, gen);
       if (!stubCurrent(st, gen)) return;
-      if (st.mount.length) { stubSettleSchedule([], false); return; }
+      if (st.mount.length || st.tail || (st.reconcile && !st.queue.length && !st.load)) { stubSettleSchedule([], false); return; }
       stubDockSchedule();
       stubDrainSchedule();
     });
@@ -104,16 +105,24 @@
         count++;
       }
       if (!stubCurrent(st, gen)) return;
-      if (!st.mount.length && st.reconcile) {
-        st.reconcile = false;
-        virtualReconcile({ full: true });
-        if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
-        st.filled = 0;
-      }
+      if (!st.mount.length && !st.queue.length && !st.load) stubSettleTail(st, gen, start, count);
     } finally {
       if (pending) BoardScroll.commitUpdate(pending);
       BoardScroll.commitUpdate(update);
       stubEnd(tok, { count: count, remaining: st.mount.length + st.queue.length, generation: gen, cancelled: !stubCurrent(st, gen), deferred: true, slice: st.settleSlice++, reason: "anchor-reconcile" });
+    }
+  }
+  function* stubTailSteps() {
+    yield* virtualReconcile({ full: true, resumable: true });
+    if (typeof wbUpdateSyncSteps === "function") yield* wbUpdateSyncSteps();
+  }
+  function stubSettleTail(st, gen, start, count) {
+    if (!st.tail && st.reconcile) st.tail = stubTailSteps();
+    while (st.tail && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
+      if (!stubCurrent(st, gen)) return;
+      var next = st.tail.next();
+      count++;
+      if (next.done) { st.tail = null; st.reconcile = false; st.filled = 0; }
     }
   }
   function stubDockSchedule() {
@@ -396,7 +405,8 @@
   }
   function stubFlushAsync(attempt) {
     var st = stubSession(), gen = st.gen;
-    if (!st.queue.length && !st.mount.length && !st.update) return Promise.resolve(0);
+    if (!st.queue.length && !st.mount.length && !st.update && !st.reconcile && !st.tail) return Promise.resolve(0);
+    st.reconcile = true;
     var total = st.queue.length + st.mount.length, filled = 0, board = stubBoard();
     stubLoading(true, "0/" + total);
     return new Promise(function (resolve) {
@@ -431,19 +441,14 @@
             count++;
           }
           if (!stubAttemptAlive(st, gen, attempt)) return;
-          if (!st.queue.length && !st.mount.length) {
-            st.reconcile = false;
-            virtualReconcile({ full: true });
-            if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
-            st.filled = 0;
-          }
+          if (!st.queue.length && !st.mount.length) stubSettleTail(st, gen, start, count);
         } finally {
           if (pending) BoardScroll.commitUpdate(pending);
           BoardScroll.commitUpdate(update);
           stubEnd(tok, { count: count, remaining: st.queue.length + st.mount.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
         }
         if (!stubAttemptAlive(st, gen, attempt)) { done(0); return; }
-        if (st.queue.length || st.mount.length) {
+        if (st.queue.length || st.mount.length || st.tail || st.reconcile) {
           stubLoadingApply(true, filled + "/" + total);
           stubYieldTask(step);
           return;

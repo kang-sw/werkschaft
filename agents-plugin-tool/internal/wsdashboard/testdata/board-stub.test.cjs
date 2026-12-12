@@ -809,7 +809,7 @@ test('fills yield before anchor reconciliation, then docked mounts yield in boun
     beginUpdate(reason) { if (!depth++) heldOffset = anchorOffset(); const token = { reason, offset: heldOffset }; tokens.push(token); events.push('begin:' + reason); return token; },
     commitUpdate(token) { if (!--depth) col.scrollTop = anchorY() - token.offset; events.push('commit:' + token.reason); },
   };
-  c.virtualReconcile = () => events.push('reconcile');
+  c.virtualReconcile = opt => opt && opt.resumable ? (function* () { events.push('reconcile'); })() : events.push('reconcile');
   c.virtualHydrate = sec => { sec.removeAttribute('data-wb-virtual'); };
   c.mountFrames = sec => { events.push('mount:' + c.topicKey(sec)); mountHeight += 10; w.clock.t += 4; };
   c.virtualIsNearNode = () => true;
@@ -859,7 +859,7 @@ test('yielded settle refreshes an anchor batch expired by the viewport frame bou
   };
   c.virtualIsNearNode = () => true;
   c.virtualHydrate = () => { assert.ok(depth > 0, 'hydration stays in one fresh synchronous batch'); hydrations++; };
-  c.virtualReconcile = () => { assert.ok(depth > 0); };
+  c.virtualReconcile = function* () { assert.ok(depth > 0); };
   w.runTimers(); await flush();
   assert.equal(depth, 1);
   epoch++; depth = 0; // The real viewport expires open batches before its next frame.
@@ -997,7 +997,7 @@ test('stubSettleSlice budgets per-topic virtualHydrate work and coalesces full r
   const c = w.ctx, spans = recordStubSpans(w), events = [];
   c.virtualIsNearNode = () => true;
   c.virtualHydrate = sec => { events.push('hydrate:' + c.topicKey(sec)); w.clock.t += 4; };
-  c.virtualReconcile = opt => { if (opt && opt.full) events.push('reconcile'); };
+  c.virtualReconcile = opt => (function* () { if (opt && opt.full) events.push('reconcile'); })();
   w.runTimers();
   await flush();
   assert.equal(events.length, 0, 'hydration waits for yielded settle frames');
@@ -1006,9 +1006,11 @@ test('stubSettleSlice budgets per-topic virtualHydrate work and coalesces full r
   w.runFrame();
   assert.deepEqual(events, ['hydrate:t4', 'hydrate:t5', 'hydrate:t6', 'hydrate:t7'], 'second slice hydrates next 2 topics and still defers reconcile');
   w.runFrame();
-  assert.deepEqual(events, ['hydrate:t4', 'hydrate:t5', 'hydrate:t6', 'hydrate:t7', 'hydrate:t8', 'hydrate:t9', 'reconcile'], 'final slice coalesces virtualReconcile({ full: true }) once');
+  assert.deepEqual(events, ['hydrate:t4', 'hydrate:t5', 'hydrate:t6', 'hydrate:t7', 'hydrate:t8', 'hydrate:t9'], 'exhausted hydration slice defers the tail');
+  w.runFrame();
+  assert.equal(events.at(-1), 'reconcile', 'next slice completes the coalesced tail');
   const settles = spans.filter(s => s.op === 'boardStubSettle');
-  assert.deepEqual(settles.map(s => [s.count, s.slice, s.remaining]), [[2, 0, 4], [2, 1, 2], [2, 2, 0]]);
+  assert.deepEqual(settles.map(s => [s.count, s.slice, s.remaining]), [[2, 0, 4], [2, 1, 2], [2, 2, 0], [0, 3, 0]]);
 });
 
 test('async incremental stubFlush cancels on attempt.cancelled or generation change and clears loading state', async () => {
@@ -1036,4 +1038,89 @@ test('async incremental stubFlush cancels on attempt.cancelled or generation cha
     assert.equal(w.board.hasAttribute('data-wb-stub-loading'), false, 'data-wb-stub-loading cleared on cancellation');
     assert.ok(spans.some(s => s.op === 'boardStubFlush' && s.cancelled === true), 'cancellation recorded');
   }
+});
+
+
+for (const bounded of [true, false]) test('resumable full reconcile matches one-shot state, bounded=' + bounded, () => {
+  function prepare() {
+    const w = world(many(18), 18, {raf:true});
+    w.ctx.BoardViewport.bounded = () => bounded;
+    w.ctx.virtualIsNearNode = sec => Number(w.ctx.topicKey(sec).slice(1)) < 3;
+    if (!bounded) for (const sec of w.nodes) w.ctx.virtualCollapse(sec);
+    return w;
+  }
+  const one = prepare(), sliced = prepare();
+  one.ctx.virtualReconcile({full:true});
+  const st = sliced.ctx.stubSession();
+  st.reconcile = true;
+  let visits = 0, slices = 0;
+  const hydrate = sliced.ctx.virtualHydrate, collapse = sliced.ctx.virtualCollapse;
+  sliced.ctx.virtualHydrate = (...args) => { visits++; sliced.clock.t += 4; return hydrate(...args); };
+  sliced.ctx.virtualCollapse = (...args) => { visits++; sliced.clock.t += 4; return collapse(...args); };
+  do {
+    const before = visits;
+    sliced.ctx.stubSettleSlice(st, st.gen);
+    assert.ok(visits - before <= 2, 'a slice cannot run a whole-board hydrate/collapse burst');
+    assert.ok(++slices < 100);
+  } while (st.tail || st.reconcile);
+  const state = w => w.nodes.map(n => [n.hasAttribute('data-wb-virtual'), n.children.length]);
+  assert.deepEqual(state(sliced), state(one));
+  assert.deepEqual(Array.from(sliced.ctx.virtualStore.keys()), Array.from(one.ctx.virtualStore.keys()));
+  assert.ok(slices > 1);
+});
+
+test('generation reset abandons an in-progress reconciliation tail', () => {
+  const w = world(many(15), 15, {raf:true}), c = w.ctx;
+  c.virtualIsNearNode = () => false;
+  const collapse = c.virtualCollapse;
+  let writes = 0;
+  c.virtualCollapse = (...args) => { writes++; w.clock.t += 4; return collapse(...args); };
+  c.stubSettleSchedule([]);
+  w.runFrame();
+  assert.ok(writes > 0 && writes < 15);
+  const before = writes, gen = c.BoardViewport.generation();
+  c.BoardViewport.generation = () => gen + 1;
+  w.runFrame();
+  assert.equal(writes, before);
+});
+
+
+test('wbupdate reconciliation resumes per chip, includes detached history, and matches the whole pass', () => {
+  const asset = fs.readFileSync(path.join(__dirname, '../assets/dashboard-wbupdate-cards.js'), 'utf8');
+  const names = ['hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps'];
+  const extracted = names.map(name => {
+    const re = new RegExp('^  function\\*? ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm');
+    return asset.match(re)[0];
+  }).join('\n');
+  function run(sliced) {
+    const w = world([], 0), c = w.ctx;
+    const chips = Array.from({length:8}, (_, id) => ({id}));
+    const group = {chips:chips.slice(0,6), classList:{toggle(k,v){this.value=v;}}};
+    const history = {groups:[{chips:chips.slice(6), classList:{toggle(k,v){this.value=v;}}}]};
+    const root = {groups:[group], templates:[{content:history}], querySelectorAll(){}};
+    history.querySelectorAll = () => [];
+    let depth = 0, writes = [];
+    c.entriesBox = () => root;
+    c.wbUpdateQueryBoard = () => ({beginPass(){depth++;}, endPass(){depth--;}});
+    c.q = (sel, el) => sel === '.wbupdate-items' ? el.groups || [] : sel === '.wbupdate-item-id' ? el.chips || [] : el.templates || [];
+    c.wbUpdateItemID = chip => String(chip.id);
+    c.readBoardQuestionState = id => id;
+    c.hydrateWbUpdateChip = (chip,id) => { assert.ok(depth > 0); writes.push(id); w.clock.t += 4; return true; };
+    vm.runInContext(extracted, c);
+    if (!sliced) c.hydrateWbUpdateItems();
+    else {
+      c.virtualReconcile = function* () {};
+      const st = c.stubSession(); st.reconcile = true;
+      let rounds = 0;
+      do {
+        const before = writes.length;
+        c.stubSettleSlice(st, st.gen);
+        assert.equal(depth, 0, 'query pass never survives a yield');
+        assert.ok(writes.length - before <= 2, 'chips share the 6 ms budget');
+        assert.ok(++rounds < 20);
+      } while(st.reconcile || st.tail);
+    }
+    return [writes, group.classList.value, history.groups[0].classList.value];
+  }
+  assert.deepEqual(run(true), run(false));
 });

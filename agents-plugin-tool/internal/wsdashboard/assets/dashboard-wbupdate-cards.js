@@ -122,6 +122,28 @@
     }
   }
 
+  // The stub settlement cursor never retains a query pass across a yield.
+  function* wbUpdateSyncSteps(scope) {
+    var root = scope || entriesBox() || doc;
+    if (!root || !root.querySelectorAll) return;
+    var groups = root.matches && root.matches(".wbupdate-items") ? [root] : q(".wbupdate-items", root);
+    for (var group of groups) {
+      var any = false;
+      for (var chip of q(".wbupdate-item-id", group)) {
+        yield;
+        var id = wbUpdateItemID(chip);
+        if (!id) continue;
+        var api = wbUpdateQueryBoard();
+        if (api && api.beginPass) api.beginPass(region("board"));
+        try { if (hydrateWbUpdateChip(chip, id, readBoardQuestionState(id))) any = true; }
+        finally { if (api && api.endPass) api.endPass(); }
+      }
+      group.classList.toggle("wbupdate-hydrated", any);
+      yield;
+    }
+    for (var tpl of q("template[data-history-gap]", root)) yield* wbUpdateSyncSteps(tpl.content);
+  }
+
   function syncWbUpdateItems(ids, hints) {
     var batch = syncWbUpdateItems._batch;
     if (batch && batch.depth > 0) {
