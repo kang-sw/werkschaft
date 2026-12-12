@@ -2,7 +2,8 @@
 // Opt-in native acceptance, deliberately outside test/*.test.cjs. The Go
 // browser-tagged TestWindowCameraElectronAcceptance serves the real shell.
 // No fake Electron, emitted before-input-event, DOM rasterizer or tab screenshot.
-// Direct: WS_ELECTRON_ACCEPTANCE=1 node test/acceptance/window-camera.electron.cjs <fixture-base>
+// Direct: pipe the fixture's one-use LoginLink on stdin and run
+// WS_ELECTRON_ACCEPTANCE=1 node test/acceptance/window-camera.electron.cjs <fixture-base>
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -48,7 +49,9 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), artifacts.map(name => `${hash(fs.readFileSync(path.join(out, name)))}  ${name}\n`).join(''));
   console.log(log);
   console.log(`EVIDENCE ${out}`);
-  process.exitCode = child.status === 0 ? 0 : 1;
+  const complete = child.status === 0 && /ACCEPTANCE PASS \d+ named checks/.test(log) && fs.existsSync(path.join(out, 'checks.json'));
+  if (!complete && child.status === 0) console.error('Electron exited without its acceptance completion marker');
+  process.exitCode = complete ? 0 : 1;
 } else {
   runElectron().catch(error => { console.error(error.stack); require('electron').app.exit(1); });
 }
@@ -134,6 +137,7 @@ async function runElectron() {
     onCameraInput: bridges.camera.cardInput, log: line => console.log('CARD', line) });
   let reads = 0;
   const captures = new Map();
+  const inputs = new Map(), inputBaseline = new Map();
   // Observe real IPC and real capturePage without changing arguments/results.
   // Tokens are used only to replay deliberately stale/cross-window replies.
   const prepared = [];
@@ -142,12 +146,16 @@ async function runElectron() {
   function observe(win) {
     const target = win.webContents, original = target.capturePage.bind(target);
     nativeRead.set(target.id, original);
+    inputs.set(target.id, []);
+    target.on('before-input-event', (_event, input) => inputs.get(target.id).push(input));
+    inputBaseline.set(target.id, target.listenerCount('before-input-event'));
     target.capturePage = (...args) => {
       reads++;
       captures.set(target.id, js(target, `({focus:document.activeElement?.id, frame:document.activeElement?.tagName,
         chrome:document.documentElement.getAttribute('data-camera-chrome'),
         control:document.querySelector('#camera') ? getComputedStyle(document.querySelector('#camera')).visibility : null,
-        overlay:!!document.querySelector('.wcam-layer'), hover:document.querySelector('#native-hover')?.matches(':hover')})`));
+        indications:Array.from(document.querySelectorAll('#camera .wcam-dot,#camera .wcam-kbd')).map(e=>getComputedStyle(e).visibility),
+        overlay:!!document.querySelector('.wcam-layer')||!!document.querySelector('iframe.sframe.on')?.contentDocument?.querySelector('.wcam-layer'), hover:document.querySelector('#native-hover')?.matches(':hover')})`));
       return original(...args);
     };
   }
@@ -159,7 +167,7 @@ async function runElectron() {
     await js(target, `(() => {
       document.querySelector('#native-oracle')?.remove();
       const style=document.createElement('style');
-      style.textContent='#native-oracle{position:fixed;left:25px;top:85px;z-index:9000;width:200px;height:110px;background:#00ff00;pointer-events:none}'+
+      style.textContent='#native-oracle{position:fixed;inset:auto;left:25px;top:85px;z-index:2147483647;width:200px;height:110px;background:#00ff00;pointer-events:auto}'+
         '#native-hover{position:absolute;left:40px;top:20px;width:100px;height:70px;background:#ff0000;pointer-events:auto}'+
         '#native-hover:hover{background:#0000ff}'+
         '#native-chrome{position:absolute;left:160px;top:10px;width:25px;height:25px;background:#ff00ff}'+
@@ -181,7 +189,7 @@ async function runElectron() {
   const state = () => js(wc, `document.querySelector('#camera')?.getAttribute('data-camera-state')`);
   async function arm(target) {
     main.focus(); wc.focus();
-    console.log('ARM', target.id, target.webContents.getURL(), target.isVisible(), target.webContents.getZoomFactor(), await js(wc, `(async()=>({state:document.querySelector('#camera')?.getAttribute('data-camera-state'),availability:document.querySelector('#camera')?.getAttribute('data-camera'),targets:await wsWindowCamera.list()}))()`));
+    await cleanCamera();
     await js(wc, `document.querySelector('#camera').click()`, true);
     await until('production picker lists target', () => js(wc, `!!document.querySelector('.wcam-opt[data-target="${target.id}"]')`));
     await js(wc, `document.querySelector('.wcam-opt[data-target="${target.id}"]').click()`, true);
@@ -192,11 +200,11 @@ async function runElectron() {
     const owner = BrowserWindow.fromWebContents(target);
     owner.focus(); target.focus();
     await until('target native window and contents focused', () => owner.isFocused() && target.isFocused());
+    assert.equal(await js(target, `document.elementFromPoint(100,125)?.id`), 'native-hover', 'top-level fixture patch wins hit testing');
     await js(target, `document.querySelector('#native-hover').focus()`);
     const zoom = target.getZoomFactor();
     target.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
     target.sendInputEvent({ type: 'mouseMove', x: Math.round(100 * zoom), y: Math.round(125 * zoom) });
-    console.log('HOVER', target.id, await js(target, `({hit:document.elementFromPoint(100,125)?.id,rect:JSON.stringify(document.querySelector('#native-hover').getBoundingClientRect()),focus:document.activeElement?.id})`));
     await until('real mouse CSS hover', () => js(target, `document.querySelector('#native-hover').matches(':hover') && getComputedStyle(document.querySelector('#native-hover')).backgroundColor==='rgb(0, 0, 255)'`));
     await paint(target);
   }
@@ -206,24 +214,26 @@ async function runElectron() {
     await until('production session frozen overlay', () => js(wc, `!!document.querySelector('iframe.sframe.on')?.contentDocument?.querySelector('.wcam-layer[data-ready]')`));
     return ev.frame;
   }
+  async function cleanCamera() {
+    await until('native arm listeners released', () => tracked().every(w => w.webContents.listenerCount('before-input-event') === inputBaseline.get(w.webContents.id)));
+  }
   async function cancelReview() {
     await js(wc, `document.querySelector('iframe.sframe.on').contentDocument.querySelector('.wcam-x').click()`, true);
     await until('review closed and host released', async () => await state() === 'idle');
+    await cleanCamera();
   }
   async function noFreezeSince(start, count) {
     // Drain the target input queue at a positive renderer round-trip boundary.
     await paint(wc);
     assert.equal((await events()).slice(start).filter(e => e.type === 'frozen').length, count);
   }
-  let cameraModule;
   try {
     console.log('STEP load real shell');
     await main.loadURL(process.env.CAMERA_FIXTURE_LOGIN || base + '/s/livesession');
     delete process.env.CAMERA_FIXTURE_LOGIN;
-    await secondary.loadURL(base + '/settings');
+    await secondary.loadURL(base + '/s/livesession');
     console.log('STEP await production camera');
     await ready(); await installObserver();
-    cameraModule = await js(wc, 'document.documentElement.dataset.previewRegionModule');
     await decorate(wc); await decorate(secondary.webContents);
     const targets = await until('main and secondary handshake', async () => {
       const list = await js(wc, 'wsWindowCamera.list()');
@@ -232,6 +242,12 @@ async function runElectron() {
     assert.deepEqual(targets.map(t => [t.id, t.source]), [[main.id, 'main'], [secondary.id, 'secondary']]);
     assert.deepEqual(await js(secondary.webContents, 'Object.keys(wsWindowCamera)'), ['onCollect']);
     pass('1.target-list-and-real-preloads', { targets });
+    const unsupported = make(); observe(unsupported);
+    await unsupported.loadURL('about:blank');
+    assert(!(await js(wc, 'wsWindowCamera.list()')).some(t => t.id === unsupported.id));
+    assert.equal(await js(wc, `wsWindowCamera.arm('unsupported',${unsupported.id})`, true), false);
+    await cleanCamera(); unsupported.destroy();
+    pass('1.unsupported-target-rejected');
     for (const [source, win] of [['main', main], ['secondary', secondary]]) {
       for (const zoom of [0.8, 1, 1.25]) {
         const target = win.webContents;
@@ -245,17 +261,28 @@ async function runElectron() {
         // A real Electron input event enters the shipping before-input-event
         // handler. The repeated keyDown is a native auto-repeat, not an emit.
         const mod = zoom === 1 && process.platform === 'darwin' ? 'meta' : 'control';
+        const inputStart = inputs.get(target.id).length;
         key(target, mod);
         const frame = await frozen(start);
         assert.equal(reads - before, 1, 'one capturePage per press including auto-repeat');
+        const nativeKeys = inputs.get(target.id).slice(inputStart).filter(i => i.type === 'keyDown' && i.key.toLowerCase() === 'a');
+        assert(nativeKeys.some(i => !i.isAutoRepeat) && nativeKeys.some(i => i.isAutoRepeat), 'native before-input-event received press and autorepeat');
+        assert(nativeKeys.every(i => i.shift && (mod === 'meta' ? i.meta : i.control)));
         assert.equal(frame.source, source); assert.equal(frame.target, win.id);
         assert.deepEqual(frame.viewport, { width: size.width, height: size.height });
         assert(frame.snapshot, 'real bounded DOM metadata accompanies native pixels');
         const observation = await captures.get(target.id);
         assert.equal(observation.focus, 'native-hover', 'focus retained until readback');
         assert(observation.hover);
-        if (source === 'main') { assert.equal(observation.chrome, 'hidden'); assert.equal(observation.control, 'hidden'); }
+        assert.equal(observation.overlay, false, 'no frozen overlay exists at native readback');
+        assert(!JSON.stringify(frame.snapshot).includes('native-chrome'), 'capture chrome excluded from metadata');
+        if (source === 'main') {
+          assert.equal(observation.chrome, 'hidden'); assert.equal(observation.control, 'hidden');
+          assert(observation.indications.length >= 2 && observation.indications.every(v => v === 'hidden'));
+        }
         const png = Buffer.from(frame.png_base64, 'base64'), density = size.density;
+        assert(Math.abs(png.readUInt32BE(16) - size.width * density) <= 1);
+        assert(Math.abs(png.readUInt32BE(20) - size.height * density) <= 1);
         pixel(png, 30 * density, 90 * density, [0, 255, 0, 255]);
         pixel(png, 100 * density, 125 * density, [255, 0, 0, 255]);
         pixel(png, 195 * density, 105 * density, [0, 255, 0, 255]); // chrome sentinel absent
@@ -267,6 +294,8 @@ async function runElectron() {
         target.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
         await paint(target);
         assert.equal(await js(target, `document.querySelector('#native-hover').matches(':hover')`), false);
+        const live = await save(target, name + '-live-mutated');
+        pixel(live, 100 * density, 125 * density, [0, 255, 255, 255]);
         const retained = (await events()).find(e => e.type === 'frozen' && e.frame.id === frame.id).frame;
         assert.equal(hash(Buffer.from(retained.png_base64, 'base64')), hash(png));
         const overlay = await js(wc, `(async()=>{const d=document.querySelector('iframe.sframe.on').contentDocument;
@@ -276,7 +305,7 @@ async function runElectron() {
         await cancelReview();
         await js(target, `document.querySelector('#native-hover').style.background=''`);
         pass(`1.native-pixels-${name}`, { mod, viewport: frame.viewport, density, png: [png.readUInt32BE(16), png.readUInt32BE(20)], nativeReads: reads - before });
-        pass(`2.hover-shortcut-single-freeze-${name}`);
+        pass(`2.hover-shortcut-single-freeze-${name}`, { nativeKeyDowns: nativeKeys.length, autorepeat: true, focus: observation.focus, overlayRetained: true });
       }
     }
     wc.setZoomFactor(1); await paint(wc);
@@ -286,16 +315,23 @@ async function runElectron() {
     pass('2.unarmed-windows-ignore-shortcut');
 
     start = await arm(main);
-    wc.openDevTools({ mode: 'detach' });
-    await until('real devtools focused', () => wc.isDevToolsFocused() && wc.devToolsWebContents);
-    const dev = wc.devToolsWebContents;
+    const devWindow = new BrowserWindow({ show: true, width: 850, height: 600, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    wc.setDevToolsWebContents(devWindow.webContents);
+    wc.openDevTools({ mode: 'detach', activate: true });
+    const dev = devWindow.webContents;
+    await until('real DevTools frontend loaded', () => dev.getURL().startsWith('devtools://'));
+    console.log('DEVTOOLS', dev.getURL(), 'native=', devWindow.isFocused(), 'inspector=', wc.isDevToolsOpened());
     let devInputs = 0;
     dev.on('before-input-event', () => devInputs++);
+    await until('DevTools document ready', () => js(dev, `document.readyState==='complete'`));
+    devWindow.focus(); dev.focus();
+    await until('DevTools contents focused', () => devWindow.isFocused() && dev.isFocused());
+    await js(dev, `window.cameraDevKeys=0;document.addEventListener('keydown',()=>cameraDevKeys++,true);true;`);
     key(dev);
-    await js(dev, 'true');
-    assert(devInputs > 0, 'DevTools really received input');
+    await until('real DevTools input delivery', async () => devInputs > 0 || await js(dev, 'cameraDevKeys>0'));
+    console.log('DEVTOOLS input', devInputs, await js(dev, 'cameraDevKeys'));
     await noFreezeSince(start, 0); assert.equal(reads, before);
-    wc.closeDevTools(); main.focus(); wc.focus(); key(wc, 'control', false, 'Escape');
+    wc.closeDevTools(); devWindow.destroy(); main.focus(); wc.focus(); key(wc, 'control', false, 'Escape');
     await until('Esc cancels native arm', async () => await state() === 'idle');
     pass('2.devtools-ignore-shortcut'); pass('4.escape-cancel');
 
@@ -328,18 +364,19 @@ async function runElectron() {
     for (const stage of ['armed', 'frozen']) {
       start = await arm(secondary);
       if (stage === 'frozen') { key(secondary.webContents); await frozen(start); }
-      secondary.close();
+      const sourceClosed = once(secondary, 'closed');
+      secondary.close(); await sourceClosed;
       await until('source close cancels ' + stage, async () => await state() === 'idle');
       assert(!(await js(wc, 'wsWindowCamera.list()')).some(t => t.source === 'secondary'));
       pass('4.source-close-' + stage);
-      secondary = make(); observe(secondary); await secondary.loadURL(base + '/settings');
+      secondary = make(); observe(secondary); await secondary.loadURL(base + '/s/livesession');
       await until('replacement secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       await decorate(secondary.webContents);
     }
     for (const stage of ['armed', 'frozen']) {
       start = await arm(secondary);
       if (stage === 'frozen') { key(secondary.webContents); await frozen(start); }
-      await secondary.loadURL(base + '/settings?navigation=' + stage);
+      await secondary.loadURL(base + '/s/livesession?navigation=' + stage);
       await until('navigation cancels ' + stage, async () => await state() === 'idle');
       await until('navigated secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       pass('4.renderer-navigation-' + stage);
@@ -348,12 +385,18 @@ async function runElectron() {
     wc.reload(); await once(wc, 'did-finish-load'); await ready(); await installObserver();
     assert.equal(await state(), 'idle'); await decorate(wc);
     pass('4.main-renderer-reload');
-    start = await arm(main);
-    await js(wc, `document.querySelector('iframe.sframe.on').remove()`);
-    await until('lost receiving iframe cancels arm', async () => await state() === 'idle');
-    before = reads; key(wc); await noFreezeSince(start, 0); assert.equal(reads, before);
-    pass('4.lost-receiving-session');
-    await main.loadURL(base + '/s/livesession'); await ready(); await installObserver(); await decorate(wc);
+    for (const stage of ['armed', 'frozen']) {
+      start = await arm(main);
+      if (stage === 'frozen') { key(wc); await frozen(start); }
+      // Exercise the shell's real receiver-retirement path, including its
+      // generation bump, instead of externally deleting a managed DOM node.
+      await js(wc, `WsShellHost.navigate('/s/boardsession');true;`);
+      await until('lost receiving session cancels ' + stage, async () => await state() === 'idle');
+      before = reads; key(wc); await noFreezeSince(start, stage === 'frozen' ? 1 : 0); assert.equal(reads, before);
+      pass('4.lost-receiving-session-' + stage);
+      await js(wc, `WsShellHost.navigate('/s/livesession');true;`);
+      await ready();
+    }
 
     // Actual raw IPC from a different tracked window. Its production preload
     // remains loaded; a test-only isolated-world probe imports Electron IPC
@@ -366,11 +409,28 @@ async function runElectron() {
     await staleSent;
     await paint(secondaryWC); await paint(wc);
     assert.equal(await state(), 'armed');
+    const fenceReady = once(ipcMain, 'camera-acceptance:fence-ready');
+    wc.send('camera-acceptance:fence-next'); await fenceReady;
+    let forgedWhileCollecting = false;
+    const boundary = (event, payload) => {
+      if (event.sender !== wc) { event.returnValue = false; return; }
+      ipcMain.once('camera-acceptance:stale-sent', ack => {
+        forgedWhileCollecting = ack.sender === secondaryWC;
+        event.returnValue = true;
+      });
+      // Exact current id/token, deliberately invalid geometry, wrong sender.
+      // If sender correlation fails, this cancels the capture as geometry.
+      secondaryWC.send('camera-acceptance:stale', { ...payload, width: 1, height: 1, density: 1 });
+    };
+    ipcMain.once('camera-acceptance:collect-boundary', boundary);
     before = reads; key(wc); const valid = await frozen(start);
+    assert(forgedWhileCollecting, 'cross-window reply sent while actual target was collecting');
     assert.notEqual(valid.id, oldReply.id); assert.equal(reads - before, 1);
-    await cancelReview(); pass('4.stale-cross-window-reply-rejected');
+    assert(valid.snapshot, 'foreign snapshot cannot replace the real snapshot');
+    await cancelReview(); pass('4.stale-cross-window-reply-rejected', { exactCurrentTokenWrongSender: true });
     start = await arm(main); runtime.emit('lost');
     await until('runtime loss releases native state', async () => await state() === 'idle');
+    await cleanCamera();
     pass('4.runtime-receiver-loss');
   } finally {
     cards.closeAll(); bridges.dispose(); ipcMain.removeListener(DASHBOARD.INIT, init);
@@ -382,12 +442,14 @@ async function runElectron() {
   // be compared independently of current dashboard markup.
   const capsJS = fs.readFileSync(path.resolve(desktop, '../internal/wsdashboard/assets/dashboard-desktop-caps.js'));
   const server = http.createServer((req, res) => {
+    if (req.url === '/camera.mjs') { res.setHeader('content-type', 'text/javascript'); res.end(fs.readFileSync(path.resolve(desktop, '../internal/wsdashboard/assets/generated/preview-region-capture.mjs'))); return; }
     if (req.url === '/caps.js') { res.setHeader('content-type', 'text/javascript'); res.end(capsJS); return; }
     res.setHeader('content-type', 'text/html; charset=utf-8');
     res.end('<!doctype html><html data-mode="shell" data-assets="test"><style>html{background:#00ff00}body{margin:0}#blue{position:absolute;left:16px;top:16px;width:32px;height:40px;background:#0000ff}</style><div id="blue"></div><script src="/caps.js"></script></html>');
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const peerBase = 'http://127.0.0.1:' + server.address().port + '/';
+  const peerPixels = new Map();
   try {
     for (const host of ['old', 'current']) for (const preload of ['old', 'current']) {
       const root = name => name === 'old' ? path.join(old, 'agents-plugin-tool/desktop/electron') : path.join(desktop, 'electron');
@@ -409,7 +471,7 @@ async function runElectron() {
           api:typeof window.wsWindowCamera?.arm==='function',density:devicePixelRatio,width:innerWidth,height:innerHeight})`);
         assert(declared.rect); assert.equal(declared.host, host === 'current');
         assert.equal(declared.api, host === 'current' && preload === 'current');
-        const availability = await js(target, `(async()=>{const m=await import(${JSON.stringify(new URL(cameraModule, base).href)});return m.cameraAvailability(WsDesktopCaps,window.wsWindowCamera,true)})()`);
+        const availability = await js(target, `(async()=>{const m=await import(${JSON.stringify(peerBase + 'camera.mjs')});return m.cameraAvailability(WsDesktopCaps,window.wsWindowCamera,true)})()`);
         assert.equal(availability, declared.api ? 'ready' : 'unavailable');
         for (const [name, arg] of [['capture', ''], ['empty', '{}'], ['rect', '{rect:{x:16,y:16,width:32,height:40}}']]) {
           const answer = await js(target, `wsDaemonNativeCapture.capture(${arg})`);
@@ -420,6 +482,10 @@ async function runElectron() {
           assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], expected);
           pixel(png, 1, 1, name === 'rect' ? [255, 0, 0, 255] : [0, 255, 0, 255]);
           if (name !== 'rect') pixel(png, 25 * declared.density, 25 * declared.density, [255, 0, 0, 255]);
+          pixel(png, expected[0] - 2, expected[1] - 2, name === 'rect' ? [255, 0, 0, 255] : [0, 255, 0, 255]);
+          const bitmapHash = hash(nativeImage.createFromBuffer(png).toBitmap());
+          if (peerPixels.has(name)) assert.equal(bitmapHash, peerPixels.get(name), 'peer pixels match old-host/old-preload');
+          else peerPixels.set(name, bitmapHash);
           fs.writeFileSync(path.join(out, `peer-${host}-${preload}-${name}.png`), png);
         }
         pass(`5.T0-peer-${host}-host-${preload}-preload`, { old: OLD, availability, ...declared });
