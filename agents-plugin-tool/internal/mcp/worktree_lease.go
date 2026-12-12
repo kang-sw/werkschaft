@@ -125,6 +125,9 @@ func readWorktreeLeaseFromDir(adminDir string) (*worktreeLease, error) {
 }
 
 func hasGitDirOverride(runner wsgit.Runner) bool {
+	if r, ok := runner.(worktreeListReadOnlyRunner); ok {
+		return hasGitDirOverride(r.Runner)
+	}
 	gitDirOverride := os.Getenv("GIT_DIR") != ""
 	// Hosted callers carry their own environment, distinct from the daemon
 	// process. Preserve the same GIT_DIR selection as the runner's git calls.

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -258,13 +257,6 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 		return toolTextResponse(id, "", err)
 	}
 	targetBranch, _ := args["target_branch"].(string)
-	unlock, err := wsgit.LockGitTransactionWithMeta(ctx, s.gitRunner(), entry.root, wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch})
-	if err != nil {
-		return toolTextResponse(id, "", err)
-	}
-	var releaseOnce sync.Once
-	releaseRepoTx := func() { releaseOnce.Do(unlock) }
-	defer releaseRepoTx()
 	base, _ := args["base"].(string)
 	if strings.TrimSpace(base) == "" {
 		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: base is required"))
@@ -298,7 +290,7 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 		wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(mintPath)
 		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: mintScope, parent: key})
 		return resolved.key, err
-	}, worktreeAcquireOptions{ReleaseRepoTx: releaseRepoTx, PoolLockMeta: wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch}, InspectOccupancy: s.inspectWorktreeAcquireOccupancy, FenceExec: s.worktreeAcquireExecFence, ActiveExecJobs: s.worktreeActiveExecJobs})
+	}, worktreeAcquireOptions{PoolLockMeta: wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch}, InspectOccupancy: s.inspectWorktreeAcquireOccupancy, FenceExec: s.worktreeAcquireExecFence, ActiveExecJobs: s.worktreeActiveExecJobs})
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -425,7 +417,7 @@ func (s *Server) handleWorktreeRemove(id json.RawMessage, args map[string]any) r
 	return toolTextResponse(id, result.text(), nil)
 }
 
-const worktreeListTimeout = 30 * time.Second
+const worktreeListTimeout = 90 * time.Second
 
 func (s *Server) handleWorktreeList(ctx context.Context, id json.RawMessage, args map[string]any) response {
 	ctx, cancel := context.WithTimeout(ctx, worktreeListTimeout)
