@@ -36,7 +36,7 @@ function q(sel) {
   if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return menus;
   if (sel === ".gal-plus[data-scenery]") return scenery;
   overlaySelectors.push(sel);
-  return sel.includes(".ssu-back.open") ? overlays.concat(backdrops.filter(el => el.open)) : overlays;
+  return sel.includes(".ssu-back.open") ? overlays.concat(backdrops.filter(el => el.classList.contains("open"))) : overlays;
 }
 function shPost(kind, m) { posts.push([kind, m]); }
 ` + init + '\nshFrameInit(); flush();', c);
@@ -241,7 +241,12 @@ for (const mode of ['absent', false, true]) {
 {
   const body = c.doc.body;
   const row = {nodeType: 1, parentNode: body, matches: () => false};
-  const back = {nodeType: 1, parentNode: body, matches: s => s === '.ssu-back', getClientRects: () => [{}], open: false};
+  const classes = new Set(['ssu-back']);
+  const back = {
+    nodeType: 1, parentNode: body, matches: s => s === '.ssu-back',
+    classList: {contains: name => classes.has(name)},
+    getClientRects() { c.reads.push('backdrop'); return [{}]; },
+  };
   const child = {parentNode: back};
   function changeClass(target) {
     for (const observer of c.observers) {
@@ -259,6 +264,9 @@ for (const mode of ['absent', false, true]) {
     for (let i = 0; i < 50; i++) {
       changeClass(row);
       changeClass(child);
+      if (i % 2) classes.delete('unrelated');
+      else classes.add('unrelated');
+      changeClass(back);
     }
     assert.equal(c.frames.size, 0, 'unrelated classes schedule no layout');
     run('flush();');
@@ -268,16 +276,17 @@ for (const mode of ['absent', false, true]) {
   }
   churn();
   for (const open of [true, false, true, false]) {
-    back.open = open;
+    if (open) classes.add('open');
+    else classes.delete('open');
     changeClass(back);
     changeClass(back);
     assert.equal(c.frames.size, 1, 'backdrop changes coalesce');
     run('flush();');
     assert.deepEqual(Array.from(c.posts, ([kind, data]) => [kind, data.dim]), [['layout', open ? .5 : 0]]);
-    assert.deepEqual(Array.from(c.reads), open ? ['style'] : [], 'only an open backdrop needs style');
+    assert.deepEqual(Array.from(c.reads), open ? ['backdrop', 'style'] : [], 'only an open backdrop needs measurement');
     run('posts = []; reads = []; overlaySelectors = [];');
     churn();
   }
 }
 
-console.log('shell post layout: cached header, closed-overlay fast path, frame coalescing and open/close geometry passed');
+console.log('shell post layout: cached header, closed-overlay fast path, frame coalescing, telemetry and unrelated class churn passed');

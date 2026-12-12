@@ -10,13 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // The session telemetry modal inside the shell's session iframe raises the
 // frame above the outer rail (data-fdim) and releases it on Escape or
-// backdrop close, at 1440, 1920 and compact 420. Set WS_SESSION_USAGE_SHOTS
+// backdrop close, at 1440, 1920 and narrow 420. Set WS_SESSION_USAGE_SHOTS
 // (absolute dir) to keep the captures.
 func TestShellUsageModalDimBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
@@ -33,7 +32,6 @@ func TestShellUsageModalDimBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	wsdevassets.Revert()
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false
@@ -48,6 +46,12 @@ func TestShellUsageModalDimBrowser(t *testing.T) {
 	seedCtxMorphRing(t, f.dir, "livesession", 60000)
 	f.d.snapshots.Invalidate(f.dir, "livesession")
 	f.src.set("livesession", SessionData{HasBoard: true, Fingerprint: "ssu-dim", SnapshotUpdatedAt: now})
+	f.d.RecordHarnessTokenUsage(HarnessTokenUsageDelta{
+		ProjectRoot: f.project, AtMs: now.Add(-time.Minute).UnixMilli(), Harness: "claude", AccountKey: "acct",
+		Model: "claude-opus-4-5", Input: 1000, Output: 2000, Turns: 1,
+		EventID: "ssu-dim", ReplyID: "livesession", RootReplyID: "livesession",
+	})
+	f.d.Index().Refresh()
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/shell-usage-modal-dim.browser.cjs", f.base, shots).CombinedOutput()

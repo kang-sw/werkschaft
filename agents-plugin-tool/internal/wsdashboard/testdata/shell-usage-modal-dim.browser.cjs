@@ -1,101 +1,101 @@
-// Chromium acceptance: the session telemetry modal (.ssu-back.open, local
-// z-index 70 inside the session iframe) must lift the shell frame above the
-// outer rail (data-fdim) and, on close, lower it so the rail is usable again.
+// The modal lives in the session iframe. Probe both documents at the same
+// point to catch a rail painted or hit-tested above its backdrop.
+'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-
 const [base, shots] = process.argv.slice(2);
-// WS_SSU_DIM_SOFT=1 reports a failed check and goes on (the before capture).
-const soft = process.env.WS_SSU_DIM_SOFT === '1';
-const check = (ok, msg) => { if (soft && !ok) console.log('FAILED: ' + msg); else assert.ok(ok, msg); };
-const shot = (page, name) => shots ? (fs.mkdirSync(shots, { recursive: true }), page.screenshot({ path: path.join(shots, name + '.png') })) : Promise.resolve();
 
-// What owns the point at the rail's centre in the outer shell document.
-const railProbe = page => page.evaluate(() => {
-  const r = document.querySelector('#rail').getBoundingClientRect();
-  const hit = document.elementFromPoint(r.x + Math.min(r.width / 2, 40), Math.min(r.y + r.height / 2, innerHeight - 80));
-  return {
-    fdim: document.documentElement.hasAttribute('data-fdim'),
-    hitFrame: !!(hit && hit.closest('.frames')),
-    hitRail: !!(hit && hit.closest('#rail')),
-    hit: hit ? hit.tagName + '.' + hit.className + '#' + hit.id : null,
-    railPE: getComputedStyle(document.querySelector('#rail')).pointerEvents,
-    framesZ: getComputedStyle(document.querySelector('.frames')).zIndex,
-  };
-});
+async function checkLayer(page, width, open) {
+  await page.waitForFunction(expected => {
+    const style = getComputedStyle(document.querySelector('#rail'));
+    return document.documentElement.hasAttribute('data-fdim') === expected &&
+      style.visibility === 'visible' && style.transform === 'none';
+  }, open);
+  const state = await page.evaluate(() => {
+    const rail = document.querySelector('#rail');
+    const r = rail.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    const frame = document.querySelector('iframe.sframe.on');
+    const f = frame.getBoundingClientRect();
+    const inside = frame.contentDocument.elementFromPoint(x - f.left, y - f.top);
+    return {
+      dim: document.documentElement.hasAttribute('data-fdim'),
+      brightness: Number(document.documentElement.style.getPropertyValue('--fdim')),
+      z: getComputedStyle(frame.parentElement).zIndex,
+      railEvents: getComputedStyle(rail).pointerEvents,
+      overModal: hit === frame && !!inside?.closest('.ssu-back.open'),
+      overRail: rail.contains(hit),
+    };
+  });
+  console.log(width, open ? 'open' : 'closed', JSON.stringify(state));
+  assert.equal(state.dim, open);
+  assert.equal(state.railEvents, open ? 'none' : 'auto');
+  assert.equal(state.overModal, open);
+  assert.equal(state.overRail, !open);
+  if (open) assert.ok(state.brightness > 0 && state.brightness < 1);
+}
 
-async function openModal(frame) {
-  await frame.waitForFunction(() => document.querySelectorAll('#r-ctx .sb-segment').length > 0, null, { timeout: 10000 });
-  await frame.locator('#r-ctx .sb-top').click({ position: { x: 40, y: 12 } });
+async function exercise(page, width) {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(base + '/s/livesession');
+  const frame = page.frameLocator('iframe.sframe.on');
+  await frame.locator('#r-ctx .sb-segment').first().waitFor({ state: 'attached' });
+  const drawer = width < 1600;
+  const rail = page.locator('#rail');
+  assert.equal(await rail.isVisible(), !drawer, 'initial rail mode');
+  assert.equal(await page.locator('html[data-fdim]').count(), 0);
+
+  async function open() {
+    await frame.locator('#r-ctx .sb-top').click({ position: { x: 40, y: 12 } });
+    await frame.locator('.ssu-back.open[data-state="data"] .ssu-pop').waitFor();
+    await page.locator('html[data-fdim]').waitFor();
+  }
+
+  // Normal Escape must work without changing the initial rail mode.
+  await open();
+  assert.equal(await rail.isVisible(), !drawer);
+  assert.equal(await rail.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+  await page.keyboard.press('Escape');
+  await frame.locator('.ssu-back').waitFor({ state: 'hidden' });
+  await page.locator('html[data-fdim]').waitFor({ state: 'detached' });
+  assert.equal(await rail.isVisible(), !drawer);
+  assert.equal(await rail.evaluate(el => getComputedStyle(el).pointerEvents), 'auto');
+
+  // Reopening reuses the backdrop. Exercise the overlapping drawer on
+  // this pass because its memo field takes focus on narrow screens.
+  await open();
+  if (drawer) await page.keyboard.press('Control+Backquote');
+  await checkLayer(page, width, true);
+  if (shots) await page.screenshot({ path: path.join(shots, 'ssu-dim-open-' + width + '.png'), animations: 'disabled' });
+  await frame.locator('.ssu-back').click({ position: { x: 5, y: 5 } });
+  await frame.locator('.ssu-back').waitFor({ state: 'hidden' });
+  await checkLayer(page, width, false);
+  if (shots) await page.screenshot({ path: path.join(shots, 'ssu-dim-closed-' + width + '.png'), animations: 'disabled' });
+  await page.locator('#rail .rs[data-rid="boardsession"] .rl').click();
+  await page.waitForURL(base + '/s/boardsession');
+  console.log(width, 'rail navigation restored');
+  assert.deepEqual(errors, []);
 }
 
 (async () => {
+  if (shots) fs.mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
-    for (const vp of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }, { width: 420, height: 800 }]) {
-      const context = await browser.newContext({ viewport: vp });
-      await context.addInitScript(() => {
-        if (self !== top) return;
-        const w = navigator.serviceWorker;
-        if (w) Object.getPrototypeOf(w).register = async () => { throw new Error('No service workers in fixture'); };
-      });
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }, { width: 420, height: 800 }]) {
+      const context = await browser.newContext({ viewport, serviceWorkers: 'block' });
+      context.setDefaultTimeout(10000);
       await context.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
-      const page = await context.newPage();
-      const errors = [];
-      page.on('pageerror', e => errors.push(e.message));
-      await page.goto(base + '/s/livesession');
-      const tag = `${vp.width}`;
-      const frameEl = page.locator('iframe.sframe.on');
-      await frameEl.waitFor({ state: 'attached', timeout: 10000 });
-      const frame = await (await frameEl.elementHandle()).contentFrame();
-      await frame.locator('#r-ctx .sb-ctx').waitFor({ timeout: 10000 });
-      await page.waitForTimeout(400);
-      const shell = await page.evaluate(() => !!document.querySelector('#rail') && getComputedStyle(document.querySelector('#rail')).display !== 'none');
-      console.log(`${tag}: rail present=${shell}`);
-      const before = shell ? await railProbe(page) : null;
-      if (before) check(!before.fdim && before.railPE === 'auto', `${tag}: calm shell has no data-fdim and a usable rail (${JSON.stringify(before)})`);
-
-      await openModal(frame);
-      await frame.waitForFunction(() => document.querySelector('.ssu-back.open'), null, { timeout: 5000 });
-      // Below 1600px the rail is a drawer; open it behind the modal so its layer is observable.
-      if (shell && vp.width < 1600) await page.evaluate(() => document.documentElement.classList.add('rail-open'));
-      await page.waitForTimeout(500);
-      await shot(page, `ssu-dim-open-${tag}`);
-      if (shell) {
-        const open = await railProbe(page);
-        console.log(`${tag}: open ${JSON.stringify(open)}`);
-        check(open.fdim, `${tag}: opening the modal sets data-fdim`);
-        check(open.hitFrame && !open.hitRail, `${tag}: the frame (modal) is above the rail while open`);
-        check(open.railPE === 'none', `${tag}: rail is inert behind the modal`);
+      try {
+        await exercise(await context.newPage(), viewport.width);
+      } finally {
+        await context.close();
       }
-
-      // Close by Escape (the modal's own lifecycle).
-      await page.keyboard.press('Escape');
-      await frame.waitForFunction(() => !document.querySelector('.ssu-back.open'), null, { timeout: 5000 });
-      await page.waitForTimeout(500);
-      await shot(page, `ssu-dim-closed-${tag}`);
-      if (shell) {
-        const closed = await railProbe(page);
-        console.log(`${tag}: closed ${JSON.stringify(closed)}`);
-        check(!closed.fdim, `${tag}: closing clears data-fdim`);
-        check(closed.hitRail && closed.railPE === 'auto', `${tag}: the rail is usable again after close`);
-      }
-
-      // Reopen and close by backdrop click.
-      await page.evaluate(() => document.documentElement.classList.remove('rail-open'));
-      await openModal(frame);
-      await frame.waitForFunction(() => document.querySelector('.ssu-back.open'), null, { timeout: 5000 });
-      await frame.evaluate(() => document.querySelector('.ssu-back').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-      await frame.waitForFunction(() => !document.querySelector('.ssu-back.open'), null, { timeout: 5000 });
-      await page.waitForTimeout(500);
-      if (shell) check(!(await railProbe(page)).fdim, `${tag}: backdrop close clears data-fdim`);
-      assert.deepEqual(errors, [], `${tag}: page errors`);
-      await context.close();
     }
-    console.log('shell usage modal dim: ok');
   } finally {
     await browser.close();
   }
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(e => { console.error(e); process.exitCode = 1; });

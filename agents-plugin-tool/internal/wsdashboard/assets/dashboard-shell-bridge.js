@@ -548,7 +548,13 @@
         // Telemetry appends a single backdrop directly to body and reuses
         // it. Observe its class without subscribing to other class changes.
         function watchBackdrop(el) {
-          mo.observe(el, { attributes: true, attributeFilter: ["class"] });
+          var open = el.classList.contains("open");
+          new MutationObserver(function () {
+            var next = el.classList.contains("open");
+            if (next === open) return;
+            open = next;
+            queue();
+          }).observe(el, { attributes: true, attributeFilter: ["class"] });
         }
         q(".ssu-back").forEach(watchBackdrop);
         // A second observe() of the same node on one observer replaces its
