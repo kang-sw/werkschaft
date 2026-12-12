@@ -58,6 +58,10 @@ type Options struct {
 	// IsAlive reads an in-memory registry on the writer, with no store locks.
 	// Nil conservatively protects every known session; unknown IDs are closed.
 	IsAlive func(session string) bool
+	// IsRunning reports whether an alive session is running (owned and not
+	// parked, or not owned and heartbeat-live). Called on the writer with no
+	// store locks held, like IsAlive. Nil counts every alive session as running.
+	IsRunning func(session string) bool
 	// Limits are the byte caps and retention; the zero value uses
 	// DefaultLimits. Invalid limits are clamped with a logged warning.
 	Limits Limits
@@ -85,7 +89,9 @@ type Options struct {
 	// ScanPace controls the pause between inventory batches; nil uses time.After.
 	ScanPace func(time.Duration) <-chan time.Time
 	// scanBefore is a cancellable directory-scan seam for package tests.
-	scanBefore func(context.Context, string) error
+	scanBefore       func(context.Context, string) error
+	dormantSealScan  func() // test seam: candidate identity scans
+	retentionRecover func() // test seam: transient recovery attempts
 	// Per-store metadata budget seams; zero selects the production constants.
 	pageSegmentBytes, pageSegmentAdmission int
 	pageReuseObserved                      func(bytes int)
@@ -120,6 +126,7 @@ const (
 	jobScanComplete
 	jobReadHistory // RAM-only publication from explicit archive inspection
 	jobFlushRead   // jobBarrier without retention, for read visibility
+	jobRunnersKnown
 )
 
 type job struct {
@@ -157,6 +164,7 @@ type sessionInfo struct {
 	scannedAtomic    atomic.Bool
 	bytes            int64
 	lastSeen         time.Time
+	runningObserved  time.Time // writer-owned, authoritative running observations only
 	tailWritten      time.Time // writer clock of last successful RAW payload, not a heartbeat
 	recorded         time.Time
 	historyKnown     atomic.Bool                     // RAW provenance validated in this process
@@ -236,9 +244,10 @@ type Store struct {
 	archiveTemps         map[string]int64 // failed private-temp cleanup, writer owned
 	archiveDeleted       map[string]bool  // explicit deletions fence in-flight archive scans
 	segments             *segmentInventory
+	runnersKnown         bool            // writer-owned boot readiness gate
 	retentionStarted     bool            // registry startup gate, writer owned
 	retentionPending     bool            // coalesced byte-pressure work, writer owned
-	retentionStall       *retentionStall // writer-owned no-progress RAW backoff
+	retentionStall       *retentionStall // writer-owned no-progress RAW latch
 	retentionPasses      atomic.Uint64   // completed retentionPass entries, read by Counters
 	retentionFastLatches uint64          // writer-owned diagnostic count
 	rawCapReported       bool            // writer owned; current RAW cap episode logged
@@ -603,12 +612,18 @@ func (s *Store) RecordLoss(_ context.Context, session string, id wsaudit.SourceI
 // Touch records a lifecycle last-seen time for a session's ring (session
 // registration, end, the registry's last copy before it drops a session, or
 // daemon start from surviving registrations). An unchanged or older time,
-// or a session without a ring, writes nothing.
+// or a session without a ring, writes nothing. A zero time observes lifecycle
+// and invalidates a deferred seal without recording a timestamp. Push every
+// IsAlive flip here; a stalled store does not poll for callback-only closes.
 func (s *Store) Touch(session string, at time.Time) {
-	if at.IsZero() {
-		return
-	}
 	_ = s.control(job{kind: jobTouch, session: session, at: at})
+}
+
+// MarkRunnersKnown signals that runner ownership is known. It is non-blocking,
+// idempotent, and queued to the writer as a control job that is never dropped.
+// Before this signal provisional running protection records no activity.
+func (s *Store) MarkRunnersKnown() {
+	_ = s.control(job{kind: jobRunnersKnown})
 }
 
 // DeleteSession removes a session's whole audit ring, for an explicit session

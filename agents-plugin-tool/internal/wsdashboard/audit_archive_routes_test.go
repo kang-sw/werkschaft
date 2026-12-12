@@ -293,3 +293,54 @@ func TestAuditEventsArchiveFlagLiveTail(t *testing.T) {
 		auditJSON[map[string]string](t, d, "/s/sess/audit/events?include_archived="+flag, 400)
 	}
 }
+
+func TestAuditEventsCallArchiveFlag(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "audit")
+	dir := filepath.Join(root+"-archive", "sess")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, fmt.Sprintf("seg-%016d-%d-%032x.jsonl.gz", 1, auditBase.UnixNano(), 1))
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	enc := json.NewEncoder(gz)
+	if err := enc.Encode(map[string]any{"t": "h", "v": 1, "session": "sess", "state": map[string]any{"history": map[string]any{"generation": "old"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ev := auditEv(1, wsaudit.KindToolCall, auditBase)
+	ev.CallID = "call1"
+	if err := enc.Encode(map[string]any{"t": "e", "e": ev}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := wsauditstore.Open(wsauditstore.Options{Root: root, DeferFirstSweep: true, SweepInterval: -1, IdleCheckInterval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.WaitInventory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d := auditDaemon(s)
+	for _, suffix := range []string{"", "&include_archived=0"} {
+		ans := auditJSON[struct {
+			Call   map[string]any   `json:"call"`
+			Events []map[string]any `json:"events"`
+		}](t, d, "/s/sess/audit/events?call=call1"+suffix, 200)
+		if suffix == "" && (ans.Call == nil || ans.Call["archived"] != true) {
+			t.Fatal("default omitted archived call", ans)
+		}
+		if suffix != "" && (ans.Call != nil || len(ans.Events) != 0) {
+			t.Fatal("RAW-only query included archived call", ans)
+		}
+	}
+	auditJSON[map[string]string](t, d, "/s/sess/audit/events?call=call1&include_archived=invalid", 400)
+}

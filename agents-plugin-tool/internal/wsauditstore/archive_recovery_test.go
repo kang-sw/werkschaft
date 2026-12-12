@@ -332,81 +332,125 @@ func baselineOldEvents(t *testing.T, dir string) []wsaudit.Envelope {
 }
 
 func TestArchiveDowngradeRawTrimSweepAndSequenceReuse(t *testing.T) {
-	s, first, original := archiveSeed(t, nil)
-	archiveFreeze(t, s, first.id)
-	root, archive := s.opts.Root, s.opts.ArchiveRoot
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "sess")
-	if old := baselineOldEvents(t, dir); len(old) != 1 || old[0].Kind != wsaudit.KindCompaction {
-		t.Fatalf("old RAW reader=%+v", old)
-	}
-	// Base ring_write.go dropOldest/trimTo delete recognized RAW names only.
-	// Recreate an older RAW segment to exercise that exact os.Remove action.
-	archiveRestoreRaw(t, s, first, original)
-	if err := os.Remove(filepath.Join(dir, segmentName(1))); err != nil {
-		t.Fatal(err)
-	}
-	// Base store_evict.go sweep -> removeRing(info,true) -> forgetRing does
-	// removeAll(<Root>/<dir>), including every unrecognized file in that dir.
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatal(err)
-	}
-	reopened, _ := openTest(t, root, nil)
-	if got := archiveEntry(t, reopened, first.id); got.raw || !bytes.Equal(archiveBody(t, reopened, got), original) {
-		t.Fatal("downgrade lost frozen bytes")
-	}
-	windowWriter(t, reopened, func() error {
-		if reopened.sessions["sess"] == nil {
-			return fmt.Errorf("archive-only session undiscoverable")
-		}
-		return nil
-	})
-	// No old archive ledger may seed a newly recreated RAW generation.
-	if _, err := reopened.loadedRing(context.Background(), "sess"); err != nil {
-		t.Fatal(err)
-	}
-	if rec := reopened.Recover("sess", "holder:1"); rec.MaxSeq != 0 || rec.Boundary != 0 {
-		t.Fatalf("old generation ledger leaked: %+v", rec)
-	}
-	newClock := &fakeClock{now: first.sealTime().Add(time.Hour)}
-	windowWriter(t, reopened, func() error { reopened.opts.Now = newClock.Now; return nil })
-	event := sourced("sess", 1, wsaudit.KindToolResult)
-	event.Out = "new generation body"
-	mustAppend(t, reopened, event)
-	mustAppend(t, reopened, sourced("sess", 2, wsaudit.KindCompaction))
-	flush(t, reopened)
-	entries, _ := reopened.segments.snapshot("sess")
-	var current retainedSegment
-	for _, seg := range entries {
-		if seg.raw && seg.id.seq == 1 {
-			current = seg
-		}
-	}
-	if current.id.seal == first.id.seal || current.id.dir == "" {
-		t.Fatalf("sequence reset reused generation: %+v", entries)
-	}
-	archiveFreeze(t, reopened, current.id)
-	entries, _ = reopened.segments.snapshot("sess")
-	var archives int
-	for _, seg := range entries {
-		if seg.archiveName != "" {
-			archives++
-		}
-	}
-	if archives != 2 || !bytes.Equal(archiveBody(t, reopened, archiveEntry(t, reopened, first.id)), original) {
-		t.Fatalf("generation collision: %+v", entries)
-	}
-	if got := archiveEntry(t, reopened, current.id); !bytes.Contains(archiveBody(t, reopened, got), []byte("new generation body")) {
-		t.Fatal("new generation body missing")
-	}
-	if err := reopened.DeleteSession(context.Background(), "sess"); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dir, filepath.Join(archive, "sess")} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("explicit delete left %s: %v", path, err)
-		}
+	for _, dormant := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dormant=%v", dormant), func(t *testing.T) {
+			var s *Store
+			var first retainedSegment
+			var original []byte
+			if !dormant {
+				s, first, original = archiveSeed(t, nil)
+				archiveFreeze(t, s, first.id)
+			} else {
+				clock := &fakeClock{now: time.Now().Add(time.Hour)}
+				s, _ = openTest(t, tempRoot(t), dormantOptions(clock))
+				dormantPressure(t, s)
+				retentionPayload(t, s, "sess", 1, false)
+				dormantFinalize(t, s, "sess", 1)
+				clock.Advance(dormancyGrace)
+				s.MarkRunnersKnown()
+				retentionRun(t, s)
+				entries, _ := s.segments.snapshot("sess")
+				for _, seg := range entries {
+					if seg.archiveName != "" {
+						first = seg
+					}
+				}
+				if first.id.seq != 1 || first.raw {
+					t.Fatal("dormant path did not freeze data")
+				}
+				original = archiveBody(t, s, first)
+			}
+			root, archive := s.opts.Root, s.opts.ArchiveRoot
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, "sess")
+			wantOld := 1
+			if dormant {
+				wantOld = 0
+			}
+			if old := baselineOldEvents(t, dir); len(old) != wantOld || (len(old) > 0 && old[0].Kind != wsaudit.KindCompaction) {
+				t.Fatalf("old RAW reader=%+v", old)
+			}
+			if dormant {
+				current, _ := openTest(t, root, nil)
+				loaded(t, current, "sess")
+				rec := current.Recover("sess", "holder:1")
+				page, err := current.ReadPage(context.Background(), "sess", EventReadQuery{IncludeArchived: true, MaxRecords: 10, MaxBytes: mib})
+				if err != nil || len(page.Events) != 1 || rec.MaxSeq != 1 || rec.Boundary != 1 {
+					t.Fatalf("new reader display/recovery: %+v %+v %v", page, rec, err)
+				}
+				if err := current.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Base ring_write.go dropOldest/trimTo delete recognized RAW names only.
+			// Recreate an older RAW segment to exercise that exact os.Remove action.
+			archiveRestoreRaw(t, s, first, original)
+			if err := os.Remove(filepath.Join(dir, segmentName(1))); err != nil {
+				t.Fatal(err)
+			}
+			// Base store_evict.go sweep -> removeRing(info,true) -> forgetRing does
+			// removeAll(<Root>/<dir>), including every unrecognized file in that dir.
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			reopened, _ := openTest(t, root, nil)
+			if got := archiveEntry(t, reopened, first.id); got.raw || !bytes.Equal(archiveBody(t, reopened, got), original) {
+				t.Fatal("downgrade lost frozen bytes")
+			}
+			windowWriter(t, reopened, func() error {
+				if reopened.sessions["sess"] == nil {
+					return fmt.Errorf("archive-only session undiscoverable")
+				}
+				return nil
+			})
+			// No old archive ledger may seed a newly recreated RAW generation.
+			if _, err := reopened.loadedRing(context.Background(), "sess"); err != nil {
+				t.Fatal(err)
+			}
+			if rec := reopened.Recover("sess", "holder:1"); rec.MaxSeq != 0 || rec.Boundary != 0 {
+				t.Fatalf("old generation ledger leaked: %+v", rec)
+			}
+			newClock := &fakeClock{now: first.sealTime().Add(time.Hour)}
+			windowWriter(t, reopened, func() error { reopened.opts.Now = newClock.Now; return nil })
+			event := sourced("sess", 1, wsaudit.KindToolResult)
+			event.Out = "new generation body"
+			mustAppend(t, reopened, event)
+			mustAppend(t, reopened, sourced("sess", 2, wsaudit.KindCompaction))
+			flush(t, reopened)
+			entries, _ := reopened.segments.snapshot("sess")
+			var current retainedSegment
+			for _, seg := range entries {
+				if seg.raw && seg.id.seq == 1 {
+					current = seg
+				}
+			}
+			if current.id.seal == first.id.seal || current.id.dir == "" {
+				t.Fatalf("sequence reset reused generation: %+v", entries)
+			}
+			archiveFreeze(t, reopened, current.id)
+			entries, _ = reopened.segments.snapshot("sess")
+			var archives int
+			for _, seg := range entries {
+				if seg.archiveName != "" {
+					archives++
+				}
+			}
+			if archives != 2 || !bytes.Equal(archiveBody(t, reopened, archiveEntry(t, reopened, first.id)), original) {
+				t.Fatalf("generation collision: %+v", entries)
+			}
+			if got := archiveEntry(t, reopened, current.id); !bytes.Contains(archiveBody(t, reopened, got), []byte("new generation body")) {
+				t.Fatal("new generation body missing")
+			}
+			if err := reopened.DeleteSession(context.Background(), "sess"); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{dir, filepath.Join(archive, "sess")} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("explicit delete left %s: %v", path, err)
+				}
+			}
+		})
 	}
 }

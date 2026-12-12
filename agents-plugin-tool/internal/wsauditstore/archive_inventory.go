@@ -265,8 +265,8 @@ func (seg retainedSegment) sealTime() time.Time { return time.Unix(0, seg.id.sea
 
 // recountCandidates holds i.mu and counts a superset of freeze candidates:
 // keepRAW <= max RAW seq, alive windows protect seq >= floor, and failed
-// sessions have floor zero. Overcounts only cost a pass; stale undercounts
-// (such as callback-only closes) are bounded by the one-minute backoff.
+// sessions have floor zero. Overcounts only cost a pass. Lifecycle pushes and
+// dormancy deadline passes refresh floors before re-latching (decision 3629).
 func (i *segmentInventory) recountCandidates(dir string) {
 	floor, known := i.floors[dir]
 	if !known {

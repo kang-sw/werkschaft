@@ -32,6 +32,8 @@ func (s *Store) runRetention() {
 type retentionSession struct {
 	info    *sessionInfo
 	alive   bool
+	dormant bool
+	rawData bool
 	keepRAW uint64
 	keepZip segmentIdentity
 }
@@ -80,7 +82,7 @@ func (s *Store) retentionPass() {
 			}
 			state, ok := states[seg.id.dir]
 			if !ok || state.info.evictFailed || !seg.raw || !seg.sealed ||
-				protectedSegment(seg, state.info, state.alive) || state.keeps(seg) {
+				protectedSegment(seg, state.info, state.alive && !state.dormant) || state.keeps(seg) {
 				continue
 			}
 			if err := s.freezeSegment(seg.id); err != nil {
@@ -88,6 +90,11 @@ func (s *Store) retentionPass() {
 			} else {
 				progress = true
 				froze = true
+				// This writer-owned representation change preserves the seal
+				// gate; allow the remaining data segments in the same pass.
+				if m := state.info.retentionMetadata; m != nil && state.dormant {
+					m.key = s.retentionKey(state.info, state.alive)
+				}
 			}
 		}
 	}
@@ -139,7 +146,7 @@ func (s *Store) retentionPass() {
 		}
 	}
 	// One line per episode: a continuous span above target. Rearms, sweeps
-	// and backoff passes that leave RAW above target do not repeat it.
+	// and deadline passes that leave RAW above target do not repeat it.
 	if raw, target := s.segments.rawSize(), s.limits.EffectiveRawBytes(); raw <= target {
 		s.rawCapReported = false
 	} else if !s.rawCapReported {

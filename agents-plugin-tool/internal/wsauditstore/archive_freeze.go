@@ -80,7 +80,7 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 	if info.evictFailed || info.newer {
 		return errors.New("segment retention is deferred after a failure")
 	}
-	if protectedSegment(seg, info, s.alive(info)) {
+	if protectedSegment(seg, info, s.freezeAlive(info)) {
 		return errors.New("segment belongs to a protected window")
 	}
 	defer info.beginValidationPass()()
@@ -95,7 +95,7 @@ func (s *Store) freezeSegment(id segmentIdentity) error {
 	if info.session == "" {
 		info.session = hdr.session
 	}
-	if protectedSegment(seg, info, s.alive(info)) {
+	if protectedSegment(seg, info, s.freezeAlive(info)) {
 		return errors.New("segment belongs to a protected window")
 	}
 	if err := s.freezeRingReadable(info); err != nil {
