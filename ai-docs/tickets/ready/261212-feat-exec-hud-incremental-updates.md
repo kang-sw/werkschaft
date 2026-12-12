@@ -525,3 +525,86 @@ Verification boundary:
   `./internal/wsdashboard`, `./cmd/ws-mcp`, `./internal/wslockview` and
   `./internal/wsagent` where touched), `go test -tags browser ./internal/wsdashboard` for HUD/monitor
   browser & Node suites, and `GOOS=windows go vet ./...`.
+
+## Blocked (2026-12-12)
+
+Phase 1 remains open at `b427a5966d` on `impl/develop/attic-poser-ninth`.
+The required `GOMAXPROCS=2 go test -race -count=5` package runs passed for
+`internal/execjob` and `internal/wslockview`. Three packages still lack a
+passing full run. The following failures were recorded on earlier inputs.
+The hashes below identify log or diagnostic SHA-256 prefixes.
+
+- `internal/wsagent` at `525d9ee2f8` plus in-progress HUD tests reported
+  one race warning (`harness_switch_durable_matrix_test.go:427` against
+  `compaction.go:434`), a sanitizer diagnostic, a checkout failure and a
+  two-hour timeout with two skips (`d66d3414`, diagnostic). The next run
+  (`edd4d791`, 2,949 stable inputs) had three directory probe failures and
+  one holder sequence change from 2 to 3, 30 skips and no warnings.
+- `cmd/ws-mcp` had 11 failures in persona rotation, daemon replacement and
+  remote lock lifecycle, 65 skips including subtests and no warnings
+  (`f01118a6`). Two generated HUD modules changed between its input checks.
+- `internal/wsdashboard` had 20 top-level failures, 145 skips including
+  subtests and two Companion data race warnings (`6ba17f64`). Four failures
+  were service-fake file counts. The others involved Companion, launcher,
+  route, running-daemon and ledger tests. Two generated modules, two cost
+  test files and the monitor script changed between its input checks.
+
+### Scoped evidence
+
+Focused five-count race checks passed 20 wsagent, 45 cmd/ws-mcp and 135
+dashboard cases. At `831dac843b` the dashboard tests joined setup work
+before measurement and recorded zero extra file operations over 1,380
+warm requests (`ed76fda3`). The Go build, Windows cross-vet, timer guard
+and browser tag checks passed. These results do not determine the causes
+of the full-run failures or satisfy that gate.
+
+At `5ff170b432` frontend verification passed 3,583 tests with three optional
+skips and the build emitted 61 bundles. At `f2a5f206ef` all three new
+Chromium cases passed individually. The logs show inner exit code 0. The
+author reported outer exit code 0. With 4,104 jobs, each exit-code
+change transferred 430 owner bytes versus 839,925 previously and retained
+all tabs. The separate local Hosted overlay retained all 4,104 rows and
+tabs through ten output changes. Whole-page layout counts did not show
+a consistent improvement. The Hosted and projector journals each cap at
+8,192 entries, with respective accounting limits of 1 MiB and 512 KiB.
+The 256 KiB response limit applies to deltas. An explicit full reset can
+still enumerate and transfer the entire retained scope.
+
+The old client exercised the unchanged full routes. Its obsolete drawer
+wait timed out and a separate check of the shipped command modal passed.
+Against old handlers, both new routes returned 404 and the full routes
+returned 200. `internal/execjob/hosted_store.go:23–30,88–98,225,328,364`
+keeps the same schema and writers. Both reopen directions restored 4,104
+rows from the shared fixture (`5c342d4373` and `56b0ec57fd`, `456b0abc`).
+
+The existing browser and Node group passed 14 of 15 cases (`a7d00ddb`).
+Opening the monitor with no running jobs left the idle class set. Older source
+has the same omission, but we did not run this case on the base revision.
+Expanded styling raises opacity (`dashboard-rail-leads.css:170`), so the
+class failure alone cannot prove visible dimming.
+After `f2be0ad599` refreshed the badge on open, the unchanged completion
+case passed alone (`95da87de`). There was no full group rerun.
+
+Seven pre-fix `f2a5f206ef` pairs showed either a closed monitor or a
+nonzero running count, outside the zero-count opening change.
+Three light strip captures showed a dark app. Two other light-labelled pairs
+were dark on both sides. Only three browser fixtures changed in `b427a5966d`.
+All three cases passed with shell and frame palette checks (`9d02510e`,
+outer tool success reported by the author). Light strips and compact
+views follow the shipped layout priority. The popup comparison covers the
+light list only. No exact light reference shows the tail and stop control.
+
+The correctness and performance reviewers completed one source pass on
+`5c342d4373..b427a5966d` with no Critical or Important findings. They did
+not run tests or inspect the external logs. The four correctness and eight
+performance observations remain Minor. They include the output mutex,
+late replay pressure, lock wake timing and scope, tree revalidation,
+legacy fallback, tab selection and measurement limits. In particular,
+testing fresh channels adds no independent negative evidence. The event
+waits and exact held snapshots establish the ordering in
+`exec_hud_changes_browser_test.go:462–500` and
+`testdata/exec-hud-changes.browser.cjs:369–374`.
+
+Resume after a causal fix or relevant input change permits verification
+of the outstanding package runs. Keep the phase open until the required
+checks pass.
