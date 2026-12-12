@@ -581,13 +581,10 @@
       "registered_at": "2026-12-11T23:53:06Z",
       "lease": {
         "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
+        "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T00:42:47Z",
-        "impl": {
-          "branch": "impl/develop/onyx-shell-zoom"
-        }
+        "phase": "active",
+        "touched_at": "2026-12-12T11:57:25Z"
       }
     },
     "261212-feat-messenger-draggable-launcher": {
