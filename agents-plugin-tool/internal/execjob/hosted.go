@@ -729,9 +729,16 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 }
 
 func (h *Hosted) stopHolder(id string) {
-	if err := h.opts.Holders.Stop(id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := h.opts.Holders.Stop(id); err != nil &&
+		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 		h.logf("stop holder %s: %v", id, err)
+		return
 	}
+	h.mu.Lock()
+	if j := h.byHolder[id]; j != nil {
+		h.removeScriptLocked(j)
+	}
+	h.mu.Unlock()
 }
 
 // retireHolder stops holder, launched for job j after j ended, and once
@@ -747,6 +754,7 @@ func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 		}
 		h.mu.Lock()
 		j.holderPinned = false
+		h.removeScriptLocked(j)
 		h.mu.Unlock()
 		h.pruneBeforeAdmit()
 	}
@@ -839,10 +847,7 @@ func (h *Hosted) endLocked(j *hostedJob) {
 	}
 	h.settleProbeLocked(j)
 	h.settleLockOutcomeLocked(j)
-	if j.scriptPath != "" {
-		_ = os.Remove(j.scriptPath)
-		j.scriptPath = ""
-	}
+	h.removeScriptLocked(j)
 	j.row.EndedAt = h.opts.Now().UnixMilli()
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).

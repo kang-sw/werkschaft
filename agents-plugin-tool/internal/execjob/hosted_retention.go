@@ -161,7 +161,7 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 			owners[j.row.Owner] = owner
 		}
 		owner.share++
-		if j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j) {
+		if j.scriptPath != "" || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j) {
 			continue
 		}
 		candidates = append(candidates, retentionCandidate{job: j, bytes: residentJobMetadataBytes(j) + residentOutputBytesLocked(j.out)})

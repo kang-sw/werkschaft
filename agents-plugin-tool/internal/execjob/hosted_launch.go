@@ -399,20 +399,15 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
-		if st.PID == 0 {
-			h.mu.Lock()
-			if j.scriptPath != "" {
-				_ = os.Remove(j.scriptPath)
-				j.scriptPath = ""
-			}
-			h.mu.Unlock()
-		}
 		if st.PID != 0 {
 			// The child started and only its remaining input failed.
 			h.mu.Lock()
 			j.row.PID = st.PID
 			h.mu.Unlock()
 		}
+		// A missing reply PID does not prove non-admission: a disconnected
+		// request can leave a controller still starting and waiting to read its
+		// spill file. failStart retains that file until Stop confirms termination.
 		// A stop waiting for the hand-over stays waiting until failStart has
 		// settled the row (and its holder): it then finds the job ended and
 		// returns, so one outcome stands instead of a second holder stop and
@@ -626,7 +621,8 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 	j.stopping = true
 	h.mu.Unlock()
 	if holder != "" {
-		if err := h.opts.Holders.Stop(holder); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+		if err := h.opts.Holders.Stop(holder); err != nil &&
+			(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 			h.mu.Lock()
 			if !j.row.Terminal() {
 				j.stopping = false
