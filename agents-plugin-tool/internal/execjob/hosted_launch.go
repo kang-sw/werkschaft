@@ -37,6 +37,12 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 // launchForPlatform keeps platform command preparation on the production path
 // while allowing tests to exercise Windows argv limits on every host.
 func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, req HostedLaunch, windows bool) (HostedView, error) {
+	if req.Timeout < 0 {
+		return HostedView{}, errors.New("exec: timeout must not be negative")
+	}
+	if req.Timeout > 0 && (req.Lock != nil || req.Probe != nil) {
+		return HostedView{}, errors.New("exec: local timeout cannot be combined with a lock or probe")
+	}
 	if len(req.Argv) == 0 || strings.TrimSpace(req.Argv[0]) == "" {
 		return HostedView{}, errors.New("nothing to run")
 	}
@@ -340,6 +346,10 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	defer release()
 	j.spawned = spawned
 	j.row.StartedAt = h.opts.Now().UnixMilli()
+	if req.Timeout > 0 {
+		j.row.DeadlineAt = j.row.StartedAt + max(int64(1), req.Timeout.Milliseconds())
+		h.armDeadlineLocked(j)
+	}
 	h.hudTouchLocked(j)
 	h.mu.Unlock()
 	if req.BindJob != nil {
@@ -462,7 +472,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		case <-drain:
 			return h.convert(j, req.OnConvert), nil
 		default:
-			h.stop(j, false)
+			h.stop(j, stopByAgent)
 			return h.view(j, OutcomeDone), ctx.Err()
 		}
 	}
