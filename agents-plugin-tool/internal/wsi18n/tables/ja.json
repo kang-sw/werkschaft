@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "採用ルート",
+  "rail.hire.root.title": "このセッションは採用を依頼できます",
+  "rail.hire.chip.one": "依頼 {0}件",
+  "rail.hire.chip.other": "依頼 {0}件",
+  "rail.hire.chip.title.one": "保留中の依頼 {0}件を確認",
+  "rail.hire.chip.title.other": "保留中の依頼 {0}件を確認",
+  "rail.hire.ghost": "保留中: {0}",
   "js.tiers.playbook.whiteboard-explore.description": "リードのホワイトボードと引用ファイルを読み取り専用で検索し、的確な whiteboard.query コマンドを含む簡潔な英語の要約を返します。",
   "js.bpc.badge.capture": "キャプチャ",
   "js.composer.capture.apply": "メモを適用",

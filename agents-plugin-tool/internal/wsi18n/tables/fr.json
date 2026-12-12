@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "Racine de recrutement",
+  "rail.hire.root.title": "Cette session peut demander un recrutement",
+  "rail.hire.chip.one": "{0} demande",
+  "rail.hire.chip.other": "{0} demandes",
+  "rail.hire.chip.title.one": "Examiner {0} demande en attente",
+  "rail.hire.chip.title.other": "Examiner {0} demandes en attente",
+  "rail.hire.ghost": "en attente : {0}",
   "js.tiers.playbook.whiteboard-explore.description": "Recherche en lecture seule dans le tableau du responsable et les fichiers cités, puis renvoie un résumé concis en anglais avec des commandes whiteboard.query précises.",
   "js.bpc.badge.capture": "Capture",
   "js.composer.capture.apply": "Appliquer la note",

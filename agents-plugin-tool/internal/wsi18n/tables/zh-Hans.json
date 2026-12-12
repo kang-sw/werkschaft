@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "招募根会话",
+  "rail.hire.root.title": "此会话可以请求招募",
+  "rail.hire.chip.one": "{0} 个请求",
+  "rail.hire.chip.other": "{0} 个请求",
+  "rail.hire.chip.title.one": "审核 {0} 个待处理请求",
+  "rail.hire.chip.title.other": "审核 {0} 个待处理请求",
+  "rail.hire.ghost": "待处理：{0}",
   "js.tiers.playbook.whiteboard-explore.description": "以只读方式搜索主代理的白板和引用文件，返回简洁的英文摘要及精确的 whiteboard.query 命令。",
   "js.bpc.badge.capture": "截图",
   "js.composer.capture.apply": "应用备注",

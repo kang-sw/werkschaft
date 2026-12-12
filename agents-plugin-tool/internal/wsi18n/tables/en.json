@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "Hiring root",
+  "rail.hire.root.title": "This session can request hiring",
+  "rail.hire.chip.one": "{0} request",
+  "rail.hire.chip.other": "{0} requests",
+  "rail.hire.chip.title.one": "Review {0} pending request",
+  "rail.hire.chip.title.other": "Review {0} pending requests",
+  "rail.hire.ghost": "pending: {0}",
   "js.tiers.playbook.whiteboard-explore.description": "Search the lead's whiteboard and cited files read-only and return a compact English summary with pinpoint whiteboard.query commands.",
   "js.bpc.badge.capture": "Capture",
   "js.composer.capture.apply": "Apply note",

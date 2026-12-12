@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "Raiz de contratação",
+  "rail.hire.root.title": "Esta sessão pode solicitar contratações",
+  "rail.hire.chip.one": "{0} solicitação",
+  "rail.hire.chip.other": "{0} solicitações",
+  "rail.hire.chip.title.one": "Revisar {0} solicitação pendente",
+  "rail.hire.chip.title.other": "Revisar {0} solicitações pendentes",
+  "rail.hire.ghost": "pendente: {0}",
   "js.tiers.playbook.whiteboard-explore.description": "Pesquisa em modo somente leitura no quadro do líder e nos arquivos citados e retorna um resumo compacto em inglês com comandos whiteboard.query precisos.",
   "js.bpc.badge.capture": "Captura",
   "js.composer.capture.apply": "Aplicar nota",

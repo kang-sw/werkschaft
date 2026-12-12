@@ -41,6 +41,7 @@ const railEventsRoute = "/rail/events"
 func (d *Daemon) railOrderedView(r pageReader) RailView {
 	view := d.railBaseView(r)
 	layout, gen := d.layout.current()
+	d.railHiring(&view, layout)
 	orderRailView(&view, layout, railFactsOf(view))
 	splitRailArchived(&view)
 	view.LayoutGen = gen

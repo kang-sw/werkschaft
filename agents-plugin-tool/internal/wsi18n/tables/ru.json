@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "Корень найма",
+  "rail.hire.root.title": "Этот сеанс может запрашивать найм",
+  "rail.hire.chip.one": "{0} запрос",
+  "rail.hire.chip.other": "{0} запросов",
+  "rail.hire.chip.title.one": "Рассмотреть {0} ожидающий запрос",
+  "rail.hire.chip.title.other": "Рассмотреть {0} ожидающих запросов",
+  "rail.hire.ghost": "ожидает: {0}",
   "js.tiers.playbook.whiteboard-explore.description": "Ищет в режиме только чтения на доске ведущего и в указанных файлах и возвращает краткое резюме на английском с точными командами whiteboard.query.",
   "js.bpc.badge.capture": "Снимок",
   "js.composer.capture.apply": "Применить заметку",

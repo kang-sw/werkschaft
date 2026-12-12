@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "招募根工作階段",
+  "rail.hire.root.title": "此工作階段可以請求招募",
+  "rail.hire.chip.one": "{0} 個請求",
+  "rail.hire.chip.other": "{0} 個請求",
+  "rail.hire.chip.title.one": "審核 {0} 個待處理請求",
+  "rail.hire.chip.title.other": "審核 {0} 個待處理請求",
+  "rail.hire.ghost": "待處理：{0}",
   "js.tiers.playbook.whiteboard-explore.description": "以唯讀方式搜尋主代理的白板和引用檔案，傳回精簡的英文摘要及精確的 whiteboard.query 命令。",
   "js.bpc.badge.capture": "擷取",
   "js.composer.capture.apply": "套用備註",

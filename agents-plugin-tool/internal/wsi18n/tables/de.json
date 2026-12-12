@@ -1,4 +1,11 @@
 {
+  "rail.hire.root": "Rekrutierungswurzel",
+  "rail.hire.root.title": "Diese Sitzung kann Rekrutierungen anfordern",
+  "rail.hire.chip.one": "{0} Anfrage",
+  "rail.hire.chip.other": "{0} Anfragen",
+  "rail.hire.chip.title.one": "{0} offene Anfrage prüfen",
+  "rail.hire.chip.title.other": "{0} offene Anfragen prüfen",
+  "rail.hire.ghost": "ausstehend: {0}",
   "js.tiers.playbook.whiteboard-explore.description": "Durchsucht das Whiteboard des Leads und zitierte Dateien schreibgeschützt und liefert eine kompakte englische Zusammenfassung mit präzisen whiteboard.query-Befehlen.",
   "js.bpc.badge.capture": "Aufnahme",
   "js.composer.capture.apply": "Notiz übernehmen",

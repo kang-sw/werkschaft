@@ -165,6 +165,13 @@ func hireMails(t *testing.T, d *Daemon, id string) []wsmailbox.Envelope {
 }
 func assertHireMail(t *testing.T, d *Daemon, p HireProposal, status string) {
 	t.Helper()
+	d.hirePendingMu.RLock()
+	for _, pending := range d.hirePending[p.Requester] {
+		if pending.ID == p.ID {
+			t.Errorf("settled %s proposal remains in rail: %s", status, p.ID)
+		}
+	}
+	d.hirePendingMu.RUnlock()
 	mails := hireMails(t, d, p.Requester)
 	var found int
 	for _, mail := range mails {

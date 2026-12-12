@@ -80,7 +80,7 @@ func TestHireLoopIdleSafetyPokeAndRetry(t *testing.T) {
 	var foreign atomic.Bool
 	var observed atomic.Bool
 	var fail atomic.Bool
-	d := &Daemon{hireNow: clock.clock, hireAfter: clock.after, hireWake: make(chan struct{}, 1), hireDone: make(chan struct{}), stop: make(chan struct{}), log: io.Discard}
+	d := &Daemon{broker: newBroker(nil), hireNow: clock.clock, hireAfter: clock.after, hireWake: make(chan struct{}, 1), hireDone: make(chan struct{}), stop: make(chan struct{}), log: io.Discard}
 	d.hireRead = func() ([]HireProposal, error) {
 		reads.Add(1)
 		observed.Store(foreign.Load())
@@ -115,7 +115,7 @@ func TestHireLoopIdleSafetyPokeAndRetry(t *testing.T) {
 }
 
 func TestHireSavePokesReconciler(t *testing.T) {
-	d := &Daemon{dir: t.TempDir(), hireWake: make(chan struct{}, 1)}
+	d := &Daemon{broker: newBroker(nil), dir: t.TempDir(), hireWake: make(chan struct{}, 1)}
 	if err := d.saveHires([]HireProposal{}); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestHireSavePokesReconciler(t *testing.T) {
 func TestHireDeadlineRereadsHeartbeat(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
-	d := &Daemon{dir: dir, hireNow: func() time.Time { return now }}
+	d := &Daemon{broker: newBroker(nil), dir: dir, hireNow: func() time.Time { return now }}
 	reg := Registration{SchemaVersion: 1, ReplyID: "livesession", Project: dir, HeartbeatAt: now.Format(time.RFC3339)}
 	if err := WriteRegistration(dir, reg); err != nil {
 		t.Fatal(err)
