@@ -21,6 +21,7 @@ var cameraElectronEnv = map[string]string{
 	"WS_ELECTRON_ACCEPTANCE": os.Getenv("WS_ELECTRON_ACCEPTANCE"),
 	"WS_ELECTRON_BINARY":     os.Getenv("WS_ELECTRON_BINARY"),
 	"WS_ELECTRON_EVIDENCE":   os.Getenv("WS_ELECTRON_EVIDENCE"),
+	"WS_ELECTRON_NO_SANDBOX": os.Getenv("WS_ELECTRON_NO_SANDBOX"),
 }
 
 // Run from agents-plugin-tool after building frontend and installing desktop:

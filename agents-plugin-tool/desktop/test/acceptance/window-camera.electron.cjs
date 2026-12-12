@@ -41,10 +41,15 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   const home = path.join(out, 'home');
   fs.mkdirSync(home);
   Object.assign(env, { HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_DATA_HOME: home });
-  const child = spawnSync(binary, [__filename, base, out, old], { cwd: desktop, env, encoding: 'utf8', timeout: 240000, maxBuffer: 8 * 1024 * 1024 });
+  // An isolated Linux container may forbid Chromium sandbox namespaces. This
+  // explicit test-only opt-in never changes the macOS launch or production app.
+  const noSandbox = process.platform === 'linux' && process.env.WS_ELECTRON_NO_SANDBOX === '1';
+  const electronArgs = [__filename, base, out, old];
+  if (noSandbox) electronArgs.unshift('--no-sandbox');
+  const child = spawnSync(binary, electronArgs, { cwd: desktop, env, encoding: 'utf8', timeout: 240000, maxBuffer: 8 * 1024 * 1024 });
   const log = (child.stdout || '') + (child.stderr || '') + (child.error ? String(child.error) : '');
   fs.writeFileSync(path.join(out, 'execution.log'), log);
-  fs.writeFileSync(path.join(out, 'source.json'), JSON.stringify({ head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(), old: OLD, binary }, null, 2));
+  fs.writeFileSync(path.join(out, 'source.json'), JSON.stringify({ head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(), old: OLD, binary, noSandbox }, null, 2));
   const artifacts = fs.readdirSync(out).filter(name => fs.statSync(path.join(out, name)).isFile()).sort();
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), artifacts.map(name => `${hash(fs.readFileSync(path.join(out, name)))}  ${name}\n`).join(''));
   console.log(log);
@@ -58,7 +63,7 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
 
 async function runElectron() {
   const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen } = require('electron');
-  const [base, out, old] = process.argv.slice(2);
+  const [base, out, old] = process.argv.slice(-3);
   app.setPath('userData', path.join(out, 'user-data'));
   app.on('window-all-closed', () => {});
   await app.whenReady();
@@ -512,7 +517,8 @@ async function runElectron() {
       } finally { bridge.dispose(); ipcMain.removeListener(channels.INIT, answer); win.destroy(); }
     }
   } finally { server.close(); }
-  fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ electron: process.versions.electron, platform: process.platform, results }, null, 2));
-  console.log(`ACCEPTANCE PASS ${results.length} named checks; real Electron ${process.versions.electron}; platform=${process.platform}`);
+  fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ electron: process.versions.electron, chromium: process.versions.chrome, node: process.versions.node,
+    platform: process.platform, arch: process.arch, results }, null, 2));
+  console.log(`ACCEPTANCE PASS ${results.length} named checks; real Electron ${process.versions.electron}; Chromium ${process.versions.chrome}; platform=${process.platform}/${process.arch}`);
   app.exit(0);
 }
