@@ -641,7 +641,14 @@
       "registered_at": "2026-11-27T09:28:14Z"
     },
     "261127-bug-ws-dashboard-session-reentry-freeze": {
-      "registered_at": "2026-11-27T04:40:52Z"
+      "registered_at": "2026-11-27T04:40:52Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:47:30Z"
+      }
     },
     "261127-feat-ws-whiteboard-selected-topics-html-export": {
       "registered_at": "2026-11-27T02:19:52Z"
