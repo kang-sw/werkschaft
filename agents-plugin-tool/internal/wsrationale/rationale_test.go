@@ -827,3 +827,49 @@ func TestSinceScanCap(t *testing.T) {
 		})
 	}
 }
+
+func TestSinceNonMonotonicHistory(t *testing.T) {
+	for _, pickaxe := range []string{"", "TOKEN"} {
+		t.Run("pickaxe="+pickaxe, func(t *testing.T) {
+			root := initRepo(t)
+			for i, date := range []string{"2026-12-06", "2026-11-01", "2026-12-08"} {
+				commitFixture(t, root, date, map[string]string{"a.txt": strings.Repeat("TOKEN\n", i+1)},
+					fmt.Sprintf("change\n\n## AI Context\n- decision %d\n", i))
+			}
+			res := query(t, root, Options{Since: "2026-12-05", Pickaxe: pickaxe})
+			texts := allRecordTexts(res)
+			if totalRecords(res) != 2 || !texts["decision 0"] || !texts["decision 2"] || res.Truncated {
+				t.Fatalf("lost matching ancestor: %+v", res)
+			}
+		})
+	}
+}
+
+func TestSinceHistoricalTicketPaths(t *testing.T) {
+	root := initRepo(t)
+	commitFixture(t, root, "2026-01-01", map[string]string{"internal/foo.go": "package foo"},
+		"historical\n\n## AI Context\n- linked 260101-feat-foo\n")
+	writeFile(t, root, "ai-docs/tickets/ready/260101-feat-foo.md",
+		"---\ntitle: foo\n---\n\n## Phases\n\n### Phase 1: Work\n\n### Result (abc1234) - 2026-12-06\n\n- recent outcome\n")
+	res := query(t, root, Options{Since: "2026-12-05", Paths: []string{"internal/foo.go"}})
+	if !allRecordTexts(res)["recent outcome"] {
+		t.Fatalf("historical ticket path lost: %+v", res)
+	}
+	oldCap := scanCap
+	scanCap = 1
+	t.Cleanup(func() { scanCap = oldCap })
+	commitFixture(t, root, "2026-12-06", map[string]string{"internal/foo.go": "package foo\n// recent"},
+		"recent\n\n## AI Context\n- recent change\n")
+	res = query(t, root, Options{Since: "2026-12-05", Paths: []string{"internal/foo.go"}, Kinds: []string{"commit"}})
+	if res.Truncated || res.ScannedCommits != 1 || !allRecordTexts(res)["recent change"] {
+		t.Fatalf("commit-only path query did not push down: %+v", res)
+	}
+}
+
+func TestSincePreservesRankingCorpus(t *testing.T) {
+	for _, tickets := range []bool{false, true} {
+		if got := scanSince(Options{Query: "term"}, "2026-12-05", tickets); got != "" {
+			t.Fatalf("ranking corpus narrowed: %q", got)
+		}
+	}
+}

@@ -61,6 +61,7 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 	// Both normal and pickaxe scans use the same seven-day cushion: git filters
 	// committer timestamps, while records expose author-local dates. This covers
 	// timezone offsets and minor date skew, not arbitrarily backdated commits.
+	// since-as-filter keeps walking past old intermediaries on non-monotonic history.
 	// Keep exact inclusive author-date filtering in assemble. Do not infer scan
 	// completeness from the oldest author date: git dates need not be monotonic.
 	if since != "" {
@@ -68,7 +69,7 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 		if parseErr != nil {
 			return nil, false, parseErr
 		}
-		args = append(args, "--since="+date.AddDate(0, 0, -7).Format("2006-01-02"))
+		args = append(args, "--since-as-filter="+date.AddDate(0, 0, -7).Format("2006-01-02"))
 	}
 	if pickaxe != "" {
 		args = append(args, "-S"+pickaxe)
