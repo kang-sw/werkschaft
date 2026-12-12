@@ -87,6 +87,7 @@ func (b *BoardDB) liveBytesLocked() (int64, error) {
 // false. Cold reads stream entry metadata only; panel bodies stay on disk.
 type mockupEntrySource func(bundlesOnly bool, visit func(Entry) bool) error
 
+// mockupEntriesLocked serves hydrated history only. Cold selection is batched.
 func (b *BoardDB) mockupEntriesLocked(key string) mockupEntrySource {
 	return func(bundlesOnly bool, visit func(Entry) bool) error {
 		if b.full {
@@ -105,30 +106,8 @@ func (b *BoardDB) mockupEntriesLocked(key string) mockupEntrySource {
 			}
 			return nil
 		}
-		query := `SELECT e.entry_json FROM entries e `
-		if bundlesOnly {
-			query += `JOIN mockup_bundles m ON m.entry_id=e.entry_id `
-		}
-		query += `WHERE e.topic_dir=? ORDER BY e.entry_seq DESC`
-		rows, err := b.db.Query(query, b.topicDirs[key])
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			var e Entry
-			if json.Unmarshal(raw, &e) != nil {
-				continue
-			}
-			if !visit(e) {
-				break
-			}
-		}
-		return rows.Err()
+		return nil
+
 	}
 }
 
@@ -201,12 +180,16 @@ func (b *BoardDB) mockupVictimsLocked(now time.Time) ([]string, error) {
 	if len(b.mockups) == 0 || b.state == nil {
 		return nil, nil
 	}
+	sources, err := b.mockupSourcesLocked()
+	if err != nil {
+		return nil, err
+	}
 	var cands []*mockupCandidate
 	for _, key := range folderKeys(b.state) {
-		if b.topicDirs[key] == "" {
+		if sources[key] == nil {
 			continue
 		}
-		candidates, err := b.mockupCandidates(b.mockupEntriesLocked(key), slices.Contains(b.state.ClosedTopics, key), now)
+		candidates, err := b.mockupCandidates(sources[key], slices.Contains(b.state.ClosedTopics, key), now)
 		if err != nil {
 			return nil, err
 		}
@@ -371,4 +354,119 @@ func (b *BoardDB) pruneMockupBatch(checkIdle bool) (n int, interrupted bool, err
 		b.opts.Observe("mockup-prune")
 	}
 	return len(victims), false, nil
+}
+
+// mockupSourcesLocked uses two bulk queries regardless of historical topic
+// count. Only topics with remaining bundles need close metadata, and no
+// unrelated panel history is hydrated. The shared candidate rules still parse
+// timestamps in Go, including imported malformed/pretty-printed entries.
+func (b *BoardDB) mockupSourcesLocked() (map[string]mockupEntrySource, error) {
+	sources := map[string]mockupEntrySource{}
+	if b.full {
+		for _, key := range folderKeys(b.state) {
+			if b.topicDirs[key] != "" {
+				sources[key] = b.mockupEntriesLocked(key)
+			}
+		}
+		return sources, nil
+	}
+	if b.opts.Observe != nil {
+		b.opts.Observe("mockup-bundles-query")
+	}
+	rows, err := b.db.Query(`SELECT e.topic_dir,e.entry_json FROM entries e JOIN mockup_bundles m ON m.entry_id=e.entry_id ORDER BY e.topic_dir,e.entry_seq DESC`)
+	if err != nil {
+		return nil, err
+	}
+	bundles := map[string][]Entry{}
+	for rows.Next() {
+		var dir string
+		var raw []byte
+		if err = rows.Scan(&dir, &raw); err != nil {
+			break
+		}
+		var e Entry
+		if json.Unmarshal(raw, &e) == nil {
+			bundles[dir] = append(bundles[dir], e)
+		}
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	var closedDirs []string
+	for _, key := range b.state.ClosedTopics {
+		if dir := b.topicDirs[key]; len(bundles[dir]) > 0 {
+			closedDirs = append(closedDirs, dir)
+		}
+	}
+	// Keep only the newest valid timestamp and latest valid close per topic,
+	// rather than retaining closed history in memory.
+	fallback, closed := map[string]Entry{}, map[string]Entry{}
+	if len(closedDirs) > 0 {
+		rawDirs, _ := json.Marshal(closedDirs)
+		if b.opts.Observe != nil {
+			b.opts.Observe("mockup-close-query")
+		}
+		rows, err = b.db.Query(`SELECT topic_dir,entry_json FROM entries WHERE topic_dir IN (SELECT value FROM json_each(?)) ORDER BY topic_dir,entry_seq DESC`, string(rawDirs))
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var dir string
+			var raw []byte
+			if err = rows.Scan(&dir, &raw); err != nil {
+				break
+			}
+			if _, ok := closed[dir]; ok {
+				continue
+			}
+			var e Entry
+			if json.Unmarshal(raw, &e) != nil {
+				continue
+			}
+			if _, parseErr := time.Parse(time.RFC3339Nano, e.At); parseErr != nil {
+				continue
+			}
+			if _, ok := fallback[dir]; !ok {
+				fallback[dir] = Entry{At: e.At}
+			}
+			if e.Kind == EntrySystem && strings.HasPrefix(e.Text, "Topic closed") {
+				closed[dir] = Entry{At: e.At}
+			}
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, key := range folderKeys(b.state) {
+		dir := b.topicDirs[key]
+		entries := bundles[dir]
+		if len(entries) == 0 {
+			continue
+		}
+		stamp, ok := closed[dir]
+		if !ok {
+			stamp = fallback[dir]
+		}
+		sources[key] = func(bundlesOnly bool, visit func(Entry) bool) error {
+			if bundlesOnly {
+				for _, e := range entries {
+					if !visit(e) {
+						break
+					}
+				}
+			} else if stamp.At != "" {
+				visit(stamp)
+			}
+			return nil
+		}
+	}
+	return sources, nil
 }

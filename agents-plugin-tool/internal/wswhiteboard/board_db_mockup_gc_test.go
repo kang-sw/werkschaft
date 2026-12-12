@@ -643,3 +643,33 @@ func TestMockupGCColdHydratedParity(t *testing.T) {
 		}
 	}
 }
+
+func TestMockupGCColdQueriesBoundedByBatchNotTopics(t *testing.T) {
+	var topics []gcTopic
+	for i := 0; i < 80; i++ {
+		topics = append(topics, gcTopic{name: fmt.Sprintf("history-%d", i), closedAgo: 30 * day})
+	}
+	topics = append(topics, gcTopic{name: "expired", closedAgo: 30 * day, versions: []gcPanelVersion{{1, 40 * day}}}, gcTopic{name: "recent", closedAgo: day, versions: []gcPanelVersion{{2, 40 * day}}})
+	dir := t.TempDir()
+	b, ids := gcBoard(t, dir, topics, 128, BoardDBOptions{})
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	queries := map[string]int{}
+	b = openTestBoardDB(t, dir, nil, BoardDBOptions{Now: gcClock(), Observe: func(stage string) { queries[stage]++ }})
+	b.mu.Lock()
+	victims, err := b.mockupVictimsLocked(gcNow)
+	b.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(victims, ids["expired"]) {
+		t.Fatalf("victims=%v want=%v", victims, ids["expired"])
+	}
+	if queries["mockup-bundles-query"] != 1 || queries["mockup-close-query"] != 1 {
+		t.Fatalf("bulk query counts=%v want one of each", queries)
+	}
+	if b.full {
+		t.Fatal("bulk GC hydrated historical topics")
+	}
+}
