@@ -145,7 +145,7 @@
 }
 .turnline > summary.conv-row > .row-icon { grid-column: 1; grid-row: 1; width: 14px; height: 14px; align-self: center; opacity: .72; }
 .turnline > summary.conv-row > .row-icon > .i { width: 11px; height: 11px; }
-.turnline > summary.conv-row > .row-content { grid-column: 2; grid-row: 1; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turnline > summary.conv-row > .row-content { grid-column: 2; grid-row: 1; display: flex; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }
 .turnline > summary.conv-row > .row-time { grid-column: 3; grid-row: 1; justify-self: end; align-self: center; font: 400 10.5px/1 var(--wb-mono); opacity: .76; }
 .turnline > summary.conv-row > .row-chevron { display: inline-flex; grid-column: 4; grid-row: 1; justify-self: center; align-self: center; opacity: .38; }
 .turnline > summary.conv-row > .row-chevron > .i { width: 11px; height: 11px; }
@@ -157,7 +157,7 @@
 .turn-with-summary[data-turn-failed] > .turnline > summary.conv-row > .row-icon { color: var(--wb-fail); opacity: 1; }
 .turnline .d-turn-reason { color: inherit; opacity: .86; }
 .turnline .d-turn-reason::before { content: " · "; opacity: .55; }
-.turnline .turn-tok { display: inline-block; margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--wb-wash); color: var(--wb-muted-fg); font: 500 10.5px/1.2 var(--wb-mono); font-variant-numeric: tabular-nums; vertical-align: baseline; }
+.turnline .turn-tok { flex: none; display: inline-block; margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--wb-wash); color: var(--wb-muted-fg); font: 500 10.5px/1.2 var(--wb-mono); font-variant-numeric: tabular-nums; vertical-align: baseline; }
 .turnline .turn-tok.turn-tok-est { opacity: .78; font-style: italic; }
 .turn-audit-counts:empty { display: none; }
 .turn-audit-counts:not(:empty)::before { content: " · "; }

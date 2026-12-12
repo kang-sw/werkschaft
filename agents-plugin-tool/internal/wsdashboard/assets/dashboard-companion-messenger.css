@@ -16,23 +16,25 @@
 }
 
 :root:not([data-theme="light"]) {
-  --ws-cm-bg: #181a1f;
+  /* Mirror the compact Brain Sumi default tokens. */
+  --ws-cm-bg: var(--sumi-stage, #16181d);
   --ws-cm-header: var(--wb-card);
-  --ws-cm-bubble-ai: #272a32;
-  --ws-cm-bubble-ai-fg: #e7e7e4;
-  --ws-cm-bubble-user: #3c3222;
-  --ws-cm-bubble-user-fg: #f4ead6;
+  --ws-cm-bubble-ai: var(--sumi-lead, #1d1f24);
+  --ws-cm-bubble-ai-fg: var(--wb-fg);
+  --ws-cm-bubble-user: var(--sumi-user, color-mix(in srgb, #6d84ad 13%, #1e2025));
+  --ws-cm-bubble-user-fg: var(--wb-fg);
   --ws-cm-bubble-shadow: 0 2px 6px rgb(0 0 0 / .24);
   --ws-cm-elev: var(--wb-shadow-hi);
 }
 
 :root[data-theme="dark"] {
-  --ws-cm-bg: #181a1f;
+  /* Mirror the compact Brain Sumi default tokens. */
+  --ws-cm-bg: var(--sumi-stage, #16181d);
   --ws-cm-header: var(--wb-card);
-  --ws-cm-bubble-ai: #272a32;
-  --ws-cm-bubble-ai-fg: #e7e7e4;
-  --ws-cm-bubble-user: #3c3222;
-  --ws-cm-bubble-user-fg: #f4ead6;
+  --ws-cm-bubble-ai: var(--sumi-lead, #1d1f24);
+  --ws-cm-bubble-ai-fg: var(--wb-fg);
+  --ws-cm-bubble-user: var(--sumi-user, color-mix(in srgb, #6d84ad 13%, #1e2025));
+  --ws-cm-bubble-user-fg: var(--wb-fg);
   --ws-cm-bubble-shadow: 0 2px 6px rgb(0 0 0 / .24);
   --ws-cm-elev: var(--wb-shadow-hi);
 }

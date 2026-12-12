@@ -11,9 +11,9 @@ func TestKeyedRowsClientHelpers(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keyedSame", "keyedInputPatch", "keyedInputHTML", "entryFloor", "mergeEntriesRegion")
+	src := dashboardFuncs(t, "keyedSame", "keyedInputPatch", "keyedInputHTML", "entryFloor", "entryKeys", "mergeEntriesRegion")
 	runNode(t, "keyed row helpers", streamPageHarness(t)+`
-var box = {rows:{a:"old A",b:"old B"}}, incoming = {rows:{a:"new A",b:"new B"}};
+var box = {children:[],rows:{a:"old A",b:"old B"}}, incoming = {children:[],rows:{a:"new A",b:"new B"}};
 function entriesBox() { return box; }
 function entryInputHTML(input) { return "full"; }
 function frag() { return {querySelector:function(s) { return s === ".centries" ? incoming : null; }}; }
