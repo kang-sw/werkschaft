@@ -662,6 +662,17 @@
     var h = supHarness(harness);
     return h && Array.isArray(h.model_providers) ? "openrouter" : "";
   }
+  // companionEffortLevels reads what the listing says about a model's
+  // effort levels: a known list ([] = unsupported), or null when it carries
+  // no level data (pending, missing, or a partial listing) and only the
+  // server can validate a kept effort.
+  function companionEffortLevels(harness, model, provider) {
+    var h = supHarness(harness), ok = h && h.available !== false;
+    var m = ok ? leadModelEntries(harness, provider, false).filter(function (en) { return String(en.id) === model; })[0] : null;
+    if (m && m.thinking === false) return [];
+    if (m && Array.isArray(m.efforts)) return m.efforts.map(String);
+    return ok && Array.isArray(h.efforts) && h.efforts.length ? composerBase.efforts(harness, model, provider) : null;
+  }
   // companionPost saves one Brain choice: a {preset} or an exact direct
   // {harness, model, provider?, effort?} whose empty model is the harness
   // default. Only an answer carrying the role is published as saved.
@@ -717,6 +728,7 @@
     presetCurrent: function () { return companionOn() ? companionPresetCurrent() : ""; },
     isDirect: function () { var w = companionOn() ? companionWork() : null; return !w || !!w.direct; },
     status: companionStatus,
+    effortUnknown: function (harness, model, provider) { return companionOn() && companionEffortLevels(harness, model, provider) === null; },
     choosePreset: function (value, done) {
       var g = companionGates(), sel = composerBase.selection();
       if (!companionOn() || !value || !g) return;
@@ -731,7 +743,9 @@
       var model = Object.prototype.hasOwnProperty.call(body, "model") ? String(body.model || "") : sel.model;
       var provider = Object.prototype.hasOwnProperty.call(body, "model") ? companionModelProvider(harness, model, sel.provider) : sel.provider;
       var effort = Object.prototype.hasOwnProperty.call(body, "effort") ? String(body.effort || "") : sel.effort;
-      if (effort && composerBase.efforts(harness, model, provider).indexOf(effort) < 0) effort = "";
+      // A kept effort under unknown level data goes to the server to validate.
+      var levels = companionEffortLevels(harness, model, provider);
+      if (effort && levels && levels.indexOf(effort) < 0) effort = "";
       var out = { harness: harness, model: model };
       if (provider) out.provider = provider;
       if (effort) out.effort = effort;

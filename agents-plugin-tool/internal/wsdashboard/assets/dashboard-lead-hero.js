@@ -664,7 +664,10 @@
       picker.set(items, mval, H.mOff);
       var levels = efforts.slice();
       if (levels.length && !hasT && evalue && levels.indexOf(evalue) < 0) levels.push(evalue);
-      text(eVal, !levels.length ? wsT("js.lmenu.effort.unsupported") : evalue || wsT("js.sup.default"));
+      // An adapter that cannot tell the running level apart from an
+      // unsupported one (no level data yet) shows it, still not editable.
+      var held = !levels.length && !hasT && !!evalue && !!o.effortUnknown && !!o.effortUnknown(harness, mval, provider);
+      text(eVal, held ? evalue : !levels.length ? wsT("js.lmenu.effort.unsupported") : evalue || wsT("js.sup.default"));
       lmenuClass(eVal, "is-muted", !evalue || !levels.length);
       lmenuHide(eRst, !evalue || H.eOff);
       if (eRst.disabled !== H.eOff) eRst.disabled = H.eOff;

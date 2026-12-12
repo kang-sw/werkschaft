@@ -365,6 +365,86 @@ test('unsupported efforts are dropped and the model provider is sent', () => {
   assert.deepEqual(t2.choicePosts()[0].body, { harness: 'beta', model: 'beta-pro', provider: 'vendor-b', effort: 'medium' });
 });
 
+// withAlpha replaces the alpha harness listing; null drops it entirely.
+function withAlpha(alpha, extra = {}) {
+  const harnesses = CHOICES.harnesses
+    .map(h => h.harness !== 'alpha' ? h : alpha && Object.assign({}, h, alpha))
+    .filter(Boolean);
+  return Object.assign({ harnesses }, extra);
+}
+const DIRECT_HIGH = model => ({ direct: true, configured: '', harness: 'alpha', model, effort: 'high', available: true });
+const effortText = h => h.hero.querySelector('.lmenu-eff-val').textContent;
+const effortStops = h => h.stops.children.map(b => b.getAttribute('data-effort-stop'));
+
+test('an accepted effort shows while the listing has no level data, still not editable', () => {
+  for (const model of ['', 'alpha-1']) {
+    for (const [condition, choices, editable] of [
+      ['warm', withAlpha({ models: [{ id: 'alpha-1' }], efforts: ['low', 'high'] }), true],
+      ['pending', withAlpha({ models: [], efforts: [] }, { pickers_pending: true }), false],
+      ['unavailable', withAlpha({ models: [], efforts: [], error: 'unavailable' }), false],
+      ['hidden', withAlpha({ available: false }), false],
+      ['absent', withAlpha(null), false]
+    ]) {
+      const where = condition + ' / ' + (model || 'harness default');
+      const t = setup({ choices, state: { model, effort: 'high' } });
+      const h = t.open(DIRECT_HIGH(model));
+      assert.equal(effortText(h), 'high', where);
+      if (editable) {
+        assert.deepEqual(effortStops(h), ['', 'low', 'high'], where);
+        continue;
+      }
+      assert.deepEqual(effortStops(h), [], where + ': no invented levels');
+      assert.equal(h.hero.querySelector('.lmenu-eff-val').classList.contains('is-muted'), true, where);
+      assert.equal(t.choicePosts().length, 0, where + ': nothing saved');
+    }
+  }
+});
+
+test('known unsupported efforts and ordinary sessions still read as unsupported', () => {
+  const unsupported = 'js.lmenu.effort.unsupported';
+  // A thinking=false model and a harness listing without levels for an
+  // ordinary (non-Companion) session keep the shared rendering.
+  const t = setup({ choices: withAlpha({ models: [{ id: 'alpha-1', thinking: false }] }), state: { effort: 'high' } });
+  const h = t.open(DIRECT_HIGH('alpha-1'));
+  assert.equal(effortText(h), unsupported);
+  assert.deepEqual(effortStops(h), []);
+  for (const variant of [{ compact: false }, { state: { companion_role: undefined } }]) {
+    const t2 = setup(Object.assign({ choices: withAlpha({ models: [], efforts: [] }, { pickers_pending: true }) }, variant,
+      { state: Object.assign({ effort: 'high' }, variant.state) }));
+    const h2 = t2.open();
+    assert.equal(effortText(h2), unsupported, JSON.stringify(variant));
+    assert.deepEqual(effortStops(h2), []);
+  }
+});
+
+test('a model edit keeps the inherited effort unless the listing rules it out', () => {
+  for (const [condition, efforts, row, model, want] of [
+    ['supported', ['low', 'high'], {}, 'alpha-next', 'high'],
+    ['low-only', ['low'], {}, 'alpha-next', undefined],
+    ['no-thinking', ['low', 'high'], { thinking: false }, 'alpha-next', undefined],
+    ['partial', [], {}, 'alpha-next', 'high'],
+    ['partial-default', [], {}, '', 'high'],
+    ['partial-high', [], { efforts: ['low', 'high'] }, 'alpha-next', 'high'],
+    ['partial-low-only', [], { efforts: ['low'] }, 'alpha-next', undefined],
+    ['partial-no-thinking', [], { thinking: false }, 'alpha-next', undefined]
+  ]) {
+    const choices = withAlpha({ models: [{ id: 'alpha-1' }, Object.assign({ id: 'alpha-next' }, row)], efforts });
+    const t = setup({ choices, state: { effort: 'high' } });
+    const h = t.open(DIRECT_HIGH('alpha-1'));
+    pickModel(h, model);
+    const body = { harness: 'alpha', model };
+    if (want) body.effort = want;
+    assert.deepEqual(t.choicePosts().map(p => p.body), [body], condition);
+  }
+});
+
+test('the explicit effort clear still sends no effort', () => {
+  const t = setup({ state: { effort: 'high' } });
+  const h = t.open(DIRECT_HIGH('alpha-1'));
+  pickEffort(h, '');
+  assert.deepEqual(t.choicePosts().map(p => p.body), [{ harness: 'alpha', model: 'alpha-1' }]);
+});
+
 test('a model ID shared across a portable harness\'s providers keeps the listed provider', () => {
   // A hosted and a local listing both offer gpt-5 (local entries follow hosted).
   const DUP = { harnesses: CHOICES.harnesses.concat([{
