@@ -351,7 +351,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-12T15:30:56Z",
         "impl": {
           "branch": "impl/develop/hurt-putt-ebook"
@@ -368,19 +368,6 @@
         "touched_at": "2026-12-12T02:28:58Z",
         "impl": {
           "branch": "impl/develop/yeast-life-array"
-        }
-      }
-    },
-    "261212-feat-desktop-status-camera": {
-      "registered_at": "2026-12-11T23:21:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T13:44:10Z",
-        "impl": {
-          "branch": "impl/develop/mushy-duo-flint"
         }
       }
     },
