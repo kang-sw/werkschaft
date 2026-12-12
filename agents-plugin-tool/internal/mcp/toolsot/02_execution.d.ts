@@ -38,38 +38,38 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run Bash via cmd. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling. On Windows, Git Bash's default MSYS path conversion can rewrite native `/flag` arguments (for example, `tasklist /FI "PID eq 37760"`); use `exec.run` with literal argv for such commands, or set `MSYS_NO_PATHCONV=1` for that command.
+     * Run Bash via cmd. profile enables unlocked/no-sync remote inspection (existing workspace; CPU breaker); writes need authority. Heavy: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.
      * @tier 0
-     * @brief Run Bash via cmd. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * @brief Run Bash via cmd; optional remote profile; heavy work: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.
      */
     function shell(args: {
       /** Session key. */
       session_key: string;
-      /** Return immediately. */
+      /** Immediate return. */
       async?: boolean;
       /** Bash line. */
       cmd?: string;
-      /** Legacy shell line; do not mix forms. */
+      /** Legacy; do not mix. */
       command?: string;
-      /** Working dir; default root. */
+      /** Working dir; root default. */
       cwd?: string;
-      /** Environment overlay. */
+      /** Env overlay. */
       env?: Record<string, string>;
       /** Legacy shell. */
       shell?: string;
-      /** Input, then close. */
+      /** Input; then close. */
       stdin?: string;
-      /** Keep input open; omit stdin. */
+      /** Keep open; omit stdin. */
       stdin_open?: boolean;
       /** Legacy working dir. */
       working_dir?: string;
-      /** Output bytes: default 4096, max 65536. */
+      /** Bytes: default 4096, max 65536. */
       max_bytes?: int;
-      /** SSH profile; omit for local. */
+      /** SSH profile; local omit. */
       profile?: string;
-      /** Remote lane; default "default". Requires profile. */
+      /** Remote lane; default "default"; profile required. */
       lane?: string;
-      /** Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile. */
+      /** Remote seconds 0..3600; 0 disables; profile required. */
       timeout_sec?: int;
     }): string;
   }
