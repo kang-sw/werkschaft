@@ -42,7 +42,7 @@ async function regularStorage(frame) {
  });
 }
 
-async function legacyWriter(context,cfg,legacyPages,trace) {
+async function openLegacyFrame(context,cfg,legacyPages,trace) {
  const page=await context.newPage();legacyPages.add(page);
  // Passive observers precede navigation and UI actions. Never log query values.
  function requestIdentity(request) {
@@ -109,9 +109,19 @@ async function legacyWriter(context,cfg,legacyPages,trace) {
  assert.equal(page.frames().length,2,'neutral holder and exactly one old renderer');
  assert.equal(await page.evaluate(()=>!!window.WsComposer),false,'neutral holder has no composer');
  assert.equal(await frame.evaluate(()=>!!window.cancelExpiryProbe),false,'old source has no new fixture hook');
+ const scriptsProof=[...executed].map(([file,sha256])=>({file,sha256}));
+ return {page,frame,scripts:scriptsProof,async close(){
+  await page.close();legacyPages.delete(page);
+  await cdp.detach().catch(()=>{});
+ }};
+}
+
+async function legacyWriter(context,cfg,legacyPages,trace) {
+ const legacy=await openLegacyFrame(context,cfg,legacyPages,trace);
+ const {page,frame}=legacy;
  assert.equal(await frame.locator('#ctext').inputValue(),'','legacy editor cannot see protected cancellation');
  const storage=await regularStorage(frame);assert.equal(storage.leaked,false,'legacy ordinary stores cannot see protected contents');
- trace({event:'legacy-served-executed',revision:'3de23e63b4',scripts:[...executed].map(([file,sha256])=>({file,sha256})),regularRecords:storage.records,protectedVisible:false});
+ trace({event:'legacy-served-executed',revision:'3de23e63b4',scripts:legacy.scripts,regularRecords:storage.records,protectedVisible:false});
  trace({event:'legacy-field-action-start'});
  try {
   await frame.locator('#ctext').evaluate(el=>{el.value='legacy unrelated text';el.dispatchEvent(new Event('input',{bubbles:true}));});
@@ -152,8 +162,7 @@ async function legacyWriter(context,cfg,legacyPages,trace) {
  await frame.waitForFunction(id=>!!document.querySelector('[data-cancel="'+id+'"],[data-entry="'+id+'"]'),ack.id);
  assert.equal(await frame.evaluate(()=>window.wsPersistDraftForWindowClose()),true,'settled legacy save');
  assert.equal((await regularStorage(frame)).leaked,false);
- await page.close();legacyPages.delete(page);
- await cdp.detach().catch(()=>{});
+ await legacy.close();
  return ack;
 }
-module.exports={legacyWriter,regularStorage};
+module.exports={legacyWriter,regularStorage,openLegacyFrame};
