@@ -66,9 +66,24 @@ async function run(browser, theme, counters) {
     const entry = document.querySelector('#companion-narrow-entry');
     const box = document.querySelector('.ws-companion-entry');
     const slot = document.querySelector('#rail-companion-slot');
-    const gear = document.querySelector('.ws-companion-entry-gear');
+    const gear = document.querySelector('.ws-companion-entry-gear:not(.ws-companion-remote)');
+    const remote = document.querySelector('.ws-companion-entry .ws-companion-remote');
+    const badge = entry?.querySelector('.ws-companion-unread') || null;
     const tip = document.querySelector('.ws-companion-fab-tip');
     const pop = document.querySelector('#companion-messenger');
+    const frame = document.querySelector('.sframe.on');
+    const fb = frame ? frame.getBoundingClientRect() : null;
+    const inner = frame ? (() => { try { return frame.contentDocument; } catch (_) { return null; } })() : null;
+    const fr = sel => {
+      if (!inner || !fb) return null;
+      const el = inner.querySelector(sel);
+      if (!el) return null;
+      const cs = inner.defaultView?.getComputedStyle(el);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return null;
+      const b = el.getBoundingClientRect();
+      if (!(b.width > 0) || !(b.height > 0)) return null;
+      return { left: b.left + fb.left, top: b.top + fb.top, right: b.right + fb.left, bottom: b.bottom + fb.top, width: b.width, height: b.height };
+    };
     const docs = [document, ...[...document.querySelectorAll('iframe')].map(f => { try { return f.contentDocument; } catch (_) { return null; } }).filter(Boolean)];
     return {
       vw: innerWidth, vh: innerHeight,
@@ -82,11 +97,17 @@ async function run(browser, theme, counters) {
       // own (dashboard-conv-motion.js); every other canvas counts.
       canvases: docs.flatMap(d => [...d.querySelectorAll('canvas:not(.d-conv-motion-canvas)')]).map(c => c.className || c.parentElement?.className || 'canvas'),
       entry: r(entry), slot: slot && !slot.hidden ? r(slot) : null,
+      rightBoard: fr('#bcol'),
+      composer: fr('.composer'),
+      bottomBar: r(document.querySelector('#shell-bottom')),
       slotDisplay: slot ? getComputedStyle(slot).display : 'missing',
       entryBg: entry ? getComputedStyle(entry).backgroundColor : '',
       entryBorder: entry ? getComputedStyle(entry).borderTopWidth : '',
       gearOpacity: gear ? parseFloat(getComputedStyle(gear).opacity) : -1,
       gearDisplay: gear ? getComputedStyle(gear).display : 'missing',
+      remoteDisplay: remote ? getComputedStyle(remote).display : 'missing',
+      badgeHidden: badge ? badge.hidden : true,
+      badgeText: badge ? badge.textContent : '',
       tipOpacity: tip ? parseFloat(getComputedStyle(tip).opacity) : -1,
       tipText: tip?.textContent || '',
       expanded: entry?.getAttribute('aria-expanded'),
@@ -99,7 +120,12 @@ async function run(browser, theme, counters) {
     };
   });
   const toggle = async open => {
-    await page.locator('#companion-narrow-entry').click();
+    const cur = await probe();
+    const covered = !open && cur.open && cur.popup && cur.entry &&
+      cur.popup.left < cur.entry.right && cur.entry.left < cur.popup.right &&
+      cur.popup.top < cur.entry.bottom && cur.entry.top < cur.popup.bottom;
+    if (covered) await page.locator('#companion-messenger [data-action="close-messenger"]').click();
+    else await page.locator('#companion-narrow-entry').click();
     if (open) await page.locator('#companion-messenger:not(.is-closed)').waitFor();
     else await page.waitForFunction(() => document.querySelector('#companion-messenger').classList.contains('is-closed'));
     await page.waitForTimeout(350);
@@ -230,27 +256,31 @@ async function run(browser, theme, counters) {
   await page.mouse.move(900, 300);
   await toggleRail(true);
   p = await probe();
-  assert.equal(p.place, 'top', `${theme} 1680 collapsed: top chrome`);
-  near(p.vw - p.entry.right, 12, 1, 'collapsed top-right inset');
-  near(p.entry.top, p.toph + 8, 1, 'collapsed entry below topbar');
+  assert.equal(p.place, 'float', `${theme} 1680 collapsed: floating launcher`);
+  assert.ok(p.rightBoard, `${theme} 1680 collapsed: right board measured`);
+  assert.ok(p.entry.left >= p.rightBoard.left && p.entry.left <= p.rightBoard.left + 40, `${theme} 1680 collapsed: lower-left of right board ${JSON.stringify({ entry: p.entry, board: p.rightBoard })}`);
+  assert.ok(p.bottomBar && p.entry.bottom <= p.bottomBar.top, `${theme} 1680 collapsed: above bottom bar`);
+  assert.equal(p.gearDisplay, 'none', `${theme} 1680 collapsed: gear hidden in float`);
+  if (p.remoteDisplay !== 'missing') assert.equal(p.remoteDisplay, 'none', `${theme} 1680 collapsed: remote hidden in float`);
   await shot('collapsed-closed');
   await toggleRail(false);
 
-  // Mid 1100-1599px: the rail is a drawer; use the top entry.
+  // Mid 1100-1599px: the rail is a drawer; floating launcher starts at lower-left of right board.
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForTimeout(400);
   p = await probe();
-  assert.equal(p.place, 'top', `${theme} 1280: top chrome`);
-  near(p.vw - p.entry.right, 12, 1, 'mid top-right inset');
-  near(p.entry.top, p.toph + 8, 1, 'mid entry below topbar');
+  assert.equal(p.place, 'float', `${theme} 1280: floating launcher`);
+  assert.ok(p.rightBoard, `${theme} 1280: right board measured`);
+  assert.ok(p.entry.left >= p.rightBoard.left && p.entry.left <= p.rightBoard.left + 40, `${theme} 1280: lower-left of right board ${JSON.stringify({ entry: p.entry, board: p.rightBoard })}`);
+  assert.ok(p.bottomBar && p.entry.bottom <= p.bottomBar.top, `${theme} 1280: above bottom bar`);
   assert.equal(p.gearDisplay, 'none', 'the gear rides only the rail footer');
+  if (p.remoteDisplay !== 'missing') assert.equal(p.remoteDisplay, 'none', 'the remote toggle rides only the rail footer');
   out.mid = p;
   await shot('mid-closed');
   await shot('mid-closed-crop', { x: 0, y: p.vh - 140, width: 300, height: 140 });
   p = await toggle(true);
   assert.equal(p.open, true);
-  near(p.popup.top, p.entry.bottom + 8, 1, 'mid popup starts below the entry');
-  near(p.vw - p.popup.right, 12, 1, 'mid popup right inset');
+  assert.ok(p.popup.bottom <= p.entry.top + 1, `${theme} 1280: popup opens above the lower-left launcher`);
   inside(p, p.popup, `${theme} mid popup`);
   await page.mouse.move(900, 200);
   await page.waitForTimeout(250);
@@ -258,20 +288,23 @@ async function run(browser, theme, counters) {
   p = await toggle(false);
   assert.equal(p.open, false);
 
-  // Mobile < 1100px: top-right below the topbar; the popup stretches to #shell-bottom.
+  // Mobile < 1100px: floating launcher starts lower-left above the composer; <=640px popup uses mobile sheet.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(400);
   p = await probe();
-  assert.equal(p.place, 'top', `${theme} 390: top-right`);
-  near(p.vw - p.entry.right, 12, 1, 'top-right inset');
-  near(p.entry.top, p.toph + 8, 1, 'just under the topbar');
+  assert.equal(p.place, 'float', `${theme} 390: floating launcher`);
+  assert.ok(p.composer, `${theme} 390: composer measured`);
+  near(p.entry.left, p.composer.left, 4, `${theme} 390: aligned to left edge of composer`);
+  assert.ok(p.entry.bottom <= p.composer.top, `${theme} 390: above the composer ${JSON.stringify({ entry: p.entry, composer: p.composer })}`);
+  assert.equal(p.gearDisplay, 'none', `${theme} 390: gear hidden in float`);
+  if (p.remoteDisplay !== 'missing') assert.equal(p.remoteDisplay, 'none', `${theme} 390: remote hidden in float`);
   out.mobile = p;
   await shot('mobile-closed');
   p = await toggle(true);
   assert.equal(p.open, true);
   near(p.popup.left, 12, 1, 'mobile popup left');
   near(p.vw - p.popup.right, 12, 1, 'mobile popup right');
-  near(p.popup.top, p.entry.bottom + 8, 1, 'mobile popup starts under the entry');
+  near(p.popup.top, p.toph + 60, 2, 'mobile popup preserves mobile sheet top inset');
   near(p.vh - p.popup.bottom, 38, 1, 'mobile popup ends above #shell-bottom');
   await shot('mobile-open');
   p = await toggle(false);

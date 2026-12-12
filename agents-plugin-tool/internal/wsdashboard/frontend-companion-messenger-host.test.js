@@ -55,6 +55,10 @@ function loadHost({ width = 1280, height = 800, media = mediaFixture(), brain } 
   win.document = doc;
   doc.documentElement.style = {setProperty() {}, removeProperty() {}};
   require("./testdata/appearance-bootstrap.cjs")(win, doc);
+  const launcherBundle = path.join(__dirname, "assets", "generated", "companion-launcher-classic.mjs");
+  if (fs.existsSync(launcherBundle)) {
+    vm.runInContext(fs.readFileSync(launcherBundle, "utf8"), context);
+  }
   for (const name of ["builtins", "packs", "focus", "reflex", "messenger-md", "messenger-resize", "messenger-control", "messenger", "messenger-presence", "messenger-host"]) {
     vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
   }
@@ -227,7 +231,7 @@ test("shCompanionConfigure: off mounts nothing, messenger mounts the host only, 
   assert.deepEqual(g.sends.at(-1), ["companion-gate", false]);
 });
 
-test("top entry placement does not send retired float composer insets", () => {
+test("floating entry placement does not send retired float composer insets", () => {
   const { C } = loadHost();
   const g = shellGate(C);
   g.configure({ level: "messenger", enabled: true });
@@ -261,7 +265,7 @@ test("messenger host: no stage, pack loader, canvas, frame loop or reflex; the e
   const entry = box?.children.find(el => el.id === "companion-narrow-entry");
   const gear = box?.children.find(el => el.className === "ws-companion-entry-gear");
   assert.ok(box && entry && gear, "the entry mounts under body");
-  assert.equal(box.dataset.place, "top", "1100-1599px: top entry");
+  assert.equal(box.dataset.place, "float", "1100-1599px: floating entry");
   assert.equal(entry.className, "ws-companion-narrow-entry");
   assert.equal(entry.getAttribute("aria-controls"), "companion-messenger");
   assert.equal(entry.getAttribute("aria-haspopup"), "dialog");
@@ -277,9 +281,9 @@ test("messenger host: no stage, pack loader, canvas, frame loop or reflex; the e
   assert.equal(entry.getAttribute("aria-expanded"), "true");
   assert.equal(entry.getAttribute("aria-label"), "Close messenger");
   assert.equal(popup.style.left, "12px", "popup clamped inside the viewport");
-  assert.ok(parseInt(popup.style.top, 10) >= 88, "and below the top entry");
+  assert.ok(parseInt(popup.style.top, 10) >= 88, "and below a high-positioned floating entry");
   const caret = popup.children.find(el => el.className === "ws-cm-caret");
-  assert.equal(caret.dataset.side, "none", "no side caret above the entry");
+  assert.equal(caret.dataset.side, "none", "no side caret below the entry");
 
   h.doc.dispatch({ type: "pointerdown", target: entry });
   assert.equal(h.M.isOpen(), true, "the entry's own press does not close first");
@@ -336,7 +340,7 @@ test("messenger host: a Brain user-send never reaches the reflex layer, while th
     "the handoff reaches the messenger at every level");
 });
 
-test("messenger host entry places: rail footer when the rail is docked, top when collapsed, top-right below 1100px; switching releases the slot", async () => {
+test("messenger host entry places: rail footer when the rail is docked, float when collapsed or below 1600px; switching releases the slot", async () => {
   const media = mediaFixture({ wide: true });
   const h = loadHost({ width: 1680, height: 960, media });
   const { rail, slot } = railFixture(h.doc);
@@ -359,7 +363,7 @@ test("messenger host entry places: rail footer when the rail is docked, top when
 
   h.doc.documentElement.setAttribute("data-rail-collapsed", "true");
   h.mutate();
-  assert.equal(box.dataset.place, "top", "a collapsed rail beats the wide viewport");
+  assert.equal(box.dataset.place, "float", "a collapsed rail beats the wide viewport");
   assert.equal(box.parentNode, h.doc.body);
   assert.equal(slot.hidden, true, "the slot is handed back");
   assert.equal(rail.dataset.companionDock, undefined);
@@ -372,27 +376,42 @@ test("messenger host entry places: rail footer when the rail is docked, top when
   h.doc.documentElement.removeAttribute("data-home-rail");
   h.doc.documentElement.removeAttribute("data-rail-collapsed");
   media.set({ wide: false, narrow: true });
-  assert.equal(box.dataset.place, "top", "below 1100px: top-right");
+  assert.equal(box.dataset.place, "float", "below 1100px: floating launcher");
   assert.equal(slot.hidden, true);
 
   const entry = box.children[0];
-  entry.rect = { left: 368, top: 44, right: 412, bottom: 88, width: 44, height: 44 };
+  entry.rect = { left: 12, top: 690, right: 56, bottom: 734, width: 44, height: 44 };
   h.win.innerWidth = 424; h.win.innerHeight = 800;
   h.M.open();
   await tick();
   assert.equal(popup.style.left, "12px");
-  assert.equal(popup.style.width, "400px", "the popup stretches across the phone");
-  assert.equal(popup.style.top, "96px", "from under the entry");
-  assert.equal(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10), 800 - 38, "down to just above #shell-bottom");
+  assert.equal(popup.style.width, "360px", "floating popup keeps preferred width within viewport");
+  assert.ok(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10) <= 690 - 10, "opens above the lower-left launcher");
+  h.M.close();
+
+  // Four-direction popup placement around the floating anchor on a shorter viewport.
+  h.win.innerWidth = 1280; h.win.innerHeight = 640;
+  entry.rect = { left: 20, top: 300, right: 64, bottom: 344, width: 44, height: 44 };
+  h.M.open();
+  await tick();
+  assert.ok(parseInt(popup.style.left, 10) >= 64 + 10, "mid-left anchor opens popup to the right");
+  assert.equal(popup.children.find(el => el.className === "ws-cm-caret").dataset.side, "left");
+  h.M.close();
+
+  entry.rect = { left: 1210, top: 300, right: 1254, bottom: 344, width: 44, height: 44 };
+  h.M.open();
+  await tick();
+  assert.ok(parseInt(popup.style.left, 10) + parseInt(popup.style.width, 10) <= 1210 - 10, "mid-right anchor opens popup to the left");
+  assert.equal(popup.children.find(el => el.className === "ws-cm-caret").dataset.side, "right");
   h.M.close();
 
   media.set({ wide: true, narrow: false });
   assert.equal(box.dataset.place, "rail");
-  assert.deepEqual(places, ["rail", "top", "rail", "top", "rail"], "the shell hears each place change once");
+  assert.deepEqual(places, ["rail", "float", "rail", "float", "rail"], "the shell hears each place change once");
   h.doc.documentElement.setAttribute("data-rail-collapsed", "true");
   h.mutate();
   host.dispose();
-  assert.deepEqual(places.slice(5), ["top", "hidden"], "dispose reports hidden once, clearing the shell's float flag");
+  assert.deepEqual(places.slice(5), ["float", "hidden"], "dispose reports hidden once, clearing the shell's float flag");
   h.doc.documentElement.removeAttribute("data-rail-collapsed");
   assert.equal(slot.hidden, true, "dispose releases the slot");
   assert.equal(rail.dataset.companionDock, undefined);
@@ -430,11 +449,50 @@ test("bundle: the Messenger host and its stylesheet ship in the companion bundle
   const js = pages.slice(pages.indexOf("var companionScriptFiles"), pages.indexOf("var companionStyleFiles"));
   assert.ok(js.indexOf('"dashboard-companion-messenger-host.js"') > js.indexOf('"dashboard-companion-messenger.js"'));
   assert.ok(js.indexOf('"dashboard-companion-messenger-host.js"') < js.indexOf('"dashboard-companion-stage.js"'), "before the stage, which builds its fallback entry from it");
+  assert.match(pages, /CompanionScript:\s*template\.JS\(string\(companionLauncherJS\)\s*\+\s*"\\n;\\n"\s*\+\s*get\("dashboard-companion\.js"\)\)/, "launcher geometry ships ahead of the companion bundle");
   const css = pages.slice(pages.indexOf("var companionStyleFiles"), pages.indexOf("var dashboardStyleFiles"));
   assert.ok(css.includes('"dashboard-companion-messenger-host.css"'));
   assert.ok(css.includes('"dashboard-companion-messenger-themes.css"'));
   const dashCss = pages.slice(pages.indexOf("var dashboardStyleFiles"), pages.indexOf("var trackerStyleFiles"));
   assert.ok(dashCss.includes('"dashboard-compact-themes.css"'));
+});
+
+test("messenger host: dragging the floating launcher suppresses click toggle while keyboard moves persist", async () => {
+  const store = new Map();
+  const h = loadHost({ width: 1280, height: 800 });
+  h.win.localStorage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: k => { store.delete(k); }
+  };
+  const host = h.C.mountMessengerHost({ level: "messenger", enabled: true }, () => {});
+  await tick();
+  const box = h.doc.body.children.find(el => el.className === "ws-companion-entry");
+  const entry = box.children.find(el => el.id === "companion-narrow-entry");
+  assert.equal(box.dataset.place, "float");
+
+  // Drag beyond threshold -> commits new coordinates and suppresses trailing click.
+  const beforeLeft = parseInt(box.style.left, 10);
+  const beforeTop = parseInt(box.style.top, 10);
+  entry.dispatchEvent({ type: "pointerdown", pointerId: 1, button: 0, clientX: beforeLeft + 10, clientY: beforeTop + 10 });
+  h.doc.dispatch({ type: "pointermove", pointerId: 1, clientX: beforeLeft + 160, clientY: beforeTop - 120 });
+  h.doc.dispatch({ type: "pointerup", pointerId: 1, clientX: beforeLeft + 160, clientY: beforeTop - 120 });
+  entry.dispatchEvent({ type: "click", stopPropagation() {} });
+  await tick();
+  assert.equal(h.M.isOpen(), false, "completing a drag never toggles the popup");
+  assert.equal(parseInt(box.style.left, 10), beforeLeft + 150);
+  assert.equal(parseInt(box.style.top, 10), beforeTop - 130);
+  assert.ok(store.has("ws.companion.launcher.position"), "drag commit writes storage");
+
+  // Keyboard ArrowLeft moves by 16px and Home resets to default.
+  entry.dispatchEvent({ type: "keydown", key: "ArrowLeft", preventDefault() {} });
+  assert.equal(parseInt(box.style.left, 10), beforeLeft + 134);
+  entry.dispatchEvent({ type: "keydown", key: "Home", preventDefault() {} });
+  assert.equal(parseInt(box.style.left, 10), beforeLeft);
+  assert.equal(parseInt(box.style.top, 10), beforeTop);
+  assert.equal(store.has("ws.companion.launcher.position"), false, "Home clears saved position");
+
+  host.dispose();
 });
 
 test("shCompanionConfigure propagates messengerTheme live on mount and config updates", () => {
