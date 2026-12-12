@@ -542,6 +542,9 @@
         }
       }
     },
+    "261212-bug-session-switch-responsiveness-and-deferred-hydration": {
+      "registered_at": "2026-12-12T07:21:13Z"
+    },
     "261212-bug-wslock-domain-proc-churn-and-payload-result-isolation": {
       "registered_at": "2026-12-12T02:13:32Z"
     },
