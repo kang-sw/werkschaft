@@ -122,7 +122,7 @@ func readRegistration(t *testing.T, dir, key string) (wsdashboard.Registration, 
 }
 
 // fakeDaemon records the nudges it receives and answers with status, or
-// blocks every request until the test ends when hang is set.
+// blocks nudge requests until the test ends when hang is set.
 type fakeDaemon struct {
 	mu           sync.Mutex
 	nudges       []wsdashboard.NudgeBody
@@ -141,7 +141,13 @@ func startFakeDaemon(t *testing.T, dir string, status int, hang bool) *fakeDaemo
 	fake := &fakeDaemon{agentRecords: map[string]bool{}}
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hang {
+		// This legacy daemon lacks admission; promotion must not enter the
+		// deliberate nudge hang or be counted as a nudge.
+		if r.URL.Path == "/meta/session-promote" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if hang && r.URL.Path != "/health" {
 			<-release
 			return
 		}
