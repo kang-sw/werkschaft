@@ -610,6 +610,24 @@ def seed_packages(launcher, built: Path) -> None:
         print(f"seed {name}: {result}")
 
 
+class ReplacementRefusedError(RuntimeError):
+    """The starter retained a daemon with a different version."""
+
+
+def check_replacement_version(launcher, staged: Path, report: dict) -> None:
+    if report.get("outcome") != "running" or not report.get("version"):
+        return
+    identity = launcher.read_runtime_metadata(staged)
+    target = (identity or {}).get("version")
+    running = report["version"]
+    if target and running != target:
+        raise ReplacementRefusedError(
+            f"daemon replacement refused: running {running} (PID {report.get('pid')}) "
+            f"vs target {target}; stage a build matching or newer than the running daemon. "
+            "The daemon downgrade guard remains enforced."
+        )
+
+
 class HealthConfirmationError(RuntimeError):
     pass
 
@@ -1107,9 +1125,13 @@ def restart_daemon(launcher, daemon_dir: Path, bin_dir: Path, built: Path, diges
                 fast_kill_predecessor(launcher, daemon_dir, before, timeout=5.0)
             try:
                 report = run_daemon_start(launcher, staged, build_time, timeout=start_timeout, perf_watch=not no_perf_watch)
+                check_replacement_version(launcher, staged, report)
                 endpoint, after = confirm_daemon(launcher, daemon_dir, digest, confirm_deadline, report,
                                                  build_time=target_build_time, predecessor_pid=predecessor_pid)
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                if isinstance(exc, ReplacementRefusedError):
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
                 if report is None and (previous is not None or isinstance(exc, subprocess.TimeoutExpired)):
                     endpoint, after = recheck_live_replacement(
                         launcher, daemon_dir, digest, build_time=target_build_time,

@@ -621,18 +621,19 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			activity.LastActiveAt = rec.ClosedAt
 		}
 		child := AgentChild{
-			Address:   AgentAddress(st.ID),
-			Label:     rec.Label,
-			Tier:      st.Backend,
-			Authority: r.childLevel(st.ID, wsdashboard.SessionDir(r.opts.Dir, st.ID)),
-			State:     AgentStatus(st),
-			Model:     st.Model,
-			Effort:    st.Effort,
-			Cwd:       rec.workDir(),
-			Held:      st.Held,
-			Error:     st.Error,
-			CreatedAt: st.CreatedAt,
-			Activity:  activity,
+			ActiveExecJobs: r.execLive(st.ID),
+			Address:        AgentAddress(st.ID),
+			Label:          rec.Label,
+			Tier:           st.Backend,
+			Authority:      r.childLevel(st.ID, wsdashboard.SessionDir(r.opts.Dir, st.ID)),
+			State:          AgentStatus(st),
+			Model:          st.Model,
+			Effort:         st.Effort,
+			Cwd:            rec.workDir(),
+			Held:           st.Held,
+			Error:          st.Error,
+			CreatedAt:      st.CreatedAt,
+			Activity:       activity,
 		}
 		child.Grants = r.grantViews(rec, wsdashboard.SessionDir(r.opts.Dir, st.ID))
 		child.SubtreeGrants, child.SubtreeGrantsMore = r.subtreeGrantRows(st.ID)

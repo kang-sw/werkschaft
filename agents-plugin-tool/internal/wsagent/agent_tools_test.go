@@ -483,3 +483,19 @@ func TestAgentSpawnMintsTheChildKeyUnderItsSpawnersPolicyKey(t *testing.T) {
 		t.Fatalf("a caller without a policy key minted a child key under %q", got)
 	}
 }
+
+func TestAgentListActiveExecJobs(t *testing.T) {
+	parent := ParentRef{Kind: ParentConversation, ReplyID: "parent"}
+	r := &Runner{opts: Options{Dir: t.TempDir()}}
+	rec := Record{ReplyID: "child", Parent: &parent}
+	r.convs = map[string]*conv{"child": {r: r, rec: rec}}
+	r.indexChildLocked(rec)
+	for _, count := range []int{2, 0} {
+		counts := map[string]int{"child": count}
+		r.exec.live.Store(&counts)
+		child := findAgent(t, r.AgentList(AgentCaller{Parent: parent}), "child")
+		if child.ActiveExecJobs != count {
+			t.Fatalf("active exec jobs = %d, want %d", child.ActiveExecJobs, count)
+		}
+	}
+}

@@ -144,8 +144,9 @@ type AgentInterruptResult struct {
 
 // AgentChild is one agent.list entry.
 type AgentChild struct {
-	Address string `json:"address"`
-	Label   string `json:"label,omitempty"`
+	ActiveExecJobs int    `json:"active_exec_jobs,omitempty"`
+	Address        string `json:"address"`
+	Label          string `json:"label,omitempty"`
 	// Tier is <harness>.<tier>.
 	Tier      string          `json:"tier"`
 	Authority PermissionLevel `json:"authority,omitempty"`
