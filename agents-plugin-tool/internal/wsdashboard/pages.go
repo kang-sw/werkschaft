@@ -151,6 +151,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-harness-switch.js",
 	"dashboard-new-session.js",
 	"dashboard-tier-picker.js",
+	"dashboard-session-hire.js",
 	"dashboard-session-view.js",
 	"dashboard-companion-relay.js",
 	"dashboard-audit-window.js",
@@ -303,6 +304,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-overview.css",
 	"dashboard-overview-agents.css",
 	"dashboard-new-session.css",
+	"dashboard-session-hire.css",
 	"dashboard-shell.css",
 	"dashboard-account-consent.css",
 	"dashboard-daemon-confirm.css",
@@ -700,7 +702,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != hudExecBadgesModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -808,7 +810,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", bundleBadgeModule, "dashboard-compact-composer.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", bundleBadgeModule, sessionHireModelModule, "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}
