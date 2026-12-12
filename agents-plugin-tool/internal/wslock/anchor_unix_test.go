@@ -270,9 +270,6 @@ func TestAnchorExecutableFormat(t *testing.T) {
 		{"text", "exit 0\n", 126}, {"empty", "", 126}, {"shebang", "#!/bin/sh\nexit 7\n", 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.code == 126 && anchorBinfmtRegistered() {
-				t.Skip("registered binfmt handlers own unknown formats")
-			}
 			s := anchorTestSpec(t, "unused")
 			path := filepath.Join(s.Dir, "payload")
 			if err := os.WriteFile(path, []byte(tc.body), 0700); err != nil {

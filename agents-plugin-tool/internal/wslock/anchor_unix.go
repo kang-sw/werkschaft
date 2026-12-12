@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -148,7 +149,11 @@ func (a *unixAnchor) Admit(p StartGatePayload) error {
 		a.pipe = nil
 		return err
 	}
-	if err := anchorExecutableFormat(path); err != nil {
+	checkPath := path
+	if !filepath.IsAbs(checkPath) {
+		checkPath = filepath.Join(a.spec.Dir, checkPath)
+	}
+	if err := anchorExecutableFormat(checkPath); err != nil {
 		if a.spec.Stderr != nil {
 			fmt.Fprintln(a.spec.Stderr, err)
 		}
@@ -214,7 +219,7 @@ func anchorExecutableFormat(path string) error {
 	}
 	var header [4]byte
 	n, readErr := io.ReadFull(f, header[:])
-	f.Close()
+	defer f.Close()
 	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 		return readErr
 	}
@@ -233,29 +238,8 @@ func anchorExecutableFormat(path string) error {
 			}
 		}
 	}
-	if anchorBinfmtRegistered() {
+	if anchorBinfmtMatches("/proc/sys/fs/binfmt_misc", path, f) {
 		return nil
 	}
 	return &os.PathError{Op: "exec", Path: path, Err: syscall.ENOEXEC}
-}
-
-func anchorBinfmtRegistered() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	const dir = "/proc/sys/fs/binfmt_misc"
-	status, err := os.ReadFile(dir + "/status")
-	if err != nil || strings.TrimSpace(string(status)) != "enabled" {
-		return false
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		if entry.Name() != "status" && entry.Name() != "register" && !entry.IsDir() {
-			return true
-		}
-	}
-	return false
 }
