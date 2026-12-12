@@ -233,6 +233,12 @@ func scanStatusEntries(root, statusDir, status string, entries []os.DirEntry, wa
 		if oldestDir == "" {
 			break
 		}
+		// Fence in-flight scans holding this directory's old documents,
+		// even if map-root eviction can no longer find the directory.
+		if ticketCache.stripped == nil {
+			ticketCache.stripped = map[string]uint64{}
+		}
+		ticketCache.stripped[oldestDir]++
 		delete(ticketCache.dirs, oldestDir)
 		delete(ticketCache.order, oldestDir)
 	}

@@ -269,17 +269,12 @@ func (b *Bridge) handleDirectoryWake() {
 			b.attachmentCapable() != b.attachment.advertised ||
 			hasStopped
 	}
-	// Non-structural, non-immediate wakes (turn busy/idle transitions, exec
-	// job count updates) cannot add, remove, stop, or rebind sessions. Arm or
-	// slide the debounce timer without scanning all sessions via ListSessions()
-	// until the trailing deadline fires.
-	if !immediate && !structural && !b.dirDebounce.due() {
-		turnsChanged := !b.dirDebounce.active || !sameTurnMap(b.dirPendingTurns, turns)
+	// Coalesce wakes only after a real change has armed the timer. First
+	// wakes and turn reverts need the directory diff to detect no-ops.
+	if !immediate && !structural && b.dirDebounce.active && !b.dirDebounce.due() && len(turns) > 0 {
+		turnsChanged := !sameTurnMap(b.dirPendingTurns, turns)
 		b.dirPendingTurns = turns
-		if !turnsChanged {
-			return
-		}
-		if !b.dirDebounce.schedule(b.opts.Now()) {
+		if !turnsChanged || !b.dirDebounce.schedule(b.opts.Now()) {
 			return
 		}
 	}
