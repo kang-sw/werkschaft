@@ -101,12 +101,16 @@
     });
     return cancelDBOpening;
   }
-  function writeCancelRecords(db, write) {
+  function writeCancelRecords(db, write, protectedChange) {
     return new Promise(function (resolve, reject) {
-      var tx = db.transaction("drafts", "readwrite");
+      var protectedWrite = db === draftCaptureDB;
+      if (protectedWrite && !protectedChange) { reject(new Error("Capture journal needs session metadata")); return; }
+      var tx = db.transaction(protectedWrite ? ["drafts", "sessions"] : "drafts", "readwrite");
       tx.oncomplete = resolve;
-      tx.onabort = function () { reject(tx.error); };
-      write(tx.objectStore("drafts"));
+      tx.onabort = function () { reject(tx.error || new Error("Capture recovery full or unavailable")); };
+      function persist() { write(tx.objectStore("drafts")); }
+      if (protectedWrite) captureUpdateIndex(tx, protectedChange.row, undefined, protectedChange, persist);
+      else persist();
     });
   }
   function persistCancelRestore(row, id, entry, syncOnly) {
@@ -122,7 +126,7 @@
           if (!db) throw new Error("Capture cancel recovery unavailable");
           return writeCancelRecords(db, function (store) {
             store.put({ id: id, payload: entry.payload }, cancelRecordKey(row, id));
-          });
+          }, { row: row, add: [id] });
         });
       }).then(function () { entry.saved = true; }).catch(function () {
         if (row === rid) draftUnsaved = true;
@@ -176,7 +180,7 @@
       if (!db) return;
       return writeCancelRecords(db, function (store) {
         ids.forEach(function (id) { store.delete(cancelRecordKey(row, id)); });
-      });
+      }, { row: row, remove: ids });
     }).then(function () { return clearRegularCancelJournal(row, ids); });
   }
   function cancelLocalRemoval(row, ids, removeLegacy) {
