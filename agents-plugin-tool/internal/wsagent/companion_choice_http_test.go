@@ -56,6 +56,7 @@ func newChoiceTestWith(t *testing.T, customize func(map[string]BackendRegistrati
 	src := &choiceTestSource{id: st.ID, opts: env.runner.opts.Config}
 	env.runner.SetCompanionPromptSource(src)
 	support := NewSupport(SupportOptions{Runner: env.runner, Dir: env.dir, DeferLoad: true})
+	support.binarySeen = binaryGeneration.Load()
 	for _, h := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		support.cache[h] = cachedChoices{efforts: []string{"low", "high"},
 			binaryGeneration: binaryGeneration.Load(), slotContext: support.choiceContext(h, env.runner.opts.Backends[h].Backend)}
@@ -823,6 +824,19 @@ func TestCompanionChoiceColdLegacyEfforts(t *testing.T) {
 }
 
 func TestCompanionChoiceColdRefusalPreservesSelection(t *testing.T) {
+	testCompanionChoiceColdRefusalPreservesSelection(t)
+}
+
+func TestCompanionChoiceColdRefusalNonzeroGeneration(t *testing.T) {
+	InvalidateHarnessBinaries()
+	if binaryGeneration.Load() == 0 {
+		t.Fatal("expected nonzero binary generation")
+	}
+	testCompanionChoiceColdRefusalPreservesSelection(t)
+}
+
+func testCompanionChoiceColdRefusalPreservesSelection(t *testing.T) {
+	t.Helper()
 	for _, kind := range []string{"no_lister", "failed", "empty", "cached_failed", "cached_empty", "unsupported", "partial"} {
 		t.Run(kind, func(t *testing.T) {
 			listing := &choiceListing{}

@@ -94,7 +94,7 @@ func (s *Support) harnessChoices(ctx context.Context, harness string, backend Ba
 		slot := s.choiceContext(harness, backend)
 		revision := s.choiceRev[harness]
 		if reported, ok := cl.(sessionChoiceLister); ok {
-			if models, efforts := reported.sessionChoices(); len(models) > 0 || efforts != nil {
+			if models, efforts := reported.sessionChoices(); len(models) > 0 {
 				s.choicesMu.Unlock()
 				return cachedChoices{models: models, efforts: efforts}, true
 			}

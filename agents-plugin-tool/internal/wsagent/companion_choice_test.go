@@ -447,7 +447,7 @@ func TestCompanionChoiceProviderRetainsMissingRowCapabilities(t *testing.T) {
 }
 
 func TestCompanionChoiceReportedEffortsAvailableOutsideCache(t *testing.T) {
-	listing := &choiceListing{}
+	listing := &choiceListing{models: []ModelChoice{{ID: "ordinary-listed"}}, efforts: []string{"high"}}
 	backend := &choiceReportedBackend{efforts: []string{"high"}}
 	backend.listing = listing
 	env, st, _ := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
@@ -458,10 +458,6 @@ func TestCompanionChoiceReportedEffortsAvailableOutsideCache(t *testing.T) {
 	})
 	support := env.runner.companionChoices.Load()
 	delete(support.cache, BackendClaude)
-	entry, valid := support.harnessChoices(context.Background(), BackendClaude, backend, backend, true)
-	if !valid || len(entry.efforts) != 1 || entry.efforts[0] != "high" {
-		t.Fatalf("report ignored: %+v %v", entry, valid)
-	}
 	if _, err := env.runner.SetSettings(st.ID, ptr("reported"), ptr("high")); err != nil {
 		t.Fatal(err)
 	}
@@ -469,6 +465,14 @@ func TestCompanionChoiceReportedEffortsAvailableOutsideCache(t *testing.T) {
 		t.Fatal("reported capabilities triggered discovery")
 	}
 	assertChoice(t, env, "reported", "high")
+	if rec := env.diskRecord(st.ID); rec.Model != "reported" || rec.Effort != "high" {
+		t.Fatalf("Companion report not persisted: %+v", rec)
+	}
+	// Ordinary selectors still discover models when only efforts were reported.
+	entry, valid := support.harnessChoices(context.Background(), BackendClaude, backend, backend, true)
+	if !valid || len(entry.models) != 1 || entry.models[0].ID != "ordinary-listed" || listing.calls.Load() != 1 {
+		t.Fatalf("ordinary listing skipped: %+v valid=%v calls=%d", entry, valid, listing.calls.Load())
+	}
 }
 
 // Provider routing must precede session reports as well as the generic cache.
@@ -563,5 +567,148 @@ func TestCompanionChoiceProviderCacheAuthority(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestCompanionChoiceEffortReportKeepsMatchingModelEvidence(t *testing.T) {
+	for _, kind := range []string{
+		"limited", "explicit_empty", "thinking_false", "partial", "thinking_true",
+		"wrong_id", "wrong_provider", "model_report", "stale_generation", "stale_revision",
+		"no_cache", "no_report", "unknown", "registered_implicit_provider",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			listing := &choiceListing{}
+			backend := &choiceReportedBackend{efforts: []string{"low", "high"}}
+			backend.listing = listing
+			env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+				reg := regs[BackendClaude]
+				backend.switchTestBackend = reg.Backend.(*switchTestBackend)
+				reg.Backend = backend
+				if kind == "registered_implicit_provider" {
+					reg.capabilityDefaultProvider = "fake-default"
+				}
+				regs[BackendClaude] = reg
+			})
+			if _, err := env.runner.SetSettings(st.ID, ptr("prior"), ptr("low")); err != nil {
+				t.Fatal(err)
+			}
+			beforeRecord := env.diskRecord(st.ID)
+			support := env.runner.companionChoices.Load()
+			row := ModelChoice{ID: "limited", Efforts: []string{"low"}}
+			entry := cachedChoices{
+				at: support.opts.Now(), slotContext: support.choiceContext(BackendClaude, backend),
+				binaryGeneration: binaryGeneration.Load(), revision: support.choiceRev[BackendClaude],
+				efforts: []string{"low"}, // a partial row still uses reported fallback
+			}
+			supported, unknown := false, false
+			switch kind {
+			case "explicit_empty":
+				row.Efforts = []string{}
+			case "thinking_false":
+				row.Thinking = new(bool)
+				row.Efforts = []string{"high"}
+			case "partial":
+				row.Efforts = nil
+				supported = true
+			case "thinking_true":
+				row.Thinking = new(bool)
+				*row.Thinking = true
+				row.Efforts = nil
+				supported = true
+			case "wrong_id":
+				row.ID = "other"
+				supported = true
+			case "wrong_provider":
+				row.Provider = wsconfig.WerkDefaultProvider
+				supported = true
+			case "model_report":
+				backend.models = []ModelChoice{{ID: "limited", Efforts: []string{"high"}}}
+				supported = true
+			case "stale_generation":
+				entry.binaryGeneration++
+				supported = true
+			case "stale_revision":
+				entry.revision++
+				supported = true
+			case "no_cache":
+				supported = true
+			case "no_report":
+				backend.efforts = nil
+			case "unknown":
+				backend.efforts = nil
+				row.Efforts = nil
+				entry.efforts = nil
+				unknown = true
+			case "registered_implicit_provider":
+				row.Provider = "fake-default"
+				if got := env.runner.BackendRegistrations()[BackendClaude].capabilityDefaultProvider; got != "fake-default" {
+					t.Fatalf("registration clone lost capability provider %q", got)
+				}
+			}
+			entry.models = []ModelChoice{row}
+			support.cache[BackendClaude] = entry
+			if kind == "no_cache" {
+				delete(support.cache, BackendClaude)
+			}
+			choice := wsconfig.CompanionModelChoice{Harness: BackendClaude, Model: "limited", Effort: "high"}
+			err := env.runner.ValidateCompanionModelChoice(choice)
+			if (err == nil) != supported {
+				t.Fatalf("import validation: %v want supported=%v", err, supported)
+			}
+			var miss *companionEffortMiss
+			if errors.As(err, &miss) != unknown {
+				t.Fatalf("unknown classification: %v", err)
+			}
+			// Resolve models persisted by earlier valid admission without discovering.
+			if err := wsconfig.SaveCompanionWorkChoice(src.opts, "", &choice); err != nil {
+				t.Fatal(err)
+			}
+			got := env.runner.ResolveCompanionWork(src.opts, "medium")
+			if supported || unknown {
+				if !got.Direct || got.Model != "limited" || got.Effort != "high" || got.Provider != "" || got.FallbackReason != "" {
+					t.Fatalf("direct read %+v", got)
+				}
+			} else if got.Direct || got.FallbackReason == "" {
+				t.Fatalf("restricted read %+v", got)
+			}
+			assertChoice(t, env, "limited", "high")
+			if listing.calls.Load() != 0 {
+				t.Fatal("read/import discovered models")
+			}
+
+			prior := wsconfig.CompanionModelChoice{Harness: BackendClaude, Model: "prior", Effort: "low"}
+			if err := wsconfig.SaveCompanionWorkChoice(src.opts, "", &prior); err != nil {
+				t.Fatal(err)
+			}
+			beforeSelector, beforeChoice, beforeActive, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := choicePost(t, env, st.ID, "companion-choice", "{\"harness\":\"claude\",\"model\":\"limited\",\"effort\":\"high\"}")
+			if supported {
+				if w.Code != http.StatusOK {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				assertChoice(t, env, "limited", "high")
+				if rec := env.diskRecord(st.ID); rec.Model != "limited" || rec.Effort != "high" || rec.Provider != "" {
+					t.Fatalf("raw selection changed: %+v", rec)
+				}
+			} else {
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				afterSelector, afterChoice, afterActive, err := wsconfig.CompanionWorkSelection(src.opts)
+				if err != nil || afterSelector != beforeSelector || afterChoice != beforeChoice || afterActive != beforeActive {
+					t.Fatalf("rejection changed pair: %+v %v", afterChoice, err)
+				}
+				rec := env.diskRecord(st.ID)
+				if rec.Model != beforeRecord.Model || rec.Effort != beforeRecord.Effort || rec.Provider != beforeRecord.Provider || rec.Backend != beforeRecord.Backend {
+					t.Fatalf("rejection changed record: %+v", rec)
+				}
+			}
+			if listing.calls.Load() != 0 {
+				t.Fatal("usable or fresh negative evidence started a redundant listing")
+			}
+		})
 	}
 }

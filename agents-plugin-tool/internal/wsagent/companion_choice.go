@@ -116,13 +116,17 @@ func (r *Runner) companionEffortSupported(choice wsconfig.CompanionModelChoice) 
 	// A selected model can have learned capabilities even when a failed or
 	// partial listing omits its row. Refresh exactly that provider/model.
 	selected := ModelChoice{ID: choice.Model, Provider: choice.Provider}
+	defaultProvider := r.opts.Backends[choice.Harness].capabilityDefaultProvider
+	provider := choice.Provider
+	if provider == "" {
+		provider = defaultProvider
+	}
 	for _, model := range models {
-		providerMatch := model.Provider == choice.Provider
-		if choice.Harness == BackendWerk {
-			implicit := func(provider string) bool { return provider == "" || provider == "openrouter" }
-			providerMatch = providerMatch || (implicit(model.Provider) && implicit(choice.Provider))
+		modelProvider := model.Provider
+		if modelProvider == "" {
+			modelProvider = defaultProvider
 		}
-		if model.ID == choice.Model && providerMatch {
+		if model.ID == choice.Model && modelProvider == provider {
 			selected = model
 			break
 		}
@@ -163,10 +167,13 @@ func (r *Runner) companionCachedChoices(harness string) ([]ModelChoice, []string
 		}
 		return nil, nil, false
 	}
+	var reportedEfforts []string
 	if src, ok := backend.(sessionChoiceLister); ok {
-		if models, efforts := src.sessionChoices(); len(models) != 0 || efforts != nil {
+		models, efforts := src.sessionChoices()
+		if len(models) != 0 {
 			return models, efforts, efforts != nil
 		}
+		reportedEfforts = efforts
 	}
 	if support != nil {
 		support.choicesMu.Lock()
@@ -175,8 +182,17 @@ func (r *Runner) companionCachedChoices(harness string) ([]ModelChoice, []string
 			entry.revision == support.choiceRev[harness] && entry.binaryGeneration == binaryGeneration.Load()
 		support.choicesMu.Unlock()
 		if valid {
-			return entry.models, entry.efforts, entry.efforts != nil
+			// Effort-only reports are a fallback, not model-specific evidence.
+			// The matching cached row still supplies its Efforts or Thinking.
+			efforts := entry.efforts
+			if reportedEfforts != nil {
+				efforts = reportedEfforts
+			}
+			return entry.models, efforts, efforts != nil
 		}
+	}
+	if reportedEfforts != nil {
+		return nil, reportedEfforts, true
 	}
 	// Claude's vocabulary is static and performs no I/O.
 	if b, ok := backend.(ClaudeBackend); ok {

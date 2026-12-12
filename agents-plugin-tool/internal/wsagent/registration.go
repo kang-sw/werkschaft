@@ -128,6 +128,9 @@ type BackendRegistration struct {
 	// Only a harness that makes model requests itself, for the signed-in
 	// user, sets it; a harness that brings its own login never does.
 	ProviderCredentials bool
+	// capabilityDefaultProvider equates an omitted provider with this identifier
+	// only for cached model capability matching. Admitted and stored IDs stay raw.
+	capabilityDefaultProvider string
 	// Permission relates the backend's native permission modes to the common
 	// levels; Lifecycle declares how its hosted sessions start, run, and end
 	// (backend_policy.go). Both are runtime-only, and their zero values ask
