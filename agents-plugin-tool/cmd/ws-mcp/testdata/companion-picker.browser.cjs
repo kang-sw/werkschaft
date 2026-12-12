@@ -43,6 +43,15 @@ async function readonly(root, c) {
       return st.backend === c.harness && (st.model || '') === c.model &&
         (st.provider || '') === (c.provider || '') && (st.effort || '') === (c.effort || '');
     }, {id:cfg.ID, c});
+    // A saved GET can precede the POST callback. Wait for that callback to
+    // clear the staged target and pending gate before inspecting its display
+    // or issuing the next edit.
+    const settled = frame => frame.waitForFunction(() => {
+      const hero = document.querySelector('#harness-popover .lmenu-hero');
+      return hero && !hero.classList.contains('has-target') &&
+        hero.querySelector('[data-hs-status="1"]:not(.is-pending)') &&
+        hero.querySelector('[data-hs-target][aria-checked="true"]:not(:disabled)');
+    });
     const picker = async expected => {
       const host = page.locator('iframe[src*="compact=1"]');
       await host.waitFor();
@@ -73,8 +82,10 @@ async function readonly(root, c) {
       await frame.locator('.lmenu-model-trig').click();
       await frame.locator('[data-model-id="selected"]').click();
       await saved(frame, {harness:'claude', model:'selected', effort:'low'});
+      await settled(frame);
       await frame.locator('[data-hs-effort="1"] [data-effort-stop="high"]').click();
       await saved(frame, cfg.Want);
+      await settled(frame);
       assert.equal(saves.length, 2, 'one concrete mismatch and one same-model effort save');
       assert.deepEqual(saves[0].body, {harness:'claude', model:'selected', effort:'low'});
       assert.deepEqual(saves[1].body, {harness:'claude', model:'selected', effort:'high'});
@@ -83,6 +94,7 @@ async function readonly(root, c) {
       assert.equal(saves.length, 0, 'cross-harness card stages before confirmation');
       await frame.locator('[data-hs-submit]').click();
       await saved(frame, cfg.Want);
+      await settled(frame);
       assert.equal(saves.length, 1);
       assert.ok(saves[0].path.endsWith('/harness'));
       assert.deepEqual(saves[0].body, {harness:'codex'}, 'legacy commit omits model/effort so real target profile decides');
