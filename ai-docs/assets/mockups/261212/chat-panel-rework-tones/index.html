@@ -1,0 +1,2956 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>대화창 전면 개편 · 그레이박스 4톤 &amp; 2D 캔버스 물감 인터랙션 시안</title>
+<style>
+:root {
+  --wb-bg: #141518;
+  --wb-card: #1e2024;
+  --wb-muted: #2b2d32;
+  --wb-topic: #2a2d33;
+  --wb-on-topic: #e4e5e8;
+  --d-shell-bg: #111216;
+  --d-stage-bg: #16181d;
+  --stage-rim: color-mix(in srgb, #e7e7e4 8%, transparent);
+  --well-input: #16181c;
+  --wb-fg: #e7e7e4;
+  --wb-muted-fg: #a2a6ad;
+  --wb-line: color-mix(in srgb, #e7e7e4 16%, transparent);
+  --wb-wash: color-mix(in srgb, #e7e7e4 6%, transparent);
+  --wb-primary: #7aa2ff;
+  --wb-ok: #6cc39a;
+  --wb-warn: #e0a36c;
+  --wb-fail: #f0797e;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --wb-radius: 12px;
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --enter-ms: 420ms;
+  --ambient-alpha: 0.24;
+}
+
+/* ===== 4 Selectable Tone Studies (Settled Surfaces) ===== */
+body[data-tone="sumi"] {
+  --tone-bg: #141518;
+  --tone-stage: #16181d;
+  --tier1-a: #647ba3;
+  --tier1-b: #3f5273;
+  --tier1-ink: #b9c9e6;
+  --tier1-surface: color-mix(in srgb, #647ba3 11%, #1d2027);
+  --tier2-user: color-mix(in srgb, #6d84ad 13%, #1e2025);
+  --tier2-lead: #1d1f24;
+  --tier31-a: #7c89a6;
+  --tier31-b: #4e5970;
+  --tier31-ink: #c1cadb;
+  --tier32-a: #5b6e82;
+  --tier32-ink: #8f9fb3;
+  --tier33-ink: #6f7580;
+  --tier33-alpha: 0.60;
+}
+
+body[data-tone="pigment"] {
+  --tone-bg: #151519;
+  --tone-stage: #17181e;
+  --tier1-a: #4eb8c9;
+  --tier1-b: #749ef8;
+  --tier1-ink: #9fe0ea;
+  --tier1-surface: color-mix(in srgb, #4eb8c9 10%, #1c2026);
+  --tier2-user: color-mix(in srgb, #7aa2ff 14%, #1e2128);
+  --tier2-lead: #1e2026;
+  --tier31-a: #b08ae6;
+  --tier31-b: #7a62b8;
+  --tier31-ink: #cfb7f2;
+  --tier32-a: #68a5b0;
+  --tier32-ink: #8cbcc4;
+  --tier33-ink: #727882;
+  --tier33-alpha: 0.56;
+}
+
+body[data-tone="brush"] {
+  --tone-bg: #131418;
+  --tone-stage: #15171c;
+  --tier1-a: #68b8c9;
+  --tier1-b: #7aa2ff;
+  --tier1-ink: #b2dceb;
+  --tier1-surface: color-mix(in srgb, #68b8c9 6%, #1b1d23);
+  --tier2-user: color-mix(in srgb, #7aa2ff 9%, #1d1f25);
+  --tier2-lead: #1b1d22;
+  --tier31-a: #d4966a;
+  --tier31-b: #9e6b4f;
+  --tier31-ink: #e4b897;
+  --tier32-a: #7aa397;
+  --tier32-ink: #90b5aa;
+  --tier33-ink: #6e737c;
+  --tier33-alpha: 0.55;
+}
+
+body[data-tone="mineral"] {
+  --tone-bg: #111216;
+  --tone-stage: #13151b;
+  --tier1-a: #69c2a2;
+  --tier1-b: #6e95f5;
+  --tier1-ink: #a7e4cc;
+  --tier1-surface: color-mix(in srgb, #69c2a2 10%, #191d24);
+  --tier2-user: color-mix(in srgb, #6e95f5 13%, #1a1d26);
+  --tier2-lead: #1a1c23;
+  --tier31-a: #c99465;
+  --tier31-b: #9a7be0;
+  --tier31-ink: #e2be99;
+  --tier32-a: #74a6a3;
+  --tier32-ink: #8fbab7;
+  --tier33-ink: #6a707b;
+  --tier33-alpha: 0.55;
+}
+
+body[data-wash="vivid"] {
+  --enter-ms: 480ms;
+  --ambient-alpha: 0.36;
+}
+body[data-wash="subtle"] {
+  --enter-ms: 400ms;
+  --ambient-alpha: 0.22;
+}
+body[data-wash="static"] {
+  --enter-ms: 0ms;
+  --ambient-alpha: 0.14;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body:not([data-wash-override]) {
+    --enter-ms: 0ms;
+    --ambient-alpha: 0.14;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--d-shell-bg);
+  color: var(--wb-fg);
+  font: 14px/1.5 var(--wb-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* ===== Outer Variant D Graybox Frame ===== */
+.app-shell {
+  display: grid;
+  grid-template-rows: 42px minmax(0, 1fr) 26px;
+  height: 100%;
+  background: var(--d-shell-bg);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: var(--d-shell-bg);
+  min-width: 0;
+}
+
+.brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  flex-shrink: 0;
+}
+.brand-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tier1-a);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--tier1-a) 60%, transparent);
+}
+
+.tone-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: #191b20;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tone-bar::-webkit-scrollbar { display: none; }
+
+.tone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .16s ease, color .16s ease;
+}
+.tone-btn:hover { background: var(--wb-wash); color: var(--wb-fg); }
+.tone-btn.is-active {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow);
+}
+.tone-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #191b20;
+}
+.seg-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .15s, color .15s;
+}
+.seg-btn:hover { color: var(--wb-fg); background: var(--wb-wash); }
+.seg-btn.is-active {
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: #dbe6ff;
+}
+
+.legend-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--wb-card);
+  color: var(--wb-muted-fg);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .15s, color .15s;
+}
+.legend-toggle-btn:hover,
+.legend-toggle-btn[aria-expanded="true"] {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+
+/* ===== Main Workspace Stage Well ===== */
+.workspace-body {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 8px;
+  padding: 2px 6px 0;
+  min-height: 0;
+}
+
+.rail-stub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 8px;
+  border-radius: var(--wb-radius);
+  background: color-mix(in srgb, var(--wb-card) 55%, var(--d-shell-bg));
+  min-height: 0;
+  overflow: hidden;
+}
+.rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--wb-muted-fg);
+  letter-spacing: .04em;
+}
+.rail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 12px;
+  cursor: default;
+}
+.rail-item.is-cur {
+  background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+  box-shadow: inset 2.5px 0 0 var(--wb-primary);
+  color: var(--wb-fg);
+}
+.rail-item-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail-item-sub {
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  opacity: .85;
+}
+.rail-tone-card {
+  margin-top: auto;
+  padding: 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--tier1-a) 8%, var(--wb-card));
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--wb-muted-fg);
+}
+.rail-tone-card strong {
+  display: block;
+  color: var(--wb-fg);
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+
+/* Stage well */
+.stage-well {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  border-radius: var(--wb-radius);
+  background: var(--tone-stage);
+  box-shadow: inset 0 0 0 1px var(--stage-rim);
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+
+.stage-ambient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--ambient-alpha);
+  background:
+    radial-gradient(62% 42% at 14% 10%, color-mix(in srgb, var(--tier1-a) 14%, transparent), transparent 72%),
+    radial-gradient(48% 36% at 86% 78%, color-mix(in srgb, var(--tier31-a) 11%, transparent), transparent 74%);
+  transition: opacity .35s ease;
+}
+
+/* Real 2D Canvas Overlay (WsConvMotion v2 prototype) */
+.d-conv-motion-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  overflow: hidden;
+}
+.d-conv-motion-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* Toggleable 5-Tier Legend Strip */
+.legend-strip {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-rows: 1fr;
+  background: color-mix(in srgb, var(--wb-card) 86%, var(--tone-stage));
+  box-shadow: 0 1px 0 var(--stage-rim);
+  transition: grid-template-rows .24s cubic-bezier(.22, 1, .36, 1), opacity .2s ease;
+}
+.legend-strip.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+.legend-inner { overflow: hidden; }
+.legend-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 16px;
+}
+.legend-note {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wb-muted-fg);
+  margin-right: 4px;
+}
+.tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color .15s;
+}
+.tier-pill:hover { background: var(--wb-muted); }
+.tier-pill .swatch { width: 8px; height: 8px; border-radius: 50%; }
+.tier-pill .rank { font-size: 10.5px; font-weight: 750; color: var(--wb-muted-fg); }
+
+/* Subtle 1-line discovery hint banner */
+.stage-hint {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: color-mix(in srgb, var(--tier1-a) 8%, var(--tone-stage));
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--tier1-a) 16%, transparent);
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--wb-fg) 84%, var(--wb-muted-fg));
+}
+.stage-hint[hidden] { display: none; }
+.stage-hint-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tier1-a);
+  flex-shrink: 0;
+}
+.stage-hint-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stage-hint-text strong {
+  color: var(--tier1-ink);
+  font-weight: 700;
+}
+.stage-hint-close {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+}
+.stage-hint-close:hover { background: var(--wb-wash); color: var(--wb-fg); }
+
+/* ===== Chat Stream Scroller ===== */
+.stream-scroll {
+  position: relative;
+  z-index: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 20px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--wb-fg) 18%, transparent) transparent;
+}
+.stream-column {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.stream-column.is-focusing .event-row:not(.is-tier-match) {
+  opacity: 0.32;
+  transition: opacity .2s ease;
+}
+
+/* Smooth height + bottom-up slide wrapper for newly arriving rows */
+.row-slide-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+.row-slide-shell.is-user-shell {
+  align-self: flex-end;
+  max-width: 84%;
+}
+body[data-tone="brush"] .row-slide-shell.is-user-shell {
+  align-self: stretch;
+  max-width: 100%;
+}
+.row-slide-shell.is-entering {
+  animation: shell-expand var(--enter-ms) cubic-bezier(.22, 1, .36, 1) both;
+}
+.row-slide-inner {
+  overflow: visible;
+  min-height: 0;
+  min-width: 0;
+}
+.row-slide-shell.is-entering > .row-slide-inner {
+  overflow: hidden;
+}
+
+@keyframes shell-expand {
+  0% {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  28% {
+    opacity: 0.92;
+  }
+  100% {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Base Settled Event Row (ultra-clean, faithful to selected tone) */
+.event-row {
+  position: relative;
+  min-width: 0;
+  border-radius: 10px;
+  transition: opacity .22s ease, background-color .22s ease;
+}
+
+/* Gutter brushstroke mode (Tone C) */
+body[data-tone="brush"] .event-row { padding-left: 16px; }
+.gutter-stroke {
+  display: none;
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  bottom: 4px;
+  width: 5px;
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0.78;
+}
+body[data-tone="brush"] .gutter-stroke { display: block; }
+
+.row-inner {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+/* =========================================================
+   TIER 1: 화이트보드 갱신 (Whiteboard Update) — Highest prominence
+   ========================================================= */
+.tier-wb {
+  margin: 5px 0;
+  border-radius: 12px;
+  background: var(--tier1-surface);
+  box-shadow: var(--wb-shadow);
+}
+.tier-wb .gutter-stroke {
+  width: 6px;
+  background: linear-gradient(180deg, var(--tier1-a), var(--tier1-b));
+}
+.wb-card-body {
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.wb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tier1-a) 22%, transparent);
+  color: var(--tier1-ink);
+  font-weight: 750;
+  font-size: 11px;
+}
+.wb-topic-name { font-weight: 700; font-size: 13.5px; color: var(--wb-fg); }
+.wb-time {
+  margin-left: auto;
+  font-family: var(--wb-mono);
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  font-variant-numeric: tabular-nums;
+}
+.wb-panel {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #111216 42%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wb-panel-title { font-size: 12.5px; font-weight: 700; color: var(--tier1-ink); }
+.wb-panel-desc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: color-mix(in srgb, var(--wb-fg) 92%, var(--wb-muted-fg));
+}
+.wb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tier1-a) 14%, transparent);
+  color: var(--tier1-ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* =========================================================
+   TIER 2: 리드 / 사용자 메시지 (Lead / User Message)
+   ========================================================= */
+.tier-msg { margin: 2px 0; }
+.tier-msg.is-user {
+  border-radius: 14px 14px 4px 14px;
+  background: var(--tier2-user);
+}
+.tier-msg.is-lead {
+  border-radius: 6px 14px 14px 14px;
+  background: var(--tier2-lead);
+  box-shadow: var(--wb-shadow);
+}
+body[data-tone="brush"] .tier-msg.is-user { border-radius: 10px; }
+.tier-msg.is-user .gutter-stroke {
+  width: 4px;
+  background: linear-gradient(180deg, var(--wb-primary), color-mix(in srgb, var(--wb-primary) 35%, transparent));
+}
+.tier-msg.is-lead .gutter-stroke {
+  width: 4px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wb-fg) 42%, transparent), color-mix(in srgb, var(--wb-fg) 14%, transparent));
+}
+.msg-inner { padding: 10px 14px; }
+.msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+}
+.tier-msg.is-user .msg-meta { justify-content: flex-end; }
+body[data-tone="brush"] .tier-msg.is-user .msg-meta { justify-content: flex-start; }
+.msg-author { font-weight: 700; color: var(--wb-fg); }
+.msg-role-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--wb-wash);
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--wb-muted-fg);
+}
+.msg-time { font-family: var(--wb-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.msg-body {
+  font-size: 14px;
+  line-height: 1.58;
+  color: var(--wb-fg);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.msg-body p { margin: 0 0 6px; }
+.msg-body p:last-child { margin-bottom: 0; }
+
+/* =========================================================
+   TIER 3-1: 에이전트 스폰 (Agent Spawn) — Noticeable tool class
+   ========================================================= */
+.tier-spawn {
+  margin: 2px 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tier31-a) 9%, var(--wb-card));
+}
+body[data-tone="brush"] .tier-spawn {
+  background: color-mix(in srgb, var(--tier31-a) 5%, var(--wb-card));
+}
+.tier-spawn .gutter-stroke {
+  width: 4.5px;
+  background: linear-gradient(180deg, var(--tier31-a), var(--tier31-b));
+}
+.spawn-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  min-width: 0;
+}
+.spawn-orb {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--tier31-a) 22%, transparent);
+  color: var(--tier31-ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+.spawn-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.spawn-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.spawn-name { font-size: 13px; font-weight: 700; color: var(--tier31-ink); }
+.spawn-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tier31-a) 18%, transparent);
+  color: var(--tier31-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.spawn-task {
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spawn-right {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+}
+.spawn-state {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-ok) 15%, transparent);
+  color: var(--wb-ok);
+  font-weight: 650;
+  font-size: 10.5px;
+}
+.spawn-state.is-live {
+  background: color-mix(in srgb, var(--tier31-a) 20%, transparent);
+  color: var(--tier31-ink);
+}
+.spawn-time { font-family: var(--wb-mono); font-variant-numeric: tabular-nums; }
+
+/* =========================================================
+   TIER 3-2: 메일 송수신 (Mail Send / Recv) — Quiet & separated from tools
+   ========================================================= */
+.tier-mail {
+  margin: 1px 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tier32-a) 5.5%, transparent);
+}
+body[data-tone="brush"] .tier-mail { background: transparent; }
+.tier-mail .gutter-stroke {
+  width: 2.5px;
+  top: 6px;
+  bottom: 6px;
+  background: repeating-linear-gradient(to bottom, var(--tier32-a) 0 6px, transparent 6px 10px);
+}
+.mail-wrap {
+  padding: 5px 10px 5px 11px;
+  border-left: 2px solid color-mix(in srgb, var(--tier32-a) 45%, transparent);
+  border-radius: 0 8px 8px 0;
+  margin-left: 6px;
+}
+body[data-tone="brush"] .mail-wrap { border-left: 0; margin-left: 0; padding-left: 4px; }
+.mail-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.mail-dir {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--tier32-a) 15%, transparent);
+  color: var(--tier32-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.mail-peer {
+  flex-shrink: 0;
+  font-weight: 650;
+  color: color-mix(in srgb, var(--wb-fg) 84%, var(--wb-muted-fg));
+}
+.mail-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-muted-fg);
+}
+.mail-time {
+  flex-shrink: 0;
+  font-family: var(--wb-mono);
+  font-size: 10.5px;
+  color: var(--wb-muted-fg);
+  font-variant-numeric: tabular-nums;
+}
+.mail-body-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows .22s cubic-bezier(.22, 1, .36, 1), opacity .18s ease;
+}
+.tier-mail.is-open .mail-body-drawer { grid-template-rows: 1fr; opacity: 1; }
+.mail-body-inner { overflow: hidden; }
+.mail-body-text {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wb-card) 75%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--wb-fg) 84%, var(--wb-muted-fg));
+}
+
+/* =========================================================
+   TIER 3-3: 도구 호출 (Tool Call) — Ultra-quiet, always expanded, strictly 1 line
+   ========================================================= */
+.tier-tool {
+  border-radius: 6px;
+  opacity: var(--tier33-alpha);
+  transition: opacity .16s ease, background-color .16s ease;
+}
+.tier-tool:hover,
+.tier-tool:focus-within,
+.tier-tool.is-audited {
+  opacity: 0.96;
+  background: color-mix(in srgb, var(--wb-fg) 4.5%, transparent);
+}
+.tier-tool .gutter-stroke {
+  width: 2px;
+  top: 7px;
+  bottom: 7px;
+  opacity: 0.35;
+  background: var(--tier33-ink);
+}
+.tool-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  padding: 0 6px 0 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--tier33-ink);
+}
+.tier-tool.is-wsdo .tool-line { cursor: pointer; }
+.tool-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+.tool-name {
+  flex-shrink: 0;
+  font-family: var(--wb-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--wb-fg) 68%, var(--tier33-ink));
+}
+.tool-chevron {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--wb-muted-fg);
+  transform: rotate(-90deg);
+  transition: transform .2s cubic-bezier(.22, 1, .36, 1);
+}
+.tier-tool.is-open .tool-chevron { transform: rotate(0deg); }
+.tool-count-chip {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  color: color-mix(in srgb, var(--wb-fg) 70%, var(--wb-muted-fg));
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.tool-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tier33-ink);
+}
+.tool-right {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.tool-tok {
+  flex-shrink: 0;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: var(--wb-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+  transition: color .35s ease, background-color .35s ease;
+}
+.tool-tok.is-flash {
+  color: var(--wb-ok);
+  background: color-mix(in srgb, var(--wb-ok) 15%, transparent);
+}
+.tool-time {
+  flex-shrink: 0;
+  font-family: var(--wb-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--wb-muted-fg) 75%, transparent);
+}
+
+/* Hover-sliding Audit Magnifier */
+.tool-audit-slot {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 0;
+  height: 20px;
+  opacity: 0;
+  overflow: hidden;
+  transform: translate3d(10px, 0, 0);
+  transition:
+    width .22s cubic-bezier(.22, 1, .36, 1),
+    opacity .16s ease,
+    transform .22s cubic-bezier(.22, 1, .36, 1);
+}
+.tier-tool:hover .tool-audit-slot,
+.tier-tool:focus-within .tool-audit-slot,
+.tier-tool.is-audited .tool-audit-slot {
+  width: 24px;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+@media (hover: none) {
+  .tool-audit-slot { width: 24px; opacity: .72; transform: none; }
+}
+.audit-btn {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+  color: var(--wb-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color .14s ease;
+}
+.audit-btn:hover { background: color-mix(in srgb, var(--wb-primary) 28%, transparent); }
+.audit-btn svg { width: 12px; height: 12px; }
+
+/* Clickable ws/do indented expansion */
+.wsdo-children-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows .26s cubic-bezier(.22, 1, .36, 1), opacity .18s ease;
+}
+.wsdo-block.is-open .wsdo-children-wrap { grid-template-rows: 1fr; opacity: 1; }
+.wsdo-children-inner { overflow: hidden; }
+.wsdo-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 18px;
+  padding-left: 10px;
+  border-left: 1px solid color-mix(in srgb, var(--wb-fg) 10%, transparent);
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+body[data-tone="brush"] .wsdo-children { margin-left: 34px; }
+
+/* ===== Live Activity Anchor Row (WsConvMotion anchor) ===== */
+.live-activity-bar {
+  max-width: 780px;
+  margin: 10px auto 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--wb-muted-fg);
+}
+.live-slot {
+  width: 38px;
+  height: 24px;
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.live-static-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tier1-a);
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+.live-activity-bar.is-thinking.is-static .live-static-dot {
+  opacity: 0.9;
+}
+.live-activity-bar:not(.is-thinking) .live-static-dot {
+  opacity: 0.28;
+}
+.live-activity-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-activity-bar.is-thinking .live-activity-label {
+  color: color-mix(in srgb, var(--wb-fg) 86%, var(--wb-muted-fg));
+}
+.live-activity-timer {
+  margin-left: auto;
+  font-family: var(--wb-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+/* ===== Composer & Interactive Quick Triggers ===== */
+.composer-dock {
+  position: relative;
+  z-index: 4;
+  padding: 6px 16px 12px;
+  background: linear-gradient(to top, var(--tone-stage) 82%, transparent);
+}
+.composer-box {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 8px 10px;
+  border-radius: var(--wb-radius);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.quick-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.qbtn {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--wb-wash);
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .14s, color .14s, transform .1s;
+}
+.qbtn:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.qbtn:active { transform: scale(0.97); }
+.qbtn.is-thinking-on {
+  background: color-mix(in srgb, var(--tier31-a) 22%, transparent);
+  color: var(--tier31-ink);
+}
+.qbtn.is-accent {
+  background: color-mix(in srgb, var(--tier1-a) 16%, transparent);
+  color: var(--tier1-ink);
+}
+.qbtn.is-accent:hover { background: color-mix(in srgb, var(--tier1-a) 26%, transparent); }
+.qbtn.is-seq {
+  margin-left: auto;
+  background: color-mix(in srgb, var(--wb-primary) 20%, transparent);
+  color: #dbe6ff;
+  font-weight: 700;
+}
+.qbtn.is-seq:hover { background: color-mix(in srgb, var(--wb-primary) 32%, transparent); }
+
+.composer-input-row { display: flex; align-items: center; gap: 8px; }
+.cinput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--well-input);
+  color: var(--wb-fg);
+  font-size: 13.5px;
+  outline: none;
+}
+.cinput::placeholder { color: color-mix(in srgb, var(--wb-muted-fg) 75%, transparent); }
+.cinput:focus { outline: 1.5px solid color-mix(in srgb, var(--wb-primary) 55%, transparent); }
+.csend {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-muted));
+  color: #e2ebff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color .15s;
+}
+.csend:hover { background: color-mix(in srgb, var(--wb-primary) 34%, var(--wb-muted)); }
+
+/* ===== Audit Popover Drawer ===== */
+.audit-popover {
+  position: fixed;
+  right: 20px;
+  bottom: 132px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  pointer-events: none;
+  transition: opacity .18s ease, transform .2s cubic-bezier(.22, 1, .36, 1);
+}
+.audit-popover.is-open { opacity: 1; transform: translate3d(0, 0, 0); pointer-events: auto; }
+.audit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.audit-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--wb-fg); }
+.audit-close {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  cursor: pointer;
+}
+.audit-close:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.audit-grid {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 5px 8px;
+  font-size: 11.5px;
+}
+.audit-k { color: var(--wb-muted-fg); font-weight: 600; }
+.audit-v { color: var(--wb-fg); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.audit-v.mono { font-family: var(--wb-mono); font-size: 11px; }
+.audit-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--well-input);
+  font-size: 12px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--wb-fg) 88%, var(--wb-muted-fg));
+}
+
+/* ===== Bottom Status Bar ===== */
+.botbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--d-shell-bg);
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+}
+.botbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+}
+.telemetry-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--wb-card);
+  color: var(--wb-muted-fg);
+}
+.telemetry-pill.is-active {
+  color: var(--tier1-ink);
+  background: color-mix(in srgb, var(--tier1-a) 16%, var(--wb-card));
+}
+
+body[data-wash="static"] *,
+body[data-wash="static"] *::before,
+body[data-wash="static"] *::after {
+  animation-duration: 0ms !important;
+  transition-duration: 0ms !important;
+}
+
+@media (max-width: 820px) {
+  .workspace-body { grid-template-columns: minmax(0, 1fr); }
+  .rail-stub { display: none; }
+}
+</style>
+</head>
+<body data-tone="sumi" data-wash="subtle">
+<div class="app-shell">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand-pill" title="그레이박스 대화창 5단계 티어 + 2D 캔버스 물감 인터랙션">
+      <span class="brand-dot"></span>
+      <span>대화창 개편 · 물감 모션</span>
+    </div>
+
+    <nav class="tone-bar" aria-label="톤 시안 선택">
+      <button class="tone-btn is-active" data-tone-btn="sumi" type="button">
+        <span class="tone-swatch" style="background:#647ba3"></span>
+        <span>시안 A · 먹물 번짐</span>
+      </button>
+      <button class="tone-btn" data-tone-btn="pigment" type="button">
+        <span class="tone-swatch" style="background:#4eb8c9"></span>
+        <span>시안 B · 수채 안료</span>
+      </button>
+      <button class="tone-btn" data-tone-btn="brush" type="button">
+        <span class="tone-swatch" style="background:#d4966a"></span>
+        <span>시안 C · 붓결 여백</span>
+      </button>
+      <button class="tone-btn" data-tone-btn="mineral" type="button">
+        <span class="tone-swatch" style="background:#69c2a2"></span>
+        <span>시안 D · 몽환 광물</span>
+      </button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="seg-group" role="group" aria-label="물감 워시 강도">
+        <button class="seg-btn" data-wash-btn="vivid" type="button">선명하게</button>
+        <button class="seg-btn is-active" data-wash-btn="subtle" type="button">은은하게</button>
+        <button class="seg-btn" data-wash-btn="static" type="button">정적(모션 끄기)</button>
+      </div>
+      <button class="legend-toggle-btn" id="legendToggle" type="button" aria-expanded="false">
+        <span>티어 범례 / 구조 노트</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="workspace-body">
+    <!-- Left Graybox Rail Silhouette -->
+    <aside class="rail-stub" aria-label="세션 목록 그레이박스">
+      <div class="rail-head">
+        <span>활성 세션</span>
+        <span>3</span>
+      </div>
+      <div class="rail-item is-cur">
+        <div class="rail-item-title">대화창 전면 개편 시안</div>
+        <div class="rail-item-sub">2D 캔버스 물감 진입 · 5티어</div>
+      </div>
+      <div class="rail-item">
+        <div class="rail-item-title">화이트보드 배치 최적화</div>
+        <div class="rail-item-sub">스크롤 전환 지연 점검</div>
+      </div>
+      <div class="rail-item">
+        <div class="rail-item-title">세션 레일 요약 정리</div>
+        <div class="rail-item-sub">대기 중 · 최근 응답</div>
+      </div>
+
+      <div class="rail-tone-card" id="toneNoteCard">
+        <strong>시안 A · 먹물 번짐</strong>
+        <span>깊은 먹색 지면 위로 짙고 옅은 남빛 먹물이 칠해지듯 스쳐 지나간 뒤 차분하게 마릅니다.</span>
+      </div>
+    </aside>
+
+    <!-- Chat Stage Well (with unified 2D Canvas Overlay) -->
+    <main class="stage-well" id="stageWell">
+      <div class="stage-ambient" aria-hidden="true"></div>
+
+      <!-- 2D Canvas Overlay covering the chat stage -->
+      <div class="d-conv-motion-overlay" aria-hidden="true">
+        <canvas class="d-conv-motion-canvas" id="motionCanvas"></canvas>
+      </div>
+
+      <!-- Toggleable 5-Tier Legend Strip -->
+      <section class="legend-strip is-collapsed" id="legendStrip" aria-label="5단계 시각 위계 범례">
+        <div class="legend-inner">
+          <div class="legend-content">
+            <span class="legend-note">티어 범례 (마우스를 올리면 해당 줄 강조)</span>
+            <button class="tier-pill" data-focus-tier="tier1" type="button">
+              <span class="swatch" style="background:var(--tier1-a)"></span>
+              <span class="rank">1순위</span>
+              <span>화이트보드 갱신 · 붓질 스윕</span>
+            </button>
+            <button class="tier-pill" data-focus-tier="tier2" type="button">
+              <span class="swatch" style="background:var(--wb-primary)"></span>
+              <span class="rank">2순위</span>
+              <span>리드 · 사용자 메시지 · 수평 브러시 글라이드</span>
+            </button>
+            <button class="tier-pill" data-focus-tier="tier31" type="button">
+              <span class="swatch" style="background:var(--tier31-a)"></span>
+              <span class="rank">3-1</span>
+              <span>에이전트 스폰 · 분기 호 &amp; 이중 꽃망울</span>
+            </button>
+            <button class="tier-pill" data-focus-tier="tier32" type="button">
+              <span class="swatch" style="background:var(--tier32-a)"></span>
+              <span class="rank">3-2</span>
+              <span>메일 송수신 · 방향성 얇은 잉크 리본</span>
+            </button>
+            <button class="tier-pill" data-focus-tier="tier33" type="button">
+              <span class="swatch" style="background:var(--tier33-ink)"></span>
+              <span class="rank">3-3</span>
+              <span>도구 호출 · 고속 궤적 &amp; 우측 토큰 링</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Subtle 1-Line Discovery Hint -->
+      <div class="stage-hint" id="stageHint">
+        <span class="stage-hint-dot"></span>
+        <span class="stage-hint-text">
+          상단 톤 전환 후 하단 <strong>▶ 라이브 물감 흐름 재생</strong>이나 이벤트 버튼을 눌러 엔트리 진입 시 물감 인터랙션을 체험해 보세요.
+        </span>
+        <button class="stage-hint-close" id="stageHintClose" type="button" aria-label="안내 닫기">✕</button>
+      </div>
+
+      <!-- Unified Single Chat Stream -->
+      <div class="stream-scroll" id="streamScroll">
+        <div class="stream-column" id="streamColumn"></div>
+
+        <!-- Bottom Live Activity Row (Anchor for WsConvMotion) -->
+        <div class="live-activity-bar" id="liveActivityBar">
+          <div class="live-slot" id="liveSlot" aria-hidden="true">
+            <span class="live-static-dot"></span>
+          </div>
+          <span class="live-activity-label" id="liveActivityLabel">대기 중 · 이벤트를 실행하면 이곳에서 물감 궤적이 피어오릅니다</span>
+          <span class="live-activity-timer" id="liveActivityTimer">00:00</span>
+        </div>
+      </div>
+
+      <!-- Bottom Interactive Composer & Event Triggers -->
+      <div class="composer-dock">
+        <div class="composer-box">
+          <div class="quick-triggers">
+            <button class="qbtn" id="thinkingToggleBtn" type="button">리드 생각 중 토글</button>
+            <button class="qbtn" data-trigger="user" type="button">+ 사용자 메시지</button>
+            <button class="qbtn" data-trigger="lead" type="button">+ 리드 응답</button>
+            <button class="qbtn is-accent" data-trigger="wb" type="button">+ 화이트보드 갱신</button>
+            <button class="qbtn" data-trigger="spawn" type="button">+ 에이전트 스폰</button>
+            <button class="qbtn" data-trigger="mail-recv" type="button">+ 메일 수신</button>
+            <button class="qbtn" data-trigger="mail-send" type="button">+ 메일 발신</button>
+            <button class="qbtn" data-trigger="tool" type="button">+ 도구 호출</button>
+            <button class="qbtn" data-trigger="wsdo" type="button">+ ws/do</button>
+            <button class="qbtn is-seq" id="playSequenceBtn" type="button">▶ 라이브 물감 흐름 재생</button>
+          </div>
+          <form class="composer-input-row" id="composerForm">
+            <input class="cinput" id="composerInput" type="text" placeholder="메시지를 입력하고 Enter를 누르면 부드럽게 밀어 올리며 수평 붓결이 스쳐 지나갑니다…" autocomplete="off">
+            <button class="csend" type="submit">보내기</button>
+          </form>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Bottom Global Status Bar -->
+  <footer class="botbar">
+    <span>단일 대화 렌더러 · WsConvMotion v2 2D 캔버스 진입 안무 · 도구 1줄 항상 펼침</span>
+    <span class="botbar-right">
+      <span class="telemetry-pill" id="motionTelemetry">Canvas 0 rAF · 대기</span>
+      <span id="streamStats">항목 0개 · +0 tok</span>
+    </span>
+  </footer>
+</div>
+
+<!-- Lightweight Graybox Audit Popover -->
+<aside class="audit-popover" id="auditPopover" aria-label="도구 감사 로그 미리보기">
+  <div class="audit-head">
+    <div class="audit-title">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+        <circle cx="7" cy="7" r="4.5"></circle>
+        <path d="M10.5 10.5L14 14" stroke-linecap="round"></path>
+      </svg>
+      <span>감사 로그 미리보기</span>
+    </div>
+    <button class="audit-close" id="auditClose" type="button" aria-label="닫기">✕</button>
+  </div>
+  <div class="audit-grid">
+    <div class="audit-k">호출 도구</div>
+    <div class="audit-v mono" id="auditToolName">-</div>
+    <div class="audit-k">실행 시각</div>
+    <div class="audit-v mono" id="auditTime">-</div>
+    <div class="audit-k">토큰 변화</div>
+    <div class="audit-v mono" id="auditTok">-</div>
+    <div class="audit-k">처리 시간</div>
+    <div class="audit-v" id="auditDur">-</div>
+  </div>
+  <div class="audit-box" id="auditDetail">-</div>
+</aside>
+
+<script>
+(() => {
+  /* =========================================================
+     Tone Definitions (Shared between Settled DOM & 2D Canvas)
+     ========================================================= */
+  const TONE_META = {
+    sumi: {
+      title: '시안 A · 먹물 번짐',
+      desc: '깊은 먹색 지면 위로 짙고 옅은 남빛 먹물이 칠해지듯 스쳐 지나간 뒤 차분하게 마릅니다.',
+      pal: {
+        wb:       { rgb: [100, 123, 163], hi: [185, 201, 230] },
+        user:     { rgb: [109, 132, 173], hi: [182, 200, 232] },
+        lead:     { rgb: [122, 134, 156], hi: [204, 212, 224] },
+        spawn:    { rgb: [124, 137, 166], hi: [193, 202, 219] },
+        mail:     { rgb: [91, 110, 130],  hi: [143, 159, 179] },
+        tool:     { rgb: [111, 117, 128], hi: [164, 173, 188] },
+        ok:       { rgb: [108, 195, 154], hi: [176, 232, 205] },
+        thinking: { rgb: [109, 132, 173], hi: [185, 201, 230] }
+      }
+    },
+    pigment: {
+      title: '시안 B · 수채 안료',
+      desc: '티어마다 고유한 수채 안료(청록·자주·회청)가 2D 캔버스 위에서 붓결을 그리며 번진 뒤 종이에 스며듭니다.',
+      pal: {
+        wb:       { rgb: [78, 184, 201],  hi: [165, 232, 240] },
+        user:     { rgb: [122, 162, 255], hi: [194, 214, 255] },
+        lead:     { rgb: [184, 172, 154], hi: [230, 222, 209] },
+        spawn:    { rgb: [176, 138, 230], hi: [216, 192, 248] },
+        mail:     { rgb: [104, 165, 176], hi: [158, 206, 214] },
+        tool:     { rgb: [128, 146, 174], hi: [184, 198, 220] },
+        ok:       { rgb: [108, 195, 154], hi: [176, 232, 205] },
+        thinking: { rgb: [152, 142, 235], hi: [208, 200, 250] }
+      }
+    },
+    brush: {
+      title: '시안 C · 붓결 여백',
+      desc: '본문 여백은 고요하게 비워두고 좌측 색띠와 역동적인 붓끝 궤적이 만나 붓결이 그려지듯 반응합니다.',
+      pal: {
+        wb:       { rgb: [104, 184, 201], hi: [178, 220, 235] },
+        user:     { rgb: [122, 162, 255], hi: [190, 212, 255] },
+        lead:     { rgb: [172, 176, 184], hi: [224, 226, 230] },
+        spawn:    { rgb: [212, 150, 106], hi: [236, 192, 160] },
+        mail:     { rgb: [122, 163, 151], hi: [168, 201, 191] },
+        tool:     { rgb: [124, 132, 145], hi: [174, 182, 194] },
+        ok:       { rgb: [108, 195, 154], hi: [176, 232, 205] },
+        thinking: { rgb: [122, 162, 255], hi: [192, 214, 255] }
+      }
+    },
+    mineral: {
+      title: '시안 D · 몽환 광물',
+      desc: '흑요석 캔버스 위로 청옥·호박·자수정 광물 안개가 피어올라 궤적을 남기고 고요히 침전됩니다.',
+      pal: {
+        wb:       { rgb: [105, 194, 162], hi: [174, 234, 212] },
+        user:     { rgb: [110, 149, 245], hi: [182, 206, 252] },
+        lead:     { rgb: [145, 162, 204], hi: [204, 216, 242] },
+        spawn:    { rgb: [201, 148, 101], hi: [236, 198, 162] },
+        mail:     { rgb: [116, 166, 163], hi: [168, 208, 206] },
+        tool:     { rgb: [126, 136, 158], hi: [178, 188, 208] },
+        ok:       { rgb: [105, 194, 162], hi: [174, 234, 212] },
+        thinking: { rgb: [154, 123, 224], hi: [206, 186, 248] }
+      }
+    }
+  };
+
+  /* =========================================================
+     WsConvMotion v2 Prototype (2D Canvas Overlay + 0-rAF Idle)
+     Grounded in dashboard-conv-motion.js primitives
+     ========================================================= */
+  class WsConvMotionV2 {
+    constructor({ stageEl, canvasEl, scrollEl, slotEl, telemetryEl }) {
+      this.stageEl = stageEl;
+      this.canvas = canvasEl;
+      this.ctx = canvasEl.getContext('2d');
+      this.scrollEl = scrollEl;
+      this.slotEl = slotEl;
+      this.telemetryEl = telemetryEl;
+
+      this.W = 0;
+      this.H = 0;
+      this.dpr = 1;
+      this.tone = 'sumi';
+      this.intensity = 'subtle';
+      this.thinking = false;
+      this.thinkingFade = 0;
+      this.thinkingElapsed = 0;
+      this.rafId = 0;
+      this.lastTs = 0;
+      this.anchorX = 48;
+      this.anchorY = 200;
+
+      this.motes = [];
+      this.sweeps = [];
+      this.flights = [];
+      this.blooms = [];
+      this.impacts = [];
+      this.popups = [];
+
+      this._measurePending = false;
+      this.resize();
+      if (window.ResizeObserver) {
+        this._ro = new ResizeObserver(() => this.resize());
+        this._ro.observe(this.stageEl);
+      }
+      this.scrollEl.addEventListener('scroll', () => this.scheduleMeasure(), { passive: true });
+    }
+
+    rgba(rgb, a) {
+      return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+    }
+    lerp(a, b, t) { return a + (b - a) * t; }
+    clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+    mixRgb(a, b, t) {
+      return [
+        Math.round(this.lerp(a[0], b[0], t)),
+        Math.round(this.lerp(a[1], b[1], t)),
+        Math.round(this.lerp(a[2], b[2], t))
+      ];
+    }
+
+    getPalette() {
+      return (TONE_META[this.tone] || TONE_META.sumi).pal;
+    }
+
+    getIntensityMul() {
+      if (this.intensity === 'vivid') return 1.28;
+      if (this.intensity === 'static') return 0;
+      return 0.96;
+    }
+
+    resize() {
+      const rect = this.stageEl.getBoundingClientRect();
+      this.W = Math.max(1, rect.width);
+      this.H = Math.max(1, rect.height);
+      this.dpr = Math.min(2, window.devicePixelRatio || 1);
+      this.canvas.width = Math.round(this.W * this.dpr);
+      this.canvas.height = Math.round(this.H * this.dpr);
+      this.measureAnchor();
+    }
+
+    stageRect() {
+      return this.stageEl.getBoundingClientRect();
+    }
+
+    toLocalRect(el) {
+      if (!el || !el.isConnected) return null;
+      const sr = this.stageRect();
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return null;
+      return {
+        left: r.left - sr.left,
+        top: r.top - sr.top,
+        right: r.right - sr.left,
+        bottom: r.bottom - sr.top,
+        width: r.width,
+        height: r.height,
+        cx: r.left - sr.left + r.width * 0.5,
+        cy: r.top - sr.top + r.height * 0.5
+      };
+    }
+
+    measureAnchor() {
+      const r = this.toLocalRect(this.slotEl);
+      if (r) {
+        this.anchorX = r.cx;
+        this.anchorY = r.cy;
+      } else {
+        this.anchorX = 48;
+        this.anchorY = Math.max(40, this.H - 130);
+      }
+    }
+
+    scheduleMeasure() {
+      if (this._measurePending) return;
+      this._measurePending = true;
+      requestAnimationFrame(() => {
+        this._measurePending = false;
+        this.measureAnchor();
+        for (const sw of this.sweeps) {
+          if (sw.targetEl) {
+            const nr = this.toLocalRect(sw.targetEl);
+            if (nr) sw.rect = nr;
+          }
+        }
+        for (const fl of this.flights) {
+          if (fl.targetEl) {
+            const nr = this.toLocalRect(fl.targetEl);
+            if (nr) {
+              fl.tx = fl.targetOffset ? nr.left + fl.targetOffset.x * nr.width : nr.right - 72;
+              fl.ty = nr.cy;
+            }
+          }
+        }
+        for (const bl of this.blooms) {
+          if (bl.targetEl) {
+            const nr = this.toLocalRect(bl.targetEl);
+            if (nr) { bl.x = nr.left + 23; bl.y = nr.cy; }
+          }
+        }
+      });
+    }
+
+    setTone(tone) {
+      this.tone = tone;
+      if (this.rafId) this.drawFrame();
+    }
+
+    setIntensity(intensity) {
+      this.intensity = intensity;
+      if (intensity === 'static') {
+        this.clearAll();
+      } else {
+        this.ensureLoop();
+      }
+    }
+
+    setThinking(on) {
+      this.thinking = !!on;
+      if (this.intensity === 'static') {
+        this.updateTelemetry();
+        return;
+      }
+      if (on) this.ensureLoop();
+      this.updateTelemetry();
+    }
+
+    clearAll() {
+      this.motes.length = 0;
+      this.sweeps.length = 0;
+      this.flights.length = 0;
+      this.blooms.length = 0;
+      this.impacts.length = 0;
+      this.popups.length = 0;
+      this.thinkingFade = 0;
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this.ctx.clearRect(0, 0, this.W, this.H);
+      this.updateTelemetry();
+    }
+
+    /* ----- Core Painterly Primitives (from dashboard-conv-motion.js) ----- */
+    drawPaintBlob(ctx, x, y, r, angle, stretch, col, hi, alpha, wobbleSeed) {
+      if (alpha <= 0.01 || r <= 0.4) return;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      const rx = r * stretch;
+      const ry = r / Math.sqrt(Math.max(0.55, stretch));
+      const grad = ctx.createRadialGradient(-rx * 0.24, -ry * 0.24, 0, 0, 0, Math.max(rx, ry) * 1.15);
+      grad.addColorStop(0, this.rgba(hi, alpha * 0.94));
+      grad.addColorStop(0.54, this.rgba(col, alpha * 0.88));
+      grad.addColorStop(1, this.rgba(col, 0));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      const steps = 16;
+      for (let i = 0; i <= steps; i++) {
+        const th = (i / steps) * Math.PI * 2;
+        const wob = 1 + 0.09 * Math.sin(th * 3 + wobbleSeed) + 0.05 * Math.cos(th * 5 - wobbleSeed * 1.4);
+        const px = Math.cos(th) * rx * wob;
+        const py = Math.sin(th) * ry * wob;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(-rx * 0.24, -ry * 0.20, rx * 0.26, ry * 0.18, -0.3, 0, Math.PI * 2);
+      ctx.fillStyle = this.rgba(hi, alpha * 0.46);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawBrushTail(ctx, points, baseWidth, col, hi, alpha, wobbleAmp) {
+      if (points.length < 2 || alpha <= 0.01) return;
+      const n = points.length;
+      const left = [], right = [];
+      for (let i = 0; i < n; i++) {
+        const frac = i / (n - 1);
+        const p = points[i];
+        const p0 = points[Math.max(0, i - 1)];
+        const p1 = points[Math.min(n - 1, i + 1)];
+        const dx = p1.x - p0.x, dy = p1.y - p0.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        const w = baseWidth * Math.pow(frac, 0.72) * (1 - 0.18 * Math.sin(frac * Math.PI));
+        const wb = wobbleAmp ? Math.sin(i * 1.7 + p.x * 0.09) * wobbleAmp : 0;
+        left.push({ x: p.x + nx * (w + wb), y: p.y + ny * (w + wb) });
+        right.push({ x: p.x - nx * (w - wb), y: p.y - ny * (w - wb) });
+      }
+      const head = points[n - 1], tail = points[0];
+      const grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+      grad.addColorStop(0, this.rgba(col, 0.02 * alpha));
+      grad.addColorStop(0.5, this.rgba(col, 0.56 * alpha));
+      grad.addColorStop(1, this.rgba(hi, 0.88 * alpha));
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(left[0].x, left[0].y);
+      for (let j = 1; j < n; j++) ctx.lineTo(left[j].x, left[j].y);
+      for (let k = n - 1; k >= 0; k--) ctx.lineTo(right[k].x, right[k].y);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawThinkingCloud(ctx, x, y, tq, scale, alpha, pal) {
+      if (alpha <= 0.01 || scale <= 0.05) return;
+      const col = pal.thinking.rgb;
+      const hi = pal.thinking.hi;
+      const breath = 1 + 0.14 * Math.sin(tq * 2.1);
+      const rOuter = 13.5 * breath * scale;
+      const rMid = 8.8 * (1 + 0.10 * Math.cos(tq * 2.6 + 0.7)) * scale;
+      const rCore = 4.8 * (1 + 0.08 * Math.sin(tq * 3.1 + 1.3)) * scale;
+
+      const halo = ctx.createRadialGradient(x, y, 0, x, y, rOuter * 1.55);
+      halo.addColorStop(0, this.rgba(hi, 0.24 * alpha));
+      halo.addColorStop(0.55, this.rgba(col, 0.16 * alpha));
+      halo.addColorStop(1, this.rgba(col, 0));
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(x, y, rOuter * 1.55, 0, Math.PI * 2);
+      ctx.fill();
+
+      this.drawPaintBlob(ctx, x + Math.sin(tq * 1.5) * 1.7 * scale, y + Math.cos(tq * 1.3) * 1.0 * scale, rMid, tq * 0.35, 1.08, col, hi, 0.56 * alpha, tq * 1.6);
+      this.drawPaintBlob(ctx, x - Math.cos(tq * 1.9) * 1.0 * scale, y + Math.sin(tq * 1.7) * 0.8 * scale, rCore, -tq * 0.42, 1.04, col, hi, 0.90 * alpha, tq * 2.4 + 2.1);
+    }
+
+    hermite(p0, v0, p1, v1, t) {
+      const t2 = t * t, t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      return {
+        x: h00 * p0.x + h10 * v0.x + h01 * p1.x + h11 * v1.x,
+        y: h00 * p0.y + h10 * v0.y + h01 * p1.y + h11 * v1.y
+      };
+    }
+
+    /* ----- Event Choreography Launchers ----- */
+    triggerEntry(kind, el, opts = {}) {
+      if (this.intensity === 'static' || !el) return;
+      this.measureAnchor();
+
+      // Measure slightly after layout starts so target rect is accurate
+      requestAnimationFrame(() => {
+        const rect = this.toLocalRect(el);
+        if (!rect) return;
+        const pal = this.getPalette();
+
+        if (kind === 'wb') {
+          // Tier 1: Signature calligraphic watercolor stroke sweep across card
+          this.sweeps.push({
+            kind: 'wb',
+            targetEl: el,
+            rect,
+            t: 0,
+            dur: 1.05,
+            col: pal.wb.rgb,
+            hi: pal.wb.hi,
+            dir: 1,
+            seed: Math.random() * 10
+          });
+          this.blooms.push({
+            kind: 'wb-feather',
+            targetEl: el,
+            x: rect.left + rect.width * 0.22,
+            y: rect.cy,
+            t: 0,
+            dur: 1.15,
+            col: pal.wb.rgb,
+            hi: pal.wb.hi,
+            seed: Math.random() * 10
+          });
+        } else if (kind === 'user' || kind === 'lead') {
+          // Tier 2: Delicate horizontal brush-glide sweep
+          const c = kind === 'user' ? pal.user : pal.lead;
+          this.sweeps.push({
+            kind: 'msg',
+            targetEl: el,
+            rect,
+            t: 0,
+            dur: 0.68,
+            col: c.rgb,
+            hi: c.hi,
+            dir: kind === 'user' ? -1 : 1,
+            seed: Math.random() * 10
+          });
+        } else if (kind === 'spawn') {
+          // Tier 3-1: Branching paint arc -> twin-lobed abstract paint dab
+          const sx = this.anchorX;
+          const sy = this.anchorY;
+          const tx = rect.left + 23;
+          const ty = rect.cy;
+          this.flights.push({
+            kind: 'spawn',
+            targetEl: el,
+            targetOffset: { x: 0.04, y: 0.5 },
+            sx, sy, tx, ty,
+            v0: { x: 140, y: -220 },
+            v1: { x: -160, y: -90 },
+            curX: sx, curY: sy,
+            trail: [],
+            t: 0,
+            dur: 0.56,
+            col: pal.spawn.rgb,
+            hi: pal.spawn.hi,
+            onLand: () => {
+              const nr = this.toLocalRect(el) || rect;
+              this.blooms.push({
+                kind: 'twin',
+                targetEl: el,
+                x: nr.left + 23,
+                y: nr.cy,
+                t: 0,
+                dur: 0.92,
+                col: pal.spawn.rgb,
+                hi: pal.spawn.hi,
+                seed: Math.random() * 10
+              });
+            }
+          });
+        } else if (kind === 'mail-recv' || kind === 'mail-send') {
+          // Tier 3-2: Quiet directional ink ribbon
+          this.sweeps.push({
+            kind: 'mail',
+            targetEl: el,
+            rect,
+            t: 0,
+            dur: 0.62,
+            col: pal.mail.rgb,
+            hi: pal.mail.hi,
+            dir: kind === 'mail-recv' ? -1 : 1,
+            seed: Math.random() * 10
+          });
+        } else if (kind === 'tool' || kind === 'wsdo') {
+          // Tier 3-3: Swift Hermite arc(s) -> right-side +tok pigment tap + popup
+          const tokEl = el.querySelector('.tool-tok');
+          const tokRect = this.toLocalRect(tokEl) || rect;
+          const tx = tokRect.cx;
+          const ty = tokRect.cy;
+          const sx = this.anchorX;
+          const sy = this.anchorY;
+          const count = kind === 'wsdo' ? 3 : 1;
+
+          for (let i = 0; i < count; i++) {
+            const spread = (i - (count - 1) / 2) * 55;
+            this.flights.push({
+              kind: 'tool',
+              targetEl: tokEl || el,
+              sx: sx + i * 3,
+              sy,
+              tx, ty,
+              v0: { x: 180 + spread, y: -190 - i * 28 },
+              v1: { x: 90, y: -110 + spread * 0.4 },
+              curX: sx, curY: sy,
+              trail: [],
+              t: -i * 0.045,
+              dur: 0.44 + i * 0.03,
+              col: i === 1 ? pal.ok.rgb : pal.tool.rgb,
+              hi: i === 1 ? pal.ok.hi : pal.tool.hi,
+              isLeadStroke: i === 0,
+              onLand: i === 0 ? () => {
+                const tr = this.toLocalRect(tokEl) || tokRect;
+                this.impacts.push({ x: tr.cx, y: tr.cy, t: 0, dur: 0.48, col: pal.ok.rgb, hi: pal.ok.hi });
+                if (opts.tokDelta) {
+                  this.popups.push({
+                    x: tr.cx,
+                    y: tr.cy - 4,
+                    text: `+${opts.tokDelta}`,
+                    t: 0,
+                    dur: 0.95,
+                    col: pal.ok.hi
+                  });
+                }
+                if (tokEl) {
+                  tokEl.classList.add('is-flash');
+                  setTimeout(() => tokEl.classList.remove('is-flash'), 620);
+                }
+              } : null
+            });
+          }
+        }
+        this.ensureLoop();
+      });
+    }
+
+    ensureLoop() {
+      if (this.intensity === 'static') return;
+      if (this.rafId) return;
+      this.lastTs = performance.now();
+      const tick = (now) => {
+        const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTs) / 1000));
+        this.lastTs = now;
+        const alive = this.step(dt);
+        this.drawFrame();
+        if (alive) {
+          this.rafId = requestAnimationFrame(tick);
+        } else {
+          this.rafId = 0;
+          this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+          this.ctx.clearRect(0, 0, this.W, this.H);
+          this.updateTelemetry();
+        }
+      };
+      this.rafId = requestAnimationFrame(tick);
+      this.updateTelemetry();
+    }
+
+    syncActiveTargets() {
+      this.measureAnchor();
+      for (const sw of this.sweeps) {
+        if (sw.targetEl) {
+          const nr = this.toLocalRect(sw.targetEl);
+          if (nr) sw.rect = nr;
+        }
+      }
+      for (const fl of this.flights) {
+        if (fl.targetEl) {
+          const nr = this.toLocalRect(fl.targetEl);
+          if (nr) {
+            if (fl.kind === 'spawn') {
+              fl.tx = nr.left + 23;
+              fl.ty = nr.cy;
+            } else {
+              fl.tx = nr.cx;
+              fl.ty = nr.cy;
+            }
+          }
+        }
+      }
+      for (const bl of this.blooms) {
+        if (bl.targetEl) {
+          const nr = this.toLocalRect(bl.targetEl);
+          if (nr) {
+            bl.x = bl.kind === 'wb-feather' ? nr.left + nr.width * 0.22 : nr.left + 23;
+            bl.y = nr.cy;
+          }
+        }
+      }
+    }
+
+    step(dt) {
+      this.syncActiveTargets();
+      const pal = this.getPalette();
+      const mul = this.getIntensityMul();
+
+      // Thinking cloud fade & drifting motes
+      if (this.thinking) {
+        this.thinkingFade = Math.min(1, this.thinkingFade + dt * 4.5);
+        this.thinkingElapsed += dt;
+        if (Math.random() < dt * 7.5 * mul) {
+          this.motes.push({
+            x: this.anchorX + (Math.random() - 0.5) * 14,
+            y: this.anchorY + (Math.random() - 0.5) * 8,
+            vx: (Math.random() - 0.5) * 14,
+            vy: -10 - Math.random() * 14,
+            r: 1.1 + Math.random() * 1.4,
+            age: 0,
+            life: 0.7 + Math.random() * 0.5,
+            col: Math.random() > 0.45 ? pal.thinking.hi : pal.thinking.rgb
+          });
+        }
+      } else {
+        this.thinkingFade = Math.max(0, this.thinkingFade - dt * 3.8);
+      }
+
+      for (let i = this.motes.length - 1; i >= 0; i--) {
+        const m = this.motes[i];
+        m.age += dt;
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        if (m.age >= m.life) this.motes.splice(i, 1);
+      }
+
+      for (let i = this.sweeps.length - 1; i >= 0; i--) {
+        const sw = this.sweeps[i];
+        sw.t += dt;
+        if (sw.t >= sw.dur) this.sweeps.splice(i, 1);
+      }
+
+      for (let i = this.flights.length - 1; i >= 0; i--) {
+        const fl = this.flights[i];
+        fl.t += dt;
+        if (fl.t < 0) continue;
+        const u = this.clamp(fl.t / fl.dur, 0, 1);
+        const easeU = 1 - Math.pow(1 - u, 2.1);
+        const pt = this.hermite(
+          { x: fl.sx, y: fl.sy }, fl.v0,
+          { x: fl.tx, y: fl.ty }, fl.v1,
+          easeU
+        );
+        fl.curX = pt.x;
+        fl.curY = pt.y;
+        fl.trail.push({ x: pt.x, y: pt.y });
+        if (fl.trail.length > 15) fl.trail.shift();
+
+        if (u >= 1) {
+          if (typeof fl.onLand === 'function') fl.onLand();
+          this.flights.splice(i, 1);
+        }
+      }
+
+      for (let i = this.blooms.length - 1; i >= 0; i--) {
+        const bl = this.blooms[i];
+        bl.t += dt;
+        if (bl.t >= bl.dur) this.blooms.splice(i, 1);
+      }
+
+      for (let i = this.impacts.length - 1; i >= 0; i--) {
+        const imp = this.impacts[i];
+        imp.t += dt;
+        if (imp.t >= imp.dur) this.impacts.splice(i, 1);
+      }
+
+      for (let i = this.popups.length - 1; i >= 0; i--) {
+        const p = this.popups[i];
+        p.t += dt;
+        if (p.t >= p.dur) this.popups.splice(i, 1);
+      }
+
+      this.updateTelemetry();
+      return (
+        this.thinking ||
+        this.thinkingFade > 0.01 ||
+        this.motes.length > 0 ||
+        this.sweeps.length > 0 ||
+        this.flights.length > 0 ||
+        this.blooms.length > 0 ||
+        this.impacts.length > 0 ||
+        this.popups.length > 0
+      );
+    }
+
+    drawFrame() {
+      const ctx = this.ctx;
+      const pal = this.getPalette();
+      const mul = this.getIntensityMul();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.clearRect(0, 0, this.W, this.H);
+      if (mul <= 0) return;
+
+      // 1. Thinking cloud + drifting motes
+      if (this.thinkingFade > 0.01) {
+        const sc = 0.35 + 0.65 * this.thinkingFade;
+        this.drawThinkingCloud(ctx, this.anchorX, this.anchorY, this.thinkingElapsed, sc, this.thinkingFade * mul, pal);
+      }
+      for (const m of this.motes) {
+        const u = m.age / m.life;
+        const a = Math.sin(u * Math.PI) * 0.72 * mul;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fillStyle = this.rgba(m.col, a);
+        ctx.fill();
+      }
+
+      // 2. Card/Row Watercolor Sweeps (Tier 1 WB, Tier 2 Msg, Tier 3-2 Mail)
+      for (const sw of this.sweeps) {
+        const u = this.clamp(sw.t / sw.dur, 0, 1);
+        const r = sw.rect;
+        if (!r) continue;
+        const fade = u < 0.18 ? u / 0.18 : 1 - Math.pow((u - 0.18) / 0.82, 1.5);
+        const headFrac = this.clamp(u / 0.68, 0, 1);
+        const easeHead = 1 - Math.pow(1 - headFrac, 2.3);
+        const tailFrac = this.clamp((u - 0.18) / 0.82, 0, 1);
+
+        const pts = [];
+        const samples = 14;
+        for (let i = 0; i <= samples; i++) {
+          const f = this.lerp(tailFrac, easeHead, i / samples);
+          const x = sw.dir > 0
+            ? r.left + f * r.width
+            : r.right - f * r.width;
+          const waveAmp = sw.kind === 'wb' ? 7.5 : sw.kind === 'msg' ? 3.5 : 2.0;
+          const y = r.cy + Math.sin(f * Math.PI * 2.1 + sw.seed) * waveAmp;
+          pts.push({ x, y });
+        }
+
+        if (sw.kind === 'wb') {
+          this.drawBrushTail(ctx, pts, 14, sw.col, sw.hi, fade * 0.44 * mul, 1.8);
+          const head = pts[pts.length - 1];
+          this.drawPaintBlob(ctx, head.x, head.y, 16 * (0.7 + 0.4 * fade), 0.2, 1.35, sw.col, sw.hi, fade * 0.48 * mul, sw.t * 5);
+        } else if (sw.kind === 'msg') {
+          this.drawBrushTail(ctx, pts, 6.5, sw.col, sw.hi, fade * 0.26 * mul, 0.7);
+          const head = pts[pts.length - 1];
+          this.drawPaintBlob(ctx, head.x, head.y, 7.5, 0, 1.4, sw.col, sw.hi, fade * 0.28 * mul, sw.t * 4);
+        } else if (sw.kind === 'mail') {
+          this.drawBrushTail(ctx, pts, 2.6, sw.col, sw.hi, fade * 0.36 * mul, 0.35);
+          const head = pts[pts.length - 1];
+          this.drawPaintBlob(ctx, head.x, head.y, 3.6, 0, 1.5, sw.col, sw.hi, fade * 0.44 * mul, sw.t * 6);
+        }
+      }
+
+      // 3. Blooms (WB pigment feather + Agent Spawn twin-lobed orbiting dab)
+      for (const bl of this.blooms) {
+        const u = this.clamp(bl.t / bl.dur, 0, 1);
+        const fade = u < 0.2 ? u / 0.2 : 1 - Math.pow((u - 0.2) / 0.8, 1.4);
+        if (bl.kind === 'twin') {
+          const orbR = 9 + 11 * (1 - Math.pow(1 - u, 2));
+          const ang = u * Math.PI * 2.2 + bl.seed;
+          const x1 = bl.x + Math.cos(ang) * orbR * 0.55;
+          const y1 = bl.y + Math.sin(ang) * orbR * 0.55;
+          const x2 = bl.x - Math.cos(ang) * orbR * 0.55;
+          const y2 = bl.y - Math.sin(ang) * orbR * 0.55;
+          this.drawPaintBlob(ctx, x1, y1, 8.5 * (0.7 + 0.5 * u), ang, 1.25, bl.col, bl.hi, fade * 0.72 * mul, bl.t * 5);
+          this.drawPaintBlob(ctx, x2, y2, 6.4 * (0.7 + 0.4 * u), -ang, 1.18, bl.hi, bl.col, fade * 0.62 * mul, bl.t * 4 + 2);
+          ctx.beginPath();
+          ctx.arc(bl.x, bl.y, 6 + 22 * u, 0, Math.PI * 2);
+          ctx.strokeStyle = this.rgba(bl.hi, fade * 0.38 * mul);
+          ctx.lineWidth = 1.6 * (1 - u * 0.6);
+          ctx.stroke();
+        } else if (bl.kind === 'wb-feather') {
+          this.drawPaintBlob(ctx, bl.x, bl.y, 26 + 34 * u, 0.3, 1.9, bl.col, bl.hi, fade * 0.24 * mul, bl.seed + bl.t * 2);
+        }
+      }
+
+      // 4. Hermite Flights (Agent Spawn & Tool / ws/do)
+      for (const fl of this.flights) {
+        if (fl.t < 0) continue;
+        const u = this.clamp(fl.t / fl.dur, 0, 1);
+        const col = this.mixRgb(fl.col, pal.ok.rgb, u * 0.55);
+        const hi = this.mixRgb(fl.hi, pal.ok.hi, u * 0.55);
+        const baseW = fl.kind === 'spawn' ? 4.4 : 2.9;
+        const headR = fl.kind === 'spawn' ? 5.6 : 3.6;
+
+        if (fl.trail.length >= 2) {
+          this.drawBrushTail(ctx, fl.trail, baseW, col, hi, 0.86 * mul, 0.25);
+        }
+        const pPrev = fl.trail.length >= 2 ? fl.trail[fl.trail.length - 2] : { x: fl.curX - 1, y: fl.curY };
+        const ang = Math.atan2(fl.curY - pPrev.y, fl.curX - pPrev.x);
+        this.drawPaintBlob(ctx, fl.curX, fl.curY, headR, ang, 1.24, col, hi, 0.94 * mul, fl.t * 14);
+      }
+
+      // 5. Impacts (okring on +tok)
+      for (const imp of this.impacts) {
+        const iu = this.clamp(imp.t / imp.dur, 0, 1);
+        const rOut = 4 + 16 * (1 - Math.pow(1 - iu, 2.4));
+        const aOut = (1 - iu) * 0.80 * mul;
+        ctx.beginPath();
+        ctx.arc(imp.x, imp.y, rOut, 0, Math.PI * 2);
+        ctx.strokeStyle = this.rgba(imp.col, aOut);
+        ctx.lineWidth = Math.max(0.8, 2.2 * (1 - iu));
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(imp.x, imp.y, 4 * (1 - iu), 0, Math.PI * 2);
+        ctx.fillStyle = this.rgba(imp.hi, aOut * 0.72);
+        ctx.fill();
+      }
+
+      // 6. Floating "+N" token popups
+      for (const pop of this.popups) {
+        const pu = this.clamp(pop.t / pop.dur, 0, 1);
+        const riseY = pop.y - (6 + 18 * (1 - Math.pow(1 - pu, 2.2)));
+        const a = (pu < 0.15 ? pu / 0.15 : pu > 0.6 ? this.clamp(1 - (pu - 0.6) / 0.4, 0, 1) : 1) * mul;
+        const sc = pu < 0.16 ? this.lerp(0.65, 1.15, pu / 0.16) : 1.0;
+        ctx.save();
+        ctx.translate(this.clamp(pop.x, 24, this.W - 28), riseY);
+        ctx.scale(sc, sc);
+        ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = this.rgba(pop.col, a);
+        ctx.fillText(pop.text, 0, 0);
+        ctx.restore();
+      }
+    }
+
+    updateTelemetry() {
+      if (this.intensity === 'static') {
+        this.telemetryEl.textContent = '정적 모드 · 0 rAF';
+        this.telemetryEl.classList.remove('is-active');
+        return;
+      }
+      const activeCount = this.sweeps.length + this.flights.length + this.blooms.length + this.impacts.length + this.popups.length + (this.thinking ? 1 : 0);
+      if (this.rafId && activeCount > 0) {
+        this.telemetryEl.textContent = `Canvas 활성 · ${activeCount}건`;
+        this.telemetryEl.classList.add('is-active');
+      } else {
+        this.telemetryEl.textContent = 'Canvas 0 rAF · 대기';
+        this.telemetryEl.classList.remove('is-active');
+      }
+    }
+  }
+
+  /* =========================================================
+     Sample Data & Unified Single Chat Renderer
+     ========================================================= */
+  const INITIAL_EVENTS = [
+    {
+      type: 'user',
+      author: '사용자',
+      role: '요청',
+      time: '14:16:08',
+      body: '세션 전환할 때 화면이 잠깐 버벅이는데, 대화 스트림이랑 화이트보드 갱신 흐름을 같이 점검해서 깔끔하게 정리해 줘.'
+    },
+    {
+      type: 'tool',
+      name: '대화목록 조회',
+      summary: '최근 전환된 세션 6개의 스크롤 복원 시점과 프레임 지연 측정',
+      tok: '+240 tok',
+      tokNum: 240,
+      time: '14:16:12',
+      dur: '18ms',
+      detail: '최근 6개 세션 전환 시 평균 2.4프레임 레이아웃 재계산이 발생함. 도구 뭉치 접힘 전환 직후 스크롤 보정이 겹치는 패턴 확인.'
+    },
+    {
+      type: 'wsdo',
+      name: 'ws/do',
+      countLabel: '4개 호출',
+      summary: '화이트보드 현황 확인 · 탐색 서브에이전트 배정 · 작업 메모 기록 · 안내 메일 전달',
+      tok: '+1,180 tok',
+      tokNum: 1180,
+      time: '14:16:19',
+      dur: '142ms',
+      detail: '단일 실행 묶음으로 화이트보드 조회, 탐색 서브에이전트 스폰, 세션 어젠다 저장, 초기 협업 메일 전송을 연속 처리함.',
+      open: true,
+      children: [
+        {
+          name: 'whiteboard.query',
+          summary: '활성 토픽과 고정 패널 목록 조회 (패널 3개, 최근 로그 12건)',
+          tok: '+180 tok',
+          tokNum: 180,
+          time: '14:16:19',
+          dur: '21ms',
+          detail: '화이트보드의 현재 토픽 구조와 고정 패널 3종의 최신 개정 번호를 읽어옴.'
+        },
+        {
+          name: 'agent.spawn_playbook',
+          summary: '읽기 전용 탐색 에이전트 기동 · 스크롤 및 항목 캐시 경로 조사 위임',
+          tok: '+520 tok',
+          tokNum: 520,
+          time: '14:16:19',
+          dur: '64ms',
+          detail: '읽기 전용 권한으로 스크롤 앵커와 렌더링 캐시 경계를 확인하는 하위 에이전트를 시작함.'
+        },
+        {
+          name: 'agenda.set',
+          summary: '조사 우선순위와 프레임 측정 기준을 세션 작업 메모에 기록',
+          tok: '+210 tok',
+          tokNum: 210,
+          time: '14:16:20',
+          dur: '19ms',
+          detail: '목표 지연 임계치와 확인 대상 시나리오 2건을 현재 세션 컨텍스트에 저장.'
+        },
+        {
+          name: 'mailbox.send',
+          summary: '탐색 에이전트에게 측정 범위와 반환 형식을 짧은 지시 메일로 전달',
+          tok: '+270 tok',
+          tokNum: 270,
+          time: '14:16:20',
+          dur: '38ms',
+          detail: '측정 범위(전환 직후 150ms 구간)와 요약 보고 형식을 메일함으로 송신.'
+        }
+      ]
+    },
+    {
+      type: 'spawn',
+      agentName: '스크롤 탐색기',
+      role: '읽기 전용 · 서브에이전트',
+      task: '세션 전환 직후 대화 스트림 레이아웃 재계산과 앵커 복원 타이밍 추적',
+      state: '완료',
+      isLive: false,
+      time: '14:16:21'
+    },
+    {
+      type: 'tool',
+      name: '메모 조회',
+      summary: '이전 UI 개편 작업에서 남겨둔 전환 애니메이션 주의 사항 읽기',
+      tok: '+190 tok',
+      tokNum: 190,
+      time: '14:16:29',
+      dur: '14ms',
+      detail: '스크롤 컨테이너 내부에 중첩된 무거운 효과나 반복 크기 측정이 프레임 저하의 주원인이라는 기존 기록 확인.'
+    },
+    {
+      type: 'mail',
+      dir: 'recv',
+      peer: '스크롤 탐색기 → 리드',
+      preview: '전환 직후 높이가 다른 카드 3종이 연달아 측정되면서 강제 리플로우가 2회 발생합니다.',
+      body: '세션 진입 직후 화이트보드 카드, 긴 응답, 도구 서랍이 동시에 높이를 계산하면서 스크롤 바닥 고정이 두 번 흔들립니다. 도구 줄을 처음부터 1줄 고정 높이로 열어 두면 전환 시 높이 예측 오차가 크게 줄어듭니다.',
+      time: '14:16:44'
+    },
+    {
+      type: 'mail',
+      dir: 'send',
+      peer: '리드 → 스타일 정리 워커',
+      preview: '도구 1줄 고정 높이 기준과 5단계 명도 대비표 초안을 화이트보드에 올릴 준비 해줘.',
+      body: '방금 들어온 탐색 결과를 반영해 도구 줄을 접지 않고도 시선을 빼앗기지 않는 감쇄 톤 기준을 맞추려 합니다. 화이트보드 갱신 직전에 대비표 초안을 준비해 주세요.',
+      time: '14:16:58'
+    },
+    {
+      type: 'wb',
+      topic: '대화창 위계 재설계',
+      panelTitle: '패널 갱신 · 5단계 단일 스트림 규격 확정',
+      panelDesc: '화이트보드 전용 모드를 따로 두지 않고, 하나의 대화 스트림 안에서 화이트보드 갱신이 가장 선명한 이정표로 떠오르고 도구 호출은 1줄 배경 질감으로 가라앉도록 정리했습니다.',
+      chips: ['1순위 화이트보드', '2순위 메시지', '3-1 스폰 강조', '3-2 메일 분리', '3-3 도구 1줄 상시 펼침'],
+      time: '14:17:18'
+    },
+    {
+      type: 'lead',
+      author: '리드',
+      role: '진행 요약',
+      time: '14:17:26',
+      paragraphs: [
+        '원인을 확인해 보니 세션 전환 직후 접혀 있던 도구 서랍과 본문 높이를 다시 재는 과정에서 화면이 잠깐 흔들리고 있었습니다.',
+        '도구 줄은 항상 1줄로 열어 두고, 진입 순간의 생동감은 2D 캔버스 물감 궤적으로 표현한 뒤 차분하게 가라앉히는 방향으로 정리했습니다.'
+      ]
+    }
+  ];
+
+  let seqCounter = 0;
+  let totalTokens = 0;
+  let totalItems = 0;
+  let activeAuditRow = null;
+  let sequenceTimers = [];
+  let isPlayingSeq = false;
+  let thinkingStartMs = 0;
+  let thinkingTimerId = 0;
+
+  const stageWell = document.getElementById('stageWell');
+  const motionCanvas = document.getElementById('motionCanvas');
+  const streamScroll = document.getElementById('streamScroll');
+  const streamColumn = document.getElementById('streamColumn');
+  const liveActivityBar = document.getElementById('liveActivityBar');
+  const liveSlot = document.getElementById('liveSlot');
+  const liveActivityLabel = document.getElementById('liveActivityLabel');
+  const liveActivityTimer = document.getElementById('liveActivityTimer');
+  const motionTelemetry = document.getElementById('motionTelemetry');
+  const legendStrip = document.getElementById('legendStrip');
+  const legendToggle = document.getElementById('legendToggle');
+  const stageHint = document.getElementById('stageHint');
+  const stageHintClose = document.getElementById('stageHintClose');
+  const toneNoteCard = document.getElementById('toneNoteCard');
+  const streamStats = document.getElementById('streamStats');
+  const auditPopover = document.getElementById('auditPopover');
+  const auditToolName = document.getElementById('auditToolName');
+  const auditTime = document.getElementById('auditTime');
+  const auditTok = document.getElementById('auditTok');
+  const auditDur = document.getElementById('auditDur');
+  const auditDetail = document.getElementById('auditDetail');
+  const auditClose = document.getElementById('auditClose');
+  const composerForm = document.getElementById('composerForm');
+  const composerInput = document.getElementById('composerInput');
+  const thinkingToggleBtn = document.getElementById('thinkingToggleBtn');
+  const playSequenceBtn = document.getElementById('playSequenceBtn');
+
+  const motion = new WsConvMotionV2({
+    stageEl: stageWell,
+    canvasEl: motionCanvas,
+    scrollEl: streamScroll,
+    slotEl: liveSlot,
+    telemetryEl: motionTelemetry
+  });
+
+  function nowTime() {
+    const baseSec = 14 * 3600 + 18 * 60 + seqCounter * 4;
+    const h = String(Math.floor(baseSec / 3600) % 24).padStart(2, '0');
+    const m = String(Math.floor((baseSec % 3600) / 60)).padStart(2, '0');
+    const s = String(baseSec % 60).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+  }
+
+  function updateStats(addedTok) {
+    totalItems += 1;
+    totalTokens += addedTok;
+    streamStats.textContent = `항목 ${totalItems}개 · +${totalTokens.toLocaleString('ko-KR')} tok`;
+  }
+
+  function makeEl(tag, cls) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    return el;
+  }
+
+  function attachGutter(row) {
+    const stroke = makeEl('span', 'gutter-stroke');
+    stroke.setAttribute('aria-hidden', 'true');
+    row.appendChild(stroke);
+  }
+
+  function makeMagnifierButton(row, data) {
+    const slot = makeEl('span', 'tool-audit-slot');
+    const btn = makeEl('button', 'audit-btn');
+    btn.type = 'button';
+    btn.title = '감사 로그 자세히 보기';
+    btn.setAttribute('aria-label', `${data.name} 감사 로그 보기`);
+    btn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="7" r="4.3"></circle><path d="M10.4 10.4L13.8 13.8" stroke-linecap="round"></path></svg>';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openAudit(row, data);
+    });
+    slot.appendChild(btn);
+    return slot;
+  }
+
+  function openAudit(row, data) {
+    if (activeAuditRow && activeAuditRow !== row) activeAuditRow.classList.remove('is-audited');
+    activeAuditRow = row;
+    row.classList.add('is-audited');
+    auditToolName.textContent = data.name;
+    auditTime.textContent = data.time;
+    auditTok.textContent = data.tok;
+    auditDur.textContent = data.dur || '24ms';
+    auditDetail.textContent = data.detail || data.summary;
+    auditPopover.classList.add('is-open');
+  }
+
+  function closeAudit() {
+    auditPopover.classList.remove('is-open');
+    if (activeAuditRow) {
+      activeAuditRow.classList.remove('is-audited');
+      activeAuditRow = null;
+    }
+  }
+
+  function buildToolRow(data, isWsdoParent = false) {
+    const row = makeEl('div', 'event-row tier-tool' + (isWsdoParent ? ' is-wsdo' : ''));
+    row.dataset.tier = 'tier33';
+    attachGutter(row);
+
+    const inner = makeEl('div', 'row-inner tool-line');
+    if (isWsdoParent) {
+      const chev = makeEl('span', 'tool-chevron');
+      chev.innerHTML = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 4.2L6 7.8L9.5 4.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      inner.appendChild(chev);
+    } else {
+      inner.appendChild(makeEl('span', 'tool-dot'));
+    }
+
+    const name = makeEl('span', 'tool-name');
+    name.textContent = data.name;
+    inner.appendChild(name);
+
+    if (isWsdoParent && data.countLabel) {
+      const chip = makeEl('span', 'tool-count-chip');
+      chip.textContent = data.countLabel;
+      inner.appendChild(chip);
+    }
+
+    const summary = makeEl('span', 'tool-summary');
+    summary.textContent = data.summary;
+    summary.title = data.summary;
+    inner.appendChild(summary);
+
+    const right = makeEl('span', 'tool-right');
+    const tok = makeEl('span', 'tool-tok');
+    tok.textContent = data.tok;
+    const time = makeEl('span', 'tool-time');
+    time.textContent = data.time;
+    right.append(tok, time, makeMagnifierButton(row, data));
+
+    inner.appendChild(right);
+    row.appendChild(inner);
+    return row;
+  }
+
+  function smoothScrollToBottom(durationMs) {
+    if (document.body.dataset.wash === 'static' || durationMs <= 0) {
+      streamScroll.scrollTop = streamScroll.scrollHeight;
+      return;
+    }
+    const startTop = streamScroll.scrollTop;
+    const startTime = performance.now();
+    const stepScroll = (now) => {
+      const u = Math.min(1, (now - startTime) / durationMs);
+      const ease = 1 - Math.pow(1 - u, 3);
+      const target = Math.max(0, streamScroll.scrollHeight - streamScroll.clientHeight);
+      streamScroll.scrollTop = startTop + (target - startTop) * ease;
+      motion.scheduleMeasure();
+      if (u < 1) requestAnimationFrame(stepScroll);
+    };
+    requestAnimationFrame(stepScroll);
+  }
+
+  function renderEvent(item, animate = false) {
+    let contentEl;
+    let motionKind = item.type;
+    let motionTarget = null;
+    let tokDelta = item.tokNum || 0;
+
+    if (item.type === 'wb') {
+      contentEl = makeEl('article', 'event-row tier-wb');
+      contentEl.dataset.tier = 'tier1';
+      attachGutter(contentEl);
+
+      const inner = makeEl('div', 'row-inner wb-card-body');
+      const head = makeEl('div', 'wb-head');
+      const badge = makeEl('span', 'wb-badge');
+      badge.textContent = '화이트보드 갱신';
+      const topic = makeEl('span', 'wb-topic-name');
+      topic.textContent = item.topic;
+      const time = makeEl('span', 'wb-time');
+      time.textContent = item.time;
+      head.append(badge, topic, time);
+
+      const panel = makeEl('div', 'wb-panel');
+      const pTitle = makeEl('div', 'wb-panel-title');
+      pTitle.textContent = item.panelTitle;
+      const pDesc = makeEl('div', 'wb-panel-desc');
+      pDesc.textContent = item.panelDesc;
+      panel.append(pTitle, pDesc);
+
+      const chips = makeEl('div', 'wb-chips');
+      (item.chips || []).forEach((label) => {
+        const c = makeEl('span', 'wb-chip');
+        c.textContent = label;
+        chips.appendChild(c);
+      });
+
+      inner.append(head, panel, chips);
+      contentEl.appendChild(inner);
+      motionTarget = contentEl;
+      updateStats(0);
+    } else if (item.type === 'user' || item.type === 'lead') {
+      const isUser = item.type === 'user';
+      contentEl = makeEl('article', 'event-row tier-msg ' + (isUser ? 'is-user' : 'is-lead'));
+      contentEl.dataset.tier = 'tier2';
+      attachGutter(contentEl);
+
+      const inner = makeEl('div', 'row-inner msg-inner');
+      const meta = makeEl('div', 'msg-meta');
+      const author = makeEl('span', 'msg-author');
+      author.textContent = item.author;
+      const tag = makeEl('span', 'msg-role-tag');
+      tag.textContent = item.role;
+      const time = makeEl('span', 'msg-time');
+      time.textContent = item.time;
+      meta.append(author, tag, time);
+
+      const body = makeEl('div', 'msg-body');
+      if (item.paragraphs) {
+        item.paragraphs.forEach((pText) => {
+          const p = document.createElement('p');
+          p.textContent = pText;
+          body.appendChild(p);
+        });
+      } else {
+        const p = document.createElement('p');
+        p.textContent = item.body;
+        body.appendChild(p);
+      }
+
+      inner.append(meta, body);
+      contentEl.appendChild(inner);
+      motionTarget = contentEl;
+      updateStats(0);
+    } else if (item.type === 'spawn') {
+      contentEl = makeEl('div', 'event-row tier-spawn');
+      contentEl.dataset.tier = 'tier31';
+      attachGutter(contentEl);
+
+      const inner = makeEl('div', 'row-inner spawn-inner');
+      const orb = makeEl('span', 'spawn-orb');
+      orb.textContent = '✦';
+
+      const main = makeEl('div', 'spawn-main');
+      const top = makeEl('div', 'spawn-top');
+      const name = makeEl('span', 'spawn-name');
+      name.textContent = item.agentName;
+      const chip = makeEl('span', 'spawn-chip');
+      chip.textContent = item.role;
+      top.append(name, chip);
+
+      const task = makeEl('div', 'spawn-task');
+      task.textContent = item.task;
+      task.title = item.task;
+      main.append(top, task);
+
+      const right = makeEl('div', 'spawn-right');
+      const state = makeEl('span', 'spawn-state' + (item.isLive ? ' is-live' : ''));
+      state.textContent = item.state;
+      const time = makeEl('span', 'spawn-time');
+      time.textContent = item.time;
+      right.append(state, time);
+
+      inner.append(orb, main, right);
+      contentEl.appendChild(inner);
+      motionTarget = contentEl;
+      updateStats(0);
+    } else if (item.type === 'mail') {
+      contentEl = makeEl('div', 'event-row tier-mail');
+      contentEl.dataset.tier = 'tier32';
+      attachGutter(contentEl);
+
+      const wrap = makeEl('div', 'row-inner mail-wrap');
+      const row = makeEl('div', 'mail-row');
+      const dir = makeEl('span', 'mail-dir');
+      dir.textContent = item.dir === 'recv' ? '↙ 수신' : '↗ 발신';
+      const peer = makeEl('span', 'mail-peer');
+      peer.textContent = item.peer;
+      const preview = makeEl('span', 'mail-preview');
+      preview.textContent = item.preview;
+      const time = makeEl('span', 'mail-time');
+      time.textContent = item.time;
+      row.append(dir, peer, preview, time);
+
+      const drawer = makeEl('div', 'mail-body-drawer');
+      const drawerInner = makeEl('div', 'mail-body-inner');
+      const bodyText = makeEl('div', 'mail-body-text');
+      bodyText.textContent = item.body;
+      drawerInner.appendChild(bodyText);
+      drawer.appendChild(drawerInner);
+
+      row.addEventListener('click', () => contentEl.classList.toggle('is-open'));
+      wrap.append(row, drawer);
+      contentEl.appendChild(wrap);
+      motionKind = item.dir === 'recv' ? 'mail-recv' : 'mail-send';
+      motionTarget = contentEl;
+      updateStats(0);
+    } else if (item.type === 'wsdo') {
+      contentEl = makeEl('div', 'wsdo-block' + (item.open ? ' is-open' : ''));
+      const parentRow = buildToolRow(item, true);
+      if (item.open) parentRow.classList.add('is-open');
+
+      const wrap = makeEl('div', 'wsdo-children-wrap');
+      const inner = makeEl('div', 'wsdo-children-inner');
+      const list = makeEl('div', 'wsdo-children');
+
+      (item.children || []).forEach((ch) => list.appendChild(buildToolRow(ch, false)));
+      parentRow.addEventListener('click', () => {
+        const willOpen = !contentEl.classList.contains('is-open');
+        contentEl.classList.toggle('is-open', willOpen);
+        parentRow.classList.toggle('is-open', willOpen);
+      });
+
+      inner.appendChild(list);
+      wrap.appendChild(inner);
+      contentEl.append(parentRow, wrap);
+      motionTarget = parentRow;
+      updateStats(item.tokNum || 0);
+    } else {
+      contentEl = buildToolRow(item, false);
+      motionTarget = contentEl;
+      updateStats(item.tokNum || 0);
+    }
+
+    const shell = makeEl('div', 'row-slide-shell' + (item.type === 'user' ? ' is-user-shell' : ''));
+    const shellInner = makeEl('div', 'row-slide-inner');
+    shellInner.appendChild(contentEl);
+    shell.appendChild(shellInner);
+
+    if (animate && document.body.dataset.wash !== 'static') {
+      shell.classList.add('is-entering');
+      shell.addEventListener('animationend', () => shell.classList.remove('is-entering'), { once: true });
+    }
+
+    streamColumn.appendChild(shell);
+
+    if (animate) {
+      smoothScrollToBottom(440);
+      motion.triggerEntry(motionKind, motionTarget, { tokDelta });
+    }
+  }
+
+  function setThinkingState(on, customLabel) {
+    const active = !!on;
+    liveActivityBar.classList.toggle('is-thinking', active);
+    liveActivityBar.classList.toggle('is-static', document.body.dataset.wash === 'static');
+    thinkingToggleBtn.classList.toggle('is-thinking-on', active);
+    thinkingToggleBtn.textContent = active ? '리드 생각 중 끄기' : '리드 생각 중 토글';
+
+    if (active) {
+      liveActivityLabel.textContent = customLabel || '리드 생각 중 · 화이트보드 반영과 다음 호출을 조율하고 있습니다…';
+      if (!thinkingTimerId) {
+        thinkingStartMs = Date.now();
+        thinkingTimerId = setInterval(() => {
+          const sec = Math.floor((Date.now() - thinkingStartMs) / 1000);
+          const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+          const ss = String(sec % 60).padStart(2, '0');
+          liveActivityTimer.textContent = `${mm}:${ss}`;
+        }, 1000);
+      }
+      smoothScrollToBottom(260);
+    } else {
+      liveActivityLabel.textContent = '대기 중 · 이벤트를 실행하면 이곳에서 물감 궤적이 피어오릅니다';
+      if (thinkingTimerId) {
+        clearInterval(thinkingTimerId);
+        thinkingTimerId = 0;
+      }
+      liveActivityTimer.textContent = '00:00';
+    }
+    motion.setThinking(active);
+  }
+
+  /* Sync initial reduced-motion state */
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.body.dataset.wash = 'static';
+    motion.setIntensity('static');
+    document.querySelectorAll('[data-wash-btn]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.washBtn === 'static');
+    });
+  }
+
+  /* Initial stream */
+  INITIAL_EVENTS.forEach((ev) => renderEvent(ev, false));
+  requestAnimationFrame(() => {
+    streamScroll.scrollTop = streamScroll.scrollHeight;
+    motion.measureAnchor();
+  });
+
+  /* Tone switcher */
+  document.querySelectorAll('[data-tone-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tone = btn.dataset.toneBtn;
+      document.body.dataset.tone = tone;
+      motion.setTone(tone);
+      document.querySelectorAll('[data-tone-btn]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      const meta = TONE_META[tone];
+      if (meta) {
+        toneNoteCard.querySelector('strong').textContent = meta.title;
+        toneNoteCard.querySelector('span').textContent = meta.desc;
+      }
+    });
+  });
+
+  /* Wash intensity switcher */
+  document.querySelectorAll('[data-wash-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wash = btn.dataset.washBtn;
+      document.body.dataset.wash = wash;
+      document.body.setAttribute('data-wash-override', '1');
+      liveActivityBar.classList.toggle('is-static', wash === 'static');
+      motion.setIntensity(wash);
+      document.querySelectorAll('[data-wash-btn]').forEach((b) => b.classList.toggle('is-active', b === btn));
+    });
+  });
+
+  /* Legend & hint toggles */
+  legendToggle.addEventListener('click', () => {
+    const collapsed = legendStrip.classList.toggle('is-collapsed');
+    legendToggle.setAttribute('aria-expanded', String(!collapsed));
+    requestAnimationFrame(() => motion.scheduleMeasure());
+  });
+  stageHintClose.addEventListener('click', () => {
+    stageHint.hidden = true;
+    requestAnimationFrame(() => motion.scheduleMeasure());
+  });
+
+  /* Legend hover focus */
+  document.querySelectorAll('[data-focus-tier]').forEach((pill) => {
+    const tier = pill.dataset.focusTier;
+    pill.addEventListener('mouseenter', () => {
+      streamColumn.classList.add('is-focusing');
+      streamColumn.querySelectorAll('.event-row').forEach((row) => {
+        row.classList.toggle('is-tier-match', row.dataset.tier === tier);
+      });
+    });
+    pill.addEventListener('mouseleave', () => {
+      streamColumn.classList.remove('is-focusing');
+      streamColumn.querySelectorAll('.is-tier-match').forEach((row) => row.classList.remove('is-tier-match'));
+    });
+  });
+
+  /* Audit close */
+  auditClose.addEventListener('click', closeAudit);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAudit();
+  });
+
+  /* Dynamic triggers */
+  function createSampleEvent(kind, customText) {
+    seqCounter += 1;
+    const t = nowTime();
+    switch (kind) {
+      case 'user':
+        return {
+          type: 'user',
+          author: '사용자',
+          role: '메시지',
+          time: t,
+          body: customText || '방금 도구 줄로 물감 궤적이 날아가서 오른쪽 +tok에 착지하는 느낌이 정말 직관적이네요!'
+        };
+      case 'lead':
+        return {
+          type: 'lead',
+          author: '리드',
+          role: '응답',
+          time: t,
+          paragraphs: [
+            '네, 새 항목이 들어오는 순간에만 2D 캔버스가 각 티어에 맞는 물감 안무를 그려내고, 애니메이션이 끝나면 rAF 루프가 완전히 정지(0 rAF)합니다.',
+            '정착된 행은 선택한 톤 시안의 고요한 명도 계층만 남겨서 오래 읽어도 눈이 편안합니다.'
+          ]
+        };
+      case 'wb':
+        return {
+          type: 'wb',
+          topic: '2D 물감 진입 안무 검증',
+          panelTitle: '체크포인트 · 티어별 붓결 및 유휴 0-rAF 확인',
+          panelDesc: '화이트보드 갱신은 대담한 서예적 붓질 스윕으로 이정표를 세우고, 도구 호출은 고속 궤적과 우측 토큰 링으로 가볍게 착지한 뒤 즉시 대기 상태로 복귀합니다.',
+          chips: ['서예적 스윕', '유휴 0-rAF', '4개 톤 연동'],
+          time: t
+        };
+      case 'spawn':
+        return {
+          type: 'spawn',
+          agentName: '시각 대비 리뷰어',
+          role: '검증 서브에이전트',
+          task: '4개 시안별 다크 캔버스 명도 대비와 물감 궤적 착지 정확도 점검',
+          state: '작업 중',
+          isLive: true,
+          time: t
+        };
+      case 'mail-recv':
+        return {
+          type: 'mail',
+          dir: 'recv',
+          peer: '시각 대비 리뷰어 → 리드',
+          preview: '수신 메일은 오른쪽 가장자리에서 조용한 잉크 리본만 스쳐 본문 읽기를 방해하지 않습니다.',
+          body: '화이트보드와 메시지 티어 대비 시선을 빼앗지 않으면서도 도구 줄과는 궤적 방향과 톤으로 뚜렷하게 분리됩니다.',
+          time: t
+        };
+      case 'mail-send':
+        return {
+          type: 'mail',
+          dir: 'send',
+          peer: '리드 → 시각 대비 리뷰어',
+          preview: '정적(모션 끄기) 전환 시 즉시 0-rAF 정지 여부도 같이 확인해 주세요.',
+          body: '모션 끄기 또는 reduced-motion 환경에서 캔버스가 즉시 비워지고 의미 점(dot)으로 대체되는지 확인 부탁합니다.',
+          time: t
+        };
+      case 'wsdo':
+        return {
+          type: 'wsdo',
+          name: 'ws/do',
+          countLabel: '4개 호출',
+          summary: '화이트보드 상태 조회 · 서브에이전트 호출 · 작업 메모 갱신 · 결과 메일 전송',
+          tok: '+940 tok',
+          tokNum: 940,
+          time: t,
+          dur: '118ms',
+          detail: '네 가지 내부 호출을 한 번의 실행 단위로 묶어 처리하며 3갈래 꼬임 물감 궤적으로 표현했습니다.',
+          open: false,
+          children: [
+            { name: 'whiteboard.query', summary: '최신 패널 상태 및 미응답 질문 수 확인', tok: '+160 tok', tokNum: 160, time: t, dur: '16ms', detail: '미해결 질문 없음, 활성 패널 3개 확인.' },
+            { name: 'agent.spawn_playbook', summary: '시각 대비 리뷰어 서브에이전트 후속 작업 배정', tok: '+390 tok', tokNum: 390, time: t, dur: '52ms', detail: '4개 톤 시안 명도 대비 검증 지시 전달.' },
+            { name: 'agenda.set', summary: '확정된 2D 캔버스 안무 규칙을 세션 작업 목록에 반영', tok: '+170 tok', tokNum: 170, time: t, dur: '18ms', detail: '티어별 안무 및 0-rAF 유휴 정지 규칙 기록.' },
+            { name: 'mailbox.send', summary: '서브에이전트에게 검증 완료 기준 메일 발송', tok: '+220 tok', tokNum: 220, time: t, dur: '32ms', detail: '검증 체크리스트 전송 완료.' }
+          ]
+        };
+      case 'tool':
+      default:
+        return {
+          type: 'tool',
+          name: '토큰 계측기',
+          summary: '직전 응답 구간 캐시 적중률 및 1줄 요약 길이 분포 확인',
+          tok: '+280 tok',
+          tokNum: 280,
+          time: t,
+          dur: '15ms',
+          detail: '도구 호출 1줄 평균 길이 34자, 오른쪽 메타 영역 침범 0건 확인.'
+        };
+    }
+  }
+
+  thinkingToggleBtn.addEventListener('click', () => {
+    setThinkingState(!motion.thinking);
+  });
+
+  document.querySelectorAll('[data-trigger]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      renderEvent(createSampleEvent(btn.dataset.trigger), true);
+    });
+  });
+
+  composerForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = composerInput.value.trim();
+    if (!val) return;
+    renderEvent(createSampleEvent('user', val), true);
+    composerInput.value = '';
+  });
+
+  function stopSequence() {
+    for (const id of sequenceTimers) clearTimeout(id);
+    sequenceTimers = [];
+    isPlayingSeq = false;
+    playSequenceBtn.textContent = '▶ 라이브 물감 흐름 재생';
+  }
+
+  playSequenceBtn.addEventListener('click', () => {
+    if (isPlayingSeq) {
+      stopSequence();
+      setThinkingState(false);
+      return;
+    }
+    isPlayingSeq = true;
+    playSequenceBtn.textContent = '■ 재생 중지';
+
+    const plan = [
+      { delay: 0,    fn: () => setThinkingState(true, '리드 생각 중 · 요청 맥락과 화이트보드 대상을 살펴보는 중…') },
+      { delay: 650,  fn: () => renderEvent(createSampleEvent('tool'), true) },
+      { delay: 1550, fn: () => renderEvent(createSampleEvent('wsdo'), true) },
+      { delay: 2650, fn: () => renderEvent(createSampleEvent('spawn'), true) },
+      { delay: 3800, fn: () => renderEvent(createSampleEvent('mail-recv'), true) },
+      { delay: 4850, fn: () => renderEvent(createSampleEvent('wb'), true) },
+      { delay: 6150, fn: () => { setThinkingState(false); renderEvent(createSampleEvent('lead'), true); } },
+      { delay: 6900, fn: () => stopSequence() }
+    ];
+
+    for (const step of plan) {
+      sequenceTimers.push(setTimeout(step.fn, step.delay));
+    }
+  });
+})();
+</script>
+</body>
+</html>
