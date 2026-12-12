@@ -1,7 +1,15 @@
 package main
 
 import (
+	"context"
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wslock"
 	"golang.org/x/sys/windows"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 func lockTestAnchorImage(pid int) (string, error) {
@@ -23,4 +31,24 @@ func lockTestAnchorCommand() []string {
 		panic(err)
 	}
 	return []string{dir + `\cmd.exe`, "/d", "/c", "echo anchor-payload"}
+}
+
+func TestLockAnchorInvalidExecutable126(t *testing.T) {
+	root := t.TempDir()
+	bad := filepath.Join(root, "bad.exe")
+	if err := os.WriteFile(bad, []byte("not a PE executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	diagnostic := newControllerCapture()
+	domain := uuid.NewString()
+	code := runLockControllerCore(context.Background(), lockControllerOptions{
+		Domain: domain, Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
+		Env: []string{}, Cwd: root, Payload: []string{bad}, Stdout: io.Discard, Stderr: diagnostic,
+	}, nil, lockControllerHooks{})
+	if code != 126 || !strings.HasSuffix(diagnostic.String(), wslock.FormatResult(domain, wslock.OutcomeFail, 126, nil)) {
+		t.Fatalf("code=%d stderr=%s", code, diagnostic.String())
+	}
+	if strings.Count(diagnostic.String(), "start suspended payload") != 1 {
+		t.Fatalf("stderr=%s", diagnostic.String())
+	}
 }

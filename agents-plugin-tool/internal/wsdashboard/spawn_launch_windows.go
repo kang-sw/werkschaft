@@ -18,29 +18,36 @@ var errLaunchIdentity = errors.New("child executable identity was not verified")
 func startLaunchDetached(ctx context.Context, exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*exec.Cmd, error) {
 	ctx, cancel := context.WithTimeout(ctx, DefaultStartWait)
 	defer cancel()
+	staged, sum, err := prepareLaunchCandidate(exe, dir)
+	if err != nil {
+		return nil, err
+	}
 	for {
-		cmd, err := startLaunchDetachedAttempt(ctx, exe, args, dir, stdin, stdout, mode)
+		cmd, err := startLaunchDetachedAttempt(ctx, staged, sum, args, dir, stdin, stdout, mode)
 		if !errors.Is(err, errLaunchIdentity) || ctx.Err() != nil {
 			return cmd, err
 		}
 	}
 }
 
-func startLaunchDetachedAttempt(ctx context.Context, exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*exec.Cmd, error) {
-	// Existing callers without a deadline use the existing daemon-start budget.
+// Selection and hashing happen once, before publisher ownership and retries.
+// Already selected twins need one digest read; direct running-image callers
+// still use LaunchCandidate's captured identity rather than mutable path bytes.
+func prepareLaunchCandidate(exe, dir string) (string, string, error) {
+	own, sum := wsexecidentity.Current()
+	if sum != "" && wsexecidentity.MatchesPath(own, exe) {
+		candidate, err := LaunchCandidate(exe, dir)
+		if err != nil {
+			return "", "", err
+		}
+		return candidate, sum, nil
+	}
+	return stageExecutable(exe, filepath.Join(dir, stagedBinDir))
+}
+
+func startLaunchDetachedAttempt(ctx context.Context, staged, sum string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*exec.Cmd, error) {
 	ctx, cancel := context.WithTimeout(ctx, DefaultStartWait)
 	defer cancel()
-	// Candidate staging is intentionally outside publication: callers must select
-	// immutable bytes before taking this lock, never rehash a mutable canonical
-	// pathname as evidence of the requested build.
-	candidate, err := LaunchCandidate(exe, dir)
-	if err != nil {
-		return nil, err
-	}
-	staged, sum, err := stageExecutable(candidate, filepath.Join(dir, stagedBinDir))
-	if err != nil {
-		return nil, err
-	}
 	release, err := AcquirePublisher(ctx, filepath.Join(dir, stagedBinDir))
 	if err != nil {
 		return nil, err

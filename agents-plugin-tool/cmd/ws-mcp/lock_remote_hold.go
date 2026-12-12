@@ -197,8 +197,8 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 	waited := make(chan error, 1)
 	go func() { waited <- d.Wait() }()
 	err = d.Admit(wslock.StartGatePayload{})
-	if lockAnchorLookupError(err) {
-		err = nil // Admit already diagnosed the payload's exit 127.
+	if lockAnchorPayloadError(err) {
+		err = nil // Admit already diagnosed the payload's exit 127 or 126.
 	}
 	go func(startErr error) {
 		defer close(p.done)

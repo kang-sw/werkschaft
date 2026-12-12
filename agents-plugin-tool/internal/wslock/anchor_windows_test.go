@@ -918,3 +918,23 @@ func TestWindowsAnchorSubJobBreakawayMirror(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowsAnchorInvalidExecutable126(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bad.exe")
+	if err := os.WriteFile(path, []byte("not PE"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	anchor, notice, err := StartAnchor(uuid.NewString(), AnchorSpec{Argv: []string{path}, Dir: dir, Env: isolatedAnchorTestEnv(t)}, StartDomainOptions{})
+	if err != nil {
+		t.Fatalf("StartAnchor: %v notice=%s", err, notice)
+	}
+	defer anchor.Close()
+	var start *PayloadStartError
+	if err := anchor.Admit(StartGatePayload{}); !errors.As(err, &start) {
+		t.Fatalf("Admit=%v", err)
+	}
+	if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 126 {
+		t.Fatalf("exit=%d,%v", code, ok)
+	}
+}

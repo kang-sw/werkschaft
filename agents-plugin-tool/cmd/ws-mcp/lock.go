@@ -619,7 +619,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if hooks.StartPayload != nil {
 			hooks.StartPayload(&startPayload)
 		}
-		if err = d.Admit(startPayload); err != nil && !lockAnchorLookupError(err) {
+		if err = d.Admit(startPayload); err != nil && !lockAnchorPayloadError(err) {
 			gateErr = err
 		} else {
 			started = true
@@ -708,10 +708,11 @@ func lockPayloadCode(err error) int {
 	return code
 }
 
-// Lookup failure is already diagnosed by Admit and exits the payload gate 127.
-func lockAnchorLookupError(err error) bool {
+// Lookup and creation failures are already diagnosed by Admit; Wait reports 127 or 126.
+func lockAnchorPayloadError(err error) bool {
 	var lookup *exec.Error
-	return errors.As(err, &lookup)
+	var start *wslock.PayloadStartError
+	return errors.As(err, &lookup) || errors.As(err, &start)
 }
 
 // Domain validation precedes all attempt diagnostics and resource acquisition.

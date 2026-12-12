@@ -200,7 +200,10 @@ func ExecutableContentHash(path string) string {
 	return sum
 }
 
-func fileSHA256(path string) (string, error) {
+// fileSHA256 is replaceable by serialized launch tests to count full digest reads.
+var fileSHA256 = digestFileSHA256
+
+func digestFileSHA256(path string) (string, error) {
 	f, err := wsstate.Open(path)
 	if err != nil {
 		return "", err

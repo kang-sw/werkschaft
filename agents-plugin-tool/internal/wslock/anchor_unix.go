@@ -3,13 +3,16 @@
 package wslock
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -25,6 +28,7 @@ while IFS= read -r line <&3; do
  L*) set -- 1 "${line#L}" "$@" ;;
  Z) set -- 0 '' "$@" ;;
  N) exit 127 ;;
+ X) exit 126 ;;
  G) [ "$#" -ge 3 ] || exit 125
     if [ "$1" = 1 ]; then export "line=$2"; else unset line; fi
     shift 2; exec 3<&-; exec "$@"; exit 126 ;;
@@ -144,6 +148,15 @@ func (a *unixAnchor) Admit(p StartGatePayload) error {
 		a.pipe = nil
 		return err
 	}
+	if err := anchorExecutableFormat(path); err != nil {
+		if a.spec.Stderr != nil {
+			fmt.Fprintln(a.spec.Stderr, err)
+		}
+		_, _ = a.pipe.WriteString("X\n")
+		_ = a.pipe.Close()
+		a.pipe = nil
+		return &PayloadStartError{Err: err}
+	}
 	if strings.ContainsAny(path, "\x00\n") || strings.ContainsAny(anchorEnv(env, "line"), "\x00\n") {
 		_ = a.pipe.Close()
 		a.pipe = nil
@@ -189,3 +202,59 @@ func (a *unixAnchor) Abort() error {
 }
 func (a *unixAnchor) Wait() error  { <-a.done; return a.waitErr }
 func (a *unixAnchor) Close() error { return errors.Join(a.Abort(), a.Domain.Close()) }
+
+// Read only the kernel header: a shell exec otherwise interprets ENOEXEC text
+// as shell source, unlike exec.Cmd.Start. Unknown Linux headers may belong to
+// a registered binfmt handler (including WSL interop).
+func anchorExecutableFormat(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	var header [4]byte
+	n, readErr := io.ReadFull(f, header[:])
+	f.Close()
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		return readErr
+	}
+	if n >= 2 && string(header[:2]) == "#!" {
+		return nil
+	}
+	if n == 4 {
+		magic := binary.BigEndian.Uint32(header[:])
+		if runtime.GOOS == "linux" && magic == 0x7f454c46 {
+			return nil
+		}
+		if runtime.GOOS == "darwin" {
+			switch magic {
+			case 0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe, 0xcafebabf:
+				return nil
+			}
+		}
+	}
+	if anchorBinfmtRegistered() {
+		return nil
+	}
+	return &os.PathError{Op: "exec", Path: path, Err: syscall.ENOEXEC}
+}
+
+func anchorBinfmtRegistered() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	const dir = "/proc/sys/fs/binfmt_misc"
+	status, err := os.ReadFile(dir + "/status")
+	if err != nil || strings.TrimSpace(string(status)) != "enabled" {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Name() != "status" && entry.Name() != "register" && !entry.IsDir() {
+			return true
+		}
+	}
+	return false
+}

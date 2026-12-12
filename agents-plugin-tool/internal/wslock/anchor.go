@@ -53,6 +53,8 @@ type Anchor interface {
 	// at most once and fails after Abort. When Argv[0] cannot be resolved,
 	// Admit writes the exec.LookPath error to Stderr, the gate exits 127
 	// without running anything, and Admit returns that lookup error.
+	// Payload creation failures are diagnosed once on Stderr and return
+	// PayloadStartError; Wait then reports exit 126.
 	Admit(p StartGatePayload) error
 	// Abort withdraws admission before Admit: the identity process exits with
 	// code 125 and the payload never runs. Idempotent; a no-op after Admit.
@@ -63,12 +65,22 @@ type Anchor interface {
 	Wait() error
 }
 
+// PayloadStartError identifies a payload creation failure already diagnosed on
+// payload stderr. Admit leaves the anchor to report exit 126 through Wait.
+// Containment and admission failures never use this classification.
+type PayloadStartError struct{ Err error }
+
+func (e *PayloadStartError) Error() string { return e.Err.Error() }
+func (e *PayloadStartError) Unwrap() error { return e.Err }
+
 // AnchorExitError reports a non-zero exit that did not come from an admitted
 // payload's own process state (for example an aborted or fenced Windows
 // anchor).
 type AnchorExitError struct{ Code int }
 
-func (e *AnchorExitError) Error() string { return "wslock: anchor exited with code " + strconv.Itoa(e.Code) }
+func (e *AnchorExitError) Error() string {
+	return "wslock: anchor exited with code " + strconv.Itoa(e.Code)
+}
 
 // ExitCode returns the anchor exit code.
 func (e *AnchorExitError) ExitCode() int { return e.Code }

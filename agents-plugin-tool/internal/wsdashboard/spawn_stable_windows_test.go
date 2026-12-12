@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,11 @@ func TestCanonicalImageHelper(t *testing.T) {
 	}
 	if err := wsexecidentity.VerifyEnvironment(os.Stdout); err != nil {
 		os.Exit(31)
+	}
+	if slices.Contains(os.Args, "canonical-preflight-child") {
+		os.Stdout.Write([]byte{1})
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	}
 	p, _ := os.Executable()
 	fmt.Fprintln(os.Stdout, p)
@@ -312,5 +318,85 @@ func TestCanonicalIdentityWaitCancellationReleasesPublisher(t *testing.T) {
 	release()
 	if image, err := canonicalProcessPath(pid); err == nil {
 		t.Fatalf("specific unverified child survived: %s", image)
+	}
+}
+
+func TestCanonicalLaunchDigestReads(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		t.Run(fmt.Sprint("prepared=", prepared), func(t *testing.T) {
+			dir := t.TempDir()
+			// Windows may release the mapped image just after Wait observes exit.
+			t.Cleanup(func() {
+				wstestutil.Wait(t, "launched image released", func() (bool, string) {
+					err := os.RemoveAll(dir)
+					return err == nil, fmt.Sprint(err)
+				})
+			})
+			t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
+			self, _ := os.Executable()
+			candidate, err := LaunchCandidate(self, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Establish the existing-twin/canonical baseline before counting launch.
+			staged, sum, err := stageExecutable(candidate, filepath.Join(dir, stagedBinDir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := publishCanonical(staged, sum, dir, nil); err != nil {
+				t.Fatal(err)
+			}
+			if prepared {
+				// A prepared upgrade must replace a predecessor's canonical bytes.
+				if err := os.WriteFile(filepath.Join(dir, stagedBinDir, canonicalDaemonName), []byte("predecessor"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("WS_CANONICAL_IMAGE_HELPER", "1")
+			original := fileSHA256
+			candidateReads := 0
+			fileSHA256 = func(path string) (string, error) {
+				if strings.EqualFold(filepath.Clean(path), filepath.Clean(candidate)) {
+					candidateReads++
+				}
+				return original(path)
+			}
+			defer func() { fileSHA256 = original }()
+			input, admit, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer input.Close()
+			defer admit.Close()
+			ready, output, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ready.Close()
+			defer output.Close()
+			var stdout *os.File
+			mode := detachCold
+			if prepared {
+				stdout = output
+				mode = detachReplace
+			}
+			cmd, err := startLaunchDetached(canonicalContext(t), candidate, []string{"-test.run=^TestCanonicalImageHelper$", "--", "canonical-preflight-child"}, dir, input, stdout, mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			admit.Close()
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if prepared {
+				var signal [1]byte
+				if _, err := io.ReadFull(ready, signal[:]); err != nil || signal[0] != 1 {
+					t.Fatalf("preflight=%v err=%v", signal, err)
+				}
+			}
+			if candidateReads != 1 {
+				t.Fatalf("candidate digest reads=%d want 1 (previously 2)", candidateReads)
+			}
+		})
 	}
 }

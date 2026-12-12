@@ -261,3 +261,55 @@ func TestAnchorShellVariables(t *testing.T) {
 		t.Fatalf("%q %v", data, err)
 	}
 }
+
+func TestAnchorExecutableFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		code       int
+	}{
+		{"text", "exit 0\n", 126}, {"empty", "", 126}, {"shebang", "#!/bin/sh\nexit 7\n", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.code == 126 && anchorBinfmtRegistered() {
+				t.Skip("registered binfmt handlers own unknown formats")
+			}
+			s := anchorTestSpec(t, "unused")
+			path := filepath.Join(s.Dir, "payload")
+			if err := os.WriteFile(path, []byte(tc.body), 0700); err != nil {
+				t.Fatal(err)
+			}
+			s.Argv = []string{path}
+			stderr, err := os.Create(filepath.Join(s.Dir, "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stderr.Close()
+			s.Stderr = stderr
+			a := newTestAnchor(t, s)
+			err = a.Admit(StartGatePayload{})
+			var start *PayloadStartError
+			if tc.code == 126 && !errors.As(err, &start) {
+				t.Fatalf("Admit=%v", err)
+			}
+			if tc.code != 126 && err != nil {
+				t.Fatal(err)
+			}
+			anchorCode(t, a, tc.code)
+			data, err := os.ReadFile(stderr.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.code == 126 && (strings.Count(string(data), "exec format error") != 1) {
+				t.Fatalf("stderr=%q", data)
+			}
+		})
+	}
+	t.Run("native", func(t *testing.T) {
+		s := anchorTestSpec(t, "/bin/sh", "-c", "exit 0")
+		a := newTestAnchor(t, s)
+		if err := a.Admit(StartGatePayload{}); err != nil {
+			t.Fatal(err)
+		}
+		anchorCode(t, a, 0)
+	})
+}

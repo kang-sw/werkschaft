@@ -302,7 +302,11 @@ func (a *windowsAnchor) Admit(p StartGatePayload) error {
 		a.anchorExitCode = 126
 		a.mu.Unlock()
 		a.settle()
-		return fmt.Errorf("wslock: start suspended payload: %w", err)
+		err = fmt.Errorf("wslock: start suspended payload: %w", err)
+		if spec.Stderr != nil {
+			fmt.Fprintln(spec.Stderr, err)
+		}
+		return &PayloadStartError{Err: err}
 	}
 
 	pid := uint32(cmd.Process.Pid)
