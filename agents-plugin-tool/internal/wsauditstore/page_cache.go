@@ -6,7 +6,7 @@ const (
 	pageCacheBytes      = 8 << 20
 	pageCacheEntries    = 32
 	segmentCacheBytes   = 64 << 20
-	segmentCacheEntries = 128
+	segmentCacheEntries = 512
 )
 
 type pageFence struct {
@@ -53,7 +53,8 @@ func (s *Store) pageCurrent(f pageFence) bool {
 // appends advanced ring.revision while older segments/archives were scanned
 // (safe to return without caching, avoiding retry storms on active sessions).
 func (s *Store) pageConsistency(f pageFence) (exact, consistent bool) {
-	if f.info.busy.Load() != 0 || f.info.gen.Load() != f.gen || f.info.view.Load() != f.ring || s.InventoryRevision() != f.inventory {
+	sessionRev, _ := s.segments.sessionFence(f.info.dir)
+	if f.info.busy.Load() != 0 || f.info.gen.Load() != f.gen || f.info.view.Load() != f.ring || sessionRev != f.inventory {
 		return false, false
 	}
 	if f.ring != nil {
@@ -101,7 +102,8 @@ func (s *Store) cachePage(key pageKey, p EventPage) {
 	}
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	if key.info.busy.Load() != 0 || key.info.gen.Load() != key.gen || key.info.view.Load() != key.ring || s.InventoryRevision() != key.inventory || s.isClosed() {
+	sessionRev, _ := s.segments.sessionFence(key.info.dir)
+	if key.info.busy.Load() != 0 || key.info.gen.Load() != key.gen || key.info.view.Load() != key.ring || sessionRev != key.inventory || s.isClosed() {
 		return
 	}
 	if s.reads.pages == nil {

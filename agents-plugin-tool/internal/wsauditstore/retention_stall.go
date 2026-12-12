@@ -1,8 +1,11 @@
 package wsauditstore
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
+	"path/filepath"
 	"time"
 )
 
@@ -145,12 +148,52 @@ func (s *Store) retentionKey(info *sessionInfo, alive bool) retentionMetadataKey
 	return key
 }
 
+// tryColdStubRetentionState resolves a cold dead session whose sole RAW file is
+// already a single-line complete recovery header stub in one small read,
+// skipping ReadDir, sealClosedTail, and recoverHistoryTail.
+func (s *Store) tryColdStubRetentionState(info *sessionInfo) (retentionSession, bool) {
+	if info.ring != nil || info.bytes <= 0 || info.evictFailed || info.newer {
+		return retentionSession{}, false
+	}
+	rawSegs, _ := s.segments.rawSnapshot(info.dir)
+	if len(rawSegs) != 1 || rawSegs[0].rawSize <= 0 || rawSegs[0].rawSize > HeaderBound {
+		return retentionSession{}, false
+	}
+	seg := rawSegs[0]
+	head, err := readHead(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), int(HeaderBound)+1)
+	if err != nil || int64(len(head)) != seg.rawSize {
+		return retentionSession{}, false
+	}
+	nl := bytes.IndexByte(head, '\n')
+	if nl < 0 || nl != len(head)-1 {
+		return retentionSession{}, false
+	}
+	var ln line
+	if json.Unmarshal(head[:nl], &ln) != nil || ln.T != lineHeader || ln.V != RingSchemaVersion ||
+		ln.State == nil || ln.Session == "" || sessionDirName(ln.Session) != info.dir {
+		return retentionSession{}, false
+	}
+	if info.session == "" {
+		info.session = ln.Session
+	}
+	if s.alive(info) {
+		return retentionSession{}, false
+	}
+	info.markScanned()
+	state := retentionSession{info: info, alive: false, dormant: false, rawData: false, keepRAW: seg.id.seq}
+	info.retentionMetadata = &retentionMetadata{key: s.retentionKey(info, false), state: state}
+	return state, true
+}
+
 func (s *Store) retentionState(info *sessionInfo) (retentionSession, error) {
 	alive := s.alive(info)
 	if cached := info.retentionMetadata; cached != nil && cached.key == s.retentionKey(info, alive) {
 		return cached.state, nil
 	}
 	info.retentionMetadata = nil
+	if state, ok := s.tryColdStubRetentionState(info); ok {
+		return state, nil
+	}
 	// Resolve hashed identities before checking protection. Failed validation
 	// never populates the cache, and sweeps invalidate failed sessions only.
 	if info.session == "" && info.bytes > 0 {
@@ -161,8 +204,10 @@ func (s *Store) retentionState(info *sessionInfo) (retentionSession, error) {
 	}
 	dormant := s.dormant(info, alive)
 	deferred := false
+	var sealed sealedTailState
 	if (!alive || dormant) && info.bytes > 0 {
-		if err := s.sealClosedTail(info); errors.Is(err, errDormantUncovered) {
+		var err error
+		if sealed, err = s.sealClosedTailState(info); errors.Is(err, errDormantUncovered) {
 			deferred = true
 		} else if err != nil {
 			return retentionSession{}, err
@@ -170,7 +215,7 @@ func (s *Store) retentionState(info *sessionInfo) (retentionSession, error) {
 	}
 	// A coverage deferral is a valid protected state cached under its candidate
 	// key, so later passes neither recover nor scan its RAW identities again.
-	state, err := s.retentionRecoveryPoint(info, alive)
+	state, err := s.retentionRecoveryPointWithTail(info, alive, sealed)
 	if err == nil {
 		key := s.retentionKey(info, alive)
 		state.dormant = dormant && !deferred && key.dormant

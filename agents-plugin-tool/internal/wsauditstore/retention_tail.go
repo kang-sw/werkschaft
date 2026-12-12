@@ -8,33 +8,43 @@ import (
 	"time"
 )
 
+type sealedTailState struct {
+	recovered bool
+	rawData   bool
+}
+
 // sealClosedTail leaves a complete RAW recovery snapshot after the final data
 // segment, making that data eligible for the ordinary freeze path. It runs on
 // the writer, after registry startup, with no store locks held. Cold sessions
 // remain cold: their transient ledger and handles are retired before returning.
 func (s *Store) sealClosedTail(info *sessionInfo) error {
+	_, err := s.sealClosedTailState(info)
+	return err
+}
+
+func (s *Store) sealClosedTailState(info *sessionInfo) (sealedTailState, error) {
 	alive := s.alive(info)
 	dormant := s.dormant(info, alive)
 	if !s.inventoryReady || !s.retentionStarted || info.bytes == 0 || (alive && !dormant) {
-		return nil
+		return sealedTailState{}, nil
 	}
 	if info.evictFailed || info.newer {
-		return errors.New("session retention is deferred")
+		return sealedTailState{}, errors.New("session retention is deferred")
 	}
 	if info.session == "" {
 		if err := s.resolveRetentionSession(info); err != nil {
 			info.evictFailed = true
-			return err
+			return sealedTailState{}, err
 		}
 		alive = s.alive(info)
 		dormant = s.dormant(info, alive)
 		if alive && !dormant {
-			return nil
+			return sealedTailState{}, nil
 		}
 	}
 	if err := s.freezeRingReadable(info); err != nil {
 		info.evictFailed = true
-		return err
+		return sealedTailState{}, err
 	}
 	info.mu.Lock()
 	defer info.mu.Unlock()
@@ -45,17 +55,17 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 		r = s.recoverHistoryTail(info, filepath.Join(s.opts.Root, info.dir))
 		if r == nil {
 			info.evictFailed = true
-			return errors.New("cannot recover the closed session tail")
+			return sealedTailState{}, errors.New("cannot recover the closed session tail")
 		}
 		defer r.retire()
 	}
 	if dormant {
 		if err := s.dormantSealCovered(info, r); err != nil {
-			return err
+			return sealedTailState{}, err
 		}
 	}
 	if len(r.segs) == 0 {
-		return nil
+		return sealedTailState{}, nil
 	}
 	// A delayed registry close must not give old data a new retention age.
 	// Loaded tails have no persisted seal yet; their last writer activity is
@@ -67,7 +77,7 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 	}
 	if at.IsZero() {
 		info.evictFailed = true
-		return errors.New("closed session tail has no age evidence")
+		return sealedTailState{}, errors.New("closed session tail has no age evidence")
 	}
 	if dormant {
 		at = s.lastRetentionActivity(info)
@@ -113,14 +123,18 @@ func (s *Store) sealClosedTail(info *sessionInfo) error {
 		}
 		if err != nil {
 			info.evictFailed = true
-			return fmt.Errorf("persist closed session recovery snapshot: %w", err)
+			return sealedTailState{}, fmt.Errorf("persist closed session recovery snapshot: %w", err)
 		}
 		if sealErr != nil {
 			info.evictFailed = true
-			return fmt.Errorf("seal closed session data: %w", sealErr)
+			return sealedTailState{}, fmt.Errorf("seal closed session data: %w", sealErr)
 		}
+	}
+	res := sealedTailState{
+		recovered: cold,
+		rawData:   len(r.segs) > 1 || (len(r.segs) == 1 && r.segs[0].content),
 	}
 	r.close()
 	info.markScanned()
-	return nil
+	return res, nil
 }

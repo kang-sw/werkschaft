@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -174,7 +175,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 		return err
 	}
 	defer closeFile(f)
-	gz, err := openGzip(contextReader{ctx, pageInspectReader{f}})
+	gz, err := openGzip(bufio.NewReaderSize(contextReader{ctx, pageInspectReader{f}}, archiveVerifyBufferBytes))
 	if err != nil {
 		return err
 	}
@@ -258,7 +259,7 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Env
 		if err != nil {
 			return nil, err
 		}
-		gz, e := openGzip(contextReader{ctx, pageDecodeReader{f}})
+		gz, e := openGzip(bufio.NewReaderSize(contextReader{ctx, pageDecodeReader{f}}, archiveVerifyBufferBytes))
 		if e == nil {
 			e = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 				i, ok := wanted[off]

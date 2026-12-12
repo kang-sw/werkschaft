@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,7 @@ func (s *Store) archiveHistory(dir, name string) (*historyEvidence, error) {
 		return nil, err
 	}
 	defer closeFile(f)
-	gz, err := openGzip(recoveryReader{f})
+	gz, err := openGzip(bufio.NewReaderSize(recoveryReader{f}, archiveVerifyBufferBytes))
 	if err != nil {
 		return nil, err
 	}

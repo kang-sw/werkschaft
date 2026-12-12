@@ -189,8 +189,9 @@ func TestSegmentCacheCapsAndLifecycle(t *testing.T) {
 	info := s.sessions["sess"]
 	gen := info.gen.Load()
 
-	// 1) Entry cap (segmentCacheEntries = 128).
-	for i := uint64(1); i <= 140; i++ {
+	// 1) Entry cap (segmentCacheEntries).
+	const segInsertCount = segmentCacheEntries + 12
+	for i := uint64(1); i <= segInsertCount; i++ {
 		key := pageSegmentKey{
 			info: info,
 			id:   segmentIdentity{dir: "sess", seq: i, seal: int64(i)},
@@ -204,7 +205,7 @@ func TestSegmentCacheCapsAndLifecycle(t *testing.T) {
 	if nSegs != segmentCacheEntries {
 		t.Fatalf("segment entries=%d want %d", nSegs, segmentCacheEntries)
 	}
-	for i := uint64(1); i <= 140; i++ {
+	for i := uint64(1); i <= segInsertCount; i++ {
 		key := pageSegmentKey{
 			info: info,
 			id:   segmentIdentity{dir: "sess", seq: i, seal: int64(i)},
@@ -212,7 +213,7 @@ func TestSegmentCacheCapsAndLifecycle(t *testing.T) {
 			size: 1024,
 		}
 		got := s.cachedSegment(key) != nil
-		want := i > 140-segmentCacheEntries
+		want := i > segInsertCount-segmentCacheEntries
 		if got != want {
 			t.Fatalf("seg %d cached=%v want %v", i, got, want)
 		}
