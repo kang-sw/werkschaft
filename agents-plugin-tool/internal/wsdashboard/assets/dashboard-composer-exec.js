@@ -118,13 +118,13 @@
   // Prime the admission token (no command history is restored).
   function cexecPrime() {
     if (!cexecEnabled || cexecToken) return;
-    if (typeof sessionAuxiliaryReady === "function" && !sessionAuxiliaryReady("composer-exec", cexecPrime, false)) return;
+    if (!sessionAuxiliaryReady("composer-exec", cexecPrime, false)) return;
     cexecList(function () {});
   }
   // cexecList reads the daemon's private card list once and keeps its admission
   // token; done gets the list, or null when the read was denied or failed.
   function cexecList(done) {
-    if (typeof sessionAuxiliaryReady === "function") sessionAuxiliaryReady("composer-exec", cexecPrime, true);
+    sessionAuxiliaryReady("composer-exec", cexecPrime, true);
     // A transport failure, and a body that fails to read or parse, both end as
     // null: done always runs (a waiting send clears its busy state and keeps
     // the draft), with this read's own cause (the HTTP status and the server's

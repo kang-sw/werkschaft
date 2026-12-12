@@ -50,9 +50,10 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
     createElement: element, getElementById: id => nodes[id] || null,
     addEventListener(k, fn) { (docListeners[k] ||= []).push(fn); },
   };
-  const liveCards = [], tasks = [];
+  const liveCards = [], tasks = [], idle = [];
   const drain = () => { while (tasks.length) tasks.shift()(); };
   const ctx = {
+    wsSessionAfterPaint: fn => idle.push(fn),
     document, wsT: k => k, setTimeout: fn => { tasks.push(fn); return tasks.length; }, clearTimeout() {},
     location: { protocol: 'http:', host: 'localhost:4242' },
     MutationObserver: class { observe() { observed++; } },
@@ -73,6 +74,8 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
   assert.equal(api.syncCtab, undefined);
   const setup = () => api.setup({ post: (route, body, done) => posts.push({ route, body, done }) });
   setup(); api.mount(element());
+  assert.equal(requests.length, 0, "mount defers its terminal list");
+  idle.shift()();
   assert.equal(requests[0].url, '/s/A/terminals');
   requests[0].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) }); await settle();
   assert.deepEqual(opened, [], 'JSON reconciliation defers terminal opens');
@@ -87,6 +90,10 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
   assert.deepEqual([disposed, socketsClosed, disconnected], [1, 1, 2], 'disposal is idempotent');
   liveCards.length = 0;
   root.setAttribute('data-rid', 'B'); setup(); api.mount(element());
+  assert.equal(requests.length, 2);
+  api.list(() => {}); // explicit opening bypasses idle
+  idle.shift()();
+  assert.equal(requests.length, 3, 'idle shares the in-flight explicit read');
   assert.equal(requests[2].url, '/s/B/terminals');
   requests[1].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) });
   posts[0].done(true, { id: 'late-a' }); await settle();
@@ -101,6 +108,7 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
   assert.equal(winListeners.resize.length, 1);
   api.unmount();
   root.setAttribute('data-rid', 'A'); setup(); api.mount(element());
+  idle.shift()();
   assert.equal(requests[3].url, '/s/A/terminals');
   requests[3].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) }); await settle(); drain();
   assert.deepEqual(opened, ['ta', 'tb', 'ta']);

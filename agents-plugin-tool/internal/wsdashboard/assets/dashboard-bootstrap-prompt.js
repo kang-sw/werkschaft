@@ -83,7 +83,7 @@
   var bpFreshGap = 5000;
   function bpSchedule(fresh) {
     if (fresh === true) bpState.wantFresh = true;
-    if (typeof sessionAuxiliaryReady === "function" && !sessionAuxiliaryReady("bootstrap", function () { bpSchedule(); }, !!bpState.card)) return;
+    if (!sessionAuxiliaryReady("bootstrap", function () { bpSchedule(); }, !!bpState.card)) return;
     clearTimeout(bpState.timer);
     var wait = 400;
     if (bpState.wantFresh) wait = Math.max(wait, bpState.lastFresh + bpFreshGap - Date.now());

@@ -11,7 +11,7 @@ function fixture() {
  requestAnimationFrame(fn){frames.push(fn);return frames.length},cancelAnimationFrame(){},
  requestIdleCallback(fn,opts){assert.equal(opts.timeout,200);idle.push(fn);return idle.length},cancelIdleCallback(){}});
  vm.runInContext(read('dashboard-session-scope'),c);
- return {c,settle(){while(frames.length)frames.shift()();while(idle.length){idle.shift()();while(frames.length)frames.shift()()}},reset(){vm.runInContext('sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks)',c)}};
+ return {c,timers,settle(){while(frames.length)frames.shift()();while(idle.length){idle.shift()();while(frames.length)frames.shift()()}},reset(){vm.runInContext('sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks)',c)}};
 }
 for (const [key,file] of [['tracker','dashboard-tracker-palette'],['bootstrap','dashboard-bootstrap-prompt'],['composer-exec','dashboard-composer-exec'],['user-commands','dashboard-composer-ucmd'],['background-exec','dashboard-bg-exec-monitor']]) {
  test(key+': boot/idle/open/reset admission',()=>{
@@ -28,7 +28,7 @@ for (const [key,file] of [['tracker','dashboard-tracker-palette'],['bootstrap','
 function functionSource(file,name,next) {const s=read(file);return s.slice(s.indexOf('  function '+name+'('),s.indexOf('  function '+next+'('));}
 test('commands: production fetch is deferred, opening immediate, old response discarded',async()=>{
  const f=fixture();const pending=[];let applied=0;
- Object.assign(f.c,{rid:'one',ucmdEnabled:true,ucmdFetching:false,ucmdDirty:false,ucmdOpen:false,ucmdGen:0,
+ Object.assign(f.c,{rid:'one',ucmdEnabled:true,ucmdFetching:false,ucmdDirty:false,ucmdOpen:false,ucmdGen:0,ucmdLoadedGen:-1,
  fetch(){return new Promise(resolve=>pending.push(resolve))},ucmdApply(){applied++}});
  vm.runInContext(functionSource('dashboard-composer-ucmd','ucmdFetch','ucmdWake'),f.c);
  f.c.ucmdFetch();assert.equal(pending.length,0);
@@ -71,7 +71,7 @@ test('terminal restoration and closed dock fetch retain ownership guards',()=>{
  assert.match(term,/epoch === sessionEpoch && !auxiliaryListRead/);
  assert.match(term,/if \(!current\(\)\) return;\s+auxiliaryListRead = true/);
  const closed=read('dashboard-board-mount');
- assert.match(closed,/sessionCurrent\(\) : function/);
+ assert.match(closed,/var current = sessionCurrent\(\)/);
  assert.match(closed,/if \(current\(\)\) done\(frag/);
 });
 test('background jobs: production fetch boot/open/idle and stale response',async()=>{
@@ -94,4 +94,19 @@ test('bootstrap: actual response discarded after session reset',async()=>{
  vm.runInContext(functionSource('dashboard-bootstrap-prompt','bpFetch','bpCheck'),f.c);
  f.c.bpFetch(false,()=>applied++);f.reset();pending.shift()({ok:true,json:async()=>({show:true})});
  for(let i=0;i<8;i++)await Promise.resolve();assert.equal(applied,0);
+});
+test('bootstrap production schedule/check: boot, idle, open and stale response',async()=>{
+ const f=fixture(),pending=[];let shown=0;
+ Object.assign(f.c,{rid:'one',hostedPage:true,bpFreshGap:0,bpState:{busy:false,card:null,lastFresh:0},bpCurrent:()=>f.c.sessionCurrent(),
+ bpMuted:()=>false,bpRemove(){},bpShow(){shown++},fetch:()=>new Promise(resolve=>pending.push(resolve))});
+ f.c.window.fetch=f.c.fetch;
+ for(const [a,b] of [['bpFetch','bpCheck'],['bpCheck','bpSchedule'],['bpSchedule','bpWatch']])
+ vm.runInContext(functionSource('dashboard-bootstrap-prompt',a,b),f.c);
+ const timers=()=>{while(f.timers.length)f.timers.shift()()};
+ f.c.bpSchedule();timers();assert.equal(pending.length,0);f.settle();timers();assert.equal(pending.length,1);
+ f.reset();f.c.bpState={busy:false,card:null,lastFresh:0};
+ pending.shift()({ok:true,json:async()=>({show:true})});for(let i=0;i<8;i++)await Promise.resolve();assert.equal(shown,0);
+ f.c.bpSchedule();f.c.bpState.card={};f.c.bpSchedule();timers();assert.equal(pending.length,1);
+ f.settle();timers();assert.equal(pending.length,1);
+ pending.shift()({ok:true,json:async()=>({show:true})});for(let i=0;i<8;i++)await Promise.resolve();assert.equal(shown,1);
 });

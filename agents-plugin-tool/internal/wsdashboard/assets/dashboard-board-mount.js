@@ -353,7 +353,7 @@
         },
         closed: function (from, done) {
           if (!window.fetch) { done(null); return; }
-          var current = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
+          var current = sessionCurrent();
           fetch("/s/" + rid + "/closed?from=" + from, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
             return r.json();
