@@ -1,0 +1,128 @@
+package wsdashboard
+
+import (
+	"fmt"
+	"reflect"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
+
+// sessionSwitchReadSource mirrors sse.go sessionPageSourceModeFor's render body
+// with fresh=true and boardJSON=false. Keep its fresh-render fallback in sync.
+func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, timing *ServerTiming) pageSource {
+	pages := d.pagesIn(lang)
+	pages.freshSnapshots = true
+	pages.boardJSON = false
+	pages.timing = timing
+	return pageSource{
+		timing: timing,
+		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: false},
+		render: func(previous *liveRender) pageRender {
+			snap := captured
+			if snap == nil {
+				snap = wsdevassets.Current()
+			}
+			view, inputs, reads, ok, err := pages.readSessionWith(replyID, nil, true, true)
+			if err != nil || !ok {
+				return pageRender{deps: []string{replyID}, err: err}
+			}
+			view.Lang, view.Theme = lang, theme
+			view.Git = d.git.badge(view.Project)
+			if previous != nil && inputs.equal(previous.prev.inputs) && switchReadsEqual(view, reads, previous.prev) {
+				return previous.prev
+			}
+			d.stats.SessionRenders.Add(1)
+			// Each looked-up session's live-only token beside its own: a
+			// hosted session's snapshot hand-off wakes the pages that show it
+			// without a store re-read (live_hosted.go).
+			deps := make([]string, 0, 2*len(inputs.ids)+2)
+			for _, id := range inputs.ids {
+				deps = append(deps, id, liveDep(id))
+			}
+			deps = append(deps, ringDep(replyID), inboxDep(replyID))
+			for _, id := range inputs.boardAgents {
+				deps = append(deps, id, liveDep(id))
+			}
+			if d.git != nil && view.Project != "" {
+				deps = append(deps, gitDep(view.Project))
+			}
+			pr := pageRender{ok: true, deps: deps, inputs: inputs, reads: reads}
+			pr.view = &view
+			// The snapshot's repo figures come from the session's ws-mcp;
+			// the handle reads again when they changed (follow).
+			if view.Band.Repo != nil {
+				d.git.follow(view.Project, replyID, *view.Band.Repo)
+			}
+			a := assets
+			if a == nil {
+				a, err = loadDashboardAssetsFor(snap)
+			}
+			var regions regionSet
+			var board *boardTopics
+			if err == nil {
+				regions, board, err = renderSessionRegionsWithAssets(a, view, d.entries, timing)
+			}
+			if err != nil {
+				recordLiveBuildError(snap, err)
+				pr.assetErr = err
+				fmt.Fprintf(d.log, "dashboard: render session %s: %v\n", replyID, err)
+				return pr
+			}
+			pr.regions = regions
+			started := timing.Start()
+			pr.tree = splitTreeRows(string(regions[regionTree].HTML))
+			pr.entries = splitEntryRows(string(regions[regionEntries].HTML))
+			pr.panels = splitPanelRows(string(regions[regionPanels].HTML))
+			pr.boardJSON = view.BoardProjection
+			pr.board = board
+			if pr.board == nil && pr.boardJSON == nil {
+				pr.board = splitBoardTopics(string(regions[regionBoard].HTML))
+			}
+			timing.End("split", started, "")
+			return pr
+		},
+		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStamp(replyID, in) },
+	}
+}
+
+// switchReadsEqual compares the complete fresh inputs, excluding only the
+// BoardUnits theme cache: its immutable source regions determine its output.
+// PageContent's resolver interfaces/functions and BoardProjection can hide
+// lazy state not identified by these inputs. Refuse reuse when present rather
+// than treating function identity or a projection revision as semantic equality.
+// Production sessions without a board have none of these opaque fields.
+func switchReadsEqual(view SessionView, reads *sessionReads, prev pageRender) bool {
+	old, ok := prev.reads.(*sessionReads)
+	if !ok || old == nil || reads == nil || prev.view == nil {
+		return false
+	}
+	opaque := func(r *sessionReads) bool {
+		return r.page.BoardTargets != nil || r.page.ResolveReferences != nil || r.page.SystemEntries != nil || r.page.BoardProjection != nil
+	}
+	if opaque(reads) || opaque(old) || view.BoardProjection != nil || prev.view.BoardProjection != nil {
+		return false
+	}
+	// Source regions are immutable; never inspect the concurrently populated cache.
+	unitsEqual := func(a, b *BoardUnits) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return reflect.DeepEqual(a.regions, b.regions)
+	}
+	if !unitsEqual(view.BoardUnits, prev.view.BoardUnits) || !unitsEqual(reads.page.BoardUnits, old.page.BoardUnits) {
+		return false
+	}
+	v, before := view, *prev.view
+	v.BoardUnits, before.BoardUnits = nil, nil
+	// conversation() installs replyMarkdown's closure on every fresh build.
+	// With lazy reference resolvers excluded above, its captures are exactly
+	// Project, ReplyID and page.References, all compared below. Function identity
+	// changes on every read; only presence is meaningful here.
+	if (v.Conversation.markdown == nil) != (before.Conversation.markdown == nil) {
+		return false
+	}
+	v.Conversation.markdown, before.Conversation.markdown = nil, nil
+	r, prior := *reads, *old
+	r.page.BoardUnits, prior.page.BoardUnits = nil, nil
+	return reflect.DeepEqual(v, before) && reflect.DeepEqual(r, prior)
+}

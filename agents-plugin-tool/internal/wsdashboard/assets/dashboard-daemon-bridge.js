@@ -80,6 +80,19 @@
     return false;
   }
 
+  // Share the dashboard's redaction rules without exposing bridge operations.
+  function dcCollectCamera(mod, target, guards) {
+    var active = shOn && shOn.el;
+    return mod.collectFrozenDOM(target, Object.assign({}, guards, {
+      activeFrame: active,
+      exclude: function (el) {
+        return dcIsExcluded(el) || (guards.exclude && guards.exclude(el)) ||
+          (el.matches("iframe.sframe") && el !== active);
+      },
+      visible: dcIsVisible, sensitiveInput: dcIsSensitiveInput, redact: dcRedactText
+    }));
+  }
+
   function dcSemanticRole(el) {
     var explicit = (el.getAttribute("role") || "").trim().toLowerCase();
     if (explicit) return explicit;

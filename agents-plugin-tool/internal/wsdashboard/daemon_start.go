@@ -237,6 +237,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		holders:                    opts.Holders,
 		boardAuditBackend:          opts.BoardAudit,
 		ephemeralCalls:             opts.EphemeralCalls,
+		claudeImport:               opts.ClaudeImport,
 		accountChangedHook:         opts.AccountChanged,
 		hireNow:                    opts.hireNow,
 		auth:                       localhostAuth{now: opts.authNow},
@@ -268,6 +269,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 			fmt.Fprintf(logw, "dashboard: load account slots: %v\n", err)
 		}
 		d.accountSlots.SetOnChange(d.accountChanged)
+	}
+	if err := d.initClaudeImport(); err != nil {
+		_ = listener.Close()
+		return nil, err
 	}
 	weatherOptions := wsweather.ServiceOptions{}
 	if opts.WeatherOptions != nil {

@@ -81,6 +81,29 @@
   }
 
 
+  // A hidden auxiliary read is admitted once idle, or immediately on open.
+  // The queued retry re-enters its surface's normal in-flight dedupe path.
+  var auxiliaryReady = Object.create(null), auxiliaryQueued = Object.create(null);
+  function sessionAuxiliaryReady(key, retry, immediate) {
+    if (immediate) auxiliaryReady[key] = true;
+    if (auxiliaryReady[key]) return true;
+    if (!auxiliaryQueued[key]) {
+      auxiliaryQueued[key] = true;
+      sessionAfterPaint(function () {
+        auxiliaryQueued[key] = false;
+        if (auxiliaryReady[key]) return;
+        auxiliaryReady[key] = true;
+        retry();
+      });
+    }
+    return false;
+  }
+  onSessionReset(function () {
+    auxiliaryReady = Object.create(null); auxiliaryQueued = Object.create(null);
+  });
+  // Standalone card and companion bundles share the session's cancellable queue.
+  window.wsSessionAfterPaint = sessionAfterPaint;
+
   var afterPaintWork = [], afterPaintScheduled = false, afterPaintGeneration = 0, afterPaintObserver = null;
   function afterPaintPaused() {
     return (typeof pageHidden === "function" ? pageHidden() : !!doc.hidden) ||

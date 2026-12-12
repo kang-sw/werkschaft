@@ -241,27 +241,35 @@ function createEnv() {
 
   // Fake IndexedDB backed by a plain Map so drafts & outbox blobs round-trip in memory.
   const idbData = new Map();
-  const fakeDB = {
+  function fakeDatabase(data) {
+    const tables = new Map([["drafts", data], ["sessions", new Map()]]);
+    return {
     createObjectStore() {},
     transaction(_storeName, _mode) {
       const tx = {
         oncomplete: null,
         onabort: null,
         error: null,
-        objectStore() {
+        objectStore(name = "drafts") {
+          const store = tables.get(name);
           return {
             get(key) {
-              const r = { result: idbData.has(key) ? idbData.get(key) : undefined, onsuccess: null };
+              const r = { result: store.has(key) ? store.get(key) : undefined, onsuccess: null };
               queueMicrotask(() => {
                 if (r.onsuccess) r.onsuccess();
                 if (tx.oncomplete) tx.oncomplete();
               });
               return r;
             },
-            put(val, key) { idbData.set(key, val); },
-            delete(key) { idbData.delete(key); },
+            put(val, key) { store.set(key, val); },
+            delete(key) { store.delete(key); },
+            getAll() {
+              const r = { result: Array.from(store.values()), onsuccess: null };
+              queueMicrotask(() => { if (r.onsuccess) r.onsuccess(); });
+              return r;
+            },
             getAllKeys() {
-              const r = { result: Array.from(idbData.keys()), onsuccess: null };
+              const r = { result: Array.from(store.keys()), onsuccess: null };
               queueMicrotask(() => { if (r.onsuccess) r.onsuccess(); });
               return r;
             },
@@ -271,16 +279,21 @@ function createEnv() {
       return tx;
     },
   };
+  }
+  const fakeDB = fakeDatabase(idbData);
+  const namedDBs = new Map([["ws.dashboard.recovery", fakeDB]]);
   const fakeIndexedDB = {
     _data: idbData,
-    open(_name, _ver) {
-      const req = { result: fakeDB, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+    open(name, _ver) {
+      // Separate database names must never expose ordinary rows as captures.
+      if (!namedDBs.has(name)) namedDBs.set(name, fakeDatabase(new Map()));
+      const req = { result: namedDBs.get(name), onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
       queueMicrotask(() => { if (req.onsuccess) req.onsuccess(); });
       return req;
     },
   };
 
-  return { doc, root, body, register, FakeEvent, fakeIndexedDB, fakeDB, idbData };
+  return { doc, root, body, register, FakeEvent, FakeNode, fakeIndexedDB, fakeDB, idbData };
 }
 
 function buildFullFixture(opts) {
@@ -365,6 +378,7 @@ function buildFullFixture(opts) {
     window: windowObj,
     composerComputerUseIntercept: () => false,
     document: doc,
+    Element: env.FakeNode,
     doc,
     root,
     $: id => doc.getElementById(id),
@@ -397,12 +411,16 @@ function buildFullFixture(opts) {
     boardIncarnation: '2026-01-01T00:00:00Z',
     openState: {},
     railStore,
+    protectedCancelPayload: payload => ctx.hasWindowCapture(payload) || !!(payload && payload.windowCaptureCancelGroup),
+    pendingCancelRestores: new Map(),
+    cancelOriginals: () => [],
     draftCancelReceipts: [],
     cancelRestoreBooted: true,
     assetsSkewed: false,
     Event: FakeEvent,
     Blob,
     TextEncoder,
+    structuredClone,
     TextDecoder,
     Uint8Array,
     Buffer,

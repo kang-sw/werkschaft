@@ -461,8 +461,8 @@ func (h *Hosted) owned(owner, id string) (*hostedJob, error) {
 	defer h.mu.Unlock()
 	key := strings.TrimSpace(id)
 	j := h.jobs[key]
-	if j == nil && owner != "" && h.evicted[key] == owner {
-		return nil, fmt.Errorf("%w: %s", ErrExecEvicted, id)
+	if j == nil && owner != "" && h.evicted[key].owner == owner {
+		return nil, fmt.Errorf("%w: %s (%s)", ErrExecEvicted, id, h.evicted[key].reason)
 	}
 	if j == nil || owner == "" || j.row.Owner != owner {
 		return nil, fmt.Errorf("%w: %s", ErrExecNotFound, id)
@@ -673,7 +673,7 @@ func (h *Hosted) FenceRootAs(root, reason string) (unfence func(), err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if n := h.liveInLocked(forms); n > 0 {
-		return nil, fmt.Errorf("%d exec job(s) still run in it; stop them with exec.stop (exec.list shows them), or let them finish, first", n)
+		return nil, fmt.Errorf("%d exec job(s) still run in it; exec.list and exec.stop must be used in each owning conversation; have each owning conversation stop its jobs (for a child-owned job, ask the child), or let them finish, first", n)
 	}
 	if h.rootFences == nil {
 		h.rootFences = map[string]*rootFence{}

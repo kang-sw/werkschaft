@@ -1,0 +1,303 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func gitOverlay(t *testing.T, f *pageFixture, v viewer, query string) fsGitMarksAnswer {
+	t.Helper()
+	w := serve(f.d, v, http.MethodGet, "/s/livesession/fs/git-marks?"+query, "")
+	var a fsGitMarksAnswer
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &a) != nil {
+		t.Fatalf("overlay: %d %s", w.Code, w.Body)
+	}
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal(w.Header())
+	}
+	return a
+}
+
+func sentinelGit(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Git sentinel requires shell")
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "executed")
+	script := filepath.Join(bin, "git")
+	writeFile(t, script, "#!/bin/sh\nprintf executed >> '"+strings.ReplaceAll(marker, "'", "'\\''")+"'\nexit 1\n")
+	if err := os.Chmod(script, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return marker
+}
+func TestFSGitMarksPendingNoGit(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, lan := fsViewers(t, f)
+	writeFile(t, filepath.Join(f.project, ".git", "config"), "")
+	marker := sentinelGit(t)
+	for _, v := range []viewer{local, lan} {
+		a := boundaryList(t, f, v, "livesession", "marks=0")
+		if !a.MarksPending {
+			t.Fatal("pending absent")
+		}
+		assertNoListingGit(t, a)
+		found := false
+		for _, e := range a.Entries {
+			if e.Name == ".git" {
+				found = e.Ignored
+			}
+		}
+		if !found {
+			t.Fatal(".git not ignored")
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("git launched: %v", err)
+	}
+}
+
+func setupOverlayRepo(t *testing.T, root string) {
+	t.Helper()
+	gitRun(t, root, "init", "-q")
+	writeFile(t, filepath.Join(root, ".gitignore"), "*.log\n")
+	for _, name := range []string{"modified", "deleted", "nested/tracked", "clean"} {
+		writeFile(t, filepath.Join(root, name), "base\n")
+	}
+	gitRun(t, root, "add", ".")
+	gitRun(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base")
+	writeFile(t, filepath.Join(root, "modified"), "changed\n")
+	writeFile(t, filepath.Join(root, "added"), "added\n")
+	gitRun(t, root, "add", "added")
+	writeFile(t, filepath.Join(root, "untracked"), "new\n")
+	writeFile(t, filepath.Join(root, "ignored.log"), "ignored\n")
+	writeFile(t, filepath.Join(root, "nested/tracked"), "modified\n")
+	if err := os.Remove(filepath.Join(root, "deleted")); err != nil {
+		t.Fatal(err)
+	}
+}
+func mergeOverlay(a fsListAnswer, b fsGitMarksAnswer) ([]fsEntry, bool) {
+	entries := append([]fsEntry(nil), a.Entries...)
+	for i := range entries {
+		m := b.Marks[entries[i].Name]
+		entries[i].Status = m.Status
+		entries[i].Ignored = m.Ignored
+	}
+	entries = append(entries, b.Deleted...)
+	sortEntries(entries)
+	more := a.More || b.More || len(entries) > b.Limit
+	if len(entries) > b.Limit {
+		entries = entries[:b.Limit]
+	}
+	return entries, more
+}
+func TestFSGitMarksParity(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, lan := fsViewers(t, f)
+	setupOverlayRepo(t, f.project)
+	for _, v := range []viewer{local, lan} {
+		for _, query := range []string{"", "dir=nested"} {
+			full := boundaryList(t, f, v, "livesession", query)
+			pending := boundaryList(t, f, v, "livesession", query+"&marks=0")
+			overlay := gitOverlay(t, f, v, query)
+			entries, more := mergeOverlay(pending, overlay)
+			if !overlay.GitAllowed || overlay.Repo != full.Repo || more != full.More || !reflect.DeepEqual(entries, full.Entries) {
+				t.Fatalf("parity %s:\n%+v\n%+v\n%+v", query, full, entries, overlay)
+			}
+		}
+	}
+	// Nonzero values must preserve legacy JSON byte for byte.
+	for _, q := range []string{"marks=1", "marks=false", "marks="} {
+		old := serve(f.d, local, "GET", "/s/livesession/fs/list", "")
+		other := serve(f.d, local, "GET", "/s/livesession/fs/list?"+q, "")
+		if old.Body.String() != other.Body.String() {
+			t.Fatalf("legacy bytes changed for %s", q)
+		}
+	}
+	// The same absolute path with another root gets request-relative Dir.
+	a := gitOverlay(t, f, local, "root="+url.QueryEscape(filepath.Join(f.project, "nested")))
+	if a.Dir != "" {
+		t.Fatalf("cached relative dir leaked: %q", a.Dir)
+	}
+}
+
+func TestFSGitMarksAuthorizationBeforeCache(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, lan := fsViewers(t, f)
+	outside := t.TempDir()
+	key := fsGitMarksKey{filepath.Clean(outside), true, false}
+	poison := []byte(`{"dir":"","gitAllowed":true,"repo":true,"marks":{"secret":{"st":"M"}},"deleted":[],"limit":2000}`)
+	if _, err := f.d.fsGitMarks.get(context.Background(), key, func() ([]byte, bool, error) { return poison, true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	marker := sentinelGit(t)
+	a := gitOverlay(t, f, local, "root="+url.QueryEscape(outside))
+	if a.GitAllowed || a.Repo || len(a.Marks) != 0 || a.Marks == nil || a.Deleted == nil {
+		t.Fatalf("authorization leaked cache: %+v", a)
+	}
+	w := serve(f.d, lan, "GET", "/s/livesession/fs/git-marks?root="+url.QueryEscape(outside), "")
+	if w.Code != 404 {
+		t.Fatalf("LAN foreign root: %d", w.Code)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("unauthorized git: %v", err)
+	}
+}
+
+func TestFSGitMarksCap(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, _ := fsViewers(t, f)
+	gitRun(t, f.project, "init", "-q")
+	// Tracked deleted entries sort before enough live entries to cross the cap.
+	for i := 0; i < fsListMax+10; i++ {
+		writeFile(t, filepath.Join(f.project, fmt.Sprintf("a%04d", i)), "a")
+	}
+	gitRun(t, f.project, "add", ".")
+	gitRun(t, f.project, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base")
+	for i := 0; i < fsListMax+10; i++ {
+		if err := os.Remove(filepath.Join(f.project, fmt.Sprintf("a%04d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < fsListMax+10; i++ {
+		writeFile(t, filepath.Join(f.project, fmt.Sprintf("z%04d", i)), "z")
+	}
+	full := boundaryList(t, f, local, "livesession", "")
+	pending := boundaryList(t, f, local, "livesession", "marks=0")
+	overlay := gitOverlay(t, f, local, "")
+	entries, more := mergeOverlay(pending, overlay)
+	if !more || !overlay.More || len(overlay.Deleted) > fsListMax || !reflect.DeepEqual(entries, full.Entries) || more != full.More {
+		t.Fatalf("cap merge: entries=%d full=%d deleted=%d more=%v/%v", len(entries), len(full.Entries), len(overlay.Deleted), more, full.More)
+	}
+}
+
+func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
+	now := time.Unix(100, 0)
+	c := fsGitMarksCache{now: func() time.Time { return now }}
+	var calls int
+	load := func(repo bool) func() ([]byte, bool, error) {
+		return func() ([]byte, bool, error) { calls++; return []byte("value"), repo, nil }
+	}
+	get := func(key string, repo bool) {
+		t.Helper()
+		if _, err := c.get(context.Background(), fsGitMarksKey{full: key}, load(repo)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get("repo", true)
+	get("repo", true)
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	now = now.Add(2 * time.Second)
+	get("repo", true)
+	if calls != 1 {
+		t.Fatal("repo TTL too short")
+	}
+	now = now.Add(time.Second)
+	get("repo", true)
+	if calls != 2 {
+		t.Fatal("repo did not expire")
+	}
+	get("negative", false)
+	now = now.Add(time.Second)
+	get("negative", false)
+	if calls != 4 {
+		t.Fatal("negative did not expire")
+	}
+	for i := 0; i < fsGitMarksMaxEntries+1; i++ {
+		get(fmt.Sprint(i), true)
+	}
+	if len(c.entries) != fsGitMarksMaxEntries || c.bytes > fsGitMarksMaxBytes {
+		t.Fatal("entry bound")
+	}
+	// Touch oldest, then insert: the next oldest must be evicted.
+	get("1", true)
+	get("new", true)
+	if c.entries[fsGitMarksKey{full: "1"}] == nil || c.entries[fsGitMarksKey{full: "2"}] != nil {
+		t.Fatal("LRU order")
+	}
+	c.invalidateAll()
+	for i := 0; i < 5; i++ {
+		key := fsGitMarksKey{full: fmt.Sprint(i)}
+		_, err := c.get(context.Background(), key, func() ([]byte, bool, error) { return make([]byte, 1<<20), true, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.bytes != fsGitMarksMaxBytes || len(c.entries) != 4 {
+		t.Fatalf("byte bound %d %d", c.bytes, len(c.entries))
+	}
+	c.invalidateAll()
+	_, err := c.get(context.Background(), fsGitMarksKey{}, func() ([]byte, bool, error) { return make([]byte, fsGitMarksMaxBytes+1), true, nil })
+	if err != nil || c.bytes != 0 || len(c.entries) != 0 {
+		t.Fatal("oversized cached")
+	}
+}
+
+func TestFSGitMarksCacheSingleflight(t *testing.T) {
+	var c fsGitMarksCache
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	var wg sync.WaitGroup
+	t.Cleanup(func() { unblock(); wg.Wait() })
+	load := func() ([]byte, bool, error) { calls.Add(1); close(entered); <-release; return []byte("ok"), true, nil }
+	key := fsGitMarksKey{full: "one"}
+	wg.Add(1)
+	go func() { defer wg.Done(); _, _ = c.get(context.Background(), key, load) }()
+	wstestutil.WaitSignal(t, "loader entered", entered)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = c.get(context.Background(), key, load) }()
+	}
+	wstestutil.Wait(t, "followers joined", func() (bool, string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		n := c.flights[key].waiters
+		return n == 8, fmt.Sprint(n)
+	})
+	unblock()
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatal(calls.Load())
+	}
+}
+
+func TestFSGitMarksWriteInvalidation(t *testing.T) {
+	w := newWriteRig(t)
+	writeFile(t, w.path("source"), "base")
+	key := fsGitMarksKey{full: w.f.project}
+	prime := func() {
+		t.Helper()
+		_, err := w.f.d.fsGitMarks.get(context.Background(), key, func() ([]byte, bool, error) { return []byte("old"), true, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	prime()
+	w.ok("copy", writeBody("", "", "source"))
+	w.f.d.fsGitMarks.mu.Lock()
+	n := len(w.f.d.fsGitMarks.entries)
+	w.f.d.fsGitMarks.mu.Unlock()
+	if n != 0 {
+		t.Fatal("write retained stale overlay")
+	}
+}

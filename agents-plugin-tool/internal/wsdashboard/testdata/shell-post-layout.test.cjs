@@ -8,7 +8,7 @@ const init = source.match(/\n  function shFrameInit\(\) \{[\s\S]*?\n  \}\n  \/\/
 const c = vm.createContext({console});
 vm.runInContext(`
 var reads = [], writes = [], posts = [], frames = new Map(), seq = 0, observers = [], listeners = {}, attrs = {};
-var menus = [], dialogs = [], overlays = [], overlaySelectors = [], toastNodes = [], scenery = [], shHidden = false, shTrackerRev = null;
+var backdrops = [], menus = [], dialogs = [], overlays = [], overlaySelectors = [], toastNodes = [], scenery = [], shHidden = false, shTrackerRev = null;
 var toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }};
 var header = {innerHTML: "head", offsetHeight: 40};
 Object.defineProperty(header, "offsetHeight", {get: function () { reads.push("height"); return 40; }});
@@ -31,11 +31,12 @@ var location = {origin: "http://localhost", hash: ""}, history = {};
 function region() { return header; }
 function $() { return null; }
 function q(sel) {
+  if (sel === ".ssu-back") return backdrops;
   if (sel === "dialog[open]") return dialogs;
-  if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return menus;
+  if (sel === ".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])") return menus;
   if (sel === ".gal-plus[data-scenery]") return scenery;
   overlaySelectors.push(sel);
-  return overlays;
+  return sel.includes(".ssu-back.open") ? overlays.concat(backdrops.filter(el => el.classList.contains("open"))) : overlays;
 }
 function shPost(kind, m) { posts.push([kind, m]); }
 ` + init + '\nshFrameInit(); flush();', c);
@@ -235,4 +236,57 @@ for (const mode of ['absent', false, true]) {
   }
 }
 
-console.log('shell post layout: cached header, closed-overlay fast path, frame coalescing and open/close geometry passed');
+// Route class mutations through the registered filters, including any
+// subtree watches. A second open reuses the same node without appending it.
+{
+  const body = c.doc.body;
+  const row = {nodeType: 1, parentNode: body, matches: () => false};
+  const classes = new Set(['ssu-back']);
+  const back = {
+    nodeType: 1, parentNode: body, matches: s => s === '.ssu-back',
+    classList: {contains: name => classes.has(name)},
+    getClientRects() { c.reads.push('backdrop'); return [{}]; },
+  };
+  const child = {parentNode: back};
+  function changeClass(target) {
+    for (const observer of c.observers) {
+      if (observer.nodes.some(([node, opts]) => {
+        if (!opts.attributes || (opts.attributeFilter && !opts.attributeFilter.includes('class'))) return false;
+        for (let el = target; el; el = opts.subtree && el.parentNode) if (el === node) return true;
+        return false;
+      })) observer.fn([{type: 'attributes', target, attributeName: 'class'}]);
+    }
+  }
+  c.backdrops.push(back);
+  bodyChildObserver.fn([{addedNodes: [row, back], removedNodes: []}]);
+  run('flush(); posts = []; reads = []; overlaySelectors = [];');
+  function churn() {
+    for (let i = 0; i < 50; i++) {
+      changeClass(row);
+      changeClass(child);
+      if (i % 2) classes.delete('unrelated');
+      else classes.add('unrelated');
+      changeClass(back);
+    }
+    assert.equal(c.frames.size, 0, 'unrelated classes schedule no layout');
+    run('flush();');
+    assert.equal(c.overlaySelectors.length, 0, 'no dim query');
+    assert.equal(c.reads.length, 0, 'no geometry or style reads');
+    assert.equal(c.posts.length, 0, 'no shell messages');
+  }
+  churn();
+  for (const open of [true, false, true, false]) {
+    if (open) classes.add('open');
+    else classes.delete('open');
+    changeClass(back);
+    changeClass(back);
+    assert.equal(c.frames.size, 1, 'backdrop changes coalesce');
+    run('flush();');
+    assert.deepEqual(Array.from(c.posts, ([kind, data]) => [kind, data.dim]), [['layout', open ? .5 : 0]]);
+    assert.deepEqual(Array.from(c.reads), open ? ['backdrop', 'style'] : [], 'only an open backdrop needs measurement');
+    run('posts = []; reads = []; overlaySelectors = [];');
+    churn();
+  }
+}
+
+console.log('shell post layout: cached header, closed-overlay fast path, frame coalescing, telemetry and unrelated class churn passed');

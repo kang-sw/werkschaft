@@ -6,16 +6,13 @@
   // ============================================================================
   // messengerEntry is the circular Messenger trigger wherever no docked VRM
   // body is: the whole entry at the messenger level, and the avatar stage's
-  // fallback while it has no VRM on screen. It rides one of three places:
+  // fallback while it has no VRM on screen. It rides one of two visible places:
   //   rail  - inside #rail-companion-slot as a ~58px footer (the rail stands
   //           docked: from 1600px expanded, or on Home at every width), with a
-  //           hover-revealed settings gear beside the icon;
-  //   float - fixed bottom-left above #shell-bottom (a collapsed rail at any
-  //           desktop width, or 1100-1599px where the rail is a drawer);
-  //   top   - fixed top-right under the topbar below 1100px, clear of the
-  //           rail hamburger and the full-width composer.
-  // The place is derived from root attributes and two media queries only, so a
-  // refresh reads no layout; DOM writes happen only on change.
+  //           hover-revealed settings gear and remote control beside the icon;
+  //   float - draggable 44x44 circular launcher (badge only; auxiliary controls
+  //           hidden) anchored from measured visible layout coordinates, with
+  //           separate one- and two-column positions persisted in localStorage.
   //
   // mountMessengerHost is the messenger level's whole frontend: the entry, the
   // WsCompanionMessenger popup and its presence report. It never builds the
@@ -84,7 +81,13 @@
     const signal = o.signal;
     const listen = signal ? { signal } : undefined;
     const wideMq = mq(win, "(min-width: 1600px)");
+    const L = win.WsCompanionLauncher || null;
+    let storage = null;
+    try { storage = win.localStorage || null; } catch (_) { storage = null; }
     let place = "", open = false, disposed = false, claimed = null;
+    let syncRaf = 0;
+    let watchedFrame = null, watchedInnerDoc = null, frameLoadHandler = null;
+    let innerMO = null, innerRO = null, framesObserver = null, shellRO = null;
 
     const box = doc.createElement("div");
     box.className = "ws-companion-entry";
@@ -106,8 +109,125 @@
     badge.className = "ws-companion-unread";
     badge.hidden = true;
     button.append(chatIcon(doc), tip, badge);
+
+    function clearFrameWatch() {
+      if (watchedFrame && frameLoadHandler) {
+        watchedFrame.removeEventListener?.("load", frameLoadHandler);
+      }
+      watchedFrame = null;
+      watchedInnerDoc = null;
+      frameLoadHandler = null;
+      innerMO?.disconnect?.();
+      innerMO = null;
+      innerRO?.disconnect?.();
+      innerRO = null;
+    }
+
+    function observeResize(ro, el) {
+      if (!ro || !el) return;
+      try { ro.observe(el); } catch (_) { /* detached or unsupported */ }
+    }
+
+    function syncFrameWatch(frameEl, innerDoc) {
+      if (disposed) return;
+      if (frameEl === watchedFrame && innerDoc === watchedInnerDoc) return;
+      clearFrameWatch();
+      if (!frameEl) return;
+      watchedFrame = frameEl;
+      watchedInnerDoc = innerDoc || null;
+      frameLoadHandler = () => {
+        watchedInnerDoc = null;
+        scheduleSync();
+      };
+      frameEl.addEventListener?.("load", frameLoadHandler);
+      if (!innerDoc) return;
+      if (typeof MutationObserver === "function") {
+        innerMO = new MutationObserver(scheduleSync);
+        try {
+          if (innerDoc.documentElement) {
+            innerMO.observe(innerDoc.documentElement, { attributes: true, attributeFilter: ["data-convow", "data-file-preview"] });
+          }
+          const grid = innerDoc.getElementById?.("grid");
+          if (grid) {
+            innerMO.observe(grid, { attributes: true, attributeFilter: ["data-layout", "data-tab", "data-has-composer", "class"] });
+          }
+          const badges = innerDoc.querySelector?.(".cbadges");
+          if (badges) {
+            innerMO.observe(badges, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
+          }
+          const steer = innerDoc.getElementById?.("convo-steer-all-btn");
+          if (steer) {
+            innerMO.observe(steer, { attributes: true, attributeFilter: ["hidden", "class"] });
+          }
+        } catch (_) { /* best effort */ }
+      }
+      if (typeof ResizeObserver === "function") {
+        innerRO = new ResizeObserver(scheduleSync);
+        observeResize(innerRO, innerDoc.getElementById?.("grid"));
+        observeResize(innerRO, innerDoc.querySelector?.("#composer, .composer"));
+        observeResize(innerRO, innerDoc.querySelector?.("#bcol, .bcol"));
+        observeResize(innerRO, innerDoc.querySelector?.("#conv-gal, .convo-shell"));
+        observeResize(innerRO, innerDoc.getElementById?.("conv-viewport"));
+        observeResize(innerRO, innerDoc.querySelector?.(".d-board-dial"));
+        observeResize(innerRO, innerDoc.querySelector?.(".board-toolbar"));
+      }
+    }
+
+    function clearFloatStyle() {
+      if (box.style.left) box.style.left = "";
+      if (box.style.top) box.style.top = "";
+      if (box.style.bottom) box.style.bottom = "";
+      delete box.dataset.tipX;
+      delete box.dataset.tipY;
+      delete box.dataset.dragging;
+      root?.removeAttribute?.("data-companion-dragging");
+    }
+
+    const dragController = L && typeof L.createDragController === "function"
+      ? L.createDragController({
+          button,
+          doc,
+          win,
+          storage,
+          isFloating() { return !disposed && place === "float"; },
+          measure() {
+            const m = L.measureShellAndFrame(doc, win);
+            syncFrameWatch(m.frameElement, m.frameDocument);
+            return m;
+          },
+          applyPosition(point, tipAlign) {
+            const left = point.x + "px";
+            const top = point.y + "px";
+            if (box.style.left !== left) box.style.left = left;
+            if (box.style.top !== top) box.style.top = top;
+            if (box.style.bottom !== "auto") box.style.bottom = "auto";
+            if (box.dataset.tipX !== tipAlign.x) box.dataset.tipX = tipAlign.x;
+            if (box.dataset.tipY !== tipAlign.y) box.dataset.tipY = tipAlign.y;
+          },
+          onDragStateChange(dragging) {
+            if (dragging) {
+              box.dataset.dragging = "1";
+              root?.setAttribute?.("data-companion-dragging", "1");
+            } else {
+              delete box.dataset.dragging;
+              root?.removeAttribute?.("data-companion-dragging");
+            }
+          },
+          onReposition() {
+            if (open) win.WsCompanionMessenger?.reposition?.();
+          }
+        })
+      : null;
+
+    button.addEventListener("pointerdown", event => {
+      dragController?.handlePointerDown(event);
+    }, listen);
+    button.addEventListener("keydown", event => {
+      dragController?.handleKeyDown(event);
+    }, listen);
     button.addEventListener("click", event => {
       event.stopPropagation?.();
+      if (dragController?.shouldSuppressClick()) return;
       o.onToggle?.(button);
     }, listen);
 
@@ -141,7 +261,7 @@
       return rail && slot ? { rail, slot } : null;
     }
 
-    // Use the persistent rail column; overlay drawers use the top entry.
+    // Use the persistent rail column; overlay drawers and collapsed rails float.
     function railDocked() {
       if (root?.hasAttribute?.("data-home-rail")) return true;
       const wide = wideMq ? wideMq.matches : (win.innerWidth || 0) >= 1600;
@@ -152,7 +272,7 @@
       if (disposed) return "hidden";
       if (vrmDocked()) return "hidden";
       if (railDocked() && allowDock() && railEls()) return "rail";
-      return "top";
+      return "float";
     }
 
     function claim(els) {
@@ -190,12 +310,23 @@
     function refresh() {
       if (disposed) return;
       const next = want();
+      const changed = next !== place;
+      if (changed && place === "float") {
+        dragController?.cancel(false);
+        clearFrameWatch();
+        clearFloatStyle();
+      }
       if (next === "rail") claim(railEls());
       else release();
-      if (next !== place) {
+      if (changed) {
         place = next;
         box.dataset.place = next;
         o.onPlace?.(next);
+      }
+      if (place === "float") {
+        dragController?.sync(changed);
+      } else {
+        clearFloatStyle();
       }
     }
 
@@ -203,34 +334,68 @@
       refresh();
       if (open) window.WsCompanionMessenger?.reposition?.();
     }
+
+    function scheduleSync() {
+      if (disposed || place !== "float") return;
+      if (typeof requestAnimationFrame !== "function") {
+        dragController?.sync();
+        if (open) window.WsCompanionMessenger?.reposition?.();
+        return;
+      }
+      if (syncRaf) return;
+      syncRaf = requestAnimationFrame(() => {
+        syncRaf = 0;
+        if (disposed || place !== "float") return;
+        dragController?.sync();
+        if (open) window.WsCompanionMessenger?.reposition?.();
+      });
+    }
+
     wideMq?.addEventListener?.("change", onChange, listen);
     // The scenery stage takes or returns the rail slot (see stage-layout).
     win.addEventListener("ws-companion-scenery-dock", onChange, listen);
+    win.addEventListener("resize", scheduleSync, listen);
+    doc.addEventListener?.("ws-shell-route", scheduleSync, listen);
+
     let observer = null;
     if (typeof MutationObserver === "function" && root) {
       observer = new MutationObserver(onChange);
-      observer.observe(root, { attributes: true, attributeFilter: ["data-home-rail", "data-rail-collapsed"] });
+      observer.observe(root, {
+        attributes: true,
+        attributeFilter: ["data-home-rail", "data-rail-collapsed", "data-account-banner", "data-daemon-confirm", "data-dash-banner"]
+      });
+    }
+    const framesEl = typeof doc.getElementById === "function" ? doc.getElementById("frames") : null;
+    if (typeof MutationObserver === "function" && framesEl) {
+      framesObserver = new MutationObserver(scheduleSync);
+      framesObserver.observe(framesEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    }
+    if (typeof ResizeObserver === "function" && typeof doc.querySelector === "function") {
+      shellRO = new ResizeObserver(scheduleSync);
+      for (const sel of [".stage-well-bg", "#shell-bottom", ".dwrap > .top", ".dwrap > .account-banner", ".dwrap > .daemon-confirm-banner", ".dwrap > #dash-banner"]) {
+        observeResize(shellRO, doc.querySelector(sel));
+      }
     }
     syncLabel();
 
-    // placePopup lays the messenger out from the entry's own place: above the
-    // floating icon, or stretched between the top-right icon and the bottom
-    // bar. null leaves the anchor-beside layout (the rail slot, a docked body).
+    // placePopup lays the messenger out in four directions around the floating
+    // launcher; null leaves the beside-anchor layout (rail slot or docked body).
     function placePopup(viewport, size) {
-      if (place !== "float" && place !== "top") return null;
+      if (place !== "float") return null;
       const r = typeof button.getBoundingClientRect === "function" ? button.getBoundingClientRect() : null;
       if (!r || !(r.width > 0)) return null;
+      if (L && typeof L.computeFloatingPopupRect === "function") {
+        return L.computeFloatingPopupRect(r, viewport, size, dragController?.getPopupSafeArea?.() || null);
+      }
       const vw = Math.max(320, Number(viewport?.width) || 1280);
       const vh = Math.max(320, Number(viewport?.height) || 800);
-      if (place === "top") {
-        const top = Math.round(r.bottom + 8);
-        return { left: MARGIN, top, width: Math.round(vw - MARGIN * 2), height: Math.max(240, Math.round(vh - BOTTOM_CLEAR - top)), caretSide: "none", caretBottom: 0 };
-      }
       const width = Math.min(Number(size?.width) || 360, vw - MARGIN * 2);
-      const height = Math.min(Number(size?.height) || 540, Math.max(240, r.top - FLOAT_GAP - MARGIN));
-      const left = Math.min(Math.max(MARGIN, Math.round(r.left + 4)), vw - width - MARGIN);
-      const top = Math.max(MARGIN, Math.round(r.top - FLOAT_GAP - height));
-      return { left: Math.round(left), top, width: Math.round(width), height: Math.round(height), caretSide: "none", caretBottom: 0 };
+      const height = Math.min(Number(size?.height) || 540, Math.max(240, vh - BOTTOM_CLEAR - MARGIN));
+      const left = Math.min(Math.max(MARGIN, Math.round(r.left)), vw - width - MARGIN);
+      const top = r.top - FLOAT_GAP - height >= MARGIN
+        ? Math.round(r.top - FLOAT_GAP - height)
+        : Math.min(vh - BOTTOM_CLEAR - height, Math.round(r.bottom + FLOAT_GAP));
+      return { left: Math.round(left), top: Math.max(MARGIN, top), width: Math.round(width), height: Math.round(height), caretSide: "none", caretBottom: 0 };
     }
 
     return {
@@ -241,6 +406,7 @@
       refresh,
       placePopup,
       place() { return place; },
+      launcherState() { return dragController?.getState?.() || null; },
       contains(target) { return !!target && (target === box || !!box.contains?.(target)); },
       // anchorRect is the slot while the entry rides it (its foot lifted so
       // the popup clears #shell-bottom), else the icon.
@@ -275,8 +441,17 @@
       },
       dispose() {
         if (disposed) return;
+        if (syncRaf && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(syncRaf);
+          syncRaf = 0;
+        }
+        dragController?.dispose();
+        clearFloatStyle();
+        clearFrameWatch();
         remote?.dispose();
         observer?.disconnect();
+        framesObserver?.disconnect();
+        shellRO?.disconnect();
         release();
         disposed = true;
         box.remove();
@@ -288,9 +463,8 @@
     };
   }
 
-  // mountMessengerHost(config, openSettings, onEntryPlace): onEntryPlace
-  // hears the entry's place (the shell insets the session composer while it
-  // floats).
+  // mountMessengerHost(config, openSettings, onEntryPlace) mounts the
+  // Messenger-only host (entry, popup and presence) without the VRM stage.
   function mountMessengerHost(config, openSettings, onEntryPlace) {
     const M = window.WsCompanionMessenger;
     const cancel = new AbortController();

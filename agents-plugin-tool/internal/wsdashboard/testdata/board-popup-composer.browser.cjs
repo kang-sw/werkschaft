@@ -181,6 +181,8 @@ async function verifyVoiceGeometry(page) {
       assert.equal(await page.locator('.bpc-trash').evaluate(e=>getComputedStyle(e).pointerEvents),'none');
       await shot('live-empty');
       await editor.fill('preserved topic draft');
+      // Input presentation is batched onto the next animation frame.
+      await page.waitForFunction(() => document.querySelector('.bpc-pop').getAttribute('data-has-text') === '1');
       assert.equal(await pop.getAttribute('data-has-text'),'1');
       assert.equal(await page.locator('.bpc-trash').evaluate(e=>getComputedStyle(e).pointerEvents),'auto');
       await shot('live-nonempty');

@@ -2,7 +2,7 @@
 
 // Real-layout check of the live call-details graft. A reader scrolled away from
 // the bottom has a tool-call preview open in a running turn above the viewport;
-// turn-rev updates must not move the scroll geometry, and the preview's height
+// tool updates must not move the scroll geometry, and the preview's height
 // must never dip. Disposable page, no network. GRAFT_OFF=1 removes the fix from
 // the loaded source as a negative control (the run must then fail).
 const assert = require("node:assert/strict");
@@ -23,7 +23,7 @@ if (process.env.GRAFT_OFF) {
   conv = conv.replace(/graftLiveCalls\((?:old|null|el)[^)]*\)(?!\s*\{)/g, "({ grafted: 0 })")
     .replace("newTurn.parentNode.replaceChild(oldTurn, newTurn);", "void 0;");
 }
-const source =
+const source = "var auEpoch = 0;" +
   between(audit, "    function auDirectItems(el) {", "\n    function auRenderedOwners(") + "\n" +
   between(audit, "    function auInlineJSON(url) {", "\n    doc.addEventListener(\"ws-approval-rows-changed\"") + "\n" +
   between(conv, "  function entryKeys(box) {", "\n  // gapped reports") +
@@ -67,7 +67,7 @@ const source =
 
       const filler = (i) => `<div class="filler" data-entry="${String(i).padStart(3, "0")}">row ${i}</div>`;
       const li = (id, dur, tool = "Bash") => `<li><details class="au-call-details" data-key="call-${id}"><summary class="conv-row au-row au-done" data-call="${id}"><span class="row-icon au-mk">ok</span><span class="row-content trace-content"><span class="au-tool" title="${tool}">${tool}</span></span><span class="row-time au-right"><span class="au-att" hidden></span><span class="au-dur">${dur}</span><span class="au-tok">+1k</span></span></summary><pre class="au-call-input">ls</pre><div class="conv-audit-items"></div></details></li>`;
-      const turn = (rev, calls) => `<details class="toolsline d-turn" data-conv-turn="1" data-entry="010" data-key="turn-010" data-turn-rev="${rev}"><summary class="conv-row d-turn-sum" data-conv-turn-summary>${rev}</summary><div class="d-turn-drawer"><ol class="au-calls">${calls.join("")}</ol></div></details>`;
+      const turn = (rev, calls) => `<div class="au-tools" data-entry="010" data-key="tools-010" data-test-rev="${rev}"><ol class="au-calls">${calls.join("")}</ol></div>`;
       const src = (html) => { const d = document.createElement("div"); d.innerHTML = html; return d; };
       const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,7 +78,6 @@ const source =
       for (let i = 11; i <= 60; i++) rows += filler(i);
       api.mergeEntries(box, src(rows));
       const turnEl = () => box.querySelector('[data-entry="010"]');
-      turnEl().open = true; // the reader opened the turn drawer
       const details = () => box.querySelector('details[data-key="call-c1"]');
       const original = details();
       original.open = true;
@@ -96,25 +95,22 @@ const source =
       const base = geometry(), samples = [], identity = [];
       const fetchesBefore = fetches.length;
       for (let i = 1; i <= 8; i++) {
-        api.mergeEntries(box, src(turn("r" + i, [li("c1", i + "s")])));
+        api.mergeEntries(box, src(turn("r" + i, [li("c1", i + "s")])), { "010": true });
         samples.push(geometry()); // same task as the merge: nothing laid out in between hides a dip
         await frames();
         samples.push(geometry());
         identity.push(details() === original && original.open && original.querySelector(".conv-audit-items").firstChild === sys && original.hasAttribute("data-au-preview"));
       }
       const beforeSibling = geometry();
-      api.mergeEntries(box, src(turn("r9", [li("c1", "9s"), li("c2", "")])));
+      api.mergeEntries(box, src(turn("r9", [li("c1", "9s"), li("c2", "")])), { "010": true });
       await frames();
       const afterSibling = geometry();
       await sleep(100);
       const fetchDelta = fetches.length - fetchesBefore;
 
       // Direct #r-convlive streaming + r-convlive -> r-entries live-to-completed handoff.
-      const liveHtml = (rev, calls, phase = "replying") => `<div class="conv clive" data-phase="${phase}"><details class="toolsline d-turn live d-turn-live" data-conv-turn="1" data-key="turn-live" data-turn-rev="${rev}"><summary class="conv-row d-turn-sum" data-conv-turn-summary>${rev}</summary><div class="d-turn-drawer"><ol class="au-calls">${calls.join("")}</ol></div></details><div class="filler" style="height:600px">streaming tail</div></div>`;
-      api.mergeEntries(box, src(`<span hidden data-entry="061" data-turn-live-absorbed="1"></span>`));
+      const liveHtml = (rev, calls, phase = "replying") => `<div class="conv clive" data-phase="${phase}"><div class="au-tools" data-key="tools-live" data-test-rev="${rev}"><ol class="au-calls">${calls.join("")}</ol></div><div class="filler" style="height:600px">streaming tail</div></div>`;
       api.swapConvLive(convlive, liveHtml("lr0", [li("clive1", "1s")]));
-      const liveTurnEl = () => convlive.querySelector("details.d-turn-live");
-      liveTurnEl().open = true;
       const liveCallEl = () => convlive.querySelector('details[data-key="call-clive1"]');
       const liveOrig = liveCallEl();
       liveOrig.open = true;
@@ -131,39 +127,25 @@ const source =
         liveSamples.push(liveGeo());
         await frames();
         liveSamples.push(liveGeo());
-        liveIdentity.push(liveCallEl() === liveOrig && liveOrig.open && liveTurnEl().open);
+        liveIdentity.push(liveCallEl() === liveOrig && liveOrig.open);
       }
-      // A finished whiteboard_update folds the running turn; the reader reopens it.
+      // Additional completed calls stay visible without folding the open preview.
+      api.swapConvLive(convlive, liveHtml("lr7", [li("clive1", "7s"), li("wb1", "1s", "mcp__ws__whiteboard_update")]));
       await frames();
-      const keyAfterOpen = "k:turn-live" in openState;
-      // While a parallel tool still executes (data-phase="tool") the fold waits.
-      api.swapConvLive(convlive, liveHtml("lr7", [li("clive1", "7s"), li("wb1", "1s", "mcp__ws__whiteboard_update")], "tool"));
-      await frames();
-      const wbDeferred = liveTurnEl().open;
-      api.swapConvLive(convlive, liveHtml("lr7b", [li("clive1", "7s"), li("wb1", "1s", "mcp__ws__whiteboard_update")], "replying"));
-      await frames();
-      const wbFolded = !liveTurnEl().open;
-      liveTurnEl().open = true;
-      await frames();
-      api.swapConvLive(convlive, liveHtml("lr8", [li("clive1", "8s"), li("wb1", "1s", "mcp__ws__whiteboard_update")], "tool"));
-      await frames();
-      const reopenKept = liveTurnEl().open && liveCallEl() === liveOrig;
-      const liveKeyStored = "k:turn-live" in openState;
-      // Live -> completed handoff into #r-entries.
-      const doneTurnHtml = `<details class="toolsline d-turn" data-conv-turn="1" data-entry="061" data-key="turn-061" data-turn-rev="done"><summary class="conv-row d-turn-sum" data-conv-turn-summary>done</summary><div class="d-turn-drawer"><ol class="au-calls">${li("clive1", "7s")}</ol></div><div class="conv-audit-items"></div></details>`;
+      const auditItems = liveOrig.querySelector(".conv-audit-items");
+      const auditRow = document.createElement("div");
+      auditRow.setAttribute("data-au-row-key", "event:live");
+      auditItems.append(auditRow);
+      // Flush both calls into a RingTools entry followed by a separate footer.
+      const doneTurnHtml = `<div class="au-tools" data-entry="061" data-key="tools-061"><ol class="au-calls">${li("clive1", "7s")}${li("wb1", "1s", "mcp__ws__whiteboard_update")}</ol></div><details class="turnline" data-entry="062" data-key="turn-062" data-conv-turn="1" data-turn-tok="1000"><summary class="conv-row">done</summary><div class="conv-audit-items"></div></details>`;
       api.mergeEntries(box, src(doneTurnHtml));
       api.swapConvLive(convlive, `<div class="conv clive"></div>`);
       await frames();
-      const handedTurn = box.querySelector('details[data-entry="061"]');
-      const handedCall = handedTurn && handedTurn.querySelector('details[data-key="call-clive1"]');
-      const handoffTurnOpen = !!(handedTurn && handedTurn.open), handoffKeyStored = "k:turn-061" in openState;
-      // The reader opens the completed turn: its fold is stored and survives a revision.
-      handedTurn.open = true;
-      await frames();
-      const handoffHeight = handedCall ? Math.round(handedCall.getBoundingClientRect().height) : -1;
-      const clickStored = openState["k:turn-061"] === true;
-      api.mergeEntries(box, src(doneTurnHtml.replace('data-turn-rev="done"', 'data-turn-rev="done2"')));
-      const clickKept = !!box.querySelector('details[data-entry="061"]').open;
+      const handedCall = box.querySelector('[data-entry="061"] details[data-key="call-clive1"]');
+      const handoffHeight = Math.round(handedCall.getBoundingClientRect().height);
+      const handoffAudit = handedCall.querySelector(".conv-audit-items") === auditItems && auditItems.firstChild === auditRow;
+      const duplicateCalls = document.querySelectorAll('details[data-key="call-clive1"]').length;
+      const footerSeparate = !box.querySelector('[data-entry="062"]').contains(handedCall);
       return {
         base, samples, identity, beforeSibling, afterSibling,
         detailsHeight: [beforeSibling[3], afterSibling[3]],
@@ -174,7 +156,7 @@ const source =
         liveCallFetches: fetches.filter((u) => u.includes("/events?call=clive1")).length,
         liveFetchDelta: fetches.length - liveFetchesBefore,
         handoffSameNode: handedCall === liveOrig,
-        handoffTurnOpen, handoffKeyStored, keyAfterOpen, wbDeferred, wbFolded, reopenKept, liveKeyStored, clickStored, clickKept,
+        handoffAudit, duplicateCalls, footerSeparate,
         handoffCallOpen: !!(handedCall && handedCall.open),
         handoffHeight,
       };
@@ -194,15 +176,9 @@ const source =
     assert.equal(result.liveFetchDelta, 0, "convlive streaming performs no refetch");
     assert.equal(result.liveCallFetches, 1, "convlive call fetched once");
     assert.equal(result.handoffSameNode, true, "open call node grafted from r-convlive to r-entries");
-    assert.equal(result.keyAfterOpen, false, "opening the live turn does not store k:turn-live");
-    assert.equal(result.wbDeferred, true, "the fold waits while data-phase is tool");
-    assert.equal(result.wbFolded, true, "a finished whiteboard_update folds the live turn once no tool executes");
-    assert.equal(result.reopenKept, true, "a reopened live turn stays open across refreshes");
-    assert.equal(result.liveKeyStored, false, "k:turn-live is never stored");
-    assert.equal(result.handoffTurnOpen, false, "the completed turn lands folded at handoff");
-    assert.equal(result.handoffKeyStored, false, "handoff stores no fold for the completed turn");
-    assert.equal(result.clickStored, true, "the reader's open of a completed turn is stored");
-    assert.equal(result.clickKept, true, "and survives a turn revision");
+    assert.equal(result.handoffAudit, true, "loaded audit contents survive handoff");
+    assert.equal(result.duplicateCalls, 1, "handoff leaves one call node");
+    assert.equal(result.footerSeparate, true, "footer does not absorb tool calls");
     assert.equal(result.handoffCallOpen, true, "open call details stays open across handoff");
     assert.equal(result.handoffHeight, result.liveBase[2], "call preview height unchanged across handoff");
     console.log("ok " + JSON.stringify({ base: result.base, samples: result.samples.length, fetchDelta: result.fetchDelta, callFetches: result.callFetches, liveSamples: result.liveSamples.length }));

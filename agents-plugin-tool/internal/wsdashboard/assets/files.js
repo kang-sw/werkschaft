@@ -140,6 +140,8 @@
   var el = node, h = options || {}, rid = h.rid || doc.documentElement.getAttribute("data-rid") || "";
   var directoriesOnly = !!h.directoriesOnly, routeBase = h.routeBase || "/s/" + rid + "/", rootPending = false;
   var mkdirAttempt = 0, mkdirBusy = false;
+  var paneVisible = false, overlayUnsupported = false, applyingMarks = false;
+  var marksActive = 0, marksReconcile = false;
   var gen = 0, rootAttempt = 0, previewAttempt = 0, started = false, destroyed = false, listeners = [];
   var lists = {}, open = {}, sel = null, sels = [], anchor = null, cur = null, info = null, rootAbs = "";
   var marquee = null, skipEmptyClick = false;
@@ -458,10 +460,105 @@
     });
   }
   function listDir(dir, root) {
-    return fsGet("list", { dir: dir, root: root === undefined ? rootAbs : root }).then(function (a) {
+    return fsGet("list", { dir: dir, root: root === undefined ? rootAbs : root, marks: "0" }).then(function (a) {
       // The picker never puts files, symlinks or vanished folders into any view.
       return directoriesOnly ? Object.assign({}, a, { entries: (a.entries || []).filter(opens) }) : a;
     });
+  }
+
+  // A listing identity survives navigation but never a root/tab replacement.
+  function reconcileMarks() {
+    if (marksReconcile) return;
+    marksReconcile = true;
+    var schedule = window.requestAnimationFrame || function (fn) { Promise.resolve().then(fn); };
+    schedule(function () {
+      marksReconcile = false;
+      if (destroyed || !paneVisible || !shows(el)) return;
+      applyingMarks = true;
+      try { render(); } finally { applyingMarks = false; }
+    });
+  }
+  function patchMarks(folder, listing) {
+    var entries = Object.create(null);
+    (listing.entries || []).forEach(function (e) { entries[joinRel(folder, e.name)] = e; });
+    [ui.tree, ui.directory].forEach(function (box) {
+      Array.prototype.forEach.call(box.querySelectorAll("[data-path], [data-entry]"), function (row) {
+        var path = row.getAttribute("data-entry") || row.getAttribute("data-path"), e = entries[path];
+        if (!e) return;
+        Array.prototype.forEach.call(row.querySelectorAll(".gmk"), function (m) { m.parentNode.removeChild(m); });
+        row.classList.toggle("ign", !!e.ign);
+        row.classList.toggle("gm", !!e.st);
+        row.removeAttribute("aria-description");
+        paintMarksState(row, listing);
+        if (e.st) {
+          var m = mk("span", e.st === "*" ? "gmk dot" : "gmk", e.st === "*" ? "" : e.st);
+          m.title = stTitle(e.st); row.appendChild(m);
+          row.setAttribute("aria-description", stTitle(e.st));
+        }
+      });
+    });
+  }
+  function hydrateMarks() {
+    if (!paneVisible || !shows(el) || destroyed) return;
+    Object.keys(lists).filter(function (folder) {
+      return folder === dir || folder === "" || open[folder] || (viewMode === "column" && columnDirs().indexOf(folder) >= 0);
+    }).sort(function (a, b) { return a === dir ? -1 : b === dir ? 1 : 0; }).forEach(function (folder) {
+      var listing = lists[folder];
+      if (!listing.marksPending || listing._marksFlight || marksActive >= 3) return;
+      var token = { rid: rid, root: rootAbs, generation: gen };
+      if (overlayUnsupported) { listing.marksState = "unavailable"; return; }
+      listing._marksFlight = token;
+      marksActive++;
+      listing.marksState = "pending";
+      var root = rootAbs, requestedDir = listing.dir == null ? folder : listing.dir;
+      function current() {
+        return !destroyed && paneVisible && shows(el) && lists[folder] === listing &&
+          token.rid === rid && token.root === rootAbs && token.generation === gen;
+      }
+      fsGet("git-marks", { dir: requestedDir, root: root }).then(function (overlay) {
+        if (!current() || overlay.dir !== requestedDir) return;
+        var before = (listing.entries || []).filter(function (e) { return showsEntry(e, view); }).map(function (e) { return e.name; }).join("\0");
+        var oldMore = !!listing.more;
+        var byName = Object.create(null);
+        (listing.entries || []).concat(overlay.deleted || []).forEach(function (entry) {
+          var e = entry, mark = overlay.marks && overlay.marks[e.name];
+          delete e.st; delete e.ign;
+          if (mark) Object.assign(e, mark);
+          if (e.name === ".git") e.ign = true;
+          if (!directoriesOnly || opens(e)) byName[e.name] = e;
+        });
+        var merged = Object.keys(byName).map(function (name) { return byName[name]; });
+        merged.sort(function (a, b) {
+          if (!!a.dir !== !!b.dir) return a.dir ? -1 : 1;
+          var x = a.name.toLowerCase(), y = b.name.toLowerCase();
+          return x < y ? -1 : x > y ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+        });
+        listing.more = !!(listing.more || overlay.more || merged.length > overlay.limit);
+        listing.entries = merged.slice(0, overlay.limit);
+        listing.repo = overlay.repo;
+        listing.marksPending = false;
+        listing.marksState = overlay.gitAllowed ? "ready" : "unavailable";
+        var after = listing.entries.filter(function (e) { return showsEntry(e, view); }).map(function (e) { return e.name; }).join("\0");
+        if ((overlay.deleted || []).length || before !== after || oldMore !== listing.more) reconcileMarks();
+        else patchMarks(folder, listing);
+      }, function (err) {
+        if (err && (err.status === 404 || err.status === 405)) overlayUnsupported = true;
+        if (!current()) return;
+        listing.marksPending = false;
+        listing.marksState = "unavailable";
+        patchMarks(folder, listing);
+      }).then(finish, finish);
+      function finish() {
+        marksActive--;
+        if (listing._marksFlight === token) delete listing._marksFlight;
+        hydrateMarks();
+      }
+    });
+  }
+  function paintMarksState(row, listing) {
+    var state = listing && (listing.marksState || (listing.marksPending ? "pending" : "ready"));
+    row.setAttribute("data-marks", state || "ready");
+    if (state === "pending" || state === "unavailable") row.appendChild(mk("span", "gmk", state === "pending" ? "…" : "—"));
   }
 
   // --- View toggles, per root ------------------------------------------------

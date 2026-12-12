@@ -653,6 +653,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.compactTokens = 0
 	c.compactWindow = 0
 	c.compactPostRotationCheck = false
+	c.compactFloorCheck = compactionFloorOff
 	c.compactPostRotationNoShrink = 0
 	c.compactTurnRotations = 0
 

@@ -121,11 +121,14 @@ class BrowserCards {
    * @param {object} [o.timers] { setTimeout, clearTimeout, now? }
    * @param {Function} [o.now] ms clock; default timers.now or Date.now
    * @param {object} [o.dashboard] the dashboard webContents; default window.webContents
+   * @param {Function} [o.onCameraInput] (dashboard, event, input) for focused live cards
    * @param {Function} [o.dashboardUrl] () => pinned dashboard URL; default dashboard.getURL()
    * @param {Function} [o.contentOffset] () => { x, y } of the dashboard view in the window (DIP)
    */
   constructor(o = {}) {
     this._window = o.window;
+    this._onCameraInput = o.onCameraInput;
+    this._suppressed = false;
     this._View = o.WebContentsView;
     this._sessionApi = o.session;
     this._emitState = typeof o.emitState === 'function' ? o.emitState : () => {};
@@ -195,6 +198,18 @@ class BrowserCards {
   /** Follows the dashboard's zoom factor for later placements (zoom.rs level; 1 = 100%). */
   setZoom(level) {
     this._zoom = Number.isFinite(level) && level > 0 ? level : null;
+  }
+
+  // Keep the dashboard's desired visibility, placements and idle leases live
+  // while the frozen overlay owns input. Include cards opened during review.
+  suppressForCamera(suppress) {
+    this._suppressed = suppress;
+    let hidden = true;
+    for (const [, child] of this._pool.entries()) {
+      this._applyVisibility(child);
+      if (child.shown !== false) hidden = false;
+    }
+    return !suppress || hidden;
   }
 
   /** Menu accelerators target the focused native view, including on macOS. */
@@ -384,7 +399,7 @@ class BrowserCards {
     const want = asked(child);
     if (want) child.idleSince = null;
     else if (child.idleSince === null) child.idleSince = this._now();
-    const change = visibilityChange(child.shown, want);
+    const change = visibilityChange(child.shown, want && !this._suppressed);
     if (change === null) return null;
     try {
       child.view.setVisible(change);
@@ -402,6 +417,9 @@ class BrowserCards {
     const wc = child.wc;
     require('./companion-shortcut.cjs').attachCompanionShortcut(wc, this._dashboard);
     const live = () => this._pool.peek(child.id) === child;
+    if (this._onCameraInput) wc.on('before-input-event', (event, input) => {
+      if (live() && child.shown && wc.isFocused()) this._onCameraInput(this._dashboard, event, input);
+    });
     // A popup is never a window: an allowed one loads in the card.
     wc.setWindowOpenHandler((details) => {
       try {

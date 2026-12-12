@@ -482,7 +482,7 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderHostedRestoreBundle: %v", err)
 	}
-	for _, want := range []string{"### agenda: merge_me", `"added": "ok"`, "### agenda: replace_me", "### agenda: created"} {
+	for _, want := range []string{"### agenda: merge_me", `"added":"ok"`, "### agenda: replace_me", "### agenda: created"} {
 		if !strings.Contains(bundle, want) {
 			t.Fatalf("restore bundle missing %q:\n%s", want, bundle)
 		}

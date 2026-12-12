@@ -760,7 +760,7 @@ func (c *conv) kickInput() {
 	}
 	if !durable && cmd != nil && cmd.Name == "compact" {
 		c.refreshCompaction()
-		if c.wsManagedLeadCompaction() {
+		if c.wsManagedCompaction() {
 			c.update(func(rec *Record) {
 				rec.Queued = rest
 				rec.Drained, rec.Voided = c.drained, c.voided
@@ -769,7 +769,11 @@ func (c *conv) kickInput() {
 				c.checkedOrphanClaims = true
 			}
 			if c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactStage1Active {
-				c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
+				if c.wsManagedWorkerCompaction() {
+					c.compactPending = &compactRequest{resume: false, rotate: true, triggerPath: "manual"}
+				} else {
+					c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
+				}
 				c.publishCompaction(false)
 			}
 			if !c.compactIdle() {
@@ -826,6 +830,8 @@ func (c *conv) kickInput() {
 	sentAt := c.r.opts.Now()
 	startedAt := sentAt.UnixMilli()
 	heldAgy := c.r.heldInternalWorker(c.record())
+	// Capture before AgY acceptance consumes Reports and clears HeldTurn.
+	collectionHolds := c.continuingCollectionTurn() && c.holdsReport()
 
 	if !durable && len(recs) > 0 {
 		// Keep drained input recoverable until the send succeeds.
@@ -935,7 +941,7 @@ func (c *conv) kickInput() {
 			// turn; the record never keeps both.
 			rec.HeldTurn = nil
 		}
-		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() {
+		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() && !collectionHolds {
 			// A worker that still owns a live exec job keeps holding (below).
 			// The reports open the held turn's successor, so the held turn
 			// is published in that same write (as below for other workers):
@@ -995,7 +1001,6 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		c.compactNativeFallback = nil
 		c.compactTurnRotations = 0
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil
@@ -1025,7 +1030,7 @@ func (c *conv) kickInput() {
 	// A worker that still owns a live exec job keeps holding: its report
 	// waits for the job, and this successor's own turn reports later.
 	if !durable {
-		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() {
+		if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && len(reports) > 0 && !c.ownsLiveExec() && !collectionHolds {
 			res := *c.heldRes
 			c.hold(nil)
 			c.publish(res, heldAgy)

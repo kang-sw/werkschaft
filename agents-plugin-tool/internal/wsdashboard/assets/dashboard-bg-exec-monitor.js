@@ -481,6 +481,7 @@
   }
   function bgExecFetchList() {
     if (!rid || !(bgSt.open || (hudXk && hudXkRoots > 0))) return;
+    if (!sessionAuxiliaryReady("background-exec", bgXkPull, bgSt.open)) return;
     var m = bgModel();
     // Without the model bundle (an unbuilt checkout) there is no list to read:
     // an open popup says so instead of loading forever.

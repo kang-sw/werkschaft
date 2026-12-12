@@ -28,7 +28,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css}</st
 <div id="composer" class="composer" data-cexec="1"><div class="cbadges"><button type="button" class="ibadge" id="ibadge" hidden><span class="istop"></span><span class="ilabel">Stop</span></button><span class="sbwrap"><button type="button" class="sbadge" id="sbadge" hidden><span class="spin"></span><span class="slabel"></span><span class="sword">running</span></button><span class="bgbadge" id="bgbadge" hidden><span class="blabel"></span></span><span class="bgbadge" id="monbadge" hidden><span class="blabel"></span></span></span></div><div class="cimgs" id="cimgs"></div><div class="cchips" id="cchips"></div><div class="crow"><div class="cfield"><div class="chl" id="chl"></div><textarea id="ctext" rows="1" placeholder="x"></textarea></div><button type="button" class="csend" id="csend">s</button></div><div class="cfoot"></div></div>
 <button id="after" type="button">after</button></body></html>`;
 const shim = `
-var doc = document, $ = function (id) { return document.getElementById(id); }, q = function (s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }, rid = "fx";
+var doc = document, root = document.documentElement, $ = function (id) { return document.getElementById(id); }, q = function (s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }, rid = "fx";
 var T = ${JSON.stringify(en)};
 function wsT(k) { var s = T[k] || k; for (var i = 1; i < arguments.length; i++) s = s.replace("{" + (i - 1) + "}", arguments[i]); return s; }
 function wsTn(k, n) { return wsT(k + (n === 1 ? ".one" : ".other"), n); }
@@ -112,7 +112,7 @@ async function open(t, pre, opts) {
     scriptNames.push('dashboard-composer-keyboard.js');
     const sessionScope = opts && opts.session ? read('dashboard-session-scope.js') + slice(read('dashboard-session-reset.js'), '  function resetSessionCommands()', '  // The next session') : '';
     const files = sessionScope + scriptNames.map(read).join('\n');
-    await page.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, owner: xoGet, refresh: xoRefresh, pending: function () { return Object.keys(histPending); }, reset: function () { sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks); resetSessionCommands(); rid = "next"; }, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); if (typeof xoModel !== "undefined" && xoModel) xoModel.dismiss(id); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
+    await page.addScriptTag({ content: '(function(){function sessionAuxiliaryReady(){ return true; }' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, owner: xoGet, refresh: xoRefresh, pending: function () { return Object.keys(histPending); }, reset: function () { sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks); resetSessionCommands(); rid = "next"; }, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); if (typeof xoModel !== "undefined" && xoModel) xoModel.dismiss(id); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
   };
   await page.goto('http://fx.test/');
   if (opts && opts.clock) await page.clock.install();
@@ -831,7 +831,7 @@ test('cross-page storage sync prevents stale page from reviving deleted/cleared 
   await pageB.addScriptTag({ content: route + `\nwindow.__slots = { rev: "1.1.${tag}", token: "tok", commands: [] };` });
   await pageB.addScriptTag({ content: read('generated/exec-hud-model-classic.mjs') });
   const files = ['dashboard-composer-exec.js', 'dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js', 'dashboard-composer-keyboard.js'].map(read).join('\n');
-  await pageB.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { ucmdApply: function (l) { ucmdApply(l, false); } };})();' });
+  await pageB.addScriptTag({ content: '(function(){function sessionAuxiliaryReady(){ return true; }' + shim + read('ws-input.js') + files + '\nwindow.__t = { ucmdApply: function (l) { ucmdApply(l, false); } };})();' });
 
   // 1) Page A launches running command; Page B deletes it before exit code resolves on A.
   await a.page.evaluate((cwd) => {

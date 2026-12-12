@@ -53,12 +53,13 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 		Connection:           codexConnectionPolicy(),
 		Dashboard:            codexDashboardTraits(),
 		Lifecycle: LifecyclePolicy{
-			FileWriteTools:            true,
-			ReadOnlyLeadWriteApproval: true,
-			ComposedLeadInstructions:  true,
-			LeadHTTPMCP:               true,
-			ExecReadTools:             true,
-			PerTurnWriteGrants:        codexWritableRootsSupported,
+			FileWriteTools:              true,
+			ReadOnlyLeadWriteApproval:   true,
+			ResumeReappliesInstructions: false, // thread/resume replacement of developerInstructions has no recorded probe.
+			ComposedLeadInstructions:    true,
+			LeadHTTPMCP:                 true,
+			ExecReadTools:               true,
+			PerTurnWriteGrants:          codexWritableRootsSupported,
 		},
 		// No OneShot, probed 2026-11-22 with codex-cli 0.170.0: `codex exec
 		// --ignore-user-config --ephemeral -s read-only -c

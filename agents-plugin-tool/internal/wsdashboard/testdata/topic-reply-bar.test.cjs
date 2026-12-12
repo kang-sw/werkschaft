@@ -742,3 +742,108 @@ test("typing updates matching sibling bars without unrelated scans and releases 
   ta.dispatchEvent({type: "input", bubbles: true});
   assert.equal(alpha.preview.textContent, "surviving draft");
 });
+
+test("adapter input callback and bubble persist once; IME keeps memory current and defers previews", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  win.WsTopicReply.setHooks({
+    attachEditor(ta, _target, api) {
+      ta.addEventListener("input", e => api.onChange(e));
+      return {el: ta, getValue: () => ta.value};
+    }
+  });
+  win.WsTopicReply.bind(doc);
+  alpha.trigger.click();
+  win.flushFrames();
+  let writes = 0;
+  const set = win.WsBoardNotes.set;
+  win.WsBoardNotes.set = (...args) => { writes++; return set(...args); };
+  const ta = win.WsTopicReply.getTextarea();
+  ta.dispatchEvent({type: "compositionstart", bubbles: true});
+  for (const text of ["타", "타이핑"]) {
+    ta.value = text;
+    ta.dispatchEvent({type: "input", bubbles: true});
+    assert.equal(win.WsBoardNotes.getText("topic:alpha"), text);
+    assert.equal(alpha.preview.textContent, "Reply to this topic…");
+  }
+  assert.equal(writes, 2);
+  ta.dispatchEvent({type: "compositionend", bubbles: true});
+  assert.equal(alpha.preview.textContent, "타이핑");
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(writes, 2, "unchanged final input does not persist again");
+});
+
+test("pending pill retains button identity and unchanged state emits nothing", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  let changes = 0;
+  win.WsBoardNotes.subscribe(() => changes++);
+  win.WsBoardNotes.set("topic:alpha", {text: "first"});
+  win.WsBoardNotes.syncPills(doc);
+  const button = alpha.slot.children[0];
+  const text = button.querySelector(".bpc-pill-text");
+  win.WsBoardNotes.set("topic:alpha", {text: "first"});
+  assert.equal(changes, 1);
+  win.WsBoardNotes.set("topic:alpha", {text: "second", voiceInput: true});
+  win.WsBoardNotes.syncPills(doc);
+  assert.equal(alpha.slot.children[0], button);
+  assert.equal(button.querySelector(".bpc-pill-text"), text);
+  assert.equal(text.textContent, "second");
+  assert.ok(button.querySelector(".bpc-pill-vox"));
+  win.WsBoardNotes.set("topic:alpha", {text: "third", voiceInput: false});
+  win.WsBoardNotes.syncPills(doc);
+  assert.equal(alpha.slot.children[0], button);
+  assert.equal(button.querySelector(".bpc-pill-vox"), null);
+});
+
+test("popup adapter callback plus bubbling input notifies once and defers IME UI", () => {
+  const {doc, win} = bootEnv();
+  let inputs = 0;
+  const popup = win.BoardPopupComposer.shared({document: doc, window: win,
+    attachEditor(ta, _target, api) {
+      ta.addEventListener("input", e => api.onChange(e));
+      return {el: ta, getValue: () => ta.value};
+    }
+  });
+  popup.open({key: "topic:alpha", value: "", onInput() { inputs++; }});
+  win.flushFrames();
+  const ta = popup.getTextarea();
+  ta.dispatchEvent({type: "compositionstart", bubbles: true});
+  ta.value = "입력";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(inputs, 1);
+  assert.equal(popup.getValue(), "입력");
+  win.flushFrames();
+  assert.equal(popup.getElement().getAttribute("data-has-text"), "0");
+  ta.dispatchEvent({type: "compositionend", bubbles: true});
+  win.flushFrames();
+  assert.equal(popup.getElement().getAttribute("data-has-text"), "1");
+});
+
+test("popup IME defers subscriber pill writes and flushes latest state; changed previews skip stable attributes", () => {
+  const {doc, win} = bootEnv();
+  const alpha = makeTopicBar(doc, "alpha", "Alpha");
+  win.WsBoardNotes.set("topic:alpha", {text: "initial"});
+  win.WsBoardNotes.syncPills(doc);
+  const button = alpha.slot.children[0];
+  const attrs = [];
+  const setAttribute = button.setAttribute.bind(button);
+  button.setAttribute = (key, value) => { attrs.push(key); setAttribute(key, value); };
+  win.WsBoardNotes.set("topic:alpha", {text: "initial", voiceInput: true});
+  win.WsBoardNotes.syncPills(doc);
+  assert.deepEqual(attrs, ["data-bpc-sig"], "voice toggle retains title, label and kind");
+  const popup = win.BoardPopupComposer.shared({document: doc, window: win});
+  popup.open({key: "item:one", onInput(state) {
+    win.WsBoardNotes.set("topic:alpha", {text: state.text});
+  }});
+  win.WsBoardNotes.subscribe(() => win.WsBoardNotes.syncPills(doc));
+  const ta = popup.getTextarea();
+  ta.dispatchEvent({type: "compositionstart", bubbles: true});
+  ta.value = "latest";
+  ta.dispatchEvent({type: "input", bubbles: true});
+  assert.equal(win.WsBoardNotes.getText("topic:alpha"), "latest");
+  assert.equal(button.querySelector(".bpc-pill-text").textContent, "initial");
+  ta.dispatchEvent({type: "compositionend", bubbles: true});
+  assert.equal(alpha.slot.children[0], button);
+  assert.equal(button.querySelector(".bpc-pill-text").textContent, "latest");
+});
