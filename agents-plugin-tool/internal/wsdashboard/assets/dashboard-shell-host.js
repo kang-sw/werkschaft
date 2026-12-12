@@ -309,9 +309,13 @@
   // another page type), is loaded so (shLoadIn, after SH_SWAP_MS for the
   // first). A diagnostic cache limit above 1 keeps whole frames instead.
   var SH_SWAP_MS = 4000;
-  function shSwappable(ent, f) {
+  async function shSwappable(ent, f) {
     if (ent !== shOn || shWant || !ent.swap || !(ent.loaded || ent.ready) || !f.rid || !ent.f.rid || window.WsShell.cacheLimit > 1) return false;
-    try { return !!(ent.el.contentWindow.wsCanSwapSession && ent.el.contentWindow.wsCanSwapSession()); } catch (e) { return false; }
+    try {
+      var source = ent.el.contentWindow;
+      if (source.wsPrepareSessionSwap) return await source.wsPrepareSessionSwap() === true;
+      return !!(source.wsCanSwapSession && source.wsCanSwapSession());
+    } catch (e) { return false; }
   }
   function shSwap(ent, f, push) {
     if (ent === shOn) window.WsRailFolderDrop?.onFrameReset?.();
@@ -369,6 +373,7 @@
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     if (ent !== shOn) return;
+    ent.el.inert = false;
     shCompanionTarget(ent, true, true);
     shSend(ent,"sync");
     hdNavigated();
@@ -471,7 +476,9 @@
   }
   // shOpen shows the page href names (a page the shell frames; any other
   // loads at the top level); push adds a history entry for it.
-  function shOpen(href, push) {
+  var shOpenGen = 0;
+  async function shOpen(href, push) {
+    var openGen = ++shOpenGen;
     var u = new URL(href, location.href);
     if (shOpenSettings(u)) return;
     // history.go is asynchronous; a pick after Stay must wait until Back's
@@ -515,7 +522,13 @@
       return;
     }
     if (!ent) { shStart(f, push); return; }
-    if (shSwappable(ent, f)) { shSwap(ent, f, push); return; }
+    if (ent === shOn && !shWant && ent.swap && (ent.loaded || ent.ready) && f.rid && ent.f.rid && window.WsShell.cacheLimit <= 1) {
+      ent.el.inert = true;
+      var swappable = await shSwappable(ent, f);
+      if (openGen !== shOpenGen || ent !== shOn || shFrames.indexOf(ent) < 0) return;
+      if (swappable) { shSwap(ent, f, push); return; }
+      return shLeave(ent, f, push);
+    }
     if (shCacheable(ent)) {
       try { if (ent.el.contentWindow.wsSaveSessionView) ent.el.contentWindow.wsSaveSessionView(); } catch (e) {}
       if (ent === shOn && window.WsShell.cacheLimit <= 1) { shLoadIn(ent, f, push); return; }

@@ -374,7 +374,13 @@
     });
     return ns.length ? window.wbHistory.hydrateDetached(virtualSearchRoots, ns) : Promise.resolve(0);
   }
-  function virtualPrune(pKeys) {
+  function virtualDrainSteps(steps) {
+    var next;
+    do { next = steps.next(); } while (!next.done);
+    return next.value;
+  }
+  function virtualPrune(pKeys) { return virtualDrainSteps(virtualPruneSteps(pKeys)); }
+  function* virtualPruneSteps(pKeys) {
     virtualStats.prunes++; anchorCache = null;
     virtualExemptSet.forEach(function (n) { if (!n || !n.isConnected) virtualExemptSet.delete(n); });
     virtualExemptDirty.forEach(function (n) { if (!n || !n.isConnected || !virtualExemptSet.has(n)) virtualExemptDirty.delete(n); });
@@ -387,13 +393,16 @@
     }
     if (doc.querySelectorAll) doc.querySelectorAll(".overview-preview-stage > section.topic[data-topic]").forEach(function (t) { var k = topicKey(t); if (k !== null) p.add(k); });
     var pruned = 0;
-    Array.from(virtualStore.keys()).forEach(function (k) { if (!p.has(k)) { virtualStore.delete(k); vpInvVirtual(k); pruned++; } });
-    virtualEvictedMeta.forEach(function (_, k) { if (!p.has(k)) virtualEvictedMeta.delete(k); });
+    var keys = Array.from(virtualStore.keys());
+    for (var k of keys) { if (!p.has(k)) { virtualStore.delete(k); vpInvVirtual(k); pruned++; } yield; }
+    for (var k of Array.from(virtualEvictedMeta.keys())) { if (!p.has(k)) virtualEvictedMeta.delete(k); yield; }
     return pruned;
   }
-  function virtualBatchCollapse(nodes, cold) {
+  function virtualBatchCollapse(nodes, cold) { return virtualDrainSteps(virtualBatchCollapseSteps(nodes, cold)); }
+  function* virtualBatchCollapseSteps(nodes, cold) {
     var plan = [], i, chg = false;
     for (i = 0; i < nodes.length; i++) {
+      yield;
       var n = nodes[i], d = virtualDescribeNode(n);
       if (!d.isTopic) { virtualExemptSet.delete(n); continue; }
       if (virtualIsItemExempt(d, n)) { virtualExemptSet.add(n); if (d.collapsed) plan.push({ n: n, hyd: true }); continue; }
@@ -401,14 +410,55 @@
       if (!d.collapsed) plan.push({ n: n, d: d, snap: virtualCaptureForCollapse(n, !!cold) });
     }
     for (i = 0; i < plan.length; i++) {
+      yield;
       var p = plan[i];
       if (p.hyd) { if (virtualHydrate(p.n, { immediate: false, fromReconcile: true })) chg = true; }
       else if (virtualCollapse(p.n, p.d, { snapshot: p.snap })) chg = true;
     }
     return chg;
   }
+  // Stub settlement resumes a full pass only while its frame budget and
+  // generation hold; ordinary callers retain their synchronous path.
+  function* virtualFullReconcileSteps(o) {
+    if (typeof dialScrubbing !== "undefined" && dialScrubbing && !o.force) return false;
+    var bnd = BoardViewport.bounded();
+    var list = typeof anchorCards === "function" ? anchorCards(true) : [];
+    var cur = typeof anchorCurrent === "function" ? (anchorCurrent() || list[0] || null) : (list[0] || null), chg = false;
+    if (!bnd) {
+      virtualExemptSet.clear(); virtualExemptDirty.clear();
+      var hid = typeof boardRevealHidden === "function" && boardRevealHidden();
+      for (var k of Array.from(virtualStore.keys())) {
+        yield;
+        var s = virtualFindTopic(k);
+        if (s && (!hid || virtualIsNearNode(s)) && virtualHydrate(s, { immediate: s === cur, fromReconcile: true })) chg = true;
+      }
+      yield* virtualPruneSteps();
+      return chg;
+    }
+    var near = o.nearSet || (BoardViewport.free() ? BoardViewport.mountedSet() : null);
+    if (!near) {
+      near = new Set();
+      for (var nd of list) { yield; if (virtualIsNearNode(nd)) near.add(nd); }
+    }
+    virtualStats.fullReconciles++; virtualExemptSet = new Set(); virtualExemptDirty = new Set();
+    var off = [];
+    for (var nd of list) {
+      yield;
+      virtualStats.slotVisits++;
+      if (!nd || !nd.hasAttribute || !nd.hasAttribute("data-topic")) continue;
+      if (near.has(nd)) { if (nd.hasAttribute("data-wb-virtual") && virtualHydrate(nd, { immediate: nd === cur, fromReconcile: true })) chg = true; }
+      else off.push(nd);
+    }
+    if (off.length && (yield* virtualBatchCollapseSteps(off, !!o.cold))) chg = true;
+    yield;
+    var lp = doc.querySelector && doc.querySelector(".overview-preview-stage > section.topic[data-wb-virtual]");
+    if (lp && virtualHydrate(lp, { immediate: true, fromReconcile: true })) chg = true;
+    if (o.prune) yield* virtualPruneSteps();
+    return chg;
+  }
   // Applies body hydration/collapse strictly from BoardViewport's mounted set.
   function virtualReconcile(o) {
+    if (o && o.full && o.resumable) return virtualFullReconcileSteps(o);
     if (typeof dialScrubbing !== "undefined" && dialScrubbing && !(o && o.force)) return false;
     var bnd = BoardViewport.bounded();
     var list = typeof anchorCards === "function" ? anchorCards(!!(o && o.full)) : [];

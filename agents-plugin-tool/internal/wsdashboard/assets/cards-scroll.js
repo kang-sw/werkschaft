@@ -53,19 +53,41 @@
     return pending || (filled && !c._scrollHidden && viewLive(c.body) ?
       { scrollTop: c.body.scrollTop, scrollLeft: c.body.scrollLeft } : c._lastScroll) || null;
   }
-  function scrollResume(c, slot, filled) {
+  var scrollBatchPlans = null;
+  function scrollPlan(c, slot, filled) {
     var s = c[slot], b = c.body;
-    if (!s || !filled || c._scrollHidden || !viewLive(b)) return;
+    if (!s || !filled || c._scrollHidden || !viewLive(b)) return null;
     var y = Math.max(0, s.scrollTop || 0), x = Math.max(0, s.scrollLeft || 0);
-    if (y > b.scrollHeight - b.clientHeight || x > b.scrollWidth - b.clientWidth) return;
+    if (y > b.scrollHeight - b.clientHeight || x > b.scrollWidth - b.clientWidth) return null;
+    var w = window.wbHistory, placeRef = null, placeOffset = 0;
+    if ((b.wbScrollOwner || (w && w.keeping && w.keeping(b))) && b.firstElementChild && w && w.place) {
+      placeRef = b.firstElementChild;
+      var edge = b.getBoundingClientRect().top + b.clientTop;
+      placeOffset = placeRef.getBoundingClientRect().top - edge + b.scrollTop - y;
+    }
+    return { c: c, slot: slot, s: s, b: b, x: x, y: y, input: c._viewInput || 0, placeRef: placeRef, placeOffset: placeOffset };
+  }
+  function scrollApply(plan) {
+    var c = plan.c, b = plan.b;
+    if (c.disposed || c._scrollHidden || c[plan.slot] !== plan.s || (c._viewInput || 0) !== plan.input) return;
     c._scrollRestoring = true;
     var w = window.wbHistory;
-    if ((b.wbScrollOwner || (w && w.keeping && w.keeping(b))) && b.firstElementChild && w && w.place) {
-      var ref = b.firstElementChild, edge = b.getBoundingClientRect().top + b.clientTop;
-      w.place(ref, { offset: ref.getBoundingClientRect().top - edge + b.scrollTop - y });
-    } else b.scrollTop = y;
-    b.scrollLeft = x; c._lastScroll = { scrollTop: y, scrollLeft: x }; c[slot] = null;
+    if (plan.placeRef && w && w.place) w.place(plan.placeRef, { offset: plan.placeOffset });
+    else b.scrollTop = plan.y;
+    b.scrollLeft = plan.x; c._lastScroll = { scrollTop: plan.y, scrollLeft: plan.x }; c[plan.slot] = null;
     requestAnimationFrame(function () { c._scrollRestoring = false; });
+  }
+  function scrollResume(c, slot, filled) {
+    var plan = scrollPlan(c, slot, filled);
+    if (!plan) return;
+    if (scrollBatchPlans) scrollBatchPlans.push(plan);
+    else scrollApply(plan);
+  }
+  function scrollBatchStart() { var prev = scrollBatchPlans; scrollBatchPlans = []; return prev; }
+  function scrollBatchEnd(prev) {
+    var list = scrollBatchPlans || [];
+    scrollBatchPlans = prev;
+    return list;
   }
   function scrollForget(c) {
     var cleanup = scrollCleanups.get(c.body);

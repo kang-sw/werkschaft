@@ -33,6 +33,7 @@ const response = (status, body) => ({ ok: status >= 200 && status < 300, status,
 function page() {
   const store = new Map(), fetches = [], cleared = [], calls = [];
   const ctx = {
+    sessionAuxiliaryReady: () => true, cexecPrime() {},
     console, setTimeout, Object, JSON, Date, Math,
     clearTimeout: id => cleared.push(id),
     window: {}, rid: 'A', framed: false, mode: 'live', worktree: '',
@@ -44,7 +45,7 @@ function page() {
     ctext: { value: '' }, histSubTags: undefined,
     cexecAttached: () => false, cexecNewID: () => 'cxA',
     cexecAcknowledged: () => calls.push('ack'), cexecTrackSubmission: id => calls.push('track:' + id), cexecUnreachable: w => w,
-    ucmdEnabled: true, ucmdGen: 0, ucmdList: [{ id: 'a-only' }], ucmdRev: 'r1', ucmdDrawer: { key: 'agent:a-only', kind: 'inst' }, ucmdInst: { key: 'agent:a-only', line: 'x', prompt: '', persist: false },
+    ucmdEnabled: true, ucmdLoadedGen: -1, ucmdGen: 0, ucmdList: [{ id: 'a-only' }], ucmdRev: 'r1', ucmdDrawer: { key: 'agent:a-only', kind: 'inst' }, ucmdInst: { key: 'agent:a-only', line: 'x', prompt: '', persist: false },
     ucmdDirty: false, ucmdDenied: false, ucmdFetching: false, ucmdAdding: true, ucmdAgentSending: true, ucmdOpen: true,
     ucmdBusy: { 'agent:a-only': 'save' }, ucmdDrafts: { 'agent:a-only': {} },
     ucmdAgentSend: { disabled: true }, ucmdFormSave: { disabled: true },

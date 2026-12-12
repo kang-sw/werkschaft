@@ -210,11 +210,13 @@
       const gen = loadGen;
       controller = new AbortController();
       const signal = controller.signal;
-      run().catch(() => {
+      const start = () => { if (gen === loadGen) run().catch(() => {
         if (gen !== loadGen) return;
         wanted = null;
         failed();
-      });
+      }); };
+      if (!force && window.wsSessionAfterPaint) window.wsSessionAfterPaint(start);
+      else start();
 
       async function run() {
         let attempts = 0;

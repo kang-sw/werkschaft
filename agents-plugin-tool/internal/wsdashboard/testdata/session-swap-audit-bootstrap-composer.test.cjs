@@ -247,7 +247,10 @@ function bootstrapHarness() {
   h.ctx.wsComposerRunCommand = command => sent.push(['command', h.ctx.rid, command]);
   h.ctx.wsComposerSendPlain = text => sent.push(['plain', h.ctx.rid, text]);
   h.run(source('dashboard-bootstrap-prompt'));
-  return { ...h, storage, sent };
+  // Advance the two paints and idle fallback; leave the debounce timer pending.
+  const settleIdle = () => { h.flushFrames(); h.flushFrames(); h.flushTimers(); };
+  settleIdle();
+  return { ...h, storage, sent, boot: rid => { h.boot(rid); settleIdle(); } };
 }
 
 test('bootstrap mute and card belong to their session, observers/timers reset and new boot checks again', async () => {

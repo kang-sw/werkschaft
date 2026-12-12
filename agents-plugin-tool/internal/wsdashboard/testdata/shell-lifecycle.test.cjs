@@ -306,12 +306,12 @@ function testProductionLimitOne() {
 // place (shell message swap): the frame's document stays, the shell's
 // address moves at once. swapped ok:false, or no answer in SH_SWAP_MS,
 // loads the next page in the same frame instead.
-function testSwapInPlace() {
+async function testSwapInPlace() {
   const c = fixture(null), s = c.window.testShell, a = c.first;
   a.contentWindow.wsCanSwapSession = function () { return !a.draft; };
   c.from(a.contentWindow, { wsShell: 'ready', hideAck: true, swap: 1 });
   a.got.length = 0;
-  c.click('/s/b');
+  c.click('/s/b'); await tick();
   assert.deepEqual(plain(a.got), ['swap'], 'the shown frame is asked to swap');
   assert.equal(at(a), '/s/a?frame=1', 'a swap loads nothing');
   assert.equal(s.count(), 1); assert.equal(s.current(), a);
@@ -324,7 +324,7 @@ function testSwapInPlace() {
   assert.equal(at(a), '/s/a?frame=1');
   // The page of another kind answers 409: the frame loads it itself.
   a.got.length = 0;
-  c.click('/s/c');
+  c.click('/s/c'); await tick();
   assert.deepEqual(plain(a.got), ['swap']);
   c.from(a.contentWindow, { wsShell: 'swapped', ok: false, rid: 'c' });
   a.contentWindow.location.replace(c.ORIGIN + '/s/c?frame=1');
@@ -341,7 +341,7 @@ function testSwapInPlace() {
   a.load();
   // A frame that never answers is loaded after SH_SWAP_MS.
   c.from(a.contentWindow, { wsShell: 'ready', hideAck: true, swap: 1 });
-  c.click('/s/e');
+  c.click('/s/e'); await tick();
   assert.equal(at(a), '/s/d?frame=1');
   c.advance(3999); assert.equal(at(a), '/s/d?frame=1');
   c.advance(1); assert.equal(at(a), '/s/e?frame=1', 'a silent swap falls back to a load');
@@ -581,7 +581,37 @@ function testHandoffGatingOnReady() {
   assert.equal(c.timerCount(), 0);
   assert.equal(b.got.filter(m => m === 'shown:true').length, 1, 'hidden-ack releases shown:true once');
 }
+async function testAsyncSwapGate() {
+  const c = fixture(null), a = c.first;
+  c.from(a.contentWindow, { wsShell: 'ready', swap: 1 });
+  const gates = [];
+  a.contentWindow.wsPrepareSessionSwap = () => new Promise(resolve => gates.push(resolve));
+  a.contentWindow.wsCanSwapSession = () => { throw new Error('legacy predicate used'); };
+  a.got.length = 0;
+  c.click('/s/b');
+  assert.equal(a.inert, true, 'freeze from gate start');
+  c.click('/s/c');
+  gates[0](true); await tick();
+  assert.equal(a.got.includes('swap'), false, 'stale success cannot dispatch');
+  assert.equal(a.inert, true, 'stale result cannot release current freeze');
+  gates[1](true); await tick();
+  assert.equal(c.location.pathname, '/s/c');
+  assert.equal(a.inert, true, 'keep frozen until commit');
+  c.from(a.contentWindow, { wsShell: 'swapped', ok: true, rid: 'c' });
+  assert.equal(a.inert, false);
+  for (const result of [false, new Error('failed')]) {
+    const d = fixture(null), frame = d.first;
+    d.from(frame.contentWindow, { wsShell: 'ready', swap: 1 });
+    frame.draft = true;
+    frame.contentWindow.wsPrepareSessionSwap = () => result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
+    d.click('/s/b'); await tick();
+    assert.equal(frame.got.includes('swap'), false);
+    assert.equal(frame.prepared, 1, 'failed gate enters shLeave');
+    assert.equal(d.decisions.length, 1, 'leave retains prompt');
+  }
+}
 const cases = {
+  'async swap gate freezes input, ignores supersession and falls back to leave': testAsyncSwapGate,
   'shShellInit ignores uncommitted about:blank and activates on real ready': testInitialAboutBlankGuard,
   'in-place reload of active frame re-sends settings and shown:true': testInPlaceReloadResendsShown,
   'shReload resets per-document flags for ready and load-only reload': testShReloadResetsFlags,

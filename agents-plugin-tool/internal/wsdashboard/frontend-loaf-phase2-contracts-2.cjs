@@ -174,7 +174,7 @@ test('WebSocket state messages leave pending region applies on their scheduled f
   assert.equal(flushes, 0);
   dom.forEach(event => socket.onmessage({data: JSON.stringify({event})}));
   assert.equal(flushes, dom.length);
-  assert.match(readAssetSource('wsdashboard', 'dashboard-board-stub.js'), /STUB_BATCH = 64[,;]/);
+  assert.match(readAssetSource('wsdashboard', 'dashboard-board-stub.js'), /STUB_BATCH = 12[,;]/);
 });
 
 test('inserted section init re-arms retained trailing lazy templates on its new host', () => {
@@ -428,4 +428,265 @@ for (const [file, name, call] of [
   assert.equal(toast.style.bottom,'48px');
   assert.ok(order.indexOf('read:animation') > writes,'intentional CSS transition restart retained');
   assert.equal(order.at(-1),'write:show');
+});
+
+test('sizeFileSurfaces batches all geometry reads before style writes across docked sheet and preview', () => {
+  const source = readAssetSource('wsdashboard', 'dashboard-board-mount.js');
+  const start = source.indexOf('  function sizeFileSurfaces(');
+  const end = source.indexOf('\n  function syncFilePreview(', start);
+  const body = source.slice(start, end);
+  const order = [];
+  const styleTarget = name => ({
+    setProperty(k, v) { order.push('write:' + name + ':' + k); this[k] = v; },
+    removeProperty(k) { order.push('write:' + name + ':rm:' + k); delete this[k]; },
+    set width(v) { order.push('write:' + name + ':width'); this._w = v; },
+    get width() { return this._w || ''; },
+  });
+  const docEl = { style: styleTarget('root'), get clientWidth() { order.push('read:vw'); return 1920; } };
+  const bodyAttrs = new Set();
+  const sheetAttrs = new Set(['data-max']);
+  const sheetEl = {
+    hidden: false,
+    style: styleTarget('sheet'),
+    hasAttribute: k => sheetAttrs.has(k),
+    setAttribute(k) { sheetAttrs.add(k); },
+    removeAttribute(k) { sheetAttrs.delete(k); },
+  };
+  const docBody = {
+    hasAttribute: k => bodyAttrs.has(k),
+    setAttribute(k) { bodyAttrs.add(k); },
+    removeAttribute(k) { bodyAttrs.delete(k); },
+  };
+  const previewEl = { style: styleTarget('preview') };
+  const col = { getBoundingClientRect() { order.push('read:col'); return { left: 10, right: 410, top: 20, width: 400, height: 800 }; } };
+  const grid = {
+    getBoundingClientRect() { order.push('read:grid'); return { top: 20, height: 800 }; },
+    closest() { return {}; },
+  };
+  const bcol = { getBoundingClientRect() { order.push('read:bcol'); return { left: 420, right: 1600 }; } };
+  const c = {
+    Math, parseFloat,
+    splitFiles: () => true,
+    filesSheet: { el: sheetEl },
+    filePreview: { el: previewEl, current: () => ({ path: 'a.txt' }) },
+    grid, chead: col,
+    window: { getComputedStyle() { order.push('read:style'); return { paddingRight: '16px' }; } },
+    doc: { documentElement: docEl, body: docBody },
+    $: id => (id === 'conv-gal' ? col : id === 'bcol' ? bcol : null),
+  };
+  vm.runInNewContext(body + '\nsizeFileSurfaces();', c);
+  const lastRead = order.findLastIndex(x => x.startsWith('read:'));
+  const firstWrite = order.findIndex(x => x.startsWith('write:'));
+  assert.ok(lastRead >= 0 && firstWrite > lastRead, 'all reads precede style writes: ' + order.join(','));
+  assert.equal(order.filter(x => x.startsWith('read:')).length, 5, 'bounded single read round');
+  assert.equal(previewEl.style.width, '1484px');
+});
+
+test('applyConvo skips computed style reads when unset and defers boot clamping to wsReadPhase/wsWritePhase', () => {
+  const source = readAssetSource('wsdashboard', 'cards-drag.js');
+  const start = source.indexOf('  function writeConvo(');
+  const end = source.indexOf('\n  var CONVO_W_KEY =', start);
+  const body = source.slice(start, end);
+  let styleReads = 0, readJobs = [], writeJobs = [];
+  const props = new Map(), attrs = new Set();
+  const root = {
+    hasAttribute: k => attrs.has(k),
+    setAttribute: k => attrs.add(k),
+    removeAttribute: k => attrs.delete(k),
+    style: {
+      getPropertyValue: k => props.get(k) || '',
+      setProperty(k, v) { props.set(k, v); },
+      removeProperty(k) { props.delete(k); },
+    },
+  };
+  const c = {
+    Math, Infinity, Number,
+    CONVW_MIN: 280, SPLITB_MIN: 320,
+    convoWanted: 0, convoFreeze: 0, convow: 0,
+    opt: { split: {} },
+    doc: { documentElement: root },
+    getComputedStyle() { styleReads++; return { gridTemplateColumns: '400px 400px' }; },
+    window: {
+      swapBoot: false,
+      wsReadPhase(fn) { readJobs.push(fn); },
+      wsWritePhase(fn) { writeJobs.push(fn); },
+    },
+    cardsPhasedLayout: false,
+    mountEpoch: 1,
+  };
+  vm.runInNewContext(body, c);
+  c.applyConvo();
+  assert.equal(styleReads, 0, 'unset convo width skips tracks() getComputedStyle');
+  c.convoWanted = 600;
+  c.window.swapBoot = true;
+  c.applyConvo();
+  assert.equal(props.get('--convow'), '600px', 'saved width applies immediately before layout');
+  assert.equal(styleReads, 0, 'boot applyConvo performs 0 synchronous getComputedStyle reads');
+  assert.equal(readJobs.length, 1, 'clamping queues one wsReadPhase job');
+  readJobs.shift()();
+  assert.equal(styleReads, 1, 'clamping reads once inside wsReadPhase');
+  assert.equal(writeJobs.length, 1, 'clamping queues one wsWritePhase write');
+  writeJobs.shift()();
+  assert.equal(props.get('--convow'), '480px', 'clamped to 400 + 400 - 320 in wsWritePhase');
+});
+
+test('viewFlush batches all scroll reads before writes and wheel cancels pending deferred scroll restoration', () => {
+  const scrollSrc = readAssetSource('wsdashboard', 'cards-scroll.js');
+  const viewSrc = readAssetSource('wsdashboard', 'cards-view-state.js');
+  const order = [];
+  function makeBody(id, h) {
+    let st = 0, sl = 0;
+    return {
+      id, isConnected: true, hidden: false,
+      hasAttribute: () => false,
+      get clientWidth() { order.push('read:' + id + ':cw'); return 400; },
+      get clientHeight() { order.push('read:' + id + ':ch'); return 300; },
+      get scrollHeight() { order.push('read:' + id + ':sh'); return h; },
+      get scrollWidth() { order.push('read:' + id + ':sw'); return 600; },
+      get scrollTop() { return st; },
+      set scrollTop(v) { order.push('write:' + id + ':st=' + v); st = v; },
+      get scrollLeft() { return sl; },
+      set scrollLeft(v) { order.push('write:' + id + ':sl=' + v); sl = v; },
+    };
+  }
+  const b1 = makeBody('b1', 1200), b2 = makeBody('b2', 1200);
+  const c1 = { id: 'c1', body: b1, _viewInput: 0, k: { resumeView: card => c.scrollResume(card, '_previewScroll', true) } };
+  const c2 = { id: 'c2', body: b2, _viewInput: 0, k: { resumeView: card => c.scrollResume(card, '_previewScroll', true) } };
+  const listeners = [], readJobs = [], writeJobs = [];
+  const doc = { body: null, addEventListener() {} };
+  const c = {
+    Math, Map, Set, WeakMap, Number, String, Array, Object, isFinite,
+    doc,
+    requestAnimationFrame() {},
+    window: {
+      addEventListener(type) { listeners.push(type); },
+      wsReadPhase(fn) { readJobs.push(fn); },
+      wsWritePhase(fn) { writeJobs.push(fn); },
+    },
+    cards: [c1, c2],
+    galCursor: { scope: 'session', id: '' },
+    globalMounts: {},
+    mountEpoch: 1,
+    cardsPhasedLayout: false,
+    galEl: null,
+    page: 1,
+    finishVisibleCards() {},
+    store: { views: {} },
+    viewKey: () => 'session',
+    save() {},
+  };
+  vm.runInNewContext(scrollSrc + '\n' + viewSrc, c);
+  assert.ok(listeners.includes('wheel'), 'wheel is registered as scroll cancellation intent');
+  c1._previewScroll = { scrollTop: 250, scrollLeft: 0 };
+  c2._previewScroll = { scrollTop: 400, scrollLeft: 0 };
+  c.viewFlush();
+  const lastRead = order.findLastIndex(x => x.startsWith('read:'));
+  const firstWrite = order.findIndex(x => x.startsWith('write:'));
+  assert.ok(lastRead >= 0 && firstWrite > lastRead, 'all scroll reads precede all scroll writes: ' + order.join(','));
+  assert.equal(b1.scrollTop, 250);
+  assert.equal(b2.scrollTop, 400);
+  // Phased boot path: intervening user scroll input between read and write phases prevents override.
+  order.length = 0;
+  c.cardsPhasedLayout = true;
+  b1.scrollTop = 75;
+  c1._previewScroll = { scrollTop: 300, scrollLeft: 0 };
+  c.viewFlush();
+  assert.equal(readJobs.length, 1);
+  readJobs.shift()();
+  assert.equal(writeJobs.length, 1);
+  c1._viewInput = 1; // user scrolled before write phase
+  writeJobs.shift()();
+  assert.equal(b1.scrollTop, 75, 'intervening user scroll input is never overridden');
+});
+
+test('chunked board decoration slices offscreen topics, preserves node identity, and cancels on mountEpoch', () => {
+  const unitSrc = readAssetSource('wsdashboard', 'cards-unit.js');
+  const end = unitSrc.indexOf('\n  // wrapTopic separates');
+  assert.ok(end > 0, 'chunked decorate helpers exist');
+  const body = unitSrc.slice(0, end);
+  let clock = 0;
+  const frames = [];
+  const decorated = [];
+  function mkTopic(i) {
+    const attrs = new Map([['data-topic', 't' + i]]);
+    const bar = {
+      firstChild: null,
+      classList: { contains: cls => cls === 'tbar' },
+      querySelector: sel => (sel === '.topic-state' ? { getAttribute: () => null, setAttribute() {} } : null),
+      insertBefore() {},
+      firstElementChild: null,
+    };
+    const head = {
+      classList: { contains: cls => cls === 'tophead' },
+      firstElementChild: bar,
+      nextElementSibling: null,
+    };
+    bar.nextElementSibling = null;
+    return {
+      id: 'topic-t' + i,
+      nodeType: 1,
+      isConnected: true,
+      parentNode: null,
+      firstElementChild: head,
+      hasAttribute: k => attrs.has(k),
+      getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => { attrs.set(k, String(v)); if (k === 'data-wb-fold-owner') { clock += 3; decorated.push(t); } },
+      removeAttribute: k => { attrs.delete(k); },
+      querySelectorAll: () => [],
+      matches: () => true,
+    };
+    var t;
+  }
+  const topics = Array.from({ length: 24 }, (_, i) => {
+    const t = mkTopic(i);
+    const origSet = t.setAttribute;
+    t.setAttribute = (k, v) => { origSet(k, v); if (k === 'data-wb-fold-owner') decorated[decorated.length - 1] = t; };
+    return t;
+  });
+  const board = {
+    contains: n => topics.includes(n),
+    querySelectorAll: () => topics,
+  };
+  for (const t of topics) t.parentNode = board;
+  const c = {
+    Array, String, Date,
+    board, galEl: null, cvPages: null,
+    opt: {}, topics: {}, maxed: null,
+    mountEpoch: 1,
+    performance: { now: () => clock },
+    requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
+    cancelAnimationFrame() {},
+    window: {},
+    child(el, cls) {
+      for (let n = el && el.firstElementChild; n; n = n.nextElementSibling) if (n.classList && n.classList.contains(cls)) return n;
+      return null;
+    },
+    ibtn() { return { getAttribute: () => null, setAttribute() {} }; },
+    wsT: s => s,
+    docked: () => false,
+    filtered() {},
+    wrapTopic() {},
+    unwrapTopic() {},
+    countTopics() {},
+    syncUnheldAsks() {},
+    viewFlush() {},
+    viewFinish() {},
+  };
+  vm.runInNewContext(body, c);
+  c.decorate(null, true);
+  assert.equal(decorated.length, 12, 'sync head decorates DECORATE_SYNC_HEAD=12 topics immediately');
+  assert.equal(frames.length, 1, 'remaining 12 offscreen topics schedule a yielded rAF slice');
+  assert.equal(decorated[0], topics[0], 'live topic DOM node identity preserved');
+  // One 6 ms slice at 3 ms/topic processes 2 topics and schedules the next slice.
+  frames.shift()();
+  assert.equal(decorated.length, 14, 'one 6 ms slice processes 2 offscreen topics');
+  assert.equal(frames.length, 1);
+  // Explicit interaction/reveal finishes a queued offscreen topic synchronously.
+  c.ensureTopicDecorated(topics[23]);
+  assert.equal(decorated.includes(topics[23]), true, 'offscreen topic finishes synchronously on demand');
+  // Session/mount epoch change cancels all remaining queued slices.
+  c.mountEpoch++;
+  const beforeCancel = decorated.length;
+  while (frames.length) frames.shift()();
+  assert.equal(decorated.length, beforeCancel, 'stale decorate slices are discarded on mountEpoch change');
 });
