@@ -2,7 +2,7 @@ import { runInitSync, runInitAsync, trackInitResources } from './init-tasks.ts';
 import type { InitTasks } from './init-tasks.ts';
 import { compileProgramSteps } from './math-utils.ts';
 import type { GroundAdapter, GroundCameraDefaults, GroundLayerToggles, QualityId, SkyCameraState, SkyBaseGroundView } from './types.ts';
-import { GRASS_COUNTS, RIBBON_COUNTS, createAlpineHeightfield, buildTerrainMeshSteps, buildLakeMesh, buildBirdFlock, buildBladeTemplate, buildMeadowRibbonTemplate, buildGrassInstances, buildRibbonInstances } from './ground-meadow-terrain.ts';
+import { MEADOW_EYE_HEIGHT, GRASS_COUNTS, RIBBON_COUNTS, createAlpineHeightfield, buildTerrainMeshSteps, buildLakeMesh, buildBirdFlock, buildBladeTemplate, buildMeadowRibbonTemplate, buildGrassInstances, buildRibbonInstances } from './ground-meadow-terrain.ts';
 import { TERRAIN_VS, TERRAIN_FS, GRASS_VS, GRASS_FS } from './ground-meadow-shaders.ts';
 import { RIBBON_VS, RIBBON_FS, LAKE_VS, LAKE_FS, BIRDS_VS, BIRDS_FS } from './ground-meadow-shaders-extra.ts';
 export function createMeadowGround(gl: WebGL2RenderingContext, options: { quality?: QualityId } = {}): GroundAdapter {
@@ -27,7 +27,7 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
 
     const terrain = yield* buildTerrainMeshSteps(buildGL, hf);
     yield 'meadow terrain mesh';
-    const lake = buildLakeMesh(buildGL);
+    const lake = buildLakeMesh(buildGL, terrain.skyline);
     const birds = buildBirdFlock(buildGL, 28);
     const mainTpl = buildBladeTemplate(buildGL, 3);
     const accentTpl = buildBladeTemplate(buildGL, 1);
@@ -72,9 +72,9 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
 
     function getCameraDefaults(): GroundCameraDefaults {
       return {
-        eye: [0, eyeGroundY + 1.72, 0],
+        eye: [0, eyeGroundY + MEADOW_EYE_HEIGHT, 0],
         yaw: 0,
-        pitch: 0.078, // generous open sky headroom for soaring clouds while lush meadow fills the lower third
+        pitch: 0.122,
         fovYDeg: 52,
       };
     }
@@ -101,7 +101,8 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
         gl.uniform3fv(terrainProg.u.uSunColor ?? null, env.sunColor);
         gl.uniform3fv(terrainProg.u.uAmbientColor ?? null, env.ambientColor);
         gl.bindVertexArray(terrain.vao);
-        gl.drawElements(gl.TRIANGLES, terrain.count, gl.UNSIGNED_INT, 0);
+        const range = terrain.visibleRange(camera);
+        gl.drawElements(gl.TRIANGLES, range.count, gl.UNSIGNED_INT, range.offset);
         drawCalls++;
       }
 
@@ -154,7 +155,7 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
         drawCalls++;
       }
 
-      if (layers.birds !== false) {
+      if (layers.birds !== false && env.nightFactor < 0.8 && env.precipIntensity < 0.5 && env.fogBoost < 0.65) {
         gl.disable(gl.CULL_FACE);
         gl.useProgram(birdProg.program);
         skyBase.bindSamplers(gl, birdProg.program, 0);

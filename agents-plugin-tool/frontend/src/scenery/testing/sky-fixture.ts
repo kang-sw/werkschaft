@@ -6,7 +6,7 @@ export interface GLCall {
   texture: WebGLTexture | null;
 }
 
-export function fakeGL(options: { trackTextures?: boolean } = {}) {
+export function fakeGL(options: { trackTextures?: boolean; halfFloat?: boolean } = {}) {
   // trackTextures models per-unit texture bindings, deletions and the GL error
   // flag so tests can assert on what a tier switch leaves behind.
   const track = options.trackTextures === true;
@@ -42,6 +42,8 @@ export function fakeGL(options: { trackTextures?: boolean } = {}) {
         return enums.get(key);
       }
       return (...args: unknown[]) => {
+        if (key.startsWith('uniform') && args[0] == null) return;
+        if (key === 'getExtension' && options.halfFloat && args[0] === 'EXT_color_buffer_half_float') return {};
         calls.push({ name: key, args, program, framebuffer, texture });
         if (key === 'isContextLost' || key === 'isEnabled') return false;
         if (track && key === 'activeTexture') {

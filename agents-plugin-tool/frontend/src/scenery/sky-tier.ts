@@ -1,5 +1,5 @@
 import {makeTarget} from './sky-gl.ts';
-import {FULL_SKY_PROFILE} from './sky-profile.ts';
+import {estimateSkyVramBytes} from './sky-profile.ts';
 import type {SkyTier, ResolvedSkyProfile} from './sky-profile.ts';
 import {TILE_W, TILE_H, SHADOW_UNIT, PREVIEW_QUALITY} from './sky-presets.ts';
 import type {SkyResources, SkySnapshot, SkyTarget, SkyUnit} from './sky-engine-types.ts';
@@ -74,19 +74,24 @@ export function reallocateUnitTargets(gl: WebGL2RenderingContext, res: SkyResour
     Object.assign(res.units[next.index]!, next);
     res.targets.push(next.A, next.B, next.S);
   }
-  res.profile = profile;
+  res.profile = allocatedProfile(profile, res);
+}
+
+export function allocatedProfile(profile: ResolvedSkyProfile, res: SkyResources): ResolvedSkyProfile {
+  return {...profile, vram: estimateSkyVramBytes(profile, profile.enabledLayers,
+    res.units.map(unit => !!unit?.B.halfFloat), res.air.view.halfFloat)};
 }
 
 export interface BakeSize { w: number; h: number; texelRad: number }
 type SetupUnit = (unit: SkyUnit, snap: SkySnapshot, q: number[], size?: BakeSize) => void;
 
 /** Reuse S as low-resolution scratch; only the current B is displayed during warm-up. */
-export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, profile: ResolvedSkyProfile, snap: SkySnapshot, setupUnit: SetupUnit): number {
-  const base = FULL_SKY_PROFILE.layers[unit.index];
-  const near = unit.index === 3;
-  const w = near ? Math.min(unit.w, 1024) : profile.tier === 2 ? (base?.w ?? FULL_SKY_PROFILE.shadowSize) : unit.w;
-  const h = near ? Math.min(unit.h, 256) : profile.tier === 2 ? (base?.h ?? FULL_SKY_PROFILE.shadowSize) : unit.h;
-  const texelRad = near ? unit.texelRad * unit.w / w : profile.tier === 2 ? (base?.texelRad ?? 0) : unit.texelRad;
+export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, snap: SkySnapshot, setupUnit: SetupUnit): number {
+  const maxWidth = unit.index === SHADOW_UNIT ? 128 : unit.index === 0 ? 256 : 512;
+  const w = Math.min(unit.w, maxWidth);
+  const h = Math.max(1, Math.round(unit.h * w / unit.w));
+  const texelRad = unit.texelRad * unit.w / w;
+  unit.B.snapshot = snap;
   const upscale = w !== unit.w || h !== unit.h;
   setupUnit(unit, snap, PREVIEW_QUALITY, {w, h, texelRad});
   gl.bindFramebuffer(gl.FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);

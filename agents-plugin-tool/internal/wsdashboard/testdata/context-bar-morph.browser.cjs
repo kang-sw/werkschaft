@@ -1,6 +1,7 @@
 // Chromium acceptance for the morphing context bar (context-bar-morph.ts):
 // strict 32px hover boundary, inert reveal, no layout shift, callout
-// geometry, SSE swap survival, high-fill chip, compact mode, the click spine,
+// geometry, threshold label rows and the telemetry sparkline/cue (measured
+// boxes), SSE swap survival, high-fill chip, compact mode, the click spine,
 // and reduced motion. argv: <base> [captureDir]
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -69,6 +70,88 @@ function assertLanes(ls, label) {
   }
  }
  return total;
+}
+
+// Threshold label geometry in bar coordinates: the boxes the labels paint,
+// the soft marker, the fill end and the readout (its box and its content).
+const thGeom = () => {
+ const q = s => document.querySelector('#r-ctx ' + s);
+ const bar = q('.sb-bar').getBoundingClientRect();
+ const rel = r => ({ l: r.left - bar.left, r: r.right - bar.left, t: r.top - bar.top, b: r.bottom - bar.top });
+ const label = el => el && ({ ...rel(el.getBoundingClientRect()), text: el.textContent.replace(/\s+/g, ' ').trim(),
+  covered: el.classList.contains('covered'), stk: el.classList.contains('stk'), op: getComputedStyle(el).opacity,
+  backdrop: getComputedStyle(el).backgroundColor, track: getComputedStyle(q('.sb-bar')).backgroundColor });
+ const m = q('.m-soft');
+ const ro = q('.sb-ro');
+ const parts = Array.from(ro.children).map(c => c.getBoundingClientRect()).filter(r => r.width > 0);
+ const content = parts.length ? rel({ left: Math.min(...parts.map(r => r.left)), right: Math.max(...parts.map(r => r.right)),
+  top: Math.min(...parts.map(r => r.top)), bottom: Math.max(...parts.map(r => r.bottom)) }) : null;
+ return { W: bar.width, H: bar.height, soft: label(q('.sb-th.soft')), hard: label(q('.sb-th.hard')),
+  marker: m ? (m.getBoundingClientRect().left + m.getBoundingClientRect().right) / 2 - bar.left : null,
+  fill: q('.sb-bar .fill').getBoundingClientRect().right - bar.left,
+  ro: { ...rel(ro.getBoundingClientRect()), content, text: ro.textContent, chip: ro.classList.contains('chip'), clipped: ro.scrollWidth > ro.clientWidth + 0.5 } };
+};
+
+const hit2d = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+
+// assertThresholds checks the painted threshold labels: inside the bar
+// (never clipped by its rounded overflow or on the hard marker), off the fill,
+// the soft label beside its marker, apart from each other (8px in one row, or
+// soft above hard), clear of the readout, numerals intact.
+function assertThresholds(g, label) {
+ const tag = `${label}: ${JSON.stringify(g)}`;
+ const shown = [g.soft, g.hard].filter(l => l && l.text && !l.covered);
+ for (const l of shown) {
+  assert.ok(l.l >= -0.5 && l.r <= g.W - 10 + 1 && l.t >= -0.5 && l.b <= g.H + 0.5, `threshold label clipped ${tag}`);
+  assert.ok(l.l >= g.fill - 0.5, `threshold label under the fill ${tag}`);
+  assert.equal(l.op, '1', `threshold label not shown ${tag}`);
+  assert.equal(l.backdrop, l.track, `threshold label backdrop is not the track tone ${tag}`);
+  if (g.ro.text) {
+   assert.ok(!hit2d(l, g.ro), `readout box meets threshold label ${tag}`);
+   if (g.ro.content) assert.ok(!hit2d(l, g.ro.content), `readout text meets threshold label ${tag}`);
+  }
+ }
+ if (g.soft && g.soft.text && !g.soft.covered && g.marker !== null) {
+  assert.ok(g.soft.r <= g.marker - 1 || g.soft.l >= g.marker + 1, `soft label crosses its marker ${tag}`);
+ }
+ assert.equal(g.ro.clipped, false, `readout clipped ${tag}`);
+ let stacked = false;
+ if (shown.length === 2) {
+  const [s, h] = [g.soft, g.hard];
+  stacked = s.stk && h.stk;
+  assert.equal(s.stk, h.stk, `rows disagree ${tag}`);
+  if (stacked) assert.ok(s.b <= h.t + 0.5 && s.t < h.t, `stacked rows overlap ${tag}`);
+  else assert.ok(Math.abs(s.t - h.t) < 1 && (h.l - s.r >= 7 || s.l - h.r >= 7), `one-row labels closer than 8px ${tag}`);
+ } else {
+  for (const l of [g.soft, g.hard]) if (l) assert.equal(l.stk, false, `stacked without both labels ${tag}`);
+ }
+ return { stacked, soft: g.soft, hard: g.hard, ro: g.ro };
+}
+
+// Sparkline and cue of the rolling-5h half: every bar inside the sparkline
+// box, left of the cue, with a visible width; the cue unclipped.
+const sparkGeom = () => {
+ const half = document.querySelector('#r-ctx .sb-half.r5h');
+ const spk = half.querySelector('.sb-spk').getBoundingClientRect();
+ const cueEl = half.querySelector('.sb-cue');
+ const cue = cueEl.getBoundingClientRect();
+ const hb = half.getBoundingClientRect();
+ const bars = Array.from(half.querySelectorAll('.sb-spk i')).map(i => { const r = i.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height }; });
+ return { spk: { l: spk.left, r: spk.right, w: spk.width }, cue: { l: cue.left, r: cue.right, text: cueEl.textContent, clipped: cueEl.scrollWidth > cueEl.clientWidth + 0.5 },
+  half: { l: hb.left, r: hb.right }, bars };
+};
+
+function assertSpark(g, label) {
+ const tag = `${label}: ${JSON.stringify({ spk: g.spk, cue: g.cue, half: g.half, first: g.bars[0], last: g.bars[g.bars.length - 1] })}`;
+ assert.equal(g.bars.length, 20, `sparkline lost bars ${tag}`);
+ assert.equal(g.cue.clipped, false, `cue clipped ${tag}`);
+ assert.ok(g.cue.r <= g.half.r + 0.5, `cue outside its half ${tag}`);
+ for (const b of g.bars) {
+  assert.ok(b.r <= g.cue.l + 0.5, `sparkline bar under the cue ${tag} bar=${JSON.stringify(b)}`);
+  assert.ok(b.l >= g.spk.l - 0.5 && b.r <= g.spk.r + 0.5, `sparkline bar outside its track ${tag} bar=${JSON.stringify(b)}`);
+  if (g.spk.w >= 20) assert.ok(b.w >= 0.99, `sparkline bar too thin to show ${tag} bar=${JSON.stringify(b)}`);
+ }
+ for (let i = 1; i < g.bars.length; i++) assert.ok(g.bars[i].l >= g.bars[i - 1].r - 0.01, `sparkline bars overlap ${tag}`);
 }
 
 // Collect ws:session-usage-open details dispatched on the document.
@@ -145,6 +228,9 @@ const armSpine = () => {
    assert.ok(inert.fit > 0, `${width}: no inline label fits`);
    const callouts = assertLanes(await page.evaluate(lanes), `${width}`);
    assert.ok(callouts > 0, `${width}: no callouts`);
+   const th = assertThresholds(await page.evaluate(thGeom), `${width}`);
+   if (width === 1280) assert.equal(th.stacked, false, `1280: labels that clear each other stay in one row ${JSON.stringify(th)}`);
+   assertSpark(await page.evaluate(sparkGeom), `${width}`);
 
    // Leaving the row for the sheet area closes it: hover binds only to the row.
    await tab.mouse.move(cx, rb.y - 50);
@@ -289,6 +375,7 @@ const armSpine = () => {
     assert.ok(got.inside, `${b.k}: scrub readout outside bar ${JSON.stringify(got)}`);
     assert.equal(got.labels, 0, `${b.k}: inline label under scrub readout ${JSON.stringify(got)}`);
     assertLanes(await page.evaluate(lanes), `scrub ${b.k}`);
+    assertThresholds(await page.evaluate(thGeom), `scrub ${b.k}`);
     if (got.chip) chips++;
    }
    assert.ok(chips >= 1, 'no scrubbed segment fell back to the chip ' + JSON.stringify(gutter));
@@ -324,8 +411,71 @@ const armSpine = () => {
    assert.ok(chip.inFill, `${width}: chip outside fill ${JSON.stringify(chip)}`);
    assert.equal(chip.hidden, 0, `${width}: inline labels under chip ${JSON.stringify(chip)}`);
    assertLanes(await high.evaluate(lanes), `${width} high fill`);
+   const hth = assertThresholds(await high.evaluate(thGeom), `${width} high fill`);
+   assert.ok(hth.soft.covered && hth.hard.covered && !hth.stacked, `${width}: high fill keeps both labels covered ${JSON.stringify(hth)}`);
   }
   await tab.mouse.move(2, 2);
+
+  // Threshold labels and the telemetry cue in the reported layout: Korean
+  // labels, soft at 87.5% of a 206,720 hard track, the window appended to the
+  // hard label. Soft must sit above hard + window (or apart in one row) with
+  // its numerals intact, the readout clear of both, at rest and under scrub,
+  // and the sparkline must stay left of the cue at every width.
+  {
+   const th = await hostFrame(tab, '/s/thsession?frame=1');
+   const trow = th.locator('#r-ctx .sb-top');
+   let stackedSeen = 0;
+   for (const width of [1280, 960, 760, 600]) {
+    await tab.setViewportSize({ width, height: 860 });
+    await tab.mouse.move(2, 2);
+    await until(th, () => !document.getElementById('r-ctx').classList.contains('sb-open'));
+    const tb = await trow.boundingBox();
+    // Enter at the far right (free track), so the free readout is scrubbed.
+    await tab.mouse.move(tb.x + tb.width - 4, tb.y + 16);
+    await until(th, () => document.getElementById('r-ctx').classList.contains('sb-open'));
+    await th.waitForTimeout(700);
+    const g = await th.evaluate(thGeom);
+    assert.match(g.soft.text, /^소프트 180,880$/, `${width}: soft label text ${JSON.stringify(g.soft)}`);
+    assert.match(g.hard.text, /^하드 206,720 · 창 258,400$/, `${width}: hard + window label text ${JSON.stringify(g.hard)}`);
+    assert.match(g.ro.text, /^여유/, `${width}: free scrub readout ${JSON.stringify(g.ro)}`);
+    const r = assertThresholds(g, `${width} reported`);
+    assert.ok(!r.soft.covered && !r.hard.covered, `${width}: both labels shown at low fill ${JSON.stringify(g)}`);
+    if (r.stacked) stackedSeen++;
+    assertSpark(await th.evaluate(sparkGeom), `${width} reported`);
+    // Scrub across every segment and back over the free track.
+    const segs = await th.evaluate(() => Array.from(document.querySelectorAll('#r-ctx .sb-segment')).map(e => { const r = e.getBoundingClientRect(); return { k: e.dataset.k, x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; }).filter(b => b.w > 1));
+    for (const sb of segs) {
+     await tab.mouse.move(sb.x, sb.y);
+     await th.waitForTimeout(150);
+     assertThresholds(await th.evaluate(thGeom), `${width} scrub ${sb.k}`);
+    }
+    for (const fx of [0.45, 0.8, 0.98]) {
+     await tab.mouse.move(tb.x + tb.width * fx, tb.y + 16);
+     await th.waitForTimeout(150);
+     assertThresholds(await th.evaluate(thGeom), `${width} scrub free ${fx}`);
+    }
+   }
+   assert.ok(stackedSeen >= 1, 'the reported labels never stacked');
+   // High fill on the same thresholds: both labels covered, readout in the chip.
+   await tab.setViewportSize({ width: 760, height: 860 });
+   await tab.mouse.move(2, 2);
+   await until(th, () => !document.getElementById('r-ctx').classList.contains('sb-open'));
+   await th.evaluate(() => {
+    const row = document.querySelector('#r-ctx .sb-top');
+    row.dataset.fill = '97';
+    row.dataset.used = '200518';
+    document.querySelector('#r-ctx .sb-bar .fill').style.width = '97%';
+   });
+   await th.evaluate(() => document.querySelector('#r-ctx .sb-top').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+   await until(th, () => document.getElementById('r-ctx').classList.contains('sb-open'));
+   await th.waitForTimeout(600);
+   const hg = await th.evaluate(thGeom);
+   const hr = assertThresholds(hg, '760 reported high fill');
+   assert.ok(hr.soft.covered && hr.hard.covered && !hr.stacked && hg.ro.chip, `high fill: covered labels and chip ${JSON.stringify(hg)}`);
+   await th.evaluate(() => document.querySelector('#r-ctx .sb-top').dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+   await tab.mouse.move(2, 2);
+   await tab.setViewportSize({ width: 1280, height: 860 });
+  }
 
   // Implementation captures: the framed page at full viewport width, so the
   // bar spans the same width as the mockup's.
@@ -342,6 +492,19 @@ const armSpine = () => {
     await cap.waitForTimeout(800);
     assertLanes(await cf.evaluate(lanes), `${width} full width`);
     await cap.screenshot({ path: path.join(captureDir, `impl-${width}.png`),
+     clip: { x: Math.max(0, b.x - 20), y: Math.max(0, b.y - 116), width: Math.min(width, b.width + 40), height: 32 + 116 + 46 } });
+   }
+   // The reported threshold layout, pointer on the free track.
+   const tf = await hostFrame(cap, '/s/thsession?frame=1');
+   for (const width of [1280, 760]) {
+    await cap.setViewportSize({ width, height: 860 });
+    await cap.mouse.move(2, 2);
+    await until(tf, () => !document.getElementById('r-ctx').classList.contains('sb-open'));
+    const b = await tf.locator('#r-ctx .sb-top').boundingBox();
+    await cap.mouse.move(b.x + b.width - 4, b.y + 16);
+    await until(tf, () => document.getElementById('r-ctx').classList.contains('sb-open'));
+    await cap.waitForTimeout(800);
+    await cap.screenshot({ path: path.join(captureDir, `impl-th-${width}.png`),
      clip: { x: Math.max(0, b.x - 20), y: Math.max(0, b.y - 116), width: Math.min(width, b.width + 40), height: 32 + 116 + 46 } });
    }
    await cap.close();

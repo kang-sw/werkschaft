@@ -44,7 +44,40 @@
     if (inlineEditor()) return inlineEditor().insertCapsule("ticket", payload);
     ctext.value += (ctext.value ? " " : "") + payload.anchor; queueDraft(); return payload;
   }
-  window.WsComposer = Object.assign(window.WsComposer || {}, { addPanelMention: addPanelMention, addTicketMention: addTicketMention });
+  // addTopicMention puts one whole-topic mention in the composer: the inline
+  // capsule when the rich editor is live, else the legacy chip. A topic already
+  // mentioned is not added twice; either way the composer takes focus.
+  function isTopicMention(m, topic) {
+    return !!m && m.topic === topic && !m.entry && !m.id;
+  }
+  function addTopicMention(ref) {
+    var topic = ref && typeof ref.topic === "string" ? ref.topic : "";
+    if (!topic) return null;
+    var text = (typeof ref.label === "string" && ref.label) || topic;
+    var found = null;
+    if (inlineEditor()) {
+      inlineRows("mention").some(function (r) { if (r.payload && isTopicMention(r.payload.mention, topic)) { found = r; return true; } return false; });
+      if (!found) {
+        var wbTopic = typeof wbTopicTarget === "function" ? wbTopicTarget(topic) : "";
+        var payload = { label: "[" + text + "]", anchor: "[mention:" + topic + "]", plain: "[" + topic + "] " + text, mention: { topic: topic, text: text } };
+        if (wbTopic) { payload.wbTopic = wbTopic; payload.wbNav = wbTopic; }
+        found = inlineEditor().insertCapsule("mention", payload);
+      }
+    } else {
+      bmentions.some(function (m) { if (isTopicMention(m, topic)) { found = m; return true; } return false; });
+      if (!found) { found = { topic: topic, text: text }; bmentions.push(found); renderChips(); queueDraft(); }
+    }
+    if (ctext && typeof ctext.focus === "function") ctext.focus();
+    return found;
+  }
+  window.WsComposer = Object.assign(window.WsComposer || {}, { addPanelMention: addPanelMention, addTicketMention: addTicketMention, addTopicMention: addTopicMention });
+  // The @ button in a chat whiteboard summary card's bar mentions that topic.
+  document.addEventListener("click", function (e) {
+    var btn = e.target && e.target.closest && e.target.closest("button[data-wb-mention-topic]");
+    if (!btn || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    addTopicMention({ topic: btn.getAttribute("data-wb-mention-topic"), label: btn.getAttribute("data-wb-mention-label") });
+  });
   // validPicks and validConsoles keep the well-formed entries of a list a
   // cancel or a stored draft returned.
   function validPicks(list) {

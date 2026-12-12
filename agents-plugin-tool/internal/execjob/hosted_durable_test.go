@@ -17,7 +17,7 @@ func TestHolderGoneDurableRetriesFailedTerminalWrite(t *testing.T) {
 	holder := "gc-0123456789abcdef0123456789abcdef-1"
 	row := HostedJobRow{ID: "job", HolderID: holder, State: HostedExited}
 	j := &hostedJob{row: row, out: NewOutputRings(1<<20, 2<<20).NewJob()}
-	h := &Hosted{opts: HostedOptions{Store: store, Log: io.Discard}, jobs: map[string]*hostedJob{"job": j}, byHolder: map[string]*hostedJob{holder: j}}
+	h := &Hosted{opts: HostedOptions{Store: store, Log: io.Discard, MaxResidentBytes: HostedMaxResidentBytes, MaxHistoryJobs: HostedMaxHistoryJobs, MinOwnerRetained: HostedMinOwnerRetained}, jobs: map[string]*hostedJob{"job": j}, byHolder: map[string]*hostedJob{holder: j}, rings: j.out.rings}
 	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: "job"})
 	desc := wsholder.Descriptor{ID: holder, Session: session}
 	store.failPut = func(HostedJobRow) bool { return true }
