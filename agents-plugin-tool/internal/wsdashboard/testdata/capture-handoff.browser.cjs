@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict');
 const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
 const base=process.argv[2], checks=[];
-const hook='window.handoffProbe={ready:()=>draftLoaded,unsaved:()=>draftUnsaved,failed:()=>draftCaptureReadFailed,draft:readDraft,addFiles,attachTextFileBlob,images:()=>imgs,files:()=>textFiles,outbox:()=>outbox,settled:()=>!draftWrite};';
+const hook='window.handoffProbe={ready:()=>draftLoaded,row:()=>draftTransaction(false,null,rid,draftCaptureDB),unsaved:()=>draftUnsaved,failed:()=>draftCaptureReadFailed,draft:readDraft,addFiles,attachTextFileBlob,images:()=>imgs,files:()=>textFiles,outbox:()=>outbox,settled:()=>!draftWrite};';
 function check(name,actual,expected){assert.deepEqual(actual,expected,name);checks.push(name);}
 (async()=>{
  const browser=await chromium.launch({headless:true});
@@ -138,7 +138,7 @@ function check(name,actual,expected){assert.deepEqual(actual,expected,name);chec
     const req=r=>new Promise((ok,bad)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error)});
     async function read(name){
      const db=await req(indexedDB.open(name,1)),tx=db.transaction('drafts');
-     const row=await req(tx.objectStore('drafts').get('livesession'));
+     const row=name.endsWith('.capture')?await handoffProbe.row():await req(tx.objectStore('drafts').get('livesession'));
      const journals=await req(db.transaction('drafts').objectStore('drafts').getAll(IDBKeyRange.bound(['cancel','livesession',''],['cancel','livesession',[]],false,true)));
      const sessions=db.objectStoreNames.contains('sessions')?await req(db.transaction('sessions').objectStore('sessions').get('livesession')):null;db.close();
      async function part(p){
@@ -294,7 +294,17 @@ function check(name,actual,expected){assert.deepEqual(actual,expected,name);chec
    check('stale acquired ID cannot be recreated',(await f.snapshot(a)).protected.ids,[]);
    f.sequence.push('autosave acquired '+proposed,'later edit cached','peer discard','stale click rejected before POST');
   });
-  for(const failure of ['module','protected','regular'])await fixture('bootstrap failure '+failure,async f=>{
+  await fixture('bootstrap transient protected open retries without losing protected content',async f=>{
+   let a=await f.open();await f.input(a,'bootstrap seed');await f.save(a);await f.seed(a,{cancels:false});await f.apply(a);await f.save(a);
+   const before=(await f.snapshot(a)).protected;await a.page.close();f.bootFault('protected');
+   a=await f.open();check('retry clears protected read failure',await a.frame.evaluate(()=>handoffProbe.failed()),false);
+   await f.input(a,'independent live edit');check('retried protected commit succeeds',await f.save(a),true);
+   const after=await f.snapshot(a),versions=[after.protected.active,...after.protected.held.map(v=>v.active)].filter(Boolean);
+   check('retry keeps existing protected PNG',versions.some(v=>v.images.some(p=>p.hash===before.active.images[0].hash)),true);
+   check('retry keeps protected deliveries',after.protected.ids.sort(),before.ids.sort());
+   check('retry creates no regular overwrite',after.projection,null);check('retry never posts',f.posts.length,0);
+  });
+  for(const failure of ['module','regular'])await fixture('bootstrap failure '+failure,async f=>{
    let a=await f.open();await f.input(a,'bootstrap seed');await f.save(a);await f.seed(a,{cancels:false});await f.apply(a);await f.save(a);
    const before=(await f.snapshot(a)).protected;await a.page.close();if(failure==='module')f.blockModule(true);else f.bootFault(failure);
    a=await f.open();check('classification failure visible',await a.frame.evaluate(()=>handoffProbe.failed()),true);await f.input(a,'independent live edit');check('unproven owner cannot save',await f.save(a),false);

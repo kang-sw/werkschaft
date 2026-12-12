@@ -107,6 +107,14 @@ async function fixture(browser,cfg,run) {
     if(!databases.some(d=>d.name===name)){stores.push({row:null,cancels:[],keys:[]});continue;}
     const db=await req(indexedDB.open(name,1));
     const row=await req(db.transaction('drafts').objectStore('drafts').get('livesession'))||null;
+    // Inspect the physical metadata and referenced bytes independently of the
+    // renderer, including while that renderer is the historical build.
+    async function hydrate(value){
+     if(!value||typeof value!=='object'||value instanceof Blob)return;
+     if(value.blobKey&&!value.blob)value.blob=(await req(db.transaction('drafts').objectStore('drafts').get(value.blobKey))).blob;
+     for(const part of Object.values(value))await hydrate(part);
+    }
+    if(name.endsWith('.capture'))await hydrate(row);
     const keys=await req(db.transaction('drafts').objectStore('drafts').getAllKeys());
     const cancelKeys=keys.filter(k=>Array.isArray(k)&&k[0]==='cancel'&&k[1]==='livesession');
     const cancels=[];for(const key of cancelKeys)cancels.push(await req(db.transaction('drafts').objectStore('drafts').get(key)));

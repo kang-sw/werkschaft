@@ -146,13 +146,54 @@ const hook='window.captureRetirement={ready:()=>draftLoaded,stopTimer(){clearTim
     a=await f.reopen(a);assert.equal((await f.snapshot(a)).rows.filter(r=>r.kind==='capture').length,1,'durable original survives');
   });
 
+  await fixture('autosave work reuses protected PNGs for text and caret edits',async f=>{
+    let a=await f.open();await f.input(a,'work seed');await f.save(a);
+    await f.apply(a,'work');await f.save(a);
+    // Reopen forces fresh Blob identities, which defeated the WeakMap cache.
+    a=await f.reopen(a);
+    await a.frame.evaluate(()=>{
+      captureRetirement.stopTimer();
+      window.work={pngReads:0,pngWrites:0,puts:0,gets:0};
+      const read=Blob.prototype.arrayBuffer,put=IDBObjectStore.prototype.put,get=IDBObjectStore.prototype.get;
+      Blob.prototype.arrayBuffer=function(){if(this.type==='image/png')work.pngReads++;return read.call(this)};
+      function pngs(v){if(v instanceof Blob)return v.type==='image/png'?1:0;if(!v||typeof v!=='object')return 0;return Object.values(v).reduce((n,p)=>n+pngs(p),0)}
+      IDBObjectStore.prototype.put=function(v,...args){work.pngWrites+=pngs(v);work.puts++;return put.call(this,v,...args)};
+      IDBObjectStore.prototype.get=function(...args){work.gets++;return get.apply(this,args)};
+    });
+    const counts=[];
+    for(const suffix of ['a','b','c']){
+      await a.frame.evaluate(suffix=>{
+        work={pngReads:0,pngWrites:0,puts:0,gets:0};
+        const c=document.getElementById('ctext');c.setSelectionRange(c.value.length,c.value.length);
+        c.setRangeText(suffix,c.selectionStart,c.selectionEnd,'end');c.dispatchEvent(new Event('input',{bubbles:true}));
+      },suffix);await f.save(a);counts.push(await a.frame.evaluate(()=>({...work})));
+    }
+    await a.frame.evaluate(()=>{
+      work={pngReads:0,pngWrites:0,puts:0,gets:0};
+      const c=document.getElementById('ctext');c.setSelectionRange(1,1);c.dispatchEvent(new Event('click',{bubbles:true}));
+    });await f.save(a);const caret=await a.frame.evaluate(()=>({...work}));
+    if(!process.env.CAPTURE_WORK_BASELINE){
+      for(const count of counts){assert.equal(count.pngReads,0);assert.equal(count.pngWrites,0);}
+      assert.deepEqual(caret,{pngReads:0,pngWrites:0,puts:0,gets:0});
+    }
+    return {keystrokes:counts,caret};
+  });
+  await fixture('ordinary caret remains durable',async f=>{
+    let a=await f.open();await f.input(a,'ordinary caret');await f.save(a);
+    await a.frame.evaluate(()=>{const c=document.getElementById('ctext');c.setSelectionRange(2,5);c.dispatchEvent(new Event('click',{bubbles:true}));});
+    await f.save(a);
+    assert.deepEqual(await a.frame.evaluate(()=>JSON.parse(localStorage.getItem('ws.dashboard.draft.livesession')).sel),[2,5]);
+    a=await f.reopen(a);
+    assert.deepEqual(await a.frame.evaluate(()=>{const c=document.getElementById('ctext');return [c.selectionStart,c.selectionEnd]}),[2,5]);
+  });
+
   async function storage(w) {
     return w.frame.evaluate(async()=>{
       const req=r=>new Promise((ok,bad)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error)});
       const result={local:JSON.parse(localStorage.getItem('ws.dashboard.draft.livesession')),index:JSON.parse(localStorage.getItem('ws.dashboard.drafts')),rows:[],meta:[]};
       for(const name of ['ws.dashboard.recovery','ws.dashboard.recovery.capture']){
         const db=await req(indexedDB.open(name));
-        result.rows.push(await req(db.transaction('drafts').objectStore('drafts').get('livesession'))||null);
+        result.rows.push(name.endsWith('.capture')?await captureRetirement.row():await req(db.transaction('drafts').objectStore('drafts').get('livesession'))||null);
         if(name.endsWith('.capture'))result.meta=await req(db.transaction('sessions').objectStore('sessions').getAll());
         db.close();
       }

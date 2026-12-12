@@ -45,7 +45,8 @@
   // Desktop drafts are small mutable state plus opaque Blobs. The legacy
   // database stays at version 1; old pages never open this separate database.
   var draftCaptureDB = null, draftCaptureOpening = null, draftCaptureReadFailed = false, draftCaptureObserved = false;
-  var draftCaptureRow = null, draftCaptureBase = null, draftInputKey = null;
+  var draftCaptureRow = null, draftCaptureBase = null, draftInputKey = null, draftCaptureProtected = false;
+  var draftCaptureBlobs = new Map(), draftCaptureBlobBytes = 0;
   var draftRecoveryAction = false, draftActiveAmbiguity = null, draftExitHeld = false;
   var draftCaptureModule = null, draftCaptureLoading = null, draftHeldView = null;
   var draftCaptureKnown = new Set(), draftCaptureRefs = new Set();
@@ -192,7 +193,7 @@
       var excess = others.length + (next ? 1 : 0) - CAPTURE_SESSION_CAP;
       var victims = others.filter(function (entry) { return entry.pinned === false; }).sort(function (a, b) { return a.at - b.at; }).slice(0, Math.max(0, excess));
       if (victims.length < excess) { tx.abort(); return; }
-      victims.forEach(function (entry) { drafts.delete(entry.row); sessions.delete(entry.row); });
+      victims.forEach(function (entry) { drafts.delete(entry.row); captureDeleteBlobs(drafts, entry.row); sessions.delete(entry.row); });
       if (next) sessions.put(next, row);
       else if (old) sessions.delete(row);
       done();
@@ -317,13 +318,83 @@
   function captureVersionKey(active) {
     if (!active) return Promise.resolve(null);
     return Promise.all((active.images || []).concat(active.textFiles || []).map(function (p) {
-      return draftDigest(p.blob).then(function (digest) {
+      return captureImageDigest(p).then(function (digest) {
         if (p.blob && !digest) throw new Error("Capture image identity unavailable");
         return [p.id, p.n, p.name, p.ref, p.blob && p.blob.type, p.blob && p.blob.size, digest];
       });
     })).then(function (keys) {
       return captureHash(JSON.stringify([captureDraftIdentity(active.draft), keys, active.mine || [], active.textMine || []]));
     }).then(function (key) { active.versionKey = key; return active; });
+  }
+  function captureImageDigest(p) {
+    var identity = JSON.stringify([p.id, p.blob && p.blob.size, p.blob && p.blob.type]);
+    if (p.blobDigestIdentity === identity && /^[a-f0-9]{64}$/.test(p.blobDigest || "")) return Promise.resolve(p.blobDigest);
+    return draftDigest(p.blob).then(function (digest) {
+      if (digest) { p.blobDigest = digest; p.blobDigestIdentity = identity; }
+      return digest;
+    });
+  }
+  // Protected metadata is small mutable state; attachment bytes are immutable
+  // Blobs under separate keys in the same database/transaction. Legacy never
+  // opens this database. Inline rows from earlier renderers still load.
+  function captureMapParts(record, map) {
+    if (!record) return record;
+    function active(value) {
+      return value && Object.assign({}, value, { images: (value.images || []).map(map), textFiles: (value.textFiles || []).map(map) });
+    }
+    var deliveries = {};
+    Object.keys(record.deliveries || {}).forEach(function (id) {
+      var m = record.deliveries[id];
+      deliveries[id] = Object.assign({}, m, { pics: (m.pics || []).map(map), tfiles: (m.tfiles || []).map(map) });
+    });
+    return Object.assign({}, record, { active: active(record.active), transferActive: active(record.transferActive),
+      held: (record.held || []).map(function (v) { return Object.assign({}, v, { active: active(v.active) }); }), deliveries: deliveries });
+  }
+  function captureCacheBlob(key, blob) {
+    var token = JSON.stringify(key), old = draftCaptureBlobs.get(token);
+    if (old) { draftCaptureBlobs.delete(token); draftCaptureBlobBytes -= old.size; }
+    // Bound this editor's hot working set independently of durable retention.
+    if (blob.size <= 64 * 1024 * 1024) { draftCaptureBlobs.set(token, blob); draftCaptureBlobBytes += blob.size; }
+    while (draftCaptureBlobs.size > 64 || draftCaptureBlobBytes > 64 * 1024 * 1024) {
+      var first = draftCaptureBlobs.keys().next().value;
+      draftCaptureBlobBytes -= draftCaptureBlobs.get(first).size; draftCaptureBlobs.delete(first);
+    }
+  }
+  function captureHydrateRecord(store, record, done) {
+    var parts = [];
+    captureMapParts(record, function (p) { if (p.blobKey && !p.blob) parts.push(p); return p; });
+    var left = parts.length;
+    if (!left) { done(record); return; }
+    parts.forEach(function (p) {
+      function loaded(blob) {
+        if (!(blob instanceof Blob)) { store.transaction.abort(); return; }
+        p.blob = blob; captureCacheBlob(p.blobKey, blob);
+        if (p.blobDigestIdentity === JSON.stringify([p.id, blob.size, blob.type]) && /^[a-f0-9]{64}$/.test(p.blobDigest || ""))
+          draftDigests.set(blob, Promise.resolve(p.blobDigest));
+        if (!--left) done(record);
+      }
+      var cached = draftCaptureBlobs.get(JSON.stringify(p.blobKey));
+      if (cached) { loaded(cached); return; }
+      var req = store.get(p.blobKey);
+      req.onsuccess = function () { loaded(req.result && req.result.blob); };
+    });
+  }
+  function captureDeleteBlobs(store, row) {
+    store.delete(IDBKeyRange.bound(["blob", row, ""], ["blob", row, []], false, true));
+  }
+  function captureStoreRecord(store, row, record, previousKeys) {
+    var keys = new Set();
+    var packed = captureMapParts(record, function (p) {
+      if (!p.blob) return p;
+      var key = ["blob", row, JSON.stringify([p.id || p.ref, p.blob.size, p.blob.type, p.blobDigest || ""])];
+      var token = JSON.stringify(key);
+      if (!keys.has(token) && !previousKeys.has(token)) store.put({ blob: p.blob }, key);
+      keys.add(token); captureCacheBlob(key, p.blob);
+      return Object.assign({}, p, { blob: null, blobKey: key });
+    });
+    previousKeys.forEach(function (token) { if (!keys.has(token)) store.delete(JSON.parse(token)); });
+    if (packed) store.put(packed, row);
+    else { store.delete(row); captureDeleteBlobs(store, row); }
   }
   function captureHeldVersionKey(active) {
     // Only immutable held payloads may reuse their verified SHA-256. Current,
@@ -774,7 +845,8 @@
   if (typeof onSessionReset === "function") onSessionReset(function () {
     if (draftHeldView) draftHeldView.dispose();
     draftHeldView = null; draftCaptureRow = draftCaptureBase = draftInputKey = draftActiveAmbiguity = null;
-    draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = draftCaptureObserved = false; draftExitHeld = false;
+    draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = draftCaptureObserved = draftCaptureProtected = false; draftExitHeld = false;
+    draftCaptureBlobs.clear(); draftCaptureBlobBytes = 0;
   });
 
   function draftDatabase() {
@@ -793,20 +865,27 @@
   function draftTransaction(write, update, row, db, withCancels, entryCancels) {
     var key = row || rid;
     return new Promise(function (resolve, reject) {
-      var protectedWrite = write && db && db === draftCaptureDB;
+      var protectedStore = db && db === draftCaptureDB, protectedWrite = write && protectedStore;
       var tx = (db || draftDB).transaction(protectedWrite ? ["drafts", "sessions"] : "drafts", write ? "readwrite" : "readonly");
       var store = tx.objectStore("drafts"), request = store.get(key), result;
       var cancels = withCancels && readCancelRecords(store, key);
       request.onsuccess = function () {
-        result = request.result || null;
+        if (protectedStore) captureHydrateRecord(store, request.result || null, loaded);
+        else loaded(request.result || null);
+      };
+      function loaded(value) {
+        result = value;
         if (!write) return;
         try {
+          var previousKeys = new Set();
+          if (protectedWrite) captureMapParts(result, function (p) { if (p.blobKey) previousKeys.add(JSON.stringify(p.blobKey)); return p; });
           // undefined leaves the row as it is.
           var next = update(result);
           if (next === undefined) return;
           result = next;
           function persist() {
-            if (result) store.put(result, key);
+            if (protectedWrite) captureStoreRecord(store, key, result, previousKeys);
+            else if (result) store.put(result, key);
             else store.delete(key);
             // Entry journals and the complete pending row share admission,
             // pinning and commit. A failed request aborts the entire transfer.
@@ -821,7 +900,7 @@
             entryCancels && entryCancels.size ? { add: Array.from(entryCancels.keys()) } : null, persist);
           else persist();
         } catch (e) { tx.abort(); }
-      };
+      }
       tx.oncomplete = function () { resolve(cancels ? [result, cancels()] : result); };
       tx.onabort = function () { reject(tx.error || new Error("Draft transaction aborted")); };
     });
@@ -981,7 +1060,12 @@
       return { entryID: m.id, id: m.recoveryID, state: m.recoveryState === "queued" ? "queued" : "unknown",
         claim: m.recoveryClaim || null, body: body, back: m.back, pics: m.pics.map(savedImage), tfiles: (m.tfiles || []).map(savedTextFile) };
     });
-    var inputKey = JSON.stringify([row, d, images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
+    var desktop = hasWindowCapture(d) || deliveries.some(function (m) { return hasWindowCapture(m.back) || hasWindowCapture(m.body); });
+    var inputDraft = Object.assign({}, d);
+    // Protected caret motion has no recovery content change. Regular drafts
+    // keep persisting selection so their historical caret restore is intact.
+    if (desktop || draftCaptureProtected) delete inputDraft.sel;
+    var inputKey = JSON.stringify([row, inputDraft, images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
       savedTFiles.map(function (p) { return [p.id, p.n, p.bytes]; }), deliveries]);
     if (inputKey === draftInputKey && !draftWrite) return Promise.resolve(!draftUnsaved);
     if (draftWrite) {
@@ -1007,7 +1091,6 @@
       return !savedTFiles.some(function (tf) { return tf.n === number; });
     });
     var hasDraft = !WsRail.emptyDraft(Object.assign({}, d, { open: {}, tab: "" }));
-    var desktop = hasWindowCapture(d) || deliveries.some(function (m) { return hasWindowCapture(m.back) || hasWindowCapture(m.body); });
     var rich = false, record = null, key = null, regularUnchanged = false;
     var states = new Map(deliveries.map(function (m) { return [m.id, m.state]; }));
     var clean = draftRecoveryKey(null, new Map());
@@ -1266,7 +1349,8 @@
               d = mod.removeCaptureVersions(d, Array.from(removedCapsules));
               base = base && mod.removeCaptureVersions(base, Array.from(removedCapsules));
               currentDraft = currentDraft && mod.removeCaptureVersions(currentDraft, Array.from(removedCapsules));
-              var combined = current ? mod.mergeCaptureDraft(currentDraft, d, base) : { draft: d, conflict: null };
+              var combined = current && captureDraftIdentity(currentDraft) !== captureDraftIdentity(base) ?
+                mod.mergeCaptureDraft(currentDraft, d, base) : { draft: d, conflict: null };
               d = combined.draft;
               if (combined.conflict) {
                 // Retain that version's own Blobs, never the incoming version's
@@ -1526,7 +1610,7 @@
     // A session swap since leaves the write its own row and nothing else:
     // the tombstones and state it would settle are the next session's.
     var write = captureLock(row, function () {
-      return prepareStore().then(function () {
+      return Promise.all(images.concat(savedTFiles, deliveries.flatMap(function (m) { return m.pics.concat(m.tfiles); })).map(captureImageDigest)).then(prepareStore).then(function () {
         if (!protectedMeta) {
           // Plain text belongs only in the legacy projection when that save
           // succeeds. Decide recovery work after the protected-row gate and
@@ -1598,6 +1682,7 @@
       if (merge.full) { draftUnsaved = true; return false; }
       draftCommitted = key;
       draftInputKey = inputKey;
+      draftCaptureProtected = !!(protectedMeta && !retiring);
       // Apply only shared removals to a still-matching editor input. Foreign
       // text stays in the shared row; later edits compare against this tab's
       // own baseline. This also prevents a stale PNG being staged for send.
@@ -1700,6 +1785,7 @@
             return draftTransaction(false, null, row, db, true).then(function (protectedRecords) {
               var protectedRecord = protectedRecords[0];
               if (protectedRecord && live()) draftCaptureObserved = true;
+              if (protectedRecord && live()) draftCaptureProtected = true;
               var combinedCancels = new Map(snapshot.cancels);
               protectedRecords[1].forEach(function (payload, id) { combinedCancels.set(id, payload); });
               if (!protectedRecord) {
