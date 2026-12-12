@@ -13,7 +13,6 @@ package wswhiteboard
 import (
 	"encoding/json"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,28 +86,30 @@ func (b *BoardDB) liveBytesLocked() (int64, error) {
 // false. Cold reads stream entry metadata only; panel bodies stay on disk.
 type mockupEntrySource func(bundlesOnly bool, visit func(Entry) bool) error
 
-// mockupEntriesLocked serves hydrated history only. Cold selection is batched.
-func (b *BoardDB) mockupEntriesLocked(key string) mockupEntrySource {
+// mockupEntries visits already hydrated history; it has no cold branch or
+// topic-name lookup through historical topics.
+func (b *BoardDB) mockupEntries(doc *TopicDoc) mockupEntrySource {
 	return func(bundlesOnly bool, visit func(Entry) bool) error {
-		if b.full {
-			if doc := folderDoc(b.state, key); doc != nil {
-				for i := len(doc.Entries) - 1; i >= 0; i-- {
-					e := doc.Entries[i]
-					if bundlesOnly {
-						if _, ok := b.mockups[e.ID]; !ok {
-							continue
-						}
-					}
-					if !visit(e) {
-						break
-					}
+		for i := len(doc.Entries) - 1; i >= 0; i-- {
+			e := doc.Entries[i]
+			if bundlesOnly {
+				if _, ok := b.mockups[e.ID]; !ok {
+					continue
 				}
 			}
-			return nil
+			if !visit(e) {
+				break
+			}
 		}
 		return nil
-
 	}
+}
+
+// topicCloseStamp is the shared validity and close predicate for both the
+// indexed latest-entry fast path and historical fallback.
+func topicCloseStamp(e Entry) (time.Time, bool, error) {
+	at, err := time.Parse(time.RFC3339Nano, e.At)
+	return at, err == nil && e.Kind == EntrySystem && strings.HasPrefix(e.Text, "Topic closed"), err
 }
 
 // topicClosedAt uses the latest valid close event in append order, falling
@@ -116,14 +117,14 @@ func (b *BoardDB) mockupEntriesLocked(key string) mockupEntrySource {
 func topicClosedAt(source mockupEntrySource) (time.Time, error) {
 	var fallback, closedAt time.Time
 	err := source(false, func(e Entry) bool {
-		at, err := time.Parse(time.RFC3339Nano, e.At)
+		at, isClose, err := topicCloseStamp(e)
 		if err != nil {
 			return true
 		}
 		if fallback.IsZero() {
 			fallback = at
 		}
-		if e.Kind == EntrySystem && strings.HasPrefix(e.Text, "Topic closed") {
+		if isClose {
 			closedAt = at
 			return false
 		}
@@ -185,11 +186,8 @@ func (b *BoardDB) mockupVictimsLocked(now time.Time) ([]string, error) {
 		return nil, err
 	}
 	var cands []*mockupCandidate
-	for _, key := range folderKeys(b.state) {
-		if sources[key] == nil {
-			continue
-		}
-		candidates, err := b.mockupCandidates(sources[key], slices.Contains(b.state.ClosedTopics, key), now)
+	for _, source := range sources {
+		candidates, err := b.mockupCandidates(source.entries, source.closed, now)
 		if err != nil {
 			return nil, err
 		}
@@ -356,16 +354,40 @@ func (b *BoardDB) pruneMockupBatch(checkIdle bool) (n int, interrupted bool, err
 	return len(victims), false, nil
 }
 
-// mockupSourcesLocked uses two bulk queries regardless of historical topic
-// count. Only topics with remaining bundles need close metadata, and no
-// unrelated panel history is hydrated. The shared candidate rules still parse
-// timestamps in Go, including imported malformed/pretty-printed entries.
-func (b *BoardDB) mockupSourcesLocked() (map[string]mockupEntrySource, error) {
-	sources := map[string]mockupEntrySource{}
+type mockupTopicSource struct {
+	entries mockupEntrySource
+	closed  bool
+}
+
+// The targets drive indexed point reads: MAX seeks the last key in the
+// covering topic/sequence index, then the outer seek reads exactly that row.
+// CROSS JOIN keeps targets outermost instead of scanning historical entries.
+const mockupLatestEntriesSQL = `WITH targets AS (SELECT value AS topic_dir FROM json_each(?))
+ SELECT e.topic_dir,e.entry_json FROM targets CROSS JOIN entries e INDEXED BY entries_topic_seq
+ WHERE e.topic_dir=targets.topic_dir AND e.entry_seq=(
+  SELECT MAX(e2.entry_seq) FROM entries e2 WHERE e2.topic_dir=targets.topic_dir)`
+
+// mockupSourcesLocked considers only bundle-bearing topics. Normal closed
+// topics cost one latest-row seek each in a bulk query; exceptional tails use
+// the same early-stopping close/fallback reader as hydrated selection.
+func (b *BoardDB) mockupSourcesLocked() (map[string]mockupTopicSource, error) {
+	sources := map[string]mockupTopicSource{}
+	closedKeys := map[string]struct{}{}
+	for _, key := range b.state.ClosedTopics {
+		closedKeys[key] = struct{}{}
+	}
 	if b.full {
-		for _, key := range folderKeys(b.state) {
-			if b.topicDirs[key] != "" {
-				sources[key] = b.mockupEntriesLocked(key)
+		for i := range b.state.Topics {
+			doc := &b.state.Topics[i]
+			if _, ok := sources[doc.Name]; ok {
+				continue
+			}
+			for _, e := range doc.Entries {
+				if _, ok := b.mockups[e.ID]; ok {
+					_, closed := closedKeys[doc.Name]
+					sources[doc.Name] = mockupTopicSource{b.mockupEntries(doc), closed}
+					break
+				}
 			}
 		}
 		return sources, nil
@@ -373,21 +395,33 @@ func (b *BoardDB) mockupSourcesLocked() (map[string]mockupEntrySource, error) {
 	if b.opts.Observe != nil {
 		b.opts.Observe("mockup-bundles-query")
 	}
-	rows, err := b.db.Query(`SELECT e.topic_dir,e.entry_json FROM entries e JOIN mockup_bundles m ON m.entry_id=e.entry_id ORDER BY e.topic_dir,e.entry_seq DESC`)
+	rows, err := b.db.Query(`SELECT t.topic_key,e.topic_dir,e.entry_json FROM mockup_bundles m JOIN entries e ON e.entry_id=m.entry_id JOIN topics t ON t.topic_dir=e.topic_dir ORDER BY e.topic_dir,e.entry_seq DESC`)
 	if err != nil {
 		return nil, err
 	}
-	bundles := map[string][]Entry{}
+	type topicBundles struct {
+		key     string
+		entries []Entry
+		closed  bool
+	}
+	bundles := map[string]*topicBundles{}
 	for rows.Next() {
-		var dir string
+		var key, dir string
 		var raw []byte
-		if err = rows.Scan(&dir, &raw); err != nil {
+		if err = rows.Scan(&key, &dir, &raw); err != nil {
 			break
 		}
 		var e Entry
-		if json.Unmarshal(raw, &e) == nil {
-			bundles[dir] = append(bundles[dir], e)
+		if json.Unmarshal(raw, &e) != nil {
+			continue
 		}
+		topic := bundles[dir]
+		if topic == nil {
+			_, closed := closedKeys[key]
+			topic = &topicBundles{key: key, closed: closed}
+			bundles[dir] = topic
+		}
+		topic.entries = append(topic.entries, e)
 	}
 	if err == nil {
 		err = rows.Err()
@@ -397,76 +431,104 @@ func (b *BoardDB) mockupSourcesLocked() (map[string]mockupEntrySource, error) {
 		return nil, err
 	}
 	var closedDirs []string
-	for _, key := range b.state.ClosedTopics {
-		if dir := b.topicDirs[key]; len(bundles[dir]) > 0 {
+	for dir, topic := range bundles {
+		if topic.closed {
 			closedDirs = append(closedDirs, dir)
 		}
 	}
-	// Keep only the newest valid timestamp and latest valid close per topic,
-	// rather than retaining closed history in memory.
-	fallback, closed := map[string]Entry{}, map[string]Entry{}
+	stamps := map[string]time.Time{}
+	exceptional := map[string]struct{}{}
 	if len(closedDirs) > 0 {
 		rawDirs, _ := json.Marshal(closedDirs)
 		if b.opts.Observe != nil {
 			b.opts.Observe("mockup-close-query")
 		}
-		rows, err = b.db.Query(`SELECT topic_dir,entry_json FROM entries WHERE topic_dir IN (SELECT value FROM json_each(?)) ORDER BY topic_dir,entry_seq DESC`, string(rawDirs))
+		rows, err = b.db.Query(mockupLatestEntriesSQL, string(rawDirs))
 		if err != nil {
 			return nil, err
 		}
+		scanned := 0
 		for rows.Next() {
 			var dir string
 			var raw []byte
 			if err = rows.Scan(&dir, &raw); err != nil {
 				break
 			}
-			if _, ok := closed[dir]; ok {
-				continue
-			}
+			scanned++
 			var e Entry
-			if json.Unmarshal(raw, &e) != nil {
-				continue
+			if json.Unmarshal(raw, &e) == nil {
+				if at, closed, parseErr := topicCloseStamp(e); parseErr == nil && closed {
+					stamps[dir] = at
+					continue
+				}
 			}
-			if _, parseErr := time.Parse(time.RFC3339Nano, e.At); parseErr != nil {
-				continue
-			}
-			if _, ok := fallback[dir]; !ok {
-				fallback[dir] = Entry{At: e.At}
-			}
-			if e.Kind == EntrySystem && strings.HasPrefix(e.Text, "Topic closed") {
-				closed[dir] = Entry{At: e.At}
-			}
+			exceptional[dir] = struct{}{}
 		}
 		if err == nil {
 			err = rows.Err()
 		}
 		rows.Close()
+		if b.opts.ObserveRows != nil {
+			b.opts.ObserveRows("mockup-close-latest", scanned)
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	for _, key := range folderKeys(b.state) {
-		dir := b.topicDirs[key]
-		entries := bundles[dir]
-		if len(entries) == 0 {
-			continue
+	for dir := range exceptional {
+		at, err := b.coldTopicClosedAtLocked(dir)
+		if err != nil {
+			return nil, err
 		}
-		stamp, ok := closed[dir]
-		if !ok {
-			stamp = fallback[dir]
-		}
-		sources[key] = func(bundlesOnly bool, visit func(Entry) bool) error {
+		stamps[dir] = at
+	}
+	for dir, topic := range bundles {
+		stamp := stamps[dir]
+		entries := topic.entries
+		source := func(bundlesOnly bool, visit func(Entry) bool) error {
 			if bundlesOnly {
 				for _, e := range entries {
 					if !visit(e) {
 						break
 					}
 				}
-			} else if stamp.At != "" {
-				visit(stamp)
+			} else if !stamp.IsZero() {
+				visit(Entry{At: stamp.Format(time.RFC3339Nano)})
 			}
 			return nil
 		}
+		sources[topic.key] = mockupTopicSource{source, topic.closed}
 	}
 	return sources, nil
+}
+
+func (b *BoardDB) coldTopicClosedAtLocked(dir string) (time.Time, error) {
+	return topicClosedAt(func(_ bool, visit func(Entry) bool) error {
+		rows, err := b.db.Query(`SELECT entry_json FROM entries WHERE topic_dir=? ORDER BY entry_seq DESC`, dir)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		scanned := 0
+		defer func() {
+			if b.opts.ObserveRows != nil {
+				b.opts.ObserveRows("mockup-close-fallback", scanned)
+			}
+		}()
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			scanned++
+			var e Entry
+			if json.Unmarshal(raw, &e) != nil {
+				continue
+			}
+			if !visit(e) {
+				break
+			}
+		}
+		return rows.Err()
+	})
 }

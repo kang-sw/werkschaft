@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -671,5 +672,116 @@ func TestMockupGCColdQueriesBoundedByBatchNotTopics(t *testing.T) {
 	}
 	if b.full {
 		t.Fatal("bulk GC hydrated historical topics")
+	}
+}
+
+func TestMockupGCColdLatestSeeksAndExactFallback(t *testing.T) {
+	dir := t.TempDir()
+	topics := []gcTopic{
+		{name: "normal", versions: []gcPanelVersion{{1, 40 * day}}},
+		{name: "tail", versions: []gcPanelVersion{{2, 40 * day}}},
+		{name: "malformed", versions: []gcPanelVersion{{3, 40 * day}}},
+		{name: "fallback", versions: []gcPanelVersion{{4, 40 * day}}},
+	}
+	b, _ := gcBoard(t, dir, topics, 128, BoardDBOptions{})
+	if err := b.Update(func(s *State) error {
+		for i := range s.Topics {
+			doc := &s.Topics[i]
+			add := func(kind, text, at string) {
+				s.EntrySeq++
+				doc.Entries = append(doc.Entries, Entry{ID: fmt.Sprintf("e%d", s.EntrySeq), Kind: kind, Text: text, At: at})
+			}
+			// Only the normal topic has long history. Its latest close must be
+			// obtained by a point seek, not a drain of these 500 prior rows.
+			if doc.Name == "normal" {
+				for range 500 {
+					add(EntryAgent, "history", gcNow.Add(-40*day).Format(time.RFC3339Nano))
+				}
+			}
+			if doc.Name != "fallback" {
+				add(EntrySystem, "Topic closed.", gcNow.Add(-20*day).Format(time.RFC3339Nano))
+			}
+			switch doc.Name {
+			case "tail":
+				add(EntryAgent, "after close", gcNow.Format(time.RFC3339Nano))
+			case "malformed":
+				add(EntrySystem, "Topic closed.", "invalid")
+			case "fallback":
+				add(EntryAgent, "imported timestamp", gcNow.Add(-19*day).Format(time.RFC3339Nano))
+				add(EntrySystem, "Topic closed.", "invalid")
+			}
+			s.ClosedTopics = append(s.ClosedTopics, doc.Name)
+		}
+		s.Seq++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]time.Time{}
+	for i := range b.state.Topics {
+		doc := &b.state.Topics[i]
+		at, err := topicClosedAt(b.mockupEntries(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[doc.Name] = at
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rowCounts := map[string]int{}
+	b = openTestBoardDB(t, dir, nil, BoardDBOptions{Now: gcClock(), ObserveRows: func(stage string, n int) { rowCounts[stage] += n }})
+	// Inspect the actual SQL plan, including both the covering MAX seek and
+	// the exact outer row seek. A scan or a temporary sort invalidates the
+	// bounded fast path even when the application sees only one returned row.
+	var dirs []string
+	for _, topic := range topics {
+		dirs = append(dirs, b.topicDirs[topic.name])
+	}
+	rawDirs, _ := json.Marshal(dirs)
+	plan, err := b.db.Query("EXPLAIN QUERY PLAN "+mockupLatestEntriesSQL, string(rawDirs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var details []string
+	for plan.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := plan.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		details = append(details, detail)
+	}
+	if err := plan.Err(); err != nil {
+		t.Fatal(err)
+	}
+	plan.Close()
+	joined := strings.Join(details, "\n")
+	if !strings.Contains(joined, "SEARCH e USING INDEX entries_topic_seq (topic_dir=? AND entry_seq=?)") || !strings.Contains(joined, "SEARCH e2 USING COVERING INDEX entries_topic_seq (topic_dir=?)") || strings.Contains(joined, "SCAN e") || strings.Contains(joined, "TEMP B-TREE") {
+		t.Fatalf("latest query is not two indexed seeks per target:\n%s", joined)
+	}
+	b.mu.Lock()
+	sources, err := b.mockupSourcesLocked()
+	b.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != len(topics) {
+		t.Fatalf("sources=%d", len(sources))
+	}
+	for key, source := range sources {
+		at, err := topicClosedAt(source.entries)
+		if err != nil || !at.Equal(want[key]) {
+			t.Fatalf("%s close=%s,%v want=%s", key, at, err, want[key])
+		}
+	}
+	// Four latest rows, then two rows for each exceptional tail and all
+	// three entries of the imported topic lacking any valid close event.
+	// Normal's 500 older entries are never returned or decoded by either path.
+	if rowCounts["mockup-close-latest"] != 4 || rowCounts["mockup-close-fallback"] != 7 {
+		t.Fatalf("actual decoded SQL rows=%v want latest=4 fallback=7", rowCounts)
+	}
+	if b.full {
+		t.Fatal("cold close seeks hydrated history")
 	}
 }
