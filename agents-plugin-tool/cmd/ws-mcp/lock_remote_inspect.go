@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -31,7 +30,8 @@ func (l *hostedExecLink) RemoteSnapshot(ctx context.Context, profile, lane strin
 	return remoteLockInspect(ctx, profile, wslockremote.Control{Type: wslockremote.ControlSnapshot, Lane: lane}, lockRemoteOptions{})
 }
 
-func remoteLockInspect(ctx context.Context, name string, request wslockremote.Control, remote lockRemoteOptions) (json.RawMessage, error) {
+func remoteLockInspect(ctx context.Context, name string, request wslockremote.Control, remote lockRemoteOptions, rts ...*lockRuntime) (json.RawMessage, error) {
+	rt := selectLockRuntime(rts...)
 	if err := wslockremote.ValidateProfileName(name); err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func remoteLockInspect(ctx context.Context, name string, request wslockremote.Co
 		}
 		request.Lane = lane
 	}
-	raw, _ := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+	raw, _ := wsconfig.GlobalOverride(rt.configOptions(), wslockremote.ProfilesConfigKey)
 	profiles, err := wslockremote.ParseProfiles(raw)
 	if err != nil {
 		return nil, err
@@ -55,9 +55,9 @@ func remoteLockInspect(ctx context.Context, name string, request wslockremote.Co
 	if err != nil {
 		return nil, err
 	}
-	opts := lockControllerOptions{Env: os.Environ(), Stdout: io.Discard, Stderr: io.Discard, Remote: remote}
+	opts := lockControllerOptions{Runtime: rt, Env: append([]string{}, rt.Env...), Stdout: io.Discard, Stderr: io.Discard, Remote: remote}
 	opts.Remote.Binary = bin
-	needsBootstrap := prepareLockRemoteAttemptBinary(p, &opts.Remote)
+	needsBootstrap := prepareLockRemoteAttemptBinary(p, &opts.Remote, rt)
 	var result json.RawMessage
 	if !needsBootstrap {
 		var miss bool
@@ -66,7 +66,7 @@ func remoteLockInspect(ctx context.Context, name string, request wslockremote.Co
 			return result, err
 		}
 	}
-	_ = os.Remove(lockPlatformFile(p))
+	_ = os.Remove(lockPlatformFile(p, rt))
 	opts.Remote.Platform = lockPlatformHint{}
 	if err = bootstrapLockRemote(ctx, &opts, p); err != nil {
 		return nil, err
@@ -86,7 +86,7 @@ func attemptRemoteInspect(ctx context.Context, p wslockremote.Profile, opts lock
 	if opts.Remote.Binary == "" {
 		return nil, true, errors.New("remote worker binary cache path unresolved; bootstrap required")
 	}
-	sess, miss, err := dialLockRemoteWorker(ctx, remoteWorkerDialRequest{
+	sess, miss, err := dialLockRemoteWorker(ctx, remoteWorkerDialRequest{Dir: opts.lockRuntime().Dir,
 		Profile: p, DetectedOS: opts.Remote.Platform.OS, Binary: opts.Remote.Binary, SSHProgram: opts.Remote.SSHProgram,
 		Env: opts.Env, Nonce: nonce, KeepaliveSec: int(p.Keepalive() / time.Second),
 		ConnOptions: wslockremote.ConnOptions{Keepalive: p.Keepalive()}, KillOnClose: true,

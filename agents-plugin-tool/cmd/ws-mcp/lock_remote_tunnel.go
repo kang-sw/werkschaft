@@ -146,6 +146,7 @@ func buildTunnelForwardArgs(p wslockremote.Profile, localPort, remotePort int) [
 }
 
 type remoteWorkerDialRequest struct {
+	Dir                            string
 	Profile                        wslockremote.Profile
 	DetectedOS, Binary, SSHProgram string
 	Env                            []string
@@ -370,8 +371,8 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 	if tunnel {
 		args = append(args, "--listen-loopback", "--accept-ttl", formatTunnelAcceptTTL(ttl))
 	}
-	cmd := exec.Command(ssh, buildLockRemoteWorkerSSHArgs(req.Profile, req.DetectedOS, tunnel, req.Binary, args...)...)
-	cmd.Env = req.Env
+	cmd := (&lockRuntime{Env: req.Env, Dir: req.Dir}).command(ctx, ssh, buildLockRemoteWorkerSSHArgs(req.Profile, req.DetectedOS, tunnel, req.Binary, args...)...)
+	cmd.Env = append([]string{}, req.Env...)
 	worker, err := startTunnelProcess(cmd, !tunnel, req.Stderr)
 	if err != nil {
 		return nil, false, fmt.Errorf("remote worker connection lost: %w", err)
@@ -451,8 +452,8 @@ func dialLockRemoteWorker(ctx context.Context, req remoteWorkerDialRequest) (_ *
 		if err != nil {
 			return nil, false, fmt.Errorf("reserve tunnel port: %w", err)
 		}
-		fcmd := exec.Command(ssh, buildTunnelForwardArgs(req.Profile, port, ann.ListenPort)...)
-		fcmd.Env = req.Env
+		fcmd := (&lockRuntime{Env: req.Env, Dir: req.Dir}).command(ctx, ssh, buildTunnelForwardArgs(req.Profile, port, ann.ListenPort)...)
+		fcmd.Env = append([]string{}, req.Env...)
 		forward, err := startTunnelProcess(fcmd, false, nil)
 		if err != nil {
 			return nil, false, fmt.Errorf("start tunnel forwarder: %w", err)

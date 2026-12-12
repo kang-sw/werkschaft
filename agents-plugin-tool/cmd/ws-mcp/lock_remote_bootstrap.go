@@ -85,8 +85,8 @@ func lockHashOutput(output string) (string, error) {
 	}
 	return "", fmt.Errorf("remote hash command returned no SHA-256 digest")
 }
-func lockReleaseBase() (string, error) {
-	if base := os.Getenv("WS_MCP_RELEASE_BASE_URL"); base != "" {
+func lockReleaseBase(rts ...*lockRuntime) (string, error) {
+	if base := selectLockRuntime(rts...).getenv("WS_MCP_RELEASE_BASE_URL"); base != "" {
 		return strings.TrimRight(base, "/"), nil
 	}
 	root, err := wspackage.Open("wsflow")
@@ -104,10 +104,10 @@ func lockReleaseBase() (string, error) {
 	if err = json.Unmarshal(data, &c); err != nil {
 		return "", err
 	}
-	if v := os.Getenv("WS_MCP_RELEASE_REPOSITORY"); v != "" {
+	if v := selectLockRuntime(rts...).getenv("WS_MCP_RELEASE_REPOSITORY"); v != "" {
 		c.Repository = v
 	}
-	if v := os.Getenv("WS_MCP_RELEASE_TAG"); v != "" {
+	if v := selectLockRuntime(rts...).getenv("WS_MCP_RELEASE_TAG"); v != "" {
 		c.Tag = v
 	} else {
 		c.Tag = "v" + version
@@ -172,7 +172,7 @@ func lockFileURLPath(u *url.URL, goos string) string {
 	}
 	return strings.ReplaceAll(p, "/", `\`)
 }
-func lockDownload(ctx context.Context, base, asset string) (string, string, error) {
+func lockDownload(ctx context.Context, base, asset string, rts ...*lockRuntime) (string, string, error) {
 	sums, err := lockFetch(ctx, base+"/SHA256SUMS", 1<<20)
 	if err != nil {
 		return "", "", err
@@ -197,7 +197,7 @@ func lockDownload(ctx context.Context, base, asset string) (string, string, erro
 	if expected == "" {
 		return "", "", fmt.Errorf("SHA256SUMS has no matching line for %s", asset)
 	}
-	cache, err := os.UserCacheDir()
+	cache, err := selectLockRuntime(rts...).userCache()
 	if err != nil {
 		return "", "", err
 	}
@@ -238,7 +238,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		ssh = "ssh"
 	}
 	run := func(command string) (string, error) {
-		cmd := exec.CommandContext(ctx, ssh, p.SSHArgs(command)...)
+		cmd := opts.lockRuntime().command(ctx, ssh, p.SSHArgs(command)...)
 		cmd.Env = opts.Env
 		b, err := lockBootstrapOutput(cmd)
 		if len(b) > 1<<20 {
@@ -270,12 +270,12 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 	if err != nil {
 		return err
 	}
-	base, err := lockReleaseBase()
+	base, err := lockReleaseBase(opts.lockRuntime())
 	if err != nil {
 		return err
 	}
 	notice("downloading and verifying " + lockAsset(osname, arch))
-	local, digest, err := lockDownload(ctx, base, lockAsset(osname, arch))
+	local, digest, err := lockDownload(ctx, base, lockAsset(osname, arch), opts.lockRuntime())
 	if err != nil {
 		return err
 	}
@@ -304,7 +304,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		}
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(cleanCtx, ssh, p.SSHArgs(cleanup)...)
+		cmd := opts.lockRuntime().command(cleanCtx, ssh, p.SSHArgs(cleanup)...)
 		cmd.Env = opts.Env
 		_, _ = lockBootstrapOutput(cmd)
 	}()
@@ -333,7 +333,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		if scp == "" {
 			scp = "scp"
 		}
-		cmd := exec.CommandContext(ctx, scp, append(args, "--", local, host+":"+temp)...)
+		cmd := opts.lockRuntime().command(ctx, scp, append(args, "--", local, host+":"+temp)...)
 		cmd.Env = opts.Env
 		if b, e := lockBootstrapOutput(cmd); e != nil {
 			return fmt.Errorf("bootstrap scp: %w: %s", e, strings.Join(strings.Fields(string(b)), " "))
@@ -359,7 +359,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 	installed = true
 	opts.Remote.Binary = target
 	opts.Remote.Platform = lockPlatformHint{OS: osname, Arch: arch, CacheRoot: cacheRoot}
-	lockWritePlatform(p, opts.Remote.Platform)
+	lockWritePlatform(p, opts.Remote.Platform, opts.lockRuntime())
 	return nil
 }
 

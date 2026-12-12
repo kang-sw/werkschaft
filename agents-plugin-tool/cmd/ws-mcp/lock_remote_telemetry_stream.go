@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -22,11 +20,12 @@ func (l *hostedExecLink) StreamRemoteTelemetry(ctx context.Context, profile stri
 	return streamRemoteTelemetry(ctx, profile, frame, lockRemoteOptions{})
 }
 
-func streamRemoteTelemetry(ctx context.Context, name string, frame func(wslockremote.TelemetryFrame), remote lockRemoteOptions) error {
+func streamRemoteTelemetry(ctx context.Context, name string, frame func(wslockremote.TelemetryFrame), remote lockRemoteOptions, rts ...*lockRuntime) error {
+	rt := selectLockRuntime(rts...)
 	if err := wslockremote.ValidateProfileName(name); err != nil {
 		return err
 	}
-	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+	raw, ok := wsconfig.GlobalOverride(rt.configOptions(), wslockremote.ProfilesConfigKey)
 	if !ok {
 		return fmt.Errorf("unknown remote profile %q", name)
 	}
@@ -43,16 +42,16 @@ func streamRemoteTelemetry(ctx context.Context, name string, frame func(wslockre
 		return err
 	}
 	// Match inspection's version-keyed cache and target-native override rules.
-	opts := lockControllerOptions{Env: os.Environ(), Stdout: io.Discard, Stderr: io.Discard, Remote: remote}
+	opts := lockControllerOptions{Runtime: rt, Env: append([]string{}, rt.Env...), Stdout: io.Discard, Stderr: io.Discard, Remote: remote}
 	opts.Remote.Binary = bin
-	needsBootstrap := prepareLockRemoteAttemptBinary(p, &opts.Remote)
+	needsBootstrap := prepareLockRemoteAttemptBinary(p, &opts.Remote, rt)
 	if !needsBootstrap {
 		miss, err := attemptRemoteTelemetry(ctx, p, opts, frame)
 		if !miss || ctx.Err() != nil {
 			return err
 		}
 	}
-	_ = os.Remove(lockPlatformFile(p))
+	_ = os.Remove(lockPlatformFile(p, rt))
 	opts.Remote.Platform = lockPlatformHint{}
 	if err = bootstrapLockRemote(ctx, &opts, p); err != nil {
 		return err
@@ -88,7 +87,7 @@ func attemptRemoteTelemetry(ctx context.Context, p wslockremote.Profile, opts lo
 	if ssh == "" {
 		ssh = "ssh"
 	}
-	cmd := exec.CommandContext(childCtx, ssh, p.SSHArgs(opts.Remote.Binary,
+	cmd := opts.lockRuntime().command(childCtx, ssh, p.SSHArgs(opts.Remote.Binary,
 		"lock-remote-telemetry", "--nonce", nonce.String(), "--interval", "1500ms")...)
 	cmd.Env = opts.Env
 	cmd.Cancel = func() error { return cmd.Process.Kill() }

@@ -120,7 +120,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	if err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
-	needsBootstrap := prepareLockRemoteAttemptBinary(profile, &opts.Remote)
+	needsBootstrap := prepareLockRemoteAttemptBinary(profile, &opts.Remote, opts.lockRuntime())
 	miss := needsBootstrap
 	deps.CacheMiss = &miss
 	if !needsBootstrap {
@@ -129,7 +129,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 			return code
 		}
 	}
-	_ = os.Remove(lockPlatformFile(profile))
+	_ = os.Remove(lockPlatformFile(profile, opts.lockRuntime()))
 	opts.Remote.Platform = lockPlatformHint{}
 	if err = bootstrapLockRemote(parent, &opts, profile); err != nil {
 		if parent.Err() != nil {
@@ -170,12 +170,6 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if err != nil {
 		return lockError(opts.Stderr, 3, err)
 	}
-	if opts.Executable == "" {
-		opts.Executable, err = os.Executable()
-		if err != nil {
-			return lockError(opts.Stderr, 3, err)
-		}
-	}
 	if opts.Remote.SSHProgram == "" {
 		opts.Remote.SSHProgram = "ssh"
 	}
@@ -183,7 +177,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if deps.Keepalive > 0 {
 		budget = deps.Keepalive
 	}
-	sess, miss, err := dialLockRemoteWorker(parent, remoteWorkerDialRequest{
+	sess, miss, err := dialLockRemoteWorker(parent, remoteWorkerDialRequest{Dir: opts.lockRuntime().Dir,
 		Profile: profile, DetectedOS: opts.Remote.Platform.OS, Binary: bin, SSHProgram: opts.Remote.SSHProgram, Env: opts.Env,
 		Nonce: nonce, KeepaliveSec: start.KeepaliveSec, Stderr: opts.Stderr,
 		ConnOptions: wslockremote.ConnOptions{Keepalive: budget, Clock: deps.Clock}, OnWorkerStart: deps.Started,
@@ -221,12 +215,14 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	if remoteTelemetryRun(start) {
 		telemetryFactory := deps.Telemetry
 		if telemetryFactory == nil {
-			telemetryFactory = newLockRemoteTelemetryForwarder
+			telemetryFactory = func(profile string) *lockRemoteTelemetryForwarder {
+				return newLockRemoteTelemetryForwarder(profile, opts.lockRuntime())
+			}
 		}
 		telemetry = telemetryFactory(opts.Remote.Profile)
 		defer telemetry.close()
 	}
-	daemonTuner := newLockRemoteTransferTuner(opts.Remote.Profile)
+	daemonTuner := newLockRemoteTransferTuner(opts.Remote.Profile, opts.lockRuntime())
 	tuner := wslockremote.TunerFor(profile.EffectiveCompression(), daemonTuner)
 	router := wslockremote.NewOpenRouter(c)
 	// Continuously drain both output channels, even while sync/fetch is active.
@@ -613,6 +609,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					return lockError(opts.Stderr, 3, err)
 				}
 				start.Transport = syncDrivers[0].Name()
+				if start.Transport == wslockremote.SyncDriverRsync && opts.Executable == "" {
+					return lockError(opts.Stderr, 3, errors.New("rsync transport requires an explicit runtime bridge executable"))
+				}
 				if wslockremote.HasFeature(m.Features, wslockremote.FeatureLaneFallback) {
 					start.Features = append(start.Features, wslockremote.FeatureLaneFallback)
 				}
