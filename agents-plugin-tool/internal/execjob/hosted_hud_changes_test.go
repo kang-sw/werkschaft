@@ -525,49 +525,161 @@ func TestHostedHUDChangesConcurrentStopOutputAndReaders(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
 	t.Cleanup(func() { _ = fx.h.Close() })
 	v := fx.asyncJob(HostedLaunch{})
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for _, tree := range []bool{false, true} {
-		wg.Add(1)
-		go func(tree bool) {
-			defer wg.Done()
-			<-start
-			s := HUDScope{Root: "lead", AgentTree: tree}
-			cursor := ""
-			for i := 0; i < 64; i++ {
-				d, err := fx.h.HUDChanges(s, cursor)
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				cursor = d.Cursor
-			}
-		}(tree)
+	other := fx.asyncJob(HostedLaunch{Owner: "other"})
+	readers := []struct {
+		scope  HUDScope
+		cursor string
+		model  map[string]HostedSummary
+		ready  chan struct{}
+	}{
+		{scope: HUDScope{Root: "lead"}},
+		{scope: HUDScope{Root: "other"}},
+		{scope: HUDScope{Root: "lead", AgentTree: true, Owners: map[string]bool{"lead": true, "other": true}}},
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		<-start
-		for i := 0; i < 64; i++ {
-			fx.holders.out(v.HolderID, "stdout", "x")
-			if _, err := fx.h.ReadOutput("lead", v.ID, 0, 64); err != nil {
-				t.Error(err)
-			}
+	for i := range readers {
+		r := &readers[i]
+		r.model, r.ready = map[string]HostedSummary{}, make(chan struct{})
+		d := hudChangesRead(t, fx.h, r.scope, "")
+		hudChangesApply(t, fx.h, r.scope, r.model, d)
+		r.cursor = d.Cursor
+	}
+
+	stopEntered, releaseExit := make(chan struct{}), make(chan struct{})
+	continueOutput := make(chan struct{})
+	var stopOnce, exitOnce, outputOnce sync.Once
+	releaseStop := func() { exitOnce.Do(func() { close(releaseExit) }) }
+	releaseOutput := func() { outputOnce.Do(func() { close(continueOutput) }) }
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		releaseOutput()
+		releaseStop()
+		wg.Wait()
+	})
+	// wsholder.Sink dispatches in order per holder (wsholder/manager.go).
+	// The fake assigns Seq before dispatching outside its mutex, so hold this
+	// holder's simulated exit until its output is delivered. The hook runs
+	// outside that mutex: the independent holder and readers must still progress.
+	fx.holders.mu.Lock()
+	fx.holders.beforeStop = func(id string) {
+		if id == v.HolderID {
+			// HolderEvent also stops the holder asynchronously after exit.
+			stopOnce.Do(func() { close(stopEntered) })
+			<-releaseExit
 		}
-	}()
+	}
+	fx.holders.mu.Unlock()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		<-start
 		if _, err := fx.h.StopByUser("lead", v.ID); err != nil {
 			t.Error(err)
 		}
 	}()
-	close(start)
-	wg.Wait()
-	d := hudChangesRead(t, fx.h, HUDScope{Root: "lead"}, "")
-	if len(d.Upserts) != 1 || !d.Upserts[0].StoppedByUser || d.Upserts[0].Written != 64 || d.SelfRunning != 0 {
-		t.Fatalf("final=%+v", d)
+	hudChangesWait(t, stopEntered, "user stop entered holder before exit")
+
+	firstOutput := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	var activity sync.WaitGroup
+	for i, job := range []HostedView{v, other} {
+		wg.Add(1)
+		activity.Add(1)
+		go func(i int, job HostedView) {
+			defer wg.Done()
+			defer activity.Done()
+			for n := 0; n < 64; n++ {
+				fx.holders.out(job.HolderID, "stdout", "x")
+				if _, err := fx.h.ReadOutput(job.Owner, job.ID, 0, 64); err != nil {
+					t.Error(err)
+				}
+				if n == 0 {
+					close(firstOutput[i])
+					<-continueOutput
+				}
+			}
+		}(i, job)
+	}
+	for i := range readers {
+		wg.Add(1)
+		activity.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer activity.Done()
+			for _, ready := range firstOutput {
+				<-ready
+			}
+			r := &readers[i]
+			for n := 0; n < 64; n++ {
+				d, err := fx.h.HUDChanges(r.scope, r.cursor)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if d.Reset || d.Cursor == "" || len(d.Removed) != 0 {
+					t.Errorf("reader %d lost incremental continuity: %+v", i, d)
+					return
+				}
+				for _, row := range d.Upserts {
+					r.model[row.ID] = row
+				}
+				r.cursor = d.Cursor
+				if n == 0 {
+					close(r.ready)
+					<-continueOutput
+				}
+			}
+		}(i)
+	}
+	activityDone, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		activity.Wait()
+		close(activityDone)
+	}()
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	for i := range readers {
+		hudChangesWait(t, readers[i].ready, fmt.Sprintf("reader %d observed output while stop held", i))
+	}
+	releaseOutput()
+	hudChangesWait(t, activityDone, "both holders output and incremental readers complete while stop held")
+	releaseStop()
+	hudChangesWait(t, done, "user stop and concurrent readers complete")
+
+	for i := range readers {
+		r := &readers[i]
+		// Catch up from each reader's own rolling cursor; a fresh reset would
+		// conceal a cursor that advanced past an omitted output or terminal row.
+		d := hudChangesRead(t, fx.h, r.scope, r.cursor)
+		if d.Reset || len(d.Removed) != 0 {
+			t.Fatalf("reader %d final continuity: %+v", i, d)
+		}
+		hudChangesApply(t, fx.h, r.scope, r.model, d)
+		wantRows, wantSelf, wantDesc, wantFinished := 1, 0, 0, 1
+		if r.scope.AgentTree {
+			wantRows, wantDesc = 2, 1
+		} else if r.scope.Root == "other" {
+			wantSelf, wantFinished = 1, 0
+		}
+		if len(r.model) != wantRows || d.SelfRunning != wantSelf || d.DescendantRunning != wantDesc || d.TotalFinished != wantFinished {
+			t.Fatalf("reader %d final rows=%d delta=%+v", i, len(r.model), d)
+		}
+		if r.scope.Root == "lead" {
+			row := r.model[v.ID]
+			if !row.StoppedByUser || row.State != HostedStopped || !row.Terminal() || row.Written != 64 || d.SelfRunning != 0 || d.TotalFinished != 1 {
+				t.Fatalf("reader %d final stopped row=%+v delta=%+v", i, row, d)
+			}
+		}
+		if r.scope.Root == "other" || r.scope.AgentTree {
+			row := r.model[other.ID]
+			if row.Terminal() || row.Written != 64 || row.StoppedByUser {
+				t.Fatalf("reader %d independent row=%+v", i, row)
+			}
+		}
+		stable := hudChangesRead(t, fx.h, r.scope, d.Cursor)
+		if stable.Reset || stable.Cursor != d.Cursor || len(stable.Upserts)+len(stable.Removed) != 0 {
+			t.Fatalf("reader %d not settled for 304: %+v", i, stable)
+		}
+		hudChangesApply(t, fx.h, r.scope, r.model, stable)
 	}
 }
 
