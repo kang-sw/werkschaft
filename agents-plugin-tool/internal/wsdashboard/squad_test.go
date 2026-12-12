@@ -443,6 +443,13 @@ func TestSquadTriggerHooks(t *testing.T) {
 		}
 		calls.Add(1)
 	})
+	// A repeated index notification is suppressed; a relevant edit notifies.
+	d.index.mu.Lock()
+	entry := d.index.sessions["livesession"]
+	session := entry.session
+	session.Label = "changed squad label"
+	d.index.setSessionLocked(entry, session)
+	d.index.mu.Unlock()
 	d.sessionChanged("livesession")
 	if calls.Load() != 1 {
 		t.Fatalf("session trigger: %d", calls.Load())

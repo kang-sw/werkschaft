@@ -1051,6 +1051,8 @@ func layoutAttach(doc *railLayoutDoc, f railFacts, id, parent, ref string, after
 			return layoutLevel
 		}
 	}
+	// Removing the row stores its source order, even for a normal live parent.
+	s.fold(r.Group)
 	if s.orphan(parent) {
 		s.fold(p.Group)
 	}

@@ -45,7 +45,9 @@ type SquadView struct {
 type squadState struct {
 	// hook is the change hook (SetSquadChanged), called without blocking
 	// and with no lock held.
-	hook atomic.Pointer[func()]
+	hook          atomic.Pointer[func()]
+	fingerprintMu sync.Mutex
+	fingerprints  map[string]squadSessionStamp
 	// dirty marks the snapshot stale; the next read rebuilds it.
 	dirty atomic.Bool
 	// mu serializes rebuilds; reads of a clean snapshot take no lock.
@@ -60,6 +62,8 @@ type squadState struct {
 type squadSnapshot struct {
 	views    map[string]SquadView
 	deadline int64 // unix nanoseconds; 0 = none
+	// Election work counters exclude the linear membership/facts pass.
+	electionCandidates, electionOrderEntries int
 }
 
 // SquadFor answers the squad context of one session: ok is false when the
@@ -215,38 +219,39 @@ func (d *Daemon) buildSquad(now time.Time) (*squadSnapshot, map[string][]Registr
 		}
 	}
 
-	// Canonical workspace spelling follows the rail's index order; Pos follows
-	// its live-row sort, independent of heartbeats or retained historical pages.
-	for _, ms := range grouped.byWS {
-		sort.SliceStable(ms, func(i, j int) bool {
-			a, b := ms[i].in.Session, ms[j].in.Session
+	// Retained history supplies parent/lifecycle facts only.
+	facts := railFacts{rows: map[string]railFact{}, groups: map[string][]string{}}
+	members := map[string]railMembership{}
+	for ws, ms := range grouped.byWS {
+		var live []railMembership
+		for _, m := range ms {
+			s := m.in.Session
+			reg := s.Registration
+			if rec, ok := d.agentRecord(s.ReplyID); ok {
+				reg = registrationClosedAt(reg, rec.ClosedAt)
+			}
+			lc := DeriveSessionLifecycle(reg, s.Hidden, now)
+			active := lc == SessionActiveOn || lc == SessionAsleep || lc == SessionStopped
+			group := ws + "\x00" + m.path
+			facts.rows[s.ReplyID] = railFact{WS: ws, Group: group, Live: active}
+			if active {
+				live = append(live, m)
+			}
+		}
+		sort.SliceStable(live, func(i, j int) bool {
+			a, b := live[i].in.Session, live[j].in.Session
 			if a.RegisteredAt != b.RegisteredAt {
 				return a.RegisteredAt < b.RegisteredAt
 			}
 			return a.ReplyID < b.ReplyID
 		})
-	}
-	facts := railFacts{rows: map[string]railFact{}, groups: map[string][]string{}}
-	members := map[string]railMembership{}
-	// Live rows precede ended rows, as in railFactsOf.
-	for _, live := range []bool{true, false} {
-		for ws, ms := range grouped.byWS {
-			for _, m := range ms {
-				s := m.in.Session
-				reg := s.Registration
-				if rec, ok := d.agentRecord(s.ReplyID); ok {
-					reg = registrationClosedAt(reg, rec.ClosedAt)
-				}
-				lc := DeriveSessionLifecycle(reg, s.Hidden, now)
-				active := lc == SessionActiveOn || lc == SessionAsleep || lc == SessionStopped
-				if active != live {
-					continue
-				}
-				group := ws + "\x00" + m.path
-				facts.rows[s.ReplyID] = railFact{WS: ws, Group: group, Live: active, Pos: len(facts.groups[group])}
-				facts.groups[group] = append(facts.groups[group], s.ReplyID)
-				members[s.ReplyID] = m
-			}
+		for _, m := range live {
+			id := m.in.Session.ReplyID
+			f := facts.rows[id]
+			f.Pos = len(facts.groups[f.Group])
+			facts.rows[id] = f
+			facts.groups[f.Group] = append(facts.groups[f.Group], id)
+			members[id] = m
 		}
 	}
 	doc := &railLayoutDoc{}
@@ -257,7 +262,8 @@ func (d *Daemon) buildSquad(now time.Time) (*squadSnapshot, map[string][]Registr
 		}
 		d.layout.mu.Unlock()
 	}
-	for group, ids := range facts.groups {
+	orders := map[string]squadOrder{}
+	for _, ids := range facts.groups {
 		if len(ids) == 0 {
 			continue
 		}
@@ -278,13 +284,19 @@ func (d *Daemon) buildSquad(now time.Time) (*squadSnapshot, map[string][]Registr
 				}
 			}
 		}
-		leader := ""
-		for _, id := range scope.effectiveSeq(group) {
-			if facts.rows[id].Live && eligible[id] {
-				leader = id
-				break
+		if len(eligible) == 0 {
+			continue
+		}
+		order, ok := orders[scope.ws]
+		if !ok {
+			order = newSquadOrder(scope)
+			orders[scope.ws] = order
+			if scope.w != nil {
+				snap.electionOrderEntries += len(scope.w.Order)
 			}
 		}
+		snap.electionCandidates += len(eligible)
+		leader := order.leader(scope, eligible)
 		if leader == "" {
 			continue
 		}
@@ -295,4 +307,134 @@ func (d *Daemon) buildSquad(now time.Time) (*squadSnapshot, map[string][]Registr
 		}
 	}
 	return snap, wanted, unresolved
+}
+
+// squadOrder indexes the immutable layout once per workspace. Rail rendering
+// keeps layoutScope.rank unchanged; this is its election-only equivalent.
+type squadOrder struct {
+	ranks map[string]int
+	stars map[string]bool
+}
+
+func newSquadOrder(s layoutScope) squadOrder {
+	o := squadOrder{ranks: map[string]int{}, stars: map[string]bool{}}
+	if s.w != nil {
+		for i, id := range s.w.Order {
+			if _, exists := o.ranks[id]; !exists {
+				o.ranks[id] = i
+			}
+		}
+		for _, id := range s.w.Stars {
+			o.stars[id] = true
+		}
+	}
+	return o
+}
+func (o squadOrder) rank(s layoutScope, id string) int {
+	if s.w == nil {
+		return -1
+	}
+	own, ok := o.ranks[id]
+	if !ok {
+		own = -1
+	}
+	p := s.parent(id)
+	if p != "" && !s.f.rows[p].Live && own < 0 {
+		if s.f.rows[p].Group != s.f.rows[id].Group {
+			return -2
+		}
+		if rank, ok := o.ranks[p]; ok {
+			return rank
+		}
+		return -1
+	}
+	if own < 0 && s.f.rows[id].Live && p == "" {
+		return len(s.w.Order)
+	}
+	return own
+}
+func (o squadOrder) leader(s layoutScope, eligible map[string]bool) string {
+	best := ""
+	bestRank := 0
+	for id := range eligible {
+		rank := o.rank(s, id)
+		if best == "" || (o.stars[id] && !o.stars[best]) ||
+			(o.stars[id] == o.stars[best] && (rank < bestRank ||
+				(rank == bestRank && s.f.rows[id].Pos < s.f.rows[best].Pos))) {
+			best, bestRank = id, rank
+		}
+	}
+	return best
+}
+
+// Fingerprints contain projection inputs only, never activity timestamps or
+// HeartbeatAt. Live captures heartbeat resurrection; expiry uses the snapshot's
+// stored deadline. The map has one entry per observed index session.
+type squadSessionStamp struct {
+	value    squadFingerprint
+	deadline int64
+}
+
+type squadFingerprint struct {
+	Unlisted, Agent, Hidden, Hosted, HostStopped, Live                                 bool
+	ParentReplyID, Project, GitCommonDir, RegisteredAt, EndedAt, HostExitReason, Label string
+	Lifecycle                                                                          SessionLifecycle
+	Record, Lead, Parent, Mini, Card                                                   bool
+	CompanionRole, ClosedAt                                                            string
+}
+
+func (d *Daemon) squadSessionChanged(id string) {
+	d.squad.fingerprintMu.Lock()
+	var f squadFingerprint
+	var exists bool
+	var deadline int64
+	now := time.Now()
+	if d.index != nil && d.index.opts.Now != nil {
+		now = d.index.opts.Now()
+	}
+	if d.index != nil {
+		s, ok := d.index.PeekSession(id)
+		exists = ok
+		if ok {
+			if !s.Hosted {
+				if at, err := time.Parse(time.RFC3339Nano, s.HeartbeatAt); err == nil {
+					deadline = at.Add(LiveWindow).UnixNano() + 1
+				}
+			}
+			r := s.Registration
+			f = squadFingerprint{
+				Unlisted: r.Unlisted, Agent: r.Agent, Hidden: s.Hidden, Hosted: r.Hosted,
+				HostStopped: r.HostStopped, Live: r.Hosted || r.Live(now), ParentReplyID: r.ParentReplyID,
+				Project: r.Project, GitCommonDir: r.GitCommonDir, RegisteredAt: r.RegisteredAt,
+				EndedAt: r.EndedAt, HostExitReason: r.HostExitReason, Label: s.Label,
+				Mini: d.isMiniSession(id), Card: d.cardBound != nil && d.cardBound(id),
+			}
+			if rec, ok := d.agentRecord(id); ok {
+				f.Record, f.Lead, f.Parent = true, rec.Lead, rec.Parent != nil
+				f.CompanionRole, f.ClosedAt = rec.CompanionRole, rec.ClosedAt
+				r = registrationClosedAt(r, rec.ClosedAt)
+			}
+			f.Lifecycle = DeriveSessionLifecycle(r, s.Hidden, now)
+		}
+	}
+	old, had := d.squad.fingerprints[id]
+	// Compare against the old liveness deadline even when no index event
+	// arrived at expiry. A later heartbeat must revive a clean empty snapshot.
+	if old.deadline != 0 && now.UnixNano() >= old.deadline {
+		old.value.Live = false
+		old.value.Lifecycle = SessionPendingDeletion
+	}
+	changed := had != exists || (exists && old.value != f)
+	if exists {
+		if d.squad.fingerprints == nil {
+			d.squad.fingerprints = map[string]squadSessionStamp{}
+		}
+		d.squad.fingerprints[id] = squadSessionStamp{value: f, deadline: deadline}
+	} else {
+		delete(d.squad.fingerprints, id)
+	}
+	d.squad.fingerprintMu.Unlock()
+	if changed {
+		d.squadDirty()
+	}
 }
