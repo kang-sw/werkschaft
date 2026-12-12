@@ -222,7 +222,7 @@ func runLockCommand(ctx context.Context, argv []string, rt lockRuntime) (code in
 		return lockError(stderr, 2, errors.New("use only one of --timeout and --timeout-sec"))
 	}
 	if secondsSet {
-		if err := wslock.ValidateTimeoutSec(int64(timeoutSec)); err != nil {
+		if err := wslock.ValidateTimeoutSec(int64(timeoutSec)); !opts.Remote.Probe && err != nil {
 			return lockError(stderr, 2, err)
 		}
 		opts.Timeout = time.Duration(timeoutSec) * time.Second

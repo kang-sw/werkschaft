@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
 )
@@ -11,8 +13,8 @@ import (
 // ValidateProbeTimeoutSec accepts an optional caller deadline; probes do not
 // inherit build-profile timeouts.
 func ValidateProbeTimeoutSec(sec int64) error {
-	if sec < 0 || sec > MaxProbeTimeoutSec {
-		return fmt.Errorf("probe timeout_sec must be between 0 and %d", MaxProbeTimeoutSec)
+	if sec < 0 || sec > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("probe timeout_sec must be between 0 and %d", math.MaxInt64/int64(time.Second))
 	}
 	return nil
 }

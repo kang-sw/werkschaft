@@ -93,7 +93,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 			wakes.close()
 		}
 	}()
-	if err := lockTimeout(opts.Timeout); err != nil {
+	if err := lockRemoteTimeout(opts.Timeout, opts.Remote.Probe); err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
 	deps.Outcome = &outcome

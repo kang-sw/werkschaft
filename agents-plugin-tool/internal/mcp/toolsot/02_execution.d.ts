@@ -69,7 +69,7 @@ declare namespace ws {
       profile?: string;
       /** Remote lane; default "default"; profile required. */
       lane?: string;
-      /** Remote seconds 0..3600; 0 disables; profile required. */
+      /** Job deadline seconds; 0 disables. */
       timeout_sec?: int;
     }): string;
   }
@@ -105,7 +105,7 @@ declare namespace ws {
       profile?: string;
       /** Remote lane; default "default". Requires profile. */
       lane?: string;
-      /** Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile. */
+      /** Job deadline seconds; 0 disables (no inheritance). */
       timeout_sec?: int;
     }): string;
   }

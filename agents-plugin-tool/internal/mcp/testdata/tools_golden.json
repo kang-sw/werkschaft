@@ -716,7 +716,7 @@
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Remote seconds 0..3600; 0 disables; profile required.",
+          "description": "Job deadline seconds; 0 disables.",
           "type": "integer"
         },
         "working_dir": {
@@ -786,7 +786,7 @@
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Remote seconds 0..3600; default 0 disables (no inheritance). Requires profile.",
+          "description": "Job deadline seconds; 0 disables (no inheritance).",
           "type": "integer"
         }
       },

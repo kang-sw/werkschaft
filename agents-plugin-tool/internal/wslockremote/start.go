@@ -86,7 +86,7 @@ func ValidateStart(s *Control) error {
 	default:
 		return fmt.Errorf("invalid priority %q: must be %q or %q", s.Priority, wslock.PriorityNormal, wslock.PriorityUser)
 	}
-	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); err != nil {
+	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); s.Mode != ModeProbe && err != nil {
 		return err
 	}
 	if s.PruneTTLHours < 0 || s.PruneTTLHours > 87600 || s.PruneMaxBytes < 0 {

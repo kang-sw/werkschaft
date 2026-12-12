@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,10 +87,10 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 			return p, s, err
 		}
 	}
-	if err = lockTimeout(opts.Timeout); err != nil {
+	if err = lockRemoteTimeout(opts.Timeout, opts.Remote.Probe); err != nil {
 		return p, s, err
 	}
-	timeoutSec := int((opts.Timeout + time.Second - 1) / time.Second)
+	timeoutSec := lockTimeoutSeconds(opts.Timeout)
 	if opts.Remote.Probe {
 		if err = wslockremote.ValidateProbeTimeoutSec(int64(timeoutSec)); err != nil {
 			return p, s, err
@@ -386,6 +387,26 @@ func parseLockRemoteEnv(envJSON string, base map[string]string) (map[string]stri
 func validateLockRemoteEnvEntry(key, value string) error {
 	if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
 		return errors.New("invalid environment override")
+	}
+	return nil
+}
+
+// lockTimeoutSeconds rounds up without overflowing duration arithmetic.
+// At the duration limit use the largest representable whole second so the
+// wire value can safely convert back to a duration.
+func lockTimeoutSeconds(d time.Duration) int {
+	sec := d / time.Second
+	if d%time.Second != 0 && int64(sec) < math.MaxInt64/int64(time.Second) {
+		sec++
+	}
+	return int(sec)
+}
+func lockRemoteTimeout(d time.Duration, probe bool) error {
+	if !probe {
+		return lockTimeout(d)
+	}
+	if d < 0 {
+		return errors.New("probe timeout must be non-negative")
 	}
 	return nil
 }
