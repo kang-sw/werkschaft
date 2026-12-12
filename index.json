@@ -526,9 +526,9 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T00:41:19Z",
+        "touched_at": "2026-12-12T00:42:47Z",
         "impl": {
-          "branch": "impl/develop/docs-harness-model-prompts"
+          "branch": "impl/develop/onyx-shell-zoom"
         }
       }
     }
