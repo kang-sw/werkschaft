@@ -109,3 +109,5 @@ export function parseLineageResponse(data: unknown): {id:number;ok:boolean;linea
   const lineage=raw.ok===true?sanitizeLineage(raw):null;
   return {id:raw.id,ok:raw.ok===true && lineage!==null,lineage};
 }
+
+export { boundedCaptureContext, boundedWindowCapture, captureJSON, windowCaptureBlock, returnedWindowCaptureSlots } from "./lib/capture-serialization.ts";

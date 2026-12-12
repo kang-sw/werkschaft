@@ -154,6 +154,7 @@
       document: doc, window: window, t: wsT,
       attachEditor: function (ta, target, api) {
         if (target.kind === "capture-note") {
+          if (ta.wsc) ta.wsc.detach();
           // Native textarea: no rich input adapters, file listeners, or marker insertion.
           function changeNote() { api.onChange(); }
           ta.addEventListener("input", changeNote);
@@ -547,22 +548,31 @@
   function addPreviewRegionCapture(spec) {
     if (!rid) return { ok: false, reason: "no-session" };
     var edit = inlineEditor();
+    if (spec && spec.card === "window" && !windowCaptureProtectionReady()) return { ok: false, reason: "protection-unavailable" };
     if (!edit || !spec || typeof spec !== "object" || typeof spec.note !== "string" ||
         (spec.image != null && (!(spec.image instanceof Blob) || spec.image.type !== "image/png" || !spec.image.size || spec.raster !== "ok")) ||
-        (spec.image == null && ["browser-fallback", "capture-failed"].indexOf(spec.raster) < 0) ||
-        (spec.card === "image" ? spec.lineageState !== "none" : ["ok", "unavailable"].indexOf(spec.lineageState) < 0)) return { ok: false, reason: "invalid" };
-    var c = boundedCapture(Object.assign({}, spec, { image: null }));
+        (spec.image == null && (spec.card === "window" || ["browser-fallback", "capture-failed"].indexOf(spec.raster) < 0)) ||
+        (spec.card === "image" || spec.card === "window" ? spec.lineageState !== "none" : ["ok", "unavailable"].indexOf(spec.lineageState) < 0)) return { ok: false, reason: "invalid" };
+    var c = boundedCapture(Object.assign({}, spec, { image: null, raster: spec.card === "window" ? "image-removed" : spec.raster }));
     if (!c || spec.lineageState === "ok" && !c.lineage) return { ok: false, reason: "invalid" };
-    var wasHeld = holdSync, row;
+    var wasHeld = holdSync, row, added = [];
     holdSync = true;
     try {
       if (spec.image) {
-        var added = addFiles([spec.image], ctext, { capsule: true });
+        added = addFiles([spec.image], ctext, { capsule: true });
         if (!added.length) return { ok: false, reason: "invalid" };
         c.image = added[0]; c.raster = "ok";
       }
-      row = edit.insertCapsule("capture", { anchor: "[capture:" + c.path + "]", capture: c });
-    } finally { holdSync = wasHeld; }
+      row = edit.insertCapsule("capture", { anchor: "[capture:" + (c.card === "window" ? "window" : c.path) + "]", capture: c });
+    } catch (_) { row = null; } finally {
+      if (!row) added.forEach(function (n) {
+        var image = imgs.find(function (p) { return p.n === n; });
+        if (image) { dropImg(image); release(image); }
+        if (imgTrash[n]) { release(imgTrash[n]); delete imgTrash[n]; }
+      });
+      holdSync = wasHeld;
+      if (!row && added.length) renderImgs();
+    }
     if (!row) return { ok: false, reason: "invalid" };
     syncMarkers(); renderImgs(); queueDraft();
     return { ok: true, key: row.key };
@@ -570,7 +580,7 @@
   function captureNoteContent(c) {
     var content = doc.createElement("div"), chips = doc.createElement("div");
     content.className = "capture-note-content"; chips.className = "capture-note-chips";
-    [c.path, c.rect.x + ", " + c.rect.y + " · " + c.rect.width + "×" + c.rect.height + " " + (c.card === "image" ? "px" : "css px")].forEach(function (text) {
+    [c.card === "window" ? wsT("js.camera.note.title") : c.path, c.rect.x + ", " + c.rect.y + " · " + c.rect.width + "×" + c.rect.height + " " + (c.card === "image" ? "px" : "css px")].forEach(function (text) {
       var chip = doc.createElement("span"); chip.textContent = text; chip.title = text; chips.appendChild(chip);
     });
     content.appendChild(chips);
@@ -602,7 +612,7 @@
     var c = row && boundedCapture(row.payload.capture);
     if (!c) return;
     openCaptureNote({
-      key: "capture-note:" + row.key, title: c.path.split(/[\\/]/).pop(), content: captureNoteContent(c), value: c.note,
+      key: "capture-note:" + row.key, title: c.card === "window" ? wsT("js.camera.note.title") : c.path.split(/[\\/]/).pop(), content: captureNoteContent(c), value: c.note,
       anchorRect: e.detail.rect, applyLabel: wsT("js.composer.capture.apply"),
       onApply: function (note) {
         // The thumbnail or capsule may have been removed while editing.
@@ -615,5 +625,6 @@
     });
   });
   window.WsComposer = Object.assign(window.WsComposer || {}, {
-    addPreviewRegionCapture: addPreviewRegionCapture, openCaptureNote: openCaptureNote
+    addPreviewRegionCapture: addPreviewRegionCapture, openCaptureNote: openCaptureNote,
+    hasWindowCapture: hasWindowCapture, returnedWindowCaptureSlots: returnedWindowCaptureSlots
   });

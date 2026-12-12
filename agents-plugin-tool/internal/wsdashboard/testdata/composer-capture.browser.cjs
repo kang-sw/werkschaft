@@ -10,11 +10,19 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     const hooks = [
       'window.captureTest = {',
       ' inlineSend, captureBlock, boundedCapture, syncMarkers, readDraft, restoreDraft, restoreHeld, savedImage,',
+      ' hasWindowCapture, returnedWindowCaptureSlots, serializeTextRefs, selectionBlock,',
+      ' protection: function (ready) { windowCaptureProtectionReady = function () { return ready; }; },',
+      ' setImageSeq: function (n) { imgSeq = n; },',
+      ' imageState: function () { return imgs.map(function (p) { return {n:p.n,ref:p.ref,blob:!!p.blob}; }); },',
+      ' sendNow: sendMessageNow, command: function (value) { cmdSel = value; },',
+      ' queued: function () { return outbox.length; },',
+      ' textNumbers: function () { return textRefs.map(function (r) { return r.n; }); },',
+      ' textFileCount: function () { return textFiles.length; },',
       ' images: function () { return imgs.map(function (p) { return {n:p.n,name:p.name}; }); },',
       ' addWindow: function (blob) { holdSync=true; try { var n=addFiles([blob],ctext,{capsule:true})[0]; return ctext.wsc.insertCapsule("capture", {anchor:"[capture:private-window-marker]",plain:"private flattened window note",capture:{card:"window",rect:{x:1,y:2,width:20,height:30},image:n,raster:"ok",lineage:null,lineageState:"none",note:"private window note",context:{v:1,source:"main",hits:[1],nodes:[{id:1,parent:null,segment:"button#private-window-dom",children:[]}],partial:false,truncated:false}}}); } finally {holdSync=false; syncMarkers(); renderImgs();} },',
       ' draftReady: function () { return draftLoaded; },',
       ' setSession: function (s) { rid = s; },',
-      ' clear: function () { holdSync=true; imgs.forEach(release); Object.keys(imgTrash).forEach(function(k){release(imgTrash[k]);}); imgs=[]; imgTrash={}; ctext.value=""; bselections=[]; imgSeq=0; holdSync=false; renderImgs(); },',
+      ' clear: function () { holdSync=true; imgs.forEach(release); Object.keys(imgTrash).forEach(function(k){release(imgTrash[k]);}); imgs=[]; imgTrash={}; ctext.value=""; bselections=[]; imgSeq=0; textRefs=[]; textFiles=[]; txtSeq=0; cmdSel=null; holdSync=false; renderImgs(); },',
       ' snapshot: function () { return {d:JSON.parse(JSON.stringify(readDraft())),images:imgs.map(savedImage)}; },',
       ' restore: function (saved) { this.clear(); holdSync=true; try {restoreDraft(saved.d,saved.images);} finally {holdSync=false;} syncMarkers(); renderImgs(); },',
       ' refSnapshot: function () { var saved=readDraft(),n=imgs[0].n; saved.refs=[{n:n,name:"saved capture",ref:"0123456789abcdef-1.png"}]; saved.lost=[]; return {d:saved,images:[]}; }',
@@ -33,7 +41,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.evaluate(() => {
       window.ctext = document.getElementById('ctext');
       window.addCapture = (extra = {}) => {
-        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6XkAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
         return WsComposer.addPreviewRegionCapture(Object.assign({
           path:'/proj/view.html', card:'frame', rect:{x:4,y:8,width:40,height:30},
           image:new Blob([bytes],{type:'image/png'}), raster:'ok',
@@ -43,6 +51,12 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       };
       captureTest.clear();
     });
+    assert.deepEqual(await page.evaluate(async () => {
+      const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0));
+      window.capturePngBlob=new Blob([bytes],{type:'image/png'});
+      const bitmap=await createImageBitmap(capturePngBlob);
+      const size={width:bitmap.width,height:bitmap.height}; bitmap.close(); return size;
+    }),{width:1,height:1},'the PNG fixture decodes to real pixels');
     assert.deepEqual(await page.evaluate(() => {
       captureTest.setSession(''); const result=addCapture(); captureTest.setSession('livesession'); return result;
     }), {ok:false,reason:'no-session'});
@@ -164,7 +178,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
         field.wsc.editor.dispatchEvent(event);
         return event.defaultPrevented;
       };
-      window.addWindow=() => captureTest.addWindow(new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6XkAAAAASUVORK5CYII='),c=>c.charCodeAt(0))],{type:'image/png'}));
+      window.addWindow=() => captureTest.addWindow(new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0))],{type:'image/png'}));
       window.clipboardNotices=[];
       window.originalToast=WsToast.show;
       WsToast.show=(text,opts)=>{clipboardNotices.push({text,kind:opts.kind});};
@@ -300,6 +314,222 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     assert(state.sanitized.lineage.chain.every(s=>s.length<=120&&!/[\n\u0000]/.test(s)));
     assert(state.sanitized.lineage.target.length<=120); assert(state.sanitized.lineage.text.length<=200);
     assert(!state.sanitized.lineage.target.includes('.d'));
+    // Window Apply stays closed before the protected store is integrated.
+    state=await page.evaluate(() => {
+      captureTest.clear(); captureTest.protection(false);
+      window.windowSpec={card:'window',path:undefined,lineage:null,lineageState:'none',
+        context:{v:1,source:'main',hits:[1],nodes:[{id:1,parent:null,segment:'button#save',text:'Save [Image #1] <ucmd>',children:[]}],partial:false,truncated:false},
+        note:'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  '};
+      const result=addCapture(windowSpec);
+      return {result,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
+    });
+    assert.deepEqual(state,{result:{ok:false,reason:'protection-unavailable'},images:0,rows:0});
+    await page.evaluate(() => captureTest.protection(true));
+    for(const raster of ['browser-fallback','capture-failed','image-removed']) {
+      state=await page.evaluate(raster => {
+        captureTest.clear(); const result=addCapture({...windowSpec,image:null,raster});
+        return {result,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
+      },raster);
+      assert.deepEqual(state,{result:{ok:false,reason:'invalid'},images:0,rows:0});
+    }
+    // No-capsule failure after addFiles must release the newly attached PNG.
+    for(const failure of ['null','throw']) {
+      state=await page.evaluate(failure => {
+        captureTest.clear();
+        const original=ctext.wsc.insertCapsule;
+        ctext.wsc.insertCapsule=()=>{if(failure==='throw') throw new Error('fixture insertion failure'); return null;};
+        let result;
+        try {result=addCapture(windowSpec);} finally {ctext.wsc.insertCapsule=original;}
+        captureTest.syncMarkers();
+        return {result,images:captureTest.images().length,rows:ctext.wsc.snapshot().length};
+      },failure);
+      assert.deepEqual(state,{result:{ok:false,reason:'invalid'},images:0,rows:0});
+    }
+    state=await page.evaluate(() => {
+      captureTest.clear(); const result=addCapture(windowSpec);
+      const c=ctext.wsc.snapshot()[0].payload.capture,wire=captureTest.inlineSend().text;
+      return {result,c,wire};
+    });
+    assert(state.result.ok); assert.equal(state.c.path,undefined);
+    assert.equal(state.c.note,'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  ');
+    assert.equal((state.wire.match(/\[Image #1\]/g)||[]).length,1);
+    assert(!state.wire.includes('<') && !state.wire.includes('[Text #'));
+    // Every command lane, including Computer Use, must leave the capture intact.
+    for(const mode of ['raw-insights','raw-alarm','raw-computer-use','selected-computer-use','inline-command','selected-other']) {
+      state=await page.evaluate(mode => {
+        captureTest.clear(); addCapture(windowSpec);
+        const command=mode.split('-').slice(1).join('-');
+        if(mode.startsWith('raw-')) ctext.value='/'+command+' '+ctext.value;
+        if(mode.startsWith('selected-')) captureTest.command({name:command,args:''});
+        if(mode==='inline-command') {ctext.setSelectionRange(0,0);ctext.wsc.insert('skill','review','review',{start:0,end:0});}
+        const before=captureTest.snapshot(),queued=captureTest.queued();
+        captureTest.sendNow();
+        const after=captureTest.snapshot();
+        captureTest.command(null);
+        return {before:before.d,after:after.d,queued,now:captureTest.queued(),images:after.images.length};
+      },mode);
+      assert.deepEqual(state.after,state.before,mode+' keeps the draft');
+      assert.equal(state.now,state.queued); assert.equal(state.images,1);
+    }
+    // A corrupt stored capture refuses a send; it keeps its note and PNG.
+    state=await page.evaluate(() => {
+      captureTest.clear(); addCapture(windowSpec);
+      const r=ctext.wsc.snapshot()[0];
+      ctext.wsc.upsert('capture',r.key,{...r.payload,capture:{...r.payload.capture,context:{v:7}}});
+      const before=captureTest.snapshot(),queued=captureTest.queued(),wire=captureTest.inlineSend();
+      captureTest.sendNow();
+      return {before:before.d,after:captureTest.snapshot().d,queued,now:captureTest.queued(),invalid:wire.invalidCapture};
+    });
+    assert(state.invalid); assert.deepEqual(state.after,state.before); assert.equal(state.now,state.queued);
+    state=await page.evaluate(() => {
+      captureTest.clear(); addCapture({...windowSpec,note:'['.repeat(12000)});
+      const before=captureTest.snapshot(),queued=captureTest.queued();
+      captureTest.sendNow();
+      return {before:before.d,after:captureTest.snapshot().d,queued,now:captureTest.queued(),files:captureTest.textFileCount()};
+    });
+    assert.deepEqual(state.after,state.before); assert.equal(state.now,state.queued); assert.equal(state.files,0);
+    // Existing plain note popup supports window clear/edit/reopen without a path.
+    await page.evaluate(() => {captureTest.clear(); addCapture(windowSpec);});
+    await page.locator('.wsc-capture-label').click();
+    assert.equal(await page.locator('.bpc-input').inputValue(),'  first\n[Image #1] [Text #1] <selection> <ucmd> \u2028\u2029\nlast  ');
+    assert.deepEqual(await page.evaluate(() => {
+      const ta=document.querySelector('.bpc-input');
+      return {native:!ta.wsc&&!ta.wsInput,focused:document.activeElement===ta,visible:ta.getClientRects().length>0,
+        editors:document.querySelectorAll('.bpc-flow .wsc-editor').length};
+    }),{native:true,focused:true,visible:true,editors:0});
+    await page.locator('.bpc-input').fill('');
+    await page.locator('.bpc-input').press('Control+Enter');
+    for(let round=0;round<2;round++) {
+      await page.evaluate(() => BoardPopupComposer.shared().open({key:'topic:review',kind:'topic',value:'rich again'}));
+      assert.equal(await page.locator('.bpc-flow .wsc-editor').count(),1);
+      await page.evaluate(() => BoardPopupComposer.shared().close());
+      await page.locator('.wsc-capture-label').click();
+      assert.equal(await page.locator('.bpc-input').inputValue(),'');
+      assert.deepEqual(await page.evaluate(() => {
+        const ta=document.querySelector('.bpc-input');
+        return {native:!ta.wsc&&!ta.wsInput,focused:document.activeElement===ta,visible:ta.getClientRects().length>0,
+          editors:document.querySelectorAll('.bpc-flow .wsc-editor').length};
+      }),{native:true,focused:true,visible:true,editors:0});
+      if(round===0) await page.locator('.bpc-input').press('Escape');
+    }
+    await page.locator('.bpc-input').fill('image removed\n[Text #1] <ucmd>\n');
+    await page.locator('.bpc-input').press('Control+Enter');
+    await page.locator('#cimgs .unimg').click();
+    state=await page.evaluate(() => {
+      window.removedWire=captureTest.inlineSend().text;
+      captureTest.clear();
+      captureTest.restoreHeld([{text:removedWire,images:[],nums:[]}]);
+      return {rows:ctext.wsc.snapshot(),images:captureTest.images(),wire:captureTest.inlineSend().text};
+    });
+    assert.equal(state.rows.length,1); assert.equal(state.rows[0].payload.capture.image,null);
+    assert.equal(state.rows[0].payload.capture.note,'image removed\n[Text #1] <ucmd>\n');
+    assert.equal(state.wire,await page.evaluate(()=>removedWire)); assert.deepEqual(state.images,[]);
+    await page.locator('.wsc-capture-label').click();
+    assert.equal(await page.locator('.bpc-input').inputValue(),'image removed\n[Text #1] <ucmd>\n');
+    await page.locator('.bpc-input').press('Escape');
+    // Real daemon response: flattened text + names/nums, no inline capsules.
+    state=await page.evaluate(() => {
+      captureTest.clear(); captureTest.setImageSeq(8); addCapture({note:'current frame'});
+      const note=windowSpec.note;
+      const c={...windowSpec,image:1,raster:'ok',rect:{x:1,y:2,width:30,height:40}};
+      const a=captureTest.captureBlock(c),b=captureTest.captureBlock({...c,image:99,context:{...c.context,source:'secondary'}});
+      const text='before [Image #5] [Text #1]\n\n'+a+'\nordinary [Image #1]\n'+b+
+        '\nPreview capture: /unrelated.html (frame) [Image #5]\n\n'+captureTest.serializeTextRefs('',[{n:1,body:'real text body'}])+
+        '\n\n'+captureTest.selectionBlock({mentions:[{topic:'review',text:'selection'}],comment:'selection note',images:[]});
+      window.flattened={text,images:['return-a.png','return-b.png','ordinary.png'],nums:[1,99,5],sentAt:Date.now(),
+        mentions:[{topic:'review',text:'returned mention'}],
+        picks:[{url:'http://localhost:5173/a',selector:'#saved',text:'Saved'}],
+        consoles:[{url:'http://localhost:5173/a',lines:['saved log']}]};
+      const slots=captureTest.returnedWindowCaptureSlots(flattened).map(r=>r.imageSlots);
+      captureTest.restoreHeld([flattened]);
+      captureTest.syncMarkers();
+      return {slots,raw:ctext.value,rows:ctext.wsc.snapshot(),images:captureTest.imageState(),
+        wire:captureTest.inlineSend(),textNumbers:captureTest.textNumbers(),note};
+    });
+    assert.deepEqual(state.slots,[[0],[1]]);
+    const wins=state.rows.filter(r=>r.kind==='capture'&&r.payload.capture.card==='window');
+    assert.deepEqual(wins.map(r=>r.payload.capture.image),[10,108]);
+    assert(wins.every(r=>r.payload.capture.note===state.note));
+    assert.equal(state.rows.filter(r=>r.kind==='capture').length,3,'unrelated legacy prose stays prose');
+    assert(state.raw.includes('before [Image #14] [Text #1]'));
+    assert(state.raw.includes('ordinary [Image #10]'));
+    assert(state.raw.includes('/unrelated.html'));
+    assert.deepEqual(state.textNumbers,[1]);
+    assert.equal(state.wire.mentions.filter(m=>m.text==='returned mention').length,1);
+    assert.equal(state.wire.picks[0].selector,'#saved'); assert.deepEqual(state.wire.consoles[0].lines,['saved log']);
+    assert.equal((state.wire.text.match(/\[Image #108\]/g)||[]).length,1);
+    assert(state.rows.every(r=>state.raw.slice(r.start,r.end)===r.payload.anchor));
+    // Three interrupt entries, mixing flattened and old inline representations.
+    state=await page.evaluate(() => {
+      captureTest.clear(); captureTest.setImageSeq(98);
+      const c={...windowSpec,image:1,raster:'ok',rect:{x:1,y:2,width:30,height:40}};
+      const first={text:'first\n'+captureTest.captureBlock(c),images:['first.png'],nums:[1]};
+      const second={text:'second\n'+captureTest.captureBlock({...c,image:9}),images:['second.png'],nums:[9]};
+      const anchor='[capture:/legacy.html]';
+      const legacy={text:'third [Image #9] '+anchor+' [Image #9]',images:['third.png'],nums:[9],
+        inline:{text:'third [Image #9] '+anchor+' [Image #9]',capsules:[{start:17,end:17+anchor.length,kind:'capture',id:'legacy-return',key:'legacy-return',label:'legacy',
+          payload:{anchor,capture:{path:'/legacy.html',card:'frame',rect:{x:0,y:0,width:5,height:6},image:9,raster:'ok',lineage:null,lineageState:'unavailable',note:'legacy note'}}}]}};
+      // Derive the old anchor offset, without assuming marker digit widths.
+      legacy.inline.capsules[0].start=legacy.inline.text.indexOf(anchor);
+      legacy.inline.capsules[0].end=legacy.inline.capsules[0].start+anchor.length;
+      captureTest.restoreHeld([first,second,legacy]);
+      return {text:ctext.value,rows:ctext.wsc.snapshot(),wire:captureTest.inlineSend().text};
+    });
+    assert.equal(state.rows.length,3);
+    assert(state.rows.every(r=>state.text.slice(r.start,r.end)===r.payload.anchor),'all three capsule offsets are exact');
+    assert.deepEqual(state.rows.map(r=>r.payload.capture.image),[99,108,117]);
+    assert(state.text.includes('third [Image #117] [capture:/legacy.html] [Image #117]'));
+    // Materialized bytes use the original matching response slot, name and n.
+    state=await page.evaluate(() => {
+      captureTest.clear();
+      const c={...windowSpec,image:9,raster:'ok',rect:{x:1,y:2,width:30,height:40}};
+      const blob=capturePngBlob;
+      const text=captureTest.captureBlock(c)+'\nordinary [Image #1]';
+      captureTest.restoreHeld([{text,images:['ordinary.png','durable.png'],nums:[1,9],
+        windowCaptureImages:[{slot:0,ref:'ordinary.png',n:1,blob},{slot:1,ref:'durable.png',n:9,blob}]}]);
+      return {images:captureTest.imageState(),capture:ctext.wsc.snapshot()[0].payload.capture};
+    });
+    assert.deepEqual(state.images,[{n:1,ref:'ordinary.png',blob:false},{n:9,ref:'',blob:true}]);
+    assert.equal(state.capture.image,9);
+    for (const wrong of ['slot','ref','n']) {
+      state=await page.evaluate(wrong => {
+        captureTest.clear();
+        const c={...windowSpec,image:9,raster:'ok',rect:{x:1,y:2,width:30,height:40}},blob=capturePngBlob;
+        const saved={slot:0,ref:'matching.png',n:9,blob}; saved[wrong]=wrong==='ref'?'different.png':99;
+        captureTest.restoreHeld([{text:captureTest.captureBlock(c),images:['matching.png'],nums:[9],windowCaptureImages:[saved]}]);
+        return captureTest.imageState();
+      },wrong);
+      assert.deepEqual(state,[{n:9,ref:'matching.png',blob:false}],wrong+' cannot borrow a blob');
+    }
+    // A decisive classifier remains available before the codec / host loads.
+    state=await page.evaluate(() => {
+      captureTest.clear();
+      const c={...windowSpec,image:1,raster:'ok',rect:{x:1,y:2,width:30,height:40}},wire=captureTest.captureBlock(c);
+      const codec=window.WsCaptureSerialization; delete window.WsCaptureSerialization;
+      captureTest.protection(false);
+      const before=captureTest.snapshot(),authentic=captureTest.hasWindowCapture({text:wire}),
+        degraded=captureTest.hasWindowCapture({text:wire,images:[],nums:[]}),
+        plain=captureTest.hasWindowCapture({text:'Please capture this window [Image #1]'}),
+        stored=captureTest.hasWindowCapture({capsules:[{kind:'capture',payload:{capture:{card:'window'}}}]}),
+        inline=captureTest.hasWindowCapture({inline:{capsules:[{kind:'capture',payload:{capture:{card:'window'}}}]}});
+      captureTest.restoreHeld([{text:wire,images:[],nums:[]}]);
+      const after=captureTest.snapshot();
+      window.WsCaptureSerialization=codec; captureTest.protection(true);
+      return {authentic,degraded,plain,stored,inline,before:before.d,after:after.d};
+    });
+    assert(state.authentic&&state.degraded&&state.stored&&state.inline); assert(!state.plain);
+    assert.deepEqual(state.before,state.after,'unprotected return refuses before all mutations');
+    // Frame context is additive; image cards and invalid contexts stay legacy.
+    state=await page.evaluate(() => {
+      captureTest.clear(); addCapture({context:{...windowSpec.context,source:'frame'}});
+      const valid=captureTest.inlineSend().text,c=ctext.wsc.snapshot()[0].payload.capture;
+      return {valid,invalid:captureTest.captureBlock({...c,context:{v:7}}),image:captureTest.captureBlock({...c,card:'image'})};
+    });
+    assert(state.valid.includes('DOM: html > body > main > button#save.primary'));
+    assert(state.valid.includes('Context (JSON): '));
+    assert.equal((state.valid.match(/\[Image #1\]/g)||[]).length,1);
+    assert(!state.invalid.includes('Context (JSON):')); assert(!state.image.includes('Context (JSON):'));
+    await page.evaluate(() => {captureTest.clear(); captureTest.protection(false);});
     // Check the real send filter and asynchronous upload preparation.
     await tab.route('**/s/livesession/message', route => route.fulfill({json:{id:'20261211T000000.000000000Z-12345678'}}));
     await page.evaluate(() => { captureTest.clear(); addCapture(); });
@@ -319,6 +549,6 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     sent=(await request).postDataJSON();
     assert.equal((sent.images||[]).length,0,'a removed capsule contributes no image to the next send');
     assert.deepEqual(errors,[]);
-    console.log('PASS composer capture: inline badge, deterministic S5, capsule-owned images, removal, draft blob/ref restore, plain note popup, additive legacy DOM, sanitization, no-session, window clipboard isolation, protected Cut, old rich transfer');
+    console.log('PASS composer capture: inline badge, deterministic S5, capsule-owned images, removal, draft blob/ref restore, plain note popup, additive legacy DOM, sanitization, no-session, window clipboard isolation, protected Cut, old rich transfer, window wire and flattened return, command refusal, bounded context, byte/slot correlation, removed-image notes, PNG rollback, native note detach');
   } finally { await browser.close(); }
 })().catch(e=>{ console.error(e); process.exitCode=1; });

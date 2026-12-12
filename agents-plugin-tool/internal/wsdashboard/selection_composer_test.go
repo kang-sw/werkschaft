@@ -18,7 +18,10 @@ func selectionCodecSource(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	src := mustAsset(t, "dashboard.js")
+	return string(b) + composerFunc(t, src, "hasWindowCapture") +
+		composerFunc(t, src, "restoreWindowCaptureHeld") + composerFunc(t, src, "windowCaptureProtectionReady") +
+		composerFunc(t, src, "returnedWindowCaptureSlots")
 }
 
 func selectionImagesSource(t *testing.T) string {

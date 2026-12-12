@@ -36,7 +36,7 @@ const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, com
   Date, Math, Event
 });
 vm.runInContext(require('./composer-note-source.cjs'), context);
-vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + fn('sendMessageNow') + fn('sendMessage'), context);
+vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + ['composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'sendMessageNow'].map(fn).join('\n') + fn('sendMessage'), context);
 
 function put(kind, key, anchor, payload) {
   const start = field.value.indexOf(anchor);

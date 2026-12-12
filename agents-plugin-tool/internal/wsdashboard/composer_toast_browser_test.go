@@ -17,6 +17,20 @@ func composerFunc(t *testing.T, src, name string) string {
 	if block == "" {
 		t.Fatalf("dashboard.js holds no function %s", name)
 	}
+	// Extraction fixtures must carry the actual sibling helpers their target
+	// reads, as the assembled page does; do not add production fallback guards.
+	var siblings []string
+	switch name {
+	case "sendMessageNow":
+		siblings = []string{"composerWindowSendError", "hasWindowCapture", "windowCaptureProtectionReady", "boundedCapture", "captureBlock", "captureSingleLine", "captureSegment"}
+	case "restoreHeld":
+		siblings = []string{"hasWindowCapture", "restoreWindowCaptureHeld", "windowCaptureProtectionReady"}
+	case "restoreHeldNow":
+		siblings = []string{"returnedWindowCaptureSlots"}
+	}
+	for _, sibling := range siblings {
+		block = composerFunc(t, src, sibling) + block
+	}
 	return block
 }
 

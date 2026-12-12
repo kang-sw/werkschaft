@@ -119,3 +119,48 @@ func TestPreviewRegionAssetRoute(t *testing.T) {
 		t.Fatal("dashboard assets must carry preview-region-capture module name")
 	}
 }
+
+func TestCaptureSerializationDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0755); err != nil {
+		t.Fatal(err)
+	}
+	read := func(string) ([]byte, error) { return []byte("// classic composer"), nil }
+	check := func(snap *wsdevassets.Snapshot, want string) {
+		t.Helper()
+		got, err := readWithCaptureSerializationFor(snap, read)("dashboard-composer-delivery.js")
+		if err != nil || string(got) != want {
+			t.Fatalf("wrapper: %q, %v; want %q", got, err, want)
+		}
+		other, err := readWithCaptureSerializationFor(snap, read)("unrelated.js")
+		if err != nil || string(other) != "// classic composer" {
+			t.Fatalf("injected codec into unrelated asset: %q, %v", other, err)
+		}
+	}
+	check(&wsdevassets.Snapshot{Root: root}, "// classic composer")
+	const body = "window.WsCaptureSerialization = {};"
+	file := filepath.Join(gen, captureSerializationModule)
+	if err := writeLiveAsset(t, file, []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, captureSerializationModule); err != nil || string(got) != body {
+		t.Fatalf("live module: %q, %v", got, err)
+	}
+	check(&wsdevassets.Snapshot{Root: root, Gen: 1}, "(function(){\n"+body+"\n})();\n// classic composer")
+	for i, bad := range []string{"", "<!--", "</ScRiPt>", "]]>"} {
+		if err := writeLiveAsset(t, file, []byte(bad), 0644); err != nil {
+			t.Fatal(err)
+		}
+		check(&wsdevassets.Snapshot{Root: root, Gen: uint64(i + 2)}, "// classic composer")
+	}
+}

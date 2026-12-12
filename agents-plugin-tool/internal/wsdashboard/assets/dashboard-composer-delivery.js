@@ -8,6 +8,56 @@
       return { topic: entry.topic, value: entry.note, voiceInput: !!entry.voiceInput };
     }) : [];
   }
+  // Protection owns enabling Apply and the held-return handoff. Both stay
+  // private to this closure; decoding itself needs no Desktop capability.
+  function windowCaptureProtectionReady() {
+    return false;
+  }
+  function restoreWindowCaptureHeld(list) {
+    if (!windowCaptureProtectionReady()) {
+      noteWarn(wsT("js.send.fail", "window capture recovery unavailable"));
+      return null;
+    }
+    return list;
+  }
+  function returnedWindowCaptureSlots(res) {
+    return window.WsCaptureSerialization ? window.WsCaptureSerialization.returnedWindowCaptureSlots(res) : [];
+  }
+  function hasWindowCapture(value) {
+    if (!value || typeof value !== "object") return false;
+    var rows = (value.inline && Array.isArray(value.inline.capsules) ? value.inline.capsules : []).concat(Array.isArray(value.capsules) ? value.capsules : []);
+    if (rows.some(function (r) { return r && r.kind === "capture" && r.payload && r.payload.capture && r.payload.capture.card === "window"; })) return true;
+    // Keep this recognizer classic: cancellation must choose protected storage
+    // even without generated modules or when an image is no longer available.
+    var text = typeof value.text === "string" ? value.text : "";
+    var pattern = /^Window capture v1 \(([1-9][0-9]{0,4})x([1-9][0-9]{0,4}) at (0|[1-9][0-9]{0,4}),(0|[1-9][0-9]{0,4}) css px\) (?:\[Image #([1-9][0-9]{0,5})\]|\[raster omitted: image removed\])\nNote \(JSON\): ([^\n]*)\nContext \(JSON\): ([^\n]*)\nEnd window capture v1(?=\n|$)/gm, m;
+    while ((m = pattern.exec(text))) {
+      if (m[6].length > 6 * 65536 || m[7].length > 16384 || [1,2,3,4].some(function (i) { return +m[i] > 16384; })) continue;
+      try {
+        var note = JSON.parse(m[6]), context = JSON.parse(m[7]);
+        var encode = function (v) { return JSON.stringify(v).replace(/"(?:\\.|[^"\\])*"/g, function (part) { return part.replace(/[\u005b<\u2028\u2029]/g, function (c) { return "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"); }); }); };
+        if (typeof note !== "string" || note.length > 65536 || encode(note) !== m[6] ||
+            !context || context.v !== 1 || ["main", "secondary"].indexOf(context.source) < 0 ||
+            !Array.isArray(context.hits) || context.hits.length > 40 || !Array.isArray(context.nodes) || context.nodes.length > 520 ||
+            typeof context.partial !== "boolean" || typeof context.truncated !== "boolean") continue;
+        if (encode({ v: 1, source: context.source, hits: context.hits, nodes: context.nodes, partial: context.partial, truncated: context.truncated }) === m[7]) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+  function composerWindowSendError(opts) {
+    var rows = inlineRows("capture").filter(function (r) { return r.payload && r.payload.capture && r.payload.capture.card === "window"; });
+    var flattened = hasWindowCapture({ text: ctext.value });
+    if (!rows.length && !flattened) return "";
+    var command = window.WsCapsules && window.WsCapsules.command(ctext);
+    if (cmdSel || command || /^\s*\/(?:sleep|insights|alarm|computer-use)(?:\s|$)/i.test(ctext.value)) return wsT("js.cmd.images");
+    if (flattened || !windowCaptureProtectionReady() || !window.WsCaptureSerialization || !inlineEditor()) return wsT("js.send.fail", "window capture unavailable");
+    for (var i = 0; i < rows.length; i++) {
+      var c = boundedCapture(rows[i].payload.capture);
+      if (!c || !captureBlock(c) || c.image !== null && !imgs.some(function (p) { return p.n === c.image; })) return wsT("js.send.fail", "invalid window capture");
+    }
+    return "";
+  }
   // Classic and synchronous: restored drafts need no preview-module import.
   function captureSingleLine(value, cap) {
     return typeof value === "string" ? value.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim().slice(0, cap) : "";
@@ -16,6 +66,7 @@
     return captureSingleLine(value, Infinity).split(".").slice(0, 4).join(".").slice(0, 120);
   }
   function boundedCapture(raw) {
+    if (raw && raw.card === "window") return window.WsCaptureSerialization ? window.WsCaptureSerialization.boundedWindowCapture(raw) : null;
     if (!raw || typeof raw !== "object" || (raw.card !== "image" && raw.card !== "frame")) return null;
     var path = typeof raw.path === "string" ? raw.path.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "").slice(0, 4096) : "";
     if (!/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path)) return null;
@@ -29,17 +80,24 @@
     }
     var image = Number.isSafeInteger(raw.image) && raw.image > 0 && raw.image <= 999999 ? raw.image : null;
     var raster = image ? "ok" : ["browser-fallback", "capture-failed", "image-removed"].indexOf(raw.raster) >= 0 ? raw.raster : "capture-failed";
-    return { path: path, card: raw.card, rect: { x: r.x, y: r.y, width: r.width, height: r.height }, image: image, raster: raster,
+    var out = { path: path, card: raw.card, rect: { x: r.x, y: r.y, width: r.width, height: r.height }, image: image, raster: raster,
       lineage: raw.card === "frame" ? lineage : null, lineageState: raw.card === "image" ? "none" : lineage ? "ok" : "unavailable",
       note: typeof raw.note === "string" ? raw.note.replace(/\r\n?/g, "\n").trim() : "" };
+    if (raw.card === "frame" && window.WsCaptureSerialization) {
+      var context = window.WsCaptureSerialization.boundedCaptureContext(raw.context, "frame");
+      if (context) out.context = context;
+    }
+    return out;
   }
   function captureBlock(payload) {
     var c = boundedCapture(payload);
     if (!c) return "";
+    if (c.card === "window") return window.WsCaptureSerialization.windowCaptureBlock(c);
     var r = c.rect, omitted = { "browser-fallback": "browser fallback", "capture-failed": "capture failed", "image-removed": "image removed" };
     var ref = c.image ? "[Image #" + c.image + "]" : "[raster omitted: " + omitted[c.raster] + "]";
     var lines = ["Preview capture: " + c.path + " (" + c.card + ", " + r.width + "x" + r.height + " at " + r.x + "," + r.y + " " + (c.card === "image" ? "px" : "css px") + ") " + ref];
     if (c.card === "frame") lines.push(c.lineage ? "DOM: " + c.lineage.chain.concat(c.lineage.target).join(" > ") + (c.lineage.text ? ' "' + c.lineage.text + '"' : "") : "DOM: (lineage unavailable)");
+    if (c.context) lines.push("Context (JSON): " + window.WsCaptureSerialization.captureJSON(c.context));
     if (c.note) lines.push("Note: " + c.note);
     return lines.join("\n");
   }
@@ -53,7 +111,7 @@
       var p = r.payload || {}, ref = p.noteKey || r.key, meta = boardNoteMeta(ref), entry = topicNote(meta.key);
       return { key: meta.key, kind: meta.kind, topic: p.topic || meta.wireTopic || r.key, boardTopic: p.boardTopic || meta.topic, id: p.panel || meta.id || "", value: p.note, voiceInput: !!(entry && entry.voiceInput) };
     }), said = [], picks = [], consoles = [], usedSelections = {}, at = 0, text = "";
-    var hasProse = false;
+    var hasProse = false, invalidCapture = false;
     rows.forEach(function (r) { if (raw.slice(at, r.start).trim()) hasProse = true; at = r.end; });
     if (raw.slice(at).trim()) hasProse = true;
     at = 0;
@@ -65,6 +123,7 @@
       } else if (r.kind === "capture") {
         var block = captureBlock(p.capture);
         if (block) text += "\n\n" + block + "\n\n";
+        else if (p.capture && p.capture.card === "window") invalidCapture = true;
       } else if (r.kind === "mention" && p.selectionKey) {
         var s = bselections.filter(function (x) { return x.key === p.selectionKey; })[0] || p.selection;
         if (s) { text += "\n\n" + selectionBlock(sendSel(s)) + "\n\n"; usedSelections[p.selectionKey] = true; }
@@ -78,7 +137,7 @@
     });
     text += raw.slice(at);
     var legacy = bselections.filter(function (s) { return !usedSelections[s.key]; }).map(sendSel);
-    return { text: selectionPrefix(legacy) + text.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), notes: notes, mentions: said.concat(bmentions), picks: picks.concat(wpicks), consoles: consoles.concat(wconsoles) };
+    return Object.assign(invalidCapture ? { invalidCapture: true } : {}, { text: selectionPrefix(legacy) + text.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), notes: notes, mentions: said.concat(bmentions), picks: picks.concat(wpicks), consoles: consoles.concat(wconsoles) });
   }
   // Flush intent lives only until this session's sends are acknowledged.
   var composerFlush = null;
@@ -181,6 +240,8 @@
     var comp = (typeof $ === "function" ? $("composer") : (typeof doc !== "undefined" && doc && typeof doc.getElementById === "function" ? doc.getElementById("composer") : null));
     if (comp && comp.hasAttribute && comp.hasAttribute("data-voice-locked")) return;
     commitOpenMention();
+    var windowError = composerWindowSendError(opts);
+    if (windowError) { noteWarn(windowError); return; }
     if (!opts || !opts.computerUsePlain) {
     var sleepInline = !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
     if (composerComputerUseIntercept(sleepInline, opts)) return;
@@ -223,6 +284,7 @@
       return s && strip && s.commentMentions && s.commentMentions.length ? Object.assign({}, s, { comment: strip(s.comment, s.commentMentions) }) : s;
     }
     var groups = bselections.slice(), inlineData = inlineEditor() ? inlineSend() : null;
+    if (inlineData && inlineData.invalidCapture) { noteWarn(wsT("js.send.fail", "invalid window capture")); return; }
     var t = inlineData ? inlineData.text : selectionPrefix(groups.map(sendSel)) + sendText().replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), list = chipList(), notes = inlineData ? inlineData.notes : topicNoteEntries(), said = inlineData ? inlineData.mentions : bmentions.slice();
     var committed = {};
     groups.forEach(function (s) { s.images.forEach(function (n) { committed[n] = true; }); });

@@ -53,3 +53,28 @@ func previewResponderFor(snap *wsdevassets.Snapshot) string {
 func previewLineageBridgeScript() string {
 	return "<script>" + previewResponder() + "</script>"
 }
+
+const captureSerializationModule = "capture-serialization.mjs"
+
+var captureSerializers wsdevassets.Cache[string]
+
+// Only the session composer consumes this bundle. It has no camera UI, host
+// capability probe, asynchronous import, or startup DOM collection.
+func readWithCaptureSerializationFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
+	return func(name string) ([]byte, error) {
+		body, err := read(name)
+		if err != nil || name != "dashboard-composer-delivery.js" {
+			return body, err
+		}
+		codec, _ := captureSerializers.Load(snap, func() (string, error) {
+			raw, err := generatedAssetFor(snap, captureSerializationModule)
+			script := string(raw)
+			if err != nil || strings.TrimSpace(script) == "" || strings.Contains(script, "]]>") ||
+				strings.Contains(script, "<!--") || strings.Contains(strings.ToLower(script), "</script") {
+				return "", nil
+			}
+			return "(function(){\n" + script + "\n})();\n", nil
+		}, nil)
+		return append([]byte(codec), body...), nil
+	}
+}

@@ -94,8 +94,8 @@ export function validSnapshot(raw: unknown, viewport?: Size): FrozenDOM | null {
   return bytes(raw) <= MAX_FROZEN_BYTES ? raw as FrozenDOM : null;
 }
 
-export function validFrameContext(raw: unknown): CaptureContext | null {
-  if (!exact(raw, ["v", "source", "hits", "nodes", "partial", "truncated"]) || raw.v !== 1 || raw.source !== "frame" ||
+export function validCaptureContext(raw: unknown): CaptureContext | null {
+  if (!exact(raw, ["v", "source", "hits", "nodes", "partial", "truncated"]) || raw.v !== 1 || (raw.source !== "frame" && raw.source !== "main" && raw.source !== "secondary") ||
       typeof raw.partial !== "boolean" || typeof raw.truncated !== "boolean" ||
       !list(raw.hits, CONTEXT_MAX_HITS) || !raw.hits.every(Number.isSafeInteger) ||
       !list(raw.nodes, raw.hits.length * (1 + LINEAGE_MAX_SEGMENTS))) return null;
@@ -122,6 +122,12 @@ export function validFrameContext(raw: unknown): CaptureContext | null {
     }
   }
   return used.size === table.size && bytes(raw) <= MAX_BYTES ? raw as CaptureContext : null;
+}
+
+// Keep the existing preview-only contract; shared callers validate all sources.
+export function validFrameContext(raw: unknown): CaptureContext | null {
+  const context = validCaptureContext(raw);
+  return context?.source === "frame" ? context : null;
 }
 
 export function regionContext(snapshot: FrozenDOM | null, rect: Rect, source: CaptureContext["source"]): CaptureContext {
