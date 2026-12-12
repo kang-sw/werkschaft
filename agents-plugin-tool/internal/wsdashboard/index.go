@@ -15,8 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// DefaultPollInterval is the polling backstop: every registered session is
-// re-read this often, which catches a store write whose nudge was lost.
+// DefaultPollInterval is the stamp-check backstop for known non-ended rows.
 const DefaultPollInterval = 5 * time.Minute
 
 // indexClockInterval preserves the previous liveness-check cadence. Between
@@ -578,6 +577,28 @@ func (x *Index) Nudge(replyID, project string) bool {
 func (x *Index) Reread(replyID string) {
 	if ValidReplyID(replyID) {
 		x.schedule(replyID, true, AllLiveStores)
+	}
+}
+
+// RefreshKnown checks only hot, non-ended rows. Offline-created directories
+// are discovered by startup listing or a writer nudge, never by this backstop.
+func (x *Index) RefreshKnown() {
+	type knownRow struct {
+		id    string
+		stamp wsstate.DirStamp
+	}
+	x.mu.Lock()
+	rows := make([]knownRow, 0, len(x.sessions))
+	for id, entry := range x.sessions {
+		if entry.raw.EndedAt == "" {
+			rows = append(rows, knownRow{id, entry.observedStamp})
+		}
+	}
+	x.mu.Unlock()
+	for _, row := range rows {
+		if stamp := x.readIndexStamp(row.id); stamp != row.stamp {
+			x.scheduleRegistrationRead(row.id)
+		}
 	}
 }
 

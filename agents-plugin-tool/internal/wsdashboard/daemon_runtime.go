@@ -283,8 +283,8 @@ func (d *Daemon) agyActivity(done chan<- struct{}) {
 	}()
 }
 
-// poll fills the session index at once and then re-reads every registered
-// session at the external safety interval. Clock-only checks retain the old
+// poll lists sessions once, then checks known non-ended directory stamps
+// at the external safety interval. Clock-only checks retain the old
 // cadence, with targeted reads only when known liveness evidence expires.
 func (d *Daemon) poll(interval time.Duration) {
 	if d.pollDone != nil {
@@ -341,7 +341,7 @@ func (d *Daemon) poll(interval time.Duration) {
 		case <-d.stop:
 			return
 		case <-ticker.C:
-			d.index.Refresh()
+			d.index.RefreshKnown()
 			d.syncMailboxActiveSessions()
 			d.pokeHires()
 		case <-clock.C:
