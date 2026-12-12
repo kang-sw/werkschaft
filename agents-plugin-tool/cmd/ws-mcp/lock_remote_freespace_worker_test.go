@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -29,6 +30,12 @@ func TestRemoteWorkerEntryFreeSpaceWarningAllModes(t *testing.T) {
 				p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent-profile"), false)
 				s := remoteStart(t, filepath.Join(root, "new-root"), "key", "lane", "hold", 0)
 				s.Mode, s.WarnFreeBytes, s.StdinOpen = mode, warn, false
+				if mode == wslockremote.ModeProbe {
+					// Probe runs in an existing cwd; run and hold provision a fresh root.
+					if err := os.MkdirAll(s.RemoteRoot, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
 				p.send(t, s)
 				boundary := "syncing"
 				if mode == wslockremote.ModeHold {
