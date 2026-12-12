@@ -1614,7 +1614,16 @@
     // A session swap since leaves the write its own row and nothing else:
     // the tombstones and state it would settle are the next session's.
     var write = captureLock(row, function () {
-      return Promise.all(images.concat(savedTFiles, deliveries.flatMap(function (m) { return m.pics.concat(m.tfiles); })).map(captureImageDigest)).then(prepareStore).then(function () {
+      // Legacy recovery deliberately commits before waiting on image hashes;
+      // its second pass reconciles ID-less images. Only protected payloads
+      // need their digests ready before storing immutable attachment keys.
+      var parts = desktop || draftCaptureProtected ? images.concat(savedTFiles, deliveries.flatMap(function (m) { return m.pics.concat(m.tfiles); })) : [];
+      return Promise.all(parts.map(captureImageDigest)).then(prepareStore).then(function () {
+        if (!protectedMeta) return;
+        var prepared = [];
+        captureMapParts({ active: record, deliveries: Object.fromEntries(deliveries.map(function (m) { return [m.id, m]; })) }, function (p) { prepared.push(p); return p; });
+        return Promise.all(prepared.map(captureImageDigest));
+      }).then(function () {
         if (!protectedMeta) {
           // Plain text belongs only in the legacy projection when that save
           // succeeds. Decide recovery work after the protected-row gate and

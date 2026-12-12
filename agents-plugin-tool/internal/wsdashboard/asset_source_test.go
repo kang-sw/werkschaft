@@ -12,7 +12,7 @@ import (
 // dashboardTestAsset reads logical sources as the renderer does. Individual
 // fragments are intentionally not valid standalone scripts.
 func dashboardTestAsset(name string) ([]byte, error) {
-	return readDashboardSource(embeddedDashboardAsset, strings.TrimPrefix(name, "assets/"))
+	return readDashboardSource(readWithCaptureSerializationFor(wsdevassets.Embedded(), embeddedDashboardAsset), strings.TrimPrefix(name, "assets/"))
 }
 
 func dashboardExpectedAssetFiles(name string, files []string) []string {

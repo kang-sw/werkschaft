@@ -230,7 +230,7 @@ test('failed legacy text uses regular IDB and a later ordinary edit clears that 
   assert.equal(db.writes.length, writes, 'clean input causes no repeated cleanup');
 });
 
-test('IDB unavailable permits ordinary text but never hides a failed mirror or initial read', async () => {
+test('IDB unavailable keeps ordinary fallback and fails closed for observed protection', async () => {
   const legacy = new Map(), page = renderer(null, legacy, 'A');
   page.draftLoaded = true;
   page.ctext.value = 'text without IDB';
@@ -243,11 +243,15 @@ test('IDB unavailable permits ordinary text but never hides a failed mirror or i
   assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'text without IDB');
   page.railStore.save = save;
   page.draftCaptureReadFailed = true;
-  assert.equal(await page.saveDraft(), false, 'read failure cannot be bypassed by the text fallback');
-  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'text without IDB');
+  assert.equal(await page.saveDraft(), true, 'an ordinary read failure keeps the legacy text fallback');
+  page.ctext.value = 'previously protected session edit';
+  page.draftCaptureObserved = true;
+  assert.equal(await page.saveDraft(), false, 'observed protection cannot be bypassed by the text fallback');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'unsaved edit');
+  page.draftCaptureObserved = false;
   page.draftCaptureReadFailed = false;
   assert.equal(await page.saveDraft(), true, 'failed persistence remains retryable');
-  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'unsaved edit');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'previously protected session edit');
 });
 
 test('input deduplication belongs to its session even when a swap leaves its key behind', async () => {
