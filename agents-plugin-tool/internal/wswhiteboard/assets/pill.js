@@ -870,22 +870,41 @@
   // Listen on both #bcol and #bgal (docked gallery + Overview Quick Look stage)
   // so hold toggles, picks, notes, and bulk picks inside previewed or docked
   // topics update .tbar chips and Overview placeholders live.
-  var offNotes = window.WsBoardNotes ? window.WsBoardNotes.subscribe(function () {
+  // Only item draft presence changes ask state. Topic/panel prose and edits
+  // within an already nonempty note do not invalidate any ask counts.
+  var notePresence = new Map();
+  items.forEach(function (el) {
+    notePresence.set("item:" + el.getAttribute("data-id"), noted(el));
+  });
+  var offNotes = window.WsBoardNotes ? window.WsBoardNotes.subscribe(function (ev) {
+    var key = ev && ev.key;
+    if (key) {
+      if (!notePresence.has(key)) return;
+      var next = window.WsBoardNotes.has(key);
+      if (notePresence.get(key) === next) return;
+      notePresence.set(key, next);
+    } else {
+      notePresence.forEach(function (_, k) { notePresence.set(k, window.WsBoardNotes.has(k)); });
+    }
     redrawSoon();
     notifyBulkHold();
   }) : function () {};
+  function onAskInput(e) {
+    var t = e && e.target;
+    if (!t || !t.matches || !t.matches("label.ack > input, label.ck > input")) return;
+    redrawSoon();
+    notifyBulkHold();
+  }
   function listen(target) {
     if (!target || !target.addEventListener) return;
     if (target === host) {
       host.addEventListener("click", onHostClick);
-      host.addEventListener("input", redrawSoon);
-      host.addEventListener("input", notifyBulkHold);
+      host.addEventListener("input", onAskInput);
       host.addEventListener("change", redraw);
       host.addEventListener("change", notifyBulkHold);
     } else {
       target.addEventListener("click", onHostClick);
-      target.addEventListener("input", redrawSoon);
-      target.addEventListener("input", notifyBulkHold);
+      target.addEventListener("input", onAskInput);
       target.addEventListener("change", redraw);
       target.addEventListener("change", notifyBulkHold);
     }
@@ -894,14 +913,12 @@
     if (!target || !target.removeEventListener) return;
     if (target === host) {
       host.removeEventListener("click", onHostClick);
-      host.removeEventListener("input", redrawSoon);
-      host.removeEventListener("input", notifyBulkHold);
+      host.removeEventListener("input", onAskInput);
       host.removeEventListener("change", redraw);
       host.removeEventListener("change", notifyBulkHold);
     } else {
       target.removeEventListener("click", onHostClick);
-      target.removeEventListener("input", redrawSoon);
-      target.removeEventListener("input", notifyBulkHold);
+      target.removeEventListener("input", onAskInput);
       target.removeEventListener("change", redraw);
       target.removeEventListener("change", notifyBulkHold);
     }
@@ -990,6 +1007,8 @@
       }
     }
     items = Array.prototype.slice.call(d.querySelectorAll(ASK_SELECTOR));
+    notePresence.clear();
+    items.forEach(function (el) { notePresence.set("item:" + el.getAttribute("data-id"), noted(el)); });
     rebuildPositions();
     if (io) {
       io.disconnect();
