@@ -675,11 +675,9 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 	s.live.attachMu.Lock()
 	defer s.live.attachMu.Unlock()
 	old := s.live.existing(key)
-	if old != nil && !old.hasAdmission() {
-		old.stop()
-	}
 	proof := s.registrationAdmission(key, dir)
-	if old == nil || old.dir != dir || old.isStopped() || !old.hasAdmission() {
+	renew := old == nil || old.dir != dir || old.isStopped() || !old.hasAdmission()
+	if renew {
 		if proof == nil {
 			if err := s.admitLiveSession(dir, key); err != nil {
 				return nil, false, err
@@ -703,10 +701,18 @@ func (s *Server) attachLiveSession(key, dir string, entry sessionEntry) (*liveSe
 		}
 	}
 	ls, created := s.live.session(key, dir, entry.root, func() { s.dashboardNudge(key) }, func() bool { return s.liveSessionActive(key, dir) }, s.debugEvent)
-	if created {
+	if renew {
+		// A retired registration proof fences writes, not the live state's
+		// lifetime. Renew authority without losing the turn, debounce or repo
+		// cache; only an explicit stop or directory change replaces the state.
 		ls.mu.Lock()
-		ls.rowAdmission = proof
+		if !ls.stopped {
+			ls.admitted = true
+			ls.rowAdmission = proof
+		}
 		ls.mu.Unlock()
+	}
+	if created {
 		if s.summaryCapable(ls) {
 			ls.owner = func() (func(), error) { return s.lockSummaryOwner(ls) }
 			ls.publish = func(snap wslive.Snapshot) { s.publishSummaryOwned(ls, snap) }

@@ -291,3 +291,58 @@ func admissionIntake(t *testing.T, s *Server, key string, events ...map[string]a
 	resp := s.handleDashboardIntake(json.RawMessage("1"), map[string]any{"session_key": key, "adapter": "pi", "events": list})
 	return summaryIntakeText(t, resp)
 }
+
+func TestLiveAdmissionRenewalPreservesRunningState(t *testing.T) {
+	f := newLiveFixture(t, true)
+	fastLive(t, time.Hour)
+	f.server.dashboardTouch(f.keyA, f.root, false)
+	if out := admissionIntake(t, f.server, f.keyA,
+		map[string]any{"kind": "turn_start", "at": 1000}); !strings.Contains(out, "ok:") {
+		t.Fatal(out)
+	}
+	before := f.server.live.existing(f.keyA)
+	if before == nil || before.rowAdmission == nil {
+		t.Fatal("fixture did not share registration admission")
+	}
+	// Ending a registration generation revokes write permission while the live
+	// owner remains running. Failed renewal must fence writes without stopping
+	// that owner or discarding its in-progress turn.
+	before.rowAdmission.Store(false)
+	var attempts atomic.Int32
+	refuse := true
+	previous := setLiveSeams(func(s *liveSeams) {
+		s.admit = func(context.Context, string, string, ...sessionHotOptions) error {
+			attempts.Add(1)
+			if refuse {
+				return errors.New("renewal refused")
+			}
+			return nil
+		}
+	})
+	defer setLiveSeams(func(s *liveSeams) { *s = previous })
+	if out := admissionIntake(t, f.server, f.keyA); !strings.Contains(out, "renewal refused") {
+		t.Fatal(out)
+	}
+	if got := f.server.live.existing(f.keyA); got != before || got.isStopped() || got.hasAdmission() {
+		t.Fatal("failed renewal changed the running owner or granted writes")
+	}
+	refuse = false
+	for i := 0; i < 20; i++ {
+		if out := admissionIntake(t, f.server, f.keyA); !strings.Contains(out, "ok:") {
+			t.Fatal(out)
+		}
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("renewal attempts=%d, want one refused and one successful", attempts.Load())
+	}
+	after := f.server.live.existing(f.keyA)
+	if after != before || !after.hasAdmission() {
+		t.Fatal("renewal replaced the running session")
+	}
+	after.mu.Lock()
+	snap := after.state.Snapshot(2000)
+	after.mu.Unlock()
+	if snap.Lead.TurnStartedAt != 1000 {
+		t.Fatalf("renewal lost turn start: %d", snap.Lead.TurnStartedAt)
+	}
+}
