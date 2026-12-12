@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 93748b0183960385
 sage-review-completeness-reviewed: 93748b0183960385
+completed: 2026-12-13
 ---
 
 # Capture Desktop windows from the status bar and include intersecting DOM structure
