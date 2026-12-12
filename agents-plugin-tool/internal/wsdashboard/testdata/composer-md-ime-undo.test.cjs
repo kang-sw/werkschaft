@@ -74,6 +74,16 @@ function createHarness() {
       if (this._onMutate) this._onMutate();
       return child;
     }
+    insertBefore(child, reference) {
+      if (child === reference) return child;
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = reference === null ? this.childNodes.length : this.childNodes.indexOf(reference);
+      assert.ok(idx >= 0);
+      child.parentNode = this;
+      this.childNodes.splice(idx, 0, child);
+      if (this._onMutate) this._onMutate();
+      return child;
+    }
     removeChild(child) {
       const idx = this.childNodes.indexOf(child);
       if (idx >= 0) {
@@ -451,4 +461,172 @@ test('managed undo/redo restores atomic WsCapsules across insertion and removal'
   const afterDetach = new h.EventObj('keydown', { key: 'z', ctrlKey: true, cancelable: true });
   h.wsc.editor.dispatchEvent(afterDetach);
   assert.equal(afterDetach.defaultPrevented, false);
+});
+
+
+test('native Korean commits retain matching DOM and native selection without restoration', () => {
+  const h = createHarness();
+  h.field.value = '# 한글\n그대로';
+  h.field.focus();
+  h.md.reconcile();
+  const heading = h.wsc.editor.querySelector('.wsmd-h1');
+  const other = h.wsc.editor.childNodes[2];
+  const text = heading.childNodes[heading.childNodes.length - 1];
+  const tail = h.doc.createTextNode(' 입력');
+  heading.appendChild(tail);
+  h.selection.setBaseAndExtent(tail, 3, text, 2); // backward native selection
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionstart'));
+  let mutations = 0, restores = 0;
+  for (const node of [h.wsc.editor, heading, other]) node._onMutate = () => mutations++;
+  const restore = h.selection.setBaseAndExtent.bind(h.selection);
+  h.selection.setBaseAndExtent = (...args) => { restores++; restore(...args); };
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionend'));
+  h.wsc.editor.dispatchEvent(new h.EventObj('input', { bubbles: true }));
+  h.flushRaf();
+  assert.equal(mutations, 0);
+  assert.equal(restores, 0);
+  assert.equal(h.wsc.editor.querySelector('.wsmd-h1'), heading);
+  assert.equal(heading.childNodes[heading.childNodes.length - 2], text);
+  assert.equal(tail.parentNode, heading);
+  assert.equal(h.selection.anchorNode, tail);
+  assert.equal(h.selection.anchorOffset, 3);
+  assert.equal(h.selection.focusNode, text);
+  assert.equal(h.selection.focusOffset, 2);
+  assert.equal(h.wsc.editor.childNodes[2], other);
+});
+
+test('composition markdown changes patch only the affected line and preserve siblings', () => {
+  const h = createHarness();
+  h.field.value = '# 한글\n끝';
+  h.field.focus();
+  h.md.reconcile();
+  const heading = h.wsc.editor.querySelector('.wsmd-h1');
+  const other = h.wsc.editor.childNodes[2];
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionstart'));
+  const text = heading.childNodes[heading.childNodes.length - 1];
+  text.nodeValue += ' **강조**';
+  h.selection.setBaseAndExtent(text, text.nodeValue.length, text, text.nodeValue.length);
+  let rootWrites = 0;
+  h.wsc.editor._onMutate = () => rootWrites++;
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionend'));
+  assert.equal(rootWrites, 0);
+  assert.equal(h.wsc.editor.querySelector('.wsmd-h1'), heading);
+  assert.equal(h.wsc.editor.childNodes[2], other);
+  assert.ok(heading.querySelector('.wsmd-strong'));
+  assert.equal(h.field.value, '# 한글 **강조**\n끝');
+});
+
+
+test('class-only and other-line patches do not restore an intact native caret', () => {
+  const h = createHarness();
+  h.field.value = '# 한글\n다른 줄';
+  h.field.focus();
+  h.md.reconcile();
+  const heading = h.wsc.editor.querySelector('.wsmd-h1');
+  const text = heading.childNodes[heading.childNodes.length - 1];
+  h.selection.setBaseAndExtent(text, 1, text, 1);
+  let restores = 0;
+  const restore = h.selection.setBaseAndExtent.bind(h.selection);
+  h.selection.setBaseAndExtent = (...args) => { restores++; restore(...args); };
+  // A stale formatting class needs a patch but leaves both native endpoints valid.
+  heading.className = 'wsmd-line stale';
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionstart'));
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionend'));
+  assert.ok(heading.classList.contains('wsmd-h1'));
+  assert.equal(restores, 0);
+  // Formatting elsewhere also leaves the heading caret untouched.
+  const other = h.wsc.editor.childNodes[2];
+  other.firstChild.nodeValue = '**다른 줄**';
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionstart'));
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionend'));
+  assert.ok(other.querySelector('.wsmd-strong'));
+  assert.equal(restores, 0);
+  assert.equal(h.selection.anchorNode, text);
+  assert.equal(h.selection.anchorOffset, 1);
+});
+
+test('native Korean typing beside a capsule performs no capsule or editor writes', () => {
+  const h = createHarness();
+  h.field.focus();
+  h.wsc.insert('topic', 'ime', 'IME', { start: 0, end: 0 });
+  const chip = h.wsc.editor.querySelector('[data-wsc-kind="topic"]');
+  const line = chip.parentNode;
+  const tail = chip.nextSibling;
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionstart'));
+  tail.nodeValue += '한글';
+  h.selection.setBaseAndExtent(tail, tail.nodeValue.length, tail, tail.nodeValue.length);
+  let writes = 0;
+  for (const name of ['setAttribute', 'removeAttribute']) {
+    const original = chip[name].bind(chip);
+    chip[name] = (...args) => { writes++; return original(...args); };
+  }
+  for (const node of [chip, line, h.wsc.editor]) node._onMutate = () => writes++;
+  const restore = h.selection.setBaseAndExtent.bind(h.selection);
+  h.selection.setBaseAndExtent = (...args) => { writes++; restore(...args); };
+  h.wsc.editor.dispatchEvent(new h.EventObj('compositionend'));
+  h.flushRaf();
+  assert.equal(writes, 0);
+  assert.equal(chip.parentNode, line);
+  assert.equal(h.selection.anchorNode, tail);
+});
+
+test('standalone undo and redo restore a leading capsule without detaching the insertion cursor', () => {
+  const h = createHarness();
+  const editor = h.doc.createElement('div');
+  h.doc.body.appendChild(editor);
+  editor.focus();
+  const md = h.win.WsMdEditor.attach(editor);
+  const line = h.doc.createElement('span');
+  line.className = 'wsmd-line';
+  const capsule = h.doc.createElement('span');
+  capsule.className = 'wsc-capsule wsc-topic';
+  capsule.setAttribute('data-wsc-kind', 'topic');
+  capsule.setAttribute('data-wsc-id', 'leading');
+  capsule.setAttribute('data-wsc-label', 'Leading topic');
+  capsule.textContent = 'Leading topic';
+  const tail = h.doc.createTextNode(' first');
+  line.appendChild(capsule);
+  line.appendChild(tail);
+  editor.appendChild(line);
+  h.selection.setBaseAndExtent(tail, tail.nodeValue.length, tail, tail.nodeValue.length);
+  editor.dispatchEvent(new h.EventObj('input', { bubbles: true }));
+  h.flushRaf();
+  const first = h.win.WsMdEditor.readEditorDom(editor).text;
+  h.advanceTime(800);
+  tail.nodeValue += ' second';
+  h.selection.setBaseAndExtent(tail, tail.nodeValue.length, tail, tail.nodeValue.length);
+  editor.dispatchEvent(new h.EventObj('input', { bubbles: true }));
+  h.flushRaf();
+  const second = h.win.WsMdEditor.readEditorDom(editor).text;
+
+  function verify(text) {
+    const state = h.win.WsMdEditor.readEditorDom(editor);
+    assert.equal(state.text, text);
+    const chip = editor.querySelector('[data-wsc-kind="topic"]');
+    if (text) {
+      assert.ok(chip, 'restored capsule remains attached to the editor');
+      assert.ok(h.doc.body.contains(chip));
+      assert.equal(state.capsules.length, 1);
+      assert.equal(state.capsules[0].start, 0);
+      assert.equal(state.capsules[0].id, 'leading');
+    } else assert.equal(chip, null);
+    for (const end of ['anchor', 'focus']) {
+      const node = h.selection[end + 'Node'], offset = h.selection[end + 'Offset'];
+      assert.ok(editor.contains(node), 'caret container remains attached');
+      assert.equal(h.win.WsMdEditor.readEditorDom(editor, { node, offset }).position, text.length);
+    }
+  }
+  function history(shiftKey, text) {
+    editor.dispatchEvent(new h.EventObj('keydown', { key: 'z', ctrlKey: true, shiftKey, cancelable: true }));
+    h.flushRaf();
+    verify(text);
+  }
+  verify(second);
+  history(false, first);
+  history(false, '');
+  history(true, first);
+  history(true, second);
+  history(false, first);
+  history(true, second);
+  md.detach();
 });
