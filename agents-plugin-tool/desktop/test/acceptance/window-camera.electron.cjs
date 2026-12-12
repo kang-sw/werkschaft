@@ -429,30 +429,47 @@ async function runElectron() {
     const oldReply = prepared[0].payload;
     start = await arm(main);
     const secondaryWC = secondary.webContents;
-    const staleSent = once(ipcMain, 'camera-acceptance:stale-sent');
-    secondaryWC.send('camera-acceptance:stale', oldReply);
-    await staleSent;
+    async function sendStale(payload) {
+      let acknowledged = false;
+      const ack = (event, reply) => {
+        if (event.sender === secondaryWC && reply?.id === payload.id && reply.token === payload.token) acknowledged = true;
+      };
+      ipcMain.on('camera-acceptance:stale-sent', ack);
+      try {
+        secondaryWC.send('camera-acceptance:stale', payload);
+        await until('foreign renderer acknowledged stale IPC', () => acknowledged);
+      } finally { ipcMain.removeListener('camera-acceptance:stale-sent', ack); }
+    }
+    await sendStale(oldReply);
     await paint(secondaryWC); await paint(wc);
     assert.equal(await state(), 'armed');
-    const fenceReady = once(ipcMain, 'camera-acceptance:fence-ready');
-    wc.send('camera-acceptance:fence-next'); await fenceReady;
     let forgedWhileCollecting = false;
-    const boundary = (event, payload) => {
-      if (event.sender !== wc) { event.returnValue = false; return; }
-      ipcMain.once('camera-acceptance:stale-sent', ack => {
-        forgedWhileCollecting = ack.sender === secondaryWC;
-        event.returnValue = true;
-      });
-      // Exact current id/token, deliberately invalid geometry, wrong sender.
-      // If sender correlation fails, this cancels the capture as geometry.
-      secondaryWC.send('camera-acceptance:stale', { ...payload, width: 1, height: 1, density: 1 });
+    let transportError;
+    const frame = wc.mainFrame, originalSend = frame.send;
+    // Gate only this one native transport send after production enters
+    // collecting. Blocking a renderer with sendSync can deadlock a same-site
+    // secondary sharing its process. Both replies use real renderer IPC here;
+    // the unchanged production collect message is delivered after the foreign
+    // reply is observed. No result, geometry or pixels are substituted.
+    frame.send = function(channel, payload) {
+      if (channel !== DASHBOARD.CAMERA_COLLECT) return originalSend.call(this, channel, payload);
+      frame.send = originalSend;
+      sendStale({ ...payload, width: 1, height: 1, density: 1 }).then(() => {
+        forgedWhileCollecting = true;
+        originalSend.call(frame, channel, payload);
+      }).catch(error => { transportError = error; });
     };
-    ipcMain.once('camera-acceptance:collect-boundary', boundary);
-    before = reads; key(wc); const valid = await frozen(start);
+    let valid;
+    try {
+      before = reads; key(wc); valid = await frozen(start);
+      if (transportError) throw transportError;
+    } finally { frame.send = originalSend; }
     assert(forgedWhileCollecting, 'cross-window reply sent while actual target was collecting');
     assert.notEqual(valid.id, oldReply.id); assert.equal(reads - before, 1);
     assert(valid.snapshot, 'foreign snapshot cannot replace the real snapshot');
-    await cancelReview(); pass('4.stale-cross-window-reply-rejected', { exactCurrentTokenWrongSender: true });
+    await cancelReview(); pass('4.stale-cross-window-reply-rejected', {
+      exactCurrentTokenWrongSender: true, sharedRendererProcess: wc.getOSProcessId() === secondaryWC.getOSProcessId(),
+    });
     start = await arm(main); runtime.emit('lost');
     await until('runtime loss releases native state', async () => await state() === 'idle');
     await cleanCamera();
