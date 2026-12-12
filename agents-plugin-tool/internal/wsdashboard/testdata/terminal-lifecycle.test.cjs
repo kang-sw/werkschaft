@@ -108,9 +108,12 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
   assert.equal(winListeners.resize.length, 1);
   api.unmount();
   root.setAttribute('data-rid', 'A'); setup(); api.mount(element());
-  idle.shift()();
+  api.list(() => {});
   assert.equal(requests[3].url, '/s/A/terminals');
-  requests[3].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) }); await settle(); drain();
+  requests[3].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) }); await settle();
+  assert.deepEqual(opened, ['ta', 'tb'], 'explicit folder read does not restore cards');
+  idle.shift()(); drain();
+  assert.equal(requests.length, 4, 'idle restores from the completed list without another fetch');
   assert.deepEqual(opened, ['ta', 'tb', 'ta']);
   assert.equal(slot.children.length, 2);
   assert.equal(docListeners.visibilitychange.length, 1);
