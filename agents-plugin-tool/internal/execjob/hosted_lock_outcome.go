@@ -121,7 +121,12 @@ func lockFinish(row HostedJobRow, syncPaths, fetchPaths []string) LockFinish {
 // completion sink twice; the daemon reconciles history separately.
 func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 	h.mu.Lock()
-	for _, j := range h.jobs {
+	jobs := h.hud.domains[domain]
+	if domain == "" {
+		// Preserve legacy empty-domain matching; real lock wakes use the index.
+		jobs = h.jobs
+	}
+	for _, j := range jobs {
 		if j.row.LockDomain != domain {
 			continue
 		}

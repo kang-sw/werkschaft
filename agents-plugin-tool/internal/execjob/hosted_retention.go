@@ -82,6 +82,14 @@ func (h *Hosted) pruneBeforeAdmit() {
 	}
 	dropped, ids, claim := h.pruneHistoryLocked()
 	h.mu.Unlock()
+	if len(dropped) > 0 {
+		// Only terminal rows were removed. Flush their proof deletions without
+		// rebuilding active lock metadata or invoking Track/Untrack.
+		h.lockMu.Lock()
+		h.syncRemoteCleanupProofs()
+		h.lockMu.Unlock()
+		h.hudChanged()
+	}
 	h.forget(dropped, ids, claim)
 }
 
@@ -230,6 +238,7 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 		}
 		used -= victim.bytes
 		finished--
+		h.hudRemoveLocked(old)
 		delete(h.jobs, old.row.ID)
 		h.recordEvictedLocked(old.row.ID, old.row.Owner, reason)
 		if h.byHolder[old.row.HolderID] == old {
