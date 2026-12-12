@@ -1039,7 +1039,14 @@
       "registered_at": "2026-12-12T03:05:17Z"
     },
     "261212-feat-preview-capture-badge-and-secondary-electron": {
-      "registered_at": "2026-12-12T03:29:38Z"
+      "registered_at": "2026-12-12T03:29:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T18:02:54Z"
+      }
     },
     "261212-feat-session-index-hot-archive-buckets-and-lazy-load": {
       "registered_at": "2026-12-12T11:47:49Z"
