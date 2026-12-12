@@ -66,8 +66,10 @@ type replayBarrier struct {
 }
 
 type entry struct {
-	replayMu         sync.Mutex
-	replay           *replayBarrier
+	replayMu sync.Mutex
+	replay   *replayBarrier
+	// recovery is a startup-only fresh attachment; completion follows sinks and Ack.
+	recovery         *replayBarrier
 	id               string
 	done, workerDone chan struct{}
 	// overflowClient/overflowEpoch name the attachment whose event did not fit

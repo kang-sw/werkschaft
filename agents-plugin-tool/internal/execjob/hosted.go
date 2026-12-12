@@ -60,7 +60,9 @@ type Hosted struct {
 	retry    *time.Timer
 	// quit closes with Close: it ends the retried holder stops
 	// (retryRetire).
-	quit chan struct{}
+	quit         chan struct{}
+	replayCtx    context.Context
+	cancelReplay context.CancelFunc
 	// ownerFences are the conversations whose new jobs are refused (a close
 	// in progress); rootFences the worktrees being released, removed or
 	// acquired, each with its live fences. Both under mu.
@@ -149,6 +151,10 @@ type hostedJob struct {
 	// lastSeq is the last holder record taken: a replay after a daemon
 	// restart starts from the ring's first record again.
 	lastSeq uint64
+	// Restored Core jobs accept records only from their recovery attachment.
+	recovering      bool
+	recoveryStarted bool
+	recoveryExit    *wsholder.Event
 	// stdinOpen: the job's stdin takes exec.write. writeMu orders the
 	// writes, so an eof closes it only once its holder took the eof.
 	stdinOpen bool
@@ -267,6 +273,10 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 			// stdin waits for the live holder's report (Start, or a later
 			// write): the row does not record an eof exec.write sent.
 			h.byHolder[row.HolderID] = j
+			_, recovery := opts.Holders.(interface {
+				ReplayRestored(context.Context, string) error
+			})
+			j.recovering = recovery && strings.HasPrefix(row.HolderID, "gc-")
 			j.stdinUnknown = !row.Legacy
 		}
 		if !row.Terminal() && row.RealRoot == "" && row.RealCwd == "" {
@@ -282,6 +292,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	}); ok {
 		registrar.SetDomainSurvivors(h.LockSurvivors)
 	}
+	h.replayCtx, h.cancelReplay = context.WithCancel(context.Background())
 	h.syncRemoteCleanupProofs()
 	return h, nil
 }
@@ -408,12 +419,12 @@ func (h *Hosted) Start() {
 	}
 	h.mu.Lock()
 	var gone []*hostedJob
-	var replay []string
+	var replay []*hostedJob
 	for _, j := range h.jobs {
 		switch {
 		case j.row.Terminal():
 		case live[j.row.HolderID]:
-			replay = append(replay, j.row.HolderID)
+			replay = append(replay, j)
 		default:
 			gone = append(gone, j)
 		}
@@ -421,13 +432,15 @@ func (h *Hosted) Start() {
 	h.started = true
 	h.mu.Unlock()
 	// A holder the manager attached before this sink took events replays
-	// its ring now; records already taken are skipped by sequence.
-	for _, id := range replay {
-		if err := h.opts.Holders.Replay(id); err != nil {
-			h.logf("replay holder %s: %v", id, err)
+	// its ring now. Core recovery uses a fresh attachment and waits until
+	// the ordered sink has drained its replay fence before settling exits.
+	var unsettled []*hostedJob
+	for _, j := range replay {
+		if err := h.replayHolder(j.row.HolderID); err != nil {
+			h.logf("replay holder %s: %v", j.row.HolderID, err)
+			unsettled = append(unsettled, j)
 		}
 	}
-	var unsettled []*hostedJob
 	for _, j := range gone {
 		if !h.endFromExitCopy(j, settleLost) {
 			h.logf("job %s: its holder is not listed and the holder census is incomplete; it stays running until a complete scan", j.row.ID)
@@ -442,8 +455,7 @@ func (h *Hosted) Start() {
 	h.pruneBeforeAdmit()
 }
 
-// reconcileUnlisted settles the running jobs Start found no holder for
-// under an incomplete scan, once a scan reads every holder: a job whose
+// reconcileUnlisted retries missing holders and failed output recovery. A job whose
 // holder is listed then replays it, and one whose holder is gone ends with
 // its exit copy's status (lost without one). The jobs stay running, and
 // fenced, until then. Close ends the retries.
@@ -473,6 +485,7 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 		for _, info := range listing.Holders {
 			live[info.ID] = info
 		}
+		var unsettled []*hostedJob
 		for _, j := range jobs {
 			if h.quitting() {
 				return
@@ -489,14 +502,19 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			switch {
 			case ended:
 			case live[holder].ID != "":
-				if err := h.opts.Holders.Replay(holder); err != nil {
+				if err := h.replayHolder(holder); err != nil {
 					h.logf("replay holder %s: %v", holder, err)
+					unsettled = append(unsettled, j)
 				}
 			default:
 				h.endFromExitCopy(j, true)
 			}
 		}
-		return
+		if len(unsettled) == 0 {
+			return
+		}
+		jobs = unsettled
+		delay = min(delay*2, h.opts.RetireRetryMax)
 	}
 }
 
@@ -564,6 +582,9 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 		j.row.State = HostedLost
 		j.row.Error = "exec job worker is no longer active: its holder is gone and left no exit status"
 	}
+	// A complete census can settle a vanished Core generation even when
+	// recovery never attached. No subsequent exit callback must remain gated.
+	j.recovering, j.recoveryStarted, j.recoveryExit = false, false, nil
 	h.endLocked(j)
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
@@ -647,6 +668,34 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	if j == nil {
 		h.mu.Unlock()
 		return
+	}
+	if j.recovering {
+		switch ev.Event {
+		case "exec_replay_begin":
+			// A retry may replay records already accepted by an earlier
+			// recovery attempt. Keep lastSeq so those bytes are not appended twice.
+			j.recoveryStarted = true
+		case "exec_replay_done":
+			j.recovering = false
+			exit := j.recoveryExit
+			j.recoveryExit = nil
+			h.mu.Unlock()
+			if exit != nil {
+				h.HolderEvent(id, *exit)
+			}
+			return
+		case "exit":
+			if j.recoveryStarted {
+				copy := ev
+				j.recoveryExit = &copy
+			}
+			h.mu.Unlock()
+			return
+		}
+		if !j.recoveryStarted {
+			h.mu.Unlock()
+			return
+		}
 	}
 	if ev.Event != "output" && ev.Event != "exit" {
 		h.mu.Unlock()
@@ -1169,6 +1218,9 @@ func (h *Hosted) Close() error {
 	h.closeOnce.Do(func() {
 		h.mu.Lock()
 		close(h.quit)
+		if h.cancelReplay != nil {
+			h.cancelReplay()
+		}
 		h.closed = true
 		if h.retry != nil {
 			h.retry.Stop()
