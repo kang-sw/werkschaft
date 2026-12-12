@@ -504,17 +504,7 @@
       "registered_at": "2026-12-11T12:27:07Z"
     },
     "261212-bug-daemon-hotpath-cache-alloc-and-tracker-poll": {
-      "registered_at": "2026-12-12T04:56:14Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-12T05:57:09Z",
-        "impl": {
-          "branch": "impl/develop/brick-prior-alone"
-        }
-      }
+      "registered_at": "2026-12-12T04:56:14Z"
     },
     "261212-bug-daemon-resident-memory-watchers-and-lead-parking": {
       "registered_at": "2026-12-12T04:56:14Z",
