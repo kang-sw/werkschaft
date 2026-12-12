@@ -486,7 +486,7 @@ test('#6 stream-view scrollerOf and snapshot().scroller fast-path wrappers, #bco
   assert.equal(kit.keep(inner, { capture: false }).scroller, box);
   assert.equal(styleCalls, 1);
 
-  now += 50; // exceed 16ms overflowCache window
+  now += 50; // generation caches survive elapsed time
   assert.equal(kit.keep(inner, { capture: false }).scroller, box);
   assert.equal(styleCalls, 1, 'WeakMap scrollerCache must survive past 16ms without calling getComputedStyle');
 

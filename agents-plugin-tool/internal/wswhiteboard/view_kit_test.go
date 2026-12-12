@@ -429,3 +429,25 @@ win.WsBoardScroll={owns:function(s){return s===bcol;},jump:function(y){landed.pu
 k.jump(a,{centerVisible:true,alignTop:true,clearance:110});check('board owner top alignment',landed,[920,890]);
 `)
 }
+
+func TestViewKitOverflowGenerationUnderNode(t *testing.T) {
+	runViewKit(t, `
+var box = body.add(new El('speculative')), leaf = box.add(new El('leaf'));
+box.oy = 'auto'; box.scrollHeight = 80; box.clientHeight = 100;
+var reads = 0, originalStyle = win.getComputedStyle;
+win.getComputedStyle = function (el) { if (el === box) reads++; return originalStyle(el); };
+var k = viewKit(win);
+function discover() { check('speculative document scroller', k.snapshot().scroller(leaf) === html, true); }
+discover(); check('first overflow read', reads, 1);
+advance(50); discover(); check('elapsed time reuses style', reads, 1);
+k.invalidate(); discover(); check('explicit generation', reads, 2);
+winFire('resize'); discover(); check('resize generation', reads, 3);
+box.className = 'changed'; discover(); check('class change', reads, 4);
+box.attrs.style = 'overflow-y:auto'; discover(); check('style change', reads, 5);
+var mutation, options;
+win.MutationObserver = function (cb) { mutation = cb; this.observe = function (node, opt) { check('observer root', node === html, true); options = opt; }; };
+k = viewKit(win); discover();
+check('observer attributes', options, { attributes:true, subtree:true, attributeFilter:['data-max','data-overview','data-overview-live','data-docked','data-board-free'] });
+mutation(); discover(); check('attribute generation', reads, 7);
+`)
+}
