@@ -912,6 +912,7 @@
     if (shCamLoading) return; // the first click's load opens the picker
     shCamLoading = import(url).then(function (mod) {
       shCamCtl = mod.mountShellCamera({
+        collect: function (target, guards) { return dcCollectCamera(mod, target, guards); },
         doc: doc, button: shCamBtn, camera: window.wsWindowCamera, t: wsT,
         mac: typeof isMacPlatform !== "undefined" && !!isMacPlatform,
         onState: function (state) { if (state === "idle") shCamSync(); },

@@ -1,0 +1,450 @@
+import type { Rect, Size } from "../preview-region-capture.ts";
+import type { CaptureContext, FrozenDOM, FrozenNode } from "./window-capture-contract.ts";
+
+// Native readback starts at prepared paint. Review waits for the pixels
+// and for metadata or this deadline, whichever comes first.
+export const COLLECT_DEADLINE_MS = 750;
+export const CONTEXT_MAX_HITS = 40;
+export const CONTEXT_MAX_NODES = 1500;
+export const FROZEN_MAX_EDGE = 16384;
+export const LINEAGE_MAX_SEGMENTS = 12;
+export const LINEAGE_SEGMENT_MAX = 120;
+export const LINEAGE_TEXT_MAX = 200;
+export const LINEAGE_MAX_CLASSES = 3;
+const MAX_CHILDREN = 8;
+const MAX_BYTES = 16 * 1024;
+const MAX_FROZEN_BYTES = 2 * 1024 * 1024;
+const encoder = new TextEncoder();
+const bytes = (v: unknown): number => encoder.encode(JSON.stringify(v)).length;
+
+// The root carries "hidden" while painting. Only the empty attribute marks controls.
+export const CHROME_SELECTOR = '[data-camera-chrome=""],#camera,.wcam-layer,[data-pv-camera],[data-pv-capture-layer],.bpc-pop[data-kind="capture-note"]';
+const excluded = '[hidden],[aria-hidden="true"],[data-ws-dom-exclude="1"],[data-daemon-confirm],[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="searchbox"]';
+const privateTag = /^(form|fieldset|input|textarea|select|option|optgroup|output|datalist|script|style|template|noscript|meta|link|head|title|desc|defs|symbol|object|embed)$/i;
+const sensitive = /password|passwd|secret|token|api[-_\s]?key|credential|cookie|bearer|private[-_\s]?key|auth[-_\s]?key|[?&]login=|ws_dashboard_|(?:sk-|ghp_|AIza)[\w-]{10,}|:\/\/|\b(?:blob|data|mailto):/i;
+const controls = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
+const identifier = /^[a-z_][a-z0-9_-]{0,47}$/i;
+const safeIdentifier = (v: string): boolean => identifier.test(v) && !sensitive.test(v) &&
+  !/(?:[0-9a-f]{12}|\d{8}|[a-z0-9_]{24})/i.test(v);
+
+export function safeCaptureText(v: string): boolean {
+  return !sensitive.test(v) && !controls.test(v);
+}
+
+function record(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function exact(v: unknown, keys: string[]): v is Record<string, unknown> {
+  if (!record(v) || Object.prototype.toString.call(v) !== "[object Object]") return false;
+  for (const k in v) if (!Object.hasOwn(v, k) || !keys.includes(k)) return false;
+  return true;
+}
+function list(v: unknown, max: number): v is unknown[] {
+  if (!Array.isArray(v) || v.length > max) return false;
+  let i = 0;
+  for (const k in v) if (!Object.hasOwn(v, k) || k !== String(i++)) return false;
+  return i === v.length;
+}
+function edge(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= FROZEN_MAX_EDGE;
+}
+export function validSize(v: unknown): v is Size {
+  return record(v) && edge(v.width) && edge(v.height);
+}
+export function validRect(v: unknown): v is Rect {
+  return exact(v, ["x", "y", "width", "height"]) && edge(v.width) && edge(v.height) &&
+    Number.isFinite(v.x) && Number.isFinite(v.y) && (v.x as number) >= 0 && (v.y as number) >= 0;
+}
+const contains = (a: Rect, b: Rect): boolean => a.x <= b.x && a.y <= b.y &&
+  a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height;
+function clip(a: Rect, b: Rect): Rect | null {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+  const width = Math.min(a.x + a.width, b.x + b.width) - x;
+  const height = Math.min(a.y + a.height, b.y + b.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+function bounded(s: unknown, n: number): s is string {
+  return typeof s === "string" && s.length <= 2 * n && Array.from(s).length <= n && safeCaptureText(s);
+}
+function validLabel(n: Record<string, unknown>): boolean {
+  if (!bounded(n.segment, LINEAGE_SEGMENT_MAX) || (n.text !== undefined && !bounded(n.text, LINEAGE_TEXT_MAX))) return false;
+  const [base, ...classes] = n.segment.split(".");
+  const [tag, id, extra] = base!.split("#");
+  return !!tag && safeIdentifier(tag) && !privateTag.test(tag) && extra === undefined &&
+    (id === undefined || safeIdentifier(id)) && classes.length <= LINEAGE_MAX_CLASSES && classes.every(safeIdentifier);
+}
+
+// Check shape and scalar limits before encoding anything from another realm.
+export function validSnapshot(raw: unknown, viewport?: Size): FrozenDOM | null {
+  if (!exact(raw, ["viewport", "nodes", "partial", "truncated"]) ||
+      !exact(raw.viewport, ["width", "height"]) || !validSize(raw.viewport) ||
+      (viewport && (viewport.width !== raw.viewport.width || viewport.height !== raw.viewport.height)) ||
+      typeof raw.partial !== "boolean" || typeof raw.truncated !== "boolean" ||
+      !list(raw.nodes, CONTEXT_MAX_NODES)) return null;
+  const ids = new Set<number>(), bounds = { x: 0, y: 0, ...raw.viewport };
+  for (const n of raw.nodes) {
+    if (!exact(n, ["id", "parent", "segment", "text", "rect", "textRect", "rank"]) ||
+        typeof n.id !== "number" || !Number.isSafeInteger(n.id) || ids.has(n.id) ||
+        !(n.parent === null || typeof n.parent === "number" && ids.has(n.parent)) ||
+        !Number.isFinite(n.rank) || !validLabel(n) || !validRect(n.rect) || !contains(bounds, n.rect) ||
+        (n.text !== undefined) !== (n.textRect !== undefined) ||
+        (n.textRect !== undefined && (!validRect(n.textRect) || !contains(n.rect, n.textRect)))) return null;
+    ids.add(n.id);
+  }
+  return bytes(raw) <= MAX_FROZEN_BYTES ? raw as FrozenDOM : null;
+}
+
+export function validFrameContext(raw: unknown): CaptureContext | null {
+  if (!exact(raw, ["v", "source", "hits", "nodes", "partial", "truncated"]) || raw.v !== 1 || raw.source !== "frame" ||
+      typeof raw.partial !== "boolean" || typeof raw.truncated !== "boolean" ||
+      !list(raw.hits, CONTEXT_MAX_HITS) || !raw.hits.every(Number.isSafeInteger) ||
+      !list(raw.nodes, raw.hits.length * (1 + LINEAGE_MAX_SEGMENTS))) return null;
+  const hits = new Set(raw.hits as number[]);
+  if (hits.size !== raw.hits.length) return null;
+  const table = new Map<number, CaptureContext["nodes"][number]>();
+  for (const n of raw.nodes) {
+    if (!exact(n, ["id", "parent", "segment", "text", "children"]) || !validLabel(n) ||
+        typeof n.id !== "number" || !Number.isSafeInteger(n.id) || table.has(n.id) ||
+        !(n.parent === null || typeof n.parent === "number" && table.get(n.parent)?.children.includes(n.id)) ||
+        !list(n.children, MAX_CHILDREN) || !n.children.every(Number.isSafeInteger) ||
+        new Set(n.children).size !== n.children.length || (!hits.has(n.id) && n.text !== undefined)) return null;
+    table.set(n.id, n as CaptureContext["nodes"][number]);
+  }
+  for (const n of table.values()) if (n.children.some(id => table.get(id)?.parent !== n.id)) return null;
+  const used = new Set<number>();
+  for (const id of hits) {
+    let node = table.get(id);
+    if (!node) return null;
+    for (let depth = 0; node; depth++) {
+      if (depth > LINEAGE_MAX_SEGMENTS) return null;
+      used.add(node.id);
+      node = node.parent === null ? undefined : table.get(node.parent);
+    }
+  }
+  return used.size === table.size && bytes(raw) <= MAX_BYTES ? raw as CaptureContext : null;
+}
+
+export function regionContext(snapshot: FrozenDOM | null, rect: Rect, source: CaptureContext["source"]): CaptureContext {
+  const out: CaptureContext = { v: 1, source, hits: [], nodes: [], partial: true, truncated: false };
+  if (!snapshot || !validRect(rect)) return out;
+  out.partial = snapshot.partial;
+  out.truncated = snapshot.truncated;
+  const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+  const table = new Map(snapshot.nodes.map(n => [n.id, n]));
+  const matches: FrozenNode[] = [];
+  let centre: FrozenNode | undefined;
+  for (const n of snapshot.nodes) {
+    if (!clip(rect, n.rect)) continue;
+    if (matches.length < CONTEXT_MAX_HITS) matches.push(n);
+    else out.truncated = true;
+    const r = n.rect;
+    if (x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height &&
+        (!centre || n.rank >= centre.rank)) centre = n;
+  }
+  if (centre) {
+    // If the centre came after the cap, displace the last document-order hit.
+    matches.splice(matches.indexOf(centre), 1);
+    matches.unshift(centre);
+  }
+
+  // Admit whole paths, centre first. Each shared ancestor is stored once.
+  const rows = new Map<number, CaptureContext["nodes"][number]>(), depths = new Map<number, number>();
+  for (const hit of matches) {
+    const path: FrozenNode[] = [];
+    let n: FrozenNode | undefined = hit;
+    while (n && !rows.has(n.id) && path.length <= LINEAGE_MAX_SEGMENTS) {
+      path.push(n);
+      n = n.parent === null ? undefined : table.get(n.parent);
+    }
+    let parent = n && rows.get(n.id);
+    if (path.length && n && (!parent || depths.get(n.id)! + path.length > LINEAGE_MAX_SEGMENTS ||
+        parent.children.length === MAX_CHILDREN)) {
+      out.truncated = true;
+      parent = undefined;
+    }
+    for (const item of path.reverse()) {
+      const row: CaptureContext["nodes"][number] = {
+        id: item.id, parent: parent?.id ?? null, segment: item.segment, children: [],
+      };
+      parent?.children.push(row.id);
+      depths.set(row.id, parent ? depths.get(parent.id)! + 1 : 0);
+      rows.set(row.id, row);
+      parent = row;
+    }
+    const row = rows.get(hit.id)!;
+    if (hit.text && hit.textRect && contains(rect, hit.textRect)) row.text = hit.text;
+    out.hits.push(hit.id);
+    out.nodes = [...rows.values()];
+    if (bytes(out) > MAX_BYTES) {
+      out.truncated = true;
+      out.hits.pop();
+      delete row.text;
+      for (const item of path) rows.delete(item.id);
+      const first = path[0];
+      if (first?.parent != null && rows.get(first.parent)?.children.at(-1) === first.id) rows.get(first.parent)!.children.pop();
+      out.nodes = [...rows.values()];
+      break;
+    }
+  }
+  return out;
+}
+
+export type CollectGuards = {
+  deadline: number;
+  maxNodes: number;
+  exclude?: (el: Element) => boolean;
+  visible?: (el: Element) => boolean;
+  sensitiveInput?: (el: Element) => boolean;
+  redact?: (text: string) => string;
+  activeFrame?: Element;
+  centre?: Element | null;
+  onCentre?: (id: number) => void;
+};
+
+function segment(el: Element, state: FrozenDOM): string {
+  let label = el.localName.toLowerCase();
+  if (!safeIdentifier(label)) label = "element";
+  const id = el.getAttribute("id");
+  if (id && id.length > 48) state.truncated = true;
+  if (id && safeIdentifier(id)) label += "#" + id;
+  const raw = el.getAttribute("class") || "";
+  const classes = raw.slice(0, 512).trim().split(/\s+/, LINEAGE_MAX_CLASSES + 1);
+  if (raw.length > 512 || classes.length > LINEAGE_MAX_CLASSES) state.truncated = true;
+  for (const c of classes.slice(0, LINEAGE_MAX_CLASSES)) {
+    if (c.length > 48) state.truncated = true;
+    if (!safeIdentifier(c)) continue;
+    if (label.length + c.length + 1 > LINEAGE_SEGMENT_MAX) { state.truncated = true; break; }
+    label += "." + c;
+  }
+  return label;
+}
+
+type Projection = { x: number; y: number; sx: number; sy: number; clip: Rect };
+function project(r: Rect, p: Projection): Rect {
+  return { x: p.x + p.sx * r.x, y: p.y + p.sy * r.y, width: p.sx * r.width, height: p.sy * r.height };
+}
+
+// Range bounds refer to the entire direct text node. Never shorten a box to
+// fit the crop, or read an ancestor's aggregate text (including private children).
+function directText(node: Text, row: FrozenNode, p: Projection, guards: CollectGuards, state: FrozenDOM): void {
+  if (node.length > 2048) { state.truncated = true; return; }
+  const raw = node.data.replace(/\s+/g, " ").trim();
+  if (!raw) return;
+  if (row.text) { state.truncated = true; return; }
+  const clean = guards.redact ? guards.redact(raw) : raw;
+  if (!clean || !safeCaptureText(clean)) return;
+  const range = node.ownerDocument.createRange();
+  range.selectNodeContents(node);
+  const box = project(range.getBoundingClientRect(), p);
+  if (!validRect(box) || !contains(p.clip, box) || !contains(row.rect, box)) return;
+  const chars = Array.from(clean);
+  if (chars.length > LINEAGE_TEXT_MAX) state.truncated = true;
+  row.text = chars.slice(0, LINEAGE_TEXT_MAX).join("");
+  row.textRect = box;
+}
+
+export function previewFrame(frame: HTMLIFrameElement): boolean {
+  if (!frame.matches('.pv-sand-stage > iframe[sandbox="allow-scripts"]:not([srcdoc])')) return false;
+  const url = new URL(frame.src, frame.ownerDocument.baseURI);
+  return url.origin === frame.ownerDocument.defaultView?.origin && /^\/s\/[^/]+\/fs\/(?:o?cap|mock)\/[^/]+\//.test(url.pathname);
+}
+
+// A WindowProxy survives navigation. Pin the frame, opaque origin, nonce and
+// geometry, and invalidate the pending request on load. No dashboard data is sent.
+function requestSnapshot(frame: HTMLIFrameElement, viewport: Size, maxNodes: number, deadline: number): Promise<FrozenDOM | null> {
+  const owner = frame.ownerDocument.defaultView!, target = frame.contentWindow;
+  if (!target) return Promise.resolve(null);
+  const token = crypto.randomUUID();
+  return new Promise(resolve => {
+    const remaining = Math.max(0, deadline - performance.now());
+    const timer = setTimeout(failed, remaining);
+    function finish(value: FrozenDOM | null) {
+      clearTimeout(timer);
+      owner.removeEventListener("message", receive);
+      frame.removeEventListener("load", failed);
+      resolve(value);
+    }
+    function failed() { finish(null); }
+    function receive(e: MessageEvent) {
+      if (e.source !== target || e.origin !== "null" || e.data?.wsPreviewSnapshot?.token !== token) return;
+      const raw = e.data.wsPreviewSnapshot.snapshot;
+      finish(performance.now() < deadline && frame.isConnected && target === frame.contentWindow &&
+        Array.isArray(raw?.nodes) && raw.nodes.length <= maxNodes ? validSnapshot(raw, viewport) : null);
+    }
+    frame.addEventListener("load", failed);
+    owner.addEventListener("message", receive);
+    try { target.postMessage({ wsPreviewSnapshot: { token, maxNodes, remaining } }, "*"); }
+    catch { failed(); }
+  });
+}
+
+type Entry = { row: FrozenNode; paint: number[]; nested?: Entry[] };
+function paintOrder(a: Entry, b: Entry): number {
+  for (let i = 0; i < Math.max(a.paint.length, b.paint.length); i++) {
+    const delta = (a.paint[i] ?? 0) - (b.paint[i] ?? 0);
+    if (delta) return delta;
+  }
+  return 0;
+}
+
+export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Promise<FrozenDOM | null> {
+  const view = doc.defaultView;
+  if (!view || !Number.isFinite(guards.deadline) || !Number.isSafeInteger(guards.maxNodes)) return null;
+  const viewport = { width: view.innerWidth, height: view.innerHeight };
+  if (!validSize(viewport) || guards.maxNodes <= 0) return null;
+  const state: FrozenDOM = { viewport, nodes: [], truncated: false, partial: false };
+  const limit = Math.min(CONTEXT_MAX_NODES, guards.maxNodes);
+  // Leave time for validation, JSON encoding and IPC inside the host budget.
+  const deadline = Math.min(performance.now() + COLLECT_DEADLINE_MS, guards.deadline) - 45;
+  const pending: Promise<void>[] = [];
+  let visits = 0, count = 0, nextID = 0;
+  const priority = new Map<Element, Element>();
+  // Visit the displayed session before long rails or parked frames, then
+  // splice it back into document order. No initial query over the whole DOM.
+  let active = guards.activeFrame ?? guards.centre;
+  while (active?.parentElement && priority.size < 96) {
+    priority.set(active.parentElement, active);
+    active = active.parentElement;
+  }
+  function exhausted(): boolean {
+    if (performance.now() >= deadline) state.partial = true;
+    else if (count < limit && visits < 6 * limit) return false;
+    state.truncated = true;
+    return true;
+  }
+
+  function frameChildren(frame: HTMLIFrameElement, entry: Entry, p: Projection, depth: number) {
+    const width = frame.clientWidth, height = frame.clientHeight;
+    if (!width || !height || !frame.offsetWidth || !frame.offsetHeight) return;
+    const box = project(frame.getBoundingClientRect(), p);
+    const sx = box.width / frame.offsetWidth, sy = box.height / frame.offsetHeight;
+    const x = box.x + frame.clientLeft * sx, y = box.y + frame.clientTop * sy;
+    const visible = clip({ x, y, width: width * sx, height: height * sy }, entry.row.rect);
+    if (!visible) return;
+    const nested: Projection = { x, y, sx, sy, clip: visible };
+    const child = frame.contentDocument;
+    if (child?.documentElement) {
+      entry.nested = walk(child.documentElement, nested, entry.row.id, entry.paint, depth + 1);
+      return;
+    }
+    if (!previewFrame(frame)) { state.partial = true; return; }
+    if (pending.length >= 8 || count >= limit) { state.partial = state.truncated = true; return; }
+    // Reserve a share before dispatch so concurrent replies cannot overflow
+    // the single native snapshot. IDs and order are independent of arrival.
+    const budget = Math.min(limit - count, 256);
+    const base = nextID;
+    count += budget;
+    nextID += budget;
+    pending.push(requestSnapshot(frame, { width, height }, budget, deadline).then(snapshot => {
+      if (!snapshot) { state.partial = true; return; }
+      state.partial ||= snapshot.partial;
+      state.truncated ||= snapshot.truncated;
+      const ids = new Map<number, number>();
+      entry.nested = [];
+      for (const n of snapshot.nodes) {
+        const rect = clip(project(n.rect, nested), visible);
+        if (!rect) continue;
+        const id = base + entry.nested.length + 1;
+        const parent = n.parent === null ? entry.row.id : ids.get(n.parent) ?? entry.row.id;
+        ids.set(n.id, id);
+        const row: FrozenNode = { id, parent, segment: n.segment, rank: 0, rect };
+        if (n.textRect && n.text) {
+          const textRect = project(n.textRect, nested);
+          if (contains(rect, textRect)) { row.text = n.text; row.textRect = textRect; }
+        }
+        entry.nested.push({ row, paint: [...entry.paint, n.rank] });
+      }
+    }));
+  }
+
+  function walk(el: Element, p: Projection, parent: number | null, stack: number[], depth: number): Entry[] {
+    if (depth >= 96) { state.truncated = true; return []; }
+    if (exhausted()) return [];
+    visits++;
+    const name = el.getAttribute("id");
+    // Some dashboard predicates inspect all input attributes. A larger
+    // input still falls through to the unconditional form-control exclusion.
+    if ((name && sensitive.test(name.slice(0, 128))) || el.matches(CHROME_SELECTOR + "," + excluded) || guards.exclude?.(el) ||
+        (el.attributes.length <= 64 && guards.sensitiveInput?.(el)) || privateTag.test(el.localName) || (el as HTMLElement).isContentEditable) return [];
+    const style = el.ownerDocument.defaultView!.getComputedStyle(el);
+    if (style.display === "none" || style.visibility !== "visible" || style.contentVisibility === "hidden" ||
+        Number(style.opacity) === 0 || (style.display !== "contents" && guards.visible && !guards.visible(el))) return [];
+    const r = project(el.getBoundingClientRect(), p);
+    const rect = clip(r, p.clip);
+    const result: Entry[] = [];
+    const z = Number(style.zIndex) || 0;
+    const paint = z || el.localName === "iframe" ? [...stack, z] : stack;
+    let row: FrozenNode | undefined;
+    if (rect && validRect(rect)) {
+      row = { id: ++nextID, parent, segment: segment(el, state), rank: 0, rect };
+      count++;
+      const entry = { row, paint };
+      if (el === guards.centre) {
+        guards.onCentre?.(row.id);
+        entry.paint = [Infinity];
+      }
+      result.push(entry);
+      parent = row.id;
+      if (el.localName === "iframe") {
+        try { frameChildren(el as HTMLIFrameElement, entry, p, depth); }
+        catch { state.partial = true; }
+        return result;
+      }
+    }
+    if (el.localName === "iframe") return result;
+    const cx = style.overflowX !== "visible", cy = style.overflowY !== "visible";
+    if (style.display !== "contents" && (cx || cy)) {
+      const element = el as HTMLElement;
+      const sx = element.offsetWidth ? r.width / element.offsetWidth : p.sx;
+      const sy = element.offsetHeight ? r.height / element.offsetHeight : p.sy;
+      const visible = clip(p.clip, {
+        x: cx ? r.x + el.clientLeft * sx : p.clip.x, y: cy ? r.y + el.clientTop * sy : p.clip.y,
+        width: cx ? el.clientWidth * sx : p.clip.width, height: cy ? el.clientHeight * sy : p.clip.height,
+      });
+      if (!visible) return result;
+      p = { ...p, clip: visible };
+    }
+    const first = priority.get(el);
+    let preferred = first && walk(first, p, parent, paint, depth + 1);
+    for (let node = el.firstChild; node; node = node.nextSibling) {
+      if (node === first) {
+        if (preferred) result.push(...preferred);
+        preferred = undefined;
+      } else if (node.nodeType === 1) {
+        if (exhausted()) break;
+        result.push(...walk(node as Element, p, parent, paint, depth + 1));
+      } else {
+        if (exhausted()) break;
+        visits++;
+        if (row && node.nodeType === 3 && style.fontSize !== "0px" && style.color !== "rgba(0, 0, 0, 0)" &&
+            style.webkitTextFillColor !== "rgba(0, 0, 0, 0)") {
+          directText(node as Text, row, p, guards, state);
+        }
+      }
+    }
+    if (preferred) result.push(...preferred);
+    return result;
+  }
+
+  const root: Projection = { x: 0, y: 0, sx: 1, sy: 1, clip: { x: 0, y: 0, ...viewport } };
+  const entries = walk(doc.documentElement, root, null, [], 0);
+  await Promise.all(pending);
+  const ordered: Entry[] = [];
+  function flatten(items: Entry[]) {
+    for (const item of items) {
+      ordered.push(item);
+      if (item.nested) flatten(item.nested);
+    }
+  }
+  flatten(entries);
+  // Stable document order breaks equal stacking ranks. Overlay selection
+  // must never invoke hit testing on the live, possibly changed window.
+  ordered.slice().sort(paintOrder).forEach(({ row }, i) => { row.rank = i + 1; });
+  let size = bytes(state);
+  for (const { row } of ordered) {
+    size += bytes(row) + 1;
+    if (size > MAX_FROZEN_BYTES) { state.truncated = true; break; }
+    state.nodes.push(row);
+  }
+  return state;
+}

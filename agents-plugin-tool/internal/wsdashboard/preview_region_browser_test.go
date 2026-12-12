@@ -24,6 +24,7 @@ func TestPreviewRegionBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium preview region capture acceptance")
 	}
+	ensurePlaywrightBrowsersPath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
@@ -41,16 +42,20 @@ func TestPreviewRegionBrowser(t *testing.T) {
 	if err := os.WriteFile(script, []byte(previewRegionBrowserScript), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	fallback := filepath.Join(t.TempDir(), "fallback.js")
+	if err := os.WriteFile(fallback, []byte(previewLineageResponder), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, scenario := range []string{
 		"capture_note_above_preview", "presence", "hidden", "session_loss", "draw_clamp", "crop", "escape", "frame", "narrow",
-		"frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
+		"frame_context", "frame_geometry", "frame_fallback", "frame_svg", "frame_hostile", "frame_supersede", "frame_timeout", "frame_reload",
 		"frame_electron", "frame_busy", "frame_busy_timeout", "frame_cancel", "frame_legacy",
 		"coalesced_drag", "clear_note", "frame_clip", "frame_embed_clip",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, node, script, f.base, f.project, scenario).CombinedOutput()
+			out, err := exec.CommandContext(ctx, node, script, f.base, f.project, scenario, fallback).CombinedOutput()
 			t.Log(string(out))
 			if err != nil {
 				t.Fatalf("Chromium preview region %s: %v", scenario, err)
@@ -65,7 +70,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, root, scenario] = process.argv.slice(2);
+const [base, root, scenario, fallback] = process.argv.slice(2);
 const budget = process.env.CI && !/^(0|false)$/i.test(process.env.CI) ? 45000 : 15000;
 const shots = process.env.WS_PREVIEW_REGION_SHOT_DIR;
 const prefix = 'preview-region-' + scenario;
@@ -226,7 +231,8 @@ async function frameSetup(mode, svg) {
         if (mode === 'hostile') {
           const long = 'div#' + 'x'.repeat(150) + '\n.a.b.c.d.e';
           parent.postMessage({ wsPreviewLineage: { id: q.id - 1, ok: true, chain: ['STALE'], target: 'STALE', text: 'STALE' } }, '*');
-          parent.postMessage({ wsPreviewLineage: { id: q.id, ok: true, chain: Array(20).fill(long), target: 'h1#target\n.a.b.c.d.e', text: ('long\n text ').repeat(80) } }, '*');
+          parent.postMessage({ wsPreviewLineage: { id: q.id, ok: true, chain: Array(20).fill(long), target: 'h1#target\n.a.b.c.d.e',
+            context: { v: 1, source: 'frame', nodes: [{ id: 1, parent: null, segment: 'div', children: [], value: 'private' }], hits: [1], partial: false, truncated: false }, text: ('long\n text ').repeat(80) } }, '*');
         }
       }
       const reply = e.data && e.data.testReply;
@@ -253,7 +259,7 @@ async function settled() {
 async function result() {
   return page.evaluate(() => {
     const s = previewTestCard._pvRegion;
-    return { rect: s.result && s.result.rect, lineage: s.result && s.result.lineage, raster: s.result && s.result.raster,
+    return { context: s.result && s.result.context, rect: s.result && s.result.rect, lineage: s.result && s.result.lineage, raster: s.result && s.result.raster,
       id: s.lineagePending && s.lineagePending.id, seq: s.resultSeq };
   });
 }
@@ -480,10 +486,132 @@ const tests = {
     assert(b.r + frameOffset.x <= clip.r + 1 && b.b + frameOffset.y <= clip.b + 1, 'drawable bounds include embedding frame clip');
   },
 
+  async frame_geometry() {
+    const value = await page.evaluate(async () => {
+      const mod = await import(document.documentElement.dataset.previewRegionModule);
+      const container = document.createElement('iframe');
+      container.style.cssText = 'border:0;width:500px;height:300px;position:fixed;inset:0';
+      container.srcdoc = '<!doctype html><body style="margin:0"><div style="position:absolute;left:10px;top:20px;width:105px;height:70px;overflow:hidden">' +
+        '<iframe style="border:2px solid;width:120px;height:60px;transform:scale(2);transform-origin:0 0;display:block"></iframe></div>';
+      await new Promise(resolve => { container.onload = resolve; document.body.appendChild(container); });
+      const doc = container.contentDocument, child = doc.querySelector('iframe');
+      await new Promise(resolve => {
+        child.onload = resolve;
+        child.srcdoc = '<!doctype html><body style="margin:0"><div id="scaled" style="position:absolute;left:5px;top:8px;width:80px;height:50px">entire phrase does not fit</div>' +
+          '<div id="clipped" style="position:absolute;left:90px;top:8px">outside</div>';
+      });
+      const other = doc.createElement('iframe');
+      other.setAttribute('sandbox','allow-scripts');
+      other.style.cssText = 'position:absolute;top:110px;border:0;width:200px;height:100px';
+      other.srcdoc = '<script>let count=0; onmessage=e=>{if(e.data.wsPreviewSnapshot)count++;if(e.data.check)parent.postMessage({count},"*")}</script>';
+      await new Promise(resolve => { other.onload = resolve; doc.body.appendChild(other); });
+      const snap = await mod.collectFrozenDOM(doc, { deadline: performance.now()+750, maxNodes: 1500 });
+      const count = await new Promise(resolve => {
+        doc.defaultView.onmessage = e => { if (e.source === other.contentWindow) resolve(e.data.count); };
+        other.contentWindow.postMessage({check:true}, '*');
+      });
+      container.remove();
+      return { snapshot: mod.validSnapshot(snap), count };
+    });
+    assert.equal(value.count, 0, 'no requests to unregistered opaque frames');
+    assert(value.snapshot.partial, 'honest partial for unregistered frames');
+    const scaled = value.snapshot.nodes.find(n => n.segment === 'div#scaled');
+    assert.deepEqual(scaled.rect, { x: 24, y: 40, width: 91, height: 50 });
+    assert.equal(scaled.text, undefined, 'partially clipped text omitted');
+    assert(!JSON.stringify(value).includes('clipped'));
+  },
+  async frame_context() {
+    const name = prefix + '.html';
+    fs.writeFileSync(path.join(root, name), '<!doctype html><body style="margin:0">' +
+      '<section style="position:relative;width:300px;height:200px;font:14px/20px sans-serif">' +
+      '<div id="behind" style="position:absolute;left:25px;top:22px">Behind</div>' +
+      '<div id="front" style="position:absolute;left:25px;top:22px;width:100px;height:50px;z-index:5">Front' +
+      '<span hidden>hidden-leak</span><input style="position:absolute;top:40px" value="input-leak"><textarea style="position:absolute;top:40px">form-leak</textarea></div>' +
+      '<span style="position:absolute;left:0;top:45px">clipped-leak</span>' +
+      '<span style="position:absolute;top:100px">outside-leak</span>' +
+      '<span id="secret-leak" style="position:absolute;left:25px;top:40px">Bearer token-leak</span>' +
+      '<div contenteditable><b>editor-leak</b></div><div data-ws-dom-exclude="1">private-leak</div></section>');
+    const c = await openSession(name);
+    const fr = await (await c.locator('.pv-sand-stage > iframe').elementHandle()).contentFrame();
+    await fr.waitForFunction(() => document.readyState === 'complete' && document.getElementById('front'));
+    await page.evaluate(() => {
+      const apply = WsComposer.addPreviewRegionCapture;
+      WsComposer.addPreviewRegionCapture = spec => { window.submittedContext = spec.context; return apply(spec); };
+    });
+    await startCamera(c);
+    const r = await rectOf(c, '.pv-sand-stage > iframe');
+    await select(c, r.x+15, r.y+12, r.x+135, r.y+72);
+    await settled();
+    const value = await result(), context = value.context;
+    assert.equal(value.raster, 'browser-fallback');
+    assert.equal(value.lineage.target, 'div#front');
+    assert.equal(value.lineage.text, 'Front');
+    assert.equal(context.source, 'frame');
+    const row = id => context.nodes.find(n => n.id === id);
+    assert.equal(row(context.hits[0]).segment, 'div#front');
+    assert(context.hits.some(id => row(id).text === 'Behind'));
+    assert(!JSON.stringify(value).includes('-leak'), JSON.stringify(value));
+    const frozen = await page.evaluate(async () => {
+      const mod = await import(document.documentElement.dataset.previewRegionModule);
+      // Dispatch both mismatches synchronously before the genuine reply.
+      let injected = false;
+      function spoof(e) {
+        if (injected || !e.data?.wsPreviewSnapshot) return;
+        injected = true;
+        const wrong = structuredClone(e.data);
+        wrong.wsPreviewSnapshot.snapshot.nodes = [];
+        for (const source of [window, e.source]) {
+          if (source === e.source) wrong.wsPreviewSnapshot.token += '-old';
+          dispatchEvent(new MessageEvent('message', { source, origin: 'null', data: wrong }));
+        }
+      }
+      addEventListener('message', spoof, true);
+      try {
+        const snap = await mod.collectFrozenDOM(document, { deadline: performance.now()+750, maxNodes: 1500 });
+        return injected && mod.validSnapshot(snap);
+      } finally { removeEventListener('message', spoof, true); }
+    });
+    assert(frozen.nodes.some(n => n.segment === 'div#front'), 'opaque frame joins a Desktop generation');
+    assert(!/editor-leak|private-leak|hidden-leak|input-leak|form-leak|token-leak/.test(JSON.stringify(frozen)));
+    await attachFrame();
+    assert.deepEqual(await page.evaluate(() => window.submittedContext), context);
+  },
+  async frame_fallback() {
+    const replies = await page.evaluate(async script => {
+      const f = document.createElement('iframe');
+      f.setAttribute('sandbox', 'allow-scripts');
+      f.style.cssText = 'position:fixed;width:320px;height:230px;inset:0';
+      f.srcdoc = '<!doctype html><body style="margin:0;font:14px/20px sans-serif">' +
+        '<div id="visible" style="height:40px">Public<span hidden>hidden-leak</span><textarea hidden>private-leak</textarea></div>' +
+        '<div contenteditable style="height:40px">edit-leak</div>' +
+        '<div data-ws-dom-exclude="1" style="height:40px">private-leak</div>' +
+        '<div style="height:40px;opacity:0">opacity-leak</div><script>' + script + '</script>';
+      await new Promise(resolve => { f.onload = resolve; document.body.appendChild(f); });
+      const ask = (id, x, y) => new Promise(resolve => {
+        function receive(e) {
+          if (e.source !== f.contentWindow || e.data?.wsPreviewLineage?.id !== id) return;
+          removeEventListener('message', receive);
+          resolve(e.data.wsPreviewLineage);
+        }
+        addEventListener('message', receive);
+        f.contentWindow.postMessage({ wsPreviewLineage: { id, rect: { x, y, width: 150, height: 30 } } }, '*');
+      });
+      const all = await Promise.all([ask(1,0,0), ask(2,10,0), ask(3,0,40), ask(4,0,80), ask(5,0,120)]);
+      f.remove();
+      return all;
+    }, fs.readFileSync(fallback,'utf8'));
+    assert.equal(replies[0].target, 'div#visible');
+    assert.equal(replies[0].text, 'Public');
+    assert.equal(replies[1].text, '');
+    assert(replies.slice(2).every(v => !v.ok));
+    assert(!JSON.stringify(replies).includes('leak'));
+  },
   async frame_svg() {
     const { c } = await frameSetup(null, true);
     await settled();
     assert.deepEqual((await result()).lineage, { chain: ['svg'], target: 'rect#tile.paint', text: '' });
+    const ctx = (await result()).context;
+    assert.equal(ctx.nodes.find(n => n.id === ctx.hits[0]).segment, 'rect#tile.paint');
     const sent = await attachFrame();
     assert(sent.text.includes('DOM: svg > rect#tile.paint'), sent.text);
   },
@@ -491,6 +619,7 @@ const tests = {
     await frameSetup('hostile');
     await settled();
     const l = (await result()).lineage;
+    assert.deepEqual((await result()).context, { v: 1, source: 'frame', nodes: [], hits: [], partial: true, truncated: false });
     assert.equal(l.chain.length, 12);
     assert(l.chain.every(s => s.length <= 120 && s.split('.').length <= 4 && !/[\r\n]/.test(s)));
     assert.equal(l.target, 'h1#target .a.b.c');
@@ -524,6 +653,7 @@ const tests = {
     await frameSetup('timeout');
     await settled();
     assert.equal((await result()).lineage, null);
+    assert.equal((await result()).context.partial, true);
     const sent = await attachFrame('still attach');
     assert(sent.text.includes('[raster omitted: browser fallback]\nDOM: (lineage unavailable)\nNote: still attach'), sent.text);
     assert(/Preview capture: \/\S+ \(frame, \d+x\d+ at \d+,\d+ css px\)/.test(sent.text));
@@ -895,7 +1025,7 @@ const tests = {
   }
 };
 (async () => {
-  fs.writeFileSync(path.join(root, htmlName), '<!doctype html><body style="margin:0;background:#eef"><h1 style="margin:12px">Region</h1><p>frame text</p></body>');
+  fs.writeFileSync(path.join(root, htmlName), '<!doctype html><body style="margin:0;background:#eef"><h1 style="margin:18px;font:20px/30px sans-serif">Region</h1><p>frame text</p></body>');
   fs.writeFileSync(path.join(root, txtName), 'plain text\n');
   browser = await chromium.launch({ headless: true });
   try {

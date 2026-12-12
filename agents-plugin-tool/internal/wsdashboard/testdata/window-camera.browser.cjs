@@ -1,4 +1,4 @@
-// Window camera acceptance (ticket 261212, checkpoint 1a) against the real
+// Window camera acceptance against the real
 // dashboard bundle. The Desktop host is a test-only mock installed into the
 // top shell window by addInitScript; shipped code carries no mock. Usage:
 //   node window-camera.browser.cjs <base> <scenario>
@@ -40,6 +40,10 @@ function installHost(opt) {
       }, extra || {}) });
     }
   };
+  if (opt.secondary) {
+    window.wsWindowCamera = { onCollect(fn) { collector = fn; return () => { collector = null; }; } };
+    return;
+  }
   window.wsWindowCamera = {
     list: () => Promise.resolve(opt.targets),
     arm: (id, target) => {
@@ -106,6 +110,101 @@ async function assertBeside(tab, label) {
   return g;
 }
 
+function insertCaptureFixture() {
+  const panel = document.createElement('section');
+  panel.style.cssText = 'position:fixed;left:205px;top:190px;width:150px;height:130px;z-index:8888;pointer-events:none;font:14px/20px sans-serif';
+  panel.id = 'staged';
+  panel.innerHTML = '<div>Before freeze</div>' +
+    '<span data-daemon-confirm>forbidden-confirm</span><span data-ws-dom-exclude="1">forbidden-private</span>' +
+    '<span data-camera-chrome="">forbidden-chrome</span><span style="opacity:0">forbidden-hidden</span>' +
+    '<div contenteditable><span>forbidden-edit</span></div><textarea>forbidden-value</textarea>' +
+    '<input value="forbidden-input"><select><option>forbidden-option</option></select>' +
+    '<span style="position:absolute;top:30px" id="token-forbidden">Bearer forbidden-value</span>';
+  document.body.prepend(panel);
+}
+
+// Exercise the responder-only bridge in a second real dashboard document.
+async function checkSecondary(browser) {
+  const { ctx, tab, errors } = await open(browser, { camera: true, secondary: true });
+  try {
+    await tab.goto(base + '/s/livesession');
+    const { frame } = await sessionFrame(tab);
+    await frame.evaluate(() => {
+      const marker = document.createElement('div');
+      marker.style.cssText = 'position:fixed;left:10px;top:70px';
+      marker.textContent = 'Active session';
+      document.body.prepend(marker);
+    });
+    await tab.evaluate(insertCaptureFixture);
+    const snapshot = await tab.evaluate(async () => {
+      const parked = document.createElement('iframe');
+      parked.className = 'sframe';
+      parked.srcdoc = '<p>forbidden-parked</p>';
+      await new Promise(resolve => { parked.onload = resolve; document.body.prepend(parked); });
+      const rail = document.createElement('div');
+      rail.style.cssText = 'position:fixed;top:0;left:0;width:32px';
+      rail.innerHTML = '<span style="position:absolute">X</span>'.repeat(1700);
+      document.getElementById('staged').after(rail);
+      return __camMock.collect('secondary');
+    });
+    assert(snapshot.nodes.some(n => n.text === 'Active session'), 'long rails must not starve the shown frame');
+    assert(snapshot.nodes.some(n => n.text === 'Before freeze'));
+    assert(!/forbidden|button#camera/i.test(JSON.stringify(snapshot)));
+    assert(snapshot.truncated && snapshot.nodes.length <= 1500);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+}
+
+// Feed the Chromium snapshot through the shipping host validator. Only
+// Electron's window, keyboard source and native pixel readback are fakes.
+async function hostFreeze(tab) {
+  const { EventEmitter } = require('node:events');
+  const { createWindowCamera } = require('../../../desktop/electron/window-camera.cjs');
+  const { DASHBOARD } = require('../../../desktop/electron/ipc-channels.cjs');
+  const { FakeWebContents, FakeWindow, FakeClock, senderEvent } = require('../../../desktop/test/e1-fakes.cjs');
+  const wc = new FakeWebContents(base + '/s/livesession'), origin = new URL(base).origin;
+  const event = senderEvent(wc), scaleFactor = await tab.evaluate(() => devicePixelRatio);
+  const win = Object.assign(new FakeWindow(wc), { id: 1, isVisible: () => true, bounds: tab.viewportSize() });
+  let readback;
+  Object.assign(wc, {
+    isLoadingMainFrame: () => false, isDevToolsFocused: () => false, getZoomFactor: () => 1,
+    capturePage() {
+      assert(!readback);
+      readback = tab.screenshot().then(png => ({ toPNG: () => png }));
+      return readback;
+    }
+  });
+  Object.assign(wc.mainFrame, { origin, send: wc.send.bind(wc) });
+  const host = createWindowCamera({
+    mainWindow: () => win, getWindows: () => [win], isTracked: () => true, pinned: () => origin,
+    screen: Object.assign(new EventEmitter(), { getDisplayMatching: () => ({ scaleFactor }) }), timers: new FakeClock(),
+  });
+  const id = await tab.evaluate(() => __camMock.armed.id);
+  host.ready(event);
+  assert(host.arm(event, { id, target: win.id }));
+  wc.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', control: true, shift: true, code: 'KeyA' });
+  const message = wc.sentOn(DASHBOARD.CAMERA_COLLECT).at(-1);
+  assert.equal(message.id, id);
+  // The preload schedules this signal before invoking the two-frame chrome hide.
+  await tab.evaluate(id => new Promise(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    window.__camCollect = __camMock.collect(id);
+  }), id);
+  host.prepared(event, { ...message, ...tab.viewportSize(), density: scaleFactor });
+  assert(readback, 'pixel readback starts at prepared paint');
+  return async snapshot => {
+    await readback;
+    assert.equal(wc.sentOn(DASHBOARD.CAMERA_EVENT).length, 0, 'review still awaits metadata');
+    host.result(event, { ...message, snapshot: JSON.stringify(snapshot) });
+    await new Promise(setImmediate);
+    const frozen = wc.sentOn(DASHBOARD.CAMERA_EVENT).at(-1);
+    assert.equal(frozen.type, 'frozen');
+    assert.deepEqual(frozen.frame.snapshot, snapshot, 'transport accepts the complete generation');
+    await tab.evaluate(ev => __camMock.emit(ev), frozen);
+    host.cancel(event, id);
+  };
+}
+
 // armAndFreeze drives picker -> arm -> collect (chrome hidden) -> frozen.
 async function armAndFreeze(tab, opts) {
   opts = opts || {};
@@ -115,7 +214,8 @@ async function armAndFreeze(tab, opts) {
   await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
   if (opts.armedShot) await shot(tab.locator('.shell-bottom'), opts.armedShot);
   const before = await tab.evaluate(() => { const r = document.getElementById('camera').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
-  await tab.evaluate(() => { window.__camCollect = __camMock.collect(); });
+  const send = opts.stale ? await hostFreeze(tab) : null;
+  if (!send) await tab.evaluate(() => { window.__camCollect = __camMock.collect(); });
   const hidden = await tab.evaluate(async () => {
     const b = document.getElementById('camera');
     const st = b.getAttribute('data-camera-state');
@@ -130,15 +230,25 @@ async function armAndFreeze(tab, opts) {
   assert.deepEqual(hidden.rect, before, 'hiding the control keeps the bar layout');
   assert.equal(hidden.dot, 'hidden', 'armed dot never reaches the frozen PNG');
   assert.equal(hidden.kbd, 'hidden', 'shortcut never reaches the frozen PNG');
-  assert.deepEqual({ nodes: hidden.snap.nodes, partial: hidden.snap.partial }, { nodes: [], partial: true }, 'collectFrozenDOM seam is partial until the collector leaf');
+  assert(hidden.snap.nodes.some(n => n.segment.startsWith('iframe.sframe.on')), 'active session included');
+  assert(hidden.snap.nodes.length <= 1500);
+  assert(!/button#camera|wcam-dot|wcam-kbd|wcam-pop|forbidden/i.test(JSON.stringify(hidden.snap)), 'camera chrome and private content absent');
+  if (opts.stale) {
+    assert(hidden.snap.nodes.some(n => n.text === 'Inside session'));
+    assert(hidden.snap.nodes.some(n => n.text === 'Before freeze'));
+    assert.equal(await tab.evaluate(async () => {
+      const mod = await import(document.documentElement.dataset.previewRegionModule);
+      return !!mod.validSnapshot(__camMock.snapshot);
+    }), true);
+  }
   if (opts.stale) {
     // The event dispatch is synchronous, so the state read in the same turn
     // reflects whether the stale frame was taken.
     const after = await tab.evaluate(b64 => { __camMock.freeze(b64, { id: 'stale-capture' }); return document.getElementById('camera').getAttribute('data-camera-state'); }, 'iVBORw0KGgo=');
     assert.equal(after, 'collecting', 'a stale frozen id is ignored');
   }
-  const png = (await tab.screenshot()).toString('base64');
-  await tab.evaluate(b64 => __camMock.freeze(b64), png);
+  if (send) await send(hidden.snap);
+  else await tab.evaluate(b64 => __camMock.freeze(b64), (await tab.screenshot()).toString('base64'));
   await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'review');
   assert.equal(await tab.evaluate(() => document.documentElement.getAttribute('data-camera-chrome')), null, 'chrome restored after freeze');
   return tab.evaluate(() => __camMock.armed.id);
@@ -378,8 +488,16 @@ const scenarios = {
     await tab.goto(base + '/s/livesession');
     const { el, frame } = await sessionFrame(tab);
     await ready(tab);
+    await tab.evaluate(insertCaptureFixture);
+    await frame.evaluate(() => {
+      const marker = document.createElement('div');
+      marker.style.cssText = 'position:fixed;left:10px;top:70px';
+      marker.textContent = 'Inside session';
+      document.body.prepend(marker);
+    });
     const id = await armAndFreeze(tab, { stale: true, armedShot: 'flow-armed-bar' });
     await frame.locator('.wcam-layer[data-ready]').waitFor();
+    await tab.evaluate(() => { document.getElementById('staged').firstChild.textContent = 'After freeze'; });
     const lay = await frame.evaluate(() => {
       const l = document.querySelector('.wcam-layer'), im = l.querySelector('.wcam-img');
       const r = l.getBoundingClientRect();
@@ -466,8 +584,9 @@ const scenarios = {
     assert(Math.abs(spec.rect.width - sel.w / fit) <= 2 && Math.abs(spec.rect.height - sel.h / fit) <= 2, 'contain scale ' + JSON.stringify({ fit, sel, rect: spec.rect }));
     assert.equal(spec.ctx.v, 1);
     assert.equal(spec.ctx.source, 'main');
-    assert.equal(spec.ctx.partial, true, 'regionContext seam is partial until integrated');
-    assert.deepEqual(spec.ctx.hits, []);
+    assert(spec.ctx.hits.length > 0 && spec.ctx.hits.length <= 40);
+    assert(spec.ctx.nodes.some(n => n.text === 'Before freeze'), JSON.stringify(spec.ctx));
+    assert(!/After freeze|forbidden|Inside session/i.test(JSON.stringify(spec.ctx)));
     await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
     const log = await tab.evaluate(() => __camMock.log);
     assert.deepEqual(log[log.length - 1], ['cancel', id], 'Apply releases the host freeze with cancel(id)');
@@ -479,6 +598,7 @@ const scenarios = {
   // Esc closes the overlay and releases the host; a secondary window's
   // frozen generation still opens in the pinned session frame.
   async escape(browser) {
+    await checkSecondary(browser);
     const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true });
     await tab.goto(base + '/s/livesession');
     const { frame } = await sessionFrame(tab);

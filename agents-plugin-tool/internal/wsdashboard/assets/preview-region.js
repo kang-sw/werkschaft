@@ -126,13 +126,14 @@
       },
       // The frame rect is in the iframe's CSS px: undo any outer scale with
       // the layer's own ratio, then the card's preview zoom.
-      measure: function (s, sel, geometry) {
+      measure: function (s, sel, geometry, exact) {
         var box = sel && (geometry ? geometry.content : this.bounds(s));
         if (!box) return null;
         var k = geometry ? geometry.scale : regionScale(s), z = s.card._previewZoom || 1;
-        var r = s.mod.outwardInt(s.mod.toFrameRect(
+        var r = s.mod.toFrameRect(
           { x: sel.x * k, y: sel.y * k, width: sel.width * k, height: sel.height * k },
-          { x: box.x * k, y: box.y * k, width: box.width * k, height: box.height * k }, z));
+          { x: box.x * k, y: box.y * k, width: box.width * k, height: box.height * k }, z);
+        if (!exact) r = s.mod.outwardInt(r);
         return r.width > 0 && r.height > 0 ? r : null;
       },
       produce: function (s) { return regionFrameProduce(s); }
@@ -169,7 +170,7 @@
   }
   function regionLineage(s, job, rect) {
     var item = regionFrameItem(s);
-    if (!item) return Promise.resolve(null);
+    if (!item || !s.mod.previewFrame(item.frame)) return Promise.resolve(null);
     var request;
     var answer = new Promise(function (resolve) {
       request = {
@@ -259,17 +260,20 @@
     pageRect = pageRect && visible && s.mod.intersectRect(pageRect, visible);
     var host = regionCaptureHost(), projection = host && pageRect && regionCaptureRect(s, host, pageRect);
     if (host) pageRect = projection && projection.pageRect;
-    var rect = pageRect && s.spec.measure(s, pageRect);
-    if (!rect) return Promise.resolve(null);
+    var selection = pageRect && s.spec.measure(s, pageRect, null, true);
+    if (!selection) return Promise.resolve(null);
+    // Keep the legacy integer rect, but never enlarge the snippet boundary.
+    var rect = s.mod.outwardInt(selection);
     var job = regionWork(s);
     var out = { rect: rect, image: null, raster: host ? "capture-failed" : "browser-fallback", rasterPending: !!host, lineage: null, lineageState: "unavailable", lineagePending: true };
     function publish() {
       if (job.current()) regionSetResult(s, out);
     }
-    var lineage = regionLineage(s, job, rect).then(function (value) {
+    var lineage = regionLineage(s, job, selection).then(function (value) {
       out.lineagePending = false;
-      out.lineage = value;
-      out.lineageState = value ? "ok" : "unavailable";
+      out.lineage = value && value.lineage;
+      out.context = value && value.context || s.mod.regionContext(null, rect, "frame");
+      out.lineageState = out.lineage ? "ok" : "unavailable";
       publish();
     });
     var raster = host ? regionLiveCapture(s, job, host, rect).then(function (value) {
@@ -373,9 +377,10 @@
     if (s.kind === "frame") {
       regionListen(s, window, "message", function (e) {
         var p = s.lineagePending, item = regionFrameItem(s);
-        if (!p || !item || e.source !== item.frame.contentWindow) return;
+        if (!p || !item || e.origin !== "null" || e.source !== item.frame.contentWindow) return;
         var response = s.mod.parseLineageResponse(e.data);
-        if (response && response.id === p.id) p.finish(response.ok ? response.lineage : null);
+        if (!response || response.id !== p.id) return;
+        p.finish({ lineage: response.lineage, context: s.mod.validFrameContext(e.data.wsPreviewLineage.context) });
       });
       regionListen(s, s.anchor, "load", function () {
         regionInvalidate(s);
@@ -745,10 +750,12 @@
       if (s.closed) return;
       var res = s.result;
       if (!res) { s.invalid = true; regionRender(s); return; }
-      var out = window.WsComposer.addPreviewRegionCapture({
+      var spec = {
         path: regionPath(s.card), card: s.kind, rect: res.rect, image: res.image, raster: res.raster,
         lineage: res.lineage, lineageState: res.lineageState, note: text
-      });
+      };
+      if (s.kind === "frame") spec.context = res.context;
+      var out = window.WsComposer.addPreviewRegionCapture(spec);
       if (out && out.ok) { regionTeardown(s.card, "applied"); return; }
       if (out && out.reason === "no-session") {
         regionToast(wsT("js.preview.capture.nocomposer"));

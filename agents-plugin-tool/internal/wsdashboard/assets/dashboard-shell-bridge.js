@@ -653,7 +653,7 @@
         if (c.closed || fcam !== c) return;
         c.overlay = mod.openFrozenOverlay({
           doc: doc, recipient: m.recipient, composer: scoped, t: wsT, toast: frameCameraToast,
-          frozen: { id: m.id, source: m.source, label: m.label, viewport: m.viewport, png: m.png, snapshot: m.snapshot ? mod.validSnapshot(m.snapshot) : null },
+          frozen: { id: m.id, source: m.source, label: m.label, viewport: m.viewport, png: m.png, snapshot: m.snapshot ? mod.validSnapshot(m.snapshot, m.viewport) : null },
           onClose: function () {
             c.closed = true;
             if (fcam === c) fcam = null;
@@ -798,8 +798,7 @@
   });
   // A secondary app-owned window (any top-level dashboard page, shell or
   // not) gets only the Desktop CaptureResponder half of wsWindowCamera:
-  // it answers a collection request with its DOM snapshot (the collector
-  // seam, collectFrozenDOM) within the host's deadline, or null.
+  // it answers a collection request with its DOM snapshot within the host's deadline, or null.
   (function () {
     var cam = window.wsWindowCamera, url = root.getAttribute("data-preview-region-module");
     if (framed || !cam || typeof cam.onCollect !== "function" || typeof cam.list === "function") return;
@@ -807,8 +806,7 @@
       if (!url) return Promise.resolve(null);
       var deadline = performance.now() + 750;
       return import(url).then(function (mod) {
-        return mod.collectFrozenDOM(doc, { deadline: deadline, maxNodes: mod.CONTEXT_MAX_NODES,
-          exclude: function (el) { return el.closest(mod.CHROME_SELECTOR) !== null; } });
+        return dcCollectCamera(mod, doc, { deadline: deadline, maxNodes: mod.CONTEXT_MAX_NODES });
       }).catch(function () { return null; });
     });
   })();

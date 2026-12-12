@@ -374,29 +374,54 @@ func (d *Daemon) handleFSCapability(w http.ResponseWriter, r *http.Request, repl
 	d.serveCapabilityFile(w, r, f, rel, info, "http://"+r.Host+"/s/"+replyID+part+capability+"/", view)
 }
 
+// Without generated assets keep the single centre response. Only a fully
+// selected, visible direct text node is eligible for the legacy excerpt.
 const previewLineageResponder = `(function(){try{
-function compact(v, cap) { return String(v || "").replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim().slice(0, cap); }
+var privateText = /password|passwd|secret|token|api[-_\s]?key|credential|cookie|bearer|private[-_\s]?key|auth[-_\s]?key|[?&]login=|ws_dashboard_|(?:sk-|ghp_|AIza)[\w-]{10,}|:\/\/|\b(?:blob|data|mailto):/i;
+function safe(v) {
+ return v && /^[a-z_][a-z0-9_-]{0,47}$/i.test(v) && !privateText.test(v) && !/(?:[0-9a-f]{12}|\d{8}|[a-z0-9_]{24})/i.test(v);
+}
 function segment(el) {
  var v = el.localName.toLowerCase(), id = el.getAttribute("id");
- if (id) v += "#" + id;
- (el.getAttribute("class") || "").trim().split(/\s+/).filter(Boolean).slice(0, 3).forEach(function(c) { v += "." + c; });
- return compact(v, 120);
+ if (!safe(v)) v = "element";
+ if (safe(id)) v += "#" + id;
+ var classes = (el.getAttribute("class") || "").slice(0,512).trim().split(/\s+/,3);
+ classes.forEach(function(c) { if (safe(c) && v.length + c.length < 120) v += "." + c; });
+ return v;
+}
+function excerpt(el, r) {
+ var t = el.firstChild;
+ if (!t || t.nodeType !== 3 || t.length > 2048) return "";
+ var raw = t.data.replace(/\s+/g," ").trim();
+ if (privateText.test(raw) || /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(raw)) return "";
+ var range = document.createRange();
+ range.selectNodeContents(t);
+ var b = range.getBoundingClientRect();
+ if (!b.width || !b.height || b.left < Math.max(r.x,0) || b.top < Math.max(r.y,0) ||
+ b.right > Math.min(innerWidth,r.x+r.width) || b.bottom > Math.min(innerHeight,r.y+r.height)) return "";
+ for (var a = el; a; a = a.parentElement) {
+ var s = getComputedStyle(a), box = a.getBoundingClientRect();
+ if (s.color === "rgba(0, 0, 0, 0)" || s.webkitTextFillColor === "rgba(0, 0, 0, 0)" || s.fontSize === "0px" ||
+ b.left < box.left || b.right > box.right || b.top < box.top || b.bottom > box.bottom) return "";
+ }
+ return Array.from(raw).slice(0,200).join("");
 }
 window.addEventListener("message", function(e) { try {
- if (e.source !== window.parent) return;
+ if (window.parent === window || e.source !== window.parent) return;
  var m = e.data && e.data.wsPreviewLineage, r = m && m.rect;
- if (!m || !Number.isSafeInteger(m.id) || m.id <= 0 || !r ||
+ if (!m || !Number.isSafeInteger(m.id) || m.id <= 0 || !r || r.width <= 0 || r.height <= 0 ||
  ![r.x,r.y,r.width,r.height].every(function(v) { return typeof v === "number" && Number.isFinite(v); })) return;
- var el = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2), chain = [];
- if (el) {
- var a = el.parentElement;
- while (a && chain.length < 12) { chain.unshift(segment(a)); a = a.parentElement; }
+ var el = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2), chain = [], depth = 0;
+ for (var a = el; a; a = a.parentElement) {
+ var s = getComputedStyle(a);
+ if (++depth > 96 || a.isContentEditable || privateText.test((a.getAttribute("id") || "").slice(0,128)) ||
+ a.matches('form,fieldset,input,textarea,option,select,output,datalist,[contenteditable],[hidden],[aria-hidden="true"],[data-ws-dom-exclude="1"],[data-daemon-confirm],[data-camera-chrome=""],[role="textbox"],[role="searchbox"]') ||
+ s.display === "none" || s.visibility !== "visible" || s.opacity === "0" || s.contentVisibility === "hidden") { el = null; chain = []; break; }
+ if (a !== el && chain.length < 12) chain.unshift(segment(a));
  }
- parent.postMessage({wsPreviewLineage:{id:m.id,ok:!!el,chain:chain,target:el ? segment(el) : "",text:el ? compact(el.textContent, 200) : ""}}, "*");
+ parent.postMessage({wsPreviewLineage:{id:m.id,ok:!!el,chain:chain,target:el ? segment(el) : "",text:el ? excerpt(el,r) : ""}}, "*");
 } catch (_) {} });
 } catch (_) {}})();`
-
-const previewLineageBridgeScript = "<script>" + previewLineageResponder + "</script>"
 
 // svgRootClose validates complete XML and locates the root's explicit closing tag.
 // Self-closing roots and malformed or multi-root documents stay intact.
@@ -461,9 +486,10 @@ func injectPreviewHTMLLineage(data []byte) []byte {
 	if idx < 0 {
 		idx = len(data)
 	}
-	out := make([]byte, 0, len(data)+len(previewLineageBridgeScript))
+	script := previewLineageBridgeScript()
+	out := make([]byte, 0, len(data)+len(script))
 	out = append(out, data[:idx]...)
-	out = append(out, previewLineageBridgeScript...)
+	out = append(out, script...)
 	out = append(out, data[idx:]...)
 	return injectPreviewZoomBridge(out)
 }
@@ -686,7 +712,7 @@ func (d *Daemon) serveCapabilityFile(w http.ResponseWriter, r *http.Request, f i
 			}
 		} else if data, ok := readViewable(f, info); ok {
 			if ext == ".svg" {
-				content = bytes.NewReader(injectPreviewSVGLineage(data, previewLineageResponder))
+				content = bytes.NewReader(injectPreviewSVGLineage(data, previewResponder()))
 			} else {
 				content = bytes.NewReader(injectPreviewHTMLLineage(data))
 			}

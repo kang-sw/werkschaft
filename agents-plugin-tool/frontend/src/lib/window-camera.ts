@@ -6,28 +6,23 @@ import type {
   CaptureContext, CaptureEvent, CaptureTarget, FrozenDOM, FrozenWindow, WindowCamera, WindowSource,
 } from "./window-capture-contract.ts";
 
+import { CHROME_SELECTOR, COLLECT_DEADLINE_MS, CONTEXT_MAX_NODES, collectFrozenDOM, regionContext, validSize, validSnapshot } from "./capture-context.ts";
+import type { CollectGuards } from "./capture-context.ts";
+export {
+  CHROME_SELECTOR, COLLECT_DEADLINE_MS, CONTEXT_MAX_NODES, CONTEXT_MAX_HITS, FROZEN_MAX_EDGE, collectFrozenDOM, regionContext, validSize, validSnapshot,
+} from "./capture-context.ts";
+export type { CollectGuards } from "./capture-context.ts";
+
 // Status-bar window camera: the shell's picker/arm controller, the pinned
-// session frame's frozen overlay, and the DOM-collection and region-context
-// seams. Nothing here talks HTTP or persists state.
+// session frame's frozen overlay, and the frozen generation. Nothing here talks HTTP or persists state.
 
 export type Translate = (key: string, ...args: (string | number)[]) => string;
 
-// Collection bounds. The host freezes only after collection settles, at most
-// COLLECT_DEADLINE_MS after it asked.
-export const COLLECT_DEADLINE_MS = 750;
-export const CONTEXT_MAX_HITS = 40;
-export const CONTEXT_MAX_NODES = 1500;
-export const FROZEN_MAX_EDGE = 16384;
 // A frozen PNG is a viewport capture; anything larger is not one of ours.
 export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
 export const CAPTURE_WINDOW_CAP = "capture.window.v1";
 export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
 export const CHROME_RESTORE_MS = 4000;
-// Camera-owned chrome (the picker) carries data-camera-chrome=""; the root's
-// data-camera-chrome="hidden" during collection is a state, not chrome, so
-// it must not exclude the whole document.
-export const CHROME_SELECTOR = '[data-camera-chrome=""]';
-
 // --- capability -------------------------------------------------------------
 
 export type CameraAvailability = "ready" | "unavailable" | "absent";
@@ -73,37 +68,15 @@ export function newCaptureId(): string {
 function record(raw: unknown): raw is Record<string, unknown> {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw);
 }
-function edge(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= FROZEN_MAX_EDGE;
-}
-export function validSize(raw: unknown): raw is Size {
-  return record(raw) && edge(raw.width) && edge(raw.height);
-}
-function validRect(raw: unknown): raw is Rect {
-  return record(raw) && ["x", "y", "width", "height"].every((k) => typeof raw[k] === "number" && Number.isFinite(raw[k] as number)) &&
-    (raw.width as number) >= 0 && (raw.height as number) >= 0;
-}
-// validSnapshot accepts a well-formed, bounded FrozenDOM; anything else is
-// treated as no snapshot (context partial), never as an error.
-export function validSnapshot(raw: unknown): FrozenDOM | null {
-  if (!record(raw) || !validSize(raw.viewport) || !Array.isArray(raw.nodes) || raw.nodes.length > CONTEXT_MAX_NODES ||
-      typeof raw.partial !== "boolean" || typeof raw.truncated !== "boolean") return null;
-  for (const n of raw.nodes as unknown[]) {
-    if (!record(n) || !Number.isSafeInteger(n.id) || !(n.parent === null || Number.isSafeInteger(n.parent)) ||
-        typeof n.segment !== "string" || !validRect(n.rect) || typeof n.rank !== "number" ||
-        (n.text !== undefined && typeof n.text !== "string") || (n.textRect !== undefined && !validRect(n.textRect))) return null;
-  }
-  return raw as FrozenDOM;
-}
 // validFrozen checks a host frozen event against the armed request: same id
 // and target, a known source, a bounded viewport and a non-empty PNG.
-export function validFrozen(raw: unknown, armed: { id: string; target: number }): FrozenWindow | null {
-  if (!record(raw) || raw.id !== armed.id || raw.target !== armed.target) return null;
+export function validFrozen(raw: unknown, armed: { id: string; target: number; source: WindowSource }): FrozenWindow | null {
+  if (!record(raw) || raw.id !== armed.id || raw.target !== armed.target || raw.source !== armed.source) return null;
   if (raw.source !== "main" && raw.source !== "secondary") return null;
   if (!validSize(raw.viewport) || typeof raw.png_base64 !== "string" || !raw.png_base64 ||
       raw.png_base64.length > Math.ceil(FROZEN_MAX_PNG_BYTES / 3) * 4) return null;
   return { id: raw.id, target: raw.target, source: raw.source, viewport: { width: raw.viewport.width, height: raw.viewport.height },
-    png_base64: raw.png_base64, snapshot: raw.snapshot == null ? null : validSnapshot(raw.snapshot) };
+    png_base64: raw.png_base64, snapshot: raw.snapshot == null ? null : validSnapshot(raw.snapshot, raw.viewport) };
 }
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export function decodePng(b64: string): Blob | null {
@@ -119,35 +92,6 @@ function validTargets(raw: unknown): CaptureTarget[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((t): t is CaptureTarget => record(t) && Number.isSafeInteger(t.id) &&
     (t.source === "main" || t.source === "secondary") && typeof t.label === "string").slice(0, 32);
-}
-
-// --- collection and region context ------------------------------------------
-
-export type CollectGuards = {
-  // Absolute performance.now() deadline; the collector returns what it has.
-  deadline: number;
-  maxNodes: number;
-  // Elements (and their subtrees) the collector must not report: the camera's
-  // own chrome, private overlays.
-  exclude?: (el: Element) => boolean;
-};
-
-// collectFrozenDOM collects the window's DOM for a frozen generation. It
-// currently reports an honest partial, empty snapshot of the viewport.
-export async function collectFrozenDOM(doc: Document, guards: CollectGuards): Promise<FrozenDOM | null> {
-  const view = doc.defaultView;
-  if (!view) return null;
-  const viewport = { width: Math.max(1, Math.round(view.innerWidth)), height: Math.max(1, Math.round(view.innerHeight)) };
-  void guards;
-  return { viewport, nodes: [], partial: true, truncated: false };
-}
-
-// regionContext derives the v:1 region context (capture.region-context.v1)
-// for a selection rect in the frozen window's CSS px. It currently returns a
-// valid but partial, empty context.
-export function regionContext(snapshot: FrozenDOM | null, rect: Rect, source: WindowSource): CaptureContext {
-  void rect;
-  return { v: 1, source, hits: [], nodes: [], partial: true, truncated: !!snapshot && snapshot.truncated };
 }
 
 // --- shell controller -------------------------------------------------------
@@ -419,6 +363,8 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
   const offCollect = camera.onCollect(async (id: string) => {
     if (!armed || armed.id !== id) return null;
     set("collecting");
+    // Native readback starts at prepared paint. The host waits for DOM or
+    // the 750 ms deadline alongside that readback before sending the result.
     const deadline = performance.now() + COLLECT_DEADLINE_MS;
     await chromeHide();
     try {
@@ -576,7 +522,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   // viewport the host reported), the rect a capture records.
   function cssRect(crop: Rect): Rect {
     const k = captureScale(frozen.viewport, natural);
-    return outwardInt({ x: crop.x / k.sx, y: crop.y / k.sy, width: crop.width / k.sx, height: crop.height / k.sy });
+    return { x: crop.x / k.sx, y: crop.y / k.sy, width: crop.width / k.sx, height: crop.height / k.sy };
   }
   function schedule(): void {
     if (frame || closed) return;
@@ -594,7 +540,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       box.style.width = r.width + "px";
       box.style.height = r.height + "px";
       box.classList.toggle("is-near-top", r.y < 24);
-      const c = sel ? cssRect(outwardInt(sel)) : null;
+      const c = sel ? outwardInt(cssRect(outwardInt(sel))) : null;
       dims.textContent = c ? c.width + " × " + c.height + " css px" : "—";
     }
     const warn = invalid && !drag;
@@ -690,7 +636,8 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   }
   async function crop(): Promise<Result | null> {
     const client = selClient();
-    if (!client) return null;
+    if (!client || !sel) return null;
+    const selection = cssRect(sel);
     const c = intrinsicCrop(client, content, natural);
     if (!c || c.width < 1 || c.height < 1) return null;
     const cv = doc.createElement("canvas");
@@ -701,8 +648,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     ctx.drawImage(img, c.x, c.y, c.width, c.height, 0, 0, c.width, c.height);
     const image = await new Promise<Blob | null>((resolve) => cv.toBlob(resolve, "image/png"));
     if (!image || image.type !== "image/png" || !image.size) return null;
-    const rect = cssRect(c);
-    return { rect, crop: c, image, context: regionContext(frozen.snapshot, rect, frozen.source), density: captureScale(frozen.viewport, natural) };
+    return { rect: outwardInt(cssRect(c)), crop: c, image, context: regionContext(frozen.snapshot, selection, frozen.source), density: captureScale(frozen.viewport, natural) };
   }
   function setResult(res: Result | null): void {
     if (thumbURL) URL.revokeObjectURL(thumbURL);

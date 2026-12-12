@@ -35,6 +35,52 @@ func TestPreviewRegionModuleDevRoot(t *testing.T) {
 	}
 }
 
+func TestPreviewResponderDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := previewResponderFor(&wsdevassets.Snapshot{Root: root}); got != previewLineageResponder {
+		t.Fatal("missing live responder did not select the classic fallback")
+	}
+	const body = "window.addEventListener('message', function() {});"
+	file := filepath.Join(gen, captureResponderModule)
+	if err := writeLiveAsset(t, file, []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, captureResponderModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
+	}
+	snap := &wsdevassets.Snapshot{Root: root, Gen: 1}
+	want := "(function(){\n" + body + "\n})();"
+	if got := previewResponderFor(snap); got != want {
+		t.Fatalf("bad live wrapper: %q", got)
+	}
+	for i, bad := range []string{"<!--", "</ScRiPt>", "]]>", ""} {
+		if err := writeLiveAsset(t, file, []byte(bad), 0644); err != nil {
+			t.Fatal(err)
+		}
+		next := &wsdevassets.Snapshot{Root: root, Gen: uint64(i + 2)}
+		if got := previewResponderFor(next); got != previewLineageResponder {
+			t.Fatalf("inlined unsafe responder %q", bad)
+		}
+		if previewResponderFor(snap) != want {
+			t.Fatal("live edit changed an existing snapshot")
+		}
+		snap, want = next, previewLineageResponder
+	}
+}
+
 func TestPreviewRegionAssetRoute(t *testing.T) {
 	wsdevassets.Revert()
 	name, data := previewRegionAsset()

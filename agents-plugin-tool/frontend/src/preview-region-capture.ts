@@ -3,7 +3,7 @@ export type Size = { width: number; height: number };
 export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw" | "move";
 export type Lineage = { chain: string[]; target: string; text: string };
 // Status-bar window camera: this entry also carries the
-// shell controller, frozen overlay, seams and held recovery UI.
+// shell controller, frozen overlay, context and held recovery UI.
 export {
   CAPTURE_CONTEXT_CAP, CAPTURE_WINDOW_CAP, CHROME_SELECTOR, COLLECT_DEADLINE_MS, CONTEXT_MAX_HITS, CONTEXT_MAX_NODES,
   cameraAvailability, collectFrozenDOM, decodePng, freezeShortcut, isCaptureResponder, isWindowCamera, mountShellCamera, newCaptureId,
@@ -16,10 +16,12 @@ export { RECOVERY_HOLD_MS, renderHeldRecovery, splitShared } from "./lib/capture
 export type { HeldRecoveryOptions, HeldRecoveryView } from "./lib/capture-recovery-ui.ts";
 export const CAPTURE_DEADLINE_MS = 2000;
 export const MIN_SELECTION = 4;
-export const LINEAGE_MAX_SEGMENTS = 12;
-export const LINEAGE_SEGMENT_MAX = 120;
-export const LINEAGE_TEXT_MAX = 200;
-export const LINEAGE_MAX_CLASSES = 3;
+import {
+  LINEAGE_MAX_SEGMENTS, LINEAGE_SEGMENT_MAX, LINEAGE_TEXT_MAX, LINEAGE_MAX_CLASSES, safeCaptureText,
+} from "./lib/capture-context.ts";
+export {
+  LINEAGE_MAX_SEGMENTS, LINEAGE_SEGMENT_MAX, LINEAGE_TEXT_MAX, LINEAGE_MAX_CLASSES, previewFrame, validFrameContext,
+} from "./lib/capture-context.ts";
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 export function rectFromPoints(x0: number, y0: number, x1: number, y1: number): Rect {
@@ -82,7 +84,9 @@ function object(raw: unknown): raw is Record<string,unknown> {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw);
 }
 function compact(raw: string, cap: number): string {
-  return raw.replace(/[\s\x00-\x1f\x7f-\x9f]+/g," ").trim().slice(0,cap);
+  if (raw.length > 2048) return "";
+  const text = raw.replace(/[\s\x00-\x1f\x7f-\x9f]+/g," ").trim();
+  return safeCaptureText(text) ? Array.from(text).slice(0,cap).join("") : "";
 }
 // segment re-applies the frame-side caps: whitespace/control collapse, at most
 // LINEAGE_MAX_CLASSES ".class" parts after "tag#id", then the length cap. A dot
@@ -95,7 +99,7 @@ export function sanitizeLineage(raw: unknown): Lineage | null {
   if(!object(raw) || typeof raw.target !== "string") return null;
   const target=segment(raw.target);
   if(!target) return null;
-  const chain=Array.isArray(raw.chain)?raw.chain.filter((v):v is string=>typeof v==="string").map(segment).filter(Boolean).slice(-LINEAGE_MAX_SEGMENTS):[];
+  const chain=Array.isArray(raw.chain)?raw.chain.slice(-64).filter((v):v is string=>typeof v==="string").map(segment).filter(Boolean).slice(-LINEAGE_MAX_SEGMENTS):[];
   return {target,chain,text:typeof raw.text==="string"?compact(raw.text,LINEAGE_TEXT_MAX):""};
 }
 export function parseLineageResponse(data: unknown): {id:number;ok:boolean;lineage:Lineage|null} | null {
