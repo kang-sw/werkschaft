@@ -594,7 +594,14 @@
       "registered_at": "2026-12-12T12:24:04Z"
     },
     "261212-feat-messenger-draggable-launcher": {
-      "registered_at": "2026-12-12T03:05:17Z"
+      "registered_at": "2026-12-12T03:05:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-12T12:55:47Z"
+      }
     },
     "261212-feat-preview-capture-badge-and-secondary-electron": {
       "registered_at": "2026-12-12T03:29:38Z"
