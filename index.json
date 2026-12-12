@@ -1071,7 +1071,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-12T16:37:29Z"
+        "touched_at": "2026-12-12T16:38:24Z",
+        "impl": {
+          "branch": "impl/develop/email-whiny-doozy"
+        }
       }
     },
     "261212-feat-ws-mcp-dashboard-two-process-consolidation": {
