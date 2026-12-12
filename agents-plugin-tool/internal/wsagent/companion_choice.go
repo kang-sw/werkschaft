@@ -37,7 +37,8 @@ func (r *Runner) companionChoiceAct(id string, changing bool, fn func(*conv, fun
 }
 
 // ValidateCompanionModelChoice is safe within a config transaction: cached
-// capability reads and lead admission only, with no probes or config writes.
+// capability reads and lead admission only, with no model discovery or config
+// writes. Backend availability may cold-check its executable.
 func (r *Runner) ValidateCompanionModelChoice(choice wsconfig.CompanionModelChoice) error {
 	if choice.Model == "" {
 		return badRequest("choose a model or the auto preset")

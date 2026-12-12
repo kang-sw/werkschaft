@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -118,5 +119,72 @@ func TestCompanionChoiceHarnessOmitsUnsupportedProfileEffort(t *testing.T) {
 	assertChoice(t, env, "plain", "")
 	if rec := env.diskRecord(st.ID); rec.Effort != "" {
 		t.Fatalf("profile effort restored: %+v", rec)
+	}
+}
+
+func TestCompanionChoiceDirectLaunchAdmissionUsesExactProvider(t *testing.T) {
+	backend := &choiceProviderBackend{}
+	env := newSwitchTestEnv(t, func(regs map[string]BackendRegistration) {
+		reg := regs[BackendWerk]
+		reg.Backend, reg.ProcessKind = backend, ProcessExternal
+		regs[BackendWerk] = reg
+	})
+	name := LeadProfileFor(BackendWerk, env.runner.opts.Backends)
+	rp, err := env.runner.resolve(name, env.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := rp.Definition
+	def.Model, def.Provider, def.Effort = "profile-model", "openai", "high"
+	raw, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := wsconfig.NewResolver(env.runner.opts.Config, nil, nil, nil)
+	if err := resolver.SetStructured(ProfilePrefix+name, raw, wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	rp, err = env.runner.resolve(name, env.root)
+	if err != nil || rp.Definition.Provider != "openai" || rp.Definition.Effort != "high" {
+		t.Fatalf("profile fixture: %+v %v", rp, err)
+	}
+	var calls [][2]string
+	denyImplicit := false
+	backend.admitFn = func(provider, model string) error {
+		calls = append(calls, [2]string{provider, model})
+		if denyImplicit && provider == "" {
+			return errors.New("implicit provider refused")
+		}
+		return nil
+	}
+	direct := LeadOptions{CompanionRole: companionRoleWork, CompanionWorkDirect: true, Model: "direct"}
+	st, err := env.runner.CreateLead(BackendWerk, env.root, direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0] != [2]string{"", "direct"} {
+		t.Fatalf("admitted profile provider instead of direct choice: %v", calls)
+	}
+	if rec := env.diskRecord(st.ID); rec.Provider != "" || rec.Effort != "" || rec.Model != "direct" {
+		t.Fatalf("direct record inherited defaults: %+v", rec)
+	}
+	denyImplicit = true
+	before := len(env.runner.List())
+	if _, err := env.runner.CreateLead(BackendWerk, env.root, direct); err == nil {
+		t.Fatal("profile provider bypassed implicit provider refusal")
+	}
+	if len(env.runner.List()) != before {
+		t.Fatal("refused direct admission created a record")
+	}
+	// Ordinary omission still admits and persists the profile's provider.
+	ordinary, err := env.runner.CreateLead(BackendWerk, env.root, LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := calls[len(calls)-1]; last != [2]string{"openai", "profile-model"} {
+		t.Fatalf("ordinary admission changed: %v", calls)
+	}
+	if rec := env.diskRecord(ordinary.ID); rec.Provider != "openai" || rec.Effort != "high" || rec.Model != "profile-model" {
+		t.Fatalf("ordinary defaults changed: %+v", rec)
 	}
 }

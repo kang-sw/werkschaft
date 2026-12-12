@@ -293,8 +293,9 @@ func (r *companionRuntime) stopWorkSessionsLocked() {
 	}
 }
 
-// companionSpecMatches reports whether rec runs on spec. An empty spec field
-// (harness default) matches anything.
+// companionSpecMatches reports whether rec runs on spec. Direct choices
+// require exact values, including empty fields. Presets retain legacy wildcard
+// matching for empty fields (harness defaults).
 func companionSpecMatches(rec wsagent.Record, spec companionLaunchSpec) bool {
 	if spec.Direct {
 		return rec.Backend == spec.Backend && rec.Model == spec.Model && rec.Effort == spec.Effort && rec.Provider == spec.Provider
@@ -412,7 +413,9 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 
 	spec, resolution, ok := r.pickLaunchResolution(mcp.CompanionRoleWork)
 	tierLabel := companionTierWork
-	if r.resolveLaunch == nil && r.agents != nil {
+	if spec.Direct {
+		tierLabel = ""
+	} else if r.resolveLaunch == nil && r.agents != nil {
 		if res := resolution; strings.TrimSpace(res.Tier) != "" {
 			tierLabel = strings.TrimSpace(res.Tier)
 		} else if strings.TrimSpace(res.Configured) != "" {
@@ -513,6 +516,7 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 	st, err := r.agents.CreateLead(spec.Backend, root, wsagent.LeadOptions{
 		CompanionRole:         mcp.CompanionRoleWork,
 		CompanionSystemPrompt: prompt,
+		CompanionWorkDirect:   spec.Direct,
 		Model:                 spec.Model,
 		Provider:              spec.Provider,
 		Effort:                spec.Effort,

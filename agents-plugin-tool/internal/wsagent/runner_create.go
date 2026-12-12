@@ -57,7 +57,8 @@ func endedError(rec Record) error {
 }
 
 // LeadOptions are a lead conversation's spawn choices; an empty one takes
-// the profile's value (the harness default when it has none).
+// the profile's value (the harness default when it has none), except for
+// an exact direct Work binding.
 type LeadOptions struct {
 	TierBundle string
 	Label      string
@@ -72,11 +73,14 @@ type LeadOptions struct {
 	MiniOwnerReplyID      string
 	CompanionRole         string
 	CompanionSystemPrompt string
-	Model                 string
-	Provider              string
-	Effort                string
-	PermissionMode        string
-	PluginIsolation       string
+	// CompanionWorkDirect preserves exact model, provider and effort, including
+	// empty values, only for internal companion-work launches. Never HTTP.
+	CompanionWorkDirect bool
+	Model               string
+	Provider            string
+	Effort              string
+	PermissionMode      string
+	PluginIsolation     string
 	// AccountSlotID selects the harness account slot for the new lead (empty
 	// uses the harness's active default slot). Additive T0 field.
 	AccountSlotID string
@@ -236,13 +240,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil {
 		spawnerBackend = spawn.spawnerBackend
 	}
+	directWork := lead != nil && lead.CompanionRole == companionRoleWork && lead.CompanionWorkDirect
 	if lead != nil {
 		effectiveProvider := rp.Definition.Provider
-		if lead.Provider != "" {
+		if lead.Provider != "" || directWork {
 			effectiveProvider = lead.Provider
 		}
 		effectiveModel := rp.Definition.Model
-		if lead.Model != "" {
+		if lead.Model != "" || directWork {
 			effectiveModel = lead.Model
 		}
 		if choice, ok := r.opts.Backends[rp.Definition.Backend].Backend.(leadProviderAdmitter); ok {
@@ -413,15 +418,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.CompanionRole = lead.CompanionRole
 			rec.CompanionSystemPrompt = lead.CompanionSystemPrompt
 		}
-		if lead.Provider != "" {
+		if lead.Provider != "" || directWork {
 			rec.Provider = lead.Provider
 		}
 		rec.PluginIsolation = leadPluginIsolation(lead.PluginIsolation)
 		rec.PermissionMode = rp.Definition.PermissionMode
-		if lead.Model != "" {
+		if lead.Model != "" || directWork {
 			rec.Model = lead.Model
 		}
-		if lead.Effort != "" {
+		if lead.Effort != "" || directWork {
 			rec.Effort = lead.Effort
 		}
 		if lead.PermissionMode != "" {

@@ -167,6 +167,12 @@ func (r *Runner) ResolveCompanionWork(cfg wsconfig.Options, autoSize string) Com
 				Effort: choice.Effort, Provider: choice.Provider, Available: true}
 		}
 	}
+	if !active && wsconfig.IsCompanionWorkMarker(selector) {
+		out := r.ResolveCompanionTier(cfg, CompanionTierAuto, autoSize)
+		out.Configured = ""
+		out.FallbackReason = "companion choice unavailable: invalid or unpaired direct selection; using auto"
+		return out
+	}
 	out := r.ResolveCompanionTier(cfg, selector, autoSize)
 	if err != nil {
 		out = r.ResolveCompanionTier(cfg, CompanionTierAuto, autoSize)
