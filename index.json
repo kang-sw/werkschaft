@@ -550,7 +550,14 @@
       "registered_at": "2026-11-27T01:26:05Z"
     },
     "261128-refactor-ws-live-observed-batch-writes": {
-      "registered_at": "2026-11-28T11:39:25Z"
+      "registered_at": "2026-11-28T11:39:25Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-12T14:45:14Z"
+      }
     },
     "261129-research-companion-puppeteer-control-sheet": {
       "registered_at": "2026-11-29T14:18:16Z"
