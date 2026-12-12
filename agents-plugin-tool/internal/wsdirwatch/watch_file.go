@@ -3,7 +3,6 @@ package wsdirwatch
 import (
 	"errors"
 	"path/filepath"
-	"runtime"
 )
 
 // StartFile watches the single file at path and returns an idempotent stop
@@ -55,9 +54,6 @@ func StartFile(path string, changed func(), failed func()) (stop func(), err err
 		if changed != nil {
 			changed()
 		}
-	}
-	if runtime.GOOS == "linux" {
-		return Start(dir, fileNameFilter(base, sameName, notify), failed)
 	}
 	return startWithNamespace(dir, notify, failed, platformNamespaceStart, platformFileLeaf(base))
 }

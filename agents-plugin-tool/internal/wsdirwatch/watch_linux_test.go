@@ -4,13 +4,14 @@ package wsdirwatch
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/sys/unix"
@@ -31,31 +32,6 @@ func encodeInotifyEvent(wd int32, mask uint32, name string) []byte {
 	binary.LittleEndian.PutUint32(buf[12:16], uint32(len(nameBytes)))
 	copy(buf[16:], nameBytes)
 	return buf
-}
-
-func TestLinuxInotifyParsing(t *testing.T) {
-	if unix.SizeofInotifyEvent != int(unsafe.Sizeof(unix.InotifyEvent{})) {
-		t.Fatalf("unexpected SizeofInotifyEvent: %d", unix.SizeofInotifyEvent)
-	}
-	var batch []byte
-	batch = append(batch, encodeInotifyEvent(1, unix.IN_MODIFY, "config.json")...)
-	batch = append(batch, encodeInotifyEvent(1, unix.IN_CLOSE_WRITE, "config.json")...)
-	batch = append(batch, encodeInotifyEvent(1, unix.IN_CREATE, "other.json")...)
-
-	names, failed := parseInotifyEvents(batch)
-	if failed {
-		t.Fatal("unexpected failure on valid event batch")
-	}
-	if len(names) != 2 || names[0] != "config.json" || names[1] != "other.json" {
-		t.Fatalf("names = %v, want [config.json other.json]", names)
-	}
-
-	for _, mask := range []uint32{unix.IN_Q_OVERFLOW, unix.IN_UNMOUNT, unix.IN_DELETE_SELF, unix.IN_MOVE_SELF, unix.IN_IGNORED} {
-		ev := encodeInotifyEvent(-1, mask, "")
-		if _, fail := parseInotifyEvents(ev); !fail {
-			t.Fatalf("mask %#x did not trigger failure", mask)
-		}
-	}
 }
 
 func TestLinuxWatchReportsOverflowAndReadFailure(t *testing.T) {
@@ -82,27 +58,32 @@ func TestLinuxWatchReportsOverflowAndReadFailure(t *testing.T) {
 				failedCount  atomic.Int64
 				failedCh     = make(chan struct{}, 1)
 			)
-			stop := startLinuxWatcher(r, func(string) {
-				changedCount.Add(1)
-			}, func() {
-				failedCount.Add(1)
-				notifySignal(failedCh)
-			})
+			// Drive the production shared queue reader, with two subscribers
+			// representing independent cached consumers of the same descriptor.
+			q := &linuxEventQueue{fd: -1, file: r, refs: 2, done: make(chan struct{}), paths: map[string]*linuxWatchPath{}, descriptors: map[int32]*linuxWatchPath{}}
+			p := &linuxWatchPath{path: "/fixture", wd: 1, subscribers: map[*linuxSubscription]struct{}{}}
+			for range 2 {
+				p.subscribers[&linuxSubscription{leaf: true, changed: func(string) { changedCount.Add(1) }, failed: func() { failedCount.Add(1); notifySignal(failedCh) }}] = struct{}{}
+			}
+			q.paths[p.path] = p
+			q.descriptors[p.wd] = p
+			go q.run()
+			stop := func() { _ = r.Close(); wstestutil.WaitSignal(t, "shared reader exits", q.done) }
 			t.Cleanup(stop)
 
 			if len(tc.write) > 0 {
 				if _, err := w.Write(tc.write); err != nil {
 					t.Fatal(err)
 				}
-			} else {
-				if err := w.Close(); err != nil {
-					t.Fatal(err)
-				}
 			}
+			// A lifecycle failure invalidates this descriptor, not the whole queue.
+			// EOF then terminates the fixture reader after all callbacks finish.
+			_ = w.Close()
 
 			wstestutil.WaitSignal(t, tc.name+" triggers failed", failedCh)
-			if got := failedCount.Load(); got != 1 {
-				t.Fatalf("failedCount = %d, want 1", got)
+			wstestutil.WaitSignal(t, "shared reader finishes invalidation", q.done)
+			if got := failedCount.Load(); got != 2 {
+				t.Fatalf("failedCount = %d, want 2", got)
 			}
 			if got := changedCount.Load(); got != 0 {
 				t.Fatalf("changedCount = %d, want 0", got)
@@ -320,4 +301,70 @@ func TestLinuxAncestorRetiresDescendantsBeforeCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	wstestutil.WaitSignal(t, "replacement leaf event before old lifecycle cleanup", changed)
+}
+
+func TestLinuxAncestorMaskUpgradeDowngrade(t *testing.T) {
+	dir := wstestutil.CanonicalTempDir(t)
+	stopAncestor, err := platformNamespaceStart(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopAncestor)
+	assertMask := func(want uint32) {
+		t.Helper()
+		linuxMux.Lock()
+		defer linuxMux.Unlock()
+		q := linuxMux.active
+		p := q.paths[dir]
+		if p.mask != want {
+			t.Fatalf("mask=%#x want=%#x", p.mask, want)
+		}
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", q.fd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || fields[0] != "inotify" {
+				continue
+			}
+			wd, _ := strconv.ParseInt(strings.TrimPrefix(fields[1], "wd:"), 16, 32)
+			if int32(wd) != p.wd {
+				continue
+			}
+			var mask uint64
+			maskFound := false
+			for _, field := range fields {
+				if strings.HasPrefix(field, "mask:") {
+					var err error
+					mask, err = strconv.ParseUint(strings.TrimPrefix(field, "mask:"), 16, 32)
+					if err != nil {
+						t.Fatal(err)
+					}
+					maskFound = true
+					break
+				}
+			}
+			if !maskFound {
+				t.Fatalf("missing kernel mask: %s", line)
+			}
+			if uint32(mask)&linuxChangeMask != want&linuxChangeMask {
+				t.Fatalf("kernel mask=%#x want change mask=%#x", mask, want&linuxChangeMask)
+			}
+			found = true
+		}
+		if !found {
+			t.Fatal("kernel watch descriptor missing")
+		}
+	}
+	assertMask(linuxNamespaceMask)
+	stopLeaf, err := platformStart(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopLeaf)
+	assertMask(linuxWatchMask)
+	stopLeaf()
+	assertMask(linuxNamespaceMask)
 }

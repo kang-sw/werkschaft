@@ -35,6 +35,7 @@ type linuxEventQueue struct {
 type linuxWatchPath struct {
 	path        string
 	wd          int32
+	mask        uint32
 	subscribers map[*linuxSubscription]struct{}
 }
 type linuxSubscription struct {
@@ -67,9 +68,13 @@ func sharedLinuxSubscribe(path string, leaf bool, changed func(string), failed f
 	p := q.paths[path]
 	if p == nil {
 		wsstate.CountFileIO("watch")
-		// A stable union mask avoids re-arming when a namespace-only path gains
-		// a leaf subscriber. Namespace subscribers ignore ordinary entry events.
-		wd, err := unix.InotifyAddWatch(q.fd, path, linuxWatchMask)
+		// Ancestors need lifecycle invalidation only. IN_MASK_CREATE rejects
+		// inode aliases without mutating an existing descriptor's mask.
+		mask := uint32(linuxNamespaceMask)
+		if leaf {
+			mask = linuxWatchMask
+		}
+		wd, err := unix.InotifyAddWatch(q.fd, path, mask|unix.IN_MASK_CREATE)
 		if err != nil {
 			if q.refs == 0 {
 				_ = q.file.Close()
@@ -84,8 +89,13 @@ func sharedLinuxSubscribe(path string, leaf bool, changed func(string), failed f
 		if q.descriptors[int32(wd)] != nil {
 			return nil, errors.New("wsdirwatch: directory aliases an active watch")
 		}
-		p = &linuxWatchPath{path: path, wd: int32(wd), subscribers: make(map[*linuxSubscription]struct{})}
+		p = &linuxWatchPath{path: path, wd: int32(wd), mask: mask, subscribers: make(map[*linuxSubscription]struct{})}
 		q.paths[path], q.descriptors[p.wd] = p, p
+	}
+	if leaf && p.mask != linuxWatchMask {
+		if err := q.setMask(p, linuxWatchMask); err != nil {
+			return nil, err
+		}
 	}
 	sub := &linuxSubscription{leaf: leaf, changed: changed, failed: failed}
 	p.subscribers[sub] = struct{}{}
@@ -104,6 +114,17 @@ func sharedLinuxSubscribe(path string, leaf bool, changed func(string), failed f
 				delete(q.descriptors, p.wd)
 				if !q.broken {
 					_, _ = unix.InotifyRmWatch(q.fd, uint32(p.wd))
+				}
+			}
+			if len(p.subscribers) > 0 && q.paths[path] == p && !q.broken {
+				leaf := false
+				for s := range p.subscribers {
+					leaf = leaf || s.leaf
+				}
+				if !leaf && p.mask != linuxNamespaceMask {
+					if err := q.setMask(p, linuxNamespaceMask); err != nil {
+						q.fail()
+					}
 				}
 			}
 			last := q.refs == 0
@@ -211,4 +232,21 @@ func (q *linuxEventQueue) invalidateTree(path string) {
 		delete(q.descriptors, p.wd)
 		_, _ = unix.InotifyRmWatch(q.fd, uint32(p.wd))
 	}
+}
+
+// setMask is called with linuxMux held; membership and kernel mask change
+// atomically with respect to event delivery and other subscriptions.
+func (q *linuxEventQueue) setMask(p *linuxWatchPath, mask uint32) error {
+	wsstate.CountFileIO("watch")
+	wd, err := unix.InotifyAddWatch(q.fd, p.path, mask)
+	if err != nil {
+		return err
+	}
+	if int32(wd) != p.wd {
+		_, _ = unix.InotifyRmWatch(q.fd, uint32(wd))
+		q.invalidateTree(p.path)
+		return errors.New("wsdirwatch: directory replaced during mask update")
+	}
+	p.mask = mask
+	return nil
 }
