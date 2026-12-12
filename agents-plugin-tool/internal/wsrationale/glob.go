@@ -45,6 +45,19 @@ func hasGlobMeta(pattern string) bool {
 // error, not a silent empty result. `**` is validated by collapsing it to a
 // single `*` before delegating to path.Match's syntax check.
 func validateGlob(pattern string) error {
+	patterns, err := expandBraces(pattern)
+	if err != nil {
+		return err
+	}
+	for _, expanded := range patterns {
+		if err := validatePlainGlob(expanded); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validatePlainGlob(pattern string) error {
 	if strings.TrimSpace(pattern) == "" {
 		return fmt.Errorf("path glob may not be empty")
 	}
@@ -66,6 +79,19 @@ func validateGlob(pattern string) error {
 // is a whole-path segment-wise match where `*` stays within one segment and
 // `**` spans zero or more segments.
 func matchPath(pattern, p string) bool {
+	patterns, err := expandBraces(pattern)
+	if err != nil {
+		return false
+	}
+	for _, expanded := range patterns {
+		if matchPlainPath(expanded, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchPlainPath(pattern, p string) bool {
 	pattern = strings.Trim(pattern, "/")
 	p = strings.Trim(p, "/")
 	if !hasGlobMeta(pattern) {
@@ -118,4 +144,83 @@ func matchAnyGlob(patterns, paths []string) bool {
 		}
 	}
 	return false
+}
+
+// expandBraces bounds both recursion and the Cartesian product. Escapes and
+// character classes retain path.Match semantics, including literal braces.
+func expandBraces(pattern string) ([]string, error) {
+	const cap = 64
+	var expand func(string, int) ([]string, error)
+	expand = func(p string, depth int) ([]string, error) {
+		if depth > 16 {
+			return nil, fmt.Errorf("path glob brace nesting exceeds 16")
+		}
+		start, level, class := -1, 0, false
+		var parts []string
+		part := 0
+		for i := 0; i < len(p); i++ {
+			if p[i] == '\\' {
+				i++
+				continue
+			}
+			if p[i] == '[' {
+				class = true
+			}
+			if p[i] == ']' {
+				class = false
+				continue
+			}
+			if class {
+				continue
+			}
+			switch p[i] {
+			case '{':
+				if level == 0 {
+					start = i
+					part = i + 1
+				}
+				level++
+				if level > 16 {
+					return nil, fmt.Errorf("path glob brace nesting exceeds 16")
+				}
+			case ',':
+				if level == 1 {
+					parts = append(parts, p[part:i])
+					part = i + 1
+				}
+			case '}':
+				if level == 0 {
+					return nil, fmt.Errorf("unbalanced path glob braces")
+				}
+				level--
+				if level != 0 {
+					continue
+				}
+				parts = append(parts, p[part:i])
+				if len(parts) < 2 {
+					return nil, fmt.Errorf("path glob braces require alternatives")
+				}
+				var out []string
+				for _, option := range parts {
+					if option == "" {
+						return nil, fmt.Errorf("empty path glob brace alternative")
+					}
+					expanded, err := expand(p[:start]+option+p[i+1:], depth+1)
+					if err != nil {
+						return nil, err
+					}
+					if len(out)+len(expanded) > cap {
+						return nil, fmt.Errorf("path glob brace expansion exceeds 64 patterns")
+					}
+					out = append(out, expanded...)
+				}
+				return out, nil
+			}
+		}
+		if level != 0 {
+			return nil, fmt.Errorf("unbalanced path glob braces")
+		}
+		return []string{p}, nil
+	}
+	return expand(pattern, 0)
 }
