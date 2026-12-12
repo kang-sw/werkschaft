@@ -42,11 +42,12 @@ total retained history instead of with the changed rows:
   - `dashboard-exec-hud-peek.js` polls per-tab output (`:467`) and merges job
     records into `xhById` (`:531`).
 
-Source citations above are verified against `HEAD` (`95c13f4da4`) as claim
-evidence, not edit targets. Note: `261212-research-s138-suite-failure-evidence`
-exists on docs branch commit `652bb170ed` (not yet on root `develop`); it is a
-separate Sweep 138 failure-evidence record and is neither a prerequisite nor a
-contract authority for this ticket.
+Source citations above are verified against commit `95c13f4da4` (this branch's
+base) as claim evidence, not edit targets. Note:
+`261212-research-s138-suite-failure-evidence` (originally drafted at
+`652bb170ed`) landed on `develop` at `3183e47044` (current `develop`
+`23de2147a2`); it is a separate Sweep 138 failure-evidence record and is
+neither a prerequisite nor a contract authority for this ticket.
 
 ## Decisions
 
@@ -103,8 +104,11 @@ the settled contract above):
   cross-site checks, `ValidReplyID`, hosted session lookup, and live
   `Open(replyID)` or `OpenTree(replyID)` at
   `internal/wsdashboard/exec_hud.go:190-243`) **before** inspecting cursor
-  state or answering `304 Not Modified` / cached data. A closed or reopened
-  session must never receive a cached `304`.
+  state or answering `304 Not Modified` / cached data. A closed session or an
+  old-generation / reused cursor after reopen must never receive a cached
+  `304`; once a reopened session completes a fresh reset on its current open
+  generation and passes live authorization, matching current-generation
+  cursors may answer `304`.
 - **Coherent state + cursor invariants.**
   - Each incremental response pairs a coherent view with an opaque cursor that
     binds: process/daemon epoch, session open generation, owner/origin scope
@@ -175,13 +179,13 @@ the settled contract above):
   independent sequential dependency requiring a separate landed Result before
   wiring the clients.
 
-### Non-Binding Implementation Proposals (Unsettled Wire Details)
+## Non-Binding Implementation Proposals (Unsettled Wire Details)
 
-The following route and payload shapes are **illustrative proposals only** and
-are **not** owner-approved literal API sketches; exact route paths, query
-parameters, JSON keys, and bounded ring/response caps may be refined during
-implementation provided the Owner-Confirmed Contract and Auto-Confirmed
-Technical Decisions hold:
+The following route and payload shapes sit outside `## Decisions` as
+**illustrative proposals only** and are **not** owner-approved literal API
+sketches or settled contract; exact route paths, query parameters, JSON keys,
+and bounded ring/response caps may be refined during implementation provided
+the Owner-Confirmed Contract and Auto-Confirmed Technical Decisions hold:
 
 - Candidate additive routes: `GET /s/<id>/exec/changes` and
   `GET /s/<id>/exec/bg/changes` (with cursor query parameter or header).
@@ -345,9 +349,11 @@ Verification boundary:
     (`hosted.go:662`) emit zero global HUD wakes.
   - Subtree topology and presentation changes invalidate/update background
     monitor rows and counts accurately.
-  - Session closure and reopen reject cached `304` (live auth checked first)
-    and force a fresh generation/reset after reopen; unauthorized, non-local,
-    and cross-origin requests are refused.
+  - Session closure rejects cached `304` via live auth; an old-generation or
+    reused cursor after reopen rejects `304` and forces a fresh reset on the
+    new generation, after which matching current-generation cursors under live
+    auth may return `304`; unauthorized, non-local, and cross-origin requests
+    are refused.
   - Mixed-version compatibility runtime tests: old client against new server
     (legacy full routes unchanged) and new client against old server (runtime
     `404` fallback to legacy full routes); verify zero persisted `exec_jobs`
