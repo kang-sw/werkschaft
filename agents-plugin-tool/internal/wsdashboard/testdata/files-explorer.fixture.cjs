@@ -31,6 +31,9 @@ function event(n, type, extra) { var e = Object.assign({ target: n, preventDefau
 function key(n, key) { return event(n, 'keydown', { key }); }
 function slash(n) { var e = { target: n, key: '/', preventDefault() { this.defaultPrevented = true; } }; doc.listeners.keydown.slice().forEach(f => f(e)); }
 var doc = new Doc(), win = { WsCards: { icon: name => '<svg><use href="#l-' + name + '"/></svg>' }, AbortController, innerWidth: 1200, innerHeight: 900, listeners: {}, addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener };
+// Test-only seams count full renders and install independent expanded listings.
+FILES = FILES.replace("function render() {", "function render() { window.overlayRenders = (window.overlayRenders || 0) + 1;");
+FILES = FILES.replace("function paintMarksState(row, listing) {", 'window.overlayHarness = function (value) { lists = value; open = {a:true,b:true,c:true,d:true}; render(); }; function paintMarksState(row, listing) {');
 new Function('document', 'window', 'wsT', 'wsTn', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', FILES)(doc, win, (k, n) => k === 'js.files.selected.count' ? n + ' selected' : k, (k, n) => k === 'js.files.count' ? n + (n === 1 ? ' item' : ' items') : k, fetchControlled, AbortController, later, cancel);
 function explorer(rid, local = true, options = {}) {
   var el = doc.body.appendChild(new El('section', doc)); el.className = 'fpane';
@@ -534,6 +537,34 @@ async function gitMarksChecks() {
   await answer(take('marks', 'list', 'src'), pending([{ name: 'inside' }], 'src'));
   check('unsupported route is not retried on refresh', requests.filter(r => r.url.pathname.endsWith('/git-marks')).length, before);
   x.instance.destroy();
+
+  var batch = explorer('batch-marks'); batch.instance.shown();
+  await answer(take('batch-marks', 'list'), listing('/marks', [{name:'kept'}], true));
+  var frames = [];
+  win.requestAnimationFrame = fn => frames.push(fn);
+  var value = {'': pending([{name:'kept'}, ...['a','b','c','d'].map(name => ({name,dir:true}))])};
+  ['a','b','c','d'].forEach(folder => value[folder] = pending([{name:'child'}], folder));
+  win.overlayHarness(value);
+  check('overlay cap initially three', requests.filter(r => r.url.pathname === '/s/batch-marks/fs/git-marks').length, 3);
+  var kept = batch.at('[data-entry="kept"]');
+  event(kept, 'click', {ctrlKey:true});
+  kept = batch.at('[data-entry="kept"]');
+  // Selection rendering must not restart any flight.
+  var count = requests.filter(r => r.url.pathname === '/s/batch-marks/fs/git-marks').length;
+  var renders = win.overlayRenders;
+  batch.at('.fdirectory').scrollTop = 91;
+  await answer(take('batch-marks', 'git-marks', ''), overlay('', {kept:{st:'M'}}));
+  check('marks patch preserves node selection scroll', [batch.at('[data-entry="kept"]') === kept, batch.instance.selection().path, batch.at('.fdirectory').scrollTop, win.overlayRenders], [true,'kept',91,renders]);
+  check('navigation render deduplicated flights', count, 3);
+  check('completed slot starts one request', requests.filter(r => r.url.pathname === '/s/batch-marks/fs/git-marks').length, 4);
+  for (var folder of ['a','b','c','d']) {
+    await answer(take('batch-marks', 'git-marks', folder), overlay(folder, {}, [{name:'gone',gone:true,st:'D'}]));
+  }
+  check('expanded overlays schedule one reconciliation', [frames.length, win.overlayRenders], [1,renders]);
+  frames.shift()(); await settle();
+  check('expanded overlays render once', win.overlayRenders, renders + 1);
+  delete win.requestAnimationFrame;
+  batch.instance.destroy();
 
   var filtered = explorer('filtered-marks'); filtered.instance.shown();
   await answer(take('filtered-marks', 'list'), pending([{name:'kept'}, {name:'secret'}]));
