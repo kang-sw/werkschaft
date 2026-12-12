@@ -122,10 +122,10 @@ test("focus agent() is avatar-only: the messenger level posts zero /api/companio
 
 // The shell host's gate block, run as-is with stub hosts that count what mounts.
 function shellGate(C) {
-  const src = assets("dashboard-shell-host.js");
+  const src = assets("dashboard-shell-companion.js");
   const start = src.indexOf("  var shCompanion = null");
-  const end = src.indexOf("  function shHistoryIndex()");
-  assert.ok(start > 0 && end > start, "dashboard-shell-host.js companion gate block found");
+  const end = src.length;
+  assert.ok(start >= 0 && end > start, "dashboard-shell-companion.js companion gate block found");
   const log = [];
   const sends = [];
   const entrySends = [];

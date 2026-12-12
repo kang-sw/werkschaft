@@ -14,7 +14,7 @@ function fixture(cacheLimit = 0, deepHash = '', opts = {}) {
   const harness = go.match(/const shellGlueHarness = `([\s\S]*?)\n`/)[1];
   const js = readAssetSource('wsdashboard', 'dashboard.js');
   new vm.Script(js); // Also parse the complete shipped fragment concatenation.
-  const glue = js.match(/\n  var shFrames = \[\][\s\S]*?\n  \/\/ shFrameInit wires/)[0];
+  const glue = readAssetSource('wsdashboard', 'dashboard-shell-companion.js') + js.match(/\n  var shFrames = \[\][\s\S]*?\n  \/\/ shFrameInit wires/)[0];
   const init = js.match(/\n  function shShellInit\(\) \{[\s\S]*?\n  \}\n/)[0];
   let clock = 0, timerId = 0;
   const timers = new Map();

@@ -122,10 +122,10 @@ function load({ width = 1680, height = 960 } = {}) {
   win.addEventListener("ws-companion-scenery-dock", () => spy.sceneryEvents.push(!!C.sceneryDockOwned));
 
   // The shell host's real gate block, run as-is against that real WsCompanion.
-  const src = assets("dashboard-shell-host.js");
+  const src = assets("dashboard-shell-companion.js");
   const start = src.indexOf("  var shCompanion = null");
-  const end = src.indexOf("  function shHistoryIndex()");
-  assert.ok(start > 0 && end > start, "dashboard-shell-host.js companion gate block found");
+  const end = src.length;
+  assert.ok(start >= 0 && end > start, "dashboard-shell-companion.js companion gate block found");
   const sends = [];
   Object.assign(context, { __send: (kind, active) => sends.push([kind, active]), __opened: [] });
   vm.runInContext(`var shWant = null, shOn = null;
@@ -134,7 +134,7 @@ function shOpenSettings(url, opener) { __opened.push([String(url), opener]); }
 ${src.slice(start, end)}
 window.__configure = shCompanionConfigure;
 window.__state = function () { return { kind: shCompanionKind, stage: shCompanion, host: shCompanionHost }; };
-`, context, { filename: "dashboard-shell-host.js" });
+`, context, { filename: "dashboard-shell-companion.js" });
 
   const flush = async () => {
     for (let i = 0; i < 4; i++) {

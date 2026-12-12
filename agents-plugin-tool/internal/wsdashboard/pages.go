@@ -161,6 +161,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-notifications.js",
 	"dashboard-cancel-journal.js",
 	"dashboard-drafts.js",
+	"dashboard-shell-companion.js",
 	"dashboard-shell-host.js",
 	"dashboard-shell-bridge.js",
 	"dashboard-mini-frame-emitter.js",
