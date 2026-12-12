@@ -7,11 +7,15 @@
 
   - **Iterate narrow:** During edit-debug loops, run only the tightest target
     covering the change (single test/filter, single file, or typecheck).
-  - **Verify touched scope once before handoff:** Before final commit/handoff,
-    run the build and test suite for each touched package or subsystem once (plus
-    a fast project-wide compile/typecheck when available, and any
-    caller-requested check). Leave full-repo regression suites to integration,
-    review sweeps, or CI unless explicitly requested.
+  - **Verify once before handoff:** Run a fast compile/typecheck when available
+    plus focused or short tests covering changed behavior and its contracts.
+    On a bounded leaf, record an explicit reason before running an unfiltered,
+    non-short full package race suite (concurrency or cross-package invariant
+    changes, or an explicit caller request). Leave broader regression checks to
+    integration, review sweeps, or CI.
+  - **Match the surface:** For pure frontend/UI/style/locale/doc changes, run
+    applicable frontend/asset or document checks and only directly affected
+    backend contract tests, if any; do not run unfiltered backend race suites.
   - **Keep tests independently runnable:** Every new or edited test must run in
     isolation (single test/file filter) with self-contained setup and no order or
     shared-state dependence.
