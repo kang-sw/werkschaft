@@ -216,7 +216,9 @@ function mountSettings(entries) {
       companionContext: () => ({}),
       message: () => null,
       settingsScopeHref: name => '/settings?scope=' + name,
-      settingsSelect: (selection, section) => { selection.section = section; }
+      settingsSelect: (selection, section) => { selection.section = section; },
+      // shell.js result when the parent document has no project rail.
+      railWorkspaceInfo: (doc, target, worktree) => ({ target: target || '', name: '', worktree: worktree || '' })
     },
     WsSettingsTierRouting: {
       render: () => makeNode('section')

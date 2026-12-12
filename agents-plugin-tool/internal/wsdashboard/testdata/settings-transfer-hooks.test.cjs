@@ -9,8 +9,11 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../assets/dashboard-settings.js"), "utf8");
 const capture = source.slice(source.indexOf("  var transferDraftSelector"), source.indexOf("  async function refreshAfterTransfer()"));
 const refresh = source.slice(source.indexOf("  async function refreshAfterTransfer()"), source.indexOf("  async function openTransfer("));
+// refreshAfterTransfer reads harness instruction drafts through this helper.
+const instructionHelper = source.slice(source.indexOf("  function instructionDrafts()"), source.indexOf("  function renderInstructions("));
+assert.match(instructionHelper, /^  function instructionDrafts\(\) \{[\s\S]*hasInstructionDrafts\(\)/, "instruction draft helper slice");
 
-function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, failScope = "", draftControl = ""} = {}) {
+function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, instructionDraft = false, failScope = "", draftControl = ""} = {}) {
   const input = {matches: selector => selector.split(", ").includes(draftControl)};
   let inputListener;
   const notice = {hidden: true, textContent: ""};
@@ -29,6 +32,8 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     }},
     view: {querySelector: () => notice},
     extension: {operations: () => queuedDraft ? [{}] : []},
+    // The lazily loaded instruction card module; null until it first loads.
+    instructionsModule: instructionDraft ? {hasInstructionDrafts: () => true} : null,
     request: async url => {
       const params = new URL("http://local" + url).searchParams;
       const scope = params.get("scope");
@@ -44,7 +49,7 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     el() { throw new Error("existing notice expected"); }
   };
   vm.createContext(sandbox);
-  vm.runInContext(capture + refresh + ";this.runRefresh = refreshAfterTransfer;", sandbox);
+  vm.runInContext(capture + instructionHelper + refresh + ";this.runRefresh = refreshAfterTransfer;", sandbox);
   if (inputDraft) sandbox.transferDraftInputs.add(input);
   if (draftControl) inputListener({target: input});
   return {sandbox, calls, graphScopes, notice, run: () => sandbox.runRefresh(), renders: () => renders, counts: () => counts};
@@ -61,7 +66,7 @@ test("successful transfer refreshes both general and graph scopes and renders fr
   assert.equal(f.notice.hidden, true);
 });
 
-for (const kind of ["inputDraft", "graphDraft", "queuedDraft"]) {
+for (const kind of ["inputDraft", "graphDraft", "queuedDraft", "instructionDraft"]) {
   test("transfer refresh preserves " + kind + " and displays conflict", async () => {
     const f = fixture({[kind]: true});
     assert.equal(await f.run(), true);
@@ -72,6 +77,14 @@ for (const kind of ["inputDraft", "graphDraft", "queuedDraft"]) {
     assert.equal(f.notice.textContent, "js.settings.transfer.draft_conflict");
   });
 }
+
+test("a loaded instruction module without drafts does not block the refresh render", async () => {
+  const f = fixture();
+  f.sandbox.instructionsModule = {hasInstructionDrafts: () => false};
+  assert.equal(await f.run(), false);
+  assert.equal(f.renders(), 1);
+  assert.equal(f.notice.hidden, true);
+});
 
 test("failed snapshot refresh keeps existing editor state", async () => {
   const f = fixture({failScope: "project"});
