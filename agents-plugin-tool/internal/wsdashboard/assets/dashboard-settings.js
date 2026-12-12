@@ -781,6 +781,42 @@ var wsSettingsChoiceLabels = {
     renderCounts();
     renderContent();
   }
+  // Harness default instructions: one global-only card on Prompts, loaded as a
+  // hashed module and mounted after the preferences card.
+  var instructionPrefix = "agent.harness_instructions.";
+  var instructionsModule = null;
+  function instructionHarnessLabel(name) {
+    if (adapters.includes(name)) return sectionName(name);
+    if (name === "codex") return "Codex";
+    if (name === "pi-rpc") return "Pi";
+    if (name === "werk") return tr("js.settings.section.werk");
+    return name;
+  }
+  function instructionDrafts() {
+    return !!(instructionsModule && instructionsModule.hasInstructionDrafts());
+  }
+  function renderInstructions(host, unfiltered) {
+    var url = view.dataset.settingsHarnessInstructionsModule;
+    if (!url) return;
+    Promise.resolve(instructionsModule || import(url)).then(function (mod) {
+      instructionsModule = mod;
+      if (!host.isConnected) return;
+      mod.renderHarnessInstructions({
+        host: host,
+        entries: function () { return sectionEntries("prompts"); },
+        matches: function (entry) { return matches(entry, specFor(entry.key)); },
+        unfiltered: unfiltered, scope: scope, scopeName: scopeName, harnessLabel: instructionHarnessLabel,
+        globalHref: scope === "global" ? "" : scopeHref("global") || "", navigate: navigate,
+        tr: tr, request: request, statusText: rows.statusText,
+        commit: function (result) {
+          if (!snapshot) return;
+          snapshot.entries = mod.mergeInstructionEntries(snapshot.entries, result);
+          renderCounts();
+        }
+      });
+      searchUI.reapplyJump();
+    }).catch(function () {});
+  }
   function renderLegacyNotice() {
     if (!legacyNoticeHost) return;
     if (scope !== "project" || !snapshot || !snapshot.legacy_copy) {
@@ -948,6 +984,16 @@ var wsSettingsChoiceLabels = {
       });
       if (preferenceEditor) list.append(preferenceEditor.card);
     }
+    if (activeSection === "prompts") {
+      var instructionRows = entries.filter(function (entry) { return entry.key.startsWith(instructionPrefix); });
+      var instructionsUnfiltered = filter === "all" && !search.value.trim();
+      if (instructionRows.length && (instructionsUnfiltered || instructionRows.some(function (entry) { return matches(entry, specFor(entry.key)); }))) {
+        var instructionsHost = el("section", "settings-hinstr");
+        instructionsHost.hidden = true;
+        list.append(instructionsHost);
+        renderInstructions(instructionsHost, instructionsUnfiltered);
+      }
+    }
     var grouper = searchUI.createGrouper(list);
     var cmpMounted = false;
     for (var spec of catalog) {
@@ -955,6 +1001,7 @@ var wsSettingsChoiceLabels = {
       for (var [key, listRows] of byKey) {
         if (specFor(key) !== spec) continue;
         if (preferences && preferences.replaces(key, listRows)) continue;
+        if (key.startsWith(instructionPrefix)) continue;
         if (activeSection === "compaction" && compactionThresholdKeys.includes(key) && window.WsCompactionWidget) {
           if (!cmpMounted) {
             cmpMounted = true;
@@ -1015,7 +1062,7 @@ var wsSettingsChoiceLabels = {
     }));
     var drafts = graphConflicts.some(Boolean) ||
       Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
-      !!(extension.operations && extension.operations(selection).length);
+      !!(extension.operations && extension.operations(selection).length) || instructionDrafts();
     var current = loaded.find(function (item) { return item.scope === scope; });
     if (!current) {
       current = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
@@ -1075,7 +1122,7 @@ var wsSettingsChoiceLabels = {
   function hasUnsavedDrafts() {
     return Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
       Array.from(content.querySelectorAll(".save-btn")).some(function (btn) { return !btn.disabled; }) ||
-      !!(extension.operations && extension.operations(selection).length);
+      !!(extension.operations && extension.operations(selection).length) || instructionDrafts();
   }
   var companionRefreshing = true, companionPending = false;
   async function syncCompanion() {

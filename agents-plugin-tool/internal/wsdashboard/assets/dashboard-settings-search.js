@@ -254,7 +254,7 @@
                 adapterLabel: adapterLabel,
                 label: specLabel,
                 description: specDesc,
-                keywords: ""
+                keywords: spec.control === "harness_instructions" ? instructionKeywords(entry.key, keyEntries) : ""
               });
             });
             return;
@@ -400,6 +400,20 @@
         activeJumpItem = null;
         jumpTimer = null;
       }, 1600);
+    }
+
+    // Harness instruction rows: the harness name and every exact model ID the
+    // card shows (shipped, effective, or Global override) are searchable.
+    function instructionKeywords(key, keyEntries) {
+      var words = new Set([key.slice(key.lastIndexOf(".") + 1)]);
+      keyEntries.forEach(function (entry) {
+        var sources = [entry.value, entry.default].concat((entry.layers || []).map(function (layer) { return layer.selected; }));
+        sources.forEach(function (source) {
+          var models = source && typeof source === "object" && source.models;
+          if (models && typeof models === "object") Object.keys(models).forEach(function (id) { words.add(id); });
+        });
+      });
+      return Array.from(words).join(" ");
     }
 
     function findTarget(item, allowSwitch) {
