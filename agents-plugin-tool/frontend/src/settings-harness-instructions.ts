@@ -202,6 +202,7 @@ export function mountHarnessInstructionsSettings(
   let items: HarnessInstructionsItem[] = [];
   const drafts = new Map<string, string>();
   const saves = new Map<string, { busy: boolean; revision: number; onFailure?: (message: string) => void }>();
+  const addSaves = new Map<string, { busy: boolean; revision: number; error: string; sync?: () => void }>();
   const addDrafts = new Map<string, AddModelDraft>();
   const harnessNodes = new Map<string, HTMLElement>();
 
@@ -501,6 +502,12 @@ export function mountHarnessInstructionsSettings(
 
   function buildAddModelForm(item: HarnessInstructionsItem): HTMLElement {
     const harness = item.harness;
+    let saveState = addSaves.get(harness);
+    if (!saveState) {
+      saveState = { busy: false, revision: 0, error: "" };
+      addSaves.set(harness, saveState);
+    }
+    const pending = saveState;
     const saved = addDrafts.get(harness) ?? { id: "", text: "" };
     const form = el("form", "hi-add-model");
     form.dataset.hiAddModel = harness;
@@ -539,6 +546,9 @@ export function mountHarnessInstructionsSettings(
     footer.append(status, submitBtn);
 
     function persistDraft(): void {
+      pending.revision++;
+      pending.error = "";
+      pending.sync?.();
       if (idInput.value === "" && textInput.value === "") {
         addDrafts.delete(harness);
       } else {
@@ -557,10 +567,19 @@ export function mountHarnessInstructionsSettings(
       persistDraft();
     });
 
-    let busy = false;
+    pending.sync = () => {
+      if (pending.busy) form.setAttribute("aria-busy", "true");
+      else form.removeAttribute("aria-busy");
+      idInput.readOnly = pending.busy;
+      textInput.readOnly = pending.busy;
+      submitBtn.disabled = pending.busy;
+      status.className = pending.error ? "hint err hi-row-status" : "hint hi-row-status";
+      status.textContent = pending.busy ? tr("js.settings.saving") : pending.error;
+    };
+    pending.sync();
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (busy || !editable) return;
+      if (pending.busy || !editable) return;
       const modelID = idInput.value;
       const validation = validateExactModelID(modelID);
       if (validation !== "") {
@@ -573,32 +592,29 @@ export function mountHarnessInstructionsSettings(
         status.textContent = tr("js.settings.harness_instructions.add_model_duplicate");
         return;
       }
-      busy = true;
-      form.setAttribute("aria-busy", "true");
-      idInput.readOnly = true;
-      textInput.readOnly = true;
-      submitBtn.disabled = true;
-      status.className = "hint hi-row-status";
-      status.textContent = tr("js.settings.saving");
+      const submittedRevision = pending.revision;
+      const submittedDraft = addDrafts.get(harness);
+      pending.busy = true;
+      pending.error = "";
+      pending.sync?.();
       const payload = buildHarnessInstructionEditBody(harness, modelID, "set", textInput.value);
       void request("/api/config/harness-instructions", payload as unknown as Record<string, unknown>)
         .then((res) => {
           if (destroyed) return;
           const updated = normalizeHarnessItem(res as Partial<HarnessInstructionsItem>);
           const merged = applySavedLevel(updated, modelID);
-          addDrafts.delete(harness);
+          pending.busy = false;
+          if (pending.revision === submittedRevision && addDrafts.get(harness) === submittedDraft) {
+            addDrafts.delete(harness);
+          }
           replaceHarnessCard(merged, { key: draftKey(harness, modelID), message: tr("js.settings.harness_instructions.saved") });
           onChanged?.();
         })
         .catch((err: unknown) => {
           if (destroyed) return;
-          busy = false;
-          form.removeAttribute("aria-busy");
-          idInput.readOnly = false;
-          textInput.readOnly = false;
-          submitBtn.disabled = false;
-          status.className = "hint err hi-row-status";
-          status.textContent = formatHarnessInstructionError(err, statusText, statusText("config_error"));
+          pending.busy = false;
+          pending.error = formatHarnessInstructionError(err, statusText, statusText("config_error"));
+          pending.sync?.();
         });
     });
 

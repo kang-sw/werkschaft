@@ -438,3 +438,79 @@ for (const first of ["harness", "model"] as const) {
     handle.destroy();
   });
 }
+
+for (const outcome of ["success", "rejection"] as const) {
+  test(`overlapping add-model and harness saves preserve current form on ${outcome}`, async () => {
+    const doc = new FakeDoc();
+    const initial = normalizeHarnessItem({ harness: "codex", level: normalizeLevel({ text: "base", has_text: true }) });
+    let resolveAdd!: (value: unknown) => void;
+    let rejectAdd!: (err: unknown) => void;
+    let resolveHarness!: (value: unknown) => void;
+    const handle = mountHarnessInstructionsSettings({
+      host: doc.root as unknown as HTMLElement,
+      scope: "global", tr: (k) => k, statusText: (c) => `err:${c}`,
+      request: (_path, body) => {
+        if (!body) return Promise.resolve({ harnesses: [initial] });
+        return new Promise((resolve, reject) => {
+          if (body.model) { resolveAdd = resolve; rejectAdd = reject; }
+          else resolveHarness = resolve;
+        });
+      },
+    });
+    await Promise.resolve();
+    const find = (key: string): FakeEl => {
+      const node = doc.root.findAll((el) => Boolean(el.dataset[key]))[0];
+      assert.ok(node, key);
+      return node;
+    };
+    find("hiAddModelInput").value = "added";
+    find("hiAddModelInput").dispatch("input");
+    find("hiAddModelText").value = "submitted";
+    find("hiAddModelText").dispatch("input");
+    const originalForm = find("hiAddModel");
+    originalForm.dispatch("submit");
+    const harness = doc.root.findAll((el) => el.dataset.hiLevel === "harness")[0]!;
+    const textarea = harness.findAll((el) => el.dataset.hiTextarea === "1")[0]!;
+    textarea.value = "new base";
+    textarea.dispatch("input");
+    harness.findAll((el) => el.dataset.hiAction === "set")[0]!.click();
+    assert.equal(typeof resolveAdd, "function");
+    assert.equal(typeof resolveHarness, "function");
+    resolveHarness({ ...initial, level: normalizeLevel({ text: "new base", has_text: true }) });
+    await Promise.resolve();
+    const currentForm = find("hiAddModel");
+    assert.notEqual(currentForm, originalForm);
+    assert.equal(currentForm.getAttribute("aria-busy"), "true");
+    assert.equal(find("hiAddModelInput").readOnly, true);
+    assert.equal(find("hiAddModelText").readOnly, true);
+    assert.equal(find("hiAddModelSubmit").disabled, true);
+    // A late input event must survive even while the normal UI is read-only.
+    find("hiAddModelInput").value = "next";
+    find("hiAddModelInput").dispatch("input");
+    find("hiAddModelText").value = "newer draft";
+    find("hiAddModelText").dispatch("input");
+    if (outcome === "success") {
+      resolveAdd({ ...initial, models: { added: normalizeLevel({ text: "submitted", has_text: true }) } });
+    } else {
+      rejectAdd({ code: "forbidden" });
+    }
+    // Success uses then; rejection flows through then into catch.
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(find("hiAddModelInput").value, "next");
+    assert.equal(find("hiAddModelText").value, "newer draft");
+    assert.equal(handle.hasDrafts(), true);
+    assert.equal(find("hiAddModel").getAttribute("aria-busy"), null);
+    assert.equal(find("hiAddModelSubmit").disabled, false);
+    const savedHarness = doc.root.findAll((el) => el.dataset.hiLevel === "harness")[0]!;
+    assert.equal(savedHarness.findAll((el) => el.dataset.hiTextarea === "1")[0]?.value, "new base");
+    if (outcome === "success") {
+      assert.equal(doc.root.findAll((el) => el.dataset.hiModel === "added").length, 1);
+    } else {
+      assert.equal(find("hiAddStatus").textContent, "err:forbidden");
+      find("hiAddModelText").dispatch("input");
+      assert.equal(find("hiAddStatus").textContent, "");
+    }
+    handle.destroy();
+  });
+}
