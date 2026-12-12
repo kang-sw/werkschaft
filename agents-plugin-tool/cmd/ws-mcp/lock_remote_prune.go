@@ -55,6 +55,7 @@ type remotePruneCandidate struct {
 	bytes               int64
 	auxiliary           bool
 	staging             bool
+	cache               []remotePruneCacheEntry
 }
 
 func remotePruneLive(lockRoot string) (map[string]bool, error) {
@@ -128,6 +129,12 @@ func remotePruneCandidates(o remotePruneOptions) ([]remotePruneCandidate, []stri
 		}
 		if o.MinFreeBytes > 0 || (o.MaxBytes > 0 || o.CacheMaxBytes > 0) && (!aux || c.staging) {
 			c.bytes, err = remotePruneSize(path)
+			if err != nil {
+				return err
+			}
+		}
+		if !aux && o.CacheMaxBytes > 0 && len(o.CacheSubpaths) > 0 {
+			c.cache, err = remotePruneCacheEntries(o, path)
 			if err != nil {
 				return err
 			}
@@ -378,7 +385,7 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 		remaining[c.path] = c.bytes
 		budgetWorkspace[c.path] = !c.auxiliary
 	}
-	// Shared accounting hook for staging and future idle cache-subpath trims.
+	// Shared accounting for staging and idle cache-subpath trims.
 	// Paths distinguish persistent workspaces from ephemerals with the same id.
 	charge := func(parentPath string, bytes int64) {
 		freed := min(bytes, remaining[parentPath])
@@ -431,7 +438,83 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) error {
 			quarantine(c)
 		}
 	}
-	// The idle cache-subpath pass belongs here, using charge before budget eviction.
+	if o.CacheMaxBytes > 0 && len(o.CacheSubpaths) > 0 {
+		type idleCache struct {
+			workspace remotePruneCandidate
+			entry     remotePruneCacheEntry
+		}
+		var entries []idleCache
+		var cacheTotal int64
+		for _, c := range idle {
+			if c.auxiliary || moved[c.path] {
+				continue
+			}
+			for _, e := range c.cache {
+				entries = append(entries, idleCache{c, e})
+				cacheTotal = remoteSaturatingBytes(cacheTotal, e.bytes)
+			}
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			a, b := entries[i], entries[j]
+			if !a.workspace.used.Equal(b.workspace.used) {
+				return a.workspace.used.Before(b.workspace.used)
+			}
+			if a.entry.index != b.entry.index {
+				return a.entry.index < b.entry.index
+			}
+			return a.entry.path < b.entry.path
+		})
+		for _, item := range entries {
+			if cacheTotal <= o.CacheMaxBytes {
+				break
+			}
+			c, e := item.workspace, item.entry
+			if moved[c.path] {
+				continue
+			}
+			if err := remotePruneConfined(o.Root, e.path); err != nil {
+				if !os.IsNotExist(err) {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			info, err := os.Lstat(e.path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !os.SameFile(e.info, info) {
+				continue
+			}
+			dir := filepath.Join(o.Root, "Projects", c.project, ".ws-prune-trash")
+			if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+				errs = append(errs, err)
+				continue
+			}
+			if err := remotePruneConfined(o.Root, dir); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			destination := filepath.Join(dir, uuid.NewString())
+			if err := os.Rename(e.path, destination); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			quarantined = append(quarantined, movedWorkspace{e.path, destination, remoteWorkspaceID(c.project, c.name)})
+			trash = append(trash, dir)
+			charge(c.path, e.bytes)
+			cacheTotal -= e.bytes
+			// Top-level renames bump directory mtime, the legacy TTL fallback.
+			// Preserve it without creating or touching the last-use marker.
+			at := c.info.ModTime()
+			if err := os.Chtimes(c.path, at, at); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
 	if o.MaxBytes > 0 {
 		for _, c := range idle {
 			if total <= o.MaxBytes {

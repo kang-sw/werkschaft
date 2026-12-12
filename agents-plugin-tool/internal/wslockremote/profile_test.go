@@ -808,3 +808,148 @@ func TestPruneWatermarkValidateStart(t *testing.T) {
 		}
 	}
 }
+
+// Shared with start-frame validation so both entry points enforce the same
+// portable cache-root contract, independent of the test host's path syntax.
+func pruneCacheSubpathCases() []struct {
+	name  string
+	paths []string
+	bad   bool
+} {
+	many := make([]string, 64)
+	for i := range many {
+		many[i] = "cache" + strings.Repeat("x", i)
+	}
+	return []struct {
+		name  string
+		paths []string
+		bad   bool
+	}{
+		{"disabled", nil, false},
+		{"empty", []string{}, false},
+		{"normal", []string{"target", ".cache", "build/cache"}, false},
+		{"normalized", []string{"./target/", "build//cache"}, false},
+		{"max_entries", many, false},
+		{"too_many", append(append([]string{}, many...), "extra"), true},
+		{"max_bytes", []string{strings.Repeat("x", 256)}, false},
+		{"too_long", []string{strings.Repeat("x", 257)}, true},
+		{"absolute", []string{"/cache"}, true},
+		{"drive", []string{"C:/cache"}, true},
+		{"backslash", []string{"build\\cache"}, true},
+		{"colon", []string{"build:cache"}, true},
+		{"parent", []string{".."}, true},
+		{"parent_component", []string{"build/../cache"}, true},
+		{"newline", []string{"build\ncache"}, true},
+		{"nul", []string{"build\x00cache"}, true},
+		{"root", []string{"."}, true},
+		{"normalized_root", []string{"./"}, true},
+		{"empty_entry", []string{""}, true},
+		{"staging", []string{".ws-staging"}, true},
+		{"nested_staging", []string{"build/.ws-staging/cache"}, true},
+		{"ephemeral", []string{".ws-ephemeral"}, true},
+		{"nested_ephemeral", []string{"build/.ws-ephemeral/cache"}, true},
+		{"duplicate", []string{"target", "./target/"}, true},
+		{"overlap", []string{"build", "build/cache"}, true},
+		{"overlap_reverse", []string{"build/cache", "build"}, true},
+		{"prefix_only", []string{"build", "builder/cache"}, false},
+	}
+}
+
+func TestPruneCacheProfileSubpaths(t *testing.T) {
+	for _, tc := range pruneCacheSubpathCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			// A nil Go list represents the disabled field; explicit JSON null is
+			// tested separately, because profile writers must reject it.
+			paths := tc.paths
+			if paths == nil {
+				paths = []string{}
+			}
+			raw := wave2bProfileJSON(map[string]any{"prune_cache_subpaths": paths})
+			profiles, err := ParseProfiles(raw)
+			if (err != nil) != tc.bad {
+				t.Fatal(err)
+			}
+			if err := ValidateProfilesJSON(raw); (err != nil) != tc.bad {
+				t.Fatal(err)
+			}
+			if !tc.bad && len(profiles["build"].PruneCacheSubpaths) != len(paths) {
+				t.Fatal(profiles)
+			}
+		})
+	}
+	for _, value := range []any{nil, "target", 1, []any{nil}, []any{1}} {
+		assertWave2bProfileRejected(t, map[string]any{"prune_cache_subpaths": value})
+	}
+}
+
+func TestPruneCacheProfileMaxBytes(t *testing.T) {
+	for _, value := range []int64{0, 1, 9223372036854775807} {
+		raw := wave2bProfileJSON(map[string]any{"prune_cache_max_bytes": value})
+		profiles, err := ParseProfiles(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ValidateProfilesJSON(raw); err != nil {
+			t.Fatal(err)
+		}
+		if profiles["build"].PruneCacheMaxBytes != value {
+			t.Fatal(profiles)
+		}
+	}
+	for _, value := range []any{-1, nil, "1", 1.5, json.Number("9223372036854775808")} {
+		assertWave2bProfileRejected(t, map[string]any{"prune_cache_max_bytes": value})
+	}
+}
+
+func TestPruneCacheProfileAndControlJSONCompat(t *testing.T) {
+	for _, set := range []bool{false, true} {
+		p := Profile{Host: "build-host", RemoteRoot: "/srv/build"}
+		s := Control{Type: ControlStart, Lane: "lane"}
+		if set {
+			p.PruneCacheSubpaths, s.PruneCacheSubpaths = []string{"target", ".cache"}, []string{"target", ".cache"}
+			p.PruneCacheMaxBytes, s.PruneCacheMaxBytes = 123, 123
+		}
+		for _, value := range []any{p, s} {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"prune_cache_subpaths", "prune_cache_max_bytes"} {
+				if strings.Contains(string(raw), field) != set {
+					t.Fatal(string(raw), field, set)
+				}
+			}
+			var back Control
+			if err := json.Unmarshal(raw, &back); err != nil || back.PruneCacheMaxBytes != s.PruneCacheMaxBytes || strings.Join(back.PruneCacheSubpaths, ",") != strings.Join(s.PruneCacheSubpaths, ",") {
+				t.Fatal(back, err)
+			}
+			// Pre-cache readers ignore the additions without losing legacy identity.
+			var old struct{ Host, Type, Lane string }
+			if err := json.Unmarshal(raw, &old); err != nil || (old.Host != "build-host" && (old.Type != ControlStart || old.Lane != "lane")) {
+				t.Fatal(old, err)
+			}
+		}
+		raw, err := json.Marshal(map[string]Profile{"build": p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := ParseProfiles(string(raw))
+		if err != nil || profiles["build"].PruneCacheMaxBytes != p.PruneCacheMaxBytes || strings.Join(profiles["build"].PruneCacheSubpaths, ",") != strings.Join(p.PruneCacheSubpaths, ",") {
+			t.Fatal(profiles, err)
+		}
+		if err := ValidateProfilesJSON(string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := wave2bProfileJSON(map[string]any{"prune_cache_subpaths": []string{"target"}, "prune_cache_max_bytes": 123, "future_cache_field": true})
+	if profiles, err := ParseProfiles(raw); err != nil || profiles["build"].PruneCacheMaxBytes != 123 {
+		t.Fatal(profiles, err)
+	}
+	if err := ValidateProfilesJSON(raw); err == nil {
+		t.Fatal("strict reader accepted unknown field")
+	}
+	var future Control
+	if err := json.Unmarshal([]byte(`{"type":"start","prune_cache_subpaths":["target"],"prune_cache_max_bytes":123,"future":true}`), &future); err != nil || future.PruneCacheMaxBytes != 123 {
+		t.Fatal(future, err)
+	}
+}
