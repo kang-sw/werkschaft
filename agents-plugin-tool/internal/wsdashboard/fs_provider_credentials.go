@@ -426,7 +426,7 @@ func scanManagedSlotCredentials(dir string, identities *[]os.FileInfo, remaining
 	}
 	if depth == 2 {
 		prefixes := make(map[string]os.FileInfo)
-		for _, target := range []string{"auth.json", ".credentials.json", ".pi/agent/auth.json", ".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/antigravity-cli/antigravity-oauth-token"} {
+		for _, target := range wscred.ManagedSlotCredentialTargets() {
 			current := dir
 			parts := strings.Split(target, "/")
 			for i, part := range parts {
