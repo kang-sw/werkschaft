@@ -1422,3 +1422,101 @@ test('real WsConvPop.syncIfOpen is zero-churn on no-op, reconciles .au-hid in pl
   while (pendingTimers.length) pendingTimers.shift()();
   assert.equal(pop.querySelector('.d-conv-pop-body').children.length, 0, 'deferred close clears popup body DOM');
 });
+
+test('real WsConvPop replaces changed same-ID audit row without leaving stale duplicates and preserves sibling identity', async () => {
+  const icapsulePopSrc = fs.readFileSync(__dirname + '/assets/dashboard-icapsule-pop.js', 'utf8');
+  const dom = makeFakeDOM();
+  const ctx = {
+    Date, Math, Number, String, Array, Object, JSON, Promise, isFinite, encodeURIComponent,
+    setTimeout(fn) { fn(); return 1; },
+    clearTimeout() {},
+    fetch: async () => auditPage({ events: [], end: true }),
+    root: dom.rootEl,
+    convo: dom.convo,
+    rid: 's1',
+    doc: dom.doc,
+    $(id) { return dom.doc.getElementById(id); },
+    entriesBox() { return dom.centries; },
+    region(name) { return name === 'entries' ? dom.rEntries : null; },
+    wsT(k) { return k; },
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener() {},
+      fetch: async () => auditPage({ events: [], end: true }),
+      localStorage: { getItem() { return null; }, setItem() {} },
+      WsAudit: {
+        syncSelection() {},
+        closeUnpinned() {},
+        fmtBytes(n) { return String(n); },
+        openEvent() {}
+      }
+    }
+  };
+  ctx.sessionAfterPaint = f => f();
+  vm.createContext(ctx);
+  vm.runInContext(icapsulePopSrc, ctx);
+  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
+    auditSrc.indexOf('  function auAutoEventTab(')), ctx);
+  vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
+
+  const at = (s) => '2026-11-20T10:00:' + String(s).padStart(2, '0') + 'Z';
+  const turn = addTurn(dom, 'turn-1', at(25));
+  ctx.auEventsById = {
+    'think-1': { id: 'think-1', seq: 1, kind: 'thinking', at: at(10), title: 'first thought' },
+    'hook-2': { id: 'hook-2', seq: 2, kind: 'hook', at: at(15), title: 'middle hook' },
+    'hook-3': { id: 'hook-3', seq: 3, kind: 'hook', at: at(20), title: 'last hook' }
+  };
+  ctx.auReconcileRows();
+
+  const turnSum = turn.querySelector('summary');
+  dom.doc.dispatchEvent({ type: 'click', target: turnSum, preventDefault() {} });
+  const pop = ctx.window.WsConvPop.element();
+  assert.ok(pop && pop.hidden === false, 'real #d-conv-pop opened');
+
+  const initialRows = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.equal(initialRows.length, 3);
+  const firstSibling = initialRows[0];
+  const oldMiddle = initialRows[1];
+  const lastSibling = initialRows[2];
+  firstSibling.focus();
+
+  // 1) Mutate middle row's source class (simulating WsAudit.syncSelection toggling .au-sel) and reconcile.
+  const srcMiddle = turn.querySelector('.au-hid[data-event-id="hook-2"]');
+  assert.ok(srcMiddle, 'source middle row exists in turn slot');
+  srcMiddle.classList.add('au-sel');
+  ctx.auReconcileRows();
+
+  const afterClassRows = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.deepEqual(
+    afterClassRows.map(r => r.getAttribute('data-event-id')),
+    ['think-1', 'hook-2', 'hook-3'],
+    'class-mutated row replaced in exact order with zero stale duplicates'
+  );
+  assert.equal(pop.querySelectorAll('.au-hid[data-event-id="hook-2"]').length, 1, 'exactly one row for hook-2 after class change');
+  assert.notEqual(afterClassRows[1], oldMiddle, 'changed row replaced with fresh clone');
+  assert.equal(afterClassRows[1].classList.contains('au-sel'), true, 'replacement clone carries updated class');
+  assert.equal(afterClassRows[0], firstSibling, 'preceding unaffected sibling keeps exact node identity');
+  assert.equal(afterClassRows[0].focused, true, 'preceding sibling focus preserved');
+  assert.equal(afterClassRows[2], lastSibling, 'following unaffected sibling keeps exact node identity');
+
+  // 2) Mutate middle row's source text and reconcile.
+  const midAfterClass = afterClassRows[1];
+  const srcTitle = srcMiddle.querySelector('.au-hid-title') || srcMiddle;
+  srcTitle.textContent = 'middle hook updated';
+  ctx.auReconcileRows();
+
+  const afterTextRows = pop.querySelectorAll('.au-hid[data-event-id]');
+  assert.deepEqual(
+    afterTextRows.map(r => r.getAttribute('data-event-id')),
+    ['think-1', 'hook-2', 'hook-3'],
+    'text-mutated row replaced in exact order with zero stale duplicates'
+  );
+  assert.equal(pop.querySelectorAll('.au-hid[data-event-id="hook-2"]').length, 1, 'exactly one row for hook-2 after text change');
+  assert.notEqual(afterTextRows[1], midAfterClass, 'text-mutated row replaced with fresh clone');
+  assert.ok(afterTextRows[1].textContent.includes('middle hook updated'), 'replacement clone carries updated text');
+  assert.equal(afterTextRows[0], firstSibling, 'preceding sibling identity preserved after text change');
+  assert.equal(afterTextRows[2], lastSibling, 'following sibling identity preserved after text change');
+  assert.equal(countDomOps(dom, () => ctx.auReconcileRows()), 0, 'subsequent no-op reconcile performs zero DOM ops');
+});

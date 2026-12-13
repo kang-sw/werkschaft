@@ -929,18 +929,9 @@
         var sid = src.getAttribute ? src.getAttribute("data-event-id") : "";
         var srcSig = auPopRowSignature(src);
         var reused = sid ? existingById[sid] : null;
-        if (reused) {
+        if (reused && reused.getAttribute("data-pop-row-sig") === srcSig) {
           delete existingById[sid];
-          if (reused.getAttribute("data-pop-row-sig") === srcSig) {
-            desired.push(reused);
-            continue;
-          }
-          var replacement = auCloneForPop(src);
-          if (replacement) {
-            replacement.setAttribute("data-pop-row-sig", srcSig);
-            desired.push(replacement);
-            changed = true;
-          }
+          desired.push(reused);
           continue;
         }
         var clone = auCloneForPop(src);
