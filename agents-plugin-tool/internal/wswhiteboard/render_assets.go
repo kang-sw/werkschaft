@@ -215,12 +215,12 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		return nil, shortcutErr
 	}
 	svgView := get("svg-view.js")
-	viewerJS := get("viewer.js")
+	viewerSource := get("viewer.js")
 	brokerJS, brokerErr := overlayScriptFor(snap)
 	if brokerErr != nil {
 		return nil, brokerErr
 	}
-	viewerJS = brokerJS + "\n;\n" + viewerJS
+	viewerJS := brokerJS + "\n;\n" + viewerSource
 	chg := get("chg.js")
 	panelDiff := get("panel-diff.js")
 	code := get("code.js")
@@ -238,7 +238,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		streamBuf.WriteString(part)
 	}
 	docFrameParts := docFrameScriptParts(get("layout-phase.js"), shortcutJS, svgView, ago, chg, code, panelDiff, get("doc-frame.js"))
-	viewerParts := viewerScriptParts(svgView, brokerJS, viewerJS[len(brokerJS)+len("\n;\n"):])
+	viewerParts := viewerScriptParts(svgView, brokerJS, viewerSource)
 	a := &pageAssets{
 		generation:         snap.Gen,
 		css:                template.CSS(get("page.css")),
