@@ -15,6 +15,10 @@ import (
 // repository history; past the cap the oracle answers from per-pair checks.
 const maxAncestryGraphCommits = 20000
 
+// ancestryGraphCap is the effective --max-count; tests lower it to exercise
+// truncation without a 20000-commit fixture.
+var ancestryGraphCap = maxAncestryGraphCommits
+
 // ancestryOracle answers "x <= y" (x is an ancestor of, or equal to, y) for one
 // ResolveLedgerState / CheckStampOrder call. Measured cost of one
 // `git merge-base --is-ancestor` is ~11 ms on macOS, so per-pair subprocesses
@@ -130,7 +134,7 @@ func (o *ancestryOracle) ensureGraph() {
 		return
 	}
 	out, err := o.runner.RunGit(o.ctx, o.root, "rev-list", "--topo-order", "--parents",
-		fmt.Sprintf("--max-count=%d", maxAncestryGraphCommits), o.tip, "^"+lower, "--")
+		fmt.Sprintf("--max-count=%d", ancestryGraphCap), o.tip, "^"+lower, "--")
 	if err != nil {
 		o.graphErr = fmt.Errorf("read review ledger commit graph %s..%s: %w", lower, o.tip, err)
 		return
@@ -149,7 +153,7 @@ func (o *ancestryOracle) ensureGraph() {
 		}
 		nodes[fields[0]] = ancestryNode{index: len(nodes), parents: parents}
 	}
-	o.graphTruncated = len(nodes) >= maxAncestryGraphCommits
+	o.graphTruncated = len(nodes) >= ancestryGraphCap
 	o.nodes = nodes
 	o.lower = lower
 	o.resolved[lower] = lower

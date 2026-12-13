@@ -69,7 +69,11 @@ type LedgerState struct {
 // ResolveLedgerState folds ledger content at tip per the LedgerState contract,
 // using local objects only (no fetch, no prompts, no optional locks). Ancestry
 // queries are deduplicated per call and answered from one bounded commit graph
-// read where possible, never one subprocess per entry pair.
+// read where possible, never one subprocess per entry pair. Once a call has
+// verified a settled prefix of the epoch (settledCut, memoized per root), later
+// calls fold only the entries after it, with the graph read bounded below by
+// its head, so closed history does not grow the per-call cost. The memo is
+// result-neutral: the fold contract below is unchanged.
 //
 // It returns an error only when tip cannot be resolved or Git inspection fails
 // for a reason other than an unresolvable entry object or a negative ancestry
@@ -155,10 +159,18 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 		// Legacy prefix covers the whole epoch: ParseFrontier view, no Git.
 		return ledgerFold{state: legacyLedgerState(epoch)}, nil
 	}
-	prefix, suffix := epoch[:split], epoch[split:]
-	seed := legacyLedgerState(prefix)
+	seed := legacyLedgerState(epoch[:split])
 
-	lowerRaw := suffix[0].Base
+	// A verified settled prefix (see settledCut) replaces the closed history
+	// before it, so the graph lower bound tracks the latest settled head rather
+	// than the epoch's first claim. The result is identical to the full fold.
+	if cut, ok := settledCuts.lookup(root, epoch); ok {
+		if fold, ok := resolveFromSettledCut(ctx, runner, root, epoch, tip, cut); ok {
+			return fold, nil
+		}
+	}
+
+	lowerRaw := epoch[split].Base
 	if seed.Found {
 		lowerRaw = seed.EffectiveFrontier.Head
 	}
@@ -166,9 +178,33 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 	if err != nil {
 		return ledgerFold{state: seed}, err
 	}
-	fold := ledgerFold{oracle: o}
+	items := resolveFoldItems(o, epoch[split:])
+	if o.err != nil {
+		return ledgerFold{state: seed}, o.err
+	}
+	start := foldStart{front: seed.EffectiveFrontier, found: seed.Found}
+	if seed.Found {
+		start.f = o.resolve(seed.EffectiveFrontier.Head)
+	}
+	fold := foldLedgerItems(o, epoch, items, start)
+	if o.err != nil {
+		return ledgerFold{state: seed}, o.err
+	}
+	rememberSettledCut(root, epoch, split, items, o, start, 0)
+	return fold, nil
+}
 
-	// Eligibility at tip (suffix entries only).
+// foldStart is the state a fold's items fold onto: a Found frontier entry with
+// its resolved head, or (found false) the (2885) implicit origin.
+type foldStart struct {
+	front Entry
+	f     string // resolved front.Head
+	found bool
+}
+
+// resolveFoldItems resolves suffix entries and their eligibility at o.tip.
+// Inspection failures are left in o.err.
+func resolveFoldItems(o *ancestryOracle, suffix []Entry) []ledgerFoldItem {
 	items := make([]ledgerFoldItem, len(suffix))
 	for i, e := range suffix {
 		it := ledgerFoldItem{entry: e}
@@ -185,11 +221,15 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 		}
 		items[i] = it
 	}
-	if o.err != nil {
-		return ledgerFold{state: seed}, o.err
-	}
+	return items
+}
 
-	// Seeding: the prefix seed, else the (2885) implicit origin.
+// foldLedgerItems runs contract steps 4-8 over items onto start. epoch backs
+// the rewritten-history fallback. Callers check o.err afterwards.
+func foldLedgerItems(o *ancestryOracle, epoch []Entry, items []ledgerFoldItem, start foldStart) ledgerFold {
+	fold := ledgerFold{oracle: o}
+
+	// Seeding: the start frontier, else the (2885) implicit origin.
 	var (
 		f       string // resolved frontier cursor
 		fRaw    string
@@ -197,9 +237,9 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 		front   Entry
 		haveCur bool
 	)
-	if seed.Found {
-		front, found, haveCur = seed.EffectiveFrontier, true, true
-		fRaw, f = front.Head, o.resolve(front.Head)
+	if start.found {
+		front, found, haveCur = start.front, true, true
+		fRaw, f = front.Head, start.f
 	} else {
 		for _, it := range items {
 			if it.eligible {
@@ -216,7 +256,7 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 				fold.frontier = o.resolve(legacy.EffectiveFrontier.Head)
 				fold.claimed = fold.frontier
 			}
-			return fold, nil
+			return fold
 		}
 	}
 
@@ -282,9 +322,6 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 			open = append(open, it.entry)
 		}
 	}
-	if o.err != nil {
-		return ledgerFold{state: seed}, o.err
-	}
 
 	if !found {
 		front = Entry{}
@@ -300,7 +337,7 @@ func resolveLedgerFold(ctx context.Context, runner wsgit.Runner, root, content, 
 		fold.frontier = f
 	}
 	fold.claimed = c
-	return fold, nil
+	return fold
 }
 
 // claimClosed reports whether the claim at items[i] is cleared by the
