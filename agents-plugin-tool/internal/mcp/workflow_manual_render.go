@@ -219,7 +219,7 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 	context := s.renderManualContext(key, rec, true)
 	state := ""
 	if includeSessionState {
-		state = s.withCollectionState(withProjectMode(renderSessionState(rec), plain), key)
+		state = s.withCollectionState(withProjectMode(s.renderSessionStateFor(rec, key), plain), key)
 	}
 	return manualRender{
 		static:       body,

@@ -25,8 +25,8 @@ func TestParseLeadSummaryKeepsLargeKoreanProseIntact(t *testing.T) {
 		fields[f.Key] = big + f.Key
 	}
 	raw, _ := json.Marshal(fields)
-	if len(raw) <= MaxSummaryBytes {
-		t.Fatalf("fixture must exceed the old %d byte total cap, got %d", MaxSummaryBytes, len(raw))
+	if len(raw) <= MaxSummaryMetaBytes {
+		t.Fatalf("fixture must exceed the %d byte structured meta threshold, got %d", MaxSummaryMetaBytes, len(raw))
 	}
 	lead, err := ParseLeadSummary(raw)
 	if err != nil {
@@ -167,7 +167,7 @@ func TestEncodeDecodeCompactionSummaryMetaAndOversizeOmit(t *testing.T) {
 		t.Fatalf("round-trip decode = %+v, ok=%v", decodedDisk, ok)
 	}
 
-	// Oversized caller summary (> MaxSummaryBytes) must be omitted from Meta.
+	// Oversized caller summary (> MaxSummaryMetaBytes) must be omitted from Meta.
 	oversized := &LeadSummary{Prose: make([]string, len(ProseFields()))}
 	oversized.Prose[3] = strings.Repeat("한국어 긴 요약 ", 3000)
 	if m, ok := EncodeCompactionSummaryMeta(oversized); ok || m != nil {

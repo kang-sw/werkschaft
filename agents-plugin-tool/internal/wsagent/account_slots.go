@@ -352,10 +352,6 @@ func (c *conv) pendingAccountSlot() string {
 	return normPending
 }
 
-func (c *conv) hasPendingAccountSlot() bool {
-	return c.pendingAccountSlot() != ""
-}
-
 // frontBoundaryCommandPending peeks at the queued/held front command before
 // startProcess runs so a /clear or /compact with a pending account switch never
 // cold-starts the old slot (which may be dead or expired) only to retire it.
