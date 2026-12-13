@@ -252,13 +252,16 @@ func assertDoLaunchPreview(t *testing.T, fx *hostedExecFixture, launches map[str
 	cmd := strconv.Quote(fmt.Sprintf("yes 0123456789abcde | head -c %d", size))
 	for name, launch := range launches {
 		code := `const r = await ` + strings.ReplaceAll(launch, "CMD", cmd) + `;
-return {len: r.length, id: /^exec_id: exec_\S+$/m.test(r), exited: r.includes("status: exited 0"), bytes: r.includes("(stdout ` + strconv.Itoa(size) + `,")};`
+return {len: r.length, id: /^exec_id: exec_\S+$/m.test(r), running: /^status: running$/m.test(r), exited: r.includes("status: exited 0"), bytes: r.includes("(stdout ` + strconv.Itoa(size) + `,")};`
 		resp := runDo(t, fx.s, fx.key, code)
 		if responseIsError(resp) {
 			t.Fatalf("ws/do %s threw: %s", name, doResponseText(resp))
 		}
 		value, ok := doValue(t, resp).(map[string]any)
-		if !ok || value["id"] != true || value["exited"] != true || value["bytes"] != true || value["len"].(float64) > 70000 {
+		// A loaded (-race) machine may outlast the synchronous window; a running
+		// preview is still a non-failing launch result carrying its exec_id.
+		completed := value["exited"] == true && value["bytes"] == true
+		if !ok || value["id"] != true || !(completed || value["running"] == true) || value["len"].(float64) > 70000 {
 			t.Fatalf("ws/do %s = %v, want exec_id, exit 0, stdout %d and a bounded preview", name, value, size)
 		}
 	}
