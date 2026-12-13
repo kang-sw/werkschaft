@@ -543,6 +543,8 @@ func (a *claudeAudit) system(l claudeAuditLine, line []byte, at time.Time) []wsa
 			ev.Out = l.Description
 		}
 		return []wsaudit.Envelope{ev}
+	case "thinking_tokens":
+		return nil
 	}
 	ev := a.env(wsaudit.KindSystem, at)
 	ev.Subkind = l.Subtype

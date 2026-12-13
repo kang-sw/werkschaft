@@ -833,16 +833,17 @@ test('raw protocol KindSystem frames are filtered from inline stream and turn co
     'available_commands_update', 'current_mode_update', 'session_info_update',
     'plan', 'request:session/load', 'usage', 'item:agentMessage',
     'control_request:set_model', 'control_response', 'keep_alive',
-    'turn_start', 'turn_end', 'thread/tokenUsage/updated', 'result', 'result:success'
+    'turn_start', 'turn_end', 'thread/tokenUsage/updated', 'result', 'result:success',
+    'thinking_tokens', 'unknown_system_subtype'
   ];
   for (const subkind of noiseSubkinds) {
     assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind }), true, `expected ${subkind} to be filtered`);
   }
   const keepSubkinds = [
     'system_prompt', 'session_start', 'init', 'system:init',
-    'audit_loss', 'compact_failed', 'compaction_failed',
+    'audit_loss', 'compact_boundary', 'compact_failed', 'compaction_failed',
     'api_retry', 'request:session/request_permission',
-    'control_request:can_use_tool', 'error', 'notice', ''
+    'control_request:can_use_tool', 'error', 'notice', 'tool_progress', ''
   ];
   for (const subkind of keepSubkinds) {
     assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind }), false, `expected ${subkind} to be preserved`);
@@ -854,8 +855,10 @@ test('raw protocol KindSystem frames are filtered from inline stream and turn co
   f.add('usage-in-turn', 3, 'system', 6, { subkind: 'usage_update' });
   f.add('cfg-outside', 4, 'system', 25, { subkind: 'config_option_update' });
   f.add('codex-notif', 5, 'system', 26, { subkind: 'thread/tokenUsage/updated' });
-  f.add('loss', 6, 'system', 27, { subkind: 'audit_loss' });
-  f.add('err', 7, 'system', 8, { subkind: 'error' });
+  f.add('thinking-tokens', 6, 'system', 27, { subkind: 'thinking_tokens', out: '{"type":"system","subtype":"thinking_tokens"}' });
+  f.add('unknown-system', 7, 'system', 28, { subkind: 'unknown_system_subtype', out: '{"type":"system","subtype":"unknown_system_subtype"}' });
+  f.add('loss', 8, 'system', 29, { subkind: 'audit_loss' });
+  f.add('err', 9, 'system', 8, { subkind: 'error' });
   f.ctx.auReconcileRows();
 
   assert.ok(f.dom.centries.querySelector('.au-sysrow .au-hid[data-event-id="init"]'));
@@ -863,6 +866,8 @@ test('raw protocol KindSystem frames are filtered from inline stream and turn co
   assert.equal(rowById(f.dom, 'usage-in-turn'), null);
   assert.equal(rowById(f.dom, 'cfg-outside'), null);
   assert.equal(rowById(f.dom, 'codex-notif'), null);
+  assert.equal(rowById(f.dom, 'thinking-tokens'), null);
+  assert.equal(rowById(f.dom, 'unknown-system'), null);
   assert.equal(rowById(f.dom, 'loss')?.parentNode, f.dom.centries);
   assert.equal(rowById(f.dom, 'err')?.parentNode, f.turn.querySelector('.conv-audit-items'));
   // Only init + err are counted (not response or usage_update).

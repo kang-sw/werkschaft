@@ -1530,6 +1530,54 @@ func TestClaudeAuditToolProgress(t *testing.T) {
 	}
 }
 
+func TestClaudeAuditDropsThinkingTokensButKeepsMeaningfulSystemRecords(t *testing.T) {
+	t.Parallel()
+	a := newClaudeAudit("s1")
+	at := time.Now()
+	cases := []struct {
+		name    string
+		raw     string
+		kind    wsaudit.Kind
+		subkind string
+	}{
+		{
+			name: "compact boundary",
+			raw:  `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":50}}`,
+			kind: wsaudit.KindCompaction, subkind: "auto",
+		},
+		{
+			name: "hook",
+			raw:  `{"type":"system","subtype":"hook_started","hook_event":"PreToolUse","hook_name":"guard"}`,
+			kind: wsaudit.KindHook, subkind: "PreToolUse",
+		},
+		{
+			name: "task",
+			raw:  `{"type":"system","subtype":"task_started","task_id":"task-1","tool_use_id":"tool-1","summary":"worker"}`,
+			kind: wsaudit.KindSubagent, subkind: "task_started",
+		},
+		{
+			name: "error",
+			raw:  `{"type":"system","subtype":"error","error":"failed"}`,
+			kind: wsaudit.KindSystem, subkind: "error",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recognized, evs := a.mapOwn([]byte(tc.raw), at)
+			if !recognized || len(evs) != 1 {
+				t.Fatalf("recognized=%v events=%+v", recognized, evs)
+			}
+			if evs[0].Kind != tc.kind || evs[0].Subkind != tc.subkind {
+				t.Fatalf("event=%+v, want %s/%s", evs[0], tc.kind, tc.subkind)
+			}
+		})
+	}
+	recognized, evs := a.mapOwn([]byte(`{"type":"system","subtype":"thinking_tokens","estimated_tokens":50}`), at)
+	if !recognized || len(evs) != 0 {
+		t.Fatalf("thinking_tokens recognized=%v events=%+v, want recognized with no events", recognized, evs)
+	}
+}
+
 type pinTrackingSink struct {
 	*boundarySink
 	pinMu             sync.Mutex
