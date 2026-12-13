@@ -231,7 +231,7 @@ func TestHostedReducedCompletionBeforeWhiteboardAndMail(t *testing.T) {
 
 func TestHostedRetainedCompletionsBeforeExternal(t *testing.T) {
 	for _, committed := range []int{0, 1} {
-		for _, path := range []string{"whiteboard", "mail", "row-fenced-mail"} {
+		for _, path := range []string{"whiteboard", "mail", "row-fenced-mail", "mailbox-send", "mailbox-recv", "mailbox-fanout"} {
 			t.Run(fmt.Sprintf("%s/committed-%d", path, committed), func(t *testing.T) {
 				f := newLiveFixture(t, true)
 				keys := NewAgentKeyStore()
@@ -326,6 +326,25 @@ func TestHostedRetainedCompletionsBeforeExternal(t *testing.T) {
 				mustSend(t, f.server, 20, f.keyB, wsmailbox.ReplyIDPrefix+st.ID, "incoming")
 				m := &LeadMailbox{server: f.server, dir: f.stateDir}
 				external := func(recovering bool) {
+					if path == "mailbox-send" || path == "mailbox-fanout" || path == "mailbox-recv" {
+						args := map[string]any{"session_key": key, "to": wsmailbox.ReplyIDPrefix + f.replyB, "content": "outgoing"}
+						if path == "mailbox-fanout" {
+							args["to"] = []string{wsmailbox.ReplyIDPrefix + f.replyB}
+						}
+						var response response
+						if path == "mailbox-recv" {
+							if recovering {
+								mustSend(t, f.server, 21, f.keyB, wsmailbox.ReplyIDPrefix+st.ID, "incoming after recovery")
+							}
+							response = f.server.handleMailboxRecv(json.RawMessage("22"), args)
+						} else {
+							response = f.server.handleMailboxSend(json.RawMessage("22"), args)
+						}
+						if responseIsError(response) {
+							t.Fatalf("normal mailbox operation failed: %s", doResponseText(response))
+						}
+						return
+					}
 					if path == "whiteboard" {
 						ringBarrierEffect(f.server, key)
 						return

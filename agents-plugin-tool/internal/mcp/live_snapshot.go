@@ -1017,7 +1017,7 @@ func (s *Server) recordLiveMail(sessionKey string, entries []mailboxHistoryEntry
 	// The lead's tool calls finished since its last conversation entry come
 	// first. The state is taken under mu and the ring written under ringMu,
 	// as intake does, so the entries land in the order they were made. A
-	// session with no live state has no tool calls to flush.
+	// hosted session without MCP live state may still hold writer retries.
 	ls := s.live.existing(sessionKey)
 	var ring []wslive.RingEntry
 	var release func()
@@ -1042,7 +1042,7 @@ func (s *Server) recordLiveMail(sessionKey string, entries []mailboxHistoryEntry
 	if ls != nil {
 		s.appendSessionRingOwned(sessionKey, ls, ring, ownerErr == nil)
 	} else {
-		s.appendLiveRing(sessionKey, dir, nil, ring)
+		s.appendHostedRing(sessionKey, dir, ring)
 	}
 }
 

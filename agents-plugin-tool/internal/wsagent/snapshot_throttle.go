@@ -455,3 +455,16 @@ func (w *liveWriter) flushRingRetry() error {
 	}
 	return err
 }
+
+// flushTools is the recovery boundary for completions not followed by TurnEnd.
+// Take the same fence as intake before touching either reducer or retry state.
+func (w *liveWriter) flushTools() {
+	dir := wslive.RingDir(w.dir)
+	release := wslive.LockRingOrder(dir)
+	defer release()
+	if ring := w.st.FlushTools(); len(ring) > 0 {
+		w.write(wslive.Result{Ring: ring}, nil, wslive.RingTools, false)
+	} else if err := wslive.FlushRingRetry(dir); err != nil {
+		fmt.Fprintf(w.log, "agent %s: recovery ring retry: %v\n", w.st.ReplyID(), err)
+	}
+}

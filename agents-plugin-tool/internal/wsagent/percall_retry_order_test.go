@@ -287,3 +287,69 @@ func TestHostedMailChangedOrdersBeforeRowFence(t *testing.T) {
 		t.Fatal("ordering fence leaked")
 	}
 }
+
+func TestACPRecoveryToolFlushOrdersRetainedCompletion(t *testing.T) {
+	w := perCallHostedWriter(t)
+	dir := wslive.RingDir(w.dir)
+	entered, resume, recoveryDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(resume) }) }
+	attempts := 0
+	w.appendRing = func(dir string, entries []wslive.RingEntry) (int, error) {
+		attempts++
+		if attempts == 1 {
+			return 0, errors.New("initial completion failed")
+		}
+		// The recovery helper must itself own the barrier before reading
+		// pending state; no competitor has started at this checkpoint.
+		mu, release := wslive.RetainRingOrder(dir)
+		acquired := mu.TryLock()
+		if acquired {
+			mu.Unlock()
+		}
+		release()
+		if acquired {
+			t.Error("ACP recovery append lacks the ring order fence")
+		}
+		close(entered)
+		<-resume
+		return wslive.AppendRingN(dir, entries)
+	}
+	w.st.RecordDoSubCall("T", "", "Read", "retained", 10, 20, false)
+	w.flushTools()
+	if len(w.unwritten) != 1 || !wslive.HasRingRetry(dir) {
+		t.Fatal("missing retained completion")
+	}
+	w.st.RecordDoSubCall("A", "", "Read", "recovery", 20, 30, false)
+	go func() { defer close(recoveryDone); w.flushTools() }()
+	t.Cleanup(func() { unblock(); <-recoveryDone })
+	wstestutil.WaitSignal(t, "ACP recovery reached fenced append", entered)
+	externalDone := make(chan struct{})
+	externalError := make(chan error, 1)
+	go func() {
+		defer close(externalDone)
+		release := wslive.LockRingOrder(dir)
+		defer release()
+		err := wslive.FlushRingRetry(dir)
+		if err == nil {
+			err = wslive.AppendRing(dir, []wslive.RingEntry{{Kind: wslive.RingMail, Text: "E"}})
+		}
+		externalError <- err
+	}()
+	t.Cleanup(func() { unblock(); <-externalDone })
+	unblock()
+	wstestutil.WaitSignal(t, "ACP recovery flush completed", recoveryDone)
+	wstestutil.WaitSignal(t, "external append completed", externalDone)
+	if err := <-externalError; err != nil {
+		t.Fatal(err)
+	}
+	records := perCallHostedRing(t, w)
+	if len(records) != 3 || records[2].Kind != wslive.RingMail {
+		t.Fatalf("recovery duplicated or lost suffix: %+v", records)
+	}
+	perCallHostedCall(t, records[0], "T")
+	perCallHostedCall(t, records[1], "A")
+	if len(w.unwritten) != 0 || wslive.HasRingRetry(dir) {
+		t.Fatal("recovery left retry state behind")
+	}
+}
