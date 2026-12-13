@@ -107,6 +107,7 @@ type Server struct {
 	// companion-body the guide subset of ws/daemon.* only.
 	dashboardGuideEffective bool
 	conv                    ConvHost
+	transcript              TranscriptHost
 	studio                  StudioHost
 	convHistoryListed       bool
 	computerUse             ComputerUseHost

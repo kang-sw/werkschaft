@@ -36,7 +36,7 @@ func TestEvidenceFallbackNilIdentityAndFailures(t *testing.T) {
 
 func TestCheckpointDialogIdentityAndFraming(t *testing.T) {
 	in := CheckpointInput{Lead: true, Ticket: "task", Dialog: BuildDialog("", []DialogItem{{Kind: DialogUser, Text: "hello"}}, DialogBytes)}
-	want := "<compaction-checkpoint role=\"lead\">\nCompacted lead conversation. Use the ticket and ws tooling for durable state.\n\n<session>\n## Session\n- Active ticket: task\n- Active playbook: (none recorded)\n</session>\n\n<children>\n## Child agents in flight\n(none)\n\n## Child agents finished since the previous compaction\n(none)\n</children>\n\n<exec-jobs>\n## Exec jobs\n(none)\n</exec-jobs>\n\n## Dialog\n<dialog>\n<message role=\"user\">\nhello\n</message>\n</dialog>\n</compaction-checkpoint>\n"
+	want := "<compaction-checkpoint role=\"lead\">\nCompacted lead conversation. Use the ticket and ws tooling for durable state.\nEarlier or trimmed history stays retrievable: search it with ws/transcript.search and read records verbatim with ws/transcript.read.\n\n<session>\n## Session\n- Active ticket: task\n- Active playbook: (none recorded)\n</session>\n\n<children>\n## Child agents in flight\n(none)\n\n## Child agents finished since the previous compaction\n(none)\n</children>\n\n<exec-jobs>\n## Exec jobs\n(none)\n</exec-jobs>\n\n## Dialog\n<dialog>\n<message role=\"user\">\nhello\n</message>\n</dialog>\n</compaction-checkpoint>\n"
 	if got := BuildCheckpoint(in); got != want {
 		t.Fatalf("legacy checkpoint changed:\n%s", got)
 	}

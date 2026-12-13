@@ -212,7 +212,8 @@ func BuildCheckpoint(in CheckpointInput) string {
 		proseHeading = "Carried forward by the lead"
 	}
 	fmt.Fprintf(&out, "<compaction-checkpoint role=\"%s\">\n", role)
-	fmt.Fprintf(&out, "Compacted %s conversation. Use the ticket and ws tooling for durable state.\n\n", role)
+	fmt.Fprintf(&out, "Compacted %s conversation. Use the ticket and ws tooling for durable state.\n", role)
+	out.WriteString("Earlier or trimmed history stays retrievable: search it with ws/transcript.search and read records verbatim with ws/transcript.read.\n\n")
 
 	if !in.Lead {
 		if directive := WorkerConvergenceDirective(in.WorkerRotation, in.WorkerRotationLimit); directive != "" {

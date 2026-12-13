@@ -6446,5 +6446,136 @@
       "type": "object"
     },
     "name": "computer_use"
+  },
+  {
+    "description": "Search your own retained history across compactions (audit events and conversation ring), or an owned descendant's via target. Each snippet is at most 1 KiB. One call scans at most 64 MiB of audit history, then sets scan_capped; next_cursor continues. Hits carry source and id for transcript.read.",
+    "inputSchema": {
+      "properties": {
+        "cursor": {
+          "description": "next_cursor of the previous call.",
+          "type": "string"
+        },
+        "format": {
+          "description": "\"json\" for structured output.",
+          "type": "string"
+        },
+        "kinds": {
+          "description": "Event kinds, e.g. user, tool_result.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "description": "Hits. Default 20; max 50.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Snippet bytes total. Default 16 KiB; max 64 KiB.",
+          "type": "integer"
+        },
+        "order": {
+          "description": "Default newest.",
+          "enum": [
+            "newest",
+            "oldest"
+          ],
+          "type": "string"
+        },
+        "query": {
+          "description": "Words to match.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "since": {
+          "description": "RFC 3339 lower bound.",
+          "type": "string"
+        },
+        "sources": {
+          "description": "Default both.",
+          "items": {
+            "enum": [
+              "audit",
+              "ring"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "description": "Owned descendant's session key or id:\u003creply-id\u003e; default you.",
+          "type": "string"
+        },
+        "until": {
+          "description": "RFC 3339 upper bound.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "transcript.search"
+  },
+  {
+    "description": "Read verbatim records of your own retained history from one source, or an owned descendant's via target. With id: that record plus before/after neighbours (each max 20). Without id: forward pages from the oldest retained record (limit default 20, max 100). max_bytes default 64 KiB, max 1 MiB; a longer record continues via next_cursor. history_evicted: the id or span is older than retained history.",
+    "inputSchema": {
+      "properties": {
+        "after": {
+          "description": "Records after id. Max 20.",
+          "type": "integer"
+        },
+        "before": {
+          "description": "Records before id. Max 20.",
+          "type": "integer"
+        },
+        "cursor": {
+          "description": "next_cursor of the previous call.",
+          "type": "string"
+        },
+        "format": {
+          "description": "\"json\" for structured output.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Record id from a search hit or an omitted-range notice.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Records per page without id. Default 20; max 100.",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Text bytes. Default 64 KiB; max 1 MiB.",
+          "type": "integer"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Store holding the records.",
+          "enum": [
+            "audit",
+            "ring"
+          ],
+          "type": "string"
+        },
+        "target": {
+          "description": "Owned descendant's session key or id:\u003creply-id\u003e; default you.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "source"
+      ],
+      "type": "object"
+    },
+    "name": "transcript.read"
   }
 ]

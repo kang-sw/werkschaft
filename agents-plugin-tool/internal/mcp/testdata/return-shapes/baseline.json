@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "2ed1c68e17c22116a91e8d19581d4b7d8cbd6d2fecdef94367cb4dfcf25c4365",
+  "brief_sha256": "864318cb927599c99299f2ddc72b0c807da842e8ef790f448abef1dd175e801a",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "121ce440cdb43a743bcc08d7f804beafad274d9f10907c7fa757dcb7d0873c61",
@@ -159,6 +159,8 @@
     "tracker.show": "8c0ec6ff18ef6cb186afb1ecc07621bee32f582dd103ca6f7b89ea76f76c3b3f",
     "tracker.ui": "cc4f4542b16965c7e471a8a4c589b2bdfb6d69088cb60581d126b9655821c34b",
     "tracker.update": "45dd189469d7f040a43e856bc70ec475f3afaf437c9ca57f1d51a3e8c91cb64c",
+    "transcript.read": "207033926790de33cfabbf9293a852add0153e105f6db98c1fd834e897ee9fe1",
+    "transcript.search": "a02fe7a48693d4221708439333f7e4f7b51f8c8e43848dd146111205b9b4e335",
     "web.fetch": "201f7321cab41c2e9421fc9af2cbf1195e85eef05d720a6118dbb8a0dde19f70",
     "web.research": "15b80a4a631347e27db92680aa29659575f0dc186d0bb3d5236d39f3ddb6e8d9",
     "whiteboard.explore": "941e37eda8a9b33377788ab74a17ed2860aabad1ea2a97d497f4f6c17fdd3721",
@@ -334,6 +336,8 @@
     "tracker.show": "d7fa68baa3f7eeb9e46c780770e58152c1a0eb438ae75f46c2bfb7abbb7a2f33",
     "tracker.ui": "59eaca6b9efd84f0b3ce32dfa5be35e412730f5840e9de1c8df919eee518ea26",
     "tracker.update": "920d4999d7c25f948c83a7a59c5ec0fb7c6dc4f24458ce0ce2c9917a44ae67e3",
+    "transcript.read": "40c39ee09cc1aee4a814f45ec514acf8346a13fddd6b90bdd130856f512c7399",
+    "transcript.search": "6ec4edfec1c0d57e0a92ee3ce4c9bc190e8047d8a9ef1ec500f9e2dcd180a7b3",
     "web.fetch": "66c07508537d1bb18ac072679a968e547d7ecb7de13af3148af3ebe4eb173883",
     "web.research": "11b7e772b16712d2907c42d6ae231f0c26d07f0e6749357265e069f214d15508",
     "whiteboard.explore": "8ab95c3abb45dff68d5ac2231dab06e58b3795412901d0bb4fab1383693b459f",
@@ -509,6 +513,8 @@
     "tracker.show": "string",
     "tracker.ui": "string",
     "tracker.update": "string",
+    "transcript.read": "Record\u003cstring, unknown\u003e",
+    "transcript.search": "Record\u003cstring, unknown\u003e",
     "web.fetch": "string",
     "web.research": "string",
     "whiteboard.explore": "Record\u003cstring, unknown\u003e",

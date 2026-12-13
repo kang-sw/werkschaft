@@ -247,9 +247,9 @@ func (s *FlatSpan) Render(share int) (stream string, omitted *OmittedRange) {
 	return out.String(), omitted
 }
 
-// OmittedNotice renders the neutral (tool-agnostic) one-paragraph omitted-range notice used in both
-// the summarizer prompt and the restored checkpoint. Phase 2 extends THIS function's wording in
-// place to name ws/transcript.search / ws/transcript.read. Returns "" for nil.
+// OmittedNotice renders the one-paragraph omitted-range notice used in both the summarizer prompt
+// and the restored checkpoint; it names ws/transcript.read (by source and id) and
+// ws/transcript.search as the way back to the omitted span. Returns "" for nil.
 func OmittedNotice(r *OmittedRange) string {
 	if r == nil || r.Count <= 0 {
 		return ""
@@ -265,7 +265,7 @@ func OmittedNotice(r *OmittedRange) string {
 	firstAt := formatOmittedStamp(r.FirstAt)
 	lastAt := formatOmittedStamp(r.LastAt)
 	return fmt.Sprintf(
-		"%d earlier %s omitted from this view to fit context (first: %s [%s] at %s; last: %s [%s] at %s). Only the newer portion is shown; details from the omitted span remain in the session's retained history.",
+		"%d earlier %s omitted from this view to fit context (first: %s [%s] at %s; last: %s [%s] at %s). Only the newer portion is shown; read the omitted span verbatim with ws/transcript.read (source and id of the first or last event above) or search it with ws/transcript.search.",
 		r.Count, noun, firstID, firstSrc, firstAt, lastID, lastSrc, lastAt,
 	)
 }

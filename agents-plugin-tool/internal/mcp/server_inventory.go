@@ -402,6 +402,11 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// (every read tool but conv.reveal, plus the read-only peeks).
 			continue
 		}
+		if isTranscriptTool(name) && !s.transcriptListed() {
+			// Advertised to every dashboard-hosted session, lead or worker,
+			// with no conv_history_access opt-in; elsewhere unsupported.
+			continue
+		}
 		if name == whiteboardExploreTool && (!s.agentListed() || s.workerForwards()) {
 			continue
 		}

@@ -210,6 +210,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isConvTool(name) && s.convAccessRefusal(name) != "" {
 			continue
 		}
+		if isTranscriptTool(name) && !s.transcriptListed() {
+			continue
+		}
 		if !s.toolAllowed(name) || s.permissionRefusal(name, nil) != "" || s.readOnlyChildSafeRefusal(name) != "" || s.companionMarkerAllowsTool(entry, name) != "" {
 			continue
 		}

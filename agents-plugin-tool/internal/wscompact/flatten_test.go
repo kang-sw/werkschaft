@@ -482,11 +482,13 @@ func TestOmittedNoticeAndOmittedRange(t *testing.T) {
 	if strings.Contains(notice, "\n") {
 		t.Fatalf("OmittedNotice must be a single paragraph (no newlines): %q", notice)
 	}
-	if strings.Contains(notice, "ws/") {
-		t.Fatalf("OmittedNotice must not name any ws/ tool in Phase 1: %q", notice)
+	if strings.Count(notice, "omitted from this view") != 1 {
+		t.Fatalf("OmittedNotice must be one notice, not a duplicate: %q", notice)
 	}
 	for _, want := range []string{
 		"7",
+		"ws/transcript.read",
+		"ws/transcript.search",
 		r.FirstID,
 		r.LastID,
 		r.FirstSource,
