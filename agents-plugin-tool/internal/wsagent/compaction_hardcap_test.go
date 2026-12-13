@@ -64,6 +64,7 @@ func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 	reg := h.opts.Backends[BackendClaude]
 	reg.NativeCompaction = &CompactionProtocol{LeadCommand: false, WorkerCommand: true, Lifecycle: true, PromptPersists: true}
 	h.opts.Backends[BackendClaude] = reg
+	setCompactionTestHardThreshold(t, h, "250000")
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -262,8 +263,8 @@ func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
 			if c.settled.Status != TurnFailed || !strings.Contains(c.settled.Error, "compaction rotation cap reached") {
 				t.Errorf("unexpected settled result: %+v", c.settled)
 			}
-			if c.compactTurnRotations != 0 {
-				t.Errorf("compactTurnRotations not reset after cap abort: %d", c.compactTurnRotations)
+			if c.compactTurnRotations != compactTurnRotationCap {
+				t.Errorf("rotation cap must survive abort: %d", c.compactTurnRotations)
 			}
 		})
 	})

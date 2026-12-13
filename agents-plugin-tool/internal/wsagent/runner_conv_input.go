@@ -1018,6 +1018,7 @@ func (c *conv) kickInput() {
 	if ordinary {
 		c.clearPendingNote()
 		c.compactTurnRotations = 0
+		c.resetHardOverflow()
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil
 		if !c.compactNudge.standalone {

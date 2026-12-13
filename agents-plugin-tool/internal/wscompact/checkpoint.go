@@ -65,7 +65,7 @@ func WorkerConvergenceDirective(rotation, limit int) string {
 	if rotation <= 0 || limit <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("Worker rotation %d of %d. Converge on the assigned outcome: finish the current work and verification, then report concrete results and remaining blockers. Avoid restarting exploration; if completion is blocked, return a partial report with the evidence and exact next step.", rotation, limit)
+	return fmt.Sprintf("Worker rotation %d of %d. Converge on the assigned outcome: finish the current work and verification, then report concrete results and remaining blockers. Build on the retained findings and dialog. Do not restart exploration or re-read files already inspected unless a specific gap requires it. Synthesize and return your answer before the rotation cap; if completion is blocked, report retained findings, gaps, and the exact next step to your parent.", rotation, limit)
 }
 
 // TicketRefRE extracts a ticket path or stem reference from text or tool args.

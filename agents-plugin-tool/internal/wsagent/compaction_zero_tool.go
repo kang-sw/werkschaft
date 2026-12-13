@@ -51,7 +51,7 @@ func (c *conv) resetZeroToolHardSteer() {
 }
 
 func (c *conv) executeHardOverflowEscalation(pendingFallbackRotate bool) {
-	if !pendingFallbackRotate && c.compactTurnRotations >= compactTurnRotationCap {
+	if c.compactTurnRotations >= compactTurnRotationCap {
 		c.compactHardHandled = true
 		c.compactHardBoundaries = 0
 		c.compactHardStepPending = false
