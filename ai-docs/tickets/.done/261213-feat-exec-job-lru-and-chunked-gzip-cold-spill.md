@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c5ad74f731babbfd
 sage-review-design-reviewed: c5ad74f731babbfd
+completed: 2026-12-13
 ---
 
 # Exec Job Output 500 MiB Access-Based RAM LRU (1h Idle TTL) and 128 KiB Chunked Gzip Cold Spill
