@@ -144,10 +144,15 @@ commands in order:
 ```bash
 node frontend/build.mjs --install
 npm run --prefix frontend verify
-python3 scripts/generate-package-assets.py
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT bash scripts/ci-test-shard.sh verify
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
+python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 bash scripts/ci-test-shard.sh verify
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
 ```
+
+Step 3 generates and checks the package assets once. `CI_TEST_SHARD_PREPARED_ASSETS=1`
+then tells both shard runs to only confirm the assets exist instead of
+regenerating them. Without it, each shard run repeats the generation and check. Run
+the shard commands without that variable when you invoke them on their own.
 
 Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
 golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives aggregate `lite all`
