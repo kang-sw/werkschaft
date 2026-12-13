@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -132,7 +133,7 @@ func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 		c.armCompactBoundary(false)
 	}
 	c.compactCut = compactTurnCut{}
-	cut := !quiet && req != nil && req == c.compactPending && c.summaryReason == wslive.TurnAborted && turnErr == ""
+	cut := !quiet && req != nil && req == c.compactPending && c.summaryReason == wslive.TurnAborted && compactCutCancellation(turnErr)
 	if cut {
 		c.compactCutResume, c.compactCutRetried = req.resume, false
 	}
@@ -185,4 +186,14 @@ func (c *conv) holdForLever(arm bool) {
 func (c *conv) compactHoldsReport() bool {
 	return c.summaryPending != nil || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
 		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
+}
+
+// Only known cancellation diagnostics may acknowledge an owned interrupt.
+// Provider failures remain failures even when the harness also marks abort.
+func compactCutCancellation(text string) bool {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "", "aborted", "interrupted", "canceled", "cancelled", "context canceled", "request canceled", "request cancelled", "operation canceled", "operation cancelled", "operation aborted":
+		return true
+	}
+	return false
 }

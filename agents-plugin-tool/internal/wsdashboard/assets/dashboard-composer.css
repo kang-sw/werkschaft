@@ -274,3 +274,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .tt-xcmd::before { content: "$"; flex: none; color: var(--wb-muted-fg); }
 .tt-xcmd .c { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tt-xcmd .e { flex: none; margin-left: auto; padding-left: 8px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
+
+.hud-node[data-state="compacting"] .hud-ring { --ws-ring-c: var(--wb-ph-compact); }
+.hud-node[data-state="compacting"] .ws-ring-trk { opacity: 1; }
+.tt-pill[data-state="compacting"] { background: var(--wb-ph-compact); color: var(--wb-on-ph-compact); }

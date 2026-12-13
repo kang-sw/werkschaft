@@ -342,7 +342,7 @@ func (a AgentNode) IsRunning() bool { return a.Status == wslive.StatusRunning }
 
 // activeChild includes live dependency waits without changing the legacy wire status.
 // Holding already excludes closed children in the live snapshot projection.
-func activeChild(a wslive.Agent) bool { return a.Status == wslive.StatusRunning || a.Holding }
+func activeChild(a wslive.Agent) bool { return a.Status == wslive.StatusRunning || a.Holding || a.Compacting }
 
 func (a AgentNode) IsActive() bool { return activeChild(a.Agent) }
 

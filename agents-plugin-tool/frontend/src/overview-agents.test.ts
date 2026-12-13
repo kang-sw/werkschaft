@@ -367,3 +367,11 @@ test("inspector selection requests single cold agent warm and updates to eventua
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(env.requests.length, afterClose);
 });
+
+test("compacting phase overrides holding and idle status", () => {
+  for (const status of ["idle", "holding"]) {
+    assert.deepEqual(normalizeAgentStatus(item({ status, phase: "compacting" })), {
+      tone: "compacting", labelKey: "js.overview.agents.state.compacting", active: true, spinning: true,
+    });
+  }
+});

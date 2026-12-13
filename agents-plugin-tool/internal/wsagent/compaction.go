@@ -1183,7 +1183,7 @@ func (c *conv) compactIdle() bool {
 	}
 postCompact:
 	if c.compactResume && c.compactNote != "" {
-		if c.proc == nil && c.rec.PendingCompaction != nil && (c.rec.Lead || c.rec.SessionID != "") {
+		if c.proc == nil && c.rec.PendingCompaction != nil {
 			if err := c.startProcess(); err != nil {
 				if c.deferCompactRotation(&compactRequest{resume: c.compactResume}, err) {
 					return true
@@ -1212,12 +1212,7 @@ postCompact:
 		if c.r.durableProcess(c.rec.Backend) {
 			return c.compactDurableContinue()
 		}
-		note := c.renderPendingNote(c.compactNote)
-		if held := formatHeldMailRestore(c.record().Mail); held != "" {
-			note = insertBeforeRestoreClose(note, held)
-		}
-		note = new(wscompact.MailProjection).Project(note)
-		c.measurePendingCompactionNote(c.compactNote, note)
+		note := c.compactionContinuationNote()
 		text := strings.TrimSpace(note) + "\n\nContinue the work that was pending."
 		if c.rec.Lead {
 			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
@@ -1235,6 +1230,8 @@ postCompact:
 			c.releaseHeld()
 			return false
 		}
+		c.submittedRemoteMail(c.rec.Mail...)
+		c.update(func(rec *Record) { rec.Mail = nil })
 		c.clearPendingNote()
 		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal, false
 		c.turnDaemonInternal = true
@@ -2439,4 +2436,17 @@ func (c *conv) queueRestore(cause RestoreCause) {
 		return
 	}
 	c.compactNote = marker
+}
+
+// Continuations deliver all held mail, rather than the bounded evidence preview.
+// Callers consume Mail only after send acceptance or durable input commit.
+func (c *conv) compactionContinuationNote() string {
+	note := c.renderPendingNote(c.compactNote)
+	if mails := c.record().Mail; len(mails) > 0 {
+		held := "<held-mail>\n" + wscompact.EscapeFramingCloseTags(strings.Join(c.mailLegend(mails, nil), "\n\n")) + "\n</held-mail>"
+		note = insertBeforeRestoreClose(note, held)
+	}
+	note = new(wscompact.MailProjection).Project(note)
+	c.measurePendingCompactionNote(c.compactNote, note)
+	return note
 }

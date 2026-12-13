@@ -46,6 +46,13 @@ func (c *conv) handle(ev Event) {
 		c.confirmNativeSession()
 	}
 	quiet := ev.Replay
+	if !quiet && ev.compactCommandDone && c.summaryPending == nil {
+		c.compactCommand = false
+		c.stopCompactWatchdog()
+		// A lifecycle end may precede this acknowledgement. Retry only after
+		// applying this event, so combined end/ack events cannot start early.
+		defer func() { c.kick(); c.releaseHeld() }()
+	}
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
 		c.lineOpen = ev.Seq
@@ -89,10 +96,6 @@ func (c *conv) handle(ev Event) {
 	case ev.Harness != nil:
 		c.harnessReported(*ev.Harness, quiet)
 	case ev.Live != nil:
-		if !quiet && ev.compactCommandDone && c.summaryPending == nil {
-			c.compactCommand = false
-			c.stopCompactWatchdog()
-		}
 		if ev.Live.Kind == wslive.KindCommands {
 			// The list is offered without the commands of unsupported items
 			// and with the lead's playbook commands; the dashboard runs only
@@ -644,7 +647,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
 	cut := c.consumeCompactCut(turnErr, quiet)
-	c.settleNativeReconcile(cut, quiet)
+	if cut {
+		// Cancellation diagnostics acknowledge our own cut, not a failed task.
+		turnErr = ""
+	}
+	c.settleNativeReconcile(cut, quiet, turnErr)
 	c.turnSettled(turnErr, quiet, compactCommand)
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {

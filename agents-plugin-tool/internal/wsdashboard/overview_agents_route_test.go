@@ -469,3 +469,17 @@ func TestOverviewAgentsPassiveListStaysCacheOnlyAndSelectedWarmsSingleAgent(t *t
 		t.Fatalf("child usage=%+v", children)
 	}
 }
+
+func TestOverviewCompactingIdleAndHoldingStayActive(t *testing.T) {
+	for _, holding := range []bool{false, true} {
+		d, src, _ := overviewFixture(t)
+		src.links["topic"] = []wswhiteboard.TopicAgentLink{{ReplyID: "worker"}}
+		d.snapshots.SetLive(d.dir, "owner", wslive.Snapshot{Agents: []wslive.Agent{
+			{ReplyID: "worker", Status: "done", Holding: holding, Compacting: true},
+		}})
+		group := overviewAnswer(t, overviewRequest(t, d, "GET", "owner", "", true)).Topics["topic"]
+		if len(group.Active) != 1 || group.Active[0].Phase != "compacting" {
+			t.Fatalf("compacting row inactive or masked: %+v", group)
+		}
+	}
+}
