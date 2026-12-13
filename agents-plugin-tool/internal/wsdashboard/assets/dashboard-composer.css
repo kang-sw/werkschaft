@@ -366,11 +366,5 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .cronp-del.d-hold-ready { color: var(--wb-card); }
 @media (prefers-reduced-motion: reduce) { .cronp-del.d-hold-active::before { animation: none; transform: scale(1); opacity: .35; } .cronpop { animation: none; } }
 .cronp-empty { padding: 22px 14px 24px; text-align: center; color: var(--wb-muted-fg); font-size: 12px; }
-.cronp-empty[hidden], .cronp-err[hidden], .cronp-foot[hidden] { display: none; }
+.cronp-empty[hidden], .cronp-err[hidden] { display: none; }
 .cronp-err { margin: 0 10px 8px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail); font-size: 11.5px; }
-.cronp-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px 9px; background: var(--wb-muted); font-size: 10.5px; color: var(--wb-muted-fg); }
-.cronp-mock { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wb-warn, #d08a2c) 14%, var(--wb-card)); color: var(--wb-warn-ink, var(--wb-muted-fg)); font-weight: 600; white-space: nowrap; }
-.cronp-mock-acts { display: inline-flex; gap: 4px; }
-.cronp-mock-btn { height: 20px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); font: 600 10.5px/1 var(--wb-sans, inherit); cursor: pointer; }
-.cronp-mock-btn:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-primary); }
-.cronp-mock-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }

@@ -1239,7 +1239,7 @@
       if (typeof bgExecWake === "function") bgExecWake(ev.rev);
     }
     // The scheduled-job list changed: the cron capsule re-reads its jobs
-    // (dashboard-composer-status.js). Only an opaque revision rides it.
+    // (dashboard-cron.js). Only an opaque revision rides it.
     function onCron(ev) {
       if (!rid) return;
       if (typeof cronWake === "function") cronWake(ev && typeof ev.rev === "string" ? ev.rev : "");
