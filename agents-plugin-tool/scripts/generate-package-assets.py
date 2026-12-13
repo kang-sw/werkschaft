@@ -34,7 +34,7 @@ def clean_name(name):
 def tree_files(root):
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"missing regular input directory: {root}")
-    for directory, dirs, files in os.walk(root, followlinks=False):
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=raise_walk_error):
         dirs[:] = sorted(d for d in dirs if clean_name(d) and not (Path(directory) / d).is_symlink())
         for name in sorted(files):
             path = Path(directory) / name
@@ -63,12 +63,16 @@ def package_input_paths(repo):
     return result
 
 
+def raise_walk_error(error):
+    raise ValueError(f"resource directory enumeration failed: {error}")
+
+
 def resource_manifest_files(root):
     """Return Go wsrsrc.GenerateManifest's canonical file hashes."""
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"missing regular resource directory: {root}")
     result = {}
-    for directory, dirs, files in os.walk(root, followlinks=False):
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=raise_walk_error):
         # filepath.Walk reports symlinked directories as files and does not
         # descend them. Preserve that behavior even though os.walk exposes
         # them in its directory list.

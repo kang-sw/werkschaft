@@ -149,14 +149,24 @@ class GenerationTests(unittest.TestCase):
 
     def test_rsrc_manifest_drift_fails_generation_with_regeneration_hint(self):
         self.generate()
-        self.source.write_bytes(b'edited')
-        with self.assertRaisesRegex(ValueError, 'WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc'):
+        self.source.write_bytes(b'first\r\nsecond\r\n')
+        expected = hashlib.sha256(b'first\nsecond\n').hexdigest()
+        with self.assertRaisesRegex(ValueError, expected):
             self.generate(check=True)
-        with self.assertRaisesRegex(ValueError, 'hash mismatch: asset.txt'):
+        with self.assertRaisesRegex(ValueError, 'WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc'):
             self.generate()
-        self.write_resource_manifest()
+        manifest_path = self.repo / 'agents-plugin-wsflow/rsrc/manifest.json'
+        manifest = json.loads(manifest_path.read_text())
+        manifest['files']['asset.txt'] = expected
+        manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
         self.generate()
         self.generate(check=True)
+
+    def test_rsrc_manifest_directory_scan_failure_is_not_ignored(self):
+        self.generate()
+        with mock.patch.object(os, 'scandir', side_effect=OSError('controlled denied')):
+            with self.assertRaisesRegex(ValueError, 'resource directory enumeration failed: controlled denied'):
+                self.generate(check=True)
 
     def test_deterministic_no_rewrites_selection_and_junk(self):
         junk = self.source.parent / '__pycache__'
