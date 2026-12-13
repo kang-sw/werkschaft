@@ -199,6 +199,26 @@ they run. Existing required jobs, heavy/lite/long selection and release skip
 rules remain the verification contract. Local repeated and race tests support
 correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
 
+### Heavy `-race` runs and macOS TSan flakes
+
+- **Heavy package `-race` timeout (`-timeout 40m`):** Under `-race -count=1`,
+  `./internal/mcp/...` routinely exceeds Go's default 10m timeout (and often
+  20m), and `./internal/wsdashboard/...` also exceeds 20m when sharing the host
+  with another concurrent `-race` suite (observed >22m on 2026-12-14). Pass
+  `-timeout 40m` only for these heavy full-package `-race` invocations (do not
+  use it as a global default or replace the timing lane's `-timeout 15m`), and
+  keep heavy packages split across separate `ws/exec.locked` invocations rather
+  than chaining them.
+- **macOS Go 1.26.2 TSan pre-exec fork flakes (`exit status 66` / `SIGSEGV`):**
+  Under heavy concurrent `-race` load on macOS (observed on macOS 26.6.2 /
+  Go 1.26.2, 2026-12-14), forked `*.test` children before `exec` (for tests
+  spawning `git` subprocesses) can intermittently crash with ThreadSanitizer
+  exit code `66` or `SIGSEGV` (crash reports in
+  `~/Library/Logs/DiagnosticReports/*.test-*.ips`). When encountering exit-66
+  or pre-exec `SIGSEGV` under parallel `-race` load, rerun the affected test
+  in isolation (`-race -count=2` and/or without `-race`) to confirm whether it
+  is environmental TSan load contention rather than a code regression.
+
 ## Host and environment isolation
 
 Tests MUST isolate `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`,
