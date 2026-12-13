@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -217,6 +218,79 @@ func TestSessionRecordCacheNegativeStatRenewal(t *testing.T) {
 	*now = now.Add(c.ttl)
 	if got := recordCacheRead(t, c, p).Root; got != "new" || reads != 2 || stats != 4 {
 		t.Fatalf("creation=%q read/stat=%d/%d", got, reads, stats)
+	}
+}
+
+func TestSessionRecordCacheNegativeColdLoadUsesStatOnly(t *testing.T) {
+	caches, _, d, now := sharedRecordFixture(t)
+	c := caches.cache(d)
+	p := d.partPath("negative-production", partKey)
+	stats := 0
+	c.stat = func(path string) (os.FileInfo, error) {
+		stats++
+		return os.Stat(path)
+	}
+	before := wsstate.FileIOCounters()
+	if _, _, err := c.readShared(p, func() any { return new(sessionKeyRecord) }); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if stats != 1 {
+		t.Fatalf("cold missing stats=%d, want 1", stats)
+	}
+	if got := recordIODelta(before, "read_file"); got != 0 {
+		t.Fatalf("cold missing read_file=%d, want 0", got)
+	}
+
+	*now = now.Add(c.ttl)
+	before = wsstate.FileIOCounters()
+	if _, _, err := c.readShared(p, func() any { return new(sessionKeyRecord) }); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if stats != 2 || recordIODelta(before, "read_file") != 0 {
+		t.Fatalf("negative revalidation stats=%d read_file=%d, want 2/0", stats, recordIODelta(before, "read_file"))
+	}
+
+	stableRecordFile(t, p, *now, `{"root":"created"}`)
+	*now = now.Add(c.ttl)
+	if got := recordCacheRead(t, c, p).Root; got != "created" {
+		t.Fatalf("created record=%q", got)
+	}
+	if stats != 4 {
+		t.Fatalf("created record stats=%d, want 4", stats)
+	}
+}
+
+func TestSessionRecordCacheRenewDoesNotClearExpiryMark(t *testing.T) {
+	for _, mode := range []string{"key", "reply"} {
+		t.Run(mode, func(t *testing.T) {
+			caches, _, d, now := sharedRecordFixture(t)
+			c := caches.cache(d)
+			p := d.partPath("renew-expired", partKey)
+			stableRecordFile(t, p, *now, `{"root":"stable"}`)
+			stats := 0
+			c.stat = func(path string) (os.FileInfo, error) {
+				stats++
+				return os.Stat(path)
+			}
+			if got := recordCacheRead(t, c, p).Root; got != "stable" {
+				t.Fatal(got)
+			}
+			seq := c.seqOf(p)
+			if mode == "key" {
+				c.expireKey("renew-expired")
+			} else {
+				c.expireReply(wsmailbox.ReplyID("renew-expired"))
+			}
+			c.renewIfUnchanged(p, seq)
+			stats = 0
+			before := wsstate.FileIOCounters()
+			if got := recordCacheRead(t, c, p).Root; got != "stable" {
+				t.Fatal(got)
+			}
+			if stats != 1 || recordIODelta(before, "read_file") != 0 {
+				t.Fatalf("expired renew stats=%d read_file=%d, want 1/0", stats, recordIODelta(before, "read_file"))
+			}
+		})
 	}
 }
 

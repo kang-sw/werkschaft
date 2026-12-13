@@ -248,12 +248,19 @@ func (c *sessionRecordCache) readShared(path string, newValue func() any) ([]byt
 		c.misses.Add(1)
 		c.mu.Unlock()
 
-		read := c.readFile
-		if read == nil {
-			read = wsstate.ReadFile
+		var data []byte
+		var err error
+		if c.readFile == nil && errors.Is(preErr, fs.ErrNotExist) {
+			// A missing path costs one stat in production, matching the old failed open.
+			err = fs.ErrNotExist
+		} else {
+			read := c.readFile
+			if read == nil {
+				read = wsstate.ReadFile
+			}
+			// Read even if pre-stat reports missing when callers supply a read seam.
+			data, err = read(path)
 		}
-		// Read even if pre-stat reports missing: callers may supply a read seam.
-		data, err := read(path)
 		// Failed pre-stat/read cannot provide verified metadata; avoid a useless
 		// second stat (notably on negative-cache loads).
 		var after os.FileInfo
@@ -334,7 +341,7 @@ func (c *sessionRecordCache) installIfUnchanged(path string, data []byte, missin
 func (c *sessionRecordCache) renewIfUnchanged(path string, seq uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e := c.entries[path]; e != nil && c.seqLocked(path) == seq {
+	if e := c.entries[path]; e != nil && c.seqLocked(path) == seq && !e.loadedAt.IsZero() {
 		e.loadedAt = c.now()
 	}
 }
