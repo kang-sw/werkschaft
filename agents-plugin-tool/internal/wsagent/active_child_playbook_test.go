@@ -65,6 +65,12 @@ func TestHasActiveChildPlaybookStatusAndMatching(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "standalone_compaction",
+			parent: leadParent,
+			c:      &conv{rec: Record{ReplyID: "c-compacting", Parent: &leadParent, Playbook: "review-handler"}, cmpActive: true},
+			want:   true,
+		},
+		{
 			name:   "background",
 			parent: convParent,
 			c:      &conv{rec: Record{ReplyID: "c-bg", Parent: &convParent, Playbook: "review-handler"}, bgTasks: 1},
