@@ -7,8 +7,23 @@ import type { SceneInstance, SceneContext, Options, Frame } from "./types.ts";
 import type { SceneLightingSnapshot } from "./tod.ts";
 
 const flush = async () => { for (let i=0;i<6;i++) await Promise.resolve(); };
-function fixture(t: test.TestContext, { mode, panel: pinned = false, bind = true }: { mode?: WindowMode; panel?: boolean; bind?: boolean } = {}) {
+function fixture(t: test.TestContext, { mode, panel: pinned = false, bind = true, layout: withLayout = false }: { mode?: WindowMode; panel?: boolean; bind?: boolean; layout?: boolean } = {}) {
   const clock=fakeClock(), gl=fakeThree();
+  // Optional document scheduler double: one pending job per owner/key/phase.
+  const reads=new Map<string,() => void>(), writes=new Map<string,() => void>();
+  const enqueue=(jobs: Map<string,() => void>, fn: () => void, job?: {owner: unknown; key: string}) => {
+    const key=String(job?.owner)+"/"+job?.key; jobs.set(key,fn);
+    return { queued:true, cancel() { if (jobs.get(key)===fn) jobs.delete(key); } };
+  };
+  const layout={
+    readPhase:(fn: () => void, job?: {owner: unknown; key: string}) => enqueue(reads,fn,job),
+    writePhase:(fn: () => void, job?: {owner: unknown; key: string}) => enqueue(writes,fn,job),
+    cancelOwner() { reads.clear(); writes.clear(); }, phase:() => "",
+    pending:() => reads.size+writes.size,
+    drain() {
+      for (const jobs of [reads,writes]) { const run=[...jobs.values()]; jobs.clear(); run.forEach(fn => fn()); }
+    },
+  };
   class Media extends EventTarget { matches=false; }
   const motion=new Media(), wide=new Media(); wide.matches=true;
   class Doc extends EventTarget {
@@ -17,6 +32,7 @@ function fixture(t: test.TestContext, { mode, panel: pinned = false, bind = true
       matchMedia: (q: string) => q.includes("reduce") ? motion : wide,
       devicePixelRatio: 2, performance: {now:clock.now}, requestAnimationFrame:clock.request,
       cancelAnimationFrame:clock.cancel, setTimeout:clock.timeout, clearTimeout:clock.clear,
+      wsLayoutScheduler: withLayout ? layout : undefined,
     };
     resizing=false;
     documentElement={ hasAttribute: () => this.resizing, classList:{ contains:() => open } };
@@ -68,7 +84,7 @@ function fixture(t: test.TestContext, { mode, panel: pinned = false, bind = true
   if (bind) handle.bind(list as unknown as HTMLElement);
   t.after(() => handle.dispose());
   return {
-    handle,clock,gl,doc,list,bay,panel,observers,motion,wide,lighting,fallbacks,imports,signals,updates,makeScene,
+    handle,clock,gl,doc,list,bay,panel,observers,layout,motion,wide,lighting,fallbacks,imports,signals,updates,makeScene,
     get sceneDisposals() { return sceneDisposals; },
     setCreate(f: typeof create) { create=f; },
     failImport(error: Error | null) { importError=error; },
@@ -188,7 +204,7 @@ test("module import and scene factory failures fall back without wedging the con
   for (const resource of f.gl.created) assert.equal(resource.disposed,1,resource.kind);
 });
 
-for (const id of ["colosseum", "moraine"] as const) test(id + " scroll matches legacy aperture elevation immediately without inertia", async t => {
+for (const id of ["colosseum", "moraine"] as const) test(id + " scroll matches legacy aperture elevation on the next draw without inertia", async t => {
   const f=fixture(t); await flush();
   const samples: number[]=[];
   f.setCreate((ctx,sceneId) => {
@@ -209,7 +225,6 @@ for (const id of ["colosseum", "moraine"] as const) test(id + " scroll matches l
         f.list.dispatchEvent(new Event("scroll"));
         // Independent of production: pixels above the bottom is min(maxScroll,distance); legacy aperture saturates at 280.
         const expected=Math.min(1,Math.min(maxScroll,distance)/280);
-        assert.equal(f.handle.debugState().scroll,expected,"altitude follows scrollTop at once, before any draw");
         f.clock.advance(16);
         assert.ok(f.handle.debugState().frames>frames,"the scroll draw lands in the next scheduler frame");
         assert.equal(samples.at(-1),expected,"scene receives exact legacy elevation even at dt=0");
@@ -330,8 +345,8 @@ test("a burst of scroll events coalesces into scheduler frames instead of one re
   const frames=f.handle.debugState().frames, passes=f.gl.renders;
   for (let i=1;i<=120;i++) { f.list.scrollTop=i*10; f.list.dispatchEvent(new Event("scroll")); }
   assert.equal(f.handle.debugState().frames,frames,"no synchronous draw from the burst");
-  assert.equal(f.handle.debugState().scroll,1,"altitude is current (2800 max scroll, 1200 down = 1600px above bottom, past one 280px aperture)");
   f.clock.advance(16);
+  assert.equal(f.handle.debugState().scroll,1,"altitude is current (2800 max scroll, 1200 down = 1600px above bottom, past one 280px aperture)");
   assert.ok(f.handle.debugState().frames-frames<=2,"120 events drew "+(f.handle.debugState().frames-frames)+" frames");
   assert.ok(f.gl.renders-passes>=1);
   // Reduced motion has no ticks: the burst still lands exactly one draw.
@@ -342,8 +357,33 @@ test("a burst of scroll events coalesces into scheduler frames instead of one re
   assert.equal(f.handle.debugState().frames-still,1);
 });
 
-const scroll=(f: ReturnType<typeof fixture>, top: number) => { f.list.scrollTop=top; f.list.dispatchEvent(new Event("scroll")); };
-for (const mode of ["bottom","scene-front","menu-slot","menu-full"] as const) test(mode+" scroll elevation follows its mode curve immediately without inertia", async t => {
+test("scroll listeners read no geometry: one keyed read-phase job per frame updates altitude before the draw", async t => {
+  const f=fixture(t,{layout:true}); await flush();
+  f.list.scrollHeight=f.list.clientHeight+2800;
+  f.clock.advance(100); f.layout.drain();
+  let reads=0;
+  for (const key of ["scrollTop","scrollHeight","clientHeight"] as const) {
+    let value=f.list[key];
+    Object.defineProperty(f.list,key,{ configurable:true, get() { reads++; return value; }, set(next: number) { value=next; } });
+  }
+  const frames=f.handle.debugState().frames;
+  for (let i=1;i<=120;i++) { f.list.scrollTop=i*10; f.list.dispatchEvent(new Event("scroll")); }
+  assert.equal(reads,0,"the scroll listener reads no layout geometry");
+  assert.equal(f.layout.pending(),1,"the burst queued one keyed read job");
+  f.layout.drain();
+  assert.equal(reads,3,"one read pass: scrollHeight, clientHeight and scrollTop once each");
+  assert.equal(f.handle.debugState().scroll,1,"altitude is current after the read phase, before any draw");
+  assert.equal(f.handle.debugState().frames,frames,"no synchronous draw");
+  f.clock.advance(16);
+  assert.ok(f.handle.debugState().frames>frames,"the draw lands in the next scheduler frame");
+  f.hide(true); reads=0;
+  f.list.dispatchEvent(new Event("scroll"));
+  assert.equal(f.layout.pending(),0,"a hidden document queues no read job");
+  f.layout.drain(); assert.equal(reads,0);
+});
+
+const scroll=(f: ReturnType<typeof fixture>, top: number) => { f.list.scrollTop=top; f.list.dispatchEvent(new Event("scroll")); f.clock.advance(16); };
+for (const mode of ["bottom","scene-front","menu-slot","menu-full"] as const) test(mode+" scroll elevation follows its mode curve on the next draw without inertia", async t => {
   const f=fixture(t,{mode,panel:true}); await flush();
   const fixed=isFixedWindowMode(mode);
   for (const maxScroll of [0,140,280,2800]) {
@@ -354,8 +394,6 @@ for (const mode of ["bottom","scene-front","menu-slot","menu-full"] as const) te
       // Independent of production: pinned spans the whole range, inline saturates after one 280px pane.
       const above=Math.min(maxScroll,distance);
       const expected=fixed ? (maxScroll>0 ? above/maxScroll : 0) : Math.min(1,above/280);
-      assert.equal(f.handle.debugState().scroll,expected,"altitude is immediate");
-      f.clock.advance(16);
       assert.ok(f.handle.debugState().frames>frames,"scroll draws in the next scheduler frame");
       assert.equal(f.handle.debugState().scroll,expected);
       f.clock.advance(200);

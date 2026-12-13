@@ -364,8 +364,8 @@
     }
 
     function isVrm() { return S.rig?.renderer === "vrm"; }
-    const stageWindow = rail && C.stageWindow?.(rail,
-      () => sceneryOnly || (isVrm() && S.model) ? S.currentConfig.stageScene : "off",
+    function stageScene() { return sceneryOnly || (isVrm() && S.model) ? S.currentConfig.stageScene : "off"; }
+    const stageWindow = rail && C.stageWindow?.(rail, stageScene,
       () => {
         // Scenery has its own scheduler even when no avatar loop is running.
         if (sceneryOnly || !isVrm() || S.characterHidden) S.vrmIdleMode = performance.now() - S.lastVrmActivityAt >= VRM_IDLE_AFTER_MS;
@@ -448,10 +448,16 @@
       slowPhase("rail.sync", started);
     }
     function scheduleRailSync() {
-      if (doc.hidden || cancel.signal.aborted || (stageLease && !stageLease.isActive())) return;
+      if (doc.hidden || cancel.signal.aborted) return;
+      // The suspended VRM lease stops avatar work, not scenery placement: a
+      // mounted scene still follows a swapped rail. flushRailSync binds scroll
+      // motion only under an active lease; onActive replays the rest.
+      const vrmActive = !stageLease || stageLease.isActive();
+      const scene = vrmActive ? "" : stageScene();
+      if (!vrmActive && (!scene || scene === "off")) return;
       if (!railSyncFrame && window.wsWritePhase) railSyncFrame = window.wsWritePhase(flushRailSync, { owner: "companion-stage", key: "rail-sync" });
       else if (!window.wsWritePhase) flushRailSync();
-      accountFrames();
+      if (vrmActive) accountFrames();
     }
 
     function bindScrollMotion(next) {
@@ -893,6 +899,9 @@
       showCharacter() { setCharacterHidden(false); },
       railSwapped() {
         railBindDirty = true;
+        // Scenery-only layout is not avatar work: re-open the replaced slot
+        // and re-target the rail observers; its flush re-homes the bay too.
+        if (sceneryOnly) layoutCtrl.railSwapped();
         scheduleRailSync();
       },
       railRowsChanged() { railWindowDirty = true; scheduleRailSync(); },
