@@ -9,9 +9,25 @@ import { execFileSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 
 const opts = { 'max-sessions': 40, 'settle-ms': 400, 'hop-timeout-ms': 15000 };
+const usage = `Usage: node scripts/live-session-probe.mjs [options]
+
+Options:
+  -h, --help                         Show this help and exit.
+  --json                             Emit the report as JSON.
+  --quiet                            Suppress the human-readable summary.
+  --endpoint PATH                    Read the dashboard endpoint from PATH.
+  --channel NAME                     Use chrome, msedge, or chromium.
+  --max-sessions N                   Visit at most N sessions (default: 40).
+  --settle-ms N                      Wait for mutation quietness (default: 400).
+  --hop-timeout-ms N                 Set the per-hop timeout (default: 15000).
+  --append-jsonl PATH                Append a compact report record to PATH.`;
+const safeJSON = value => JSON.stringify(value);
 for (let i = 2; i < process.argv.length; i++) {
-  const key = process.argv[i].replace(/^--/, '');
-  if (['json', 'quiet'].includes(key)) opts[key] = true;
+  const key = process.argv[i] === '-h' ? 'h' : process.argv[i].replace(/^--/, '');
+  if (['h', 'help'].includes(key)) {
+    console.log(usage);
+    process.exit(0);
+  } else if (['json', 'quiet'].includes(key)) opts[key] = true;
   else if (['endpoint', 'channel', 'max-sessions', 'settle-ms', 'hop-timeout-ms', 'append-jsonl'].includes(key) && process.argv[i + 1]) opts[key] = process.argv[++i];
   else throw new Error('Unknown flag or missing value');
 }
