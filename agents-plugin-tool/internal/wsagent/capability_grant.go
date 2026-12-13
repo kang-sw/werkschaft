@@ -569,9 +569,18 @@ func (r *Runner) liveCapabilityGrants(id, dir string) wsfs.CapabilityGrants {
 	return out
 }
 
-func (r *Runner) subtreeGrantRows(child string) ([]AgentSubtreeGrant, int) {
-	var rows []AgentSubtreeGrant
-	more := 0
+// subtreeSummaryResult is one walk of a direct child's descendants: their
+// active grants (at most maxSubtreeGrantRows, grantsMore counting the rest)
+// and whether any descendant is active (descendantActive).
+type subtreeSummaryResult struct {
+	grants           []AgentSubtreeGrant
+	grantsMore       int
+	activeDescendant bool
+}
+
+// subtreeSummary walks child's descendants once, cycle-safe, from memory.
+func (r *Runner) subtreeSummary(child string) subtreeSummaryResult {
+	var out subtreeSummaryResult
 	queue := []string{child}
 	seen := map[string]bool{child: true}
 	for len(queue) > 0 {
@@ -587,14 +596,36 @@ func (r *Runner) subtreeGrantRows(child string) ([]AgentSubtreeGrant, int) {
 			if !ok || rec.ClosedAt != "" {
 				continue
 			}
+			if !out.activeDescendant {
+				out.activeDescendant = r.descendantActive(st, rec)
+			}
 			for _, g := range r.grantsOf(st.ID, wsdashboard.SessionDir(r.opts.Dir, st.ID)).Active {
-				if len(rows) == maxSubtreeGrantRows {
-					more++
+				if len(out.grants) == maxSubtreeGrantRows {
+					out.grantsMore++
 					continue
 				}
-				rows = append(rows, AgentSubtreeGrant{Address: AgentAddress(st.ID), Label: rec.Label, GrantID: g.ID, By: AgentAddress(g.By), Summary: grantSummary(g)})
+				out.grants = append(out.grants, AgentSubtreeGrant{Address: AgentAddress(st.ID), Label: rec.Label, GrantID: g.ID, By: AgentAddress(g.By), Summary: grantSummary(g)})
 			}
 		}
 	}
-	return rows, more
+	return out
+}
+
+// descendantActive mirrors the compact agent.list direct-child classifier
+// minus its grant terms (SubtreeGrants already carry grant visibility): a
+// non-closed descendant that runs, starts, works in the background, owns
+// observed live exec jobs, holds reports, is awaited, or carries an
+// unsettled error.
+func (r *Runner) descendantActive(st State, rec Record) bool {
+	switch AgentStatus(st) {
+	case AgentClosed:
+		return false
+	case AgentRunning, AgentStarting, AgentBackground:
+		return true
+	}
+	if st.LiveExec || r.observedExecLive(st.ID) > 0 || st.Held > 0 {
+		return true
+	}
+	_, awaiting, settledInterrupt := r.childReportActivity(st, rec)
+	return awaiting || st.Error != "" && !settledInterrupt
 }
