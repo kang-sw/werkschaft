@@ -410,11 +410,12 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 		return nil
 	}
-	waiting := hooks.Waiting
-	hooks.Waiting = func(ctx context.Context, l *wslock.Lock) func() {
+	// Parent write ends close only once the payload holds its own copies, so
+	// pumps see EOF when it exits. Windows creates the payload at Admit; earlier
+	// closes would hand it invalid handles. Pre-admission exits close below.
+	hooks.Admitted = func() {
 		_ = outWriter.Close()
 		_ = errWriter.Close()
-		return waiting(ctx, l)
 	}
 	hooks.Notice = func(text string) {
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: text})
