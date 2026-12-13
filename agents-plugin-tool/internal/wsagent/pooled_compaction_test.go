@@ -761,7 +761,7 @@ func TestSummarySalvageConsumer(t *testing.T) {
 		if !ok {
 			t.Fatalf("rejected %s", class)
 		}
-		if strings.Contains(raw, strings.Repeat("x", 5000)) && summary.Prose[3] != strings.Repeat("x", 5000) {
+		if strings.HasPrefix(raw, `{"current_work":`) && summary.Prose[3] != strings.Repeat("x", 5000) {
 			t.Fatal("valid field truncated")
 		}
 		if strings.Contains(strings.Join(summary.Prose, " "), "</compaction-checkpoint>") {
