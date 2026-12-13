@@ -394,3 +394,49 @@ func TestAppendRingNUnpinnedFailure(t *testing.T) {
 		t.Fatalf("failure = %d,%v; notified=%d", n, err, adds())
 	}
 }
+
+// The first 32 details stay in the normalized window even after they finish.
+// A later call must remain live through that window and be counted at its end.
+func TestPerCallLiveBeyondDetailCap(t *testing.T) {
+	st := NewState(ownerKey)
+	var calls []map[string]any
+	for i := 0; i < BatchCallCap+1; i++ {
+		calls = append(calls, identifiedCall("Read", fmt.Sprintf("call-%d", i), 100, 0, false, 0, 0))
+	}
+	live := withCalls(running(1, len(calls), 0, "Read", "overflow"), calls...)
+	if got := applyBatches(t, st, live); len(got) != 0 {
+		t.Fatalf("premature completions = %+v", got)
+	}
+	if g := st.ToolGap(); g == nil || g.Calls != len(calls) || len(g.Batches[0].CallArgs) != BatchCallCap {
+		t.Fatalf("initial in-flight = %+v", g)
+	}
+	for i := 0; i < BatchCallCap; i++ {
+		calls[i]["endedAt"] = int64(200 + i)
+	}
+	live = withCalls(running(1, len(calls), BatchCallCap, "Read", "overflow"), calls...)
+	entries := applyBatches(t, st, live)
+	if len(entries) != BatchCallCap {
+		t.Fatalf("first completions = %d", len(entries))
+	}
+	g := st.Snapshot(250).Lead.ToolGap
+	if g == nil || g.Calls != 1 || len(g.Batches) != 1 || len(g.Batches[0].CallArgs) != 1 || g.Batches[0].CallArgs[0].ArgsPreview != "overflow" {
+		t.Fatalf("overflow in-flight = %+v", g)
+	}
+	if got := applyBatches(t, st, live); len(got) != 0 {
+		t.Fatalf("running resend = %+v", got)
+	}
+	calls[BatchCallCap]["endedAt"] = int64(300)
+	end := withCalls(finishedAt(1, 100, 300, len(calls), 0, "Read"), calls...)
+	last := applyBatches(t, st, end)
+	if len(last) != 1 || last[0].Tools.Calls != 1 {
+		t.Fatalf("overflow completion = %+v", last)
+	}
+	entries = append(entries, last...)
+	total := 0
+	for _, e := range entries {
+		total += e.Tools.Calls
+	}
+	if total != len(calls) || st.ToolGap() != nil || st.Snapshot(300).Lead.Done != len(calls) || len(applyBatches(t, st, end)) != 0 {
+		t.Fatalf("completed count = %d, snapshot = %+v", total, st.Snapshot(300).Lead)
+	}
+}

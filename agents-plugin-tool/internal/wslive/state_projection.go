@@ -233,7 +233,14 @@ func (st *State) ToolGap() *ToolSummary {
 					live.Calls = append(live.Calls, c)
 				}
 			}
-			live.CallCount = len(live.Calls)
+			// Calls is a capped detail window. Running.Done still counts
+			// completed calls outside it, so retain the unlisted live count.
+			live.CallCount = max(len(live.Calls), b.CallCount-b.Running.Done)
+			if len(live.Calls) == 0 && live.CallCount > 0 {
+				r := b.Running
+				live.ToolNames = []string{r.ToolName}
+				live.Calls = []BatchCall{{Name: r.ToolName, ArgsPreview: r.ArgsPreview}}
+			}
 		}
 		if live.CallCount == 0 {
 			continue

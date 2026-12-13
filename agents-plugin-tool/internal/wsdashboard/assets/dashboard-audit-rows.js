@@ -751,10 +751,13 @@
     }
     doc.addEventListener("toggle", function (e) { auLoadPreview(e.target); }, true);
     function auHasCompletionSignal(detail, evDetail) {
+      var row = detail.querySelector(".au-row");
+      // Running rows also carry elapsed duration and may gain token counts.
+      // Only the completed summary can authorize a completion refetch.
+      if (row && row.classList.contains("au-run")) return false;
       if (evDetail && evDetail.completed) return true;
       var dur = detail.querySelector(".au-dur");
       if (dur && dur.textContent.trim()) return true;
-      var row = detail.querySelector(".au-row");
       if (row && row.classList && row.classList.contains("au-fail")) return true;
       var tok = detail.querySelector(".au-tok");
       var tokTxt = tok ? tok.textContent.trim() : "";

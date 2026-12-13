@@ -267,6 +267,9 @@ function raceRowsHarness(fetchFn) {
   };
   ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
+  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
+    auditSrc.indexOf('  function auAutoEventTab(')), ctx);
   vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
   return { ctx, dom };
 }
@@ -812,3 +815,60 @@ test('rendered turn-start controls footer ownership', () => {
   assert.equal(rowById(f.dom, 'slack').parentNode, f.dom.centries);
   assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, '');
 });
+
+for (const initialInflight of [false, true]) {
+  test('running duration never refetches completion, initial inflight=' + initialInflight, async () => {
+    const bundle = '/s/s1/audit/events?call=c1';
+    const urls = [];
+    let completed = false, release;
+    const f = turnFixture(false, async url => {
+      urls.push(url);
+      assert.equal(url, bundle);
+      if (initialInflight && urls.length === 1) {
+        await new Promise(resolve => { release = resolve; });
+      }
+      return auditPage({ events: completed ? [{ id: 'result', call_id: 'c1', kind: 'tool_result' }] : [] });
+    });
+    const row = f.call.querySelector('.au-row');
+    row.classList.add('au-run');
+    const duration = new f.dom.El('SPAN');
+    duration.className = 'au-dur';
+    duration.textContent = '1s';
+    row.appendChild(duration);
+    const tokens = new f.dom.El('SPAN');
+    tokens.className = 'au-tok';
+    row.appendChild(tokens);
+    const settle = () => new Promise(setImmediate);
+    const update = () => f.dom.doc.dispatchEvent({ type: 'ws-call-details-updated', detail: { el: f.call } });
+
+    // Opening the input once is allowed; live updates must add zero requests.
+    f.call.setAttribute('open', '');
+    f.dom.doc.dispatchEvent({ type: 'toggle', target: f.call });
+    await settle();
+    assert.deepEqual(urls, [bundle]);
+    for (let i = 0; i < 5; i++) {
+      duration.textContent = (i + 2) + 's';
+      tokens.textContent = String(i + 1);
+      update();
+      await settle();
+      assert.deepEqual(urls, [bundle], 'no live-update completion fetch');
+      assert.equal(f.call.hasAttribute('data-au-refresh-queued'), false);
+    }
+    if (initialInflight) {
+      release();
+      await settle();
+      assert.deepEqual(urls, [bundle], 'no queued live-update refetch');
+    }
+    assert.equal(f.call.hasAttribute('data-au-out-pending'), true);
+    completed = true;
+    row.classList.remove('au-run');
+    row.classList.add('au-done');
+    update();
+    await settle();
+    assert.deepEqual(urls, [bundle, bundle], 'one completion fetch after running clears');
+    assert.equal(f.call.hasAttribute('data-au-out-pending'), false);
+    for (let i = 0; i < 5; i++) update();
+    await settle();
+    assert.deepEqual(urls, [bundle, bundle], 'completed preview stays cached');
+  });
+}
