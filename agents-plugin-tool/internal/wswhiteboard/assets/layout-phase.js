@@ -83,34 +83,52 @@ var wsLayoutInstance = (function (win) {
           ((slot === "post" && (phase === "post-write-read" || trailingStage)) ||
            (slot === "write" && (phase === "post-write-read" || trailingStage)))) {
         retire(previous); previous = null;
+        // retire may have released the now-idle entry; this queue reuses it.
+        if (keys.get(job.key) !== state) keys.set(job.key, state);
+        if (owners.get(owner) !== keys) owners.set(owner, keys);
       }
     }
     var step = previous && previous.active ? previous : { owner: owner, active: true };
     var token = {};
-    step.fn = fn; step.job = job; step.token = token;
+    step.fn = fn; step.job = job; step.token = token; step.state = state;
     if (!(previous && previous.active)) list.push(step);
     pending.add(step);
     if (state) state[slot] = step;
     schedule();
     return { queued: true, cancel: function () { if (step.token === token) retire(step); prune(); } };
   }
+  // Residency follows the active working set: an owner/key entry stays only while
+  // it holds a queued step or fences an explicit generation. Keys that never
+  // carried a generation have nothing to fence, so they are released when idle.
+  function release(owner, key, state) {
+    if (state.read || state.write || state.post || state.gen !== -Infinity) return;
+    var keys = owners.get(owner);
+    if (!keys || keys.get(key) !== state) return;
+    keys.delete(key);
+    if (!keys.size) owners.delete(owner);
+  }
   function retire(step) {
     step.active = false; pending.delete(step);
-    if (step.job) {
-      var state = owners.get(step.owner).get(step.job.key);
+    var state = step.state;
+    if (state) {
       if (state.read === step) state.read = null;
       if (state.write === step) state.write = null;
       if (state.post === step) state.post = null;
+      release(step.owner, step.job.key, state);
     }
   }
   function cancelOwner(owner) {
     pending.forEach(function (step) { if (step.owner === owner) { step.active = false; pending.delete(step); } });
     var keys = owners.get(owner);
-    if (keys) keys.forEach(function (state) {
-      // A cancelled generation cannot revive via an old async completion.
-      if (state.gen !== -Infinity) state.gen++;
-      state.read = state.write = state.post = null;
-    });
+    if (keys) {
+      keys.forEach(function (state, key) {
+        state.read = state.write = state.post = null;
+        // A cancelled generation cannot revive via an old async completion.
+        if (state.gen !== -Infinity) state.gen++;
+        else keys.delete(key);
+      });
+      if (!keys.size) owners.delete(owner);
+    }
     prune();
   }
   function run(step) {
@@ -177,6 +195,12 @@ var wsLayoutInstance = (function (win) {
     writePhase: function (fn, job) { return queue(phase === "post-write-read" ? trailingWrites : writes, fn, job); },
     postWriteRead: function (fn, job) { return queue(postReads, fn, job, "post"); },
     cancelOwner: cancelOwner,
+    // Diagnostics for residency tests: retained owner and owner/key entries.
+    residency: function () {
+      var keyCount = 0;
+      owners.forEach(function (keys) { keyCount += keys.size; });
+      return { owners: owners.size, keys: keyCount };
+    },
     phase: function () { return phase; },
     flush: flush,
     violations: violations

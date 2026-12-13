@@ -313,3 +313,48 @@ test('late replacements defer even when their key is in the draining batch', () 
  s.flush();assert.deepEqual(log,[]);
  tick();assert.deepEqual(log,['write-new','post-new']);assert.equal(tick(),0);
 });
+
+test('owner/key residency follows the active working set and keeps generation fences', () => {
+  const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],empty={owners:0,keys:0};
+  for (let i=0;i<200;i++) {
+    s.readPhase(()=>log.push(i),{owner:'scroll',key:String(i)});
+    s.writePhase(()=>{},{owner:'scroll',key:String(i)});
+    tick();
+  }
+  assert.equal(log.length,200);
+  assert.deepEqual({...s.residency()},empty,'run-once keys are released after they run');
+  for (let i=0;i<50;i++) {
+    const owner={};
+    s.readPhase(()=>log.push('never'),{owner,key:'geometry'});
+    s.writePhase(()=>log.push('never'),{owner,key:'presentation'});
+    s.cancelOwner(owner);
+  }
+  assert.equal(tick(),0);
+  assert.equal(log.includes('never'),false);
+  assert.deepEqual({...s.residency()},empty,'cancelled owners leave no entries');
+  s.readPhase(()=>log.push('never'),{owner:'h',key:'k'}).cancel();
+  assert.deepEqual({...s.residency()},empty,'a cancelled handle releases its key');
+  s.readPhase(()=>log.push('g2'),{owner:'g',key:'k',gen:2});
+  tick();
+  assert.equal(s.readPhase(()=>log.push('stale'),{owner:'g',key:'k',gen:1}).queued,false);
+  s.cancelOwner('g');
+  assert.equal(s.readPhase(()=>log.push('stale'),{owner:'g',key:'k',gen:2}).queued,false);
+  assert.deepEqual({...s.residency()},{owners:1,keys:1},'explicit generation fences stay resident');
+  assert.equal(log.includes('stale')||log.includes('never'),false);
+});
+
+test('late replacements release their entries once the trailing round runs', () => {
+  const {window,tick}=load(),s=window.wsLayoutScheduler,log=[],post={owner:'p',key:'x'},write={owner:'w',key:'x'};
+  s.postWriteRead(()=>{
+    s.postWriteRead(()=>log.push('post-new'),post);
+    s.writePhase(()=>{
+      s.writePhase(()=>log.push('write-new'),write);
+    });
+    s.writePhase(()=>log.push('write-old'),write);
+  });
+  s.postWriteRead(()=>log.push('post-old'),post);
+  s.flush();
+  assert.deepEqual({...s.residency()},{owners:2,keys:2},'requeued late work keeps its entries');
+  tick();assert.deepEqual(log,['write-new','post-new']);
+  assert.deepEqual({...s.residency()},{owners:0,keys:0});
+});
