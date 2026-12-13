@@ -261,6 +261,11 @@ func (h *Hub) reclaimLoop(g *generation, role connectionRole) {
 			return
 		}
 		wake := g.reclaimWake[role]
+		// Full Stop makes its own single orphan claim per displaced child
+		// (stopReclaiming); the loop sits out rounds until the stop releases.
+		if h.stopping {
+			pending = pending[:0]
+		}
 		h.mu.Unlock()
 		for _, e := range pending {
 			ctx, cancel := h.callContext()
