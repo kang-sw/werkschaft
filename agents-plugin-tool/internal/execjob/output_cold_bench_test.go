@@ -21,7 +21,7 @@ func TestColdCombinedGCWALFootprint(t *testing.T) {
 	// The budget accommodates two chunks and schema pages, but not three.
 	const capBytes = 350 << 10
 	result, err := s.GC(ColdGCPolicy{
-		Live: map[string]struct{}{"expired": {}, "old": {}, "recent": {}, "running": {}},
+		Live:    map[string]struct{}{"expired": {}, "old": {}, "recent": {}, "running": {}},
 		Running: map[string]struct{}{"running": {}}, Now: *now,
 		TTL: 14 * 24 * time.Hour, Cap: capBytes, LowWater: capBytes,
 	})
