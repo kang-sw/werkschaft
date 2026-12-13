@@ -274,13 +274,45 @@
   opacity: 1;
   transition: background-color .15s ease, box-shadow .15s ease;
 }
-.sysline.boundary-badge.compaction > summary:hover,
-.sysline.boundary-badge.compaction[open] > summary,
-.sysline.boundary-badge.compaction > summary:focus-visible {
+details[data-audit-owner="compaction"]:not([data-has-audit]) > summary {
+  cursor: default;
+}
+details[data-audit-owner="compaction"]:not([data-has-audit]) > summary:hover {
+  background: var(--conv-compact-bg);
+  color: var(--conv-compact-fg);
+}
+details[data-audit-owner="compaction"][data-has-audit] > summary {
+  cursor: pointer;
+}
+details[data-audit-owner="compaction"][data-has-audit] > summary::after {
+  content: "↗";
+  font-size: 11px;
+  line-height: 1;
+  opacity: .76;
+  margin-inline-start: 1px;
+  transform: none;
+  transition: opacity .15s ease;
+}
+details[data-audit-owner="compaction"][open][data-has-audit] > summary::after {
+  transform: none;
+}
+details[data-audit-owner="compaction"][data-has-audit] > summary:hover,
+details[data-audit-owner="compaction"][data-has-audit] > summary:focus-visible {
   opacity: 1;
   background: color-mix(in srgb, var(--conv-compact-fg) 12%, var(--conv-compact-bg));
   color: var(--conv-compact-fg);
   box-shadow: var(--wb-shadow-hi);
+}
+details[data-audit-owner="compaction"][data-has-audit].au-sel > summary {
+  opacity: 1;
+  background: color-mix(in srgb, var(--conv-compact-fg) 16%, var(--conv-compact-bg));
+  color: var(--conv-compact-fg);
+  box-shadow: var(--wb-shadow-hi), 0 0 0 2px color-mix(in srgb, var(--wb-primary) 72%, transparent);
+}
+details[data-audit-owner="compaction"][data-has-audit] > summary:hover::after,
+details[data-audit-owner="compaction"][data-has-audit] > summary:focus-visible::after,
+details[data-audit-owner="compaction"][data-has-audit].au-sel > summary::after {
+  opacity: 1;
 }
 .sysline.boundary-badge.compaction > summary:focus-visible {
   outline: 2px solid var(--wb-primary);
@@ -301,11 +333,19 @@
   background: var(--wb-ck-no, #c0262d);
   color: #ffffff;
 }
-.sysline.boundary-badge.compaction.fail > summary:hover,
-.sysline.boundary-badge.compaction.fail[open] > summary,
-.sysline.boundary-badge.compaction.fail > summary:focus-visible {
+details[data-audit-owner="compaction"].fail:not([data-has-audit]) > summary:hover {
+  background: var(--wb-ck-no, #c0262d);
+  color: #ffffff;
+}
+details[data-audit-owner="compaction"].fail[data-has-audit] > summary:hover,
+details[data-audit-owner="compaction"].fail[data-has-audit] > summary:focus-visible {
   background: color-mix(in srgb, #ffffff 12%, var(--wb-ck-no, #c0262d));
   color: #ffffff;
+}
+details[data-audit-owner="compaction"].fail[data-has-audit].au-sel > summary {
+  background: color-mix(in srgb, #ffffff 16%, var(--wb-ck-no, #c0262d));
+  color: #ffffff;
+  box-shadow: var(--wb-shadow-hi), 0 0 0 2px color-mix(in srgb, var(--wb-primary) 72%, transparent);
 }
 .sysline.boundary-badge.compaction.fail .mk { color: inherit; }
 .sysline.boundary-badge.compaction > summary .t { opacity: .88; font-weight: 600; }
@@ -314,8 +354,8 @@
   background: color-mix(in srgb, currentColor 16%, transparent);
   color: inherit;
 }
-.sysline.boundary-badge.compaction > .conv-audit-items {
-  margin: 8px 0 2px var(--conv-trace-rail, 20px);
+details[data-audit-owner="compaction"] > .conv-audit-items {
+  display: none;
 }
 .sysline.compaction:not(.boundary-badge) {
   margin-block: 20px 18px;
@@ -449,7 +489,8 @@
   .conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row,
   .turnline > summary.conv-row,
   .turn-with-summary > .d-summary.saved,
-  .sysline.boundary-badge.compaction > summary { transition: none; }
+  .sysline.boundary-badge.compaction > summary,
+  details[data-audit-owner="compaction"][data-has-audit] > summary::after { transition: none; }
 }
 
 /* Background ws/exec completion row: borderless single-line trace + tonal details. */

@@ -1010,3 +1010,111 @@ for (const initialInflight of [false, true]) {
     assert.deepEqual(urls, [bundle, bundle], 'completed preview stays cached');
   });
 }
+
+test('auSelectCompactionPrimaryEvent prefers non-estimated compaction output across multi-event cycles', () => {
+  const h = loadAuditRowsHelpers();
+  assert.equal(h.auSelectCompactionPrimaryEvent([]), null);
+  assert.equal(h.auSelectCompactionPrimaryEvent(null), null);
+
+  // Non-estimated compaction with output beats estimated and pre-compact events regardless of position.
+  const multi = [
+    { id: 'pre', kind: 'compaction', subkind: 'pre_compact', in_bytes: 120, out_bytes: 0 },
+    { id: 'est-out', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 512 },
+    { id: 'cut-out', kind: 'compaction', subkind: 'manual', out_bytes: 4096 },
+    { id: 'post-est', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 2048 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(multi)?.id, 'cut-out');
+
+  // Among multiple non-estimated compaction outputs, latest (checkpoint cut) wins.
+  const twoOut = [
+    { id: 'early-out', kind: 'compaction', subkind: 'pre_compact', out_bytes: 64 },
+    { id: 'final-out', kind: 'compaction', subkind: 'compact_boundary', out_bytes: 2048 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(twoOut)?.id, 'final-out');
+
+  // Falls back to any owned event with output (e.g. estimated-only or compact_failed).
+  const estOnly = [
+    { id: 'pre-empty', kind: 'compaction', subkind: 'pre_compact', out_bytes: 0 },
+    { id: 'est-only', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 900 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(estOnly)?.id, 'est-only');
+
+  const failOnly = [
+    { id: 'fail-ev', kind: 'system', subkind: 'compact_failed', out_bytes: 80 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(failOnly)?.id, 'fail-ev');
+
+  // Native boundary with no output prefers non-estimated compaction over estimated, then latest.
+  const noOut = [
+    { id: 'est-empty', kind: 'compaction', subkind: 'auto', estimated: true, out_bytes: 0 },
+    { id: 'native-boundary', kind: 'compaction', subkind: 'compact_boundary', out_bytes: 0 }
+  ];
+  assert.equal(h.auSelectCompactionPrimaryEvent(noOut)?.id, 'native-boundary');
+});
+
+test('clicking or pressing Enter/Space on compaction badge summary prevents details toggle and opens primary compaction event directly', () => {
+  const f = turnFixture(false);
+  const opened = [];
+  f.ctx.window.WsAudit.openEvent = (id, opts) => { opened.push({ id, opts }); };
+
+  const compact = f.owner('compaction', 14);
+  compact.className = 'sysline boundary-badge compaction';
+  compact.open = false;
+  const sum = new f.dom.El('SUMMARY');
+  const lbl = new f.dom.El('SPAN');
+  lbl.textContent = 'context compacted (manual)';
+  sum.appendChild(lbl);
+  compact.insertBefore(sum, compact.firstChild);
+
+  // Empty divider without audit events: click prevents default toggle and does not open audit UI.
+  f.ctx.auReconcileRows();
+  assert.equal(compact.hasAttribute('data-has-audit'), false);
+  let prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: lbl, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'empty compaction summary still prevents native details toggle');
+  assert.equal(compact.open, false);
+  assert.equal(opened.length, 0);
+
+  // Multi-event compaction cycle: estimated pre-event + primary checkpoint output event.
+  f.add('cmp-est', 1, 'compaction', 12, { subkind: 'pre_compact', estimated: true, out_bytes: 200 });
+  f.add('cmp-cut', 2, 'compaction', 14, { subkind: 'manual', out_bytes: 4096 });
+  f.ctx.auReconcileRows();
+  assert.equal(compact.hasAttribute('data-has-audit'), true);
+  assert.equal(compact.getAttribute('data-audit-event-id'), 'cmp-cut');
+  assert.equal(countDomOps(f.dom, () => f.ctx.auReconcileRows()), 0, 'compaction primary id attribute causes zero churn on no-op reconcile');
+
+  // Click on inner span inside summary opens primary compaction event directly on out tab without opening details.
+  prevented = false;
+  f.dom.doc.dispatchEvent({ type: 'click', target: lbl, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(compact.open, false);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].id, 'cmp-cut');
+  assert.equal(opened[0].opts.tab, 'out');
+  assert.deepEqual(Array.from(opened[0].opts.linkedEvents, (e) => e.id), ['cmp-est', 'cmp-cut']);
+
+  // Enter and Space on compaction summary both prevent default and open audit event directly.
+  for (const key of ['Enter', ' ']) {
+    prevented = false;
+    f.dom.doc.dispatchEvent({ type: 'keydown', key, target: sum, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true, key + ' prevents native details toggle');
+    assert.equal(compact.open, false);
+  }
+  assert.equal(opened.length, 3);
+  assert.equal(opened[2].id, 'cmp-cut');
+  assert.equal(opened[2].opts.tab, 'out');
+
+  // Native boundary without out_bytes leaves opts.tab unset so auAutoEventTab picks meta/out from full envelope.
+  const nativeDiv = f.owner('compaction', 50);
+  nativeDiv.className = 'sysline boundary-badge compaction';
+  nativeDiv.open = false;
+  const nativeSum = new f.dom.El('SUMMARY');
+  nativeSum.textContent = 'context compacted (auto)';
+  nativeDiv.insertBefore(nativeSum, nativeDiv.firstChild);
+  f.add('cmp-native', 3, 'compaction', 50, { subkind: 'compact_boundary', out_bytes: 0 });
+  f.ctx.auReconcileRows();
+  f.dom.doc.dispatchEvent({ type: 'click', target: nativeSum, preventDefault() {} });
+  assert.equal(opened.length, 4);
+  assert.equal(opened[3].id, 'cmp-native');
+  assert.equal(opened[3].opts.tab, undefined);
+});

@@ -548,6 +548,32 @@ test('openEvent auto-selects out for non-tool_call out-only envelopes unless opt
   assert.equal(h.ctx.WsAudit.windows()[0].tab, 'in');
 });
 
+test('openEvent auto-selects out for compaction with output (even when in is present) and meta when output is absent', async () => {
+  const envs = {
+    'cmp-both': { id: 'cmp-both', kind: 'compaction', subkind: 'manual', in: '{"trigger":"manual"}', out: '<compaction-checkpoint>summary</compaction-checkpoint>' },
+    'cmp-meta-only': { id: 'cmp-meta-only', kind: 'compaction', subkind: 'compact_boundary', meta: { trigger: 'auto' } },
+    'cmp-fail-out': { id: 'cmp-fail-out', kind: 'system', subkind: 'compact_failed', in: 'ctx', out: 'prompt too long' }
+  };
+  const h = loadAuditControllerHarness(async (url) => {
+    const id = decodeURIComponent(url.split('/').pop());
+    const ev = envs[id];
+    if (!ev) return { ok: false, status: 404, async text() { return 'missing'; } };
+    return { ok: true, status: 200, async json() { return ev; } };
+  });
+
+  h.ctx.WsAudit.openEvent('cmp-both');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.ctx.WsAudit.windows()[0].tab, 'out');
+
+  h.ctx.WsAudit.openEvent('cmp-meta-only');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.ctx.WsAudit.windows()[0].tab, 'meta');
+
+  h.ctx.WsAudit.openEvent('cmp-fail-out');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.ctx.WsAudit.windows()[0].tab, 'out');
+});
+
 
 test('cached hidden event invalidates pending tool lookup and envelope responses', async () => {
   const pending = [];

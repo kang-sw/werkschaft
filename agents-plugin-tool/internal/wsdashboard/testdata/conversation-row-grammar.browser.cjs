@@ -139,6 +139,42 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    if(shots) await frame.locator('.au-win').first().screenshot({path:path.join(shots,`${width}-${theme}-audit-inspector.png`),animations:'disabled'});
    await capture('inspector');
    await page.keyboard.press('Escape');
+   await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+
+   // Clicking or activating a compaction boundary capsule never expands inline audit items;
+   // it opens the Audit UI directly on the out tab displaying the compaction checkpoint output.
+   const compBadge=frame.locator('details[data-audit-owner="compaction"][data-has-audit]:not(.fail)').first();
+   await compBadge.waitFor({timeout:5000});
+   assert.equal(await compBadge.evaluate(el=>el.open),false,'compaction badge starts closed');
+   assert.equal(await compBadge.locator('> .conv-audit-items').isVisible(),false,'compaction inline audit items stay hidden');
+   const compVisual=await compBadge.locator('> summary').evaluate(el=>({
+    cursor:getComputedStyle(el).cursor,
+    afterContent:getComputedStyle(el,'::after').content
+   }));
+   assert.equal(compVisual.cursor,'pointer','compaction badge with audit shows pointer cursor');
+   assert.ok(!compVisual.afterContent.includes('›'),'compaction badge does not show rotating disclosure chevron');
+   await compBadge.locator('> summary').click();
+   await frame.locator('.au-win').first().waitFor({timeout:5000});
+   await frame.waitForFunction(()=>document.querySelector('.au-win .au-tab[aria-selected="true"]')?.getAttribute('data-au-tab')==='out');
+   await frame.waitForFunction(()=>document.querySelector('.au-win .au-panel')?.textContent.includes('fixture result'));
+   assert.equal(await compBadge.evaluate(el=>el.open),false,'clicking compaction badge never expands inline details');
+   assert.equal(await compBadge.locator('> .conv-audit-items').isVisible(),false,'compaction inline audit items remain hidden after click');
+   assert.equal(await compBadge.evaluate(el=>el.classList.contains('au-sel')),true,'compaction badge highlights with .au-sel while open in audit UI');
+   await page.keyboard.press('Escape');
+   await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+   assert.equal(await compBadge.evaluate(el=>el.classList.contains('au-sel')),false,'closing audit UI clears .au-sel from compaction badge');
+
+   // Keyboard Enter and Space on compaction badge summary also open Audit UI directly without expanding inline.
+   for(const key of ['Enter','Space']) {
+    await compBadge.locator('> summary').focus();
+    await page.keyboard.press(key);
+    await frame.locator('.au-win').first().waitFor({timeout:5000});
+    await frame.waitForFunction(()=>document.querySelector('.au-win .au-tab[aria-selected="true"]')?.getAttribute('data-au-tab')==='out');
+    assert.equal(await compBadge.evaluate(el=>el.open),false,key+' on compaction badge never expands inline details');
+    await page.keyboard.press('Escape');
+    await frame.waitForFunction(()=>document.querySelectorAll('.au-win').length===0);
+   }
+
    await capture('conversation');
    if (shots) {
     const rows=frame.locator('.centries > [data-entry], .centries > .au-sysrow, .apcard');
@@ -155,6 +191,13 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    for(const name of ['compacting','retry']) {
     await frame.locator('#r-convlive').evaluate((el,html)=>el.innerHTML=html,live[name]);
     assert(await frame.locator('#r-convlive .boundary-badge').count()>0,name+' uses boundary badge');
+    if(name==='compacting') {
+     const liveComp=frame.locator('#r-convlive details[data-audit-owner="compaction"]').first();
+     assert.equal(await liveComp.locator('> summary').evaluate(el=>getComputedStyle(el).cursor),'default','compaction badge without audit uses default cursor');
+     await liveComp.locator('> summary').click();
+     assert.equal(await liveComp.evaluate(el=>el.open),false,'clicking compaction badge without audit is a clean no-op');
+     assert.equal(await frame.locator('.au-win').count(),0,'clicking compaction badge without audit opens no audit window');
+    }
     await capture(name);
     await frame.locator('#r-convlive details').evaluateAll(rows=>rows.forEach(row=>row.open=true));
     await capture(name+'-expanded');

@@ -469,3 +469,33 @@
     });
     return parts.join(" · ");
   }
+
+  function auEventHasOut(ev) {
+    if (!ev) return false;
+    return !!((typeof ev.out_bytes === "number" && ev.out_bytes > 0) || ev.has_out || ev.out ||
+      (ev.stored_trunc && ev.stored_trunc.out) || (ev.redacted && ev.redacted.out));
+  }
+
+  function auEventIsEstimated(ev) {
+    return !!(ev && (ev.estimated || (ev.meta && ev.meta.estimated)));
+  }
+
+  function auSelectCompactionPrimaryEvent(events) {
+    if (!Array.isArray(events) || !events.length) return null;
+    var valid = [];
+    for (var i = 0; i < events.length; i++) {
+      if (events[i] && events[i].id) valid.push(events[i]);
+    }
+    if (!valid.length) return null;
+    var k;
+    for (k = valid.length - 1; k >= 0; k--) {
+      if (valid[k].kind === "compaction" && !auEventIsEstimated(valid[k]) && auEventHasOut(valid[k])) return valid[k];
+    }
+    for (k = valid.length - 1; k >= 0; k--) {
+      if (auEventHasOut(valid[k])) return valid[k];
+    }
+    for (k = valid.length - 1; k >= 0; k--) {
+      if (valid[k].kind === "compaction" && !auEventIsEstimated(valid[k])) return valid[k];
+    }
+    return valid[valid.length - 1];
+  }
