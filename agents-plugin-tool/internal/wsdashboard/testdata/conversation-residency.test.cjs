@@ -10,7 +10,7 @@ const shared = path.join(__dirname, "../../wswhiteboard/assets");
 const source = name => fs.readFileSync(path.join(assets, name), "utf8");
 const key = i => "e" + String(i).padStart(3, "0");
 
-function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200, payload = null } = {}) {
+function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200, payload = null, MutationObserver = null } = {}) {
   const listeners = new Map(), resets = [], removed = [], requests = [], frames = new Map(), natural = new Map();
   let sequence = 0, ctx, selection = { isCollapsed: true };
   const checkMutation = () => { if (ctx && ctx.wsLayoutInstance.phase() === "read") throw Error("mutation in read phase"); };
@@ -81,6 +81,7 @@ function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200
     getSelection: () => selection,
     fetch: true
   };
+  if (MutationObserver) win.MutationObserver = MutationObserver;
   ctx = vm.createContext({
     window: win, doc, console, setTimeout, clearTimeout,
     $: id => id === "convo" ? pane : null,
@@ -140,6 +141,40 @@ test("unpinned eviction is bidirectional and farthest first; spacers keep height
   assert.deepEqual(h.removed, [4, 5, 6, 7].map(key));
   h.move(0);
   assert.deepEqual(h.mounted(), [1, 2, 3, 4].map(key));
+});
+
+test("the observer watches row membership only, discards its own writes, and steady passes neither recount nor restyle", () => {
+  const observers = [];
+  let pending = [], taken = 0;
+  class FakeObserver {
+    constructor(fn) { this.fn = fn; observers.push(this); }
+    observe(target, options) { this.target = target; this.options = options; }
+    disconnect() {}
+    takeRecords() { taken++; const records = pending; pending = []; return records; }
+  }
+  const h = fixture({ MutationObserver: FakeObserver });
+  h.settle();
+  const observer = observers[observers.length - 1];
+  assert.equal(observer.target, h.box);
+  assert.deepEqual(JSON.parse(JSON.stringify(observer.options)), { childList: true });
+  assert.ok(taken > 0, "residency writes discard their own mutation records");
+  assert.deepEqual(h.mounted(), [4, 5, 6, 7].map(key));
+  const ledger = h.win.wsResidencyLedger, count = ledger.countDomNodes, style = h.win.getComputedStyle, rect = h.pane.getBoundingClientRect;
+  let counts = 0, styles = 0, passes = 0;
+  ledger.countDomNodes = n => { counts++; return count(n); };
+  h.win.getComputedStyle = n => { styles++; return style(n); };
+  h.pane.getBoundingClientRect = () => { passes++; return rect(); };
+  h.fire("input", h.pane);
+  h.settle();
+  assert.equal(passes, 1);
+  assert.equal(counts, 0, "unchanged rows are not recounted");
+  assert.equal(styles, 0, "only rows being evicted read computed style");
+  assert.deepEqual(h.mounted(), [4, 5, 6, 7].map(key));
+  passes = 0;
+  pending = [{ type: "childList" }];
+  h.fire("input", h.pane);
+  h.settle();
+  assert.equal(passes, 2, "a record left by another writer queues one follow-up pass");
 });
 
 test("cached entries restore ahead of viewport with exact HTML and anchor compensation", () => {

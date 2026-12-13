@@ -358,7 +358,9 @@
   // Cache pressure may therefore drop HTML without making history unreachable.
   var convoEntryHTML = convoResidencyLedger && convoResidencyLedger.createByteCache("conversation", { name: "conversation-entries", droppable: true });
   var convoResidencyBox = null, convoResidencyEpoch = 0, convoResidencyObserver = null;
-  var convoResidencyKeys = new Set(), convoColdPending = "", convoManualLoad = null;
+  // key -> { node, count, sig }: a row is recounted only when its node changes,
+  // and its leases move only when the count or protection signature changes.
+  var convoResidencyRows = new Map(), convoColdPending = "", convoManualLoad = null;
   function convoEntrySpacer(node) { return node.hasAttribute("data-convo-spacer"); }
   function convoEntryOwner(key) { return "convo:" + key; }
   function convoResidencyClear(box) {
@@ -370,11 +372,11 @@
     if (convoResidencyObserver) convoResidencyObserver.disconnect();
     convoResidencyObserver = null; convoResidencyBox = null; convoColdPending = "";
     if (convoEntryHTML) convoEntryHTML.clear();
-    if (convoResidencyLedger) convoResidencyKeys.forEach(function (key) {
+    if (convoResidencyLedger) convoResidencyRows.forEach(function (_, key) {
       convoResidencyLedger.deleteSurfaceItemNodes("conversation", key);
       convoResidencyLedger.disposeOwner(convoEntryOwner(key));
     });
-    convoResidencyKeys.clear();
+    convoResidencyRows.clear();
   }
   function convoEntryProtection(row) {
     var reasons = [], focus = doc.activeElement, selected = false;
@@ -397,30 +399,34 @@
   }
   function convoResidencyAccount(box) {
     if (!convoResidencyLedger) return;
-    var next = new Set();
+    var next = new Map();
     Array.from(box.children).forEach(function (row) {
       var key = row.getAttribute("data-entry");
       if (!key) return;
-      next.add(key);
-      var count = convoResidencyLedger.countDomNodes(row);
-      convoResidencyLedger.setSurfaceItemNodes("conversation", key, count);
-      convoResidencyLedger.syncOwnerLeases(convoEntryOwner(key), "conversation", convoEntrySpacer(row) ? [] : convoEntryProtection(row).map(function (reason) { return { reason: reason, nodes: count }; }));
+      var prev = convoResidencyRows.get(key), same = !!prev && prev.node === row;
+      var count = same ? prev.count : convoResidencyLedger.countDomNodes(row);
+      var reasons = convoEntrySpacer(row) ? [] : convoEntryProtection(row), sig = reasons.join(",");
+      if (!same) convoResidencyLedger.setSurfaceItemNodes("conversation", key, count);
+      if (!same || prev.sig !== sig) convoResidencyLedger.syncOwnerLeases(convoEntryOwner(key), "conversation", reasons.map(function (reason) { return { reason: reason, nodes: count }; }));
+      next.set(key, { node: row, count: count, sig: sig });
     });
-    convoResidencyKeys.forEach(function (key) {
+    convoResidencyRows.forEach(function (_, key) {
       if (!next.has(key)) {
         convoResidencyLedger.deleteSurfaceItemNodes("conversation", key);
         convoResidencyLedger.disposeOwner(convoEntryOwner(key));
       }
     });
-    convoResidencyKeys = next;
+    convoResidencyRows = next;
   }
   function convoResidencyWatch(box) {
     if (convoResidencyBox === box) return;
     convoResidencyClear();
     convoResidencyBox = box;
     if (window.MutationObserver) {
+      // Rows are replaced whole, so row membership is the only signal; streamed
+      // text inside a row must not queue a residency pass.
       convoResidencyObserver = new window.MutationObserver(function () { queueConvoResidency(box); });
-      convoResidencyObserver.observe(box, { subtree: true, childList: true, characterData: true, attributes: true });
+      convoResidencyObserver.observe(box, { childList: true });
     }
   }
   function convoResidencyRead(box) {
@@ -431,10 +437,12 @@
     if (view.bottom <= view.top) return;
     var epoch = convoResidencyEpoch, center = (view.top + view.bottom) / 2;
     var cap = convoResidencyLedger ? convoResidencyLedger.limits().convoEntries : ENTRY_CAP;
-    var rows = Array.from(box.children).filter(function (row) { return row.hasAttribute("data-entry"); }).map(function (row) {
-      var rect = row.getBoundingClientRect(), spacer = convoEntrySpacer(row), style = window.getComputedStyle(row);
+    var entries = Array.from(box.children).filter(function (row) { return row.hasAttribute("data-entry"); });
+    // Within the cap and with nothing to restore, no row can move: skip geometry.
+    if (entries.length <= cap && !entries.some(convoEntrySpacer)) entries = [];
+    var rows = entries.map(function (row) {
+      var rect = row.getBoundingClientRect(), spacer = convoEntrySpacer(row);
       return { node: row, key: row.getAttribute("data-entry"), rect: rect, spacer: spacer,
-        marginTop: style.marginTop, marginBottom: style.marginBottom, display: style.display,
         protected: !spacer && convoEntryProtection(row).length > 0,
         outside: rect.bottom <= view.top || rect.top >= view.bottom,
         near: rect.bottom >= view.top - CONVO_RESTORE_MARGIN && rect.top <= view.bottom + CONVO_RESTORE_MARGIN,
@@ -446,12 +454,19 @@
     keep = keep.concat(candidates.slice(0, Math.max(0, cap - keep.length)));
     var evict = rows.filter(function (item) { return !item.spacer && item.outside && keep.indexOf(item) < 0; });
     evict.sort(function (a, b) { return b.distance - a.distance; });
+    evict.forEach(function (item) {
+      var style = window.getComputedStyle(item.node);
+      item.marginTop = style.marginTop; item.marginBottom = style.marginBottom; item.display = style.display;
+    });
     var restore = rows.filter(function (item) { return item.spacer && item.near && keep.indexOf(item) >= 0; });
     // Hold a real visible row, rather than the spacer whose height may change.
     var anchor = rows.find(function (item) { return !item.spacer && !item.outside; });
     var top = pane.scrollTop;
     wsWritePhase(function () {
       if (epoch !== convoResidencyEpoch || box.isConnected === false) return;
+      // Records pending before this write come from other writers; records
+      // after it are this pass's own replacements and are discarded below.
+      var external = convoResidencyObserver ? convoResidencyObserver.takeRecords().length : 0;
       evict.forEach(function (item) {
         var row = item.node;
         if (row.parentNode !== box || convoEntryProtection(row).length) return;
@@ -519,6 +534,8 @@
           if (epoch === convoResidencyEpoch) convoColdPending = "";
         });
       }
+      if (convoResidencyObserver) convoResidencyObserver.takeRecords();
+      if (external) queueConvoResidency(box);
     });
   }
   function queueConvoResidency(box) {
