@@ -535,10 +535,7 @@ func (m *model) inspectCall(call *ast.CallExpression, c *context, active map[ast
 	prop := m.prop(callee, c)
 	phaseAPI := m.phaseAPI(call.Callee, c, map[ast.Expression]bool{})
 	if phaseAPI == "post" {
-		file, _, _ := m.sources[call].Location(call.Idx0())
-		if file != "internal/wswhiteboard/assets/layout-phase.js" && file != "wb/layout-phase.js" {
-			m.emit("post-write-read", call)
-		}
+		m.emit("post-write-read", call)
 	}
 	if phaseAPI == "read" || phaseAPI == "post" {
 		prop = "readPhase"

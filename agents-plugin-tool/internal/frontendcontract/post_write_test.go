@@ -41,3 +41,26 @@ func TestPostWriteReadContract(t *testing.T) {
 		t.Fatal("debt accepted")
 	}
 }
+
+func TestPostWriteReadSchedulerAllowlistIsSymbolScoped(t *testing.T) {
+	for _, file := range []string{"internal/wswhiteboard/assets/layout-phase.js", "wb/layout-phase.js"} {
+		t.Run(file, func(t *testing.T) {
+			p, err := fc.Parse(fc.Unit{Name: "scheduler", Parts: []fc.Part{{File: file, Body: `
+function lpBundle(fn) { return scheduler.postWriteRead(fn); }
+function accidental() { scheduler.postWriteRead(() => { height = el.clientHeight; }); }
+`}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			as, err := fc.ReadAllowlist(strings.NewReader("post-write-read\t" + file + "\tlpBundle\tadapter\tlegacy forwarding bridge\tremove with legacy bridge\n" +
+				"read-phase-unresolved\t" + file + "\tlpBundle\tadapter\tlegacy forwarding bridge\tremove with legacy bridge\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			failures := fc.Validate(fc.Analyze(p), as, 0)
+			if len(failures) != 1 || !strings.Contains(failures[0], "accidental") || !strings.Contains(failures[0], "post-write-read") {
+				t.Fatalf("only the forwarding symbol should be allowed, failures = %v", failures)
+			}
+		})
+	}
+}

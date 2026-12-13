@@ -302,17 +302,26 @@ test('boot mounting selection waits for the shared layout pass and drops stale w
     c.BoardViewport.bind(bcol);
   }
   mount();
-  let flushes = 0;
+  let flushes = 0, queued = 0;
+  const readPhase = c.wsReadPhase;
+  c.wsReadPhase = (...args) => { queued++; return readPhase(...args); };
   const flush = c.BoardViewport.flush;
   c.BoardViewport.flush = () => { flushes++; return flush(); };
   c.BoardViewport.select(nodes[4], { force: true });
   c.BoardViewport.select(nodes[5], { force: true });
   assert.equal(flushes, 0, 'boot selection never flushes synchronously');
-  // The eventual single flush below verifies coalescing without private queues.
+  assert.equal(queued, 1, 'two boot selections queue only one scheduler read');
+  c.wsLayoutFlush();
+  assert.equal(flushes, 1, 'coalesced selection executes one board flush');
+  assert.equal(c.BoardViewport.selectedKey(), 't:t5', 'the latest selection wins');
+  mount();
+  c.BoardViewport.select(nodes[4], { force: true });
+  c.BoardViewport.select(nodes[5], { force: true });
+  assert.equal(queued, 2, 'the next generation also coalesces');
   mount();
   c.BoardViewport.select(nodes[6], { force: true });
   c.wsLayoutFlush();
-  assert.equal(flushes, 1, 'the ended generation cannot flush the new board');
+  assert.equal(flushes, 2, 'the ended generation cannot flush the new board');
   assert.equal(c.BoardViewport.ready(), true);
   assert.equal(c.BoardViewport.selectedKey(), 't:t6');
   assert.ok(bcol.scrollTop > 0);

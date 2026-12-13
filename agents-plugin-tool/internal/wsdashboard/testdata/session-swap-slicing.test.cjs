@@ -12,8 +12,8 @@ function fn(file, name) {
 }
 const microtasks = () => new Promise(resolve => setImmediate(resolve));
 function swapWorld(channel = true) {
-  const events = [], tasks = [], spans = [];
-  let clock = 0, epoch = 1;
+  const events = [], tasks = [], spans = [], frames = new Map();
+  let clock = 0, epoch = 1, frameId = 0;
   const c = {
     swapGen: 1, swapBoot: false, SWAP_ROOT: [], root: {}, doc: {},
     sessionCurrent: () => { const e = epoch; return () => epoch === e; },
@@ -22,7 +22,8 @@ function swapWorld(channel = true) {
     bootSession() { assert.equal(c.swapBoot, true); events.push('boot'); },
     sessionBootHooks: [],
     sessionRun(hooks) { for (const hook of hooks) { try { hook(); } catch (_) {} } },
-    wsLayoutFlush() { events.push('layout'); },
+    requestAnimationFrame(f) { frames.set(++frameId, f); return frameId; },
+    cancelAnimationFrame(id) { frames.delete(id); },
     connect() { events.push('connect'); },
     wbHistory: { sweep() { events.push('sweep'); } },
     setTimeout(f) { tasks.push(f); return tasks.length; },
@@ -37,6 +38,9 @@ function swapWorld(channel = true) {
     }
   };
   vm.createContext(c);
+  vm.runInContext(source('../../wswhiteboard/assets/layout-phase.js'), c);
+  const flush = c.wsLayoutFlush;
+  c.wsLayoutFlush = () => { events.push('layout'); flush(); };
   for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
   const hook = (name, extra) => () => {
     assert.equal(c.swapBoot, true); events.push(name); clock += 4;
@@ -44,8 +48,48 @@ function swapWorld(channel = true) {
   };
   const turn = async () => { assert.ok(tasks.length); tasks.shift()(); await microtasks(); };
   const drain = async () => { while (tasks.length) await turn(); };
-  return { c, events, tasks, spans, hook, turn, drain, invalidate() { epoch++; } };
+  const tick = () => { const due = [...frames.values()]; frames.clear(); due.forEach(f=>f()); };
+  return { c, events, tasks, spans, frames, tick, hook, turn, drain, invalidate() { epoch++; } };
 }
+
+test('swap holds actual scheduler frames between boot tasks and resumes follow-up work', async () => {
+  const w=swapWorld(), {c}=w, jobs=[];
+  c.bootSession=()=>c.wsReadPhase(()=>{
+    jobs.push('read'); c.wsWritePhase(()=>{
+      jobs.push('write'); c.wsReadPhase(()=>jobs.push('next-read'));
+    });
+  });
+  c.sessionBootHooks=[w.hook('one'),w.hook('two'),w.hook('three')];
+  const pending=c.applySwap({boot:{}});
+  while (w.tasks.length) {
+    assert.equal(w.frames.size,0,'no automatic layout frame during yielded boot');
+    w.tick();
+    assert.deepEqual(jobs,[]);
+    await w.turn();
+  }
+  assert.equal(await pending,true);
+  assert.deepEqual(jobs,['read','write'],'postBoot explicitly flushes the held work');
+  assert.equal(w.frames.size,1,'work queued by writes resumes on the next frame');
+  w.tick(); assert.deepEqual(jobs,['read','write','next-read']);
+});
+
+for (const failure of ['cancel','boot-error','post-error']) test('swap releases scheduler hold on '+failure, async () => {
+  const w=swapWorld(),{c}=w; let ran=0;
+  c.wsReadPhase(()=>ran++);
+  if (failure==='boot-error') {
+    c.bootSession=()=>{throw Error('boot failed');};
+    assert.throws(()=>c.applySwap({boot:{}}),/boot failed/);
+  } else {
+    if (failure==='post-error') c.wbHistory.sweep=()=>{throw Error('post failed');};
+    const pending=c.applySwap({boot:{}});
+    const result=failure==='post-error' ? assert.rejects(pending,/post failed/) : pending;
+    if (failure==='cancel') w.invalidate();
+    await w.drain(); await result;
+  }
+  assert.equal(ran,0);
+  assert.equal(w.frames.size,1,'released scheduler reacquires a frame');
+  w.tick(); assert.equal(ran,1);
+});
 
 for (const channel of [true, false]) test('swap preserves hook registration order and connects after yielded boot and layout: channel=' + channel, async () => {
   const w = swapWorld(channel), { c, events } = w;
