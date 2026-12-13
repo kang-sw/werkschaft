@@ -647,6 +647,7 @@
         popups: [],
         drops: [],
         motes: [],
+        spawnFx: [],
         lastOkKind: -1,
         lastFailKind: -1,
         rng: rng
@@ -685,11 +686,13 @@
           state.popups.length > 0 ||
           state.drops.length > 0 ||
           state.motes.length > 0 ||
+          state.spawnFx.length > 0 ||
           state.popIn !== null;
       }
 
       function isHighFpsNeeded() {
         return state.arrivals.length > 0 || state.flights.length > 0 ||
+          state.spawnFx.length > 0 ||
           state.impacts.length > 0 ||
           state.popups.length > 0 ||
           state.drops.length > 0 ||
@@ -763,6 +766,7 @@
         state.popups.length = 0;
         state.drops.length = 0;
         state.motes.length = 0;
+        state.spawnFx.length = 0;
         state.swayTrail.length = 0;
         state.swayWeave.length = 0;
         state.popIn = null;
@@ -938,6 +942,229 @@
         }
       }
 
+      // --- ws/do subagent spawn FX ---
+      // One-shot canvas ripple/arc/spark from the spawning ws/do row toward
+      // #sbadge plus finite WAAPI pulses. It rides this engine's frame loop,
+      // so canAnimate(), stale, hidden and reduced-motion gating all apply.
+      var spawnFxLastAt = 0;
+      function isAnimationPaused() {
+        return !!(rt && rt.hasAttribute && rt.hasAttribute("data-animation-paused"));
+      }
+      function spawnBlockReason() {
+        if (!enabled) return "motion-off";
+        if (reducedMotion) return "reduced-motion";
+        if (isAnimationPaused()) return "paused";
+        if (hidden) return "hidden";
+        if (stale) return "stale";
+        if (!isConvoShown()) return "convo-hidden";
+        return "";
+      }
+      function spawnTone(alpha) {
+        var light = getPalette() === PALETTES.light;
+        return (light ? "rgba(98,86,214," : "rgba(160,148,255,") + alpha + ")";
+      }
+      function oneShot(el, frames, timing) {
+        if (!el || typeof el.animate !== "function") return null;
+        try { return el.animate(frames, timing); } catch (e) { return null; }
+      }
+      function pulseSpawnBadge(preset, delayMs) {
+        if (spawnBlockReason()) return false;
+        var badge = d && d.getElementById ? d.getElementById("sbadge") : null;
+        if (!badge || badge.hidden) return false;
+        preset = spawnPresetOf(preset);
+        var frames = preset === "a"
+          ? [{ opacity: 1, boxShadow: "0 0 0 0 " + spawnTone(0) }, { opacity: .62, boxShadow: "0 0 0 4px " + spawnTone(.22), offset: .4 }, { opacity: 1, boxShadow: "0 0 0 0 " + spawnTone(0) }]
+          : preset === "c"
+          ? [{ transform: "scale(1)" }, { transform: "scale(1.24)", offset: .28 }, { transform: "scale(.95)", offset: .62 }, { transform: "scale(1)" }]
+          : [{ transform: "scale(1)", boxShadow: "0 0 0 0 " + spawnTone(.55) }, { transform: "scale(1.08)", boxShadow: "0 0 0 7px " + spawnTone(0), offset: .55 }, { transform: "scale(1)", boxShadow: "0 0 0 0 " + spawnTone(0) }];
+        oneShot(badge, frames, { duration: preset === "a" ? 1100 : preset === "c" ? 520 : 760, delay: Math.max(0, delayMs || 0), easing: "cubic-bezier(.22,1,.36,1)" });
+        return true;
+      }
+      function pulseSpawnGroup(group, preset) {
+        var head = group && group.querySelector ? (group.querySelector(".au-do-head") || group) : null;
+        if (!head) return;
+        var frames = preset === "a"
+          ? [{ backgroundColor: spawnTone(0) }, { backgroundColor: spawnTone(.16), offset: .3 }, { backgroundColor: spawnTone(0) }]
+          : preset === "c"
+          ? [{ transform: "translateY(0)" }, { transform: "translateY(-1.5px)", offset: .3 }, { transform: "translateY(0)" }]
+          : [{ boxShadow: "inset 0 0 0 0 " + spawnTone(0) }, { boxShadow: "inset 3px 0 0 0 " + spawnTone(.95), offset: .18 }, { boxShadow: "inset 3px 0 0 0 " + spawnTone(0) }];
+        oneShot(head, frames, { duration: preset === "c" ? 420 : 950, easing: "cubic-bezier(.22,1,.36,1)" });
+      }
+      // Play one spawn effect. target is a spawning li.au-do-group (or any
+      // row); null anchors on the live activity spinner. Returns false when
+      // motion is gated off; spawnBlockReason() names why.
+      function spawnFX(target, preset, info) {
+        preset = spawnPresetOf(preset);
+        if (spawnBlockReason()) return false;
+        var count = Math.max(1, Math.min(9, (info && info.count) || 1));
+        if (state.spawnFx.length >= 6) state.spawnFx.shift();
+        state.spawnFx.push({
+          el: target || null, preset: preset, count: count, preview: !!(info && info.preview),
+          t: 0, dur: preset === "a" ? 1.3 : preset === "c" ? .95 : 1.4, seed: rng() * Math.PI * 2,
+          visible: false, x: 0, y: 0, left: 0, top: 0, w: 0, h: 0, tx: 0, ty: 0
+        });
+        spawnFxLastAt = nowFn();
+        if (target) pulseSpawnGroup(target, preset);
+        pulseSpawnBadge(preset, preset === "b" ? 520 : preset === "c" ? 180 : 0);
+        if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
+        ensureLoop();
+        return true;
+      }
+      // Reads only: the shared measureGeometry pass calls this.
+      function measureSpawnFx(base) {
+        if (!state.spawnFx.length) return;
+        var badge = d && d.getElementById ? d.getElementById("sbadge") : null;
+        var b = badge && !badge.hidden && badge.getBoundingClientRect ? badge.getBoundingClientRect() : null;
+        var bw = Math.max(20, base.width), bh = Math.max(20, base.height);
+        var tx = b && b.width > 0 ? b.left + b.width / 2 - base.left : bw - 48;
+        var ty = b && b.width > 0 ? b.top + b.height / 2 - base.top : 10;
+        state.spawnFx.forEach(function (fx) {
+          fx.tx = clamp(tx, 12, bw - 12);
+          fx.ty = clamp(ty, 10, bh - 10);
+          var el = fx.el && fx.el.isConnected !== false ? fx.el : null;
+          var head = el && el.querySelector ? (el.querySelector(".au-do-head") || el) : el;
+          var r = head && head.getBoundingClientRect ? head.getBoundingClientRect() : null;
+          var top = r ? r.top - base.top : 0;
+          var onScreen = !!(r && r.width > 0 && r.height > 0 && top + r.height > 0 && top < bh);
+          if (onScreen) {
+            fx.left = r.left - base.left; fx.top = top; fx.w = r.width; fx.h = r.height;
+            fx.x = fx.left + Math.min(24, r.width / 2); fx.y = top + r.height / 2;
+            fx.visible = true;
+          } else if (!fx.el || fx.preview) {
+            // Spawn from the live activity spinner when no row is on screen.
+            var ax = state.anchorVisible ? state.anchorX : bw * .32;
+            var ay = state.anchorVisible ? state.anchorY : bh * .7;
+            fx.left = ax - 24; fx.top = ay - 12; fx.w = Math.min(320, bw * .6); fx.h = 24;
+            fx.x = ax; fx.y = ay; fx.visible = true;
+          } else {
+            fx.visible = false;
+          }
+        });
+      }
+      function stepSpawnFx(dt) {
+        for (var i = state.spawnFx.length - 1; i >= 0; i--) {
+          var fx = state.spawnFx[i];
+          fx.t += dt;
+          if (fx.t >= fx.dur || (fx.el && fx.el.isConnected === false && !fx.preview)) state.spawnFx.splice(i, 1);
+        }
+      }
+      function easeOut(u) { return 1 - Math.pow(1 - clamp(u, 0, 1), 3); }
+      function easeInOut(u) { u = clamp(u, 0, 1); return u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; }
+      function spawnColors() {
+        var light = getPalette() === PALETTES.light;
+        return light
+          ? { violet: [98, 86, 214], blue: [45, 105, 214], hi: [176, 164, 250], spark: [190, 112, 32] }
+          : { violet: [168, 152, 255], blue: [112, 172, 255], hi: [232, 226, 255], spark: [255, 204, 128] };
+      }
+      function ringAt(c, x, y, r, width, col, alpha) {
+        if (alpha <= .01 || r <= 0) return;
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.lineWidth = width;
+        c.strokeStyle = rgba(col, alpha);
+        c.stroke();
+      }
+      function drawSpawnSweep(c, fx, u, col) {
+        var p = clamp(u / .55, 0, 1);
+        if (p >= 1 || fx.w <= 0) return;
+        var band = Math.max(60, fx.w * .22);
+        var sx = fx.left - band + (fx.w + band * 2) * easeInOut(p);
+        var a = Math.sin(p * Math.PI) * .2;
+        if (c.createLinearGradient) {
+          var g = c.createLinearGradient(sx - band, 0, sx + band, 0);
+          g.addColorStop(0, rgba(col, 0));
+          g.addColorStop(.5, rgba(col, a));
+          g.addColorStop(1, rgba(col, 0));
+          c.fillStyle = g;
+        } else {
+          c.fillStyle = rgba(col, a);
+        }
+        var x0 = Math.max(fx.left, sx - band), x1 = Math.min(fx.left + fx.w, sx + band);
+        if (x1 > x0) c.fillRect(x0, fx.top, x1 - x0, fx.h);
+      }
+      function spawnArcPoint(fx, s) {
+        var cx = fx.x + (fx.tx - fx.x) * .25, cy = Math.min(fx.y, fx.ty) - Math.max(36, Math.abs(fx.tx - fx.x) * .18);
+        var m = 1 - s;
+        return { x: m * m * fx.x + 2 * m * s * cx + s * s * fx.tx, y: m * m * fx.y + 2 * m * s * cy + s * s * fx.ty };
+      }
+      function drawSpawnArc(c, fx, u, colors) {
+        var p = easeInOut(clamp((u - .1) / .55, 0, 1));
+        if (p <= 0) return;
+        var tail = Math.max(0, p - .34), steps = 14;
+        var fade = u > .72 ? clamp(1 - (u - .72) / .28, 0, 1) : 1;
+        c.lineCap = "round";
+        for (var i = 0; i < steps; i++) {
+          var s0 = tail + (p - tail) * (i / steps), s1 = tail + (p - tail) * ((i + 1) / steps);
+          var a0 = spawnArcPoint(fx, s0), a1 = spawnArcPoint(fx, s1);
+          c.beginPath();
+          c.moveTo(a0.x, a0.y);
+          c.lineTo(a1.x, a1.y);
+          c.lineWidth = .8 + 2.2 * (i / steps);
+          c.strokeStyle = rgba(mixRgb(colors.violet, colors.blue, i / steps), (.15 + .7 * (i / steps)) * fade);
+          c.stroke();
+        }
+        var head = spawnArcPoint(fx, p);
+        if (p < 1) {
+          c.beginPath();
+          c.arc(head.x, head.y, 3.4, 0, Math.PI * 2);
+          c.fillStyle = rgba(colors.hi, .95 * fade);
+          c.fill();
+        } else {
+          var q = clamp((u - .65) / .35, 0, 1);
+          ringAt(c, fx.tx, fx.ty, 4 + 14 * easeOut(q), 1.6 * (1 - q) + .4, colors.blue, (1 - q) * .8);
+        }
+      }
+      function drawSpawnSparks(c, fx, u, colors) {
+        var n = 10 + 2 * Math.min(fx.count, 4);
+        var q = easeOut(u);
+        c.lineCap = "round";
+        for (var i = 0; i < n; i++) {
+          var ang = fx.seed + i * Math.PI * 2 / n;
+          var reach = 10 + 22 * q + (i % 3) * 5 * q;
+          var len = 7 * (1 - u) + 1;
+          var x0 = fx.x + Math.cos(ang) * reach, y0 = fx.y + Math.sin(ang) * reach * .78;
+          c.beginPath();
+          c.moveTo(x0, y0);
+          c.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len * .78);
+          c.lineWidth = 1.7;
+          c.strokeStyle = rgba(i % 2 ? colors.spark : colors.violet, (1 - u) * .95);
+          c.stroke();
+        }
+        if (u < .4) ringAt(c, fx.x, fx.y, 4 + 18 * (u / .4), 2, colors.hi, (1 - u / .4) * .9);
+        if (c.fillText) {
+          c.save();
+          c.font = "700 11px " + MONO_FONT;
+          c.textAlign = "left";
+          c.textBaseline = "middle";
+          c.fillStyle = rgba(colors.violet, clamp(1.4 - u * 1.4, 0, 1));
+          c.fillText("+" + fx.count + " sub", fx.x + 30, fx.y - 6 - 12 * q);
+          c.restore();
+        }
+      }
+      function drawSpawnFx(c) {
+        if (!state.spawnFx.length) return;
+        var colors = spawnColors();
+        state.spawnFx.forEach(function (fx) {
+          if (!fx.visible) return;
+          var u = clamp(fx.t / fx.dur, 0, 1);
+          c.save();
+          if (fx.preset === "a") {
+            var tone = mixRgb(colors.violet, colors.blue, .45);
+            ringAt(c, fx.x, fx.y, 5 + 30 * easeOut(u), 2.2 * (1 - u) + .5, tone, Math.pow(1 - u, 1.6) * .5);
+            ringAt(c, fx.x, fx.y, 3 + 14 * easeOut(u), 1.2, colors.hi, Math.pow(1 - u, 2) * .35);
+          } else if (fx.preset === "c") {
+            drawSpawnSparks(c, fx, u, colors);
+          } else {
+            drawSpawnSweep(c, fx, u, colors.violet);
+            ringAt(c, fx.x, fx.y, 5 + 26 * easeOut(u / .7), 2.4 * (1 - u) + .4, colors.violet, Math.pow(clamp(1 - u / .7, 0, 1), 1.4) * .75);
+            var u2 = clamp((u - .16) / .7, 0, 1);
+            if (u2 > 0) ringAt(c, fx.x, fx.y, 5 + 40 * easeOut(u2), 1.6 * (1 - u2) + .3, colors.blue, Math.pow(1 - u2, 1.6) * .55);
+            drawSpawnArc(c, fx, u, colors);
+          }
+          c.restore();
+        });
+      }
+
       function findLiveRegion() {
         return opts.convlive || (d && d.getElementById("r-convlive")) || null;
       }
@@ -966,6 +1193,7 @@
         var tgtRect = tgt && tgt.el && tgt.el.getBoundingClientRect ? tgt.el.getBoundingClientRect() : null;
 
         measureEntries(baseRect);
+        measureSpawnFx(baseRect);
 
         // Apply canvas backing resize only when dimensions changed.
         if (w > 0 && h > 0 && (state.W !== w || state.H !== h || state.dpr !== dpr)) {
@@ -1134,6 +1362,7 @@
       function stepSim(dt) {
         var pal = getPalette();
         stepEntries(dt, pal);
+        stepSpawnFx(dt);
         if (state.runnerMode === "thinking" || state.runnerMode === "sway") {
           state.runnerT += dt;
           var regKey = state.runnerMode === "thinking" ? "thinking" : "tool";
@@ -1263,6 +1492,7 @@
           if (a.ink.width) paintSweep(ctx, a, a.ink);
           else paintArc(ctx, a, a.ink, state, pal);
         });
+        drawSpawnFx(ctx);
 
         // 3. Active OK/FAIL flights
         for (var fi = 0; fi < state.flights.length; fi++) {
@@ -1653,7 +1883,7 @@
       }
       if (mql && mql.addEventListener) mql.addEventListener("change", handleReducedMotionChange);
 
-      function seedHistory() { syncEntries([convoEl], false); }
+      function seedHistory() { syncEntries([convoEl], false); scanSpawns([convoEl], false, null); }
       if (d && d.addEventListener) d.addEventListener("ws-history-page", seedHistory);
       function destroy() {
         clearStaleTimer();
@@ -1672,7 +1902,12 @@
       }
 
       syncEntries([convoEl], false);
+      scanSpawns([convoEl], false, null);
       return {
+        spawnFX: spawnFX,
+        pulseSpawnBadge: pulseSpawnBadge,
+        spawnBlockReason: spawnBlockReason,
+        lastSpawnFxAt: function () { return spawnFxLastAt; },
         syncEntries: syncEntries,
         observe: observe,
         syncFromDOM: syncFromDOM,
@@ -1703,6 +1938,7 @@
             flights: state.flights.length,
             impacts: state.impacts.length,
             popups: state.popups.slice(),
+            spawnFx: state.spawnFx.map(function (fx) { return fx.preset; }),
             targetX: state.targetX,
             targetY: state.targetY,
             anchorX: state.anchorX,
@@ -1712,6 +1948,232 @@
         },
         destroy: destroy
       };
+    }
+
+    // --- ws/do subagent spawn detection & decoration ---
+    // A ws/do head (li.au-do-group > .au-do-head) owns the sibling
+    // li.au-do-child rows sharing its data-do-id. Spawn children carry
+    // data-sumi="spawn"; their ArgsPreview (pre.au-call-input) is raw input
+    // JSON, possibly cut, or a one-line tool summary.
+    var SPAWN_PRESETS = { a: "Quiet Ink", b: "Signal Flow", c: "Split Inspector" };
+    function spawnPresetOf(p) {
+      var r = typeof document !== "undefined" && document ? document.documentElement : null;
+      p = String(p || (r && r.getAttribute && r.getAttribute("data-wsdp-preset")) || "b").toLowerCase();
+      return SPAWN_PRESETS[p] ? p : "b";
+    }
+    function parseSpawnArgs(tool, text) {
+      var src = String(text || "").trim();
+      var info = { tool: String(tool || "").trim(), playbook: "", label: "", tier: "", count: 1, batch: false };
+      var obj = null;
+      if (src.charAt(0) === "{") {
+        try { obj = JSON.parse(src); } catch (e) { obj = null; }
+      }
+      function pick(k) {
+        if (obj && typeof obj[k] === "string") return obj[k].trim();
+        var m = new RegExp('"' + k + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.){1,160})').exec(src);
+        return m ? m[1].replace(/\\(.)/g, "$1").trim() : "";
+      }
+      info.playbook = pick("playbook");
+      info.label = pick("label");
+      info.tier = pick("tier");
+      if (/batch/i.test(info.tool) || /"agents"\s*:/.test(src)) {
+        info.batch = true;
+        var agents = obj && Array.isArray(obj.agents) ? obj.agents : null;
+        info.count = agents ? Math.max(1, agents.length) : Math.max(1, (src.match(/"prompt"\s*:/g) || []).length);
+        if (agents && agents[0] && typeof agents[0] === "object") {
+          if (!info.playbook && typeof agents[0].playbook === "string") info.playbook = agents[0].playbook;
+          if (!info.tier && typeof agents[0].tier === "string") info.tier = agents[0].tier;
+        }
+      }
+      // A tool-summary preview is plain text (the label or playbook line).
+      if (!obj && src && src.charAt(0) !== "{" && !info.label) info.label = src.slice(0, 80);
+      return info;
+    }
+    function spawnInfoFromRow(row) {
+      var det = row.parentNode;
+      var pre = det && det.querySelector ? det.querySelector("pre.au-call-input") : null;
+      var toolEl = row.querySelector(".au-tool"), pv = row.querySelector(".au-pv");
+      var tool = toolEl ? (toolEl.getAttribute("title") || toolEl.textContent || "") : "";
+      var text = pre ? pre.textContent : pv ? (pv.getAttribute("title") || pv.textContent || "") : "";
+      var info = parseSpawnArgs(tool, text);
+      info.call = row.getAttribute("data-call") || "";
+      info.running = !!(row.classList && row.classList.contains("au-run"));
+      info.failed = !!(row.classList && row.classList.contains("au-fail"));
+      return info;
+    }
+    function cssIdent(s) {
+      return typeof CSS !== "undefined" && CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, "\\$&");
+    }
+    function spawnHeadFor(li) {
+      var id = li.getAttribute("data-do-id"), list = li.parentNode;
+      if (!id) return null;
+      var sel = '.au-do-head[data-do-group="' + cssIdent(id) + '"]';
+      var head = list && list.querySelector ? list.querySelector(sel) : null;
+      if (!head && typeof document !== "undefined" && document && typeof document.getElementById === "function") {
+        var convo = document.getElementById("convo");
+        head = convo ? convo.querySelector(sel) : null;
+      }
+      return head;
+    }
+    function groupSpawnRows(head) {
+      var id = head.getAttribute("data-do-group"), li = head.parentNode, list = li && li.parentNode;
+      if (!id || !list || !list.querySelectorAll) return [];
+      var rows = [];
+      list.querySelectorAll('.au-do-child[data-do-id] summary.au-row[data-sumi="spawn"]').forEach(function (row) {
+        var child = row.closest(".au-do-child");
+        if (child && child.getAttribute("data-do-id") === id) rows.push(row);
+      });
+      return rows;
+    }
+    function spawnEl(d, tag, cls, text, attrs) {
+      var n = d.createElement(tag);
+      n.className = cls;
+      if (text != null) n.textContent = text;
+      if (attrs) Object.keys(attrs).forEach(function (k) { if (attrs[k] != null) n.setAttribute(k, attrs[k]); });
+      return n;
+    }
+    function spawnTitle(info) {
+      return info.label || info.playbook || (info.batch ? "batch" : "agent");
+    }
+    function decorateSpawnGroup(head, infos) {
+      var d = head.ownerDocument, li = head.parentNode;
+      if (!d || !li) return;
+      var total = infos.reduce(function (n, i) { return n + i.count; }, 0);
+      var sig = infos.map(function (i) {
+        return [i.call, i.playbook, i.label, i.tier, i.count, i.running ? 1 : 0, i.failed ? 1 : 0].join("|");
+      }).join(";");
+      var chips = head.querySelector(".d-wsdp-chips");
+      if (li.getAttribute("data-wsdp-sig") === sig && chips) return;
+      li.setAttribute("data-wsdp-spawn", String(total));
+      li.setAttribute("data-wsdp-sig", sig);
+      var content = head.querySelector(".row-content"), tool = head.querySelector(".au-tool");
+      if (!chips && content) {
+        chips = spawnEl(d, "span", "d-wsdp-chips");
+        if (tool && tool.nextSibling) content.insertBefore(chips, tool.nextSibling);
+        else content.appendChild(chips);
+      }
+      if (chips) {
+        chips.textContent = "";
+        chips.appendChild(spawnEl(d, "span", "d-wsdp-sub", "+" + total + " sub", { title: total + " subagent spawn" + (total === 1 ? "" : "s") }));
+        infos.slice(0, 3).forEach(function (i) {
+          if (i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.playbook, { "data-wsdp-kind": "playbook", title: "playbook" }));
+          if (i.label && i.label !== i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.label, { "data-wsdp-kind": "label", title: "label" }));
+        });
+        if (infos.length > 3) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", "+" + (infos.length - 3), { "data-wsdp-kind": "more" }));
+      }
+      var cards = li.querySelector(".d-wsdp-cards");
+      if (!cards) {
+        cards = spawnEl(d, "div", "d-wsdp-cards", null, { "aria-hidden": "true" });
+        li.appendChild(cards);
+      }
+      cards.textContent = "";
+      infos.slice(0, 8).forEach(function (i) {
+        var card = spawnEl(d, "span", "d-wsdp-card", null, { "data-wsdp-state": i.failed ? "fail" : i.running ? "run" : "done" });
+        card.appendChild(spawnEl(d, "span", "d-wsdp-card-dot"));
+        card.appendChild(spawnEl(d, "b", "d-wsdp-card-name", spawnTitle(i)));
+        var meta = [i.label && i.playbook ? i.playbook : "", i.tier, i.count > 1 ? "\u00d7" + i.count : ""].filter(Boolean).join(" \u00b7 ");
+        if (meta) card.appendChild(spawnEl(d, "span", "d-wsdp-card-meta", meta));
+        cards.appendChild(card);
+      });
+    }
+    function decorateSpawnRow(row, info) {
+      if (row.getAttribute("data-wsdp-spawn-row") && row.querySelector(".d-wsdp-rowchip")) return;
+      var d = row.ownerDocument, content = row.querySelector(".row-content"), tool = row.querySelector(".au-tool");
+      if (!d || !content) return;
+      row.setAttribute("data-wsdp-spawn-row", info.batch ? "batch" : "1");
+      var text = [info.playbook || info.label, info.tier, info.batch ? "\u00d7" + info.count : ""].filter(Boolean).join(" \u00b7 ");
+      if (!text) return;
+      var chip = spawnEl(d, "span", "d-wsdp-rowchip", text);
+      if (tool && tool.nextSibling) content.insertBefore(chip, tool.nextSibling);
+      else content.appendChild(chip);
+    }
+    var spawnSeen = new Set();
+    // Decorates every spawning ws/do group under roots. Fresh arrivals of
+    // unseen spawn calls fire one effect per group (at most two per sync).
+    function scanSpawns(roots, fresh, eng) {
+      var heads = new Map(), burst = [];
+      (roots || []).forEach(function (root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('.au-do-child[data-do-id] summary.au-row[data-sumi="spawn"]').forEach(function (row) {
+          var head = spawnHeadFor(row.closest(".au-do-child"));
+          if (head && !heads.has(head)) heads.set(head, true);
+        });
+      });
+      heads.forEach(function (_, head) {
+        var rows = groupSpawnRows(head), infos = [], fresh0 = 0;
+        rows.forEach(function (row) {
+          var info = spawnInfoFromRow(row);
+          infos.push(info);
+          decorateSpawnRow(row, info);
+          if (info.call && !spawnSeen.has(info.call)) {
+            spawnSeen.add(info.call);
+            fresh0 += info.count;
+          }
+        });
+        if (!infos.length) return;
+        decorateSpawnGroup(head, infos);
+        if (fresh && fresh0) burst.push({ li: head.parentNode, count: fresh0 });
+      });
+      if (spawnSeen.size > 2048) {
+        var drop = 512;
+        spawnSeen.forEach(function (k) { if (drop-- > 0) spawnSeen.delete(k); });
+      }
+      if (eng && fresh) burst.slice(-2).forEach(function (b) { eng.spawnFX(b.li, null, { count: b.count }); });
+      return heads.size;
+    }
+    var subLast = { tree: -1, convlive: -1 };
+    function readSubCount(name) {
+      if (typeof document === "undefined" || !document || typeof document.querySelector !== "function") return -1;
+      var el = document.querySelector(name === "tree" ? "#r-tree .ag-source[data-sub]" : "#r-convlive .clive[data-sub]");
+      var n = el ? parseInt(el.getAttribute("data-sub"), 10) : NaN;
+      return isFinite(n) ? n : -1;
+    }
+    function latestLiveSpawnGroup() {
+      var live = typeof document !== "undefined" ? document.getElementById("r-convlive") : null;
+      var g = live ? live.querySelectorAll("li[data-wsdp-spawn]") : [];
+      return g.length ? g[g.length - 1] : null;
+    }
+    // Region hook: entries/convlive scan spawn rows; tree/convlive watch the
+    // direct-subagent count for upward deltas. No name seeds silently.
+    function syncSpawns(eng, name, rows, fresh) {
+      var d = typeof document !== "undefined" ? document : null;
+      if (!d) return;
+      if (!name) {
+        scanSpawns([d.getElementById("convo"), d.getElementById("r-convlive")], false, null);
+        subLast.tree = readSubCount("tree");
+        subLast.convlive = readSubCount("convlive");
+        return;
+      }
+      if (name === "entries") scanSpawns(rows || [], fresh, eng);
+      if (name === "convlive") scanSpawns([d.getElementById("r-convlive")], fresh, eng);
+      if (name !== "tree" && name !== "convlive") return;
+      var n = readSubCount(name), prev = subLast[name];
+      subLast[name] = n;
+      if (!eng || !fresh || prev < 0 || n <= prev) return;
+      var last = eng.lastSpawnFxAt();
+      if (last && Date.now() - last < 1600) return;
+      eng.spawnFX(latestLiveSpawnGroup(), null, { count: n - prev });
+    }
+    function resetSpawns() {
+      spawnSeen.clear();
+      subLast.tree = -1;
+      subLast.convlive = -1;
+    }
+    function latestDoGroup() {
+      var convo = typeof document !== "undefined" ? document.getElementById("convo") : null;
+      if (!convo) return null;
+      var g = convo.querySelectorAll("li.au-do-group[data-wsdp-spawn]");
+      if (!g.length) g = convo.querySelectorAll("li.au-do-group");
+      return g.length ? g[g.length - 1] : null;
+    }
+    // Dev preview: replay the exact spawn effect on the latest ws/do group
+    // (or the live anchor), under the same motion gates as live spawns.
+    function previewSpawnFX(preset) {
+      if (!singleton) return { ok: false, reason: "no-engine", target: "" };
+      var target = latestDoGroup();
+      var n = target ? parseInt(target.getAttribute("data-wsdp-spawn"), 10) || 1 : 1;
+      var ok = singleton.spawnFX(target, preset, { count: n, preview: true });
+      return { ok: ok, reason: ok ? "" : singleton.spawnBlockReason(), target: target ? "group" : "anchor" };
     }
 
     var singleton = null;
@@ -1740,7 +2202,14 @@
       createEngine: createEngine,
       mount: mount,
       unmount: unmount,
-      getInstance: getInstance
+      getInstance: getInstance,
+      SPAWN_PRESETS: SPAWN_PRESETS,
+      spawnPresetOf: spawnPresetOf,
+      parseSpawnArgs: parseSpawnArgs,
+      scanSpawns: scanSpawns,
+      syncSpawns: syncSpawns,
+      resetSpawns: resetSpawns,
+      previewSpawnFX: previewSpawnFX
     };
   })();
 
@@ -1750,6 +2219,7 @@
   if (typeof onSessionReset === "function") onSessionReset(function () {
     convMotionSuspended = true;
     WsConvMotion.unmount();
+    WsConvMotion.resetSpawns();
     convMotionEngine = null;
   });
   if (typeof onSessionBoot === "function") onSessionBoot(function () {
@@ -1774,11 +2244,14 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("convMotion", "convMotionSync") : null;
     try {
       var eng = convMotionInit();
+      var fresh = !(typeof swapping !== "undefined" && swapping);
       if (eng) {
-        eng.syncFromDOM();
-        if (name === "entries") eng.syncEntries(rows || [], !(typeof swapping !== "undefined" && swapping));
-        if (name === "convlive") eng.syncEntries([doc.getElementById("r-convlive")], !(typeof swapping !== "undefined" && swapping));
+        if (name !== "tree") eng.syncFromDOM();
+        if (name === "entries") eng.syncEntries(rows || [], fresh);
+        if (name === "convlive") eng.syncEntries([doc.getElementById("r-convlive")], fresh);
       }
+      // Spawn decoration does not depend on the engine; only the FX does.
+      if (!convMotionSuspended) WsConvMotion.syncSpawns(eng, name, rows, fresh);
     } finally {
       if (jTok) WsJank.end(jTok);
     }

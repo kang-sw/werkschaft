@@ -502,11 +502,14 @@
     if (win.tab === "raw") {
       res = auRenderRawTab(ev, opts);
     } else {
-      res = auRenderBodyContent(ev, win.tab, opts);
+      // ws/do calls get the inspector view; it declines (null) under search,
+      // truncation, redaction or unparsable bodies.
+      res = (typeof WsDoInspect !== "undefined" && WsDoInspect.render(ev, win.tab, win)) || auRenderBodyContent(ev, win.tab, opts);
     }
     panel.innerHTML = res.html;
     win.matchCount = res.matchCount;
     win.currentPlain = res.plainText || "";
+    if (res.wsdo) WsDoInspect.bind(panel, win, res);
 
     if (scntEl) {
       var scntErr = win.search && spans.error ? spans.error : "";

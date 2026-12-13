@@ -1408,3 +1408,134 @@
       reconcile: auReconcileRows
     };
   }
+
+// --- DEV-ONLY ws/do preview switcher (prototype; strip this block, the
+// .d-wsdp-dev* CSS, and :root[data-wsdp-preset] once a preset is chosen) ---
+var WsDoPreviewDev = (function () {
+  var KEY = "ws.wsdoPreview.preset", OPEN_KEY = "ws.wsdoPreview.open";
+  var PRESETS = [["a", "A", "Quiet Ink"], ["b", "B", "Signal Flow"], ["c", "C", "Split Inspector"]];
+  function store(k, v) {
+    try {
+      if (v === undefined) return window.sessionStorage.getItem(k);
+      window.sessionStorage.setItem(k, v);
+    } catch (e) { /* storage unavailable */ }
+    return null;
+  }
+  function current() {
+    var p = String(store(KEY) || "b").toLowerCase();
+    return p === "a" || p === "c" ? p : "b";
+  }
+  function apply(p) {
+    document.documentElement.setAttribute("data-wsdp-preset", p);
+    store(KEY, p);
+    var root = document.querySelector(".d-wsdp-dev");
+    if (root) root.querySelectorAll("[data-wsdp-preset-btn]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-wsdp-preset-btn") === p ? "true" : "false");
+    });
+    // Re-render open audit windows so preset-dependent inspector state resets.
+    if (window.WsAudit && typeof window.WsAudit.windows === "function") {
+      window.WsAudit.windows().forEach(function (w) { try { window.WsAudit.renderWindow(w); } catch (e) { /* stale window */ } });
+    }
+  }
+  function note(text) {
+    var n = document.querySelector(".d-wsdp-dev-note");
+    if (n) n.textContent = text || "";
+  }
+  var SAMPLE_CODE = [
+    "// Fan out two reviewers, then summarize their verdicts.",
+    "const brief = ws.blob(\"BRIEF\");",
+    "const diff = ws.blob('DIFF');",
+    "const kids = [];",
+    "for (const tier of [\"code-review-correctness:large\", \"code-review-fit:large\"]) {",
+    "  kids.push(ws.agent.spawn_playbook({",
+    "    playbook: tier.split(\":\")[0],",
+    "    prompt: `${brief}\\n\\n${diff}`,",
+    "    label: \"review-\" + kids.length,",
+    "    authority: \"read-only\",",
+    "  }));",
+    "}",
+    "/* Notes for the lead */",
+    "ws.agenda.set({ key: \"review\", value: { agents: kids.length, at: Date.now() } });",
+    "return { spawned: kids.map(k => k.address), notes: ws.blob(\"NOTES\").length };"
+  ].join("\n");
+  var SAMPLE_BLOBS = {
+    BRIEF: "Review the ws/do preview prototype.\nFocus: spawn FX gating, inspector fallbacks.\nReturn: findings with file:line.",
+    DIFF: "--- a/dashboard-conv-motion.js\n+++ b/dashboard-conv-motion.js\n@@ -1743 +2205,8 @@\n-      getInstance: getInstance\n+      getInstance: getInstance,\n+      previewSpawnFX: previewSpawnFX",
+    NOTES: "{\n  \"owner\": \"lead\",\n  \"due\": \"today\"\n}"
+  };
+  var SAMPLE_OUT = JSON.stringify({ spawned: ["id:sample-review-0", "id:sample-review-1"], notes: 39 }) +
+    "\n\n--- trace (3 calls, 184ms) ---" +
+    "\nL6 agent.spawn_playbook ok (88ms) code-review-correctness · review-0" +
+    "\nL6 agent.spawn_playbook ok (81ms) code-review-fit · review-1" +
+    "\nL14 agenda.set ok (15ms) review";
+  function openSample() {
+    var A = window.WsAudit;
+    if (!A) { note("audit unavailable"); return; }
+    var convo = document.getElementById("convo");
+    var heads = convo ? convo.querySelectorAll(".au-do-head[data-do-parent]") : [];
+    var head = heads.length ? heads[heads.length - 1] : null;
+    if (head) {
+      A.openCall(head.getAttribute("data-do-parent"), head);
+      note("latest ws/do");
+      return;
+    }
+    A.openInline({
+      kind: "tool_call", subkind: "do", title: "ws/do", tab: "in",
+      in: JSON.stringify({ code: SAMPLE_CODE, blobs: SAMPLE_BLOBS, trace: true }, null, 2),
+      out: SAMPLE_OUT
+    });
+    note("synthetic sample");
+  }
+  function replay() {
+    var M = window.WsConvMotion;
+    var r = M && typeof M.previewSpawnFX === "function" ? M.previewSpawnFX(current()) : { ok: false, reason: "no-engine" };
+    note(r.ok ? "FX → " + r.target : "blocked: " + (r.reason || "unknown"));
+  }
+  function el(tag, cls, text, attrs) {
+    var n = document.createElement(tag);
+    n.className = cls;
+    if (text != null) n.textContent = text;
+    if (attrs) Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    return n;
+  }
+  function mount() {
+    if (!document.body || document.querySelector(".d-wsdp-dev")) return;
+    var open = store(OPEN_KEY) !== "0";
+    var root = el("div", "d-wsdp-dev", null, { role: "toolbar", "aria-label": "ws/do preview presets", "data-wsdp-open": open ? "1" : "0" });
+    var tag = el("button", "d-wsdp-dev-btn d-wsdp-dev-tag", "ws/do 시안", { type: "button", "aria-expanded": open ? "true" : "false", title: "Dev-only ws/do preview (sessionStorage)" });
+    var body = el("div", "d-wsdp-dev-body");
+    PRESETS.forEach(function (p) {
+      body.appendChild(el("button", "d-wsdp-dev-btn", p[1] + " · " + p[2], { type: "button", "data-wsdp-preset-btn": p[0], "aria-pressed": "false", title: "Preset " + p[1] + ": " + p[2] }));
+    });
+    body.appendChild(el("span", "d-wsdp-dev-sep", null, { "aria-hidden": "true" }));
+    body.appendChild(el("button", "d-wsdp-dev-btn", "▶ Spawn FX", { type: "button", "data-wsdp-act": "fx", title: "Replay the spawn effect on the latest ws/do group" }));
+    body.appendChild(el("button", "d-wsdp-dev-btn", "Sample ws/do Audit", { type: "button", "data-wsdp-act": "sample", title: "Open the latest ws/do call, or a synthetic sample" }));
+    body.appendChild(el("span", "d-wsdp-dev-note", null, { "aria-live": "polite" }));
+    root.appendChild(tag);
+    root.appendChild(body);
+    root.addEventListener("click", function (e) {
+      var t = e.target && e.target.closest ? e.target.closest("button") : null;
+      if (!t) return;
+      if (t === tag) {
+        var next = root.getAttribute("data-wsdp-open") === "1" ? "0" : "1";
+        root.setAttribute("data-wsdp-open", next);
+        tag.setAttribute("aria-expanded", next === "1" ? "true" : "false");
+        store(OPEN_KEY, next);
+        return;
+      }
+      var p = t.getAttribute("data-wsdp-preset-btn");
+      if (p) { apply(p); replay(); return; }
+      var act = t.getAttribute("data-wsdp-act");
+      if (act === "fx") replay();
+      else if (act === "sample") openSample();
+    });
+    document.body.appendChild(root);
+    apply(current());
+  }
+  if (typeof document !== "undefined" && document && document.documentElement && typeof document.documentElement.setAttribute === "function") {
+    document.documentElement.setAttribute("data-wsdp-preset", current());
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, { once: true });
+    else mount();
+  }
+  return { apply: apply, current: current, openSample: openSample, replay: replay };
+})();
