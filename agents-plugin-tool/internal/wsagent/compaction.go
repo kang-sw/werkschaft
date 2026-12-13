@@ -77,6 +77,11 @@ type PendingCompaction struct {
 	RotatedAfterSends *uint64 `json:"rotated_after_sends,omitempty"`
 	Stage             string  `json:"stage,omitempty"`
 	AfterSeq          uint64  `json:"after_seq,omitempty"`
+	// Hint is the queued/retired request's compactor hint, already scrubbed of
+	// a hidden-target caller's key at accept time. Additive and omitempty: a
+	// hint-less record keeps the pre-hint JSON shape byte-identical, and an
+	// older daemon drops it on rewrite (restart then renders no <hint>).
+	Hint string `json:"hint,omitempty"`
 }
 
 func clonePendingCompaction(pc *PendingCompaction) *PendingCompaction {
@@ -115,6 +120,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			forceRotate: true,
 			rotate:      true,
 			triggerPath: retiredSummaryTriggerPath,
+			hint:        pc.Hint,
 		}
 		if pc.Origin != "" {
 			c.compactOrigin = pc.Origin
@@ -131,6 +137,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			internal:    pc.ResumeInternal,
 			auto:        pc.Origin == wslive.TriggerAuto,
 			triggerPath: triggerPath,
+			hint:        pc.Hint,
 		}
 		if pc.Origin != "" {
 			c.compactOrigin = pc.Origin
@@ -201,6 +208,12 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 	if !hasRestore && stage == compactStageCompleted && note == "" {
 		note = c.compactionFallbackRestoreNote()
 	}
+	// Only a queued record rebuilds a request on restart; it carries the
+	// still-pending request's hint.
+	hint := ""
+	if stage == compactStageQueued && c.compactPending != nil {
+		hint = c.compactPending.hint
+	}
 	c.update(func(rec *Record) {
 		sends := rec.Sends
 		rec.PendingCompaction = &PendingCompaction{
@@ -212,7 +225,25 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 			RotatedAfterSends: &sends,
 			Stage:             stage,
 			AfterSeq:          afterSeq,
+			Hint:              hint,
 		}
+	})
+}
+
+// persistPendingCompactionHint rewrites an existing queued or retired record
+// with the pending request's appended hint so it also survives a restart.
+func (c *conv) persistPendingCompactionHint(hint string) {
+	pc := c.rec.PendingCompaction
+	if pc == nil || (pc.Stage != compactStageQueued && pc.Stage != compactStageRetired) || pc.Hint == hint {
+		return
+	}
+	c.update(func(rec *Record) {
+		if rec.PendingCompaction == nil {
+			return
+		}
+		cp := clonePendingCompaction(rec.PendingCompaction)
+		cp.Hint = hint
+		rec.PendingCompaction = cp
 	})
 }
 
@@ -355,6 +386,15 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 	if dest != own && !r.compactDescendant(own.record(), dest.record()) {
 		return CompactResult{"error", "target is not this session's descendant"}
 	}
+	if strings.TrimSpace(hint) == "" {
+		hint = ""
+	} else if dest != own {
+		// Accept-time caller scrub (2882): before the hint is attached,
+		// appended or persisted, mask the hidden-target caller's key. A
+		// restart or a multi-caller append renders without knowing who sent
+		// it; render time still scrubs the compacted session's own key.
+		hint = wscompact.Scrub(hint, callerKey)
+	}
 	again := dest == own
 	if resume != nil {
 		again = *resume
@@ -366,18 +406,20 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			out = CompactResult{"unsupported", why}
 			return
 		}
-		if dest.proc == nil {
-			out = CompactResult{"error", "compaction requires a running harness"}
-			return
-		}
 		if lead != nil {
 			if dest != own || !(dest.rec.Lead || dest.workerAcceptsCompactionSummary()) {
 				out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
 				return
 			}
 		}
+		// An active compaction answers before the holder check: a retire-first
+		// rotation has no holder while its summarizer runs.
 		if dest.compactPending != nil || dest.compacting || dest.compactCommand {
-			out = CompactResult{"queued", "compaction already pending" + dest.compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "compaction already pending" + dest.coalesceCompactHint(hint) + dest.compactQueuedGuidance(dest == own)}
+			return
+		}
+		if dest.proc == nil {
+			out = CompactResult{"error", "compaction requires a running harness"}
 			return
 		}
 		if dest == own {
@@ -401,14 +443,19 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			lead:        lead,
 			hint:        hint,
 		}
+		hintNote := ""
+		if hint != "" && !dest.compactHintReaches(req) {
+			// Native harness /compact takes no hint (2881): drop it and say so.
+			req.hint, hintNote = "", compactHintNotAppliedNative
+		}
 		dest.compactPending, dest.compactCutResume = req, false
 		dest.armCompactBoundary(req.selfQueued)
 		dest.publishCompaction(false)
 		usesRotation := forceRotate || dest.wsManagedCompaction()
 		if usesRotation {
-			out = CompactResult{"queued", "ws-managed compaction queued" + dest.compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "ws-managed compaction queued" + hintNote + dest.compactQueuedGuidance(dest == own)}
 		} else {
-			out = CompactResult{"queued", "native compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "native compaction waits for the idle boundary" + hintNote + dest.compactQueuedGuidance(dest == own)}
 		}
 		dest.kick()
 		if req.err != nil {
@@ -418,6 +465,49 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 		}
 	})
 	return out
+}
+
+// Not-applied hint notes (2872)/(2881). They extend an existing "queued"
+// reason; the compaction itself is never cancelled or restarted.
+const (
+	compactHintNotAppliedNative   = "; the hint was not applied because native harness compaction takes no hint"
+	compactHintNotAppliedCaptured = "; the hint was not applied because the running compaction already captured its inputs"
+	compactHintAppended           = "; the hint was added to the pending compaction"
+)
+
+// compactHintReaches reports whether req's hint reaches a compactor: a
+// ws-managed rotation or the in-process durable (Werk) compactor. A native
+// harness /compact command carries none.
+func (c *conv) compactHintReaches(req *compactRequest) bool {
+	return c.wsManagedCompaction() || c.r.durableProcess(c.rec.Backend) || req != nil && (req.rotate || req.forceRotate)
+}
+
+// coalesceCompactHint folds a hinted call into an already pending compaction
+// (2872) and returns the reason suffix. Capture point: compactIdle dequeuing
+// compactPending (compactPending = nil, compactCommand = true) on the
+// conversation loop; evidence capture and every summarizer prompt read the
+// dequeued request after that. Both this append and that dequeue run on the
+// loop, so a request still in compactPending has not been captured: its hint
+// is appended in arrival order, blank-line separated, and an existing queued
+// or retired record is rewritten. Afterwards the hint is reported unapplied.
+func (c *conv) coalesceCompactHint(hint string) string {
+	if hint == "" {
+		return ""
+	}
+	req := c.compactPending
+	if req == nil {
+		return compactHintNotAppliedCaptured
+	}
+	if !c.compactHintReaches(req) {
+		return compactHintNotAppliedNative
+	}
+	if req.hint == "" {
+		req.hint = hint
+	} else {
+		req.hint += "\n\n" + hint
+	}
+	c.persistPendingCompactionHint(req.hint)
+	return compactHintAppended
 }
 
 // retiresFirst reports a compaction (pooled-summary) rotation whose holder is
@@ -431,7 +521,7 @@ func (c *conv) retiresFirst(req *compactRequest) bool {
 // retireBeforeSummary ends the old holder once rotation evidence is captured
 // and persists the retired handoff so a daemon restart mid-summary completes
 // the rotation rather than resuming the retired session.
-func (c *conv) retireBeforeSummary() error {
+func (c *conv) retireBeforeSummary(hint string) error {
 	// One record write carries both the cleared holder and the retired
 	// handoff, so a crash never sees a holderless record without it.
 	deferred := c.deferRecordPersist
@@ -447,7 +537,7 @@ func (c *conv) retireBeforeSummary() error {
 	}
 	resume, internal, origin := c.compactResume, c.compactResume && c.compactResumeInternal, c.compactOrigin
 	c.update(func(rec *Record) {
-		rec.PendingCompaction = &PendingCompaction{Resume: resume, ResumeInternal: internal, Origin: origin, Stage: compactStageRetired}
+		rec.PendingCompaction = &PendingCompaction{Resume: resume, ResumeInternal: internal, Origin: origin, Stage: compactStageRetired, Hint: hint}
 	})
 	return nil
 }
@@ -1072,7 +1162,7 @@ func (c *conv) compactIdle() bool {
 			_, _, hasDelta = c.ringPostCutState()
 		}
 		if req.lead == nil && req.auto && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
-			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta {
+			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta && req.hint == "" {
 			c.compactPending = nil
 			c.compactCommand = false
 			c.publishCompaction(false)

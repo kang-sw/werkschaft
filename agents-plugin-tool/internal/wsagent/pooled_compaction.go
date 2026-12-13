@@ -478,7 +478,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	// inbox stay set across retire -> summarize -> respawn.
 	retired := c.retiresFirst(req)
 	if retired {
-		if err := c.retireBeforeSummary(); err != nil {
+		if err := c.retireBeforeSummary(req.hint); err != nil {
 			return err
 		}
 	}
