@@ -833,3 +833,55 @@ func TestRemovedLegacyTokenOpsReturnNotFound(t *testing.T) {
 		t.Fatalf("token transcript = %d %s, want retained pi.transcript handler", code, body)
 	}
 }
+
+// TestWorkerWithSiblingsHoldsInterimOnFirstChildReport verifies Bug B1 on a
+// non-collection worker with sibling Child A and Child B: when Child A reports
+// while Child B is still running, Turn 1's interim c.heldRes is NOT published
+// prematurely, while single-child policy (2892) still holds when only the
+// final child reports with no other holds remaining.
+func TestWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
+	t.Parallel()
+	h, got := agentHarness(t, nil)
+	w, wp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
+	childA, gpA := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "task A", Tier: "small", Authority: "read-only"})
+	_, gpB := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "task B", Tier: "small", Authority: "read-only"})
+
+	// Turn 1 settles while Child A and Child B are both open -> held, not published.
+	wp.reply("waiting on A and B")
+	eventually(t, "the worker idle with held Turn 1", func() bool { return h.state(w).Status == StatusIdle })
+	noLeadReport(t, got, "both sibling children open")
+
+	// Child A finishes while Child B is still running: Turn 2 wakes with Child A's
+	// report, and Turn 1's interim result must NOT be published prematurely.
+	gpA.reply("child A done")
+	turn2 := wp.nextSent(t)
+	if !strings.Contains(turn2, "[subagent id:"+childA) || !strings.Contains(turn2, "child A done") {
+		t.Fatalf("Turn 2 prompt = %q, want child A report", turn2)
+	}
+	noLeadReport(t, got, "sibling Child B still open when Child A reports")
+	var heldAfterTurn2 bool
+	h.runner.conv(w).do(func() { heldAfterTurn2 = h.runner.conv(w).heldRes != nil })
+	if heldAfterTurn2 {
+		t.Fatal("Turn 1 heldRes remained set after Turn 2 superseded it")
+	}
+
+	// Turn 2 settles while Child B is still open -> held.
+	wp.reply("after A, waiting on B")
+	eventually(t, "the worker idle with held Turn 2", func() bool { return h.state(w).Status == StatusIdle })
+	noLeadReport(t, got, "Child B still open")
+
+	// Child B is the sole remaining child: when it finishes and opens Turn 3 with
+	// no open siblings or shell/compaction holds left, Turn 2 is published per
+	// single-child policy (2892), and Turn 1's interim was never published.
+	gpB.reply("child B done")
+	turn3 := wp.nextSent(t)
+	if !strings.Contains(turn3, "child B done") {
+		t.Fatalf("Turn 3 prompt = %q, want child B report", turn3)
+	}
+	wp.reply("final")
+	eventually(t, "worker reports published", func() bool { return len(got.lead()) == 2 })
+	if got.lead()[0].Result.Message != "after A, waiting on B" || got.lead()[1].Result.Message != "final" {
+		t.Fatalf("lead reports = [%q, %q], want [\"after A, waiting on B\", \"final\"]",
+			got.lead()[0].Result.Message, got.lead()[1].Result.Message)
+	}
+}

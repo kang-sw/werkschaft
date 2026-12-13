@@ -416,7 +416,9 @@ func (r *Runner) AdmitCompletion(id string, gen uint64, eventID, text string) (C
 			c.mu.Unlock()
 			return CompletionDuplicate, nil
 		}
-		if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Parts: []string{text}, Steer: true, EventID: eventID}, r.opts.Now()); err != nil {
+		entry := wsinbox.Entry{Parts: []string{text}, Steer: true, EventID: eventID}
+		name, _, err := wsinbox.Send(c.inbox, entry, r.opts.Now())
+		if err != nil {
 			c.mu.Unlock()
 			return 0, err
 		}
@@ -428,6 +430,13 @@ func (r *Runner) AdmitCompletion(id string, gen uint64, eventID, text string) (C
 		c.rec.AcceptedEvents = append([]string(nil), accepted...)
 		c.sends++
 		c.held++
+		if _, isExec := entry.ExecNotice(); isExec {
+			c.heldExec++
+			if c.heldKinds == nil {
+				c.heldKinds = make(map[string]heldKind)
+			}
+			c.heldKinds[name] = heldKind{message: true, exec: true}
+		}
 		c.rec.Sends = c.sends
 		c.syncStateLocked()
 		c.cancelModelWaitBackoffForInput()

@@ -97,7 +97,7 @@ func (c *conv) drainUnconfirmedInbox(steer bool, take func(wsinbox.Entry) bool) 
 	}
 	c.mu.Lock()
 	c.trackInboxRecordsLocked(records)
-	c.held = max(0, c.held-len(records))
+	c.consumeHeldRecordsLocked(records)
 	c.mu.Unlock()
 	return records, covered
 }

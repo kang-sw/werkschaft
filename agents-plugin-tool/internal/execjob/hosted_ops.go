@@ -80,8 +80,8 @@ func (h *Hosted) stop(j *hostedJob, cause stopCause) error {
 		defer h.finishScriptCleanup(h.endLocked(j))
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
-		h.runningChanged()
 		h.save(j, row, rev)
+		h.runningChanged()
 		if holder != "" {
 			return h.finishStopAttempt(j, a, errors.Join(h.retireHolder(j, holder), h.fenceStoppedLockHUD(j)))
 		}
@@ -192,9 +192,10 @@ func (h *Hosted) stopHolderOf(j *hostedJob) error {
 	defer h.finishScriptCleanup(h.endLocked(j))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.runningChanged()
-	h.save(j, row, rev)
 	h.deliver(j)
+	h.noticeStopped(j)
+	h.save(j, row, rev)
+	h.runningChanged()
 	return nil
 }
 

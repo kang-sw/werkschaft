@@ -78,6 +78,7 @@ type conv struct {
 	lastErr   string
 	closed    bool
 	held      int // inbox messages, maintained at inbox changes/drains under mu
+	heldExec  int // exec completion notices in c.inbox, maintained alongside held under mu
 	hidden    bool
 	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
 	// entering its select loop (before any kick, inbox, or mail is admitted),
@@ -203,8 +204,8 @@ type conv struct {
 	commands        []wslive.SlashCommand
 	offeredCommands []wslive.SlashCommand // under mu; roster command inheritance never reads the live writer
 	// heldKinds memoizes refreshHeld's reads under mu: held entry name ->
-	// whether it is a message (not an interrupt entry).
-	heldKinds map[string]bool
+	// message and exec-notice classification.
+	heldKinds map[string]heldKind
 
 	// Compaction state is loop-owned, never persisted per observation.
 	compactPending                                   *compactRequest

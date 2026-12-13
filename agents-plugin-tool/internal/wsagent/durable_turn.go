@@ -95,7 +95,9 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 	}
 	held := c.heldRes
 	continuingCollection := c.continuingCollectionTurn()
-	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && (reports || settleHeld) && !c.ownsLiveExec() && !(continuingCollection && c.holdsReport())
+	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && (reports || settleHeld) &&
+		!c.ownsLiveExec() && !(continuingCollection && c.holdsReport()) &&
+		!c.hasOpenReportChild() && !c.shellHoldsReport() && !c.compactHoldsReport()
 	if publishedHeld {
 		err = c.publishWith(*c.heldRes, true, stage)
 	} else {
