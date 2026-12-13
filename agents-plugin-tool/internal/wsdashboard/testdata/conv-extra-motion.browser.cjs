@@ -72,11 +72,11 @@ async function countNonTransparentPixels(frame) {
     }
     await closeSettings();
 
-    // Trigger OK flight + exact +340 popup and hover .activity to reveal inline mute button
+    // Trigger OK anchor pulse and hover .activity to reveal inline mute button
     await frame.evaluate(() => {
       const eng = window.WsConvMotion && window.WsConvMotion.getInstance();
       if (!eng) throw new Error('WsConvMotion instance missing');
-      eng.launchFlight('exec', 'ok', 340);
+      eng.pulseAnchor('ok');
       eng.relayout();
     });
     await frame.hover('#r-convlive .clive .activity');
@@ -91,10 +91,10 @@ async function countNonTransparentPixels(frame) {
       await page.screenshot({ path: path.join(shotDir, 'dark-ok-impact-popup.png') });
     }
 
-    // Trigger FAIL flight + +180 popup
+    // Trigger FAIL anchor pulse
     await frame.evaluate(() => {
       const eng = window.WsConvMotion.getInstance();
-      eng.launchFlight('git', 'fail', 180);
+      eng.pulseAnchor('fail');
       eng.relayout();
     });
     await page.waitForTimeout(520);
@@ -177,7 +177,7 @@ async function countNonTransparentPixels(frame) {
     await page.waitForTimeout(160);
     await frame.evaluate(() => {
       const eng = window.WsConvMotion.getInstance();
-      eng.launchFlight('tickets', 'ok', 280);
+      eng.pulseAnchor('ok');
       eng.relayout();
     });
     await page.waitForTimeout(420);

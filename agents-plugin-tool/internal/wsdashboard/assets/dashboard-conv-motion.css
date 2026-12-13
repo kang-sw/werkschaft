@@ -148,8 +148,7 @@
   background: color-mix(in srgb, var(--wb-primary) 34%, transparent);
 }
 
-/* Subtle arrival highlight / micro-shake on [data-conv-turn-tokens]. */
-.d-turn-tok.d-motion-tok-flash,
+/* Subtle arrival highlight on a tool row's own token/duration badge. */
 .au-call-details .au-row .au-tok.d-motion-tok-flash,
 .au-do-child .au-tok.d-motion-tok-flash {
   color: var(--wb-ok);
@@ -157,24 +156,11 @@
   border-radius: 5px;
   transition: background .38s ease, color .38s ease;
 }
-.d-turn-tok.d-motion-tok-shake {
-  color: var(--wb-fail);
-  background: color-mix(in srgb, var(--wb-fail) 14%, transparent);
-  border-radius: 5px;
-  animation: d-motion-shake .36s ease-out;
-}
-@keyframes d-motion-shake {
-  0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-2px); }
-  45% { transform: translateX(2px); }
-  70% { transform: translateX(-1px); }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .dgrid .convo-shell > .d-conv-motion-overlay,
   .d-conv-motion-canvas { display: none !important; }
   .clive .activity .d-motion-mute { display: none !important; }
-  .d-turn-tok.d-motion-tok-shake { animation: none; }
 }
 
 :root[data-extra-motion="off"] .d-conv-motion-canvas { display: none; }
