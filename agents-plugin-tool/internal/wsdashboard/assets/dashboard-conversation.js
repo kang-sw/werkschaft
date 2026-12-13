@@ -733,3 +733,190 @@
     }
   }
 
+  /* === TEMP STYLE PREVIEW SWITCHER START === */
+  (function initTempConvStylePreviewSwitcher() {
+    if (typeof document === "undefined" || !document || !document.documentElement) return;
+    var rootEl = document.documentElement;
+    if (rootEl.getAttribute("data-compact") === "1" || rootEl.hasAttribute("data-shell")) return;
+    if (typeof document.getElementById !== "function" || typeof document.createElement !== "function") return;
+    var STORAGE_KEY = "ws_temp_conv_style_preset";
+    var COLLAPSE_KEY = "ws_temp_conv_style_collapsed";
+    var PRESETS = [
+      {
+        id: "baseline",
+        pill: "0. 현재",
+        title: "0. 현재 (1차 정리본)",
+        swatch: "#647ba3",
+        desc: "현재 적용된 Sumi 슬레이트 블루 톤과 기본 말풍선·wb 카드 스타일입니다."
+      },
+      {
+        id: "card-tonal",
+        pill: "A. 카드 톤",
+        title: "A. 카드 톤 일체형",
+        swatch: "#7aa2ff",
+        desc: "오른쪽 화이트보드 카드와 동일한 중립 Material 표면·라디우스·헤더 톤으로 통일합니다."
+      },
+      {
+        id: "soft-editorial",
+        pill: "B. 문서·카드",
+        title: "B. 부드러운 문서·카드 절충형",
+        swatch: "#e0a36c",
+        desc: "어시스턴트 응답을 박스 없는 부드러운 문서 흐름으로 풀어주고 사용자·wb 카드만 차분히 구분합니다."
+      },
+      {
+        id: "quiet-dense",
+        pill: "C. 고밀도",
+        title: "C. 미니멀 고밀도 스트림형",
+        swatch: "#6cc39a",
+        desc: "여백과 장식을 줄인 고밀도 워크스페이스 스트림으로 빽빽한 화이트보드 토픽과 밀도를 맞춥니다."
+      },
+      {
+        id: "structured-cards",
+        pill: "D. 말풍선·카드",
+        title: "D. 정돈된 말풍선·카드 대비형",
+        swatch: "#967af7",
+        desc: "사용자·리드·wb 카드를 보더리스 Material 톤 단계로 또렷하게 구분해 턴 스캔성을 높입니다."
+      }
+    ];
+    function findPreset(id) {
+      for (var i = 0; i < PRESETS.length; i++) {
+        if (PRESETS[i].id === id) return PRESETS[i];
+      }
+      return PRESETS[0];
+    }
+    function readStorage(key) {
+      try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch (_) { return null; }
+    }
+    function writeStorage(key, val) {
+      try { if (window.localStorage) window.localStorage.setItem(key, val); } catch (_) {}
+    }
+    function applyPresetAttr(id) {
+      var preset = findPreset(id);
+      rootEl.setAttribute("data-conv-style-preset", preset.id);
+      var shellEl = document.getElementById("convo-shell");
+      if (shellEl && shellEl.setAttribute) shellEl.setAttribute("data-conv-style-preset", preset.id);
+      var convoEl = document.getElementById("convo");
+      if (convoEl && convoEl.setAttribute) convoEl.setAttribute("data-conv-style-preset", preset.id);
+      return preset;
+    }
+
+    // Apply saved preset immediately (defaults to "baseline" when unset).
+    var initialPreset = applyPresetAttr(readStorage(STORAGE_KEY) || "baseline");
+
+    var convGal = document.getElementById("conv-gal");
+    var convViewport = document.getElementById("conv-viewport");
+    var convoNode = document.getElementById("convo");
+    if (!convGal && !convoNode) return;
+    if (document.getElementById("d-style-preview")) return;
+
+    var panel = document.createElement("aside");
+    panel.id = "d-style-preview";
+    panel.className = "d-style-preview";
+    panel.setAttribute("aria-label", "스타일 시안 비교 (임시)");
+
+    var head = document.createElement("div");
+    head.className = "d-sp-head";
+
+    var dot = document.createElement("span");
+    dot.className = "d-sp-dot";
+    dot.setAttribute("aria-hidden", "true");
+
+    var title = document.createElement("span");
+    title.className = "d-sp-title";
+    title.textContent = "스타일 시안 비교 (임시)";
+
+    var activeLbl = document.createElement("span");
+    activeLbl.className = "d-sp-active-lbl";
+
+    var toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "d-sp-toggle";
+
+    head.appendChild(dot);
+    head.appendChild(title);
+    head.appendChild(activeLbl);
+    head.appendChild(toggleBtn);
+
+    var pills = document.createElement("div");
+    pills.className = "d-sp-pills";
+    pills.setAttribute("role", "group");
+    pills.setAttribute("aria-label", "대화창 스타일 시안");
+
+    var buttons = [];
+    for (var i = 0; i < PRESETS.length; i++) {
+      (function (p) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "d-sp-btn";
+        btn.setAttribute("data-preset", p.id);
+        btn.setAttribute("title", p.title + " — " + p.desc);
+        var sw = document.createElement("span");
+        sw.className = "d-sp-btn-swatch";
+        sw.setAttribute("aria-hidden", "true");
+        if (sw.style && sw.style.setProperty) sw.style.setProperty("--d-sp-swatch", p.swatch);
+        var lbl = document.createElement("span");
+        lbl.textContent = p.pill;
+        btn.appendChild(sw);
+        btn.appendChild(lbl);
+        btn.addEventListener("click", function () {
+          writeStorage(STORAGE_KEY, p.id);
+          syncUI(p.id, isCollapsed());
+        });
+        pills.appendChild(btn);
+        buttons.push(btn);
+      })(PRESETS[i]);
+    }
+
+    var desc = document.createElement("p");
+    desc.className = "d-sp-desc";
+
+    panel.appendChild(head);
+    panel.appendChild(pills);
+    panel.appendChild(desc);
+
+    function isCollapsed() {
+      return panel.getAttribute("data-collapsed") === "1";
+    }
+    function syncUI(presetId, collapsed) {
+      var active = applyPresetAttr(presetId);
+      if (dot.style && dot.style.setProperty) dot.style.setProperty("--d-sp-swatch", active.swatch);
+      activeLbl.textContent = "시안: " + active.title;
+      desc.textContent = active.title + " — " + active.desc;
+      for (var j = 0; j < buttons.length; j++) {
+        buttons[j].setAttribute("aria-pressed", buttons[j].getAttribute("data-preset") === active.id ? "true" : "false");
+      }
+      if (collapsed) {
+        panel.setAttribute("data-collapsed", "1");
+        toggleBtn.setAttribute("aria-expanded", "false");
+        toggleBtn.textContent = "시안 선택";
+      } else {
+        panel.removeAttribute("data-collapsed");
+        toggleBtn.setAttribute("aria-expanded", "true");
+        toggleBtn.textContent = "접기";
+      }
+    }
+
+    toggleBtn.addEventListener("click", function () {
+      var next = !isCollapsed();
+      writeStorage(COLLAPSE_KEY, next ? "1" : "0");
+      syncUI(readStorage(STORAGE_KEY) || "baseline", next);
+    });
+
+    if (convGal && convViewport && convViewport.parentNode === convGal) {
+      convGal.insertBefore(panel, convViewport);
+    } else if (convoNode && convoNode.parentNode) {
+      convoNode.parentNode.insertBefore(panel, convoNode);
+    }
+
+    syncUI(initialPreset.id, readStorage(COLLAPSE_KEY) === "1");
+
+    if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+      window.addEventListener("storage", function (ev) {
+        if (!ev || ev.key === null || ev.key === STORAGE_KEY || ev.key === COLLAPSE_KEY) {
+          syncUI(readStorage(STORAGE_KEY) || "baseline", readStorage(COLLAPSE_KEY) === "1");
+        }
+      });
+    }
+  })();
+  /* === TEMP STYLE PREVIEW SWITCHER END === */
+
