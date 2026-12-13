@@ -380,6 +380,9 @@
     "261213-feat-chat-panel-per-call-ring-and-chronological-stream": {
       "registered_at": "2026-12-12T22:46:46Z"
     },
+    "261213-feat-holder-daemon-lock-scope-and-socket-split": {
+      "registered_at": "2026-12-13T02:33:27Z"
+    },
     "261213-feat-session-record-cache-revalidation-and-sweep-stat-dedup": {
       "registered_at": "2026-12-13T00:37:36Z",
       "lease": {
