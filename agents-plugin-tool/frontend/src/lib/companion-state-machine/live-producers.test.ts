@@ -414,3 +414,35 @@ test("scroll samples coalesce per target, retain event time, and cancel on frame
   stop();
   assert.equal(scheduler.jobs.size, 0);
 });
+
+test("hidden scrollend resets without geometry or stale velocity, including hide before flush", () => {
+  for (const hideBeforeEnd of [true, false]) {
+    const doc = new FakeDoc();
+    const scheduler = new FakeScheduler();
+    const win = Object.assign(new FakeEmitter(), { wsLayoutScheduler: scheduler });
+    let at = 100, top = 10, reads = 0;
+    const velocities: unknown[] = [];
+    const target = { get scrollTop() { assert.equal(doc.hidden, false); reads++; return top; } };
+    const stop = bindLiveProducers({stateMachine: {reportMetadata(p) {
+      const ui = p.ui as Record<string, unknown>;
+      if (ui && !ui.silent && "scrollVelocity" in ui) velocities.push(ui.scrollVelocity);
+    }}}, null, {document: doc as unknown as Document, window: win as unknown as Window, now: () => at});
+    doc.dispatch("scroll", {target}); scheduler.flush();
+    at = 150; top = 90;
+    doc.dispatch("scroll", {target}); scheduler.flush();
+    assert.deepEqual(velocities, [40]);
+    at = 200; top = 170;
+    doc.dispatch("scroll", {target});
+    if (hideBeforeEnd) doc.hidden = true;
+    doc.dispatch("scrollend", {target});
+    doc.hidden = true;
+    scheduler.flush();
+    assert.deepEqual(velocities, [40, 0]);
+    assert.equal(reads, 2);
+    doc.hidden = false;
+    at = 250;
+    doc.dispatch("scroll", {target}); scheduler.flush();
+    assert.deepEqual(velocities, [40, 0], "resume establishes a fresh baseline");
+    stop();
+  }
+});

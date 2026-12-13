@@ -238,9 +238,17 @@ export function bindLiveProducers(
   }
 
   function onScroll(ev: Event, ownerDoc: Document | null | undefined, ended = false): void {
-    if (disposed || doc?.hidden || ownerDoc?.hidden) return;
+    if (disposed) return;
     const target = scrollTargetOf(ev, ownerDoc);
     if (!target) return;
+    if (doc?.hidden || ownerDoc?.hidden) {
+      if (ended) {
+        pendingScroll.delete(target);
+        scrollState.delete(target);
+        reportMeta({ ui: { scrollVelocity: 0 } });
+      }
+      return;
+    }
     const scheduler = ownerDoc === doc ? shellScheduler : frameScheduler;
     if (!scheduler) return;
     const at = now();
@@ -256,8 +264,14 @@ export function bindLiveProducers(
     }
     const owner = scrollOwner + (ownerDoc === doc ? "-shell" : "-frame");
     scheduler.readPhase(() => {
+      if (pendingScroll.get(target) !== sample) return;
       pendingScroll.delete(target);
-      if (disposed || doc?.hidden || ownerDoc?.hidden) return;
+      if (disposed) return;
+      if (doc?.hidden || ownerDoc?.hidden) {
+        scrollState.delete(target);
+        if (sample.endAt !== undefined) reportMeta({ ui: { scrollVelocity: 0 } });
+        return;
+      }
       const rawTop = target.scrollTop;
       const top = typeof rawTop === "number" && Number.isFinite(rawTop) ? rawTop : 0;
       const prev = scrollState.get(target);
