@@ -9,11 +9,13 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"golang.org/x/sys/windows"
 )
 
 func configureCommand(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+	wsexec.HideWindow(cmd)
+	cmd.SysProcAttr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP
 }
 
 // openErrorMeansAlive reports whether an OpenProcess error indicates the

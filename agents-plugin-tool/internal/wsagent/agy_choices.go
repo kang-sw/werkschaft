@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 func (b AgyBackend) sessionChoices() ([]ModelChoice, []string) {
@@ -83,7 +85,7 @@ func parseAgyModels(out []byte) []ModelChoice {
 // runListing runs a harness's model listing and returns its stdout; a test
 // replaces it with a fixture.
 var runListing = func(ctx context.Context, command string, args []string, env []string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, command, args...)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, command, args...))
 	cmd.Env = env
 	// A grandchild that inherited stdout (a Windows launcher shim's) must
 	// not hold the listing, and Support's choicesMu, past ctx's timeout.

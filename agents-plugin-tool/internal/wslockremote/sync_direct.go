@@ -10,6 +10,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 type directRsyncDriver struct{}
@@ -160,7 +162,7 @@ func (directRsyncDriver) Push(ctx context.Context, p SyncPlan) error {
 			sourceArg, destDir = "./"+dir, path.Dir(dir)
 		}
 		args = append(args, "-s", "--", sourceArg, p.Profile.Host+":"+path.Join(p.RemoteWorkdir, destDir)+"/")
-		cmd := exec.CommandContext(ctx, p.LocalRsync, args...)
+		cmd := wsexec.HideWindow(exec.CommandContext(ctx, p.LocalRsync, args...))
 		cmd.Env = p.Env
 		cmd.WaitDelay = time.Second
 		cmd.Dir = root

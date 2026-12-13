@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -227,6 +228,7 @@ func startStreamProcess(cmd *exec.Cmd, mapper lineMapper, proto lineProtocol) (*
 
 // startExec starts cmd as the daemon's own child of p.
 func (p *streamProcess) startExec(cmd *exec.Cmd) error {
+	wsexec.HideWindow(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err

@@ -83,10 +83,10 @@ func Command(env []string, name string, args ...string) *exec.Cmd {
 // CommandContext is Command bounded by ctx, as exec.CommandContext is.
 func CommandContext(ctx context.Context, env []string, name string, args ...string) *exec.Cmd {
 	if env == nil && name != "git" {
-		cmd := exec.CommandContext(ctx, name, args...)
+		cmd := HideWindow(exec.CommandContext(ctx, name, args...))
 		if runtime.GOOS == "windows" && errors.Is(cmd.Err, exec.ErrNotFound) && !errors.Is(cmd.Err, exec.ErrDot) {
 			if path, err := LookPath(name, nil); err == nil {
-				return exec.CommandContext(ctx, path, args...)
+				return HideWindow(exec.CommandContext(ctx, path, args...))
 			}
 		}
 		return cmd
@@ -99,12 +99,12 @@ func CommandContext(ctx context.Context, env []string, name string, args ...stri
 		path, err = LookPath(name, env)
 	}
 	if err != nil {
-		cmd := exec.CommandContext(ctx, name, args...)
+		cmd := HideWindow(exec.CommandContext(ctx, name, args...))
 		cmd.Err = err
 		cmd.Env = env
 		return cmd
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := HideWindow(exec.CommandContext(ctx, path, args...))
 	cmd.Env = env
 	return cmd
 }

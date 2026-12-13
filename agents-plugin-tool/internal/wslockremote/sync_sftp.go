@@ -315,7 +315,7 @@ func sftpPut(ctx context.Context, p SyncPlan, program, source, target string) (s
 	}
 	transfer, cancel := context.WithTimeout(ctx, transferBudget(p))
 	defer cancel()
-	cmd := exec.CommandContext(transfer, program, sftpArgs(p)...)
+	cmd := wsexec.HideWindow(exec.CommandContext(transfer, program, sftpArgs(p)...))
 	cmd.Env = p.Env
 	cmd.Dir = p.LocalRoot
 	// A terminated client can leave SSH holding the diagnostic pipes. Bound

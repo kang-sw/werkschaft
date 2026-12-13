@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 const Env = "WS_MCP_HOLDER_PYTHON"
@@ -216,7 +218,7 @@ func probePythonUncached(path string, prefixArgs []string) (bool, error) {
 	args := append(append([]string(nil), prefixArgs...), "-c", "import sys; print(sys.version_info[0]); print(sys.version_info[1])")
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, args...).Output()
+	out, err := wsexec.HideWindow(exec.CommandContext(ctx, path, args...)).Output()
 	if ctx.Err() != nil {
 		return false, fmt.Errorf("Python version probe timed out after %s: %w", probeTimeout, ctx.Err())
 	}

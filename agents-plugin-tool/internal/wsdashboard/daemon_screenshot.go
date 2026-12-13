@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 const (
@@ -471,7 +473,7 @@ func (d *Daemon) tryPlaywrightRouteRender(ctx context.Context, sessionID, tabID,
 	renderCtx, cancel := context.WithTimeout(ctx, d.screenshotRenderTimeout())
 	defer cancel()
 
-	cmd := exec.CommandContext(renderCtx, "node", "-e", tierBRenderScript)
+	cmd := wsexec.HideWindow(exec.CommandContext(renderCtx, "node", "-e", tierBRenderScript))
 	cmd.Stdin = bytes.NewReader(cfgBytes)
 	cmd.WaitDelay = 3 * time.Second
 	if _, err := cmd.CombinedOutput(); err != nil {
