@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +30,19 @@ func manualRefreshFixture(t *testing.T, mode string) (*Support, *codexProbeTestS
 	t.Setenv(envCodexProbeFake, "1")
 	t.Setenv(envCodexProbeAddr, srv.addr)
 	t.Setenv(envCodexProbeMode, mode)
+	// hostedChoicesSupport stubs lookPath to a nonexistent /usr/local/bin
+	// path. On Windows harnessCommandFor resolves even an absolute command
+	// through lookPath (PATHEXT and .cmd shims), and the probe then requires
+	// the resolved file to exist, so the fake binary must resolve to itself.
+	fake := fakeCodexCommand(t)
+	setLookPath(t, func(name string) (string, error) {
+		if name == fake {
+			return fake, nil
+		}
+		return "/usr/local/bin/" + filepath.Base(name), nil
+	})
 	reg := s.opts.Runner.opts.Backends[BackendCodex]
-	reg.Backend = CodexBackend{Command: fakeCodexCommand(t), ResolveCodexHome: func() string { return home }}
+	reg.Backend = CodexBackend{Command: fake, ResolveCodexHome: func() string { return home }}
 	s.opts.Runner.opts.Backends[BackendCodex] = reg
 	return s, srv
 }
@@ -97,9 +109,15 @@ func TestSupportManualRefreshCoalesces(t *testing.T) {
 	gate := srv.holdNext("gate_models")
 	released := false
 	defer func() {
-		if !released {
-			close(gate)
+		if released {
+			return
 		}
+		// The server's cleanup closes gates still queued; withdraw this one
+		// first so a failure before the event arrives closes it only once.
+		srv.mu.Lock()
+		srv.gates["gate_models"] = slices.DeleteFunc(srv.gates["gate_models"], func(ch chan struct{}) bool { return ch == gate })
+		srv.mu.Unlock()
+		close(gate)
 	}()
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- postModelRefresh(s) }()
