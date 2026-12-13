@@ -19,6 +19,10 @@ type RingOptions struct {
 	IdleTTL                time.Duration
 	RetainedBytes          int64
 	Now                    func() time.Time
+	Cold                   ColdOutputStore
+	QueueBytes             int64
+	Logf                   func(string, ...any)
+	Hydrate                func(string) (ColdHydration, error)
 }
 
 type coldState uint8
@@ -34,6 +38,7 @@ type lruNode struct {
 	prev, next *lruNode
 	at         int64
 	chunk      *outChunk
+	job        *JobOutput
 	linked     bool
 }
 
@@ -48,23 +53,19 @@ type outChunk struct {
 	cold          coldState
 	putGeneration uint64
 	preview       bool
-}
-
-// ringSpill is a lock-local notification seam. Implementations must not do
-// I/O or call Hosted while rings.mu is held.
-type ringSpill interface {
-	onSealLocked(*outChunk)
-	onDropLocked(*outChunk)
+	detached      bool
 }
 
 // OutputRings owns the RAM LRU. It never calls back into Hosted; the lock
 // order remains Hosted.mu -> OutputRings.mu.
 type OutputRings struct {
-	mu          sync.Mutex
-	opts        RingOptions
-	used        int64
-	front, back *lruNode
-	spill       ringSpill
+	mu                   sync.Mutex
+	opts                 RingOptions
+	used                 int64
+	front, back          *lruNode
+	writer               *outputSpill
+	jobs                 map[string]*JobOutput
+	degraded, coldClosed bool
 }
 
 func NewOutputRings(opts RingOptions) *OutputRings {
@@ -89,24 +90,35 @@ func NewOutputRings(opts RingOptions) *OutputRings {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &OutputRings{opts: opts}
+	r := &OutputRings{opts: opts, jobs: make(map[string]*JobOutput)}
+	if opts.QueueBytes <= 0 {
+		r.opts.QueueBytes = coldQueueBytes
+	}
+	if opts.Cold != nil {
+		r.writer = newOutputSpill(opts.Cold, r.opts.QueueBytes)
+	}
+	return r
 }
 
 type JobOutput struct {
-	rings               *OutputRings
-	written, lines      [streamCount]int64
-	head                []*outChunk
-	roll                []*outChunk
-	rollHead, rollCount int
-	open                *outChunk
-	preview             [streamCount][]byte
-	previewEnd          [streamCount]int64
-	previewChunk        *outChunk
-	released            bool
+	rings                          *OutputRings
+	id                             string
+	terminal, hydrated, lateLogged bool
+	lateUntil                      int64
+	node                           lruNode
+	nodeBytes                      int64
+	written, lines                 [streamCount]int64
+	head                           []*outChunk
+	roll                           []*outChunk
+	rollHead, rollCount            int
+	open                           *outChunk
+	preview                        [streamCount][]byte
+	previewEnd                     [streamCount]int64
+	previewChunk                   *outChunk
+	released                       bool
 }
 
-func (r *OutputRings) NewJob() *JobOutput { return &JobOutput{rings: r} }
-func (r *OutputRings) Used() int64        { r.mu.Lock(); defer r.mu.Unlock(); r.sweepLocked(); return r.used }
+func (r *OutputRings) Used() int64 { r.mu.Lock(); defer r.mu.Unlock(); r.sweepLocked(); return r.used }
 func (r *OutputRings) unlink(n *lruNode) {
 	if !n.linked {
 		return
@@ -124,10 +136,20 @@ func (r *OutputRings) unlink(n *lruNode) {
 	n.prev, n.next, n.linked = nil, nil, false
 }
 func (r *OutputRings) touch(c *outChunk) {
-	n := &c.node
+	if c.detached || c.residentBytes == 0 {
+		return
+	}
+	c.node.at = r.opts.Now().UnixMilli()
+	if !c.preview && r.healthyLocked() && (c.cold == coldQueued || (!c.sealed && !c.job.terminal)) {
+		r.unlink(&c.node)
+		return
+	}
+	c.node.chunk = c
+	r.linkFront(&c.node)
+}
+func (r *OutputRings) linkFront(n *lruNode) {
 	r.unlink(n)
 	n.at = r.opts.Now().UnixMilli()
-	n.chunk = c
 	n.linked = true
 	n.next = r.front
 	if r.front != nil {
@@ -143,13 +165,13 @@ func (r *OutputRings) sweepLocked() {
 	}
 	cutoff := r.opts.Now().Add(-r.opts.IdleTTL).UnixMilli()
 	for r.back != nil && r.back.at < cutoff {
-		r.evictChunkLocked(r.back.chunk)
+		r.evictNodeLocked(r.back)
 	}
 }
 func (r *OutputRings) Sweep() { r.mu.Lock(); defer r.mu.Unlock(); r.sweepLocked() }
 func (r *OutputRings) enforceLocked() {
 	for r.opts.RAMBytes > 0 && r.used > r.opts.RAMBytes && r.back != nil {
-		r.evictChunkLocked(r.back.chunk)
+		r.evictNodeLocked(r.back)
 	}
 }
 func (r *OutputRings) onSealLocked(c *outChunk) {
@@ -157,20 +179,26 @@ func (r *OutputRings) onSealLocked(c *outChunk) {
 		return
 	}
 	c.sealed = true
-	if r.spill != nil {
-		r.spill.onSealLocked(c)
-	}
+	r.onSealColdLocked(c)
 }
 func (r *OutputRings) onDropLocked(c *outChunk) {
-	if r.spill != nil {
-		r.spill.onDropLocked(c)
+	if c.preview {
+		return
 	}
+	key := c.meta.ChunkKey
+	r.coldOpLocked(func(s ColdOutputStore) error { return s.DeleteChunk(key) })
 }
 func (r *OutputRings) Seal(j *JobOutput) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sweepLocked()
+	j.terminal = true
 	r.onSealLocked(j.open)
+	if j.open != nil {
+		r.touch(j.open)
+	}
+	r.touchJobLocked(j)
+	r.enforceLocked()
 }
 
 // evictChunkLocked centralizes payload eviction. A committed cold descriptor
@@ -189,6 +217,7 @@ func (r *OutputRings) evictChunkLocked(c *outChunk) {
 	if c.cold == coldCommitted {
 		return
 	}
+	c.detached = true
 	if j.open == c {
 		j.open = nil
 	}
@@ -206,14 +235,35 @@ func (r *OutputRings) dropLocked(c *outChunk) {
 	c.cold = coldNone
 	r.evictChunkLocked(c)
 }
+
+// slotChunkLocked finds the current slot without scanning either ring.
+func (r *OutputRings) slotChunkLocked(j *JobOutput, slot int64) *outChunk {
+	start := slot * r.opts.ChunkBytes
+	if c := j.open; c != nil && c.meta.Start == start {
+		return c
+	}
+	if slot < int64(len(j.head)) {
+		return j.head[slot]
+	}
+	if j.rollCount > 0 {
+		c := j.roll[(j.rollHead+j.rollCount-1)%len(j.roll)]
+		if c != nil && c.meta.Start == start {
+			return c
+		}
+	}
+	return nil
+}
 func (r *OutputRings) chunkLocked(j *JobOutput) *outChunk {
 	slot := j.written[StreamCombined] / r.opts.ChunkBytes
-	if c := j.open; c != nil && c.meta.Start == slot*r.opts.ChunkBytes {
+	if c := r.slotChunkLocked(j, slot); c != nil {
+		j.open = c
 		c.sealed = false
+		j.terminal = false
+		r.unlinkJobLocked(j)
 		return c
 	}
 	r.onSealLocked(j.open)
-	c := &outChunk{job: j, meta: ChunkMeta{ChunkKey: ChunkKey{Start: slot * r.opts.ChunkBytes}, First: j.written, End: j.written, LineStart: j.lines, PinnedHead: slot < int64(r.opts.HeadChunks)}}
+	c := &outChunk{job: j, meta: ChunkMeta{ChunkKey: ChunkKey{Job: j.id, Start: slot * r.opts.ChunkBytes}, First: j.written, End: j.written, LineStart: j.lines, PinnedHead: slot < int64(r.opts.HeadChunks)}}
 	if c.meta.PinnedHead {
 		if j.head == nil {
 			j.head = make([]*outChunk, r.opts.HeadChunks)
@@ -275,6 +325,15 @@ func (r *OutputRings) AppendAt(j *JobOutput, s Stream, data []byte, own, combine
 	if j.released {
 		return
 	}
+	// Holder replay may start below committed-through. Trim both timelines.
+	if skip := j.written[0] - combined; skip > 0 {
+		if skip >= int64(len(data)) {
+			return
+		}
+		data = data[skip:]
+		own += skip
+		combined += skip
+	}
 	next := [streamCount]int64{combined, combined - own, combined - own}
 	next[s] = own
 	r.advanceLocked(j, next)
@@ -289,13 +348,15 @@ func (r *OutputRings) AdvanceTo(j *JobOutput, stdout, stderr, combined int64) {
 	}
 }
 func (r *OutputRings) appendLocked(j *JobOutput, s Stream, data []byte) {
+	j.terminal = false
+	r.unlinkJobLocked(j)
 	// Count every newline before discard, including the middle of a huge write.
 	// Slot-level rotation bounds residency without ever discarding pinned head.
 	finalSlot := (j.written[0] + int64(len(data)) - 1) / r.opts.ChunkBytes
 	for len(data) > 0 {
 		slot := j.written[0] / r.opts.ChunkBytes
 		n := min(int64(len(data)), r.opts.ChunkBytes-j.written[0]%r.opts.ChunkBytes)
-		if slot >= int64(r.opts.HeadChunks) && slot <= finalSlot-int64(r.opts.TailChunks) {
+		if r.writer == nil && slot >= int64(r.opts.HeadChunks) && slot <= finalSlot-int64(r.opts.TailChunks) {
 			r.onSealLocked(j.open)
 			j.open = nil
 			b := data[:n]
@@ -304,6 +365,24 @@ func (r *OutputRings) appendLocked(j *JobOutput, s Stream, data []byte) {
 			j.lines[s] += lines
 			j.written[0] += n
 			j.written[s] += n
+			data = data[n:]
+			continue
+		}
+		// A sealed, nonresident partial slot must never be replaced by a
+		// front-holed upsert. Late bytes count but remain a reported hole.
+		if c := r.slotChunkLocked(j, slot); (c != nil && len(c.records) == 0 && c.cold == coldCommitted) || (c == nil && j.written[0] < j.lateUntil) {
+			b := data[:n]
+			lines := int64(bytes.Count(b, newline))
+			j.lines[0] += lines
+			j.lines[s] += lines
+			j.written[0] += n
+			j.written[s] += n
+			if !j.lateLogged {
+				j.lateLogged = true
+				if r.opts.Logf != nil {
+					r.opts.Logf("late output for nonresident chunk of job %s", j.id)
+				}
+			}
 			data = data[n:]
 			continue
 		}
@@ -365,6 +444,10 @@ func (r *OutputRings) Release(j *JobOutput) {
 	defer r.mu.Unlock()
 	r.sweepLocked()
 	r.clearLocked(j)
+	r.unlinkJobLocked(j)
+	if r.jobs[j.id] == j {
+		delete(r.jobs, j.id)
+	}
 	j.released = true
 }
 func (r *OutputRings) Restore(j *JobOutput, written [3]int64, stdoutTail, stderrTail, combinedTail []byte) {

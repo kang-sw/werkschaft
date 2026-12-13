@@ -16,7 +16,7 @@ func TestHolderGoneDurableRetriesFailedTerminalWrite(t *testing.T) {
 	store := newMemHostedStore()
 	holder := "gc-0123456789abcdef0123456789abcdef-1"
 	row := HostedJobRow{ID: "job", HolderID: holder, State: HostedExited}
-	j := &hostedJob{row: row, out: NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: 1048576, IdleTTL: -1}).NewJob()}
+	j := &hostedJob{row: row, out: NewOutputRings(RingOptions{ChunkBytes: 131072, HeadChunks: 64, TailChunks: 192, RAMBytes: 1048576, IdleTTL: -1}).NewJob("")}
 	h := &Hosted{opts: HostedOptions{Store: store, Log: io.Discard, MaxResidentBytes: HostedMaxResidentBytes, MaxHistoryJobs: HostedMaxHistoryJobs, MinOwnerRetained: HostedMinOwnerRetained}, jobs: map[string]*hostedJob{"job": j}, byHolder: map[string]*hostedJob{holder: j}, rings: j.out.rings}
 	h.initHUD()
 	h.hudTouchLocked(j)

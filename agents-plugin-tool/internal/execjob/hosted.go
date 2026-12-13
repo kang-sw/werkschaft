@@ -294,7 +294,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 		return nil, fmt.Errorf("load hosted exec jobs: %w", err)
 	}
 	for _, row := range rows {
-		j := &hostedJob{row: row, out: h.rings.NewJob(), done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal()}
+		j := &hostedJob{row: row, out: h.rings.NewJob(row.ID), done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal()}
 		if row.Terminal() {
 			h.rings.Restore(j.out, row.Written, row.Tails[StreamStdout], row.Tails[StreamStderr], row.Tails[StreamCombined])
 			close(j.done)

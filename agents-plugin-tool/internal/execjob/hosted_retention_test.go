@@ -11,7 +11,7 @@ import (
 // scheduling is involved in the retention policy.
 func admitRetentionJob(t *testing.T, h *Hosted, owner, id string, ended, started int64, finish bool) {
 	t.Helper()
-	j := &hostedJob{row: HostedJobRow{ID: id, Owner: owner, State: HostedRunning, StartedAt: started}, out: h.rings.NewJob(), done: make(chan struct{})}
+	j := &hostedJob{row: HostedJobRow{ID: id, Owner: owner, State: HostedRunning, StartedAt: started}, out: h.rings.NewJob(""), done: make(chan struct{})}
 	if err := h.admit(j); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestHostedRetentionByteBudget(t *testing.T) {
 		for i := 0; i < HostedMaxJobs; i++ {
 			admitRetentionJob(t, fx.h, "owner", fmt.Sprint(i), 0, 1, false)
 		}
-		j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "owner", State: HostedRunning}, out: fx.h.rings.NewJob()}
+		j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "owner", State: HostedRunning}, out: fx.h.rings.NewJob("")}
 		defer fx.h.rings.Release(j.out)
 		if err := fx.h.admit(j); err == nil {
 			t.Fatal("admitted over active cap")
@@ -212,7 +212,7 @@ func TestHostedRetentionByteBudget(t *testing.T) {
 
 func TestHostedRetentionAccounting(t *testing.T) {
 	fx := newHostedFixture(t, time.Second)
-	j := &hostedJob{row: HostedJobRow{ID: "job", State: HostedExited}, out: fx.h.rings.NewJob()}
+	j := &hostedJob{row: HostedJobRow{ID: "job", State: HostedExited}, out: fx.h.rings.NewJob("")}
 	defer fx.h.rings.Release(j.out)
 	empty := fx.h.residentBytesLocked(j)
 	if empty < 2048 {
@@ -311,7 +311,7 @@ func TestHostedRetentionProtectedHistoryBackpressure(t *testing.T) {
 				admitRetentionJob(t, fx.h, id, id, 1, 1, true)
 				fx.h.jobs[id].holderPinned = guarded
 			}
-			j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "other", State: HostedRunning}, out: fx.h.rings.NewJob()}
+			j := &hostedJob{row: HostedJobRow{ID: "overflow", Owner: "other", State: HostedRunning}, out: fx.h.rings.NewJob("")}
 			defer fx.h.rings.Release(j.out)
 			err := fx.h.admit(j)
 			if guarded {

@@ -44,7 +44,7 @@ func TestHostedHUDPublicationWithoutProofSink(t *testing.T) {
 func hudPublicationUntrackedActive(h *Hosted) *hostedJob {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	j := &hostedJob{row: HostedJobRow{ID: "independent", Owner: "lead", State: HostedRunning, LockDomain: "independent-domain", LockLane: "build"}, out: h.rings.NewJob(), done: make(chan struct{})}
+	j := &hostedJob{row: HostedJobRow{ID: "independent", Owner: "lead", State: HostedRunning, LockDomain: "independent-domain", LockLane: "build"}, out: h.rings.NewJob(""), done: make(chan struct{})}
 	h.jobs[j.row.ID] = j
 	h.hudTouchLocked(j)
 	return j

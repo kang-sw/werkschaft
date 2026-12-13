@@ -12,7 +12,7 @@ func chunkTestRings() *OutputRings {
 }
 func TestOutputRingsHeadTailRuns(t *testing.T) {
 	r := chunkTestRings()
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("a\nb\nc\nd\ne\nf\ng\nh\n"))
 	if got := j.Read(StreamStdout, 0, 100); string(got.Data) != "a\nb\n" || got.End != 4 || got.Evicted != 0 || got.Below {
 		t.Fatalf("head: %+v", got)
@@ -52,7 +52,7 @@ func TestOutputRingsHeadTailRuns(t *testing.T) {
 }
 func TestOutputRingsCircularRollStable(t *testing.T) {
 	r := chunkTestRings()
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("012345678"))
 	cell := &j.roll[0]
 	capacity := cap(j.roll)
@@ -74,7 +74,7 @@ func TestOutputRingsCircularRollStable(t *testing.T) {
 }
 func TestOutputRingsGapPreservesRuns(t *testing.T) {
 	r := NewOutputRings(RingOptions{ChunkBytes: 32, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1})
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("a\n"))
 	r.AppendAt(j, StreamStdout, []byte("b\n"), 10, 10)
 	if got := j.Read(StreamStdout, 0, 100); string(got.Data) != "a\n" || got.End != 2 {
@@ -93,7 +93,7 @@ func TestOutputRingsGapPreservesRuns(t *testing.T) {
 }
 func TestOutputRingsSilentStreamContiguousAcrossMiddle(t *testing.T) {
 	r := chunkTestRings()
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("head"))
 	r.Append(j, StreamStderr, []byte("middle!!"))
 	r.Append(j, StreamStdout, []byte("tail"))
@@ -106,14 +106,14 @@ func TestOutputRingsSilentStreamContiguousAcrossMiddle(t *testing.T) {
 }
 func TestOutputRingsUTF8AcrossSlotsAndGap(t *testing.T) {
 	r := chunkTestRings()
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("ab€z"))
 	a := j.ReadSegments(0, 4, false)
 	b := j.ReadSegments(a.End, 100, false)
 	if flatten(a.Segments) != "ab" || flatten(b.Segments) != "€z" {
 		t.Fatalf("rune slots: %+v %+v", a, b)
 	}
-	k := r.NewJob()
+	k := r.NewJob("")
 	r.Append(k, StreamStdout, []byte{'a', 'b', 0xe2, 0x82})
 	r.AppendAt(k, StreamStdout, []byte("tail"), 12, 12)
 	gap := k.ReadSegments(0, 100, true)
@@ -126,7 +126,7 @@ func TestOutputRingsUTF8AcrossSlotsAndGap(t *testing.T) {
 }
 func TestOutputRingsLRUReadPromotion(t *testing.T) {
 	r := NewOutputRings(RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: 8, IdleTTL: -1})
-	a, b, c := r.NewJob(), r.NewJob(), r.NewJob()
+	a, b, c := r.NewJob(""), r.NewJob(""), r.NewJob("")
 	r.Append(a, StreamStdout, []byte("aaaa"))
 	r.Append(b, StreamStdout, []byte("bbbb"))
 	a.Read(StreamStdout, 0, 1)
@@ -144,7 +144,7 @@ func TestOutputRingsLRUReadPromotion(t *testing.T) {
 func TestOutputRingsIdleClockAndReopen(t *testing.T) {
 	now := time.Unix(100, 0)
 	r := NewOutputRings(RingOptions{ChunkBytes: 8, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: time.Hour, Now: func() time.Time { return now }})
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("ab"))
 	r.Seal(j)
 	c := j.open
@@ -173,7 +173,7 @@ func TestOutputRingsIdleClockAndReopen(t *testing.T) {
 
 func TestOutputRingsSnapshotSurvivesAppendAndRelease(t *testing.T) {
 	r := NewOutputRings(RingOptions{ChunkBytes: 128, HeadChunks: 1, TailChunks: 1, RAMBytes: -1, IdleTTL: -1})
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte("before"))
 	p := j.plan(StreamStdout, 0, false)
 	r.Append(j, StreamStdout, []byte("after"))
@@ -185,7 +185,7 @@ func TestOutputRingsSnapshotSurvivesAppendAndRelease(t *testing.T) {
 
 func TestOutputRingsReadPromotesOnlyAccessedChunk(t *testing.T) {
 	r := NewOutputRings(RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: 12, IdleTTL: -1})
-	j, k := r.NewJob(), r.NewJob()
+	j, k := r.NewJob(""), r.NewJob("")
 	r.Append(j, StreamStdout, []byte("aaaabbbb"))
 	r.Append(k, StreamStdout, []byte("cccc"))
 	j.Read(StreamStdout, 0, 1)

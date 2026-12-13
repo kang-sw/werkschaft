@@ -68,14 +68,14 @@ func TestHostedRetentionOwnerHeapOrder(t *testing.T) {
 			for owner, count := range []int{3, 9, 17, 25, 40} {
 				for i := 0; i < count; i++ {
 					id := fmt.Sprintf("%d-%02d", owner, i)
-					j := &hostedJob{row: HostedJobRow{ID: id, Owner: fmt.Sprint(owner), State: HostedExited, EndedAt: int64(i % 7), StartedAt: int64((i*3 + owner) % 5)}, out: fx.h.rings.NewJob()}
+					j := &hostedJob{row: HostedJobRow{ID: id, Owner: fmt.Sprint(owner), State: HostedExited, EndedAt: int64(i % 7), StartedAt: int64((i*3 + owner) % 5)}, out: fx.h.rings.NewJob("")}
 					if i == 0 {
 						j.row.Notice = NoticePending
 					}
 					fx.h.jobs[id] = j
 				}
 			}
-			fx.h.jobs["running"] = &hostedJob{row: HostedJobRow{ID: "running", Owner: "0", State: HostedRunning}, out: fx.h.rings.NewJob()}
+			fx.h.jobs["running"] = &hostedJob{row: HostedJobRow{ID: "running", Owner: "0", State: HostedRunning}, out: fx.h.rings.NewJob("")}
 			if mode == "count" {
 				fx.h.opts.MaxHistoryJobs = 8
 			}

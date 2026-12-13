@@ -56,7 +56,8 @@ type readPlan struct {
 
 // runsLocked builds descriptors only. Payload assembly and scans happen
 // after unlocking; B2 can resolve nonresident chunk parts there as well.
-func (j *JobOutput) runsLocked(s Stream) []outputRun {
+func (j *JobOutput) runsLocked(s Stream) []outputRun { return j.runsWithRecordsLocked(s, nil) }
+func (j *JobOutput) runsWithRecordsLocked(s Stream, records map[*outChunk][]ChunkRecord) []outputRun {
 	var parts []readPart
 	if b := j.preview[s]; len(b) > 0 {
 		parts = append(parts, readPart{start: j.previewEnd[s] - int64(len(b)), data: b, stream: StreamCombined, chunk: j.previewChunk})
@@ -66,7 +67,11 @@ func (j *JobOutput) runsLocked(s Stream) []outputRun {
 			return
 		}
 		lines := c.meta.LineStart[s]
-		for _, rec := range c.records {
+		recs := c.records
+		if records != nil {
+			recs = records[c]
+		}
+		for _, rec := range recs {
 			if s != StreamCombined && rec.Stream != s {
 				continue
 			}
@@ -150,6 +155,12 @@ func (j *JobOutput) plan(s Stream, offset int64, tail bool) readPlan {
 }
 
 func (j *JobOutput) planRange(s Stream, offset int64, tail bool, limit int64) readPlan {
+	if j.rings.opts.Cold != nil || j.rings.opts.Hydrate != nil {
+		return j.coldPlan(s, offset, tail, limit)
+	}
+	return j.residentPlanRange(s, offset, tail, limit)
+}
+func (j *JobOutput) residentPlanRange(s Stream, offset int64, tail bool, limit int64) readPlan {
 	r := j.rings
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -164,6 +175,7 @@ func (j *JobOutput) planRange(s Stream, offset int64, tail bool, limit int64) re
 		}
 	}
 	j.touchRunLocked(p.run, from, to)
+	r.touchJobLocked(j)
 	return p
 }
 func (j *JobOutput) Evicted(s Stream) int64 {
@@ -172,15 +184,21 @@ func (j *JobOutput) Evicted(s Stream) int64 {
 	}
 	return j.planRange(s, 0, true, 0).run.start
 }
-func (j *JobOutput) Tail(s Stream, maxBytes int) Slice { return j.TailResident(s, maxBytes) }
-func (j *JobOutput) TailResident(s Stream, maxBytes int) Slice {
+func (j *JobOutput) Tail(s Stream, maxBytes int) Slice         { return j.tail(s, maxBytes, false) }
+func (j *JobOutput) TailResident(s Stream, maxBytes int) Slice { return j.tail(s, maxBytes, true) }
+func (j *JobOutput) tail(s Stream, maxBytes int, resident bool) Slice {
 	if !s.valid() {
 		return Slice{Stream: s}
 	}
 	if maxBytes <= 0 {
 		maxBytes = InlineBudget
 	}
-	p := j.planRange(s, 0, true, int64(maxBytes)+utf8.UTFMax-1)
+	var p readPlan
+	if resident {
+		p = j.residentPlanRange(s, 0, true, int64(maxBytes)+utf8.UTFMax-1)
+	} else {
+		p = j.planRange(s, 0, true, int64(maxBytes)+utf8.UTFMax-1)
+	}
 	start := max(p.run.start, p.written-int64(maxBytes))
 	pre := max(p.run.start, start-(utf8.UTFMax-1))
 	buf := p.run.copy(pre, p.run.end)

@@ -2396,7 +2396,7 @@ func TestHostedBulkPruneFitsTheTombstoneRoom(t *testing.T) {
 	}
 	for i := 0; i < 300; i++ {
 		id := fmt.Sprintf("exec_finished-%d", i)
-		j := &hostedJob{out: fx.h.rings.NewJob(), done: make(chan struct{}), row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}}
+		j := &hostedJob{out: fx.h.rings.NewJob(""), done: make(chan struct{}), row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}}
 		close(j.done)
 		fx.h.jobs[id] = j
 	}

@@ -12,7 +12,7 @@ import (
 func searchRing(t *testing.T, perJob int64, data string) *JobOutput {
 	t.Helper()
 	r := NewOutputRings(searchRingOptions(perJob))
-	j := r.NewJob()
+	j := r.NewJob("")
 	r.Append(j, StreamStdout, []byte(data))
 	return j
 }

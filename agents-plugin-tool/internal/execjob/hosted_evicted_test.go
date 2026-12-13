@@ -15,7 +15,7 @@ func TestHostedEvictedHistory(t *testing.T) {
 	fx.h.mu.Lock()
 	for i := 0; i < HostedMaxJobs; i++ {
 		id := fmt.Sprintf("old-%d", i)
-		j := &hostedJob{row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}, out: fx.h.rings.NewJob(), done: make(chan struct{})}
+		j := &hostedJob{row: HostedJobRow{ID: id, Owner: "lead", State: HostedExited, EndedAt: int64(i + 1)}, out: fx.h.rings.NewJob(""), done: make(chan struct{})}
 		close(j.done)
 		fx.h.jobs[id] = j
 	}
@@ -35,7 +35,7 @@ func TestHostedEvictedHistory(t *testing.T) {
 		}
 	}
 	// Admission of a reused ID must clear the old owner's eviction record.
-	j := &hostedJob{row: HostedJobRow{ID: "old-0", Owner: "other", State: HostedExited}, out: fx.h.rings.NewJob(), done: make(chan struct{})}
+	j := &hostedJob{row: HostedJobRow{ID: "old-0", Owner: "other", State: HostedExited}, out: fx.h.rings.NewJob(""), done: make(chan struct{})}
 	close(j.done)
 	if err := fx.h.admit(j); err != nil {
 		t.Fatal(err)
