@@ -23,7 +23,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/layout-phase.js assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/topic-reply-bar.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/layout-phase.js assets/activity-lease.js assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/topic-reply-bar.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -236,7 +236,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		streamParts = append(streamParts, ScriptFragment{File: file, Body: part})
 		streamBuf.WriteString(part)
 	}
-	docFrameParts := docFrameScriptParts(get("layout-phase.js"), shortcutJS, svgView, ago, chg, code, panelDiff, get("doc-frame.js"))
+	docFrameParts := docFrameScriptParts(get("layout-phase.js"), get("activity-lease.js"), shortcutJS, svgView, ago, chg, code, panelDiff, get("doc-frame.js"))
 	viewerParts := viewerScriptParts(svgView, brokerJS, viewerSource)
 	a := &pageAssets{
 		generation:         snap.Gen,
@@ -271,6 +271,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		a.formParts = append(a.formParts, ScriptFragment{File: file, Body: body})
 	}
 	appendFormPart("wb/layout-phase.js", get("layout-phase.js"))
+	appendFormPart("wb/activity-lease.js", get("activity-lease.js"))
 	appendFormPart("form.js", a.form)
 	appendFormPart("topic-close.js", a.topicClose)
 	appendFormPart("code.js", a.code)
@@ -399,4 +400,13 @@ func LayoutPhaseScriptFor(snap *wsdevassets.Snapshot) ([]byte, error) {
 		return snap.Root.ReadFile(devAssetDir + "/layout-phase.js")
 	}
 	return embeddedAsset("layout-phase.js")
+}
+
+// ActivityLeaseScriptFor returns the shared per-document visibility and
+// activity-lease fragment from the same snapshot as the consuming bundle.
+func ActivityLeaseScriptFor(snap *wsdevassets.Snapshot) ([]byte, error) {
+	if snap.Root != nil {
+		return snap.Root.ReadFile(devAssetDir + "/activity-lease.js")
+	}
+	return embeddedAsset("activity-lease.js")
 }
