@@ -967,7 +967,10 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 }
 
 func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, executable wsholdergo.ExecutableIdentity) *holderhub.Hub {
-	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir, Executable: executable})
+	// Production Core/PTY holders live under <dashboardDir>/live/holders-go so
+	// they stay disjoint from the bare <cacheRoot>/dashboard/holders-go default
+	// fallback resolved when CacheDir == "" (for example, unisolated tests).
+	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: filepath.Join(dir, "live"), Executable: executable})
 }
 
 func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
