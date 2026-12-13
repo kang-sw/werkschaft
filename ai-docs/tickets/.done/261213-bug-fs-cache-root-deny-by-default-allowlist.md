@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 20e714ae271075d6
 sage-review-completeness-reviewed: 20e714ae271075d6
+completed: 2026-12-13
 ---
 
 # CacheRoot Deny-by-Default and Narrow Artifact Allowlist Guard for ws/fs.*
@@ -158,3 +159,39 @@ Implement the centralized `CacheRoot` / daemon-state deny-by-default path policy
   - `go build ./...`
   - `go vet ./internal/mcp/... ./internal/wsdashboard/... ./internal/wsstate/... ./internal/wssensitive/...`
   - `go test -race -count=1 -timeout=40m ./internal/wsdashboard/... ./internal/wsstate/... ./internal/wssensitive/...` and targeted/full `go test -race -count=1 -timeout=40m ./internal/mcp/...` (split cleanly per `policy.exec-locked-discipline`).
+
+### Result (9820f66a0a) - 2026-12-13
+
+Landed on `impl/develop/epic-dusk-smoky` (`b96172c7c4..9820f66a0a`), all under `agents-plugin-tool/internal/mcp/`:
+
+- `ad2430eb7f` spine: `fs_cache_guard.go` (`fsCacheGuard` deny-by-default classifier; `fsProtection` composes it with provider-credential protection), `fs_handle_path_{darwin,linux,windows,other}.go` opened-handle path helpers (darwin `F_GETPATH`), `session_auth.go` `lineageKeys`, now shared with `isAncestor`.
+- `f798475979` wiring: one guard per fs.* call (from the call's `session_key`, or the hosted session key for Rig Studio) across `server_fs_read.go` (fs.read), `server_fs_image.go` (fs.read_image), `server_fs.go` (fs.grep / fs.list / fs.glob walks) and `fs_gitignore.go` (ignore inputs); the import-only gate `fsImportDenied` is retired; existing tests updated to the new contract.
+- `a0a8b8365b` regression matrix `server_fs_cache_guard_test.go` (`TestFSCacheGuard*`): four-tool negative matrix, symlink escapes, traversal and missing-path oracle, attachment lineage and imports, allowed artifacts, keyless policy, images and screenshots, relocated and default roots, canonical aliases, opened-handle re-verification, classifier, notes formatting.
+- `1c5f026982` review repairs: scan-stop `scan_frontier` and the grep stop notice never name a denied entry (deny filter runs before stop bookkeeping; `TestFSCacheGuardStopFrontier`); root spellings are deduplicated per request before resolution.
+- `9820f66a0a` stale expectation: `TestModelFileToolsKeepDaemonStateReadOnly` now asserts that ordinary daemon-state reads are refused; its write-denial intent is unchanged.
+
+Audited allowlist (everything else under CacheRoot and the daemon state dirs is denied, including staging and briefs):
+
+- Cache: `proj/<k>/{review,report,prompt}-paths/**` (path.generate, and playbook.render prompts), `proj/<k>/shared/docs/**` (clone docs), `scratch/<valid-segment>/**`. Plans are repo-local `ai-docs/.plans`, not cache.
+- State, exact regular files only and never enumerable by list/glob/grep: own and lineage attachments by reply-ID lineage (2805); import files for the bound caller only, keyless denied (2806); screenshots for the conversation, own session and lineage, plus the fallback `screenshots/<shot>` (2809, `ws/daemon.screenshot` continuity).
+- Roots: caller and process CacheRoot plus every HOME `~/.cache/<DefaultCacheDirName>`, so both roots stay guarded when `WS_CACHE_HOME` relocates the cache (2810); the dashboard state dir and each cache root's state dir; literal and resolved spellings; longest match wins, a state root wins ties.
+
+T0: no tool schema, argument, store-shape or tool-surface change; refusals use existing error paths. Placement in `internal/mcp` per (2807).
+
+Verification (from `agents-plugin-tool`, Go commands under `env -u WS_RSRC_DEV_CHECKOUT -u WS_MCP_NAMESPACE`, after `python3 agents-plugin-tool/scripts/generate-package-assets.py`):
+
+- `go build ./...`: pass at `a0a8b8365b` and at `1c5f026982`.
+- `go vet ./internal/mcp/... ./internal/wsdashboard/... ./internal/wsstate/... ./internal/wssensitive/...`, plus `GOOS=windows` and `GOOS=linux go vet ./internal/mcp/...`: pass, 0 warnings.
+- Focused selector `TestFSCacheGuard|TestFS|Glob|Grep|Gitignore|Credential|Import|Image|ReaderPool|Composer|Stop|Frontier|Deadline`, normal and `-race`, at `1c5f026982`: 147 top-level tests and 479 pass events, 1 Windows-only skip, 0 warnings.
+- `go test -race -count=1 -timeout=40m ./internal/mcp/...` at `1c5f026982`: one failure, `TestModelFileToolsKeepDaemonStateReadOnly` (stale expectation, fixed in `9820f66a0a`); `toolgen` pass; no race warnings or panics. After the fix: that test passes under `-race -count=3`, the other 13 tests in `server_fs_write_test.go` pass under `-race`, and native and Windows vet pass.
+- `go test -race ./internal/wsstate/...`: pass. `./internal/wssensitive/...`: no tests. `./internal/wsdashboard/...`: 6 failures unaffected by this change, since the range has no dashboard or frontend diff and the package does not import `internal/mcp`. Deterministic: `TestBoardJSONGoldenParity`, `TestClaudeImportListPreviewAndValidation`, `TestAssembleDashboardScriptsUTF16SourceMap`, and `TestDevLiveRigStudioErrors` (generated `companion-rig-studio-author.mjs` missing). Flaky, both passing 3/3 when run alone: `TestCompanionBrainUnreadRailSSE` (fixture DATA RACE, `companion_brain_unread_test.go:190` vs `lock_history.go:146`) and `TestSessionStampFoldsContactLapseFromMemory`.
+- Review: code-review-lite and code-review-performance over `b96172c7c4..a0a8b8365b`; both Important findings were fixed in `1c5f026982`.
+
+Decisions:
+
+- `fsCheckOpened` takes a narrow `CheckOpened` interface, so `whiteboard_read_referenced.go` keeps credential-only protection and is untouched.
+- Windows only: relative segments are lowercased before classification (case-insensitive filesystem). Other hosts compare artifact names and reply IDs exactly and fail closed.
+- `OpenedPath` is captured right after a directory handle passes its check, before `.gitignore` reads replace the remembered handle.
+- A missing name under a link into a guarded root is judged at its deepest existing ancestor, so missing paths reveal no existence oracle.
+
+Residual: (2812) read-only `ws/exec.shell` can still read CacheRoot contents. This ticket does not close that path; it is routed to the lead. Pre-existing and unrelated: `GOOS=freebsd go vet` fails in `internal/wsholdergo`.
