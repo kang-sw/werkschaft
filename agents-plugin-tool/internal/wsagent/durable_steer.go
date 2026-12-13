@@ -45,7 +45,9 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		}
 		pendingCount := len(pending)
 		var claimed []wsinbox.Record
-		unclaimed := len(held)
+		if p != nil {
+			c.syncHeldSnapshotLocked(held)
+		}
 		skipSteer := func(rec wsinbox.Record) bool {
 			return !rec.Entry.Steer || rec.Entry.Command != nil
 		}
@@ -59,7 +61,7 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 				claimed, err = wsinbox.ClaimInputs(c.inbox, held)
 			})
 			if p != nil {
-				c.held = unclaimed - len(claimed)
+				c.consumeHeldRecordsLocked(claimed)
 			}
 		}
 		claimedCount := len(claimed)
