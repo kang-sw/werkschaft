@@ -438,7 +438,7 @@ func TestClaudeChildNativeAutoWorkerDirectProjection(t *testing.T) {
 		t.Run(fmt.Sprint(codeMode), func(t *testing.T) {
 			backend := &fakeBackend{}
 			h, _, child, _, _ := rootFoldHarness(t, backend)
-			h.runner.opts.WorkerDirectTools = func(string, string, string, []string, PermissionLevel, bool) ([]string, error) {
+			h.runner.opts.WorkerDirectTools = func(string, string, string, []string, PermissionLevel, bool, WorkerToolExposure) ([]string, error) {
 				if codeMode {
 					return []string{"do", "doc", "compact"}, nil
 				}
