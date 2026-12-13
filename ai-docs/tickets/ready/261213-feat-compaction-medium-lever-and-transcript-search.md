@@ -17,20 +17,24 @@ Hosted session compaction still has three structural defects after Track A (`261
 2. **Fragmented evidence flattening and self-model fallback:** The summarizer flattener currently combines a 16 KiB clipped display ring (`DialogBytes`) with a tool-call/tool-result-only audit extract (capped at 512 records / 4 MiB), omitting earlier dialog, mail, system reminders, and subagent records. On overflow or failure, `runSummaryLadder` falls back to the session's own model tuple (violating the `<= medium` primary rule for `large`/`xlarge` sessions), and Werk has no deterministic fallback.
 3. **No self-scoped cross-compaction memory retrieval:** After one or more compactions—or after a delta-trimmed fallback pass—neither leads nor workers have a default-open tool to search or read their own pre-compaction audit log and display ring across rotations. Existing `ws/conv.*` tools are opt-in (`conv_history_access`), lead-only, workspace-wide, and do not read `wsauditstore`.
 
-This ticket (Track B, rolling post-shipping) unifies lead and worker compaction behind a zero-argument `ws/compact` immediate-stop lever, feeds a separate summarizer the full flattened event span from prior compaction output through final output under a 5-pass progressive halving ladder (`<= medium` first, then `large`, then deterministic fallback), and ships self-scoped `ws/transcript.search` and `ws/transcript.read` tools spanning all rotations.
+This ticket (Track B, rolling post-shipping) unifies lead and worker compaction behind a zero-argument-valid `ws/compact` immediate-stop lever (whose only optional argument is a compactor `hint`, D5), feeds a separate summarizer the full flattened event span from prior compaction output through final output under a 5-pass progressive halving ladder (`<= medium` first, then `large`, then deterministic fallback), and ships self-scoped `ws/transcript.search` and `ws/transcript.read` tools spanning all rotations.
 
 ## Decisions
 
 ### D1 — Pure zero-arg `ws/compact` advertised lever with T0 hidden server aliases (`(2827)=b`, `(2830)=a`)
 - **Compatibility tier:** **T0 (transparent)**. No minor bump; safe for rolling merge onto `develop`.
-- **Advertised schema (`mcp/toolsot/01_core.d.ts`, regenerated `tools_generated.go`, `server_inventory.go`, `code_mode_catalog.go`):** Hide `summary`, `agenda_updates`, `target`, `resume`, and `format` from the advertised `ws/compact` schema for all sessions so agents see a pure zero-argument compaction lever (only required `session_key` in direct MCP; bare `ws.compact()` in Code Mode).
+- **Advertised schema (`mcp/toolsot/01_core.d.ts`, regenerated `tools_generated.go`, `server_inventory.go`, `code_mode_catalog.go`):** Hide `summary`, `agenda_updates`, `target`, `resume`, and `format` from the advertised `ws/compact` schema for all sessions so agents see a zero-argument compaction lever (only required `session_key` in direct MCP; bare `ws.compact()` in Code Mode). D5 (`(2863)`) adds one optional `hint`; zero-arg calls stay valid.
 - **Hidden server-side T0 compatibility aliases (`mcp/compaction.go`, `mcp/tool_arguments.go`, `mcp/do_tool.go`):**
   - `agenda_updates`: silently accepted and applied when compacting self so legacy callers never silently lose agenda writes they believe succeeded.
   - `target`, `resume`, `format`: silently accepted so internal worker HTTP forwarding (`wsagent/children.go`), dashboard companion idle compaction (`resume=false`), and legacy callers continue functioning unchanged.
   - `summary` (plus existing hidden `lead_summary` and string-valued `summary`): silently accepted and ignored—skip self-summary validation and rejected-draft caching, and immediately run the unified immediate-stop -> separate summarizer pipeline.
 - **Worker `agenda.clear` exposure (`(2838)=a`, T0):** Add `"agenda.clear"` to `workerWorkflowTools` (`wsagent/builtin.go`) alongside hiding `agenda_updates` on `ws/compact`. The MCP role inventory (`mcp/server_inventory.go`) already permits `agenda.clear` for delegate/leaf roles; it was only omitted from `workerWorkflowTools`, so `compact(agenda_updates: {key: null})` was a worker's sole way to delete a top-level agenda key. With the advertised alias gone, `agenda.clear` completes per-session-private worker agenda CRUD (`agenda.set` + Track A `agenda.list` + `agenda.clear`). Keep `agenda.clear` absent from read-only `ChildSafeWSTools` and treated as mutable in permission inference (unlike read-only `agenda.list`).
 - **Unified lead/worker path:** Retire the Lead Stage 1 self-summary nudge prompt (`wsagent/compaction.go`). Both leads and workers use the same immediate-stop -> separate summarizer mechanism.
-- **Stage 1 retirement keeps resume ownership and `PendingCompaction` schema (technical, reconciles `082e15b2fa`):** The explicit continuation intent that Stage 1 carried (`compactStage1Resume`, plus the runtime-only `reconcileOwnsResume` rule that natural settlement clears only continuation introduced by native reconciliation) flows directly from the accepted `compactRequest.resume` into the unified rotation, so a caller- or auto-requested resume still survives a natural turn end. The persisted `PendingCompaction` JSON shape (`note`, `restore_bundle`, `resume`, `resume_internal`, `origin`, `rotated_after_sends`, `stage`, `after_seq`) stays unchanged (T0). Removing the `compactStage1*` runtime fields over keeping them as dead state - they are in-memory only and the unified path has no Stage 1 window; carrying the resume bit on the request keeps the `082e15b2fa` ownership guarantee without a second prompt round trip.
+- **Stage 1 retirement keeps resume ownership and `PendingCompaction` schema (technical, reconciles `082e15b2fa`):** The explicit continuation intent that Stage 1 carried (`compactStage1Resume`, plus the runtime-only `reconcileOwnsResume` rule that natural settlement clears only continuation introduced by native reconciliation) flows directly from the accepted `compactRequest.resume` into the unified rotation, so a caller- or auto-requested resume still survives a natural turn end. The persisted `PendingCompaction` JSON shape (`note`, `restore_bundle`, `resume`, `resume_internal`, `origin`, `rotated_after_sends`, `stage`, `after_seq`) stays unchanged (T0), except for D5's additive optional `hint` (`(2869)=a`). Removing the `compactStage1*` runtime fields over keeping them as dead state - they are in-memory only and the unified path has no Stage 1 window; carrying the resume bit on the request keeps the `082e15b2fa` ownership guarantee without a second prompt round trip.
+  - Rollback behaviour of the retire-first record (L4 `579c18ff22`, verified in `restorePendingCompaction`): retirement persists `PendingCompaction` with a new `stage` value `"retired"` (enum addition, JSON shape unchanged). A newer daemon restarting mid-summary maps it to a processless forced rotation (`retired_summary_restart`). An older daemon matches neither `queued` nor `running`, so it falls through to the completed-handoff path and resumes the pre-compaction session uncompacted. That is a degraded rollback (T1-style), with no wedge or crash. The forward path stays T0.
+  - Additive `hint` (`(2869)=a`, see D5): every writer of a `queued` or `retired` record stores `hint` (JSON tag `hint,omitempty`), and it is restored onto the rebuilt `compactRequest` on the restart paths.
+    - The forward path is T0: older daemons ignore the unknown field via plain `json.Unmarshal`, and records without a hint serialize byte-identically.
+    - It is not T0 on rollback. An older daemon's fixed struct drops `hint` when it rewrites the record, the same T1-style rollback degradation as the `retired` stage.
 - **Immediate session termination across all harnesses:**
   - External harnesses (Claude, Codex, Agy, Pi — both leads and workers, including Codex/Agy/Pi workers lacking turn interrupt): when a hosted session invokes `ws/compact`, once the MCP tool call returns/flushes its response, capture compaction evidence (flush + audit window read + ring read) and call `retireCompactionProcess` immediately in the compaction rotation path (see Retire-first rotation mechanics below) **before** launching the separate summarizer—never waiting for natural turn end or keeping the old holder alive across summarization. Keep `compactCommand`/`summaryPending`/`cmpActive` active across the entire retire + summarize + respawn window (preserving `4584cde5f7` active-child accounting in `wsagent/runner_meta.go`) and keep the session inbox held until rotation completes.
   - Werk in-process sessions: immediately block the turn loop at the tool-boundary gate (`compaction_turn_cut.go`) and execute the unified 5-pass summarizer before replacing the transcript in place.
@@ -39,11 +43,11 @@ This ticket (Track B, rolling post-shipping) unifies lead and worker compaction 
   - Retirement happens inside the compaction (pooled-summary) rotation path, after evidence capture - not unconditionally at the top of the shared `rotateExternalSession`. Harness-switch and account-slot rotations keep their current ordering: retirement stays inside the durable admission held across retirement, direct `startLead`, and authority transfer, after `ackInboxClaims`.
   - Immediate stop for workers without turn interrupt dispatches through the tool-boundary cut (`cutAtToolBoundary` / `allowsCompactCut` in `compaction_turn_cut.go`) so a self `ws/compact` no longer waits in `armCompactBoundary` / `compactPending` for natural turn end.
   - The pooled-summary abort/supersede rules (`c.proc != proc || c.summaryTurnEpoch != turnEpoch` and process-exit `cancelSummaryRotation`) are rewritten for a retired holder: the intended exit of the retired process never aborts the summary, and any remaining abort after retirement lands on deterministic fallback + respawn, never on "resume the old session".
-  - A daemon quit mid-summary leaves a `PendingCompaction` stage record (schema unchanged) that restart completes through the same deterministic-or-ladder path.
+  - A daemon quit mid-summary leaves a `PendingCompaction` stage record that restart completes through the same deterministic-or-ladder path. The schema is unchanged except D5's additive `hint` (`(2869)=a`).
 - **Native compaction mode unchanged (`(2834)`, confirmed as whiteboard `(2840)`):** `ws/compact` under `compaction.lead_mode` / `compaction.worker_mode = native` stays harness-native `/compact`. With Stage 1 retired, the `lead != nil` term of `usesRotation := lead != nil || forceRotate || wsManagedCompaction()` (`wsagent/compaction.go`) disappears, so native-vs-unified routing stays keyed on `wsManagedCompaction()`. Rejected: forcing native-mode sessions onto the unified ladder - native mode is an explicit per-harness opt-in and D1-D3 cover ws-managed compaction only.
 - **Deprecate `compaction.summary_mode` (`(2833)=c`, confirmed as whiteboard `(2839)`, T0):** Keep the `compaction.summary_mode` key and its `self` value readable (`wsconfig/compaction.go`, config transfer portability), but treat `self` as `pooled` so every ws-managed compaction runs the unified 5-pass ladder. Mark the setting deprecated/hidden with a deprecation notice in the dashboard settings catalog (`wsdashboard/assets/dashboard-settings-catalog.json`), settings UI, onboarding (`dashboard-onboarding-advanced.js`), all `wsi18n/tables/*.json`, the `mcp/compaction.go` config entry, and any config manifest that lists the key, following `config-settings-ui.md`. Rejected: (a) silently running pooled while still advertising `self` - overrides the user's visible choice without notice; (b) `self` as deterministic-only - creates a second, lower-quality compaction tier the owner did not ask for.
 - **Rejected:**
-  - Advertising `target?`/`resume?` publicly (`(2830)=b`) — rejected to keep the agent-facing lever strictly zero-argument while preserving server-side hidden aliases.
+  - Advertising `target?`/`resume?` publicly (`(2830)=b`) — rejected to keep the agent-facing lever zero-argument-valid, with no advertised argument besides D5's optional `hint`, while preserving server-side hidden aliases.
   - Hard-rejecting legacy parameters (`(2830)=c`) — rejected because removing accepted parameters without working aliases is T3 (`release-compatibility.md`) and would require a minor bump and lock out prior-minor plugins.
   - Preserving Lead Stage 1 self-authored summary generation (`(2827)=a`) — rejected because all compactions must go through one unified separate-summarizer path starting at `<= medium`.
 
@@ -106,8 +110,73 @@ This ticket (Track B, rolling post-shipping) unifies lead and worker compaction 
 - **Rejected:**
   - Extending `ws/conv.search` / `ws/conv.history` (`(2832)=b`) — rejected because `ws/conv.*` is governed by the opt-in cross-session `conv_history_access` lead-only security model, which conflicts with default-open self-session memory retrieval for workers and leads alike.
 
+### D5 — Optional `ws/compact(hint?: string)` compactor hint (`(2862)=a`, `(2863)`)
+- **Landing (`(2862)=a`):** Phase 1 Leaf `L4b`, immediately after L4 (`579c18ff22`) and before the Phase 1 integrated `-race` run and independent review. Landing it in-flight avoids an extra full `-race`/review cycle. It also avoids a window where legacy `summary` is gone (L1 `ec40472849`) but `hint` does not exist yet.
+- **Compatibility tier:** **T0 (transparent)** for the tool argument and all forward paths. The additive `PendingCompaction.hint` field degrades on rollback; see `(2869)` and the D1 Stage 1 bullet.
+  - `session_key` stays required, and zero-arg `ws/compact()` / `ws.compact()` stays valid. Legacy callers that omit `hint` are unaffected.
+  - The old daemon's token route `decode` (`wsagent/http.go`) uses plain `json.Unmarshal` without `DisallowUnknownFields()`, so it ignores an unknown `hint`.
+  - The `compact` schema (~430 B) stays well inside the 1,450 B `TestListedToolSchemasFitByteCap` cap.
+- **Schema (`(2863)` item 1):** Add optional `hint?: string` to `ws/compact` in `mcp/toolsot/01_core.d.ts`. Regenerate `tools_generated.go` and `testdata/tools_golden.json`, and align `server_inventory.go` / `code_mode_catalog.go` as for D1. The parameter description is exactly `Optional key context hint passed to the compactor.`
+- **No length cap (`(2863)` item 2, explicit owner directive):** No artificial length or byte cap applies to `hint`, and it is never truncated or rejected by length.
+  - The `<hint>` section sits outside the flattened delta. Every D3 ladder pass, External and Werk, including trimmed Passes 2/3/5, carries it whole, and its bytes never count toward a pass's delta byte-mass share.
+  - The final `ws/compact` `tool_call` event still carries the hint in its arguments inside the delta (`(2883)`).
+  - The shared transport limit on the forwarded route stays (`(2868)=a`; see Constraints). It applies to the whole request body, not to the `hint` field.
+  - A hint large enough to overflow every pass lands on the deterministic fallback, which still emits it, as with D3's oversized-newest-event rule.
+- **End-to-end propagation (`(2863)` item 3):**
+  - MCP: `mcp/compaction.go`, covering the `compactRunner` interface, `handleCompact`, and the `workerCall` forwarded payload.
+  - Token route: `wsagent/children.go` `serveToken` (`op == "compact"` body).
+  - Runner: `wsagent/compaction.go`, covering `Runner.Compact`, `compactSession`, `compactRequest`, and `rotateExternalSession`.
+  - External L3a: `wsagent/pooled_compaction.go` `summaryPrompt` -> `wscompact.SummaryInput`.
+  - Werk L3b: the `werk.Command` `CmdCompact` field (`werk/protocol.go`), `wsagent/werk_loop.go`, `werk/compaction.go` `CompactionSummaryRequest`, and `wsagent/werk_compaction_summary.go` `werkSummaryPrompt` -> `wscompact.SummaryInput`.
+  - Checkpoint and fallback rendering: `wscompact/checkpoint.go` `CheckpointInput`/`BuildCheckpoint`, `wsagent/compaction_evidence.go`, and the Werk fallback in `werk/compaction.go`.
+  - Restart (`(2869)=a`): `PendingCompaction.Hint` is written by every queued/retired writer and restored by `restorePendingCompaction`.
+    - The writers are retirement (`retireBeforeSummary`), `persistWorkerPendingCompaction` (`compactSession`, `compaction_native_reconcile.go`), and the Werk/durable cut writer `holdDurable` (`wsagent/durable_settle.go`).
+    - A `(2872)` append rewrites an existing queued record so the appended hint also survives restart.
+- **Rendering (`(2863)` item 4):**
+  - A non-empty hint goes inside a `<hint>...</hint>` section of the External and Werk compactor prompts, in every ladder pass.
+  - The same text appears verbatim (subject to `(2870)`) inside a `<hint>...</hint>` section of the rendered checkpoint, for both LLM-summarized and deterministic fallback checkpoints. Through that checkpoint the resumed session sees the caller's unlogged reasoning hint.
+  - The cut's recorded compaction output (D2's prior compaction output) must contain that `<hint>` section, so the next compaction's `<prior-compaction-output>` carries its content verbatim. As for every framing tag, `priorCompactionOutputBlock` escapes the closing `</hint>`. A later compaction without a hint does not re-emit the earlier one as its own `<hint>`.
+  - An empty hint (zero-arg call, auto-compaction, dashboard idle compaction) omits `<hint>` everywhere.
+  - `hint` never mutates `agenda`.
+- **Forwarded body limit (`(2868)=a`, policy):** `/agents/by-token/compact` keeps the shared 256 KiB `requestBodyLimit`, and the `hint` field itself stays uncapped (recorded in Constraints).
+  - It is a shared safety guard on every by-token route, not a hint rule. Only the legacy standalone forwarding path (`workerForwards()`) is affected.
+  - Rejected: exempting `compact` from `requestBodyLimit`.
+- **Restart persistence (`(2869)=a`, policy):** `PendingCompaction` gains an additive `hint` field (JSON tag `hint,omitempty`). It is restored onto the rebuilt `compactRequest` on the `retired` and `queued` restart paths, so a restart mid-compaction (D1 b3) still emits `<hint>`.
+  - Every queued/retired writer records the current hint (see the Restart bullet above).
+  - The forward path is T0: older daemons ignore the unknown field via plain `json.Unmarshal`, and hint-less records stay byte-identical. On rollback an older daemon drops the field when it rewrites the record, the same T1-style degradation as the `retired` stage (D1).
+  - Rejected: freezing `PendingCompaction` and losing the hint on a restart mid-compaction.
+- **Scrub and escape (`(2870)`, technical):** Every `<hint>` section runs the existing `Scrub` (own `WSKey` and configured secrets) and `EscapeFramingCloseTags`. "Verbatim" means no truncation, summarizing, or rewording.
+  - `hint` must be added to the tag list of `framingCloseTagRE` (`wscompact/dialog.go`), which does not include it today. On a hidden-`target` call, `(2882)` extends the scrub to the caller's key.
+  - Scrub and escape over raw bytes: every other framed prompt and checkpoint section already gets this treatment (D2 `Scrub`, `priorCompactionOutputBlock` / `OmittedNotice` escaping).
+  - Without it, a `</hint>` inside the hint would close its own frame, and an embedded bearer key would be persisted into the checkpoint, audit cut, and ring.
+  - Rejected: emitting raw, unescaped, unscrubbed bytes.
+- **Target (`(2871)`, technical):** The hint travels with the request to whichever session is being compacted, including an owned descendant via the hidden `target` alias.
+  - Travel-with-request over self-only: `(2863)` item 3 routes the hint through the same chain that carries `target`, and a parent's hint is legitimate compactor context for its descendant.
+  - `agenda_updates` is self-only only because agenda is private per-session storage.
+  - Rejected: restricting the hint to self-compaction.
+- **Pending-request coalescing (`(2872)=a`, policy):** A hinted call can arrive while another compaction is already pending (`compactPending`, `compacting`, or `compactCommand`). Today `compactSession` answers "compaction already pending" and discards such a call.
+  - Instead, while summary inputs have not been captured, its non-empty hint is appended to the pending request in arrival order, blank-line separated.
+  - Capture runs only after the caller's turn ends, so this covers every self-call and every queued auto-compaction.
+  - Only in the rare post-capture case does the reply state explicitly that the hint was not applied. Example: a parent calls with `target=<child>` while the child's compactor is already running.
+  - Rejected: cancelling or restarting in-flight External/Werk compactors for that rare race.
+- **Native mode (`(2881)`, technical):** Under `compaction.lead_mode` / `compaction.worker_mode = native` (`wsManagedCompaction()` false), `ws/compact` dispatches harness `/compact` and nothing receives the hint. A non-empty hint therefore gets the same explicit "hint was not applied" reply as `(2872)`'s post-capture case.
+  - Reply over silent drop: the schema says "passed to the compactor", so a plain `queued` reply would mislead the caller.
+  - Out of scope: forwarding the hint as harness-native `/compact` instructions, which would need an owner decision.
+- **Caller key on target calls (`(2882)`, technical):** On a hidden-`target` call, `<hint>` is scrubbed against both the compacted session's and the caller's `WSKey` (plus configured secrets), matching D4's read-time rule.
+  - Both keys over the compacted session's key only: under `(2871)` the hint is the parent's text, so the parent's key is the one most likely to appear in it and be persisted into the descendant's checkpoint, audit cut, and ring.
+  - Timing: when `dest != own`, `compactSession` scrubs each hinted call against the caller's key before attaching, appending (`(2872)`), or persisting (`(2869)`) it. Render-time scrubbing still covers the compacted session's own key and configured secrets.
+  - Accept-time over render-time for the caller key: a restart renders without knowing who sent the hint, and a `(2872)` append can mix hints from several callers. Render-time scrubbing alone would therefore leak the parent's key into the descendant's checkpoint and its on-disk record.
+- **Tool-call copy in the delta (`(2883)`, technical):** The flattener (`wscompact/flatten.go`) keeps rendering the final `ws/compact` `tool_call` arguments, hint included, as an ordinary delta event. D5's "outside the delta" claim covers only the `<hint>` copy.
+  - Keep over eliding: elision cannot reliably reach Code Mode calls, where the hint sits inside the `ws/do` script text, or harness-specific tool names, and D2 forbids ad-hoc rewriting of delta events.
+  - The cost is one extra copy of the hint in the summarizer input, which the no-cap directive already accepts.
+- **Downstream shared limits (`(2884)`, announced, citing `(2868)=a`):** Shared storage and context limits outside the hint rule stay unchanged and are recorded in Constraints. The `hint` field itself remains uncapped.
+
 ## Constraints
 
+- **Forwarded `ws/compact` body limit (`(2868)=a`):** `hint` has no length or byte cap of its own. Standalone stdio MCP servers that forward `ws/compact` through `/agents/by-token/compact` still fall under the shared 256 KiB `requestBodyLimit` (`wsagent/http.go` `decode`), so an oversize forwarded call fails whole with the existing 413 refusal and is never truncated.
+- **Downstream shared limits on a very large hint (`(2884)`):** These are shared limits outside the hint rule.
+  - The cut's recorded `Out` (the checkpoint, including `<hint>`) is stored as an audit body under `dashboard.audit_body_cap_kib` (`wsauditstore/limits.go`), which keeps head and tail above the cap. Above that cap the next compaction's `<prior-compaction-output>` is not verbatim.
+  - A deterministic fallback checkpoint carrying an oversized hint can exceed the fresh session's context at restore. That overflow takes the ordinary hard-overflow path and must not loop: the next fallback overlays prior summary prose, not the prior `<hint>`.
 - Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/)
 - Convention: ai-docs/manuals/skill-authoring.md (declared for agents-plugin-wsflow/rsrc/)
 - Convention: ai-docs/manuals/wsflow-mirroring.md (declared for agents-plugin-wsflow/)
@@ -133,7 +202,8 @@ This ticket (Track B, rolling post-shipping) unifies lead and worker compaction 
 
 ## Prior Decisions
 
-- 082e15b2fa (2026-12-13, commit): "Preserve Stage-1 resume ownership and existing PendingCompaction schema (T0)." — bearing: constrains (reconciled by the D1 Stage 1 retirement bullet: resume ownership moves onto the request, schema unchanged)
+- 082e15b2fa (2026-12-13, commit): "Preserve Stage-1 resume ownership and existing PendingCompaction schema (T0)." — bearing: constrains (reconciled by the D1 Stage 1 retirement bullet: resume ownership moves onto the request; schema unchanged except D5's additive T0 `hint`, `(2869)=a`)
+- 579c18ff22 (2026-12-14, commit, Phase 1 L4): "PendingCompaction persisted at retirement with new Stage value 'retired' (enum addition, same JSON shape...)... An older daemon reading 'retired' does not match queued/running so it falls through restorePendingCompaction's unknown-stage path (T1-style display/behaviour degradation, no crash)." — bearing: constrains (recorded under the D1 Stage 1 bullet; D5 `(2869)=a` extends the record with an additive `hint`)
 - 0672047ad4 (2026-12-13, commit): "Retry wake/release after compact command acknowledgements... Allow processless rotated workers with cleared SessionID to continue. Deliver full held mail rather than consuming bounded evidence previews." — bearing: constrains
 
 ## Route Facts
@@ -141,29 +211,29 @@ This ticket (Track B, rolling post-shipping) unifies lead and worker compaction 
 | fact | value | evidence |
 |---|---|---|
 | scope.span | multi-file | internal/mcp, wsagent, wscompact, werk, wsdashboard, wsauditstore; summary_mode deprecation touches wsconfig, wsi18n tables, dashboard settings catalog/onboarding assets |
-| scope.surface | cross-module | ws/compact schema change; ws/transcript.* added |
+| scope.surface | cross-module | ws/compact schema change (payload args hidden; optional `hint` added, D5); ws/transcript.* added |
 | scope.new_public_symbol | yes | ws/transcript.search, ws/transcript.read, TranscriptHost |
-| scope.new_type_contract | yes | TranscriptHost interface; prev_cut_id metadata key |
+| scope.new_type_contract | yes | TranscriptHost interface; prev_cut_id metadata key; additive PendingCompaction.hint (D5) |
 | scope.test_surface | existing | agents-plugin-tool/internal/mcp/doc_return_shape_test.go TestDocReturnShapePreservesExistingSurfaces; new tests also planned |
 | complexity.reuse_points | confirmed | ConvHost conv_tools.go#L25, coldReader session_archive_read.go, wsconvidx.Search, auditSearchBudget audit_query.go#L52 |
 | complexity.side_effect_risk | high | rewrites compaction rotation, holder retirement, summarizer ladder for all harnesses |
 | risk.correctness | high | immediate retire before summarize with cmpActive/inbox hold invariants |
 | risk.fit | moderate | Track A parallel branch rebase; Stage-1 retirement vs 082e15b2fa |
 | risk.test | high | race-prone rotation paths; full wsagent race suites flaky per 0672047ad4 |
-| risk.security_or_contract | high | new default-open history read tools; hidden T0 aliases for ws/compact |
+| risk.security_or_contract | high | new default-open history read tools; hidden T0 aliases for ws/compact; uncapped caller `hint` persisted into checkpoints (D5) |
 
 ## Phases
 
 ### Phase 1: Zero-arg `ws/compact` immediate-stop lever, unified audit-event flattener, and 5-pass fallback ladder
 
-Implement D1, D2, and D3 across `internal/mcp/`, `internal/wsagent/`, `internal/wscompact/`, and `internal/werk/`:
+Implement D1, D2, D3, and D5 across `internal/mcp/`, `internal/wsagent/`, `internal/wscompact/`, and `internal/werk/`:
 
 1. **Zero-arg `ws/compact` schema + hidden T0 aliases (D1):**
    - Hide `summary`, `agenda_updates`, `target`, `resume`, and `format` from the advertised `ws/compact` schema in `internal/mcp/toolsot/01_core.d.ts`, regenerate `internal/mcp/tools_generated.go`, and align `server_inventory.go` and `code_mode_catalog.go`.
    - Preserve hidden T0 server acceptance in `internal/mcp/compaction.go`, `tool_arguments.go`, and `do_tool.go`: silently apply `agenda_updates` on self-compaction, silently accept `target`/`resume`/`format`, and silently ignore legacy `summary`/`lead_summary`/string `summary` (removing self-summary draft validation/retry caching).
    - Add `"agenda.clear"` to `workerWorkflowTools` in `internal/wsagent/builtin.go` (D1 `(2838)=a`), keeping it out of `ChildSafeWSTools` and mutable in permission inference.
    - Deprecate `compaction.summary_mode` per D1 `(2833)=c`: `self` reads as `pooled`; key/value stay readable (T0); deprecated/hidden with notice across settings catalog, UI, onboarding, `wsi18n` tables, `mcp/compaction.go` config entry, and any manifest listing the key (`config-settings-ui.md`). Keep native-mode routing keyed on `wsManagedCompaction()` (D1 `(2834)`).
-   - Retire Lead Stage 1 self-summary nudge prompting in `internal/wsagent/compaction.go` so leads and workers execute the exact same unified path, carrying explicit resume ownership on the request and leaving the `PendingCompaction` schema unchanged (D1 Stage 1 retirement bullet).
+   - Retire Lead Stage 1 self-summary nudge prompting in `internal/wsagent/compaction.go` so leads and workers execute the exact same unified path, carrying explicit resume ownership on the request and leaving the `PendingCompaction` schema unchanged except D5's additive `hint` (D1 Stage 1 retirement bullet, `(2869)=a`).
 2. **Immediate session termination on `ws/compact` across all harnesses (D1):**
    - In `wsagent/compaction.go` / `pooled_compaction.go`, capture compaction evidence (flush + audit window + ring snapshot) immediately upon `ws/compact` return and invoke `conv.retireCompactionProcess` in the compaction rotation path (not the shared harness-switch/account-slot ordering; D1 Retire-first rotation mechanics) before running the pooled summarizer, dispatching through the tool-boundary cut and rewriting abort/supersede so post-retirement aborts land on deterministic fallback + respawn, ensuring Claude, Codex, Agy, and Pi (both leads and workers, including workers without turn interrupt) stop immediately without waiting for natural turn end or keeping the old holder alive during summarization.
    - Keep `compactCommand`/`summaryPending`/`cmpActive` set and inbox held across the entire retire + summarize + respawn window until rotation finishes.
@@ -176,10 +246,29 @@ Implement D1, D2, and D3 across `internal/mcp/`, `internal/wsagent/`, `internal/
    - Add cached `compaction-summary:large` route resolution in `compactionSummaryCache` (`wsagent/pooled_compaction.go`) without `capSummaryRoute` lowering it.
    - Implement chronological delta-halving rendering (`1/1`, `1/2`, `1/4` of post-cut flattened delta while keeping prior compaction output and state/agenda/held-mail/task intact) with explicit omitted-range pointer metadata (first/last omitted event IDs, their timestamps, and omitted count per D3), using neutral wording that names no `ws/transcript.*` tool until Phase 2.
    - Rewrite `runSummaryLadder` (`wsagent/compaction_overflow.go`, `pooled_compaction.go`, `werk_compaction_summary.go`, `werk/compaction.go`) to execute Pass 1 (`<= medium`, 1/1) -> Pass 2 (`<= medium`, 1/2) -> Pass 3 (`<= medium`, 1/4) -> Pass 4 (`large`, 1/1) -> Pass 5 (`large`, 1/2) -> deterministic fallback, removing the old self-tuple fallback and adding deterministic fallback parity to Werk.
-5. **Verification boundary:**
+5. **Optional `ws/compact(hint?: string)` (D5, `(2862)=a`, `(2863)`), Leaf `L4b`:**
+   - Lands right after L4 (`579c18ff22`) and before the Phase 1 integrated `-race` run and independent review, which then cover L1–L4b together.
+   - Add `hint?: string` to `ws/compact` in `internal/mcp/toolsot/01_core.d.ts`, with the exact description `Optional key context hint passed to the compactor.`. Keep `session_key` required and zero-arg calls valid, then run `go generate ./internal/mcp` and refresh `tools_golden.json` and the dependent goldens.
+   - Thread `hint` end-to-end per D5's propagation list, covering the in-process `compactRunner`, the forwarded `workerCall` -> `serveToken` route, `compactRequest`, External L3a, and Werk L3b. Apply no length or byte cap and no truncation.
+   - Render a non-empty hint inside `<hint>...</hint>`:
+     - in every External and Werk ladder pass prompt;
+     - in both LLM-summarized and deterministic fallback checkpoints;
+     - in the cut's recorded compaction output.
+   - Omit the section when the hint is empty. Never mutate `agenda`.
+   - Apply D5's settled sub-decisions:
+     - keep the shared forwarded body limit (`(2868)=a`);
+     - add `PendingCompaction.hint` (`omitempty`), write it from every queued/retired writer (`retireBeforeSummary`, `persistWorkerPendingCompaction`, `holdDurable`), and restore it on restart (`(2869)=a`);
+     - scrub and escape every `<hint>` section (`(2870)`);
+     - let the hint follow a hidden `target` (`(2871)`);
+     - append hints onto a pending, not-yet-captured request (re-persisting an existing queued record), and report "not applied" only after capture (`(2872)=a`);
+     - add `hint` to `framingCloseTagRE` (`(2870)`);
+     - reply "hint was not applied" in native mode (`(2881)`);
+     - scrub the caller's key on target calls at accept time, before attaching, appending, or persisting (`(2882)`);
+     - keep the tool-call copy in the delta (`(2883)`).
+6. **Verification boundary:**
    - Unit and `-race` tests proving:
      - (a) Lever and settings:
-       - (a1) advertised `ws/compact` schema exposes no payload args while hidden T0 aliases apply `agenda_updates`, forward `target`/`resume`, and silently ignore legacy `summary`;
+       - (a1) advertised `ws/compact` schema exposes no legacy payload args (only D5's optional `hint`, covered in `(f1)`) while hidden T0 aliases apply `agenda_updates`, forward `target`/`resume`, and silently ignore legacy `summary`;
        - (a2) an explicit or auto resume request still owns continuation across a natural turn end after Stage 1 retirement (successor to `TestWSNativeAutoCompactionCoalescedExplicitResumeSurvivesNaturalTurnEnd`);
        - (a3) a worker can call `agenda.clear` on its own session key while read-only profiles still do not receive `agenda.clear`;
        - (a4) a stored `compaction.summary_mode=self` still loads and runs the unified pooled ladder while the setting surfaces as deprecated in settings catalog/i18n/onboarding tests;
@@ -192,6 +281,21 @@ Implement D1, D2, and D3 across `internal/mcp/`, `internal/wsagent/`, `internal/
      - (c) unified flattener captures prior compaction output + all post-cut audit event kinds + ring-only mail/wake events without legacy 16 KiB/tool-only clipping and links `prev_cut_id`.
      - (d) 5-pass ladder executes exact tier and 1/1 -> 1/2 -> 1/4 -> large 1/1 -> large 1/2 progression with omitted-range pointers, never falls back to `xlarge` self-tuple, advances per the D3 failure-class rules (overflow, unavailable/start failure, rejected + one repair, per-pass timeout, ladder cancellation), measures halving by byte mass, fits all 5 passes inside the Werk ladder-wide budget and watchdog, and lands on deterministic fallback (on a non-cancelled context) for both External and Werk when all 5 passes fail.
      - (e) `go generate ./internal/mcp` and `TestDocReturnShapePreservesExistingSurfaces` pass with updated goldens.
+     - (f) Optional `hint` (D5), as targeted tests plus `-race`:
+       - (f1) schema: `hint?: string` is advertised with the exact description, `session_key` stays required, and zero-arg `ws/compact()` / `ws.compact()` still validate and queue. `TestListedToolSchemasFitByteCap` and `TestToolsGoldenParity` pass after regeneration.
+       - (f2) propagation: a non-empty hint reaches the External and Werk ladder prompts inside `<hint>` in every pass. The `<hint>` copy stays whole in trimmed Passes 2/3/5 and is excluded from the delta byte-mass share. The in-process runner, the forwarded `/agents/by-token/compact` route, and a Code Mode `ws.compact({hint})` call are all exercised.
+       - (f3) checkpoint preservation: `<hint>` appears verbatim in LLM-summarized checkpoints and in the deterministic fallback checkpoint reached after all 5 passes fail, for both External and Werk. The next compaction's `<prior-compaction-output>` carries the hint content verbatim, with its closing tag in escaped form.
+       - (f4) empty-hint omission: a zero-arg call, auto-compaction, or dashboard idle compaction emits no `<hint>` in prompts or checkpoints and leaves `agenda` unchanged.
+       - (f5) no length cap: a hint larger than every legacy 8/16/64 KiB clip arrives whole on the in-process path, with no truncation and no length refusal.
+       - (f6) old-daemon compatibility: an old-shaped `compact` token body struct without `Hint` decodes a payload that carries `hint`. Legacy calls without `hint` behave unchanged.
+       - (f7) settled sub-decisions:
+         - `(2868)`: a forwarded body over 256 KiB fails whole with the existing 413 and is never truncated.
+         - `(2869)`: each restart restores the hint and emits `<hint>`: from a `retired` record, from a `queued` worker record, and from a Werk/durable `holdDurable` queued record. A hint-less `PendingCompaction` serializes byte-identically to the pre-D5 shape.
+         - `(2870)`: a hint containing `</hint>` and the session's `WSKey` renders escaped and scrubbed, with all other text unchanged.
+         - `(2871)` / `(2882)`: a lead's hinted hidden-`target` compaction delivers the hint into the descendant's prompts and checkpoint, with both the descendant's and the lead's `WSKey` scrubbed. The lead's key is also absent after a restart from the persisted record and after a multi-caller `(2872)` append (self plus parent).
+         - `(2872)`: hinted calls landing on a pending, not-yet-captured compaction (including a queued auto-compaction) append in arrival order and re-persist an existing queued record. A post-capture call replies that the hint was not applied and does not cancel the running compactor.
+         - `(2881)`: a hinted call in native mode replies that the hint was not applied.
+         - `(2884)`: an oversized-hint deterministic fallback checkpoint followed by a forced restore overflow takes the ordinary hard-overflow path without looping, and the next compaction's own checkpoint carries no `<hint>`.
 
 ### Phase 2: Self-scoped continuous cross-compaction `ws/transcript.search` & `ws/transcript.read` tools
 
