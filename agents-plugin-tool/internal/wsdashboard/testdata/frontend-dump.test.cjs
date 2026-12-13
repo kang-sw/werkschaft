@@ -205,6 +205,46 @@ test('collectAll: a cross-origin iframe throwing SecurityError is isolated, othe
   assert.equal(consoleJson.frames.length, 1);
 });
 
+test('collectAll: summary carries a bounded companion state machine snapshot and survives throwing probes', async () => {
+  const C = collectCtx().C;
+  const bare = await C.collectAll(fakeWindow(), { healthMs: 0 });
+  assert.equal(bare.summary.companion, null, 'no companion bundle on the page');
+
+  const win = fakeWindow();
+  const wide = {};
+  for (let i = 0; i < 40; i++) wide['k' + i] = i;
+  win.WsCompanion = { stateMachine: {
+    status: () => ({ packId: 'pack', status: 'fallback', reason: 'x'.repeat(5000) }),
+    isUpdateActive: () => false,
+    diagnostics: () => ({ attachment: { mode: 'static', updateAuthority: false, recoveryCount: 2, packFailed: false },
+      lastFault: { kind: 'static fallback, recovery exhausted', message: 'startup timeout ?token=DUMPSECRET' },
+      spawns: { last: { deep: { deeper: { deepest: { gone: 1 } } } }, wide } }),
+  } };
+  const res = await C.collectAll(win, { healthMs: 0 });
+  const summary = JSON.parse(res.files.find((f) => f.name === 'summary.json').data);
+  const co = summary.companion;
+  assert.equal(co.status.status, 'fallback');
+  assert.ok(co.status.reason.length < 400, 'long strings are clipped');
+  assert.equal(co.updateActive, false);
+  assert.equal(co.diagnostics.attachment.mode, 'static');
+  assert.equal(co.diagnostics.attachment.recoveryCount, 2);
+  assert.match(co.diagnostics.lastFault.kind, /recovery exhausted/);
+  assert.ok(!res.files.some((f) => f.data.includes('DUMPSECRET')), 'snapshot strings are scrubbed');
+  assert.equal(co.diagnostics.spawns.last.deep.deeper, '[Object]', 'depth is bounded');
+  assert.equal(Object.keys(co.diagnostics.spawns.wide).length, 25, '24 keys plus an overflow count');
+
+  win.WsCompanion.stateMachine.diagnostics = () => { throw new Error('boom'); };
+  win.WsCompanion.stateMachine.isUpdateActive = () => { throw new Error('boom'); };
+  const broken = await C.collectAll(win, { healthMs: 0 });
+  assert.equal(broken.summary.companion.status.status, 'fallback');
+  assert.equal(broken.summary.companion.updateActive, null);
+  assert.match(broken.summary.companion.diagnostics.error, /threw/);
+  Object.defineProperty(win, 'WsCompanion', { get() { throw new Error('getter boom'); } });
+  const hostile = await C.collectAll(win, { healthMs: 0 });
+  assert.match(hostile.summary.companion.error, /getter boom/);
+  assert.ok(hostile.summary.failedSections.some((s) => s.section === 'companion'));
+});
+
 test('collectAll: every collector failing still yields a complete bundle', async () => {
   const C = collectCtx().C;
   const bomb = new Proxy({}, { get() { throw new Error('boom'); } });

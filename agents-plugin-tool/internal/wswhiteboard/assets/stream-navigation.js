@@ -4,13 +4,14 @@
   function materialize(root, id, beforeGeometry, opts) {
     var node = find(root, id);
     if (node) { if (beforeGeometry) beforeGeometry(node); return node; }
-    var cached = Array.from(root.querySelectorAll('.wb-history-spacer')).find(function (n) {
-      var record = spacerRecord(n); return record && record.ids.indexOf(id) >= 0;
+    var cached = null, tok = null;
+    root.querySelectorAll('.wb-history-spacer').forEach(function (n) {
+      if (!cached) spState(n).t.some(function (t) { var r = rowRecords.get(t); return r && r.ids.indexOf(id) >= 0 && (cached = n, tok = t); });
     });
     if (cached) {
       var host = cached.closest('.wb-history');
       if (beforeGeometry) beforeGeometry(host);
-      restoreSpacer(host, cached); admitted(host);
+      restoreTokens(host, cached, function (t) { return t === tok; }); admitted(host, true);
       node = find(host, id);
       if (node) return node;
     }
@@ -143,8 +144,8 @@
       return carried({ key: h.getAttribute('data-history'), shown: !!(seen && seen.visible),
         panels: panelState ? panelState.capture(h) : [],
         rows: rows.map(function (n) { return n.getAttribute('data-row'); }),
-        order: rollingRows(h).map(function (n) { return n.getAttribute('data-row'); }),
-        evicted: Array.from(h.querySelectorAll('.wb-history-spacer')).map(function (n) { return spacerRecord(n); }).filter(Boolean).map(function (r) {
+        order: rowKeys(h),
+        evicted: spacerRecords(h).map(function (r) {
           return { key: r.key, cache: r.cache, height: r.height, loaded: r.loaded };
         }),
         entries: Array.from(h.querySelectorAll('.wb-entry')).map(function (n) { return n.id; }),
@@ -171,10 +172,14 @@
     var evicted = new Map((saved.evicted || []).map(function (r) { return [r.key, r]; }));
     // A freshly rendered copy is authoritative. Serialize it directly while
     // restoring evicted membership; never resurrect it as a mounted row.
+    var batch = rollBatch();
     rollingRows(h).forEach(function (row) {
-      var key = row.getAttribute('data-row'), record = evicted.get(key);
-      if (record && row.matches('.timeline-row')) { makeSpacer(h, row, record.height, record); changed = true; }
-      else if (wanted.has(key) && row.matches('.wb-history-spacer')) { restoreSpacer(h, row); changed = true; }
+      if (isSpacer(row)) {
+        if (restoreTokens(h, row, function (t) { var r = rowRecords.get(t); return !!r && wanted.has(r.key); }, batch).length) changed = true;
+        return;
+      }
+      var record = evicted.get(row.getAttribute('data-row'));
+      if (record) { makeSpacer(h, row, record.height, record, batch); changed = true; }
     });
     gaps(h).forEach(function (gap) {
       Array.from(payload(gap).children).forEach(function (row) {
@@ -182,23 +187,38 @@
         if (!record && !wanted.has(row.getAttribute('data-row')) && !Array.from(row.querySelectorAll('.wb-entry')).some(function (n) { return entries.has(n.id); })) return;
         split(gap, row);
         take(gap, 'down'); changed = true;
-        if (record) makeSpacer(h, row, record.height, record);
+        if (record) makeSpacer(h, row, record.height, record, batch);
         refresh(gap);
       });
     });
     // Lazy renders intentionally omit old rows. Their already cached evicted
-    // membership needs no fetch: put scalar spacers back in captured order.
-    if (h.querySelector('.history-gap[data-lazy]')) {
-      var live = h.querySelector('.history-live'), order = saved.order || [];
-      evicted.forEach(function (savedRow, key) {
-        var kids = rollingRows(h);
-        if (kids.some(function (n) { return n.getAttribute('data-row') === key; })) return;
-        var record = rowRecords.get(savedRow.cache);
-        if (!record || !rowHTML.has(record.cache)) return;
-        var position = order.indexOf(key), next = kids.find(function (n) { return order.indexOf(n.getAttribute('data-row')) > position; });
-        live.insertBefore(scalarSpacer(record), next || null); changed = true;
+    // membership needs no fetch: put range spacers back in captured order.
+    // One linear pass: each missing row goes before the first present row
+    // (or range) whose captured position follows its own.
+    var live = h.querySelector('.history-gap[data-lazy]') && h.querySelector('.history-live');
+    if (live) {
+      var at = new Map(), present = new Set(), kids = [], missing = [];
+      (saved.order || []).forEach(function (k, i) { at.set(k, i); });
+      rollingRows(h).forEach(function (n) {
+        var first = -1, keys = isSpacer(n) ? spState(n).t.map(function (t) { var r = rowRecords.get(t); return r && r.key; }) : [n.getAttribute('data-row')];
+        keys.forEach(function (k) { if (k == null) return; present.add(k); if (first < 0 && at.has(k)) first = at.get(k); });
+        kids.push({ node: n, at: first });
       });
+      evicted.forEach(function (savedRow, key) {
+        var record = rowRecords.get(savedRow.cache);
+        if (present.has(key) || !record || !rowHTML.has(record.cache)) return;
+        record.owner = h._wbRollingOwner;
+        missing.push({ token: record.cache, at: at.has(key) ? at.get(key) : -1 });
+      });
+      missing.sort(function (a, b) { return a.at - b.at; });
+      for (var m = 0, j = 0; m < missing.length;) {
+        while (j < kids.length && kids[j].at <= missing[m].at) j++;
+        var ref = j < kids.length ? kids[j].node : null, group = [];
+        while (m < missing.length && (j >= kids.length || missing[m].at < kids[j].at)) group.push(missing[m++].token);
+        spPlace(live, ref, ref ? ref.previousElementSibling : live.lastElementChild, ref, group, batch); changed = true;
+      }
     }
+    flushBatch(batch);
     return changed;
   }
   function restore(root, snapshot) {
@@ -254,7 +274,7 @@
       // Rows a new lazy render left out come back with the topic's complete
       // history when the reader had loaded them, or saw the topic: a new
       // batch must not fold away the rows just read.
-      var present = new Set(rollingRows(h).map(function (n) { return n.getAttribute('data-row'); }));
+      var present = new Set(rowKeys(h));
       if (h.querySelector('.history-gap[data-lazy]') && (saved.shown ? saved.rows || [] : saved.loaded || []).concat((saved.evicted || []).map(function (r) { return r.key; })).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
       var folds = new Map(saved.folds || []);
       h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
@@ -649,6 +669,136 @@
   if (document && document.addEventListener) {
     document.addEventListener('visibilitychange', flushPausedSlices);
     document.addEventListener('ws-page-visibility', flushPausedSlices);
+  }
+  // Range spacers (the rolling residency pass lives in stream.js).
+  // One range spacer stands for adjacent evicted rows. Its token list is
+  // self-describing (a board's scalar collapse re-parses it) and cached on
+  // the node with its exact height and count sums. Writes within one batch
+  // touch each spacer's attributes once.
+  function isSpacer(n) { return !!(n && n.matches && n.matches('.wb-history-spacer')); }
+  function spState(sp) {
+    return sp._wbSpan || (sp._wbSpan = { t: (sp.getAttribute('data-wb-history-cache') || '').split(' ').filter(Boolean),
+      h: +sp.getAttribute('data-height') || 0, n: +sp.getAttribute('data-count') || 0 });
+  }
+  function spAdd(sp, list, front, sum) {
+    var s = spState(sp);
+    if (!sum) {
+      sum = { h: 0, n: 0 };
+      list.forEach(function (t) { var r = rowRecords.get(t); sum.h += r ? r.height : 0; sum.n += r && +r.attrs['data-count'] || 1; });
+    }
+    if (front) s.t = list.concat(s.t); else for (var i = 0; i < list.length; i++) s.t.push(list[i]);
+    s.h += sum.h; s.n += sum.n;
+  }
+  function spNew(tokens) {
+    var sp = document.createElement('div');
+    sp.className = 'wb-history-spacer'; sp.setAttribute('aria-hidden', 'true');
+    sp._wbSpan = { t: [], h: 0, n: 0 }; spAdd(sp, tokens);
+    return sp;
+  }
+  function spWrite(sp) {
+    var s = spState(sp), first = rowRecords.get(s.t[0]), last = rowRecords.get(s.t[s.t.length - 1]);
+    sp.setAttribute('data-wb-history-cache', s.t.join(' '));
+    sp.setAttribute('data-height', String(s.h)); sp.style.height = s.h + 'px';
+    sp.setAttribute('data-count', String(s.n));
+    if (first) sp.setAttribute('data-row', first.key);
+    [['data-cursor', first], ['data-from', first], ['data-to', last]].forEach(function (p) {
+      var v = p[1] && p[1].attrs[p[0]];
+      if (v != null) sp.setAttribute(p[0], v); else if (p[1]) sp.removeAttribute(p[0]);
+    });
+  }
+  function rollBatch(palette) { return { sp: new Set(), topics: null, palette: palette }; }
+  function flushBatch(batch) { batch.sp.forEach(function (sp) { if (sp.parentElement) spWrite(sp); }); }
+  // Put tokens at ref, between siblings prev and next. A neighbouring
+  // spacer absorbs them; two neighbours join, the smaller list moving.
+  function spPlace(parent, ref, prev, next, tokens, batch) {
+    var a = isSpacer(prev) ? prev : null, b = isSpacer(next) ? next : null, sp;
+    if (a && b) {
+      var into = spState(a).t.length >= spState(b).t.length ? a : b, from = into === a ? b : a;
+      spAdd(into, tokens, into === b); spAdd(into, spState(from).t, into === b, spState(from));
+      from.remove(); sp = into;
+    } else if (a || b) { sp = a || b; spAdd(sp, tokens, !a); }
+    else parent.insertBefore(sp = spNew(tokens), ref);
+    batch.sp.add(sp);
+    return sp;
+  }
+  function spacerRecords(h) {
+    var out = [];
+    h.querySelectorAll('.wb-history-spacer').forEach(function (sp) {
+      spState(sp).t.forEach(function (t) { var r = rowRecords.get(t); if (r) out.push(r); });
+    });
+    return out;
+  }
+  // Every row key in order; a range spacer expands to its rows' keys.
+  function rowKeys(h) {
+    var out = [];
+    rollingRows(h).forEach(function (n) {
+      if (!isSpacer(n)) out.push(n.getAttribute('data-row'));
+      else spState(n).t.forEach(function (t) { var r = rowRecords.get(t); if (r) out.push(r.key); });
+    });
+    return out;
+  }
+  function evictedEntries(h) {
+    var out = [];
+    spacerRecords(h).forEach(function (r) { out.push(r.key); r.entries.forEach(function (e) { out.push(e); }); });
+    return out;
+  }
+  function makeSpacer(h, row, height, saved, batch) {
+    var own = !batch;
+    batch = batch || rollBatch();
+    if (batch.palette === undefined) batch.palette = paletteOpen();
+    if (batch.palette || rowProtection(row).length) return null;
+    var key = row.getAttribute('data-row'), token = 'history-row:' + (++rollingSequence);
+    var html = row.outerHTML;
+    if (typeof html !== 'string') return null;
+    rowHTML.set(token, html, { owner: 'history-topic:' + topicKeyOf(h), bytes: html.length * 2 });
+    var record = { key: key, cache: token, topic: topicKeyOf(h), height: height, owner: h._wbRollingOwner,
+      loaded: saved ? !!saved.loaded : loadedRows.has(row), attrs: {},
+      entries: Array.from(row.querySelectorAll('[data-entry]')).map(function (n) { return n.getAttribute('data-entry'); }),
+      ids: Array.from(row.querySelectorAll('[id]')).map(function (n) { return n.id; }) };
+    ['data-cursor', 'data-from', 'data-to', 'data-count'].forEach(function (attr) {
+      if (row.hasAttribute(attr)) record.attrs[attr] = row.getAttribute(attr);
+    });
+    rowRecords.set(token, record);
+    var sp = spPlace(row.parentElement, row, row.previousElementSibling, row.nextElementSibling, [token], batch);
+    row.remove();
+    if (own) flushBatch(batch);
+    return sp;
+  }
+  // Restore a range spacer's picked tokens (pick(token), or all) as rows in
+  // place; the rest stay in pieces, the largest keeping the node. Called only
+  // by writes; parsing is transient. A string is obsolete once its row is
+  // live again, unless another live host owns it or a collapsed body of its
+  // topic may still restore it (collapsed topics are read once per batch).
+  function restoreTokens(h, sp, pick, batch, onRow) {
+    var parent = sp.parentElement, s = spState(sp), own = !batch, pieces = [], run = null, rows = [], goneH = 0, goneN = 0;
+    if (!parent) return rows;
+    batch = batch || rollBatch();
+    s.t.forEach(function (token) {
+      var record = rowRecords.get(token), html = record && (!pick || pick(token)) ? rowHTML.get(token) : null, row = null;
+      if (typeof html === 'string') { var parsed = document.createElement('template'); parsed.innerHTML = html; row = parsed.content.firstElementChild; }
+      if (!row) { if (!run) pieces.push(run = []); run.push(token); return; }
+      run = null; pieces.push(row); rows.push(row);
+      goneH += record.height; goneN += +record.attrs['data-count'] || 1;
+      if (record.loaded) loadedRows.add(row);
+      if (onRow) onRow(row, token);
+      if (record.owner === h._wbRollingOwner || !liveOwners.has(record.owner)) {
+        if (!batch.topics) batch.topics = collapsedTopics();
+        if (!batch.topics.has(record.topic)) { rowHTML.delete(token); rowRecords.delete(token); }
+      }
+    });
+    if (rows.length) {
+      var keep = null, at = sp, ref = sp.nextElementSibling;
+      pieces.forEach(function (p) { if (Array.isArray(p) && (!keep || p.length > keep.length)) keep = p; });
+      pieces.forEach(function (p) {
+        if (p === keep) { at = ref; return; }
+        var node = p;
+        if (Array.isArray(p)) { node = spNew(p); goneH += node._wbSpan.h; goneN += node._wbSpan.n; batch.sp.add(node); }
+        parent.insertBefore(node, at);
+      });
+      if (keep) { s.t = keep; s.h = Math.max(0, s.h - goneH); s.n -= goneN; batch.sp.add(sp); } else sp.remove();
+    }
+    if (own) flushBatch(batch);
+    return rows;
   }
   function trackWatch(handle) {
     if (!handle) return handle;

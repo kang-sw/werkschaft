@@ -90,6 +90,24 @@ func openCron(dir string, runner *wsagent.Runner, logw io.Writer) *wscron.Schedu
 	return sched
 }
 
+// cronDashboard is the scheduler as the dashboard's cron capsule service
+// (wsdashboard.CronService). The dashboard's route gates the lead (localhost,
+// own origin, open hosted lead) before either call.
+type cronDashboard struct{ sched *wscron.Scheduler }
+
+func (c cronDashboard) List(replyID string) ([]wscron.DashboardInfo, error) {
+	return c.sched.ListDashboard(replyID), nil
+}
+
+// Delete removes by id only: a name never takes the id form (wscron.ValidID),
+// so a key that is not one is unknown rather than a delete by name.
+func (c cronDashboard) Delete(replyID, id string) error {
+	if !wscron.ValidID(id) {
+		return wscron.ErrUnknownSchedule
+	}
+	return c.sched.Delete(replyID, id)
+}
+
 // cronSessions is the agent runner as the scheduler's target side.
 type cronSessions struct{ r *wsagent.Runner }
 

@@ -102,6 +102,10 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 	if len(bareCore) != 0 || len(barePTY) != 0 {
 		t.Fatalf("production holders leaked into bare default path: Core=%+v PTY=%+v", bareCore, barePTY)
 	}
+	// The drain-only pre-cutover managers read <dir>/holders-go but never create it.
+	if _, err := os.Stat(filepath.Join(dir, "holders-go")); !os.IsNotExist(err) {
+		t.Fatalf("production wiring created the pre-cutover namespace: %v", err)
+	}
 	first.Close()
 	second := newDashboardHoldersWithCore(dir, io.Discard, &hostedExecLink{}, opts)
 	second.AddSink(events)

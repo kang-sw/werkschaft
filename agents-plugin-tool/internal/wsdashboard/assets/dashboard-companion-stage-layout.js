@@ -354,7 +354,7 @@
 
     function layout() {
       if (S.doc.hidden || S.cancel.signal.aborted) return;
-      if (!window.wsReadPhase) { layoutSnapshot = readLayout(); applyLayout(); S.syncActivity?.(); return; }
+      if (!window.wsReadPhase) { layoutSnapshot = readLayout(); applyLayout(); S.syncActivity?.(); S.syncWindow?.(); return; }
       if (layoutFrame) return;
       S.layoutScheduled = true;
       S.accountFrames?.();
@@ -516,7 +516,7 @@
       if (S.cancel.signal.aborted || S.doc.hidden) return;
       const started = performance.now();
       S.layoutApplying = true;
-      try { applyLayout(); S.syncActivity?.(); }
+      try { applyLayout(); S.syncActivity?.(); S.syncWindow?.(); }
       finally { S.layoutApplying = false; }
       const elapsed = performance.now() - started;
       if (elapsed > 16 && typeof WsJank !== "undefined" && WsJank) WsJank.stage?.("companion", "layout.flush", started, elapsed);

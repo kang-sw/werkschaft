@@ -61,7 +61,11 @@ function load({ width = 1680, height = 960 } = {}) {
     performance: { now: () => now }, fetch, wsT: k => k, console,
     Event: class { constructor(type) { this.type = type; } },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-    MutationObserver: class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.off = true; } },
+    MutationObserver: class {
+      constructor(fn) { this.fn = fn; this.targets = new Set(); observers.push(this); }
+      observe(target) { if (target) this.targets.add(target); }
+      disconnect() { this.targets.clear(); }
+    },
     ResizeObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: fn => frames.push(fn),
     cancelAnimationFrame() {},
@@ -144,12 +148,12 @@ window.__state = function () { return { kind: shCompanionKind, stage: shCompanio
       await settle();
       const run = frames.splice(0);
       for (const fn of run) fn(0);
-      // The rail's attribute mutations notify the stage window's observer, as in a browser.
-      observers.filter(o => !o.off).forEach(o => o.fn([]));
+      // The rail's attribute mutations notify only currently observing observers, as in a browser.
+      observers.filter(o => o.targets.size > 0).forEach(o => o.fn([]));
       await settle();
     }
   };
-  return { advance: ms => { now += ms; }, doc, win, C, M: win.WsCompanionMessenger, spy, sends, media, rail: rail.rail, slot: rail.slot, flush, configure: win.__configure, state: win.__state, fetches };
+  return { advance: ms => { now += ms; }, doc, win, C, M: win.WsCompanionMessenger, spy, sends, media, rail: rail.rail, slot: rail.slot, observers, flush, configure: win.__configure, state: win.__state, fetches };
 }
 
 const entryBox = h => h.doc.body.all().concat(h.rail.all()).find(el => el.className === "ws-companion-entry");
@@ -320,3 +324,89 @@ for (const stageScene of ["off", "meadow"]) {
     assert.equal(box.parentNode, null, "disposed entry stays detached");
   });
 }
+
+test("stageWindow with wsActivityLease wakes from initial backend off when #rail gets dock/slot attributes", async () => {
+  const h = load();
+  assert.ok(h.win.wsActivityLease, "wsActivityLease is loaded in the companion bundle");
+  const sw = h.C.stageWindow(h.rail, () => "ocean", () => false, () => {}, { windowMode: () => "bottom" });
+
+  assert.equal(sw.debugState().backend, "off");
+  assert.equal(h.rail.dataset.companionWindowMode, undefined);
+  assert.equal(h.spy.engineMounts.length, 0);
+  assert.equal(h.win.wsActivityLease.snapshot().owners["companion-stage-window"].activeLeases, 0,
+    "scenery-window lease stays inactive while backend is off");
+  assert.equal(h.observers.some(o => o.targets.has(h.rail)), true,
+    "rail dock/slot observer is attached even while backend is off");
+
+  // Simulate layout setting #rail dock + slot attributes and firing active rail observers.
+  h.rail.dataset.companionDock = "rail-slot";
+  h.rail.style.setProperty("--companion-slot", "240px");
+  h.observers.filter(o => o.targets.has(h.rail)).forEach(o => o.fn([]));
+  await settle();
+
+  assert.equal(sw.debugState().backend, "legacy");
+  assert.equal(h.rail.dataset.companionWindowMode, "bottom");
+  assert.equal(h.spy.engineMounts.length, 1, "scenery module mounted on dock/slot mutation");
+  const rlist = h.rail.querySelector("#rlist");
+  const bay = rlist.children.find(c => c.className === "rail-companion-window");
+  assert.ok(bay, "scenery bay mounted inside #rlist");
+  assert.ok(bay.children.some(c => c.tagName === "CANVAS"), "scenery canvas mounted in bay");
+  assert.equal(h.win.wsActivityLease.snapshot().owners["companion-stage-window"].activeLeases, 1);
+
+  // Document hide suspends both window and watch leases and detaches observers.
+  h.doc.hidden = true;
+  h.doc.visibilityState = "hidden";
+  h.win.wsActivityLease.syncVisibility("visibilitychange");
+  assert.equal(h.observers.filter(o => o.targets.has(h.rail)).length, 0, "hidden document detaches rail observer");
+  assert.equal(h.win.wsActivityLease.snapshot().totals.activeLeases, 0);
+
+  // Document visible resumes observers and wakes the scenery engine.
+  h.doc.hidden = false;
+  h.doc.visibilityState = "visible";
+  h.win.wsActivityLease.syncVisibility("visibilitychange");
+  assert.equal(h.observers.some(o => o.targets.has(h.rail)), true, "visible document reattaches rail observer");
+  assert.ok(h.spy.engineMounts[0].wakes >= 1);
+
+  sw.dispose();
+  assert.equal(sw.debugState().backend, "off");
+  assert.equal(h.observers.filter(o => o.targets.has(h.rail)).length, 0);
+  assert.equal(h.win.wsActivityLease.snapshot().totals.leases, 0);
+});
+
+test("avatar VRM load completion wakes stageWindow, sets window-mode attributes, and mounts scenery", async () => {
+  const h = load();
+  let deliverPack = null;
+  h.C.packLoader = activate => ({
+    load(id) { deliverPack = () => activate(id ? { id, rev: "1", renderer: "vrm", manifest: {} } : null); },
+    dispose() {}
+  });
+  h.C.makeVrmAdapter = () => ({
+    renderer: "vrm",
+    mount() {},
+    dispose() {},
+    pause() {},
+    resume() {},
+    view() { return { pose: "stand", render() {} }; }
+  });
+
+  h.configure({ level: "avatar", enabled: true, stageScene: "ocean", windowMode: "bottom", pack: "test-vrm" });
+  await h.flush();
+  assert.equal(entryBox(h)?.dataset.place, "rail", "narrow/messenger entry holds rail-slot before VRM loads");
+  assert.equal(h.rail.dataset.companionWindowMode, undefined, "no scenery window before VRM loads");
+  assert.equal(h.spy.engineMounts.length, 0);
+
+  // VRM pack finishes loading -> layoutCtrl.layout() -> applyLayout() docks #rail -> stageWindow wakes.
+  deliverPack();
+  await h.flush();
+
+  assert.equal(h.rail.dataset.companionDock, "rail-slot");
+  assert.equal(h.rail.dataset.companionWindowMode, "bottom");
+  const companionNode = h.doc.body.children.find(c => c.className === "ws-companion");
+  assert.ok(companionNode);
+  assert.equal(companionNode.dataset.windowMode, "bottom");
+  assert.equal(h.spy.engineMounts.length, 1, "scenery engine mounted once VRM docked the rail");
+
+  h.configure({ level: "off", enabled: false, stageScene: "off" });
+  await h.flush();
+  assert.equal(h.spy.engineMounts[0].disposed, 1);
+});

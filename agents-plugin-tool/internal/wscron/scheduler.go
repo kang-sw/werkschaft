@@ -170,6 +170,34 @@ type Scheduler struct {
 	// closeDone ends the one Close that ran; every other caller waits on it.
 	closeDone chan struct{}
 	closeErr  error
+
+	// onChange is the SetOnChange observer, nil when none is set.
+	onChange atomic.Pointer[func(owner string)]
+}
+
+// SetOnChange registers fn to be called with a conversation's id each time
+// what List or ListDashboard reports for it may have changed: an add, a
+// delete, a fire (next, last, pending, dropped, a one-shot's removal or
+// retry), a held entry leaving its inbox, or the conversation ending. fn is
+// called on the changing caller's goroutine with no scheduler lock held, and
+// must not block. A nil fn unregisters it; a later call replaces it.
+func (s *Scheduler) SetOnChange(fn func(owner string)) {
+	if fn == nil {
+		s.onChange.Store(nil)
+		return
+	}
+	s.onChange.Store(&fn)
+}
+
+// changed tells the SetOnChange observer about owners. No lock may be held.
+func (s *Scheduler) changed(owners ...string) {
+	fn := s.onChange.Load()
+	if fn == nil {
+		return
+	}
+	for _, owner := range owners {
+		(*fn)(owner)
+	}
 }
 
 // logQueue bounds the diagnostics waiting for the logger.
@@ -319,14 +347,21 @@ func (s *Scheduler) removeLocked(sch *schedule) {
 // entryLeft is the inbox removal observer: a held cron entry left its inbox,
 // so its schedule is no longer pending.
 func (s *Scheduler) entryLeft(c wsinbox.Cron) {
+	owner := ""
 	s.mu.Lock()
 	if sch := s.byID[c.ID]; sch != nil {
+		if sch.pending {
+			owner = sch.owner
+		}
 		sch.pending = false
 	}
 	if s.loadRemoved != nil {
 		s.loadRemoved[c.ID] = true
 	}
 	s.mu.Unlock()
+	if owner != "" {
+		s.changed(owner)
+	}
 }
 
 // armLocked arms the one timer for the earliest next fire, replacing any
@@ -374,6 +409,9 @@ type fireJob struct {
 // machine: Decision 18) or the previous fire is still pending (Decision 8).
 func (s *Scheduler) fire(gen uint64) {
 	var jobs []fireJob
+	// touched are the owners whose listed state this fire changes; they are
+	// told once every admitted delivery's outcome is recorded.
+	touched := map[string]bool{}
 	s.mu.Lock()
 	if s.closed || gen != s.gen {
 		s.mu.Unlock()
@@ -384,6 +422,7 @@ func (s *Scheduler) fire(gen uint64) {
 		if sch.next.IsZero() || sch.next.After(now) {
 			continue
 		}
+		touched[sch.owner] = true
 		if sch.once {
 			// Cleared before the lock is released, so a concurrent tick never
 			// fires it again; only a failed delivery re-arms it.
@@ -472,6 +511,14 @@ func (s *Scheduler) fire(gen uint64) {
 			// (closedLogged).
 			s.logf("%s", note)
 		}
+	}
+	if len(touched) > 0 {
+		owners := make([]string, 0, len(touched))
+		for owner := range touched {
+			owners = append(owners, owner)
+		}
+		sort.Strings(owners)
+		s.changed(owners...)
 	}
 }
 
@@ -662,6 +709,12 @@ func onceZone(at time.Time) (string, *time.Location) {
 // the schedule's timing at the add's clock reading and returns it with expr
 // or once/runAt, tz, loc and next set.
 func (s *Scheduler) add(owner, name, prompt string, build func(now time.Time) (*schedule, error)) (id, nextAt string, err error) {
+	// Registered first, so it runs after opMu's unlock: no lock is held.
+	defer func() {
+		if err == nil {
+			s.changed(owner)
+		}
+	}()
 	if lead, err := s.sessions.IsLead(owner); err != nil || !lead {
 		if err != nil {
 			return "", "", fmt.Errorf("%w: %v", ErrNotLead, err)
@@ -740,7 +793,13 @@ func (s *Scheduler) add(owner, name, prompt string, build func(now time.Time) (*
 // Delete removes the schedule key (its id or its name) of conversation
 // owner. A key that names no schedule of owner, including another session's
 // schedule, is ErrUnknownSchedule.
-func (s *Scheduler) Delete(owner, key string) error {
+func (s *Scheduler) Delete(owner, key string) (err error) {
+	// Registered first, so it runs after opMu's unlock: no lock is held.
+	defer func() {
+		if err == nil {
+			s.changed(owner)
+		}
+	}()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	key = strings.TrimSpace(key)
@@ -822,17 +881,21 @@ func (s *Scheduler) List(owner string) []Info {
 // ended permanently (Decision 11).
 func (s *Scheduler) ConversationGone(owner string) {
 	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	s.goneLocked(owner)
+	gone := s.goneLocked(owner)
+	s.opMu.Unlock()
+	if gone {
+		s.changed(owner)
+	}
 }
 
-// goneLocked deletes owner's schedules; opMu is held.
-func (s *Scheduler) goneLocked(owner string) {
+// goneLocked deletes owner's schedules and reports whether it held any; opMu
+// is held.
+func (s *Scheduler) goneLocked(owner string) bool {
 	s.mu.Lock()
 	n := len(s.byOwner[owner])
 	s.mu.Unlock()
 	if n == 0 {
-		return
+		return false
 	}
 	if err := s.store.DeleteOwner(owner); err != nil {
 		s.logf("cron: delete schedules of an ended session: %v\n", err)
@@ -845,6 +908,7 @@ func (s *Scheduler) goneLocked(owner string) {
 	}
 	s.armLocked()
 	s.mu.Unlock()
+	return true
 }
 
 // Close stops the timer, fences new deliveries, waits for the admitted ones,
@@ -932,16 +996,19 @@ func (s *Scheduler) logger() {
 // notice went nowhere, is still reaped.
 func (s *Scheduler) Reconcile() {
 	s.opMu.Lock()
-	defer s.opMu.Unlock()
 	s.mu.Lock()
 	owners := make([]string, 0, len(s.byOwner))
 	for owner := range s.byOwner {
 		owners = append(owners, owner)
 	}
 	s.mu.Unlock()
+	sort.Strings(owners)
+	var gone []string
 	for _, owner := range owners {
-		if !s.sessions.Exists(owner) {
-			s.goneLocked(owner)
+		if !s.sessions.Exists(owner) && s.goneLocked(owner) {
+			gone = append(gone, owner)
 		}
 	}
+	s.opMu.Unlock()
+	s.changed(gone...)
 }

@@ -43,6 +43,7 @@ func hostedStoreFullRow() HostedJobRow {
 		Error:      "some error",
 		StartedAt:  1700000000000,
 		DeadlineAt: 1700000005000,
+		Origin:     OriginUser,
 		EndedAt:    1700000001234,
 		Notify:     true,
 		Notice:     NoticeDelivered,

@@ -97,8 +97,31 @@
 
     function paintFallback() {
       if (!fallbackCanvas || !bay || doc.hidden) return;
-      const width = bay.clientWidth, height = bay.clientHeight;
-      if (!width || !height) return;
+      if (window.wsLayoutScheduler?.phase?.() === "write" && window.wsReadPhase && window.wsWritePhase) {
+        if (fallbackPaintRead) return;
+        fallbackPaintRead = window.wsReadPhase(() => {
+          fallbackPaintRead = null;
+          if (!fallbackCanvas || !bay || doc.hidden) return;
+          const width = bay.clientWidth, height = bay.clientHeight;
+          fallbackPaintWrite = window.wsWritePhase(() => {
+            fallbackPaintWrite = null;
+            drawFallback(width, height);
+          }, { owner: "companion-stage-window", key: "fallback-paint-write" });
+        }, { owner: "companion-stage-window", key: "fallback-paint-read" });
+        return;
+      }
+      drawFallback(bay.clientWidth, bay.clientHeight);
+    }
+
+    let fallbackPaintRead = null, fallbackPaintWrite = null;
+    function cancelFallbackPaint() {
+      fallbackPaintRead?.cancel?.();
+      fallbackPaintRead = null;
+      fallbackPaintWrite?.cancel?.();
+      fallbackPaintWrite = null;
+    }
+    function drawFallback(width, height) {
+      if (!fallbackCanvas || !bay || doc.hidden || !width || !height) return;
       fallbackCanvas.width = width;
       fallbackCanvas.height = height;
       const ctx = fallbackCanvas.getContext("2d");
@@ -112,6 +135,7 @@
 
     function fallback(enabled) {
       if (!enabled) {
+        cancelFallbackPaint();
         unobserveFallback?.();
         unobserveFallback = null;
         fallbackSize?.disconnect();
@@ -394,12 +418,30 @@
 
     const observer = new MutationObserver(sync);
     const railWatchOpts = { attributes: true, attributeFilter: ["data-companion-dock", "style"] };
+    // Dock/slot attributes arrive while backend is still "off", so the rail
+    // observer cannot live under windowLease (which stays inactive until
+    // backend !== "off"). A separate watch lease keeps it active whenever the
+    // document is visible and tears it down when hidden or disposed.
+    const watchLease = window.wsActivityLease?.register({
+      owner: "companion-stage-window-watch",
+      surface: "rail-dock-watch",
+      releaseCondition: "document hidden or disposed",
+      deferSync: true,
+      isActive: () => !disposed,
+      onActive({ reason }) {
+        if (reason !== "init") sync();
+      }
+    }) || null;
     if (windowLease) {
       windowLease.addListener(doc, "visibilitychange", syncWeather);
-      windowLease.observe(observer, rail, railWatchOpts);
       windowLease.sync("init");
     } else {
       doc.addEventListener?.("visibilitychange", syncWeather);
+    }
+    if (watchLease) {
+      watchLease.observe(observer, rail, railWatchOpts);
+      watchLease.sync("init");
+    } else {
       observer.observe(rail, railWatchOpts);
     }
     return {
@@ -411,11 +453,10 @@
       wake() { windowLease?.sync("wake"); stage?.wake(); },
       dispose() {
         disposed = true;
-        if (!windowLease) {
-          doc.removeEventListener?.("visibilitychange", syncWeather);
-          observer.disconnect();
-        }
+        if (!windowLease) doc.removeEventListener?.("visibilitychange", syncWeather);
+        if (!watchLease) observer.disconnect();
         clear();
+        watchLease?.dispose("dispose");
         windowLease?.dispose("dispose");
       }
     };

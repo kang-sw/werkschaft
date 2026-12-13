@@ -206,8 +206,9 @@ type hostedJob struct {
 	stopping bool
 	// lockStopOutcome captures queued/running before stop changes the state.
 	lockStopOutcome string
-	// origin is who launched the job (OriginUser, or "" for an agent's); in
-	// memory only, set at admission.
+	// origin is who launched the job (OriginUser, or "" for an agent's),
+	// set at admission; rowLocked stores it as HostedJobRow.Origin and a
+	// restart restores it from there.
 	origin string
 	// scriptPath is a spilled Bash script; Start restores it from the script directory.
 	scriptPath string
@@ -337,6 +338,12 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	slices.SortFunc(rows, func(a, b HostedJobRow) int { return compareRetentionAge(&hostedJob{row: a}, &hostedJob{row: b}) })
 	for _, row := range rows {
 		j := &hostedJob{row: row, done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal(), restoredTerminal: row.Terminal()}
+		// Only OriginUser is kept: an empty (older daemon's) or unknown
+		// stored origin reads as an agent's job. j.origin is the one copy.
+		if row.Origin == OriginUser {
+			j.origin = OriginUser
+		}
+		j.row.Origin = ""
 		if row.Terminal() {
 			j.previewStored.Store(true)
 		}
@@ -687,7 +694,11 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 	// A complete census can settle a vanished Core generation even when
 	// recovery never attached. No subsequent exit callback must remain gated.
 	j.recovering, j.recoveryStarted, j.recoveryExit = false, false, nil
-	defer h.finishScriptCleanup(h.endLocked(j))
+	stoppedAt := ""
+	if err == nil {
+		stoppedAt = exit.StoppedAt
+	}
+	defer h.finishScriptCleanup(h.endAtLocked(j, stoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -772,7 +783,7 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	} else if exit.ExitCode == nil && exit.Signal == nil && !j.stopping && j.row.State != HostedTimedOut {
 		j.row.State, j.row.Error = HostedLost, "exec job worker is no longer active: its holder ended ("+exit.Reason+") with no exit status"
 	}
-	defer h.finishScriptCleanup(h.endLocked(j))
+	defer h.finishScriptCleanup(h.endAtLocked(j, exit.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -900,7 +911,7 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		// error even though the exit carries an (invalid) -1 code.
 		j.row.Error = launchFailedError(ev.Detail)
 	}
-	defer h.finishScriptCleanup(h.endLocked(j))
+	defer h.finishScriptCleanup(h.endAtLocked(j, ev.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.runningChanged()
@@ -1027,10 +1038,37 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 	}
 }
 
+// resolveEndedAt parses an optional holder-recorded RFC3339/RFC3339Nano exit
+// timestamp into epoch milliseconds, falling back to now when unset or invalid,
+// and clamping defensively so EndedAt is never before StartedAt.
+func (h *Hosted) resolveEndedAt(startedAt int64, stoppedAt string) int64 {
+	var endedAt int64
+	if stoppedAt != "" {
+		if t, err := time.Parse(time.RFC3339Nano, stoppedAt); err == nil {
+			if ms := t.UnixMilli(); ms > 0 {
+				endedAt = ms
+			}
+		}
+	}
+	if endedAt <= 0 {
+		endedAt = h.opts.Now().UnixMilli()
+	}
+	if startedAt > 0 && endedAt < startedAt {
+		endedAt = startedAt
+	}
+	return endedAt
+}
+
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held. The caller must finish the returned
 // cleanup token after releasing its entire h.mu section.
 func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
+	return h.endAtLocked(j, "")
+}
+
+// endAtLocked is endLocked using an optional holder-recorded exit timestamp
+// (falling back to h.opts.Now when unset or invalid). h.mu is held.
+func (h *Hosted) endAtLocked(j *hostedJob, stoppedAt string) *scriptCleanup {
 	h.cancelDeadlineLocked(j)
 	if j.starting && j.row.LockProfile != "" {
 		j.row.RemoteCleanupState = RemoteCleanupNeverStarted
@@ -1049,7 +1087,7 @@ func (h *Hosted) endLocked(j *hostedJob) *scriptCleanup {
 	h.rings.Seal(j.out)
 	j.outputMu.Unlock()
 	cleanup := h.claimScriptLocked(j)
-	j.row.EndedAt = h.opts.Now().UnixMilli()
+	j.row.EndedAt = h.resolveEndedAt(j.row.StartedAt, stoppedAt)
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).
 	h.endSeq++
@@ -1081,6 +1119,7 @@ func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
 	row := j.row
 	row.Written = j.out.writtenSnapshot()
 	row.Tails = [streamCount][]byte{}
+	row.Origin = j.origin
 	return row
 }
 
@@ -1379,6 +1418,10 @@ type HostedLaunch struct {
 	CurrentReach func() Reach
 	// requestedPrograms preserves bare names before executable resolution.
 	requestedPrograms []string
+	// admittedPaths are a read-only launch's resolved path operands and
+	// the rule that admitted each (confineOperands); the spawn-lock
+	// re-check holds the read-root ones to CurrentReach.
+	admittedPaths []admittedPath
 	// OnConvert runs once when a still-running job converts to async, before
 	// the job owes its completion notice, so a caller can make the exec id
 	// visible ahead of the first notice admission: the job is not eligible for

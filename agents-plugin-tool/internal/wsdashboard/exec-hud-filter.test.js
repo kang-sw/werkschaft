@@ -112,7 +112,7 @@ function seedModel(XHM, initial) {
   const jobs = (initial.jobs || []).slice();
   const stopping = initial.stopping || {};
   for (const id of Object.keys(stopping)) {
-    if (!jobs.some(j => j.id === id)) jobs.push({ id, state: 'running', origin: 'agent', started_at: 0 });
+    if (!jobs.some(j => j.id === id)) jobs.push({ id, state: 'running', origin: 'user', started_at: 0 });
   }
   const m = XHM.createModel({ scope: 'owner', now: () => 200000, dismissed: Object.keys(initial.dismissed || {}) });
   const tok = m.issueList();
@@ -160,86 +160,65 @@ test('xhSkipSyncAgent filters only ended non-attention synchronous agent jobs', 
   }
 });
 
-test('xhVisible excludes sync ended agent jobs from vis and xhHidden while keeping async, user, running, and attention jobs', () => {
+// The owner strip lists only the user's own `!` jobs: agent execs of any kind
+// live in the background popover (subtree scope) and never reach these readers.
+test('xhVisible lists only user jobs: running first, then ended attention; a normal end leaves at once', () => {
   const now = 200000;
   const { ctx } = createHarness({
     jobs: [
       { id: 'sync_ok_recent', state: 'exited', exit_code: 0, origin: 'agent', started_at: now - 3000, ended_at: now - 1000 },
-      { id: 'sync_ok_old', state: 'exited', exit_code: 0, origin: 'agent', started_at: now - 50000, ended_at: now - 40000 },
       { id: 'sync_run', state: 'running', origin: 'agent', started_at: now - 5000 },
       { id: 'sync_fail', state: 'exited', exit_code: 2, origin: 'agent', started_at: now - 50000, ended_at: now - 40000 },
       { id: 'async_ok_recent', state: 'exited', exit_code: 0, origin: 'agent', async: true, started_at: now - 3000, ended_at: now - 1000 },
-      { id: 'async_ok_old', state: 'exited', exit_code: 0, origin: 'agent', async: true, started_at: now - 50000, ended_at: now - 40000 },
+      { id: 'user_fail', state: 'exited', exit_code: 1, origin: 'user', started_at: now - 2000, ended_at: now - 100 },
+      { id: 'user_run_new', state: 'running', origin: 'user', started_at: now - 1000 },
+      { id: 'user_run_old', state: 'running', origin: 'user', started_at: now - 9000 },
       { id: 'user_ok_recent', state: 'exited', exit_code: 0, origin: 'user', started_at: now - 2500, ended_at: now - 500 },
       { id: 'user_ok_old', state: 'exited', exit_code: 0, origin: 'user', started_at: now - 50000, ended_at: now - 40000 }
     ]
   });
 
   const vis = Array.from(ctx.xhVisible(now), j => j.id);
-  assert.deepEqual(vis, ['user_ok_recent', 'async_ok_recent', 'sync_fail', 'sync_run']);
-  assert.equal(ctx.xhHidden, 2, 'only async_ok_old and user_ok_old count toward ended N');
+  assert.deepEqual(vis, ['user_run_old', 'user_run_new', 'user_fail']);
+  assert.equal(ctx.xhHidden, 0, 'no quiet "ended N" history');
 });
 
-test('xhSchedule does not set a fade timer for ended sync agent jobs, but does for async and user jobs', () => {
+test('xhSchedule sets no fade timer for normally ended jobs', () => {
   const now = 200000;
-  const syncOnly = createHarness({
+  const { ctx, timers } = createHarness({
     jobs: [
-      { id: 'sync_ok', state: 'exited', exit_code: 0, origin: 'agent', started_at: now - 2000, ended_at: now - 500 }
-    ]
-  });
-  const visSync = syncOnly.ctx.xhVisible(now);
-  syncOnly.ctx.xhSchedule(visSync, now);
-  assert.equal(syncOnly.timers.timeouts.size, 0, 'no fade timer for hidden sync agent job');
-  assert.equal(syncOnly.timers.intervals.size, 0);
-
-  const asyncOne = createHarness({
-    jobs: [
+      { id: 'user_ok', state: 'exited', exit_code: 0, origin: 'user', started_at: now - 2000, ended_at: now - 500 },
       { id: 'async_ok', state: 'exited', exit_code: 0, origin: 'agent', async: true, started_at: now - 2000, ended_at: now - 500 }
     ]
   });
-  const visAsync = asyncOne.ctx.xhVisible(now);
-  asyncOne.ctx.xhSchedule(visAsync, now);
-  assert.equal(asyncOne.timers.timeouts.size, 1, 'fade timer scheduled for ended async agent job');
+  ctx.xhSchedule(ctx.xhVisible(now), now);
+  assert.equal(timers.timeouts.size, 0, 'no pin/fade retention');
+  assert.equal(timers.intervals.size, 0);
 });
 
-test('xhLayoutNow hides the strip when only sync ended agent jobs exist and excludes them from quiet xhFolded', () => {
+test('xhLayoutNow hides the strip when no user job is running or needs attention', () => {
   const now = 200000;
-  const syncOnly = createHarness({
-    jobs: [
-      { id: 'sync_ok', state: 'exited', exit_code: 0, origin: 'agent', started_at: now - 50000, ended_at: now - 40000 }
-    ]
-  });
-  syncOnly.ctx.xhVis = syncOnly.ctx.xhVisible(now);
-  syncOnly.ctx.xhLayoutNow();
-  assert.equal(syncOnly.ctx.xhGroup.hidden, true, 'no quiet pill for sync-only ended agent jobs');
-  assert.equal(syncOnly.ctx.xhFolded.length, 0);
-
-  const mixed = createHarness({
+  const { ctx } = createHarness({
     jobs: [
       { id: 'sync_ok', state: 'exited', exit_code: 0, origin: 'agent', started_at: now - 50000, ended_at: now - 40000 },
-      { id: 'async_ok', state: 'exited', exit_code: 0, origin: 'agent', async: true, started_at: now - 50000, ended_at: now - 40000 },
+      { id: 'agent_run', state: 'running', origin: 'agent', started_at: now - 5000 },
       { id: 'user_ok', state: 'exited', exit_code: 0, origin: 'user', started_at: now - 50000, ended_at: now - 40000 }
     ]
   });
-  mixed.ctx.xhVis = mixed.ctx.xhVisible(now);
-  mixed.ctx.xhLayoutNow();
-  assert.equal(mixed.ctx.xhGroup.hidden, false);
-  assert.equal(mixed.ctx.xhAgg.classList.contains('quiet'), true);
-  assert.deepEqual(Array.from(mixed.ctx.xhFolded, j => j.id), ['async_ok', 'user_ok']);
+  ctx.xhVis = ctx.xhVisible(now);
+  ctx.xhLayoutNow();
+  assert.equal(ctx.xhGroup.hidden, true, 'no quiet pill');
+  assert.equal(ctx.xhFolded.length, 0);
 });
 
-test('xhPeekJobs excludes ended sync agent jobs unless currently open in peek', () => {
+test('xhPeekJobs lists only user jobs', () => {
   const jobs = [
     { id: 'sync_ok', state: 'exited', exit_code: 0, origin: 'agent', started_at: 10 },
     { id: 'sync_run', state: 'running', origin: 'agent', started_at: 20 },
-    { id: 'sync_fail', state: 'exited', exit_code: 1, origin: 'agent', started_at: 30 },
     { id: 'async_ok', state: 'exited', exit_code: 0, origin: 'agent', async: true, started_at: 40 },
-    { id: 'user_ok', state: 'exited', exit_code: 0, origin: 'user', started_at: 50 }
+    { id: 'user_ok', state: 'exited', exit_code: 0, origin: 'user', started_at: 50 },
+    { id: 'user_run', state: 'running', origin: 'user', started_at: 60 }
   ];
-
-  const closed = createHarness({ jobs });
-  assert.deepEqual(Array.from(closed.ctx.xhPeekJobs(), j => j.id), ['sync_run', 'sync_fail', 'async_ok', 'user_ok']);
-
-  const openOnSync = createHarness({ jobs, pk: { open: true, id: 'sync_ok' } });
-  assert.deepEqual(Array.from(openOnSync.ctx.xhPeekJobs(), j => j.id), ['sync_ok', 'sync_run', 'sync_fail', 'async_ok', 'user_ok']);
+  const { ctx } = createHarness({ jobs });
+  assert.deepEqual(Array.from(ctx.xhPeekJobs(), j => j.id), ['user_ok', 'user_run']);
 });

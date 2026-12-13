@@ -1,5 +1,5 @@
 // Exec HUD strip: the owner strip follows the model between layouts. A folded
-// job replaced or changed under unchanged counts retargets +N or the quiet
+// job replaced or changed under unchanged counts retargets +N or the
 // aggregate, redraws its corner mark and open tooltip; chip text and screen
 // reader labels follow ETA, exit, signal and user-stop changes; output-only
 // updates draw and measure nothing; the chips' enter memory stays bounded; and
@@ -259,37 +259,29 @@ test('exec HUD strip: another folded row changing under an unchanged head redraw
   assert.deepEqual(ctx.xhTip.children, tipNodes, 'the tooltip is not rewritten');
 });
 
-test('exec HUD strip: the quiet aggregate follows its head and its other preview rows', () => {
+test('exec HUD strip: normally ended jobs leave at once, with no quiet "ended N" pill', () => {
   const h = harness(), { ctx } = h;
-  // Ended user jobs long past their fade: only the quiet "ended N" chip shows.
-  const quiet = (i, extra = {}) => Object.assign({ id: 'q' + i, origin: 'user', command: 'quiet' + i, state: 'exited', exit_code: 0,
+  const done = (i, extra = {}) => Object.assign({ id: 'q' + i, origin: 'user', command: 'done' + i, state: 'exited', exit_code: 0,
     started_at: T0 - 900_000, ended_at: T0 - 100_000 - i }, extra);
-  h.list(Array.from({ length: 7 }, (_, i) => quiet(i)), [], true);
-  assert.equal(ctx.xhAgg.classList.contains('quiet'), true);
-  assert.equal(ctx.xhAgg.hidden, false);
-  assert.equal(h.clickAgg(), 'q0');
-  h.hover(ctx.xhAgg);
-  assert.ok(h.tip().includes('quiet2'));
+  h.list(Array.from({ length: 7 }, (_, i) => done(i)), [], true);
+  assert.equal(ctx.xhGroup.hidden, true, 'the strip hides with nothing running or failed');
+  assert.equal(ctx.xhAgg.classList.contains('quiet'), false);
 
-  // A preview row under the same head is replaced: the open tooltip follows.
-  let spent = h.spend(() => h.list([quiet(2, { id: 'q2b', command: 'fresh2' })], ['q2']));
-  assert.ok(h.tip().includes('fresh2') && !h.tip().includes('quiet2'));
-  assert.equal(h.clickAgg(), 'q0');
-  assert.equal(spent.layouts, 0, 'the same head and count measure nothing');
-
-  // The head itself is replaced: the click target and the tooltip follow.
-  h.list([quiet(0, { id: 'q0b', command: 'fresh0' })], ['q0']);
-  assert.equal(h.clickAgg(), 'q0b');
-  assert.ok(h.tip().includes('fresh0') && !h.tip().includes('quiet0 '));
-  assert.ok(ctx.xhAgg.textContent.includes('js.xhud.agg.ended 7'));
+  // A running job shows alone; the ended ones stay off the strip.
+  h.list([running(0)]);
+  assert.equal(ctx.xhGroup.hidden, false);
+  assert.ok(ctx.xhSlotById.run0, 'the running chip is drawn');
+  assert.equal(Object.keys(ctx.xhSlotById).some(id => id.startsWith('q')), false);
 });
 
 // --- chip text and labels ------------------------------------------------------
-test('exec HUD strip: queue ETA, exit code, signal and user stop rewrite that chip only', () => {
+test('exec HUD strip: queue ETA, exit code and signal rewrite that chip only; a stop leaves', () => {
   const h = harness(), { ctx } = h;
-  const queued = running(0, { origin: 'agent', command: 'cmd', lock_state: 'queued', queue_position: 2, lock_lane: 'build', lock_eta: 'ETA-OLD' });
-  const stopped = fail(2, { state: 'stopped', exit_code: undefined, stopped_by_user: false });
+  const queued = running(0, { origin: 'user', command: 'cmd', lock_state: 'queued', queue_position: 2, lock_lane: 'build', lock_eta: 'ETA-OLD' });
+  // A stopped job is a normal end: it never takes a chip.
+  const stopped = fail(2, { state: 'stopped', exit_code: undefined, stopped_by_user: true });
   h.list([queued, fail(1), stopped, running(3)], [], true);
+  assert.equal(ctx.xhSlotById.job2, undefined, 'a stopped job leaves the strip at once');
   const label = (id) => h.chipButton(id).getAttribute('aria-label');
   assert.ok(label('run0').includes('ETA-OLD'));
   const other = ctx.xhSlotById.run3.el;
@@ -303,8 +295,8 @@ test('exec HUD strip: queue ETA, exit code, signal and user stop rewrite that ch
   h.list([fail(1, { exit_code: 0, signal: 15 })]);
   assert.ok(ctx.xhSlotById.job1.el.textContent.includes('js.xhud.sh.sig 15'), 'a signal replaces the exit code');
 
-  h.list([Object.assign({}, stopped, { stopped_by_user: true })]);
-  assert.ok(label('job2').includes('js.xhud.st.stopped.user'), 'a user stop is read out');
+  h.list([Object.assign({}, stopped, { stop_notice: 'sent' })]);
+  assert.equal(ctx.xhSlotById.job2, undefined, 'a stop notice does not bring it back');
   assert.equal(ctx.xhSlotById.run3.el, other, 'an unchanged chip keeps its node');
 });
 
@@ -422,7 +414,7 @@ test('exec HUD strip: twelve chips at most, measured folding, and clocks that ti
 // --- stops in flight across a refusal ---------------------------------------------
 test('exec HUD strip: a refused list ends the page stop in flight, a late failure shows nothing', () => {
   const h = harness({ owner: true }), { ctx } = h;
-  h.list([running(0, { origin: 'agent', command: 'old command' })], [], true);
+  h.list([running(0, { origin: 'user', command: 'old command' })], [], true);
   ctx.xhDoStop('run0');
   assert.equal(h.posts.length, 1);
   assert.ok('run0' in ctx.xhStopReq);
@@ -436,13 +428,13 @@ test('exec HUD strip: a refused list ends the page stop in flight, a late failur
 
 test('exec HUD strip: a stop in flight holds across 304, unchanged rows, reads and a same-lifetime reset', () => {
   const h = harness({ owner: true }), { ctx } = h, m = () => ctx.xoModel;
-  h.list([running(0, { origin: 'agent', command: 'current command' }), running(1)], [], true);
+  h.list([running(0, { origin: 'user', command: 'current command' }), running(1)], [], true);
   ctx.xhDoStop('run0');
   h.list([], [], false, 304);
   h.list([running(1, { written: 10 })]);
   const tok = m().issueRead('run0', 'output');
   ctx.xhOnRead(m().applyRead(tok, { id: 'run0', state: 'running', written: 20 }));
-  h.list([running(0, { origin: 'agent', command: 'current command' }), running(1)], [], true);
+  h.list([running(0, { origin: 'user', command: 'current command' }), running(1)], [], true);
   assert.equal(m().isStopping('run0'), true, 'still stopping');
   assert.ok('run0' in ctx.xhStopReq, 'still in flight');
   h.posts[0].done({ ok: false, status: 409 }, null, 'actual conflict');

@@ -137,6 +137,14 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 						return nil, refuse("program %q is no longer an allowed read command", program)
 					}
 				}
+				// A path operand a since-revoked read root admitted
+				// (confineOperands); the cache verdict does not depend on
+				// grants and is not asked again. Names no path, like the
+				// launch-time refusal it backs.
+				if !admittedPathsStillGranted(req.admittedPaths, reach.Roots) {
+					release()
+					return nil, refuse("a path operand is outside the session's current granted reach")
+				}
 			}
 			if explicit && req.ModelAuthority == nil {
 				return release, nil
@@ -436,7 +444,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	if st.Reason == "launch_failed" {
 		// The terminal Spawn reply is authoritative even if its live event
 		// has not arrived (or the daemon reconnects before it does).
-		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail})
+		h.endFromExit(j, wsholder.Exit{ExitCode: st.ExitCode, Signal: st.Signal, Reason: st.Reason, Detail: st.Detail, StoppedAt: st.StoppedAt})
 		h.goBackground(func() { h.stopJobHolder(j, holder) })
 	}
 	h.mu.Lock()

@@ -755,6 +755,25 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_location ON session_archive_catalog(location)`,
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry ON session_archive_catalog(expiry_basis_at) WHERE expiry_class != ''`,
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_seq ON session_archive_catalog(archive_seq) WHERE archive_seq > 0`,
+	// (3792-r1) bounded eviction candidates in ladder order; additive schema-1 (T0).
+	// Trailing location makes the candidate read covering (the partial-index
+	// predicate's IN term still references the column).
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_evict ON session_archive_catalog(tier, archive_activity, reply_id, location) WHERE location IN ('hot','pending-hot') AND tier BETWEEN 1 AND 4`,
+	// (3792-r2) time-driven tier changes (dormancy, cooldown expiry, heartbeat
+	// staleness) wake only their own hot rows; additive schema-1 (T0).
+	`CREATE TABLE IF NOT EXISTS session_archive_hot_due (
+  reply_id TEXT PRIMARY KEY,
+  due_at INTEGER NOT NULL
+)`,
+	`CREATE INDEX IF NOT EXISTS session_archive_hot_due_at ON session_archive_hot_due(due_at, reply_id)`,
+	// One-shot cursored hot-catalog backfill; additive schema-1 (T0).
+	`CREATE TABLE IF NOT EXISTS session_archive_hot_backfill (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  version INTEGER NOT NULL DEFAULT 0,
+  cursor TEXT NOT NULL DEFAULT '',
+  complete INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+)`,
 	`CREATE TABLE IF NOT EXISTS session_archive_intents (
   reply_id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL,
