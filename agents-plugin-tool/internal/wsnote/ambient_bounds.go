@@ -3,7 +3,6 @@ package wsnote
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 )
 
 const leadNotesBytes = 6144
@@ -11,44 +10,30 @@ const workerNotesBytes = 4096
 
 // Budgets count non-machine rendered lines, including newlines and key-only
 // separators. Headers, footers, overflow tails and pinned machine lines are exempt.
+// Authored note bodies are never cut: a note renders whole or degrades to its
+// key-only identity (or the hidden count) with a note.query pointer. The
+// first-ranked note renders whole even when it alone exceeds the budget; it
+// is then exempt and the budget still bounds the remaining notes.
 func leadNoteLine(n layeredRecord) string {
 	return fmt.Sprintf("- %s %s (priority %d): %s\n", noteLayerTag(n.Layer, n.ExposeToWorkers), n.Key, n.Priority, n.Value)
-}
-
-// boundNoteLine preserves the identity and query pointer, truncating only the
-// body at a rune boundary. An identity too large to fit degrades to hidden.
-func boundNoteLine(line, body string, limit int) string {
-	if len(line) <= limit {
-		return line
-	}
-	const tail = "… (ws/note.query for full body)\n"
-	prefix := strings.TrimSuffix(line, body+"\n")
-	room := limit - len(prefix) - len(tail)
-	if room < 0 {
-		return ""
-	}
-	end := min(room, len(body))
-	for end > 0 && end < len(body) && !utf8.RuneStart(body[end]) {
-		end--
-	}
-	return prefix + body[:end] + tail
 }
 
 func boundedLeadNotes(notes []layeredRecord, bodyLimit, keyLimit int) (string, []layeredRecord) {
 	var bodies, keys string
 	var hidden []layeredRecord
-	bodyCount, keyCount := 0, 0
+	bodyCount, keyCount, exempt := 0, 0, 0
 	keyTier := false
 	for i, n := range notes {
-		remaining := leadNotesBytes - len(bodies) - len(keys)
 		line := leadNoteLine(n)
+		if i == 0 && bodyLimit > 0 && len(line) > leadNotesBytes {
+			bodies, bodyCount, exempt = line, 1, len(line)
+			continue
+		}
+		remaining := leadNotesBytes - (len(bodies) - exempt) - len(keys)
 		if !keyTier && bodyCount < bodyLimit {
-			// Only a body exceeding the entire budget is truncated; ordinary
-			// overflow degrades to keys, preserving room for lower-priority identities.
-			if len(line) > leadNotesBytes && bodyCount == 0 {
-				line = boundNoteLine(line, n.Value, remaining)
-			}
-			if line != "" && len(line) <= remaining {
+			// Ordinary overflow degrades to keys, preserving room for
+			// lower-priority identities.
+			if len(line) <= remaining {
 				bodies += line
 				bodyCount++
 				continue
@@ -77,12 +62,14 @@ func boundedLeadNotes(notes []layeredRecord, bodyLimit, keyLimit int) (string, [
 
 func boundedWorkerNotes(notes []layeredRecord) (string, int) {
 	var lines string
+	exempt := 0
 	for i, n := range notes {
 		line := fmt.Sprintf("- [%s] %s: %s\n", n.Layer, n.Key, n.Value)
 		if i == 0 && len(line) > workerNotesBytes {
-			line = boundNoteLine(line, n.Value, workerNotesBytes)
+			lines, exempt = line, len(line)
+			continue
 		}
-		if line == "" || len(lines)+len(line) > workerNotesBytes {
+		if len(lines)-exempt+len(line) > workerNotesBytes {
 			return lines, len(notes) - i
 		}
 		lines += line

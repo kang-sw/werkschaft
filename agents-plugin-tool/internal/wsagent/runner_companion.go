@@ -51,7 +51,8 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		}
 	}
 	if strings.TrimSpace(residual) != "" {
-		prose[len(prose)-1] = wscompact.BoundedText(wscompact.Scrub(residual), wscompact.ProseFieldBytes)
+		// The Messenger digest is authored continuity prose: carried whole.
+		prose[len(prose)-1] = wscompact.Scrub(residual)
 	}
 	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:         true,
