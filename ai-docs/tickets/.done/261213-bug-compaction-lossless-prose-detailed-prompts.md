@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 420f08b9b140b651
 sage-review-design-reviewed: 420f08b9b140b651
+completed: 2026-12-13
 ---
 
 # Compaction Lossless Prose, Detailed Continuity Prompts, and Worker State Readback (Track A)
@@ -154,3 +155,68 @@ Suggested commit order (one phase, reviewable slices): (1) `agenda.list` `key`/`
   - Compaction prompts (`compaction-summary.md`, Werk prompt, `lead-workflow-manual.md`, `wsagent/compaction.go` steers) contain no `2,048` / `32,768` / "briefly" brevity directives and include explicit detailed-preservation instructions.
   - `ws/agenda.list` supports default summary (byte-identical to current output), `key`, and `full: true`; a missing `key` and `key` + `full: true` both return errors; `workerWorkflowTools` includes `agenda.list`; worker restore, error, and fallback hints never mention `workflow_state` or unavailable `agenda.clear`; worker `<direct-children>` is emitted once.
   - `go vet ./...` passes cleanly.
+
+### Result (c4269691e4) - 2026-12-13
+
+Landed in `269344d7a5..c4269691e4`, all pure T0: no store format, `MetadataBound`, `BodyBytes`, or checkpoint layout change.
+
+- **`(2820)=a` / `(2829)` / `(2836)`** (b97804df85, d7d2ad33d8):
+  - `agenda.list` gains `key` and `full`. Omitting both gives byte-identical summary output. `key` returns the complete value, pretty-printed with `json.Indent` so numbers keep precision; a missing key errors with `agenda key "<k>" not found`. `full: true` returns every key sorted with no size guard. Passing `key` with `full` is an argument error. The `@brief` is rewritten, and the `compact` summary doc now says an omitted or null field keeps its carried value and `""` clears it.
+  - `agenda.list` is in `workerWorkflowTools` and exempt from `legacyWorkerPermission` mutability inference.
+  - Worker restore-error and compaction-fallback hints are built from `c.workerAllowedTools` by `workerStateRecoveryHint` (`wsagent/compaction_restore.go`). They name `agenda.list`, `todo.list`/`todo.read`, and `note.query` only when granted, and never name `workflow_state` or `agenda.clear`. The first-turn state-error path is lead-only because only `startLead` queues that marker, so it keeps `workflow_state`.
+  - `agendaSizeNote` is gated by `Server.agendaClearCallable(key)` on restore, `workflow_state`/`workflow_manual`, lead start, `agenda.set`, and `compact` `agenda_updates`.
+  - Dead `canNativeCompact` and `hasPendingAccountSlot` are deleted.
+  - Worker `<direct-children>` dedup was skipped: there is no true duplicate. The restore `<direct-children>` is live `AgentList` state (`mcp/workflow_manual.go`, `renderRestoreChildren`). The checkpoint `<children>` is a cut-time snapshot that includes finished children (`wscompact/checkpoint.go:279-284`, `wsagent/compaction_snapshot.go:18-56`).
+- **Restore-time state** (631640e922):
+  - Every agenda value renders in full, and the 8 KiB omission and its `workflow_state` note are gone.
+  - Restored todo instructions render in full via `renderTodosWith`, which also covers `workflow_state`, `workflow_manual`, and lead start because they share the lead's recovery render. `todo.list` summary and the `git.commit` reminder keep the 60-rune preview. The mode-entry `handleEnter` has zero callers and was left untouched.
+- **Principle 1 pipeline** (a617fa79da):
+  - Pooled normalization no longer cuts fields, redistributes budgets, re-cuts overlays, or salvage-cuts. A reply over 1 MiB is rejected with reason `oversized`, and the reread cap reports `reread_capped`.
+  - Werk drops its 2 KiB per-field cut and 16 KiB prior-summary cut, and bounds replies only by `MaxLeadSummaryBytes`.
+  - Worker `original`/`latest` instructions are kept whole at record, checkpoint, and summarizer evidence; `WorkerTaskBytes` is deleted.
+  - Summarizer agenda/todo JSON is passed intact.
+  - The overflow ladder already shed only tool-record bodies (`wscompact/transcript.go:91-129`), and `TestOverflowLadderShedsOnlyRawToolEvidence` pins this.
+  - Werk checkpoint lines near 1 MiB reload intact (`TestCheckpointNearOneMiBReloadsIntact`). `werk/store.go` `readSegment` uses `os.ReadFile` with no line cap; the host stdout scanner and holder output reassembly allow 64 MiB per line, and the holder ring is at least 4 MiB.
+- **`(2828)` and companion** (9b1cfb1cf4):
+  - `boundNoteLine` is deleted, and the first-ranked note renders whole outside the budget. The remaining notes render whole or degrade to key-only (lead) or `+N more` (worker), with the `note.query` pointer.
+  - The companion handoff residual is no longer cut.
+- **`(2826)=a` audit clause / `(2827)`** (38a612165b):
+  - `MaxSummaryBytes` is renamed `MaxSummaryMetaBytes` = 48 KiB, leaving 16 KiB headroom for sibling meta keys. It is measured on the store's own `json.Marshal` encoding, and `wsauditstore/compaction_summary_meta_test.go` proves `boundMeta` keeps the summary and its siblings.
+  - `ParseCheckpointSummary` anchors on the structural `</session>` and `</task>`, ends at the first unescaped summary close tag, and keeps a legacy fallback.
+  - Body lines that collide with a known heading get one leading backslash at render time.
+  - Round-trips at 64 KiB and near 1 MiB, including adversarial opening tags and repeated headings, pass.
+- **`(2835)=a`** (d3db50a807):
+  - `loadPriorCompactionSummary` checks `ev.StoredTrunc.Out` before parsing `ev.Out`. On truncation it logs `agent <id>: warning: compaction carryover unavailable: checkpoint audit event <ev.ID> …` and returns a one-shot `carryover unavailable: prior checkpoint exceeded the audit body cap` note.
+  - The note is placed as the first line of `residual_details` and stripped by every loader, so it never becomes sticky prose.
+- **Principle 2** (c4269691e4):
+  - The `32,768`, `2,048`, and "briefly" directives are removed from `compaction-summary.md`, Werk `proseInstructions`, and `lead-workflow-manual.md`.
+  - All three, plus Stage 1, now carry an explicit detailed-continuity instruction.
+  - The worker steers recommend all 7 fields plus `reread`. The shared wording lives in the new `wsagent/compaction_prompts.go`, so the `compaction.go` edits are one-liners.
+  - The manifest and harness-wording goldens are regenerated.
+
+Verification on `c4269691e4`:
+- Passed:
+  - `go generate ./internal/mcp` (no diff)
+  - `TestDocReturnShapePreservesExistingSurfaces`
+  - `generate-package-assets.py --check` and the plain run (exit 0)
+  - `go test ./internal/wsrsrc/... ./internal/wsdoc/...`
+  - `go vet ./...` (exit 0, 0 warnings)
+  - gofmt on changed files
+  - `go test -race` on wscompact, werk, wsnote, wsauditstore, and wsaudit
+  - The leaves' focused selectors
+- `go test -race ./internal/wsagent/...` FAILED on two tests unrelated to this diff:
+  - `TestCommonCodeHasNoHarnessNameBranch` fails deterministically because of the `wsclaudeimport` import in `mcp/fs_cache_guard.go`, from develop commit 1c5f026982 before this branch's base.
+  - `TestAgyLeadSteerHeldWhilePermissionPending` hit a git-repository environment error and passes alone.
+- `go test -race -timeout 40m ./internal/mcp/...` FAILED only on `TestImplMergeTolerantWorktree`, alongside a ThreadSanitizer CHECK crash whose exit code 66 is TSan's own. The test passes alone with and without `-race`.
+
+Lite review (code-review-lite and code-review-performance:medium) found no Critical or Important issues. Accepted Minor findings:
+- A spurious "carryover unavailable" note when a checkpoint without prose exceeds a lowered body cap.
+- The summarizer's fixed prefix (task, state, prior summary) is deliberately never shed by the overflow ladder.
+- Uncapped records persist via wsmeta JSON diff patches (`wsagent/runner_meta.go:92-127`), so an unchanged large instruction is not rewritten.
+- Note values have no write-side size cap.
+- The `MaxSummaryMetaBytes` comment slightly overstates the guarantee under pathological redaction counts.
+
+
+## Resolution (2026-12-13)
+
+Track A landed in 269344d7a5..c4269691e4: lossless authored continuity prose, detailed compaction prompts, worker agenda.list readback with capability-aware hints.
