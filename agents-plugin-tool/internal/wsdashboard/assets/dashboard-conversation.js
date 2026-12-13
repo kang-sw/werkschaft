@@ -741,6 +741,10 @@
     if (typeof document.getElementById !== "function" || typeof document.createElement !== "function") return;
     var STORAGE_KEY = "ws_temp_conv_style_preset";
     var COLLAPSE_KEY = "ws_temp_conv_style_collapsed";
+    var RAIL_KEY = "ws_temp_conv_trace_rail";
+    var DEFAULT_RAIL_PX = 36;
+    var MIN_RAIL_PX = 0;
+    var MAX_RAIL_PX = 48;
     var PRESETS = [
       {
         id: "baseline",
@@ -790,6 +794,31 @@
     function writeStorage(key, val) {
       try { if (window.localStorage) window.localStorage.setItem(key, val); } catch (_) {}
     }
+    function removeStorage(key) {
+      try { if (window.localStorage) window.localStorage.removeItem(key); } catch (_) {}
+    }
+    function parseRailPx(raw) {
+      if (raw === null || raw === undefined || raw === "") return null;
+      var n = Number(raw);
+      if (!isFinite(n)) return null;
+      n = Math.round(n);
+      if (n < MIN_RAIL_PX) n = MIN_RAIL_PX;
+      if (n > MAX_RAIL_PX) n = MAX_RAIL_PX;
+      return n;
+    }
+    function applyRailPx(px) {
+      var targets = [rootEl, document.getElementById("conv-gal"), document.getElementById("convo")];
+      for (var t = 0; t < targets.length; t++) {
+        var el = targets[t];
+        if (!el || !el.style) continue;
+        if (px === null) {
+          if (el.style.removeProperty) el.style.removeProperty("--conv-trace-rail");
+        } else if (el.style.setProperty) {
+          el.style.setProperty("--conv-trace-rail", px + "px");
+        }
+      }
+      return px;
+    }
     function applyPresetAttr(id) {
       var preset = findPreset(id);
       rootEl.setAttribute("data-conv-style-preset", preset.id);
@@ -800,8 +829,9 @@
       return preset;
     }
 
-    // Apply saved preset immediately (defaults to "baseline" when unset).
+    // Apply saved preset & rail override immediately (defaults remain untouched when unset).
     var initialPreset = applyPresetAttr(readStorage(STORAGE_KEY) || "baseline");
+    var initialRail = applyRailPx(parseRailPx(readStorage(RAIL_KEY)));
 
     var convGal = document.getElementById("conv-gal");
     var convViewport = document.getElementById("conv-viewport");
@@ -867,20 +897,62 @@
       })(PRESETS[i]);
     }
 
+    var railRow = document.createElement("div");
+    railRow.className = "d-sp-rail";
+
+    var railLbl = document.createElement("label");
+    railLbl.className = "d-sp-rail-lbl";
+    railLbl.textContent = "들여쓰기";
+    railLbl.setAttribute("for", "d-sp-rail-range");
+
+    var railRange = document.createElement("input");
+    railRange.id = "d-sp-rail-range";
+    railRange.type = "range";
+    railRange.className = "d-sp-rail-range";
+    railRange.min = String(MIN_RAIL_PX);
+    railRange.max = String(MAX_RAIL_PX);
+    railRange.step = "2";
+    railRange.setAttribute("aria-label", "보조 행 왼쪽 들여쓰기 (px)");
+
+    var railVal = document.createElement("output");
+    railVal.className = "d-sp-rail-val";
+    railVal.setAttribute("for", "d-sp-rail-range");
+
+    var railReset = document.createElement("button");
+    railReset.type = "button";
+    railReset.className = "d-sp-rail-reset";
+    railReset.textContent = "기본";
+    railReset.setAttribute("title", "기본값(" + DEFAULT_RAIL_PX + "px)으로 복원");
+
+    railRow.appendChild(railLbl);
+    railRow.appendChild(railRange);
+    railRow.appendChild(railVal);
+    railRow.appendChild(railReset);
+
     var desc = document.createElement("p");
     desc.className = "d-sp-desc";
 
     panel.appendChild(head);
     panel.appendChild(pills);
+    panel.appendChild(railRow);
     panel.appendChild(desc);
 
     function isCollapsed() {
       return panel.getAttribute("data-collapsed") === "1";
     }
-    function syncUI(presetId, collapsed) {
+    function syncRailUI(px) {
+      var applied = applyRailPx(px);
+      var shown = applied === null ? DEFAULT_RAIL_PX : applied;
+      railRange.value = String(shown);
+      railVal.textContent = shown + "px";
+      railReset.disabled = applied === null;
+      return applied;
+    }
+    function syncUI(presetId, collapsed, railPx) {
       var active = applyPresetAttr(presetId);
+      var activeRail = syncRailUI(railPx === undefined ? parseRailPx(readStorage(RAIL_KEY)) : railPx);
       if (dot.style && dot.style.setProperty) dot.style.setProperty("--d-sp-swatch", active.swatch);
-      activeLbl.textContent = "시안: " + active.title;
+      activeLbl.textContent = "시안: " + active.title + (activeRail === null ? "" : " · 들여쓰기 " + activeRail + "px");
       desc.textContent = active.title + " — " + active.desc;
       for (var j = 0; j < buttons.length; j++) {
         buttons[j].setAttribute("aria-pressed", buttons[j].getAttribute("data-preset") === active.id ? "true" : "false");
@@ -896,6 +968,17 @@
       }
     }
 
+    railRange.addEventListener("input", function () {
+      var next = parseRailPx(railRange.value);
+      if (next === null) return;
+      writeStorage(RAIL_KEY, String(next));
+      syncUI(readStorage(STORAGE_KEY) || "baseline", isCollapsed(), next);
+    });
+    railReset.addEventListener("click", function () {
+      removeStorage(RAIL_KEY);
+      syncUI(readStorage(STORAGE_KEY) || "baseline", isCollapsed(), null);
+    });
+
     toggleBtn.addEventListener("click", function () {
       var next = !isCollapsed();
       writeStorage(COLLAPSE_KEY, next ? "1" : "0");
@@ -908,12 +991,12 @@
       convoNode.parentNode.insertBefore(panel, convoNode);
     }
 
-    syncUI(initialPreset.id, readStorage(COLLAPSE_KEY) === "1");
+    syncUI(initialPreset.id, readStorage(COLLAPSE_KEY) === "1", initialRail);
 
     if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
       window.addEventListener("storage", function (ev) {
-        if (!ev || ev.key === null || ev.key === STORAGE_KEY || ev.key === COLLAPSE_KEY) {
-          syncUI(readStorage(STORAGE_KEY) || "baseline", readStorage(COLLAPSE_KEY) === "1");
+        if (!ev || ev.key === null || ev.key === STORAGE_KEY || ev.key === COLLAPSE_KEY || ev.key === RAIL_KEY) {
+          syncUI(readStorage(STORAGE_KEY) || "baseline", readStorage(COLLAPSE_KEY) === "1", parseRailPx(readStorage(RAIL_KEY)));
         }
       });
     }

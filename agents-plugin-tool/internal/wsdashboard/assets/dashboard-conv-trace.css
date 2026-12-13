@@ -622,6 +622,7 @@ html[data-mode="live"][data-sysopen] .exec-view-out[hidden] { display: none; }
   padding: 4px 10px;
 }
 .d-style-preview[data-collapsed="1"] > .d-sp-pills,
+.d-style-preview[data-collapsed="1"] > .d-sp-rail,
 .d-style-preview[data-collapsed="1"] > .d-sp-desc {
   display: none;
 }
@@ -733,6 +734,67 @@ html[data-mode="live"][data-sysopen] .exec-view-out[hidden] { display: none; }
   border-radius: 50%;
   background: var(--d-sp-swatch, var(--wb-muted-fg));
 }
+.d-sp-rail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 2px 0;
+}
+.d-sp-rail-lbl {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+.d-sp-rail-range {
+  flex: 1 1 110px;
+  min-width: 72px;
+  max-width: 220px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--wb-primary);
+  cursor: pointer;
+}
+.d-sp-rail-range:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.d-sp-rail-val {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font: 600 11px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-fg);
+}
+.d-sp-rail-reset {
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font: 600 10.5px/1 var(--wb-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .14s ease, color .14s ease, opacity .14s ease;
+}
+.d-sp-rail-reset:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+.d-sp-rail-reset:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.d-sp-rail-reset:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
 .d-sp-desc {
   margin: 0;
   padding: 4px 8px;
@@ -744,7 +806,7 @@ html[data-mode="live"][data-sysopen] .exec-view-out[hidden] { display: none; }
   overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
-  .d-sp-toggle, .d-sp-btn { transition: none; }
+  .d-sp-toggle, .d-sp-btn, .d-sp-rail-reset { transition: none; }
 }
 
 /* --------------------------------------------------------------------------
