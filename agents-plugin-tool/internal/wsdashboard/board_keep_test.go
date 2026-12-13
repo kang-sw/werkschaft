@@ -59,7 +59,7 @@ func TestBoardKeepWiring(t *testing.T) {
 	}
 	for _, re := range []string{
 		`(?s)\n  var modeHash = "", hiddenRegions = \{\}, treeRendered = null, entryRendered = null, panelRendered = null;\n.*?\n  function pageHidden\(\) \{ return docHidden\(\) \|\| shHidden; \}\n`,
-		`(?s)function receiveRegion\(ev\) \{.*?\n      if \(pageHidden\(\)\) \{\n        delete hiddenRegions\[ev\.name\];`,
+		`(?s)function receiveRegion\(ev, railFlushed\) \{.*?\n      if \(pageHidden\(\)\) \{\n        delete hiddenRegions\[ev\.name\];`,
 		`function showRegions\(\) \{\n    if \(typeof assetsSkewed !== "undefined" && assetsSkewed\) return;\n    if \(pageHidden\(\)\) \{ holdPendingRegions\(\); return; \}`,
 	} {
 		if !regexp.MustCompile(re).MatchString(js) {

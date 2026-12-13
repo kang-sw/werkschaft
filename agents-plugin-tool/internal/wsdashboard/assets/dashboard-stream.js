@@ -1177,7 +1177,9 @@
       streamInputRecord("board", ev.hash, next, true);
       receiveRegion({ name: "board", hash: ev.hash, html: next });
     }
-    function receiveRegion(ev) {
+    function receiveRegion(ev, railFlushed) {
+      if (ev.name === "rail" && !railFlushed && typeof shRailDefer === "function" && shRailDefer(ev, receiveRegion)) return;
+      if (railFlushed && !current()) return;
       if (assetsSkewed) return;
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "receiveRegion") : null;
       try {

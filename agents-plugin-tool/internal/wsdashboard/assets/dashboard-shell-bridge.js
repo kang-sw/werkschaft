@@ -271,6 +271,7 @@
         case "ready":
           // A ready is a new document in the frame: a new camera generation.
           ent.ready = true;
+          if (on) { ent.el.inert = false; shRailFlush(); }
           shCamBump(ent);
           if (on) shCommandFallback();
           ent.settingsSent = false;

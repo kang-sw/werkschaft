@@ -327,6 +327,7 @@ async function testSwapInPlace() {
   c.click('/s/c'); await tick();
   assert.deepEqual(plain(a.got), ['swap']);
   c.from(a.contentWindow, { wsShell: 'swapped', ok: false, rid: 'c' });
+  assert.equal(a.inert, false, 'failed swap releases input before reload');
   a.contentWindow.location.replace(c.ORIGIN + '/s/c?frame=1');
   a.load();
   assert.equal(s.current(), a); assert.equal(s.count(), 1);
@@ -346,7 +347,12 @@ async function testSwapInPlace() {
   c.advance(3999); assert.equal(at(a), '/s/d?frame=1');
   c.advance(1); assert.equal(at(a), '/s/e?frame=1', 'a silent swap falls back to a load');
   assert.equal(s.count(), 1);
-  a.load();
+  assert.equal(a.inert, false, 'timeout fallback releases input');
+  a.inert = true; a.load();
+  assert.equal(a.inert, false, 'load repairs active input');
+  a.inert = true;
+  c.from(a.contentWindow, { wsShell: 'ready', swap: 1 });
+  assert.equal(a.inert, false, 'ready repairs active input');
   // A frame holding a draft is not offered a swap: it is left the usual way.
   c.from(a.contentWindow, { wsShell: 'ready', hideAck: true, swap: 1 });
   a.draft = true; a.got.length = 0;
@@ -610,7 +616,23 @@ async function testAsyncSwapGate() {
     assert.equal(d.decisions.length, 1, 'leave retains prompt');
   }
 }
+async function testGateReloadRace() {
+  const c = fixture(null), a = c.first;
+  c.from(a.contentWindow, { wsShell: 'ready', swap: 1 });
+  let finish;
+  a.contentWindow.wsPrepareSessionSwap = () => new Promise(resolve => { finish = resolve; });
+  c.click('/s/b');
+  assert.equal(a.inert, true);
+  // A replacement document without swap support forces the second pick to reload.
+  c.from(a.contentWindow, { wsShell: 'ready' });
+  a.inert = true;
+  c.click('/s/c');
+  assert.equal(a.inert, false, 'concurrent reload clears the old gate');
+  finish(true); await tick();
+  assert.equal(a.inert, false, 'aborted gate leaves the reload interactive');
+}
 const cases = {
+  'concurrent gate and reload cannot strand inert': testGateReloadRace,
   'async swap gate freezes input, ignores supersession and falls back to leave': testAsyncSwapGate,
   'shShellInit ignores uncommitted about:blank and activates on real ready': testInitialAboutBlankGuard,
   'in-place reload of active frame re-sends settings and shown:true': testInPlaceReloadResendsShown,
