@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { loadCompanion, makeFakeElement, makeFakeVrmRuntime } = require("./testdata/companion-vrm-test-support.cjs");
+const { installDocumentFragments } = require("./testdata/document-fragments.cjs");
 
 test("packs catalog branches on renderer === vrm without 2D decode and fetchPackAsset retries 409 once", async () => {
   let bitmapCalls = 0;
@@ -189,7 +190,13 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
 
 test("stage drives both a fake adapter and makeVrmRig through rail-docking, narrow hide/pause, context-loss, and disposal", async () => {
   async function runStageScenario(useFakeAdapter) {
-    let now = 0, raf = null, rafId = 0, hidden = false, homeRail = false;
+    let now = 0, rafId = 0, hidden = false, homeRail = false;
+    // Keyed frame queue shared by the stage loop and the per-document layout
+    // scheduler; `stageLoop()` reports whether the stage's own animate frame is queued.
+    const rafs = new Map();
+    const requestFrame = fn => { rafs.set(++rafId, fn); return rafId; };
+    const cancelFrame = id => { rafs.delete(id); };
+    const stageLoop = () => [...rafs.values()].some(fn => fn.name === "animate");
     let vpW = 1680, vpH = 960;
     const storage = new Map();
     const docListeners = {}, winListeners = {};
@@ -229,7 +236,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     const fakeAdapterCalls = [];
     const fakeAdapterDisposes = [];
 
-    const { C } = loadCompanion({
+    const { C, context } = loadCompanion({
       document: doc,
       getComputedStyle: () => ({ visibility: "visible", display: "flex" }),
       window: {
@@ -247,7 +254,10 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
         },
         addEventListener: (type, fn) => { (winListeners[type] ||= []).push(fn); },
         WsShell: { companionContext: (routeKind = "home") => ({ routeKind, activity: "idle", landmarks: {}, events: [], rightColActive: false, drawerOpen: false }) },
-        wsCompanionModalRows: []
+        wsCompanionModalRows: [],
+        requestAnimationFrame: requestFrame,
+        cancelAnimationFrame: cancelFrame,
+        performance: { now: () => now }
       },
       OffscreenCanvas: class {
         constructor(w, h) { this.width = w; this.height = h; }
@@ -257,8 +267,8 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       MutationObserver: class { observe() {} disconnect() {} },
       performance: { now: () => now },
       wsT: k => k,
-      requestAnimationFrame: fn => { raf = fn; return ++rafId; },
-      cancelAnimationFrame: () => { raf = null; },
+      requestAnimationFrame: requestFrame,
+      cancelAnimationFrame: cancelFrame,
       fetch: async url => {
         if (url.startsWith("/api/companion/packs?")) {
           return { ok: true, json: async () => ({ resolvedAuto: { packId: activePackMode === "vrm" ? "vrm1" : "" }, packs: [
@@ -282,6 +292,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       createImageBitmap: async () => ({ width: 128, height: 128, close() {} })
     });
 
+    installDocumentFragments(context);
     let menuOptions;
     C.quickMenu = (...args) => { menuOptions = args[4]; return { rebuild() {}, measure() {}, place() {}, close() {} }; };
     C.vrmRuntimeLoader = async () => fakeThree.runtime;
@@ -321,11 +332,13 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     if (!useFakeAdapter) await ready;
 
     const step = (dt = 40) => {
-      const fn = raf;
-      raf = null;
-      if (fn) { now += dt; fn(now); }
+      now += dt;
+      const batch = [...rafs.values()];
+      rafs.clear();
+      for (const fn of batch) fn(now);
     };
-    step();
+    // A shown slot's measured rect is read by the next scheduled frame.
+    for (let i = 0; i < 3; i++) step();
     const initial = stage.debugState();
     assert.equal(initial.renderer, "vrm");
     assert.equal(menuOptions.getActiveVrmPackId(), "vrm1", "auto must resolve to the loaded concrete pack");
@@ -380,7 +393,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     assert.equal(stage.debugState().dock, "hidden");
     assert.equal(slotEl.hidden, true);
     assert.equal(railEl.dataset.companionDock, undefined);
-    assert.equal(raf, null, "narrow viewport must pause rAF loop");
+    assert.equal(stageLoop(), false, "narrow viewport must pause rAF loop");
     const rendersWhileNarrow = fakeThree.stats.renders;
     step();
     assert.equal(fakeThree.stats.renders, rendersWhileNarrow, "narrow viewport must render 0 frames");
@@ -394,14 +407,14 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     assert.equal(stage.debugState().dock, "rail-slot");
     assert.equal(slotEl.hidden, false);
     assert.equal(railEl.dataset.companionDock, "rail-slot");
-    assert.notEqual(raf, null, "the docked VRM renders on Home");
+    assert.equal(stageLoop(), true, "the docked VRM renders on Home");
     step();
     homeRail = false;
     for (const fn of winListeners.resize || []) fn();
     step();
     assert.equal(stage.debugState().vrmRailVisible, false);
     assert.equal(slotEl.hidden, true);
-    assert.equal(raf, null, "leaving Home below 1600px pauses it again");
+    assert.equal(stageLoop(), false, "leaving Home below 1600px pauses it again");
 
     // Widening back to >= 1600px resumes VRM in the left rail slot seamlessly.
     vpW = 1680;
@@ -412,7 +425,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     assert.equal(stage.debugState().hidden, false);
     assert.equal(stage.debugState().dock, "rail-slot");
     assert.equal(slotEl.hidden, false);
-    assert.notEqual(raf, null, "widening to >= 1600px must resume rAF loop");
+    assert.equal(stageLoop(), true, "widening to >= 1600px must resume rAF loop");
     step();
 
     // Directed VRM expression command succeeds using VRM vocabulary.
@@ -422,7 +435,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     // Hidden visibility pauses adapter and cancels rAF; visible resumes.
     hidden = true;
     for (const fn of docListeners.visibilitychange || []) fn();
-    assert.equal(raf, null, "hidden document must cancel rAF");
+    assert.equal(stageLoop(), false, "hidden document must cancel rAF");
     hidden = false;
     for (const fn of docListeners.visibilitychange || []) fn();
     step();
@@ -437,7 +450,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       vrmCanvas.dispatchEvent({ type: "webglcontextlost", preventDefault() { prevented = true; } });
       assert.equal(prevented, true);
       assert.equal(stage.debugState().vrm.contextLost, true);
-      assert.equal(raf, null, "contextLost must pause the stage rAF loop");
+      assert.equal(stageLoop(), false, "contextLost must pause the stage rAF loop");
       const rendersBefore = fakeThree.stats.renders;
       step();
       assert.equal(fakeThree.stats.renders, rendersBefore, "contextLost must not render");
@@ -445,7 +458,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       vrmCanvas.dispatchEvent({ type: "webglcontextrestored" });
       await ready;
       assert.equal(stage.debugState().vrm.contextLost, false);
-      assert.notEqual(raf, null, "context restore must resume the stage rAF loop");
+      assert.equal(stageLoop(), true, "context restore must resume the stage rAF loop");
       assert.equal(fakeThree.stats.contextLossForced, 0, "context restore must not call forceContextLoss on restored canvas");
       assert.equal(vrmAssetFetches, 1, "context restore must reuse cached ArrayBuffer with 0 network refetches");
       assert.ok(fakeThree.stats.renders > rendersBefore, "context restore must resume rendering");

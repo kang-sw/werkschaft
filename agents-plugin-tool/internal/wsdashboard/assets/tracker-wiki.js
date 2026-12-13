@@ -412,6 +412,7 @@
       for (var n = slot; n && n !== document.body; n = n.parentElement) if (n === slot || wkClips(n)) WKF.ro.observe(n);
     }
     wkFramePlace();
+    trackerActivity(); // every render ends here: the drawer, page and window flags are settled
   }
   function wkClips(n) { var cs = window.getComputedStyle(n); return cs.overflowX !== 'visible' || cs.overflowY !== 'visible'; }
   // The layer covers the slot's box, clipped to what its scrolling and clipping ancestors show

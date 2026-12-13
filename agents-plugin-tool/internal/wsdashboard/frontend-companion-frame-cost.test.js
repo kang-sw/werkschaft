@@ -1,5 +1,8 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const { loadCompanion, makeFakeElement, makeFakeVrmRuntime } = require("./testdata/companion-vrm-test-support.cjs");
 
 function viewportHarness() {
@@ -64,14 +67,21 @@ test("companion slow crumbs allocate only above the 16ms phase threshold", () =>
 function layoutHarness() {
   const frames = new Map(), events = [];
   let id = 0;
+  const raf = fn => { frames.set(++id, fn); return id; };
+  const caf = key => { frames.delete(key); };
   const doc = { hidden: false, addEventListener() {}, createElement: tag => makeFakeElement(tag, doc) };
   doc.documentElement = makeFakeElement("html", doc);
-  const win = { innerWidth: 1680, innerHeight: 960, devicePixelRatio: 1, addEventListener() {}, localStorage: { getItem: () => null } };
-  const { C } = loadCompanion({
+  const win = {
+    innerWidth: 1680, innerHeight: 960, devicePixelRatio: 1,
+    addEventListener() {}, localStorage: { getItem: () => null },
+    requestAnimationFrame: raf, cancelAnimationFrame: caf
+  };
+  const { C, context } = loadCompanion({
     document: doc, window: win, getComputedStyle: () => ({ visibility: "visible", display: "flex" }),
-    requestAnimationFrame(fn) { frames.set(++id, fn); return id; }, cancelAnimationFrame(key) { frames.delete(key); },
+    requestAnimationFrame: raf, cancelAnimationFrame: caf,
     ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} }
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "wswhiteboard", "assets", "layout-phase.js"), "utf8"), context);
   C.stageGeometry.create = () => ({ syncLaptopHit() {}, syncUnreadPop() {} });
   C.stageBay = null;
   const el = () => makeFakeElement("div", doc);
@@ -99,7 +109,10 @@ test("hidden companion invalidations coalesce and read dock geometry before resi
   assert.equal(h.events.length, 0, "observer callbacks perform no geometry reads");
   assert.equal(h.frames.size, 1);
   h.step();
-  assert.equal(h.events.filter(e => e === "slot-read").length, 1);
+  assert.equal(h.events.filter(e => e === "slot-read").length, 0, "hidden slot defers slot measurement until revealed");
+  h.step();
+  assert.equal(h.events.filter(e => e === "slot-read").length, 1, "post-reveal verify-slot measures slot once");
+  while (h.frames.size) h.step();
   const before = h.S.vrmHeight;
   h.events.length = 0;
   h.win.innerHeight += 20;
@@ -126,9 +139,11 @@ test("stage layout skips closed messenger geometry and phases open popup reposit
     repositionPhased() { phased++; }
   };
   h.layout.layout();
+  while (h.frames.size) h.step();
   assert.equal(phased, 0, "closed messenger schedules no anchor reads");
   opened = true;
   h.layout.layout();
+  h.step();
   assert.equal(phased, 1, "open messenger anchor measurement uses the shared phase queue");
   h.layout.dispose();
 });

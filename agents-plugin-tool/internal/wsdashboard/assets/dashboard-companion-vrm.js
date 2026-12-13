@@ -163,7 +163,7 @@
     let lastSeconds = 0;
     let pendingAccent = null, pendingMood = null;
     let pendingInitialRid = "", pendingSessionSwitch = null, pendingUpdatePathActive = null, pendingSessionSwitchCb = null;
-    let ridObserver = null;
+    let ridObserver = null, vrmLease = null, lastSyncedRid = "";
     let listenersCancel = null;
     let visDocRef = null;
     const CLIP_WARN_COOLDOWN_MS = 5000;
@@ -253,19 +253,16 @@
       return true;
     }
 
+    const cancelLighting = () => vp.cancelLighting();
     // Hidden tabs draw nothing; on wake the next render must not see a huge dt.
     function onVisibilityChange() {
       const hidden = !!(S.container?.ownerDocument || globalThis.document)?.hidden;
       if (hidden === S.docHidden) return;
       S.docHidden = hidden;
-      if (hidden) {
-        if (lightingFrame) cancelAnimationFrame(lightingFrame);
-        lightingFrame = 0;
-      } else {
-        lastSeconds = 0;
-      }
+      if (hidden) cancelLighting();
+      else lastSeconds = 0;
+      vrmLease?.sync(hidden ? "hidden" : "visible");
     }
-    let lightingFrame = 0;
 
     function setOverlay(text) {
       if (!S.overlay) return;
@@ -283,6 +280,10 @@
         if (typeof attr === "string" && attr.trim()) return attr.trim();
       }
       return "";
+    }
+    function syncDocRid() {
+      const nextRid = readDocRid();
+      if (nextRid && nextRid !== lastSyncedRid) rigApi.onSessionSwitch(nextRid, { source: "shell-rid" });
     }
 
     function disposeVrmOnly() {
@@ -305,8 +306,7 @@
 
     function disposeRendererOnly(forceLoss) {
       S.spawns?.reset();
-      if (lightingFrame) cancelAnimationFrame(lightingFrame);
-      lightingFrame = 0;
+      cancelLighting();
       disposeVrmOnly();
       if (forceLoss) S.pendingBreakout = null;
       vp.resetOnRendererDispose(forceLoss);
@@ -462,8 +462,7 @@
 
     function renderTick(dt, currentGaze, physics, extra) {
       if (S.disposed || S.paused || S.docHidden || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
-      if (lightingFrame) cancelAnimationFrame(lightingFrame);
-      lightingFrame = 0;
+      cancelLighting();
       let phaseAt = performance.now();
       springStepper.mark(phaseAt);
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
@@ -602,20 +601,31 @@
 
       S.container.replaceChildren(S.canvasWrap, S.dissolveGrid, S.fxCanvas, S.overlay);
 
-      // Sync initial session ID silently (no swap animation) and observe shell data-rid changes.
       const initialRid = readDocRid();
       if (initialRid) {
+        lastSyncedRid = initialRid;
         pendingInitialRid = initialRid;
         S.props?.syncInitialSession(initialRid);
       }
+      vrmLease?.dispose("remount");
+      S.vrmLease = vrmLease = window.wsActivityLease?.register({
+        owner: "companion-vrm",
+        surface: "vrm-rig",
+        releaseCondition: "document hidden, rig paused, or disposed",
+        cancelScheduler: true,
+        deferSync: true,
+        isActive: () => !S.disposed && !S.paused,
+        onActive({ reason }) { if (reason !== "init") syncDocRid(); vp.syncLightingResources(); },
+        onSuspend() { cancelLighting(); }
+      }) || null;
       if (typeof MutationObserver === "function" && doc?.documentElement) {
         try {
           ridObserver = new MutationObserver(() => {
-            if (S.disposed) return;
-            const nextRid = readDocRid();
-            if (nextRid) rigApi.onSessionSwitch(nextRid, { source: "shell-rid" });
+            if (!S.disposed && (!vrmLease || vrmLease.isActive())) syncDocRid();
           });
-          ridObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-rid"] });
+          const ridOpts = { attributes: true, attributeFilter: ["data-rid"] };
+          if (vrmLease) vrmLease.observe(ridObserver, doc.documentElement, ridOpts);
+          else ridObserver.observe(doc.documentElement, ridOpts);
         } catch (_) {
           ridObserver = null;
         }
@@ -665,6 +675,7 @@
       S.docHidden = !!visDoc?.hidden;
       visDoc?.addEventListener?.("visibilitychange", onVisibilityChange, sig);
       visDocRef = visDoc;
+      vrmLease?.sync("init");
       S.canvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
         if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("vrm.contextLost", "webglcontextlost");
@@ -738,14 +749,7 @@
         if (S.disposed) return;
         S.sceneLighting = snapshot ?? null;
         S.studio?.setSceneLightingOverride?.(S.sceneLighting);
-        // A single redraw also covers paused and idle overlays without advancing
-        // the clip mixer or spring state. Coalesce scene emissions within a frame.
-        if (!lightingFrame && S.renderer && !S.contextLost) lightingFrame = requestAnimationFrame(function redrawSceneLighting() {
-          lightingFrame = 0;
-          if (S.disposed || S.contextLost || !S.renderer || !S.vrm || S.container?.ownerDocument?.hidden) return;
-          const { rect, bounds } = vp.computeActiveScissorRect();
-          vp.renderFrame(rect, bounds);
-        });
+        vp.requestLightingRedraw();
       },
       setGaze(next) {
         if (!next) return;
@@ -760,6 +764,7 @@
       onSessionSwitch(sessionId, meta) {
         const rid = typeof sessionId === "string" ? sessionId.trim() : "";
         if (!rid) return S.props ? S.props.getCoLeadState() : null;
+        lastSyncedRid = rid;
         if (vp.getRenderMode() !== "docked" || S.breakout.hasPending) rigApi.abortBreakout("session-switch");
         if (!S.props) {
           pendingSessionSwitch = { rid, meta };
@@ -817,8 +822,8 @@
       getCharacterBounds: vp.getCharacterBounds,
       getHeadAnchor: vp.getHeadAnchor,
       getLaptopBounds: vp.getLaptopBounds,
-      pause() { S.paused = true; setScrollBounce(0); S.spawns?.clear("hide"); },
-      resume() { S.paused = false; },
+      pause() { S.paused = true; cancelLighting(); setScrollBounce(0); S.spawns?.clear("hide"); vrmLease?.sync("pause"); },
+      resume() { S.paused = false; vrmLease?.sync("resume"); },
       isContextLost() { return S.contextLost; },
       isClipLoopActive() {
         const state = clipRt?.getState();
@@ -907,6 +912,9 @@
         visDocRef?.removeEventListener?.("visibilitychange", onVisibilityChange);
         visDocRef = null;
         S.docHidden = false;
+        cancelLighting();
+        vrmLease?.dispose("dispose");
+        S.vrmLease = vrmLease = null;
         ridObserver?.disconnect();
         ridObserver = null;
         S.spawns?.dispose();

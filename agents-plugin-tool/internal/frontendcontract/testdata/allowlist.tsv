@@ -57,16 +57,13 @@ raf	internal/wsdashboard/assets/dashboard-compact-composer.js	create	debt	Existi
 raf	internal/wsdashboard/assets/dashboard-companion-messenger-host.js	messengerEntry.scheduleSync	debt	Existing frame acquisition in messengerEntry.scheduleSync	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-messenger-host.js	mountMessengerHost.api.railSwapped	debt	Existing frame acquisition in mountMessengerHost.api.railSwapped	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-messenger-resize.js	attach	debt	Existing frame acquisition in attach	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-companion-relay.js	startCompanionRelay.scheduleReveal	debt	Existing frame acquisition in startCompanionRelay.scheduleReveal	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js	createStage.loop	adapter	Visible WebGL rig preview animation loop	permanent designated adapter
 raf	internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js	createStage.scheduleLoop	adapter	Visible WebGL rig preview animation loop acquisition	permanent designated adapter
 raf	internal/wsdashboard/assets/dashboard-companion-stage-bay.js	create.schedule	debt	Existing frame acquisition in create.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-stage-geometry.js	resizeControl	debt	Existing frame acquisition in resizeControl	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-companion-stage-layout.js	create.invalidated	debt	Existing frame acquisition in create.invalidated	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.schedule	debt	Existing frame acquisition in mount.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.schedule.S.idleTimer	debt	Existing frame acquisition in mount.schedule.S.idleTimer	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.scheduleRailSync	debt	Existing frame acquisition in mount.scheduleRailSync	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-companion-vrm.js	makeVrmRig.rigApi.setSceneLighting	debt	Existing frame acquisition in makeVrmRig.rigApi.setSceneLighting	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/dashboard-companion-vrm-viewport.js	create.requestLightingRedraw	debt	Existing frame acquisition in create.requestLightingRedraw	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-composer-delivery.js	outboxAcked	debt	Existing frame acquisition in outboxAcked	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-composer-images.js	revealCaret	debt	Existing frame acquisition in revealCaret	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-composer-input.js	grow	debt	Existing frame acquisition in grow	migrate this component to the document scheduler in follow-up work
@@ -207,7 +204,6 @@ scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	buildStateFilter	de
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	floatToolbar	debt	Existing raw scroll registration in floatToolbar	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-bg-exec-monitor.js	bgRenderDock	debt	Existing raw scroll registration in bgRenderDock	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-board-mount.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
-scroll-listener	internal/wsdashboard/assets/dashboard-companion-relay.js	startCompanionRelay	debt	Existing raw scroll registration in startCompanionRelay	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-companion-stage-layout.js	create.bindLayout	debt	Existing raw scroll registration in create.bindLayout	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.bindScrollMotion	debt	Existing raw scroll registration in mount.bindScrollMotion	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-composer-pickers.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
@@ -239,7 +235,6 @@ scroll-listener	internal/wsdashboard/assets/gal-rail-preview.js	createController
 scroll-listener	internal/wsdashboard/assets/mention.js	attach	debt	Existing raw scroll registration in attach	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/preview-region.js	regionListen	debt	Existing raw scroll registration in regionListen	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/rail.js	hover	debt	Existing raw scroll registration in hover	migrate this component to the document scheduler in follow-up work
-scroll-listener	internal/wsdashboard/assets/tracker-mount.js	listen	adapter	Capturing scroll adapters record intent and queue coalesced document scheduler jobs	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/webcard-native.js	wire	debt	Existing raw scroll registration in wire	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/board-popup-composer.js	BoardPopupComposer.prototype._bindOpenListeners	debt	Existing raw scroll registration in BoardPopupComposer.prototype._bindOpenListeners	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/deps.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
@@ -249,7 +244,6 @@ scroll-listener	internal/wswhiteboard/assets/rail.js	setup	debt	Existing raw scr
 scroll-listener	internal/wswhiteboard/assets/stream-view.js	viewKit.owner	debt	Existing raw scroll registration in viewKit.owner	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/topic-close.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/board-audit.ts	mount.place	debt	Existing synchronous scroll geometry path in mount.place	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	frontend/src/companion-scene/controller.ts	mount.readScrollTarget	debt	Existing synchronous scroll geometry path in mount.readScrollTarget	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/companion-stage-window.ts	mount.onScroll	debt	Existing synchronous scroll geometry path in mount.onScroll	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/ext-chat/chat-view.ts	RoomPane.constructor.this.timeline.onscroll	debt	Existing synchronous scroll geometry path in RoomPane.constructor.this.timeline.onscroll	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/overview-agents.ts	createController.closePopover	debt	Existing synchronous scroll geometry path in createController.closePopover	migrate this component to the document scheduler in follow-up work
@@ -259,9 +253,6 @@ scroll-listener-read	internal/wsdashboard/assets/cards-scroll.js	scrollTrack	deb
 scroll-listener-read	internal/wsdashboard/assets/cards-toolbar.js	readStatePop	debt	Existing synchronous scroll geometry path in readStatePop	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/cards-view-state.js	viewLive	debt	Existing synchronous scroll geometry path in viewLive	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/dashboard-bg-exec-monitor.js	bgRenderDock	debt	Existing synchronous scroll geometry path in bgRenderDock	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	internal/wsdashboard/assets/dashboard-companion-relay.js	startCompanionRelay.rect	debt	Existing synchronous scroll geometry path in startCompanionRelay.rect	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	internal/wsdashboard/assets/dashboard-companion-relay.js	startCompanionRelay.visibleRect	debt	Existing synchronous scroll geometry path in startCompanionRelay.visibleRect	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	internal/wsdashboard/assets/dashboard-companion-stage.js	mount.onRailScroll	debt	Existing synchronous scroll geometry path in mount.onRailScroll	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/dashboard-composer-pickers.js	(top)	debt	Existing synchronous scroll geometry path in (top)	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/dashboard-composer-selections.js	endRect	debt	Existing synchronous scroll geometry path in endRect	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/dashboard-composer-selections.js	placeMention	debt	Existing synchronous scroll geometry path in placeMention	migrate this component to the document scheduler in follow-up work

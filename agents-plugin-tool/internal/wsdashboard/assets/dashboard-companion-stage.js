@@ -342,12 +342,12 @@
     S.node.append(restore);
     restore.addEventListener("click", () => setCharacterHidden(false), options);
 
+    let stageLease = null, layoutCtrl = null;
     function setCharacterHidden(hidden) {
       S.characterRestorePending = S.characterHidden && !hidden;
       S.characterHidden = !!hidden;
       try { localStorage.setItem("ws.companion.characterHidden", hidden ? "1" : "0"); } catch (_) { /* storage unavailable */ }
       restore.hidden = !hidden;
-      signals.clearDialogue();
       S.alertCtrl?.hide?.();
       if (hidden) {
         if (S.frame) cancelAnimationFrame(S.frame);
@@ -388,7 +388,7 @@
     }
 
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    let scrollList = null, scrollTop = 0, scrollAt = 0, motionAt = 0;
+    let scrollList = null, scrollOff = null, scrollTop = 0, scrollAt = 0, motionAt = 0;
     let railVelocity = 0, railAcceleration = 0;
 
     function resetScrollMotion() {
@@ -406,7 +406,17 @@
     }
 
     function onRailScroll() {
-      const top = scrollList.scrollTop;
+      if (doc.hidden || (stageLease && !stageLease.isActive())) return;
+      if (window.wsReadPhase) {
+        window.wsReadPhase(() => {
+          if (!scrollList || doc.hidden) return;
+          const top = scrollList.scrollTop;
+          window.wsWritePhase(() => sampleRailScroll(top), { owner: "companion-stage", key: "scroll-motion-apply" });
+        }, { owner: "companion-stage", key: "scroll-motion" });
+      }
+    }
+    function sampleRailScroll(top) {
+      if (!scrollList || doc.hidden) return;
       const delta = top - scrollTop;
       scrollTop = top;
       if (!delta || !S.vrmRailVisible || doc.hidden || reducedMotion?.matches) return;
@@ -423,30 +433,39 @@
       schedule();
     }
 
-    let railSyncFrame = 0, railBindDirty = false, railWindowDirty = false;
+    let railSyncFrame = null, railBindDirty = false, railWindowDirty = false;
     function flushRailSync() {
-      railSyncFrame = 0;
+      railSyncFrame = null;
+      accountFrames();
       if (cancel.signal.aborted) return;
       const started = performance.now();
       if (railBindDirty) {
         railBindDirty = false;
-        if (isVrm()) bindScrollMotion(rail?.querySelector("#rlist") || null);
+        if (isVrm() && (!stageLease || stageLease.isActive())) bindScrollMotion(rail?.querySelector("#rlist") || null);
         stageWindow?.sync();
       }
       if (railWindowDirty) { railWindowDirty = false; stageWindow?.refresh(); }
       slowPhase("rail.sync", started);
     }
     function scheduleRailSync() {
-      if (!railSyncFrame && !cancel.signal.aborted) railSyncFrame = requestAnimationFrame(flushRailSync);
+      if (doc.hidden || cancel.signal.aborted || (stageLease && !stageLease.isActive())) return;
+      if (!railSyncFrame && window.wsWritePhase) railSyncFrame = window.wsWritePhase(flushRailSync, { owner: "companion-stage", key: "rail-sync" });
+      else if (!window.wsWritePhase) flushRailSync();
+      accountFrames();
     }
 
     function bindScrollMotion(next) {
       if (scrollList === next) return;
+      scrollOff?.(); scrollOff = null;
       scrollList?.removeEventListener("scroll", onRailScroll);
       scrollList = next;
-      scrollTop = next?.scrollTop ?? 0;
+      scrollTop = 0;
       resetScrollMotion();
-      next?.addEventListener("scroll", onRailScroll, { passive: true });
+      if (next && window.wsReadPhase) window.wsReadPhase(() => {
+        if (scrollList === next && !doc.hidden) scrollTop = next.scrollTop;
+      }, { owner: "companion-stage", key: "scroll-motion" });
+      if (next && stageLease) scrollOff = stageLease.addListener(next, "scroll", onRailScroll, { passive: true });
+      else next?.addEventListener("scroll", onRailScroll, { passive: true });
     }
 
     reducedMotion?.addEventListener?.("change", resetScrollMotion, options);
@@ -458,7 +477,6 @@
     function notice(key) { window.WsToast?.show(wsT("js.companion." + key), { kind: "notice" }); }
     function isModalDimActive() { return !!(S.root?.hasAttribute?.("data-fdim")); }
 
-    let layoutCtrl = null;
     const signals = C.stageSignals.create(S, {
       isVrm,
       isModalDimActive,
@@ -479,6 +497,45 @@
       openSettings,
       signals
     });
+
+    stageLease = window.wsActivityLease?.register({
+      owner: "companion-stage", surface: "vrm", releaseCondition: "hidden, undocked, opted out, context lost or disposed",
+      deferSync: true,
+      isActive: () => !doc.hidden && !cancel.signal.aborted && isVrm() && !S.characterHidden && S.vrmRailVisible && !S.rig?.isContextLost?.(),
+      onSuspend() {
+        if (S.frame) cancelAnimationFrame(S.frame);
+        if (S.idleTimer) clearTimeout(S.idleTimer);
+        S.frame = S.idleTimer = 0;
+        railSyncFrame?.cancel?.(); railSyncFrame = null;
+        bindScrollMotion(null);
+        signals.setActive(false);
+        S.quipCtrl?.setActive(false);
+        S.alertCtrl?.setActive(false);
+        layoutCtrl.setActive(false);
+        S.last = 0; S.lastVrmRenderAt = -Infinity;
+        S.rig?.pause?.();
+        stageLease.setResources({ raf: 0, timers: 0 });
+      },
+      onActive({ suspendedMs }) {
+        // Speech uses simulation dt; its visible bubble deadline must pause too.
+        if (S.quipUntil) S.quipUntil += suspendedMs;
+        S.last = 0; S.lastVrmRenderAt = -Infinity;
+        bindScrollMotion(rail?.querySelector("#rlist") || null);
+        signals.setActive(true);
+        S.quipCtrl?.setActive(true);
+        S.alertCtrl?.setActive(true);
+        layoutCtrl.setActive(true);
+        S.rig?.resume?.();
+        if (railBindDirty || railWindowDirty) scheduleRailSync();
+        schedule();
+      }
+    });
+    S.stageLease = stageLease;
+    S.syncActivity = () => stageLease?.sync();
+    S.accountFrames = accountFrames;
+    function accountFrames() {
+      stageLease?.setResources({ raf: (S.frame ? 1 : 0) + (S.layoutScheduled ? 1 : 0) + (railSyncFrame ? 1 : 0), timers: (S.idleTimer ? 1 : 0) + S.knockTimers.size });
+    }
 
     function clearStage() {
       signals.clearDialogue();
@@ -534,6 +591,7 @@
       // the body gone the entry takes the slot (or floats) now.
       S.entry?.refresh?.();
       reportFocus();
+      S.syncActivity?.();
     }
 
     const loader = C.packLoader(pack => {
@@ -569,6 +627,7 @@
           S.frame = 0;
           S.last = 0;
           S.lastVrmRenderAt = -Infinity;
+          S.syncActivity?.();
         },
         onContextRestored: () => {
           if (S.characterHidden || !S.vrmRailVisible) { next.pause?.(); return; }
@@ -593,7 +652,6 @@
       S.model = pack;
       S.rig = next;
       resetScrollMotion();
-      bindScrollMotion(rail?.querySelector("#rlist") || null);
       signals.replayPhoneToRig();
       S.runner = C.scenarioRunner(pack.manifest.scenarios);
       C.stateMachine?.attach(S, pack);
@@ -613,10 +671,10 @@
       S.lastVrmVh = 0;
       S.lastVrmAnchorLeft = NaN;
       S.lastVrmAnchorTop = NaN;
+      S.syncActivity?.();
       layoutCtrl.clearRailDock();
       layoutCtrl.layout();
-      const slotEl = S.rail?.querySelector("#rail-companion-slot");
-      const sr = slotEl && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
+      const sr = S.home.rail ? { left: S.home.x - S.size / 2, top: S.home.y - S.vrmHeight, width: S.size, height: S.vrmHeight } : null;
       const anchorW = Math.max(160, Math.round(sr && sr.width > 0 ? sr.width : S.size));
       const anchorH = Math.max(140, Math.round(sr && sr.height > 0 ? sr.height : S.vrmHeight));
       const anchorL = sr && Number.isFinite(sr.left) && sr.width > 0 ? sr.left : Math.max(0, S.home.x - anchorW / 2);
@@ -695,16 +753,18 @@
     let compositeBase, compositePatch, compositeBeat, frameSlot = -Infinity;
     function animate(stamp) {
       S.frame = 0;
+      accountFrames();
       if (S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.()) {
-        signals.clearDialogue();
+        S.syncActivity?.();
         return;
       }
       if (!isVrm()) return;
       let phaseAt = performance.now();
-      if (S.dirty) layoutCtrl.layout();
+      // applyLayout() unconditionally clears S.dirty on every layout pass, so animate() resumes drawing next tick.
+      if (S.dirty) { layoutCtrl.layout(); schedule(); return; }
       phaseAt = slowPhase("animate.layout", phaseAt);
       if (S.characterHidden || !S.vrmRailVisible) {
-        signals.clearDialogue();
+        S.syncActivity?.();
         return;
       }
       if (S.quipUntil && stamp >= S.quipUntil) signals.clearDialogue();
@@ -790,17 +850,24 @@
     }
 
     function schedule() {
+      if (stageLease) {
+        stageLease.sync();
+        accountFrames();
+        if (!stageLease.isActive()) return;
+      }
       C.stateMachine?.syncVisibility(S);
       if (S.lastVrmRenderAt === -Infinity && S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
       if (S.characterHidden || S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
       const fps = S.vrmBreakoutActive ? VRM_BREAKOUT_FPS : (S.vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);
       const remaining = 1000 / fps - (performance.now() - (S.lastVrmRenderAt > -Infinity ? frameSlot : -Infinity));
-      if (fps >= 60 || remaining <= 0) { S.frame = requestAnimationFrame(animate); return; }
+      if (fps >= 60 || remaining <= 0) { S.frame = requestAnimationFrame(animate); if (stageLease) accountFrames(); return; }
       S.idleTimer = setTimeout(function() {
         S.idleTimer = 0;
         if (!S.characterHidden && !S.frame && isVrm() && !S.doc.hidden && !cancel.signal.aborted &&
             !S.rig?.isContextLost?.() && S.vrmRailVisible) S.frame = requestAnimationFrame(animate);
+        if (stageLease) accountFrames();
       }, remaining);
+      if (stageLease) accountFrames();
     }
 
     const stopAway = C.focus?.subscribe?.(away => {
@@ -828,7 +895,11 @@
         scheduleRailSync();
       },
       railRowsChanged() { railWindowDirty = true; scheduleRailSync(); },
-      railScrollRestored(list) { if (scrollList === list) scrollTop = list.scrollTop; },
+      railScrollRestored(list) {
+        if (scrollList === list && stageLease?.isActive()) window.wsReadPhase(() => {
+          if (scrollList === list) scrollTop = list.scrollTop;
+        }, { owner: "companion-stage", key: "scroll-motion" });
+      },
       reset: signals.reset,
       context: signals.context,
       receiveSignal: signals.receiveSignal,
@@ -908,7 +979,8 @@
         if (mountedRailObserver === signals.observeRail) mountedRailObserver = null;
         if (mountedStage === api) mountedStage = null;
         stopAway?.();
-        if (railSyncFrame) { cancelAnimationFrame(railSyncFrame); railSyncFrame = 0; }
+        stageLease?.dispose();
+        railSyncFrame?.cancel?.(); railSyncFrame = null;
         bindScrollMotion(null);
         stageWindow?.dispose();
         for (const tid of S.knockTimers) clearTimeout(tid);
