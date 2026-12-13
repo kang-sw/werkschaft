@@ -219,11 +219,8 @@ select_pkg_test_names() {
     echo "invalid shard selector: $pkg $index $count" >&2
     exit 2
   fi
-  local listed discovery_rc=0
-  local discovery_log="$log_dir/discovery-${pkg##*/}.log"
-  supervise_stdout "discovery $pkg" "${WS_SHARD_DISCOVERY_TIMEOUT_SEC:-180}" "$discovery_log" go test ${lane_tag:+"$lane_tag"} -list . "$pkg" || discovery_rc=$?
-  listed="$(grep -E '^(Test|Example|Fuzz)' "$discovery_log" | LC_ALL=C sort)" || true
-  (( discovery_rc == 0 )) || return "$discovery_rc"
+  local listed
+  listed="$(list_pkg_tests "$pkg")" || return $?
   local names=()
   local name
   while IFS= read -r name; do
@@ -322,8 +319,47 @@ supervise_stdout() {
 }
 
 list_packages() {
-  supervise_stdout "package discovery" "$shard_budget" "$log_dir/package-discovery.log" go list ${lane_tag:+"$lane_tag"} ./... || return $?
-  LC_ALL=C sort "$log_dir/package-discovery.log"
+  local cache_dir="$phase_tmp/cache"
+  local lane_key="${lane_tag:-default}"
+  lane_key="${lane_key//[^A-Za-z0-9_-]/_}"
+  local cache_file="$cache_dir/packages-$lane_key.log"
+  if [[ ! -f "$cache_file" ]]; then
+    mkdir -p "$cache_dir"
+    local tmp_file="$cache_file.tmp.$$"
+    local rc=0
+    supervise_stdout "package discovery" "$shard_budget" "$log_dir/package-discovery.log" go list ${lane_tag:+"$lane_tag"} ./... || rc=$?
+    if (( rc != 0 )); then
+      rm -f "$tmp_file"
+      return "$rc"
+    fi
+    LC_ALL=C sort "$log_dir/package-discovery.log" > "$tmp_file" || { rm -f "$tmp_file"; return 1; }
+    mv "$tmp_file" "$cache_file"
+  fi
+  cat "$cache_file"
+}
+
+list_pkg_tests() {
+  local pkg="$1"
+  local cache_dir="$phase_tmp/cache"
+  local lane_key="${lane_tag:-default}"
+  local pkg_key="$pkg"
+  lane_key="${lane_key//[^A-Za-z0-9_-]/_}"
+  pkg_key="${pkg_key//[^A-Za-z0-9_-]/_}"
+  local cache_file="$cache_dir/tests-$lane_key-$pkg_key.log"
+  if [[ ! -f "$cache_file" ]]; then
+    mkdir -p "$cache_dir"
+    local tmp_file="$cache_file.tmp.$$"
+    local discovery_log="$log_dir/discovery-${pkg##*/}.log"
+    local discovery_rc=0
+    supervise_stdout "discovery $pkg" "${WS_SHARD_DISCOVERY_TIMEOUT_SEC:-180}" "$discovery_log" go test ${lane_tag:+"$lane_tag"} -list . "$pkg" || discovery_rc=$?
+    if (( discovery_rc != 0 )); then
+      rm -f "$tmp_file"
+      return "$discovery_rc"
+    fi
+    { grep -E '^(Test|Example|Fuzz)' "$discovery_log" || true; } | LC_ALL=C sort > "$tmp_file" || { rm -f "$tmp_file"; return 1; }
+    mv "$tmp_file" "$cache_file"
+  fi
+  cat "$cache_file"
 }
 
 run_go_phase() {
@@ -536,7 +572,7 @@ verify_shards() {
   for spec in "./internal/mcp:4" "./internal/wsdashboard:2" "./internal/wsdashboard:4" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
-    all_tests="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
+    all_tests="$(list_pkg_tests "$pkg")"
     shard_tests=""
     for (( i = 0; i < n; i++ )); do
       shard_tests+="$(select_pkg_test_names "$pkg" "$i" "$n")"$'\n'

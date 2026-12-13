@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,21 +12,15 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
-// buildWsMCPMailboxTestBin builds the ws-mcp binary once for this file's
-// mailbox CLI tests, mirroring the go-build-then-exec pattern main_test.go
-// already uses for every other subcommand.
+// buildWsMCPMailboxTestBin returns the shared read-only ws-mcp test binary for
+// this file's mailbox CLI tests.
 func buildWsMCPMailboxTestBin(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	bin := wsMCPTestBin(t)
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
-	return bin
+	return sharedWsMCPTestBin(t)
 }
 
 // mailboxTestEnv returns an isolated WS_CONFIG_HOME/WS_CACHE_HOME env so a
