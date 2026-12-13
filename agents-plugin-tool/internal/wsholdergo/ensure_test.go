@@ -420,18 +420,36 @@ func TestManagerLazyAndConnectedReuse(t *testing.T) {
 		t.Fatal("manager omitted startup census")
 	}
 }
-func TestDefaultCacheRootIsDashboardAndExplicitRootStaysExact(t *testing.T) {
+func TestDrainOnlyRefusesEnsureWithoutTouchingNamespace(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("WS_CACHE_HOME", root)
-	canonicalRoot, err := filepath.EvalSymlinks(root)
+	opts := EnsureOptions{CacheDir: root, DrainOnly: true, Executable: ExecutableIdentity{Path: filepath.Join(root, "ws-mcp"), Hash: strings.Repeat("a", 64)}}
+	m, err := NewManager(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := discoveryDir("")
-	if err != nil || got != filepath.Join(canonicalRoot, "dashboard", "holders-go") {
-		t.Fatalf("default=%q %v", got, err)
+	for name, ensure := range map[string]func() (*Client, error){
+		"Manager.Ensure": func() (*Client, error) { return m.Ensure(testContext(t)) },
+		"EnsureHolder":   func() (*Client, error) { return EnsureHolder(testContext(t), opts) },
+	} {
+		var refused *Error
+		if c, err := ensure(); c != nil || !errors.As(err, &refused) || refused.Code != "drain_only" {
+			t.Fatalf("%s = %v, %v; want drain_only refusal", name, c, err)
+		}
 	}
-	got, err = discoveryDir(root)
+	if entries, err := m.Discover(testContext(t)); err != nil || len(entries) != 0 {
+		t.Fatalf("drain-only discovery of a missing namespace = %v, %v", entries, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "holders-go")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("drain-only manager created its namespace: %v", err)
+	}
+}
+func TestEmptyCacheRootFailsClosedAndExplicitRootStaysExact(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("WS_CACHE_HOME", root)
+	if got, err := discoveryDir(""); err == nil || got != "" {
+		t.Fatalf("empty cache root resolved %q, %v; want fail-closed refusal", got, err)
+	}
+	got, err := discoveryDir(root)
 	if err != nil || got != filepath.Join(root, "holders-go") {
 		t.Fatalf("explicit=%q %v", got, err)
 	}

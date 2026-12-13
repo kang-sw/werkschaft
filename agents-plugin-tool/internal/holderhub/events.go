@@ -57,16 +57,48 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	h.mu.Lock()
 	h.incomplete = false
 	h.mu.Unlock()
-	h.scanManager(ctx, h.opts.Core, "core")
-	h.scanManager(ctx, h.opts.PTY, "pty")
+	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
+	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")
 }
 
-func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind string) {
-	if manager == nil {
+// scanManager censuses one holder kind across its current namespace and the
+// optional drain-only pre-cutover namespace as ONE census: the complete-census
+// removal in scanRecords must see both directories' records, or it would drop
+// the other namespace's live generations. A missing drain directory discovers
+// as empty; record IDs are random per holder process, so namespaces never alias.
+func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kind string) {
+	if manager == nil && drain == nil {
 		return
 	}
-	records, err := manager.Discover(ctx)
-	h.scanRecords(ctx, records, kind, err)
+	var records []core.Discovered
+	var errs []error
+	if manager != nil {
+		found, err := manager.Discover(ctx)
+		records = append(records, found...)
+		errs = append(errs, err)
+	}
+	if drain != nil {
+		found, err := drain.Discover(ctx)
+		h.mu.Lock()
+		for _, d := range found {
+			if d.Record.ID != "" {
+				h.drainOnly[d.Record.ID] = true
+			}
+		}
+		h.mu.Unlock()
+		records = append(records, found...)
+		errs = append(errs, err)
+	}
+	h.scanRecords(ctx, records, kind, errors.Join(errs...))
+	// Forget drain marks whose records never became generations (dead or
+	// reclaimed entries). scanMu excludes retirement until this returns.
+	h.mu.Lock()
+	for id := range h.drainOnly {
+		if h.generations[id] == nil {
+			delete(h.drainOnly, id)
+		}
+	}
+	h.mu.Unlock()
 }
 
 func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind string, err error) {
@@ -155,6 +187,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 			}
 			if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
 				delete(h.generations, id)
+				delete(h.drainOnly, id)
 				g.wakeReclaimLocked()
 				for _, e := range h.entries {
 					if e.generation == g {

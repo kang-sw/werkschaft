@@ -1,6 +1,7 @@
 package wsholdergo
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -80,14 +81,17 @@ func TestDefaultCacheIsolation(t *testing.T) {
 	if err != nil || root != filepath.Join(isolatedTestHome, "cache") {
 		t.Fatalf("default cache root = %q, %v", root, err)
 	}
+	// No implicit default: an empty root must never resolve to the shared
+	// <cacheRoot>/dashboard/holders-go namespace, even inside the isolated home.
 	for _, kind := range []holderType{holderCore, holderPTY} {
-		dir, err := discoveryDirForKind("", kind)
-		want := filepath.Join(root, "dashboard", "holders-go")
-		if kind == holderPTY {
-			want = filepath.Join(want, "pty")
+		if dir, err := discoveryDirForKind("", kind); err == nil || dir != "" {
+			t.Fatalf("empty %s discovery root resolved %q, %v; want fail-closed refusal", kind, dir, err)
 		}
-		if err != nil || dir != want {
-			t.Fatalf("default discovery = %q, %v; want %q", dir, err, want)
-		}
+	}
+	if _, err := Discover(context.Background(), DiscoveryOptions{}); err == nil {
+		t.Fatal("Discover with an empty cache root succeeded")
+	}
+	if _, err := EnsureHolder(context.Background(), EnsureOptions{Executable: ExecutableIdentity{Path: filepath.Join(root, "ws-mcp"), Hash: strings.Repeat("a", 64)}}); err == nil {
+		t.Fatal("EnsureHolder with an empty cache root succeeded")
 	}
 }
