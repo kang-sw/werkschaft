@@ -25,6 +25,7 @@ func TestSquadLeaderI18nContracts(t *testing.T) {
 		"rail.squad.leader",
 		"rail.squad.leader.title",
 		"js.rail.menu.promote_squad_leader",
+		"js.rail.menu.squad_leader",
 		"js.rail.layout.stars",
 		// Retain legacy translations for mixed-version consumers. The rail
 		// script contracts verify that retired favorite controls stay absent.
@@ -39,6 +40,12 @@ func TestSquadLeaderI18nContracts(t *testing.T) {
 	}
 	if got := T("ko", "js.rail.menu.promote_squad_leader"); got != "분대장으로 올리기" {
 		t.Errorf("ko js.rail.menu.promote_squad_leader = %q, want %q", got, "분대장으로 올리기")
+	}
+	if got := T("en", "js.rail.menu.squad_leader"); got != "Squad Leader" {
+		t.Errorf("en js.rail.menu.squad_leader = %q, want %q", got, "Squad Leader")
+	}
+	if got := T("ko", "js.rail.menu.squad_leader"); got != "분대장" {
+		t.Errorf("ko js.rail.menu.squad_leader = %q, want %q", got, "분대장")
 	}
 
 	// Parity, placeholder match (none expected), safety, and downstream neutrality across all 11 locales.

@@ -36,10 +36,14 @@
     function idDraw(id, row) {
       idBox.textContent = "";
       var top = idBox.appendChild(mk("div", "lmenu-id-top"));
-      var hb = row.querySelector(".hb"), label = hb ? hb.getAttribute("aria-label") || "" : "";
-      if (hb) {
-        var b = top.appendChild(hb.cloneNode(true));
+      var hiw = row.querySelector(".hiw"), hb = row.querySelector(".hb"), label = hb ? hb.getAttribute("aria-label") || "" : "";
+      var badgeSrc = hiw || hb;
+      if (badgeSrc) {
+        var b = top.appendChild(badgeSrc.cloneNode(true));
         b.removeAttribute("id");
+        if (b.querySelectorAll) {
+          Array.prototype.forEach.call(b.querySelectorAll(".remote-dot"), function (n) { n.remove(); });
+        }
         b.setAttribute("aria-hidden", "true");
       }
       top.appendChild(mk("span", "lmenu-id-title", railName(row)));
@@ -47,6 +51,11 @@
       var cut = label.indexOf(" · "), status = cut >= 0 ? label.slice(cut + 3) : "";
       var ended = row.classList.contains("ended") || row.classList.contains("archived");
       if (status) meta.appendChild(mk("span", "lmenu-status" + (ended ? " is-ended" : row.querySelector(".hbr") ? "" : " is-idle"), status));
+      if (WsRail.squadLeader(row)) {
+        var pill = meta.appendChild(mk("span", "lmenu-leader-pill"));
+        pill.appendChild(gIcon("squad-leader"));
+        pill.appendChild(mk("span", "", wsT("js.rail.menu.squad_leader")));
+      }
       var r = meta.appendChild(mk("span", "lmenu-id-rid", id));
       r.title = id;
     }

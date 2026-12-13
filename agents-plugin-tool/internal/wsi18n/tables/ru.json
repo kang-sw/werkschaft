@@ -3082,6 +3082,7 @@
   "js.rail.menu.nounder": "Нет сессии, в которую её можно вложить",
   "js.rail.menu.openfolder": "Открыть в файловом менеджере",
   "js.rail.menu.promote_squad_leader": "Назначить командиром отряда",
+  "js.rail.menu.squad_leader": "Командир отряда",
   "js.rail.menu.under": "Вложить в другую сессию",
   "js.rail.moved.after": "{0} → после {1}",
   "js.rail.moved.before": "{0} → перед {1}",

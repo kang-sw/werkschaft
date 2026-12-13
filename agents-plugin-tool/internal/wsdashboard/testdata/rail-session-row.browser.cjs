@@ -136,20 +136,27 @@ async function settleNoAutoRename(page, id) {
       assert.equal(await page.locator('#r-rail button.star, #r-rail .hstar, #r-rail [data-star]').count(), 0, 'no inline favorite button, star badge, or data-star');
       assert.equal(await page.locator('#r-rail .drinp, #r-head .sinp').count(), 0, 'opening an existing session does not rename');
       // Initial Squad Leader is the first active top-level eligible row (plainrow).
-      assert.equal(await page.locator('#r-rail .sqb').count(), 1, 'single authoritative Squad Leader badge');
-      const plainBadge = page.locator(row('plainrow') + ' .sqb');
+      assert.equal(await page.locator('#r-rail .sqb').count(), 0, 'obsolete .sqb removed');
+      assert.equal(await page.locator('#r-rail .sq-ov').count(), 1, 'single authoritative Squad Leader overlay');
+      const plainBadge = page.locator(row('plainrow') + ' .hiw > .sq-ov');
       await plainBadge.waitFor();
       assert.equal(await plainBadge.getAttribute('role'), 'img', 'badge exposes img role');
       assert.equal(await plainBadge.getAttribute('aria-label'), '분대장', 'badge aria-label in Korean');
       assert.ok((await plainBadge.getAttribute('title') || '').length > 0, 'badge carries explanatory tooltip');
       assert.equal(await plainBadge.locator('button').count(), 0, 'badge is display-only');
-      assert.equal(await plainBadge.locator('use').getAttribute('href'), '#i-squad-leader', 'badge uses squad-leader icon');
-      // Current Squad Leader omits the promotion item; no retired .rmstar item exists.
+      assert.equal(await plainBadge.locator('svg path.glyph').count(), 1, 'badge uses 5-point star SVG');
+      // Current Squad Leader omits the promotion item and shows leader overlay + pill in menu header; no retired .rmstar item exists.
       await openMenu(page, 'plainrow');
       assert.equal(await page.locator(menu + ' .rmpromote').count(), 0, 'current Squad Leader omits promote item');
       assert.equal(await page.locator(menu + ' .rmstar').count(), 0, 'retired favorite menu item absent');
+      assert.equal(await page.locator(menu + ' .lmenu-id-top .hiw .sq-ov').count(), 1, 'menu header syncs Squad Leader overlay');
+      assert.equal((await page.locator(menu + ' .lmenu-leader-pill').textContent()).trim(), '분대장', 'menu header shows localized Squad Leader pill');
       await page.keyboard.press('Escape');
       // Promote eligible non-leader (agentsrow) via row menu: posts existing move op before slot 0.
+      await openMenu(page, 'agentsrow');
+      assert.equal(await page.locator(menu + ' .lmenu-id-top .hiw .sq-ov').count(), 0, 'non-leader menu header omits overlay');
+      assert.equal(await page.locator(menu + ' .lmenu-leader-pill').count(), 0, 'non-leader menu header omits leader pill');
+      await page.keyboard.press('Escape');
       const promoReqs = [];
       const trackLayout = req => {
         if (req.url().endsWith('/rail/layout') && req.method() === 'POST') promoReqs.push(req.postDataJSON());
@@ -157,18 +164,18 @@ async function settleNoAutoRename(page, id) {
       page.on('request', trackLayout);
       await promote(page, 'agentsrow');
       await until(async () => (await order(page))[0] === 'agentsrow', 'promoted row moves to slot 0');
-      const agentsBadge = page.locator(row('agentsrow') + ' .sqb');
+      const agentsBadge = page.locator(row('agentsrow') + ' .hiw > .sq-ov');
       await agentsBadge.waitFor();
-      assert.equal(await page.locator(row('plainrow') + ' .sqb').count(), 0, 'former leader loses Squad Leader badge');
+      assert.equal(await page.locator(row('plainrow') + ' .sq-ov').count(), 0, 'former leader loses Squad Leader overlay');
       assert.deepEqual(promoReqs.at(-1), { op: 'move', rid: 'agentsrow', before: 'plainrow' }, 'promotion posts move before first live top-level row');
       page.off('request', trackLayout);
       const gap = id => page.locator(row(id)).evaluate(e => e.querySelector('.rid').getBoundingClientRect().left - e.querySelector('.hb').getBoundingClientRect().right);
       assert.equal(await gap('plainrow'), 5, 'no-count gap equals mockup 5px');
       assert.equal(await gap('kidrow'), 5, 'child no-count gap equals mockup 5px');
-      // C1: .sbn sits inside .rl after .rid (and after .sqb on the Squad Leader); .rid gap stays 5px.
+      // C1: .sbn sits inside .rl directly after .rid (even on the Squad Leader); .rid gap stays 5px.
       assert.equal(await gap('agentsrow'), 5, 'C1 subagent badge keeps 5px gap');
       assert.equal(await gap('dotrow'), 5, 'C1 subagent badge keeps 5px gap on two-digit count');
-      assert.equal(await page.locator(row('agentsrow') + ' .rl > .rid + .sqb + .sbn').getAttribute('data-digits'), '1');
+      assert.equal(await page.locator(row('agentsrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '1');
       assert.equal(await page.locator(row('dotrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '2');
       assert.equal(await page.locator(row('agentsrow') + ' .sbn .d-sbn-sub').textContent(), '×3');
       assert.equal(await page.locator(row('dotrow') + ' .sbn .d-sbn-sub').textContent(), '×12');
@@ -188,10 +195,10 @@ async function settleNoAutoRename(page, id) {
         await page.mouse.move(1660, 895);
         const box = await page.locator(row('agentsrow')).evaluate(rs => {
           const rl = rs.querySelector('.rl').getBoundingClientRect();
-          const sqb = rs.querySelector('.sqb').getBoundingClientRect();
-          return { rl: { left: rl.left, right: rl.right, top: rl.top, bottom: rl.bottom }, sqb: { w: sqb.width, h: sqb.height, left: sqb.left, right: sqb.right, top: sqb.top, bottom: sqb.bottom } };
+          const sqov = rs.querySelector('.sq-ov').getBoundingClientRect();
+          return { rl: { left: rl.left, right: rl.right, top: rl.top, bottom: rl.bottom }, sqov: { w: sqov.width, h: sqov.height, left: sqov.left, right: sqov.right, top: sqov.top, bottom: sqov.bottom } };
         });
-        assert.ok(box.sqb.w >= 14 && box.sqb.h >= 14 && box.sqb.right <= box.rl.right + 0.5, `${theme}@${railW}px: .sqb visible and unclipped`);
+        assert.ok(box.sqov.w >= 10 && box.sqov.h >= 10 && box.sqov.left >= box.rl.left - 0.5 && box.sqov.top >= box.rl.top - 0.5 && box.sqov.right <= box.rl.right + 0.5, `${theme}@${railW}px: .sq-ov visible and unclipped`);
         await shot(page, `narrow-${theme}-${railW}`);
       }
       await page.evaluate(() => document.documentElement.style.removeProperty('--rail-w'));
@@ -215,14 +222,14 @@ async function settleNoAutoRename(page, id) {
       assert.equal(await archivedInPop.getAttribute('data-squad-eligible'), null, 'archived rows are not squad-eligible');
       assert.equal(await archivedInPop.getAttribute('data-squad-leader'), null, 'archived rows cannot lead');
       assert.equal(await archivedInPop.getAttribute('data-star'), null, 'archived rows carry no retired data-star');
-      assert.equal(await archivedInPop.locator('.sqb, .hstar').count(), 0, 'archived rows carry no leader or star badge');
+      assert.equal(await archivedInPop.locator('.sq-ov, .sqb, .hstar').count(), 0, 'archived rows carry no leader or star badge');
       await page.keyboard.press('Escape');
       await page.locator('.rfpop').waitFor({ state: 'hidden' });
       // Keyboard promotion transfers leadership back to plainrow.
       await promote(page, 'plainrow', true);
       await until(async () => (await order(page))[0] === 'plainrow', 'keyboard promotion moves plainrow to slot 0');
       await plainBadge.waitFor();
-      assert.equal(await page.locator(row('agentsrow') + ' .sqb').count(), 0, 'keyboard promotion moves badge off agentsrow');
+      assert.equal(await page.locator(row('agentsrow') + ' .sq-ov').count(), 0, 'keyboard promotion moves badge off agentsrow');
       // Refusal including old daemon layoutStars: optimistic move rolls back and surfaces toast.
       let release, refusalBody;
       await page.route('**/rail/layout', route => new Promise(resolve => {
@@ -236,7 +243,7 @@ async function settleNoAutoRename(page, id) {
       await release();
       await until(async () => (await order(page))[0] === 'plainrow', 'layoutStars refusal rolls back DOM order');
       await page.locator('#wstoasts .wstoast').first().waitFor();
-      assert.equal(await page.locator(row('plainrow') + ' .sqb').count(), 1, 'plainrow remains Squad Leader after refusal');
+      assert.equal(await page.locator(row('plainrow') + ' .sq-ov').count(), 1, 'plainrow remains Squad Leader after refusal');
       await page.unroute('**/rail/layout');
       // Wide rail: new row at the end, no auto-rename for blank or labeled
       // creation, and manual rename (.drren) remains intact.
