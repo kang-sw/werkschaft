@@ -161,7 +161,7 @@ func TestCompactionEvidenceExternalMechanicalAndExplicit(t *testing.T) {
 				draft = wscompact.NewLeadDraft()
 				draft.Prose[3], draft.Has[3] = "authoritative state", true
 			}
-			out := h.runner.compactSession(rec.WSKey, "", &resume, draft, true)
+			out := h.runner.compactSession(rec.WSKey, "", &resume, draft, true, "")
 			if out.Status != "queued" {
 				t.Fatal(out)
 			}

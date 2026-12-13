@@ -69,6 +69,8 @@ type Command struct {
 	Effort      *string              `json:"effort,omitempty"`
 	Steers      []Steer              `json:"-"`
 	LeadDraft   *wscompact.LeadDraft `json:"-"`
+	// Hint is the raw compactor hint of a CmdCompact, carried whole.
+	Hint string `json:"-"`
 	// Ack, when non-nil on CmdReset, receives the reset result once applied.
 	Ack chan<- error `json:"-"`
 }

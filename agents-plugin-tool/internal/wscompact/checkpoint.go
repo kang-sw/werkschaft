@@ -56,7 +56,10 @@ type CheckpointInput struct {
 	// OmittedNotice is the OmittedNotice paragraph of a trimmed summary pass;
 	// empty when the accepted summary saw the whole post-cut delta.
 	OmittedNotice string
-	Secrets       []string
+	// Hint is the compaction request's raw compactor hint, rendered whole
+	// (scrubbed and framing-escaped) in a <hint> section; "" renders none.
+	Hint    string
+	Secrets []string
 }
 
 // WorkerConvergenceDirective guides a worker within its logical-turn budget.
@@ -274,6 +277,10 @@ func BuildCheckpoint(in CheckpointInput) string {
 			fmt.Fprintf(&out, "\n### %s\n%s\n", field.Heading, body)
 		}
 		fmt.Fprintf(&out, "</%s>\n", proseTag)
+	}
+	// The hint follows the summary block so it can never anchor or cut it.
+	if hint := hintBody(in.Hint, in.Secrets...); hint != "" {
+		fmt.Fprintf(&out, "\n<hint>\n## Compaction hint\n%s\n</hint>\n", hint)
 	}
 	if notice := strings.TrimSpace(in.OmittedNotice); notice != "" {
 		fmt.Fprintf(&out, "\n<omitted-range>\n%s\n</omitted-range>\n", EscapeFramingCloseTags(Scrub(notice, in.Secrets...)))

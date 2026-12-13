@@ -186,7 +186,7 @@ func werkSummaryPrompt(req werk.CompactionSummaryRequest, span *wscompact.FlatSp
 		Task:        werkSummaryTask{wscompact.Scrub(req.Ticket, secret), wscompact.Scrub(req.Phase, secret), wscompact.Scrub(req.Playbook, secret)},
 		State:       new(wscompact.MailProjection).Project(wscompact.EscapeFramingCloseTags(wscompact.Scrub(state, secret))),
 		RereadPaths: []string{},
-	}, transcript), omitted
+	}, wscompact.HintSection(req.Hint, secret), transcript), omitted
 }
 
 // werkSummaryStream is the unified flattened delta (prior compaction output,

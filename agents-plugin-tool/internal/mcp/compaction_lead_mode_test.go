@@ -132,7 +132,7 @@ func (r *compactSchemaRunner) WorkerCompactionMode(conversation string) string {
 	}
 	return wsagent.EffectiveWorkerCompactionMode(r.state.Backend, r.mode)
 }
-func (r *compactSchemaRunner) Compact(string, string, *bool) wsagent.CompactResult {
+func (r *compactSchemaRunner) CompactWithHint(string, string, *bool, string) wsagent.CompactResult {
 	r.calledNoArg = true
 	return wsagent.CompactResult{Status: "queued", Reason: "native"}
 }

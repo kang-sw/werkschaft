@@ -287,7 +287,7 @@ func nonNilStrings(values []string) []string {
 }
 
 // isCompactHiddenAlias reports legacy compact arguments kept for T0 compatibility
-// now that compact advertises only session_key.
+// now that compact advertises only session_key and hint.
 func isCompactHiddenAlias(name string) bool {
 	switch name {
 	case "agenda_updates", "target", "resume", "format", "summary", "lead_summary":

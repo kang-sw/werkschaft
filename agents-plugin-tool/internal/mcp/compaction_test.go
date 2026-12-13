@@ -27,7 +27,7 @@ type compactAccessRunner struct {
 
 func (*compactAccessRunner) Watch(func(wsagent.State)) func() { return func() {} }
 
-func (r *compactAccessRunner) Compact(caller, _ string, _ *bool) wsagent.CompactResult {
+func (r *compactAccessRunner) CompactWithHint(caller, _ string, _ *bool, _ string) wsagent.CompactResult {
 	r.caller = caller
 	return wsagent.CompactResult{Status: "queued"}
 }
@@ -386,11 +386,13 @@ type compactAgendaTestRunner struct {
 	lastCaller  string
 	lastTarget  string
 	lastResume  *bool
+	lastHint    string
 }
 
 func (*compactAgendaTestRunner) Watch(func(wsagent.State)) func() { return func() {} }
-func (r *compactAgendaTestRunner) Compact(caller, target string, resume *bool) wsagent.CompactResult {
+func (r *compactAgendaTestRunner) CompactWithHint(caller, target string, resume *bool, hint string) wsagent.CompactResult {
 	r.calls++
+	r.lastHint = hint
 	r.calledNoArg = true
 	r.lastCaller = caller
 	r.lastTarget = target
@@ -502,7 +504,7 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 		t.Fatalf("restore bundle still contains cleared key delete_me:\n%s", bundle)
 	}
 
-	// compactTool() advertises only session_key and fits cap.
+	// compactTool() advertises session_key plus optional hint and fits cap.
 	full := compactTool()
 	rawFull, err := json.Marshal(full)
 	if err != nil {
@@ -512,10 +514,7 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 		t.Fatalf("compactTool() = %d bytes, exceeds cap %d", len(rawFull), toolSchemaByteCap)
 	}
 	t.Logf("compactTool() serialized size = %d bytes (cap %d)", len(rawFull), toolSchemaByteCap)
-	fullProps := full["inputSchema"].(map[string]any)["properties"].(map[string]any)
-	if len(fullProps) != 1 || fullProps["session_key"] == nil {
-		t.Fatalf("compactTool() properties = %v, want only session_key", fullProps)
-	}
+	assertCompactSchema(t, full, "compactTool()")
 }
 
 func TestCompactAgendaUpdatesValidationAtomic(t *testing.T) {
@@ -989,11 +988,7 @@ func TestCompactToolsListZeroArgAcrossRolesAndSessionKinds(t *testing.T) {
 				continue
 			}
 			found = true
-			schema, _ := tool["inputSchema"].(map[string]any)
-			props, _ := schema["properties"].(map[string]any)
-			if len(props) != 1 || props["session_key"] == nil {
-				t.Fatalf("%s compact schema properties = %v, want only session_key", label, props)
-			}
+			assertCompactSchema(t, tool, label)
 		}
 		if !found {
 			t.Fatalf("%s compact missing from tool list", label)
@@ -1053,6 +1048,124 @@ func TestCompactToolsListZeroArgAcrossRolesAndSessionKinds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCompactHintReachesRunnerAndForwardedBody covers D5 (f2)/(f4)/(f5)/(f6)
+// on the MCP side: the optional hint reaches the in-process runner whole (no
+// cap), Code Mode ws.compact({hint}) carries it, the forwarded worker body
+// carries it only when non-empty, and it never mutates agenda.
+func TestCompactHintReachesRunnerAndForwardedBody(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	agendaOf := func(t *testing.T, s *Server, key string) string {
+		t.Helper()
+		rec, _ := s.sessions.readState(key, partAgenda)
+		raw, err := json.Marshal(rec.Agenda)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	t.Run("in-process runner gets whole hint and agenda stays unchanged", func(t *testing.T) {
+		runner := &compactAgendaTestRunner{result: wsagent.CompactResult{Status: "queued", Reason: "ok"}}
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: runner})
+		t.Cleanup(s.Close)
+		key, err := s.sessions.mint(root, roleLead, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := agendaOf(t, s, key)
+
+		hint := "keep </hint> exactly\n" + strings.Repeat("0123456789abcdef", 70*1024/16) + "\nTAIL"
+		if len(hint) <= 64*1024 {
+			t.Fatalf("fixture hint is %d bytes, want > 64 KiB", len(hint))
+		}
+		resp := keyedCall(t, s, 1, key, "compact", map[string]any{"hint": hint})
+		if toolIsError(t, resp) || runner.calls != 1 || runner.lastHint != hint {
+			t.Fatalf("direct hint forwarding failed: resp=%s calls=%d hintLen=%d want %d", resp, runner.calls, len(runner.lastHint), len(hint))
+		}
+		if after := agendaOf(t, s, key); after != before {
+			t.Fatalf("hint mutated agenda: before=%s after=%s", before, after)
+		}
+
+		// Zero-arg call stays valid and carries no hint.
+		resp = keyedCall(t, s, 2, key, "compact", map[string]any{})
+		if toolIsError(t, resp) || runner.calls != 2 || runner.lastHint != "" {
+			t.Fatalf("zero-arg compact: resp=%s calls=%d hint=%q", resp, runner.calls, runner.lastHint)
+		}
+	})
+
+	t.Run("code mode ws.compact hint reaches runner", func(t *testing.T) {
+		runner := &compactAgendaTestRunner{result: wsagent.CompactResult{Status: "queued", Reason: "ok"}}
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: runner})
+		t.Cleanup(s.Close)
+		key, err := s.sessions.mint(root, roleLead, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := agendaOf(t, s, key)
+		hint := "code-mode hint </hint> body"
+		doResp := keyedCall(t, s, 3, key, "do", map[string]any{"code": "return ws.compact({ hint: " + fmt.Sprintf("%q", hint) + " });"})
+		if toolIsError(t, doResp) || runner.calls != 1 || runner.lastHint != hint {
+			t.Fatalf("ws/do compact hint failed: resp=%s calls=%d hint=%q", doResp, runner.calls, runner.lastHint)
+		}
+		if after := agendaOf(t, s, key); after != before {
+			t.Fatalf("ws/do hint mutated agenda: before=%s after=%s", before, after)
+		}
+		runner.calls = 0
+		doResp = keyedCall(t, s, 4, key, "do", map[string]any{"code": "return ws.compact();"})
+		if toolIsError(t, doResp) || runner.calls != 1 || runner.lastHint != "" {
+			t.Fatalf("ws/do zero-arg compact: resp=%s calls=%d hint=%q", doResp, runner.calls, runner.lastHint)
+		}
+	})
+
+	t.Run("workerCall forwards hint only when non-empty", func(t *testing.T) {
+		var (
+			mu     sync.Mutex
+			bodies []map[string]any
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != wsagent.RoutePrefix+"/by-token/compact" {
+				http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+				return
+			}
+			raw, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			mu.Lock()
+			bodies = append(bodies, body)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(wsagent.CompactResult{Status: "queued", Reason: "forwarded"})
+		}))
+		defer srv.Close()
+		t.Setenv(wsagent.EnvPiToken, "fwd-token")
+		t.Setenv(wsagent.EnvPiEndpoint, srv.URL)
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test"})
+		t.Cleanup(s.Close)
+		key, err := s.sessions.mint(root, roleDelegate, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hint := "forwarded hint " + strings.Repeat("x", 70*1024)
+		if resp := keyedCall(t, s, 1, key, "compact", map[string]any{"hint": hint, "target": "id:sub1"}); toolIsError(t, resp) {
+			t.Fatalf("forwarding compact with hint failed: %s", resp)
+		}
+		if resp := keyedCall(t, s, 2, key, "compact", map[string]any{}); toolIsError(t, resp) {
+			t.Fatalf("forwarding zero-arg compact failed: %s", resp)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(bodies) != 2 {
+			t.Fatalf("forwarded bodies = %d, want 2", len(bodies))
+		}
+		if bodies[0]["hint"] != hint || bodies[0]["target"] != "id:sub1" {
+			t.Fatalf("forwarded hinted body lost hint/target: target=%v hintLen=%d", bodies[0]["target"], len(fmt.Sprint(bodies[0]["hint"])))
+		}
+		if _, ok := bodies[1]["hint"]; ok {
+			t.Fatalf("zero-arg forwarded body carries hint key: %+v", bodies[1])
+		}
+	})
 }
 
 func TestCompactTargetResumeForwardingAndDoHiddenAliases(t *testing.T) {

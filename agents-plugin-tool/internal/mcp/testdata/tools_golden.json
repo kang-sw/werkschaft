@@ -74,6 +74,10 @@
     "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint. Save any state needed to resume with agenda.set beforehand.",
     "inputSchema": {
       "properties": {
+        "hint": {
+          "description": "Optional key context hint passed to the compactor.",
+          "type": "string"
+        },
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"

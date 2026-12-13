@@ -210,7 +210,7 @@ func TestCompactionCarryoverZeroDeltaSurvivesColdDiskAuditReload(t *testing.T) {
 
 	// Trigger a second forced/manual zero-delta compaction right after cold reload.
 	resume = true
-	if res := h.runner.compactSession(rec.WSKey, "", &resume, nil, true); res.Status != "queued" {
+	if res := h.runner.compactSession(rec.WSKey, "", &resume, nil, true, ""); res.Status != "queued" {
 		t.Fatalf("compact 2 = %+v", res)
 	}
 	h3 := waitHolderSwap(t, h, id, h2)

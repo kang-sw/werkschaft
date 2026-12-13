@@ -15,12 +15,43 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
-func TestCompactZeroArgSchemaParity(t *testing.T) {
-	tool := compactTool()
-	props, _ := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
-	if len(props) != 1 || props["session_key"] == nil {
-		t.Fatalf("compact schema properties = %s, want only session_key", mustGoldenJSON(t, props))
+// compactHintDescription is the exact advertised hint description (D5 f1).
+const compactHintDescription = "Optional key context hint passed to the compactor."
+
+// assertCompactSchema checks that a compact tool advertises exactly
+// session_key (required) plus the optional hint, so ws/compact() stays valid
+// without arguments.
+func assertCompactSchema(t *testing.T, tool map[string]any, label string) {
+	t.Helper()
+	schema, _ := tool["inputSchema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if len(props) != 2 || props["session_key"] == nil || props["hint"] == nil {
+		t.Fatalf("%s compact schema properties = %v, want session_key and hint", label, props)
 	}
+	var hint map[string]any
+	if raw, err := json.Marshal(props["hint"]); err != nil || json.Unmarshal(raw, &hint) != nil {
+		t.Fatalf("%s compact hint property is not an object: %v", label, props["hint"])
+	}
+	if hint["type"] != "string" || hint["description"] != compactHintDescription {
+		t.Fatalf("%s compact hint property = %v, want string %q", label, hint, compactHintDescription)
+	}
+	var required []string
+	switch req := schema["required"].(type) {
+	case []string:
+		required = req
+	case []any:
+		for _, v := range req {
+			s, _ := v.(string)
+			required = append(required, s)
+		}
+	}
+	if slices.Contains(required, "hint") {
+		t.Fatalf("%s compact hint must stay optional; required = %v", label, required)
+	}
+}
+
+func TestCompactZeroArgSchemaParity(t *testing.T) {
+	assertCompactSchema(t, compactTool(), "compactTool")
 }
 
 func TestGeneratedToolsMutationIsolation(t *testing.T) {
@@ -181,14 +212,17 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 				t.Fatalf("unexpected parameter %s:\n%s", hidden, rendered)
 			}
 		}
-		if !strings.Contains(rendered, "function compact(): Record<string, unknown>;") {
-			t.Fatalf("expected zero-arg compact signature in catalog:\n%s", rendered)
+		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): Record<string, unknown>;") {
+			t.Fatalf("expected optional-args compact signature in catalog:\n%s", rendered)
 		}
 		detail, ok := ToolCatalogDetailForTool(compact, BriefCatalogOptions{})
 		if !ok || strings.Contains(detail.Signature, "summary") || !strings.Contains(detail.Signature, "session_key:") {
 			t.Fatalf("detail: %+v", detail)
 		}
-		if len(detail.Parameters) != 1 || detail.Parameters[0].Name != "session_key" {
+		hasParam := func(name string) bool {
+			return slices.ContainsFunc(detail.Parameters, func(p ToolCatalogParameterDetail) bool { return p.Name == name })
+		}
+		if len(detail.Parameters) != 2 || !hasParam("session_key") || !hasParam("hint") {
 			t.Fatalf("unexpected compact parameters: %+v", detail.Parameters)
 		}
 		visible := generatedToolDefsByNames("ext.chat.search", "git.status")
@@ -253,7 +287,8 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			{"standard lead", lead, nil, 28000},
 			// On-demand grant tools and the command-card listing add full-catalog signatures;
 			// core catalog budgets stay unchanged.
-			{"full lead", fullLead, nil, 30000},
+			// +100 B headroom for the optional ws/compact hint signature (D5).
+			{"full lead", fullLead, nil, 30100},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 12000},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 7000},
 		} {

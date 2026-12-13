@@ -291,14 +291,17 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 		return
 	}
 	if op == "compact" {
+		// hint is additive (T0): an older daemon's body struct without it
+		// ignores the field under plain json.Unmarshal.
 		var body struct {
 			Target string `json:"target"`
 			Resume *bool  `json:"resume"`
+			Hint   string `json:"hint"`
 		}
 		if !decode(w, req, &body) {
 			return
 		}
-		writeAnswer(w, http.StatusOK, r.Compact(caller.record().WSKey, body.Target, body.Resume), nil)
+		writeAnswer(w, http.StatusOK, r.CompactWithHint(caller.record().WSKey, body.Target, body.Resume, body.Hint), nil)
 		return
 	}
 	if op == "worktree.children" {

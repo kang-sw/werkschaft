@@ -98,10 +98,7 @@ func TestCompactToolSchemaStaysUnderAgyLimit(t *testing.T) {
 	if len(raw)+39 > 1500 || len(raw) > toolSchemaByteCap {
 		t.Fatalf("compact tool is %d B (cap %d, agy 1500 incl. 39 B prefix)", len(raw), toolSchemaByteCap)
 	}
-	props := compactTool()["inputSchema"].(map[string]any)["properties"].(map[string]any)
-	if len(props) != 1 || props["session_key"] == nil {
-		t.Fatalf("compact properties = %v, want only session_key", props)
-	}
+	assertCompactSchema(t, compactTool(), "compactTool")
 }
 
 func TestWorkerCompactWithSummaryRereadAndAgendaHint(t *testing.T) {

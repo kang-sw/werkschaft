@@ -546,8 +546,17 @@ type leadSummaryCompactor interface {
 	compactWithSummary(*wscompact.LeadDraft) error
 }
 
+// hintCompactor is an in-process compactor that renders a compactor hint.
+type hintCompactor interface {
+	compactWithHint(*wscompact.LeadDraft, string) error
+}
+
 func (p *werkLoop) compactWithSummary(draft *wscompact.LeadDraft) error {
-	return p.command(werk.Command{Type: werk.CmdCompact, LeadDraft: draft})
+	return p.compactWithHint(draft, "")
+}
+
+func (p *werkLoop) compactWithHint(draft *wscompact.LeadDraft, hint string) error {
+	return p.command(werk.Command{Type: werk.CmdCompact, LeadDraft: draft, Hint: hint})
 }
 
 func (p *werkLoop) RunCommand(cmd wsinbox.Command) error {

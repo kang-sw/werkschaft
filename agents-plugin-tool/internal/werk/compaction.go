@@ -27,6 +27,9 @@ type CompactionSummaryRequest struct {
 	Ticket          string
 	Phase           string
 	Playbook        string
+	// Hint is the raw compactor hint, carried whole; every rendered <hint>
+	// section scrubs and escapes it outside the flattened delta.
+	Hint string
 }
 
 // CompactionCutLink is the additive (T0) linkage of a committed checkpoint's
@@ -82,6 +85,10 @@ func (c *checkpointLine) event(replayed bool) Line {
 }
 
 func (a *Agent) reportCompaction(ctx context.Context, draft *wscompact.LeadDraft) {
+	a.reportHintedCompaction(ctx, draft, "")
+}
+
+func (a *Agent) reportHintedCompaction(ctx context.Context, draft *wscompact.LeadDraft, hint string) {
 	var err error
 	defer func() {
 		if recover() != nil {
@@ -91,12 +98,18 @@ func (a *Agent) reportCompaction(ctx context.Context, draft *wscompact.LeadDraft
 			a.out.line(Line{T: LineCompactFailed, Error: Scrub(err.Error())})
 		}
 	}()
-	err = a.compactWithSummary(ctx, draft)
+	err = a.compactWithHint(ctx, draft, hint)
 }
 
-func (a *Agent) compact(ctx context.Context) error { return a.compactWithSummary(ctx, nil) }
+func (a *Agent) compact(ctx context.Context) error { return a.compactWithHint(ctx, nil, "") }
 
 func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDraft) error {
+	return a.compactWithHint(ctx, draft, "")
+}
+
+// compactWithHint commits a checkpoint; a non-empty hint renders in the
+// summarizer request and in every checkpoint, LLM-summarized or fallback.
+func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft, hint string) error {
 	if a.journal.id != "" && a.journal.end == nil {
 		return errors.New("compaction requires a finished turn")
 	}
@@ -181,6 +194,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 			Ticket:   Scrub(archive.effectiveTicket(), secrets...),
 			Phase:    Scrub(archive.effectivePhase(), secrets...),
 			Playbook: Scrub(archive.effectivePlaybook(), secrets...),
+			Hint:     Scrub(hint, secrets...),
 		}
 		if a.cfg.SummarizeCompaction != nil {
 			res, hookErr := a.cfg.SummarizeCompaction(ctx, req)
@@ -218,7 +232,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 	}
 	checkpoint := &checkpointLine{
 		K: "checkpoint", ID: NewSessionID(), At: a.now().UnixMilli(), Sequence: a.store.checkpointLine().next(),
-		Summary:           archive.summary(state, prose, dialog, a.cfg.Lead, rereads, wscompact.OmittedNotice(link.Omitted)),
+		Summary:           archive.summary(state, prose, dialog, a.cfg.Lead, rereads, wscompact.OmittedNotice(link.Omitted), hint),
 		StructuredSummary: structured,
 		CutLink:           link.ref(),
 	}
@@ -528,7 +542,7 @@ func (a *compactArchive) postCutDialog(path string) string {
 	return wscompact.BuildDialog("Raw conversation log (relative to the session directory): "+path, a.items[a.postCutStart:], dialogBytes, a.secrets...)
 }
 
-func (a *compactArchive) summary(state CompactionState, prose []string, dialog string, lead bool, rereads, omittedNotice string) string {
+func (a *compactArchive) summary(state CompactionState, prose []string, dialog string, lead bool, rereads, omittedNotice, hint string) string {
 	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:          lead,
 		Ticket:        a.effectiveTicket(),
@@ -539,6 +553,7 @@ func (a *compactArchive) summary(state CompactionState, prose []string, dialog s
 		Rereads:       rereads,
 		Dialog:        dialog,
 		OmittedNotice: omittedNotice,
+		Hint:          hint,
 		Secrets:       a.secrets,
 	})
 }

@@ -54,6 +54,10 @@ declare namespace ws {
      * Your ws session key.
      */
     session_key: string;
+    /**
+     * Optional key context hint passed to the compactor.
+     */
+    hint?: string;
   }): Record<string, unknown>;
 }
 

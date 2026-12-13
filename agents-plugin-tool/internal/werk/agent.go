@@ -543,7 +543,7 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				result <- err
 			}()
 			if cmd.Type == CmdCompact {
-				a.reportCompaction(tctx, cmd.LeadDraft)
+				a.reportHintedCompaction(tctx, cmd.LeadDraft, cmd.Hint)
 				return
 			}
 			if cmd.TurnID != "" {

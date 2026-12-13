@@ -233,6 +233,10 @@ type compactRequest struct {
 	target              *harnessTarget
 	slotOverrideRev     uint64
 	targetSlotID        string
+	// hint is the caller's raw compactor hint, carried whole (no length cap).
+	// Every prompt and checkpoint section rendering it scrubs and escapes it;
+	// it is never part of the flattened delta's byte-mass share.
+	hint string
 }
 
 // recordWorkerInstruction persists a worker's whole original prompt and
@@ -292,7 +296,15 @@ type CompactResult struct {
 // The presented key is the authority on child connections, as for mailbox
 // control; no key or lineage changes during compaction.
 func (r *Runner) Compact(callerKey, target string, resume *bool) CompactResult {
-	return r.CompactWithSummary(callerKey, target, resume, nil)
+	return r.CompactWithHint(callerKey, target, resume, "")
+}
+
+// CompactWithHint is Compact with an optional compactor hint. The hint travels
+// with the request to whichever session is compacted, including an owned
+// descendant named by target, and renders as a <hint> section in every
+// summarizer pass and in the checkpoint. An empty hint renders nothing.
+func (r *Runner) CompactWithHint(callerKey, target string, resume *bool, hint string) CompactResult {
+	return r.compactSession(callerKey, target, resume, nil, false, hint)
 }
 
 // LeadSummaryRefusalPrefix starts the error CompactWithSummary returns when the
@@ -302,10 +314,10 @@ const LeadSummaryRefusalPrefix = "summary is only available"
 
 // CompactWithSummary queues a checkpoint with prose supplied by its own lead.
 func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead *wscompact.LeadDraft) CompactResult {
-	return r.compactSession(callerKey, target, resume, lead, false)
+	return r.compactSession(callerKey, target, resume, lead, false, "")
 }
 
-func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *wscompact.LeadDraft, forceRotate bool) CompactResult {
+func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *wscompact.LeadDraft, forceRotate bool, hint string) CompactResult {
 	target = strings.TrimSpace(target)
 	var own, dest *conv
 	if target != "" {
@@ -387,6 +399,7 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			rotate:      forceRotate,
 			triggerPath: "manual",
 			lead:        lead,
+			hint:        hint,
 		}
 		dest.compactPending, dest.compactCutResume = req, false
 		dest.armCompactBoundary(req.selfQueued)
@@ -1011,7 +1024,7 @@ func (c *conv) compactIdle() bool {
 			// instructions.md and loads the refreshed persona into
 			// werk.Config.Instructions with zero LLM calls and full transcript
 			// continuity.
-			if !req.crossing && !req.resume && req.lead == nil {
+			if !req.crossing && !req.resume && req.lead == nil && req.hint == "" {
 				c.compactPending = nil
 				if err := c.restartProcess(); err != nil {
 					req.err = err
@@ -1138,14 +1151,21 @@ func (c *conv) compactIdle() bool {
 		err := c.sendStandalonePrompt(false, func() error {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: trigger})
-			if req.lead == nil {
+			// A hint reaches only an in-process compactor (Werk); a native
+			// harness /compact command carries none.
+			hc, hinted := c.proc.(hintCompactor)
+			hinted = hinted && req.hint != ""
+			if req.lead == nil && !hinted {
 				return c.runCommand(cmd)
 			}
-			p, ok := c.proc.(leadSummaryCompactor)
-			if !ok {
+			var err error
+			if hinted {
+				err = hc.compactWithHint(req.lead, req.hint)
+			} else if p, ok := c.proc.(leadSummaryCompactor); ok {
+				err = p.compactWithSummary(req.lead)
+			} else {
 				return errors.New("lead summary requires a running builtin lead")
 			}
-			err := p.compactWithSummary(req.lead)
 			if err == nil {
 				c.armCompactWatchdog()
 			}
@@ -1466,7 +1486,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	in = externalRotationInput{
 		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
 		failedTools: in.failedTools, summaryTranscript: in.summaryTranscript, span: in.span,
-		priorSummary: priorProseSummary, hasDelta: hasDelta,
+		priorSummary: priorProseSummary, hasDelta: hasDelta, hint: req.hint,
 		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
 		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
 		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
@@ -1518,6 +1538,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		Dialog:              dialogRes.Dialog,
 		FailedTools:         rotationFailedTools(req, in),
 		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
+		Hint:                in.hint,
 		Secrets:             []string{rec.WSKey},
 	})
 

@@ -153,8 +153,10 @@ func resolveCompactionValue(r *wsconfig.Resolver, key, item, harness string, reg
 // tool. It never falls back to sending a slash prompt from a caller.
 func compactTool() map[string]any { tool, _ := generatedToolDefByName("compact"); return tool }
 
+// compactRunner carries the optional compactor hint whole: no length cap or
+// truncation applies to it on any path.
 type compactRunner interface {
-	Compact(string, string, *bool) wsagent.CompactResult
+	CompactWithHint(callerKey, target string, resume *bool, hint string) wsagent.CompactResult
 }
 
 func parseCompactAgendaUpdates(sessionKey, target string, raw any) ([]agendaUpdateOp, error) {
@@ -272,6 +274,9 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 	}
 	// Legacy summary and lead_summary inputs are accepted silently for T0
 	// compatibility and ignored: compaction always uses the plain Compact path.
+	// hint travels with the request to whichever session is compacted,
+	// including a hidden-target descendant, and never touches agenda.
+	hint, _ := args["hint"].(string)
 	var agendaOps []agendaUpdateOp
 	if rawUpdates, present := args["agenda_updates"]; present && rawUpdates != nil {
 		var err error
@@ -282,10 +287,15 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 	}
 	out := wsagent.CompactResult{Status: "unsupported", Reason: "native compaction requires a hosted session"}
 	if runner, ok := s.agents.(compactRunner); ok {
-		out = runner.Compact(key, target, resume)
+		out = runner.CompactWithHint(key, target, resume, hint)
 	} else if s.workerForwards() {
-		// The token route limits this request to the token's own key.
-		if err := s.workerCall(ctx, "compact", map[string]any{"target": target, "resume": resume}, workerForwardTimeout, &out); err != nil {
+		// The token route limits this request to the token's own key. A
+		// hint-less call keeps the legacy body byte-identical.
+		payload := map[string]any{"target": target, "resume": resume}
+		if hint != "" {
+			payload["hint"] = hint
+		}
+		if err := s.workerCall(ctx, "compact", payload, workerForwardTimeout, &out); err != nil {
 			out = wsagent.CompactResult{Status: "error", Reason: err.Error()}
 		}
 	}

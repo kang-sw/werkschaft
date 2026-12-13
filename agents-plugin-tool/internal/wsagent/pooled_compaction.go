@@ -266,7 +266,7 @@ func (c *conv) summaryPrompt(in externalRotationInput, share int) (string, *wsco
 		State        string                     `json:"state"`
 		HeldMail     string                     `json:"held_mail"`
 		RereadPaths  []string                   `json:"reread_paths"`
-	}{priorSnap, task, state, held, []string{}}, transcript), omitted
+	}{priorSnap, task, state, held, []string{}}, wscompact.HintSection(in.hint, in.rec.WSKey), transcript), omitted
 }
 
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
@@ -413,9 +413,12 @@ type externalRotationInput struct {
 	// ring-only kinds) rendered per ladder pass; it also links prev_cut_id.
 	span *wscompact.FlatSpan
 	// summaryPass/omitted describe the accepted ladder pass (0/nil otherwise).
-	summaryPass                              int
-	omitted                                  *wscompact.OmittedRange
-	summaryState, heldMail                   string
+	summaryPass            int
+	omitted                *wscompact.OmittedRange
+	summaryState, heldMail string
+	// hint is the request's raw compactor hint: rendered outside the delta in
+	// every pass and in the checkpoint, never trimmed ("" renders nothing).
+	hint                                     string
 	priorSummary                             *wscompact.LeadSummary
 	hasDelta                                 bool
 	initialPrompt, latestInstruction, ticket string
