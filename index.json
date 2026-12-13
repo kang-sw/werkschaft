@@ -380,9 +380,6 @@
     "261213-bug-full-quit-successor-probe-timing": {
       "registered_at": "2026-12-12T15:12:56Z"
     },
-    "261213-bug-holderhub-detached-orphan-recovery-and-full-stop": {
-      "registered_at": "2026-12-13T10:47:00Z"
-    },
     "261213-epic-frontend-structural-perf-and-authoring-contract": {
       "registered_at": "2026-12-13T02:34:15Z"
     },
@@ -424,7 +421,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-13T09:11:34Z",
         "impl": {
           "branch": "impl/develop/juice-boxer-chug"
