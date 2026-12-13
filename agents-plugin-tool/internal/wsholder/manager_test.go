@@ -733,8 +733,15 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch with no configured interpreter: %v", err)
 	}
-	if len(asked) != 1 || asked[0] != "python3" {
-		t.Fatalf("PATH was asked for %v, want python3 once", asked)
+	// pythonresolve.Resolve looks up every candidate name before probing; on
+	// Windows the names are python3, py, python. The python3 hit is added
+	// first and the identical later hits dedupe, so python3 still wins.
+	wantAsked := []string{"python3"}
+	if runtime.GOOS == "windows" {
+		wantAsked = []string{"python3", "py", "python"}
+	}
+	if !slices.Equal(asked, wantAsked) {
+		t.Fatalf("PATH was asked for %v, want %v", asked, wantAsked)
 	}
 	if err := m.Stop(id); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -1300,8 +1307,9 @@ func TestLaunchThatFailsToAttachReturnsTheHolderID(t *testing.T) {
 	_ = ln.Close()
 	var started string
 	applies := false
+	holders := testHoldersDir(t)
 	m := New(Options{
-		Dir:       testHoldersDir(t),
+		Dir:       holders,
 		Python:    python,
 		breakaway: &applies,
 		start: func(exe string, args []string, cwd string, breakaway bool) (*exec.Cmd, error) {
@@ -1319,7 +1327,30 @@ func TestLaunchThatFailsToAttachReturnsTheHolderID(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				return nil, err
 			}
-			t.Cleanup(func() { _ = cmd.Process.Kill() })
+			// This child is no group leader, so the harness's Unix group kill
+			// misses it: kill it here. Then join the harness's own Wait signal:
+			// Windows TerminateProcess is asynchronous, and a still-terminating
+			// PID would otherwise reach the harness's taskkill and fail it
+			// (exit 128, process not found).
+			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
+				value, ok := testHolderRuns.Load(holders)
+				if !ok {
+					return
+				}
+				runs := value.(*testHolderRunSet)
+				runs.mu.Lock()
+				var done <-chan struct{}
+				for _, run := range runs.runs {
+					if run.pid == cmd.Process.Pid {
+						done = run.done
+					}
+				}
+				runs.mu.Unlock()
+				if done != nil {
+					wstestutil.WaitSignal(t, "killed unattachable holder Wait completion", done)
+				}
+			})
 			raw, _ := json.Marshal(Descriptor{Schema: 1, ID: started, PID: cmd.Process.Pid, Port: port, Token: "t", Protocol: protocolVersion})
 			if err := os.WriteFile(filepath.Join(dir, descriptorName), raw, 0o600); err != nil {
 				_ = cmd.Process.Kill()
