@@ -140,8 +140,32 @@ test('ws/do tokenizer escapes HTML in code and blob keys', () => {
 
 test('ws/do detection matches do tool names only', () => {
   const I = loadInspector();
-  ['do', 'ws/do', 'mcp__ws__do', 'ws.do'].forEach((n) => assert.equal(I.isDoName(n), true, n));
-  ['done', 'ws/doc', 'mcp__ws__exec_run', ''].forEach((n) => assert.equal(I.isDoName(n), false, n));
+  ['do', 'ws/do', 'mcp__ws__do', 'ws.do', 'ws_do', 'mcp_ws_do', 'mcp_my-srv_do', 'MCP_WS_DO'].forEach((n) => assert.equal(I.isDoName(n), true, n));
+  ['done', 'ws/doc', 'mcp__ws__exec_run', 'mcp_ws_todo', 'mcp_ws_whiteboard_update', 'mcp_do', ''].forEach((n) => assert.equal(I.isDoName(n), false, n));
+  const { M } = loadMotion();
+  ['ws/do', 'mcp__ws__do', 'mcp_ws_do'].forEach((n) => assert.equal(M.isDoToolName(n), true, n));
+  ['mcp_ws_todo', 'mcp_ws_compact', 'agent.spawn'].forEach((n) => assert.equal(M.isDoToolName(n), false, n));
+});
+
+test('ws/do inspector engages for Gemini mcp_ws_do and pluralizes counts', () => {
+  const I = loadInspector();
+  const ev = {
+    kind: 'tool_call', subkind: 'mcp_ws_do',
+    in: JSON.stringify({ code: 'return ws.blob("A")', blobs: { A: 'one line' } }),
+    out: '{"a":1}\n\n--- trace (1 calls, 5ms) ---\nL1 agenda.set ok (5ms) k',
+  };
+  const inRes = I.render(ev, 'in', { wrap: true });
+  assert.ok(inRes && inRes.wsdo, 'mcp_ws_do In renders the inspector');
+  assert.match(inRes.html, />1 line</);
+  assert.match(inRes.html, />1 blob[ <]/);
+  assert.ok(!/\b1 lines\b|\b1 blobs\b/.test(inRes.html), 'singular counts');
+  const outRes = I.render(ev, 'out', { wrap: true });
+  assert.match(outRes.html, />1 call</);
+  const noTrace = I.render(Object.assign({}, ev, { out: '{"rel":{"detached":true}}' }), 'out', { wrap: true });
+  assert.ok(noTrace && noTrace.wsdo, 'trace-less Out still renders the return value');
+  assert.match(noTrace.html, /trace: off/);
+  assert.match(noTrace.html, /class="au-wd-ret"/);
+  assert.ok(!/au-wd-ttab/.test(noTrace.html));
 });
 
 test('ws/do Out splits the return value from the call trace', () => {
@@ -229,4 +253,44 @@ test('spawn scan decorates the owning ws/do group once and counts subagents', ()
   assert.equal(head.querySelectorAll('.d-wsdp-chips').length, 1);
   assert.equal(a.row.querySelectorAll('.d-wsdp-rowchip').length, 1);
   assert.equal(fx.length, 1);
+});
+
+test('spawn scan decorates flat mcp_ws_do rows from code or summary', () => {
+  const { M, root, byId } = loadMotion();
+  const list = new El('ol', 'au-calls');
+  const code = 'const k = ws.agent.spawn_playbook({ playbook: "delegate-implementer", label: "fe-fix", tier: "large" });\nws.agent.spawn({ prompt: "x" });';
+  const coded = callRow('mcp_ws_do', JSON.stringify({ code }), 'tool', 'f1');
+  const summed = callRow('mcp_ws_do', 'Acquire worktree and spawn scenery lease deadlock fixer', 'tool', 'f2');
+  const plain = callRow('mcp_ws_do', 'Release worktree and check race status', 'tool', 'f3');
+  const notDo = callRow('mcp_ws_whiteboard_update', 'spawn a note', 'tool', 'f4');
+  const liCoded = new El('li').add(coded.det), liSummed = new El('li').add(summed.det);
+  const liPlain = new El('li').add(plain.det), liNotDo = new El('li').add(notDo.det);
+  list.add(liCoded, liSummed, liPlain, liNotDo);
+  const convo = byId(new El('div'), 'convo').add(list);
+  root.add(convo);
+
+  const fx = [];
+  const eng = { spawnFX: (li, preset, info) => { fx.push([li, info.count]); return true; } };
+  assert.equal(M.scanSpawns([convo], true, eng), 2);
+  assert.equal(liCoded.getAttribute('data-wsdp-spawn'), '2');
+  assert.equal(liCoded.getAttribute('data-wsdp-flat'), '1');
+  const chips = coded.row.querySelector('.d-wsdp-chips');
+  assert.equal(chips.querySelector('.d-wsdp-sub').textContent, '+2 sub');
+  assert.equal(chips.querySelector('.d-wsdp-chip').textContent, 'delegate-implementer');
+  assert.equal(liCoded.querySelectorAll('.d-wsdp-card').length, 1);
+  assert.equal(liSummed.getAttribute('data-wsdp-spawn'), '1');
+  assert.equal(summed.row.querySelector('.d-wsdp-sub').textContent, 'spawn');
+  assert.equal(liSummed.querySelectorAll('.d-wsdp-card').length, 0, 'no card for an inferred spawn');
+  assert.equal(liPlain.getAttribute('data-wsdp-spawn'), null);
+  assert.equal(liNotDo.getAttribute('data-wsdp-spawn'), null);
+  assert.deepEqual(fx, [[liCoded, 2], [liSummed, 1]]);
+
+  M.scanSpawns([convo], true, eng);
+  assert.equal(coded.row.querySelectorAll('.d-wsdp-chips').length, 1);
+  assert.equal(fx.length, 2, 're-scan fires no new effect');
+});
+
+test('spawn FX never paints a rectangular sweep or an arbitrary fallback point', () => {
+  assert.ok(!/drawSpawnSweep|fillRect\(/.test(motionSrc.slice(motionSrc.indexOf('function spawnFX('), motionSrc.indexOf('function findLiveRegion('))), 'no sweep band');
+  assert.ok(!/bw \* \.32|bh \* \.7/.test(motionSrc), 'no arbitrary anchor');
 });

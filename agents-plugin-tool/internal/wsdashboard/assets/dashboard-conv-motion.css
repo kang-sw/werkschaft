@@ -186,8 +186,10 @@
   animation: none;
 }
 
-/* ws/do subagent spawn decoration (preset on :root[data-wsdp-preset]; B is default) */
-.au-calls > li.au-do-group[data-wsdp-spawn] {
+/* ws/do subagent spawn decoration (preset on :root[data-wsdp-preset]; B is default).
+   Grouped calls decorate li.au-do-group > .au-do-head; flat calls (e.g. Gemini
+   mcp_ws_do) decorate li[data-wsdp-flat] > .au-call-details > summary.au-row. */
+.au-calls > li[data-wsdp-spawn] {
   --wsdp-accent: color-mix(in srgb, var(--wb-primary) 72%, #8a6cf0);
   position: relative;
 }
@@ -236,6 +238,7 @@
 }
 .d-wsdp-cards {
   display: none;
+  margin: 0;
   flex-wrap: wrap;
   gap: 6px;
   padding: 4px 8px 6px calc(var(--sumi-indent, 18px) + 8px);
@@ -272,10 +275,13 @@
   white-space: nowrap;
 }
 
-/* B · Signal Flow (default): accent rail + label/playbook chips */
-:root:not([data-wsdp-preset="a"]):not([data-wsdp-preset="c"]) .au-calls > li.au-do-group[data-wsdp-spawn] > .au-do-head {
+/* B · Signal Flow (default): accent rail + label/playbook chips. The wash
+   fades out fully inside the row and follows its rounded corners. */
+:root:not([data-wsdp-preset="a"]):not([data-wsdp-preset="c"]) .au-calls > li[data-wsdp-spawn] > .au-do-head,
+:root:not([data-wsdp-preset="a"]):not([data-wsdp-preset="c"]) .au-calls > li[data-wsdp-flat][data-wsdp-spawn] > .au-call-details > summary.au-row {
+  border-radius: 6px;
   box-shadow: inset 3px 0 0 var(--wsdp-accent);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--wsdp-accent) 9%, transparent), transparent 62%);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--wsdp-accent) 8%, transparent), transparent 85%);
 }
 /* A · Quiet Ink: "+N sub" and playbook only */
 :root[data-wsdp-preset="a"] .d-wsdp-chip:not([data-wsdp-kind="playbook"]) { display: none; }
@@ -286,14 +292,18 @@
 }
 /* C · Split Inspector: subagent card strip under the head */
 :root[data-wsdp-preset="c"] .d-wsdp-chip { display: none; }
-:root[data-wsdp-preset="c"] .au-calls > li.au-do-group[data-wsdp-spawn] > .d-wsdp-cards { display: flex; }
+:root[data-wsdp-preset="c"] .au-calls > li[data-wsdp-spawn] > .d-wsdp-cards:not(:empty) { display: flex; }
 
 /* Dev-only ws/do preview switcher (remove with the prototype) */
+/* Docked in the #conv-gal header strip right of the gallery dots (fixed
+   top-left fallback), clear of #shell-bottom, the Live source link and the
+   board header; z-index above .au-scrim (66) and audit windows so presets
+   switch while a window is open (no ancestor makes a stacking context). */
 .d-wsdp-dev {
   position: fixed;
-  right: 14px;
-  bottom: 14px;
-  z-index: 60;
+  top: 52px;
+  left: 16px;
+  z-index: 72;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -304,11 +314,17 @@
   font: 500 11.5px/1 var(--wb-sans);
   color: var(--wb-fg);
 }
+.d-wsdp-dev[data-wsdp-dock="gal"] {
+  position: absolute;
+  top: 6px;
+  left: 88px;
+  max-width: calc(100% - 136px);
+}
 .d-wsdp-dev-btn {
   appearance: none;
   border: 0;
   border-radius: 999px;
-  padding: 6px 10px;
+  padding: 5px 9px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -340,7 +356,7 @@
   background: color-mix(in srgb, var(--wb-fg) 16%, transparent);
 }
 .d-wsdp-dev-note {
-  max-width: 22ch;
+  max-width: 20ch;
   padding: 0 6px;
   color: var(--wb-muted-fg);
   font-size: 10.5px;

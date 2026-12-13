@@ -980,8 +980,17 @@
         oneShot(badge, frames, { duration: preset === "a" ? 1100 : preset === "c" ? 520 : 760, delay: Math.max(0, delayMs || 0), easing: "cubic-bezier(.22,1,.36,1)" });
         return true;
       }
+      // Largest ring radius (px); anchors keep this clearance from the
+      // canvas edges.
+      var SPAWN_RING_MAX = 40;
+      // The visible row of a spawning ws/do: a grouped head, or the flat
+      // summary row of an ungrouped call (Gemini mcp_ws_do).
+      function spawnHeadEl(el) {
+        if (!el || !el.querySelector) return el || null;
+        return el.querySelector(".au-do-head") || el.querySelector("summary.au-row") || el;
+      }
       function pulseSpawnGroup(group, preset) {
-        var head = group && group.querySelector ? (group.querySelector(".au-do-head") || group) : null;
+        var head = spawnHeadEl(group);
         if (!head) return;
         var frames = preset === "a"
           ? [{ backgroundColor: spawnTone(0) }, { backgroundColor: spawnTone(.16), offset: .3 }, { backgroundColor: spawnTone(0) }]
@@ -990,8 +999,9 @@
           : [{ boxShadow: "inset 0 0 0 0 " + spawnTone(0) }, { boxShadow: "inset 3px 0 0 0 " + spawnTone(.95), offset: .18 }, { boxShadow: "inset 3px 0 0 0 " + spawnTone(0) }];
         oneShot(head, frames, { duration: preset === "c" ? 420 : 950, easing: "cubic-bezier(.22,1,.36,1)" });
       }
-      // Play one spawn effect. target is a spawning li.au-do-group (or any
-      // row); null anchors on the live activity spinner. Returns false when
+      // Play one spawn effect. target is a spawning ws/do li (grouped or
+      // flat); null anchors on the live activity spinner when it is visible
+      // and otherwise plays only the #sbadge pulse. Returns false when
       // motion is gated off; spawnBlockReason() names why.
       function spawnFX(target, preset, info) {
         preset = spawnPresetOf(preset);
@@ -1018,27 +1028,35 @@
         var bw = Math.max(20, base.width), bh = Math.max(20, base.height);
         var tx = b && b.width > 0 ? b.left + b.width / 2 - base.left : bw - 48;
         var ty = b && b.width > 0 ? b.top + b.height / 2 - base.top : 10;
+        // The arrival ring only draws when the badge sits inside the canvas;
+        // a ring clamped to the canvas edge reads as a clipped smudge.
+        var badgeIn = !!(b && b.width > 0 && tx >= 14 && tx <= bw - 14 && ty >= 14 && ty <= bh - 14);
+        var pad = SPAWN_RING_MAX + 2;
         state.spawnFx.forEach(function (fx) {
           fx.tx = clamp(tx, 12, bw - 12);
           fx.ty = clamp(ty, 10, bh - 10);
+          fx.badgeIn = badgeIn;
           var el = fx.el && fx.el.isConnected !== false ? fx.el : null;
-          var head = el && el.querySelector ? (el.querySelector(".au-do-head") || el) : el;
+          var head = spawnHeadEl(el);
           var r = head && head.getBoundingClientRect ? head.getBoundingClientRect() : null;
           var top = r ? r.top - base.top : 0;
-          var onScreen = !!(r && r.width > 0 && r.height > 0 && top + r.height > 0 && top < bh);
+          var onScreen = !!(r && r.width > 0 && r.height > 0 && top >= 0 && top + r.height <= bh);
+          var ax = 0, ay = 0;
           if (onScreen) {
-            fx.left = r.left - base.left; fx.top = top; fx.w = r.width; fx.h = r.height;
-            fx.x = fx.left + Math.min(24, r.width / 2); fx.y = top + r.height / 2;
-            fx.visible = true;
-          } else if (!fx.el || fx.preview) {
-            // Spawn from the live activity spinner when no row is on screen.
-            var ax = state.anchorVisible ? state.anchorX : bw * .32;
-            var ay = state.anchorVisible ? state.anchorY : bh * .7;
-            fx.left = ax - 24; fx.top = ay - 12; fx.w = Math.min(320, bw * .6); fx.h = 24;
-            fx.x = ax; fx.y = ay; fx.visible = true;
+            ax = r.left - base.left + Math.min(24, r.width / 2); ay = top + r.height / 2;
+          } else if ((!fx.el || fx.preview) && state.anchorVisible) {
+            // No spawning row on screen: the live activity spinner only.
+            ax = state.anchorX; ay = state.anchorY;
           } else {
+            // Never an arbitrary point over unrelated cards; #sbadge's
+            // one-shot pulse carries the effect alone.
             fx.visible = false;
+            return;
           }
+          // Keep every ring fully inside the canvas so none is cut off.
+          fx.x = clamp(ax, pad, Math.max(pad, bw - pad));
+          fx.y = clamp(ay, pad, Math.max(pad, bh - pad));
+          fx.visible = true;
         });
       }
       function stepSpawnFx(dt) {
@@ -1064,26 +1082,8 @@
         c.strokeStyle = rgba(col, alpha);
         c.stroke();
       }
-      function drawSpawnSweep(c, fx, u, col) {
-        var p = clamp(u / .55, 0, 1);
-        if (p >= 1 || fx.w <= 0) return;
-        var band = Math.max(60, fx.w * .22);
-        var sx = fx.left - band + (fx.w + band * 2) * easeInOut(p);
-        var a = Math.sin(p * Math.PI) * .2;
-        if (c.createLinearGradient) {
-          var g = c.createLinearGradient(sx - band, 0, sx + band, 0);
-          g.addColorStop(0, rgba(col, 0));
-          g.addColorStop(.5, rgba(col, a));
-          g.addColorStop(1, rgba(col, 0));
-          c.fillStyle = g;
-        } else {
-          c.fillStyle = rgba(col, a);
-        }
-        var x0 = Math.max(fx.left, sx - band), x1 = Math.min(fx.left + fx.w, sx + band);
-        if (x1 > x0) c.fillRect(x0, fx.top, x1 - x0, fx.h);
-      }
       function spawnArcPoint(fx, s) {
-        var cx = fx.x + (fx.tx - fx.x) * .25, cy = Math.min(fx.y, fx.ty) - Math.max(36, Math.abs(fx.tx - fx.x) * .18);
+        var cx = fx.x + (fx.tx - fx.x) * .25, cy = Math.max(8, Math.min(fx.y, fx.ty) - Math.max(36, Math.abs(fx.tx - fx.x) * .18));
         var m = 1 - s;
         return { x: m * m * fx.x + 2 * m * s * cx + s * s * fx.tx, y: m * m * fx.y + 2 * m * s * cy + s * s * fx.ty };
       }
@@ -1109,7 +1109,7 @@
           c.arc(head.x, head.y, 3.4, 0, Math.PI * 2);
           c.fillStyle = rgba(colors.hi, .95 * fade);
           c.fill();
-        } else {
+        } else if (fx.badgeIn) {
           var q = clamp((u - .65) / .35, 0, 1);
           ringAt(c, fx.tx, fx.ty, 4 + 14 * easeOut(q), 1.6 * (1 - q) + .4, colors.blue, (1 - q) * .8);
         }
@@ -1155,10 +1155,9 @@
           } else if (fx.preset === "c") {
             drawSpawnSparks(c, fx, u, colors);
           } else {
-            drawSpawnSweep(c, fx, u, colors.violet);
-            ringAt(c, fx.x, fx.y, 5 + 26 * easeOut(u / .7), 2.4 * (1 - u) + .4, colors.violet, Math.pow(clamp(1 - u / .7, 0, 1), 1.4) * .75);
+            ringAt(c, fx.x, fx.y, 5 + 22 * easeOut(u / .7), 2.4 * (1 - u) + .4, colors.violet, Math.pow(clamp(1 - u / .7, 0, 1), 1.4) * .75);
             var u2 = clamp((u - .16) / .7, 0, 1);
-            if (u2 > 0) ringAt(c, fx.x, fx.y, 5 + 40 * easeOut(u2), 1.6 * (1 - u2) + .3, colors.blue, Math.pow(1 - u2, 1.6) * .55);
+            if (u2 > 0) ringAt(c, fx.x, fx.y, 5 + (SPAWN_RING_MAX - 5) * easeOut(u2), 1.6 * (1 - u2) + .3, colors.blue, Math.pow(1 - u2, 1.6) * .55);
             drawSpawnArc(c, fx, u, colors);
           }
           c.restore();
@@ -2035,12 +2034,61 @@
     function spawnTitle(info) {
       return info.label || info.playbook || (info.batch ? "batch" : "agent");
     }
-    function decorateSpawnGroup(head, infos) {
-      var d = head.ownerDocument, li = head.parentNode;
+    // ws/do tool names across harnesses: do, ws/do, ws.do, ws_do, Claude's
+    // mcp__<srv>__do, and Gemini's single-underscore mcp_<srv>_do.
+    function isDoToolName(name) {
+      return /^(?:mcp__[a-z0-9_-]+__|mcp_[a-z0-9_-]+_|ws[/._]|wsflow[/._])?do$/.test(String(name || "").trim().toLowerCase());
+    }
+    var SPAWN_CALL_RE = /\bagent[._]spawn(?:_playbook|_batch)?\s*\(/g;
+    // A flat (ungrouped) ws/do call row carries either raw input JSON with
+    // the script in "code", or only its one-line tool summary. Script calls
+    // are counted exactly; a summary that mentions spawning infers one.
+    function flatDoSpawnInfo(row) {
+      var det = row.parentNode;
+      var pre = det && det.querySelector ? det.querySelector("pre.au-call-input") : null;
+      var pv = row.querySelector(".au-pv");
+      var src = String(pre ? pre.textContent : pv ? (pv.getAttribute("title") || pv.textContent || "") : "").trim();
+      var info = { tool: "ws/do", playbook: "", label: "", tier: "", count: 0, batch: false, inferred: false };
+      var code = "";
+      if (src.charAt(0) === "{") {
+        try {
+          var obj = JSON.parse(src);
+          code = obj && typeof obj.code === "string" ? obj.code : "";
+        } catch (e) {
+          var m = /"code"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(src);
+          code = m ? m[1].replace(/\\n/g, "\n").replace(/\\(.)/g, "$1") : "";
+        }
+      }
+      if (code) {
+        var calls = code.match(SPAWN_CALL_RE) || [];
+        if (!calls.length) return null;
+        info.count = calls.length;
+        info.batch = calls.some(function (c) { return /_batch/.test(c); });
+        var pick = function (k) {
+          var r = new RegExp("\\b" + k + "\\s*:\\s*[\"'`]([^\"'`\\n]{1,80})[\"'`]").exec(code);
+          return r ? r[1].trim() : "";
+        };
+        info.playbook = pick("playbook");
+        info.label = pick("label");
+        info.tier = pick("tier");
+      } else if (/\bagent[._]spawn|\bspawn(?:s|ed|ing)?\b|\bsub-?agents?\b/i.test(src)) {
+        info.count = 1;
+        info.inferred = true;
+      } else {
+        return null;
+      }
+      info.call = row.getAttribute("data-call") || "";
+      info.running = !!(row.classList && row.classList.contains("au-run"));
+      info.failed = !!(row.classList && row.classList.contains("au-fail"));
+      return info;
+    }
+    function decorateSpawnGroup(head, infos, owner) {
+      var d = head.ownerDocument, li = owner || head.parentNode;
       if (!d || !li) return;
       var total = infos.reduce(function (n, i) { return n + i.count; }, 0);
+      var inferred = infos.every(function (i) { return i.inferred; });
       var sig = infos.map(function (i) {
-        return [i.call, i.playbook, i.label, i.tier, i.count, i.running ? 1 : 0, i.failed ? 1 : 0].join("|");
+        return [i.call, i.playbook, i.label, i.tier, i.count, i.running ? 1 : 0, i.failed ? 1 : 0, i.inferred ? 1 : 0].join("|");
       }).join(";");
       var chips = head.querySelector(".d-wsdp-chips");
       if (li.getAttribute("data-wsdp-sig") === sig && chips) return;
@@ -2054,7 +2102,9 @@
       }
       if (chips) {
         chips.textContent = "";
-        chips.appendChild(spawnEl(d, "span", "d-wsdp-sub", "+" + total + " sub", { title: total + " subagent spawn" + (total === 1 ? "" : "s") }));
+        chips.appendChild(inferred
+          ? spawnEl(d, "span", "d-wsdp-sub", "spawn", { title: "Subagent spawn (from the call summary)" })
+          : spawnEl(d, "span", "d-wsdp-sub", "+" + total + " sub", { title: total + " subagent spawn" + (total === 1 ? "" : "s") }));
         infos.slice(0, 3).forEach(function (i) {
           if (i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.playbook, { "data-wsdp-kind": "playbook", title: "playbook" }));
           if (i.label && i.label !== i.playbook) chips.appendChild(spawnEl(d, "span", "d-wsdp-chip", i.label, { "data-wsdp-kind": "label", title: "label" }));
@@ -2068,6 +2118,7 @@
       }
       cards.textContent = "";
       infos.slice(0, 8).forEach(function (i) {
+        if (i.inferred) return;
         var card = spawnEl(d, "span", "d-wsdp-card", null, { "data-wsdp-state": i.failed ? "fail" : i.running ? "run" : "done" });
         card.appendChild(spawnEl(d, "span", "d-wsdp-card-dot"));
         card.appendChild(spawnEl(d, "b", "d-wsdp-card-name", spawnTitle(i)));
@@ -2088,8 +2139,9 @@
       else content.appendChild(chip);
     }
     var spawnSeen = new Set();
-    // Decorates every spawning ws/do group under roots. Fresh arrivals of
-    // unseen spawn calls fire one effect per group (at most two per sync).
+    // Decorates every spawning ws/do group or flat ws/do row under roots and
+    // returns how many it decorated. Fresh arrivals of unseen spawn calls
+    // fire one effect per group/row (at most two per sync).
     function scanSpawns(roots, fresh, eng) {
       var heads = new Map(), burst = [];
       (roots || []).forEach(function (root) {
@@ -2114,12 +2166,37 @@
         decorateSpawnGroup(head, infos);
         if (fresh && fresh0) burst.push({ li: head.parentNode, count: fresh0 });
       });
+      // Flat ws/do rows (no .au-do-group; e.g. Gemini mcp_ws_do) decorate
+      // their own li and summary row.
+      var flats = new Set(), flatCount = 0;
+      (roots || []).forEach(function (root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll("summary.au-row[data-call]").forEach(function (row) {
+          var det = row.parentNode, li = det && det.parentNode, list = li && li.parentNode;
+          if (!det || !det.classList || !det.classList.contains("au-call-details")) return;
+          if (!li || li.tagName !== "LI" || li.hasAttribute("data-do-id")) return;
+          if (!list || !list.classList || !list.classList.contains("au-calls")) return;
+          var toolEl = row.querySelector(".au-tool");
+          if (!toolEl || !isDoToolName(toolEl.getAttribute("title") || toolEl.textContent)) return;
+          if (flats.has(row)) return;
+          flats.add(row);
+          var info = flatDoSpawnInfo(row);
+          if (!info) return;
+          flatCount++;
+          li.setAttribute("data-wsdp-flat", "1");
+          decorateSpawnGroup(row, [info], li);
+          if (info.call && !spawnSeen.has(info.call)) {
+            spawnSeen.add(info.call);
+            if (fresh) burst.push({ li: li, count: info.count });
+          }
+        });
+      });
       if (spawnSeen.size > 2048) {
         var drop = 512;
         spawnSeen.forEach(function (k) { if (drop-- > 0) spawnSeen.delete(k); });
       }
       if (eng && fresh) burst.slice(-2).forEach(function (b) { eng.spawnFX(b.li, null, { count: b.count }); });
-      return heads.size;
+      return heads.size + flatCount;
     }
     var subLast = { tree: -1, convlive: -1 };
     function readSubCount(name) {
@@ -2159,12 +2236,21 @@
       subLast.tree = -1;
       subLast.convlive = -1;
     }
+    // Latest spawning ws/do li (grouped or flat), preferring one whose row
+    // is on screen; null when none exists (the effect then anchors on the
+    // live spinner or #sbadge, never on an unrelated row).
     function latestDoGroup() {
       var convo = typeof document !== "undefined" ? document.getElementById("convo") : null;
       if (!convo) return null;
-      var g = convo.querySelectorAll("li.au-do-group[data-wsdp-spawn]");
-      if (!g.length) g = convo.querySelectorAll("li.au-do-group");
-      return g.length ? g[g.length - 1] : null;
+      var g = convo.querySelectorAll(".au-calls > li[data-wsdp-spawn]");
+      if (!g.length) return null;
+      var vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 0;
+      for (var i = g.length - 1; i >= 0 && vh; i--) {
+        var row = g[i].querySelector(".au-do-head") || g[i].querySelector("summary.au-row");
+        var r = row && row.getBoundingClientRect ? row.getBoundingClientRect() : null;
+        if (r && r.height > 0 && r.top >= 0 && r.bottom <= vh) return g[i];
+      }
+      return g[g.length - 1];
     }
     // Dev preview: replay the exact spawn effect on the latest ws/do group
     // (or the live anchor), under the same motion gates as live spawns.
@@ -2173,7 +2259,7 @@
       var target = latestDoGroup();
       var n = target ? parseInt(target.getAttribute("data-wsdp-spawn"), 10) || 1 : 1;
       var ok = singleton.spawnFX(target, preset, { count: n, preview: true });
-      return { ok: ok, reason: ok ? "" : singleton.spawnBlockReason(), target: target ? "group" : "anchor" };
+      return { ok: ok, reason: ok ? "" : singleton.spawnBlockReason(), target: target ? (target.getAttribute("data-wsdp-flat") ? "row" : "group") : "badge" };
     }
 
     var singleton = null;
@@ -2206,6 +2292,7 @@
       SPAWN_PRESETS: SPAWN_PRESETS,
       spawnPresetOf: spawnPresetOf,
       parseSpawnArgs: parseSpawnArgs,
+      isDoToolName: isDoToolName,
       scanSpawns: scanSpawns,
       syncSpawns: syncSpawns,
       resetSpawns: resetSpawns,

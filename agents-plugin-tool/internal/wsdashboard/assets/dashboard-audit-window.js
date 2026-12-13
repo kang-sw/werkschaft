@@ -563,8 +563,10 @@
     var NB = words("ws console Math JSON Object Array String Number Boolean Promise Date RegExp Map Set Error Symbol parseInt parseFloat isFinite isNaN");
     var REGEX_PREV = words("( , = : [ ! & | ? { } ; + - * % < > ~ ^ return typeof case do else in of new delete void throw");
 
+    // do, ws/do, ws.do, ws_do, Claude's mcp__<srv>__do, and Gemini's
+    // single-underscore mcp_<srv>_do (e.g. mcp_ws_do).
     function isDoName(name) {
-      return /^(?:mcp__[a-z0-9_-]+__|ws[/._]|wsflow[/._])?do$/.test(String(name || "").trim().toLowerCase());
+      return /^(?:mcp__[a-z0-9_-]+__|mcp_[a-z0-9_-]+_|ws[/._]|wsflow[/._])?do$/.test(String(name || "").trim().toLowerCase());
     }
     function ownNames(ev) {
       if (!ev) return [];
@@ -594,6 +596,7 @@
       return n;
     }
     function lineCount(s) { return s ? s.split("\n").length : 0; }
+    function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
     function fmtBytes(n) { return typeof auFmtBytes === "function" ? auFmtBytes(n) : n + " B"; }
     function unescapeJS(s) {
       return s.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, function (_, e) {
@@ -729,11 +732,11 @@
       return '<div class="au-wd-blob" data-au-wd-card="' + auEsc(key) + '"' + (used ? "" : ' data-au-wd-unused="1"') + ">" +
         '<div class="au-wd-blobhd">' +
           '<button type="button" class="au-wd-blobkey" data-au-wd-toggle="' + auEsc(key) + '" aria-expanded="true">' + auEsc(key) + "</button>" +
-          '<span class="au-wd-blobmeta">' + auEsc(fmtBytes(utf8Len(text)) + " · " + lineCount(text) + " lines" + (f.json ? " · json" : "") + (used ? "" : " · unused")) + "</span>" +
+          '<span class="au-wd-blobmeta">' + auEsc(fmtBytes(utf8Len(text)) + " · " + plural(lineCount(text), "line") + (f.json ? " · json" : "") + (used ? "" : " · unused")) + "</span>" +
           btn("Copy", 'data-au-wd-copy="blob" data-au-wd-key="' + auEsc(key) + '"') +
         "</div>" +
         '<div class="au-wd-blobbody">' + codeBlock(f.lines, "au-wd-blobsrc", true) +
-          (f.more || f.cut ? '<div class="au-wd-more">… ' + auEsc(f.more ? f.more + " more lines" : "truncated preview") + "</div>" : "") +
+          (f.more || f.cut ? '<div class="au-wd-more">… ' + auEsc(f.more ? plural(f.more, "more line") : "truncated preview") + "</div>" : "") +
         "</div></div>";
     }
 
@@ -764,9 +767,9 @@
       var summary = ["summary", "toolSummary", "tool_summary"].map(function (k) { return typeof obj[k] === "string" ? obj[k] : ""; }).filter(Boolean)[0] || "";
       var chips = chip("ws/do", "tool") +
         (summary ? chip(summary, "summary", "toolSummary") : "") +
-        chip(lineCount(code) + (lineCount(code) === 1 ? " line" : " lines"), "", "code lines") +
+        chip(plural(lineCount(code), "line"), "", "code lines") +
         chip(fmtBytes(utf8Len(code)) + " code", "", "code bytes") +
-        chip(keys.length + " blob" + (keys.length === 1 ? "" : "s") + (keys.length ? " · " + fmtBytes(total) : ""), "blobs") +
+        chip(plural(keys.length, "blob") + (keys.length ? " · " + fmtBytes(total) : ""), "blobs") +
         (hl.refs.length ? chip(hl.refs.length + " ws.blob() ref" + (hl.refs.length === 1 ? "" : "s"), "refs") : "") +
         (missing.length ? chip("missing: " + missing.join(", "), "warn", "ws.blob() keys absent from blobs") : "") +
         (obj.trace === true ? chip("trace: on", "trace") : "");
@@ -834,6 +837,9 @@
     function renderOut(ev) {
       var text = outText(ev);
       var parts = text ? splitTrace(text) : null;
+      // trace:false calls still get the formatted return value; the trace
+      // section then says it was not recorded.
+      if (!parts && text && text.trim()) parts = { value: text.replace(/\s+$/, ""), calls: 0, ms: 0, rows: [], off: true };
       if (!parts) return null;
       var value = parts.value, isErr = /^error(?::|$)/.test(value), hl = {}, lines;
       var pretty = !isErr && value ? auPrettyJSON(value, hl) : value;
@@ -848,12 +854,12 @@
           '<td class="au-wd-tsum" title="' + auEsc(r.summary) + '">' + auEsc(r.summary) + "</td></tr>";
       }).join("");
       var html = '<div class="au-wd" data-au-wd-tab="out">' +
-        '<div class="au-wd-meta">' + chip("ws/do", "tool") + chip(parts.calls + " call" + (parts.calls === 1 ? "" : "s"), "trace") + chip(parts.ms + "ms", "", "total") +
+        '<div class="au-wd-meta">' + chip("ws/do", "tool") + (parts.off ? chip("trace: off", "", "pass trace: true to record the call trace") : chip(plural(parts.calls, "call"), "trace") + chip(parts.ms + "ms", "", "total")) +
           (failed ? chip(failed + " failed", "warn") : "") + (isErr ? chip("error", "warn") : "") + "</div>" +
         '<section class="au-wd-ret"><div class="au-wd-hd"><span class="au-wd-title">' + (isErr ? "error" : "return value") + '</span><span class="au-wd-sp"></span>' + btn("Copy", 'data-au-wd-copy="ret"') + "</div>" +
           (value ? codeBlock(lines, "au-wd-retsrc" + (isErr ? " au-wd-err" : ""), true) : '<div class="au-wd-more">(no return value)</div>') + "</section>" +
-        '<section class="au-wd-trace"><div class="au-wd-hd"><span class="au-wd-title">call trace</span><span class="au-wd-count">' + parts.calls + "</span></div>" +
-          (parts.rows.length ? '<table class="au-wd-ttab"><thead><tr><th>line</th><th>tool</th><th>status</th><th>time</th><th>summary</th></tr></thead><tbody>' + table + "</tbody></table>" : '<div class="au-wd-more">(no calls)</div>') +
+        '<section class="au-wd-trace"><div class="au-wd-hd"><span class="au-wd-title">call trace</span>' + (parts.off ? "" : '<span class="au-wd-count">' + parts.calls + "</span>") + "</div>" +
+          (parts.off ? '<div class="au-wd-more">(not recorded: call ran without trace: true)</div>' : parts.rows.length ? '<table class="au-wd-ttab"><thead><tr><th>line</th><th>tool</th><th>status</th><th>time</th><th>summary</th></tr></thead><tbody>' + table + "</tbody></table>" : '<div class="au-wd-more">(no calls)</div>') +
         "</section></div>";
       return { html: html, matchCount: 0, plainText: text, wsdo: { tab: "out", ret: value } };
     }
@@ -906,8 +912,8 @@
     function popHtml(key, text) {
       var has = text != null, f = has ? formatBlob(text, POP_LINES) : null;
       return '<div class="au-wd-pophd"><code class="au-wd-popkey">' + auEsc(key) + "</code>" +
-        (has ? '<span class="au-wd-blobmeta">' + auEsc(fmtBytes(utf8Len(text)) + " · " + lineCount(text) + " lines") + "</span>" : chip("missing from blobs", "warn")) + "</div>" +
-        (has ? codeBlock(f.lines, "au-wd-popsrc", true) + (f.more ? '<div class="au-wd-more">… ' + f.more + " more lines</div>" : "") : "") +
+        (has ? '<span class="au-wd-blobmeta">' + auEsc(fmtBytes(utf8Len(text)) + " · " + plural(lineCount(text), "line")) + "</span>" : chip("missing from blobs", "warn")) + "</div>" +
+        (has ? codeBlock(f.lines, "au-wd-popsrc", true) + (f.more ? '<div class="au-wd-more">… ' + auEsc(plural(f.more, "more line")) + "</div>" : "") : "") +
         '<div class="au-wd-popacts">' + (has ? btn("Copy", 'data-au-wd-copy="blob" data-au-wd-key="' + auEsc(key) + '"') + btn("Focus blob", 'data-au-wd-focus="' + auEsc(key) + '"') : "") + "</div>";
     }
     function bind(panel, win, res) {

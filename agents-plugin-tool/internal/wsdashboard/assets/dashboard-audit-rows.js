@@ -1472,10 +1472,19 @@ var WsDoPreviewDev = (function () {
     var A = window.WsAudit;
     if (!A) { note("audit unavailable"); return; }
     var convo = document.getElementById("convo");
-    var heads = convo ? convo.querySelectorAll(".au-do-head[data-do-parent]") : [];
-    var head = heads.length ? heads[heads.length - 1] : null;
-    if (head) {
-      A.openCall(head.getAttribute("data-do-parent"), head);
+    // Latest ws/do in document order: a grouped head, or a flat call row
+    // whose tool is a ws/do name (e.g. Gemini mcp_ws_do).
+    var M = window.WsConvMotion;
+    var isDo = M && typeof M.isDoToolName === "function" ? M.isDoToolName : function () { return false; };
+    var cands = convo ? convo.querySelectorAll(".au-do-head[data-do-parent], .au-calls > li:not([data-do-id]) > .au-call-details > summary.au-row[data-call]") : [];
+    for (var i = cands.length - 1; i >= 0; i--) {
+      var c = cands[i], id = c.getAttribute("data-do-parent");
+      if (!id) {
+        var tool = c.querySelector(".au-tool");
+        if (!tool || !isDo(tool.getAttribute("title") || tool.textContent)) continue;
+        id = c.getAttribute("data-call");
+      }
+      A.openCall(id, c);
       note("latest ws/do");
       return;
     }
@@ -1489,7 +1498,8 @@ var WsDoPreviewDev = (function () {
   function replay() {
     var M = window.WsConvMotion;
     var r = M && typeof M.previewSpawnFX === "function" ? M.previewSpawnFX(current()) : { ok: false, reason: "no-engine" };
-    note(r.ok ? "FX → " + r.target : "blocked: " + (r.reason || "unknown"));
+    var name = PRESETS.filter(function (x) { return x[0] === current(); })[0];
+    note((name ? name[2] + " · " : "") + (r.ok ? "FX→" + r.target : "FX off: " + (r.reason || "unknown")));
   }
   function el(tag, cls, text, attrs) {
     var n = document.createElement(tag);
@@ -1498,22 +1508,30 @@ var WsDoPreviewDev = (function () {
     if (attrs) Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
     return n;
   }
+  // Mounts only in the session document (#convo), never in the shell that
+  // hosts the ?frame=1 iframe, so exactly one pill exists per page.
+  // Docks in the empty #conv-gal header strip (right of the gallery dots),
+  // clear of #shell-bottom, the Live source link and the board header.
   function mount() {
-    if (!document.body || document.querySelector(".d-wsdp-dev")) return;
+    if (!document.body || !document.getElementById("convo") || document.querySelector(".d-wsdp-dev")) return;
     var open = store(OPEN_KEY) !== "0";
-    var root = el("div", "d-wsdp-dev", null, { role: "toolbar", "aria-label": "ws/do preview presets", "data-wsdp-open": open ? "1" : "0" });
+    var gal = document.getElementById("conv-gal");
+    var root = el("div", "d-wsdp-dev", null, { role: "toolbar", "aria-label": "ws/do preview presets", "data-wsdp-open": open ? "1" : "0", "data-wsdp-dock": gal ? "gal" : "page" });
     var tag = el("button", "d-wsdp-dev-btn d-wsdp-dev-tag", "ws/do 시안", { type: "button", "aria-expanded": open ? "true" : "false", title: "Dev-only ws/do preview (sessionStorage)" });
     var body = el("div", "d-wsdp-dev-body");
     PRESETS.forEach(function (p) {
-      body.appendChild(el("button", "d-wsdp-dev-btn", p[1] + " · " + p[2], { type: "button", "data-wsdp-preset-btn": p[0], "aria-pressed": "false", title: "Preset " + p[1] + ": " + p[2] }));
+      body.appendChild(el("button", "d-wsdp-dev-btn", p[1], { type: "button", "data-wsdp-preset-btn": p[0], "aria-pressed": "false", title: "Preset " + p[1] + ": " + p[2], "aria-label": "Preset " + p[1] + " " + p[2] }));
     });
     body.appendChild(el("span", "d-wsdp-dev-sep", null, { "aria-hidden": "true" }));
-    body.appendChild(el("button", "d-wsdp-dev-btn", "▶ Spawn FX", { type: "button", "data-wsdp-act": "fx", title: "Replay the spawn effect on the latest ws/do group" }));
-    body.appendChild(el("button", "d-wsdp-dev-btn", "Sample ws/do Audit", { type: "button", "data-wsdp-act": "sample", title: "Open the latest ws/do call, or a synthetic sample" }));
+    body.appendChild(el("button", "d-wsdp-dev-btn", "▶ Spawn FX", { type: "button", "data-wsdp-act": "fx", title: "Replay the spawn effect on the latest spawning ws/do row" }));
+    body.appendChild(el("button", "d-wsdp-dev-btn", "Sample", { type: "button", "data-wsdp-act": "sample", title: "Sample ws/do Audit: open the latest ws/do call, or a synthetic sample" }));
     body.appendChild(el("span", "d-wsdp-dev-note", null, { "aria-live": "polite" }));
     root.appendChild(tag);
     root.appendChild(body);
     root.addEventListener("click", function (e) {
+      // Never reach the audit outside-click closer: Sample would otherwise
+      // close the window it just opened, and presets must not close it.
+      e.stopPropagation();
       var t = e.target && e.target.closest ? e.target.closest("button") : null;
       if (!t) return;
       if (t === tag) {
@@ -1529,7 +1547,7 @@ var WsDoPreviewDev = (function () {
       if (act === "fx") replay();
       else if (act === "sample") openSample();
     });
-    document.body.appendChild(root);
+    (gal || document.body).appendChild(root);
     apply(current());
   }
   if (typeof document !== "undefined" && document && document.documentElement && typeof document.documentElement.setAttribute === "function") {
