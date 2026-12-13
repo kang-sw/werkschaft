@@ -112,7 +112,7 @@ test('alarm-history bell is an interactive control inside .top-center, never a d
   const template = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
   const center = template.slice(template.indexOf('<div class="top-center" id="slot-top-center">'));
   const centerHTML = center.slice(0, center.indexOf('<div class="top-end">'));
-  assert.match(centerHTML, /\{\{template "shellqs"\}\}<button type="button" class="ah-btn" id="ah-btn"/);
+  assert.match(centerHTML, /\{\{template "shellqs"\}\}<button type="button" id="d-hire-badge" class="d-hire-badge" hidden data-hire-open=""><\/button><button type="button" class="ah-btn" id="ah-btn"/);
   assert.doesNotMatch(centerHTML, /tb-drag/);
   const bellCSS = fs.readFileSync(path.join(assets, 'dashboard-alert-history.css'), 'utf8');
   assert.doesNotMatch(bellCSS, /no-drag|app-region/);
