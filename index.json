@@ -383,6 +383,9 @@
     "261213-feat-exec-job-lru-and-chunked-gzip-cold-spill": {
       "registered_at": "2026-12-13T02:48:43Z"
     },
+    "261213-feat-explore-one-depth-sub-delegation": {
+      "registered_at": "2026-12-13T05:11:21Z"
+    },
     "261213-feat-frontend-composite-accumulation-budget-gate": {
       "registered_at": "2026-12-13T02:34:52Z"
     },
@@ -409,7 +412,14 @@
       "registered_at": "2026-12-13T02:33:27Z"
     },
     "261213-feat-review-sweep-two-gate-auto-fix": {
-      "registered_at": "2026-12-13T03:46:37Z"
+      "registered_at": "2026-12-13T03:46:37Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-13T04:59:59Z"
+      }
     }
   }
 }
