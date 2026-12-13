@@ -2253,7 +2253,7 @@ managers (`holderhub.Options.LegacyCore`/`LegacyPTY`, `EnsureOptions.DrainOnly`)
 still discover, adopt, stop and retire generations left in
 `<dashboard dir>/holders-go[/pty]`; they never start a generation there, and a
 missing directory is an empty census. Rollback effects are listed under owner
-exception `(3794)` in `release-compatibility.md`.
+exception `(3794)=b` in `release-compatibility.md`.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash
