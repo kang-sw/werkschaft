@@ -19,6 +19,10 @@ FILES = ("runtime.json", "config-manifest.json", "agy-config-manifest.json", "da
 # Retain this small generated index in Git: a placeholder-only Go build can
 # still resolve an explicit dev checkout without embedding a second asset tree.
 PLACEHOLDER = "PLACEHOLDER"
+RESOURCE_MANIFEST_REGEN = (
+    "WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc -count=1 "
+    "-run TestRegenerateShippedManifest"
+)
 
 
 def clean_name(name):
@@ -30,7 +34,7 @@ def clean_name(name):
 def tree_files(root):
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"missing regular input directory: {root}")
-    for directory, dirs, files in os.walk(root, followlinks=False):
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=raise_walk_error):
         dirs[:] = sorted(d for d in dirs if clean_name(d) and not (Path(directory) / d).is_symlink())
         for name in sorted(files):
             path = Path(directory) / name
@@ -59,6 +63,76 @@ def package_input_paths(repo):
     return result
 
 
+def raise_walk_error(error):
+    raise ValueError(f"resource directory enumeration failed: {error}")
+
+
+def resource_manifest_files(root):
+    """Return Go wsrsrc.GenerateManifest's canonical file hashes."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"missing regular resource directory: {root}")
+    result = {}
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=raise_walk_error):
+        # filepath.Walk reports symlinked directories as files and does not
+        # descend them. Preserve that behavior even though os.walk exposes
+        # them in its directory list.
+        symlink_dirs = [name for name in dirs if (Path(directory) / name).is_symlink()]
+        dirs[:] = sorted(name for name in dirs if name not in symlink_dirs)
+        for name in sorted(files + symlink_dirs):
+            path = Path(directory) / name
+            if path.name == "manifest.json" and path.parent == root:
+                continue
+            if not path.is_file() and not path.is_symlink():
+                continue
+            rel = path.relative_to(root).as_posix()
+            normalized = path.read_bytes().replace(b"\r\n", b"\n")
+            result[rel] = hashlib.sha256(normalized).hexdigest()
+    return result
+
+
+def validate_resource_manifest(repo):
+    """Ensure the shipped rsrc manifest matches every canonical resource."""
+    root = repo / PACKAGES["wsflow"] / "rsrc"
+    manifest_path = root / "manifest.json"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        raise ValueError(
+            f"missing regular resource manifest: {manifest_path}; "
+            f"regenerate with: {RESOURCE_MANIFEST_REGEN}"
+        )
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"invalid resource manifest {manifest_path}: {exc}; "
+            f"regenerate with: {RESOURCE_MANIFEST_REGEN}"
+        ) from exc
+    declared = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(declared, dict):
+        raise ValueError(
+            f"resource manifest {manifest_path} has no files map; "
+            f"regenerate with: {RESOURCE_MANIFEST_REGEN}"
+        )
+
+    actual = resource_manifest_files(root)
+    drift = []
+    for name in sorted(set(actual) | set(declared)):
+        if name not in declared:
+            drift.append(f"missing manifest entry: {name}")
+        elif name not in actual:
+            drift.append(f"extra manifest entry: {name}")
+        elif declared[name] != actual[name]:
+            drift.append(
+                f"hash mismatch: {name} (manifest {declared[name]!r}, "
+                f"actual {actual[name]!r})"
+            )
+    if drift:
+        raise ValueError(
+            "shipped resource manifest is missing/stale/extra; "
+            "regenerate with: "
+            f"{RESOURCE_MANIFEST_REGEN}\n" + "\n".join(drift)
+        )
+
+
 def package_files(repo):
     result = {PLACEHOLDER: (json.dumps(PACKAGES, sort_keys=True, separators=(",", ":")) + "\n").encode()}
     result.update((name, path.read_bytes()) for name, path in package_input_paths(repo).items())
@@ -72,6 +146,7 @@ def inventory_bytes(files):
 
 
 def generate(repo, output, check=False):
+    validate_resource_manifest(repo)
     expected = package_files(repo)
     expected["inventory.json"] = inventory_bytes(expected)
     actual = {}

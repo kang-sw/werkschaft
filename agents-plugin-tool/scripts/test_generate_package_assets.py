@@ -41,6 +41,12 @@ class GenerationTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((product + tree).encode())
         self.source = self.repo / 'agents-plugin-wsflow/rsrc/asset.txt'
+        self.write_resource_manifest()
+
+    def write_resource_manifest(self):
+        root = self.repo / 'agents-plugin-wsflow/rsrc'
+        payload = {'schema_version': 1, 'files': generator.resource_manifest_files(root)}
+        (root / 'manifest.json').write_text(json.dumps(payload, indent=2) + '\n')
 
     def test_legacy_source_is_ignored_and_old_generated_assets_are_pruned(self):
         self.assertFalse((self.repo / 'agents-plugin').exists())
@@ -115,6 +121,8 @@ class GenerationTests(unittest.TestCase):
                     (self.output / 'wsflow/PLACEHOLDER').write_bytes(b'junk')
                 else:
                     (self.output / 'wsflow/runtime.json').unlink()
+                if action in ('stale', 'add', 'delete'):
+                    self.write_resource_manifest()
                 with self.assertRaises(ValueError):
                     self.generate(check=True)
                 self.generate()
@@ -139,6 +147,27 @@ class GenerationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'PLACEHOLDER'):
                 self.generate(check=True)
 
+    def test_rsrc_manifest_drift_fails_generation_with_regeneration_hint(self):
+        self.generate()
+        self.source.write_bytes(b'first\r\nsecond\r\n')
+        expected = hashlib.sha256(b'first\nsecond\n').hexdigest()
+        with self.assertRaisesRegex(ValueError, expected):
+            self.generate(check=True)
+        with self.assertRaisesRegex(ValueError, 'WS_REGEN_MANIFEST=1 go test ./internal/wsrsrc'):
+            self.generate()
+        manifest_path = self.repo / 'agents-plugin-wsflow/rsrc/manifest.json'
+        manifest = json.loads(manifest_path.read_text())
+        manifest['files']['asset.txt'] = expected
+        manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+        self.generate()
+        self.generate(check=True)
+
+    def test_rsrc_manifest_directory_scan_failure_is_not_ignored(self):
+        self.generate()
+        with mock.patch.object(os, 'scandir', side_effect=OSError('controlled denied')):
+            with self.assertRaisesRegex(ValueError, 'resource directory enumeration failed: controlled denied'):
+                self.generate(check=True)
+
     def test_deterministic_no_rewrites_selection_and_junk(self):
         junk = self.source.parent / '__pycache__'
         junk.mkdir()
@@ -147,6 +176,7 @@ class GenerationTests(unittest.TestCase):
             self.source.with_name(name).write_bytes(b'private')
         if os.name != 'nt':
             self.source.with_name('link').symlink_to(self.source)
+        self.write_resource_manifest()
         self.generate()
         files = {p.relative_to(self.output).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
                  for p in self.output.rglob('*') if p.is_file()}
@@ -234,6 +264,7 @@ class GenerationTests(unittest.TestCase):
                     changed = fingerprint()
                     self.assertNotEqual(before, changed, 'size changes count before generation')
                     os.utime(self.source, ns=(1, 1))
+                    self.write_resource_manifest()
                     ready = fingerprint()
                     self.assertNotEqual(changed, ready, 'mtime-only changes count')
                     self.generate()
