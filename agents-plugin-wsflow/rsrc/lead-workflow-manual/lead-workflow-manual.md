@@ -20,7 +20,7 @@ variables:
 
 Continue the invoking flow without acknowledgement. Core flows (`{{.SkillNamespace}}:lead-ticket`, `{{.SkillNamespace}}:lead-delegate`, `{{.SkillNamespace}}:lead-run`, `{{.SkillNamespace}}:lead-review`) live in the sections below; delegation preferences route through them and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
 
-MCP schemas govern parameters. **Read truncated or file-saved results in full before acting.** One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
+MCP schemas govern parameters. **Read truncated or file-saved instructions, tickets, and review findings in full before acting**; for large data or `{{.McpNamespace}}/do` scratch spills, filter in JS or delegate the path instead of reading raw dumps in full. One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
 **Language boundary.**
 - User-facing text uses `workflow.lang` when set, else English: user replies (chat and whiteboard), ticket frontmatter `title:`, and user-facing agent labels.

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const spillNudgeTail = "; read it with fs.read/fs.grep or a native file reader, or filter in JS before returning"
+const spillNudgeTail = "; filter or slice in JS before returning, delegate the path to a subagent, or inspect selectively with fs.grep/paged fs.read (avoid full-reading large raw dumps)"
 
 type recordingSpiller struct {
 	calls   int
