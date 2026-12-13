@@ -232,44 +232,33 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	ctx := context.Background()
+	created := false
 	if boolArgument(args["bootstrap"]) {
-		_, created, err := wsreview.BootstrapWith(context.Background(), s.gitRunner(), root)
-		if err != nil {
+		if _, created, err = wsreview.BootstrapWith(ctx, s.gitRunner(), root); err != nil {
 			return toolTextResponse(id, "", err)
 		}
-		// Re-resolve via the frontier — a just-created bootstrap entry is
-		// itself a clearing/floor verdict, so this is a no-behavior-change
-		// simplification for the reported entry, not a special case: both
-		// the created and no-op branches read the same frontier function.
-		// The created/no-op wording distinction is preserved, only the
-		// entry-lookup path is unified.
-		entry, found, err := wsreview.Frontier(root)
-		if err != nil {
-			return toolTextResponse(id, "", err)
-		}
-		if wantsJSON(args) {
-			return toolJSONResponse(id, reviewMarkerJSONValue(entry, found), nil)
-		}
-		if !found {
-			return toolTextResponse(id, "review ledger has no entry yet; call review.marker(bootstrap: true) to establish a baseline\n", nil)
-		}
-		if created {
-			return toolTextResponse(id, fmt.Sprintf("bootstrapped review ledger baseline: %s..%s: %s\n", entry.Base, entry.Head, entry.Verdict), nil)
-		}
-		return toolTextResponse(id, fmt.Sprintf("review ledger latest entry: %s..%s: %s%s\n", entry.Base, entry.Head, entry.Verdict, reviewRefSuffix(entry.Ref)), nil)
 	}
-	entry, found, err := wsreview.Frontier(root)
+	// Both branches report the working-tree ledger folded at HEAD: a
+	// just-created bootstrap entry is itself the folded frontier. A failed Git
+	// inspection fails open to the legacy last-clearing-line view.
+	state, _, err := readReviewLedgerState(ctx, s.gitRunner(), root, "HEAD")
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, reviewMarkerJSONValue(entry, found), nil)
+		return toolJSONResponse(id, reviewMarkerJSONValue(state), nil)
 	}
-	if !found {
-		return toolTextResponse(id, "review ledger has no entry yet; call review.marker(bootstrap: true) to establish a baseline\n", nil)
+	claims := reviewMarkerClaimText(state)
+	if !state.Found {
+		return toolTextResponse(id, "review ledger has no entry yet; call review.marker(bootstrap: true) to establish a baseline\n"+claims, nil)
 	}
-	text := fmt.Sprintf("review ledger latest entry: %s..%s: %s%s\n", entry.Base, entry.Head, entry.Verdict, reviewRefSuffix(entry.Ref))
-	if !s.rootIsPlain(root) {
+	entry := state.EffectiveFrontier
+	if created {
+		return toolTextResponse(id, fmt.Sprintf("bootstrapped review ledger baseline: %s..%s: %s\n", entry.Base, entry.Head, entry.Verdict)+claims, nil)
+	}
+	text := fmt.Sprintf("review ledger latest entry: %s..%s: %s%s\n", entry.Base, entry.Head, entry.Verdict, reviewRefSuffix(entry.Ref)) + claims
+	if !boolArgument(args["bootstrap"]) && !s.rootIsPlain(root) {
 		key, _ := args["session_key"].(string)
 		if advisory := s.reviewMarkerWatermarkNudge(root, key); advisory != "" {
 			text += "review-watermark: " + advisory + "\n"
