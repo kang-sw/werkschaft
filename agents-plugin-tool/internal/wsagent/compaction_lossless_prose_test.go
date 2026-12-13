@@ -9,6 +9,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -278,6 +279,66 @@ func TestOverflowLadderShedsOnlyRawToolEvidence(t *testing.T) {
 		_, zero := summaryPromptParts(t, fn(0))
 		if strings.Contains(zero, "raw tool output") {
 			t.Fatalf("%s: 0%% retain kept raw tool body", name)
+		}
+	}
+}
+
+func TestCompactionPromptsAndSteersDetailedContinuity(t *testing.T) {
+	t.Parallel()
+	fields := wscompact.ProseFields()
+	assertDetailedPrompt := func(label, text string, requireReread bool) {
+		t.Helper()
+		lower := strings.ToLower(text)
+		for _, banned := range []string{"2,048", "2048", "32,768", "32768", "briefly"} {
+			if strings.Contains(lower, banned) {
+				t.Fatalf("%s contains banned brevity/cap token %q: %q", label, banned, text)
+			}
+		}
+		for _, want := range []string{
+			"detailed, thorough continuity prose",
+			"exact file paths",
+			"symbol anchors",
+			"commit hashes",
+			"ticket stems",
+			"agent IDs",
+			"settled decisions with their rationale",
+			"verification status",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s missing %q: %q", label, want, text)
+			}
+		}
+		for _, f := range fields {
+			if !strings.Contains(text, f.Key) {
+				t.Fatalf("%s missing prose field %q: %q", label, f.Key, text)
+			}
+		}
+		if requireReread && !strings.Contains(text, "reread") {
+			t.Fatalf("%s missing reread guidance: %q", label, text)
+		}
+	}
+
+	assertDetailedPrompt("stage1CompactionPrompt", stage1CompactionPrompt(), true)
+
+	for _, perm := range []PermissionLevel{PermissionReadOnly, PermissionWorkdirWrite} {
+		c := &conv{
+			r:                     NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+			rec:                   Record{Backend: BackendWerk, Lead: false, WSKey: "k-werk-worker"},
+			proc:                  &fakeProc{},
+			turn:                  true,
+			workerPermissionLevel: perm,
+		}
+		c.loadCompaction()
+		c.compactAdvisory = wsconfig.Threshold{Tokens: 200_000}
+		c.compactHard = wsconfig.Threshold{Tokens: 500_000}
+		tok := int64(210_000)
+		c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
+		assertDetailedPrompt("workerCompactCallHint/"+string(perm), c.workerCompactCallHint(), true)
+		assertDetailedPrompt("workerMilestoneSteerText/"+string(perm), c.workerMilestoneSteerText(200_000, 500_000, 1, []float64{200_000, 300_000, 400_000}), true)
+		assertDetailedPrompt("workerHardSteerText/"+string(perm), c.workerHardSteerText(500_000), true)
+		c.stageCompactionNudge(500_000)
+		if perm == PermissionWorkdirWrite {
+			assertDetailedPrompt("stageCompactionNudge/werk", c.compactNudge.text, true)
 		}
 	}
 }

@@ -1389,13 +1389,11 @@ func (c *conv) escalateHardOverflow() {
 }
 
 func stage1CompactionPrompt() string {
-	var fields []string
-	for _, f := range wscompact.ProseFields() {
-		fields = append(fields, f.Key)
-	}
 	return "Compaction is requested. Call ws/compact directly with summary using any of the seven string fields (" +
-		strings.Join(fields, ", ") +
-		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
+		compactionProseFieldList() +
+		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. " +
+		compactionDetailedContinuityInstruction +
+		" Write the summary in English regardless of the transcript language. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted
@@ -1950,12 +1948,12 @@ func (c *conv) workerCompactCallHint() string {
 	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
 		if wsMode {
-			return "call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and end your turn (or put resume state in your report)"
+			return "call ws/compact with " + workerDetailedSummaryPhrase() + " and end your turn (or put resume state in your report)"
 		}
 		return "call ws/compact and end your turn (or put resume state in your report)"
 	}
 	if wsMode {
-		return `call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}), then end your turn`
+		return "call ws/compact with " + workerDetailedSummaryPhrase() + ` and optional agenda_updates ({"<key>": {"value": ...}}), then end your turn`
 	}
 	return `call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}), then end your turn`
 }
@@ -1988,12 +1986,12 @@ func (c *conv) workerHardSteerText(hard float64) string {
 	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
 		if wsMode {
-			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
+			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with %s now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel, workerDetailedSummaryPhrase())
 		}
 		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
 	}
 	if wsMode {
-		return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
+		return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact with %s and optional agenda_updates ({"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel, workerDetailedSummaryPhrase())
 	}
 	return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
 }
@@ -2108,7 +2106,7 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	case supported && c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()):
 		action = "Call ws/compact directly at a safe boundary with the carry-forward fields in summary (and agenda_updates if your agenda needs updating)."
 	case supported && c.workerAcceptsCompactionSummary():
-		action = `Call ws/compact directly at a safe boundary with summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}).`
+		action = `Call ws/compact directly at a safe boundary with ` + workerDetailedSummaryPhrase() + ` and optional agenda_updates ({"<key>": {"value": ...}}).`
 	case supported:
 		action = "Call ws/compact directly at a safe boundary before continuing (include agenda_updates if your agenda needs updating). No summary prose is requested."
 	}

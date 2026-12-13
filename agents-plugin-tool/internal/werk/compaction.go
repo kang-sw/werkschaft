@@ -280,8 +280,9 @@ func proseInstructions(lead bool) string {
 		"Retention lifetimes: keep user_preferences, working_practices, and unrecorded_decisions sticky unless superseded or explicitly cleared; " +
 		"refresh current_work, next_step, residual_details, and mood_rapport from newer activity and clear them on completion (expire mood_rapport promptly once transient tone/rapport is stale). " +
 		"Omit a field when there is no new evidence to preserve the prior value; set a field to \"\" to explicitly clear it; provide non-empty text to update it ({} preserves all prior values). " +
-		"Preserve concrete anchors verbatim (exact file paths, commit hashes, ticket stems, agent IDs, unresolved questions). " +
-		"Keep each field within 2,048 bytes and the total JSON response within 32,768 bytes. Omit credentials and raw tool output."
+		"Write detailed, thorough continuity prose without arbitrary compression or size caps so the resumed session does not have to rediscover context. " +
+		"Preserve verbatim exact file paths, symbol anchors, commit hashes, ticket stems, agent IDs, settled decisions with their rationale, active constraints, verification status (what was run and its results), open questions, and remaining work or next steps. " +
+		"Omit credentials and raw tool output."
 }
 
 func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets []string) ([]string, error) {

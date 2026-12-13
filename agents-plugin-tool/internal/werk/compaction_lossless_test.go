@@ -127,3 +127,37 @@ func TestCheckpointNearOneMiBReloadsIntact(t *testing.T) {
 		t.Fatal("replayCompaction lost or changed the checkpoint")
 	}
 }
+
+func TestProseInstructionsDetailedContinuity(t *testing.T) {
+	t.Parallel()
+	fields := wscompact.ProseFields()
+	for _, lead := range []bool{false, true} {
+		got := proseInstructions(lead)
+		for _, banned := range []string{"2,048", "2048", "32,768", "32768", "briefly"} {
+			if strings.Contains(strings.ToLower(got), banned) {
+				t.Fatalf("proseInstructions(lead=%v) contains banned brevity/cap token %q: %s", lead, banned, got)
+			}
+		}
+		for _, want := range []string{
+			"incremental delta merge",
+			"detailed, thorough continuity prose",
+			"exact file paths",
+			"symbol anchors",
+			"commit hashes",
+			"ticket stems",
+			"agent IDs",
+			"settled decisions with their rationale",
+			"verification status",
+			"Omit credentials and raw tool output.",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("proseInstructions(lead=%v) missing %q: %s", lead, want, got)
+			}
+		}
+		for _, f := range fields {
+			if !strings.Contains(got, f.Key) {
+				t.Fatalf("proseInstructions(lead=%v) missing field %q: %s", lead, f.Key, got)
+			}
+		}
+	}
+}
