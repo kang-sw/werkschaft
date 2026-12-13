@@ -10,15 +10,20 @@ import (
 )
 
 // ProseFieldBytes bounds mechanically extracted transcript/evidence snippets.
-// It does not cap caller-authored or model-generated compaction summaries;
-// those preserve individual fields within their overall summary safety limit.
+// It never caps caller-authored or model-generated compaction summaries,
+// worker task instructions, or other authored continuity prose; those are
+// carried whole below MaxLeadSummaryBytes.
 const ProseFieldBytes = 2 << 10
 
-// MaxSummaryBytes bounds a model-generated summary reply (werk readCompactProse).
+// MaxSummaryBytes is only the audit structured-meta threshold used by
+// EncodeCompactionSummaryMeta: larger summaries omit Meta["compaction_summary"]
+// and carry over through the checkpoint text. It never bounds a summary reply
+// or cuts summary prose.
 const MaxSummaryBytes = 32 << 10
 
-// MaxLeadSummaryBytes is only a memory-DoS ceiling for one summary argument,
-// far above any legitimate carry-forward.
+// MaxLeadSummaryBytes is only a memory-DoS ceiling for one summary argument or
+// generated summary reply (Werk and pooled summarizers): a larger reply is
+// rejected whole, never truncated. It is far above any legitimate carry-forward.
 const MaxLeadSummaryBytes = 1 << 20
 
 // ProseFields are the carry-forward fields, in checkpoint order.

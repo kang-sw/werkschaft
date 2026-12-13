@@ -213,7 +213,7 @@ type compactRequest struct {
 	targetSlotID        string
 }
 
-// recordWorkerInstruction persists a worker's bounded original prompt and
+// recordWorkerInstruction persists a worker's whole original prompt and
 // latest distinct parent/user instruction on Record alongside existing writes.
 func recordWorkerInstruction(rec *Record, text string) {
 	if rec == nil || rec.Lead {
@@ -223,13 +223,12 @@ func recordWorkerInstruction(rec *Record, text string) {
 	if trimmed == "" {
 		return
 	}
-	bounded := wscompact.BoundedText(trimmed, wscompact.WorkerTaskBytes)
 	if rec.InitialPrompt == "" {
-		rec.InitialPrompt = bounded
+		rec.InitialPrompt = trimmed
 		return
 	}
-	if bounded != rec.InitialPrompt {
-		rec.LatestInstruction = bounded
+	if trimmed != rec.InitialPrompt {
+		rec.LatestInstruction = trimmed
 	}
 }
 
@@ -245,11 +244,10 @@ func workerTaskFromRing(records []wslive.RingRecord) (initial, latest string) {
 		if text == "" {
 			continue
 		}
-		bounded := wscompact.BoundedText(text, wscompact.WorkerTaskBytes)
 		if initial == "" {
-			initial = bounded
-		} else if bounded != initial {
-			latest = bounded
+			initial = text
+		} else if text != initial {
+			latest = text
 		}
 	}
 	return initial, latest

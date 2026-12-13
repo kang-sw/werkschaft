@@ -117,7 +117,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 		merged := draft.Overlay(base).Summary()
 		prose = make([]string, len(merged.Prose))
 		for i, text := range merged.Prose {
-			// Caller-supplied prose is carried whole; only model-generated prose is bounded.
+			// Caller-supplied prose is carried whole, like model-generated prose.
 			prose[i] = Scrub(text, secrets...)
 		}
 		rereadPaths = merged.Paths
@@ -159,14 +159,15 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 				return ctx.Err()
 			}
 			if hookErr == nil && handled && len(candidate) == len(wscompact.ProseFields()) {
-				bounded := make([]string, len(candidate))
+				// Authored continuity prose is carried whole; only scrubbing applies.
+				scrubbed := make([]string, len(candidate))
 				for i, text := range candidate {
-					bounded[i] = boundedText(Scrub(strings.TrimSpace(text), secrets...), wscompact.ProseFieldBytes)
+					scrubbed[i] = Scrub(strings.TrimSpace(text), secrets...)
 				}
 				// Accept valid handled results even when all fields are empty
 				// (for example an explicit clear-only reply clearing the last
 				// remaining field) without triggering a secondary LLM retry.
-				prose = bounded
+				prose = scrubbed
 			}
 		}
 		if prose == nil {
@@ -221,7 +222,8 @@ func formatPriorProseJSON(prior *wscompact.LeadSummary, secrets []string) string
 	if err != nil {
 		return ""
 	}
-	return boundedText(strings.TrimSuffix(raw.String(), "\n"), 16<<10)
+	// The prior summary is authored continuity prose and is carried whole.
+	return strings.TrimSuffix(raw.String(), "\n")
 }
 
 func (a *Agent) compactModelProse(ctx context.Context, req CompactionSummaryRequest) ([]string, error) {
@@ -287,7 +289,9 @@ func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets 
 				continue
 			}
 			raw.WriteString(message.reply())
-			if raw.Len() > wscompact.MaxSummaryBytes {
+			// Only the memory-DoS ceiling bounds the reply; authored prose
+			// below it is never cut.
+			if raw.Len() > wscompact.MaxLeadSummaryBytes {
 				return nil, errors.New("the model summary is too large")
 			}
 		}
@@ -300,7 +304,7 @@ func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets 
 	prose := make([]string, len(wscompact.ProseFields()))
 	for i := range prose {
 		if i < len(merged.Prose) {
-			prose[i] = boundedText(Scrub(strings.TrimSpace(merged.Prose[i]), secrets...), wscompact.ProseFieldBytes)
+			prose[i] = Scrub(strings.TrimSpace(merged.Prose[i]), secrets...)
 		}
 	}
 	return prose, nil
@@ -511,8 +515,4 @@ func (a *compactArchive) summary(state CompactionState, prose []string, dialog s
 		Dialog:   dialog,
 		Secrets:  a.secrets,
 	})
-}
-
-func boundedText(text string, limit int) string {
-	return wscompact.BoundedText(text, limit)
 }
