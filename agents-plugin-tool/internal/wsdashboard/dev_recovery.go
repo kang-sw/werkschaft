@@ -4,7 +4,11 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
+	"path"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
@@ -114,9 +118,52 @@ func writeLiveAssetError(w http.ResponseWriter, r *http.Request, snap *wsdevasse
 	} else if !fullPage {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	} else {
-		writeDevLiteralPage(w, http.StatusInternalServerError, "Live assets render failed", "<pre>"+html.EscapeString(err.Error())+`</pre><p><a href="/dev/ems">Open emergency recovery</a></p>`, "no-referrer")
+		label := "Revert live source and reload"
+		if devRecoveryKorean(r) {
+			label = "라이브 소스 복구하고 새로고침"
+		}
+		returnTo := r.URL.RequestURI()
+		if !validDevReturnTo(returnTo) {
+			returnTo = ""
+		}
+		body := "<pre>" + html.EscapeString(err.Error()) + `</pre><form method="POST" action="/dev/ems/revert"><input type="hidden" name="return_to" value="` + html.EscapeString(returnTo) + `"><button type="submit">` + label + `</button></form><p><a href="/dev/ems">Open emergency recovery</a></p>`
+		writeDevLiteralPage(w, http.StatusInternalServerError, "Live assets render failed", body, "no-referrer")
 	}
 	return true
+}
+
+// Recovery must not initialize the locale asset loader, even on its first request.
+func devRecoveryKorean(r *http.Request) bool {
+	if c, err := r.Cookie("ws_dashboard_lang"); err == nil && c.Value != "" {
+		return strings.EqualFold(c.Value, "ko")
+	}
+	best, korean := -1.0, false
+	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
+		tag, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		q := 1.0
+		if value, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
+			if parsed, err := strconv.ParseFloat(value, 64); err == nil {
+				q = parsed
+			}
+		}
+		if q > 0 && q > best {
+			best, korean = q, strings.EqualFold(tag, "ko") || strings.HasPrefix(strings.ToLower(tag), "ko-")
+		}
+	}
+	return korean
+}
+
+func validDevReturnTo(target string) bool {
+	if target == "" || !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.Contains(target, `\`) {
+		return false
+	}
+	for _, c := range target {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	u, err := url.Parse(target)
+	return err == nil && u.Scheme == "" && u.Host == "" && path.Clean(u.Path) != "/dev/ems/revert"
 }
 
 func (d *Daemon) handleDevEMS(w http.ResponseWriter, r *http.Request) {
@@ -157,13 +204,21 @@ func (d *Daemon) handleDevRevert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
+	returnTo := ""
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := r.ParseForm(); err == nil {
+		returnTo = r.PostForm.Get("return_to")
+	}
+	if !validDevReturnTo(returnTo) {
+		returnTo = "/dev/ems?reverted=1"
+	}
 	snap, running := d.swapDevAssets(nil)
 	if !running {
 		http.Error(w, "dashboard is stopping", http.StatusServiceUnavailable)
 		return
 	}
 	fmt.Fprintf(d.log, "dashboard: reverted live assets to embedded generation=%d\n", snap.Gen)
-	http.Redirect(w, r, "/dev/ems?reverted=1", http.StatusSeeOther)
+	http.Redirect(w, r, returnTo, http.StatusSeeOther)
 }
 
 func (d *Daemon) handleDevLiveSource(w http.ResponseWriter, r *http.Request) {
