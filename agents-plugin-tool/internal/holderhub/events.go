@@ -170,16 +170,22 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 }
 
 // only is used by exec reconnect so it cannot replace harness attachments.
+// A role-only retry leaves discovery uncertainty unchanged: needsReattach and
+// the dead slot make that role's rows incomplete until recovery succeeds.
 func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, only *connectionRole) {
 	h.mu.Lock()
-	g.err = nil
+	if only == nil {
+		g.err = nil
+	}
 	h.mu.Unlock()
 	for after := ""; ; {
 		inv, err := c.List(ctx, core.ListOptions{After: after})
 		if err != nil {
 			h.mu.Lock()
-			g.err = err
-			h.incomplete = true
+			if only == nil {
+				g.err = err
+				h.incomplete = true
+			}
 			h.mu.Unlock()
 			return
 		}
@@ -205,20 +211,21 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					h.mu.Lock()
 					e = h.newEntryLocked(g, st)
 					e.needsReattach = true
-					h.incomplete = true
+					if only == nil {
+						h.incomplete = true
+					}
 					h.mu.Unlock()
 					continue
 				}
+				current, err := owner.Status(ctx, st.ChildID)
 				if err == nil {
-					var current core.Status
-					current, err = owner.Status(ctx, st.ChildID)
-					if err == nil {
-						st = current
-					}
+					st = current
 				}
 				if err != nil {
 					h.mu.Lock()
-					g.err, h.incomplete = err, true
+					if only == nil {
+						g.err, h.incomplete = err, true
+					}
 					h.mu.Unlock()
 					continue
 				}
@@ -233,7 +240,9 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			h.mu.Lock()
 			if roleErr != nil {
 				e.needsReattach = true
-				h.incomplete = true
+				if only == nil {
+					h.incomplete = true
+				}
 				h.mu.Unlock()
 				continue
 			}
@@ -254,7 +263,10 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			if !st.Acked && !owned {
 				if err := h.attach(ctx, e, roleC, from, reattach); err != nil {
 					h.mu.Lock()
-					e.needsReattach, h.incomplete = true, true
+					e.needsReattach = true
+					if only == nil {
+						h.incomplete = true
+					}
 					h.mu.Unlock()
 					continue
 				}
