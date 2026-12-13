@@ -400,7 +400,17 @@
       "registered_at": "2026-12-13T02:34:52Z"
     },
     "261213-feat-frontend-dom-residency-ledger-and-rolling-eviction": {
-      "registered_at": "2026-12-13T02:34:35Z"
+      "registered_at": "2026-12-13T02:34:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-13T09:10:08Z",
+        "impl": {
+          "branch": "impl/develop/those-spent-work"
+        }
+      }
     },
     "261213-feat-frontend-visibility-lifecycle-and-companion-decoupling": {
       "registered_at": "2026-12-13T02:34:45Z"
