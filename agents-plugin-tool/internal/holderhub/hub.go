@@ -28,7 +28,11 @@ type Hub struct {
 	opts             Options
 	domainSurvivors  func() []wsholder.StopFailure
 	mu               sync.Mutex
-	opMu             sync.Mutex
+	ensureMu         sync.Mutex
+	lifecycleMu      sync.Mutex // serializes full Stop and Close, never admissions
+	drained          *sync.Cond // uses mu
+	selecting        int
+	admissionWait    func() // test seam, called with mu before waiting
 	scanMu           sync.Mutex
 	startupMu        sync.Mutex
 	initialScanned   bool
@@ -49,9 +53,13 @@ type Hub struct {
 	attachForResync func(context.Context, *entry, *core.Client, uint64) error
 }
 type generation struct {
-	record core.Record
-	client *core.Client
-	err    error
+	setupUsers int        // pins map identity across setupMu waits; protected by Hub.mu
+	setupMu    sync.Mutex // serializes this generation's adopt/census
+	record     core.Record
+	client     *core.Client
+	err        error
+	inflight   int // protected by Hub.mu
+	retiring   bool
 }
 type delivery struct {
 	event  core.Event
@@ -104,6 +112,7 @@ type entry struct {
 func New(o Options) *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{opts: o, retireWake: make(chan struct{}, 1), generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	h.drained = sync.NewCond(&h.mu)
 	h.wg.Add(1)
 	go h.retirementWorker()
 	return h
@@ -182,12 +191,15 @@ func (h *Hub) Run() {
 	<-h.done
 }
 func (h *Hub) Close() {
+	h.lifecycleMu.Lock()
+	defer h.lifecycleMu.Unlock()
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
 		return
 	}
 	h.closed = true
+	h.waitAdmissionsLocked()
 	close(h.done)
 	if h.cancel != nil {
 		h.cancel()
@@ -211,14 +223,16 @@ func (h *Hub) Close() {
 	}
 	h.scanMu.Lock()
 	h.scanMu.Unlock()
-	h.opMu.Lock()
-	h.opMu.Unlock()
+	h.ensureMu.Lock()
+	h.ensureMu.Unlock()
 	h.wg.Wait()
 }
 func (h *Hub) ensure(ctx context.Context) (*generation, error) {
 	return h.ensureManager(ctx, h.opts.Core, "core")
 }
 func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind string) (*generation, error) {
+	h.ensureMu.Lock()
+	defer h.ensureMu.Unlock()
 	if manager == nil {
 		return nil, errors.New(kind + " holder manager is unavailable")
 	}
@@ -234,11 +248,12 @@ func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind str
 			break
 		}
 	}
+	g := h.beginSetup(r)
+	defer h.endSetup(g)
 	h.mu.Lock()
-	previous := h.generations[r.ID]
-	changed := previous == nil || previous.client != c
+	changed := g.client != c
 	h.mu.Unlock()
-	g := h.adopt(r, c)
+	g = h.adopt(r, c)
 	if changed {
 		h.census(ctx, g, c)
 	}
@@ -336,14 +351,21 @@ func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind strin
 	if len(spec.Session) > 16<<10 {
 		return "", errors.New("session exceeds 16 KiB")
 	}
-	h.opMu.Lock()
-	defer h.opMu.Unlock()
+	// Track selection too: Stop/Close must not miss an Ensure still publishing
+	// its generation. A fence during selection refuses Reserve before any mutation.
 	h.mu.Lock()
-	stopping = h.stopping || h.closed
-	h.mu.Unlock()
-	if stopping {
+	if h.stopping || h.closed {
+		h.mu.Unlock()
 		return "", wsholder.ErrStopping
 	}
+	h.selecting++
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		h.selecting--
+		h.drained.Broadcast()
+		h.mu.Unlock()
+	}()
 	ctx, cancel := h.callContext()
 	defer cancel()
 	g, err := h.ensureManager(ctx, manager, kind)
@@ -351,8 +373,14 @@ func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind strin
 		return "", err
 	}
 	h.mu.Lock()
+	if h.stopping || h.closed || g.retiring {
+		h.mu.Unlock()
+		return "", wsholder.ErrStopping
+	}
+	g.inflight++
 	c := g.client
 	h.mu.Unlock()
+	defer h.endAdmission(g)
 	raw, err := c.Reserve(ctx)
 	if err != nil {
 		return "", err
@@ -398,8 +426,6 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 		st, err := c.Spawn(spec)
 		return st, legacyError(c, err)
 	}
-	h.opMu.Lock()
-	defer h.opMu.Unlock()
 	h.mu.Lock()
 	if h.stopping || h.closed {
 		h.mu.Unlock()
@@ -413,6 +439,12 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 		}
 		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
 	}
+	if e.generation.retiring {
+		h.mu.Unlock()
+		return wsholder.ChildStatus{}, wsholder.ErrStopping
+	}
+	e.generation.inflight++
+	defer h.endAdmission(e.generation)
 	launch, c := e.launch, e.generation.client
 	firstAttempt := !e.spawnAttempted
 	e.spawnAttempted = true
@@ -547,4 +579,57 @@ func signalNumber(name string) *int {
 		return &n
 	}
 	return nil
+}
+
+// Lock order: lifecycleMu -> scanMu -> generation.setupMu -> mu; selection
+// takes ensureMu -> generation.setupMu -> mu, then mu for registration.
+// Retirement never takes ensureMu/setupMu. client.eventMu -> mu remains unchanged. Never wait for
+// admissions while holding scanMu/ensureMu: they may need census to finish.
+func (h *Hub) waitAdmissionsLocked() {
+	for {
+		busy := h.selecting != 0
+		for _, g := range h.generations {
+			busy = busy || g.inflight != 0
+		}
+		if !busy {
+			return
+		}
+		if h.admissionWait != nil {
+			h.admissionWait()
+		}
+		h.drained.Wait()
+	}
+}
+
+func (h *Hub) endAdmission(g *generation) {
+	h.mu.Lock()
+	g.inflight--
+	drained := g.inflight == 0
+	h.drained.Broadcast()
+	h.mu.Unlock()
+	if drained {
+		h.requestRetirement()
+	}
+}
+
+// Pin the generation before waiting for setupMu: a complete scan must not
+// remove its disconnected map entry while Ensure is replacing the client.
+func (h *Hub) beginSetup(r core.Record) *generation {
+	h.mu.Lock()
+	g := h.generations[r.ID]
+	if g == nil {
+		g = &generation{record: r}
+		h.generations[r.ID] = g
+	}
+	g.setupUsers++
+	h.mu.Unlock()
+	g.setupMu.Lock()
+	return g
+}
+
+func (h *Hub) endSetup(g *generation) {
+	g.setupMu.Unlock()
+	h.mu.Lock()
+	g.setupUsers--
+	h.mu.Unlock()
 }

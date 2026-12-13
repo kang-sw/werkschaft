@@ -367,11 +367,12 @@ func (h *Hub) list(retryExits bool) wsholder.Listing {
 	return result
 }
 func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
+	h.lifecycleMu.Lock()
+	defer h.lifecycleMu.Unlock()
 	h.mu.Lock()
 	h.stopping = true
+	h.waitAdmissionsLocked()
 	h.mu.Unlock()
-	h.opMu.Lock()
-	defer h.opMu.Unlock()
 	result, releaseLegacy := h.opts.Legacy.StopAllFenced()
 	release := func() { releaseLegacy(); h.mu.Lock(); h.stopping = false; h.mu.Unlock() }
 	h.Scan()
@@ -659,13 +660,11 @@ func (h *Hub) retirementWorker() {
 	}
 }
 
-// retireOtherHashes shares admissions/full quit's opMu -> scanMu -> mu order.
+// retireOtherHashes holds scanMu to prevent scans re-adopting a draining holder.
 // Production scans/admissions begin only under StartDaemon's dashboard lock;
 // the predecessor has closed its hub before releasing that lock. Other-hash
 // generations receive no new reservations from this daemon.
 func (h *Hub) retireOtherHashes() {
-	h.opMu.Lock()
-	defer h.opMu.Unlock()
 	h.scanMu.Lock()
 	defer h.scanMu.Unlock()
 	expected := map[string]string{}
@@ -698,9 +697,12 @@ func (h *Hub) retireOtherHashes() {
 	for id, g := range candidates {
 		h.mu.Lock()
 		c := g.client
-		active := !h.closed && !h.stopping && h.generations[id] == g && c != nil && g.err == nil
+		active := !h.closed && !h.stopping && !g.retiring && g.setupUsers == 0 && g.inflight == 0 && h.generations[id] == g && c != nil && g.err == nil
+		if active {
+			g.retiring = true
+		}
 		h.mu.Unlock()
-		if !active || c.Err() != nil {
+		if !active {
 			continue
 		}
 		ctx, cancel := h.callContext()
@@ -715,6 +717,10 @@ func (h *Hub) retireOtherHashes() {
 		cancel()
 		if err == nil {
 			h.retireGeneration(id, g, c)
+		} else {
+			h.mu.Lock()
+			g.retiring = false
+			h.mu.Unlock()
 		}
 	}
 }

@@ -42,7 +42,6 @@ func expectedHash(t *testing.T, h *Hub, kind, hash string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.opMu.Lock()
 	h.scanMu.Lock()
 	if kind == "core" {
 		old := h.opts.Core
@@ -54,7 +53,6 @@ func expectedHash(t *testing.T, h *Hub, kind, hash string) {
 		t.Cleanup(func() { _ = old.Close() })
 	}
 	h.scanMu.Unlock()
-	h.opMu.Unlock()
 }
 
 func remoteChild(t *testing.T, g *generation) string {
@@ -240,7 +238,6 @@ func TestOtherHashRetirementPreservesUncertaintyAndCurrent(t *testing.T) {
 			}
 			// Change the fixture's proof inputs atomically with respect to the queued
 			// scan worker; clearing the auth error alone would authorize retirement.
-			h.opMu.Lock()
 			h.scanMu.Lock()
 			h.mu.Lock()
 			g.err = nil
@@ -252,7 +249,6 @@ func TestOtherHashRetirementPreservesUncertaintyAndCurrent(t *testing.T) {
 				h.opts.PTY = nil
 			}
 			h.scanMu.Unlock()
-			h.opMu.Unlock()
 			h.retireOtherHashes()
 			if svc.State() != "accepting" {
 				t.Fatal("unknown expected hash retired")
@@ -297,14 +293,12 @@ func TestOtherHashRepeatedReloadCensus(t *testing.T) {
 	}
 }
 
-// A scan must only enqueue while full quit/admissions own opMu. The launch
-// racing the worker subsequently selects current, whichever obtains opMu first.
+// Scans enqueue retirement independently of admission; launches select current.
 func TestOtherHashAdmissionRetirementBarrier(t *testing.T) {
 	for _, kind := range []string{"core", "pty"} {
 		t.Run(kind, func(t *testing.T) {
 			h, oldSvc, old, _ := retirementFixture(t, kind, nil)
 			currentSvc, current, _ := installGenerationWithOptions(t, h, t.TempDir(), "8", kind, nil, nil)
-			h.opMu.Lock()
 			h.Scan()
 			launched := make(chan string, 1)
 			launchErr := make(chan error, 1)
@@ -321,7 +315,6 @@ func TestOtherHashAdmissionRetirementBarrier(t *testing.T) {
 				launched <- id
 				launchErr <- err
 			}()
-			h.opMu.Unlock()
 			wstestutil.WaitSignal(t, "admission and retirement barrier released", launchDone)
 			id := <-launched
 			if err := <-launchErr; err != nil {

@@ -116,11 +116,13 @@ func installGenerationWithOptions(t *testing.T, h *Hub, cache, digit, kind strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.scanMu.Lock()
 	if kind == "pty" {
 		h.opts.PTY = manager
 	} else {
 		h.opts.Core = manager
 	}
+	h.scanMu.Unlock()
 	ctx, stop := callContext()
 	g, err := h.ensureManager(ctx, manager, kind)
 	stop()

@@ -124,12 +124,10 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
+			g := h.beginSetup(d.Record)
+			defer h.endSetup(g)
 			h.mu.Lock()
-			g := h.generations[d.Record.ID]
-			var c *core.Client
-			if g != nil {
-				c = g.client
-			}
+			c := g.client
 			h.mu.Unlock()
 			if c == nil || c.Err() != nil {
 				var err error
@@ -155,7 +153,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 			if g.record.Kind != kind {
 				continue
 			}
-			if !seen[id] && (g.client == nil || g.client.Err() != nil) {
+			if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && (g.client == nil || g.client.Err() != nil) {
 				delete(h.generations, id)
 				for _, e := range h.entries {
 					if e.generation == g {
