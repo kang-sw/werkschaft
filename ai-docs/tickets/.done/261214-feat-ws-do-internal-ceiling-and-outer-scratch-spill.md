@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 81643c4ce6a17f8d
+completed: 2026-12-14
 ---
 
 # `ws/do` Internal `4 MiB` Fail-Closed Call Budget and Outer Return Scratch-File Spill
