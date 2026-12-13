@@ -1119,3 +1119,105 @@ func TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice(t *testing.T) {
 		t.Fatalf("published report = %+v, want Turn 2 final report", rep.Result)
 	}
 }
+
+// TestExecNoticeRefusedWakePublishesHeldReport verifies that when a held
+// worker with a pending or queued <ws:exec> completion notice has its wake
+// refused at admission, pendingExecNoticeHoldsReport (!wakeRefused) and
+// refuseStart/inboxChanged releaseHeld publish the held report to the parent
+// rather than wedging it forever.
+func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
+	t.Run("AdmitCompletionThenExecExit", func(t *testing.T) {
+		t.Parallel()
+		h, got := agentHarness(t, nil)
+		ex := newFakeExecJobs()
+		h.runner.BindExecJobs(ex)
+
+		parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+		w, wp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "worker", Tier: "small", Authority: "workdir-write"})
+
+		ex.set(w, 1)
+		h.runner.ExecJobsChanged()
+		wp.reply("Waiting for exec_refused_live")
+		eventually(t, "Turn 1 held while exec runs", func() bool {
+			rec := h.record(w)
+			return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_refused_live"
+		})
+		wp.exit()
+		eventually(t, "worker process exited", func() bool { return !h.state(w).Process })
+
+		if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {
+			t.Fatalf("SetPermissionLevel(parent): %v", err)
+		}
+		owner, err := h.runner.ExecOwner(w)
+		if err != nil {
+			t.Fatalf("ExecOwner: %v", err)
+		}
+		notice := sampleExecNotice("exec_refused_live", "echo done", "ok")
+		if out, err := h.runner.AdmitCompletion(w, owner.Gen, "exec:exec_refused_live:exit", notice); err != nil || out != CompletionAccepted {
+			t.Fatalf("AdmitCompletion = %v, %v", out, err)
+		}
+		eventually(t, "exec notice wake refused", func() bool {
+			st := h.state(w)
+			return !st.Process && strings.Contains(st.Error, "above the parent's current level read-only")
+		})
+		if reps := got.list(); len(reps) != 0 {
+			t.Fatalf("held report published before exec job cleared: %+v", reps)
+		}
+
+		ex.set(w, 0)
+		h.runner.ExecJobsChanged()
+		eventually(t, "held report published after wake refusal", func() bool { return len(got.list()) == 1 })
+		rep := got.list()[0]
+		if rep.Parent.Kind != ParentConversation || rep.Parent.ReplyID != parent ||
+			rep.Result.ID != w || rep.Result.Status != TurnDone || rep.Result.Message != "Waiting for exec_refused_live" {
+			t.Fatalf("published report = %+v, want held Turn 1 report to parent %s", rep, parent)
+		}
+	})
+
+	t.Run("QueuedExecNoticeOnSendFailure", func(t *testing.T) {
+		t.Parallel()
+		h, got := agentHarness(t, nil)
+		ex := newFakeExecJobs()
+		h.runner.BindExecJobs(ex)
+
+		parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+		w, wp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "worker", Tier: "small", Authority: "workdir-write"})
+
+		ex.set(w, 1)
+		h.runner.ExecJobsChanged()
+		wp.reply("Waiting for exec_queued_refused")
+		eventually(t, "Turn 1 held while exec runs", func() bool {
+			rec := h.record(w)
+			return !rec.TurnOpen && rec.HeldTurn != nil && rec.HeldTurn.Message == "Waiting for exec_queued_refused"
+		})
+
+		if _, err := h.runner.SetPermissionLevel(parent, PermissionReadOnly); err != nil {
+			t.Fatalf("SetPermissionLevel(parent): %v", err)
+		}
+		gate := h.backend.gateSends(t)
+		h.backend.setFailSends(1)
+		owner, err := h.runner.ExecOwner(w)
+		if err != nil {
+			t.Fatalf("ExecOwner: %v", err)
+		}
+		notice := sampleExecNotice("exec_queued_refused", "echo done", "ok")
+		if out, err := h.runner.AdmitCompletion(w, owner.Gen, "exec:exec_queued_refused:exit", notice); err != nil || out != CompletionAccepted {
+			t.Fatalf("AdmitCompletion = %v, %v", out, err)
+		}
+		gate.awaitEntered(t)
+		ex.set(w, 0)
+		h.runner.ExecJobsChanged()
+		gate.release()
+
+		eventually(t, "queued exec notice wake refused", func() bool {
+			st := h.state(w)
+			return !st.Process && strings.Contains(st.Error, "above the parent's current level read-only")
+		})
+		eventually(t, "held report published after queued wake refusal", func() bool { return len(got.list()) == 1 })
+		rep := got.list()[0]
+		if rep.Parent.Kind != ParentConversation || rep.Parent.ReplyID != parent ||
+			rep.Result.ID != w || rep.Result.Status != TurnDone || rep.Result.Message != "Waiting for exec_queued_refused" {
+			t.Fatalf("published report = %+v, want held Turn 1 report to parent %s", rep, parent)
+		}
+	})
+}
