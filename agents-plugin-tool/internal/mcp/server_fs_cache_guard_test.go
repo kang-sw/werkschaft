@@ -598,7 +598,7 @@ func TestFSCacheGuardStopFrontier(t *testing.T) {
 					var out string
 					var err error
 					if tool == "glob" {
-						out, err = fsGlob(guard, root, "**", false, 0, 100, format == "json")
+						out, err = fsGlob(fsLimits{}, guard, root, "**", false, 0, 100, format == "json")
 					} else {
 						out, err = fsGrepWithOptions(fx.root, root, "hit", "", fsGrepOptions{guard: guard, mode: "content", limit: 100, jsonFormat: format == "json"})
 					}
