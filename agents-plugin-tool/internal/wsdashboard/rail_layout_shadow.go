@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"sort"
 
@@ -12,7 +13,7 @@ import (
 
 // Wire the provider after opening the meta layout, then call restoreFromShadow
 // before accepting edits. File-only stores deliberately never acquire a provider.
-func (s *railLayoutStore) setArchivedProvider(fn func(context.Context, []string) (map[string]bool, error)) {
+func (s *railLayoutStore) setArchivedProvider(fn func(context.Context, []string) (map[string]string, error)) {
 	if s == nil {
 		return
 	}
@@ -23,19 +24,30 @@ func (s *railLayoutStore) setArchivedProvider(fn func(context.Context, []string)
 	}
 }
 
-func catalogArchivedProvider(meta *wsmeta.Store) func(context.Context, []string) (map[string]bool, error) {
+// catalogArchivedProvider returns archived membership by key, with the durable
+// rail group as its value (empty when attribution is unavailable).
+func catalogArchivedProvider(meta *wsmeta.Store) func(context.Context, []string) (map[string]string, error) {
 	if meta == nil {
 		return nil
 	}
-	return func(ctx context.Context, ids []string) (map[string]bool, error) {
+	return func(ctx context.Context, ids []string) (map[string]string, error) {
 		rows, err := meta.CatalogGet(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
-		out := map[string]bool{}
+		out := map[string]string{}
 		for id, row := range rows {
 			if row.Location == wsmeta.ArchiveArchived {
-				out[id] = true
+				out[id] = "" // Membership is known even when old metadata lacks attribution.
+				var session Session
+				if json.Unmarshal(row.RowJSON, &session) == nil && session.Project != "" {
+					workspace := session.Project
+					// Use durable registration evidence; never probe archived worktrees on disk.
+					if common := session.GitCommonDir; common != "" && filepath.Base(common) == ".git" {
+						workspace = filepath.Dir(common)
+					}
+					out[id] = workspace + "\x00" + session.Project
+				}
 			}
 		}
 		return out, nil
@@ -66,9 +78,9 @@ func railLayoutIDs(docs ...*railLayoutDoc) map[string]bool {
 	return out
 }
 
-func (s *railLayoutStore) archivedFor(ctx context.Context, docs ...*railLayoutDoc) (map[string]bool, error) {
+func (s *railLayoutStore) archivedFor(ctx context.Context, docs ...*railLayoutDoc) (map[string]bool, map[string]string, error) {
 	if s.archived == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var ids []string
 	for id := range railLayoutIDs(docs...) {
@@ -76,9 +88,14 @@ func (s *railLayoutStore) archivedFor(ctx context.Context, docs ...*railLayoutDo
 	}
 	sort.Strings(ids)
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return s.archived(ctx, ids)
+	groups, err := s.archived(ctx, ids)
+	members := map[string]bool{}
+	for id := range groups {
+		members[id] = true
+	}
+	return members, groups, err
 }
 
 type railShadowScope struct {
@@ -311,7 +328,7 @@ func (s *railLayoutStore) restoreFromShadow(ctx context.Context) error {
 	var keep []wsmeta.LayoutShadowRow
 	var del []wsmeta.ShadowKey
 	for _, r := range rows {
-		if archived[r.ReplyID] {
+		if _, ok := archived[r.ReplyID]; ok {
 			keep = append(keep, r)
 		} else {
 			del = append(del, shadowKey(r))

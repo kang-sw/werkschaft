@@ -332,7 +332,7 @@ func statRailFile(file string) railFileStamp {
 type railLayoutStore struct {
 	file     string
 	meta     *wsmeta.Store
-	archived func(context.Context, []string) (map[string]bool, error)
+	archived func(context.Context, []string) (map[string]string, error)
 
 	mu        sync.Mutex
 	doc       *railLayoutDoc
@@ -582,11 +582,14 @@ func (s *railLayoutStore) apply(req railLayoutRequest, f railFacts, loaded bool)
 		}
 		doc := s.doc
 		next := doc.clone()
+		// Resolve membership before folding; errors leave cold stars untouched.
+		archived, groups, lookupErr := s.archivedFor(context.Background(), doc, &railLayoutDoc{Workspaces: map[string]*railLayoutWS{"": {Order: append(append(slices.Clone(req.Order), req.Stars...), req.RID, req.Parent, req.Before, req.After)}}})
+		if lookupErr == nil {
+			f.coldGroups = groups
+		}
 		if reason := applyRailLayoutOp(next, req, f, loaded); reason != "" {
 			return railLayoutAnswer{Reason: reason, Gen: s.gen}, nil
 		}
-		// One bounded lookup serves membership and the transactional shadow writer.
-		archived, lookupErr := s.archivedFor(context.Background(), doc, next)
 		if loaded {
 			keep := archived
 			if lookupErr != nil {
@@ -657,7 +660,8 @@ type railFact struct {
 type railFacts struct {
 	rows map[string]railFact
 	// groups holds each group's reply-ids in Pos order.
-	groups map[string][]string
+	groups     map[string][]string
+	coldGroups map[string]string
 	// worktrees is each repository's complete displayed group inventory in
 	// fallback order, including empty groups (not derivable from rows).
 	worktrees map[string][]string
@@ -851,11 +855,33 @@ func (s layoutScope) effectiveSeq(group string) []string {
 }
 
 // fold writes nothing for an untouched group without legacy stars.
-func (s layoutScope) fold(group string) {
+func (s *layoutScope) fold(group string) {
 	if s.w == nil {
 		return
 	}
 	ids := s.f.groups[group]
+	if len(s.f.coldGroups) > 0 {
+		// Extend only the fold's private facts, never operation validation or election.
+		rows := make(map[string]railFact, len(s.f.rows))
+		for id, row := range s.f.rows {
+			rows[id] = row
+		}
+		ids = slices.Clone(ids)
+		candidates := uniqueIDs(append(slices.Clone(s.w.Order), s.w.Stars...))
+		for _, id := range candidates {
+			if _, hot := rows[id]; !hot && s.f.coldGroups[id] == group {
+				rows[id] = railFact{WS: s.ws, Group: group, Pos: len(ids)}
+				ids = append(ids, id)
+			}
+		}
+		groups := map[string][]string{}
+		for key, members := range s.f.groups {
+			groups[key] = members
+		}
+		groups[group] = ids
+		s.f.rows, s.f.groups = rows, groups
+	}
+
 	if !slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(s.w.Stars, id) }) {
 		return
 	}

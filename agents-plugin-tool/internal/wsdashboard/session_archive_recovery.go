@@ -280,14 +280,14 @@ func restoreArchiveLayout(ctx context.Context, layout *railLayoutStore, meta *ws
 	for _, in := range intents {
 		pending[in.ReplyID] = true
 	}
-	layout.setArchivedProvider(func(ctx context.Context, ids []string) (map[string]bool, error) {
+	layout.setArchivedProvider(func(ctx context.Context, ids []string) (map[string]string, error) {
 		archived, err := provider(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
 			if pending[id] {
-				archived[id] = true
+				archived[id] = ""
 			}
 		}
 		return archived, nil

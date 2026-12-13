@@ -20,7 +20,7 @@ func TestRailLayoutShadowTransactionFailure(t *testing.T) {
 	gen := s.gen
 	// An invalid neighbor causes the shadow upsert to fail after the SQL
 	// layout patch has run. The transaction must roll both back.
-	s.setArchivedProvider(func(context.Context, []string) (map[string]bool, error) { return map[string]bool{"p1": true}, nil })
+	s.setArchivedProvider(func(context.Context, []string) (map[string]string, error) { return map[string]string{"p1": ""}, nil })
 	f := layoutTestFacts()
 	f.rows["bad/name"] = railFact{WS: "/w/plain", Group: f.rows["p1"].Group, Live: true}
 	f.groups[f.rows["p1"].Group] = append(f.groups[f.rows["p1"].Group], "bad/name")
