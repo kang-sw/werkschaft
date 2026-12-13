@@ -580,16 +580,18 @@ type liveWriter struct {
 	// memory-only BgExec* host updates do not dirty disk snapshots.
 	lastDiskHost *wslive.Host
 	lastDiskAt   time.Time
-	// ringDirty is loop-owned: only a real ring append advances the replay fence.
+	// ringDirty is loop-owned: only an attempted ring append advances the replay fence.
 	ringDirty bool
+	// unwritten retains only uncommitted tools; non-tool entries stay best effort.
+	unwritten []wslive.RingEntry
 	// writeSnapshotFile is the atomic writer, replaceable for deterministic IO counts.
 	writeSnapshotFile func(string, []byte, os.FileMode) error
 	// marshalSnapshot serializes the disk snapshot (json.Marshal when nil),
 	// replaceable for deterministic serialization counts in tests.
 	marshalSnapshot func(wslive.Snapshot) ([]byte, error)
-	// appendRing is the ring appender (wslive.AppendRing), replaceable so a
+	// appendRing is the ring appender (wslive.AppendRingN), replaceable so a
 	// test can stall one session's ring I/O under its owner locks.
-	appendRing  func(string, []wslive.RingEntry) error
+	appendRing  func(string, []wslive.RingEntry) (int, error)
 	observedLog *wslive.ObservedLog
 	// outputRates is a lazy held append handle; pendingOutputRate is persisted
 	// only with an existing snapshot recovery flush, never in apply's hot path.
@@ -762,6 +764,10 @@ func (w *liveWriter) applyCoalesced(ev wslive.Event) bool {
 // in-memory ownership fence (ownerRAM): no file is read or written. What it
 // changed reaches disk with the next snapshot write.
 func (w *liveWriter) applyRAM(ev wslive.Event) bool {
+	// Process-local ordering precedes registration/generation/slot ownership.
+	// Cover even RAM events: an unexpected ring-producing result is safe too.
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(w.dir))
+	defer releaseOrder()
 	res, err := w.st.Apply(ev, w.now().UnixMilli())
 	if err != nil {
 		fmt.Fprintf(w.log, "agent %s: drop %s event: %v\n", w.st.ReplyID(), ev.Kind, err)
@@ -802,6 +808,10 @@ func (w *liveWriter) applyRAM(ev wslive.Event) bool {
 }
 
 func (w *liveWriter) applyMode(ev wslive.Event, coalesceTurnEnd bool) bool {
+	// Process-local ordering precedes registration/generation/slot ownership.
+	// Cover even RAM events: an unexpected ring-producing result is safe too.
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(w.dir))
+	defer releaseOrder()
 	var res wslive.Result
 	var err error
 	if ev.ReasoningSummary != nil || (ev.Kind == wslive.KindTurnEnd && w.st.Snapshot(w.now().UnixMilli()).Lead.ReasoningSummary != nil) {
@@ -849,18 +859,24 @@ func (w *liveWriter) applyQuiet(ev wslive.Event) {
 
 // card applies a tracker card reference the lead showed, as apply does.
 func (w *liveWriter) card(ref wslive.CardRef) bool {
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(w.dir))
+	defer releaseOrder()
 	res, err := w.st.Card(ref, w.now().UnixMilli())
 	return w.write(res, err, wslive.RingCard, false)
 }
 
 // ui applies a dashboard UI command the lead sent, as apply does.
 func (w *liveWriter) ui(cmd wslive.UICommand) bool {
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(w.dir))
+	defer releaseOrder()
 	res, err := w.st.UI(cmd, w.now().UnixMilli())
 	return w.write(res, err, wslive.RingUI, false)
 }
 
 // notice writes a typed failure line, as apply does.
 func (w *liveWriter) notice(n wslive.Notice) bool {
+	releaseOrder := wslive.LockRingOrder(wslive.RingDir(w.dir))
+	defer releaseOrder()
 	res, err := w.st.Notice(n, w.now().UnixMilli())
 	return w.write(res, err, wslive.RingNotice, false)
 }

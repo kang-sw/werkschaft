@@ -33,12 +33,24 @@ func (c *conv) mailChanged() {
 		// are one step: a terminal login that takes the row waits for the
 		// lock, and what was claimed before it goes back to the mailbox
 		// (release).
+		drain := c.r.opts.Mail.Drain
+		releaseOrder := func() {}
+		if ordered, ok := c.r.opts.Mail.(interface {
+			DrainRingOrdered(string, string, func(string) string) ([]ClaimedMail, error)
+		}); ok {
+			// Ordering must precede the row flock. DrainRingOrdered joins
+			// this fence without recursively acquiring it during append.
+			releaseOrder = wslive.LockRingOrder(wslive.RingDir(c.live.dir))
+			drain = ordered.DrainRingOrdered
+		}
 		unlock, ok := c.lockRow()
 		if !ok {
+			releaseOrder()
 			return
 		}
-		mail, err = c.r.opts.Mail.Drain(rec.Root, rec.WSKey, relation)
+		mail, err = drain(rec.Root, rec.WSKey, relation)
 		unlock()
+		releaseOrder()
 	} else {
 		// A child's row is never a terminal's: its claim touches no file.
 		mail, err = c.r.opts.Mail.Drain(rec.Root, rec.WSKey, relation)

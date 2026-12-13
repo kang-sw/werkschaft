@@ -309,6 +309,9 @@ func TestLiveRingAppendFailureRetry(t *testing.T) {
 
 func TestLiveRingRetryToolsOnlyAndBounded(t *testing.T) {
 	f := ringBarrierFixture(t)
+	// The default debug ring is process-wide and survives -count iterations.
+	// This assertion owns its diagnostics rather than counting earlier tests.
+	f.server.debug = &debugRing{logPath: func() string { return "" }}
 	ls := f.server.live.existing(f.keyA)
 	old := setLiveSeams(func(seam *liveSeams) {
 		seam.appendRing = func(string, []wslive.RingEntry) (int, error) { return 0, errors.New("disk full") }

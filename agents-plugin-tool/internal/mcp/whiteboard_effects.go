@@ -45,7 +45,7 @@ func (s *Server) recordWhiteboardEffects(key string, effects []wswhiteboard.Effe
 			release()
 		}
 	} else {
-		_, appended = s.appendLiveRing(key, dir, nil, []wslive.RingEntry{entry})
+		_, appended = s.appendHostedRing(key, dir, []wslive.RingEntry{entry})
 	}
 	s.debugEvent("whiteboard.conversation_projection", map[string]any{"appended": appended})
 }

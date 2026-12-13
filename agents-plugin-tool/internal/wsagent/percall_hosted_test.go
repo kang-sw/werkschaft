@@ -211,7 +211,7 @@ func TestPerCallHostedQuietReplayAppendsNothing(t *testing.T) {
 	t.Parallel()
 	w := perCallHostedWriter(t)
 	appends := 0
-	w.appendRing = func(string, []wslive.RingEntry) error { appends++; return nil }
+	w.appendRing = func(_ string, entries []wslive.RingEntry) (int, error) { appends++; return len(entries), nil }
 	tracker := batchTracker{epoch: "quiet", callIDs: true}
 	quiet := func(events []Event) {
 		for _, ev := range events {
@@ -251,12 +251,12 @@ func TestPerCallHostedAppliedCompletionPrecedesExternalAppend(t *testing.T) {
 				return func() { owned = false; owner.Unlock() }, true
 			}
 			appends := 0
-			w.appendRing = func(dir string, entries []wslive.RingEntry) error {
+			w.appendRing = func(dir string, entries []wslive.RingEntry) (int, error) {
 				if !owned {
 					t.Error("completion append escaped the hosted ownership fence")
 				}
 				appends++
-				return wslive.AppendRing(dir, entries)
+				return wslive.AppendRingN(dir, entries)
 			}
 			tracker := batchTracker{epoch: "ordering", callIDs: true}
 			perCallHostedApply(t, w, tracker.addCall("batch", "first", "Read", "a.go", 0, 100))
@@ -267,14 +267,15 @@ func TestPerCallHostedAppliedCompletionPrecedesExternalAppend(t *testing.T) {
 				t.Fatalf("apply returned before its synchronous append: %d appends, %+v", appends, got)
 			}
 			perCallHostedCall(t, got[0], "first")
-			// Drain is called on the conversation loop after an apply returns.
-			// The nil-liveSession whiteboard handler can run concurrently; its
-			// guaranteed boundary is likewise an already returned apply. Use the
-			// same direct ring append, without importing MCP (which imports us).
+			// Hosted external appends share the process-local ordering fence.
+			// MCP imports wsagent, so exercise the shared fence here and the
+			// actual handler branches in MCP tests.
 			done := make(chan struct{})
 			errCh := make(chan error, 1)
 			go func() {
 				defer close(done)
+				release := wslive.LockRingOrder(wslive.RingDir(w.dir))
+				defer release()
 				errCh <- wslive.AppendRing(wslive.RingDir(w.dir), []wslive.RingEntry{entry})
 			}()
 			t.Cleanup(func() { <-done })

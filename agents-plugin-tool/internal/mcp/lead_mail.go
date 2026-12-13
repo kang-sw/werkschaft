@@ -10,7 +10,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -182,6 +181,17 @@ func (m *LeadMailbox) watch(w *leadMailWatch, root string, changed func()) {
 // with its sender's reply-id; relation, when not nil, tags a message's
 // head with how its sender relates to the session.
 func (m *LeadMailbox) Drain(root, key string, relation func(sender string) string) ([]wsagent.ClaimedMail, error) {
+	return m.drain(root, key, relation, false)
+}
+
+// DrainRingOrdered is Drain when wsagent already holds the ring ordering fence
+// before its registration flock. It must not reacquire that non-reentrant fence.
+// Direct callers use Drain, which acquires the fence at its hosted append.
+func (m *LeadMailbox) DrainRingOrdered(root, key string, relation func(sender string) string) ([]wsagent.ClaimedMail, error) {
+	return m.drain(root, key, relation, true)
+}
+
+func (m *LeadMailbox) drain(root, key string, relation func(sender string) string, ringOrdered bool) ([]wsagent.ClaimedMail, error) {
 	entry, found := m.server.lookupSession(key)
 	if !found {
 		return nil, fmt.Errorf("mailbox: unknown session key")
@@ -222,11 +232,12 @@ func (m *LeadMailbox) Drain(root, key string, relation func(sender string) strin
 			release()
 		}
 	} else {
-		// Hosted wsagent sessions own their live writer and its ordering;
-		// they have no MCP liveSession to join through this barrier.
-		ringDir := wslive.RingDir(wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key)))
-		if err := wslive.AppendRing(ringDir, mailRingLines(key, history, keys)); err != nil {
-			m.server.debugEvent("dashboard.ring_write_error", map[string]any{"error": err.Error()})
+		// Hosted writers share the daemon's process-local reducer/append fence.
+		dir := wsdashboard.SessionDir(m.dir, wsmailbox.ReplyID(key))
+		if ringOrdered {
+			m.server.appendLiveRing(key, dir, nil, mailRingLines(key, history, keys))
+		} else {
+			m.server.appendHostedRing(key, dir, mailRingLines(key, history, keys))
 		}
 	}
 	senders := make([]string, len(drained))

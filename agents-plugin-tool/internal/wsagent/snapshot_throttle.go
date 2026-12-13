@@ -222,16 +222,32 @@ func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, 
 	w.holdOutputRate(res.OutputRate)
 	ringAppended := false
 	if len(res.Ring) > 0 {
-		if err := w.withOwner(func() error {
-			// AppendRing can fail after writing part of a batch. Fence that
-			// line too so replay cannot duplicate its successful entries.
+		entries := append(w.unwritten, res.Ring...)
+		w.unwritten = nil
+		n := 0
+		err := w.withOwner(func() error {
+			// Even a partial append fences replay of the committed prefix.
 			w.ringDirty = true
-			return w.appendRing(wslive.RingDir(w.dir), res.Ring)
-		}); err != nil {
+			var err error
+			n, err = w.appendRing(wslive.RingDir(w.dir), entries)
+			return err
+		})
+		if err != nil {
+			// A refused owner leaves the whole tool suffix pending, just as
+			// MCP does. Never write it outside a later successful owner fence.
+			for _, entry := range entries[n:] {
+				if entry.Kind == wslive.RingTools {
+					w.unwritten = append(w.unwritten, entry)
+				}
+			}
+			const retryCap = 256
+			if dropped := len(w.unwritten) - retryCap; dropped > 0 {
+				w.unwritten = append([]wslive.RingEntry(nil), w.unwritten[dropped:]...)
+				fmt.Fprintf(w.log, "agent %s: ring retry dropped: %d\n", w.st.ReplyID(), dropped)
+			}
 			fmt.Fprintf(w.log, "agent %s: ring write: %v\n", w.st.ReplyID(), err)
-		} else {
-			ringAppended = true
 		}
+		ringAppended = n > 0
 	}
 	if !res.Changed && len(res.Ring) == 0 {
 		return false

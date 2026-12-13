@@ -43,10 +43,10 @@ func newRingStall(t *testing.T) *ringStall {
 	return s
 }
 
-func (s *ringStall) append(dir string, entries []wslive.RingEntry) error {
+func (s *ringStall) append(dir string, entries []wslive.RingEntry) (int, error) {
 	s.enterOnce.Do(func() { close(s.entered) })
 	<-s.release
-	return wslive.AppendRing(dir, entries)
+	return wslive.AppendRingN(dir, entries)
 }
 
 func (s *ringStall) open() { s.releaseOnce.Do(func() { close(s.release) }) }

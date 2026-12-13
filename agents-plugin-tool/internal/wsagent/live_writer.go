@@ -82,7 +82,7 @@ func newLiveWriter(dir, key, adapter string, now func() time.Time, log io.Writer
 	return &liveWriter{
 		dir: dir, st: st, now: now, log: log,
 		writeSnapshotFile: writeFileAtomic,
-		appendRing:        wslive.AppendRing,
+		appendRing:        wslive.AppendRingN,
 		observedSeeded:    folded,
 		outputRates:       wslive.NewOutputRateLog(dir),
 		observedLog:       wslive.NewObservedLog(dir),

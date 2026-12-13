@@ -104,7 +104,10 @@ func TestClaudePermissionDeniedResultAndSummaries(t *testing.T) {
 func TestPermissionDenialRunner(t *testing.T) {
 	t.Parallel()
 	var entries []wslive.RingEntry
-	c := &conv{r: &Runner{}, live: &liveWriter{dir: t.TempDir(), st: wslive.NewState("alpha-bravo-charlie"), now: time.Now, log: io.Discard, writeSnapshotFile: os.WriteFile, appendRing: func(_ string, es []wslive.RingEntry) error { entries = append(entries, es...); return nil }}}
+	c := &conv{r: &Runner{}, live: &liveWriter{dir: t.TempDir(), st: wslive.NewState("alpha-bravo-charlie"), now: time.Now, log: io.Discard, writeSnapshotFile: os.WriteFile, appendRing: func(_ string, es []wslive.RingEntry) (int, error) {
+		entries = append(entries, es...)
+		return len(es), nil
+	}}}
 	d := &wslive.PermissionDenial{Tool: "Bash", Command: "publish", ChildID: "child", ChildLabel: "worker"}
 	c.handle(Event{PermissionDenial: d})
 	if len(entries) != 1 || entries[0].Kind != wslive.RingPermissionDenied || !reflect.DeepEqual(entries[0].PermissionDenial, d) {
