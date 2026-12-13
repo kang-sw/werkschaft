@@ -201,7 +201,7 @@ func TestWhiteboardReferencedPageReadBound(t *testing.T) {
 	} {
 		const budget = 16384
 		reader := &referencedCountingReader{Reader: strings.NewReader(text)}
-		result, err := readBoardReferencedText(reader, "large.txt", 0, 0, budget)
+		result, err := readBoardReferencedText(reader, "large.txt", 0, 0, budget, boardReferencedMaxLines)
 		if err != nil || !result.Truncated {
 			t.Fatalf("first page: %+v %v", result, err)
 		}
@@ -216,7 +216,7 @@ func TestWhiteboardReferencedPageReadBound(t *testing.T) {
 	// Offset scans are permitted, but must not scan the unrelated suffix.
 	prefix := strings.Repeat("skip\n", 100)
 	reader := &referencedCountingReader{Reader: strings.NewReader(prefix + strings.Repeat("x", 8<<20))}
-	result, err := readBoardReferencedText(reader, "offset.txt", 100, 12345, 100)
+	result, err := readBoardReferencedText(reader, "offset.txt", 100, 12345, 100, boardReferencedMaxLines)
 	if err != nil || len(result.Content) != 100 || *result.NextByteOffset != 12445 || reader.bytes > len(prefix)+12345+100+4096 {
 		t.Fatalf("offset scan unbounded or cursor wrong: %+v read=%d err=%v", result, reader.bytes, err)
 	}
@@ -225,11 +225,11 @@ func TestWhiteboardReferencedPageReadBound(t *testing.T) {
 func TestWhiteboardReferencedValidatesOnlyConsumedText(t *testing.T) {
 	for _, tail := range []string{string([]byte{0xff}), "\x00"} {
 		text := strings.Repeat("a", 17000) + tail
-		first, err := readBoardReferencedText(strings.NewReader(text), "deferred.bin", 0, 0, 10)
+		first, err := readBoardReferencedText(strings.NewReader(text), "deferred.bin", 0, 0, 10, boardReferencedMaxLines)
 		if err != nil || first.Content != "aaaaaaaaaa" || !first.Truncated {
 			t.Fatalf("unconsumed tail prevented first page: %+v %v", first, err)
 		}
-		if _, err := readBoardReferencedText(strings.NewReader(text), "deferred.bin", 0, 17000, 10); err == nil || !strings.Contains(err.Error(), "deferred.bin is binary") {
+		if _, err := readBoardReferencedText(strings.NewReader(text), "deferred.bin", 0, 17000, 10, boardReferencedMaxLines); err == nil || !strings.Contains(err.Error(), "deferred.bin is binary") {
 			t.Fatalf("consumed binary tail accepted: %v", err)
 		}
 	}

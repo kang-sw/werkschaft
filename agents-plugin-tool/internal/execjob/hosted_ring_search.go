@@ -267,13 +267,22 @@ type contextLine struct {
 // truncated rather than blocking the cursor. Invalid UTF-8 decodes as
 // U+FFFD (InvalidUTF8 reports it); the raw bytes stay untouched in the ring.
 func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextLines, maxBytes int) SearchResult {
+	return j.SearchWithin(s, re, fromByte, contextLines, maxBytes, textreader.MaxReadLimit)
+}
+
+// SearchWithin is Search with ceiling (<= 0: textreader.MaxReadLimit) as the
+// upper clamp of maxBytes instead of textreader.MaxReadLimit.
+func (j *JobOutput) SearchWithin(s Stream, re *regexp.Regexp, fromByte int64, contextLines, maxBytes, ceiling int) SearchResult {
 	if !s.valid() || re == nil {
 		return SearchResult{}
 	}
 	if maxBytes <= 0 {
 		maxBytes = InlineBudget
 	}
-	maxBytes = min(maxBytes, textreader.MaxReadLimit)
+	if ceiling <= 0 {
+		ceiling = textreader.MaxReadLimit
+	}
+	maxBytes = min(maxBytes, ceiling)
 	contextLines = min(max(contextLines, 0), SearchMaxContextLines)
 	p := j.scanPlan(s)
 	plan := selectRun(p.runs, p.written, fromByte, false)

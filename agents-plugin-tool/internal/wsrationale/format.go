@@ -212,6 +212,14 @@ func JSON(res Result) any {
 
 func strPtr(s string) *string { return &s }
 
+// FormatJSON renders the whole format=json value without any byte budget or
+// record text cut. jsonResult holds only JSON-native fields, so encoding
+// cannot fail.
+func FormatJSON(res Result) string {
+	b, _ := json.Marshal(JSON(res))
+	return string(b)
+}
+
 // FormatTextBounded preserves complete records and the omission footer within
 // maxBytes. Budgets too small for the footer return a compact omission shell.
 func FormatTextBounded(res Result, maxBytes int) string {
@@ -234,7 +242,7 @@ func FormatTextBounded(res Result, maxBytes int) string {
 // A positive budget smaller than the summary object returns valid JSON null
 // or a numeric shell. A zero budget cannot contain any valid JSON value.
 func FormatJSONBounded(res Result, maxBytes int) string {
-	render := func(r Result) string { b, _ := json.Marshal(JSON(r)); return string(b) }
+	render := FormatJSON
 	needsClip := false
 	for _, th := range res.Threads {
 		for _, rec := range th.Records {

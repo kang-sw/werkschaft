@@ -148,6 +148,9 @@ type ConvReadRequest struct {
 	HasAfter       bool
 	ByteOffset     int
 	MaxBytes       int
+	// MaxBytesCeiling, when positive, replaces the index's 64 KiB upper clamp
+	// of MaxBytes (a ws/do inner read); zero keeps the default clamp.
+	MaxBytesCeiling int
 	// CallerCompanion refuses an unlisted (companion) session as not found.
 	CallerCompanion bool
 	// OmitToolOutput and OmitMailContent select the prose-first rendering
