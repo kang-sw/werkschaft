@@ -404,6 +404,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		// from its registration.
 		Harnesses:         agents.DashboardHarnesses(),
 		Agents:            agents,
+		ArchiveRuntime:    dashboardArchiveRuntime{Runner: agents, cron: cron},
 		Credentials:       credentials,
 		AccountSlots:      accountSlots,
 		SlotAuthPreflight: wsagent.SlotAuthPreflight,
@@ -530,6 +531,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		closeTracker()
 		fatal("dashboard", err)
 	}
+	bindArchiveRunner(agents, daemon, dir)
 	hashPhase.Log(logw, "dashboard", "executableHash")
 	// Open the store now, so the start's import of the legacy files (and a
 	// wait on a predecessor still releasing the ring) is not on a session's

@@ -79,9 +79,11 @@ func NewLeadMailbox(dir string) *LeadMailbox {
 	if env == nil {
 		env = []string{}
 	}
+	server := NewServerWithOptions(ServerOptions{Env: env})
+	server.live.daemonAdmission = true
 	return &LeadMailbox{
 		dir:     dir,
-		server:  NewServerWithOptions(ServerOptions{Env: env}),
+		server:  server,
 		wake:    wswake.Mailbox,
 		watches: map[*leadMailWatch]struct{}{},
 	}

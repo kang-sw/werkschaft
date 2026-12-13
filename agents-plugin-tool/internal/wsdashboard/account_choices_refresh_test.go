@@ -97,12 +97,11 @@ func waitEnteredHarness(t *testing.T, desc string, ch <-chan string) string {
 }
 
 func TestAccountBinaryRescanAndSelectRefreshSupportChoices(t *testing.T) {
-	f := startPageFixture(t)
 	sup := &fakeSupportChoicesHost{
 		entered: make(chan string, 4),
 		release: make(chan struct{}),
 	}
-	f.d.support = sup
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Support = sup })
 	f.d.accountRev.Store(0)
 
 	claudeStatus := HarnessBinaryStatus{BinaryPath: "", BinarySource: "not_found"}
@@ -210,7 +209,8 @@ func TestAccountBinaryRescanAndSelectRefreshSupportChoices(t *testing.T) {
 }
 
 func TestAccountSlotsAndHarnessAuthRefreshSupportChoices(t *testing.T) {
-	f := startPageFixture(t)
+	sup := &fakeSupportChoicesHost{entered: make(chan string, 8)}
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Support = sup })
 	f.d.accountSlots = wscred.NewAccountSlotRegistry(filepath.Join(f.d.dir, "auth", wscred.AccountSlotsFileName))
 	t.Cleanup(f.d.accountSlots.Close)
 	if runtime.GOOS != "windows" {
@@ -222,8 +222,6 @@ func TestAccountSlotsAndHarnessAuthRefreshSupportChoices(t *testing.T) {
 		t.Cleanup(func() { f.d.planUsage.close(context.Background()) })
 	}
 
-	sup := &fakeSupportChoicesHost{entered: make(chan string, 8)}
-	f.d.support = sup
 	if _, err := f.d.accountSlots.AddSlot(wscred.AccountSlot{
 		ID: "work", Harness: "codex", Label: "Work", ConfigDir: t.TempDir(),
 	}); err != nil {
@@ -308,7 +306,8 @@ func TestAccountSlotSignInSuccessRefreshesSupportChoices(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake login runs on unix")
 	}
-	f := startPageFixture(t)
+	sup := &fakeSupportChoicesHost{entered: make(chan string, 4)}
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Support = sup })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -316,9 +315,6 @@ func TestAccountSlotSignInSuccessRefreshesSupportChoices(t *testing.T) {
 	t.Cleanup(f.d.accountSlots.Close)
 	t.Cleanup(f.d.slotSignIn.stop)
 	f.d.openSystem = func(string) error { return nil }
-
-	sup := &fakeSupportChoicesHost{entered: make(chan string, 4)}
-	f.d.support = sup
 
 	script := writeFakeSlotLoginScript(t, `
 if [ -n "$CODEX_HOME" ]; then

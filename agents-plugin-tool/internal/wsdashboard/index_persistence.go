@@ -144,6 +144,11 @@ func (x *Index) rowLocked(id string, entry *indexEntry) wsmeta.SessionIndexEntry
 // persistIndex runs under the session lane, after releasing the index mutex.
 func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, seq uint64) {
 	if x.opts.SessionIndex == nil {
+		x.mu.Lock()
+		if entry := x.sessions[id]; entry != nil && x.registrationSequenceLocked(id) == seq && !x.readErrors[id] {
+			entry.observedStamp = stamp
+		}
+		x.mu.Unlock()
 		return
 	}
 	x.mu.Lock()
@@ -208,8 +213,7 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, se
 
 // refreshListed serializes both the freeze decision and its aged-stamp update
 // with point reads, so a newer lane update cannot be persisted with an old stamp.
-// revalidated indicates periodic deadline expiry (registrationListedRevalidate /
-// registrationListedEndedRevalidate), which must always force a disk reread
+// revalidated indicates live-row deadline expiry (registrationListedRevalidate), which must always force a disk reread
 // even when a listing stamp lags behind os.Stat.
 func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool, sweep *RefreshSweep, phases ...wsstate.StartupPhase) {
 	var phase wsstate.StartupPhase
@@ -237,12 +241,8 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 	}
 	x.mu.Unlock()
 	ownedLive := x.opts.OwnedLive != nil && reg.EndedAt == "" && x.opts.OwnedLive(reg.ReplyID)
-	if !ownedLive {
-		revalidate := registrationListedRevalidate
-		if reg.EndedAt != "" {
-			revalidate = registrationListedEndedRevalidate
-		}
-		if !validatedAt.IsZero() && x.opts.Now().Sub(validatedAt) >= revalidate {
+	if !ownedLive && reg.EndedAt == "" {
+		if !validatedAt.IsZero() && x.opts.Now().Sub(validatedAt) >= registrationListedRevalidate {
 			revalidated = true
 		}
 	} else if revalidated && (x.opts.SessionIndex == nil || observed.Identity == "" || observed == stamp) {
@@ -344,9 +344,6 @@ func (x *Index) applyReadStamped(id string, reg *Registration, full bool, stores
 }
 
 func (x *Index) readIndexStamp(id string) wsstate.DirStamp {
-	if x.opts.SessionIndex == nil {
-		return wsstate.DirStamp{}
-	}
 	info, err := wsstate.Stat(filepath.Join(x.opts.Dir, sessionsDirName, id))
 	if err != nil {
 		return wsstate.DirStamp{}

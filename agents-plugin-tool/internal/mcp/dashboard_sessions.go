@@ -25,7 +25,8 @@ import (
 // lead sessions this process serves in the machine session registry,
 // heartbeating them, and nudging the daemon after a store write. Every step
 // is best effort: a registry or nudge failure is a debug event, never a tool
-// error, and nothing here blocks a tool call on the network.
+// error. A session attachment makes one bounded admission request; later live
+// writes reuse that proof, while nudge I/O stays asynchronous.
 
 // Test seams.
 var (
@@ -88,6 +89,10 @@ type dashboardSession struct {
 	lastCall  time.Time
 	// reg is the registration last written; zero while not registered.
 	reg wsdashboard.Registration
+	// admission is shared with the live ring attachment. Either lifecycle can
+	// revoke it without taking the other owner's mutex. Never rearm an old proof.
+	admission    *atomic.Bool
+	admissionDir string
 	// hosted marks the session the dashboard daemon hosts
 	// (hostedSessionKey): the daemon registered it, so reg stays zero and
 	// this server never writes its row, yet the daemon serves its page.
@@ -118,11 +123,33 @@ type dashboardSession struct {
 	servedPort int
 }
 
+// revokeAdmission runs under the registration owner's mutex. The shared
+// atomic allows the ring owner to retire the same proof without lock inversion.
+func (sess *dashboardSession) revokeAdmission() {
+	if sess.admission != nil {
+		sess.admission.Store(false)
+	}
+}
+
+// registrationAdmission returns the current attachment proof without file I/O.
+// dir is the full session directory, matching the live owner's attachment path.
+func (s *Server) registrationAdmission(key, dir string) *atomic.Bool {
+	d := &s.dashboard
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sess := d.sessions[key]
+	if sess == nil || sess.idle || sess.reg.EndedAt != "" || sess.reg.ReplyID == "" || sess.admission == nil || !sess.admission.Load() || wsdashboard.SessionDir(sess.admissionDir, sess.reg.ReplyID) != dir {
+		return nil
+	}
+	return sess.admission
+}
+
 // beginUnregisterLocked clears the live registration state, marks removal
 // pending, and claims a sequence number for an unlocked unregister call. It
 // returns (0, false) when an unregister for the current disable generation is
 // already in flight. Caller must hold d.mu.
 func (sess *dashboardSession) beginUnregisterLocked() (uint64, bool) {
+	sess.revokeAdmission()
 	sess.reg = wsdashboard.Registration{}
 	sess.servedPort = 0
 	sess.unregisterPending = true
@@ -353,7 +380,7 @@ func (s *Server) dashboardReconnect() {
 					unregisterSeq = seq
 				}
 			} else {
-				if written, err := dashboardWriteRow(dir, sess, reg); err == nil && written {
+				if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err == nil && written {
 					s.queueDashboardNudge(sess)
 				}
 			}
@@ -439,7 +466,7 @@ retry:
 		return
 	}
 	sess.cancelUnregisterLocked()
-	if sess.reg.ReplyID != "" && !sess.idle {
+	if sess.reg.ReplyID != "" && !sess.idle && sess.admissionDir == dir && sess.admission != nil && sess.admission.Load() {
 		d.mu.Unlock()
 		return
 	}
@@ -490,7 +517,7 @@ retry:
 	reg.LastCallAt = dashboardStamp(sess.lastCall)
 	reg.HeartbeatAt = dashboardStamp(now)
 	reg.EndedAt = ""
-	if written, err := dashboardWriteRow(dir, sess, reg); err != nil {
+	if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
 		s.debugEvent("dashboard.register_failed", map[string]any{"error": err.Error()})
 		return
 	} else if !written {
@@ -508,7 +535,16 @@ retry:
 // process go). Then nothing is written and this server stops writing the
 // row for good. The read and the write are one step under the row's lock,
 // as the daemon's takeover is. The caller holds d.mu.
-func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Registration) (written bool, err error) {
+func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Registration, options ...sessionHotOptions) (written bool, err error) {
+	if sess.admission == nil || !sess.admission.Load() || sess.admissionDir != dir || sess.idle || sess.reg.ReplyID != reg.ReplyID || sess.reg.EndedAt != "" {
+		if err := ensureHotSession(context.Background(), dir, reg.ReplyID, options...); err != nil {
+			return false, err
+		}
+		sess.revokeAdmission()
+		sess.admission = new(atomic.Bool)
+		sess.admission.Store(true)
+		sess.admissionDir = dir
+	}
 	unlock, err := wsdashboard.LockRegistration(dir, reg.ReplyID)
 	if err != nil {
 		return false, err
@@ -516,6 +552,7 @@ func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Regis
 	defer unlock()
 	if row, err := wsdashboard.ReadRegistration(dir, reg.ReplyID); err == nil && row.Hosted {
 		sess.daemonRow = true
+		sess.revokeAdmission()
 		sess.reg = wsdashboard.Registration{}
 		sess.servedPort = 0
 		return false, nil
@@ -524,6 +561,9 @@ func dashboardWriteRow(dir string, sess *dashboardSession, reg wsdashboard.Regis
 		return false, err
 	}
 	sess.reg = reg
+	if reg.EndedAt != "" {
+		sess.revokeAdmission()
+	}
 	return true, nil
 }
 
@@ -632,6 +672,7 @@ func (s *Server) dashboardHeartbeat() {
 			continue
 		}
 		if now.Sub(sess.lastCall) >= dashboardIdleCutoff {
+			sess.revokeAdmission()
 			sess.idle = true
 			continue
 		}
@@ -646,7 +687,7 @@ func (s *Server) dashboardHeartbeat() {
 		reg := sess.reg
 		reg.LastCallAt = dashboardStamp(sess.lastCall)
 		reg.HeartbeatAt = dashboardStamp(now)
-		if _, err := dashboardWriteRow(dir, sess, reg); err != nil {
+		if _, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err != nil {
 			s.debugEvent("dashboard.heartbeat_failed", map[string]any{"error": err.Error()})
 		}
 	}
@@ -674,7 +715,8 @@ func (s *Server) dashboardEnd() {
 		reg := sess.reg
 		reg.LastCallAt = dashboardStamp(sess.lastCall)
 		reg.EndedAt = dashboardStamp(now)
-		if written, err := dashboardWriteRow(dir, sess, reg); err == nil && written {
+		if written, err := dashboardWriteRow(dir, sess, reg, sessionHotOptions{endpoint: s.endpoint, debug: s.debugEvent}); err == nil && written {
+			sess.revokeAdmission()
 			sess.idle = true
 		}
 	}

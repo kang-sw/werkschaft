@@ -730,6 +730,62 @@ var schema = []string{
 		kind TEXT NOT NULL,
 		body_json BLOB NOT NULL
 	)`,
+	// Type 2/4 recovery state, additive schema-1 (T0 DDL; T2 recovery).
+	// Never derive from session_index or add to keyedTables: old reimports
+	// must preserve catalog, intents and cold layout shadow.
+	`CREATE TABLE IF NOT EXISTS session_archive_catalog (
+  reply_id TEXT PRIMARY KEY,
+  location TEXT NOT NULL CHECK(location IN ('hot','pending-hot','archive','conflict','missing')),
+  bucket_date TEXT NOT NULL DEFAULT '',
+  archive_activity INTEGER NOT NULL DEFAULT 0,
+  date_source TEXT NOT NULL DEFAULT '',
+  archive_seq INTEGER NOT NULL DEFAULT 0,
+  expiry_class TEXT NOT NULL DEFAULT '',
+  expiry_basis_at INTEGER NOT NULL DEFAULT 0,
+  tier INTEGER NOT NULL DEFAULT 0,
+  group_id TEXT NOT NULL DEFAULT '',
+  promoted_at INTEGER NOT NULL DEFAULT 0,
+  unread_mail INTEGER NOT NULL DEFAULT 0,
+  open_asks INTEGER NOT NULL DEFAULT 0,
+  open_acks INTEGER NOT NULL DEFAULT 0,
+  row_json BLOB,
+  updated_at INTEGER NOT NULL DEFAULT 0
+)`,
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_page ON session_archive_catalog(bucket_date DESC, archive_activity DESC, reply_id ASC)`,
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_location ON session_archive_catalog(location)`,
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry ON session_archive_catalog(expiry_basis_at) WHERE expiry_class != ''`,
+	`CREATE INDEX IF NOT EXISTS session_archive_catalog_seq ON session_archive_catalog(archive_seq) WHERE archive_seq > 0`,
+	`CREATE TABLE IF NOT EXISTS session_archive_intents (
+  reply_id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  op TEXT NOT NULL CHECK(op IN ('archive','promote')),
+  src TEXT NOT NULL,
+  dst TEXT NOT NULL,
+  bucket_date TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+)`,
+	`CREATE TABLE IF NOT EXISTS session_layout_shadow (
+  scope TEXT NOT NULL,
+  reply_id TEXT NOT NULL,
+  starred INTEGER NOT NULL DEFAULT 0,
+  parent TEXT NOT NULL DEFAULT '',
+  prev_id TEXT NOT NULL DEFAULT '',
+  next_id TEXT NOT NULL DEFAULT '',
+  ordinal INTEGER NOT NULL DEFAULT -1,
+  in_order INTEGER NOT NULL DEFAULT 0,
+  scope_json BLOB,
+  revision INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(scope, reply_id)
+)`,
+	`CREATE INDEX IF NOT EXISTS session_layout_shadow_id ON session_layout_shadow(reply_id)`,
+	`CREATE TABLE IF NOT EXISTS session_archive_migration (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  phase TEXT NOT NULL DEFAULT 'classify' CHECK(phase IN ('classify','move','done')),
+  cursor TEXT NOT NULL DEFAULT '',
+  classified INTEGER NOT NULL DEFAULT 0,
+  complete INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

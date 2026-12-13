@@ -64,6 +64,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(MetaHostedDescendantPath, d.handleMetaHostedDescendant)
 	mux.HandleFunc(MetaUnregisterCheckPath, d.handleMetaUnregisterCheck)
 	mux.HandleFunc(MetaPrunePath, d.handleMetaPrune)
+	mux.HandleFunc(MetaSessionPromotePath, d.handleMetaSessionPromote)
 	mux.HandleFunc(accountPrefix, d.handleAccount)
 	mux.HandleFunc(voicePrefix, d.handleVoice)
 	mux.HandleFunc("/nudge", d.handleNudge)
@@ -421,6 +422,7 @@ func (d *Daemon) handleNudge(w http.ResponseWriter, r *http.Request) {
 	}
 	// Before the registration check: a mail sender need not be a
 	// registered session, and each woken wait rechecks its own target.
+	d.archive.notifyArchive(body.ReplyID)
 	d.invalidateInboxNames(body.ReplyID)
 	d.invalidateSnapshot(body.ReplyID)
 	if d.mailWake != nil {

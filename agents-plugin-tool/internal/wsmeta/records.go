@@ -245,9 +245,11 @@ func (s *Store) DeleteRecord(ctx context.Context, replyID string) error {
 	})
 }
 
-// Record reads one assembled record (tests and diagnostics; the daemon reads
-// every record once through Load).
+// Record lazily reads one assembled record, including archived records.
 func (s *Store) Record(ctx context.Context, replyID string) (AgentRecord, bool, error) {
+	if err := validReplyID(replyID); err != nil {
+		return AgentRecord{}, false, err
+	}
 	var rec AgentRecord
 	var found bool
 	err := s.read(ctx, func(q querier) error {
@@ -298,6 +300,12 @@ func (s *Store) Records(ctx context.Context) (map[string]AgentRecord, error) {
 }
 
 func loadRecords(ctx context.Context, q querier) (map[string]AgentRecord, error) {
+	return loadRecordsWhere(ctx, q, "")
+}
+
+const activeArchiveFilter = " WHERE reply_id NOT IN (SELECT reply_id FROM session_archive_catalog WHERE location = 'archive')"
+
+func loadRecordsWhere(ctx context.Context, q querier, filter string) (map[string]AgentRecord, error) {
 	type recordParts struct {
 		gen      string
 		snapshot []byte
@@ -305,7 +313,7 @@ func loadRecords(ctx context.Context, q querier) (map[string]AgentRecord, error)
 		cursors  map[string]uint64
 	}
 	parts := map[string]*recordParts{}
-	if err := each(ctx, q, `SELECT reply_id, session_gen, snapshot_json FROM agent_records ORDER BY reply_id`, func(row scanner) error {
+	if err := each(ctx, q, "SELECT reply_id, session_gen, snapshot_json FROM agent_records"+filter+" ORDER BY reply_id", func(row scanner) error {
 		var id string
 		p := &recordParts{cursors: map[string]uint64{}}
 		if err := row.Scan(&id, &p.gen, &p.snapshot); err != nil {
@@ -316,7 +324,7 @@ func loadRecords(ctx context.Context, q querier) (map[string]AgentRecord, error)
 	}); err != nil {
 		return nil, err
 	}
-	if err := each(ctx, q, `SELECT reply_id, patch_json FROM agent_record_deltas ORDER BY reply_id, seq`, func(row scanner) error {
+	if err := each(ctx, q, "SELECT reply_id, patch_json FROM agent_record_deltas"+filter+" ORDER BY reply_id, seq", func(row scanner) error {
 		var id string
 		var delta []byte
 		if err := row.Scan(&id, &delta); err != nil {
@@ -329,7 +337,7 @@ func loadRecords(ctx context.Context, q querier) (map[string]AgentRecord, error)
 	}); err != nil {
 		return nil, err
 	}
-	if err := each(ctx, q, `SELECT reply_id, holder_id, holder_seq FROM agent_holder_cursors ORDER BY reply_id, holder_id`, func(row scanner) error {
+	if err := each(ctx, q, "SELECT reply_id, holder_id, holder_seq FROM agent_holder_cursors"+filter+" ORDER BY reply_id, holder_id", func(row scanner) error {
 		var id, holder string
 		var seq int64
 		if err := row.Scan(&id, &holder, &seq); err != nil {
