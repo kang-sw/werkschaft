@@ -17,7 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-var doSpillNudge = regexp.MustCompile(`^return value \((\d+) bytes, (\d+) lines\) written to (\S+); read it with fs\.read/fs\.grep or a native file reader, or filter in JS before returning$`)
+var doSpillNudge = regexp.MustCompile(`^return value \((\d+) bytes, (\d+) lines\) written to (\S+); filter or slice in JS before returning, delegate the path to a subagent, or inspect selectively with fs\.grep/paged fs\.read \(avoid full-reading large raw dumps\)$`)
 
 // doSpillServer binds a scratchpad under the server's own cache root, so reads
 // of spilled files pass through the production fs cache guard.

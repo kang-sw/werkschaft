@@ -110,7 +110,7 @@ func spillReturn(val any, compact []byte, spill Spiller) (string, bool) {
 	if len(content) > 0 && content[len(content)-1] != '\n' {
 		lines++
 	}
-	return fmt.Sprintf("return value (%d bytes, %d lines) written to %s; read it with fs.read/fs.grep or a native file reader, or filter in JS before returning", len(content), lines, path), true
+	return fmt.Sprintf("return value (%d bytes, %d lines) written to %s; filter or slice in JS before returning, delegate the path to a subagent, or inspect selectively with fs.grep/paged fs.read (avoid full-reading large raw dumps)", len(content), lines, path), true
 }
 
 // FormatError retains the primary error, secondary cleanup failure and static
