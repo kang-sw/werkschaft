@@ -3,12 +3,17 @@ package execjob
 import "sort"
 
 // hydrateRead installs descriptors and fallback previews once, outside the
-// payload planner. Store I/O always runs without the ring mutex.
+// payload planner. Store I/O always runs without the ring mutex. Every
+// explicit non-resident read (window and scan plans) passes here, so it also
+// issues the throttled cold access-time touch.
 func (j *JobOutput) hydrateRead() {
 	r := j.rings
 	r.mu.Lock()
 	r.sweepLocked()
 	needed := !j.hydrated && !j.released
+	if !needed {
+		r.touchColdLocked(j)
+	}
 	id := j.id
 	r.mu.Unlock()
 	if !needed {
@@ -23,6 +28,11 @@ func (j *JobOutput) hydrateRead() {
 	if j.hydrated || j.released {
 		return
 	}
+	// A rehydration replaces the previous fallback preview rather than
+	// leaking its charged bytes.
+	if old := j.previewChunk; old != nil {
+		r.evictChunkLocked(old)
+	}
 	r.installMetasLocked(j, h.Metas, false)
 	c := &outChunk{job: j, preview: true}
 	for s, b := range h.Previews {
@@ -36,7 +46,10 @@ func (j *JobOutput) hydrateRead() {
 		r.touch(c)
 	}
 	j.hydrated = true
+	// Recharge the descriptor estimate for the rebuilt rings.
+	r.unlinkJobLocked(j)
 	r.touchJobLocked(j)
+	r.touchColdLocked(j)
 }
 
 type windowChunk struct {

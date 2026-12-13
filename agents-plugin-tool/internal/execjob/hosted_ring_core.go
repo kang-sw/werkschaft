@@ -117,6 +117,7 @@ type JobOutput struct {
 	previewEnd                     [streamCount]int64
 	previewChunk                   *outChunk
 	released                       bool
+	coldTouchNext                  int64 // unix millis before which reads do not re-touch cold access time
 }
 
 func (r *OutputRings) Used() int64 { r.mu.Lock(); defer r.mu.Unlock(); r.sweepLocked(); return r.used }
@@ -166,7 +167,15 @@ func (r *OutputRings) sweepLocked() {
 	}
 	cutoff := r.opts.Now().Add(-r.opts.IdleTTL).UnixMilli()
 	for r.back != nil && r.back.at < cutoff {
-		r.evictNodeLocked(r.back)
+		n := r.back
+		// Idle TTL never drops the only copy: without a healthy cold store an
+		// uncommitted payload is refreshed and left to capacity eviction alone.
+		// linkFront stamps the current time, so the loop terminates.
+		if c := n.chunk; n.job == nil && c != nil && !c.preview && c.cold != coldCommitted && !r.healthyLocked() {
+			r.linkFront(n)
+			continue
+		}
+		r.evictNodeLocked(n)
 	}
 }
 func (r *OutputRings) Sweep() { r.mu.Lock(); defer r.mu.Unlock(); r.sweepLocked() }
@@ -213,6 +222,7 @@ func (r *OutputRings) evictChunkLocked(c *outChunk) {
 	if c.preview {
 		j.preview = [streamCount][]byte{}
 		j.previewChunk = nil
+		r.dehydrateLocked(j)
 		return
 	}
 	if c.cold == coldCommitted {
@@ -226,6 +236,16 @@ func (r *OutputRings) evictChunkLocked(c *outChunk) {
 		j.head[c.index] = nil
 	} else {
 		j.roll[c.index] = nil
+	}
+	r.dehydrateLocked(j)
+}
+
+// dehydrateLocked makes a terminal job that lost non-durable bytes (a preview
+// or an uncommitted chunk) re-hydratable: the next non-resident read reloads
+// committed descriptors and the exec-jobs.db previews via hydrateRead.
+func (r *OutputRings) dehydrateLocked(j *JobOutput) {
+	if j.terminal && !j.released {
+		j.hydrated = false
 	}
 }
 func (r *OutputRings) dropLocked(c *outChunk) {
@@ -274,6 +294,15 @@ func (r *OutputRings) chunkLocked(j *JobOutput) *outChunk {
 	} else {
 		if j.roll == nil {
 			j.roll = make([]*outChunk, r.opts.TailChunks)
+		}
+		// Evicted non-durable cells leave nil holes. Trimming both ends keeps
+		// the last-cell slot lookup exact and the tail budget undiminished.
+		for j.rollCount > 0 && j.roll[(j.rollHead+j.rollCount-1)%len(j.roll)] == nil {
+			j.rollCount--
+		}
+		for j.rollCount > 0 && j.roll[j.rollHead] == nil {
+			j.rollHead = (j.rollHead + 1) % len(j.roll)
+			j.rollCount--
 		}
 		if j.rollCount == len(j.roll) {
 			old := j.roll[j.rollHead]

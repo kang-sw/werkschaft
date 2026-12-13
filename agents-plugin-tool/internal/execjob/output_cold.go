@@ -28,6 +28,10 @@ const (
 	coldDiskLowWater = coldDiskBytes / 10 * 9 // reclaim target
 	hostedHistoryTTL = 14 * 24 * time.Hour    // finished-job and cold-output age limit
 
+	// coldTouchInterval throttles explicit non-resident reads refreshing a
+	// job's last_access_at (TouchJobs) to once per job per interval.
+	coldTouchInterval = 10 * time.Minute
+
 	// searchLineFragment bounds the bytes one streaming search holds for a
 	// single line; a longer line is matched as consecutive fragments under
 	// the same absolute line number.

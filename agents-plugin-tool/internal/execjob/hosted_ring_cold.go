@@ -58,9 +58,11 @@ func (r *OutputRings) installMetasLocked(j *JobOutput, metas []ChunkMeta, prune 
 		for _, m := range merged {
 			metas = append(metas, m)
 		}
-		j.head, j.roll = nil, nil
-		j.rollHead, j.rollCount = 0, 0
 	}
+	// Always rebuild from scratch: cells emptied by eviction would otherwise
+	// keep a stale rollCount on rehydration.
+	j.head, j.roll = nil, nil
+	j.rollHead, j.rollCount = 0, 0
 	sort.Slice(metas, func(a, b int) bool { return metas[a].Start < metas[b].Start })
 	var rolling []ChunkMeta
 	for _, m := range metas {
@@ -192,6 +194,31 @@ func (r *OutputRings) touchJobLocked(j *JobOutput) {
 	r.linkFront(&j.node)
 	j.node.job = j
 }
+
+// touchColdLocked refreshes a job's exec-output.db access time on explicit
+// non-resident reads, at most once per coldTouchInterval per job. The store
+// call is queued on the writer goroutine and never runs under r.mu.
+func (r *OutputRings) touchColdLocked(j *JobOutput) {
+	if j.released || !r.healthyLocked() {
+		return
+	}
+	now := r.opts.Now().UnixMilli()
+	if now < j.coldTouchNext {
+		return
+	}
+	committed := false
+	j.eachChunkLocked(func(c *outChunk) {
+		if c.cold == coldCommitted {
+			committed = true
+		}
+	})
+	if !committed {
+		return
+	}
+	j.coldTouchNext = now + coldTouchInterval.Milliseconds()
+	id := j.id
+	r.coldOpLocked(func(s ColdOutputStore) error { return s.TouchJobs([]string{id}, now) })
+}
 func (r *OutputRings) evictNodeLocked(n *lruNode) {
 	if n.job == nil {
 		r.evictChunkLocked(n.chunk)
@@ -241,6 +268,10 @@ func (r *OutputRings) applyGCLocked(result ColdGCResult) {
 			c.cold = coldNone
 			r.evictChunkLocked(c)
 		})
+		if key == nil {
+			// A dropped terminal job falls back to exec-jobs.db previews.
+			r.dehydrateLocked(j)
+		}
 	}
 	for _, id := range result.DroppedJobs {
 		if j := r.jobs[id]; j != nil {

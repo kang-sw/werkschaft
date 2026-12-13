@@ -162,8 +162,21 @@ func TestOutputRingsIdleClockAndReopen(t *testing.T) {
 	}
 	now = now.Add(time.Millisecond)
 	r.Sweep()
+	// Without a cold store the payload is the only copy: idle TTL refreshes
+	// it, and only capacity eviction may drop it.
+	r.mu.Lock()
+	kept := j.open == c && j.head[0] == c && c.node.at == now.UnixMilli()
+	r.mu.Unlock()
+	if r.Used() != 4 || !kept {
+		t.Fatal("idle TTL dropped the only copy")
+	}
+	r.mu.Lock()
+	r.opts.RAMBytes = 1
+	r.enforceLocked()
+	r.opts.RAMBytes = -1
+	r.mu.Unlock()
 	if r.Used() != 0 || j.open != nil || j.head[0] != nil {
-		t.Fatal("expired open chunk survived")
+		t.Fatal("capacity-evicted open chunk survived")
 	}
 	r.Append(j, StreamStdout, []byte("ef"))
 	if got := j.TailResident(StreamStdout, 100); string(got.Data) != "ef" || got.Start != 4 {

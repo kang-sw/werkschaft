@@ -182,6 +182,15 @@ func (r *OutputRings) snapshotLocked(c *outChunk) {
 		r.enforceLocked()
 	}})
 }
+
+// Degrade disables cold writes for the process lifetime after an I/O error
+// observed outside the writer, e.g. unreadable descriptors at resume, where
+// replay could otherwise upsert front-holed chunks over committed ones.
+func (r *OutputRings) Degrade(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.degradeLocked(err)
+}
 func (r *OutputRings) degradeLocked(err error) {
 	if err == nil || r.degraded {
 		return
@@ -217,8 +226,23 @@ func (r *OutputRings) ScheduleGC(policy ColdGCPolicy) {
 	}
 	var result ColdGCResult
 	r.writer.enqueue(&spillOp{run: func(s ColdOutputStore) error {
+		// A job admitted after the caller's snapshot is still running when
+		// this queued pass executes: protect every non-terminal ring job in a
+		// copy of the snapshot. The store call runs after r.mu is released.
+		pass := policy
+		pass.Running = make(map[string]struct{}, len(policy.Running))
+		for id := range policy.Running {
+			pass.Running[id] = struct{}{}
+		}
+		r.mu.Lock()
+		for id, j := range r.jobs {
+			if !j.terminal {
+				pass.Running[id] = struct{}{}
+			}
+		}
+		r.mu.Unlock()
 		var err error
-		result, err = s.GC(policy)
+		result, err = s.GC(pass)
 		return err
 	}, done: func(err error) {
 		r.mu.Lock()
@@ -233,7 +257,9 @@ func (r *OutputRings) GCNow(policy ColdGCPolicy) (ColdGCResult, error) {
 	if r.opts.Cold == nil {
 		return ColdGCResult{}, nil
 	}
-	// Startup-only: no admitted jobs or concurrent writer operations.
+	// Startup-only, before admissions. Resume may already have queued
+	// DeleteChunk ops that run concurrently on the writer; the store
+	// serializes them behind its own mutex.
 	result, err := r.opts.Cold.GC(policy)
 	r.mu.Lock()
 	defer r.mu.Unlock()

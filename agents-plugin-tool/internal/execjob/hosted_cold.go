@@ -3,6 +3,7 @@ package execjob
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -42,18 +43,22 @@ func (h *Hosted) resumeOutput(row HostedJobRow) *JobOutput {
 	if s := h.opts.ColdStore; s != nil {
 		var err error
 		metas, err = s.ChunkMetas(row.ID)
-		if err == nil && len(metas) > 0 {
+		if err != nil {
+			// Without descriptors, holder replay would rebuild front-holed
+			// chunks whose upserts replace committed ones: stop cold writes
+			// before ResumeJob can queue any.
+			h.rings.Degrade(fmt.Errorf("resume cold output %s: %w", row.ID, err))
+		} else if len(metas) > 0 {
 			m := metas[len(metas)-1]
 			if m.End[0] < m.Start+h.rings.opts.ChunkBytes {
+				// A missing or unreadable final partial stays a reported hole.
 				chunk, ok, loadErr := s.LoadChunk(m.ChunkKey)
-				err = loadErr
-				if ok && err == nil {
+				if loadErr != nil {
+					h.logf("resume cold output %s: %v", row.ID, loadErr)
+				} else if ok {
 					last = &chunk
 				}
 			}
-		}
-		if err != nil {
-			h.logf("resume cold output %s: %v", row.ID, err)
 		}
 	}
 	// Without cold data the holder replay establishes totals, as before.

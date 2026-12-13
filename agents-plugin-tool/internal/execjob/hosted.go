@@ -837,6 +837,10 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 			// Late replay output is sequenced immediately; the active pending
 			// set stays bounded by HostedMaxJobs and no global wake is sent.
 			h.hudTouchLocked(j)
+			// The late bytes reopened the sealed chunk: re-seal so it is
+			// re-snapshotted and the ring's terminal state is restored
+			// (lock order h.mu -> rings.mu).
+			h.rings.Seal(j.out)
 		}
 		h.mu.Unlock()
 		h.rings.WaitSpillRoom()
