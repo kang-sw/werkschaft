@@ -591,7 +591,7 @@ func (b *supervisorBatch) alert(job supervisorAlertJob) {
 	r.deliverSupervisorAlert(*job.snap.rec.Parent, supervisorAlertText(job.snap.rec, now.Sub(time.UnixMilli(job.turn)), verdict.Evidence))
 }
 
-// superviseSnapshot copies the worker's record and open tool gap in its loop
+// superviseSnapshot copies the worker's record and in-flight tool calls in its loop
 // under inputMu -> mu; false when the turn it was gated for has settled.
 func (c *conv) superviseSnapshot(turn int64) (supervisorSnapshot, bool) {
 	var snap supervisorSnapshot
@@ -880,8 +880,8 @@ func (r *Runner) supervisorPrompt(ctx context.Context, snap supervisorSnapshot) 
 		}
 	}
 	if snap.gap != nil && snap.gap.Calls > 0 {
-		b.WriteString("\n## Tool calls since the last timeline entry\n")
-		writeSupervisorTools(&b, *snap.gap, "")
+		b.WriteString("\n## Running tool calls\n")
+		writeSupervisorTools(&b, *snap.gap, "", true)
 	}
 	if latestMail != nil {
 		fmt.Fprintf(&b, "\n## Latest mail\n%s %s: %s\n", latestMail.Direction, latestMail.Peer, clipRunes(oneLine(latestMail.Title), supervisorArgsCap))
@@ -890,7 +890,7 @@ func (r *Runner) supervisorPrompt(ctx context.Context, snap supervisorSnapshot) 
 }
 
 // writeSupervisorTimeline writes the turn's ring entries with offsets from
-// the turn start; the latest mail is rendered after the open tool gap.
+// the turn start; the latest mail is rendered after the running tool calls.
 func writeSupervisorTimeline(b *strings.Builder, ring []wslive.RingRecord, start time.Time) {
 	wrote := false
 	for i := range ring {
@@ -906,7 +906,7 @@ func writeSupervisorTimeline(b *strings.Builder, ring []wslive.RingRecord, start
 		switch e.Kind {
 		case wslive.RingTools:
 			if e.Tools != nil {
-				writeSupervisorTools(b, *e.Tools, at)
+				writeSupervisorTools(b, *e.Tools, at, false)
 			}
 		case wslive.RingMail:
 			fmt.Fprintf(b, "[%s] mail %s %s: %s\n", at, e.Direction, e.Peer, clipRunes(oneLine(e.Title), supervisorArgsCap))
@@ -919,23 +919,35 @@ func writeSupervisorTimeline(b *strings.Builder, ring []wslive.RingRecord, start
 }
 
 // writeSupervisorTools writes a tool summary's batches: each call's name,
-// argument preview, and failure, with the batch's duration.
-func writeSupervisorTools(b *strings.Builder, s wslive.ToolSummary, at string) {
+// argument preview, and status. Only completed batches carry a duration.
+func writeSupervisorTools(b *strings.Builder, s wslive.ToolSummary, at string, running bool) {
 	prefix := ""
 	if at != "" {
 		prefix = "[" + at + "] "
 	}
 	if len(s.Batches) == 0 {
+		if running {
+			fmt.Fprintf(b, "%stools: %d calls [running]\n", prefix, s.Calls)
+			return
+		}
 		fmt.Fprintf(b, "%stools: %d calls, %d failed, %s\n", prefix, s.Calls, s.Failed, time.Duration(s.DurationMs)*time.Millisecond)
 		return
 	}
 	for _, batch := range s.Batches {
 		dur := (time.Duration(batch.DurationMs) * time.Millisecond).Round(time.Second)
 		if len(batch.CallArgs) == 0 {
+			if running {
+				fmt.Fprintf(b, "%s%s (%d calls) [running]\n", prefix, strings.Join(batch.Names, ", "), batch.Calls)
+				continue
+			}
 			fmt.Fprintf(b, "%s%s (%d calls, %d failed, %s)\n", prefix, strings.Join(batch.Names, ", "), batch.Calls, batch.Failed, dur)
 			continue
 		}
 		for _, call := range batch.CallArgs {
+			if running {
+				fmt.Fprintf(b, "%s%s %s [running]\n", prefix, call.Name, clipRunes(oneLine(call.ArgsPreview), supervisorArgsCap))
+				continue
+			}
 			status := "ok"
 			if call.Failed {
 				status = "failed"

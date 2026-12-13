@@ -722,7 +722,7 @@ func TestSupervisorPromptReadsOnlyPinnedRing(t *testing.T) {
 
 	unpinned := prompt()
 	for _, want := range []string{"## Initial brief\nimplement the thing", "## Latest instruction\nalso fix the test",
-		"## Working tree (git diff --stat)\n" + strings.TrimSpace(supDiffStat), "## Tool calls since the last timeline entry\nBash go test -run X ./... [ok"} {
+		"## Working tree (git diff --stat)\n" + strings.TrimSpace(supDiffStat), "## Running tool calls\nBash go test -run X ./... [running"} {
 		if !strings.Contains(unpinned, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, unpinned)
 		}
