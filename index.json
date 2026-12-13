@@ -389,6 +389,9 @@
     "261213-feat-frontend-single-scheduler-and-static-contract-gate": {
       "registered_at": "2026-12-13T02:34:26Z"
     },
+    "261213-feat-frontend-visibility-lifecycle-and-companion-decoupling": {
+      "registered_at": "2026-12-13T02:34:45Z"
+    },
     "261213-feat-holder-daemon-lock-scope-and-socket-split": {
       "registered_at": "2026-12-13T02:33:27Z"
     },
