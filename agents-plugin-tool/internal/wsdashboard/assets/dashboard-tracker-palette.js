@@ -185,7 +185,7 @@
     var topic = boardQ("section.topic[data-topic]").filter(function (n) { return n.getAttribute("data-topic") === row.topic; })[0];
     if (!topic) return;
     if (topic.hasAttribute("data-wb-virtual") && window.WsBoardAnchor && window.WsBoardAnchor.hydrate) {
-      window.WsBoardAnchor.hydrate(topic, { immediate: true });
+      window.WsBoardAnchor.hydrate(topic, { immediate: true, manual: true });
     }
     var target = row.id ? $("item-" + row.id) : topic;
     var historyId = row.kind === "board-entry" ? row.entry : (!target && row.id ? "item-" + row.id : "");
@@ -203,7 +203,7 @@
       var owner = boardQ("section.topic[data-topic]").filter(function (n) { return n.getAttribute("data-topic") === row.topic; })[0];
       if (!owner) return;
       if (owner.hasAttribute("data-wb-virtual") && window.WsBoardAnchor && window.WsBoardAnchor.hydrate) {
-        window.WsBoardAnchor.hydrate(owner, { immediate: true });
+        window.WsBoardAnchor.hydrate(owner, { immediate: true, manual: true });
       }
       var prepared = false;
       var entry = window.wbHistory && window.wbHistory.loadTarget(owner, historyId, function () {

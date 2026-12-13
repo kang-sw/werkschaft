@@ -1,0 +1,88 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const {makeEl, makeTopic, loadVirtualWorld} = require('./board-virtualize.test.cjs');
+function world(nodes) {
+  const w = loadVirtualWorld(nodes, true);
+  w.ctx.virtualIsNearNode = () => false;
+  return w;
+}
+test('scalar collapse preserves kept asks and exact sibling order; palette drains all transitions', () => {
+  const sec = makeTopic('scalar', {withAsk:true});
+  sec.appendChild(makeEl('div', {id:'tail'}));
+  const {ctx} = world([sec]);
+  const ask = sec.children[2], oldBody = sec.children[1];
+  assert.equal(ctx.virtualCollapse(sec), true);
+  const rec = ctx.virtualStore.get('scalar');
+  assert.equal(rec.children, null); assert.equal(rec.stashed, null);
+  assert.equal(rec.ids.tail, true);
+  assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
+  ctx.virtualBeginSearch();
+  assert.equal(ctx.wsResidencyLedger.hasReason('palette'), true);
+  const roots = ctx.virtualSearchRoots('scalar');
+  assert.equal(roots.length, 2);
+  assert.ok(ctx.wsResidencyLedger.snapshot().detachedNodes.total > 0);
+  ctx.virtualEndSearch();
+  assert.equal(ctx.virtualSearchParsed.size, 0);
+  assert.equal(ctx.wsResidencyLedger.hasReason('palette'), false);
+  assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
+  assert.equal(ctx.virtualHydrateForTarget('tail'), true);
+  assert.equal(sec.children[2], ask);
+  assert.equal(sec.children[3].id, 'tail');
+  assert.notEqual(sec.children[1], oldBody);
+  assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
+});
+test('byte eviction preserves scalar recovery and stale installs never win', () => {
+  const sec = makeTopic('cold');
+  const {ctx} = world([sec]);
+  ctx.virtualCollapse(sec, null, {preScrollTop:91});
+  const gen = ctx.BoardViewport.generation();
+  assert.equal(ctx.virtualInstallStub('cold', makeTopic('cold'), {generation:gen+1}), false);
+  assert.equal(ctx.virtualInstallStub('cold', makeTopic('cold'), {revision:'wrong'}), false);
+  ctx.wsResidencyLedger.configure({cacheBytes:1});
+  // A subsequent cache admission forces aggregate trimming.
+  ctx.boardBodyCache.set('pressure', {html:'force trim'});
+  assert.equal(ctx.virtualStore.has('cold'), false);
+  assert.equal(ctx.virtualEvictedMeta.get('cold').scrollTop, 91);
+  let demand;
+  ctx.boardStubWant = (s, opts) => {demand = opts;};
+  assert.equal(ctx.virtualHydrate(sec, {manual:true}), false);
+  assert.equal(demand.manual, true);
+});
+test('stale cached revision falls back to demand; selection protects an interaction island', () => {
+  const sec = makeTopic('edit');
+  const {ctx} = world([sec]);
+  ctx.virtualCollapse(sec);
+  sec.setAttribute('data-th','v2');
+  let wanted = 0;
+  ctx.boardStubWant = () => {wanted++;};
+  assert.equal(ctx.virtualHydrate(sec), false); assert.equal(wanted,1);
+  ctx.virtualInstallStub('edit', makeTopic('edit', {rev:'v2'}));
+  ctx.virtualHydrate(sec);
+  const selected = sec.children[1];
+  ctx.getSelection = () => ({isCollapsed:false,anchorNode:selected,focusNode:selected});
+  let evictions = 0; ctx.wbHistory.evictOffscreen = () => {evictions++;};
+  ctx.virtualBatchCollapse([sec]);
+  assert.equal(sec.hasAttribute('data-wb-virtual'), false);
+  assert.equal(evictions,1);
+  assert.equal(ctx.wsResidencyLedger.hasLease('topic:edit','selection'),true);
+  ctx.getSelection = () => null;
+  ctx.virtualBatchCollapse([sec]);
+  assert.equal(ctx.wsResidencyLedger.hasLease('topic:edit','selection'),false);
+  ctx.virtualReset();
+  assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total,0);
+});
+test('question state consumes scalar metadata without retaining DOM', () => {
+  const {ctx,board} = world([]);
+  ctx.wsT = k => k;
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../assets/dashboard-wbupdate-state.js'),'utf8'),ctx);
+  const card = makeEl('div', {class:'card policy sent-held','data-id':'42'});
+  const meta = ctx.wbUpdateExtractScalarMeta([card]);
+  assert.equal(meta.open['42'].__wbScalar,true);
+  ctx.virtualStore.set('q',{wbUpdateMeta:meta});
+  const state = ctx.readBoardQuestionState('42');
+  assert.equal(state.state,'sent'); assert.equal(state.cls,'policy');
+  assert.equal(JSON.stringify(meta).includes('nodeType'),false);
+});
