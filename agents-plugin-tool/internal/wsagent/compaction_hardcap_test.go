@@ -189,10 +189,13 @@ func TestHardCapNoShrinkLatchIsBoundedAndResets(t *testing.T) {
 func TestHardCapStage2IgnoresQueuedPreSteerBoundaries(t *testing.T) {
 	t.Parallel()
 	h := compactionHarness(t)
+	setCompactionTestHardThreshold(t, h, "250k")
 	id, _ := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() {
-		c.compactHard = wsconfig.Threshold{Tokens: 250_000}
+		// Other parallel fixtures notify this same process-wide generation.
+		// Reloading must retain this fixture's configured threshold.
+		NotifyCompactionConfigChanged()
 		// Trigger Stage 1 steer without any subsequent model step yet.
 		c.handle(hardUsage(265_000, 1_000_000))
 		if !c.compactHardSteered || c.compactHardStepPending {
@@ -349,4 +352,14 @@ func TestHardCapNoShrinkSurvivesExternalRotation(t *testing.T) {
 			t.Errorf("after 2nd no-shrink sample: noShrink=%d handled=%v turnRot=%d", c.compactNoShrink, c.compactHardHandled, c.compactTurnRotations)
 		}
 	})
+}
+
+// Persist fixture thresholds so unrelated config notifications cannot replace
+// an in-memory override with the catalog default during parallel tests.
+func setCompactionTestHardThreshold(t *testing.T, h *leadHarness, threshold string) {
+	t.Helper()
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set("compaction.lead_hard."+BackendClaude, threshold, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
 }

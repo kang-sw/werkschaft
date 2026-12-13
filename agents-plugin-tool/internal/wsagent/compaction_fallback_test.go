@@ -327,10 +327,13 @@ func TestNativeFallbackThreeBoundariesReinduceStage1Once(t *testing.T) {
 func TestNativeFallbackForcedAtCeilingRotatesDirectly(t *testing.T) {
 	t.Parallel()
 	h := compactionHarness(t)
+	setCompactionTestHardThreshold(t, h, "250k")
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() {
-		c.compactHard = wsconfig.Threshold{Tokens: 250_000}
+		// Other parallel fixtures notify this same process-wide generation.
+		// Reloading must retain this fixture's configured threshold.
+		NotifyCompactionConfigChanged()
 		c.handle(hardUsage(300_000, 1_000_000))
 	})
 	bt := newBatchTracker("t")
