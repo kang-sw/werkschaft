@@ -133,8 +133,8 @@ async function measureStream(frame, mode) {
         timeText: wbTime ? wbTime.textContent.trim() : '',
         timeW: timeR ? Math.round(timeR.width * 100) / 100 : 0,
         timeInsideTopic: !!(timeR && timeR.top >= topR.top - 0.5 && timeR.bottom <= topR.bottom + 0.5 && timeR.right <= topR.right + 0.5 && timeR.left >= topR.left - 0.5),
+        mentionOnRowOneClearsTime: !!(timeR && menR && menR.top < timeR.bottom - 1 && menR.right <= timeR.left - 2),
         mentionClearsTime: !!(timeR && menR && (menR.right <= timeR.left - 2 || menR.top >= timeR.bottom - 1)),
-        mentionAlignedRightWhenWrapped: !(timeR && menR && menR.top >= timeR.bottom - 1) || Math.abs(menR.right - timeR.right) <= 1.5,
         hasOriginPill: !!wbArticle.querySelector('.src.wb'),
       },
       compaction: {
@@ -190,7 +190,9 @@ function assertMetrics(m, isCompact) {
   assert(m.wb.topicRightOverflow <= 0.5, `${m.mode}: WB card right edge clips outside column (${m.wb.topicRightOverflow}px)`);
   assert.equal(m.wb.timeInsideTopic, true, `${m.mode}: WB timestamp must sit inside card chrome`);
   assert.equal(m.wb.mentionClearsTime, true, `${m.mode}: WB @ mention button overlaps timestamp`);
-  assert.equal(m.wb.mentionAlignedRightWhenWrapped, true, `${m.mode}: wrapped WB @ mention button must align to right edge under timestamp`);
+  if (!isCompact) {
+    assert.equal(m.wb.mentionOnRowOneClearsTime, true, `${m.mode}: single-row WB @ mention button must sit inline left of timestamp`);
+  }
   assert.equal(m.wb.hasOriginPill, false, `${m.mode}: WB card must not render .src.wb origin pill`);
 
   // Whisper-quiet compaction divider
@@ -311,6 +313,25 @@ function assertMetrics(m, isCompact) {
       await frame.locator('.au-win').waitFor({state:'visible'});
       assert.equal(await frame.locator('.au-win .au-panel [data-au-group-call]').count(), 0);
       assert((await frame.locator('.au-win').textContent()).includes('ws/do'));
+
+      // Verify running ws/do heads and running nested children stay full opacity (1) at rest.
+      const runOpacity = await frame.evaluate(() => {
+        const doHead = document.querySelector('#r-entries .au-do-head[data-sumi="wsdo"]');
+        const childRow = document.querySelector('#r-entries li.au-do-child > .au-call-details > summary.au-row');
+        doHead.classList.add('au-run');
+        childRow.classList.remove('au-done');
+        childRow.classList.add('au-run');
+        const res = {
+          doHead: parseFloat(getComputedStyle(doHead).opacity),
+          childRow: parseFloat(getComputedStyle(childRow).opacity),
+        };
+        doHead.classList.remove('au-run');
+        childRow.classList.remove('au-run');
+        childRow.classList.add('au-done');
+        return res;
+      });
+      assert.equal(runOpacity.doHead, 1, `desktop: running ws/do head opacity expected 1, got ${runOpacity.doHead}`);
+      assert.equal(runOpacity.childRow, 1, `desktop: running child row opacity expected 1, got ${runOpacity.childRow}`);
       await ctx.close();
     }
 
@@ -363,6 +384,25 @@ function assertMetrics(m, isCompact) {
         await page.waitForTimeout(100);
         await page.screenshot({ path: path.join(shotsDir, 'live-compact-360-bottom.png') });
       }
+      // Deterministic wrapped WB header case: force 2nd-row wrap on 360px compact and assert @ wraps below timestamp and aligns flush right under it.
+      const wrappedWb = await cframe.evaluate(() => {
+        const convo = document.getElementById('convo');
+        const wbTopic = document.querySelector('#r-entries article.wbeffects.wbupdate .wbupdate-topic');
+        const title = wbTopic.querySelector('.wbupdate-bar b');
+        const key = wbTopic.querySelector('.wbupdate-key');
+        title.textContent = 'Chat Panel Sumi Rework Extended Topic Title';
+        if (key) key.textContent = '261213-feat-chat-panel-per-call-ring-and-chronological-stream';
+        const timeR = wbTopic.querySelector('.wbupdate-head time').getBoundingClientRect();
+        const menR = wbTopic.querySelector('.wbupdate-mention').getBoundingClientRect();
+        return {
+          wrappedBelowTime: menR.top >= timeR.bottom - 1,
+          rightDelta: Math.round(Math.abs(menR.right - timeR.right) * 100) / 100,
+          overflowX: Math.round((convo.scrollWidth - convo.clientWidth) * 100) / 100,
+        };
+      });
+      assert.equal(wrappedWb.wrappedBelowTime, true, `compact-360: long WB header did not wrap @ below timestamp: ${JSON.stringify(wrappedWb)}`);
+      assert(wrappedWb.rightDelta <= 1.5, `compact-360: wrapped WB @ right edge misaligned from timestamp by ${wrappedWb.rightDelta}px`);
+      assert(wrappedWb.overflowX <= 1, `compact-360: wrapped WB header overflowed #convo by ${wrappedWb.overflowX}px`);
       await ctx.close();
     }
 

@@ -182,7 +182,7 @@
 }
 
 /* ws/do group head (synthetic or outer call) and indented child calls */
-.au-calls .au-row[data-sumi="wsdo"] {
+.au-calls .au-row[data-sumi="wsdo"]:not(:where(.au-run, .au-fail)) {
   opacity: .72;
 }
 .au-calls .au-row[data-sumi="wsdo"]:is(:hover, :focus-visible, .au-cur, .au-sel),
@@ -206,7 +206,7 @@
   padding-inline-start: 8px;
   border-left: 1px solid color-mix(in srgb, var(--wb-fg) 12%, transparent);
 }
-.au-calls > li.au-do-child > .au-call-details > summary.au-row {
+.au-calls > li.au-do-child > .au-call-details > summary.au-row:not(:where(.au-run, .au-fail)) {
   opacity: .56;
 }
 .au-calls > li.au-do-child > .au-call-details > summary.au-row:is(:hover, :focus-visible, .au-cur, .au-sel),
