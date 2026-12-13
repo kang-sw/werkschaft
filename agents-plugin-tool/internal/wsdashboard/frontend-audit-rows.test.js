@@ -482,8 +482,8 @@ test('audit counterparts stay in their owning disclosures and the finished turn 
   assert.deepEqual(ids(compact), ['compact']);
   assert.deepEqual(ids(approval), ['request']);
   assert.deepEqual(ids(completion), ['task-start', 'task-end']);
-  assert.deepEqual(ids(f.turn), ['thinking', null, 'reminder']);
-  assert.equal(f.turn.querySelector('.au-turn-tool').textContent, 'Read');
+  assert.deepEqual(ids(f.turn), ['thinking', 'reminder']);
+  assert.equal(f.turn.querySelector('.au-turn-tool'), null, 'inline entries are not duplicated inside the turn fold');
   assert.equal(f.turn.querySelector('.turn-audit-counts').textContent,
     'js.audit.kind.system 2 · js.audit.kind.hook 1 · js.audit.kind.reminder 1 · js.audit.kind.thinking 1 · js.audit.kind.subagent 2 · js.audit.kind.compaction 1');
   assert.equal(rowById(f.dom, 'orphan-progress'), null);
@@ -763,24 +763,25 @@ test('estimated compaction renders badge on row and compaction owner summary wit
   assert.equal(countDomOps(f.dom, () => f.ctx.auReconcileRows()), 0);
 });
 
-test('turn reference fallback uses check/x icons instead of hammer for tool rows', () => {
+test('turn fold never emits duplicate .au-turn-tool clones or hammer fallbacks', () => {
   assert.ok(!rowsSrc.includes('"hammer"'), 'dashboard-audit-rows.js must not fall back to hammer icon');
-  assert.ok(rowsSrc.includes('el.classList.contains("au-fail") ? "x" : "check"'),
-    'tool fallback icon must pick #i-x for failed rows and #i-check otherwise');
+  assert.ok(!rowsSrc.includes('au-turn-tool'), 'dashboard-audit-rows.js must not emit duplicate .au-turn-tool reference clones');
 });
 
 // Use nanoseconds at the shared boundary; rounding to milliseconds can assign
 // one event to two footers or exclude the first nanosecond after the old end.
 for (const scenario of [
-  { name: 'normal in-turn', seconds: '25', owner: 'B' },
-  { name: 'inter-turn beyond slack', seconds: '15', owner: null },
-  { name: 'inclusive slack start', seconds: '18', owner: 'B' },
-  { name: 'earlier end wins equal boundary', seconds: '10', start: '12', owner: 'A' },
-  { name: 'slack clamped strictly after previous end', seconds: '10.000000001', start: '10', owner: 'B' },
+  { name: 'normal in-turn', seconds: '25', kind: 'system_reminder', owner: 'B' },
+  { name: 'inter-turn beyond slack', seconds: '15', kind: 'system_reminder', owner: null },
+  { name: 'inclusive slack start', seconds: '18', kind: 'system_reminder', owner: 'B' },
+  { name: 'earlier end wins equal boundary', seconds: '10', start: '12', kind: 'system_reminder', owner: 'A' },
+  { name: 'slack clamped strictly after previous end', seconds: '10.000000001', start: '10', kind: 'system_reminder', owner: 'B' },
   { name: 'compaction in inter-turn gap', seconds: '15', kind: 'compaction', owner: null },
-  { name: 'absent start is conservative', seconds: '25', missing: true, owner: null },
-  { name: 'after every window', seconds: '31', owner: null },
-]) test('footer window owns counts, events and pending sources: ' + scenario.name, () => {
+  { name: 'absent start is conservative for non-thinking', seconds: '25', kind: 'system_reminder', missing: true, owner: null },
+  { name: 'thinking folds into covering turn even without turn-start', seconds: '25', kind: 'thinking', missing: true, owner: 'B' },
+  { name: 'thinking before 2s slack still folds into covering turn', seconds: '15', kind: 'thinking', owner: 'B' },
+  { name: 'after every window', seconds: '31', kind: 'thinking', owner: null },
+]) test('footer window owns counts and hidden events without duplicating inline sources: ' + scenario.name, () => {
   const h = loadAuditRowsHelpers();
   const at = s => '2026-11-20T10:00:' + s.padStart(2, '0') + 'Z';
   const entries = [
@@ -795,25 +796,97 @@ for (const scenario of [
     const items = plan.turns.get(footer), owns = scenario.owner === footer;
     assert.equal(items.auditCounts[ev.kind] || 0, owns ? 1 : 0, footer + ' count');
     assert.equal(items.filter(x => x.event).length, owns ? 1 : 0, footer + ' event rows');
-    assert.equal(items.filter(x => x.source).length, owns ? 2 : 0, footer + ' pending sources');
+    assert.equal(items.filter(x => x.source).length, 0, footer + ' never duplicates inline sources');
   }
   assert.equal(plan.standalone.length, scenario.owner ? 0 : 1);
 });
 
-test('rendered turn-start controls footer ownership', () => {
+test('rendered turn-start controls footer ownership for reminders while thinking stays folded', () => {
   const f = turnFixture();
   f.turn.setAttribute('data-turn-start', f.at(15));
   f.add('gap', 1, 'compaction', 11);
-  f.add('slack', 2, 'thinking', 13);
+  f.add('slack', 2, 'system_reminder', 13);
+  f.add('think', 3, 'thinking', 12);
   f.ctx.auReconcileRows();
   assert.equal(rowById(f.dom, 'gap').parentNode, f.dom.centries);
   assert.equal(rowById(f.dom, 'slack').parentNode, f.turn.querySelector('.conv-audit-items'));
-  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.thinking 1');
-  assert.equal(f.turn.querySelector('.au-turn-tool'), null, 'out-of-window tool source is not referenced');
+  assert.equal(rowById(f.dom, 'think').parentNode, f.turn.querySelector('.conv-audit-items'));
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.reminder 1 · js.audit.kind.thinking 1');
+  assert.equal(f.turn.querySelector('.au-turn-tool'), null, 'inline tool source is never duplicated');
   f.turn.removeAttribute('data-turn-start');
   f.ctx.auReconcileRows();
   assert.equal(rowById(f.dom, 'slack').parentNode, f.dom.centries);
-  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, '');
+  assert.equal(rowById(f.dom, 'think').parentNode, f.turn.querySelector('.conv-audit-items'));
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.thinking 1');
+});
+
+test('raw protocol KindSystem frames are filtered from inline stream and turn counts while meaningful notices remain', () => {
+  const h = loadAuditRowsHelpers();
+  const noiseSubkinds = [
+    'response', 'response:error', 'usage_update', 'config_option_update',
+    'available_commands_update', 'current_mode_update', 'session_info_update',
+    'plan', 'request:session/load', 'usage', 'item:agentMessage',
+    'control_request:set_model', 'control_response', 'keep_alive',
+    'turn_start', 'turn_end', 'thread/tokenUsage/updated', 'result', 'result:success'
+  ];
+  for (const subkind of noiseSubkinds) {
+    assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind }), true, `expected ${subkind} to be filtered`);
+  }
+  const keepSubkinds = [
+    'system_prompt', 'session_start', 'init', 'system:init',
+    'audit_loss', 'compact_failed', 'compaction_failed',
+    'api_retry', 'request:session/request_permission',
+    'control_request:can_use_tool', 'error', 'notice', ''
+  ];
+  for (const subkind of keepSubkinds) {
+    assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind }), false, `expected ${subkind} to be preserved`);
+  }
+
+  const f = turnFixture();
+  f.add('init', 1, 'system', 1, { subkind: 'init' });
+  f.add('resp-in-turn', 2, 'system', 5, { subkind: 'response' });
+  f.add('usage-in-turn', 3, 'system', 6, { subkind: 'usage_update' });
+  f.add('cfg-outside', 4, 'system', 25, { subkind: 'config_option_update' });
+  f.add('codex-notif', 5, 'system', 26, { subkind: 'thread/tokenUsage/updated' });
+  f.add('loss', 6, 'system', 27, { subkind: 'audit_loss' });
+  f.add('err', 7, 'system', 8, { subkind: 'error' });
+  f.ctx.auReconcileRows();
+
+  assert.ok(f.dom.centries.querySelector('.au-sysrow .au-hid[data-event-id="init"]'));
+  assert.equal(rowById(f.dom, 'resp-in-turn'), null);
+  assert.equal(rowById(f.dom, 'usage-in-turn'), null);
+  assert.equal(rowById(f.dom, 'cfg-outside'), null);
+  assert.equal(rowById(f.dom, 'codex-notif'), null);
+  assert.equal(rowById(f.dom, 'loss')?.parentNode, f.dom.centries);
+  assert.equal(rowById(f.dom, 'err')?.parentNode, f.turn.querySelector('.conv-audit-items'));
+  // Only init + err are counted (not response or usage_update).
+  assert.equal(f.turn.querySelector('.turn-audit-counts').textContent, 'js.audit.kind.system 2');
+});
+
+test('multiple compaction audit events with timestamp skew attach to one compaction divider without leaking standalone', () => {
+  const f = turnFixture();
+  const divider = f.owner('compaction', 40);
+  f.add('cmp-pre', 1, 'compaction', 15, { subkind: 'pre_compact' });
+  f.add('cmp-post', 2, 'compaction', 48, { subkind: 'compact_boundary' });
+  f.ctx.auReconcileRows();
+
+  const ids = divider.querySelector('.conv-audit-items').children.map((r) => r.getAttribute('data-event-id'));
+  assert.deepEqual(ids, ['cmp-pre', 'cmp-post']);
+  assert.equal(f.dom.centries.querySelectorAll('.au-kind-compaction').length, 0);
+});
+
+test('subagent audit rows attach to nearby wake owner, spawn call, or covering turn instead of leaking standalone', () => {
+  const f = turnFixture();
+  const wake = f.owner('subagent', 30);
+  f.add('sub-near-wake', 1, 'subagent', 24, { subkind: 'task_started', agent_id: 'a-near' });
+  f.add('sub-by-call', 2, 'subagent', 5, { subkind: 'launch_started', parent_id: 'c1' });
+  f.add('sub-in-turn', 3, 'subagent', 10, { subkind: 'task_progress' });
+  f.ctx.auReconcileRows();
+
+  assert.equal(rowById(f.dom, 'sub-near-wake')?.parentNode, wake.querySelector('.conv-audit-items'));
+  assert.equal(rowById(f.dom, 'sub-by-call')?.parentNode, f.call.querySelector('.conv-audit-items'));
+  assert.equal(rowById(f.dom, 'sub-in-turn')?.parentNode, f.turn.querySelector('.conv-audit-items'));
+  assert.equal(f.dom.centries.children.filter((n) => n.classList.contains('au-kind-subagent')).length, 0);
 });
 
 for (const initialInflight of [false, true]) {

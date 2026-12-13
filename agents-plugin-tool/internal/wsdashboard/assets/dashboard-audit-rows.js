@@ -133,42 +133,6 @@
       return el;
     }
 
-    function auReferenceText(el) {
-      if (el.tagName === "TIME" || el.classList.contains("row-time") || el.classList.contains("conv-audit-items")) return "";
-      if (!el.firstElementChild) return el.textContent || "";
-      var text = [];
-      for (var c = el.firstChild; c; c = c.nextSibling) {
-        if (c.nodeType === 3) text.push(c.nodeValue);
-        else if (c.tagName) text.push(auReferenceText(c));
-      }
-      return text.join(" ");
-    }
-
-    function auBuildTurnReference(item) {
-      var source = item.source;
-      var el = doc.createElement("button");
-      el.type = "button";
-      el.className = "conv-row au-turn-tool";
-      var name = source.querySelector(".au-tool, .bp, .tsl, .mpeer, .nt, .wbupdate-bar b, .row-content > b, .cra");
-      var preview = source.querySelector(".au-args, .mfirst, .bub, .cmdecho");
-      var meta = item.tool && source.querySelector(".au-dur, .bm");
-      var glyph = source.querySelector(".row-icon use, summary .mk use, .wbupdate-head use");
-      if (source.classList.contains("turn-trigger") || source.querySelector(".turn-trigger")) el.classList.add("au-turn-trigger");
-      if (source.classList.contains("au-fail") || source.classList.contains("fail")) el.classList.add("au-fail");
-      var icon = auText(el, "span", "row-icon");
-      if (glyph) icon.appendChild(glyph.parentNode.cloneNode(true));
-      else icon.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-' + (item.tool ? (el.classList.contains("au-fail") ? "x" : "check") : "chat") + '"></use></svg>';
-      var content = auText(el, "span", "row-content trace-content");
-      if (name) auText(content, "span", "au-tool row-name", auReferenceText(name).trim());
-      if (preview || !name) {
-        var text = auReferenceText(preview || source).trim().replace(/\s+/g, " ");
-        if (text) auText(content, "span", "au-pv", text.slice(0, 200));
-      }
-      if (meta && meta.textContent) auText(content, "span", "au-dur", meta.textContent);
-      auTime(el, item.at);
-      return el;
-    }
-
     var auReconcileQueued = false, auReconcileRaf = 0, auReconcileTimer = 0;
 
     function auCancelScheduledReconcile() {
@@ -301,11 +265,6 @@
         if (!body) return;
         items.forEach(function (item) {
           if (item.event) placeEvent(body, item.event);
-          else {
-            var ref = node("turn-ref:" + item.key, function () { return auBuildTurnReference(item); });
-            if (ref) ref.auSource = item.source;
-            place(body, ref);
-          }
         });
       });
       plan.standalone.forEach(function (item) {
@@ -338,6 +297,7 @@
         if (items && items.firstElementChild) badge.setAttribute("data-has-audit", "");
         else badge.removeAttribute("data-has-audit");
       });
+      if (typeof syncPairedToolRows === "function") syncPairedToolRows(box);
       if (tok && changed) ConvoScroll.restoreAnchor(tok);
       if (agents.length && typeof convMotionEngine !== "undefined" && convMotionEngine) convMotionEngine.syncEntries(agents, true);
       if (window.WsAudit.syncSelection) window.WsAudit.syncSelection();
@@ -839,14 +799,6 @@
     doc.addEventListener("click", function (e) {
       var target = e.target;
       if (!target || !target.closest) return;
-      var ref = target.closest(".au-turn-tool");
-      if (ref && ref.auSource && ref.auSource.isConnected) {
-        var source = ref.auSource;
-        var detail = source.closest("details") || source.querySelector("details");
-        if (detail) detail.open = true;
-        source.scrollIntoView({ block: "nearest" });
-        return;
-      }
       var row = target.closest(".au-hid[data-event-id]");
       if (!row) return;
       var sel = window.getSelection && window.getSelection();
@@ -908,6 +860,7 @@
       cmpAuditEvent: auCmpAuditEvent,
       isHiddenKind: auIsHiddenAuditKind,
       isSessionStartEvent: auIsSessionStartEvent,
+      isProtocolNoiseEvent: auIsProtocolNoiseEvent,
       interleavePlan: auInterleavePlan,
       reconcile: auReconcileRows
     };
