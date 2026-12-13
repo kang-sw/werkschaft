@@ -104,6 +104,10 @@ type HostedJobRow struct {
 	// (Probe) or locked launch never carries one. A restarted daemon re-arms
 	// a running row's deadline from it.
 	DeadlineAt int64
+	// Origin is who launched the job as stored: OriginUser for the
+	// composer's own `!` command, else empty (an agent's job, and every row
+	// an older daemon wrote, which reads back as OriginAgent).
+	Origin string
 	// Notify marks an async or converted job, whose end sends one
 	// completion notice; Notice is that notice's state.
 	Notify bool

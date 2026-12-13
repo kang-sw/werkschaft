@@ -184,8 +184,9 @@ type hostedJob struct {
 	stopping bool
 	// lockStopOutcome captures queued/running before stop changes the state.
 	lockStopOutcome string
-	// origin is who launched the job (OriginUser, or "" for an agent's); in
-	// memory only, set at admission.
+	// origin is who launched the job (OriginUser, or "" for an agent's),
+	// set at admission; rowLocked stores it as HostedJobRow.Origin and a
+	// restart restores it from there.
 	origin string
 	// scriptPath is a spilled Bash script; Start restores it from the script directory.
 	scriptPath string
@@ -296,6 +297,12 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	}
 	for _, row := range rows {
 		j := &hostedJob{row: row, out: h.rings.NewJob(), done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal()}
+		// Only OriginUser is kept: an empty (older daemon's) or unknown
+		// stored origin reads as an agent's job. j.origin is the one copy.
+		if row.Origin == OriginUser {
+			j.origin = OriginUser
+		}
+		j.row.Origin = ""
 		if row.Terminal() {
 			h.rings.Restore(j.out, row.Written, row.Tails[StreamStdout], row.Tails[StreamStderr], row.Tails[StreamCombined])
 			close(j.done)
@@ -1000,6 +1007,7 @@ func (h *Hosted) rowLocked(j *hostedJob) HostedJobRow {
 	defer j.outputMu.Unlock()
 	row := j.row
 	row.Written, row.Tails = j.out.rowSnapshot(row.Terminal())
+	row.Origin = j.origin
 	return row
 }
 
