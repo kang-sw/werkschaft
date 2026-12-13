@@ -76,8 +76,11 @@ type sessionArchive struct {
 	evictions                                 sync.Map
 	cache                                     map[string]wsmeta.CatalogRow
 	order                                     []string // least recently used first; at most 256 locations
+	listedMu                                  sync.Mutex
 	listed                                    []string
 	listedSorted                              bool
+	listedCaptured                            bool
+	listedConsumed                            bool
 	workerDone                                chan struct{}
 	repairReadDir                             func(string) ([]os.DirEntry, error)
 	repairBuckets                             []os.DirEntry

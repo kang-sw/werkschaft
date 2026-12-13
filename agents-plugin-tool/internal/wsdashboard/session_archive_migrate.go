@@ -102,16 +102,12 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	m, err := a.meta.ArchiveMigrationState(ctx)
 	if err != nil || m.Complete {
 		if err == nil && m.Complete {
-			a.listed = nil
+			a.consumeListed()
 		}
 		return m.Complete, err
 	}
 	if !m.Classified {
-		if !a.listedSorted {
-			sort.Strings(a.listed)
-			a.listedSorted = true
-		}
-		names := a.listed
+		names := a.snapshotListed()
 		start := sort.SearchStrings(names, m.Cursor)
 		for start < len(names) && names[start] <= m.Cursor {
 			start++
@@ -156,7 +152,7 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 		}
 		return false, a.yieldBatch(ctx)
 	}
-	a.listed = nil // Classification and startup reconciliation no longer need the name list.
+	a.consumeListed() // Classification and startup reconciliation no longer need the name list.
 	moved, err := a.evictPass(ctx)
 	if err != nil {
 		return false, err
@@ -192,7 +188,31 @@ func (a *sessionArchive) hotCount() int {
 // together; a failed batch is safe to replay without remapping prior keys.
 
 func (a *sessionArchive) captureListed(names []string) {
+	a.listedMu.Lock()
+	defer a.listedMu.Unlock()
+	if a.listedConsumed || a.listedCaptured {
+		return
+	}
 	a.listed = append([]string(nil), names...)
 	sort.Strings(a.listed)
 	a.listedSorted = true
+	a.listedCaptured = true
+}
+
+func (a *sessionArchive) snapshotListed() []string {
+	a.listedMu.Lock()
+	defer a.listedMu.Unlock()
+	if !a.listedSorted {
+		sort.Strings(a.listed)
+		a.listedSorted = true
+	}
+	return append([]string(nil), a.listed...)
+}
+
+func (a *sessionArchive) consumeListed() {
+	a.listedMu.Lock()
+	defer a.listedMu.Unlock()
+	a.listed = nil
+	a.listedSorted = false
+	a.listedConsumed = true
 }

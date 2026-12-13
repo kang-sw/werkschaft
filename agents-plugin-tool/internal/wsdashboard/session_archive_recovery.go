@@ -181,7 +181,7 @@ func (a *sessionArchive) start(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := a.reconcile(ctx, a.listed); err != nil {
+	if err := a.reconcile(ctx, a.snapshotListed()); err != nil {
 		return err
 	}
 	a.workerDone = make(chan struct{})
