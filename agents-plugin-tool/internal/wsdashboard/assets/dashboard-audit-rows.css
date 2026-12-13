@@ -98,13 +98,16 @@
   color: color-mix(in srgb, var(--wb-fg) 68%, var(--sumi-tool, var(--conv-trace-dim)));
 }
 .au-calls .au-row .au-args {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--sumi-tool, var(--conv-trace-dim));
+}
+.au-calls .au-row .au-args.au-pv {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--sumi-tool, var(--conv-trace-dim));
 }
 .au-calls .au-row .au-right {
   flex-shrink: 0;
@@ -162,6 +165,13 @@
   --sumi-tool: var(--wb-fg);
   --conv-trace-dim: var(--wb-muted-fg);
 }
+.au-calls .au-row.au-run {
+  opacity: 1;
+  --sumi-tool: var(--wb-fg);
+}
+.au-calls .au-row.au-run .au-mk {
+  color: var(--wb-primary);
+}
 .au-calls .au-row.au-fail {
   opacity: .95;
   --sumi-tool: var(--wb-fail);
@@ -172,7 +182,7 @@
 }
 
 /* ws/do group head (synthetic or outer call) and indented child calls */
-.au-calls .au-row[data-sumi="wsdo"] {
+.au-calls .au-row[data-sumi="wsdo"]:not(:where(.au-run, .au-fail)) {
   opacity: .72;
 }
 .au-calls .au-row[data-sumi="wsdo"]:is(:hover, :focus-visible, .au-cur, .au-sel),
@@ -196,7 +206,7 @@
   padding-inline-start: 8px;
   border-left: 1px solid color-mix(in srgb, var(--wb-fg) 12%, transparent);
 }
-.au-calls > li.au-do-child > .au-call-details > summary.au-row {
+.au-calls > li.au-do-child > .au-call-details > summary.au-row:not(:where(.au-run, .au-fail)) {
   opacity: .56;
 }
 .au-calls > li.au-do-child > .au-call-details > summary.au-row:is(:hover, :focus-visible, .au-cur, .au-sel),
@@ -212,6 +222,9 @@
   opacity: 1;
   background: linear-gradient(105deg, color-mix(in srgb, var(--sumi-wb-a) 18%, transparent), transparent 70%), var(--sumi-board);
   --sumi-tool: var(--sumi-title);
+}
+.au-calls .au-row[data-sumi="wb"]:is(:hover, :focus-visible, .au-cur, .au-sel) {
+  background: linear-gradient(105deg, color-mix(in srgb, var(--sumi-wb-a) 26%, transparent), transparent 70%), var(--sumi-board);
 }
 .au-calls .au-row[data-sumi="wb"] .au-tool {
   font: 700 12.5px/1.3 var(--wb-sans);

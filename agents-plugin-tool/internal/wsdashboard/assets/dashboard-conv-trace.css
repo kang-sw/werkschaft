@@ -269,7 +269,8 @@
 .au-calls .conv-row.au-row > .row-icon > .i { width: 11px; height: 11px; }
 .au-calls .conv-row.au-row > .row-content.trace-content { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex-wrap: nowrap; }
 .au-calls .conv-row.au-row > .row-content.trace-content > .au-tool { flex: 0 0 auto; overflow: visible; text-overflow: clip; white-space: nowrap; }
-.au-calls .conv-row.au-row > .row-content.trace-content > .au-args { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.au-calls .conv-row.au-row > .row-content.trace-content > .au-args { flex: 0 0 auto; white-space: nowrap; }
+.au-calls .conv-row.au-row > .row-content.trace-content > .au-args.au-pv { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .au-calls .conv-row.au-row > .row-time { grid-column: 4; grid-row: 1; align-self: center; }
 
 /* Tier 3-1: spawn / subagent rows */
